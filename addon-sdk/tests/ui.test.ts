@@ -1,6 +1,9 @@
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, expectTypeOf, it, vi } from "vitest";
 import {
   applyClockifyLanguage,
+  CLOCKIFY_WINDOW_EVENTS,
+  type ClockifyBridge,
+  createClockifyDateFormatter,
   applyClockifyTheme,
   createClockifyBridge,
   formatClockifyDate,
@@ -227,4 +230,81 @@ describe("Clockify UI bridge", () => {
     bridge.dispose();
     expect(removeEventListener).toHaveBeenCalledOnce();
   });
+});
+
+it("validates documented URL events, isolates subscribers and closes disposed bridges", () => {
+  const origin = "https://app.example";
+  const parent = { postMessage: vi.fn() };
+  const addEventListener = vi.fn();
+  const window = { parent, addEventListener, removeEventListener: vi.fn() };
+  const error = new Error("subscriber");
+  const onError = vi.fn(() => {
+    throw new Error("observer");
+  });
+  const onInvalidMessage = vi.fn();
+  const bridge = createClockifyBridge({ parentOrigin: origin, window, onError, onInvalidMessage });
+  expect(Object.values(CLOCKIFY_WINDOW_EVENTS)).toEqual([
+    "URL_CHANGED",
+    "TIME_ENTRY_STARTED",
+    "TIME_ENTRY_CREATED",
+    "TIME_ENTRY_STOPPED",
+    "TIME_ENTRY_DELETED",
+    "TIME_ENTRY_UPDATED",
+    "TIME_TRACKING_SETTINGS_UPDATED",
+    "WORKSPACE_SETTINGS_UPDATED",
+    "PROFILE_UPDATED",
+    "USER_SETTINGS_UPDATED",
+  ]);
+  const send = (body: unknown) =>
+    addEventListener.mock.calls[0][1]({
+      source: parent,
+      origin,
+      data: { title: CLOCKIFY_WINDOW_EVENTS.URL_CHANGED, body },
+    });
+  const received = vi.fn();
+  const stale = bridge.subscribe("URL_CHANGED", received);
+  stale();
+  bridge.subscribe("URL_CHANGED", () => {
+    throw error;
+  });
+  bridge.subscribe("URL_CHANGED", (url) => received(url.toUpperCase()));
+  stale();
+  send({});
+  expect(received).not.toHaveBeenCalled();
+  expect(onInvalidMessage).toHaveBeenCalledWith(expect.any(Object), "invalid-body");
+  send("/settings");
+  expect(onError).toHaveBeenCalledExactlyOnceWith(error);
+  expect(received).toHaveBeenCalledExactlyOnceWith("/SETTINGS");
+  bridge.dispose();
+  bridge.dispose();
+  send("/other");
+  expect(received).toHaveBeenCalledOnce();
+  expect(window.removeEventListener).toHaveBeenCalledOnce();
+  expect(() => bridge.preview()).toThrow(/disposed/);
+  expect(() => bridge.subscribe("EVENT", received)).toThrow(/disposed/);
+  expect(parent.postMessage).not.toHaveBeenCalled();
+});
+it("reuses a date formatter and constructs it once for invalid options", () => {
+  const options = { timeZone: "UTC", year: "numeric" } as const;
+  const formatter = createClockifyDateFormatter("en", options);
+  expect(formatter.format(0)).toBe("1970");
+  const getZone = vi.fn(() => "Invalid/Zone");
+  expect(() =>
+    formatClockifyDate(0, "en", {
+      dateStyle: "medium",
+      get timeZone() {
+        return getZone();
+      },
+    }),
+  ).toThrow(RangeError);
+  expect(getZone).toHaveBeenCalledOnce();
+});
+
+it("types each dispatch action with its documented payload", () => {
+  type Args = Parameters<ClockifyBridge["dispatch"]>;
+  expectTypeOf<["navigate", { type: "tracker" }]>().toExtend<Args>();
+  expectTypeOf<["navigate"]>().not.toExtend<Args>();
+  expectTypeOf<["preview", { type: "tracker" }]>().not.toExtend<Args>();
+  expectTypeOf<["toastrPop", { type: "success"; message: string }]>().toExtend<Args>();
+  expectTypeOf<["toastrPop", { message: string }]>().not.toExtend<Args>();
 });

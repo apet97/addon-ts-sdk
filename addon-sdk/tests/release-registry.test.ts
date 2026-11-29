@@ -5,6 +5,7 @@ import { resolve } from "node:path";
 import { promisify } from "node:util";
 import { describe, expect, it } from "vitest";
 
+import { pinGeneratedSdk } from "../../scripts/verify-registry-consumer.mjs";
 import { waitForVersionsPublished } from "../../scripts/release-preflight.mjs";
 
 const execFileAsync = promisify(execFile);
@@ -61,6 +62,46 @@ function packageName(requestUrl: string | undefined): string {
 }
 
 describe("release registry verification", () => {
+  it("checks the generated default range before pinning the consumer", () => {
+    const sdk = { name: "sdk", version: "1.2.3" };
+    const generated = { dependencies: { sdk: "^1.2.3", other: "2" } };
+    expect(pinGeneratedSdk(generated, sdk).dependencies).toEqual({ sdk: "1.2.3", other: "2" });
+    expect(generated.dependencies.sdk).toBe("^1.2.3");
+    expect(() => pinGeneratedSdk({ dependencies: { sdk: "1.2.3" } }, sdk)).toThrow(/default/);
+  });
+
+  it("retains the timeout when a caller supplies a signal", async () => {
+    await expect(
+      waitForVersionsPublished([sdkPackageJson], {
+        signal: new AbortController().signal,
+        timeoutMs: 10,
+        fetchImplementation: (_url, { signal }) =>
+          new Promise((_resolve, reject) => {
+            signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+          }),
+      }),
+    ).rejects.toMatchObject({ name: "TimeoutError" });
+  });
+
+  it.each([404, 503])("cancels discarded HTTP %i bodies", async (status) => {
+    let cancelled = false;
+    await expect(
+      waitForVersionsPublished([sdkPackageJson], {
+        maxAttempts: 1,
+        fetchImplementation: async () =>
+          new Response(
+            new ReadableStream({
+              cancel() {
+                cancelled = true;
+              },
+            }),
+            { status },
+          ),
+      }),
+    ).rejects.toThrow();
+    expect(cancelled).toBe(true);
+  });
+
   it("waits for an exact version that appears during bounded registry propagation", async () => {
     const releasePackage = {
       directory: "addon-sdk",

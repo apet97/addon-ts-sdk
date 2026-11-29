@@ -4,11 +4,18 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { validateClockifyManifest } from "../src/index";
+import {
+  assertValidClockifyManifest,
+  ClockifyManifestValidationError,
+  normalizeClockifyManifestSchemaVersion,
+  validateClockifyManifest,
+  validateClockifyMarketplaceRules,
+  type ClockifyManifestSchemaVersion,
+} from "../src/index";
 
 const packageRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
-function minimalManifest(schemaVersion: "1.2" | "1.3" | "1.4" | "1.5" | "1.6") {
+function minimalManifest(schemaVersion: ClockifyManifestSchemaVersion) {
   return {
     schemaVersion,
     key: "validator-test",
@@ -20,7 +27,7 @@ function minimalManifest(schemaVersion: "1.2" | "1.3" | "1.4" | "1.5" | "1.6") {
 }
 
 describe("Clockify manifest validation", () => {
-  it.each(["1.2", "1.3", "1.4", "1.5", "1.6"] as const)(
+  it.each(["1.2", "1.3", "1.4", "1.5", "1.5.1", "1.6"] as const)(
     "validates supported schema version %s",
     (schemaVersion) => {
       const manifest = minimalManifest(schemaVersion);
@@ -139,5 +146,180 @@ describe("Clockify manifest validation", () => {
     } finally {
       rmSync(tempDir, { recursive: true, force: true });
     }
+  });
+});
+
+const sidebar = { type: "sidebar", path: "/sidebar", label: "Sidebar", accessLevel: "EVERYONE" };
+const baseSetting = { id: "rate", name: "Rate", accessLevel: "ADMINS", type: "NUMBER", value: 0 };
+
+function withTabs(...tabs: Record<string, unknown>[]) {
+  return {
+    ...minimalManifest("1.5.1"),
+    settings: { tabs: tabs.map((tab, i) => ({ name: "Tab", id: String(i), ...tab })) },
+  };
+}
+
+describe("patch schema boundaries", () => {
+  it.each([
+    ["1.5", false, false],
+    ["1.5.1", true, false],
+    ["1.6", true, true],
+  ] as const)("dispatches %s by its exact version", (version, started, uiBlocks) => {
+    const manifest = minimalManifest(version);
+    const withWebhook = {
+      ...manifest,
+      webhooks: [{ event: "TIME_OFF_REQUEST_STARTED", path: "/started" }],
+    };
+    const withComponent = {
+      ...manifest,
+      components: [{ ...sidebar, type: "timeentries.action.uiblocks" }],
+    };
+    expect(validateClockifyManifest(withWebhook).ok).toBe(started);
+    expect(validateClockifyManifest(withComponent).ok).toBe(uiBlocks);
+    if (started) assertValidClockifyManifest(withWebhook);
+    else
+      expect(() => assertValidClockifyManifest(withWebhook)).toThrow(
+        ClockifyManifestValidationError,
+      );
+  });
+
+  it("compares null-prototype objects and method-shaped JSON keys by content", () => {
+    const fields = { ...sidebar, valueOf: "plain data", toString: 12, constructor: "field" };
+    const first = Object.assign(Object.create(null), fields);
+    const manifest = { ...minimalManifest("1.5.1"), components: [first, { ...fields }] };
+    expect(validateClockifyManifest(manifest)).toMatchObject({
+      ok: false,
+      issues: [{ instancePath: "/components", keyword: "uniqueItems" }],
+    });
+    expect(
+      validateClockifyManifest({ ...manifest, components: [first, { ...fields, path: "/other" }] })
+        .ok,
+    ).toBe(true);
+  });
+
+  it("reports unreadable values at version discovery and during validation", () => {
+    const revoked = Proxy.revocable({}, {});
+    revoked.revoke();
+    const throwing = {
+      ...minimalManifest("1.5.1"),
+      get key() {
+        throw Error("private detail");
+      },
+    };
+    for (const value of [revoked.proxy, throwing]) {
+      for (const validate of [validateClockifyManifest, validateClockifyMarketplaceRules]) {
+        expect(validate(value)).toMatchObject({
+          ok: false,
+          issues: [{ instancePath: "", keyword: "type" }],
+        });
+      }
+    }
+  });
+});
+
+describe("schema version normalization", () => {
+  it("returns a copy with the caller-selected version and retains matching versions", () => {
+    const { schemaVersion, ...manifest } = minimalManifest("1.5.1");
+    const input = Object.freeze(manifest);
+    const normalized = normalizeClockifyManifestSchemaVersion(input, schemaVersion);
+    expect(input).not.toHaveProperty("schemaVersion");
+    expect(normalized).toEqual(minimalManifest("1.5.1"));
+    expect(validateClockifyManifest(normalized).ok).toBe(true);
+    expect(normalizeClockifyManifestSchemaVersion(normalized, schemaVersion)).toEqual(normalized);
+  });
+
+  it("rejects conflicts, invalid version arguments, and non-record inputs", () => {
+    expect(() => normalizeClockifyManifestSchemaVersion({ schemaVersion: "1.5" }, "1.5.1")).toThrow(
+      /Conflicting/,
+    );
+    expect(() =>
+      normalizeClockifyManifestSchemaVersion({}, "1.7" as ClockifyManifestSchemaVersion),
+    ).toThrow(/Unsupported/);
+    for (const value of [null, 42, "manifest", [], new Date()]) {
+      expect(() =>
+        normalizeClockifyManifestSchemaVersion(value as Record<string, unknown>, "1.5.1"),
+      ).toThrow(TypeError);
+    }
+  });
+});
+
+describe("Marketplace manifest rules", () => {
+  it("accepts 20 webhooks and one sidebar, and reports both limits when exceeded", () => {
+    const webhooks = Array.from({ length: 20 }, (_, i) => ({
+      event: "TIME_ENTRY_SPLIT",
+      path: "/hook/" + i,
+    }));
+    const manifest = { ...minimalManifest("1.5.1"), webhooks, components: [sidebar] };
+    expect(validateClockifyMarketplaceRules(manifest)).toEqual({ ok: true, value: manifest });
+    const excessive = {
+      ...manifest,
+      webhooks: [...webhooks, { ...webhooks[0], path: "/extra" }],
+      components: [sidebar, { ...sidebar, path: "/extra" }],
+    };
+    expect(validateClockifyManifest(excessive).ok).toBe(true);
+    expect(validateClockifyMarketplaceRules(excessive)).toMatchObject({
+      ok: false,
+      issues: [{ instancePath: "/webhooks" }, { instancePath: "/components" }],
+    });
+  });
+
+  it("requires a setting or populated group in every structured tab", () => {
+    for (const empty of [{}, { settings: [], groups: [] }]) {
+      const manifest = withTabs(empty);
+      expect(validateClockifyManifest(manifest).ok).toBe(true);
+      expect(validateClockifyMarketplaceRules(manifest)).toMatchObject({
+        ok: false,
+        issues: [{ instancePath: "/settings/tabs/0" }],
+      });
+    }
+    const group = { id: "group", title: "Group", settings: [baseSetting] };
+    expect(validateClockifyMarketplaceRules(withTabs({ groups: [group] })).ok).toBe(true);
+    expect(
+      validateClockifyMarketplaceRules(withTabs({ groups: [{ ...group, settings: [] }] })).ok,
+    ).toBe(false);
+    expect(
+      validateClockifyMarketplaceRules({ ...minimalManifest("1.5.1"), settings: "/settings" }).ok,
+    ).toBe(true);
+  });
+
+  it("rejects setting IDs reused across tabs and groups at the duplicate's path", () => {
+    const manifest = withTabs(
+      { settings: [baseSetting] },
+      { groups: [{ id: "group", title: "Group", settings: [baseSetting] }] },
+    );
+    expect(validateClockifyMarketplaceRules(manifest)).toMatchObject({
+      ok: false,
+      issues: [{ instancePath: "/settings/tabs/1/groups/0/settings/0/id" }],
+    });
+  });
+
+  it.each([
+    ["DROPDOWN_SINGLE", "a", { options: [{ label: "A", value: "a" }] }, true],
+    ["DROPDOWN_MULTIPLE", ["a"], { options: [{ label: "A", value: "a" }] }, true],
+    ["DROPDOWN_SINGLE", "a", {}, false],
+    ["DROPDOWN_SINGLE", "a", { options: [] }, false],
+    ["DROPDOWN_SINGLE", "a", { options: [null] }, false],
+    ["DROPDOWN_SINGLE", "a", { options: [{ label: " ", value: "a" }] }, false],
+    ["DROPDOWN_SINGLE", "a", { options: [{ label: "A", value: "" }] }, false],
+    ["DROPDOWN_SINGLE", "b", { options: [{ label: "A", value: "a" }] }, false],
+    ["DROPDOWN_MULTIPLE", ["a", "b"], { options: [{ label: "A", value: "a" }] }, false],
+    ["DROPDOWN_SINGLE", ["a"], { allowedValues: ["a"] }, false],
+    ["DROPDOWN_MULTIPLE", "a", { allowedValues: ["a"] }, false],
+    ["DROPDOWN_SINGLE", "a", { allowedValues: ["a"] }, true],
+    ["DROPDOWN_MULTIPLE", ["a"], { allowedValues: ["a"] }, true],
+    ["DROPDOWN_SINGLE", "a", { allowedValues: [] }, false],
+    ["DROPDOWN_SINGLE", "a", { allowedValues: ["a", " "] }, false],
+    ["CHECKBOX", false, {}, true],
+    ["CHECKBOX", "false", {}, false],
+    ["NUMBER", 0, {}, true],
+    ["NUMBER", Infinity, {}, false],
+    ["TXT", 42, {}, false],
+    ["LINK", false, {}, false],
+    ["USER_DROPDOWN_SINGLE", true, {}, false],
+    ["USER_DROPDOWN_MULTIPLE", ["id"], {}, true],
+    ["USER_DROPDOWN_MULTIPLE", "id", {}, false],
+  ] as const)("checks %s default %j with %j", (type, value, options, valid) => {
+    const manifest = withTabs({ settings: [{ ...baseSetting, type, value, ...options }] });
+    expect(validateClockifyMarketplaceRules(manifest).ok).toBe(valid);
   });
 });

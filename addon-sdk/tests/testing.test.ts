@@ -74,3 +74,28 @@ describe("testing helpers", () => {
     expect(overridden.addonId).toBe(payload.addonId);
   });
 });
+
+it("can sign a token without exp even when the supplied claims contain exp", async () => {
+  const keys = await generateTestKeys();
+  const parser = new ClockifySignatureParser("test", keys.publicKey);
+  const token = await signTestToken(
+    keys.privateKey,
+    "test",
+    { exp: 1 },
+    { includeExpiration: false },
+  );
+  expect(
+    await parser.parseClaims(await signTestToken(keys.privateKey, "test", {}, "30m", false)),
+  ).not.toHaveProperty("exp");
+  expect(await parser.parseClaims(token)).not.toHaveProperty("exp");
+  expect(
+    (await verifyClockifyLifecycleRequest(parser, createTestLifecycleRequest(token, {}))).ok,
+  ).toBe(true);
+  expect(await verifyClockifyComponentRequest(parser, createTestComponentRequest(token))).toEqual({
+    ok: false,
+    reason: "missing-expiration",
+  });
+  expect(await parser.parseClaims(await signTestToken(keys.privateKey, "test"))).toHaveProperty(
+    "exp",
+  );
+});

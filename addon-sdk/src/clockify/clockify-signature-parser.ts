@@ -24,6 +24,7 @@ export interface ClockifyAddonClaims {
   sub: string;
   exp?: number;
   backendUrl?: string;
+  apiUrl?: string;
   ptoUrl?: string;
   reportsUrl?: string;
   locationsUrl?: string;
@@ -37,10 +38,11 @@ export interface ClockifyAddonClaims {
   [claim: string]: unknown;
 }
 
+const importedKeys = new Map<string, Promise<ClockifyCryptoKey>>();
+
 export class ClockifySignatureParser {
   private readonly addonKey: string;
   private readonly publicKey: ClockifyPublicKeyInput;
-  private resolvedKey: ClockifyCryptoKey | null = null;
 
   constructor(addonKey: string, publicKey: ClockifyPublicKeyInput) {
     if (addonKey.trim() === "") {
@@ -53,15 +55,23 @@ export class ClockifySignatureParser {
   async parseClaims(token: string): Promise<ClockifyAddonClaims> {
     const { jwtVerify, importSPKI } = await import("jose");
 
-    if (!this.resolvedKey) {
-      if (typeof this.publicKey === "string") {
-        this.resolvedKey = await importSPKI(this.publicKey, "RS256");
-      } else {
-        this.resolvedKey = this.publicKey;
+    let key: ClockifyCryptoKey;
+    if (typeof this.publicKey === "string") {
+      const pem = this.publicKey;
+      let pending = importedKeys.get(pem);
+      if (!pending) {
+        pending = importSPKI(pem, "RS256").catch((error: unknown) => {
+          importedKeys.delete(pem);
+          throw error;
+        });
+        importedKeys.set(pem, pending);
       }
+      key = await pending;
+    } else {
+      key = this.publicKey;
     }
 
-    const { payload } = await jwtVerify(token, this.resolvedKey, {
+    const { payload } = await jwtVerify(token, key, {
       algorithms: ["RS256"],
       issuer: CLOCKIFY_JWT_ISSUER,
       subject: this.addonKey,
@@ -71,6 +81,22 @@ export class ClockifySignatureParser {
       throw new Error("Invalid token type.");
     }
 
+    for (const name of [
+      "workspaceRole",
+      "backendUrl",
+      "apiUrl",
+      "language",
+      "theme",
+      "ptoUrl",
+      "reportsUrl",
+      "locationsUrl",
+      "screenshotsUrl",
+      "workspaceId",
+      "addonId",
+      "user",
+    ]) {
+      if (typeof payload[name] !== "string") delete payload[name];
+    }
     return payload as ClockifyAddonClaims;
   }
 }

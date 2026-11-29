@@ -474,7 +474,8 @@ function markdownLinks(source) {
       : parsed.content[cursor] === "["
         ? cursor
         : -1;
-    if (bracketStart === -1) continue;
+    if (bracketStart === -1 || isEscaped(parsed.content, bracketStart))
+      continue;
     const label = bracket(parsed.content, bracketStart);
     if (label === null) continue;
 
@@ -520,7 +521,8 @@ function renderedHeadingText(value, definitions) {
       : value[cursor] === "["
         ? cursor
         : -1;
-    if (bracketStart === -1) continue;
+    if (bracketStart === -1 || isEscaped(parsed.content, bracketStart))
+      continue;
     const label = bracket(value, bracketStart);
     if (label === null) continue;
     const destination = linkDestination(parsed, label);
@@ -536,7 +538,7 @@ function renderedHeadingText(value, definitions) {
 function headingSlug(value, definitions) {
   return renderedHeadingText(value, definitions)
     .replace(/<[^>]*>/g, "")
-    .replace(/[`*_~]/g, "")
+    .replace(/[`*~]/g, "")
     .trim()
     .toLowerCase()
     .replace(/[^\p{L}\p{N}\s_-]/gu, "")
@@ -612,8 +614,6 @@ async function resolvedTarget(root, canonicalRoot, sourceFile, parts) {
     if ((await stat(absolute)).isDirectory()) {
       absolute = path.join(absolute, "README.md");
       relative = posix(path.relative(root, absolute));
-      if (!(await stat(absolute)).isFile()) return { missing: relative };
-      await readFile(absolute);
     }
     const canonicalTarget = await realpath(absolute);
     const canonicalRelative = path.relative(canonicalRoot, canonicalTarget);
@@ -622,6 +622,8 @@ async function resolvedTarget(root, canonicalRoot, sourceFile, parts) {
       canonicalRelative.startsWith(`..${path.sep}`)
     )
       return { escaped: true };
+    if (!(await stat(canonicalTarget)).isFile()) return { missing: relative };
+    absolute = canonicalTarget;
   } catch {
     return { missing: relative };
   }
@@ -630,6 +632,47 @@ async function resolvedTarget(root, canonicalRoot, sourceFile, parts) {
 
 async function requiredText(root, file) {
   return readFile(path.resolve(root, file), "utf8");
+}
+
+export async function agentContractErrors(root) {
+  const errors = [];
+  const readContract = async (file) => {
+    try {
+      return await requiredText(root, file);
+    } catch {
+      errors.push(`Missing or unreadable ${file}`);
+      return "";
+    }
+  };
+  const agents = await readContract("AGENTS.md");
+  const claude = await readContract("CLAUDE.md");
+  const agentLines = agents.split(/\r?\n/);
+  for (const title of [
+    "How an add-on works",
+    "Commands",
+    "Documentation ownership",
+    "Stable engineering rules",
+    "Layout",
+    "Delivery",
+  ]) {
+    if (!agentLines.includes(`## ${title}`))
+      errors.push(`AGENTS.md: missing section ${title}`);
+  }
+  const claudeLines = claude.split(/\r?\n/);
+  const firstLine = claudeLines.find((line) => line.trim() !== "")?.trim();
+  const body = agentLines.slice(4).join("\n");
+  if (
+    firstLine !== "@AGENTS.md" &&
+    (!firstLine ||
+      firstLine.startsWith("@") ||
+      !body.trim() ||
+      body !== claudeLines.slice(4).join("\n"))
+  ) {
+    errors.push(
+      "CLAUDE.md must reference @AGENTS.md or match its canonical body",
+    );
+  }
+  return errors;
 }
 
 export async function collectDocumentationErrors(
@@ -646,6 +689,7 @@ export async function collectDocumentationErrors(
   const canonicalRoot = await realpath(absoluteRoot);
   const files = documents ?? (await discoverActiveMarkdown(absoluteRoot));
   const contents = new Map();
+  const anchorsByFile = new Map();
   const directLinks = new Map();
   const errors = [];
 
@@ -685,10 +729,13 @@ export async function collectDocumentationErrors(
       }
       if (link.navigational) targets.add(target.relative);
       if (parts.fragment && target.relative.endsWith(".md")) {
-        const targetSource =
-          contents.get(target.relative) ??
-          (await readFile(target.absolute, "utf8"));
-        if (!headingAnchors(targetSource).has(headingSlug(parts.fragment))) {
+        if (!anchorsByFile.has(target.absolute)) {
+          const source =
+            contents.get(target.relative) ??
+            (await readFile(target.absolute, "utf8"));
+          anchorsByFile.set(target.absolute, headingAnchors(source));
+        }
+        if (!anchorsByFile.get(target.absolute).has(parts.fragment)) {
           errors.push(
             `${sourceFile}: missing anchor in ${target.relative}: #${parts.fragment}`,
           );
@@ -737,15 +784,7 @@ export async function collectDocumentationErrors(
       if (!indexSource.includes(label))
         errors.push(`${index}: missing classification ${label}`);
     }
-    const agents = (await requiredText(absoluteRoot, "AGENTS.md"))
-      .split("\n")
-      .slice(4);
-    const claude = (await requiredText(absoluteRoot, "CLAUDE.md"))
-      .split("\n")
-      .slice(4);
-    if (agents.join("\n") !== claude.join("\n")) {
-      errors.push("AGENTS.md and CLAUDE.md differ after their introductions");
-    }
+    errors.push(...(await agentContractErrors(absoluteRoot)));
     for (const boundary of [
       "MARKETPLACE_DOCS/provenance.json",
       "addon-sdk/public-api.snapshot.md",

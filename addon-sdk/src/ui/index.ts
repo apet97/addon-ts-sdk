@@ -1,18 +1,28 @@
 import { isHttpsOrLoopbackHttp } from "../shared/loopback";
 import { isClockifyAdminRole as checkClockifyAdminRole } from "../clockify/clockify-request-wire";
 
-/** True for Clockify owner and admin role values. */
+export const CLOCKIFY_WINDOW_EVENTS = {
+  URL_CHANGED: "URL_CHANGED",
+  TIME_ENTRY_STARTED: "TIME_ENTRY_STARTED",
+  TIME_ENTRY_CREATED: "TIME_ENTRY_CREATED",
+  TIME_ENTRY_STOPPED: "TIME_ENTRY_STOPPED",
+  TIME_ENTRY_DELETED: "TIME_ENTRY_DELETED",
+  TIME_ENTRY_UPDATED: "TIME_ENTRY_UPDATED",
+  TIME_TRACKING_SETTINGS_UPDATED: "TIME_TRACKING_SETTINGS_UPDATED",
+  WORKSPACE_SETTINGS_UPDATED: "WORKSPACE_SETTINGS_UPDATED",
+  PROFILE_UPDATED: "PROFILE_UPDATED",
+  USER_SETTINGS_UPDATED: "USER_SETTINGS_UPDATED",
+} as const;
+
 export function isClockifyAdminRole(role: unknown): boolean {
   return checkClockifyAdminRole(role);
 }
 
-/** The supported message envelope sent by Clockify to an iframe component. */
 export interface ClockifyWindowMessage {
   readonly title: string;
   readonly body?: unknown;
 }
 
-/** Minimal browser window contract used by the UI bridge and test doubles. */
 export interface ClockifyBrowserWindow {
   readonly parent: { postMessage(message: string, targetOrigin: string): void };
   addEventListener(
@@ -33,30 +43,30 @@ export interface ClockifyBrowserWindow {
   ): void;
 }
 
-/** Options required to establish a fail-closed Clockify iframe bridge. */
 export interface CreateClockifyBridgeOptions {
   readonly window: ClockifyBrowserWindow;
   readonly parentOrigin: string;
-  /**
-   * Observes a same-origin message the bridge could not parse as a
-   * `ClockifyWindowMessage` — malformed JSON, or a missing/blank `title`.
-   * The bridge always drops the message either way; this hook exists only
-   * for debugging and never affects that drop behavior, even if it throws.
-   */
-  readonly onInvalidMessage?: (rawData: unknown, reason: "invalid-json" | "missing-title") => void;
+  readonly onError?: (error: unknown) => void;
+  readonly onInvalidMessage?: (
+    rawData: unknown,
+    reason: "invalid-json" | "missing-title" | "invalid-body",
+  ) => void;
 }
 
-/**
- * The add-on-dispatchable event names Clockify's window-messaging bridge documents. See
- * `MARKETPLACE_DOCS/10-window-events.md`'s "Event dispatch" section — Clockify states this list is
- * not final and is subject to change.
- */
 export type ClockifyBridgeAction = "refreshAddonToken" | "preview" | "navigate" | "toastrPop";
 
-/** Typed Clockify iframe messaging surface. */
 export interface ClockifyBridge {
+  subscribe(title: "URL_CHANGED", handler: (body: string) => void): () => void;
   subscribe(title: string, handler: (body: unknown) => void): () => void;
-  dispatch(action: ClockifyBridgeAction, payload?: unknown): void;
+  dispatch(
+    ...args:
+      | [action: "refreshAddonToken" | "preview"]
+      | [action: "navigate", payload: { type: "tracker" }]
+      | [
+          action: "toastrPop",
+          payload: { type: "info" | "warning" | "success" | "error"; message: string },
+        ]
+  ): void;
   refreshAddonToken(): void;
   preview(): void;
   navigate(type: "tracker"): void;
@@ -70,6 +80,7 @@ function assertParentOrigin(value: string): string {
   if (!isHttpsOrLoopbackHttp(url)) {
     throw new Error("Clockify parent origin must use HTTPS outside localhost.");
   }
+  if (url.hostname.includes("*")) throw new Error("An exact parent origin is required.");
   if (url.origin !== value) throw new Error("Clockify parent origin must not include a path.");
   return url.origin;
 }
@@ -77,12 +88,12 @@ function assertParentOrigin(value: string): string {
 function notifyInvalidMessage(
   onInvalidMessage: CreateClockifyBridgeOptions["onInvalidMessage"],
   rawData: unknown,
-  reason: "invalid-json" | "missing-title",
+  reason: "invalid-json" | "missing-title" | "invalid-body",
 ): void {
   try {
     onInvalidMessage?.(rawData, reason);
   } catch {
-    // An observer must never affect the bridge's drop behavior.
+    return;
   }
 }
 
@@ -108,36 +119,60 @@ function parseMessage(
     notifyInvalidMessage(onInvalidMessage, data, "missing-title");
     return null;
   }
-  return candidate as ClockifyWindowMessage;
+  const { body } = candidate as ClockifyWindowMessage;
+  if (title === CLOCKIFY_WINDOW_EVENTS.URL_CHANGED && typeof body !== "string") {
+    notifyInvalidMessage(onInvalidMessage, data, "invalid-body");
+    return null;
+  }
+  return { title, body };
 }
 
-/** Creates a source- and origin-checked bridge for Clockify iframe events and actions. */
 export function createClockifyBridge(options: CreateClockifyBridgeOptions): ClockifyBridge {
   const origin = assertParentOrigin(options.parentOrigin);
+  let disposed = false;
+  const assertActive = () => {
+    if (disposed) throw new Error("Clockify bridge has been disposed.");
+  };
   const handlers = new Map<string, Set<(body: unknown) => void>>();
   const listener = (event: {
     readonly origin: string;
     readonly source: unknown;
     readonly data: unknown;
   }) => {
-    if (event.origin !== origin || event.source !== options.window.parent) return;
+    if (disposed || event.origin !== origin || event.source !== options.window.parent) return;
     const message = parseMessage(event.data, options.onInvalidMessage);
     if (!message) return;
-    for (const handler of handlers.get(message.title) ?? []) handler(message.body);
+    for (const handler of handlers.get(message.title) ?? []) {
+      try {
+        handler(message.body);
+      } catch (error) {
+        try {
+          options.onError?.(error);
+        } catch {
+          continue;
+        }
+      }
+    }
   };
   options.window.addEventListener("message", listener);
 
   const dispatch = (action: ClockifyBridgeAction, payload?: unknown): void => {
+    assertActive();
     const envelope = payload === undefined ? { action } : { action, payload };
     options.window.parent.postMessage(JSON.stringify(envelope), origin);
   };
 
   return {
     subscribe(title, handler) {
+      assertActive();
       const existing = handlers.get(title) ?? new Set<(body: unknown) => void>();
-      existing.add(handler);
+      const subscriber = handler as (body: unknown) => void;
+      existing.add(subscriber);
       handlers.set(title, existing);
-      return () => existing.delete(handler);
+      return () => {
+        existing.delete(subscriber);
+        if (existing.size === 0 && handlers.get(title) === existing) handlers.delete(title);
+      };
     },
     dispatch,
     refreshAddonToken: () => dispatch("refreshAddonToken"),
@@ -145,13 +180,14 @@ export function createClockifyBridge(options: CreateClockifyBridgeOptions): Cloc
     navigate: (type) => dispatch("navigate", { type }),
     showToast: (type, message) => dispatch("toastrPop", { type, message }),
     dispose() {
+      if (disposed) return;
+      disposed = true;
       handlers.clear();
       options.window.removeEventListener("message", listener);
     },
   };
 }
 
-/** Minimal document-root contract used by theme and language helpers. */
 export interface ClockifyDocumentRoot {
   readonly dataset: Record<string, string | undefined>;
   lang: string;
@@ -173,7 +209,6 @@ const CLOCKIFY_EXPLICIT_DATE_TIME_KEYS = [
   "timeZoneName",
 ] as const satisfies readonly (keyof Intl.DateTimeFormatOptions)[];
 
-/** Applies the verified Clockify user theme as a normalized data attribute. */
 export function applyClockifyTheme(
   theme: string | undefined,
   root: Pick<ClockifyDocumentRoot, "dataset">,
@@ -181,7 +216,6 @@ export function applyClockifyTheme(
   root.dataset.clockifyTheme = (theme?.trim() || "DEFAULT").toLowerCase();
 }
 
-/** Applies the verified Clockify user language to a document root. */
 export function applyClockifyLanguage(
   language: string | undefined,
   root: Pick<ClockifyDocumentRoot, "lang">,
@@ -189,25 +223,28 @@ export function applyClockifyLanguage(
   root.lang = (language?.trim() || "EN").toLowerCase().replaceAll("_", "-");
 }
 
-/**
- * Formats a date with the user's locale and explicit options. Uses medium `dateStyle` only when the
- * options contain no date or time fields or styles. Falls back to `"en"` for an invalid locale tag.
- */
-export function formatClockifyDate(
-  value: Date | number,
+export function createClockifyDateFormatter(
   locale: string,
   options: Intl.DateTimeFormatOptions = {},
-): string {
+): Intl.DateTimeFormat {
   const formatterOptions = CLOCKIFY_EXPLICIT_DATE_TIME_KEYS.some(
     (key) => options[key] !== undefined,
   )
     ? options
     : { dateStyle: "medium" as const, ...options };
-  let formatter: Intl.DateTimeFormat;
+  let language = locale;
   try {
-    formatter = new Intl.DateTimeFormat(locale, formatterOptions);
+    Intl.getCanonicalLocales(locale);
   } catch {
-    formatter = new Intl.DateTimeFormat("en", formatterOptions);
+    language = "en";
   }
-  return formatter.format(value);
+  return new Intl.DateTimeFormat(language, formatterOptions);
+}
+
+export function formatClockifyDate(
+  value: Date | number,
+  locale: string,
+  options: Intl.DateTimeFormatOptions = {},
+): string {
+  return createClockifyDateFormatter(locale, options).format(value);
 }

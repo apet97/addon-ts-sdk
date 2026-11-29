@@ -164,9 +164,6 @@ describe("Clockify settings helpers", () => {
     ).toThrow(ValidationException);
   });
 
-  // Every setting factory validates its runtime value/allowedValues shape,
-  // not just createClockifyTextSetting — a JS (non-TS-checked) caller can
-  // pass anything, and TypeScript's compile-time check does not help there.
   const base = { id: "s", name: "Setting", accessLevel: "ADMINS" as const };
 
   it("createClockifyNumberSetting rejects a non-finite-number value at runtime", () => {
@@ -235,4 +232,30 @@ describe("Clockify settings helpers", () => {
       createClockifyUserDropdownMultipleSetting({ ...base, value: "a" as unknown as string[] }),
     ).toThrow(ValidationException);
   });
+});
+
+it("rejects sparse option lists and detaches all returned setting arrays", () => {
+  const base = { id: "option", name: "Option", accessLevel: "EVERYONE" as const };
+  const allowedValues = ["a"];
+  const value = ["a"];
+  const single = createClockifyDropdownSingleSetting({ ...base, allowedValues, value: "a" });
+  const multi = createClockifyDropdownMultipleSetting({ ...base, allowedValues, value });
+  const users = createClockifyUserDropdownMultipleSetting({ ...base, value });
+  value[0] = allowedValues[0] = "mutated";
+  expect([single.allowedValues, multi.allowedValues, multi.value, users.value]).toEqual([
+    ["a"],
+    ["a"],
+    ["a"],
+    ["a"],
+  ]);
+  const sparse = new Array<string>(2);
+  expect(() =>
+    createClockifyDropdownSingleSetting({ ...base, allowedValues: sparse, value: "a" }),
+  ).toThrow(ValidationException);
+  expect(() =>
+    createClockifyDropdownMultipleSetting({ ...base, allowedValues, value: sparse }),
+  ).toThrow(ValidationException);
+  expect(() => createClockifyUserDropdownMultipleSetting({ ...base, value: sparse })).toThrow(
+    ValidationException,
+  );
 });

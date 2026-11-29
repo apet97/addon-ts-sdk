@@ -14,12 +14,10 @@ describe("Parity Checks", () => {
   it("should match exact error messages for route path validation", () => {
     const addon = new ClockifyAddon(getCleanManifest());
 
-    // Path without leading slash
     expect(() => {
       addon.registerHandler("endpoint", "GET", () => ({ status: 200 }));
     }).toThrowError("Url should be an absolute path and not end with a slash.");
 
-    // Path with trailing slash
     expect(() => {
       addon.registerHandler("/endpoint/", "GET", () => ({ status: 200 }));
     }).toThrowError("Url should be an absolute path and not end with a slash.");
@@ -37,7 +35,6 @@ describe("Parity Checks", () => {
   it("should distinguish unmatched paths from unsupported methods", async () => {
     const addon = new ClockifyAddon(getCleanManifest());
 
-    // Unregistered path
     const resPath = await addon.handle({
       method: "GET",
       path: "/non-existent",
@@ -46,7 +43,6 @@ describe("Parity Checks", () => {
     expect(resPath.status).toBe(404);
     expect(resPath.body).toBe("Not Found");
 
-    // Unregistered method
     const resMethod = await addon.handle({
       method: "POST",
       path: "/manifest",
@@ -87,14 +83,13 @@ describe("Parity Checks", () => {
       .ClockifyComponentBuilder()
       .type("widget")
       .allowEveryone()
-      .path("/ui/test-mutation-order") // duplicate path
+      .path("/ui/test-mutation-order")
       .label("Tab 2")
       .build();
 
     addon.registerComponent(component1, () => ({ status: 200 }));
     expect(addon.getManifest().components?.length).toBe(1);
 
-    // Descriptor conflicts are rejected before either the router or manifest can be mutated.
     expect(() => {
       addon.registerComponent(component2, () => ({ status: 200 }));
     }).toThrowError(/conflicting component/i);
@@ -115,8 +110,6 @@ describe("Parity Checks", () => {
     expect(resSingle.status).toBe(200);
     expect(resSingle.body).toBe("ok");
 
-    // Multiple trailing slashes should not match if they evaluate to "/endpoint/" (since we only trim one slash)
-    // Wait, trimTrailingSlash("/endpoint//") -> "/endpoint/" which has a trailing slash and thus won't match GET:/endpoint
     const resDouble = await addon.handle({
       method: "GET",
       path: "/endpoint//",

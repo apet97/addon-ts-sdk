@@ -1,141 +1,172 @@
-import { mkdir, readdir, writeFile } from "node:fs/promises";
-import { basename, resolve } from "node:path";
+import { lstat, mkdir, open, readdir, rmdir, unlink } from "node:fs/promises";
+import { basename, dirname, join, resolve } from "node:path";
 import { WRANGLER_COMPATIBILITY_DATE } from "./wrangler-date.mjs";
+
+const builders = new Map([
+  ["1.5", "v1_5Builder"],
+  ["1.5.1", "v1_5_1Builder"],
+  ["1.6", "v1_6Builder"],
+]);
 
 function packageName(directory) {
   const cleaned = basename(directory)
     .toLowerCase()
     .replace(/[^a-z0-9_-]+/g, "-")
-    .replace(/^[-_]+|[-_]+$/g, "");
+    .replace(/^[-_]+/, "");
   return cleaned.slice(0, 63).replace(/[-_]+$/g, "") || "clockify-addon";
 }
 
 function assertScaffoldOptions(options) {
-  if (!options || typeof options !== "object") {
+  if (!options || typeof options !== "object")
     throw new TypeError("options must be an object.");
-  }
-  if (
-    typeof options.directory !== "string" ||
-    options.directory.trim() === ""
-  ) {
+  if (typeof options.directory !== "string" || !options.directory.trim()) {
     throw new TypeError("directory must be a non-empty string.");
   }
   if (
     options.sdkSpec !== undefined &&
-    (typeof options.sdkSpec !== "string" || options.sdkSpec.trim() === "")
+    (typeof options.sdkSpec !== "string" || !options.sdkSpec.trim())
   ) {
     throw new TypeError("sdkSpec must be a non-empty string when provided.");
   }
+  if (!["node", "worker"].includes(options.runtime))
+    throw new Error("runtime must be node or worker");
+  if (!["all", "minimal"].includes(options.features))
+    throw new Error("features must be all or minimal");
+  if (
+    options.schemaVersion !== undefined &&
+    !builders.has(options.schemaVersion)
+  ) {
+    throw new Error("schemaVersion must be 1.5, 1.5.1 or 1.6");
+  }
+  if (
+    options.plan !== undefined &&
+    !["FREE", "BASIC", "STANDARD", "PRO", "ENTERPRISE"].includes(options.plan)
+  ) {
+    throw new Error("plan must be FREE, BASIC, STANDARD, PRO or ENTERPRISE");
+  }
+  for (const [field, minimum] of [
+    ["key", 2],
+    ["name", 1],
+  ]) {
+    const value = options[field];
+    if (
+      value !== undefined &&
+      (typeof value !== "string" ||
+        !value.trim() ||
+        [...value].length < minimum ||
+        [...value].length > 50)
+    ) {
+      throw new Error(
+        `${field} must be a non-blank string of ${minimum} to 50 characters`,
+      );
+    }
+  }
 }
 
-function commonSource(features) {
-  const all = features === "all";
-  const imports = [
-    "ClockifyComponent",
-    ...(all ? ["ClockifyLifecycleEvent"] : []),
-    "ClockifyManifest",
-    ...(all ? ["ClockifyWebhook", "InMemoryClockifyInstallationStore"] : []),
-    "createClockifyHtmlResponse",
-    "createClockifySignatureParser",
-    "createValidatedClockifyAddon",
-    ...(all ? ["normalizeClockifyWebhookPath"] : []),
-    "resolveClockifyPublicOrigin",
-    ...(all
-      ? [
-          "withClockifyDeletedLifecycleRequest",
-          "withClockifyInstalledLifecycleRequest",
-        ]
-      : []),
-    "withClockifyVerifiedComponentRequest",
-    ...(all ? ["withClockifyVerifiedWebhookRequest"] : []),
-  ];
-  const extraDefinitions = all
-    ? `
-  const installed = ClockifyLifecycleEvent.v1_5Builder()
-    .path("/lifecycle/installed")
-    .onInstalled()
-    .build();
-  const deleted = ClockifyLifecycleEvent.v1_5Builder()
-    .path("/lifecycle/deleted")
-    .onDeleted()
-    .build();
-  const webhook = ClockifyWebhook.v1_5Builder()
-    .onNewTimeEntry()
-    .path("/webhooks/time-entry")
-    .build();`
-    : "";
-  const extraRegistrations = all
-    ? `
+function lifecycleSource(builder) {
+  return `
+  const ephemeral = environment.ALLOW_EPHEMERAL_STORAGE === "true";
+  const installationStore = dependencies.installationStore ??
+    (ephemeral ? new InMemoryClockifyInstallationStore() : undefined);
+  const idempotencyStore = dependencies.idempotencyStore ??
+    (ephemeral ? new InMemoryClockifyIdempotencyLeaseStore(Date.now, {
+      completedTtlMs: 7 * 24 * 60 * 60 * 1000,
+      maxCompletedEntries: 10_000,
+    }) : undefined);
   addon.registerLifecycleEvent(
-    installed,
-    withClockifyInstalledLifecycleRequest(parser, async (_request, payload) => {
-      if (environment.ALLOW_EPHEMERAL_STORAGE !== "true") {
-        return { status: 503, body: "Configure a persistent encrypted installation store." };
-      }
-      await installations.save({ ...payload, installedAt: Date.now() });
-      return { status: 204 };
-    }),
-  );
-  addon.registerLifecycleEvent(
-    deleted,
-    withClockifyDeletedLifecycleRequest(parser, async (_request, payload) => {
-      if (environment.ALLOW_EPHEMERAL_STORAGE !== "true") {
-        return { status: 503, body: "Configure installation cleanup before enabling deletion." };
-      }
-      await installations.delete({
-        workspaceId: payload.workspaceId,
-        addonId: payload.addonId,
+    ClockifyLifecycleEvent.${builder}().path("/lifecycle/installed").onInstalled().build(),
+    withClockifyInstalledLifecycleRequest(parser, async (_request, payload, claims) => {
+      if (!installationStore) return { status: 503 };
+      await installationStore.save({
+        ...payload,
+        backendUrl: claims.backendUrl,
+        installedAt: Date.now(),
       });
       return { status: 204 };
     }),
   );
-  addon.registerWebhook(
+  addon.registerLifecycleEvent(
+    ClockifyLifecycleEvent.${builder}().path("/lifecycle/deleted").onDeleted().build(),
+    withClockifyDeletedLifecycleRequest(parser, async (_request, payload, claims) => {
+      if (!installationStore) return { status: 503 };
+      const { workspaceId, addonId } = payload;
+      await installationStore.delete({ workspaceId, addonId });
+      await dependencies.onDeleted?.(payload, claims);
+      return { status: 204 };
+    }),
+  );
+  const webhook = ClockifyWebhook.${builder}().onNewTimeEntry().path("/webhooks/time-entry").build();
+  addon.registerVerifiedWebhook(
     webhook,
-    withClockifyVerifiedWebhookRequest(
+    {
       parser,
-      {
-        expectedEventType: "NEW_TIME_ENTRY",
-        getExpectedWebhookAuthToken: async ({ workspaceId, addonId }) => {
-          if (environment.ALLOW_EPHEMERAL_STORAGE !== "true") return undefined;
-          const installation = await installations.load(workspaceId, addonId);
-          return installation?.webhooks?.find((entry) =>
-            normalizeClockifyWebhookPath(entry.path) === webhook.path,
-          )?.authToken;
-        },
-      },
-      async () => {
-        // TODO(prod): make webhook processing idempotent — Clockify can redeliver an
-        // event. Claim a lease keyed by a stable identifier from the payload (not the
-        // request) before doing work, with a durable ClockifyIdempotencyLeaseStore.
-        // InMemoryClockifyIdempotencyLeaseStore retains completed keys forever by
-        // default — replace it with a durable store, or bound it explicitly:
-        //   new InMemoryClockifyIdempotencyLeaseStore(Date.now, {
-        //     completedTtlMs: 7 * 24 * 60 * 60 * 1000,
-        //     maxCompletedEntries: 10_000,
-        //   })
-        //
-        //   const result = await runClockifyIdempotentWebhook(
-        //     leaseStore,
-        //     { key: stableEventKey, owner: crypto.randomUUID(), leaseMs: 30_000 },
-        //     () => handleBusinessLogic(request.body, claims),
-        //   );
-        //   if (result.status === "duplicate") return { status: 204 };
-        return {
-          status: environment.ALLOW_EPHEMERAL_STORAGE === "true" ? 204 : 503,
-          ...(environment.ALLOW_EPHEMERAL_STORAGE === "true"
-            ? {}
-            : { body: "Configure stored-token verification and background processing." }),
-        };
-      },
-    ),
-  );`
+      getExpectedWebhookAuthToken: installationStore
+        ? createClockifyInstallationWebhookTokenLookup(installationStore, webhook.path, { baseUrl: origin })
+        : () => undefined,
+    },
+    async (request, claims, { eventType }) => {
+      if (!idempotencyStore?.claimState || (!dependencies.onWebhook && !ephemeral)) return { status: 503 };
+      const body = request.body;
+      const id = body && typeof body === "object" && "id" in body ? body.id : undefined;
+      if (typeof id !== "string" || !id.trim()) return { status: 400 };
+      const key = JSON.stringify([claims.workspaceId, claims.addonId, eventType, id]);
+      const result = await runClockifyIdempotentWebhook(
+        idempotencyStore,
+        { key, leaseMs: 30_000, distinguishInProgress: true },
+        async () => (await dependencies.onWebhook?.(body, claims)) ?? { status: 204 },
+      );
+      if (result.status === "completed") return result.value;
+      return { status: result.duplicateReason === "completed" ? 204 : 503 };
+    },
+  );`;
+}
+
+function commonSource({ features, schemaVersion, key, name, plan }) {
+  const builder = builders.get(schemaVersion);
+  const all = features === "all";
+  const featureImports = all
+    ? `
+  ClockifyLifecycleEvent,
+  ClockifyWebhook,
+  InMemoryClockifyInstallationStore,
+  InMemoryClockifyIdempotencyLeaseStore,
+  createClockifyInstallationWebhookTokenLookup,
+  runClockifyIdempotentWebhook,
+  withClockifyInstalledLifecycleRequest,
+  withClockifyDeletedLifecycleRequest,
+  type AddonResponse,
+  type ClockifyAddonClaims,
+  type ClockifyDeletedLifecyclePayload,
+  type ClockifyInstallationStore,
+  type ClockifyIdempotencyLeaseStore,`
     : "";
-  const installationStore = all
-    ? "\n\nconst installations = new InMemoryClockifyInstallationStore();"
+  const featureDependencies = all
+    ? `
+  readonly installationStore?: ClockifyInstallationStore;
+  readonly idempotencyStore?: Required<ClockifyIdempotencyLeaseStore>;
+  readonly onWebhook?: (
+    payload: unknown,
+    claims: ClockifyAddonClaims,
+  ) => void | AddonResponse | Promise<void | AddonResponse>;
+  readonly onDeleted?: (payload: ClockifyDeletedLifecyclePayload, claims: ClockifyAddonClaims) => void | Promise<void>;`
     : "";
+  const health = `
+  addon.registerHealthEndpoint("/healthz", async () => {
+    if (!parentOrigin${all ? " || !installationStore || !idempotencyStore?.claimState || (!dependencies.onWebhook && !ephemeral)" : ""}) return false;
+    return dependencies.readinessCheck ? dependencies.readinessCheck() : true;
+  });`;
   return `import {
-${imports.map((name) => `  ${name},`).join("\n")}
-} from "@apet97/clockify-addon-sdk";${installationStore}
+  ClockifyAddon,
+  ClockifyComponent,
+  ClockifyManifest,
+  createClockifyComponentHtmlResponse,
+  createClockifySignatureParser,
+  escapeClockifyHtmlText,
+  finalizeClockifyAddon,
+  resolveClockifyPublicOrigin,
+  withClockifyVerifiedComponentRequest,
+  type ClockifySignatureParser,${featureImports}
+} from "@apet97/clockify-addon-sdk";
 
 export interface AddonEnvironment {
   readonly PUBLIC_BASE_URL?: string;
@@ -144,41 +175,45 @@ export interface AddonEnvironment {
   readonly ALLOW_EPHEMERAL_STORAGE?: string;
 }
 
-export function createAddon(environment: AddonEnvironment, requestUrl?: string) {
+export interface AddonDependencies {
+  readonly signatureParser?: ClockifySignatureParser;
+  readonly readinessCheck?: () => boolean | Promise<boolean>;${featureDependencies}
+}
+
+export function createAddon(
+  environment: AddonEnvironment,
+  dependenciesOrUrl: AddonDependencies | string = {},
+  requestUrl?: string,
+) {
+  const dependencies = typeof dependenciesOrUrl === "string" ? {} : dependenciesOrUrl;
+  const parentOrigin = environment.CLOCKIFY_PARENT_ORIGIN;
   const origin = resolveClockifyPublicOrigin({
     publicBaseUrl: environment.PUBLIC_BASE_URL,
-    requestUrl,
+    requestUrl: typeof dependenciesOrUrl === "string" ? dependenciesOrUrl : requestUrl,
     allowLocalRequestOrigin: environment.ALLOW_LOCAL_REQUEST_ORIGIN === "true",
   });
-  const component = ClockifyComponent.v1_5Builder()
-    .sidebar()
-    .allowEveryone()
-    .path("/component")
-    .label("Clockify Add-on")
-    .build();${extraDefinitions}
-
-  const manifest = ClockifyManifest.v1_5Builder()
-    .key("replace-with-your-unique-addon-key")
-    .name("Clockify Add-on")
+  const manifest = ClockifyManifest.${builder}()
+    .key(${JSON.stringify(key)})
+    .name(${JSON.stringify(name)})
     .baseUrl(origin)
-    .requireBasicPlan()
+    .minimalSubscriptionPlan(${JSON.stringify(plan)})
     .build();
-  const addon = createValidatedClockifyAddon(manifest);
-  const parser = createClockifySignatureParser(manifest.key);
+  const addon = new ClockifyAddon(manifest);
+  const parser = dependencies.signatureParser ?? createClockifySignatureParser(manifest.key);
   addon.registerComponent(
-    component,
-    withClockifyVerifiedComponentRequest(parser, async () => {
-      const parentOrigin = environment.CLOCKIFY_PARENT_ORIGIN;
-      if (!parentOrigin) {
-        return { status: 503, body: "CLOCKIFY_PARENT_ORIGIN is not configured." };
-      }
-      return createClockifyHtmlResponse(
-        "<!doctype html><html><body><main>Clockify add-on ready.</main></body></html>",
-        { frameAncestors: [parentOrigin] },
+    ClockifyComponent.${builder}().sidebar().allowEveryone().path("/component").label(manifest.name).build(),
+    withClockifyVerifiedComponentRequest(parser, (_request, claims) => {
+      if (!parentOrigin) return { status: 503, body: "CLOCKIFY_PARENT_ORIGIN is not configured." };
+      const theme = claims.theme?.toLowerCase() === "dark" ? "dark" : "light";
+      const language = claims.language?.toLowerCase() ?? "en";
+      const lang = ["en", "de", "es", "fr", "pt", "ja"].includes(language) ? language : "en";
+      return createClockifyComponentHtmlResponse(
+        \`<!doctype html><html lang="\${escapeClockifyHtmlText(lang)}" data-theme="\${escapeClockifyHtmlText(theme)}"><body><main>Clockify add-on ready.</main></body></html>\`,
+        { parentOrigin },
       );
     }),
-  );${extraRegistrations}
-
+  );${all ? lifecycleSource(builder) : ""}${health}
+  finalizeClockifyAddon(addon);
   return addon;
 }
 `;
@@ -186,9 +221,8 @@ export function createAddon(environment: AddonEnvironment, requestUrl?: string) 
 
 function nodeSource() {
   return `import { pathToFileURL } from "node:url";
-
 import { createNodeHttpAddonServer } from "@apet97/clockify-addon-sdk/adapters/node";
-import { createAddon, type AddonEnvironment } from "./addon.js";
+import { createAddon, type AddonDependencies, type AddonEnvironment } from "./addon.js";
 
 export interface NodeAddonEnvironment extends AddonEnvironment {
   readonly PORT?: string;
@@ -205,90 +239,122 @@ function parsePort(value: string | undefined): number {
   return port;
 }
 
-export function startNodeAddon(environment: NodeAddonEnvironment = process.env) {
+function loadOptionalEnvFile() {
+  try {
+    process.loadEnvFile?.();
+  } catch (error) {
+    if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) throw error;
+  }
+}
+
+export function startNodeAddon(
+  environment: NodeAddonEnvironment = process.env,
+  dependencies: AddonDependencies = {},
+) {
   const port = parsePort(environment.PORT);
-  const server = createNodeHttpAddonServer(createAddon(environment));
+  let draining = false;
+  const addon = createAddon(environment, {
+    ...dependencies,
+    readinessCheck: async () => !draining && (await dependencies.readinessCheck?.() ?? true) && !draining,
+  });
+  const server = createNodeHttpAddonServer(addon);
+  const shutdown = () => {
+    if (draining) return;
+    draining = true;
+    const deadline = setTimeout(() => server.closeAllConnections(), 10_000);
+    deadline.unref();
+    server.close(() => clearTimeout(deadline));
+  };
+  process.on("SIGTERM", shutdown);
+  process.on("SIGINT", shutdown);
+  server.once("close", () => {
+    process.off("SIGTERM", shutdown);
+    process.off("SIGINT", shutdown);
+  });
   return server.listen(port, () => {
     const address = server.address();
-    const listeningPort =
-      address && typeof address === "object" ? address.port : port;
+    const listeningPort = address && typeof address === "object" ? address.port : port;
     console.log(\`Clockify add-on listening on http://localhost:\${listeningPort}\`);
   });
 }
 
-const isDirectExecution =
-  process.argv[1] !== undefined && import.meta.url === pathToFileURL(process.argv[1]).href;
-
-if (isDirectExecution) {
-  process.loadEnvFile?.();
-  startNodeAddon(process.env);
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  loadOptionalEnvFile();
+  startNodeAddon();
 }
 `;
 }
 
 function workerSource() {
-  return `import { handleFetchRequest } from "@apet97/clockify-addon-sdk/adapters/fetch";
-import { createAddon, type AddonEnvironment } from "./addon.js";
+  return `import { resolveClockifyPublicOrigin } from "@apet97/clockify-addon-sdk";
+import { handleFetchRequest } from "@apet97/clockify-addon-sdk/adapters/fetch";
+import { createAddon, type AddonDependencies, type AddonEnvironment } from "./addon.js";
 
-export default {
-  fetch(request: Request, environment: AddonEnvironment): Promise<Response> {
-    return handleFetchRequest(createAddon(environment, request.url), request);
-  },
-};
+export function createWorker(dependencies: AddonDependencies = {}) {
+  let cached: { key: string; addon: ReturnType<typeof createAddon> } | undefined;
+  return {
+    fetch(request: Request, environment: AddonEnvironment): Promise<Response> {
+      const key = JSON.stringify([
+        resolveClockifyPublicOrigin({
+          publicBaseUrl: environment.PUBLIC_BASE_URL,
+          requestUrl: request.url,
+          allowLocalRequestOrigin: environment.ALLOW_LOCAL_REQUEST_ORIGIN === "true",
+        }),
+        environment.CLOCKIFY_PARENT_ORIGIN,
+        environment.ALLOW_LOCAL_REQUEST_ORIGIN,
+        environment.ALLOW_EPHEMERAL_STORAGE,
+      ]);
+      if (cached?.key !== key) {
+        cached = { key, addon: createAddon(environment, dependencies, request.url) };
+      }
+      return handleFetchRequest(cached.addon, request);
+    },
+  };
+}
+
+export default createWorker();
 `;
 }
 
-function projectReadme(runtime, features) {
-  const start =
-    runtime === "node"
-      ? "Run `npm start` to start the Node HTTP server."
-      : "Run `npm start`; the script invokes `wrangler dev src/index.ts`.";
-  const featureFlow =
-    features === "all"
-      ? `- Clockify sends \`INSTALLED\` to \`/lifecycle/installed\`.
-- Clockify sends \`NEW_TIME_ENTRY\` to \`/webhooks/time-entry\`.
-- Clockify sends \`DELETED\` to \`/lifecycle/deleted\`.`
-      : "Lifecycle and webhook routes were not generated for this minimal project.";
-  const productionStorage =
-    features === "all"
-      ? `- Replace the in-memory development store with a persistent encrypted installation store.
-- Back webhook processing with durable idempotency storage before handling \`NEW_TIME_ENTRY\` in production.`
-      : `- If you add lifecycle routes, use a persistent encrypted installation store for credentials.
-- If you add webhooks, add durable idempotency storage before processing them.`;
-
+function projectReadme(runtime, features, schemaVersion) {
+  const node = runtime === "node";
+  const all = features === "all";
   return `# Clockify Add-on
 
 ## Run locally
 
-1. Copy \`.env.example\` to \`.env\` and replace its example values.
-2. Install dependencies with \`npm install\`.
-3. ${start}
-4. Request \`GET /manifest\` at the local URL printed by the runtime.
+1. Install dependencies with \`npm install\`. Copy \`.env.example\` to \`${node ? ".env" : ".dev.vars"}\`.
+2. Open a public HTTPS tunnel with \`ngrok http ${node ? "8080" : "8787"}\` and set \`PUBLIC_BASE_URL\` to its origin.
+3. Set \`CLOCKIFY_PARENT_ORIGIN\` to the exact HTTPS origin of the Clockify web app embedding the component (typically \`https://developer.clockify.me\` in the developer workspace).${all ? " Set `ALLOW_EPHEMERAL_STORAGE=true` for a local install. Restarting the process or Worker isolate discards local installation records and leases." : ""}
+4. Run \`npm start\`${node ? "" : " (Wrangler runs `wrangler dev`)"} and open the public \`/manifest\` URL.
 
 ## Configure Clockify
 
-- Replace \`replace-with-your-unique-addon-key\` in \`src/addon.ts\` with the manifest key from your Clockify add-on configuration.
-- Set \`PUBLIC_BASE_URL\` to the public HTTPS origin that serves this project.
-- Set \`CLOCKIFY_PARENT_ORIGIN\` to the exact Clockify origin that embeds the component. Do not use a wildcard or include a path.
-- Keep \`ALLOW_LOCAL_REQUEST_ORIGIN\` limited to explicit canonical-loopback development.
-
-## Project layout
-
-- \`src/addon.ts\` builds the schema 1.5 manifest and registers the shared routes.
-- \`src/index.ts\` is the ${runtime === "node" ? "Node HTTP" : "Fetch/Worker"} runtime entry point.
-- \`.env.example\` lists the required origins and local-development switches.
+Choose a unique add-on key when generating this project (\`--key\`). If you kept the default \`replace-with-your-unique-addon-key\`, set the unique key in \`src/addon.ts\` before installation. Open **Test accounts** in the developer portal and sign in to the test workspace as an administrator. Under **Workspace settings → Add-ons**, paste the public HTTPS URL ending in \`/manifest\`, click **Install**, then open the new sidebar component.
 
 ## Request flow
 
-- \`GET /manifest\` serves the validated manifest.
-- \`/component\` verifies Clockify's signed component request before returning HTML.
-${featureFlow}
+- \`GET /manifest\` serves the validated schema ${schemaVersion} manifest.
+- \`/component\` verifies the signed component token before rendering embedded HTML.
+${
+  all
+    ? `- \`INSTALLED\` persists the installation credentials and signed Marketplace URL together.
+- \`NEW_TIME_ENTRY\` verifies the stored webhook token and claims a lease for the installation and time entry. A completed duplicate receives 204. A concurrent delivery receives 503.
+- \`DELETED\` removes the installation and invokes the optional cleanup hook.`
+    : "Lifecycle and webhook routes were not generated for this minimal project."
+}
 
 ## Before production
 
-- Serve the add-on over HTTPS and keep \`PUBLIC_BASE_URL\` and \`CLOCKIFY_PARENT_ORIGIN\` explicit.
-- Keep \`ALLOW_EPHEMERAL_STORAGE=false\`; the ephemeral path is for local development only.
-${productionStorage}
+- Terminate TLS at the public origin and set both origins in your hosting platform.
+- Request only the least-privilege scopes required by your features.
+- \`src/index.ts\` is the ${node ? "Node HTTP" : "Fetch/Worker"} runtime entry point.${
+    all
+      ? ` Pass dependencies to \`${node ? "startNodeAddon(environment, dependencies)" : "createWorker(dependencies)"}\` to configure a persistent encrypted installation store (\`installationStore\`), a durable lease store with \`claimState\` (\`idempotencyStore\`), and an \`onWebhook(payload, claims)\` handler. It must finish or durably enqueue work within the 30-second lease. Throw on failure so delivery can retry. Use \`onDeleted(payload, claims)\` for repeatable application cleanup.
+- Set \`ALLOW_EPHEMERAL_STORAGE=false\` in production.`
+      : ""
+  }
+${node ? "- Monitor `/healthz` and allow ten seconds for shutdown after SIGTERM or SIGINT." : ""}
 
 ## Learn more
 
@@ -297,104 +363,130 @@ ${productionStorage}
 `;
 }
 
-function tsconfig(runtime) {
-  return (
-    JSON.stringify(
-      {
-        compilerOptions: {
-          target: "ES2022",
-          module: "NodeNext",
-          moduleResolution: "NodeNext",
-          lib:
-            runtime === "worker"
-              ? ["ES2022", "DOM", "WebWorker"]
-              : ["ES2022", "DOM"],
-          types: runtime === "node" ? ["node"] : [],
-          strict: true,
-          noEmit: true,
-          skipLibCheck: true,
-        },
-        include: ["src/**/*.ts"],
-      },
-      null,
-      2,
-    ) + "\n"
-  );
-}
+async function writeProject(directory, files) {
+  await mkdir(dirname(directory), { recursive: true });
+  let createdRoot = false;
+  let createdSource = false;
+  const owned = [];
+  try {
+    try {
+      await mkdir(directory);
+      createdRoot = true;
+    } catch (error) {
+      if (error.code !== "EEXIST") throw error;
+      if ((await readdir(directory)).length)
+        throw new Error("Target directory must be empty.", { cause: error });
+    }
+    await mkdir(join(directory, "src"));
+    createdSource = true;
+    const results = await Promise.allSettled(
+      Object.entries(files).map(async ([name, content]) => {
+        const path = join(directory, name);
+        const handle = await open(path, "wx");
+        const file = { path, handle, identity: undefined };
+        owned.push(file);
+        file.identity = await handle.stat({ bigint: true });
+        await handle.writeFile(content);
+      }),
+    );
+    const writeFailure = results.find((result) => result.status === "rejected");
+    if (writeFailure) throw writeFailure.reason;
 
-/** Creates a Clockify add-on project without overwriting existing files. */
-function wranglerToml(name) {
-  return `name = "${name}"
-main = "src/index.ts"
-compatibility_date = "${WRANGLER_COMPATIBILITY_DATE}"
-`;
+    const closed = await Promise.allSettled(
+      owned.map(({ handle }) => handle.close()),
+    );
+    const closeFailure = closed.find((result) => result.status === "rejected");
+    if (closeFailure) throw closeFailure.reason;
+  } catch (error) {
+    const cleanup = await Promise.allSettled(
+      owned.map(async ({ path, handle, identity }) => {
+        try {
+          const original = identity ?? (await handle.stat({ bigint: true }));
+          const current = await lstat(path, { bigint: true });
+          if (current.dev === original.dev && current.ino === original.ino)
+            await unlink(path);
+        } finally {
+          await handle.close();
+        }
+      }),
+    );
+    for (const path of [
+      createdSource && join(directory, "src"),
+      createdRoot && directory,
+    ].filter(Boolean)) {
+      cleanup.push(...(await Promise.allSettled([rmdir(path)])));
+    }
+    const errors = cleanup.filter(
+      (result) =>
+        result.status === "rejected" &&
+        !["ENOENT", "ENOTEMPTY", "EEXIST"].includes(result.reason.code),
+    );
+    if (errors.length)
+      throw new AggregateError(
+        [error, ...errors.map((result) => result.reason)],
+        "Project creation and cleanup failed.",
+        { cause: error },
+      );
+    throw error;
+  }
 }
 
 export async function scaffoldClockifyAddon(options) {
   assertScaffoldOptions(options);
-  if (options.runtime !== "node" && options.runtime !== "worker")
-    throw new Error("runtime must be node or worker");
-  if (options.features !== "all" && options.features !== "minimal")
-    throw new Error("features must be all or minimal");
   const directory = resolve(options.directory);
-  try {
-    if ((await readdir(directory)).length > 0)
-      throw new Error("Target directory must be empty.");
-  } catch (error) {
-    if (error?.code !== "ENOENT") throw error;
-  }
-  await mkdir(resolve(directory, "src"), { recursive: true });
+  const {
+    runtime,
+    features,
+    schemaVersion = "1.5",
+    key = "replace-with-your-unique-addon-key",
+    name = "Clockify Add-on",
+    plan = "BASIC",
+  } = options;
   const sdkSpec = options.sdkSpec ?? "^1.3.1";
-  const manifest = {
+  const worker = runtime === "worker";
+  const pkg = {
     name: packageName(directory),
     version: "0.1.0",
     private: true,
     type: "module",
     scripts: {
       typecheck: "tsc --noEmit",
-      start:
-        options.runtime === "node"
-          ? "tsx src/index.ts"
-          : "wrangler dev src/index.ts",
+      start: worker ? "wrangler dev" : "tsx src/index.ts",
     },
     dependencies: { "@apet97/clockify-addon-sdk": sdkSpec },
     devDependencies: {
       typescript: "^6.0.3",
-      ...(options.runtime === "node"
-        ? { "@types/node": "^22.20.0", tsx: "^4.23.0" }
-        : { wrangler: "^4.0.0" }),
+      ...(worker
+        ? { wrangler: "^4.0.0" }
+        : { "@types/node": "^22.20.0", tsx: "^4.23.0" }),
     },
   };
-  await Promise.all([
-    writeFile(
-      resolve(directory, "package.json"),
-      JSON.stringify(manifest, null, 2) + "\n",
-    ),
-    writeFile(resolve(directory, "tsconfig.json"), tsconfig(options.runtime)),
-    writeFile(
-      resolve(directory, ".env.example"),
+  const tsconfig = {
+    compilerOptions: {
+      target: "ES2022",
+      module: "NodeNext",
+      moduleResolution: "NodeNext",
+      lib: ["ES2022", worker ? "WebWorker" : "DOM"],
+      types: worker ? [] : ["node"],
+      strict: true,
+      noEmit: true,
+      skipLibCheck: true,
+    },
+    include: ["src/**/*.ts"],
+  };
+  await writeProject(directory, {
+    "package.json": JSON.stringify(pkg, null, 2) + "\n",
+    "tsconfig.json": JSON.stringify(tsconfig, null, 2) + "\n",
+    ".env.example":
       "PUBLIC_BASE_URL=https://your-addon.example\nCLOCKIFY_PARENT_ORIGIN=https://app.clockify.me\nALLOW_LOCAL_REQUEST_ORIGIN=false\nALLOW_EPHEMERAL_STORAGE=false\n",
-    ),
-    writeFile(
-      resolve(directory, "src", "addon.ts"),
-      commonSource(options.features),
-    ),
-    writeFile(
-      resolve(directory, "src", "index.ts"),
-      options.runtime === "node" ? nodeSource() : workerSource(),
-    ),
-    writeFile(
-      resolve(directory, "README.md"),
-      projectReadme(options.runtime, options.features),
-    ),
-    ...(options.runtime === "worker"
-      ? [
-          writeFile(
-            resolve(directory, "wrangler.toml"),
-            wranglerToml(packageName(directory)),
-          ),
-        ]
-      : []),
-  ]);
+    ".gitignore":
+      ".env\n.env.*\n!.env.example\n.dev.vars\n.dev.vars.*\nnode_modules/\ndist/\n.wrangler/\n",
+    "src/addon.ts": commonSource({ features, schemaVersion, key, name, plan }),
+    "src/index.ts": worker ? workerSource() : nodeSource(),
+    "README.md": projectReadme(runtime, features, schemaVersion),
+    ...(worker && {
+      "wrangler.toml": `name = "${pkg.name.replaceAll("_", "-")}"\nmain = "src/index.ts"\ncompatibility_date = "${WRANGLER_COMPATIBILITY_DATE}"\n`,
+    }),
+  });
   return directory;
 }

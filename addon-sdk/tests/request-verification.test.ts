@@ -14,6 +14,7 @@ import {
   getClockifyHeaderValues,
   getClockifyQueryParam,
   isClockifyAdminRole,
+  isClockifyWorkspaceAdmin,
   isClockifyInstalledLifecyclePayload,
   resolveClockifyApiBaseUrl,
   resolveClockifyReportsBaseUrl,
@@ -148,12 +149,9 @@ describe("Marketplace request verification helpers", () => {
         ClockifyHeaders.SIGNATURE,
       ),
     ).toEqual(["BearerToken"]);
-    // A trailing comma no longer manufactures a spurious empty second value —
-    // this is a single real value, not an ambiguous header.
     expect(
       getClockifyHeaderValues({ [ClockifyHeaders.SIGNATURE]: "a," }, ClockifyHeaders.SIGNATURE),
     ).toEqual(["a"]);
-    // Two genuinely distinct values (with incidental whitespace) still surface as two.
     expect(
       getClockifyHeaderValues({ [ClockifyHeaders.SIGNATURE]: "a, , b" }, ClockifyHeaders.SIGNATURE),
     ).toEqual(["a", "b"]);
@@ -315,9 +313,6 @@ describe("Marketplace request verification helpers", () => {
   });
 
   it("rejects a duplicate signature comma-joined into one header value", async () => {
-    // Node and the Fetch Headers object both fold a client-repeated header into
-    // one "value1, value2" string rather than an array; a real signature must
-    // still be caught as ambiguous in that shape.
     const token = await validToken();
 
     await expect(
@@ -377,9 +372,6 @@ describe("Marketplace request verification helpers", () => {
       ),
     ).resolves.toEqual({ ok: false, reason: "webhook-token-mismatch" });
 
-    // An unsigned string that happens to equal the stored expected token must
-    // still fail as an invalid signature, not a token mismatch — the JWT is
-    // verified before the token is ever compared, closing the probing oracle.
     await expect(
       verifyClockifyWebhookRequest(
         parser(),
@@ -422,7 +414,6 @@ describe("Marketplace request verification helpers", () => {
       [ClockifyHeaders.WEBHOOK_EVENT_TYPE]: "EXPENSE_CREATED",
     });
 
-    // Equal-length mismatch: differs only in the last character.
     await expect(
       verifyClockifyWebhookRequest(parser(), webhookRequest, {
         expectedEventType: "EXPENSE_CREATED",
@@ -430,7 +421,6 @@ describe("Marketplace request verification helpers", () => {
       }),
     ).resolves.toEqual({ ok: false, reason: "webhook-token-mismatch" });
 
-    // Different-length mismatch: an unrelated, shorter stored token.
     await expect(
       verifyClockifyWebhookRequest(parser(), webhookRequest, {
         expectedEventType: "EXPENSE_CREATED",
@@ -440,14 +430,6 @@ describe("Marketplace request verification helpers", () => {
   });
 
   it("does not re-read the signature header after JWT verification for the token compare", async () => {
-    // request.headers is a plain object; middleware could hand the verifier
-    // one that mutates what it returns over time. verifyClockifyRequest reads
-    // the header once synchronously to capture it (T07's fix) and once more
-    // internally to verify the JWT — both happen before the JWT check's
-    // `await`, so both must see the real token. Any read beyond that would
-    // mean the token comparison re-read the header *after* the async JWT
-    // check, which is exactly the gap this fix closes — fail loudly if it
-    // regresses by returning a value that can never legitimately match.
     const token = await validToken();
     let reads = 0;
     const headers = new Proxy(
@@ -459,7 +441,7 @@ describe("Marketplace request verification helpers", () => {
         get(target, property, receiver) {
           if (property === ClockifyHeaders.SIGNATURE) {
             reads += 1;
-            return reads <= 2 ? token : "should-never-be-read-again";
+            return reads === 1 ? token : "should-never-be-read-again";
           }
           return Reflect.get(target, property, receiver);
         },
@@ -706,9 +688,6 @@ describe("Marketplace request verification helpers", () => {
   });
 
   it("accepts an INSTALLED payload's webhook token path as the full absolute URL Clockify documents", () => {
-    // MARKETPLACE_DOCS/03-lifecycle.md's own INSTALLED example shows
-    // webhooks[].path as a full URL ("https://example.com/webhook"), not a
-    // manifest-relative path — the guard must not assume the latter shape.
     const basePayload = {
       addonId: ADDON_ID,
       authToken: "installation-token",
@@ -784,8 +763,6 @@ describe("Marketplace request verification helpers", () => {
         backendUrl: "https://api.clockify.me/api",
       }),
     ).toBe("https://api.clockify.me/api/v1");
-    // A present-but-unparseable-or-policy-rejected apiUrl no longer shadows a
-    // valid backendUrl — it falls through instead of returning undefined.
     expect(
       resolveClockifyApiBaseUrl({
         apiUrl: "http://nonloopback.example/api",
@@ -804,7 +781,6 @@ describe("Marketplace request verification helpers", () => {
         backendUrl: "https://api.clockify.me/api",
       }),
     ).toBe("https://api.clockify.me/api/v1");
-    // With no usable backendUrl either, the result is still undefined.
     expect(resolveClockifyApiBaseUrl({ apiUrl: "http://nonloopback.example/api" })).toBeUndefined();
   });
 
@@ -1125,9 +1101,6 @@ describe("Marketplace request verification helpers", () => {
       { workspaceId: WORKSPACE_ID, addonId: ADDON_ID, eventType: "EXPENSE_CREATED" },
     ]);
     expect(handled).toBe(true);
-    // The lookup path must verify the JWT exactly once: the stored-token
-    // comparison reuses firstPass's already-verified claims and raw header
-    // value instead of re-running verifyClockifyWebhookRequest.
     expect(parseClaimsSpy).toHaveBeenCalledTimes(1);
 
     handled = false;
@@ -1196,9 +1169,6 @@ describe("Marketplace request verification helpers", () => {
   it("throws at wiring time for ambiguous fixed and lookup token configuration", async () => {
     const token = await validToken();
     let handled = false;
-    // These are configuration mistakes, not verification failures: they must
-    // surface immediately as a thrown error during setup, not as a silent
-    // per-request 401 that hides a broken webhook registration.
     expect(() =>
       withClockifyVerifiedWebhookRequest(
         parser(),
@@ -1532,4 +1502,56 @@ describe("verifier naming aliases (deprecated, additive)", () => {
   it("verifyWebhookToken is verifyClockifyWebhookRequest", () => {
     expect(verifyWebhookToken).toBe(verifyClockifyWebhookRequest);
   });
+});
+
+describe("webhook registration policy", () => {
+  it("rejects blank fixed tokens at startup for both handler interfaces", () => {
+    for (const token of ["", " \t"]) {
+      const options = { expectedEventType: "NEW_PROJECT", expectedWebhookAuthToken: token };
+      expect(() => withClockifyVerifiedWebhookRequest(parser(), options, () => ({}))).toThrow(
+        /nonblank/,
+      );
+      expect(() =>
+        withClockifyHandler(parser(), { kind: "webhook", ...options }, () => ({})),
+      ).toThrow(/nonblank/);
+    }
+  });
+  it("normalizes folded scalar and array headers identically and rejects role coercion", () => {
+    for (const raw of [" first, second,, ", [" first,", " second,, "]])
+      expect(getClockifyHeaderValues({ "X-Header": raw }, "x-header")).toEqual(["first", "second"]);
+    expect(isClockifyWorkspaceAdmin({ workspaceRole: " OWNER " })).toBe(true);
+    expect(isClockifyWorkspaceAdmin({ workspaceRole: ["ADMIN"] as unknown as string })).toBe(false);
+    expect(isClockifyAdminRole({ toString: () => "ADMIN" })).toBe(false);
+  });
+  it.each(["fixed", "lookup"])(
+    "snapshots the %s token policy and consumes each header once",
+    async (source) => {
+      const token = await validToken();
+      const event = "NEW_PROJECT";
+      const signature = vi.fn(() => token);
+      const eventHeader = vi.fn(() => event);
+      const headers = Object.defineProperties(
+        {},
+        {
+          [ClockifyHeaders.SIGNATURE]: { enumerable: true, get: signature },
+          [ClockifyHeaders.WEBHOOK_EVENT_TYPE]: { enumerable: true, get: eventHeader },
+        },
+      );
+      const lookup = vi.fn(() => token);
+      const policy =
+        source === "lookup"
+          ? { expectedEventType: event, getExpectedWebhookAuthToken: lookup }
+          : { expectedEventType: event, expectedWebhookAuthToken: token };
+      const handler = withClockifyVerifiedWebhookRequest(parser(), policy, () => ({ status: 202 }));
+      Object.assign(policy, {
+        expectedEventType: "CHANGED",
+        expectedWebhookAuthToken: "",
+        getExpectedWebhookAuthToken: () => undefined,
+      });
+      expect((await handler(request(headers))).status).toBe(202);
+      expect(signature).toHaveBeenCalledOnce();
+      expect(eventHeader).toHaveBeenCalledOnce();
+      expect(lookup).toHaveBeenCalledTimes(source === "lookup" ? 1 : 0);
+    },
+  );
 });

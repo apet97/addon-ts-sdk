@@ -44,9 +44,11 @@ The signature parser checks that:
 `ClockifySignatureParser.parseClaims()` does not require an `exp` claim by itself.
 `verifyClockifyComponentRequest()` defaults `requireExpiration` to `true`, so its normal request
 path rejects a missing expiration as well as an expired token — component tokens are interactive
-and short-lived. `verifyClockifyLifecycleRequest()` defaults `requireExpiration` to `false` because
-the lifecycle `authToken` (read from the `INSTALLED` payload) does not expire; pass
-`{ requireExpiration: true }` if a custom signer adds `exp` to lifecycle tokens. The webhook
+and short-lived. `verifyClockifyLifecycleRequest()` and `withClockifyInstalledLifecycleRequest()`
+default `requireExpiration` to `false` for the **lifecycle header JWT**. A supplied expired
+`exp` fails verification. Set `{ requireExpiration: true }` to reject a missing `exp` as well.
+The matched `INSTALLED` body's `authToken` is a separate credential for subsequent API calls.
+The webhook
 verifier requires nonblank signed installation context but does not add a missing-expiration
 requirement; an expired `exp`, if supplied, still fails signature parsing. Low-level callers can set
 `requireExpiration` on `verifyClockifyToken()`.
@@ -209,7 +211,7 @@ locations, or screenshots hosts. Read those URLs from the verified token claims,
 The first valid `apiUrl` wins. If `apiUrl` is missing or invalid, the resolver tries `backendUrl`.
 Trailing path slashes are trimmed, and `/v1` is appended only when missing. The resolvers accept
 absolute HTTPS URLs, plus HTTP only for
-URL-parser-canonical `localhost`, `127.0.0.1`, and `[::1]` loopback hosts. They return `undefined`
+canonical `localhost`, `127.0.0.1`, and `[::1]` loopback hosts. They return `undefined`
 for malformed or relative values, credentials, query strings, fragments, unsupported schemes, and
 non-loopback HTTP when no valid candidate remains. Use
 `resolveClockifyReportsBaseUrl({ reportsUrl })` for the reports claim; do not derive reports hosts
@@ -217,7 +219,6 @@ from the API host.
 
 Marketplace paths under `/addon/...` use a different base contract.
 `ClockifyAddonClient` requires that verified `backendUrl`; `apiUrl` is not an interchangeable
-Marketplace endpoint base. Retain the verified `backendUrl` separately alongside the SDK
-installation context, which stores `apiUrl`.
+Marketplace endpoint base. Retain the verified `backendUrl` separately from `apiUrl` in the same installation record and persist both in one write.
 `getClockifyEnvironmentContext()` also surfaces the `ptoUrl` claim alongside the hosts listed above
 when Clockify includes it.

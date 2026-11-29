@@ -2,6 +2,45 @@
 
 All notable changes to this SDK are recorded here.
 
+## Unreleased
+
+### Added
+
+- Manifest schema `1.5.1` (`ClockifyManifest.v1_5_1Builder()`, `generated.v1_5_1`), matching the
+  official Java SDK 1.5.8 and the live Clockify schema endpoint.
+- `validateClockifyMarketplaceRules()`, `normalizeClockifyManifestSchemaVersion()`, and the
+  standalone, tree-shakable `finalizeClockifyAddon()`.
+- `registerVerifiedComponent()`, `registerVerifiedLifecycle()`,
+  `registerVerifiedInstalledLifecycle()`, `registerVerifiedWebhook()`, and
+  `registerHealthEndpoint()` on `ClockifyAddon`.
+- `ClockifyInstallationRecord.backendUrl`, `createClockifyInstallationWebhookTokenLookup()`, and
+  `ClockifyAddonClient.fromInstallation()`.
+- `claimState()` with `acquired`, `in_progress`, and `completed` results, plus
+  `distinguishInProgress` for `runClockifyIdempotentWebhook()`.
+- `createClockifyComponentHtmlResponse()`, `escapeClockifyHtmlText()`, `CLOCKIFY_WINDOW_EVENTS`,
+  `createClockifyDateFormatter()`, `normalizeClockifyWebhookPath(path, { baseUrl })`, and
+  `signTestToken(..., { includeExpiration: false })`.
+- Creator options `--schema-version`, `--key`, `--name`, and `--plan`; generated projects accept
+  injected dependencies and include `.gitignore`, `/healthz`, and graceful shutdown.
+- The `repo/no-after-use-effect` lint rule across all four code areas.
+
+### Fixed
+
+- Encrypted saves snapshot their input before encoding, so webhook credentials cannot be persisted
+  in plaintext. Loads reject rows for another installation. New `v2` envelopes authenticate the
+  installation metadata, and legacy `v1` envelopes still decode.
+- Webhook leases snapshot their options and generate a unique owner per attempt. Durations must be
+  positive safe integers.
+- Client aborts and timeouts now cover SDK-owned body reads. Late responses are cancelled,
+  replayable bodies are snapshotted before the first attempt, and empty `updateSettings()`
+  responses succeed.
+- Unknown request paths no longer grow the router's cache. A registration that cannot update the
+  manifest leaves no route behind. Blank fixed webhook tokens are rejected at startup.
+- CSP exact-origin validation rejects wildcard hosts.
+- Generated Node projects start without a `.env` file. Worker names are valid Wrangler names, and
+  scaffolding never overwrites files that already exist.
+- Nine relative links in the packaged SDK docs now resolve.
+
 ## 1.3.1 - 2026-09-06
 
 - Node request-target parsing now accepts only origin-form paths (`/path`), rejecting empty,

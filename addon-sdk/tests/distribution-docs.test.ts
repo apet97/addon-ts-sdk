@@ -357,7 +357,10 @@ describe("published distribution docs", () => {
     const agents = agentsSource.split("\n").slice(4);
     const claude = claudeSource.split("\n").slice(4);
 
-    expect(agents).toEqual(claude);
+    if (claudeSource.trimStart().split(/\r?\n/, 1)[0].trim() !== "@AGENTS.md") {
+      expect(claudeSource.trimStart()).not.toMatch(/^@/);
+      expect(claude).toEqual(agents);
+    }
     for (const heading of [
       "## How an add-on works",
       "## Commands",

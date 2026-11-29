@@ -17,15 +17,16 @@ generation.
 
 ## What the SDK does
 
-`withClockifyInstalledLifecycleRequest()` verifies the lifecycle token, requires its expiration,
-checks the documented payload shape, and matches the payload `workspaceId` and `addonId` to the
-verified claims. Normal verification failures return `401 Unauthorized` before the application
-handler runs.
+`verifyClockifyLifecycleRequest()` and `withClockifyInstalledLifecycleRequest()` default
+`requireExpiration` to `false` for the header JWT. An expired supplied `exp` fails verification.
+Pass `{ requireExpiration: true }` to require its presence. Component verification requires
+expiration by default. The installed wrapper also matches the body’s workspace and add-on IDs
+to the signed claims before exposing the payload `authToken` for storage.
 
 `ClockifyInstallationContext` is the complete SDK storage shape:
 
 - `workspaceId`, `addonId`, `addonUserId`, and `asUser`
-- `apiUrl` and the installation `authToken`
+- payload `apiUrl`, installation `authToken`, and optional signed `backendUrl`
 - application-assigned `installedAt`
 - optional `webhooks`, including each path, `webhookType`, and `authToken`
 
@@ -34,6 +35,10 @@ nested webhook credential before delegating to a store. Reads decrypt an intact 
 `null` when encrypted data is corrupt — the same result as "no installation," because the caller
 must fail closed either way. Pass a third `onDecodeError` argument to observe corrupt-decode
 events for operational alerting; it does not change what `load()` returns.
+
+With the AES-GCM codec the wrapper writes `enc:v2` envelopes. Additional authenticated data
+binds each credential to the installation metadata and its field. Legacy `enc:v1` envelopes
+remain readable with their key. Re-save the decrypted record to upgrade it.
 
 To rotate the encryption key without a storage migration, wrap both keys with
 `createRotatingClockifyTokenCodec(newCodec, oldCodec)`: it encrypts every new write with the new
@@ -70,27 +75,32 @@ console.log(redactAddonRequest(request));
 
 ## Smallest correct path
 
-The generated installation handler follows this ordering:
+Commit the matched payload, including its `apiUrl`, and the signed `backendUrl` in one atomic
+write in your durable store. The wrapper encrypts the credentials before that write.
 
 ```typescript
-import {
-  ClockifyLifecycleEvent,
-  withClockifyInstalledLifecycleRequest,
-} from "@apet97/clockify-addon-sdk";
+const installationStore = wrapClockifyInstallationStoreWithEncryption(
+  durableStore,
+  codec,
+);
 
-const installed = ClockifyLifecycleEvent.v1_5Builder()
-  .path("/lifecycle/installed")
-  .onInstalled()
-  .build();
-
-addon.registerLifecycleEvent(
-  installed,
-  withClockifyInstalledLifecycleRequest(parser, async (_request, payload) => {
-    await installations.save({ ...payload, installedAt: Date.now() });
+addon.registerVerifiedInstalledLifecycle(
+  "/lifecycle/installed",
+  { parser },
+  async (_request, payload, claims) => {
+    await installationStore.save({
+      ...payload,
+      backendUrl: claims.backendUrl,
+      installedAt: Date.now(),
+    });
     return { status: 204 };
-  }),
+  },
 );
 ```
+
+For a later server-side job, load the decrypted record by both installation IDs. Once loaded,
+`ClockifyAddonClient.fromInstallation(record)` uses its token and signed Marketplace base.
+A record without `backendUrl` needs a verified URL for that installation before it can create a client.
 
 For deletion, inspect the store result:
 
@@ -103,8 +113,8 @@ For deletion, inspect the store result:
 
 - Missing, duplicate, invalid, expired, or context-mismatched lifecycle credentials return `401`.
 - The generated all-features scaffold returns `503` after successful verification when persistent
-  installation storage or deletion cleanup is not wired and the explicit local-only storage switch
-  is disabled.
+  installation storage is absent and the explicit local-only storage switch is disabled.
+  With a store, the deletion handler first deletes the record and then awaits optional `onDeleted` cleanup.
 - A rejected save or other handler exception is contained by the router as `500`; do not return
   `204` before durable persistence commits.
 - An encrypted record that cannot be decoded loads as `null`; treat it as unavailable and alert

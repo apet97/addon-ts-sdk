@@ -7,7 +7,7 @@ Clockify entity REST SDK.
 
 The SDK is published on npm and installs with `npm install @apet97/clockify-addon-sdk`. This page
 highlights the stable boundaries and commonly used symbols; the generated
-[public API snapshot](../public-api.snapshot.md) is the exhaustive declaration record.
+[public API snapshot](https://github.com/apet97/addon-ts-sdk/blob/main/addon-sdk/public-api.snapshot.md) is the exhaustive declaration record.
 
 ## Entry Points
 
@@ -31,11 +31,11 @@ highlights the stable boundaries and commonly used symbols; the generated
 - `ValidationException` and `IllegalArgumentException` mirror the Java SDK's registration errors.
 - `AddonErrorReporter` and `AddonOptions` let host apps observe handled router/adapter errors without
   changing the SDK's quiet default response policy.
-- Return a plain object or array from a handler's `body` to get an `application/json` response.
-  `isJsonBody` recognizes only `{}`-prototype objects and arrays; a class instance — `Map`, `Set`,
-  `Date`, `RegExp`, or your own class — is not JSON-serialized, since `JSON.stringify` silently
-  discards a `Map`'s or `Set`'s entries instead of erroring. Convert to a plain object first, e.g.
-  `Object.fromEntries(myMap)`.
+- `encodeAddonResponseBody(response, method?)` is the encoder shared by Node, Express, and Fetch.
+  It suppresses the body for HEAD and bodyless HTTP statuses.
+- `isJsonBody()` accepts plain objects, including null-prototype objects, arrays, and `Date`.
+  A valid date serializes to a JSON timestamp string. Unsupported top-level instances such as
+  `Map`, `Set`, or a custom class cause a serialization error. Convert a map with `Object.fromEntries(map)` before returning it.
 
 ## Manifest Builders and Models
 
@@ -43,7 +43,9 @@ highlights the stable boundaries and commonly used symbols; the generated
   `ClockifySetting`, `ClockifySettingsHeader`, `ClockifySettingsGroup`, `ClockifySettingsTab`, and
   `ClockifySettings` expose versioned builder factories such as `v1_5Builder()`.
 - Root model aliases default to schema 1.4 for Java parity. Version-specific types and enums remain
-  available under `generated.v1_2`, `generated.v1_3`, `generated.v1_4`, and `generated.v1_5`.
+  available under `generated.v1_2`, `generated.v1_3`, `generated.v1_4`, `generated.v1_5`,
+  `generated.v1_5_1`, and `generated.v1_6`. `ClockifyManifest.v1_5_1Builder()` supports
+  `TIME_OFF_REQUEST_STARTED`. The UI-blocks component location requires 1.6.
 - `ClockifyScope` and `ClockifyMinimalSubscriptionPlan` are root convenience enum objects for the
   default schema version.
 
@@ -109,6 +111,28 @@ const handleComponent = withClockifyHandler(
 );
 ```
 
+## Verified route registration
+
+Each verified registration takes a descriptor (or the installation path), options, and a handler.
+Pass `options.parser` to override the parser built from the manifest key.
+
+| Method                                                             | Request and handler policy                                                                                                                                                          |
+| ------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `addon.registerVerifiedComponent(component, options, handler)`     | GET with a verified component token. Optional `requiredRoles` matches the signed workspace role and returns 403 on a mismatch.                                                      |
+| `addon.registerVerifiedLifecycle(event, options, handler)`         | POST with a verified header and a matched payload. The descriptor type selects the installed, deleted, status-changed, or settings-updated handler.                                 |
+| `addon.registerVerifiedInstalledLifecycle(path, options, handler)` | Declares an `INSTALLED` event at the given path and passes the matched payload and claims to the handler.                                                                           |
+| `addon.registerVerifiedWebhook(webhook, options, handler)`         | POST with the descriptor's event. Supply exactly one of `expectedWebhookAuthToken`, `getExpectedWebhookAuthToken`, or `installationStore`. The store form uses the descriptor path. |
+
+`addon.registerHealthEndpoint(path?, check?)` binds a GET route, defaulting to `/healthz`.
+The default check succeeds. A synchronous or async check can return a boolean or
+`{ ok, details? }`. A successful check returns HTTP 200 with JSON status `ok`.
+A false or throwing check returns 503 with status `unavailable`. Keep details safe for public readers.
+
+The registration option types are `ClockifyVerifiedEndpointOptions`,
+`ClockifyVerifiedComponentRequestOptions`, and `ClockifyWebhookEndpointOptions`.
+`isClockifyWorkspaceAdmin(claims)` checks a verified `workspaceRole` for owner or admin,
+ignoring case and surrounding whitespace.
+
 ## Lifecycle Helpers
 
 - `ClockifyInstalledLifecyclePayload`, `ClockifyStatusChangedLifecyclePayload`,
@@ -147,7 +171,8 @@ const handleComponent = withClockifyHandler(
 
 - `generateTestKeys()` creates an RS256 key pair for tests.
 - `signTestToken(privateKey, addonKey, claims?, expiresIn?)` signs add-on JWTs that exercise the same
-  verification path as Clockify-signed requests.
+  verification path as Clockify-signed requests. The default lifetime is 30 minutes. Use
+  `signTestToken(privateKey, addonKey, claims, { includeExpiration: false })` to omit `exp`.
 - `createTestComponentRequest(token, overrides?)`, `createTestLifecycleRequest(token, payload, overrides?)`,
   and `createTestWebhookRequest(token, eventType, payload, overrides?)` build ready-to-verify
   `AddonRequest` values around a signed token, so a handler test does not hand-assemble headers and
@@ -160,6 +185,17 @@ const handleComponent = withClockifyHandler(
 - `validateClockifyManifest()` and `assertClockifyManifest()` use the embedded draft-04 schema named
   by `schemaVersion`. Validation dispatches to generated static validators for 1.2-1.6; it does
   not compile AJV schemas or generate code at request time, so the same path runs under Workers.
+- `normalizeClockifyManifestSchemaVersion(manifest, version)` returns a shallow copy with an
+  explicit supported schema version. A conflicting existing version throws.
+- `validateClockifyMarketplaceRules(manifest)` checks the named schema first, then the 20-webhook
+  and one-sidebar limits, tab contents, setting ID uniqueness, and setting values and choices.
+  Inspect `issues` on a failed result for the offending paths.
+- Call the standalone, tree-shakable `finalizeClockifyAddon(addon)` after registration and before
+  serving the manifest. It returns the validated manifest or throws
+  `ClockifyManifestValidationError` with the issues.
+- `createClockifyComponentHtmlResponse(html, { parentOrigin })` requires one or more exact
+  parent origins for CSP framing. Wildcard hosts are rejected. Use `escapeClockifyHtmlText(value)`
+  for dynamic text inserted into HTML.
 - `buildClockifySecurityHeaders()`, `createClockifyHtmlResponse()`, and
   `createClockifyJsonResponse()` supply no-store browser response defaults.
 - `resolveClockifyPublicOrigin()` requires configured HTTPS except for explicit localhost opt-in.
@@ -167,10 +203,21 @@ const handleComponent = withClockifyHandler(
   `wrapClockifyInstallationStoreWithEncryption()` cover encrypted credential persistence. Passing
   `installedAt` to `delete()` enables the generation guard; omitting it requests unconditional
   deletion. Clockify's documented `DELETED` payload does not itself provide that generation.
+- `ClockifyInstallationRecord.backendUrl` holds the optional signed Marketplace base. The
+  encryption wrapper supplies AES-GCM additional authenticated data (AAD) for each field in new
+  `enc:v2` envelopes. Legacy `enc:v1` values can be read and upgraded on the next save.
+- `createClockifyInstallationWebhookTokenLookup(store, path, options?)` loads by verified
+  workspace/add-on identity and selects the matching stored path. Supply `options.baseUrl`
+  when the deployment has a path prefix.
+- `InMemoryClockifyIdempotencyLeaseStore.claimState(key, owner, leaseMs)` returns `acquired`,
+  `in_progress`, or `completed` (the `ClockifyLeaseClaimState` union). The webhook runner generates a unique owner per attempt by
+  default. With `distinguishInProgress: true` and a store implementing `claimState`, a
+  duplicate result includes its `duplicateReason`.
 - `ClockifyIdempotencyLeaseStore` and `runClockifyIdempotentWebhook()` define owner-specific webhook
   processing.
 - `normalizeClockifyWebhookPath()` converts lifecycle-reported webhook paths and absolute HTTP(S)
-  URLs to one stable lookup key.
+  URLs to one stable lookup key. `normalizeClockifyWebhookPath(path, { baseUrl })` also strips a
+  matching deployment prefix on a path-segment boundary.
 - `ClockifyAddonRequestOptions` extends `RequestInit` with a `URLSearchParams` query value. The
   client encodes the query and does not forward the custom `query` field to `fetch`.
 - `ClockifyAddonClient` uses `X-Addon-Token`, encoded path segments and query parameters, caller
@@ -178,5 +225,12 @@ const handleComponent = withClockifyHandler(
   only after confirmed HTTP 429. It does not retry a body that it cannot replay. Its public
   operations are `exchangeUserToken()`, `getSettings()`, `updateSettings()`, and generic
   `request()`.
+- `ClockifyAddonClient.fromInstallation(record, options?)` takes the token and signed
+  `backendUrl` from the same decrypted record. A missing backend URL throws.
+  `getSettings()` defaults to `ClockifyStructuredSettingsResponse`. `updateSettings()`
+  returns parsed JSON for a nonempty success and `undefined` for an empty success, including 204.
+- `/ui` exports `CLOCKIFY_WINDOW_EVENTS`. Subscribing to `URL_CHANGED` receives a string body.
+  Other titles accept an `unknown` body. `createClockifyDateFormatter(locale, options?)`
+  returns a reusable `Intl.DateTimeFormat`.
 - `/ui` exports `createClockifyBridge()`, `isClockifyAdminRole()`, preference application, and
   locale-aware date formatting.

@@ -56,18 +56,25 @@ export type ClockifyLifecyclePayload =
   | ClockifySettingsUpdatedLifecyclePayload
   | ClockifyDeletedLifecyclePayload;
 
-/** Converts a lifecycle webhook path or absolute HTTP(S) URL to one stable path key. */
-export function normalizeClockifyWebhookPath(path: string): string {
-  let pathname = path;
-  if (/^https?:\/\//i.test(path)) {
-    try {
-      pathname = new URL(path).pathname;
-    } catch {
-      // Keep the original text when an HTTP(S) URL is malformed.
+export function normalizeClockifyWebhookPath(
+  path: string,
+  options: { readonly baseUrl?: string } = {},
+): string {
+  function pathname(value: string): string {
+    if (!/^https?:\/\/[^/\\?#\s]/i.test(value) || /[\\\s]/.test(value)) {
+      throw new TypeError("Expected an absolute HTTP(S) webhook URL.");
     }
+    return new URL(value).pathname;
   }
-  const collapsed = `/${pathname.replace(/^\/+/, "")}`.replace(/\/{2,}/g, "/");
-  return collapsed.length > 1 ? collapsed.replace(/\/+$/, "") : collapsed;
+  function collapse(value: string): string {
+    return `/${value}`.replace(/\/{2,}/g, "/").replace(/\/+$/, "") || "/";
+  }
+  const absolute = /^https?:|^[a-z][a-z\d+.-]*:\/\//i.test(path);
+  const normalized = collapse(absolute ? pathname(path) : path);
+  if (options.baseUrl === undefined) return normalized;
+  const prefix = collapse(pathname(options.baseUrl));
+  if (normalized === prefix) return "/";
+  return normalized.startsWith(`${prefix}/`) ? normalized.slice(prefix.length) : normalized;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

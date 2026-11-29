@@ -11,7 +11,7 @@ Marketplace-specific add-on transport. The application owns durable persistence,
 business logic, public-origin configuration, deployment, and operational policy.
 
 - For `INSTALLED`, verify the signed request and matched payload before storing its `authToken` and
-  `apiUrl`. Retain the verified signed `backendUrl` separately for `ClockifyAddonClient`.
+  `apiUrl`. Save the verified signed `backendUrl` in its own field in the same atomic installation write.
 - Treat the component `auth_token` as transient.
 - Verify the webhook event, the signed installation context, and the stored expected webhook token
   before handling a delivery.
@@ -23,19 +23,23 @@ business logic, public-origin configuration, deployment, and operational policy.
 
 Run commands from the repository root unless noted otherwise.
 
-| Command                                                          | Purpose                                                                                                                 |
-| ---------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
-| `npm ci`                                                         | Install the locked workspace dependencies.                                                                              |
-| `npm test -w @apet97/clockify-addon-sdk -- tests/<file>.test.ts` | Run a focused Vitest file while developing.                                                                             |
-| `npm run verify:fast`                                            | Type-check, check generated drift, replay local Clockify fixtures, build, and verify built imports.                     |
-| `npm run verify:docs`                                            | Check active documentation links, anchors, required navigation, paired agent contracts, and configured stale claims.    |
-| `npm run verify:generated`                                       | Check schema provenance and compare fresh temporary generation with committed output.                                   |
-| `npm run verify:scaffolds`                                       | Pack both packages and execute generated Node and real `workerd` Worker projects, plus Wrangler dry-runs.               |
-| `npm run ci:verify`                                              | Run the deterministic full local/CI gate, including docs, coverage, package, scaffold, and audit checks.                |
-| `npm run verify:schema-live`                                     | Manually compare vendored schemas with Clockify's live schema endpoint; this is intentionally outside deterministic CI. |
-| `npm run release:preflight`                                      | Confirm proposed workspace versions are absent from npm immediately before an authorized publish.                       |
-| `npm run release:verify`                                         | Run CI, live-schema, and publish dry-run checks only for new unpublished workspace versions.                            |
-| `npm run verify:registry`                                        | Verify both exact public artifacts from a disposable consumer after publication.                                        |
+| Command                                                          | Purpose                                                                                                                                |
+| ---------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| `npm ci`                                                         | Install the locked workspace dependencies.                                                                                             |
+| `npm test -w @apet97/clockify-addon-sdk -- tests/<file>.test.ts` | Run a focused Vitest file while developing.                                                                                            |
+| `npm run verify:fast`                                            | Type-check, check generated drift, replay local Clockify fixtures, build, and verify built imports.                                    |
+| `npm run verify:docs`                                            | Check active documentation links, anchors, required navigation, the canonical agent-instructions pointer, and configured stale claims. |
+| `npm run verify:generated`                                       | Check schema provenance and compare fresh temporary generation with committed output.                                                  |
+| `npm run verify:scaffolds`                                       | Pack both packages and execute generated Node and real `workerd` Worker projects, plus Wrangler dry-runs.                              |
+| `npm run ci:verify`                                              | Run the full local/CI gate, including docs, coverage, package, scaffold, and audit checks.                                             |
+| `npm run verify:schema-live`                                     | Manually compare vendored schemas with Clockify's live schema endpoint; this is intentionally outside the root CI gate.                |
+| `npm run release:preflight`                                      | Confirm proposed workspace versions are absent from npm immediately before an authorized publish.                                      |
+| `npm run release:verify`                                         | Run CI, live-schema, and publish dry-run checks only for new unpublished workspace versions.                                           |
+| `npm run verify:registry`                                        | Verify both exact public artifacts from a disposable consumer after publication.                                                       |
+
+The root lint and format checks cover `addon-sdk/`, `scripts/`, `create-clockify-addon/`, and
+`workers-compat/`. The `repo/no-after-use-effect` ESLint rule rejects references to
+`afterUseEffect`. Use the supported subscription APIs.
 
 Intentional public declaration changes require a build, an explicit
 `npm run verify:public-api -w @apet97/clockify-addon-sdk -- --update`, and review of the snapshot
@@ -44,6 +48,9 @@ diff. Intentional schema/model changes start from the vendored schema or generat
 
 ## Documentation ownership
 
+- `AGENTS.md` owns the repository instructions. `CLAUDE.md` imports them with `@AGENTS.md`
+  on its first line. Keep that pointer when updating the canonical instructions.
+
 - `docs/getting-started.md`, `docs/how-an-addon-works.md`, and `docs/guides/**` are the builder
   journey. Keep them task-oriented and application-facing.
 - `addon-sdk/README.md`, `addon-sdk/docs/**`, and `create-clockify-addon/README.md` are package and
@@ -51,7 +58,8 @@ diff. Intentional schema/model changes start from the vendored schema or generat
   `create-clockify-addon/src/index.mjs`.
 - `docs/maintainers/**` owns architecture, product boundaries, quality gates, publication records,
   live Marketplace evidence, migration, and Java-parity evidence. Exact published versions belong
-  only in `docs/maintainers/release-readiness.md`.
+  only in `docs/maintainers/release-readiness.md`. Keep the creator README’s tested default
+  SDK dependency range aligned with its template.
 - `MARKETPLACE_DOCS/**` is captured upstream material with provenance; numbered snapshots are not
   authored builder documentation.
 - `addon-sdk/src/clockify/generated/**` and `addon-sdk/public-api.snapshot.md` are generated evidence.
@@ -64,7 +72,7 @@ The canonical exclusion list (skipped directories, ignored locals, stale claims)
 authoritative if this prose and the gate ever disagree.
 
 Run `npm run verify:docs` after authored Markdown changes. Its active-document gate checks local
-links and anchors, the builder index, the shared agent body, and configured stale claims while
+links and anchors, the builder index, the `CLAUDE.md` pointer, and configured stale claims while
 respecting the upstream, generated, historical, and ignored-local boundaries above.
 
 ## Stable engineering rules
@@ -109,7 +117,7 @@ respecting the upstream, generated, historical, and ignored-local boundaries abo
   README; `bin/` is the CLI and `scripts/verify-scaffolds.mjs` owns packed scaffold proof.
 - `docs/` — builder and maintainer documentation; `MARKETPLACE_DOCS/` — captured upstream sources.
 - `scripts/` — repository documentation, release, registry, and Marketplace verification tools;
-  `.github/workflows/` owns deterministic CI and scheduled/manual live-schema checks.
+  `.github/workflows/` owns SDK and Workers CI and scheduled/manual live-schema checks.
 
 ## Delivery
 
@@ -140,4 +148,5 @@ respecting the upstream, generated, historical, and ignored-local boundaries abo
 
   Never force-push or amend a pushed commit. Never redirect this repository's history to a
   similarly named project.
+
 - This is an independent, unofficial project and is not affiliated with Clockify or CAKE.com.

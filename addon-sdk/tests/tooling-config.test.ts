@@ -9,7 +9,7 @@ describe("tooling configuration", () => {
   it("wires the coverage gate and uses Vitest 4 coverage fields", () => {
     const packageJson = JSON.parse(readFileSync(resolve(packageRoot, "package.json"), "utf8"));
     const rootPackageJson = JSON.parse(readFileSync(resolve(repoRoot, "package.json"), "utf8"));
-    const config = readFileSync(resolve(packageRoot, "vitest.config.ts"), "utf8");
+    const config = readFileSync(resolve(packageRoot, "vitest.config.mts"), "utf8");
 
     expect(packageJson.scripts["test:coverage"]).toBe("vitest run --coverage");
     expect(rootPackageJson.scripts["test:coverage"]).toBe(
@@ -50,14 +50,12 @@ describe("tooling configuration", () => {
     expect(rootPackageJson.scripts["ci:verify"]).toContain("npm run verify:docs");
     expect(marketplaceDocsIndex).toBeGreaterThanOrEqual(0);
     expect(ciVerifySteps[marketplaceDocsIndex + 1]).toBe("npm run verify:docs");
-    expect(rootPackageJson.scripts["lint:release-tools"]).toBe(
-      "npm exec -- eslint --config eslint.config.mjs scripts/*.mjs",
-    );
+    for (const area of ["scripts", "create-clockify-addon", "workers-compat"]) {
+      expect(rootPackageJson.scripts["lint:release-tools"]).toContain(area);
+      expect(rootPackageJson.scripts["format:release-tools:check"]).toContain(area);
+    }
     expect(rootPackageJson.scripts.lint).toBe(
       "npm run lint -w @apet97/clockify-addon-sdk && npm run lint:release-tools",
-    );
-    expect(rootPackageJson.scripts["format:release-tools:check"]).toBe(
-      "npm exec -- prettier scripts/*.mjs --check",
     );
     expect(rootPackageJson.scripts["format:check"]).toBe(
       "npm run format:check -w @apet97/clockify-addon-sdk && npm run format:release-tools:check",

@@ -39,7 +39,10 @@ body parsing and limits belong to the host application.
 
 `normalizeClockifyWebhookPath()` reduces an absolute HTTP(S) URL to its path, collapses repeated
 slashes, adds a missing leading slash, and removes a trailing slash. Use the helper when you store
-paths from `INSTALLED` and when you look them up. This keeps a live value such as
+paths from `INSTALLED` and when you look them up. With `normalizeClockifyWebhookPath(path, { baseUrl })`,
+a base ending in `/apps/time` strips that prefix from `/apps/time/webhooks/expense`, yielding
+`/webhooks/expense`. The helper matches whole path segments. The lower-level wrapper accepts
+`getExpectedWebhookAuthToken: createClockifyInstallationWebhookTokenLookup(store, path, { baseUrl })`. This keeps a live value such as
 `//webhooks/time-entry` equal to the registered `/webhooks/time-entry` path.
 
 `runClockifyIdempotentWebhook()` claims an owner-specific lease, returns `duplicate` without running
@@ -72,34 +75,39 @@ Clockify's retry window.
 
 ## Smallest correct path
 
-This stored-token lookup shape is reduced from the secure-server example:
+Use the descriptor to select the expected event and stored token path:
 
 ```typescript
-addon.registerWebhook(
+addon.registerVerifiedWebhook(
   webhook,
-  withClockifyVerifiedWebhookRequest(
-    parser,
-    {
-      expectedEventType: "EXPENSE_CREATED",
-      getExpectedWebhookAuthToken(input) {
-        return store.findWebhookAuthToken({
-          ...input,
-          path: normalizeClockifyWebhookPath("/webhooks/expense-created"),
-        });
+  { installationStore, baseUrl: manifest.baseUrl },
+  async (request, claims) => {
+    const result = await runClockifyIdempotentWebhook(
+      leases,
+      {
+        key: eventKey(claims, webhook.event, request.body),
+        leaseMs: 30_000,
+        distinguishInProgress: true,
       },
-    },
-    async (request, claims) => {
-      await handleExpenseCreated(request.body, claims);
-      return { status: 204 };
-    },
-  ),
+      async () => {
+        await enqueueDurably(request.body);
+        return { status: 204 };
+      },
+    );
+    if (result.status === "duplicate") {
+      return { status: result.duplicateReason === "completed" ? 204 : 503 };
+    }
+    return result.value;
+  },
 );
 ```
 
-Inside the verified handler, derive the stable key, then pass the durable lease store, that key, a
-unique owner, a lease duration, and the business callback to `runClockifyIdempotentWebhook`. Handle
-the returned `duplicate` state deliberately without running the callback again. Return the helper's
-completed value for the attempt that owned the lease.
+Here `eventKey` and `enqueueDurably` belong to the application. The runner generates a unique
+owner for each attempt when `owner` is omitted. `InMemoryClockifyIdempotencyLeaseStore.claimState()`
+returns `acquired`, `in_progress`, or `completed`. Implement the same atomic operation in the
+durable store and enable `distinguishInProgress` to receive the duplicate reason. The example
+acknowledges a completed duplicate and asks for retry while another attempt might still fail.
+A boolean-only store yields no duplicate reason, so the example also retries that case.
 
 ## Failure behavior
 

@@ -51,6 +51,40 @@ function forEachChild(node, callback) {
   }
 }
 
+function isStaticModuleReference(node) {
+  return (
+    node.type === "ImportDeclaration" ||
+    ((node.type === "ExportNamedDeclaration" ||
+      node.type === "ExportAllDeclaration") &&
+      node.source != null)
+  );
+}
+
+export function moduleSpecifiers(source) {
+  const tree = parse(source, { ecmaVersion: "latest", sourceType: "module" });
+  const specifiers = [];
+  function visit(node) {
+    if (!isNode(node)) return;
+    if (isStaticModuleReference(node) || node.type === "ImportExpression") {
+      const literal = node.source;
+      if (typeof literal.value === "string") specifiers.push(literal);
+      else if (
+        literal.type === "TemplateLiteral" &&
+        literal.expressions.length === 0
+      ) {
+        specifiers.push({
+          start: literal.start,
+          end: literal.end,
+          value: literal.quasis[0].value.cooked,
+        });
+      }
+    }
+    forEachChild(node, visit);
+  }
+  visit(tree);
+  return specifiers;
+}
+
 function createScope(parent, kind) {
   return { parent, kind, bindings: new Map() };
 }
@@ -130,6 +164,7 @@ function executableReferenceKind(node, scope, resolvingBindings = new Set()) {
       resolvingBindings.delete(binding);
       return kind;
     }
+    if (node.name === "require") return "require-call";
     if (node.name === "eval") return "eval-call";
     if (node.name === "Function") return "function-constructor";
     return undefined;
@@ -141,21 +176,13 @@ function executableReferenceKind(node, scope, resolvingBindings = new Set()) {
     findBinding(scope, "globalThis") === undefined
   ) {
     const memberName = staticMemberName(node);
+    if (memberName === "require") return "require-call";
     if (memberName === "eval") return "eval-call";
     if (memberName === "Function") return "function-constructor";
   }
   return undefined;
 }
 
-/**
- * Parse JavaScript and report executable constructs that must not appear in
- * generated validators or Worker bundles. Text inside comments and literals is
- * intentionally ignored because Acorn never exposes it as executable syntax.
- *
- * @param {string} source JavaScript module source.
- * @param {{ readonly forbidImports?: boolean }} [options] Inspection policy.
- * @returns {Array<{ readonly kind: string, readonly message: string, readonly line: number, readonly column: number }>}
- */
 export function inspectRuntimeJavaScript(source, options = {}) {
   const root = parse(source, {
     allowHashBang: true,
@@ -181,8 +208,6 @@ export function inspectRuntimeJavaScript(source, options = {}) {
     collectScopes(node.body, functionScope);
   };
 
-  // Collect every lexical binding before calls are classified, so aliases are
-  // independent of declaration traversal order and cannot leak across scopes.
   const collectScopes = (node, scope) => {
     if (!isNode(node)) return;
     scopeByNode.set(node, scope);
@@ -314,7 +339,7 @@ export function inspectRuntimeJavaScript(source, options = {}) {
     if (!isNode(node)) return;
     const scope = scopeByNode.get(node) ?? programScope;
 
-    if (node.type === "ImportDeclaration") {
+    if (isStaticModuleReference(node)) {
       inspectImport(node, "static-import");
     } else if (node.type === "ImportExpression") {
       inspectImport(node, "dynamic-import");
@@ -334,8 +359,7 @@ export function inspectRuntimeJavaScript(source, options = {}) {
       );
     } else if (
       node.type === "CallExpression" &&
-      node.callee.type === "Identifier" &&
-      node.callee.name === "require"
+      executableReferenceKind(node.callee, scope) === "require-call"
     ) {
       report(node, "require-call", "calls CommonJS require");
     }

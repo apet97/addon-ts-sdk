@@ -43,7 +43,6 @@ export type AddonErrorReporter = (error: unknown, context: AddonErrorContext) =>
 export interface AddonOptions {
     readonly onError?: AddonErrorReporter;
 }
-/** Returns a reporter-safe request projection with known Clockify credentials removed. */
 export declare function redactAddonRequest(request: AddonRequest): AddonRequest;
 export declare function reportAddonError(reporter: AddonErrorReporter | undefined, error: unknown, context: AddonErrorContext): void;
 export declare abstract class Addon<M> {
@@ -58,18 +57,13 @@ export declare abstract class Addon<M> {
     constructor(manifest: M, manifestPath?: string, options?: AddonOptions);
     getManifest(): M;
     registerHandler(path: string, method: string, handler: RequestHandler): void;
+    protected unbindRoute(method: string, path: string): void;
+    private updateAllowedMethods;
     getRegisteredRequests(): Array<{
         path: string;
         method: string;
     }>;
     use(middleware: AddonMiddleware): void;
-    /**
-     * The `Allow` header (on `204` for `OPTIONS` and `405`) lists synthetic
-     * methods: `HEAD` is synthesized for every registered `GET` route, and
-     * `OPTIONS` for every path. {@link getRegisteredRequests} reflects only
-     * explicitly registered handlers — `Allow` reflects this wider, synthetic
-     * view.
-     */
     handle(request: AddonRequest): Promise<AddonResponse>;
 }
 ```
@@ -96,6 +90,10 @@ export interface AddonResponse {
     readonly body?: string | Uint8Array | object | null;
 }
 export declare function isJsonBody(body: unknown): boolean;
+export declare function encodeAddonResponseBody(response: AddonResponse, method?: string): {
+    body: string | Uint8Array | null;
+    json: boolean;
+};
 ```
 
 ### shared/handler.d.ts
@@ -116,7 +114,6 @@ export declare class ValidationException extends Error {
 export declare class IllegalArgumentException extends Error {
     constructor(message: string);
 }
-/** True for the SDK's own registration/input-validation errors (bad wiring), never a runtime verification failure. */
 export declare function isAddonInputError(error: unknown): error is ValidationException | IllegalArgumentException;
 ```
 
@@ -144,65 +141,90 @@ export * as generated from "./generated/index.js";
 ### clockify/clockify-addon.d.ts
 
 ```ts
-import { Addon, AddonOptions } from "../shared/addon.js";
+import { Addon, type AddonOptions, type AddonErrorReporter } from "../shared/addon.js";
 import { RequestHandler } from "../shared/handler.js";
 import { ClockifyManifest, ClockifySchemaVersion } from "./clockify-manifest.js";
 import { ClockifyWebhook, ClockifyLifecycleEvent, ClockifyComponent } from "./clockify-models.js";
-/**
- * A Clockify add-on server.
- *
- * The manifest's schema version is INFERRED from the manifest object, so a manifest of any
- * supported version constructs without an explicit type parameter:
- *
- *   new ClockifyAddon(ClockifyManifest.v1_5Builder()....build())  // M inferred as the v1.5 manifest
- *
- * The `register*` methods are then typed against that same version.
- *
- * This constructor does NOT validate the manifest against the Clockify schema — the manifest
- * builders already enforce required fields at the type level, and a router built from a manifest
- * that a downstream tool intentionally serves unvalidated (a captured example, a hand-authored
- * fixture) must still start. Use {@link createValidatedClockifyAddon} instead when the manifest's
- * shape is not statically known (built at runtime from configuration, deserialized JSON) and you
- * want a schema violation to fail fast at startup rather than surface later as a rejected install.
- *
- * The default `M` (when constructed without an explicit manifest, which the type inference above
- * makes unnecessary in practice) is the 1.4 manifest shape, kept only for backward compatibility.
- * New code should let `M` infer from a real manifest, or parameterize explicitly with
- * `ClockifyManifest<"1.5">` / `ClockifyManifest<"1.6">`.
- */
+import type { ClockifySignatureParser } from "./clockify-signature-parser.js";
+import { type ClockifyInstallationStore } from "./clockify-installation-store.js";
+import type { ClockifyInstalledLifecycleRequestHandler, ClockifyVerifiedComponentRequestHandler, ClockifyVerifiedWebhookRequestHandler, ClockifyTokenVerificationOptions, ClockifyWebhookVerificationOptions, ClockifyWebhookAuthTokenLookup } from "./clockify-request-types.js";
+import type { ClockifyDeletedLifecyclePayload, ClockifyInstalledLifecyclePayload, ClockifyStatusChangedLifecyclePayload, ClockifySettingsUpdatedLifecyclePayload, ClockifyLifecycleMatchedClaims } from "./clockify-lifecycle.js";
+import type { AddonRequest } from "../shared/request.js";
+export interface ClockifyVerifiedEndpointOptions extends ClockifyTokenVerificationOptions {
+    readonly parser?: ClockifySignatureParser;
+}
+export interface ClockifyVerifiedComponentRequestOptions extends ClockifyVerifiedEndpointOptions {
+    readonly requiredRoles?: readonly string[];
+}
+export type ClockifyWebhookEndpointOptions = ClockifyVerifiedEndpointOptions & Omit<ClockifyWebhookVerificationOptions, "expectedEventType" | "expectedWebhookAuthToken"> & ({
+    expectedWebhookAuthToken: string;
+    getExpectedWebhookAuthToken?: never;
+    installationStore?: never;
+} | {
+    getExpectedWebhookAuthToken: ClockifyWebhookAuthTokenLookup;
+    expectedWebhookAuthToken?: never;
+    installationStore?: never;
+    onError?: AddonErrorReporter;
+} | {
+    installationStore: Pick<ClockifyInstallationStore, "load">;
+    expectedWebhookAuthToken?: never;
+    getExpectedWebhookAuthToken?: never;
+    baseUrl?: string;
+    onError?: AddonErrorReporter;
+});
+type LifecyclePayload = {
+    INSTALLED: ClockifyInstalledLifecyclePayload;
+    DELETED: ClockifyDeletedLifecyclePayload;
+    STATUS_CHANGED: ClockifyStatusChangedLifecyclePayload;
+    SETTINGS_UPDATED: ClockifySettingsUpdatedLifecyclePayload;
+};
+type LifecycleHandler<K extends keyof LifecyclePayload> = (request: AddonRequest, payload: LifecyclePayload[K], claims: ClockifyLifecycleMatchedClaims, context: {
+    claims: ClockifyLifecycleMatchedClaims;
+    payload: LifecyclePayload[K];
+}) => ReturnType<RequestHandler>;
+type HealthResult = boolean | {
+    ok: boolean;
+    details?: Record<string, unknown>;
+};
 export declare class ClockifyAddon<M extends {
     readonly schemaVersion: ClockifySchemaVersion;
 } = ClockifyManifest<"1.4">> extends Addon<M> {
-    constructor(manifest: M, manifestPath?: string, options?: AddonOptions);
+    private readonly descriptorBindings;
+    private registerManifestRoute;
     registerWebhook(webhook: ClockifyWebhook<M["schemaVersion"]>, handler: RequestHandler): void;
     registerLifecycleEvent(event: ClockifyLifecycleEvent<M["schemaVersion"]>, handler: RequestHandler): void;
     registerComponent(component: ClockifyComponent<M["schemaVersion"]>, handler: RequestHandler): void;
     registerCustomSettings(path: string, handler: RequestHandler): void;
+    private parser;
+    registerVerifiedComponent(component: ClockifyComponent<M["schemaVersion"]>, options: ClockifyVerifiedComponentRequestOptions, handler: ClockifyVerifiedComponentRequestHandler): void;
+    registerVerifiedLifecycle<K extends keyof LifecyclePayload>(event: ClockifyLifecycleEvent<M["schemaVersion"]> & {
+        readonly type: K;
+    }, options: ClockifyVerifiedEndpointOptions, handler: LifecycleHandler<K>): void;
+    registerVerifiedInstalledLifecycle(path: string, options: ClockifyVerifiedEndpointOptions, handler: ClockifyInstalledLifecycleRequestHandler): void;
+    registerVerifiedWebhook(webhook: ClockifyWebhook<M["schemaVersion"]>, options: ClockifyWebhookEndpointOptions, handler: ClockifyVerifiedWebhookRequestHandler): void;
+    registerHealthEndpoint(path?: string, check?: () => HealthResult | Promise<HealthResult>): void;
 }
-/** Validates a manifest before creating a Clockify add-on server runtime. */
+export declare function finalizeClockifyAddon<M extends ClockifyManifest<ClockifySchemaVersion>>(addon: ClockifyAddon<M>): M;
 export declare function createValidatedClockifyAddon<M extends {
     readonly schemaVersion: ClockifySchemaVersion;
 }>(manifest: M, manifestPath?: string, options?: AddonOptions): ClockifyAddon<M>;
+export {};
 ```
 
 ### clockify/clockify-manifest.d.ts
 
 ```ts
 import * as generated from "./generated/index.js";
-export type ClockifySchemaVersion = "1.2" | "1.3" | "1.4" | "1.5" | "1.6";
-export type ClockifyManifest<V extends ClockifySchemaVersion = "1.4"> = V extends "1.2" ? generated.v1_2.ClockifyManifest : V extends "1.3" ? generated.v1_3.ClockifyManifest : V extends "1.4" ? generated.v1_4.ClockifyManifest : V extends "1.5" ? generated.v1_5.ClockifyManifest : generated.v1_6.ClockifyManifest;
+export type ClockifyManifestSchemaVersion = "1.2" | "1.3" | "1.4" | "1.5" | "1.5.1" | "1.6";
+export type ClockifySchemaVersion = ClockifyManifestSchemaVersion;
+export type ClockifyManifest<V extends ClockifySchemaVersion = "1.4"> = V extends "1.2" ? generated.v1_2.ClockifyManifest : V extends "1.3" ? generated.v1_3.ClockifyManifest : V extends "1.4" ? generated.v1_4.ClockifyManifest : V extends "1.5" ? generated.v1_5.ClockifyManifest : V extends "1.5.1" ? generated.v1_5_1.ClockifyManifest : generated.v1_6.ClockifyManifest;
 export declare const ClockifyManifest: {
-    /**
-     * Canonical entry point: the current schema version's builder (currently
-     * 1.5). Schema 1.6 is also vendored and stable — it is additive over 1.5
-     * (see `addon-sdk/docs/manifest-builders.md`) — and available via
-     * {@link v1_6Builder} for a project that wants its newer fields.
-     */
     builder: typeof generated.v1_5.ClockifyManifest.builder;
     v1_2Builder: typeof generated.v1_2.ClockifyManifest.builder;
     v1_3Builder: typeof generated.v1_3.ClockifyManifest.builder;
     v1_4Builder: typeof generated.v1_4.ClockifyManifest.builder;
     v1_5Builder: typeof generated.v1_5.ClockifyManifest.builder;
+    v1_5_1Builder: typeof generated.v1_5_1.ClockifyManifest.builder;
     v1_6Builder: typeof generated.v1_6.ClockifyManifest.builder;
 };
 ```
@@ -250,6 +272,7 @@ export interface ClockifyAddonClaims {
     sub: string;
     exp?: number;
     backendUrl?: string;
+    apiUrl?: string;
     ptoUrl?: string;
     reportsUrl?: string;
     locationsUrl?: string;
@@ -265,7 +288,6 @@ export interface ClockifyAddonClaims {
 export declare class ClockifySignatureParser {
     private readonly addonKey;
     private readonly publicKey;
-    private resolvedKey;
     constructor(addonKey: string, publicKey: ClockifyPublicKeyInput);
     parseClaims(token: string): Promise<ClockifyAddonClaims>;
 }
@@ -276,25 +298,11 @@ export declare class ClockifySignatureParser {
 ```ts
 import type { ClockifyPublicKeyInput } from "./clockify-crypto-key.js";
 import { ClockifySignatureParser } from "./clockify-signature-parser.js";
-/**
- * SHA-256 fingerprint of the public key, computed over its DER/SPKI encoding
- * (not the PEM text). Pin against this when verifying the key out of band.
- */
 export declare const CLOCKIFY_PLATFORM_PUBLIC_KEY_SHA256 = "0cebc449014cf940ad0763e204b29b3a2263abfa1ccd298347c9bd2db2708b16";
-/**
- * Clockify's published RS256 platform public key for add-on JWT verification.
- * Fixed, non-secret SPKI PEM value, identical to the key published in the
- * Marketplace authentication docs. Override only for a non-production Clockify
- * environment that signs with a different key.
- */
 export declare const CLOCKIFY_PLATFORM_PUBLIC_KEY_PEM = "-----BEGIN PUBLIC KEY-----\nMIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAubktufFNO/op+E5WBWL6\n/Y9QRZGSGGCsV00FmPRl5A0mSfQu3yq2Yaq47IlN0zgFy9IUG8/JJfwiehsmbrKa\n49t/xSkpG1u9w1GUyY0g4eKDUwofHKAt3IPw0St4qsWLK9mO+koUo56CGQOEpTui\n5bMfmefVBBfShXTaZOtXPB349FdzSuYlU/5o3L12zVWMutNhiJCKyGfsuu2uXa9+\n6uQnZBw1wO3/QEci7i4TbC+ZXqW1rCcbogSMORqHAP6qSAcTFRmrjFAEsOWiUUhZ\nrLDg2QJ8VTDghFnUhYklNTJlGgfo80qEWe1NLIwvZj0h3bWRfrqZHsD/Yjh0duk6\nyQIDAQAB\n-----END PUBLIC KEY-----\n";
 export interface CreateClockifySignatureParserOptions {
     publicKey?: ClockifyPublicKeyInput;
 }
-/**
- * Creates a Clockify add-on JWT parser using the platform public key by default.
- * Pass a public key override only for a Clockify environment with a different signer.
- */
 export declare function createClockifySignatureParser(addonKey: string, options?: CreateClockifySignatureParserOptions): ClockifySignatureParser;
 ```
 
@@ -321,22 +329,6 @@ export declare function withClockifyStatusChangedLifecycleRequest(parser: Clocki
 export declare function withClockifySettingsUpdatedLifecycleRequest(parser: ClockifySignatureParser, handler: ClockifySettingsUpdatedLifecycleRequestHandler, options?: ClockifyTokenVerificationOptions): RequestHandler;
 export declare function withClockifyDeletedLifecycleRequest(parser: ClockifySignatureParser, handler: ClockifyDeletedLifecycleRequestHandler, options?: ClockifyTokenVerificationOptions): RequestHandler;
 export declare function withClockifyVerifiedWebhookRequest(parser: ClockifySignatureParser, options: ClockifyVerifiedWebhookRequestOptions, handler: ClockifyVerifiedWebhookRequestHandler): RequestHandler;
-/**
- * Unified alternative to the `withClockify*` wrappers above: always calls
- * `handler(request, context)`, regardless of which verification `kind` ran.
- * Additive only — every existing `withClockify*` export keeps its own arity
- * and signature; use this when a single normalized shape is more convenient
- * than matching each wrapper's specific handler arity.
- *
- * @example
- * ```ts
- * const handleComponent = withClockifyHandler(
- *   parser,
- *   { kind: "component" },
- *   (request, { claims }) => ({ status: 200, body: `hello ${claims.addonId}` }),
- * );
- * ```
- */
 export declare function withClockifyHandler<Kind extends ClockifyHandlerOptions["kind"]>(parser: ClockifySignatureParser, options: Extract<ClockifyHandlerOptions, {
     kind: Kind;
 }>, handler: ClockifyHandler<Kind>): RequestHandler;
@@ -356,11 +348,6 @@ export interface ClockifyRequestVerificationOptions {
     expectedEventType?: string;
     expectedWorkspaceId?: string;
     expectedAddonId?: string;
-    /**
-     * When `true`, a JWT without an `exp` claim fails with `missing-expiration`.
-     * Unset (the default) accepts a token with no `exp`, matching Clockify's
-     * lifecycle and webhook `authToken`s, which never expire.
-     */
     requireExpiration?: boolean;
 }
 export interface ClockifyWebhookVerificationOptions {
@@ -370,13 +357,6 @@ export interface ClockifyWebhookVerificationOptions {
     expectedWorkspaceId?: string;
     expectedAddonId?: string;
     expectedWebhookAuthToken: string;
-    /**
-     * When `true`, a webhook JWT without an `exp` claim fails with
-     * `missing-expiration`. Unset (the default) accepts a webhook `authToken`
-     * with no `exp`, matching the documented Clockify contract that it never
-     * expires. Set this only if your signer adds `exp` and you want it
-     * enforced.
-     */
     requireExpiration?: boolean;
 }
 export interface ClockifyTokenVerificationOptions {
@@ -451,12 +431,10 @@ export interface ClockifyWebhookAuthTokenLookupInput {
 export type ClockifyWebhookAuthTokenLookup = (input: ClockifyWebhookAuthTokenLookupInput) => string | undefined | Promise<string | undefined>;
 export type ClockifyVerifiedWebhookRequestOptions = (ClockifyWebhookVerificationOptions & {
     getExpectedWebhookAuthToken?: undefined;
-    /** Observes a misconfigured token lookup (e.g. an empty/missing stored token). */
     onError?: AddonErrorReporter;
 }) | (Omit<ClockifyWebhookVerificationOptions, "expectedWebhookAuthToken"> & {
     getExpectedWebhookAuthToken: ClockifyWebhookAuthTokenLookup;
     expectedWebhookAuthToken?: never;
-    /** Observes a misconfigured token lookup (e.g. an empty/missing stored token). */
     onError?: AddonErrorReporter;
 });
 export interface ClockifyVerifiedWebhookRequestContext {
@@ -484,14 +462,6 @@ export type ClockifyHandlerOptions = ({
 type ClockifyHandlerKind = ClockifyHandlerOptions["kind"];
 type ClockifyLifecyclePayloadHandlerKind = "installed" | "statusChanged" | "settingsUpdated" | "deleted";
 type ClockifyHandlerPayloadFor<Kind extends ClockifyLifecyclePayloadHandlerKind> = Kind extends "installed" ? ClockifyInstalledLifecyclePayload : Kind extends "statusChanged" ? ClockifyStatusChangedLifecyclePayload : Kind extends "settingsUpdated" ? ClockifySettingsUpdatedLifecyclePayload : ClockifyDeletedLifecyclePayload;
-/**
- * Normalized handler context for `withClockifyHandler`, parameterized on `Kind` so `claims` keeps
- * the same narrowing each underlying `withClockify*` wrapper already provides: a lifecycle-payload
- * kind gets required `workspaceId`/`addonId` via `ClockifyLifecycleMatchedClaims` and its exact
- * matched `payload` type; every other kind gets plain `ClockifyAddonClaims` and no `payload`.
- * `eventType` is required only for `"webhook"` (matching `ClockifyVerifiedWebhookRequestContext`);
- * `"verified"` carries it optionally, matching `ClockifyVerifiedRequestContext`.
- */
 export type ClockifyHandlerContext<Kind extends ClockifyHandlerKind = ClockifyHandlerKind> = Kind extends ClockifyLifecyclePayloadHandlerKind ? {
     claims: ClockifyLifecycleMatchedClaims;
     payload: ClockifyHandlerPayloadFor<Kind>;
@@ -514,9 +484,9 @@ export {};
 ```ts
 import type { AddonRequest } from "../shared/request.js";
 import { ClockifySignatureParser } from "./clockify-signature-parser.js";
-import { ClockifyRequestVerificationOptions, ClockifyRequestVerificationResult, ClockifyTokenVerificationOptions, ClockifyTokenVerificationResult, ClockifyWebhookVerificationOptions, ClockifyWebhookVerificationResult } from "./clockify-request-types.js";
+import { ClockifyRequestVerificationOptions, ClockifyRequestVerificationResult, ClockifyTokenVerificationOptions, ClockifyTokenVerificationResult, ClockifyVerifiedWebhookRequestOptions, ClockifyWebhookVerificationResult } from "./clockify-request-types.js";
 export declare function verifyClockifyRequest(parser: ClockifySignatureParser, request: AddonRequest, options?: ClockifyRequestVerificationOptions): Promise<ClockifyRequestVerificationResult>;
-export declare function verifyClockifyWebhookRequest(parser: ClockifySignatureParser, request: AddonRequest, options: ClockifyWebhookVerificationOptions): Promise<ClockifyWebhookVerificationResult>;
+export declare function verifyClockifyWebhookRequest(parser: ClockifySignatureParser, request: AddonRequest, options: ClockifyVerifiedWebhookRequestOptions): Promise<ClockifyWebhookVerificationResult>;
 export declare function verifyClockifyToken(parser: ClockifySignatureParser, token: string | undefined | null, options?: ClockifyTokenVerificationOptions): Promise<ClockifyTokenVerificationResult>;
 export declare function verifyClockifyComponentRequest(parser: ClockifySignatureParser, request: AddonRequest, options?: ClockifyTokenVerificationOptions): Promise<ClockifyTokenVerificationResult>;
 export declare function verifyClockifyLifecycleRequest(parser: ClockifySignatureParser, request: AddonRequest, options?: ClockifyTokenVerificationOptions): Promise<ClockifyTokenVerificationResult>;
@@ -559,6 +529,7 @@ export declare function getClockifyHeader(headers: AddonRequest["headers"], name
 export declare function getClockifyHeaderValues(headers: AddonRequest["headers"], name: string): string[];
 export declare function getClockifyQueryParam(query: AddonRequest["query"], name: string): string | undefined;
 export declare function isClockifyAdminRole(role: unknown): boolean;
+export declare function isClockifyWorkspaceAdmin(claims: Pick<ClockifyAddonClaims, "workspaceRole">): boolean;
 export declare function resolveClockifyApiBaseUrl(input: {
     apiUrl?: string;
     backendUrl?: string;
@@ -614,8 +585,9 @@ export interface ClockifyDeletedLifecyclePayload {
     asUser: string;
 }
 export type ClockifyLifecyclePayload = ClockifyInstalledLifecyclePayload | ClockifyStatusChangedLifecyclePayload | ClockifySettingsUpdatedLifecyclePayload | ClockifyDeletedLifecyclePayload;
-/** Converts a lifecycle webhook path or absolute HTTP(S) URL to one stable path key. */
-export declare function normalizeClockifyWebhookPath(path: string): string;
+export declare function normalizeClockifyWebhookPath(path: string, options?: {
+    readonly baseUrl?: string;
+}): string;
 export declare function isClockifyInstalledLifecyclePayload(value: unknown): value is ClockifyInstalledLifecyclePayload;
 export declare function isClockifyStatusChangedLifecyclePayload(value: unknown): value is ClockifyStatusChangedLifecyclePayload;
 export declare function isClockifySettingsUpdatedLifecyclePayload(value: unknown): value is ClockifySettingsUpdatedLifecyclePayload;
@@ -628,68 +600,76 @@ export declare function clockifyLifecyclePayloadMatchesClaims(payload: unknown, 
 ```ts
 import * as generated from "./generated/index.js";
 import { ClockifySchemaVersion } from "./clockify-manifest.js";
-export type ClockifyWebhook<V extends ClockifySchemaVersion = "1.4"> = V extends "1.2" ? generated.v1_2.ClockifyWebhook : V extends "1.3" ? generated.v1_3.ClockifyWebhook : V extends "1.4" ? generated.v1_4.ClockifyWebhook : V extends "1.5" ? generated.v1_5.ClockifyWebhook : generated.v1_6.ClockifyWebhook;
+export type ClockifyWebhook<V extends ClockifySchemaVersion = "1.4"> = V extends "1.2" ? generated.v1_2.ClockifyWebhook : V extends "1.3" ? generated.v1_3.ClockifyWebhook : V extends "1.4" ? generated.v1_4.ClockifyWebhook : V extends "1.5" ? generated.v1_5.ClockifyWebhook : V extends "1.5.1" ? generated.v1_5_1.ClockifyWebhook : generated.v1_6.ClockifyWebhook;
 export declare const ClockifyWebhook: {
     v1_2Builder: typeof generated.v1_2.ClockifyWebhook.builder;
     v1_3Builder: typeof generated.v1_3.ClockifyWebhook.builder;
     v1_4Builder: typeof generated.v1_4.ClockifyWebhook.builder;
     v1_5Builder: typeof generated.v1_5.ClockifyWebhook.builder;
+    v1_5_1Builder: typeof generated.v1_5_1.ClockifyWebhook.builder;
     v1_6Builder: typeof generated.v1_6.ClockifyWebhook.builder;
 };
-export type ClockifyLifecycleEvent<V extends ClockifySchemaVersion = "1.4"> = V extends "1.2" ? generated.v1_2.ClockifyLifecycleEvent : V extends "1.3" ? generated.v1_3.ClockifyLifecycleEvent : V extends "1.4" ? generated.v1_4.ClockifyLifecycleEvent : V extends "1.5" ? generated.v1_5.ClockifyLifecycleEvent : generated.v1_6.ClockifyLifecycleEvent;
+export type ClockifyLifecycleEvent<V extends ClockifySchemaVersion = "1.4"> = V extends "1.2" ? generated.v1_2.ClockifyLifecycleEvent : V extends "1.3" ? generated.v1_3.ClockifyLifecycleEvent : V extends "1.4" ? generated.v1_4.ClockifyLifecycleEvent : V extends "1.5" ? generated.v1_5.ClockifyLifecycleEvent : V extends "1.5.1" ? generated.v1_5_1.ClockifyLifecycleEvent : generated.v1_6.ClockifyLifecycleEvent;
 export declare const ClockifyLifecycleEvent: {
     v1_2Builder: typeof generated.v1_2.ClockifyLifecycleEvent.builder;
     v1_3Builder: typeof generated.v1_3.ClockifyLifecycleEvent.builder;
     v1_4Builder: typeof generated.v1_4.ClockifyLifecycleEvent.builder;
     v1_5Builder: typeof generated.v1_5.ClockifyLifecycleEvent.builder;
+    v1_5_1Builder: typeof generated.v1_5_1.ClockifyLifecycleEvent.builder;
     v1_6Builder: typeof generated.v1_6.ClockifyLifecycleEvent.builder;
 };
-export type ClockifyComponent<V extends ClockifySchemaVersion = "1.4"> = V extends "1.2" ? generated.v1_2.ClockifyComponent : V extends "1.3" ? generated.v1_3.ClockifyComponent : V extends "1.4" ? generated.v1_4.ClockifyComponent : V extends "1.5" ? generated.v1_5.ClockifyComponent : generated.v1_6.ClockifyComponent;
+export type ClockifyComponent<V extends ClockifySchemaVersion = "1.4"> = V extends "1.2" ? generated.v1_2.ClockifyComponent : V extends "1.3" ? generated.v1_3.ClockifyComponent : V extends "1.4" ? generated.v1_4.ClockifyComponent : V extends "1.5" ? generated.v1_5.ClockifyComponent : V extends "1.5.1" ? generated.v1_5_1.ClockifyComponent : generated.v1_6.ClockifyComponent;
 export declare const ClockifyComponent: {
     v1_2Builder: typeof generated.v1_2.ClockifyComponent.builder;
     v1_3Builder: typeof generated.v1_3.ClockifyComponent.builder;
     v1_4Builder: typeof generated.v1_4.ClockifyComponent.builder;
     v1_5Builder: typeof generated.v1_5.ClockifyComponent.builder;
+    v1_5_1Builder: typeof generated.v1_5_1.ClockifyComponent.builder;
     v1_6Builder: typeof generated.v1_6.ClockifyComponent.builder;
 };
-export type ClockifySetting<V extends ClockifySchemaVersion = "1.4"> = V extends "1.2" ? generated.v1_2.ClockifySetting : V extends "1.3" ? generated.v1_3.ClockifySetting : V extends "1.4" ? generated.v1_4.ClockifySetting : V extends "1.5" ? generated.v1_5.ClockifySetting : generated.v1_6.ClockifySetting;
+export type ClockifySetting<V extends ClockifySchemaVersion = "1.4"> = V extends "1.2" ? generated.v1_2.ClockifySetting : V extends "1.3" ? generated.v1_3.ClockifySetting : V extends "1.4" ? generated.v1_4.ClockifySetting : V extends "1.5" ? generated.v1_5.ClockifySetting : V extends "1.5.1" ? generated.v1_5_1.ClockifySetting : generated.v1_6.ClockifySetting;
 export declare const ClockifySetting: {
     v1_2Builder: typeof generated.v1_2.ClockifySetting.builder;
     v1_3Builder: typeof generated.v1_3.ClockifySetting.builder;
     v1_4Builder: typeof generated.v1_4.ClockifySetting.builder;
     v1_5Builder: typeof generated.v1_5.ClockifySetting.builder;
+    v1_5_1Builder: typeof generated.v1_5_1.ClockifySetting.builder;
     v1_6Builder: typeof generated.v1_6.ClockifySetting.builder;
 };
-export type ClockifySettingsHeader<V extends ClockifySchemaVersion = "1.4"> = V extends "1.2" ? generated.v1_2.ClockifySettingsHeader : V extends "1.3" ? generated.v1_3.ClockifySettingsHeader : V extends "1.4" ? generated.v1_4.ClockifySettingsHeader : V extends "1.5" ? generated.v1_5.ClockifySettingsHeader : generated.v1_6.ClockifySettingsHeader;
+export type ClockifySettingsHeader<V extends ClockifySchemaVersion = "1.4"> = V extends "1.2" ? generated.v1_2.ClockifySettingsHeader : V extends "1.3" ? generated.v1_3.ClockifySettingsHeader : V extends "1.4" ? generated.v1_4.ClockifySettingsHeader : V extends "1.5" ? generated.v1_5.ClockifySettingsHeader : V extends "1.5.1" ? generated.v1_5_1.ClockifySettingsHeader : generated.v1_6.ClockifySettingsHeader;
 export declare const ClockifySettingsHeader: {
     v1_2Builder: typeof generated.v1_2.ClockifySettingsHeader.builder;
     v1_3Builder: typeof generated.v1_3.ClockifySettingsHeader.builder;
     v1_4Builder: typeof generated.v1_4.ClockifySettingsHeader.builder;
     v1_5Builder: typeof generated.v1_5.ClockifySettingsHeader.builder;
+    v1_5_1Builder: typeof generated.v1_5_1.ClockifySettingsHeader.builder;
     v1_6Builder: typeof generated.v1_6.ClockifySettingsHeader.builder;
 };
-export type ClockifySettingsGroup<V extends ClockifySchemaVersion = "1.4"> = V extends "1.2" ? generated.v1_2.ClockifySettingsGroup : V extends "1.3" ? generated.v1_3.ClockifySettingsGroup : V extends "1.4" ? generated.v1_4.ClockifySettingsGroup : V extends "1.5" ? generated.v1_5.ClockifySettingsGroup : generated.v1_6.ClockifySettingsGroup;
+export type ClockifySettingsGroup<V extends ClockifySchemaVersion = "1.4"> = V extends "1.2" ? generated.v1_2.ClockifySettingsGroup : V extends "1.3" ? generated.v1_3.ClockifySettingsGroup : V extends "1.4" ? generated.v1_4.ClockifySettingsGroup : V extends "1.5" ? generated.v1_5.ClockifySettingsGroup : V extends "1.5.1" ? generated.v1_5_1.ClockifySettingsGroup : generated.v1_6.ClockifySettingsGroup;
 export declare const ClockifySettingsGroup: {
     v1_2Builder: typeof generated.v1_2.ClockifySettingsGroup.builder;
     v1_3Builder: typeof generated.v1_3.ClockifySettingsGroup.builder;
     v1_4Builder: typeof generated.v1_4.ClockifySettingsGroup.builder;
     v1_5Builder: typeof generated.v1_5.ClockifySettingsGroup.builder;
+    v1_5_1Builder: typeof generated.v1_5_1.ClockifySettingsGroup.builder;
     v1_6Builder: typeof generated.v1_6.ClockifySettingsGroup.builder;
 };
-export type ClockifySettingsTab<V extends ClockifySchemaVersion = "1.4"> = V extends "1.2" ? generated.v1_2.ClockifySettingsTab : V extends "1.3" ? generated.v1_3.ClockifySettingsTab : V extends "1.4" ? generated.v1_4.ClockifySettingsTab : V extends "1.5" ? generated.v1_5.ClockifySettingsTab : generated.v1_6.ClockifySettingsTab;
+export type ClockifySettingsTab<V extends ClockifySchemaVersion = "1.4"> = V extends "1.2" ? generated.v1_2.ClockifySettingsTab : V extends "1.3" ? generated.v1_3.ClockifySettingsTab : V extends "1.4" ? generated.v1_4.ClockifySettingsTab : V extends "1.5" ? generated.v1_5.ClockifySettingsTab : V extends "1.5.1" ? generated.v1_5_1.ClockifySettingsTab : generated.v1_6.ClockifySettingsTab;
 export declare const ClockifySettingsTab: {
     v1_2Builder: typeof generated.v1_2.ClockifySettingsTab.builder;
     v1_3Builder: typeof generated.v1_3.ClockifySettingsTab.builder;
     v1_4Builder: typeof generated.v1_4.ClockifySettingsTab.builder;
     v1_5Builder: typeof generated.v1_5.ClockifySettingsTab.builder;
+    v1_5_1Builder: typeof generated.v1_5_1.ClockifySettingsTab.builder;
     v1_6Builder: typeof generated.v1_6.ClockifySettingsTab.builder;
 };
-export type ClockifySettings<V extends ClockifySchemaVersion = "1.4"> = V extends "1.2" ? generated.v1_2.ClockifySettings : V extends "1.3" ? generated.v1_3.ClockifySettings : V extends "1.4" ? generated.v1_4.ClockifySettings : V extends "1.5" ? generated.v1_5.ClockifySettings : generated.v1_6.ClockifySettings;
+export type ClockifySettings<V extends ClockifySchemaVersion = "1.4"> = V extends "1.2" ? generated.v1_2.ClockifySettings : V extends "1.3" ? generated.v1_3.ClockifySettings : V extends "1.4" ? generated.v1_4.ClockifySettings : V extends "1.5" ? generated.v1_5.ClockifySettings : V extends "1.5.1" ? generated.v1_5_1.ClockifySettings : generated.v1_6.ClockifySettings;
 export declare const ClockifySettings: {
     v1_2Builder: typeof generated.v1_2.ClockifySettings.builder;
     v1_3Builder: typeof generated.v1_3.ClockifySettings.builder;
     v1_4Builder: typeof generated.v1_4.ClockifySettings.builder;
     v1_5Builder: typeof generated.v1_5.ClockifySettings.builder;
+    v1_5_1Builder: typeof generated.v1_5_1.ClockifySettings.builder;
     v1_6Builder: typeof generated.v1_6.ClockifySettings.builder;
 };
 export declare const ClockifyScope: {
@@ -755,7 +735,7 @@ export interface ClockifyValueSettingOptions<Value> extends ClockifyBaseSettingO
     readonly value: Value;
 }
 export interface ClockifyDropdownSettingOptions<Value> extends ClockifyValueSettingOptions<Value> {
-    readonly allowedValues: string[];
+    readonly allowedValues: readonly string[];
 }
 type ClockifyBaseSettingFields = Omit<ClockifySetting, "type" | "value" | "allowedValues">;
 export type ClockifyTypedSetting<Type extends ClockifySetting["type"], Value> = ClockifyBaseSettingFields & {
@@ -770,9 +750,9 @@ export type ClockifyNumberSettingOptions = ClockifyValueSettingOptions<number>;
 export type ClockifyCheckboxSettingOptions = ClockifyValueSettingOptions<boolean>;
 export type ClockifyLinkSettingOptions = ClockifyValueSettingOptions<string>;
 export type ClockifyDropdownSingleSettingOptions = ClockifyDropdownSettingOptions<string>;
-export type ClockifyDropdownMultipleSettingOptions = ClockifyDropdownSettingOptions<string[]>;
+export type ClockifyDropdownMultipleSettingOptions = ClockifyDropdownSettingOptions<readonly string[]>;
 export type ClockifyUserDropdownSingleSettingOptions = ClockifyValueSettingOptions<string>;
-export type ClockifyUserDropdownMultipleSettingOptions = ClockifyValueSettingOptions<string[]>;
+export type ClockifyUserDropdownMultipleSettingOptions = ClockifyValueSettingOptions<readonly string[]>;
 export declare function createClockifyTextSetting(input: ClockifyTextSettingOptions): ClockifyTypedSetting<"TXT", string>;
 export declare function createClockifyNumberSetting(input: ClockifyNumberSettingOptions): ClockifyTypedSetting<"NUMBER", number>;
 export declare function createClockifyCheckboxSetting(input: ClockifyCheckboxSettingOptions): ClockifyTypedSetting<"CHECKBOX", boolean>;
@@ -787,214 +767,166 @@ export {};
 ### clockify/clockify-manifest-validation.d.ts
 
 ```ts
-import type { ClockifyManifest, ClockifySchemaVersion } from "./clockify-manifest.js";
-/** A normalized manifest-validation issue suitable for logs and developer tooling. */
+import type { ClockifyManifest, ClockifyManifestSchemaVersion } from "./clockify-manifest.js";
 export interface ClockifyManifestValidationIssue {
     readonly instancePath: string;
     readonly schemaPath: string;
     readonly keyword: string;
     readonly message: string;
 }
-/** The non-throwing result returned by {@link validateClockifyManifest}. */
 export type ClockifyManifestValidationResult = {
     readonly ok: true;
-    readonly value: ClockifyManifest<ClockifySchemaVersion>;
+    readonly value: ClockifyManifest<ClockifyManifestSchemaVersion>;
 } | {
     readonly ok: false;
     readonly issues: readonly ClockifyManifestValidationIssue[];
 };
-/** Error thrown when a manifest does not satisfy its declared Clockify schema. */
 export declare class ClockifyManifestValidationError extends Error {
     readonly issues: readonly ClockifyManifestValidationIssue[];
     constructor(issues: readonly ClockifyManifestValidationIssue[]);
 }
-/** Validates an unknown value against the schema named by its `schemaVersion` field. */
+export declare function assertClockifyManifest(value: unknown): asserts value is ClockifyManifest<ClockifyManifestSchemaVersion>;
+export { assertClockifyManifest as assertValidClockifyManifest };
 export declare function validateClockifyManifest(value: unknown): ClockifyManifestValidationResult;
-/** Asserts that a value is a valid supported Clockify manifest. */
-export declare function assertClockifyManifest(value: unknown): asserts value is ClockifyManifest<ClockifySchemaVersion>;
+export declare function normalizeClockifyManifestSchemaVersion<T extends Record<string, unknown>>(manifest: T, schemaVersion: ClockifyManifestSchemaVersion): T & {
+    schemaVersion: ClockifyManifestSchemaVersion;
+};
+export declare function validateClockifyMarketplaceRules(manifest: unknown): ClockifyManifestValidationResult;
 ```
 
 ### clockify/clockify-security.d.ts
 
 ```ts
 import type { AddonResponse } from "../shared/response.js";
-/** Options for the SDK's browser-facing response security baseline. */
 export interface ClockifySecurityHeaderOptions {
-    /**
-     * CSP `frame-ancestors` values. Omitting this defaults to `["'none'"]` —
-     * deny all embedding, including Clockify's own iframe. Pass the exact
-     * verified Clockify parent origin (e.g. `[parentOrigin]`) to allow the
-     * component to actually load inside Clockify.
-     */
     readonly frameAncestors?: readonly string[];
     readonly contentSecurityPolicy?: Readonly<Record<string, readonly string[]>>;
 }
-/** Builds the secure default headers for Clockify iframe HTML and browser-facing JSON. */
 export declare function buildClockifySecurityHeaders(options?: ClockifySecurityHeaderOptions): Record<string, string>;
-/**
- * Creates a no-store HTML response with the SDK security baseline.
- *
- * @param options.frameAncestors Omit this and the response denies all embedding — the iframe
- * will NOT load in Clockify. Pass `[parentOrigin]` (the exact verified Clockify parent origin)
- * for a component response that Clockify actually embeds.
- */
 export declare function createClockifyHtmlResponse(body: string, options?: ClockifySecurityHeaderOptions & {
     readonly status?: number;
 }): AddonResponse;
-/** Creates a no-store JSON response with MIME-sniffing and referrer protections. */
 export declare function createClockifyJsonResponse(body: object | null, options?: {
     readonly status?: number;
 }): AddonResponse;
+export declare function createClockifyComponentHtmlResponse(html: string, options: Omit<ClockifySecurityHeaderOptions, "frameAncestors"> & {
+    readonly parentOrigin: string | readonly string[];
+    readonly status?: number;
+}): AddonResponse;
+export declare function escapeClockifyHtmlText(value: string): string;
 ```
 
 ### clockify/clockify-public-origin.d.ts
 
 ```ts
-/** Inputs accepted by the fail-closed public-origin resolver. */
 export interface ClockifyPublicOriginOptions {
     readonly publicBaseUrl?: string;
     readonly requestUrl?: string;
     readonly allowLocalRequestOrigin?: boolean;
 }
-/** Resolves the public origin used in manifests and browser security policies. */
 export declare function resolveClockifyPublicOrigin(options: ClockifyPublicOriginOptions): string;
 ```
 
 ### clockify/clockify-installation-store.d.ts
 
 ```ts
-import type { ClockifyLifecycleWebhookToken } from "./clockify-lifecycle.js";
+import { type ClockifyLifecycleWebhookToken } from "./clockify-lifecycle.js";
+import type { ClockifyWebhookAuthTokenLookup } from "./clockify-request-types.js";
 import type { ClockifyCryptoKey } from "./clockify-crypto-key.js";
-/** Web Crypto AES-GCM key accepted without requiring consumer DOM library declarations. */
 export type ClockifyAesGcmKey = Extract<ClockifyCryptoKey, {
     readonly algorithm: unknown;
     readonly usages: readonly string[];
 }>;
-/** Persisted server-side context for one Clockify add-on installation. */
 export interface ClockifyInstallationContext {
     readonly workspaceId: string;
     readonly addonId: string;
     readonly addonUserId: string;
     readonly asUser: string;
     readonly apiUrl: string;
+    readonly backendUrl?: string;
     readonly authToken: string;
     readonly installedAt: number;
     readonly webhooks?: readonly ClockifyLifecycleWebhookToken[];
 }
-/**
- * Input used to delete one installation. Supplying `installedAt` enables the generation guard;
- * omitting it requests unconditional deletion of the matching workspace/add-on record.
- */
+export type ClockifyInstallationRecord = ClockifyInstallationContext;
 export interface ClockifyInstallationDeleteInput {
     readonly workspaceId: string;
     readonly addonId: string;
     readonly installedAt?: number;
 }
-/** Result of an installation deletion attempt. */
 export type ClockifyInstallationDeleteResult = "deleted" | "missing" | "stale";
-/** Minimal persistence contract required by the lifecycle helpers. */
 export interface ClockifyInstallationStore {
     load(workspaceId: string, addonId: string): Promise<ClockifyInstallationContext | null>;
     save(context: ClockifyInstallationContext): Promise<void>;
     delete(input: ClockifyInstallationDeleteInput): Promise<ClockifyInstallationDeleteResult>;
 }
-/** In-memory installation store intended for tests and single-process development. */
 export declare class InMemoryClockifyInstallationStore implements ClockifyInstallationStore {
     private readonly records;
     load(workspaceId: string, addonId: string): Promise<ClockifyInstallationContext | null>;
     save(context: ClockifyInstallationContext): Promise<void>;
     delete(input: ClockifyInstallationDeleteInput): Promise<ClockifyInstallationDeleteResult>;
 }
-/** Reversible token codec used by encrypted installation-store wrappers. */
 export interface ClockifyTokenCodec {
-    encode(token: string): Promise<string>;
-    decode(encoded: string): Promise<string>;
+    encode(token: string, context?: string): Promise<string>;
+    decode(encoded: string, context?: string): Promise<string>;
 }
-/** Creates an AES-256-GCM token codec backed exclusively by Web Crypto. */
-export declare function createClockifyAesGcmTokenCodec(key: ClockifyAesGcmKey): ClockifyTokenCodec;
-/**
- * Composes two codecs to support key rotation without a storage migration.
- * Encodes only with `newCodec`; decodes by trying `newCodec` first, falling
- * back to `oldCodec` for a row encrypted before the rotation. Once every
- * stored row has been re-saved (and so re-encrypted with the new key), drop
- * `oldCodec` and use `newCodec` alone. See the public-key-rotation
- * deployment guide for the equivalent recipe applied to signature keys.
- */
-export declare function createRotatingClockifyTokenCodec(newCodec: ClockifyTokenCodec, oldCodec: ClockifyTokenCodec): ClockifyTokenCodec;
-/**
- * Wraps a store so installation and nested webhook credentials are encrypted at rest.
- *
- * A `load()` whose stored row fails to decode (wrong key, tampering, corruption) returns `null`,
- * the same result as "no installation" — the caller must fail closed either way.
- *
- * @param onDecodeError - Required in production. Called when a stored row fails to decrypt
- *   (wrong key or corrupted data). It does not change what `load()` returns — decode failures
- *   stay indistinguishable from "never installed" to the caller either way — but without it, a
- *   decode failure is silent, with no signal that storage is misconfigured or corrupted rather
- *   than simply unpopulated. Wire it to your logger or alerting.
- */
+export declare function createClockifyAesGcmTokenCodec(key: ClockifyAesGcmKey, { keyId }?: {
+    readonly keyId?: string;
+}): ClockifyTokenCodec;
+export declare function createRotatingClockifyTokenCodec(newCodec: ClockifyTokenCodec, oldCodec: ClockifyTokenCodec): ClockifyTokenCodec & {
+    migrate(encoded: string, context?: string): Promise<string>;
+};
+export { createRotatingClockifyTokenCodec as createClockifyRotatingTokenCodec };
+export declare function createClockifyInstallationWebhookTokenLookup(store: Pick<ClockifyInstallationStore, "load">, path: string, options?: {
+    readonly baseUrl?: string;
+}): ClockifyWebhookAuthTokenLookup;
 export declare function wrapClockifyInstallationStoreWithEncryption(store: ClockifyInstallationStore, codec: ClockifyTokenCodec, onDecodeError?: (error: unknown, workspaceId: string, addonId: string) => void): ClockifyInstallationStore;
 ```
 
 ### clockify/clockify-webhook-idempotency.d.ts
 
 ```ts
-/** Distributed-capable ownership contract for webhook-processing leases. */
+export type ClockifyLeaseClaimState = "acquired" | "in_progress" | "completed";
 export interface ClockifyIdempotencyLeaseStore {
     claim(key: string, owner: string, leaseMs: number): Promise<boolean>;
-    complete(key: string, owner: string): Promise<boolean>;
+    claimState?(key: string, owner: string, leaseMs: number): ClockifyLeaseClaimState | Promise<ClockifyLeaseClaimState>;
+    complete(key: string, owner: string, completedTtlMs?: number): Promise<boolean>;
     release(key: string, owner: string): Promise<boolean>;
 }
-/** Bounds for {@link InMemoryClockifyIdempotencyLeaseStore}'s completed-entry retention. */
 export interface ClockifyIdempotencyLeaseStoreOptions {
-    /**
-     * Caps how many completed entries are retained at once. Must be a nonnegative safe integer.
-     * Once exceeded, the oldest completed entry is evicted (FIFO). Unset keeps every completed
-     * entry (the default, unbounded).
-     */
     readonly maxCompletedEntries?: number;
-    /**
-     * Positive TTL, in milliseconds, for a completed entry. After it elapses, the key becomes
-     * claimable again. A webhook redelivered after the TTL is no longer deduplicated. Unset retains
-     * completed entries forever (the default).
-     */
     readonly completedTtlMs?: number;
 }
-/**
- * In-memory lease store for tests and single-process deployments. By
- * default, completed entries are retained forever (no TTL) so a replayed
- * webhook is always recognized as a duplicate; a long-lived process
- * therefore grows this map without bound. Pass `maxCompletedEntries` and/or
- * `completedTtlMs` to bound that growth, or use a durable store with a TTL
- * on completed entries for production.
- */
 export declare class InMemoryClockifyIdempotencyLeaseStore implements ClockifyIdempotencyLeaseStore {
     private readonly leases;
+    private readonly expirations;
     private readonly completedOrder;
     private readonly now;
     private readonly options;
     constructor(now?: () => number, options?: ClockifyIdempotencyLeaseStoreOptions);
-    /** Number of keys currently tracked (active leases plus retained completed entries). */
     size(): number;
+    private remove;
     private pruneExpired;
     claim(key: string, owner: string, leaseMs: number): Promise<boolean>;
-    complete(key: string, owner: string): Promise<boolean>;
+    claimState(key: string, owner: string, leaseMs: number): ClockifyLeaseClaimState;
+    complete(key: string, owner: string, completedTtlMs?: number | undefined): Promise<boolean>;
     release(key: string, owner: string): Promise<boolean>;
 }
-/** Inputs identifying one webhook-processing lease. */
 export interface ClockifyIdempotentWebhookOptions {
     readonly key: string;
-    readonly owner: string;
+    readonly owner?: string;
     readonly leaseMs: number;
+    readonly completedTtlMs?: number;
+    readonly distinguishInProgress?: boolean;
 }
-/** Result of an idempotent webhook execution attempt. */
 export type ClockifyIdempotentWebhookResult<T> = {
     readonly status: "duplicate";
+    readonly duplicateReason?: "in_progress" | "completed";
 } | {
     readonly status: "completed";
     readonly value: T;
+    readonly released?: boolean;
 };
-/** Runs webhook work once, releasing ownership after throws or server-error responses. */
 export declare function runClockifyIdempotentWebhook<T>(store: ClockifyIdempotencyLeaseStore, options: ClockifyIdempotentWebhookOptions, work: () => Promise<T>): Promise<ClockifyIdempotentWebhookResult<T>>;
 ```
 
@@ -1005,6 +937,7 @@ export * as v1_2 from "./v1_2.js";
 export * as v1_3 from "./v1_3.js";
 export * as v1_4 from "./v1_4.js";
 export * as v1_5 from "./v1_5.js";
+export * as v1_5_1 from "./v1_5_1.js";
 export * as v1_6 from "./v1_6.js";
 export { clockifyManifestSchemas } from "./manifest-schemas.js";
 ```
@@ -2997,6 +2930,538 @@ export declare namespace ClockifyManifest {
 export declare function ClockifyManifestBuilder(): ClockifyManifestBuilder_key;
 ```
 
+### clockify/generated/v1_5_1.d.ts
+
+```ts
+import { ClockifyResource } from "../clockify-resource.js";
+export declare const ClockifyScope: {
+    readonly CLIENT_READ: "CLIENT_READ";
+    readonly CLIENT_WRITE: "CLIENT_WRITE";
+    readonly PROJECT_READ: "PROJECT_READ";
+    readonly PROJECT_WRITE: "PROJECT_WRITE";
+    readonly TAG_READ: "TAG_READ";
+    readonly TAG_WRITE: "TAG_WRITE";
+    readonly TASK_READ: "TASK_READ";
+    readonly TASK_WRITE: "TASK_WRITE";
+    readonly TIME_ENTRY_READ: "TIME_ENTRY_READ";
+    readonly TIME_ENTRY_WRITE: "TIME_ENTRY_WRITE";
+    readonly EXPENSE_READ: "EXPENSE_READ";
+    readonly EXPENSE_WRITE: "EXPENSE_WRITE";
+    readonly INVOICE_READ: "INVOICE_READ";
+    readonly INVOICE_WRITE: "INVOICE_WRITE";
+    readonly USER_READ: "USER_READ";
+    readonly USER_WRITE: "USER_WRITE";
+    readonly GROUP_READ: "GROUP_READ";
+    readonly GROUP_WRITE: "GROUP_WRITE";
+    readonly WORKSPACE_READ: "WORKSPACE_READ";
+    readonly WORKSPACE_WRITE: "WORKSPACE_WRITE";
+    readonly CUSTOM_FIELDS_READ: "CUSTOM_FIELDS_READ";
+    readonly CUSTOM_FIELDS_WRITE: "CUSTOM_FIELDS_WRITE";
+    readonly APPROVAL_READ: "APPROVAL_READ";
+    readonly APPROVAL_WRITE: "APPROVAL_WRITE";
+    readonly SCHEDULING_READ: "SCHEDULING_READ";
+    readonly SCHEDULING_WRITE: "SCHEDULING_WRITE";
+    readonly REPORTS_READ: "REPORTS_READ";
+    readonly REPORTS_WRITE: "REPORTS_WRITE";
+    readonly TIME_OFF_READ: "TIME_OFF_READ";
+    readonly TIME_OFF_WRITE: "TIME_OFF_WRITE";
+};
+export type ClockifyScope = typeof ClockifyScope[keyof typeof ClockifyScope];
+export declare const ClockifyMinimalSubscriptionPlan: {
+    readonly FREE: "FREE";
+    readonly BASIC: "BASIC";
+    readonly STANDARD: "STANDARD";
+    readonly PRO: "PRO";
+    readonly ENTERPRISE: "ENTERPRISE";
+};
+export type ClockifyMinimalSubscriptionPlan = typeof ClockifyMinimalSubscriptionPlan[keyof typeof ClockifyMinimalSubscriptionPlan];
+export interface ClockifyWebhook extends ClockifyResource {
+    /** Clockify event that triggers webhook is sending to specified url. Url is constructed by concatenating addon 'baseUrl' and 'webhook.path'. */
+    readonly event: "APPROVAL_REQUEST_STATUS_UPDATED" | "ASSIGNMENT_CREATED" | "ASSIGNMENT_DELETED" | "ASSIGNMENT_PUBLISHED" | "ASSIGNMENT_UPDATED" | "BALANCE_UPDATED" | "BILLABLE_RATE_UPDATED" | "CLIENT_DELETED" | "CLIENT_UPDATED" | "COST_RATE_UPDATED" | "EXPENSE_CREATED" | "EXPENSE_DELETED" | "EXPENSE_RESTORED" | "EXPENSE_UPDATED" | "INVOICE_UPDATED" | "LIMITED_USERS_ADDED_TO_WORKSPACE" | "NEW_APPROVAL_REQUEST" | "NEW_CLIENT" | "NEW_INVOICE" | "NEW_PROJECT" | "NEW_TAG" | "NEW_TASK" | "NEW_TIME_ENTRY" | "NEW_TIMER_STARTED" | "PROJECT_DELETED" | "PROJECT_UPDATED" | "TAG_DELETED" | "TAG_UPDATED" | "TASK_DELETED" | "TASK_UPDATED" | "TIME_ENTRY_DELETED" | "TIME_ENTRY_RESTORED" | "TIME_ENTRY_SPLIT" | "TIME_ENTRY_UPDATED" | "TIME_OFF_REQUEST_APPROVED" | "TIME_OFF_REQUEST_REJECTED" | "TIME_OFF_REQUEST_STARTED" | "TIME_OFF_REQUEST_UPDATED" | "TIME_OFF_REQUEST_WITHDRAWN" | "TIME_OFF_REQUESTED" | "TIMER_STOPPED" | "USER_ACTIVATED_ON_WORKSPACE" | "USER_DEACTIVATED_ON_WORKSPACE" | "USER_DELETED_FROM_WORKSPACE" | "USER_EMAIL_CHANGED" | "USER_GROUP_CREATED" | "USER_GROUP_DELETED" | "USER_GROUP_UPDATED" | "USER_JOINED_WORKSPACE" | "USER_UPDATED" | "USERS_INVITED_TO_WORKSPACE";
+    /** Path to addon endpoint designated for receiving webhooks from Clockify side. Path is just part of url to which webhook will be sent. Full url is constructed by concatenating addon 'baseUrl' and path. */
+    readonly path: string;
+}
+/** Specialized webhook triggered on addon lifecycle event. */
+export interface ClockifyLifecycleEvent extends ClockifyResource {
+    /** Path to addon endpoint designated for receiving lifecycle hooks from Clockify side. Path is just part of url to which a lifecycle hook will be sent. Full url is constructed by concatenating addon 'baseUrl' and path. */
+    readonly path: string;
+    /** Specifies addon lifecycle event you want to be notified by Clockify. */
+    readonly type: "INSTALLED" | "DELETED" | "SETTINGS_UPDATED" | "STATUS_CHANGED";
+}
+/** UI element shown in Clockify web app. It serves as a placeholder for addon app i.e. addon app will be rendered inside Clockify component. */
+export interface ClockifyComponent extends ClockifyResource {
+    /** Specifies which kind of component will be rendered. If component is 'tab', it also comes with the name of Clockify page where 'tab' component will be rendered. */
+    readonly type: "sidebar" | "widget" | "timeoff.tab" | "schedule.tab" | "approvals.tab" | "reports.tab" | "activity.tab" | "team.tab" | "projects.tab" | "invoices.action";
+    /** If you want to define some component-specific options for component that holds your addon app, this is the place to define them. */
+    readonly options?: Record<string, unknown>;
+    /** Label of the component e.g. if component is 'tab', value of 'label' property will be shown in UI. Label is not required for WIDGET component type. */
+    readonly label: string;
+    /** Specifies who can access addon component. You can either choose to give access only to Clockify workspace admins, or everyone. */
+    readonly accessLevel: "ADMINS" | "EVERYONE";
+    /** Path to addon web app that will be rendered inside Clockify component. Path is part of the url from which component content will be served. Full url is constructed by concatenating addon 'baseUrl' and path. */
+    readonly path: string;
+    /** Path to addon hosted image which will serve as an icon for Clockify component. Path is part of the url from which the image will be served. Full url is constructed by concatenating addon 'baseUrl' and path. */
+    readonly iconPath?: string;
+    /** Defines rendered component width expressed in 'vw'. Applicable only to WIDGET components. */
+    readonly width?: number;
+    /** Defines rendered component height expressed in 'vw'. Applicable only to WIDGET components. */
+    readonly height?: number;
+}
+/** This is definition of Clockify addon setting. Each setting must have id, name, type and value. Value and type of setting must be compatible. */
+export interface ClockifySetting {
+    /** Setting unique identifier. */
+    readonly id: string;
+    /** Setting name. */
+    readonly name: string;
+    /** Brief description of setting. What is it used for, what does it affect, etc. */
+    readonly description?: string;
+    /** Text that is shown in UI form field if setting has no value. */
+    readonly placeholder?: string;
+    /** Specifies who can access addon settings. You can either choose to give access only to Clockify workspace admins, or everyone. */
+    readonly accessLevel: "ADMINS" | "EVERYONE";
+    /** Specifies setting value type. Each type is shown differently in UI and value must be compatible with a specified type e.g. if 'type' is TXT, 'value' must be 'string', if 'type' is DROPDOWN, 'value' must be 'array'. */
+    readonly type: "TXT" | "NUMBER" | "DROPDOWN_SINGLE" | "DROPDOWN_MULTIPLE" | "CHECKBOX" | "LINK" | "USER_DROPDOWN_SINGLE" | "USER_DROPDOWN_MULTIPLE";
+    /** Serves as key for setting that represents key-value pair e.g. if you have documentation addon which shows document corresponding to the Clockify page i.e. you need to match the Clockify page to the url of the document describing how to use that page. In that case, key would be 'Clockify page', and 'value' would be 'url of the document'. */
+    readonly key?: string;
+    /** Value of the setting. Value must be of type 'setting.type' e.g. For USER_DROPDOWN, value will be the user ID of the installer upon installation. */
+    readonly value: string | number | any[] | boolean;
+    /** Required if 'setting.type' is DROPDOWN_SINGLE or DROPDOWN_MULTIPLE. Specifies which options will be shown in dropdown. */
+    readonly allowedValues?: string[];
+    /** Toggles whether setting value is required or not. */
+    readonly required?: boolean;
+    /** Toggles whether setting value will be shown with 'Copy' button for easier copying. */
+    readonly copyable?: boolean;
+    /** Toggles whether setting value is read-only i.e. setting value cannot be updated. */
+    readonly readOnly?: boolean;
+}
+/** Setting banner that shows info about setting group or tab. It is shown as a blue banner before all settings contained in a given group. */
+export interface ClockifySettingsHeader {
+    /** Text shown in banner. */
+    readonly title: string;
+}
+/** Serves as another level of hierarchy when defining settings. Group can be part of tabs, and one tab can contain multiple groups. */
+export interface ClockifySettingsGroup {
+    /** Group identifier. */
+    readonly id: string;
+    /** Group title. Shown in UI. */
+    readonly title: string;
+    /** Brief description of the settings that given group contains. */
+    readonly description?: string;
+    /** Banner with info text shown before all settings that given group contains. */
+    readonly header?: ClockifySettingsHeader;
+    /** List of settings the group contains */
+    readonly settings: ClockifySetting[];
+}
+/** Serves as top level of hierarchy when defining settings. Tabs cannot be nested in other tabs or groups. */
+export interface ClockifySettingsTab {
+    /** Tab identifier. */
+    readonly id: string;
+    /** Tab name shown in UI. */
+    readonly name: string;
+    /** Banner with info text shown before all settings and groups contained in tab. */
+    readonly header?: ClockifySettingsHeader;
+    /** List of setting groups contained in tab. */
+    readonly groups?: ClockifySettingsGroup[];
+    /** List of settings contained in tab */
+    readonly settings?: ClockifySetting[];
+}
+/** Top level settings property. All settings grouped in tabs are defined here. */
+export interface ClockifySettings {
+    readonly tabs: ClockifySettingsTab[];
+}
+export interface ClockifyManifest {
+    readonly schemaVersion: "1.5.1";
+    /** Serves as addon identifier. All addons must have unique key. */
+    readonly key: string;
+    /** Addon name */
+    readonly name: string;
+    /** Base url on which addon app is hosted. This url with 'path' from the following entities is used when constructing urls for webhooks, components, lifecycle hooks, etc. */
+    readonly baseUrl: string;
+    /** Minimal Clockify's subscription plan that is required for addon. This plan is used when checking if user's current plan is at least equal to the plan required by addon. */
+    readonly minimalSubscriptionPlan: ClockifyMinimalSubscriptionPlan;
+    /** API scopes that addon is using. */
+    readonly scopes?: ClockifyScope[];
+    /** Brief description of given addon functionalities and purpose. */
+    readonly description?: string;
+    /** Path to addon icon. Path is part of the url where image icon is being hosted. Full url is constructed by concatenating addon 'baseUrl' and path. */
+    readonly iconPath?: string;
+    /** List of defined lifecycle hooks for given addon. */
+    readonly lifecycle?: ClockifyLifecycleEvent[];
+    /** List of defined webhooks for given addon. */
+    readonly webhooks?: ClockifyWebhook[];
+    /** List of defined components for given addon. */
+    readonly components?: ClockifyComponent[];
+    readonly settings?: string | ClockifySettings;
+}
+export interface ClockifyWebhookBuilder_event {
+    /** Clockify event that triggers webhook is sending to specified url. Url is constructed by concatenating addon 'baseUrl' and 'webhook.path'. */
+    event(value: "APPROVAL_REQUEST_STATUS_UPDATED" | "ASSIGNMENT_CREATED" | "ASSIGNMENT_DELETED" | "ASSIGNMENT_PUBLISHED" | "ASSIGNMENT_UPDATED" | "BALANCE_UPDATED" | "BILLABLE_RATE_UPDATED" | "CLIENT_DELETED" | "CLIENT_UPDATED" | "COST_RATE_UPDATED" | "EXPENSE_CREATED" | "EXPENSE_DELETED" | "EXPENSE_RESTORED" | "EXPENSE_UPDATED" | "INVOICE_UPDATED" | "LIMITED_USERS_ADDED_TO_WORKSPACE" | "NEW_APPROVAL_REQUEST" | "NEW_CLIENT" | "NEW_INVOICE" | "NEW_PROJECT" | "NEW_TAG" | "NEW_TASK" | "NEW_TIME_ENTRY" | "NEW_TIMER_STARTED" | "PROJECT_DELETED" | "PROJECT_UPDATED" | "TAG_DELETED" | "TAG_UPDATED" | "TASK_DELETED" | "TASK_UPDATED" | "TIME_ENTRY_DELETED" | "TIME_ENTRY_RESTORED" | "TIME_ENTRY_SPLIT" | "TIME_ENTRY_UPDATED" | "TIME_OFF_REQUEST_APPROVED" | "TIME_OFF_REQUEST_REJECTED" | "TIME_OFF_REQUEST_STARTED" | "TIME_OFF_REQUEST_UPDATED" | "TIME_OFF_REQUEST_WITHDRAWN" | "TIME_OFF_REQUESTED" | "TIMER_STOPPED" | "USER_ACTIVATED_ON_WORKSPACE" | "USER_DEACTIVATED_ON_WORKSPACE" | "USER_DELETED_FROM_WORKSPACE" | "USER_EMAIL_CHANGED" | "USER_GROUP_CREATED" | "USER_GROUP_DELETED" | "USER_GROUP_UPDATED" | "USER_JOINED_WORKSPACE" | "USER_UPDATED" | "USERS_INVITED_TO_WORKSPACE"): ClockifyWebhookBuilder_path;
+    /** Clockify event that triggers webhook is sending to specified url. Url is constructed by concatenating addon 'baseUrl' and 'webhook.path'. */
+    onApprovalRequestStatusUpdated(): ClockifyWebhookBuilder_path;
+    /** Clockify event that triggers webhook is sending to specified url. Url is constructed by concatenating addon 'baseUrl' and 'webhook.path'. */
+    onAssignmentCreated(): ClockifyWebhookBuilder_path;
+    /** Clockify event that triggers webhook is sending to specified url. Url is constructed by concatenating addon 'baseUrl' and 'webhook.path'. */
+    onAssignmentDeleted(): ClockifyWebhookBuilder_path;
+    /** Clockify event that triggers webhook is sending to specified url. Url is constructed by concatenating addon 'baseUrl' and 'webhook.path'. */
+    onAssignmentPublished(): ClockifyWebhookBuilder_path;
+    /** Clockify event that triggers webhook is sending to specified url. Url is constructed by concatenating addon 'baseUrl' and 'webhook.path'. */
+    onAssignmentUpdated(): ClockifyWebhookBuilder_path;
+    /** Clockify event that triggers webhook is sending to specified url. Url is constructed by concatenating addon 'baseUrl' and 'webhook.path'. */
+    onBalanceUpdated(): ClockifyWebhookBuilder_path;
+    /** Clockify event that triggers webhook is sending to specified url. Url is constructed by concatenating addon 'baseUrl' and 'webhook.path'. */
+    onBillableRateUpdated(): ClockifyWebhookBuilder_path;
+    /** Clockify event that triggers webhook is sending to specified url. Url is constructed by concatenating addon 'baseUrl' and 'webhook.path'. */
+    onClientDeleted(): ClockifyWebhookBuilder_path;
+    /** Clockify event that triggers webhook is sending to specified url. Url is constructed by concatenating addon 'baseUrl' and 'webhook.path'. */
+    onClientUpdated(): ClockifyWebhookBuilder_path;
+    /** Clockify event that triggers webhook is sending to specified url. Url is constructed by concatenating addon 'baseUrl' and 'webhook.path'. */
+    onCostRateUpdated(): ClockifyWebhookBuilder_path;
+    /** Clockify event that triggers webhook is sending to specified url. Url is constructed by concatenating addon 'baseUrl' and 'webhook.path'. */
+    onExpenseCreated(): ClockifyWebhookBuilder_path;
+    /** Clockify event that triggers webhook is sending to specified url. Url is constructed by concatenating addon 'baseUrl' and 'webhook.path'. */
+    onExpenseDeleted(): ClockifyWebhookBuilder_path;
+    /** Clockify event that triggers webhook is sending to specified url. Url is constructed by concatenating addon 'baseUrl' and 'webhook.path'. */
+    onExpenseRestored(): ClockifyWebhookBuilder_path;
+    /** Clockify event that triggers webhook is sending to specified url. Url is constructed by concatenating addon 'baseUrl' and 'webhook.path'. */
+    onExpenseUpdated(): ClockifyWebhookBuilder_path;
+    /** Clockify event that triggers webhook is sending to specified url. Url is constructed by concatenating addon 'baseUrl' and 'webhook.path'. */
+    onInvoiceUpdated(): ClockifyWebhookBuilder_path;
+    /** Clockify event that triggers webhook is sending to specified url. Url is constructed by concatenating addon 'baseUrl' and 'webhook.path'. */
+    onLimitedUsersAddedToWorkspace(): ClockifyWebhookBuilder_path;
+    /** Clockify event that triggers webhook is sending to specified url. Url is constructed by concatenating addon 'baseUrl' and 'webhook.path'. */
+    onNewApprovalRequest(): ClockifyWebhookBuilder_path;
+    /** Clockify event that triggers webhook is sending to specified url. Url is constructed by concatenating addon 'baseUrl' and 'webhook.path'. */
+    onNewClient(): ClockifyWebhookBuilder_path;
+    /** Clockify event that triggers webhook is sending to specified url. Url is constructed by concatenating addon 'baseUrl' and 'webhook.path'. */
+    onNewInvoice(): ClockifyWebhookBuilder_path;
+    /** Clockify event that triggers webhook is sending to specified url. Url is constructed by concatenating addon 'baseUrl' and 'webhook.path'. */
+    onNewProject(): ClockifyWebhookBuilder_path;
+    /** Clockify event that triggers webhook is sending to specified url. Url is constructed by concatenating addon 'baseUrl' and 'webhook.path'. */
+    onNewTag(): ClockifyWebhookBuilder_path;
+    /** Clockify event that triggers webhook is sending to specified url. Url is constructed by concatenating addon 'baseUrl' and 'webhook.path'. */
+    onNewTask(): ClockifyWebhookBuilder_path;
+    /** Clockify event that triggers webhook is sending to specified url. Url is constructed by concatenating addon 'baseUrl' and 'webhook.path'. */
+    onNewTimeEntry(): ClockifyWebhookBuilder_path;
+    /** Clockify event that triggers webhook is sending to specified url. Url is constructed by concatenating addon 'baseUrl' and 'webhook.path'. */
+    onNewTimerStarted(): ClockifyWebhookBuilder_path;
+    /** Clockify event that triggers webhook is sending to specified url. Url is constructed by concatenating addon 'baseUrl' and 'webhook.path'. */
+    onProjectDeleted(): ClockifyWebhookBuilder_path;
+    /** Clockify event that triggers webhook is sending to specified url. Url is constructed by concatenating addon 'baseUrl' and 'webhook.path'. */
+    onProjectUpdated(): ClockifyWebhookBuilder_path;
+    /** Clockify event that triggers webhook is sending to specified url. Url is constructed by concatenating addon 'baseUrl' and 'webhook.path'. */
+    onTagDeleted(): ClockifyWebhookBuilder_path;
+    /** Clockify event that triggers webhook is sending to specified url. Url is constructed by concatenating addon 'baseUrl' and 'webhook.path'. */
+    onTagUpdated(): ClockifyWebhookBuilder_path;
+    /** Clockify event that triggers webhook is sending to specified url. Url is constructed by concatenating addon 'baseUrl' and 'webhook.path'. */
+    onTaskDeleted(): ClockifyWebhookBuilder_path;
+    /** Clockify event that triggers webhook is sending to specified url. Url is constructed by concatenating addon 'baseUrl' and 'webhook.path'. */
+    onTaskUpdated(): ClockifyWebhookBuilder_path;
+    /** Clockify event that triggers webhook is sending to specified url. Url is constructed by concatenating addon 'baseUrl' and 'webhook.path'. */
+    onTimeEntryDeleted(): ClockifyWebhookBuilder_path;
+    /** Clockify event that triggers webhook is sending to specified url. Url is constructed by concatenating addon 'baseUrl' and 'webhook.path'. */
+    onTimeEntryRestored(): ClockifyWebhookBuilder_path;
+    /** Clockify event that triggers webhook is sending to specified url. Url is constructed by concatenating addon 'baseUrl' and 'webhook.path'. */
+    onTimeEntrySplit(): ClockifyWebhookBuilder_path;
+    /** Clockify event that triggers webhook is sending to specified url. Url is constructed by concatenating addon 'baseUrl' and 'webhook.path'. */
+    onTimeEntryUpdated(): ClockifyWebhookBuilder_path;
+    /** Clockify event that triggers webhook is sending to specified url. Url is constructed by concatenating addon 'baseUrl' and 'webhook.path'. */
+    onTimeOffRequestApproved(): ClockifyWebhookBuilder_path;
+    /** Clockify event that triggers webhook is sending to specified url. Url is constructed by concatenating addon 'baseUrl' and 'webhook.path'. */
+    onTimeOffRequestRejected(): ClockifyWebhookBuilder_path;
+    /** Clockify event that triggers webhook is sending to specified url. Url is constructed by concatenating addon 'baseUrl' and 'webhook.path'. */
+    onTimeOffRequestStarted(): ClockifyWebhookBuilder_path;
+    /** Clockify event that triggers webhook is sending to specified url. Url is constructed by concatenating addon 'baseUrl' and 'webhook.path'. */
+    onTimeOffRequestUpdated(): ClockifyWebhookBuilder_path;
+    /** Clockify event that triggers webhook is sending to specified url. Url is constructed by concatenating addon 'baseUrl' and 'webhook.path'. */
+    onTimeOffRequestWithdrawn(): ClockifyWebhookBuilder_path;
+    /** Clockify event that triggers webhook is sending to specified url. Url is constructed by concatenating addon 'baseUrl' and 'webhook.path'. */
+    onTimeOffRequested(): ClockifyWebhookBuilder_path;
+    /** Clockify event that triggers webhook is sending to specified url. Url is constructed by concatenating addon 'baseUrl' and 'webhook.path'. */
+    onTimerStopped(): ClockifyWebhookBuilder_path;
+    /** Clockify event that triggers webhook is sending to specified url. Url is constructed by concatenating addon 'baseUrl' and 'webhook.path'. */
+    onUserActivatedOnWorkspace(): ClockifyWebhookBuilder_path;
+    /** Clockify event that triggers webhook is sending to specified url. Url is constructed by concatenating addon 'baseUrl' and 'webhook.path'. */
+    onUserDeactivatedOnWorkspace(): ClockifyWebhookBuilder_path;
+    /** Clockify event that triggers webhook is sending to specified url. Url is constructed by concatenating addon 'baseUrl' and 'webhook.path'. */
+    onUserDeletedFromWorkspace(): ClockifyWebhookBuilder_path;
+    /** Clockify event that triggers webhook is sending to specified url. Url is constructed by concatenating addon 'baseUrl' and 'webhook.path'. */
+    onUserEmailChanged(): ClockifyWebhookBuilder_path;
+    /** Clockify event that triggers webhook is sending to specified url. Url is constructed by concatenating addon 'baseUrl' and 'webhook.path'. */
+    onUserGroupCreated(): ClockifyWebhookBuilder_path;
+    /** Clockify event that triggers webhook is sending to specified url. Url is constructed by concatenating addon 'baseUrl' and 'webhook.path'. */
+    onUserGroupDeleted(): ClockifyWebhookBuilder_path;
+    /** Clockify event that triggers webhook is sending to specified url. Url is constructed by concatenating addon 'baseUrl' and 'webhook.path'. */
+    onUserGroupUpdated(): ClockifyWebhookBuilder_path;
+    /** Clockify event that triggers webhook is sending to specified url. Url is constructed by concatenating addon 'baseUrl' and 'webhook.path'. */
+    onUserJoinedWorkspace(): ClockifyWebhookBuilder_path;
+    /** Clockify event that triggers webhook is sending to specified url. Url is constructed by concatenating addon 'baseUrl' and 'webhook.path'. */
+    onUserUpdated(): ClockifyWebhookBuilder_path;
+    /** Clockify event that triggers webhook is sending to specified url. Url is constructed by concatenating addon 'baseUrl' and 'webhook.path'. */
+    onUsersInvitedToWorkspace(): ClockifyWebhookBuilder_path;
+}
+export interface ClockifyWebhookBuilder_path {
+    /** Path to addon endpoint designated for receiving webhooks from Clockify side. Path is just part of url to which webhook will be sent. Full url is constructed by concatenating addon 'baseUrl' and path. */
+    path(value: string): ClockifyWebhookBuilder_Build;
+}
+export interface ClockifyWebhookBuilder_Build {
+    build(): ClockifyWebhook;
+}
+export declare namespace ClockifyWebhook {
+    function builder(): ClockifyWebhookBuilder_event;
+}
+export declare function ClockifyWebhookBuilder(): ClockifyWebhookBuilder_event;
+export interface ClockifyLifecycleEventBuilder_path {
+    /** Path to addon endpoint designated for receiving lifecycle hooks from Clockify side. Path is just part of url to which a lifecycle hook will be sent. Full url is constructed by concatenating addon 'baseUrl' and path. */
+    path(value: string): ClockifyLifecycleEventBuilder_type;
+}
+export interface ClockifyLifecycleEventBuilder_type {
+    /** Specifies addon lifecycle event you want to be notified by Clockify. */
+    type(value: "INSTALLED" | "DELETED" | "SETTINGS_UPDATED" | "STATUS_CHANGED"): ClockifyLifecycleEventBuilder_Build;
+    /** Specifies addon lifecycle event you want to be notified by Clockify. */
+    onInstalled(): ClockifyLifecycleEventBuilder_Build;
+    /** Specifies addon lifecycle event you want to be notified by Clockify. */
+    onDeleted(): ClockifyLifecycleEventBuilder_Build;
+    /** Specifies addon lifecycle event you want to be notified by Clockify. */
+    onSettingsUpdated(): ClockifyLifecycleEventBuilder_Build;
+    /** Specifies addon lifecycle event you want to be notified by Clockify. */
+    onStatusChanged(): ClockifyLifecycleEventBuilder_Build;
+}
+export interface ClockifyLifecycleEventBuilder_Build {
+    build(): ClockifyLifecycleEvent;
+}
+export declare namespace ClockifyLifecycleEvent {
+    function builder(): ClockifyLifecycleEventBuilder_path;
+}
+export declare function ClockifyLifecycleEventBuilder(): ClockifyLifecycleEventBuilder_path;
+export interface ClockifyComponentBuilder_type {
+    /** Specifies which kind of component will be rendered. If component is 'tab', it also comes with the name of Clockify page where 'tab' component will be rendered. */
+    type(value: "sidebar" | "widget" | "timeoff.tab" | "schedule.tab" | "approvals.tab" | "reports.tab" | "activity.tab" | "team.tab" | "projects.tab" | "invoices.action"): ClockifyComponentBuilder_accessLevel;
+    /** Specifies which kind of component will be rendered. If component is 'tab', it also comes with the name of Clockify page where 'tab' component will be rendered. */
+    sidebar(): ClockifyComponentBuilder_accessLevel;
+    /** Specifies which kind of component will be rendered. If component is 'tab', it also comes with the name of Clockify page where 'tab' component will be rendered. */
+    widget(): ClockifyComponentBuilder_accessLevel;
+    /** Specifies which kind of component will be rendered. If component is 'tab', it also comes with the name of Clockify page where 'tab' component will be rendered. */
+    timeoffTab(): ClockifyComponentBuilder_accessLevel;
+    /** Specifies which kind of component will be rendered. If component is 'tab', it also comes with the name of Clockify page where 'tab' component will be rendered. */
+    scheduleTab(): ClockifyComponentBuilder_accessLevel;
+    /** Specifies which kind of component will be rendered. If component is 'tab', it also comes with the name of Clockify page where 'tab' component will be rendered. */
+    approvalsTab(): ClockifyComponentBuilder_accessLevel;
+    /** Specifies which kind of component will be rendered. If component is 'tab', it also comes with the name of Clockify page where 'tab' component will be rendered. */
+    reportsTab(): ClockifyComponentBuilder_accessLevel;
+    /** Specifies which kind of component will be rendered. If component is 'tab', it also comes with the name of Clockify page where 'tab' component will be rendered. */
+    activityTab(): ClockifyComponentBuilder_accessLevel;
+    /** Specifies which kind of component will be rendered. If component is 'tab', it also comes with the name of Clockify page where 'tab' component will be rendered. */
+    teamTab(): ClockifyComponentBuilder_accessLevel;
+    /** Specifies which kind of component will be rendered. If component is 'tab', it also comes with the name of Clockify page where 'tab' component will be rendered. */
+    projectsTab(): ClockifyComponentBuilder_accessLevel;
+    /** Specifies which kind of component will be rendered. If component is 'tab', it also comes with the name of Clockify page where 'tab' component will be rendered. */
+    invoicesAction(): ClockifyComponentBuilder_accessLevel;
+}
+export interface ClockifyComponentBuilder_accessLevel {
+    /** Specifies who can access addon component. You can either choose to give access only to Clockify workspace admins, or everyone. */
+    accessLevel(value: "ADMINS" | "EVERYONE"): ClockifyComponentBuilder_path;
+    /** Specifies who can access addon component. You can either choose to give access only to Clockify workspace admins, or everyone. */
+    allowAdmins(): ClockifyComponentBuilder_path;
+    /** Specifies who can access addon component. You can either choose to give access only to Clockify workspace admins, or everyone. */
+    allowEveryone(): ClockifyComponentBuilder_path;
+}
+export interface ClockifyComponentBuilder_path {
+    /** Path to addon web app that will be rendered inside Clockify component. Path is part of the url from which component content will be served. Full url is constructed by concatenating addon 'baseUrl' and path. */
+    path(value: string): ClockifyComponentBuilder_label;
+}
+export interface ClockifyComponentBuilder_label {
+    /** Label of the component e.g. if component is 'tab', value of 'label' property will be shown in UI. Label is not required for WIDGET component type. */
+    label(value: string): ClockifyComponentBuilder_Optional;
+}
+export interface ClockifyComponentBuilder_Optional {
+    /** If you want to define some component-specific options for component that holds your addon app, this is the place to define them. */
+    options(value: Record<string, unknown>): ClockifyComponentBuilder_Optional;
+    /** Path to addon hosted image which will serve as an icon for Clockify component. Path is part of the url from which the image will be served. Full url is constructed by concatenating addon 'baseUrl' and path. */
+    iconPath(value: string): ClockifyComponentBuilder_Optional;
+    /** Defines rendered component width expressed in 'vw'. Applicable only to WIDGET components. */
+    width(value: number): ClockifyComponentBuilder_Optional;
+    /** Defines rendered component height expressed in 'vw'. Applicable only to WIDGET components. */
+    height(value: number): ClockifyComponentBuilder_Optional;
+    build(): ClockifyComponent;
+}
+export declare namespace ClockifyComponent {
+    function builder(): ClockifyComponentBuilder_type;
+}
+export declare function ClockifyComponentBuilder(): ClockifyComponentBuilder_type;
+export interface ClockifySettingBuilder_id {
+    /** Setting unique identifier. */
+    id(value: string): ClockifySettingBuilder_name;
+}
+export interface ClockifySettingBuilder_name {
+    /** Setting name. */
+    name(value: string): ClockifySettingBuilder_accessLevel;
+}
+export interface ClockifySettingBuilder_accessLevel {
+    /** Specifies who can access addon settings. You can either choose to give access only to Clockify workspace admins, or everyone. */
+    accessLevel(value: "ADMINS" | "EVERYONE"): ClockifySettingBuilder_type;
+    /** Specifies who can access addon settings. You can either choose to give access only to Clockify workspace admins, or everyone. */
+    allowAdmins(): ClockifySettingBuilder_type;
+    /** Specifies who can access addon settings. You can either choose to give access only to Clockify workspace admins, or everyone. */
+    allowEveryone(): ClockifySettingBuilder_type;
+}
+export interface ClockifySettingBuilder_type {
+    /** Specifies setting value type. Each type is shown differently in UI and value must be compatible with a specified type e.g. if 'type' is TXT, 'value' must be 'string', if 'type' is DROPDOWN, 'value' must be 'array'. */
+    type(value: "TXT" | "NUMBER" | "DROPDOWN_SINGLE" | "DROPDOWN_MULTIPLE" | "CHECKBOX" | "LINK" | "USER_DROPDOWN_SINGLE" | "USER_DROPDOWN_MULTIPLE"): ClockifySettingBuilder_value;
+    /** Specifies setting value type. Each type is shown differently in UI and value must be compatible with a specified type e.g. if 'type' is TXT, 'value' must be 'string', if 'type' is DROPDOWN, 'value' must be 'array'. */
+    asTxt(): ClockifySettingBuilder_value;
+    /** Specifies setting value type. Each type is shown differently in UI and value must be compatible with a specified type e.g. if 'type' is TXT, 'value' must be 'string', if 'type' is DROPDOWN, 'value' must be 'array'. */
+    asNumber(): ClockifySettingBuilder_value;
+    /** Specifies setting value type. Each type is shown differently in UI and value must be compatible with a specified type e.g. if 'type' is TXT, 'value' must be 'string', if 'type' is DROPDOWN, 'value' must be 'array'. */
+    asDropdownSingle(): ClockifySettingBuilder_value;
+    /** Specifies setting value type. Each type is shown differently in UI and value must be compatible with a specified type e.g. if 'type' is TXT, 'value' must be 'string', if 'type' is DROPDOWN, 'value' must be 'array'. */
+    asDropdownMultiple(): ClockifySettingBuilder_value;
+    /** Specifies setting value type. Each type is shown differently in UI and value must be compatible with a specified type e.g. if 'type' is TXT, 'value' must be 'string', if 'type' is DROPDOWN, 'value' must be 'array'. */
+    asCheckbox(): ClockifySettingBuilder_value;
+    /** Specifies setting value type. Each type is shown differently in UI and value must be compatible with a specified type e.g. if 'type' is TXT, 'value' must be 'string', if 'type' is DROPDOWN, 'value' must be 'array'. */
+    asLink(): ClockifySettingBuilder_value;
+    /** Specifies setting value type. Each type is shown differently in UI and value must be compatible with a specified type e.g. if 'type' is TXT, 'value' must be 'string', if 'type' is DROPDOWN, 'value' must be 'array'. */
+    asUserDropdownSingle(): ClockifySettingBuilder_value;
+    /** Specifies setting value type. Each type is shown differently in UI and value must be compatible with a specified type e.g. if 'type' is TXT, 'value' must be 'string', if 'type' is DROPDOWN, 'value' must be 'array'. */
+    asUserDropdownMultiple(): ClockifySettingBuilder_value;
+}
+export interface ClockifySettingBuilder_value {
+    /** Value of the setting. Value must be of type 'setting.type' e.g. For USER_DROPDOWN, value will be the user ID of the installer upon installation. */
+    value(value: string | number | any[] | boolean): ClockifySettingBuilder_Optional;
+}
+export interface ClockifySettingBuilder_Optional {
+    /** Brief description of setting. What is it used for, what does it affect, etc. */
+    description(value: string): ClockifySettingBuilder_Optional;
+    /** Text that is shown in UI form field if setting has no value. */
+    placeholder(value: string): ClockifySettingBuilder_Optional;
+    /** Serves as key for setting that represents key-value pair e.g. if you have documentation addon which shows document corresponding to the Clockify page i.e. you need to match the Clockify page to the url of the document describing how to use that page. In that case, key would be 'Clockify page', and 'value' would be 'url of the document'. */
+    key(value: string): ClockifySettingBuilder_Optional;
+    /** Required if 'setting.type' is DROPDOWN_SINGLE or DROPDOWN_MULTIPLE. Specifies which options will be shown in dropdown. */
+    allowedValues(value: string[]): ClockifySettingBuilder_Optional;
+    /** Toggles whether setting value is required or not. */
+    required(value: boolean): ClockifySettingBuilder_Optional;
+    /** Toggles whether setting value will be shown with 'Copy' button for easier copying. */
+    copyable(value: boolean): ClockifySettingBuilder_Optional;
+    /** Toggles whether setting value is read-only i.e. setting value cannot be updated. */
+    readOnly(value: boolean): ClockifySettingBuilder_Optional;
+    build(): ClockifySetting;
+}
+export declare namespace ClockifySetting {
+    function builder(): ClockifySettingBuilder_id;
+}
+export declare function ClockifySettingBuilder(): ClockifySettingBuilder_id;
+export interface ClockifySettingsHeaderBuilder_title {
+    /** Text shown in banner. */
+    title(value: string): ClockifySettingsHeaderBuilder_Build;
+}
+export interface ClockifySettingsHeaderBuilder_Build {
+    build(): ClockifySettingsHeader;
+}
+export declare namespace ClockifySettingsHeader {
+    function builder(): ClockifySettingsHeaderBuilder_title;
+}
+export declare function ClockifySettingsHeaderBuilder(): ClockifySettingsHeaderBuilder_title;
+export interface ClockifySettingsGroupBuilder_id {
+    /** Group identifier. */
+    id(value: string): ClockifySettingsGroupBuilder_title;
+}
+export interface ClockifySettingsGroupBuilder_title {
+    /** Group title. Shown in UI. */
+    title(value: string): ClockifySettingsGroupBuilder_settings;
+}
+export interface ClockifySettingsGroupBuilder_settings {
+    /** List of settings the group contains */
+    settings(value: ClockifySetting[]): ClockifySettingsGroupBuilder_Optional;
+}
+export interface ClockifySettingsGroupBuilder_Optional {
+    /** Brief description of the settings that given group contains. */
+    description(value: string): ClockifySettingsGroupBuilder_Optional;
+    /** Banner with info text shown before all settings that given group contains. */
+    header(value: ClockifySettingsHeader): ClockifySettingsGroupBuilder_Optional;
+    build(): ClockifySettingsGroup;
+}
+export declare namespace ClockifySettingsGroup {
+    function builder(): ClockifySettingsGroupBuilder_id;
+}
+export declare function ClockifySettingsGroupBuilder(): ClockifySettingsGroupBuilder_id;
+export interface ClockifySettingsTabBuilder_id {
+    /** Tab identifier. */
+    id(value: string): ClockifySettingsTabBuilder_name;
+}
+export interface ClockifySettingsTabBuilder_name {
+    /** Tab name shown in UI. */
+    name(value: string): ClockifySettingsTabBuilder_Optional;
+}
+export interface ClockifySettingsTabBuilder_Optional {
+    /** Banner with info text shown before all settings and groups contained in tab. */
+    header(value: ClockifySettingsHeader): ClockifySettingsTabBuilder_Optional;
+    /** List of setting groups contained in tab. */
+    groups(value: ClockifySettingsGroup[]): ClockifySettingsTabBuilder_Optional;
+    /** List of settings contained in tab */
+    settings(value: ClockifySetting[]): ClockifySettingsTabBuilder_Optional;
+    build(): ClockifySettingsTab;
+}
+export declare namespace ClockifySettingsTab {
+    function builder(): ClockifySettingsTabBuilder_id;
+}
+export declare function ClockifySettingsTabBuilder(): ClockifySettingsTabBuilder_id;
+export interface ClockifySettingsBuilder_tabs {
+    tabs(value: ClockifySettingsTab[]): ClockifySettingsBuilder_Build;
+}
+export interface ClockifySettingsBuilder_Build {
+    build(): ClockifySettings;
+}
+export declare namespace ClockifySettings {
+    function builder(): ClockifySettingsBuilder_tabs;
+}
+export declare function ClockifySettingsBuilder(): ClockifySettingsBuilder_tabs;
+export interface ClockifyManifestBuilder_key {
+    /** Serves as addon identifier. All addons must have unique key. */
+    key(value: string): ClockifyManifestBuilder_name;
+}
+export interface ClockifyManifestBuilder_name {
+    /** Addon name */
+    name(value: string): ClockifyManifestBuilder_baseUrl;
+}
+export interface ClockifyManifestBuilder_baseUrl {
+    /** Base url on which addon app is hosted. This url with 'path' from the following entities is used when constructing urls for webhooks, components, lifecycle hooks, etc. */
+    baseUrl(value: string): ClockifyManifestBuilder_minimalSubscriptionPlan;
+}
+export interface ClockifyManifestBuilder_minimalSubscriptionPlan {
+    /** Minimal Clockify's subscription plan that is required for addon. This plan is used when checking if user's current plan is at least equal to the plan required by addon. */
+    minimalSubscriptionPlan(value: ClockifyMinimalSubscriptionPlan): ClockifyManifestBuilder_Optional;
+    /** Minimal Clockify's subscription plan that is required for addon. This plan is used when checking if user's current plan is at least equal to the plan required by addon. */
+    requireFreePlan(): ClockifyManifestBuilder_Optional;
+    /** Minimal Clockify's subscription plan that is required for addon. This plan is used when checking if user's current plan is at least equal to the plan required by addon. */
+    requireBasicPlan(): ClockifyManifestBuilder_Optional;
+    /** Minimal Clockify's subscription plan that is required for addon. This plan is used when checking if user's current plan is at least equal to the plan required by addon. */
+    requireStandardPlan(): ClockifyManifestBuilder_Optional;
+    /** Minimal Clockify's subscription plan that is required for addon. This plan is used when checking if user's current plan is at least equal to the plan required by addon. */
+    requireProPlan(): ClockifyManifestBuilder_Optional;
+    /** Minimal Clockify's subscription plan that is required for addon. This plan is used when checking if user's current plan is at least equal to the plan required by addon. */
+    requireEnterprisePlan(): ClockifyManifestBuilder_Optional;
+}
+export interface ClockifyManifestBuilder_Optional {
+    /** API scopes that addon is using. */
+    scopes(value: ClockifyScope[]): ClockifyManifestBuilder_Optional;
+    /** Brief description of given addon functionalities and purpose. */
+    description(value: string): ClockifyManifestBuilder_Optional;
+    /** Path to addon icon. Path is part of the url where image icon is being hosted. Full url is constructed by concatenating addon 'baseUrl' and path. */
+    iconPath(value: string): ClockifyManifestBuilder_Optional;
+    /** List of defined lifecycle hooks for given addon. */
+    lifecycle(value: ClockifyLifecycleEvent[]): ClockifyManifestBuilder_Optional;
+    /** List of defined webhooks for given addon. */
+    webhooks(value: ClockifyWebhook[]): ClockifyManifestBuilder_Optional;
+    /** List of defined components for given addon. */
+    components(value: ClockifyComponent[]): ClockifyManifestBuilder_Optional;
+    settings(value: string | ClockifySettings): ClockifyManifestBuilder_Optional;
+    build(): ClockifyManifest;
+}
+export declare namespace ClockifyManifest {
+    function builder(): ClockifyManifestBuilder_key;
+}
+export declare function ClockifyManifestBuilder(): ClockifyManifestBuilder_key;
+```
+
 ### clockify/generated/v1_6.d.ts
 
 ```ts
@@ -3534,77 +3999,44 @@ export declare function ClockifyManifestBuilder(): ClockifyManifestBuilder_key;
 ### clockify/generated/manifest-schemas.d.ts
 
 ```ts
-/** Draft-04 Clockify manifest schemas embedded for runtime-neutral validation. */
-export type ClockifyEmbeddedManifestSchemas = Readonly<Record<"1.2" | "1.3" | "1.4" | "1.5" | "1.6", object>>;
-/** Supported schemas keyed by the manifest's declared schema version. */
+export type ClockifyEmbeddedManifestSchemas = Readonly<Record<"1.2" | "1.3" | "1.4" | "1.5" | "1.5.1" | "1.6", object>>;
 export declare const clockifyManifestSchemas: ClockifyEmbeddedManifestSchemas;
 ```
 
 ### client/index.d.ts
 
 ```ts
-/** A structured settings value update accepted by Clockify's add-on endpoint. */
+import type { ClockifyInstallationRecord } from "../clockify/clockify-installation-store.js";
+import type { ClockifySettings } from "../clockify/clockify-models.js";
+export type ClockifyStructuredSettingsResponse = ClockifySettings;
 export interface ClockifySettingUpdate {
     readonly id: string;
     readonly value: unknown;
 }
-/** Observed just before {@link ClockifyAddonClient} retries a request. */
 export interface ClockifyAddonClientRetryInfo {
-    /** The attempt that just finished (1-indexed); the retry will be `attempt + 1`. */
     readonly attempt: number;
-    /** The response status that triggered the retry, absent for a transport or timeout retry. */
     readonly status?: number;
-    /** The transport or timeout error that triggered the retry, absent for a status-based retry. */
     readonly error?: unknown;
-    /** Delay before the retry, in milliseconds. */
     readonly delayMs: number;
 }
-/** Construction options for {@link ClockifyAddonClient}. */
 export interface ClockifyAddonClientOptions {
     readonly token: string;
     readonly backendUrl: string;
     readonly fetch?: typeof globalThis.fetch;
-    /** Stops every request from this client. A per-request signal can stop one generic request. */
     readonly signal?: AbortSignal;
     readonly timeoutMs?: number;
     readonly maxAttempts?: number;
     readonly sleep?: (milliseconds: number) => Promise<void>;
-    /** Observe retries for metrics/logging. Never affects retry behavior, even if it throws. */
     readonly onRetry?: (info: ClockifyAddonClientRetryInfo) => void;
 }
-/** Options for one generic authenticated add-on request. */
 export interface ClockifyAddonRequestOptions extends RequestInit {
-    /** Encoded onto the request URL and not forwarded as a nonstandard Fetch option. */
     readonly query?: URLSearchParams;
 }
-/**
- * HTTP failure returned by a Clockify add-on API call.
- *
- * `responseBody` is read in full via `response.text()` with no size cap — the Clockify backend is
- * trusted, but a misconfigured proxy or a network failure mid-response could still return a large
- * body, which is buffered entirely before this error is thrown.
- */
 export declare class ClockifyAddonHttpError extends Error {
     readonly status: number;
     readonly responseBody: string;
     constructor(status: number, responseBody: string);
 }
-/**
- * Fetch-based client for Marketplace-specific add-on token, settings, and generic API calls.
- *
- * A request can reject with:
- * - {@link ClockifyAddonHttpError} on a non-`ok` HTTP status.
- * - `Error("Clockify add-on request timed out.")` — a generic `Error`, matched by `/timed out/i` —
- *   when a non-retryable or final attempt exceeds `timeoutMs`.
- * - `signal.reason` (identity preserved, may be a `DOMException`) when the caller's `signal` aborts.
- * - `Error` when a request attempts to follow a redirect or receives an HTTP 3xx response.
- * - `Error` with `cause` set to the original parse error when `getSettings`/`updateSettings` receive
- *   a `200` response whose body is not valid JSON.
- *
- * The `sleep` constructor option exists to let tests control backoff timing; a production override
- * must not throw or reject — if it does, that rejection propagates as-is instead of one of the
- * shapes above.
- */
 export declare class ClockifyAddonClient {
     private readonly token;
     private readonly backendUrl;
@@ -3612,29 +4044,15 @@ export declare class ClockifyAddonClient {
     private readonly signal?;
     private readonly timeoutMs;
     private readonly maxAttempts;
-    private readonly sleep;
+    private readonly sleep?;
     private readonly onRetry?;
     constructor(options: ClockifyAddonClientOptions);
+    static fromInstallation(record: ClockifyInstallationRecord, options?: Omit<ClockifyAddonClientOptions, "token" | "backendUrl">): ClockifyAddonClient;
     private notifyRetry;
     private send;
-    private expectOk;
-    /**
-     * Parses an ok response as JSON, wrapping a malformed body (a `SyntaxError`
-     * from `response.json()`) with a clearer message and `cause` chain instead
-     * of letting the raw parse error surface unattributed.
-     */
-    private parseJson;
-    /** Exchanges an installation token for a user-scoped add-on token. */
     exchangeUserToken(userId: string): Promise<string>;
-    /** Retrieves structured settings for one installation workspace. */
-    getSettings<T = unknown>(workspaceId: string): Promise<T>;
-    /** Updates structured settings for one installation workspace. */
+    getSettings<T = ClockifyStructuredSettingsResponse>(workspaceId: string): Promise<T>;
     updateSettings<T = unknown>(workspaceId: string, updates: readonly ClockifySettingUpdate[]): Promise<T>;
-    /**
-     * Performs an authenticated request using encoded path segments and optional query parameters.
-     * A signal in `options` stops this request. The client rejects `redirect: "follow"` and never
-     * forwards the token to a redirect.
-     */
     request(pathSegments: readonly string[], options?: ClockifyAddonRequestOptions): Promise<Response>;
 }
 ```
@@ -3651,15 +4069,16 @@ export interface ClockifyTestKeys {
     pem: string;
 }
 export declare function generateTestKeys(): Promise<ClockifyTestKeys>;
-/** Builds an `AddonRequest` for a signed component GET request, e.g. `?auth_token=<jwt>`. */
 export declare function createTestComponentRequest(token: string, overrides?: Partial<AddonRequest>): AddonRequest;
-/** Builds an `AddonRequest` for a signed lifecycle POST request carrying `payload`. */
 export declare function createTestLifecycleRequest(token: string, payload: unknown, overrides?: Partial<AddonRequest>): AddonRequest;
-/** Builds an `AddonRequest` for a signed webhook POST delivery carrying `payload`. */
 export declare function createTestWebhookRequest(token: string, eventType: string, payload: unknown, overrides?: Partial<AddonRequest>): AddonRequest;
-/** Builds a documented `INSTALLED` lifecycle payload with sensible test defaults. */
 export declare function buildInstalledPayload(overrides?: Partial<ClockifyInstalledLifecyclePayload>): ClockifyInstalledLifecyclePayload;
-export declare function signTestToken(privateKey: ClockifyPrivateKeyInput, addonKey: string, claims?: Record<string, unknown>, expiresIn?: string): Promise<string>;
+export declare function signTestToken(privateKey: ClockifyPrivateKeyInput, addonKey: string, claims?: Record<string, unknown>, expiresIn?: string | {
+    readonly includeExpiration?: boolean;
+    readonly expiresIn?: string;
+}, options?: boolean | {
+    readonly includeExpiration?: boolean;
+}): Promise<string>;
 ```
 
 ## clockify
@@ -3688,65 +4107,90 @@ export * as generated from "./generated/index.js";
 ### clockify/clockify-addon.d.ts
 
 ```ts
-import { Addon, AddonOptions } from "../shared/addon.js";
+import { Addon, type AddonOptions, type AddonErrorReporter } from "../shared/addon.js";
 import { RequestHandler } from "../shared/handler.js";
 import { ClockifyManifest, ClockifySchemaVersion } from "./clockify-manifest.js";
 import { ClockifyWebhook, ClockifyLifecycleEvent, ClockifyComponent } from "./clockify-models.js";
-/**
- * A Clockify add-on server.
- *
- * The manifest's schema version is INFERRED from the manifest object, so a manifest of any
- * supported version constructs without an explicit type parameter:
- *
- *   new ClockifyAddon(ClockifyManifest.v1_5Builder()....build())  // M inferred as the v1.5 manifest
- *
- * The `register*` methods are then typed against that same version.
- *
- * This constructor does NOT validate the manifest against the Clockify schema — the manifest
- * builders already enforce required fields at the type level, and a router built from a manifest
- * that a downstream tool intentionally serves unvalidated (a captured example, a hand-authored
- * fixture) must still start. Use {@link createValidatedClockifyAddon} instead when the manifest's
- * shape is not statically known (built at runtime from configuration, deserialized JSON) and you
- * want a schema violation to fail fast at startup rather than surface later as a rejected install.
- *
- * The default `M` (when constructed without an explicit manifest, which the type inference above
- * makes unnecessary in practice) is the 1.4 manifest shape, kept only for backward compatibility.
- * New code should let `M` infer from a real manifest, or parameterize explicitly with
- * `ClockifyManifest<"1.5">` / `ClockifyManifest<"1.6">`.
- */
+import type { ClockifySignatureParser } from "./clockify-signature-parser.js";
+import { type ClockifyInstallationStore } from "./clockify-installation-store.js";
+import type { ClockifyInstalledLifecycleRequestHandler, ClockifyVerifiedComponentRequestHandler, ClockifyVerifiedWebhookRequestHandler, ClockifyTokenVerificationOptions, ClockifyWebhookVerificationOptions, ClockifyWebhookAuthTokenLookup } from "./clockify-request-types.js";
+import type { ClockifyDeletedLifecyclePayload, ClockifyInstalledLifecyclePayload, ClockifyStatusChangedLifecyclePayload, ClockifySettingsUpdatedLifecyclePayload, ClockifyLifecycleMatchedClaims } from "./clockify-lifecycle.js";
+import type { AddonRequest } from "../shared/request.js";
+export interface ClockifyVerifiedEndpointOptions extends ClockifyTokenVerificationOptions {
+    readonly parser?: ClockifySignatureParser;
+}
+export interface ClockifyVerifiedComponentRequestOptions extends ClockifyVerifiedEndpointOptions {
+    readonly requiredRoles?: readonly string[];
+}
+export type ClockifyWebhookEndpointOptions = ClockifyVerifiedEndpointOptions & Omit<ClockifyWebhookVerificationOptions, "expectedEventType" | "expectedWebhookAuthToken"> & ({
+    expectedWebhookAuthToken: string;
+    getExpectedWebhookAuthToken?: never;
+    installationStore?: never;
+} | {
+    getExpectedWebhookAuthToken: ClockifyWebhookAuthTokenLookup;
+    expectedWebhookAuthToken?: never;
+    installationStore?: never;
+    onError?: AddonErrorReporter;
+} | {
+    installationStore: Pick<ClockifyInstallationStore, "load">;
+    expectedWebhookAuthToken?: never;
+    getExpectedWebhookAuthToken?: never;
+    baseUrl?: string;
+    onError?: AddonErrorReporter;
+});
+type LifecyclePayload = {
+    INSTALLED: ClockifyInstalledLifecyclePayload;
+    DELETED: ClockifyDeletedLifecyclePayload;
+    STATUS_CHANGED: ClockifyStatusChangedLifecyclePayload;
+    SETTINGS_UPDATED: ClockifySettingsUpdatedLifecyclePayload;
+};
+type LifecycleHandler<K extends keyof LifecyclePayload> = (request: AddonRequest, payload: LifecyclePayload[K], claims: ClockifyLifecycleMatchedClaims, context: {
+    claims: ClockifyLifecycleMatchedClaims;
+    payload: LifecyclePayload[K];
+}) => ReturnType<RequestHandler>;
+type HealthResult = boolean | {
+    ok: boolean;
+    details?: Record<string, unknown>;
+};
 export declare class ClockifyAddon<M extends {
     readonly schemaVersion: ClockifySchemaVersion;
 } = ClockifyManifest<"1.4">> extends Addon<M> {
-    constructor(manifest: M, manifestPath?: string, options?: AddonOptions);
+    private readonly descriptorBindings;
+    private registerManifestRoute;
     registerWebhook(webhook: ClockifyWebhook<M["schemaVersion"]>, handler: RequestHandler): void;
     registerLifecycleEvent(event: ClockifyLifecycleEvent<M["schemaVersion"]>, handler: RequestHandler): void;
     registerComponent(component: ClockifyComponent<M["schemaVersion"]>, handler: RequestHandler): void;
     registerCustomSettings(path: string, handler: RequestHandler): void;
+    private parser;
+    registerVerifiedComponent(component: ClockifyComponent<M["schemaVersion"]>, options: ClockifyVerifiedComponentRequestOptions, handler: ClockifyVerifiedComponentRequestHandler): void;
+    registerVerifiedLifecycle<K extends keyof LifecyclePayload>(event: ClockifyLifecycleEvent<M["schemaVersion"]> & {
+        readonly type: K;
+    }, options: ClockifyVerifiedEndpointOptions, handler: LifecycleHandler<K>): void;
+    registerVerifiedInstalledLifecycle(path: string, options: ClockifyVerifiedEndpointOptions, handler: ClockifyInstalledLifecycleRequestHandler): void;
+    registerVerifiedWebhook(webhook: ClockifyWebhook<M["schemaVersion"]>, options: ClockifyWebhookEndpointOptions, handler: ClockifyVerifiedWebhookRequestHandler): void;
+    registerHealthEndpoint(path?: string, check?: () => HealthResult | Promise<HealthResult>): void;
 }
-/** Validates a manifest before creating a Clockify add-on server runtime. */
+export declare function finalizeClockifyAddon<M extends ClockifyManifest<ClockifySchemaVersion>>(addon: ClockifyAddon<M>): M;
 export declare function createValidatedClockifyAddon<M extends {
     readonly schemaVersion: ClockifySchemaVersion;
 }>(manifest: M, manifestPath?: string, options?: AddonOptions): ClockifyAddon<M>;
+export {};
 ```
 
 ### clockify/clockify-manifest.d.ts
 
 ```ts
 import * as generated from "./generated/index.js";
-export type ClockifySchemaVersion = "1.2" | "1.3" | "1.4" | "1.5" | "1.6";
-export type ClockifyManifest<V extends ClockifySchemaVersion = "1.4"> = V extends "1.2" ? generated.v1_2.ClockifyManifest : V extends "1.3" ? generated.v1_3.ClockifyManifest : V extends "1.4" ? generated.v1_4.ClockifyManifest : V extends "1.5" ? generated.v1_5.ClockifyManifest : generated.v1_6.ClockifyManifest;
+export type ClockifyManifestSchemaVersion = "1.2" | "1.3" | "1.4" | "1.5" | "1.5.1" | "1.6";
+export type ClockifySchemaVersion = ClockifyManifestSchemaVersion;
+export type ClockifyManifest<V extends ClockifySchemaVersion = "1.4"> = V extends "1.2" ? generated.v1_2.ClockifyManifest : V extends "1.3" ? generated.v1_3.ClockifyManifest : V extends "1.4" ? generated.v1_4.ClockifyManifest : V extends "1.5" ? generated.v1_5.ClockifyManifest : V extends "1.5.1" ? generated.v1_5_1.ClockifyManifest : generated.v1_6.ClockifyManifest;
 export declare const ClockifyManifest: {
-    /**
-     * Canonical entry point: the current schema version's builder (currently
-     * 1.5). Schema 1.6 is also vendored and stable — it is additive over 1.5
-     * (see `addon-sdk/docs/manifest-builders.md`) — and available via
-     * {@link v1_6Builder} for a project that wants its newer fields.
-     */
     builder: typeof generated.v1_5.ClockifyManifest.builder;
     v1_2Builder: typeof generated.v1_2.ClockifyManifest.builder;
     v1_3Builder: typeof generated.v1_3.ClockifyManifest.builder;
     v1_4Builder: typeof generated.v1_4.ClockifyManifest.builder;
     v1_5Builder: typeof generated.v1_5.ClockifyManifest.builder;
+    v1_5_1Builder: typeof generated.v1_5_1.ClockifyManifest.builder;
     v1_6Builder: typeof generated.v1_6.ClockifyManifest.builder;
 };
 ```
@@ -3794,6 +4238,7 @@ export interface ClockifyAddonClaims {
     sub: string;
     exp?: number;
     backendUrl?: string;
+    apiUrl?: string;
     ptoUrl?: string;
     reportsUrl?: string;
     locationsUrl?: string;
@@ -3809,7 +4254,6 @@ export interface ClockifyAddonClaims {
 export declare class ClockifySignatureParser {
     private readonly addonKey;
     private readonly publicKey;
-    private resolvedKey;
     constructor(addonKey: string, publicKey: ClockifyPublicKeyInput);
     parseClaims(token: string): Promise<ClockifyAddonClaims>;
 }
@@ -3820,25 +4264,11 @@ export declare class ClockifySignatureParser {
 ```ts
 import type { ClockifyPublicKeyInput } from "./clockify-crypto-key.js";
 import { ClockifySignatureParser } from "./clockify-signature-parser.js";
-/**
- * SHA-256 fingerprint of the public key, computed over its DER/SPKI encoding
- * (not the PEM text). Pin against this when verifying the key out of band.
- */
 export declare const CLOCKIFY_PLATFORM_PUBLIC_KEY_SHA256 = "0cebc449014cf940ad0763e204b29b3a2263abfa1ccd298347c9bd2db2708b16";
-/**
- * Clockify's published RS256 platform public key for add-on JWT verification.
- * Fixed, non-secret SPKI PEM value, identical to the key published in the
- * Marketplace authentication docs. Override only for a non-production Clockify
- * environment that signs with a different key.
- */
 export declare const CLOCKIFY_PLATFORM_PUBLIC_KEY_PEM = "-----BEGIN PUBLIC KEY-----\nMIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAubktufFNO/op+E5WBWL6\n/Y9QRZGSGGCsV00FmPRl5A0mSfQu3yq2Yaq47IlN0zgFy9IUG8/JJfwiehsmbrKa\n49t/xSkpG1u9w1GUyY0g4eKDUwofHKAt3IPw0St4qsWLK9mO+koUo56CGQOEpTui\n5bMfmefVBBfShXTaZOtXPB349FdzSuYlU/5o3L12zVWMutNhiJCKyGfsuu2uXa9+\n6uQnZBw1wO3/QEci7i4TbC+ZXqW1rCcbogSMORqHAP6qSAcTFRmrjFAEsOWiUUhZ\nrLDg2QJ8VTDghFnUhYklNTJlGgfo80qEWe1NLIwvZj0h3bWRfrqZHsD/Yjh0duk6\nyQIDAQAB\n-----END PUBLIC KEY-----\n";
 export interface CreateClockifySignatureParserOptions {
     publicKey?: ClockifyPublicKeyInput;
 }
-/**
- * Creates a Clockify add-on JWT parser using the platform public key by default.
- * Pass a public key override only for a Clockify environment with a different signer.
- */
 export declare function createClockifySignatureParser(addonKey: string, options?: CreateClockifySignatureParserOptions): ClockifySignatureParser;
 ```
 
@@ -3865,22 +4295,6 @@ export declare function withClockifyStatusChangedLifecycleRequest(parser: Clocki
 export declare function withClockifySettingsUpdatedLifecycleRequest(parser: ClockifySignatureParser, handler: ClockifySettingsUpdatedLifecycleRequestHandler, options?: ClockifyTokenVerificationOptions): RequestHandler;
 export declare function withClockifyDeletedLifecycleRequest(parser: ClockifySignatureParser, handler: ClockifyDeletedLifecycleRequestHandler, options?: ClockifyTokenVerificationOptions): RequestHandler;
 export declare function withClockifyVerifiedWebhookRequest(parser: ClockifySignatureParser, options: ClockifyVerifiedWebhookRequestOptions, handler: ClockifyVerifiedWebhookRequestHandler): RequestHandler;
-/**
- * Unified alternative to the `withClockify*` wrappers above: always calls
- * `handler(request, context)`, regardless of which verification `kind` ran.
- * Additive only — every existing `withClockify*` export keeps its own arity
- * and signature; use this when a single normalized shape is more convenient
- * than matching each wrapper's specific handler arity.
- *
- * @example
- * ```ts
- * const handleComponent = withClockifyHandler(
- *   parser,
- *   { kind: "component" },
- *   (request, { claims }) => ({ status: 200, body: `hello ${claims.addonId}` }),
- * );
- * ```
- */
 export declare function withClockifyHandler<Kind extends ClockifyHandlerOptions["kind"]>(parser: ClockifySignatureParser, options: Extract<ClockifyHandlerOptions, {
     kind: Kind;
 }>, handler: ClockifyHandler<Kind>): RequestHandler;
@@ -3900,11 +4314,6 @@ export interface ClockifyRequestVerificationOptions {
     expectedEventType?: string;
     expectedWorkspaceId?: string;
     expectedAddonId?: string;
-    /**
-     * When `true`, a JWT without an `exp` claim fails with `missing-expiration`.
-     * Unset (the default) accepts a token with no `exp`, matching Clockify's
-     * lifecycle and webhook `authToken`s, which never expire.
-     */
     requireExpiration?: boolean;
 }
 export interface ClockifyWebhookVerificationOptions {
@@ -3914,13 +4323,6 @@ export interface ClockifyWebhookVerificationOptions {
     expectedWorkspaceId?: string;
     expectedAddonId?: string;
     expectedWebhookAuthToken: string;
-    /**
-     * When `true`, a webhook JWT without an `exp` claim fails with
-     * `missing-expiration`. Unset (the default) accepts a webhook `authToken`
-     * with no `exp`, matching the documented Clockify contract that it never
-     * expires. Set this only if your signer adds `exp` and you want it
-     * enforced.
-     */
     requireExpiration?: boolean;
 }
 export interface ClockifyTokenVerificationOptions {
@@ -3995,12 +4397,10 @@ export interface ClockifyWebhookAuthTokenLookupInput {
 export type ClockifyWebhookAuthTokenLookup = (input: ClockifyWebhookAuthTokenLookupInput) => string | undefined | Promise<string | undefined>;
 export type ClockifyVerifiedWebhookRequestOptions = (ClockifyWebhookVerificationOptions & {
     getExpectedWebhookAuthToken?: undefined;
-    /** Observes a misconfigured token lookup (e.g. an empty/missing stored token). */
     onError?: AddonErrorReporter;
 }) | (Omit<ClockifyWebhookVerificationOptions, "expectedWebhookAuthToken"> & {
     getExpectedWebhookAuthToken: ClockifyWebhookAuthTokenLookup;
     expectedWebhookAuthToken?: never;
-    /** Observes a misconfigured token lookup (e.g. an empty/missing stored token). */
     onError?: AddonErrorReporter;
 });
 export interface ClockifyVerifiedWebhookRequestContext {
@@ -4028,14 +4428,6 @@ export type ClockifyHandlerOptions = ({
 type ClockifyHandlerKind = ClockifyHandlerOptions["kind"];
 type ClockifyLifecyclePayloadHandlerKind = "installed" | "statusChanged" | "settingsUpdated" | "deleted";
 type ClockifyHandlerPayloadFor<Kind extends ClockifyLifecyclePayloadHandlerKind> = Kind extends "installed" ? ClockifyInstalledLifecyclePayload : Kind extends "statusChanged" ? ClockifyStatusChangedLifecyclePayload : Kind extends "settingsUpdated" ? ClockifySettingsUpdatedLifecyclePayload : ClockifyDeletedLifecyclePayload;
-/**
- * Normalized handler context for `withClockifyHandler`, parameterized on `Kind` so `claims` keeps
- * the same narrowing each underlying `withClockify*` wrapper already provides: a lifecycle-payload
- * kind gets required `workspaceId`/`addonId` via `ClockifyLifecycleMatchedClaims` and its exact
- * matched `payload` type; every other kind gets plain `ClockifyAddonClaims` and no `payload`.
- * `eventType` is required only for `"webhook"` (matching `ClockifyVerifiedWebhookRequestContext`);
- * `"verified"` carries it optionally, matching `ClockifyVerifiedRequestContext`.
- */
 export type ClockifyHandlerContext<Kind extends ClockifyHandlerKind = ClockifyHandlerKind> = Kind extends ClockifyLifecyclePayloadHandlerKind ? {
     claims: ClockifyLifecycleMatchedClaims;
     payload: ClockifyHandlerPayloadFor<Kind>;
@@ -4058,9 +4450,9 @@ export {};
 ```ts
 import type { AddonRequest } from "../shared/request.js";
 import { ClockifySignatureParser } from "./clockify-signature-parser.js";
-import { ClockifyRequestVerificationOptions, ClockifyRequestVerificationResult, ClockifyTokenVerificationOptions, ClockifyTokenVerificationResult, ClockifyWebhookVerificationOptions, ClockifyWebhookVerificationResult } from "./clockify-request-types.js";
+import { ClockifyRequestVerificationOptions, ClockifyRequestVerificationResult, ClockifyTokenVerificationOptions, ClockifyTokenVerificationResult, ClockifyVerifiedWebhookRequestOptions, ClockifyWebhookVerificationResult } from "./clockify-request-types.js";
 export declare function verifyClockifyRequest(parser: ClockifySignatureParser, request: AddonRequest, options?: ClockifyRequestVerificationOptions): Promise<ClockifyRequestVerificationResult>;
-export declare function verifyClockifyWebhookRequest(parser: ClockifySignatureParser, request: AddonRequest, options: ClockifyWebhookVerificationOptions): Promise<ClockifyWebhookVerificationResult>;
+export declare function verifyClockifyWebhookRequest(parser: ClockifySignatureParser, request: AddonRequest, options: ClockifyVerifiedWebhookRequestOptions): Promise<ClockifyWebhookVerificationResult>;
 export declare function verifyClockifyToken(parser: ClockifySignatureParser, token: string | undefined | null, options?: ClockifyTokenVerificationOptions): Promise<ClockifyTokenVerificationResult>;
 export declare function verifyClockifyComponentRequest(parser: ClockifySignatureParser, request: AddonRequest, options?: ClockifyTokenVerificationOptions): Promise<ClockifyTokenVerificationResult>;
 export declare function verifyClockifyLifecycleRequest(parser: ClockifySignatureParser, request: AddonRequest, options?: ClockifyTokenVerificationOptions): Promise<ClockifyTokenVerificationResult>;
@@ -4103,6 +4495,7 @@ export declare function getClockifyHeader(headers: AddonRequest["headers"], name
 export declare function getClockifyHeaderValues(headers: AddonRequest["headers"], name: string): string[];
 export declare function getClockifyQueryParam(query: AddonRequest["query"], name: string): string | undefined;
 export declare function isClockifyAdminRole(role: unknown): boolean;
+export declare function isClockifyWorkspaceAdmin(claims: Pick<ClockifyAddonClaims, "workspaceRole">): boolean;
 export declare function resolveClockifyApiBaseUrl(input: {
     apiUrl?: string;
     backendUrl?: string;
@@ -4158,8 +4551,9 @@ export interface ClockifyDeletedLifecyclePayload {
     asUser: string;
 }
 export type ClockifyLifecyclePayload = ClockifyInstalledLifecyclePayload | ClockifyStatusChangedLifecyclePayload | ClockifySettingsUpdatedLifecyclePayload | ClockifyDeletedLifecyclePayload;
-/** Converts a lifecycle webhook path or absolute HTTP(S) URL to one stable path key. */
-export declare function normalizeClockifyWebhookPath(path: string): string;
+export declare function normalizeClockifyWebhookPath(path: string, options?: {
+    readonly baseUrl?: string;
+}): string;
 export declare function isClockifyInstalledLifecyclePayload(value: unknown): value is ClockifyInstalledLifecyclePayload;
 export declare function isClockifyStatusChangedLifecyclePayload(value: unknown): value is ClockifyStatusChangedLifecyclePayload;
 export declare function isClockifySettingsUpdatedLifecyclePayload(value: unknown): value is ClockifySettingsUpdatedLifecyclePayload;
@@ -4172,68 +4566,76 @@ export declare function clockifyLifecyclePayloadMatchesClaims(payload: unknown, 
 ```ts
 import * as generated from "./generated/index.js";
 import { ClockifySchemaVersion } from "./clockify-manifest.js";
-export type ClockifyWebhook<V extends ClockifySchemaVersion = "1.4"> = V extends "1.2" ? generated.v1_2.ClockifyWebhook : V extends "1.3" ? generated.v1_3.ClockifyWebhook : V extends "1.4" ? generated.v1_4.ClockifyWebhook : V extends "1.5" ? generated.v1_5.ClockifyWebhook : generated.v1_6.ClockifyWebhook;
+export type ClockifyWebhook<V extends ClockifySchemaVersion = "1.4"> = V extends "1.2" ? generated.v1_2.ClockifyWebhook : V extends "1.3" ? generated.v1_3.ClockifyWebhook : V extends "1.4" ? generated.v1_4.ClockifyWebhook : V extends "1.5" ? generated.v1_5.ClockifyWebhook : V extends "1.5.1" ? generated.v1_5_1.ClockifyWebhook : generated.v1_6.ClockifyWebhook;
 export declare const ClockifyWebhook: {
     v1_2Builder: typeof generated.v1_2.ClockifyWebhook.builder;
     v1_3Builder: typeof generated.v1_3.ClockifyWebhook.builder;
     v1_4Builder: typeof generated.v1_4.ClockifyWebhook.builder;
     v1_5Builder: typeof generated.v1_5.ClockifyWebhook.builder;
+    v1_5_1Builder: typeof generated.v1_5_1.ClockifyWebhook.builder;
     v1_6Builder: typeof generated.v1_6.ClockifyWebhook.builder;
 };
-export type ClockifyLifecycleEvent<V extends ClockifySchemaVersion = "1.4"> = V extends "1.2" ? generated.v1_2.ClockifyLifecycleEvent : V extends "1.3" ? generated.v1_3.ClockifyLifecycleEvent : V extends "1.4" ? generated.v1_4.ClockifyLifecycleEvent : V extends "1.5" ? generated.v1_5.ClockifyLifecycleEvent : generated.v1_6.ClockifyLifecycleEvent;
+export type ClockifyLifecycleEvent<V extends ClockifySchemaVersion = "1.4"> = V extends "1.2" ? generated.v1_2.ClockifyLifecycleEvent : V extends "1.3" ? generated.v1_3.ClockifyLifecycleEvent : V extends "1.4" ? generated.v1_4.ClockifyLifecycleEvent : V extends "1.5" ? generated.v1_5.ClockifyLifecycleEvent : V extends "1.5.1" ? generated.v1_5_1.ClockifyLifecycleEvent : generated.v1_6.ClockifyLifecycleEvent;
 export declare const ClockifyLifecycleEvent: {
     v1_2Builder: typeof generated.v1_2.ClockifyLifecycleEvent.builder;
     v1_3Builder: typeof generated.v1_3.ClockifyLifecycleEvent.builder;
     v1_4Builder: typeof generated.v1_4.ClockifyLifecycleEvent.builder;
     v1_5Builder: typeof generated.v1_5.ClockifyLifecycleEvent.builder;
+    v1_5_1Builder: typeof generated.v1_5_1.ClockifyLifecycleEvent.builder;
     v1_6Builder: typeof generated.v1_6.ClockifyLifecycleEvent.builder;
 };
-export type ClockifyComponent<V extends ClockifySchemaVersion = "1.4"> = V extends "1.2" ? generated.v1_2.ClockifyComponent : V extends "1.3" ? generated.v1_3.ClockifyComponent : V extends "1.4" ? generated.v1_4.ClockifyComponent : V extends "1.5" ? generated.v1_5.ClockifyComponent : generated.v1_6.ClockifyComponent;
+export type ClockifyComponent<V extends ClockifySchemaVersion = "1.4"> = V extends "1.2" ? generated.v1_2.ClockifyComponent : V extends "1.3" ? generated.v1_3.ClockifyComponent : V extends "1.4" ? generated.v1_4.ClockifyComponent : V extends "1.5" ? generated.v1_5.ClockifyComponent : V extends "1.5.1" ? generated.v1_5_1.ClockifyComponent : generated.v1_6.ClockifyComponent;
 export declare const ClockifyComponent: {
     v1_2Builder: typeof generated.v1_2.ClockifyComponent.builder;
     v1_3Builder: typeof generated.v1_3.ClockifyComponent.builder;
     v1_4Builder: typeof generated.v1_4.ClockifyComponent.builder;
     v1_5Builder: typeof generated.v1_5.ClockifyComponent.builder;
+    v1_5_1Builder: typeof generated.v1_5_1.ClockifyComponent.builder;
     v1_6Builder: typeof generated.v1_6.ClockifyComponent.builder;
 };
-export type ClockifySetting<V extends ClockifySchemaVersion = "1.4"> = V extends "1.2" ? generated.v1_2.ClockifySetting : V extends "1.3" ? generated.v1_3.ClockifySetting : V extends "1.4" ? generated.v1_4.ClockifySetting : V extends "1.5" ? generated.v1_5.ClockifySetting : generated.v1_6.ClockifySetting;
+export type ClockifySetting<V extends ClockifySchemaVersion = "1.4"> = V extends "1.2" ? generated.v1_2.ClockifySetting : V extends "1.3" ? generated.v1_3.ClockifySetting : V extends "1.4" ? generated.v1_4.ClockifySetting : V extends "1.5" ? generated.v1_5.ClockifySetting : V extends "1.5.1" ? generated.v1_5_1.ClockifySetting : generated.v1_6.ClockifySetting;
 export declare const ClockifySetting: {
     v1_2Builder: typeof generated.v1_2.ClockifySetting.builder;
     v1_3Builder: typeof generated.v1_3.ClockifySetting.builder;
     v1_4Builder: typeof generated.v1_4.ClockifySetting.builder;
     v1_5Builder: typeof generated.v1_5.ClockifySetting.builder;
+    v1_5_1Builder: typeof generated.v1_5_1.ClockifySetting.builder;
     v1_6Builder: typeof generated.v1_6.ClockifySetting.builder;
 };
-export type ClockifySettingsHeader<V extends ClockifySchemaVersion = "1.4"> = V extends "1.2" ? generated.v1_2.ClockifySettingsHeader : V extends "1.3" ? generated.v1_3.ClockifySettingsHeader : V extends "1.4" ? generated.v1_4.ClockifySettingsHeader : V extends "1.5" ? generated.v1_5.ClockifySettingsHeader : generated.v1_6.ClockifySettingsHeader;
+export type ClockifySettingsHeader<V extends ClockifySchemaVersion = "1.4"> = V extends "1.2" ? generated.v1_2.ClockifySettingsHeader : V extends "1.3" ? generated.v1_3.ClockifySettingsHeader : V extends "1.4" ? generated.v1_4.ClockifySettingsHeader : V extends "1.5" ? generated.v1_5.ClockifySettingsHeader : V extends "1.5.1" ? generated.v1_5_1.ClockifySettingsHeader : generated.v1_6.ClockifySettingsHeader;
 export declare const ClockifySettingsHeader: {
     v1_2Builder: typeof generated.v1_2.ClockifySettingsHeader.builder;
     v1_3Builder: typeof generated.v1_3.ClockifySettingsHeader.builder;
     v1_4Builder: typeof generated.v1_4.ClockifySettingsHeader.builder;
     v1_5Builder: typeof generated.v1_5.ClockifySettingsHeader.builder;
+    v1_5_1Builder: typeof generated.v1_5_1.ClockifySettingsHeader.builder;
     v1_6Builder: typeof generated.v1_6.ClockifySettingsHeader.builder;
 };
-export type ClockifySettingsGroup<V extends ClockifySchemaVersion = "1.4"> = V extends "1.2" ? generated.v1_2.ClockifySettingsGroup : V extends "1.3" ? generated.v1_3.ClockifySettingsGroup : V extends "1.4" ? generated.v1_4.ClockifySettingsGroup : V extends "1.5" ? generated.v1_5.ClockifySettingsGroup : generated.v1_6.ClockifySettingsGroup;
+export type ClockifySettingsGroup<V extends ClockifySchemaVersion = "1.4"> = V extends "1.2" ? generated.v1_2.ClockifySettingsGroup : V extends "1.3" ? generated.v1_3.ClockifySettingsGroup : V extends "1.4" ? generated.v1_4.ClockifySettingsGroup : V extends "1.5" ? generated.v1_5.ClockifySettingsGroup : V extends "1.5.1" ? generated.v1_5_1.ClockifySettingsGroup : generated.v1_6.ClockifySettingsGroup;
 export declare const ClockifySettingsGroup: {
     v1_2Builder: typeof generated.v1_2.ClockifySettingsGroup.builder;
     v1_3Builder: typeof generated.v1_3.ClockifySettingsGroup.builder;
     v1_4Builder: typeof generated.v1_4.ClockifySettingsGroup.builder;
     v1_5Builder: typeof generated.v1_5.ClockifySettingsGroup.builder;
+    v1_5_1Builder: typeof generated.v1_5_1.ClockifySettingsGroup.builder;
     v1_6Builder: typeof generated.v1_6.ClockifySettingsGroup.builder;
 };
-export type ClockifySettingsTab<V extends ClockifySchemaVersion = "1.4"> = V extends "1.2" ? generated.v1_2.ClockifySettingsTab : V extends "1.3" ? generated.v1_3.ClockifySettingsTab : V extends "1.4" ? generated.v1_4.ClockifySettingsTab : V extends "1.5" ? generated.v1_5.ClockifySettingsTab : generated.v1_6.ClockifySettingsTab;
+export type ClockifySettingsTab<V extends ClockifySchemaVersion = "1.4"> = V extends "1.2" ? generated.v1_2.ClockifySettingsTab : V extends "1.3" ? generated.v1_3.ClockifySettingsTab : V extends "1.4" ? generated.v1_4.ClockifySettingsTab : V extends "1.5" ? generated.v1_5.ClockifySettingsTab : V extends "1.5.1" ? generated.v1_5_1.ClockifySettingsTab : generated.v1_6.ClockifySettingsTab;
 export declare const ClockifySettingsTab: {
     v1_2Builder: typeof generated.v1_2.ClockifySettingsTab.builder;
     v1_3Builder: typeof generated.v1_3.ClockifySettingsTab.builder;
     v1_4Builder: typeof generated.v1_4.ClockifySettingsTab.builder;
     v1_5Builder: typeof generated.v1_5.ClockifySettingsTab.builder;
+    v1_5_1Builder: typeof generated.v1_5_1.ClockifySettingsTab.builder;
     v1_6Builder: typeof generated.v1_6.ClockifySettingsTab.builder;
 };
-export type ClockifySettings<V extends ClockifySchemaVersion = "1.4"> = V extends "1.2" ? generated.v1_2.ClockifySettings : V extends "1.3" ? generated.v1_3.ClockifySettings : V extends "1.4" ? generated.v1_4.ClockifySettings : V extends "1.5" ? generated.v1_5.ClockifySettings : generated.v1_6.ClockifySettings;
+export type ClockifySettings<V extends ClockifySchemaVersion = "1.4"> = V extends "1.2" ? generated.v1_2.ClockifySettings : V extends "1.3" ? generated.v1_3.ClockifySettings : V extends "1.4" ? generated.v1_4.ClockifySettings : V extends "1.5" ? generated.v1_5.ClockifySettings : V extends "1.5.1" ? generated.v1_5_1.ClockifySettings : generated.v1_6.ClockifySettings;
 export declare const ClockifySettings: {
     v1_2Builder: typeof generated.v1_2.ClockifySettings.builder;
     v1_3Builder: typeof generated.v1_3.ClockifySettings.builder;
     v1_4Builder: typeof generated.v1_4.ClockifySettings.builder;
     v1_5Builder: typeof generated.v1_5.ClockifySettings.builder;
+    v1_5_1Builder: typeof generated.v1_5_1.ClockifySettings.builder;
     v1_6Builder: typeof generated.v1_6.ClockifySettings.builder;
 };
 export declare const ClockifyScope: {
@@ -4299,7 +4701,7 @@ export interface ClockifyValueSettingOptions<Value> extends ClockifyBaseSettingO
     readonly value: Value;
 }
 export interface ClockifyDropdownSettingOptions<Value> extends ClockifyValueSettingOptions<Value> {
-    readonly allowedValues: string[];
+    readonly allowedValues: readonly string[];
 }
 type ClockifyBaseSettingFields = Omit<ClockifySetting, "type" | "value" | "allowedValues">;
 export type ClockifyTypedSetting<Type extends ClockifySetting["type"], Value> = ClockifyBaseSettingFields & {
@@ -4314,9 +4716,9 @@ export type ClockifyNumberSettingOptions = ClockifyValueSettingOptions<number>;
 export type ClockifyCheckboxSettingOptions = ClockifyValueSettingOptions<boolean>;
 export type ClockifyLinkSettingOptions = ClockifyValueSettingOptions<string>;
 export type ClockifyDropdownSingleSettingOptions = ClockifyDropdownSettingOptions<string>;
-export type ClockifyDropdownMultipleSettingOptions = ClockifyDropdownSettingOptions<string[]>;
+export type ClockifyDropdownMultipleSettingOptions = ClockifyDropdownSettingOptions<readonly string[]>;
 export type ClockifyUserDropdownSingleSettingOptions = ClockifyValueSettingOptions<string>;
-export type ClockifyUserDropdownMultipleSettingOptions = ClockifyValueSettingOptions<string[]>;
+export type ClockifyUserDropdownMultipleSettingOptions = ClockifyValueSettingOptions<readonly string[]>;
 export declare function createClockifyTextSetting(input: ClockifyTextSettingOptions): ClockifyTypedSetting<"TXT", string>;
 export declare function createClockifyNumberSetting(input: ClockifyNumberSettingOptions): ClockifyTypedSetting<"NUMBER", number>;
 export declare function createClockifyCheckboxSetting(input: ClockifyCheckboxSettingOptions): ClockifyTypedSetting<"CHECKBOX", boolean>;
@@ -4331,214 +4733,166 @@ export {};
 ### clockify/clockify-manifest-validation.d.ts
 
 ```ts
-import type { ClockifyManifest, ClockifySchemaVersion } from "./clockify-manifest.js";
-/** A normalized manifest-validation issue suitable for logs and developer tooling. */
+import type { ClockifyManifest, ClockifyManifestSchemaVersion } from "./clockify-manifest.js";
 export interface ClockifyManifestValidationIssue {
     readonly instancePath: string;
     readonly schemaPath: string;
     readonly keyword: string;
     readonly message: string;
 }
-/** The non-throwing result returned by {@link validateClockifyManifest}. */
 export type ClockifyManifestValidationResult = {
     readonly ok: true;
-    readonly value: ClockifyManifest<ClockifySchemaVersion>;
+    readonly value: ClockifyManifest<ClockifyManifestSchemaVersion>;
 } | {
     readonly ok: false;
     readonly issues: readonly ClockifyManifestValidationIssue[];
 };
-/** Error thrown when a manifest does not satisfy its declared Clockify schema. */
 export declare class ClockifyManifestValidationError extends Error {
     readonly issues: readonly ClockifyManifestValidationIssue[];
     constructor(issues: readonly ClockifyManifestValidationIssue[]);
 }
-/** Validates an unknown value against the schema named by its `schemaVersion` field. */
+export declare function assertClockifyManifest(value: unknown): asserts value is ClockifyManifest<ClockifyManifestSchemaVersion>;
+export { assertClockifyManifest as assertValidClockifyManifest };
 export declare function validateClockifyManifest(value: unknown): ClockifyManifestValidationResult;
-/** Asserts that a value is a valid supported Clockify manifest. */
-export declare function assertClockifyManifest(value: unknown): asserts value is ClockifyManifest<ClockifySchemaVersion>;
+export declare function normalizeClockifyManifestSchemaVersion<T extends Record<string, unknown>>(manifest: T, schemaVersion: ClockifyManifestSchemaVersion): T & {
+    schemaVersion: ClockifyManifestSchemaVersion;
+};
+export declare function validateClockifyMarketplaceRules(manifest: unknown): ClockifyManifestValidationResult;
 ```
 
 ### clockify/clockify-security.d.ts
 
 ```ts
 import type { AddonResponse } from "../shared/response.js";
-/** Options for the SDK's browser-facing response security baseline. */
 export interface ClockifySecurityHeaderOptions {
-    /**
-     * CSP `frame-ancestors` values. Omitting this defaults to `["'none'"]` —
-     * deny all embedding, including Clockify's own iframe. Pass the exact
-     * verified Clockify parent origin (e.g. `[parentOrigin]`) to allow the
-     * component to actually load inside Clockify.
-     */
     readonly frameAncestors?: readonly string[];
     readonly contentSecurityPolicy?: Readonly<Record<string, readonly string[]>>;
 }
-/** Builds the secure default headers for Clockify iframe HTML and browser-facing JSON. */
 export declare function buildClockifySecurityHeaders(options?: ClockifySecurityHeaderOptions): Record<string, string>;
-/**
- * Creates a no-store HTML response with the SDK security baseline.
- *
- * @param options.frameAncestors Omit this and the response denies all embedding — the iframe
- * will NOT load in Clockify. Pass `[parentOrigin]` (the exact verified Clockify parent origin)
- * for a component response that Clockify actually embeds.
- */
 export declare function createClockifyHtmlResponse(body: string, options?: ClockifySecurityHeaderOptions & {
     readonly status?: number;
 }): AddonResponse;
-/** Creates a no-store JSON response with MIME-sniffing and referrer protections. */
 export declare function createClockifyJsonResponse(body: object | null, options?: {
     readonly status?: number;
 }): AddonResponse;
+export declare function createClockifyComponentHtmlResponse(html: string, options: Omit<ClockifySecurityHeaderOptions, "frameAncestors"> & {
+    readonly parentOrigin: string | readonly string[];
+    readonly status?: number;
+}): AddonResponse;
+export declare function escapeClockifyHtmlText(value: string): string;
 ```
 
 ### clockify/clockify-public-origin.d.ts
 
 ```ts
-/** Inputs accepted by the fail-closed public-origin resolver. */
 export interface ClockifyPublicOriginOptions {
     readonly publicBaseUrl?: string;
     readonly requestUrl?: string;
     readonly allowLocalRequestOrigin?: boolean;
 }
-/** Resolves the public origin used in manifests and browser security policies. */
 export declare function resolveClockifyPublicOrigin(options: ClockifyPublicOriginOptions): string;
 ```
 
 ### clockify/clockify-installation-store.d.ts
 
 ```ts
-import type { ClockifyLifecycleWebhookToken } from "./clockify-lifecycle.js";
+import { type ClockifyLifecycleWebhookToken } from "./clockify-lifecycle.js";
+import type { ClockifyWebhookAuthTokenLookup } from "./clockify-request-types.js";
 import type { ClockifyCryptoKey } from "./clockify-crypto-key.js";
-/** Web Crypto AES-GCM key accepted without requiring consumer DOM library declarations. */
 export type ClockifyAesGcmKey = Extract<ClockifyCryptoKey, {
     readonly algorithm: unknown;
     readonly usages: readonly string[];
 }>;
-/** Persisted server-side context for one Clockify add-on installation. */
 export interface ClockifyInstallationContext {
     readonly workspaceId: string;
     readonly addonId: string;
     readonly addonUserId: string;
     readonly asUser: string;
     readonly apiUrl: string;
+    readonly backendUrl?: string;
     readonly authToken: string;
     readonly installedAt: number;
     readonly webhooks?: readonly ClockifyLifecycleWebhookToken[];
 }
-/**
- * Input used to delete one installation. Supplying `installedAt` enables the generation guard;
- * omitting it requests unconditional deletion of the matching workspace/add-on record.
- */
+export type ClockifyInstallationRecord = ClockifyInstallationContext;
 export interface ClockifyInstallationDeleteInput {
     readonly workspaceId: string;
     readonly addonId: string;
     readonly installedAt?: number;
 }
-/** Result of an installation deletion attempt. */
 export type ClockifyInstallationDeleteResult = "deleted" | "missing" | "stale";
-/** Minimal persistence contract required by the lifecycle helpers. */
 export interface ClockifyInstallationStore {
     load(workspaceId: string, addonId: string): Promise<ClockifyInstallationContext | null>;
     save(context: ClockifyInstallationContext): Promise<void>;
     delete(input: ClockifyInstallationDeleteInput): Promise<ClockifyInstallationDeleteResult>;
 }
-/** In-memory installation store intended for tests and single-process development. */
 export declare class InMemoryClockifyInstallationStore implements ClockifyInstallationStore {
     private readonly records;
     load(workspaceId: string, addonId: string): Promise<ClockifyInstallationContext | null>;
     save(context: ClockifyInstallationContext): Promise<void>;
     delete(input: ClockifyInstallationDeleteInput): Promise<ClockifyInstallationDeleteResult>;
 }
-/** Reversible token codec used by encrypted installation-store wrappers. */
 export interface ClockifyTokenCodec {
-    encode(token: string): Promise<string>;
-    decode(encoded: string): Promise<string>;
+    encode(token: string, context?: string): Promise<string>;
+    decode(encoded: string, context?: string): Promise<string>;
 }
-/** Creates an AES-256-GCM token codec backed exclusively by Web Crypto. */
-export declare function createClockifyAesGcmTokenCodec(key: ClockifyAesGcmKey): ClockifyTokenCodec;
-/**
- * Composes two codecs to support key rotation without a storage migration.
- * Encodes only with `newCodec`; decodes by trying `newCodec` first, falling
- * back to `oldCodec` for a row encrypted before the rotation. Once every
- * stored row has been re-saved (and so re-encrypted with the new key), drop
- * `oldCodec` and use `newCodec` alone. See the public-key-rotation
- * deployment guide for the equivalent recipe applied to signature keys.
- */
-export declare function createRotatingClockifyTokenCodec(newCodec: ClockifyTokenCodec, oldCodec: ClockifyTokenCodec): ClockifyTokenCodec;
-/**
- * Wraps a store so installation and nested webhook credentials are encrypted at rest.
- *
- * A `load()` whose stored row fails to decode (wrong key, tampering, corruption) returns `null`,
- * the same result as "no installation" — the caller must fail closed either way.
- *
- * @param onDecodeError - Required in production. Called when a stored row fails to decrypt
- *   (wrong key or corrupted data). It does not change what `load()` returns — decode failures
- *   stay indistinguishable from "never installed" to the caller either way — but without it, a
- *   decode failure is silent, with no signal that storage is misconfigured or corrupted rather
- *   than simply unpopulated. Wire it to your logger or alerting.
- */
+export declare function createClockifyAesGcmTokenCodec(key: ClockifyAesGcmKey, { keyId }?: {
+    readonly keyId?: string;
+}): ClockifyTokenCodec;
+export declare function createRotatingClockifyTokenCodec(newCodec: ClockifyTokenCodec, oldCodec: ClockifyTokenCodec): ClockifyTokenCodec & {
+    migrate(encoded: string, context?: string): Promise<string>;
+};
+export { createRotatingClockifyTokenCodec as createClockifyRotatingTokenCodec };
+export declare function createClockifyInstallationWebhookTokenLookup(store: Pick<ClockifyInstallationStore, "load">, path: string, options?: {
+    readonly baseUrl?: string;
+}): ClockifyWebhookAuthTokenLookup;
 export declare function wrapClockifyInstallationStoreWithEncryption(store: ClockifyInstallationStore, codec: ClockifyTokenCodec, onDecodeError?: (error: unknown, workspaceId: string, addonId: string) => void): ClockifyInstallationStore;
 ```
 
 ### clockify/clockify-webhook-idempotency.d.ts
 
 ```ts
-/** Distributed-capable ownership contract for webhook-processing leases. */
+export type ClockifyLeaseClaimState = "acquired" | "in_progress" | "completed";
 export interface ClockifyIdempotencyLeaseStore {
     claim(key: string, owner: string, leaseMs: number): Promise<boolean>;
-    complete(key: string, owner: string): Promise<boolean>;
+    claimState?(key: string, owner: string, leaseMs: number): ClockifyLeaseClaimState | Promise<ClockifyLeaseClaimState>;
+    complete(key: string, owner: string, completedTtlMs?: number): Promise<boolean>;
     release(key: string, owner: string): Promise<boolean>;
 }
-/** Bounds for {@link InMemoryClockifyIdempotencyLeaseStore}'s completed-entry retention. */
 export interface ClockifyIdempotencyLeaseStoreOptions {
-    /**
-     * Caps how many completed entries are retained at once. Must be a nonnegative safe integer.
-     * Once exceeded, the oldest completed entry is evicted (FIFO). Unset keeps every completed
-     * entry (the default, unbounded).
-     */
     readonly maxCompletedEntries?: number;
-    /**
-     * Positive TTL, in milliseconds, for a completed entry. After it elapses, the key becomes
-     * claimable again. A webhook redelivered after the TTL is no longer deduplicated. Unset retains
-     * completed entries forever (the default).
-     */
     readonly completedTtlMs?: number;
 }
-/**
- * In-memory lease store for tests and single-process deployments. By
- * default, completed entries are retained forever (no TTL) so a replayed
- * webhook is always recognized as a duplicate; a long-lived process
- * therefore grows this map without bound. Pass `maxCompletedEntries` and/or
- * `completedTtlMs` to bound that growth, or use a durable store with a TTL
- * on completed entries for production.
- */
 export declare class InMemoryClockifyIdempotencyLeaseStore implements ClockifyIdempotencyLeaseStore {
     private readonly leases;
+    private readonly expirations;
     private readonly completedOrder;
     private readonly now;
     private readonly options;
     constructor(now?: () => number, options?: ClockifyIdempotencyLeaseStoreOptions);
-    /** Number of keys currently tracked (active leases plus retained completed entries). */
     size(): number;
+    private remove;
     private pruneExpired;
     claim(key: string, owner: string, leaseMs: number): Promise<boolean>;
-    complete(key: string, owner: string): Promise<boolean>;
+    claimState(key: string, owner: string, leaseMs: number): ClockifyLeaseClaimState;
+    complete(key: string, owner: string, completedTtlMs?: number | undefined): Promise<boolean>;
     release(key: string, owner: string): Promise<boolean>;
 }
-/** Inputs identifying one webhook-processing lease. */
 export interface ClockifyIdempotentWebhookOptions {
     readonly key: string;
-    readonly owner: string;
+    readonly owner?: string;
     readonly leaseMs: number;
+    readonly completedTtlMs?: number;
+    readonly distinguishInProgress?: boolean;
 }
-/** Result of an idempotent webhook execution attempt. */
 export type ClockifyIdempotentWebhookResult<T> = {
     readonly status: "duplicate";
+    readonly duplicateReason?: "in_progress" | "completed";
 } | {
     readonly status: "completed";
     readonly value: T;
+    readonly released?: boolean;
 };
-/** Runs webhook work once, releasing ownership after throws or server-error responses. */
 export declare function runClockifyIdempotentWebhook<T>(store: ClockifyIdempotencyLeaseStore, options: ClockifyIdempotentWebhookOptions, work: () => Promise<T>): Promise<ClockifyIdempotentWebhookResult<T>>;
 ```
 
@@ -4549,6 +4903,7 @@ export * as v1_2 from "./v1_2.js";
 export * as v1_3 from "./v1_3.js";
 export * as v1_4 from "./v1_4.js";
 export * as v1_5 from "./v1_5.js";
+export * as v1_5_1 from "./v1_5_1.js";
 export * as v1_6 from "./v1_6.js";
 export { clockifyManifestSchemas } from "./manifest-schemas.js";
 ```
@@ -6541,6 +6896,538 @@ export declare namespace ClockifyManifest {
 export declare function ClockifyManifestBuilder(): ClockifyManifestBuilder_key;
 ```
 
+### clockify/generated/v1_5_1.d.ts
+
+```ts
+import { ClockifyResource } from "../clockify-resource.js";
+export declare const ClockifyScope: {
+    readonly CLIENT_READ: "CLIENT_READ";
+    readonly CLIENT_WRITE: "CLIENT_WRITE";
+    readonly PROJECT_READ: "PROJECT_READ";
+    readonly PROJECT_WRITE: "PROJECT_WRITE";
+    readonly TAG_READ: "TAG_READ";
+    readonly TAG_WRITE: "TAG_WRITE";
+    readonly TASK_READ: "TASK_READ";
+    readonly TASK_WRITE: "TASK_WRITE";
+    readonly TIME_ENTRY_READ: "TIME_ENTRY_READ";
+    readonly TIME_ENTRY_WRITE: "TIME_ENTRY_WRITE";
+    readonly EXPENSE_READ: "EXPENSE_READ";
+    readonly EXPENSE_WRITE: "EXPENSE_WRITE";
+    readonly INVOICE_READ: "INVOICE_READ";
+    readonly INVOICE_WRITE: "INVOICE_WRITE";
+    readonly USER_READ: "USER_READ";
+    readonly USER_WRITE: "USER_WRITE";
+    readonly GROUP_READ: "GROUP_READ";
+    readonly GROUP_WRITE: "GROUP_WRITE";
+    readonly WORKSPACE_READ: "WORKSPACE_READ";
+    readonly WORKSPACE_WRITE: "WORKSPACE_WRITE";
+    readonly CUSTOM_FIELDS_READ: "CUSTOM_FIELDS_READ";
+    readonly CUSTOM_FIELDS_WRITE: "CUSTOM_FIELDS_WRITE";
+    readonly APPROVAL_READ: "APPROVAL_READ";
+    readonly APPROVAL_WRITE: "APPROVAL_WRITE";
+    readonly SCHEDULING_READ: "SCHEDULING_READ";
+    readonly SCHEDULING_WRITE: "SCHEDULING_WRITE";
+    readonly REPORTS_READ: "REPORTS_READ";
+    readonly REPORTS_WRITE: "REPORTS_WRITE";
+    readonly TIME_OFF_READ: "TIME_OFF_READ";
+    readonly TIME_OFF_WRITE: "TIME_OFF_WRITE";
+};
+export type ClockifyScope = typeof ClockifyScope[keyof typeof ClockifyScope];
+export declare const ClockifyMinimalSubscriptionPlan: {
+    readonly FREE: "FREE";
+    readonly BASIC: "BASIC";
+    readonly STANDARD: "STANDARD";
+    readonly PRO: "PRO";
+    readonly ENTERPRISE: "ENTERPRISE";
+};
+export type ClockifyMinimalSubscriptionPlan = typeof ClockifyMinimalSubscriptionPlan[keyof typeof ClockifyMinimalSubscriptionPlan];
+export interface ClockifyWebhook extends ClockifyResource {
+    /** Clockify event that triggers webhook is sending to specified url. Url is constructed by concatenating addon 'baseUrl' and 'webhook.path'. */
+    readonly event: "APPROVAL_REQUEST_STATUS_UPDATED" | "ASSIGNMENT_CREATED" | "ASSIGNMENT_DELETED" | "ASSIGNMENT_PUBLISHED" | "ASSIGNMENT_UPDATED" | "BALANCE_UPDATED" | "BILLABLE_RATE_UPDATED" | "CLIENT_DELETED" | "CLIENT_UPDATED" | "COST_RATE_UPDATED" | "EXPENSE_CREATED" | "EXPENSE_DELETED" | "EXPENSE_RESTORED" | "EXPENSE_UPDATED" | "INVOICE_UPDATED" | "LIMITED_USERS_ADDED_TO_WORKSPACE" | "NEW_APPROVAL_REQUEST" | "NEW_CLIENT" | "NEW_INVOICE" | "NEW_PROJECT" | "NEW_TAG" | "NEW_TASK" | "NEW_TIME_ENTRY" | "NEW_TIMER_STARTED" | "PROJECT_DELETED" | "PROJECT_UPDATED" | "TAG_DELETED" | "TAG_UPDATED" | "TASK_DELETED" | "TASK_UPDATED" | "TIME_ENTRY_DELETED" | "TIME_ENTRY_RESTORED" | "TIME_ENTRY_SPLIT" | "TIME_ENTRY_UPDATED" | "TIME_OFF_REQUEST_APPROVED" | "TIME_OFF_REQUEST_REJECTED" | "TIME_OFF_REQUEST_STARTED" | "TIME_OFF_REQUEST_UPDATED" | "TIME_OFF_REQUEST_WITHDRAWN" | "TIME_OFF_REQUESTED" | "TIMER_STOPPED" | "USER_ACTIVATED_ON_WORKSPACE" | "USER_DEACTIVATED_ON_WORKSPACE" | "USER_DELETED_FROM_WORKSPACE" | "USER_EMAIL_CHANGED" | "USER_GROUP_CREATED" | "USER_GROUP_DELETED" | "USER_GROUP_UPDATED" | "USER_JOINED_WORKSPACE" | "USER_UPDATED" | "USERS_INVITED_TO_WORKSPACE";
+    /** Path to addon endpoint designated for receiving webhooks from Clockify side. Path is just part of url to which webhook will be sent. Full url is constructed by concatenating addon 'baseUrl' and path. */
+    readonly path: string;
+}
+/** Specialized webhook triggered on addon lifecycle event. */
+export interface ClockifyLifecycleEvent extends ClockifyResource {
+    /** Path to addon endpoint designated for receiving lifecycle hooks from Clockify side. Path is just part of url to which a lifecycle hook will be sent. Full url is constructed by concatenating addon 'baseUrl' and path. */
+    readonly path: string;
+    /** Specifies addon lifecycle event you want to be notified by Clockify. */
+    readonly type: "INSTALLED" | "DELETED" | "SETTINGS_UPDATED" | "STATUS_CHANGED";
+}
+/** UI element shown in Clockify web app. It serves as a placeholder for addon app i.e. addon app will be rendered inside Clockify component. */
+export interface ClockifyComponent extends ClockifyResource {
+    /** Specifies which kind of component will be rendered. If component is 'tab', it also comes with the name of Clockify page where 'tab' component will be rendered. */
+    readonly type: "sidebar" | "widget" | "timeoff.tab" | "schedule.tab" | "approvals.tab" | "reports.tab" | "activity.tab" | "team.tab" | "projects.tab" | "invoices.action";
+    /** If you want to define some component-specific options for component that holds your addon app, this is the place to define them. */
+    readonly options?: Record<string, unknown>;
+    /** Label of the component e.g. if component is 'tab', value of 'label' property will be shown in UI. Label is not required for WIDGET component type. */
+    readonly label: string;
+    /** Specifies who can access addon component. You can either choose to give access only to Clockify workspace admins, or everyone. */
+    readonly accessLevel: "ADMINS" | "EVERYONE";
+    /** Path to addon web app that will be rendered inside Clockify component. Path is part of the url from which component content will be served. Full url is constructed by concatenating addon 'baseUrl' and path. */
+    readonly path: string;
+    /** Path to addon hosted image which will serve as an icon for Clockify component. Path is part of the url from which the image will be served. Full url is constructed by concatenating addon 'baseUrl' and path. */
+    readonly iconPath?: string;
+    /** Defines rendered component width expressed in 'vw'. Applicable only to WIDGET components. */
+    readonly width?: number;
+    /** Defines rendered component height expressed in 'vw'. Applicable only to WIDGET components. */
+    readonly height?: number;
+}
+/** This is definition of Clockify addon setting. Each setting must have id, name, type and value. Value and type of setting must be compatible. */
+export interface ClockifySetting {
+    /** Setting unique identifier. */
+    readonly id: string;
+    /** Setting name. */
+    readonly name: string;
+    /** Brief description of setting. What is it used for, what does it affect, etc. */
+    readonly description?: string;
+    /** Text that is shown in UI form field if setting has no value. */
+    readonly placeholder?: string;
+    /** Specifies who can access addon settings. You can either choose to give access only to Clockify workspace admins, or everyone. */
+    readonly accessLevel: "ADMINS" | "EVERYONE";
+    /** Specifies setting value type. Each type is shown differently in UI and value must be compatible with a specified type e.g. if 'type' is TXT, 'value' must be 'string', if 'type' is DROPDOWN, 'value' must be 'array'. */
+    readonly type: "TXT" | "NUMBER" | "DROPDOWN_SINGLE" | "DROPDOWN_MULTIPLE" | "CHECKBOX" | "LINK" | "USER_DROPDOWN_SINGLE" | "USER_DROPDOWN_MULTIPLE";
+    /** Serves as key for setting that represents key-value pair e.g. if you have documentation addon which shows document corresponding to the Clockify page i.e. you need to match the Clockify page to the url of the document describing how to use that page. In that case, key would be 'Clockify page', and 'value' would be 'url of the document'. */
+    readonly key?: string;
+    /** Value of the setting. Value must be of type 'setting.type' e.g. For USER_DROPDOWN, value will be the user ID of the installer upon installation. */
+    readonly value: string | number | any[] | boolean;
+    /** Required if 'setting.type' is DROPDOWN_SINGLE or DROPDOWN_MULTIPLE. Specifies which options will be shown in dropdown. */
+    readonly allowedValues?: string[];
+    /** Toggles whether setting value is required or not. */
+    readonly required?: boolean;
+    /** Toggles whether setting value will be shown with 'Copy' button for easier copying. */
+    readonly copyable?: boolean;
+    /** Toggles whether setting value is read-only i.e. setting value cannot be updated. */
+    readonly readOnly?: boolean;
+}
+/** Setting banner that shows info about setting group or tab. It is shown as a blue banner before all settings contained in a given group. */
+export interface ClockifySettingsHeader {
+    /** Text shown in banner. */
+    readonly title: string;
+}
+/** Serves as another level of hierarchy when defining settings. Group can be part of tabs, and one tab can contain multiple groups. */
+export interface ClockifySettingsGroup {
+    /** Group identifier. */
+    readonly id: string;
+    /** Group title. Shown in UI. */
+    readonly title: string;
+    /** Brief description of the settings that given group contains. */
+    readonly description?: string;
+    /** Banner with info text shown before all settings that given group contains. */
+    readonly header?: ClockifySettingsHeader;
+    /** List of settings the group contains */
+    readonly settings: ClockifySetting[];
+}
+/** Serves as top level of hierarchy when defining settings. Tabs cannot be nested in other tabs or groups. */
+export interface ClockifySettingsTab {
+    /** Tab identifier. */
+    readonly id: string;
+    /** Tab name shown in UI. */
+    readonly name: string;
+    /** Banner with info text shown before all settings and groups contained in tab. */
+    readonly header?: ClockifySettingsHeader;
+    /** List of setting groups contained in tab. */
+    readonly groups?: ClockifySettingsGroup[];
+    /** List of settings contained in tab */
+    readonly settings?: ClockifySetting[];
+}
+/** Top level settings property. All settings grouped in tabs are defined here. */
+export interface ClockifySettings {
+    readonly tabs: ClockifySettingsTab[];
+}
+export interface ClockifyManifest {
+    readonly schemaVersion: "1.5.1";
+    /** Serves as addon identifier. All addons must have unique key. */
+    readonly key: string;
+    /** Addon name */
+    readonly name: string;
+    /** Base url on which addon app is hosted. This url with 'path' from the following entities is used when constructing urls for webhooks, components, lifecycle hooks, etc. */
+    readonly baseUrl: string;
+    /** Minimal Clockify's subscription plan that is required for addon. This plan is used when checking if user's current plan is at least equal to the plan required by addon. */
+    readonly minimalSubscriptionPlan: ClockifyMinimalSubscriptionPlan;
+    /** API scopes that addon is using. */
+    readonly scopes?: ClockifyScope[];
+    /** Brief description of given addon functionalities and purpose. */
+    readonly description?: string;
+    /** Path to addon icon. Path is part of the url where image icon is being hosted. Full url is constructed by concatenating addon 'baseUrl' and path. */
+    readonly iconPath?: string;
+    /** List of defined lifecycle hooks for given addon. */
+    readonly lifecycle?: ClockifyLifecycleEvent[];
+    /** List of defined webhooks for given addon. */
+    readonly webhooks?: ClockifyWebhook[];
+    /** List of defined components for given addon. */
+    readonly components?: ClockifyComponent[];
+    readonly settings?: string | ClockifySettings;
+}
+export interface ClockifyWebhookBuilder_event {
+    /** Clockify event that triggers webhook is sending to specified url. Url is constructed by concatenating addon 'baseUrl' and 'webhook.path'. */
+    event(value: "APPROVAL_REQUEST_STATUS_UPDATED" | "ASSIGNMENT_CREATED" | "ASSIGNMENT_DELETED" | "ASSIGNMENT_PUBLISHED" | "ASSIGNMENT_UPDATED" | "BALANCE_UPDATED" | "BILLABLE_RATE_UPDATED" | "CLIENT_DELETED" | "CLIENT_UPDATED" | "COST_RATE_UPDATED" | "EXPENSE_CREATED" | "EXPENSE_DELETED" | "EXPENSE_RESTORED" | "EXPENSE_UPDATED" | "INVOICE_UPDATED" | "LIMITED_USERS_ADDED_TO_WORKSPACE" | "NEW_APPROVAL_REQUEST" | "NEW_CLIENT" | "NEW_INVOICE" | "NEW_PROJECT" | "NEW_TAG" | "NEW_TASK" | "NEW_TIME_ENTRY" | "NEW_TIMER_STARTED" | "PROJECT_DELETED" | "PROJECT_UPDATED" | "TAG_DELETED" | "TAG_UPDATED" | "TASK_DELETED" | "TASK_UPDATED" | "TIME_ENTRY_DELETED" | "TIME_ENTRY_RESTORED" | "TIME_ENTRY_SPLIT" | "TIME_ENTRY_UPDATED" | "TIME_OFF_REQUEST_APPROVED" | "TIME_OFF_REQUEST_REJECTED" | "TIME_OFF_REQUEST_STARTED" | "TIME_OFF_REQUEST_UPDATED" | "TIME_OFF_REQUEST_WITHDRAWN" | "TIME_OFF_REQUESTED" | "TIMER_STOPPED" | "USER_ACTIVATED_ON_WORKSPACE" | "USER_DEACTIVATED_ON_WORKSPACE" | "USER_DELETED_FROM_WORKSPACE" | "USER_EMAIL_CHANGED" | "USER_GROUP_CREATED" | "USER_GROUP_DELETED" | "USER_GROUP_UPDATED" | "USER_JOINED_WORKSPACE" | "USER_UPDATED" | "USERS_INVITED_TO_WORKSPACE"): ClockifyWebhookBuilder_path;
+    /** Clockify event that triggers webhook is sending to specified url. Url is constructed by concatenating addon 'baseUrl' and 'webhook.path'. */
+    onApprovalRequestStatusUpdated(): ClockifyWebhookBuilder_path;
+    /** Clockify event that triggers webhook is sending to specified url. Url is constructed by concatenating addon 'baseUrl' and 'webhook.path'. */
+    onAssignmentCreated(): ClockifyWebhookBuilder_path;
+    /** Clockify event that triggers webhook is sending to specified url. Url is constructed by concatenating addon 'baseUrl' and 'webhook.path'. */
+    onAssignmentDeleted(): ClockifyWebhookBuilder_path;
+    /** Clockify event that triggers webhook is sending to specified url. Url is constructed by concatenating addon 'baseUrl' and 'webhook.path'. */
+    onAssignmentPublished(): ClockifyWebhookBuilder_path;
+    /** Clockify event that triggers webhook is sending to specified url. Url is constructed by concatenating addon 'baseUrl' and 'webhook.path'. */
+    onAssignmentUpdated(): ClockifyWebhookBuilder_path;
+    /** Clockify event that triggers webhook is sending to specified url. Url is constructed by concatenating addon 'baseUrl' and 'webhook.path'. */
+    onBalanceUpdated(): ClockifyWebhookBuilder_path;
+    /** Clockify event that triggers webhook is sending to specified url. Url is constructed by concatenating addon 'baseUrl' and 'webhook.path'. */
+    onBillableRateUpdated(): ClockifyWebhookBuilder_path;
+    /** Clockify event that triggers webhook is sending to specified url. Url is constructed by concatenating addon 'baseUrl' and 'webhook.path'. */
+    onClientDeleted(): ClockifyWebhookBuilder_path;
+    /** Clockify event that triggers webhook is sending to specified url. Url is constructed by concatenating addon 'baseUrl' and 'webhook.path'. */
+    onClientUpdated(): ClockifyWebhookBuilder_path;
+    /** Clockify event that triggers webhook is sending to specified url. Url is constructed by concatenating addon 'baseUrl' and 'webhook.path'. */
+    onCostRateUpdated(): ClockifyWebhookBuilder_path;
+    /** Clockify event that triggers webhook is sending to specified url. Url is constructed by concatenating addon 'baseUrl' and 'webhook.path'. */
+    onExpenseCreated(): ClockifyWebhookBuilder_path;
+    /** Clockify event that triggers webhook is sending to specified url. Url is constructed by concatenating addon 'baseUrl' and 'webhook.path'. */
+    onExpenseDeleted(): ClockifyWebhookBuilder_path;
+    /** Clockify event that triggers webhook is sending to specified url. Url is constructed by concatenating addon 'baseUrl' and 'webhook.path'. */
+    onExpenseRestored(): ClockifyWebhookBuilder_path;
+    /** Clockify event that triggers webhook is sending to specified url. Url is constructed by concatenating addon 'baseUrl' and 'webhook.path'. */
+    onExpenseUpdated(): ClockifyWebhookBuilder_path;
+    /** Clockify event that triggers webhook is sending to specified url. Url is constructed by concatenating addon 'baseUrl' and 'webhook.path'. */
+    onInvoiceUpdated(): ClockifyWebhookBuilder_path;
+    /** Clockify event that triggers webhook is sending to specified url. Url is constructed by concatenating addon 'baseUrl' and 'webhook.path'. */
+    onLimitedUsersAddedToWorkspace(): ClockifyWebhookBuilder_path;
+    /** Clockify event that triggers webhook is sending to specified url. Url is constructed by concatenating addon 'baseUrl' and 'webhook.path'. */
+    onNewApprovalRequest(): ClockifyWebhookBuilder_path;
+    /** Clockify event that triggers webhook is sending to specified url. Url is constructed by concatenating addon 'baseUrl' and 'webhook.path'. */
+    onNewClient(): ClockifyWebhookBuilder_path;
+    /** Clockify event that triggers webhook is sending to specified url. Url is constructed by concatenating addon 'baseUrl' and 'webhook.path'. */
+    onNewInvoice(): ClockifyWebhookBuilder_path;
+    /** Clockify event that triggers webhook is sending to specified url. Url is constructed by concatenating addon 'baseUrl' and 'webhook.path'. */
+    onNewProject(): ClockifyWebhookBuilder_path;
+    /** Clockify event that triggers webhook is sending to specified url. Url is constructed by concatenating addon 'baseUrl' and 'webhook.path'. */
+    onNewTag(): ClockifyWebhookBuilder_path;
+    /** Clockify event that triggers webhook is sending to specified url. Url is constructed by concatenating addon 'baseUrl' and 'webhook.path'. */
+    onNewTask(): ClockifyWebhookBuilder_path;
+    /** Clockify event that triggers webhook is sending to specified url. Url is constructed by concatenating addon 'baseUrl' and 'webhook.path'. */
+    onNewTimeEntry(): ClockifyWebhookBuilder_path;
+    /** Clockify event that triggers webhook is sending to specified url. Url is constructed by concatenating addon 'baseUrl' and 'webhook.path'. */
+    onNewTimerStarted(): ClockifyWebhookBuilder_path;
+    /** Clockify event that triggers webhook is sending to specified url. Url is constructed by concatenating addon 'baseUrl' and 'webhook.path'. */
+    onProjectDeleted(): ClockifyWebhookBuilder_path;
+    /** Clockify event that triggers webhook is sending to specified url. Url is constructed by concatenating addon 'baseUrl' and 'webhook.path'. */
+    onProjectUpdated(): ClockifyWebhookBuilder_path;
+    /** Clockify event that triggers webhook is sending to specified url. Url is constructed by concatenating addon 'baseUrl' and 'webhook.path'. */
+    onTagDeleted(): ClockifyWebhookBuilder_path;
+    /** Clockify event that triggers webhook is sending to specified url. Url is constructed by concatenating addon 'baseUrl' and 'webhook.path'. */
+    onTagUpdated(): ClockifyWebhookBuilder_path;
+    /** Clockify event that triggers webhook is sending to specified url. Url is constructed by concatenating addon 'baseUrl' and 'webhook.path'. */
+    onTaskDeleted(): ClockifyWebhookBuilder_path;
+    /** Clockify event that triggers webhook is sending to specified url. Url is constructed by concatenating addon 'baseUrl' and 'webhook.path'. */
+    onTaskUpdated(): ClockifyWebhookBuilder_path;
+    /** Clockify event that triggers webhook is sending to specified url. Url is constructed by concatenating addon 'baseUrl' and 'webhook.path'. */
+    onTimeEntryDeleted(): ClockifyWebhookBuilder_path;
+    /** Clockify event that triggers webhook is sending to specified url. Url is constructed by concatenating addon 'baseUrl' and 'webhook.path'. */
+    onTimeEntryRestored(): ClockifyWebhookBuilder_path;
+    /** Clockify event that triggers webhook is sending to specified url. Url is constructed by concatenating addon 'baseUrl' and 'webhook.path'. */
+    onTimeEntrySplit(): ClockifyWebhookBuilder_path;
+    /** Clockify event that triggers webhook is sending to specified url. Url is constructed by concatenating addon 'baseUrl' and 'webhook.path'. */
+    onTimeEntryUpdated(): ClockifyWebhookBuilder_path;
+    /** Clockify event that triggers webhook is sending to specified url. Url is constructed by concatenating addon 'baseUrl' and 'webhook.path'. */
+    onTimeOffRequestApproved(): ClockifyWebhookBuilder_path;
+    /** Clockify event that triggers webhook is sending to specified url. Url is constructed by concatenating addon 'baseUrl' and 'webhook.path'. */
+    onTimeOffRequestRejected(): ClockifyWebhookBuilder_path;
+    /** Clockify event that triggers webhook is sending to specified url. Url is constructed by concatenating addon 'baseUrl' and 'webhook.path'. */
+    onTimeOffRequestStarted(): ClockifyWebhookBuilder_path;
+    /** Clockify event that triggers webhook is sending to specified url. Url is constructed by concatenating addon 'baseUrl' and 'webhook.path'. */
+    onTimeOffRequestUpdated(): ClockifyWebhookBuilder_path;
+    /** Clockify event that triggers webhook is sending to specified url. Url is constructed by concatenating addon 'baseUrl' and 'webhook.path'. */
+    onTimeOffRequestWithdrawn(): ClockifyWebhookBuilder_path;
+    /** Clockify event that triggers webhook is sending to specified url. Url is constructed by concatenating addon 'baseUrl' and 'webhook.path'. */
+    onTimeOffRequested(): ClockifyWebhookBuilder_path;
+    /** Clockify event that triggers webhook is sending to specified url. Url is constructed by concatenating addon 'baseUrl' and 'webhook.path'. */
+    onTimerStopped(): ClockifyWebhookBuilder_path;
+    /** Clockify event that triggers webhook is sending to specified url. Url is constructed by concatenating addon 'baseUrl' and 'webhook.path'. */
+    onUserActivatedOnWorkspace(): ClockifyWebhookBuilder_path;
+    /** Clockify event that triggers webhook is sending to specified url. Url is constructed by concatenating addon 'baseUrl' and 'webhook.path'. */
+    onUserDeactivatedOnWorkspace(): ClockifyWebhookBuilder_path;
+    /** Clockify event that triggers webhook is sending to specified url. Url is constructed by concatenating addon 'baseUrl' and 'webhook.path'. */
+    onUserDeletedFromWorkspace(): ClockifyWebhookBuilder_path;
+    /** Clockify event that triggers webhook is sending to specified url. Url is constructed by concatenating addon 'baseUrl' and 'webhook.path'. */
+    onUserEmailChanged(): ClockifyWebhookBuilder_path;
+    /** Clockify event that triggers webhook is sending to specified url. Url is constructed by concatenating addon 'baseUrl' and 'webhook.path'. */
+    onUserGroupCreated(): ClockifyWebhookBuilder_path;
+    /** Clockify event that triggers webhook is sending to specified url. Url is constructed by concatenating addon 'baseUrl' and 'webhook.path'. */
+    onUserGroupDeleted(): ClockifyWebhookBuilder_path;
+    /** Clockify event that triggers webhook is sending to specified url. Url is constructed by concatenating addon 'baseUrl' and 'webhook.path'. */
+    onUserGroupUpdated(): ClockifyWebhookBuilder_path;
+    /** Clockify event that triggers webhook is sending to specified url. Url is constructed by concatenating addon 'baseUrl' and 'webhook.path'. */
+    onUserJoinedWorkspace(): ClockifyWebhookBuilder_path;
+    /** Clockify event that triggers webhook is sending to specified url. Url is constructed by concatenating addon 'baseUrl' and 'webhook.path'. */
+    onUserUpdated(): ClockifyWebhookBuilder_path;
+    /** Clockify event that triggers webhook is sending to specified url. Url is constructed by concatenating addon 'baseUrl' and 'webhook.path'. */
+    onUsersInvitedToWorkspace(): ClockifyWebhookBuilder_path;
+}
+export interface ClockifyWebhookBuilder_path {
+    /** Path to addon endpoint designated for receiving webhooks from Clockify side. Path is just part of url to which webhook will be sent. Full url is constructed by concatenating addon 'baseUrl' and path. */
+    path(value: string): ClockifyWebhookBuilder_Build;
+}
+export interface ClockifyWebhookBuilder_Build {
+    build(): ClockifyWebhook;
+}
+export declare namespace ClockifyWebhook {
+    function builder(): ClockifyWebhookBuilder_event;
+}
+export declare function ClockifyWebhookBuilder(): ClockifyWebhookBuilder_event;
+export interface ClockifyLifecycleEventBuilder_path {
+    /** Path to addon endpoint designated for receiving lifecycle hooks from Clockify side. Path is just part of url to which a lifecycle hook will be sent. Full url is constructed by concatenating addon 'baseUrl' and path. */
+    path(value: string): ClockifyLifecycleEventBuilder_type;
+}
+export interface ClockifyLifecycleEventBuilder_type {
+    /** Specifies addon lifecycle event you want to be notified by Clockify. */
+    type(value: "INSTALLED" | "DELETED" | "SETTINGS_UPDATED" | "STATUS_CHANGED"): ClockifyLifecycleEventBuilder_Build;
+    /** Specifies addon lifecycle event you want to be notified by Clockify. */
+    onInstalled(): ClockifyLifecycleEventBuilder_Build;
+    /** Specifies addon lifecycle event you want to be notified by Clockify. */
+    onDeleted(): ClockifyLifecycleEventBuilder_Build;
+    /** Specifies addon lifecycle event you want to be notified by Clockify. */
+    onSettingsUpdated(): ClockifyLifecycleEventBuilder_Build;
+    /** Specifies addon lifecycle event you want to be notified by Clockify. */
+    onStatusChanged(): ClockifyLifecycleEventBuilder_Build;
+}
+export interface ClockifyLifecycleEventBuilder_Build {
+    build(): ClockifyLifecycleEvent;
+}
+export declare namespace ClockifyLifecycleEvent {
+    function builder(): ClockifyLifecycleEventBuilder_path;
+}
+export declare function ClockifyLifecycleEventBuilder(): ClockifyLifecycleEventBuilder_path;
+export interface ClockifyComponentBuilder_type {
+    /** Specifies which kind of component will be rendered. If component is 'tab', it also comes with the name of Clockify page where 'tab' component will be rendered. */
+    type(value: "sidebar" | "widget" | "timeoff.tab" | "schedule.tab" | "approvals.tab" | "reports.tab" | "activity.tab" | "team.tab" | "projects.tab" | "invoices.action"): ClockifyComponentBuilder_accessLevel;
+    /** Specifies which kind of component will be rendered. If component is 'tab', it also comes with the name of Clockify page where 'tab' component will be rendered. */
+    sidebar(): ClockifyComponentBuilder_accessLevel;
+    /** Specifies which kind of component will be rendered. If component is 'tab', it also comes with the name of Clockify page where 'tab' component will be rendered. */
+    widget(): ClockifyComponentBuilder_accessLevel;
+    /** Specifies which kind of component will be rendered. If component is 'tab', it also comes with the name of Clockify page where 'tab' component will be rendered. */
+    timeoffTab(): ClockifyComponentBuilder_accessLevel;
+    /** Specifies which kind of component will be rendered. If component is 'tab', it also comes with the name of Clockify page where 'tab' component will be rendered. */
+    scheduleTab(): ClockifyComponentBuilder_accessLevel;
+    /** Specifies which kind of component will be rendered. If component is 'tab', it also comes with the name of Clockify page where 'tab' component will be rendered. */
+    approvalsTab(): ClockifyComponentBuilder_accessLevel;
+    /** Specifies which kind of component will be rendered. If component is 'tab', it also comes with the name of Clockify page where 'tab' component will be rendered. */
+    reportsTab(): ClockifyComponentBuilder_accessLevel;
+    /** Specifies which kind of component will be rendered. If component is 'tab', it also comes with the name of Clockify page where 'tab' component will be rendered. */
+    activityTab(): ClockifyComponentBuilder_accessLevel;
+    /** Specifies which kind of component will be rendered. If component is 'tab', it also comes with the name of Clockify page where 'tab' component will be rendered. */
+    teamTab(): ClockifyComponentBuilder_accessLevel;
+    /** Specifies which kind of component will be rendered. If component is 'tab', it also comes with the name of Clockify page where 'tab' component will be rendered. */
+    projectsTab(): ClockifyComponentBuilder_accessLevel;
+    /** Specifies which kind of component will be rendered. If component is 'tab', it also comes with the name of Clockify page where 'tab' component will be rendered. */
+    invoicesAction(): ClockifyComponentBuilder_accessLevel;
+}
+export interface ClockifyComponentBuilder_accessLevel {
+    /** Specifies who can access addon component. You can either choose to give access only to Clockify workspace admins, or everyone. */
+    accessLevel(value: "ADMINS" | "EVERYONE"): ClockifyComponentBuilder_path;
+    /** Specifies who can access addon component. You can either choose to give access only to Clockify workspace admins, or everyone. */
+    allowAdmins(): ClockifyComponentBuilder_path;
+    /** Specifies who can access addon component. You can either choose to give access only to Clockify workspace admins, or everyone. */
+    allowEveryone(): ClockifyComponentBuilder_path;
+}
+export interface ClockifyComponentBuilder_path {
+    /** Path to addon web app that will be rendered inside Clockify component. Path is part of the url from which component content will be served. Full url is constructed by concatenating addon 'baseUrl' and path. */
+    path(value: string): ClockifyComponentBuilder_label;
+}
+export interface ClockifyComponentBuilder_label {
+    /** Label of the component e.g. if component is 'tab', value of 'label' property will be shown in UI. Label is not required for WIDGET component type. */
+    label(value: string): ClockifyComponentBuilder_Optional;
+}
+export interface ClockifyComponentBuilder_Optional {
+    /** If you want to define some component-specific options for component that holds your addon app, this is the place to define them. */
+    options(value: Record<string, unknown>): ClockifyComponentBuilder_Optional;
+    /** Path to addon hosted image which will serve as an icon for Clockify component. Path is part of the url from which the image will be served. Full url is constructed by concatenating addon 'baseUrl' and path. */
+    iconPath(value: string): ClockifyComponentBuilder_Optional;
+    /** Defines rendered component width expressed in 'vw'. Applicable only to WIDGET components. */
+    width(value: number): ClockifyComponentBuilder_Optional;
+    /** Defines rendered component height expressed in 'vw'. Applicable only to WIDGET components. */
+    height(value: number): ClockifyComponentBuilder_Optional;
+    build(): ClockifyComponent;
+}
+export declare namespace ClockifyComponent {
+    function builder(): ClockifyComponentBuilder_type;
+}
+export declare function ClockifyComponentBuilder(): ClockifyComponentBuilder_type;
+export interface ClockifySettingBuilder_id {
+    /** Setting unique identifier. */
+    id(value: string): ClockifySettingBuilder_name;
+}
+export interface ClockifySettingBuilder_name {
+    /** Setting name. */
+    name(value: string): ClockifySettingBuilder_accessLevel;
+}
+export interface ClockifySettingBuilder_accessLevel {
+    /** Specifies who can access addon settings. You can either choose to give access only to Clockify workspace admins, or everyone. */
+    accessLevel(value: "ADMINS" | "EVERYONE"): ClockifySettingBuilder_type;
+    /** Specifies who can access addon settings. You can either choose to give access only to Clockify workspace admins, or everyone. */
+    allowAdmins(): ClockifySettingBuilder_type;
+    /** Specifies who can access addon settings. You can either choose to give access only to Clockify workspace admins, or everyone. */
+    allowEveryone(): ClockifySettingBuilder_type;
+}
+export interface ClockifySettingBuilder_type {
+    /** Specifies setting value type. Each type is shown differently in UI and value must be compatible with a specified type e.g. if 'type' is TXT, 'value' must be 'string', if 'type' is DROPDOWN, 'value' must be 'array'. */
+    type(value: "TXT" | "NUMBER" | "DROPDOWN_SINGLE" | "DROPDOWN_MULTIPLE" | "CHECKBOX" | "LINK" | "USER_DROPDOWN_SINGLE" | "USER_DROPDOWN_MULTIPLE"): ClockifySettingBuilder_value;
+    /** Specifies setting value type. Each type is shown differently in UI and value must be compatible with a specified type e.g. if 'type' is TXT, 'value' must be 'string', if 'type' is DROPDOWN, 'value' must be 'array'. */
+    asTxt(): ClockifySettingBuilder_value;
+    /** Specifies setting value type. Each type is shown differently in UI and value must be compatible with a specified type e.g. if 'type' is TXT, 'value' must be 'string', if 'type' is DROPDOWN, 'value' must be 'array'. */
+    asNumber(): ClockifySettingBuilder_value;
+    /** Specifies setting value type. Each type is shown differently in UI and value must be compatible with a specified type e.g. if 'type' is TXT, 'value' must be 'string', if 'type' is DROPDOWN, 'value' must be 'array'. */
+    asDropdownSingle(): ClockifySettingBuilder_value;
+    /** Specifies setting value type. Each type is shown differently in UI and value must be compatible with a specified type e.g. if 'type' is TXT, 'value' must be 'string', if 'type' is DROPDOWN, 'value' must be 'array'. */
+    asDropdownMultiple(): ClockifySettingBuilder_value;
+    /** Specifies setting value type. Each type is shown differently in UI and value must be compatible with a specified type e.g. if 'type' is TXT, 'value' must be 'string', if 'type' is DROPDOWN, 'value' must be 'array'. */
+    asCheckbox(): ClockifySettingBuilder_value;
+    /** Specifies setting value type. Each type is shown differently in UI and value must be compatible with a specified type e.g. if 'type' is TXT, 'value' must be 'string', if 'type' is DROPDOWN, 'value' must be 'array'. */
+    asLink(): ClockifySettingBuilder_value;
+    /** Specifies setting value type. Each type is shown differently in UI and value must be compatible with a specified type e.g. if 'type' is TXT, 'value' must be 'string', if 'type' is DROPDOWN, 'value' must be 'array'. */
+    asUserDropdownSingle(): ClockifySettingBuilder_value;
+    /** Specifies setting value type. Each type is shown differently in UI and value must be compatible with a specified type e.g. if 'type' is TXT, 'value' must be 'string', if 'type' is DROPDOWN, 'value' must be 'array'. */
+    asUserDropdownMultiple(): ClockifySettingBuilder_value;
+}
+export interface ClockifySettingBuilder_value {
+    /** Value of the setting. Value must be of type 'setting.type' e.g. For USER_DROPDOWN, value will be the user ID of the installer upon installation. */
+    value(value: string | number | any[] | boolean): ClockifySettingBuilder_Optional;
+}
+export interface ClockifySettingBuilder_Optional {
+    /** Brief description of setting. What is it used for, what does it affect, etc. */
+    description(value: string): ClockifySettingBuilder_Optional;
+    /** Text that is shown in UI form field if setting has no value. */
+    placeholder(value: string): ClockifySettingBuilder_Optional;
+    /** Serves as key for setting that represents key-value pair e.g. if you have documentation addon which shows document corresponding to the Clockify page i.e. you need to match the Clockify page to the url of the document describing how to use that page. In that case, key would be 'Clockify page', and 'value' would be 'url of the document'. */
+    key(value: string): ClockifySettingBuilder_Optional;
+    /** Required if 'setting.type' is DROPDOWN_SINGLE or DROPDOWN_MULTIPLE. Specifies which options will be shown in dropdown. */
+    allowedValues(value: string[]): ClockifySettingBuilder_Optional;
+    /** Toggles whether setting value is required or not. */
+    required(value: boolean): ClockifySettingBuilder_Optional;
+    /** Toggles whether setting value will be shown with 'Copy' button for easier copying. */
+    copyable(value: boolean): ClockifySettingBuilder_Optional;
+    /** Toggles whether setting value is read-only i.e. setting value cannot be updated. */
+    readOnly(value: boolean): ClockifySettingBuilder_Optional;
+    build(): ClockifySetting;
+}
+export declare namespace ClockifySetting {
+    function builder(): ClockifySettingBuilder_id;
+}
+export declare function ClockifySettingBuilder(): ClockifySettingBuilder_id;
+export interface ClockifySettingsHeaderBuilder_title {
+    /** Text shown in banner. */
+    title(value: string): ClockifySettingsHeaderBuilder_Build;
+}
+export interface ClockifySettingsHeaderBuilder_Build {
+    build(): ClockifySettingsHeader;
+}
+export declare namespace ClockifySettingsHeader {
+    function builder(): ClockifySettingsHeaderBuilder_title;
+}
+export declare function ClockifySettingsHeaderBuilder(): ClockifySettingsHeaderBuilder_title;
+export interface ClockifySettingsGroupBuilder_id {
+    /** Group identifier. */
+    id(value: string): ClockifySettingsGroupBuilder_title;
+}
+export interface ClockifySettingsGroupBuilder_title {
+    /** Group title. Shown in UI. */
+    title(value: string): ClockifySettingsGroupBuilder_settings;
+}
+export interface ClockifySettingsGroupBuilder_settings {
+    /** List of settings the group contains */
+    settings(value: ClockifySetting[]): ClockifySettingsGroupBuilder_Optional;
+}
+export interface ClockifySettingsGroupBuilder_Optional {
+    /** Brief description of the settings that given group contains. */
+    description(value: string): ClockifySettingsGroupBuilder_Optional;
+    /** Banner with info text shown before all settings that given group contains. */
+    header(value: ClockifySettingsHeader): ClockifySettingsGroupBuilder_Optional;
+    build(): ClockifySettingsGroup;
+}
+export declare namespace ClockifySettingsGroup {
+    function builder(): ClockifySettingsGroupBuilder_id;
+}
+export declare function ClockifySettingsGroupBuilder(): ClockifySettingsGroupBuilder_id;
+export interface ClockifySettingsTabBuilder_id {
+    /** Tab identifier. */
+    id(value: string): ClockifySettingsTabBuilder_name;
+}
+export interface ClockifySettingsTabBuilder_name {
+    /** Tab name shown in UI. */
+    name(value: string): ClockifySettingsTabBuilder_Optional;
+}
+export interface ClockifySettingsTabBuilder_Optional {
+    /** Banner with info text shown before all settings and groups contained in tab. */
+    header(value: ClockifySettingsHeader): ClockifySettingsTabBuilder_Optional;
+    /** List of setting groups contained in tab. */
+    groups(value: ClockifySettingsGroup[]): ClockifySettingsTabBuilder_Optional;
+    /** List of settings contained in tab */
+    settings(value: ClockifySetting[]): ClockifySettingsTabBuilder_Optional;
+    build(): ClockifySettingsTab;
+}
+export declare namespace ClockifySettingsTab {
+    function builder(): ClockifySettingsTabBuilder_id;
+}
+export declare function ClockifySettingsTabBuilder(): ClockifySettingsTabBuilder_id;
+export interface ClockifySettingsBuilder_tabs {
+    tabs(value: ClockifySettingsTab[]): ClockifySettingsBuilder_Build;
+}
+export interface ClockifySettingsBuilder_Build {
+    build(): ClockifySettings;
+}
+export declare namespace ClockifySettings {
+    function builder(): ClockifySettingsBuilder_tabs;
+}
+export declare function ClockifySettingsBuilder(): ClockifySettingsBuilder_tabs;
+export interface ClockifyManifestBuilder_key {
+    /** Serves as addon identifier. All addons must have unique key. */
+    key(value: string): ClockifyManifestBuilder_name;
+}
+export interface ClockifyManifestBuilder_name {
+    /** Addon name */
+    name(value: string): ClockifyManifestBuilder_baseUrl;
+}
+export interface ClockifyManifestBuilder_baseUrl {
+    /** Base url on which addon app is hosted. This url with 'path' from the following entities is used when constructing urls for webhooks, components, lifecycle hooks, etc. */
+    baseUrl(value: string): ClockifyManifestBuilder_minimalSubscriptionPlan;
+}
+export interface ClockifyManifestBuilder_minimalSubscriptionPlan {
+    /** Minimal Clockify's subscription plan that is required for addon. This plan is used when checking if user's current plan is at least equal to the plan required by addon. */
+    minimalSubscriptionPlan(value: ClockifyMinimalSubscriptionPlan): ClockifyManifestBuilder_Optional;
+    /** Minimal Clockify's subscription plan that is required for addon. This plan is used when checking if user's current plan is at least equal to the plan required by addon. */
+    requireFreePlan(): ClockifyManifestBuilder_Optional;
+    /** Minimal Clockify's subscription plan that is required for addon. This plan is used when checking if user's current plan is at least equal to the plan required by addon. */
+    requireBasicPlan(): ClockifyManifestBuilder_Optional;
+    /** Minimal Clockify's subscription plan that is required for addon. This plan is used when checking if user's current plan is at least equal to the plan required by addon. */
+    requireStandardPlan(): ClockifyManifestBuilder_Optional;
+    /** Minimal Clockify's subscription plan that is required for addon. This plan is used when checking if user's current plan is at least equal to the plan required by addon. */
+    requireProPlan(): ClockifyManifestBuilder_Optional;
+    /** Minimal Clockify's subscription plan that is required for addon. This plan is used when checking if user's current plan is at least equal to the plan required by addon. */
+    requireEnterprisePlan(): ClockifyManifestBuilder_Optional;
+}
+export interface ClockifyManifestBuilder_Optional {
+    /** API scopes that addon is using. */
+    scopes(value: ClockifyScope[]): ClockifyManifestBuilder_Optional;
+    /** Brief description of given addon functionalities and purpose. */
+    description(value: string): ClockifyManifestBuilder_Optional;
+    /** Path to addon icon. Path is part of the url where image icon is being hosted. Full url is constructed by concatenating addon 'baseUrl' and path. */
+    iconPath(value: string): ClockifyManifestBuilder_Optional;
+    /** List of defined lifecycle hooks for given addon. */
+    lifecycle(value: ClockifyLifecycleEvent[]): ClockifyManifestBuilder_Optional;
+    /** List of defined webhooks for given addon. */
+    webhooks(value: ClockifyWebhook[]): ClockifyManifestBuilder_Optional;
+    /** List of defined components for given addon. */
+    components(value: ClockifyComponent[]): ClockifyManifestBuilder_Optional;
+    settings(value: string | ClockifySettings): ClockifyManifestBuilder_Optional;
+    build(): ClockifyManifest;
+}
+export declare namespace ClockifyManifest {
+    function builder(): ClockifyManifestBuilder_key;
+}
+export declare function ClockifyManifestBuilder(): ClockifyManifestBuilder_key;
+```
+
 ### clockify/generated/v1_6.d.ts
 
 ```ts
@@ -7078,9 +7965,7 @@ export declare function ClockifyManifestBuilder(): ClockifyManifestBuilder_key;
 ### clockify/generated/manifest-schemas.d.ts
 
 ```ts
-/** Draft-04 Clockify manifest schemas embedded for runtime-neutral validation. */
-export type ClockifyEmbeddedManifestSchemas = Readonly<Record<"1.2" | "1.3" | "1.4" | "1.5" | "1.6", object>>;
-/** Supported schemas keyed by the manifest's declared schema version. */
+export type ClockifyEmbeddedManifestSchemas = Readonly<Record<"1.2" | "1.3" | "1.4" | "1.5" | "1.5.1" | "1.6", object>>;
 export declare const clockifyManifestSchemas: ClockifyEmbeddedManifestSchemas;
 ```
 
@@ -7141,12 +8026,6 @@ export interface ExpressLikeResponse {
     end(): unknown;
 }
 export type ExpressLikeNextFunction = (error?: unknown) => void;
-/**
- * Unlike the Fetch and Node adapters, this handler enforces no body-size limit itself — it trusts
- * `req.body`/`req.rawBody` exactly as Express (or an upstream middleware) already produced them.
- * The host application must configure a limit before this handler runs, e.g.
- * `app.use(express.json({ limit: "1mb" }))`. Without one, a request body is unbounded.
- */
 export declare function createExpressAddonHandler(addon: Addon<unknown>, options?: {
     readonly onError?: AddonErrorReporter;
 }): (req: ExpressLikeRequest, res: ExpressLikeResponse, next?: ExpressLikeNextFunction) => Promise<void>;
@@ -7173,12 +8052,10 @@ export declare class PayloadTooLargeError extends Error {
     readonly maxBodyBytes: number;
     constructor(maxBodyBytes: number);
 }
-/** Error raised when a declared request-body length is not a non-negative safe integer. */
 export declare class InvalidContentLengthError extends Error {
     readonly value: string;
     constructor(value: string);
 }
-/** Parses an optional Content-Length header without accepting ambiguous numeric forms. */
 export declare function parseContentLength(value: string | undefined | null): number | undefined;
 export declare function resolveMaxBodyBytes(options?: BodyLimitOptions): number;
 export declare function isPayloadTooLargeError(error: unknown): error is PayloadTooLargeError;
@@ -7187,10 +8064,6 @@ export declare function isPayloadTooLargeError(error: unknown): error is Payload
 ### adapters/request-target.d.ts
 
 ```ts
-/**
- * Raised when a Node request-target is not origin-form (`/path`). This adapter
- * dispatches registered paths and supports only origin-form request targets.
- */
 export declare class InvalidRequestTargetError extends Error {
     readonly requestTarget: string;
     constructor(requestTarget: string);
@@ -7250,12 +8123,6 @@ export interface ExpressLikeResponse {
     end(): unknown;
 }
 export type ExpressLikeNextFunction = (error?: unknown) => void;
-/**
- * Unlike the Fetch and Node adapters, this handler enforces no body-size limit itself — it trusts
- * `req.body`/`req.rawBody` exactly as Express (or an upstream middleware) already produced them.
- * The host application must configure a limit before this handler runs, e.g.
- * `app.use(express.json({ limit: "1mb" }))`. Without one, a request body is unbounded.
- */
 export declare function createExpressAddonHandler(addon: Addon<unknown>, options?: {
     readonly onError?: AddonErrorReporter;
 }): (req: ExpressLikeRequest, res: ExpressLikeResponse, next?: ExpressLikeNextFunction) => Promise<void>;
@@ -7266,68 +8133,37 @@ export declare function createExpressAddonHandler(addon: Addon<unknown>, options
 ### client/index.d.ts
 
 ```ts
-/** A structured settings value update accepted by Clockify's add-on endpoint. */
+import type { ClockifyInstallationRecord } from "../clockify/clockify-installation-store.js";
+import type { ClockifySettings } from "../clockify/clockify-models.js";
+export type ClockifyStructuredSettingsResponse = ClockifySettings;
 export interface ClockifySettingUpdate {
     readonly id: string;
     readonly value: unknown;
 }
-/** Observed just before {@link ClockifyAddonClient} retries a request. */
 export interface ClockifyAddonClientRetryInfo {
-    /** The attempt that just finished (1-indexed); the retry will be `attempt + 1`. */
     readonly attempt: number;
-    /** The response status that triggered the retry, absent for a transport or timeout retry. */
     readonly status?: number;
-    /** The transport or timeout error that triggered the retry, absent for a status-based retry. */
     readonly error?: unknown;
-    /** Delay before the retry, in milliseconds. */
     readonly delayMs: number;
 }
-/** Construction options for {@link ClockifyAddonClient}. */
 export interface ClockifyAddonClientOptions {
     readonly token: string;
     readonly backendUrl: string;
     readonly fetch?: typeof globalThis.fetch;
-    /** Stops every request from this client. A per-request signal can stop one generic request. */
     readonly signal?: AbortSignal;
     readonly timeoutMs?: number;
     readonly maxAttempts?: number;
     readonly sleep?: (milliseconds: number) => Promise<void>;
-    /** Observe retries for metrics/logging. Never affects retry behavior, even if it throws. */
     readonly onRetry?: (info: ClockifyAddonClientRetryInfo) => void;
 }
-/** Options for one generic authenticated add-on request. */
 export interface ClockifyAddonRequestOptions extends RequestInit {
-    /** Encoded onto the request URL and not forwarded as a nonstandard Fetch option. */
     readonly query?: URLSearchParams;
 }
-/**
- * HTTP failure returned by a Clockify add-on API call.
- *
- * `responseBody` is read in full via `response.text()` with no size cap — the Clockify backend is
- * trusted, but a misconfigured proxy or a network failure mid-response could still return a large
- * body, which is buffered entirely before this error is thrown.
- */
 export declare class ClockifyAddonHttpError extends Error {
     readonly status: number;
     readonly responseBody: string;
     constructor(status: number, responseBody: string);
 }
-/**
- * Fetch-based client for Marketplace-specific add-on token, settings, and generic API calls.
- *
- * A request can reject with:
- * - {@link ClockifyAddonHttpError} on a non-`ok` HTTP status.
- * - `Error("Clockify add-on request timed out.")` — a generic `Error`, matched by `/timed out/i` —
- *   when a non-retryable or final attempt exceeds `timeoutMs`.
- * - `signal.reason` (identity preserved, may be a `DOMException`) when the caller's `signal` aborts.
- * - `Error` when a request attempts to follow a redirect or receives an HTTP 3xx response.
- * - `Error` with `cause` set to the original parse error when `getSettings`/`updateSettings` receive
- *   a `200` response whose body is not valid JSON.
- *
- * The `sleep` constructor option exists to let tests control backoff timing; a production override
- * must not throw or reject — if it does, that rejection propagates as-is instead of one of the
- * shapes above.
- */
 export declare class ClockifyAddonClient {
     private readonly token;
     private readonly backendUrl;
@@ -7335,29 +8171,15 @@ export declare class ClockifyAddonClient {
     private readonly signal?;
     private readonly timeoutMs;
     private readonly maxAttempts;
-    private readonly sleep;
+    private readonly sleep?;
     private readonly onRetry?;
     constructor(options: ClockifyAddonClientOptions);
+    static fromInstallation(record: ClockifyInstallationRecord, options?: Omit<ClockifyAddonClientOptions, "token" | "backendUrl">): ClockifyAddonClient;
     private notifyRetry;
     private send;
-    private expectOk;
-    /**
-     * Parses an ok response as JSON, wrapping a malformed body (a `SyntaxError`
-     * from `response.json()`) with a clearer message and `cause` chain instead
-     * of letting the raw parse error surface unattributed.
-     */
-    private parseJson;
-    /** Exchanges an installation token for a user-scoped add-on token. */
     exchangeUserToken(userId: string): Promise<string>;
-    /** Retrieves structured settings for one installation workspace. */
-    getSettings<T = unknown>(workspaceId: string): Promise<T>;
-    /** Updates structured settings for one installation workspace. */
+    getSettings<T = ClockifyStructuredSettingsResponse>(workspaceId: string): Promise<T>;
     updateSettings<T = unknown>(workspaceId: string, updates: readonly ClockifySettingUpdate[]): Promise<T>;
-    /**
-     * Performs an authenticated request using encoded path segments and optional query parameters.
-     * A signal in `options` stops this request. The client rejects `redirect: "follow"` and never
-     * forwards the token to a redirect.
-     */
     request(pathSegments: readonly string[], options?: ClockifyAddonRequestOptions): Promise<Response>;
 }
 ```
@@ -7367,14 +8189,23 @@ export declare class ClockifyAddonClient {
 ### ui/index.d.ts
 
 ```ts
-/** True for Clockify owner and admin role values. */
+export declare const CLOCKIFY_WINDOW_EVENTS: {
+    readonly URL_CHANGED: "URL_CHANGED";
+    readonly TIME_ENTRY_STARTED: "TIME_ENTRY_STARTED";
+    readonly TIME_ENTRY_CREATED: "TIME_ENTRY_CREATED";
+    readonly TIME_ENTRY_STOPPED: "TIME_ENTRY_STOPPED";
+    readonly TIME_ENTRY_DELETED: "TIME_ENTRY_DELETED";
+    readonly TIME_ENTRY_UPDATED: "TIME_ENTRY_UPDATED";
+    readonly TIME_TRACKING_SETTINGS_UPDATED: "TIME_TRACKING_SETTINGS_UPDATED";
+    readonly WORKSPACE_SETTINGS_UPDATED: "WORKSPACE_SETTINGS_UPDATED";
+    readonly PROFILE_UPDATED: "PROFILE_UPDATED";
+    readonly USER_SETTINGS_UPDATED: "USER_SETTINGS_UPDATED";
+};
 export declare function isClockifyAdminRole(role: unknown): boolean;
-/** The supported message envelope sent by Clockify to an iframe component. */
 export interface ClockifyWindowMessage {
     readonly title: string;
     readonly body?: unknown;
 }
-/** Minimal browser window contract used by the UI bridge and test doubles. */
 export interface ClockifyBrowserWindow {
     readonly parent: {
         postMessage(message: string, targetOrigin: string): void;
@@ -7390,49 +8221,39 @@ export interface ClockifyBrowserWindow {
         readonly data: unknown;
     }) => void): void;
 }
-/** Options required to establish a fail-closed Clockify iframe bridge. */
 export interface CreateClockifyBridgeOptions {
     readonly window: ClockifyBrowserWindow;
     readonly parentOrigin: string;
-    /**
-     * Observes a same-origin message the bridge could not parse as a
-     * `ClockifyWindowMessage` — malformed JSON, or a missing/blank `title`.
-     * The bridge always drops the message either way; this hook exists only
-     * for debugging and never affects that drop behavior, even if it throws.
-     */
-    readonly onInvalidMessage?: (rawData: unknown, reason: "invalid-json" | "missing-title") => void;
+    readonly onError?: (error: unknown) => void;
+    readonly onInvalidMessage?: (rawData: unknown, reason: "invalid-json" | "missing-title" | "invalid-body") => void;
 }
-/**
- * The add-on-dispatchable event names Clockify's window-messaging bridge documents. See
- * `MARKETPLACE_DOCS/10-window-events.md`'s "Event dispatch" section — Clockify states this list is
- * not final and is subject to change.
- */
 export type ClockifyBridgeAction = "refreshAddonToken" | "preview" | "navigate" | "toastrPop";
-/** Typed Clockify iframe messaging surface. */
 export interface ClockifyBridge {
+    subscribe(title: "URL_CHANGED", handler: (body: string) => void): () => void;
     subscribe(title: string, handler: (body: unknown) => void): () => void;
-    dispatch(action: ClockifyBridgeAction, payload?: unknown): void;
+    dispatch(...args: [action: "refreshAddonToken" | "preview"] | [action: "navigate", payload: {
+        type: "tracker";
+    }] | [
+        action: "toastrPop",
+        payload: {
+            type: "info" | "warning" | "success" | "error";
+            message: string;
+        }
+    ]): void;
     refreshAddonToken(): void;
     preview(): void;
     navigate(type: "tracker"): void;
     showToast(type: "info" | "warning" | "success" | "error", message: string): void;
     dispose(): void;
 }
-/** Creates a source- and origin-checked bridge for Clockify iframe events and actions. */
 export declare function createClockifyBridge(options: CreateClockifyBridgeOptions): ClockifyBridge;
-/** Minimal document-root contract used by theme and language helpers. */
 export interface ClockifyDocumentRoot {
     readonly dataset: Record<string, string | undefined>;
     lang: string;
 }
-/** Applies the verified Clockify user theme as a normalized data attribute. */
 export declare function applyClockifyTheme(theme: string | undefined, root: Pick<ClockifyDocumentRoot, "dataset">): void;
-/** Applies the verified Clockify user language to a document root. */
 export declare function applyClockifyLanguage(language: string | undefined, root: Pick<ClockifyDocumentRoot, "lang">): void;
-/**
- * Formats a date with the user's locale and explicit options. Uses medium `dateStyle` only when the
- * options contain no date or time fields or styles. Falls back to `"en"` for an invalid locale tag.
- */
+export declare function createClockifyDateFormatter(locale: string, options?: Intl.DateTimeFormatOptions): Intl.DateTimeFormat;
 export declare function formatClockifyDate(value: Date | number, locale: string, options?: Intl.DateTimeFormatOptions): string;
 ```
 
@@ -7450,13 +8271,14 @@ export interface ClockifyTestKeys {
     pem: string;
 }
 export declare function generateTestKeys(): Promise<ClockifyTestKeys>;
-/** Builds an `AddonRequest` for a signed component GET request, e.g. `?auth_token=<jwt>`. */
 export declare function createTestComponentRequest(token: string, overrides?: Partial<AddonRequest>): AddonRequest;
-/** Builds an `AddonRequest` for a signed lifecycle POST request carrying `payload`. */
 export declare function createTestLifecycleRequest(token: string, payload: unknown, overrides?: Partial<AddonRequest>): AddonRequest;
-/** Builds an `AddonRequest` for a signed webhook POST delivery carrying `payload`. */
 export declare function createTestWebhookRequest(token: string, eventType: string, payload: unknown, overrides?: Partial<AddonRequest>): AddonRequest;
-/** Builds a documented `INSTALLED` lifecycle payload with sensible test defaults. */
 export declare function buildInstalledPayload(overrides?: Partial<ClockifyInstalledLifecyclePayload>): ClockifyInstalledLifecyclePayload;
-export declare function signTestToken(privateKey: ClockifyPrivateKeyInput, addonKey: string, claims?: Record<string, unknown>, expiresIn?: string): Promise<string>;
+export declare function signTestToken(privateKey: ClockifyPrivateKeyInput, addonKey: string, claims?: Record<string, unknown>, expiresIn?: string | {
+    readonly includeExpiration?: boolean;
+    readonly expiresIn?: string;
+}, options?: boolean | {
+    readonly includeExpiration?: boolean;
+}): Promise<string>;
 ```

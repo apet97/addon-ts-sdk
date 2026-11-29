@@ -1,14 +1,7 @@
 import { isHttpsOrLoopbackHttp } from "../shared/loopback";
 import type { AddonResponse } from "../shared/response";
 
-/** Options for the SDK's browser-facing response security baseline. */
 export interface ClockifySecurityHeaderOptions {
-  /**
-   * CSP `frame-ancestors` values. Omitting this defaults to `["'none'"]` —
-   * deny all embedding, including Clockify's own iframe. Pass the exact
-   * verified Clockify parent origin (e.g. `[parentOrigin]`) to allow the
-   * component to actually load inside Clockify.
-   */
   readonly frameAncestors?: readonly string[];
   readonly contentSecurityPolicy?: Readonly<Record<string, readonly string[]>>;
 }
@@ -47,18 +40,21 @@ function assertFrameAncestor(value: string): void {
   assertDirectiveValue(value);
   if (value === "'none'" || value === "'self'") return;
   const url = new URL(value);
+  if (url.hostname.includes("*")) throw new Error("CSP frame ancestors must be exact origins.");
   if (url.origin !== value) throw new Error("CSP frame ancestors must be origins without paths.");
   if (!isHttpsOrLoopbackHttp(url)) {
     throw new Error("CSP frame ancestors must use HTTPS outside localhost.");
   }
 }
 
-/** Builds the secure default headers for Clockify iframe HTML and browser-facing JSON. */
 export function buildClockifySecurityHeaders(
   options: ClockifySecurityHeaderOptions = {},
 ): Record<string, string> {
-  const frameAncestors = options.frameAncestors ?? ["'none'"];
-  frameAncestors.forEach(assertFrameAncestor);
+  const configured = options.frameAncestors ?? ["'none'"];
+  if (!Array.isArray(configured) || !configured.length)
+    throw new Error("Expected at least one frame ancestor.");
+  const frameAncestors: string[] = [...configured];
+  for (const value of frameAncestors) assertFrameAncestor(value);
   const customPolicies = Object.entries(options.contentSecurityPolicy ?? {});
   for (const [name] of customPolicies) {
     if (MANAGED_CSP_DIRECTIVES.has(name)) {
@@ -80,13 +76,6 @@ export function buildClockifySecurityHeaders(
   };
 }
 
-/**
- * Creates a no-store HTML response with the SDK security baseline.
- *
- * @param options.frameAncestors Omit this and the response denies all embedding — the iframe
- * will NOT load in Clockify. Pass `[parentOrigin]` (the exact verified Clockify parent origin)
- * for a component response that Clockify actually embeds.
- */
 export function createClockifyHtmlResponse(
   body: string,
   options: ClockifySecurityHeaderOptions & { readonly status?: number } = {},
@@ -101,7 +90,6 @@ export function createClockifyHtmlResponse(
   };
 }
 
-/** Creates a no-store JSON response with MIME-sniffing and referrer protections. */
 export function createClockifyJsonResponse(
   body: object | null,
   options: { readonly status?: number } = {},
@@ -114,4 +102,31 @@ export function createClockifyJsonResponse(
     },
     body,
   };
+}
+
+export function createClockifyComponentHtmlResponse(
+  html: string,
+  options: Omit<ClockifySecurityHeaderOptions, "frameAncestors"> & {
+    readonly parentOrigin: string | readonly string[];
+    readonly status?: number;
+  },
+): AddonResponse {
+  const { parentOrigin, ...security } = options;
+  const origins = Array.isArray(parentOrigin) ? [...parentOrigin] : [parentOrigin];
+  if (
+    !origins.length ||
+    origins.some((value) => typeof value !== "string" || value === "'none'" || value === "'self'")
+  ) {
+    throw new Error("A component response requires at least one exact parent origin.");
+  }
+  return createClockifyHtmlResponse(html, { ...security, frameAncestors: origins });
+}
+
+export function escapeClockifyHtmlText(value: string): string {
+  return value
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("'", "&#39;");
 }

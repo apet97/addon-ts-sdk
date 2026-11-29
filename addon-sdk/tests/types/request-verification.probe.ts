@@ -17,6 +17,7 @@ const missingRawWebhookToken: ClockifyWebhookVerificationOptions = {
 const fixedWebhookOptions: ClockifyVerifiedWebhookRequestOptions = {
   expectedEventType: "EXPENSE_CREATED",
   expectedWebhookAuthToken: "stored-token",
+  onError: () => undefined,
 };
 
 const lookupWebhookOptions: ClockifyVerifiedWebhookRequestOptions = {
@@ -43,10 +44,6 @@ void lookupWebhookOptions;
 void missingWebhookTokenSource;
 void ambiguousWebhookOptions;
 
-// withClockifyHandler's `Kind` parameter must keep the narrowing each underlying wrapper already
-// provides. A lifecycle-payload kind resolves `claims.workspaceId`/`addonId` to required `string`
-// (not `string | undefined`) and `payload` to its exact matched type — never the wider
-// ClockifyAddonClaims | ClockifyLifecycleMatchedClaims union a naive unification would produce.
 const installedHandler: ClockifyHandler<"installed"> = (_request, context) => {
   const workspaceId: string = context.claims.workspaceId;
   const addonId: string = context.claims.addonId;

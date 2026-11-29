@@ -121,10 +121,15 @@ async function createTokens(): Promise<{
         language: "EN",
         theme: "DARK",
       }),
-      lifecycleToken: await signTestToken(keys.privateKey, ADDON_KEY, {
-        ...baseClaims,
-        user: "admin-user-local",
-      }),
+      lifecycleToken: await signTestToken(
+        keys.privateKey,
+        ADDON_KEY,
+        {
+          ...baseClaims,
+          user: "admin-user-local",
+        },
+        { includeExpiration: false },
+      ),
       webhookToken: await signTestToken(keys.privateKey, ADDON_KEY, baseClaims),
       wrongWorkspaceToken: await signTestToken(keys.privateKey, ADDON_KEY, {
         ...baseClaims,
@@ -172,16 +177,17 @@ describe("local Clockify replay harness", () => {
 
   it("runs the CLI replay once and prints a useful transcript", () => {
     const packageRoot = process.cwd();
-    const tsxCli = resolve(packageRoot, "..", "node_modules", "tsx", "dist", "cli.mjs");
     const output = execFileSync(
-      process.execPath,
-      [tsxCli, "scripts/dev-clockify-local.ts", "--once", "--port", "0"],
+      "npm",
+      ["run", "dev:clockify-local", "--", "--once", "--port", "0"],
       {
-        cwd: packageRoot,
+        cwd: resolve(packageRoot, ".."),
         encoding: "utf8",
+        timeout: 15_000,
       },
     );
-
+    expect(output).toContain("auth_token=<redacted>");
+    expect(output).not.toMatch(/\beyJ[A-Za-z0-9_-]*\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+/);
     expect(output).toContain("Local Clockify replay OK");
     expect(output).toContain("manifest GET /manifest -> 200");
     expect(output).toContain("component:missing-token GET /component -> 401");

@@ -77,4 +77,4 @@ Import framework-neutral runtime and Clockify symbols from the package root. Imp
 from `/adapters/node`, `/adapters/express`, or `/adapters/fetch`; the root entrypoint remains
 runtime-neutral. For current package landmarks, see the [API reference](./api-reference.md) and the
 [Java-to-TypeScript surface map](./porting/java-to-ts-api-map.md). Maintainer parity evidence lives
-in the repository's [evidence map](../../docs/maintainers/java-parity/evidence-map.md).
+in the repository's [evidence map](https://github.com/apet97/addon-ts-sdk/blob/main/docs/maintainers/java-parity/evidence-map.md).

@@ -2,17 +2,7 @@ import { AddonRequest } from "./request";
 import { AddonResponse } from "./response";
 import { RequestHandler, AddonMiddleware } from "./handler";
 import { ValidationException, IllegalArgumentException } from "./errors";
-
-function isValidManifestPath(path: unknown): path is string {
-  return (
-    typeof path === "string" &&
-    path.length > 0 &&
-    path.startsWith("/") &&
-    !path.startsWith("//") &&
-    !path.endsWith("/") &&
-    !/[\\?#\r\n]/.test(path)
-  );
-}
+import { isCanonicalRequestPath } from "./path";
 
 function trimTrailingSlash(path: string): string {
   if (path && path.length > 0 && path.endsWith("/")) {
@@ -37,67 +27,79 @@ export interface AddonOptions {
 }
 
 const REDACTED = "__redacted__";
-const SENSITIVE_HEADER_NAMES = new Set([
-  "x-addon-lifecycle-token",
-  "x-addon-token",
-  "clockify-signature",
-  "authorization",
-]);
+const SENSITIVE_KEY = /token|secret|auth|sig|key|cookie/i;
 
-function redactHeaders(headers: AddonRequest["headers"]): AddonRequest["headers"] {
-  const redacted = { ...headers };
-  for (const name of Object.keys(redacted)) {
-    if (SENSITIVE_HEADER_NAMES.has(name.toLowerCase())) redacted[name] = REDACTED;
-  }
-  return redacted;
+function dataValue(object: object, key: string): unknown {
+  const descriptor = Object.getOwnPropertyDescriptor(object, key);
+  return descriptor && Object.hasOwn(descriptor, "value") ? descriptor.value : undefined;
 }
 
-function redactQuery(query: AddonRequest["query"]): AddonRequest["query"] {
-  if (!query?.has("auth_token")) return query;
-  const redacted = new URLSearchParams(query);
-  redacted.set("auth_token", REDACTED);
-  return redacted;
+function withoutQuery(value: string): string {
+  const end = value.search(/[?#]/);
+  return end < 0 ? value : value.slice(0, end);
 }
 
-function redactBody(body: unknown, ancestors = new WeakSet<object>(), topLevel = true): unknown {
-  if (
-    (topLevel && typeof body === "string") ||
-    body instanceof ArrayBuffer ||
-    ArrayBuffer.isView(body)
-  ) {
-    return REDACTED;
-  }
-  if (body === null || typeof body !== "object") return body;
-  if (ancestors.has(body)) return REDACTED;
-  ancestors.add(body);
-  try {
-    if (Array.isArray(body)) return body.map((item) => redactBody(item, ancestors, false));
-
-    // Redact every nested authToken field, rather than only the known
-    // lifecycle/webhook shapes. Error reporters can receive application
-    // payloads with the same credential nested under another object, and a
-    // shallow copy would leak that value. Keep the returned projection plain
-    // so custom prototypes and getters are not retained in the report.
-    const redacted: Record<string, unknown> = {};
-    for (const [key, value] of Object.entries(body as Record<string, unknown>)) {
-      redacted[key] = key === "authToken" ? REDACTED : redactBody(value, ancestors, false);
-    }
-    return redacted;
-  } finally {
-    ancestors.delete(body);
-  }
-}
-
-/** Returns a reporter-safe request projection with known Clockify credentials removed. */
 export function redactAddonRequest(request: AddonRequest): AddonRequest {
-  const redacted = {
-    ...request,
-    headers: redactHeaders(request.headers),
-    query: redactQuery(request.query),
-    body: redactBody(request.body),
-  };
-  delete redacted.rawBody;
-  return redacted;
+  let remaining = 256;
+  const seen = new WeakSet<object>();
+  function project(value: unknown, depth: number): unknown {
+    if (depth >= 8 || remaining <= 0) return REDACTED;
+    if (typeof value === "string") return withoutQuery(value);
+    if (
+      value === null ||
+      typeof value === "number" ||
+      typeof value === "boolean" ||
+      value === undefined
+    )
+      return value;
+    if (
+      typeof value !== "object" ||
+      seen.has(value) ||
+      ArrayBuffer.isView(value) ||
+      value instanceof ArrayBuffer
+    )
+      return REDACTED;
+    seen.add(value);
+    const array = Array.isArray(value);
+    const result = array ? [] : Object.create(null);
+    if (array) {
+      for (let i = 0; i < value.length && remaining > 0; i++) {
+        remaining--;
+        result.push(project(dataValue(value, String(i)), depth + 1));
+      }
+    } else {
+      for (const key in value) {
+        if (remaining-- <= 0) break;
+        const descriptor = Object.getOwnPropertyDescriptor(value, key);
+        if (descriptor)
+          result[key] =
+            SENSITIVE_KEY.test(key) || !Object.hasOwn(descriptor, "value")
+              ? REDACTED
+              : project(descriptor.value, depth + 1);
+      }
+    }
+    return result;
+  }
+
+  const method = dataValue(request, "method");
+  const path = dataValue(request, "path");
+  const headers = project(dataValue(request, "headers"), 0) as AddonRequest["headers"];
+  const body = dataValue(request, "body");
+  const query = dataValue(request, "query");
+  const redactedQuery = query instanceof URLSearchParams ? new URLSearchParams() : undefined;
+  if (redactedQuery && query instanceof URLSearchParams) {
+    for (const key of URLSearchParams.prototype.keys.call(query)) {
+      if (remaining-- <= 0) break;
+      redactedQuery.append(key, REDACTED);
+    }
+  }
+  return Object.assign(Object.create(null), {
+    method: typeof method === "string" ? withoutQuery(method) : "",
+    path: typeof path === "string" ? withoutQuery(path) : "",
+    headers: headers ?? Object.create(null),
+    query: redactedQuery,
+    body: typeof body === "string" ? REDACTED : project(body, 0),
+  } satisfies AddonRequest);
 }
 
 export function reportAddonError(
@@ -105,13 +107,14 @@ export function reportAddonError(
   error: unknown,
   context: AddonErrorContext,
 ): void {
+  if (!reporter) return;
   try {
     const redacted: AddonErrorContext = context.request
       ? { source: context.source, request: redactAddonRequest(context.request) }
       : { source: context.source };
-    reporter?.(error, redacted);
+    reporter(error, redacted);
   } catch {
-    // Error reporters must not change the response path.
+    return;
   }
 }
 
@@ -124,11 +127,7 @@ export abstract class Addon<M> {
   private readonly options: AddonOptions;
   private readonly requestHandlers = new Map<string, RequestHandler>();
   private readonly middlewares: AddonMiddleware[] = [];
-  // Memoizes the allowed-methods scan per path, since routes are registered
-  // once at startup and then handle() runs on every request. Cleared on any
-  // new registration rather than maintained incrementally — simpler, and the
-  // route count is small enough that a full rescan per distinct path is cheap.
-  private readonly allowedMethodsByPath = new Map<string, readonly string[]>();
+  private readonly allowedMethodsByPath = new Map<string, { methods: string[]; allow: string }>();
 
   constructor(manifest: M, manifestPath: string = Addon.PATH_MANIFEST, options: AddonOptions = {}) {
     this.manifest = manifest;
@@ -148,16 +147,13 @@ export abstract class Addon<M> {
   }
 
   registerHandler(path: string, method: string, handler: RequestHandler): void {
-    if (!isValidManifestPath(path)) {
-      // The leading sentence matches the Java SDK's exact wording (parity test
-      // asserts on it as a substring); the appended value makes the mistake
-      // actionable without breaking that parity.
+    if (!isCanonicalRequestPath(path) || path.endsWith("/")) {
       throw new ValidationException(
         `Url should be an absolute path and not end with a slash. Got ${JSON.stringify(path)}.`,
       );
     }
-    if (typeof method !== "string" || method.trim() === "") {
-      throw new ValidationException("HTTP method must be a non-empty string.");
+    if (typeof method !== "string" || !method || /[^!#$%&'*+.^_`|~0-9A-Za-z-]/.test(method)) {
+      throw new ValidationException("HTTP method must be a non-empty HTTP token.");
     }
 
     const key = `${method.toUpperCase()}:${path}`;
@@ -167,7 +163,27 @@ export abstract class Addon<M> {
     }
 
     this.requestHandlers.set(key, handler);
-    this.allowedMethodsByPath.clear();
+    this.updateAllowedMethods(path, [
+      ...(this.allowedMethodsByPath.get(path)?.methods ?? []),
+      method.toUpperCase(),
+    ]);
+  }
+
+  protected unbindRoute(method: string, path: string): void {
+    if (!this.requestHandlers.delete(`${method}:${path}`)) return;
+    const methods = this.allowedMethodsByPath.get(path)!.methods.filter((item) => item !== method);
+    this.updateAllowedMethods(path, methods);
+  }
+
+  private updateAllowedMethods(path: string, methods: string[]): void {
+    if (!methods.length) {
+      this.allowedMethodsByPath.delete(path);
+      return;
+    }
+    const allowed = new Set(methods);
+    if (allowed.has("GET")) allowed.add("HEAD");
+    allowed.add("OPTIONS");
+    this.allowedMethodsByPath.set(path, { methods, allow: [...allowed].join(", ") });
   }
 
   getRegisteredRequests(): Array<{ path: string; method: string }> {
@@ -185,41 +201,23 @@ export abstract class Addon<M> {
     this.middlewares.push(middleware);
   }
 
-  /**
-   * The `Allow` header (on `204` for `OPTIONS` and `405`) lists synthetic
-   * methods: `HEAD` is synthesized for every registered `GET` route, and
-   * `OPTIONS` for every path. {@link getRegisteredRequests} reflects only
-   * explicitly registered handlers — `Allow` reflects this wider, synthetic
-   * view.
-   */
   async handle(request: AddonRequest): Promise<AddonResponse> {
+    let headRequest = false;
     try {
-      const path = trimTrailingSlash(request.path);
       const method = request.method.toUpperCase();
+      headRequest = method === "HEAD";
+      const path = trimTrailingSlash(request.path);
       const key = `${method}:${path}`;
 
-      let allowedMethods = this.allowedMethodsByPath.get(path);
-      if (!allowedMethods) {
-        allowedMethods = Array.from(this.requestHandlers.keys())
-          .filter((registered) => registered.slice(registered.indexOf(":") + 1) === path)
-          .map((registered) => registered.slice(0, registered.indexOf(":")));
-        this.allowedMethodsByPath.set(path, allowedMethods);
-      }
-      if (allowedMethods.length === 0) return { status: 404, body: "Not Found" };
-
-      const allow = Array.from(
-        new Set([
-          ...allowedMethods,
-          ...(allowedMethods.includes(Addon.HTTP_GET) ? ["HEAD"] : []),
-          "OPTIONS",
-        ]),
-      ).join(", ");
+      const allowed = this.allowedMethodsByPath.get(path);
+      if (!allowed) return { status: 404, body: headRequest ? undefined : "Not Found" };
+      const { allow } = allowed;
       if (method === "OPTIONS") return { status: 204, headers: { allow } };
 
-      const headRequest = method === "HEAD" && allowedMethods.includes(Addon.HTTP_GET);
-      const handler = this.requestHandlers.get(headRequest ? `${Addon.HTTP_GET}:${path}` : key);
+      const handler =
+        this.requestHandlers.get(key) ??
+        (headRequest ? this.requestHandlers.get(`GET:${path}`) : undefined);
       if (handler) {
-        // Run filter chain
         const dispatch = async (i: number, req: AddonRequest): Promise<AddonResponse> => {
           if (i < this.middlewares.length) {
             const mw = this.middlewares[i];
@@ -241,13 +239,13 @@ export abstract class Addon<M> {
       return {
         status: 405,
         headers: { allow },
-        body: "Method Not Allowed",
+        body: headRequest ? undefined : "Method Not Allowed",
       };
     } catch (e) {
       reportAddonError(this.options.onError, e, { source: "router", request });
       return {
         status: 500,
-        body: "Internal Server Error",
+        body: headRequest ? undefined : "Internal Server Error",
       };
     }
   }

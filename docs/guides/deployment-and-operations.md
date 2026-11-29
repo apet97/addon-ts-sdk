@@ -30,8 +30,8 @@ hosts. The Node and Fetch adapters enforce a configurable body limit before disp
 already produced it, so set one with `app.use(express.json({ limit: "1mb" }))` (or equivalent)
 before the add-on handler.
 
-The SDK contains router and adapter failures as stable responses and offers `onError` hooks. It does
-not install a logger, database, queue, health route, or monitoring service.
+The SDK contains router and adapter failures as stable responses and offers `onError` hooks.
+The application supplies its logger, database, queue and monitoring service.
 
 ## What your application must do
 
@@ -56,69 +56,31 @@ and a non-secret correlation ID. Never log query strings, full request URLs, bod
 Expose host-owned liveness and readiness checks. Monitor sustained 401/413/5xx/503 rates, storage
 and token-lookup failures, lease contention/loss, webhook latency, and installation cleanup results.
 
-## Smallest correct path
+## Startup, health, and shutdown
 
-The generated Node bootstrap loads `.env` and starts the SDK adapter:
+The generated Node entry point loads an optional local `.env` when started directly.
+Hosts can supply configuration in the process environment. Startup validates `PORT` as a decimal
+integer in `0..65535`, defaults to `8080`, and reports the bound port. Use `PORT=0` for an
+OS-assigned port during testing.
 
-```typescript
-import { createNodeHttpAddonServer } from "@apet97/clockify-addon-sdk/adapters/node";
-import { createAddon } from "./addon.js";
+Probe the running service and inspect the manifest before installing it:
 
-process.loadEnvFile?.();
-const port = Number(process.env.PORT ?? 8080);
-createNodeHttpAddonServer(createAddon(process.env)).listen(port);
+```bash
+curl --fail-with-body "${PUBLIC_BASE_URL}/healthz"
+curl --fail-with-body "${PUBLIC_BASE_URL}/manifest"
 ```
 
-The generated Worker bootstrap keeps environment bindings explicit:
+The generated Node add-on registers `GET /healthz`. It requires a configured parent origin.
+The all-features variant also checks for an installation store, an idempotency store with
+`claimState`, and an `onWebhook` handler (optional in ephemeral mode). Supply
+`readinessCheck` to `startNodeAddon(environment, dependencies)` to probe a database or queue
+after those checks. A ready server returns HTTP 200 and `{"status":"ok"}`. A failed or throwing
+check returns HTTP 503 and `{"status":"unavailable"}`.
 
-```typescript
-import { handleFetchRequest } from "@apet97/clockify-addon-sdk/adapters/fetch";
-import { createAddon, type AddonEnvironment } from "./addon.js";
-
-export default {
-  fetch(request: Request, environment: AddonEnvironment): Promise<Response> {
-    return handleFetchRequest(createAddon(environment, request.url), request);
-  },
-};
-```
-
-Replace development storage before installation, configure secrets through the platform, and probe
-the deployed `/manifest` before registering its URL with Clockify.
-
-### Liveness, readiness, and shutdown recipe
-
-The generated Node bootstrap has no health route and does not drain in-flight requests on
-`SIGTERM` — both are your deployment's job. Mount health checks on their own port outside the
-add-on router, so a store outage that fails the add-on's requests does not also fail
-`/health/live`:
-
-```typescript
-import { createServer } from "node:http";
-import { createNodeHttpAddonServer } from "@apet97/clockify-addon-sdk/adapters/node";
-import { createAddon } from "./addon.js";
-
-const addonServer = createNodeHttpAddonServer(createAddon(process.env));
-addonServer.listen(Number(process.env.PORT ?? 8080));
-
-const healthServer = createServer((request, response) => {
-  if (request.url === "/health/live") return void response.writeHead(200).end("ok");
-  if (request.url === "/health/ready") {
-    // Probe your durable installation/lease store here; 200 only if it answers.
-    return void response.writeHead(200).end("ok");
-  }
-  response.writeHead(404).end();
-});
-healthServer.listen(Number(process.env.HEALTH_PORT ?? 8081));
-
-process.on("SIGTERM", () => {
-  addonServer.close();
-  healthServer.close();
-  setTimeout(() => process.exit(1), 10_000).unref(); // hard exit if a request hangs
-});
-```
-
-A Worker deployment gets liveness for free from the platform; add `/health/ready` as an explicit
-route in `fetch()` if the store it probes can fail independently of the platform.
+On `SIGTERM` or `SIGINT`, the Node bootstrap marks the service unready and stops accepting
+connections. It gives active requests ten seconds to drain, then closes remaining connections.
+The Worker entry point uses `createWorker(dependencies)` and the platform’s process lifecycle.
+Only the Node template registers the health route.
 
 ## Failure behavior
 
@@ -128,7 +90,7 @@ route in `fetch()` if the store it probes can fail independently of the platform
 - Node/Fetch requests above the configured limit return `413`; malformed declared body lengths
   return `400`. Express follows the host parser's behavior.
 - The generated component and lifecycle routes return `503` after successful verification when
-  parent-origin or storage/cleanup wiring is incomplete. A missing expected webhook token returns
+  the parent origin or installation store is missing. A missing expected webhook token returns
   `401` before its handler instead.
 - In-memory installation or lease stores lose state on restart and cannot coordinate multiple
   instances. Treat that as unsupported production configuration, not an availability strategy.
@@ -137,23 +99,20 @@ route in `fetch()` if the store it probes can fail independently of the platform
 
 ## Public key rotation
 
-`createClockifySignatureParser` verifies every add-on JWT against
-`CLOCKIFY_PLATFORM_PUBLIC_KEY_PEM` by default. `CLOCKIFY_PLATFORM_PUBLIC_KEY_SHA256` pins its
-DER/SPKI fingerprint; both are covered by a test that recomputes the fingerprint from the PEM and
-compares it against the vendored Marketplace authentication docs, so a corrupted or stale key fails
-CI before it ships.
+`createClockifySignatureParser(addonKey)` uses the bundled platform verification key.
+The fingerprint test hashes its DER/SPKI bytes and compares the result to the pinned SHA-256.
+When the vendored Marketplace authentication snapshot is present, a separate test compares
+its PEM with the bundled key. Both checks use local inputs. Confirm a rotation date and the
+new fingerprint independently with Clockify.
 
-If Clockify ever rotates the platform signing key, do not edit the vendored constant in place —
-the SDK release that carries the new key is the trust boundary, and applications must upgrade to
-it deliberately, not pick it up silently. To roll it out without a verification gap:
+For a **single-key cutover**, switch to the new trusted public key at the agreed time, through
+an SDK upgrade or `createClockifySignatureParser(addonKey, { publicKey: newKeyPem })`.
+That parser accepts signatures from the selected key only.
 
-1. Pass the new key via `createClockifySignatureParser(key, { publicKey: newKeyPem })` (or a dual
-   verifier trying the new key, then the old one) ahead of the platform's cut-over date, so your
-   deployment already accepts tokens signed by either key.
-2. After Clockify's cut-over, drop the old-key fallback and upgrade to the SDK release that vendors
-   the new default.
-3. Track the exact cut-over date and both fingerprints in your own change log; this SDK's
-   `CLOCKIFY_PLATFORM_PUBLIC_KEY_SHA256` only ever reflects the currently vendored key.
+For an **overlap period**, the application must explicitly accept both pinned keys. Configure
+verification for each with the same issuer, subject, algorithm, expiration, and installation
+policy. Test that tokens from each signer work during the window. At its end, remove the old
+key and confirm old signatures are rejected.
 
 ## Prove it
 

@@ -174,3 +174,15 @@ describe("Clockify lifecycle payload helpers", () => {
     expect(normalizeClockifyWebhookPath(normalized)).toBe(normalized);
   });
 });
+
+it("strips only a complete configured base path and rejects malformed absolute webhook URLs", () => {
+  const options = { baseUrl: "https://app.example/addon/" };
+  for (const path of ["https://app.example/addon/hooks/item/", "/addon/hooks/item", "hooks/item"]) {
+    expect(normalizeClockifyWebhookPath(path, options)).toBe("/hooks/item");
+  }
+  expect(normalizeClockifyWebhookPath("/addon", options)).toBe("/");
+  expect(normalizeClockifyWebhookPath("/addon2/item", options)).toBe("/addon2/item");
+  for (const path of ["https://", "http:/bad", "https:///missing", "http://[", "ftp://host/file"]) {
+    expect(() => normalizeClockifyWebhookPath(path)).toThrow();
+  }
+});

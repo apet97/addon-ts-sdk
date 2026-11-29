@@ -1,9 +1,3 @@
-// Real-world parity: the official Clockify add-on examples (github.com/clockify/addon-examples).
-//
-// Each fixture in ./fixtures/official-examples/ is an UNMODIFIED manifest from that repo. We verify
-// the SDK's Addon router accepts and serves each one verbatim through GET /manifest. Combined with
-// the compile-time fidelity probe (tests/types/official-manifest.probe.ts), this proves the SDK
-// handles real, shipping Clockify manifests — not just synthetic fixtures.
 import { describe, it, expect } from "vitest";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -32,9 +26,7 @@ describe("Official Clockify add-on examples (schema 1.2)", () => {
       expect(res.status).toBe(200);
       expect(res.headers?.["content-type"]).toBe("application/json");
 
-      // The router must serve the manifest unchanged.
       expect(JSON.parse(JSON.stringify(res.body))).toEqual(manifest);
-      // ...and /manifest/ (trailing slash) resolves to the same handler.
       const resSlash = await addon.handle({ method: "GET", path: "/manifest/", headers: {} });
       expect(resSlash.status).toBe(200);
     });

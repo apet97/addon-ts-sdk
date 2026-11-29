@@ -1,6 +1,3 @@
-// Minimal Cloudflare Worker that hosts the SDK through its standards-based
-// Fetch adapter. Exists to prove the published package shape imports,
-// instantiates, and bundles for the Workers runtime.
 import {
   ClockifyAddon,
   ClockifyComponent,
@@ -34,19 +31,27 @@ export function buildAddon(publicKeyPem) {
       .label("Workers Compat")
       .build(),
     async (request) => {
-      const verification = await verifyClockifyComponentRequest(parser, request);
+      const verification = await verifyClockifyComponentRequest(
+        parser,
+        request,
+      );
       if (!verification.ok) {
         return { status: 401, body: "Unauthorized" };
       }
-      return { status: 200, body: { workspaceId: verification.claims.workspaceId } };
+      return {
+        status: 200,
+        body: { workspaceId: verification.claims.workspaceId },
+      };
     },
   );
 
   return addon;
 }
 
+const addon = buildAddon();
+
 export default {
   fetch(request) {
-    return handleFetchRequest(buildAddon(), request);
+    return handleFetchRequest(addon, request);
   },
 };

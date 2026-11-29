@@ -1,16 +1,18 @@
 const fs = require("node:fs");
 const path = require("node:path");
 
-const REQUIRED_EXPORTS = [
-  { label: "root", key: "." },
-  { label: "clockify", key: "./clockify" },
-  { label: "adapters", key: "./adapters" },
-  { label: "fetch-adapter", key: "./adapters/fetch", optional: true },
-  { label: "node-adapter", key: "./adapters/node", optional: true },
-  { label: "express-adapter", key: "./adapters/express", optional: true },
-  { label: "client", key: "./client", optional: true },
-  { label: "ui", key: "./ui", optional: true },
-  { label: "testing", key: "./testing" },
+const ts = require("typescript");
+
+const sectionOrder = [
+  "root",
+  "clockify",
+  "adapters",
+  "fetch-adapter",
+  "node-adapter",
+  "express-adapter",
+  "client",
+  "ui",
+  "testing",
 ];
 
 function argValue(name) {
@@ -40,42 +42,42 @@ function readJson(file) {
   }
 }
 
-function exportTypesSpecifier(packageJson, exportKey) {
-  const entry = packageJson.exports && packageJson.exports[exportKey];
-  if (entry && typeof entry === "object") {
-    if (
-      entry.import &&
-      typeof entry.import === "object" &&
-      typeof entry.import.types === "string"
-    ) {
-      return entry.import.types;
-    }
-
-    if (typeof entry.types === "string") {
-      return entry.types;
-    }
-  }
-
-  fail(`Missing package.json exports["${exportKey}"] import types declaration.`);
+function declarationTarget(entry) {
+  if (typeof entry === "string") return /\.d\.[cm]?ts$/.test(entry) ? entry : undefined;
+  if (!entry || typeof entry !== "object") return undefined;
+  return (
+    declarationTarget(entry.import) ??
+    (typeof entry.types === "string" ? entry.types : declarationTarget(entry.types)) ??
+    Object.values(entry).map(declarationTarget).find(Boolean)
+  );
 }
 
 function entrypointsFromPackageJson(packageJson, packageRoot) {
-  return REQUIRED_EXPORTS.filter(
-    (entry) => !entry.optional || packageJson.exports?.[entry.key] !== undefined,
-  ).map((entry) => ({
-    label: entry.label,
-    file: path.resolve(packageRoot, exportTypesSpecifier(packageJson, entry.key)),
-  }));
+  const entries = [];
+  for (const [key, target] of Object.entries(packageJson.exports)) {
+    const specifier = declarationTarget(target);
+    if (!specifier) continue;
+    const label = key === "." ? "root" : key.slice(2).replace(/^adapters\/(.+)$/, "$1-adapter");
+    entries.push({ label, file: path.resolve(packageRoot, specifier) });
+  }
+  if (!entries.length) fail("No type-bearing package exports found");
+  const rank = (label) =>
+    sectionOrder.includes(label) ? sectionOrder.indexOf(label) : sectionOrder.length;
+  return entries.sort(
+    (a, b) => rank(a.label) - rank(b.label) || (a.label < b.label ? -1 : a.label > b.label ? 1 : 0),
+  );
 }
 
 function resolveDeclaration(fromFile, specifier) {
-  if (!specifier.startsWith(".")) return undefined;
-
   const base = path.resolve(path.dirname(fromFile), specifier);
-  const candidates = specifier.endsWith(".js")
-    ? [base.replace(/\.js$/, ".d.ts")]
-    : [`${base}.d.ts`, path.join(base, "index.d.ts")];
-  return candidates.find((candidate) => fs.existsSync(candidate));
+  const candidates = /\.d\.[cm]?ts$/.test(base)
+    ? [base]
+    : /\.[cm]?js$/.test(base)
+      ? [base.replace(/\.([cm]?)js$/, ".d.$1ts")]
+      : [`${base}.d.ts`, path.join(base, "index.d.ts")];
+  return candidates.find((candidate) =>
+    fs.statSync(candidate, { throwIfNoEntry: false })?.isFile(),
+  );
 }
 
 function collectExportedDeclarations(file, distDir, seen = new Set()) {
@@ -90,14 +92,14 @@ function collectExportedDeclarations(file, distDir, seen = new Set()) {
   const content = normalizeText(fs.readFileSync(absoluteFile, "utf8"));
   const relativePath = normalizePath(path.relative(distDir, absoluteFile));
   const records = [{ path: relativePath, content }];
-  const exportPattern =
-    /export\s+(?:\*\s*(?:as\s+\w+\s*)?from|(?:type\s+)?\{[\s\S]*?\}\s*from)\s*["']([^"']+)["']/g;
-
-  for (const match of content.matchAll(exportPattern)) {
-    const resolved = resolveDeclaration(absoluteFile, match[1]);
-    if (resolved) {
-      records.push(...collectExportedDeclarations(resolved, distDir, seen));
-    }
+  const source = ts.createSourceFile(absoluteFile, content, ts.ScriptTarget.Latest);
+  for (const statement of source.statements) {
+    if (!ts.isExportDeclaration(statement)) continue;
+    const specifier = statement.moduleSpecifier?.text;
+    if (!specifier?.startsWith(".")) continue;
+    const resolved = resolveDeclaration(absoluteFile, specifier);
+    if (!resolved) fail(`Unresolved declaration re-export ${specifier} in ${absoluteFile}`);
+    records.push(...collectExportedDeclarations(resolved, distDir, seen));
   }
 
   return records;

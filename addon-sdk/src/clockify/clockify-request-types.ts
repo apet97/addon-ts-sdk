@@ -16,11 +16,6 @@ export interface ClockifyRequestVerificationOptions {
   expectedEventType?: string;
   expectedWorkspaceId?: string;
   expectedAddonId?: string;
-  /**
-   * When `true`, a JWT without an `exp` claim fails with `missing-expiration`.
-   * Unset (the default) accepts a token with no `exp`, matching Clockify's
-   * lifecycle and webhook `authToken`s, which never expire.
-   */
   requireExpiration?: boolean;
 }
 
@@ -31,13 +26,6 @@ export interface ClockifyWebhookVerificationOptions {
   expectedWorkspaceId?: string;
   expectedAddonId?: string;
   expectedWebhookAuthToken: string;
-  /**
-   * When `true`, a webhook JWT without an `exp` claim fails with
-   * `missing-expiration`. Unset (the default) accepts a webhook `authToken`
-   * with no `exp`, matching the documented Clockify contract that it never
-   * expires. Set this only if your signer adds `exp` and you want it
-   * enforced.
-   */
   requireExpiration?: boolean;
 }
 
@@ -203,13 +191,11 @@ export type ClockifyWebhookAuthTokenLookup = (
 export type ClockifyVerifiedWebhookRequestOptions =
   | (ClockifyWebhookVerificationOptions & {
       getExpectedWebhookAuthToken?: undefined;
-      /** Observes a misconfigured token lookup (e.g. an empty/missing stored token). */
       onError?: AddonErrorReporter;
     })
   | (Omit<ClockifyWebhookVerificationOptions, "expectedWebhookAuthToken"> & {
       getExpectedWebhookAuthToken: ClockifyWebhookAuthTokenLookup;
       expectedWebhookAuthToken?: never;
-      /** Observes a misconfigured token lookup (e.g. an empty/missing stored token). */
       onError?: AddonErrorReporter;
     });
 
@@ -223,15 +209,6 @@ export type ClockifyVerifiedWebhookRequestHandler = (
   claims: ClockifyAddonClaims,
   context: ClockifyVerifiedWebhookRequestContext,
 ) => AddonResponse | Promise<AddonResponse>;
-
-// --- Unified handler shape -------------------------------------------------
-//
-// Every `withClockify*` wrapper above calls its handler with a different arity
-// (2, 3, or 4 positional arguments) because each grew independently from its
-// own verification result. `withClockifyHandler` is an additive alternative
-// that normalizes all of them to one `(request, context)` shape, at the cost
-// of a discriminated `kind` option selecting which underlying verification to
-// run. It does not replace or change any `withClockify*` export above.
 
 export type ClockifyHandlerOptions =
   | ({ kind: "verified" } & ClockifyRequestVerificationOptions)
@@ -248,9 +225,6 @@ type ClockifyHandlerKind = ClockifyHandlerOptions["kind"];
 type ClockifyLifecyclePayloadHandlerKind =
   "installed" | "statusChanged" | "settingsUpdated" | "deleted";
 
-// Maps a lifecycle-payload kind to its exact matched payload type — kept in sync with
-// withClockifyInstalledLifecycleRequest/withClockifyStatusChangedLifecycleRequest/
-// withClockifySettingsUpdatedLifecycleRequest/withClockifyDeletedLifecycleRequest above.
 type ClockifyHandlerPayloadFor<Kind extends ClockifyLifecyclePayloadHandlerKind> =
   Kind extends "installed"
     ? ClockifyInstalledLifecyclePayload
@@ -260,14 +234,6 @@ type ClockifyHandlerPayloadFor<Kind extends ClockifyLifecyclePayloadHandlerKind>
         ? ClockifySettingsUpdatedLifecyclePayload
         : ClockifyDeletedLifecyclePayload;
 
-/**
- * Normalized handler context for `withClockifyHandler`, parameterized on `Kind` so `claims` keeps
- * the same narrowing each underlying `withClockify*` wrapper already provides: a lifecycle-payload
- * kind gets required `workspaceId`/`addonId` via `ClockifyLifecycleMatchedClaims` and its exact
- * matched `payload` type; every other kind gets plain `ClockifyAddonClaims` and no `payload`.
- * `eventType` is required only for `"webhook"` (matching `ClockifyVerifiedWebhookRequestContext`);
- * `"verified"` carries it optionally, matching `ClockifyVerifiedRequestContext`.
- */
 export type ClockifyHandlerContext<Kind extends ClockifyHandlerKind = ClockifyHandlerKind> =
   Kind extends ClockifyLifecyclePayloadHandlerKind
     ? {

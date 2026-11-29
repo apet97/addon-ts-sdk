@@ -182,8 +182,26 @@ try {
 `;
 }
 
+export function pinGeneratedSdk(manifest, sdkPackage) {
+  const expectedRange = `^${sdkPackage.version}`;
+  if (manifest.dependencies?.[sdkPackage.name] !== expectedRange) {
+    throw new Error(
+      `Generated project must declare ${sdkPackage.name}@${expectedRange} by default`,
+    );
+  }
+  return {
+    ...manifest,
+    dependencies: {
+      ...manifest.dependencies,
+      [sdkPackage.name]: sdkPackage.version,
+    },
+  };
+}
+
 function verifyGeneratedProject(workspace, sdkPackage) {
   const generated = join(workspace, "generated");
+  const manifestPath = join(generated, "package.json");
+  writeJson(manifestPath, pinGeneratedSdk(readJson(manifestPath), sdkPackage));
   run("npm", ["install", "--ignore-scripts", "--no-audit", "--no-fund"], {
     cwd: generated,
   });

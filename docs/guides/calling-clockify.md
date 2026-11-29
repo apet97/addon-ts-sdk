@@ -39,11 +39,10 @@ sends the request.
 
 ## What your application must do
 
-Load the decrypted installation token only inside the server request or job that needs it. Pair it
-with a `backendUrl` captured from verified claims for the same installation; do not hardcode a
-production Clockify host. `ClockifyInstallationContext` stores the payload `apiUrl`, so an
-application using the raw Marketplace `backendUrl` should retain that verified claim in its own
-installation record alongside the SDK context.
+Load one decrypted installation record by workspace and add-on ID on the server. Its `apiUrl`
+comes from the matched payload and its optional `backendUrl` from the signed claims. If an older
+record lacks the signed base, obtain a verified value for that installation before making
+Marketplace calls.
 
 Set an abort policy and a bounded timeout appropriate for the job. You can set a signal on the
 client or pass a signal to `request(pathSegments, options)`. Either signal stops the request and
@@ -59,9 +58,7 @@ settings, and generic authenticated transport boundary.
 After you load one application-owned installation record, create the client on the server:
 
 ```typescript
-const client = new ClockifyAddonClient({
-  token: storedInstallation.authToken,
-  backendUrl: storedInstallation.backendUrl,
+const client = ClockifyAddonClient.fromInstallation(storedInstallation, {
   timeoutMs: 15_000,
 });
 ```
@@ -70,11 +67,32 @@ Then choose only the operation you need:
 
 1. Call `exchangeUserToken(userId)` when Clockify requires a user-scoped add-on token.
 2. Call `getSettings(workspaceId)` or `updateSettings(workspaceId, updates)` for add-on settings.
-3. Call `request(["workspaces", workspaceId, "resource", resourceId], options)` only when the
+3. Call `request(["addon", "workspaces", workspaceId, "settings"], options)` only when the
    generic transport is the intended boundary. Pass unencoded segments and a `URLSearchParams`
    value in `options.query`; the client encodes both.
 
-Do not serialize the client, token, or response request metadata into component state.
+For example, suppose the signed `backendUrl` is `https://marketplace.example/api` and the
+payload `apiUrl` is `https://entities.example/api`. For workspace `ws-42`:
+
+| Operation                            | Resulting URL                                                     |
+| ------------------------------------ | ----------------------------------------------------------------- |
+| `client.getSettings("ws-42")`        | `https://marketplace.example/api/addon/workspaces/ws-42/settings` |
+| List projects with the entity client | `https://entities.example/api/v1/workspaces/ws-42/projects`       |
+
+Resolve the entity base from that record before giving it to the separate `clockify-ts-sdk`.
+The resolver prefers a valid `apiUrl`, falls back to a valid `backendUrl`, and appends `/v1`
+if needed. The following import names the entity resolver explicitly in the calling application.
+
+```typescript
+import { resolveClockifyApiBaseUrl as resolveClockifyEntityApiBaseUrl } from "@apet97/clockify-addon-sdk";
+
+const entityBase = resolveClockifyEntityApiBaseUrl(storedInstallation);
+if (!entityBase) throw new Error("Installation has no valid entity API base");
+```
+
+`getSettings()` defaults to `ClockifyStructuredSettingsResponse`. A successful
+`updateSettings()` returns parsed JSON or `undefined` for an empty body, including HTTP 204.
+Keep the client and its credentials server-side.
 
 ## Failure behavior
 
@@ -97,19 +115,9 @@ Do not serialize the client, token, or response request metadata into component 
 
 ## Pagination and rate limits
 
-`request(pathSegments, options)` reaches any Clockify REST resource behind the verified
-`backendUrl`, including paginated ones. This SDK does not model pagination — it stays at the
-transport boundary. When calling a paginated resource:
-
-- Pass Clockify's `page` and `page-size` query parameters through `options.query`. Check the
-  entity's API reference because page-size limits and defaults are resource-specific and can
-  change.
-- Keep fetching pages until a page returns fewer than `page-size` results.
-- `ClockifyAddonClient` already retries a confirmed `429` per [Failure behavior](#failure-behavior)
-  above. It honors `Retry-After` and `X-RateLimit-Reset`, so a pagination loop does not need its own
-  retry logic.
-- Prefer the separate `clockify-ts-sdk` for typed, paginated entity operations (time entries,
-  projects, reports) — it is the entity model this client intentionally is not.
+Use the entity client and the resource’s documented pagination contract for projects, time entries,
+and other entity collections. The Marketplace transport appends exactly the supplied segments to
+`backendUrl`. It handles confirmed 429s under the [retry policy](#failure-behavior).
 
 ## Prove it
 

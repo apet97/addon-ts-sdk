@@ -273,14 +273,31 @@ describe("public API verification", () => {
     }
   });
 
-  it("tracks all public package entry points", () => {
-    const script = readFileSync(scriptPath, "utf8");
-
-    expect(script).toContain('"root"');
-    expect(script).toContain('"clockify"');
-    expect(script).toContain('"adapters"');
-    expect(script).toContain('"testing"');
-    expect(script).toContain('"dist", "esm"');
-    expect(script).toContain("public-api.snapshot");
+  it("discovers new typed subpaths and rejects unresolved relative re-exports", () => {
+    const dir = mkdtempSync(join(tmpdir(), "clockify-extra-export-"));
+    try {
+      writeFixtureDist(dir);
+      const manifestPath = join(dir, "package.json");
+      const manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
+      manifest.exports["./tools/new"] = { import: { types: "./dist/esm/widget.d.ts" } };
+      manifest.exports["./data"] = "./data.json";
+      writeFileSync(manifestPath, JSON.stringify(manifest));
+      const snapshot = join(dir, "snapshot.md");
+      execFileSync(node, [
+        scriptPath,
+        "--package-json",
+        manifestPath,
+        "--snapshot",
+        snapshot,
+        "--update",
+      ]);
+      expect(readFileSync(snapshot, "utf8")).toContain("## tools/new");
+      writeFileSync(join(dir, "dist/esm/index.d.ts"), 'export type * from "./missing.js";');
+      expect(() => runVerifier(dir, snapshot, join(dir, "dist/esm"))).toThrow(
+        /Unresolved declaration re-export.*missing/,
+      );
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

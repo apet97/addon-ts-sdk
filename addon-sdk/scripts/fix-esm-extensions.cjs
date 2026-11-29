@@ -1,67 +1,72 @@
-// Post-build fixup for the ESM output.
-//
-// `tsconfig.esm.json` compiles the (commonjs-typed) sources, so even under `module: NodeNext`
-// TypeScript leaves relative specifiers extensionless. Node's ESM loader and TypeScript's
-// NodeNext resolution both REQUIRE explicit extensions, so the raw output cannot be imported as
-// ESM (named imports fail at link time) and its `.d.ts` directory re-exports fail to resolve.
-//
-// This rewrites every relative specifier in `dist/esm/**/*.{js,d.ts}` to a concrete path:
-//   "./shared/addon"  -> "./shared/addon.js"      (a file)
-//   "./clockify"      -> "./clockify/index.js"    (a directory barrel)
-// It only touches relative specifiers ("./" or "../"); bare specifiers (jose, node:http) are left.
 const fs = require("node:fs");
 const path = require("node:path");
+const ts = require("typescript");
+const { moduleSpecifiers } = require("../../scripts/javascript-runtime-inspection.mjs");
 
-const esmDir = path.join(__dirname, "..", "dist", "esm");
-
-if (!fs.existsSync(esmDir)) {
-  console.error("dist/esm not found; run the esm tsc step first.");
-  process.exit(1);
-}
-
-function walk(dir) {
-  const out = [];
-  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
-    const full = path.join(dir, entry.name);
-    if (entry.isDirectory()) out.push(...walk(full));
-    else if (/\.(js|d\.ts)$/.test(entry.name)) out.push(full);
+function declarationSpecifiers(file, text) {
+  const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest);
+  const specs = [];
+  function visit(node) {
+    const literal =
+      ts.isImportDeclaration(node) || ts.isExportDeclaration(node)
+        ? node.moduleSpecifier
+        : ts.isImportTypeNode(node)
+          ? node.argument.literal
+          : undefined;
+    if (literal && ts.isStringLiteral(literal)) {
+      specs.push({ start: literal.getStart(source), end: literal.end, value: literal.text });
+    }
+    ts.forEachChild(node, visit);
   }
-  return out;
+  visit(source);
+  return specs;
 }
 
-function resolveSpecifier(fileDir, spec) {
-  if (spec.endsWith(".js")) return spec; // already concrete
-  const target = path.resolve(fileDir, spec);
-  if (fs.existsSync(target + ".js")) return spec + ".js";
-  if (fs.existsSync(path.join(target, "index.js"))) {
-    return spec.replace(/\/?$/, "") + "/index.js";
+function resolveSpecifier(file, spec) {
+  const base = path.resolve(path.dirname(file), spec);
+  const isFile = (name) => fs.statSync(name, { throwIfNoEntry: false })?.isFile();
+  const suffixes = /\.[cm]?js$/.test(spec) ? [""] : ["", ".js", "/index.js"];
+  for (const suffix of suffixes) {
+    const target = base + suffix;
+    if (
+      isFile(target) ||
+      (file.endsWith(".d.ts") && target.endsWith(".js") && isFile(target.slice(0, -3) + ".d.ts"))
+    )
+      return suffix === "/index.js" ? spec.replace(/\/$/, "") + suffix : spec + suffix;
   }
-  return spec; // leave anything we can't resolve (should not happen)
+  throw new Error(`Unresolved relative module ${spec} in ${file}`);
 }
 
-// Matches the specifier in `from "..."`, `import "..."`, and `export ... from "..."`.
-const RELATIVE_FROM = /(\bfrom\s*["'])(\.[^"']*)(["'])/g;
-const RELATIVE_BARE_IMPORT = /(\bimport\s*["'])(\.[^"']*)(["'])/g;
-
-let changedFiles = 0;
-let changedSpecs = 0;
-for (const file of walk(esmDir)) {
-  const fileDir = path.dirname(file);
-  const src = fs.readFileSync(file, "utf8");
-  let dirty = false;
-  const rewrite = (_m, pre, spec, post) => {
-    const fixed = resolveSpecifier(fileDir, spec);
-    if (fixed !== spec) {
-      dirty = true;
+function fixEsmExtensions(esmDir) {
+  let changedFiles = 0;
+  let changedSpecs = 0;
+  for (const relative of fs.readdirSync(esmDir, { recursive: true })) {
+    if (!/\.(js|d\.ts)$/.test(relative)) continue;
+    const file = path.join(esmDir, relative);
+    const source = fs.readFileSync(file, "utf8");
+    const specs = file.endsWith(".d.ts")
+      ? declarationSpecifiers(file, source)
+      : moduleSpecifiers(source);
+    let output = source;
+    for (const { start, end, value } of specs.reverse()) {
+      if (!/^(?:\.{1,2})(?:\/|$)/.test(value)) continue;
+      const resolved = resolveSpecifier(file, value);
+      if (resolved === value) continue;
+      output = output.slice(0, start) + JSON.stringify(resolved) + output.slice(end);
       changedSpecs++;
     }
-    return pre + fixed + post;
-  };
-  const next = src.replace(RELATIVE_FROM, rewrite).replace(RELATIVE_BARE_IMPORT, rewrite);
-  if (dirty) {
-    fs.writeFileSync(file, next, "utf8");
-    changedFiles++;
+    if (output !== source) {
+      fs.writeFileSync(file, output);
+      changedFiles++;
+    }
   }
+  return { changedSpecs, changedFiles };
 }
 
-console.log(`Fixed ESM relative specifiers: ${changedSpecs} in ${changedFiles} files.`);
+module.exports = { fixEsmExtensions };
+if (require.main === module) {
+  const { changedSpecs, changedFiles } = fixEsmExtensions(
+    path.join(__dirname, "..", "dist", "esm"),
+  );
+  console.log(`Fixed ESM relative specifiers: ${changedSpecs} in ${changedFiles} files.`);
+}

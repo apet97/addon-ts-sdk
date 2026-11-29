@@ -2,7 +2,7 @@ import { Buffer } from "node:buffer";
 import { createServer, IncomingMessage, ServerResponse } from "node:http";
 import { Addon, AddonErrorReporter, reportAddonError } from "../shared/addon";
 import { AddonRequest } from "../shared/request";
-import { AddonResponse, isJsonBody } from "../shared/response";
+import { AddonResponse, encodeAddonResponseBody } from "../shared/response";
 import {
   BodyLimitOptions,
   InvalidContentLengthError,
@@ -22,11 +22,6 @@ function contentLengthExceedsLimit(
   return (parseContentLength(contentLength) ?? 0) > maxBodyBytes;
 }
 
-/**
- * Node keeps only the first value of a repeated `content-length` header on
- * `req.headers`, silently discarding the rest. `req.rawHeaders` preserves every
- * line the client sent, so it is the only place a duplicate is still visible.
- */
 function hasDuplicateContentLengthHeader(rawHeaders: readonly string[]): boolean {
   let count = 0;
   for (let i = 0; i < rawHeaders.length; i += 2) {
@@ -35,24 +30,33 @@ function hasDuplicateContentLengthHeader(rawHeaders: readonly string[]): boolean
   return count > 1;
 }
 
-async function readBody(req: IncomingMessage, maxBodyBytes: number): Promise<Uint8Array> {
+async function readBody(req: IncomingMessage, maxBodyBytes: number): Promise<Buffer> {
   return new Promise((resolve, reject) => {
     const chunks: Uint8Array[] = [];
     let total = 0;
-    let tooLarge = false;
+    let settled = false;
     req.on("data", (chunk) => {
-      if (tooLarge) return;
+      if (settled) return;
       const bytes = typeof chunk === "string" ? Buffer.from(chunk) : chunk;
       total += bytes.byteLength;
       if (total > maxBodyBytes) {
-        tooLarge = true;
+        settled = true;
+        chunks.length = 0;
         reject(new PayloadTooLargeError(maxBodyBytes));
         return;
       }
       chunks.push(bytes);
     });
-    req.on("end", () => resolve(Buffer.concat(chunks)));
-    req.on("error", (err) => reject(err));
+    req.on("end", () => {
+      if (settled) return;
+      settled = true;
+      resolve(Buffer.concat(chunks, total));
+    });
+    req.on("error", (err) => {
+      settled = true;
+      chunks.length = 0;
+      reject(err);
+    });
   });
 }
 
@@ -71,10 +75,11 @@ export async function fromNodeRequest(
   const rawBody = await readBody(req, maxBodyBytes);
   let body: unknown = undefined;
   if (rawBody.length > 0) {
+    const text = rawBody.toString();
     try {
-      body = JSON.parse(rawBody.toString());
+      body = JSON.parse(text);
     } catch {
-      body = rawBody.toString();
+      body = text;
     }
   }
 
@@ -89,6 +94,7 @@ export async function fromNodeRequest(
 }
 
 export function writeNodeResponse(res: ServerResponse, addonResponse: AddonResponse): void {
+  const encoded = encodeAddonResponseBody(addonResponse, res.req?.method);
   res.statusCode = addonResponse.status || 200;
   if (addonResponse.headers) {
     for (const [key, value] of Object.entries(addonResponse.headers)) {
@@ -96,18 +102,10 @@ export function writeNodeResponse(res: ServerResponse, addonResponse: AddonRespo
     }
   }
 
-  if (addonResponse.body !== undefined && addonResponse.body !== null) {
-    if (isJsonBody(addonResponse.body)) {
-      if (!res.getHeader("content-type")) {
-        res.setHeader("content-type", "application/json");
-      }
-      res.end(JSON.stringify(addonResponse.body));
-    } else {
-      res.end(addonResponse.body);
-    }
-  } else {
-    res.end();
-  }
+  if (encoded.json && !res.getHeader("content-type"))
+    res.setHeader("content-type", "application/json");
+  if (encoded.body === null) res.end();
+  else res.end(encoded.body);
 }
 
 export function createNodeHttpAddonServer(

@@ -37,7 +37,7 @@ builds the manifest and registers routes; runtime-specific `src/index.ts` starts
   settings, and generic authenticated transport. Entity-specific Clockify REST APIs remain in the
   separate `clockify-ts-sdk` project.
 - `/ui` is browser-only and fails closed unless the exact Clockify parent origin is supplied.
-- `/testing` contains local RS256 keys and token signing only.
+- `/testing` generates local RS256 keys, signs test tokens, and builds request and installation fixtures.
 
 The root entrypoint must continue to bundle for browser/Worker targets without `node:*` imports.
 Persistent implementations may adapt the store and lease interfaces, but distributed claims must be
@@ -45,10 +45,10 @@ atomic; an unguarded read-then-write is not a valid distributed adapter.
 
 ## Validator bundle contract
 
-`clockify-manifest-validation.ts` statically imports all five generated per-schema-version
-validators so `validateClockifyManifest` and `assertClockifyManifest` stay fully synchronous — every
-consumer pays the validator bundle cost for versions 1.2–1.6 even when they only ever build a 1.5
-manifest. `generated/manifest-schemas.ts` is also always reachable through the root barrel
+`clockify-manifest-validation.ts` statically imports the six generated validators for schemas 1.2 through 1.6,
+including 1.5.1. `validateClockifyManifest` and `assertClockifyManifest` dispatch synchronously.
+The standalone `finalizeClockifyAddon(addon)` lets applications opt into final schema and
+Marketplace validation after registration. Bundlers can tree-shake unused validation exports. `generated/manifest-schemas.ts` is also always reachable through the root barrel
 (`generated` namespace), though nothing in the runtime validation path reads it.
 
 This is an intentional synchronous API contract. Keep the generated files and their root-barrel

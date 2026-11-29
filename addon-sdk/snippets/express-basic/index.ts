@@ -1,5 +1,13 @@
 import express from "express";
-import { ClockifyAddon, ClockifyManifest, ClockifyComponent } from "../../src";
+import {
+  ClockifyAddon,
+  createClockifySignatureParser,
+  withClockifyVerifiedComponentRequest,
+  createClockifyComponentHtmlResponse,
+  isClockifyWorkspaceAdmin,
+  ClockifyManifest,
+  ClockifyComponent,
+} from "../../src";
 import { createExpressAddonHandler } from "../../src/adapters/express";
 
 const manifest = ClockifyManifest.v1_4Builder()
@@ -11,11 +19,8 @@ const manifest = ClockifyManifest.v1_4Builder()
 
 const addon = new ClockifyAddon(manifest);
 
-// Register a component
-// WARNING: INSECURE — for brevity, this handler skips verifying Clockify's signed
-// `auth_token` query value. A real component route must call
-// verifyClockifyComponentRequest() (or withClockifyVerifiedComponentRequest()) before
-// returning the response; see examples/secure-server for the verified pattern.
+const parser = createClockifySignatureParser(manifest.key);
+const parentOrigin = process.env.CLOCKIFY_PARENT_ORIGIN;
 addon.registerComponent(
   ClockifyComponent.v1_4Builder()
     .activityTab()
@@ -23,19 +28,18 @@ addon.registerComponent(
     .path("/tab")
     .label("My Express Tab")
     .build(),
-  async () => {
-    return {
-      status: 200,
-      headers: { "content-type": "text/html" },
-      body: "<h1>Welcome to the Express Component!</h1>",
-    };
-  },
+  withClockifyVerifiedComponentRequest(parser, (_request, claims) => {
+    if (!isClockifyWorkspaceAdmin(claims)) return { status: 403 };
+    if (!parentOrigin) return { status: 503 };
+    return createClockifyComponentHtmlResponse("<h1>Welcome to the Express Component!</h1>", {
+      parentOrigin,
+    });
+  }),
 );
 
 const app = express();
 app.use(express.json({ limit: "1mb" }));
 
-// Bind the addon handler
 app.use(createExpressAddonHandler(addon));
 
 app.listen(3000, () => {

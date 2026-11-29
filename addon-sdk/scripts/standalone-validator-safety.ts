@@ -1,9 +1,5 @@
 import { inspectRuntimeJavaScript } from "../../scripts/javascript-runtime-inspection.mjs";
 
-/**
- * Fail when generated validator code imports runtime modules, invokes string
- * code generation, or retains AJV compiler machinery.
- */
 export function assertStandaloneValidatorSafety(source: string): void {
   const findings = inspectRuntimeJavaScript(source, { forbidImports: true });
   if (findings.length === 0) return;

@@ -20,7 +20,7 @@ export interface ClockifyValueSettingOptions<Value> extends ClockifyBaseSettingO
 }
 
 export interface ClockifyDropdownSettingOptions<Value> extends ClockifyValueSettingOptions<Value> {
-  readonly allowedValues: string[];
+  readonly allowedValues: readonly string[];
 }
 
 type ClockifyBaseSettingFields = Omit<ClockifySetting, "type" | "value" | "allowedValues">;
@@ -45,9 +45,13 @@ export type ClockifyNumberSettingOptions = ClockifyValueSettingOptions<number>;
 export type ClockifyCheckboxSettingOptions = ClockifyValueSettingOptions<boolean>;
 export type ClockifyLinkSettingOptions = ClockifyValueSettingOptions<string>;
 export type ClockifyDropdownSingleSettingOptions = ClockifyDropdownSettingOptions<string>;
-export type ClockifyDropdownMultipleSettingOptions = ClockifyDropdownSettingOptions<string[]>;
+export type ClockifyDropdownMultipleSettingOptions = ClockifyDropdownSettingOptions<
+  readonly string[]
+>;
 export type ClockifyUserDropdownSingleSettingOptions = ClockifyValueSettingOptions<string>;
-export type ClockifyUserDropdownMultipleSettingOptions = ClockifyValueSettingOptions<string[]>;
+export type ClockifyUserDropdownMultipleSettingOptions = ClockifyValueSettingOptions<
+  readonly string[]
+>;
 
 function baseSetting(input: ClockifyBaseSettingOptions): ClockifyBaseSettingFields {
   return {
@@ -74,31 +78,32 @@ function valueSetting<Type extends ClockifySetting["type"], Value>(
   };
 }
 
+function copyStrings(values: unknown, field: string): string[] {
+  if (!Array.isArray(values))
+    throw new ValidationException(`Clockify ${field} must be an array of strings.`);
+  const copy: string[] = [];
+  for (let index = 0; index < values.length; index++) {
+    const value = values[index];
+    if (!Object.hasOwn(values, index) || typeof value !== "string")
+      throw new ValidationException(`Clockify ${field} must be a dense array of strings.`);
+    copy.push(value);
+  }
+  return copy;
+}
+
 function dropdownSetting<Type extends ClockifySetting["type"], Value>(
   type: Type,
   input: ClockifyDropdownSettingOptions<Value>,
 ): ClockifyDropdownSetting<Type, Value> {
-  // Types already enforce `allowedValues: string[]`; this guard exists for
-  // JavaScript (non-TS-checked) callers who can pass anything at runtime.
-  if (
-    !Array.isArray(input.allowedValues) ||
-    !input.allowedValues.every((v) => typeof v === "string")
-  ) {
-    throw new ValidationException(
-      `Clockify ${type} setting requires allowedValues to be an array of strings.`,
-    );
-  }
   return {
     ...valueSetting(type, input),
-    allowedValues: input.allowedValues,
+    allowedValues: copyStrings(input.allowedValues, type + " allowedValues"),
   };
 }
 
 export function createClockifyTextSetting(
   input: ClockifyTextSettingOptions,
 ): ClockifyTypedSetting<"TXT", string> {
-  // The type signature already enforces `value: string`; this guard exists for
-  // JavaScript (non-TS-checked) callers who can pass anything at runtime.
   if (typeof input.value !== "string") {
     throw new ValidationException(
       `createClockifyTextSetting requires a string value — got ${typeof input.value}.`,
@@ -154,12 +159,10 @@ export function createClockifyDropdownSingleSetting(
 export function createClockifyDropdownMultipleSetting(
   input: ClockifyDropdownMultipleSettingOptions,
 ): ClockifyDropdownSetting<"DROPDOWN_MULTIPLE", string[]> {
-  if (!Array.isArray(input.value) || !input.value.every((v) => typeof v === "string")) {
-    throw new ValidationException(
-      `createClockifyDropdownMultipleSetting requires value to be an array of strings.`,
-    );
-  }
-  return dropdownSetting("DROPDOWN_MULTIPLE", input);
+  return dropdownSetting("DROPDOWN_MULTIPLE", {
+    ...input,
+    value: copyStrings(input.value, "DROPDOWN_MULTIPLE value"),
+  });
 }
 
 export function createClockifyUserDropdownSingleSetting(
@@ -176,10 +179,8 @@ export function createClockifyUserDropdownSingleSetting(
 export function createClockifyUserDropdownMultipleSetting(
   input: ClockifyUserDropdownMultipleSettingOptions,
 ): ClockifyTypedSetting<"USER_DROPDOWN_MULTIPLE", string[]> {
-  if (!Array.isArray(input.value) || !input.value.every((v) => typeof v === "string")) {
-    throw new ValidationException(
-      `createClockifyUserDropdownMultipleSetting requires value to be an array of strings.`,
-    );
-  }
-  return valueSetting("USER_DROPDOWN_MULTIPLE", input);
+  return valueSetting("USER_DROPDOWN_MULTIPLE", {
+    ...input,
+    value: copyStrings(input.value, "USER_DROPDOWN_MULTIPLE value"),
+  });
 }

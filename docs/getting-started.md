@@ -31,13 +31,13 @@ npm create clockify-addon@latest my-addon -- --runtime worker --features minimal
 | `--runtime`  | `node` or `worker` | `node`  | Generates a Node HTTP or Fetch/Worker bootstrap               |
 | `--features` | `all` or `minimal` | `all`   | Includes lifecycle and webhook routes, or the component alone |
 
-All generated variants use the SDK's schema 1.5 manifest builders. Schema 1.6 builders are also
-available and additive — see `addon-sdk/docs/manifest-builders.md` — if your project needs a newer
-field before the scaffold's default moves.
+The schema defaults to 1.5. Pass `--schema-version 1.5.1` or `--schema-version 1.6` to select a later
+builder family. Set the manifest identity with `--key` and `--name` and the minimum workspace
+subscription with `--plan`. See the [creator options](../create-clockify-addon/README.md#cli-options).
 
 ## Understand the generated files
 
-- `src/addon.ts` defines the shared `createAddon` function, builds the schema 1.5 manifest, and
+- `src/addon.ts` defines the shared `createAddon` function, builds the selected manifest, and
   registers the component plus the selected lifecycle and webhook routes.
 - `src/index.ts` is the runtime entry point. It starts the Node HTTP server or exports the
   Fetch/Worker handler.
@@ -47,7 +47,14 @@ field before the scaffold's default moves.
 
 ## Configure it
 
-Copy `.env.example` to `.env`, replace the manifest key in `src/addon.ts`, and configure:
+For local Node development, make one copy before editing your configuration:
+
+```bash
+cp .env.example .env
+```
+
+Edit `.env` with the values below. The file is optional when the host supplies the environment
+variables directly. Set the manifest key when creating the project or edit it in `src/addon.ts`.
 
 - `PUBLIC_BASE_URL`: the public HTTPS origin used by the manifest and browser security helpers.
 - `CLOCKIFY_PARENT_ORIGIN`: the exact Clockify origin that embeds the component. Use
@@ -58,11 +65,14 @@ Copy `.env.example` to `.env`, replace the manifest key in `src/addon.ts`, and c
 - `ALLOW_EPHEMERAL_STORAGE`: enables the generated in-memory installation store for local
   development only. Keep it disabled in production.
 
-Before a real installation, replace the generated in-memory storage seam with durable storage and
-wrap credential persistence with the SDK's encryption helper. The default all-features scaffold's
-installation and deletion handlers return setup responses until storage and cleanup are wired or the
-explicit local-only switch is enabled. Webhook verification returns `401 Unauthorized` until its
-lookup can return the expected stored token.
+For a real all-features installation, inject a durable encrypted `installationStore`, an
+`idempotencyStore` implementing `claimState`, and an `onWebhook` handler through the generated
+`createAddon(env, deps)`. The runtime entry points accept these same dependencies. Set
+`onDeleted` when uninstalling must clean up other application data. For a local-only install,
+`ALLOW_EPHEMERAL_STORAGE=true` enables in-memory records and leases.
+
+For local Worker development, put the variables in `.dev.vars`. The generated `.gitignore`
+keeps local environment files, dependencies, and Wrangler state out of version control.
 
 ## Run it
 
@@ -70,13 +80,11 @@ For the Node project:
 
 ```bash
 npm install
-cp .env.example .env
 npm start
 ```
 
-The Node server listens on `PORT` (default `8080`) — set it in `.env` if you need a different port.
-`PORT` must be an integer from 1 to 65535; the generated bootstrap does not validate it further, so
-an invalid value surfaces as Node's own listen error.
+The Node bootstrap validates `PORT` as a decimal integer in `0..65535` and defaults to `8080`.
+Set `PORT=0` for an OS-assigned ephemeral port and use the port printed at startup in the probe below.
 
 In a second terminal, probe the running server:
 
@@ -85,9 +93,9 @@ curl http://localhost:8080/manifest
 ```
 
 The concrete URL above exercises the `GET /manifest` route. The response should be the generated
-schema 1.5 manifest with your configured public base URL and registered descriptors.
+manifest with the selected schema version, configured public base URL, and registered descriptors.
 
-Worker projects use the generated `npm start` command, which runs `wrangler dev src/index.ts`. See
+Worker projects use the generated `npm start` command, which runs `wrangler dev`. See
 the [creator package reference](../create-clockify-addon/README.md) for the current command and
 option details.
 

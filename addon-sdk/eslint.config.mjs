@@ -1,3 +1,4 @@
+import noAfterUseEffect from "../scripts/eslint/no-after-use-effect.mjs";
 import js from "@eslint/js";
 import eslintConfigPrettier from "eslint-config-prettier";
 import tseslint from "typescript-eslint";
@@ -41,13 +42,15 @@ export default tseslint.config(
   ...tseslint.configs.recommended,
   eslintConfigPrettier,
   {
-    files: ["**/*.{js,cjs,mjs,ts}"],
+    files: ["**/*.{js,jsx,cjs,mjs,ts,tsx,cts,mts}"],
+    plugins: { repo: { rules: { "no-after-use-effect": noAfterUseEffect } } },
     languageOptions: {
       ecmaVersion: "latest",
       globals: nodeGlobals,
       sourceType: "module",
     },
     rules: {
+      "repo/no-after-use-effect": "error",
       "@typescript-eslint/no-explicit-any": "off",
       "@typescript-eslint/no-unused-vars": [
         "error",

@@ -399,6 +399,7 @@ The SDK dry-run package should include only its npm-generated `package.json` plu
 - `dist`
 - `docs`
 - `schemas/clockify-manifests`
+- `THIRD_PARTY_NOTICES.md`
 - `LICENSE`
 - `README.md`
 

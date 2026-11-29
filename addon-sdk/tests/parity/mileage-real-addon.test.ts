@@ -1,12 +1,3 @@
-// Real-world end-to-end parity check.
-//
-// Reconstructs the PRODUCTION manifest of the working Java add-on
-// `addons-me/mileage-for-clockify` (com.cake.clockify.addon.mileage.config.MileageManifestV15,
-// schema 1.5) using ONLY the TypeScript SDK's v1_5 builders, then proves the serialized output
-// matches the real add-on's manifest and is served correctly through the Addon router.
-//
-// Golden values are transcribed verbatim from MileageManifestV15.java + the addon.* properties
-// asserted in MileageManifestTest.java.
 import { describe, it, expect } from "vitest";
 import { ClockifyAddon, ClockifyManifest, generated } from "../../src";
 
@@ -17,7 +8,6 @@ const DESCRIPTION =
 const BASE_URL = "https://mileage.example.com";
 const ICON = "/assets/mileage/icon.png";
 
-// The exact JSON the Java add-on serves at GET /manifest (Jackson @JsonInclude(NON_NULL)).
 const EXPECTED_MANIFEST = {
   schemaVersion: "1.5",
   key: KEY,
@@ -123,7 +113,6 @@ function buildMileageManifest() {
 describe("Real add-on parity: mileage-for-clockify (schema 1.5)", () => {
   it("the TS v1_5 builders reproduce the production manifest exactly", () => {
     const manifest = buildMileageManifest();
-    // Mirror what goes over the wire (Jackson NON_NULL ⇔ JSON.stringify drops undefined).
     const serialized = JSON.parse(JSON.stringify(manifest));
     expect(serialized).toEqual(EXPECTED_MANIFEST);
   });

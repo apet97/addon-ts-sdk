@@ -4,9 +4,12 @@ import {
   ClockifyAddon,
   ClockifyAddonClaims,
   ClockifyComponent,
-  ClockifyInstalledLifecyclePayload,
+  ClockifyInstallationStore,
+  InMemoryClockifyInstallationStore,
+  normalizeClockifyWebhookPath,
+  createClockifyComponentHtmlResponse,
+  withClockifyDeletedLifecycleRequest,
   ClockifyLifecycleEvent,
-  ClockifyLifecycleMatchedClaims,
   ClockifyManifest,
   ClockifySignatureParser,
   ClockifyWebhook,
@@ -21,61 +24,18 @@ import { createNodeHttpAddonServer } from "../../src/adapters";
 
 const EXPENSE_CREATED_WEBHOOK_PATH = "/webhooks/expense-created";
 
-interface StoredWebhookTokenLookup {
-  workspaceId: string;
-  addonId: string;
-  path: string;
-  eventType: string;
-}
-
-interface SecureServerStore {
-  saveInstallation(
-    payload: ClockifyInstalledLifecyclePayload,
-    claims: ClockifyLifecycleMatchedClaims,
-  ): void | Promise<void>;
-  findWebhookAuthToken(
-    input: StoredWebhookTokenLookup,
-  ): string | undefined | Promise<string | undefined>;
-}
-
 interface SecureServerOptions {
   key: string;
   name: string;
   baseUrl: string;
-  store: SecureServerStore;
+  store: ClockifyInstallationStore;
+  parentOrigin?: string;
   parser?: ClockifySignatureParser;
   publicKey?: CreateClockifySignatureParserOptions["publicKey"];
   expectedWorkspaceId?: string;
   expectedAddonId?: string;
   renderComponent?: (claims: ClockifyAddonClaims) => AddonResponse | Promise<AddonResponse>;
   onExpenseCreated?: (payload: unknown, claims: ClockifyAddonClaims) => void | Promise<void>;
-}
-
-function normalizePath(path: string): string {
-  const normalized = path.trim().replace(/\/+$/, "");
-  return normalized === "" ? "/" : normalized;
-}
-
-function normalizeWebhookPath(path: string, baseUrl?: string): string {
-  let pathname = path;
-  try {
-    pathname = new URL(path).pathname;
-  } catch {
-    // Relative manifest paths are expected.
-  }
-
-  if (baseUrl) {
-    try {
-      const basePath = normalizePath(new URL(baseUrl).pathname);
-      if (basePath !== "/" && pathname.startsWith(`${basePath}/`)) {
-        pathname = pathname.slice(basePath.length);
-      }
-    } catch {
-      // Invalid example base URLs should not hide the original path.
-    }
-  }
-
-  return normalizePath(pathname.startsWith("/") ? pathname : `/${pathname}`);
 }
 
 export function createSecureServerAddon(
@@ -109,13 +69,20 @@ export function createSecureServerAddon(
         if (!isClockifyAdminRole(claims.workspaceRole)) {
           return { status: 403, body: "Admins only" };
         }
-        return options.renderComponent
-          ? options.renderComponent(claims)
-          : {
-              status: 200,
-              headers: { "content-type": "text/html" },
-              body: "<html><body>Secure Clockify component</body></html>",
-            };
+        const page = createClockifyComponentHtmlResponse(
+          "<html><body>Secure Clockify component</body></html>",
+          {
+            parentOrigin:
+              options.parentOrigin ??
+              process.env.CLOCKIFY_PARENT_ORIGIN ??
+              new URL(options.baseUrl).origin,
+          },
+        );
+        const response = (await options.renderComponent?.(claims)) ?? page;
+        return {
+          ...response,
+          headers: { ...response.headers, ...page.headers, "content-type": "text/html" },
+        };
       },
       expectedContext,
     ),
@@ -126,7 +93,23 @@ export function createSecureServerAddon(
     withClockifyInstalledLifecycleRequest(
       parser,
       async (_request, payload, claims) => {
-        await options.store.saveInstallation(payload, claims);
+        await options.store.save({
+          ...payload,
+          backendUrl: claims.backendUrl,
+          installedAt: Date.now(),
+        });
+        return { status: 204 };
+      },
+      expectedContext,
+    ),
+  );
+
+  addon.registerLifecycleEvent(
+    ClockifyLifecycleEvent.v1_5Builder().path("/lifecycle/deleted").onDeleted().build(),
+    withClockifyDeletedLifecycleRequest(
+      parser,
+      async (_request, { workspaceId, addonId }) => {
+        await options.store.delete({ workspaceId, addonId });
         return { status: 204 };
       },
       expectedContext,
@@ -140,11 +123,14 @@ export function createSecureServerAddon(
       {
         expectedEventType: "EXPENSE_CREATED",
         ...expectedContext,
-        getExpectedWebhookAuthToken(input) {
-          return options.store.findWebhookAuthToken({
-            ...input,
-            path: EXPENSE_CREATED_WEBHOOK_PATH,
-          });
+        async getExpectedWebhookAuthToken({ workspaceId, addonId }) {
+          const record = await options.store.load(workspaceId, addonId);
+          if (record?.workspaceId !== workspaceId || record.addonId !== addonId) return undefined;
+          return record.webhooks?.find(
+            ({ path }) =>
+              normalizeClockifyWebhookPath(path, { baseUrl: options.baseUrl }) ===
+              EXPENSE_CREATED_WEBHOOK_PATH,
+          )?.authToken;
         },
       },
       async (request, claims) => {
@@ -157,21 +143,8 @@ export function createSecureServerAddon(
   return addon;
 }
 
-export function createInMemorySecureServerStore(baseUrl?: string): SecureServerStore {
-  const webhookTokens = new Map<string, string>();
-  const key = (workspaceId: string, addonId: string, path: string) =>
-    `${workspaceId}:${addonId}:${normalizeWebhookPath(path, baseUrl)}`;
-
-  return {
-    saveInstallation(payload, claims) {
-      for (const webhook of payload.webhooks ?? []) {
-        webhookTokens.set(key(claims.workspaceId, claims.addonId, webhook.path), webhook.authToken);
-      }
-    },
-    findWebhookAuthToken(input) {
-      return webhookTokens.get(key(input.workspaceId, input.addonId, input.path));
-    },
-  };
+export function createInMemorySecureServerStore(_baseUrl?: string): ClockifyInstallationStore {
+  return new InMemoryClockifyInstallationStore();
 }
 
 export function startSecureServerExample(): void {

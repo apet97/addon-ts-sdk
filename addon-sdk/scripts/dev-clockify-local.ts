@@ -152,10 +152,15 @@ async function createTokens(): Promise<{
         language: "EN",
         theme: "DARK",
       }),
-      lifecycleToken: await signTestToken(keys.privateKey, ADDON_KEY, {
-        ...baseClaims,
-        user: "admin-user-local",
-      }),
+      lifecycleToken: await signTestToken(
+        keys.privateKey,
+        ADDON_KEY,
+        {
+          ...baseClaims,
+          user: "admin-user-local",
+        },
+        { includeExpiration: false },
+      ),
       webhookToken: await signTestToken(keys.privateKey, ADDON_KEY, baseClaims),
       wrongWorkspaceToken: await signTestToken(keys.privateKey, ADDON_KEY, {
         ...baseClaims,
@@ -166,8 +171,10 @@ async function createTokens(): Promise<{
 }
 
 function listen(server: Server, port: number, host: string): Promise<number> {
-  return new Promise((resolve) => {
+  return new Promise((resolve, reject) => {
+    server.once("error", reject);
     server.listen(port, host, () => {
+      server.off("error", reject);
       const address = server.address() as AddressInfo;
       resolve(address.port);
     });
@@ -219,6 +226,7 @@ async function replayCase(
     headers,
     body: body === undefined ? undefined : JSON.stringify(body),
   });
+  await response.body?.cancel();
   const ok = response.status === replayCase.expectedStatus;
   return {
     line: `${replayCase.name} ${request.method} ${request.path} -> ${response.status}`,
@@ -240,7 +248,8 @@ async function main(): Promise<void> {
   });
   const server = createNodeHttpAddonServer(addon);
   const port = await listen(server, options.port, options.host);
-  const origin = `http://${options.host}:${port}`;
+  const host = options.host.includes(":") ? `[${options.host}]` : options.host;
+  const origin = `http://${host}:${port}`;
   installSignalHandlers(server);
 
   try {
@@ -265,7 +274,7 @@ async function main(): Promise<void> {
     console.log("");
     console.log("Sample local URLs:");
     console.log(`${origin}/manifest`);
-    console.log(`${origin}/component?auth_token=${tokens.componentAdminToken}`);
+    console.log(`${origin}/component?auth_token=<redacted>`);
     console.log("");
 
     if (options.once) {

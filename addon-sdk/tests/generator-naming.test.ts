@@ -1,20 +1,15 @@
-// Parity guard for the generator's name derivation against the Java add-on SDK (the law).
-//
-// `verify:generated` only proves the generator is reproducible (TS regenerates to the committed TS);
-// nothing else checks that a generated method/class name matches what the Java SDK's annotation
-// processor would emit. This test pins `toMethodName` / `toClassName` to the Java behaviour so a
-// future divergence (the original port lowercased leading-capital words, e.g. "Name" -> "name")
-// cannot ship silently.
 import { describe, it, expect } from "vitest";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { toMethodName, toClassName } from "../scripts/naming";
 
-describe("generator naming parity with the Java SDK", () => {
-  // Values that appear in schemas 1.2-1.6 today — the live surface must stay byte-identical.
+describe("published generator names", () => {
   const realSurface: ReadonlyArray<readonly [string, string]> = [
     ["on_NEW_TIME_ENTRY", "onNewTimeEntry"],
     ["on_TIME_OFF_REQUEST_WITHDRAWN", "onTimeOffRequestWithdrawn"],
+    ["on_TIME_OFF_REQUEST_STARTED", "onTimeOffRequestStarted"],
+    ["timeentries.action.uiblocks", "timeentriesActionUiblocks"],
+    ["as_USER_DROPDOWN_MULTIPLE", "asUserDropdownMultiple"],
     ["allow_ADMINS", "allowAdmins"],
     ["as_DROPDOWN_SINGLE", "asDropdownSingle"],
     ["require_BASIC_plan", "requireBasicPlan"],
@@ -30,16 +25,16 @@ describe("generator naming parity with the Java SDK", () => {
     });
   }
 
-  // Leading-capital / mixed-case inputs: Java preserves the leading capital instead of camelCasing.
-  // The original ASCII `[A-Z]` + JS-split port produced the right-hand camelCase form and diverged.
-  const javaPascalCase: ReadonlyArray<readonly [string, string]> = [
+  const leadingCapitals: ReadonlyArray<readonly [string, string]> = [
     ["Name", "Name"],
+    ["Éclair", "Éclair"],
+    ["XMLParser", "XMLParser"],
     ["Foo", "Foo"],
     ["NewProject", "NewProject"],
     ["Standard", "Standard"],
   ];
-  for (const [input, expected] of javaPascalCase) {
-    it(`preserves Java casing: toMethodName(${JSON.stringify(input)}) === ${JSON.stringify(expected)}`, () => {
+  for (const [input, expected] of leadingCapitals) {
+    it(`preserves published casing: toMethodName(${JSON.stringify(input)}) === ${JSON.stringify(expected)}`, () => {
       expect(toMethodName(input)).toBe(expected);
     });
   }
@@ -56,8 +51,6 @@ describe("generator naming parity with the Java SDK", () => {
     });
   }
 
-  // Integration: the webhook event helpers committed in generated/v1_4.ts must be exactly what the
-  // current toMethodName derives from "on_" + EVENT — generator and helpers cannot drift apart.
   it("committed webhook helpers in generated/v1_4.ts match toMethodName('on_' + EVENT)", () => {
     const generated = readFileSync(
       join(process.cwd(), "src", "clockify", "generated", "v1_4.ts"),

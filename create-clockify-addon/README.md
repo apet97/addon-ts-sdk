@@ -11,7 +11,7 @@ Create the default Node project with a component, lifecycle routes, and a webhoo
 npm create clockify-addon@latest ./my-addon
 cd ./my-addon
 npm install
-cp .env.example .env
+# Configure PUBLIC_BASE_URL and CLOCKIFY_PARENT_ORIGIN as described below, then start.
 npm start
 ```
 
@@ -34,9 +34,14 @@ npm create clockify-addon@latest ./my-addon -- --runtime=worker --features=minim
 | Runtime  | Features  | Generated project                                                            |
 | -------- | --------- | ---------------------------------------------------------------------------- |
 | `node`   | `all`     | Node HTTP bootstrap, component, `INSTALLED`/`DELETED`, and webhook routes    |
-| `node`   | `minimal` | Node HTTP bootstrap and component route only                                 |
+| `node`   | `minimal` | Node HTTP bootstrap, component, and readiness route                          |
 | `worker` | `all`     | Fetch/Worker bootstrap, component, `INSTALLED`/`DELETED`, and webhook routes |
 | `worker` | `minimal` | Fetch/Worker bootstrap and component route only                              |
+
+Set `--schema-version` to `1.5` (default), `1.5.1`, or `1.6`. Use `--key` for the unique
+manifest key, `--name` for its display name, and `--plan` for the minimum subscription plan. The CLI accepts `FREE`, `BASIC`
+(default), `STANDARD`, `PRO`, or `ENTERPRISE`, case-insensitively. Keys are 2–50 characters
+and display names are 1–50 characters. Both must contain a non-whitespace character.
 
 Run `npm create clockify-addon@latest -- --help` for the complete usage. Unknown flags, missing or
 unsupported option values, and missing or extra target directories exit non-zero and print usage.
@@ -48,6 +53,7 @@ Every variant contains:
 
 ```text
 my-addon/
+├── .gitignore
 ├── .env.example
 ├── README.md
 ├── package.json
@@ -58,7 +64,7 @@ my-addon/
     └── index.ts
 ```
 
-- `src/addon.ts` builds the schema 1.5 manifest and registers the routes shared by both runtimes.
+- `src/addon.ts` builds the manifest for the selected schema and registers the routes shared by both runtimes.
 - `src/index.ts` starts the Node HTTP server or exports the Fetch/Worker handler.
 - `wrangler.toml` (worker runtime only) sets `main`, `compatibility_date`, and the project name so
   `npm start` (`wrangler dev`) and `wrangler deploy` work without extra flags.
@@ -67,7 +73,9 @@ my-addon/
 
 ## Configuration
 
-Copy `.env.example` to `.env`, replace the manifest key in `src/addon.ts`, and configure:
+For local Node development, copy `.env.example` to `.env` once, then edit the copy. The host
+can also supply the variables directly. The generated `.gitignore` excludes local environment
+files. Configure the manifest key with `--key` or edit `src/addon.ts`.
 
 | Variable                     | Purpose                                                                                 |
 | ---------------------------- | --------------------------------------------------------------------------------------- |
@@ -81,13 +89,15 @@ Use `https://developer.clockify.me` as the parent origin for a developer workspa
 
 ## Runtime commands
 
-After installing dependencies and configuring `.env`:
+After installing dependencies and supplying the environment:
 
 - Node projects run `npm start`, which executes `tsx src/index.ts` and listens on `PORT` or `8080`.
   `PORT` must be a decimal integer from `0` through `65535`; `0` asks the OS for an available port.
-- Worker projects run `npm start`, which executes `wrangler dev src/index.ts`.
+- Worker projects run `npm start`, which executes `wrangler dev` using the generated `wrangler.toml`.
+  Put local Worker bindings in `.dev.vars`.
 
-Request `GET /manifest` at the local URL printed by the runtime before configuring Clockify.
+Node also serves `GET /healthz` and drains active connections for up to ten seconds on
+`SIGTERM` or `SIGINT`. Request `GET /manifest` at the local URL printed by the runtime before configuring Clockify.
 
 ## Programmatic usage
 
@@ -104,8 +114,15 @@ await scaffoldClockifyAddon({
   directory: "./my-addon",
   runtime: "worker",
   features: "minimal",
+  schemaVersion: "1.5.1",
+  key: "team-time",
+  name: "Team Time",
+  plan: "BASIC",
 });
 ```
+
+`CreateClockifyAddonOptions` describes these inputs. `ScaffoldClockifyAddonOptions` is a type
+alias for the same shape. Use uppercase plan values in programmatic calls.
 
 Importing `create-clockify-addon` does not run the CLI or touch the file system. Files are created
 only when `scaffoldClockifyAddon()` is called. The optional `sdkSpec` field lets repository tooling
@@ -113,15 +130,22 @@ substitute a packed SDK; normal generated projects use `^1.3.1`.
 
 ## Before production
 
-The all-features template deliberately uses an in-memory installation store behind an explicit
-local-development switch. It normalizes lifecycle-reported webhook paths before it selects the
-stored verification token. Before installing a real add-on:
+The generated factory accepts `createAddon(environment, dependencies?, requestUrl?)`. To
+supply dependencies at startup, use `startNodeAddon(environment, dependencies)` on Node or
+`createWorker(dependencies)` on Workers. A test can inject a `signatureParser` for its test
+keys. Node also accepts an optional `readinessCheck`.
 
-- replace it with a persistent encrypted installation store;
-- add durable idempotency storage before processing webhooks;
-- keep `ALLOW_EPHEMERAL_STORAGE=false`;
-- serve the application over HTTPS; and
-- keep `PUBLIC_BASE_URL` and `CLOCKIFY_PARENT_ORIGIN` explicit and exact.
+For an all-features deployment, supply:
+
+- `installationStore` backed by durable encrypted storage. The installed handler saves the
+  credential, webhook tokens, payload `apiUrl`, and signed `backendUrl` together.
+- `idempotencyStore` with an atomic `claimState` operation and owner-checked completion and release.
+- `onWebhook(payload, claims)` to finish or durably enqueue work within the 30-second lease.
+  A completed duplicate gets 204. A duplicate with work still in progress gets 503.
+- Optional `onDeleted(payload, claims)` for repeatable cleanup after the installation row is deleted.
+
+Keep `ALLOW_EPHEMERAL_STORAGE=false` in production. Set it to `true` only for local
+development where restarting the process or Worker isolate can discard the records and leases.
 
 Minimal projects do not generate lifecycle or webhook routes. Follow the same storage and
 idempotency requirements if you add those routes later.

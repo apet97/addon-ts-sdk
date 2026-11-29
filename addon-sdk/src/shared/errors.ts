@@ -14,7 +14,6 @@ export class IllegalArgumentException extends Error {
   }
 }
 
-/** True for the SDK's own registration/input-validation errors (bad wiring), never a runtime verification failure. */
 export function isAddonInputError(
   error: unknown,
 ): error is ValidationException | IllegalArgumentException {

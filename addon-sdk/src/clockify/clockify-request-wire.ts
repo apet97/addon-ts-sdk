@@ -1,4 +1,4 @@
-import { isHttpsOrLoopbackHttp } from "../shared/loopback";
+import { parseVerifiedHttpUrl } from "../shared/loopback";
 import type { AddonRequest } from "../shared/request";
 import type { ClockifyAddonClaims } from "./clockify-signature-parser";
 
@@ -38,24 +38,15 @@ export function getClockifyHeaderValues(headers: AddonRequest["headers"], name: 
   const expected = name.toLowerCase();
   const values: string[] = [];
 
-  for (const [headerName, value] of Object.entries(headers)) {
+  for (const headerName of Object.keys(headers)) {
     if (headerName.toLowerCase() !== expected) continue;
-    if (Array.isArray(value)) {
-      values.push(...value);
-    } else if (value !== undefined) {
-      // Node and the Fetch Headers object both fold a client-repeated header into
-      // one comma-joined string instead of an array. None of Clockify's signature,
-      // event-type, or lifecycle-token values ever legitimately contain a comma, so
-      // splitting here surfaces every value the client actually sent for the
-      // ambiguity checks below. Trim each split entry (a folded header commonly
-      // carries "value1, value2" with a space after the comma) and drop empty
-      // entries so a trailing/duplicate comma does not fabricate an extra value.
-      values.push(
-        ...value
-          .split(",")
-          .map((entry) => entry.trim())
-          .filter((entry) => entry !== ""),
-      );
+    const value = headers[headerName];
+    for (const raw of Array.isArray(value) ? value : [value]) {
+      if (raw === undefined) continue;
+      for (const part of raw.split(",")) {
+        const trimmed = part.trim();
+        if (trimmed) values.push(trimmed);
+      }
     }
   }
 
@@ -70,10 +61,15 @@ export function getClockifyQueryParam(
 }
 
 export function isClockifyAdminRole(role: unknown): boolean {
-  const normalized = String(role ?? "")
-    .trim()
-    .toLowerCase();
+  if (typeof role !== "string") return false;
+  const normalized = role.trim().toLowerCase();
   return normalized === "owner" || normalized === "admin";
+}
+
+export function isClockifyWorkspaceAdmin(
+  claims: Pick<ClockifyAddonClaims, "workspaceRole">,
+): boolean {
+  return typeof claims.workspaceRole === "string" && isClockifyAdminRole(claims.workspaceRole);
 }
 
 function normalizeClockifyVersionedBaseUrl(value: unknown): string | undefined {
@@ -83,13 +79,12 @@ function normalizeClockifyVersionedBaseUrl(value: unknown): string | undefined {
 
   let url: URL;
   try {
-    url = new URL(root);
+    url = parseVerifiedHttpUrl(root);
   } catch {
     return undefined;
   }
 
-  if (!isHttpsOrLoopbackHttp(url)) return undefined;
-  if (url.username !== "" || url.password !== "" || url.search !== "" || url.hash !== "") {
+  if (url.search !== "" || url.hash !== "") {
     return undefined;
   }
 
@@ -104,12 +99,6 @@ export function resolveClockifyApiBaseUrl(input: {
   apiUrl?: string;
   backendUrl?: string;
 }): string | undefined {
-  // apiUrl is preferred, but only once it actually normalizes.
-  // normalizeClockifyVersionedBaseUrl already treats a non-string, blank, or
-  // malformed/policy-rejected value as "not usable" (returns undefined), so
-  // any such apiUrl falls through to backendUrl here instead of this
-  // function returning undefined outright — a valid backendUrl is a better
-  // answer than none, and a stale-but-present apiUrl should not shadow it.
   return (
     normalizeClockifyVersionedBaseUrl(input.apiUrl) ??
     normalizeClockifyVersionedBaseUrl(input.backendUrl)

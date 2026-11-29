@@ -1,9 +1,44 @@
-import { Addon, AddonOptions } from "../shared/addon";
+import { Addon, type AddonOptions, type AddonErrorReporter } from "../shared/addon";
 import { RequestHandler } from "../shared/handler";
 import { IllegalArgumentException } from "../shared/errors";
 import { ClockifyManifest, ClockifySchemaVersion } from "./clockify-manifest";
 import { ClockifyWebhook, ClockifyLifecycleEvent, ClockifyComponent } from "./clockify-models";
-import { assertClockifyManifest } from "./clockify-manifest-validation";
+import {
+  assertValidClockifyManifest,
+  ClockifyManifestValidationError,
+  validateClockifyMarketplaceRules,
+} from "./clockify-manifest-validation";
+import { createClockifySignatureParser } from "./clockify-public-key";
+import type { ClockifySignatureParser } from "./clockify-signature-parser";
+import { createClockifyJsonResponse } from "./clockify-security";
+import {
+  createClockifyInstallationWebhookTokenLookup,
+  type ClockifyInstallationStore,
+} from "./clockify-installation-store";
+import {
+  withClockifyVerifiedComponentRequest,
+  withClockifyVerifiedWebhookRequest,
+  withClockifyInstalledLifecycleRequest,
+  withClockifyDeletedLifecycleRequest,
+  withClockifyStatusChangedLifecycleRequest,
+  withClockifySettingsUpdatedLifecycleRequest,
+} from "./clockify-request-handlers";
+import type {
+  ClockifyInstalledLifecycleRequestHandler,
+  ClockifyVerifiedComponentRequestHandler,
+  ClockifyVerifiedWebhookRequestHandler,
+  ClockifyTokenVerificationOptions,
+  ClockifyWebhookVerificationOptions,
+  ClockifyWebhookAuthTokenLookup,
+} from "./clockify-request-types";
+import type {
+  ClockifyDeletedLifecyclePayload,
+  ClockifyInstalledLifecyclePayload,
+  ClockifyStatusChangedLifecyclePayload,
+  ClockifySettingsUpdatedLifecyclePayload,
+  ClockifyLifecycleMatchedClaims,
+} from "./clockify-lifecycle";
+import type { AddonRequest } from "../shared/request";
 
 function descriptorsEqual(left: unknown, right: unknown): boolean {
   if (Object.is(left, right)) return true;
@@ -28,149 +63,288 @@ function descriptorsEqual(left: unknown, right: unknown): boolean {
   );
 }
 
-function registerManifestRoute<T extends { readonly path: string }>(
-  addon: {
-    registerHandler(path: string, method: string, handler: RequestHandler): void;
-    getRegisteredRequests(): Array<{ path: string; method: string }>;
-  },
-  kind: string,
-  entries: T[] | undefined,
-  descriptor: T,
-  method: string,
-  handler: RequestHandler,
-): T[] {
-  const manifestEntries = entries ?? [];
-  const existing = manifestEntries.find((entry) => entry.path === descriptor.path);
-  if (existing && !descriptorsEqual(existing, descriptor)) {
-    throw new IllegalArgumentException(
-      `Conflicting ${kind} is already declared for path ${descriptor.path}.`,
-    );
-  }
-
-  // An identical redeclaration (e.g. a module re-evaluated during hot reload)
-  // is a no-op: the router already holds this exact path+method, and the
-  // underlying registerHandler unconditionally rejects any second call at
-  // the same path+method regardless of whether the descriptor matches.
-  // Handler identity is intentionally ignored here — the new `handler`
-  // argument is discarded and the previously bound one stays active. This
-  // avoids the router's duplicate-bind throw on hot-reload; pass a new
-  // path if a redeclaration needs a new handler to actually take effect.
-  const methodUpper = method.toUpperCase();
-  const alreadyRouted = addon
-    .getRegisteredRequests()
-    .some((entry) => entry.path === descriptor.path && entry.method === methodUpper);
-  if (existing && alreadyRouted) return manifestEntries;
-
-  addon.registerHandler(descriptor.path, method, handler);
-  if (!existing) manifestEntries.push(descriptor);
-  return manifestEntries;
+export interface ClockifyVerifiedEndpointOptions extends ClockifyTokenVerificationOptions {
+  readonly parser?: ClockifySignatureParser;
 }
 
-/**
- * A Clockify add-on server.
- *
- * The manifest's schema version is INFERRED from the manifest object, so a manifest of any
- * supported version constructs without an explicit type parameter:
- *
- *   new ClockifyAddon(ClockifyManifest.v1_5Builder()....build())  // M inferred as the v1.5 manifest
- *
- * The `register*` methods are then typed against that same version.
- *
- * This constructor does NOT validate the manifest against the Clockify schema — the manifest
- * builders already enforce required fields at the type level, and a router built from a manifest
- * that a downstream tool intentionally serves unvalidated (a captured example, a hand-authored
- * fixture) must still start. Use {@link createValidatedClockifyAddon} instead when the manifest's
- * shape is not statically known (built at runtime from configuration, deserialized JSON) and you
- * want a schema violation to fail fast at startup rather than surface later as a rejected install.
- *
- * The default `M` (when constructed without an explicit manifest, which the type inference above
- * makes unnecessary in practice) is the 1.4 manifest shape, kept only for backward compatibility.
- * New code should let `M` infer from a real manifest, or parameterize explicitly with
- * `ClockifyManifest<"1.5">` / `ClockifyManifest<"1.6">`.
- */
+export interface ClockifyVerifiedComponentRequestOptions extends ClockifyVerifiedEndpointOptions {
+  readonly requiredRoles?: readonly string[];
+}
+
+export type ClockifyWebhookEndpointOptions = ClockifyVerifiedEndpointOptions &
+  Omit<ClockifyWebhookVerificationOptions, "expectedEventType" | "expectedWebhookAuthToken"> &
+  (
+    | {
+        expectedWebhookAuthToken: string;
+        getExpectedWebhookAuthToken?: never;
+        installationStore?: never;
+      }
+    | {
+        getExpectedWebhookAuthToken: ClockifyWebhookAuthTokenLookup;
+        expectedWebhookAuthToken?: never;
+        installationStore?: never;
+        onError?: AddonErrorReporter;
+      }
+    | {
+        installationStore: Pick<ClockifyInstallationStore, "load">;
+        expectedWebhookAuthToken?: never;
+        getExpectedWebhookAuthToken?: never;
+        baseUrl?: string;
+        onError?: AddonErrorReporter;
+      }
+  );
+
+type Descriptor = { readonly path: string };
+type Field = "webhooks" | "lifecycle" | "components" | "settings";
+type LifecyclePayload = {
+  INSTALLED: ClockifyInstalledLifecyclePayload;
+  DELETED: ClockifyDeletedLifecyclePayload;
+  STATUS_CHANGED: ClockifyStatusChangedLifecyclePayload;
+  SETTINGS_UPDATED: ClockifySettingsUpdatedLifecyclePayload;
+};
+type LifecycleHandler<K extends keyof LifecyclePayload> = (
+  request: AddonRequest,
+  payload: LifecyclePayload[K],
+  claims: ClockifyLifecycleMatchedClaims,
+  context: { claims: ClockifyLifecycleMatchedClaims; payload: LifecyclePayload[K] },
+) => ReturnType<RequestHandler>;
+const lifecycleWrappers: {
+  [K in keyof LifecyclePayload]: (
+    parser: ClockifySignatureParser,
+    handler: LifecycleHandler<K>,
+    options: ClockifyTokenVerificationOptions,
+  ) => RequestHandler;
+} = {
+  INSTALLED: withClockifyInstalledLifecycleRequest,
+  DELETED: withClockifyDeletedLifecycleRequest,
+  STATUS_CHANGED: withClockifyStatusChangedLifecycleRequest,
+  SETTINGS_UPDATED: withClockifySettingsUpdatedLifecycleRequest,
+};
+
+type HealthResult = boolean | { ok: boolean; details?: Record<string, unknown> };
+
 export class ClockifyAddon<
   M extends { readonly schemaVersion: ClockifySchemaVersion } = ClockifyManifest<"1.4">,
 > extends Addon<M> {
-  constructor(manifest: M, manifestPath?: string, options?: AddonOptions) {
-    super(manifest, manifestPath, options);
+  private readonly descriptorBindings = new Map<
+    string,
+    { field: Field; index: number; descriptor: Descriptor | string }
+  >();
+
+  private registerManifestRoute(
+    field: Field,
+    kind: string,
+    method: string,
+    descriptor: Descriptor | string,
+    handler: RequestHandler,
+  ): void {
+    const path = typeof descriptor === "string" ? descriptor : descriptor.path;
+    const key = `${method}:${path}`;
+    const owned = this.descriptorBindings.get(key);
+    const manifest = this.manifest as M & Partial<Record<Field, unknown>>;
+    const property = Object.getOwnPropertyDescriptor(manifest, field);
+    const entries = manifest[field];
+    const list = Array.isArray(entries) && field !== "settings" ? entries : undefined;
+    const index =
+      owned && list?.[owned.index]?.path === path
+        ? owned.index
+        : (list?.findIndex((item: Descriptor) => item.path === path) ?? -1);
+    const existing = list ? list[index] : entries;
+    if (
+      (existing !== undefined && !descriptorsEqual(existing, descriptor)) ||
+      (owned &&
+        (existing === undefined ||
+          owned.field !== field ||
+          !descriptorsEqual(owned.descriptor, descriptor)))
+    ) {
+      throw new IllegalArgumentException(
+        `Conflicting ${kind} is already declared for path ${path}.`,
+      );
+    }
+    if (owned) return;
+    const add = existing === undefined;
+    if (add && (property ? !property.writable : !Object.isExtensible(manifest))) {
+      throw new TypeError(`Cannot update manifest.${field}.`);
+    }
+    if (
+      add &&
+      list &&
+      (!Object.isExtensible(list) || !Object.getOwnPropertyDescriptor(list, "length")?.writable)
+    ) {
+      throw new TypeError(`Cannot append to manifest.${field}.`);
+    }
+    const length = list?.length;
+    const previous = list && add && list.push !== Array.prototype.push ? list.slice() : undefined;
+    const binding = {
+      field,
+      index: index < 0 ? (length ?? 0) : index,
+      descriptor: structuredClone(descriptor),
+    };
+    this.registerHandler(path, method, handler);
+    try {
+      if (add) {
+        if (list) list.push(descriptor);
+        else manifest[field] = field === "settings" ? descriptor : [descriptor];
+      }
+      this.descriptorBindings.set(key, binding);
+    } catch (error) {
+      this.unbindRoute(method, path);
+      if (list && length !== undefined && list.length !== length) list.length = length;
+      if (list && previous) Object.assign(list, previous);
+      if (!list && add) {
+        if (property) Object.defineProperty(manifest, field, property);
+        else delete manifest[field];
+      }
+      throw error;
+    }
   }
 
   registerWebhook(webhook: ClockifyWebhook<M["schemaVersion"]>, handler: RequestHandler): void {
-    const m = this.manifest as unknown as { webhooks?: ClockifyWebhook<M["schemaVersion"]>[] };
-    m.webhooks = registerManifestRoute(
-      this,
-      "webhook",
-      m.webhooks,
-      webhook,
-      Addon.HTTP_POST,
-      handler,
-    );
+    this.registerManifestRoute("webhooks", "webhook", Addon.HTTP_POST, webhook, handler);
   }
 
   registerLifecycleEvent(
     event: ClockifyLifecycleEvent<M["schemaVersion"]>,
     handler: RequestHandler,
   ): void {
-    const m = this.manifest as unknown as {
-      lifecycle?: ClockifyLifecycleEvent<M["schemaVersion"]>[];
-    };
-    m.lifecycle = registerManifestRoute(
-      this,
-      "lifecycle event",
-      m.lifecycle,
-      event,
-      Addon.HTTP_POST,
-      handler,
-    );
+    this.registerManifestRoute("lifecycle", "lifecycle event", Addon.HTTP_POST, event, handler);
   }
 
   registerComponent(
     component: ClockifyComponent<M["schemaVersion"]>,
     handler: RequestHandler,
   ): void {
-    const m = this.manifest as unknown as { components?: ClockifyComponent<M["schemaVersion"]>[] };
-    m.components = registerManifestRoute(
-      this,
-      "component",
-      m.components,
-      component,
-      Addon.HTTP_GET,
-      handler,
-    );
+    this.registerManifestRoute("components", "component", Addon.HTTP_GET, component, handler);
   }
 
   registerCustomSettings(path: string, handler: RequestHandler): void {
-    const m = this.manifest as { settings?: string | Record<string, unknown> };
-    const existing = m.settings;
+    this.registerManifestRoute("settings", "settings", Addon.HTTP_GET, path, handler);
+  }
 
-    // Mirror registerManifestRoute's atomicity contract: check the existing
-    // manifest state before mutating the router, so a conflict leaves both
-    // unchanged, and an identical redeclaration (hot reload) is a no-op
-    // instead of throwing from the router's duplicate-bind guard.
-    if (existing !== undefined) {
-      if (existing !== path) {
-        throw new IllegalArgumentException(
-          `Clockify settings already registered as ${
-            typeof existing === "string" ? existing : "structured settings"
-          }.`,
-        );
+  private parser(options: ClockifyVerifiedEndpointOptions): ClockifySignatureParser {
+    if (options.parser) return options.parser;
+    const key = (this.manifest as { key?: unknown }).key;
+    if (typeof key !== "string")
+      throw new Error("Verified endpoints require a manifest key or a signature parser.");
+    return createClockifySignatureParser(key);
+  }
+
+  registerVerifiedComponent(
+    component: ClockifyComponent<M["schemaVersion"]>,
+    options: ClockifyVerifiedComponentRequestOptions,
+    handler: ClockifyVerifiedComponentRequestHandler,
+  ): void {
+    const roles = options.requiredRoles && new Set(options.requiredRoles);
+    this.registerComponent(
+      component,
+      withClockifyVerifiedComponentRequest(
+        this.parser(options),
+        (request, claims, context) => {
+          if (
+            roles &&
+            (typeof claims.workspaceRole !== "string" || !roles.has(claims.workspaceRole))
+          ) {
+            return createClockifyJsonResponse({ error: "Forbidden" }, { status: 403 });
+          }
+          return handler(request, claims, context);
+        },
+        options,
+      ),
+    );
+  }
+
+  registerVerifiedLifecycle<K extends keyof LifecyclePayload>(
+    event: ClockifyLifecycleEvent<M["schemaVersion"]> & { readonly type: K },
+    options: ClockifyVerifiedEndpointOptions,
+    handler: LifecycleHandler<K>,
+  ): void {
+    const type: K = event.type;
+    this.registerLifecycleEvent(
+      event,
+      lifecycleWrappers[type](this.parser(options), handler, options),
+    );
+  }
+
+  registerVerifiedInstalledLifecycle(
+    path: string,
+    options: ClockifyVerifiedEndpointOptions,
+    handler: ClockifyInstalledLifecycleRequestHandler,
+  ): void {
+    this.registerLifecycleEvent(
+      { path, type: "INSTALLED" } as ClockifyLifecycleEvent<M["schemaVersion"]>,
+      withClockifyInstalledLifecycleRequest(this.parser(options), handler, options),
+    );
+  }
+
+  registerVerifiedWebhook(
+    webhook: ClockifyWebhook<M["schemaVersion"]>,
+    options: ClockifyWebhookEndpointOptions,
+    handler: ClockifyVerifiedWebhookRequestHandler,
+  ): void {
+    const policy = { ...options, expectedEventType: webhook.event };
+    if (policy.installationStore !== undefined) {
+      if (
+        policy.expectedWebhookAuthToken !== undefined ||
+        policy.getExpectedWebhookAuthToken !== undefined ||
+        typeof policy.installationStore?.load !== "function"
+      ) {
+        throw new Error("Verified webhooks require exactly one valid token source.");
       }
-      const methodUpper = Addon.HTTP_GET.toUpperCase();
-      const alreadyRouted = this.getRegisteredRequests().some(
-        (entry) => entry.path === path && entry.method === methodUpper,
+      const lookup = createClockifyInstallationWebhookTokenLookup(
+        policy.installationStore,
+        webhook.path,
+        { baseUrl: policy.baseUrl },
       );
-      if (alreadyRouted) return;
+      this.registerWebhook(
+        webhook,
+        withClockifyVerifiedWebhookRequest(
+          this.parser(policy),
+          { ...policy, getExpectedWebhookAuthToken: lookup },
+          handler,
+        ),
+      );
+      return;
     }
+    this.registerWebhook(
+      webhook,
+      withClockifyVerifiedWebhookRequest(this.parser(policy), policy, handler),
+    );
+  }
 
-    this.registerHandler(path, Addon.HTTP_GET, handler);
-    m.settings = path;
+  registerHealthEndpoint(
+    path = "/healthz",
+    check: () => HealthResult | Promise<HealthResult> = () => true,
+  ): void {
+    this.registerHandler(path, Addon.HTTP_GET, async () => {
+      let result: HealthResult;
+      try {
+        result = await check();
+      } catch {
+        result = false;
+      }
+      const ok = typeof result === "boolean" ? result : result.ok;
+      const details = typeof result === "object" ? result.details : undefined;
+      return createClockifyJsonResponse(
+        { status: ok ? "ok" : "unavailable", ...(details && { details }) },
+        { status: ok ? 200 : 503 },
+      );
+    });
   }
 }
 
-/** Validates a manifest before creating a Clockify add-on server runtime. */
+export function finalizeClockifyAddon<M extends ClockifyManifest<ClockifySchemaVersion>>(
+  addon: ClockifyAddon<M>,
+): M {
+  const manifest = addon.getManifest();
+  assertValidClockifyManifest(manifest);
+  const marketplace = validateClockifyMarketplaceRules(manifest);
+  if (!marketplace.ok) throw new ClockifyManifestValidationError(marketplace.issues);
+  return manifest;
+}
+
 export function createValidatedClockifyAddon<
   M extends { readonly schemaVersion: ClockifySchemaVersion },
 >(manifest: M, manifestPath?: string, options?: AddonOptions): ClockifyAddon<M> {
-  assertClockifyManifest(manifest);
+  assertValidClockifyManifest(manifest);
   return new ClockifyAddon(manifest, manifestPath, options);
 }

@@ -1,42 +1,98 @@
-/** Distributed-capable ownership contract for webhook-processing leases. */
+export type ClockifyLeaseClaimState = "acquired" | "in_progress" | "completed";
+
 export interface ClockifyIdempotencyLeaseStore {
   claim(key: string, owner: string, leaseMs: number): Promise<boolean>;
-  complete(key: string, owner: string): Promise<boolean>;
+  claimState?(
+    key: string,
+    owner: string,
+    leaseMs: number,
+  ): ClockifyLeaseClaimState | Promise<ClockifyLeaseClaimState>;
+  complete(key: string, owner: string, completedTtlMs?: number): Promise<boolean>;
   release(key: string, owner: string): Promise<boolean>;
 }
 
 interface Lease {
+  readonly key: string;
+  heapIndex: number;
   readonly owner: string;
   readonly expiresAt: number;
   readonly completed: boolean;
 }
 
-/** Bounds for {@link InMemoryClockifyIdempotencyLeaseStore}'s completed-entry retention. */
+function assertDuration(value: number, field: string): void {
+  if (!Number.isSafeInteger(value) || value < 1)
+    throw new Error(`${field} must be a positive safe integer.`);
+}
+
+function deadline(now: number, duration: number): number {
+  const result = now + duration;
+  if (!Number.isFinite(result) || !(result > now))
+    throw new Error("Lease deadline must advance past the current time.");
+  return result;
+}
+
+class LeaseExpirations {
+  private readonly heap: Lease[] = [];
+
+  first(): Lease | undefined {
+    return this.heap[0];
+  }
+
+  add(lease: Lease): void {
+    if (!Number.isFinite(lease.expiresAt)) return;
+    lease.heapIndex = this.heap.length;
+    this.heap.push(lease);
+    this.moveUp(lease);
+  }
+
+  remove(lease: Lease): void {
+    const index = lease.heapIndex;
+    if (index < 0) return;
+    lease.heapIndex = -1;
+    const last = this.heap.pop()!;
+    if (last === lease) return;
+    this.place(index, last);
+    if (last.expiresAt < lease.expiresAt) {
+      this.moveUp(last);
+      return;
+    }
+    let parent = index;
+    while (2 * parent + 1 < this.heap.length) {
+      let child = 2 * parent + 1;
+      const right = this.heap[child + 1];
+      if (right && right.expiresAt < this.heap[child].expiresAt) child++;
+      if (last.expiresAt <= this.heap[child].expiresAt) break;
+      this.place(parent, this.heap[child]);
+      parent = child;
+    }
+    this.place(parent, last);
+  }
+
+  private moveUp(lease: Lease): void {
+    let index = lease.heapIndex;
+    while (index > 0) {
+      const parent = Math.floor((index - 1) / 2);
+      if (this.heap[parent].expiresAt <= lease.expiresAt) break;
+      this.place(index, this.heap[parent]);
+      index = parent;
+    }
+    this.place(index, lease);
+  }
+
+  private place(index: number, lease: Lease): void {
+    this.heap[index] = lease;
+    lease.heapIndex = index;
+  }
+}
+
 export interface ClockifyIdempotencyLeaseStoreOptions {
-  /**
-   * Caps how many completed entries are retained at once. Must be a nonnegative safe integer.
-   * Once exceeded, the oldest completed entry is evicted (FIFO). Unset keeps every completed
-   * entry (the default, unbounded).
-   */
   readonly maxCompletedEntries?: number;
-  /**
-   * Positive TTL, in milliseconds, for a completed entry. After it elapses, the key becomes
-   * claimable again. A webhook redelivered after the TTL is no longer deduplicated. Unset retains
-   * completed entries forever (the default).
-   */
   readonly completedTtlMs?: number;
 }
 
-/**
- * In-memory lease store for tests and single-process deployments. By
- * default, completed entries are retained forever (no TTL) so a replayed
- * webhook is always recognized as a duplicate; a long-lived process
- * therefore grows this map without bound. Pass `maxCompletedEntries` and/or
- * `completedTtlMs` to bound that growth, or use a durable store with a TTL
- * on completed entries for production.
- */
 export class InMemoryClockifyIdempotencyLeaseStore implements ClockifyIdempotencyLeaseStore {
   private readonly leases = new Map<string, Lease>();
+  private readonly expirations = new LeaseExpirations();
   private readonly completedOrder = new Set<string>();
   private readonly now: () => number;
   private readonly options: ClockifyIdempotencyLeaseStoreOptions;
@@ -48,100 +104,101 @@ export class InMemoryClockifyIdempotencyLeaseStore implements ClockifyIdempotenc
     ) {
       throw new Error("maxCompletedEntries must be a nonnegative safe integer.");
     }
-    if (
-      options.completedTtlMs !== undefined &&
-      (!Number.isFinite(options.completedTtlMs) || options.completedTtlMs <= 0)
-    ) {
-      throw new Error("completedTtlMs must be positive.");
-    }
+    if (options.completedTtlMs !== undefined)
+      assertDuration(options.completedTtlMs, "completedTtlMs");
     this.now = now;
     this.options = { ...options };
   }
 
-  /** Number of keys currently tracked (active leases plus retained completed entries). */
   size(): number {
-    this.pruneExpired(this.now(), true);
+    this.pruneExpired(this.now());
     return this.leases.size;
   }
 
-  private pruneExpired(now: number, force = false): void {
-    // TTL retention needs activity-based cleanup. Without a completed TTL,
-    // avoid scanning permanent completed entries on every store operation.
-    if (!force && this.options.completedTtlMs === undefined) return;
-    for (const [key, lease] of this.leases) {
-      if (lease.expiresAt > now) continue;
-      this.leases.delete(key);
-      this.completedOrder.delete(key);
+  private remove(lease: Lease): void {
+    this.expirations.remove(lease);
+    this.leases.delete(lease.key);
+    this.completedOrder.delete(lease.key);
+  }
+
+  private pruneExpired(now: number): void {
+    let first = this.expirations.first();
+    while (first && first.expiresAt <= now) {
+      this.remove(first);
+      first = this.expirations.first();
     }
   }
 
   async claim(key: string, owner: string, leaseMs: number): Promise<boolean> {
-    if (key.trim() === "" || owner.trim() === "")
-      throw new Error("Lease key and owner must not be empty.");
-    if (!Number.isFinite(leaseMs) || leaseMs <= 0) throw new Error("leaseMs must be positive.");
-    const now = this.now();
-    this.pruneExpired(now);
-    const current = this.leases.get(key);
-    if (current && current.expiresAt > now) return false;
-    if (current) this.leases.delete(key);
-    this.completedOrder.delete(key);
-    this.leases.set(key, { owner, expiresAt: now + leaseMs, completed: false });
-    return true;
+    return this.claimState(key, owner, leaseMs) === "acquired";
   }
 
-  async complete(key: string, owner: string): Promise<boolean> {
+  claimState(key: string, owner: string, leaseMs: number): ClockifyLeaseClaimState {
+    if (key.trim() === "" || owner.trim() === "")
+      throw new Error("Lease key and owner must not be empty.");
+    assertDuration(leaseMs, "leaseMs");
     const now = this.now();
     this.pruneExpired(now);
     const current = this.leases.get(key);
-    if (!current) return false;
-    if (current.expiresAt <= now) {
-      this.leases.delete(key);
-      this.completedOrder.delete(key);
-      return false;
-    }
-    if (current.completed || current.owner !== owner) return false;
-    const { completedTtlMs, maxCompletedEntries } = this.options;
-    const expiresAt =
-      completedTtlMs === undefined ? Number.POSITIVE_INFINITY : now + completedTtlMs;
-    this.leases.set(key, { ...current, completed: true, expiresAt });
+    if (current) return current.completed ? "completed" : "in_progress";
+    const lease = {
+      key,
+      owner,
+      expiresAt: deadline(now, leaseMs),
+      completed: false,
+      heapIndex: -1,
+    };
+    this.leases.set(key, lease);
+    this.expirations.add(lease);
+    return "acquired";
+  }
+
+  async complete(
+    key: string,
+    owner: string,
+    completedTtlMs = this.options.completedTtlMs,
+  ): Promise<boolean> {
+    if (completedTtlMs !== undefined) assertDuration(completedTtlMs, "completedTtlMs");
+    const now = this.now();
+    this.pruneExpired(now);
+    const current = this.leases.get(key);
+    if (!current || current.completed || current.owner !== owner) return false;
+    const expiresAt = completedTtlMs === undefined ? Infinity : deadline(now, completedTtlMs);
+    this.remove(current);
+    const completed = { ...current, expiresAt, completed: true };
+    this.leases.set(key, completed);
+    this.expirations.add(completed);
+    const { maxCompletedEntries } = this.options;
     if (maxCompletedEntries !== undefined) {
-      this.completedOrder.delete(key);
       this.completedOrder.add(key);
-      while (this.completedOrder.size > maxCompletedEntries) {
-        const oldest = this.completedOrder.values().next().value as string;
-        this.completedOrder.delete(oldest);
-        this.leases.delete(oldest);
+      if (this.completedOrder.size > maxCompletedEntries) {
+        const oldest = this.completedOrder.values().next().value!;
+        this.remove(this.leases.get(oldest)!);
       }
     }
     return true;
   }
 
   async release(key: string, owner: string): Promise<boolean> {
-    const now = this.now();
-    this.pruneExpired(now);
+    this.pruneExpired(this.now());
     const current = this.leases.get(key);
-    if (!current) return false;
-    if (current.expiresAt <= now) {
-      this.leases.delete(key);
-      this.completedOrder.delete(key);
-      return false;
-    }
-    if (current.completed || current.owner !== owner) return false;
-    this.leases.delete(key);
+    if (!current || current.completed || current.owner !== owner) return false;
+    this.remove(current);
     return true;
   }
 }
 
-/** Inputs identifying one webhook-processing lease. */
 export interface ClockifyIdempotentWebhookOptions {
   readonly key: string;
-  readonly owner: string;
+  readonly owner?: string;
   readonly leaseMs: number;
+  readonly completedTtlMs?: number;
+  readonly distinguishInProgress?: boolean;
 }
 
-/** Result of an idempotent webhook execution attempt. */
 export type ClockifyIdempotentWebhookResult<T> =
-  { readonly status: "duplicate" } | { readonly status: "completed"; readonly value: T };
+  | { readonly status: "duplicate"; readonly duplicateReason?: "in_progress" | "completed" }
+  | { readonly status: "completed"; readonly value: T; readonly released?: boolean };
 
 function isServerError(value: unknown): boolean {
   return (
@@ -153,30 +210,47 @@ function isServerError(value: unknown): boolean {
   );
 }
 
-/** Runs webhook work once, releasing ownership after throws or server-error responses. */
 export async function runClockifyIdempotentWebhook<T>(
   store: ClockifyIdempotencyLeaseStore,
   options: ClockifyIdempotentWebhookOptions,
   work: () => Promise<T>,
 ): Promise<ClockifyIdempotentWebhookResult<T>> {
-  if (!(await store.claim(options.key, options.owner, options.leaseMs)))
+  const {
+    key,
+    owner = crypto.randomUUID(),
+    leaseMs,
+    completedTtlMs,
+    distinguishInProgress,
+  } = options;
+  assertDuration(leaseMs, "leaseMs");
+  if (completedTtlMs !== undefined) assertDuration(completedTtlMs, "completedTtlMs");
+  if (distinguishInProgress && store.claimState) {
+    const state = await store.claimState(key, owner, leaseMs);
+    if (state !== "acquired") return { status: "duplicate", duplicateReason: state };
+  } else if (!(await store.claim(key, owner, leaseMs))) {
     return { status: "duplicate" };
+  }
   let releaseAttempted = false;
   try {
     const value = await work();
     if (isServerError(value)) {
       releaseAttempted = true;
-      await store.release(options.key, options.owner);
-    } else if (!(await store.complete(options.key, options.owner))) {
+      return { status: "completed", value, released: await store.release(key, owner) };
+    }
+    const completed =
+      completedTtlMs === undefined
+        ? await store.complete(key, owner)
+        : await store.complete(key, owner, completedTtlMs);
+    if (!completed) {
       throw new Error("Clockify webhook lease ownership was lost before completion.");
     }
     return { status: "completed", value };
   } catch (error) {
     if (!releaseAttempted) {
       try {
-        await store.release(options.key, options.owner);
+        await store.release(key, owner);
       } catch {
-        // Cleanup must not replace the work or completion error.
+        throw error;
       }
     }
     throw error;

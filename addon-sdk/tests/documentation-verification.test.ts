@@ -1,8 +1,14 @@
-import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
+import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { copyFile, mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { collectDocumentationErrors, discoverActiveMarkdown } from "../../scripts/verify-docs.mjs";
+import {
+  agentContractErrors,
+  collectDocumentationErrors,
+  discoverActiveMarkdown,
+} from "../../scripts/verify-docs.mjs";
 
 const temporaryRoots: string[] = [];
 
@@ -24,6 +30,80 @@ afterEach(async () => {
 });
 
 describe("documentation verification", () => {
+  it("accepts a canonical pointer or matching body and rejects broken contracts", async () => {
+    const sections = [
+      "How an add-on works",
+      "Commands",
+      "Documentation ownership",
+      "Stable engineering rules",
+      "Layout",
+      "Delivery",
+    ]
+      .map((s) => `## ${s}`)
+      .join("\n");
+    const root = await fixture({ "AGENTS.md": `# Agents\n\nIntro\n\n${sections}` });
+    expect(await agentContractErrors(root)).toContain("Missing or unreadable CLAUDE.md");
+    for (const content of ["\n@AGENTS.md\nLocal notes", `# Claude\n\nIntro\n\n${sections}`]) {
+      await writeFile(join(root, "CLAUDE.md"), content);
+      expect(await agentContractErrors(root)).toEqual([]);
+    }
+    for (const content of [
+      "",
+      "@missing.md",
+      "# Other\n@AGENTS.md",
+      `@wrong.md\n\nIntro\n\n${sections}`,
+    ]) {
+      await writeFile(join(root, "CLAUDE.md"), content);
+      expect(await agentContractErrors(root)).not.toEqual([]);
+    }
+    await writeFile(join(root, "CLAUDE.md"), "@AGENTS.md");
+    await writeFile(join(root, "AGENTS.md"), "# Empty contract");
+    expect(await agentContractErrors(root)).not.toEqual([]);
+    await rm(join(root, "AGENTS.md"));
+    expect(await agentContractErrors(root)).toContain("Missing or unreadable AGENTS.md");
+  });
+
+  it("matches decoded fragments exactly and ignores escaped opening brackets", async () => {
+    const root = await fixture({
+      "docs/README.md":
+        "# literal_name\n\n[ok](#literal%5Fname)\n[wrong](#Literal_name!)\n\\[text](missing.md)",
+    });
+    expect(await collectDocumentationErrors(root, { requiredFromIndex: [] })).toEqual([
+      "docs/README.md: missing anchor in docs/README.md: #Literal_name!",
+    ]);
+  });
+
+  it("compares Marketplace provenance in both directions and checks each source and digest", async () => {
+    const name = "01-guide.md";
+    const official = "Source: https://dev-docs.marketplace.cake.com/clockify/guide.html";
+    const digest = (source: string) => createHash("sha256").update(source).digest("hex");
+    const root = await fixture({
+      [`MARKETPLACE_DOCS/${name}`]: official,
+      "scripts/verify-marketplace-docs.mjs": "",
+    });
+    const script = join(root, "scripts/verify-marketplace-docs.mjs");
+    await copyFile(join(import.meta.dirname, "../../scripts/verify-marketplace-docs.mjs"), script);
+    const verify = () =>
+      execFileSync(process.execPath, [script], { stdio: "pipe", encoding: "utf8" });
+    const provenance = (documents: Record<string, string>) =>
+      writeFile(join(root, "MARKETPLACE_DOCS/provenance.json"), JSON.stringify({ documents }));
+    await provenance({ [name]: digest(official) });
+    expect(verify()).toContain("1 documents");
+    await provenance({});
+    expect(verify).toThrow(/every numbered document/);
+    await provenance({ [name]: digest(official), "02-missing.md": digest("") });
+    expect(verify).toThrow(/every numbered document/);
+    await provenance({ [name]: digest("") });
+    expect(verify).toThrow(/changed without/);
+    const unofficial = "Source: https://example.com/guide";
+    await writeFile(join(root, "MARKETPLACE_DOCS", name), unofficial);
+    await provenance({ [name]: digest(unofficial) });
+    expect(verify).toThrow(/official Marketplace source/);
+    await rm(join(root, "MARKETPLACE_DOCS", name));
+    await provenance({});
+    expect(verify).toThrow(/Missing numbered/);
+  });
+
   it("accepts reachable relative files and anchors", async () => {
     const root = await fixture({
       "docs/README.md": "# Docs\n\n[Guide](guide.md#run-it)\n",

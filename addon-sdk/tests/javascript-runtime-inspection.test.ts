@@ -1,4 +1,6 @@
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { fixEsmExtensions } from "../scripts/fix-esm-extensions.cjs";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
@@ -221,6 +223,56 @@ void lazy;
       "static-import",
       "dynamic-import",
     ]);
+  });
+
+  it("recognizes re-export sources and ignores local exports", async () => {
+    expect(
+      (
+        await inspect(
+          'export * from "ajv"; export { a } from "./runtime.js"; export const b = 1;',
+          { forbidImports: true },
+        )
+      ).map(({ kind }) => kind),
+    ).toEqual(["ajv-import", "static-import"]);
+  });
+
+  it("resolves require references and respects local shadowing", async () => {
+    const findings = await inspect(
+      'function local(require) { require("ok"); } const load = require; load("external");',
+    );
+    expect(findings.map(({ kind }) => kind)).toEqual(["require-call"]);
+  });
+
+  it("collects literal module dependencies with their exact source offsets", async () => {
+    const { moduleSpecifiers } = await import(inspectorUrl);
+    const source = `import "side"; export * from "all"; export {x} from "named"; import("lazy"); import(dynamic); const prose = 'from "text"';`;
+    expect(moduleSpecifiers(source).map(({ start, end }) => source.slice(start, end))).toEqual([
+      '"side"',
+      '"all"',
+      '"named"',
+      '"lazy"',
+    ]);
+  });
+
+  it("rewrites real module references and rejects missing relatives", () => {
+    const dir = mkdtempSync(resolve(tmpdir(), "esm-extensions-"));
+    try {
+      writeFileSync(resolve(dir, "dep.js"), "export const x = 1");
+      const file = resolve(dir, "entry.js");
+      const source = `import "./dep"; export * from "./dep"; export { x } from "./dep"; import("./dep"); const prose = 'from "./absent"';`;
+      writeFileSync(file, source);
+      writeFileSync(
+        resolve(dir, "entry.d.ts"),
+        'export type X = import("./dep").X; export type Text = "from \'./absent\'";',
+      );
+      expect(fixEsmExtensions(dir).changedSpecs).toBe(5);
+      expect(readFileSync(file, "utf8")).toBe(source.replaceAll('"./dep"', '"./dep.js"'));
+      expect(fixEsmExtensions(dir).changedSpecs).toBe(0);
+      writeFileSync(file, 'import("./missing.js")');
+      expect(() => fixEsmExtensions(dir)).toThrow(/Unresolved relative module.*missing/);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it("declares Acorn only as a root development dependency", () => {

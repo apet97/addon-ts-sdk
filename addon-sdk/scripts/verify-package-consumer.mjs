@@ -1,23 +1,21 @@
 import { execFileSync } from "node:child_process";
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  cpSync,
+  globSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+
+import { collectDocumentationErrors } from "../../scripts/verify-docs.mjs";
 
 const packageRoot = join(fileURLToPath(new URL(".", import.meta.url)), "..");
-const workspace = mkdtempSync(join(tmpdir(), "clockify-addon-sdk-consumer-"));
-const require = createRequire(import.meta.url);
-const tscBin = require.resolve("typescript/bin/tsc");
-const nodeTypesPackage = dirname(require.resolve("@types/node/package.json"));
-const undiciTypesPackage = dirname(require.resolve("undici-types/package.json"));
-const typesRoot = join(workspace, "types");
-const tempNodeModules = join(workspace, "node_modules");
-mkdirSync(typesRoot, { recursive: true });
-mkdirSync(tempNodeModules, { recursive: true });
-cpSync(nodeTypesPackage, join(typesRoot, "node"), { recursive: true });
-cpSync(undiciTypesPackage, join(tempNodeModules, "undici-types"), { recursive: true });
-
 function run(command, args, options = {}) {
   return execFileSync(command, args, {
     cwd: options.cwd ?? packageRoot,
@@ -26,7 +24,7 @@ function run(command, args, options = {}) {
   });
 }
 
-function packTarball() {
+function packTarball(workspace) {
   const output = run("npm", [
     "pack",
     "--ignore-scripts",
@@ -38,7 +36,7 @@ function packTarball() {
   return join(workspace, parsed[0].filename);
 }
 
-function prepareConsumer(name, type, tarball) {
+function prepareConsumer(workspace, name, type, tarball) {
   const dir = join(workspace, name);
   writeFileSync(
     join(dir, "package.json"),
@@ -65,7 +63,45 @@ function prepareConsumer(name, type, tarball) {
   return dir;
 }
 
-function runEsmConsumer(dir) {
+function javascriptTarget(target) {
+  if (typeof target === "string") return /\.[cm]?js$/.test(target) ? target : undefined;
+  if (!target) return undefined;
+  for (const [condition, branch] of Object.entries(target)) {
+    if (condition === "types") continue;
+    const result = javascriptTarget(branch);
+    if (result) return result;
+  }
+}
+
+export function installedJsExports(packageDir) {
+  const manifest = JSON.parse(readFileSync(join(packageDir, "package.json"), "utf8"));
+  const specifiers = [];
+  for (const [key, entry] of Object.entries(manifest.exports)) {
+    const target = javascriptTarget(entry);
+    if (!target) continue;
+    const specifier = manifest.name + key.slice(1);
+    if (key.includes("*")) {
+      const [prefix, suffix] = target.slice(2).split("*");
+      for (const file of globSync(target.slice(2).replace("*", "**/*"), { cwd: packageDir })) {
+        specifiers.push(
+          specifier.replace("*", file.slice(prefix.length, file.length - suffix.length)),
+        );
+      }
+    } else {
+      specifiers.push(specifier);
+    }
+  }
+  return specifiers.sort();
+}
+
+export async function verifyInstalledDocs(packageDir) {
+  const documents = globSync("docs/**/*.md", { cwd: packageDir });
+  if (!documents.length) throw new Error("Packed SDK is missing its Markdown documentation");
+  const errors = await collectDocumentationErrors(packageDir, { documents, requiredFromIndex: [] });
+  if (errors.length) throw new Error(errors.join("\n"));
+}
+
+function runEsmConsumer(dir, jsExports) {
   const script = join(dir, "smoke.mjs");
   writeFileSync(
     script,
@@ -74,9 +110,13 @@ import { ClockifyAddon, ClockifyComponent, ClockifyManifest, ClockifySignaturePa
 import * as clockify from "@apet97/clockify-addon-sdk/clockify";
 import { createNodeHttpAddonServer } from "@apet97/clockify-addon-sdk/adapters";
 import { generateTestKeys } from "@apet97/clockify-addon-sdk/testing";
+import schema151 from "@apet97/clockify-addon-sdk/schemas/clockify-manifests/1.5.1.json" with { type: "json" };
 import schema15 from "@apet97/clockify-addon-sdk/schemas/clockify-manifests/1.5.json" with { type: "json" };
 import schemaProvenance from "@apet97/clockify-addon-sdk/schemas/clockify-manifests/provenance.json" with { type: "json" };
 
+for (const specifier of ${JSON.stringify(jsExports)}) await import(specifier);
+assert.equal(ClockifyManifest.v1_5_1Builder().key("schema-probe").name("Schema probe").baseUrl("https://example.com").requireBasicPlan().build().schemaVersion, "1.5.1");
+assert.equal(schema151.version, "1.5.1");
 assert.equal(typeof ClockifyAddon, "function");
 assert.equal(typeof ClockifyManifest.v1_5Builder, "function");
 assert.equal(typeof generated.v1_5.ClockifyManifestBuilder, "function");
@@ -112,7 +152,10 @@ addon.registerComponent(
 );
 
 const server = createNodeHttpAddonServer(addon);
-const port = await new Promise((resolve) => server.listen(0, () => resolve(server.address().port)));
+const port = await new Promise((resolve, reject) => {
+  server.once("error", reject);
+  server.listen(0, "127.0.0.1", () => resolve(server.address().port));
+});
 try {
   const res = await fetch(\`http://127.0.0.1:\${port}/manifest\`);
   assert.equal(res.status, 200);
@@ -126,7 +169,7 @@ try {
   run(process.execPath, [script], { cwd: dir, stdio: "inherit" });
 }
 
-function runCjsConsumer(dir) {
+function runCjsConsumer(dir, jsExports) {
   const script = join(dir, "smoke.cjs");
   writeFileSync(
     script,
@@ -135,10 +178,14 @@ const sdk = require("@apet97/clockify-addon-sdk");
 const clockify = require("@apet97/clockify-addon-sdk/clockify");
 const adapters = require("@apet97/clockify-addon-sdk/adapters");
 const testing = require("@apet97/clockify-addon-sdk/testing");
+const schema151 = require("@apet97/clockify-addon-sdk/schemas/clockify-manifests/1.5.1.json");
 const schema15 = require("@apet97/clockify-addon-sdk/schemas/clockify-manifests/1.5.json");
 const schemaProvenance = require("@apet97/clockify-addon-sdk/schemas/clockify-manifests/provenance.json");
 
 (async () => {
+  for (const specifier of ${JSON.stringify(jsExports)}) require(specifier);
+  assert.equal(sdk.ClockifyManifest.v1_5_1Builder().key("schema-probe").name("Schema probe").baseUrl("https://example.com").requireBasicPlan().build().schemaVersion, "1.5.1");
+  assert.equal(schema151.version, "1.5.1");
   assert.equal(typeof sdk.ClockifyAddon, "function");
   assert.equal(typeof sdk.ClockifyManifest.v1_5Builder, "function");
   assert.equal(typeof sdk.generated.v1_5.ClockifyManifestBuilder, "function");
@@ -170,7 +217,7 @@ const schemaProvenance = require("@apet97/clockify-addon-sdk/schemas/clockify-ma
   run(process.execPath, [script], { cwd: dir, stdio: "inherit" });
 }
 
-function runTypeScriptConsumer(dir) {
+function runTypeScriptConsumer(dir, typesRoot, tscBin) {
   writeFileSync(
     join(dir, "tsconfig.json"),
     JSON.stringify(
@@ -264,7 +311,7 @@ void ambiguousWebhookOptions;
   });
 }
 
-function runCommonJsTypeScriptConsumer(dir) {
+function runCommonJsTypeScriptConsumer(dir, typesRoot, tscBin) {
   writeFileSync(
     join(dir, "tsconfig.json"),
     JSON.stringify(
@@ -310,19 +357,47 @@ void testing.generateTestKeys;
   });
 }
 
-try {
-  const tarball = packTarball();
-  mkdirSync(join(workspace, "esm-consumer"), { recursive: true });
-  mkdirSync(join(workspace, "cjs-consumer"), { recursive: true });
-  mkdirSync(join(workspace, "ts-consumer"), { recursive: true });
-  mkdirSync(join(workspace, "cts-consumer"), { recursive: true });
-  runEsmConsumer(prepareConsumer("esm-consumer", "module", tarball));
-  runCjsConsumer(prepareConsumer("cjs-consumer", "commonjs", tarball));
-  runTypeScriptConsumer(prepareConsumer("ts-consumer", "module", tarball));
-  runCommonJsTypeScriptConsumer(prepareConsumer("cts-consumer", "commonjs", tarball));
-  console.log(
-    "verify:package-consumer OK - packed tarball ships third-party notices, imports in ESM and CJS consumers, signs/verifies test tokens, and type-checks in ESM and CJS TypeScript consumers.",
-  );
-} finally {
-  rmSync(workspace, { recursive: true, force: true });
+async function main() {
+  const workspace = mkdtempSync(join(tmpdir(), "clockify-addon-sdk-consumer-"));
+  try {
+    const require = createRequire(import.meta.url);
+    const tscBin = require.resolve("typescript/bin/tsc");
+    const nodeTypesPackage = dirname(require.resolve("@types/node/package.json"));
+    const undiciTypesPackage = dirname(require.resolve("undici-types/package.json"));
+    const typesRoot = join(workspace, "types");
+    const tempNodeModules = join(workspace, "node_modules");
+    mkdirSync(typesRoot, { recursive: true });
+    mkdirSync(tempNodeModules, { recursive: true });
+    cpSync(nodeTypesPackage, join(typesRoot, "node"), { recursive: true });
+    cpSync(undiciTypesPackage, join(tempNodeModules, "undici-types"), { recursive: true });
+    const tarball = packTarball(workspace);
+    mkdirSync(join(workspace, "esm-consumer"), { recursive: true });
+    mkdirSync(join(workspace, "cjs-consumer"), { recursive: true });
+    mkdirSync(join(workspace, "ts-consumer"), { recursive: true });
+    mkdirSync(join(workspace, "cts-consumer"), { recursive: true });
+    const esmConsumer = prepareConsumer(workspace, "esm-consumer", "module", tarball);
+    const packageDir = join(esmConsumer, "node_modules", "@apet97", "clockify-addon-sdk");
+    await verifyInstalledDocs(packageDir);
+    const jsExports = installedJsExports(packageDir);
+    runCjsConsumer(prepareConsumer(workspace, "cjs-consumer", "commonjs", tarball), jsExports);
+    runTypeScriptConsumer(
+      prepareConsumer(workspace, "ts-consumer", "module", tarball),
+      typesRoot,
+      tscBin,
+    );
+    runCommonJsTypeScriptConsumer(
+      prepareConsumer(workspace, "cts-consumer", "commonjs", tarball),
+      typesRoot,
+      tscBin,
+    );
+    runEsmConsumer(esmConsumer, jsExports);
+    console.log(
+      "verify:package-consumer OK - packed tarball ships third-party notices, imports in ESM and CJS consumers, signs/verifies test tokens, and type-checks in ESM and CJS TypeScript consumers.",
+    );
+  } finally {
+    rmSync(workspace, { recursive: true, force: true });
+  }
 }
+
+if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.meta.url)
+  await main();

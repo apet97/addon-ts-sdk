@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import {
   InMemoryClockifyInstallationStore,
   createClockifyAesGcmTokenCodec,
+  createClockifyInstallationWebhookTokenLookup,
   createRotatingClockifyTokenCodec,
   wrapClockifyInstallationStoreWithEncryption,
   type ClockifyInstallationContext,
@@ -33,7 +34,6 @@ describe("installation stores", () => {
     ).rejects.toThrow(/apiUrl/);
     await expect(store.save({ ...context(100), asUser: " " })).rejects.toThrow(/asUser/);
     await expect(store.save({ ...context(100), addonUserId: "" })).rejects.toThrow(/addonUserId/);
-    // A loopback HTTP apiUrl is still accepted (local development).
     await expect(
       store.save({ ...context(100), apiUrl: "http://localhost:3000/api" }),
     ).resolves.toBeUndefined();
@@ -144,8 +144,6 @@ describe("installation stores", () => {
       "decrypt",
     ]);
     const codec = createClockifyAesGcmTokenCodec(key);
-    // getRandomValues lives on Crypto.prototype, so deleting the instance
-    // property is a no-op; stub the whole global instead.
     vi.stubGlobal("crypto", { ...globalThis.crypto, getRandomValues: undefined });
     try {
       await expect(codec.encode("installation-secret")).rejects.toThrow(/Web Crypto is required/);
@@ -229,12 +227,9 @@ describe("installation stores", () => {
     const newCodec = createClockifyAesGcmTokenCodec(newKey);
     const rotating = createRotatingClockifyTokenCodec(newCodec, oldCodec);
 
-    // A row encrypted before the rotation must still decode.
     const legacyEncoded = await oldCodec.encode("pre-rotation-secret");
     await expect(rotating.decode(legacyEncoded)).resolves.toBe("pre-rotation-secret");
 
-    // A newly encoded row must be decryptable with only the new key, proving
-    // encode() never falls back to the old codec.
     const rotatedEncoded = await rotating.encode("post-rotation-secret");
     await expect(newCodec.decode(rotatedEncoded)).resolves.toBe("post-rotation-secret");
     await expect(oldCodec.decode(rotatedEncoded)).rejects.toThrow();
@@ -268,5 +263,149 @@ describe("installation stores", () => {
       cause: oldError,
     });
     expect(oldError.cause).toBe(originalCause);
+  });
+
+  it("snapshots metadata and nested credentials before invoking a suspending codec", async () => {
+    const hook = { path: "/event", webhookType: "ADDON" as const, authToken: "original-hook" };
+    const record = { ...context(1), webhooks: [hook] };
+    const raw = new InMemoryClockifyInstallationStore();
+    const codec = {
+      encode: async (value: string) => "sealed-" + value,
+      decode: async (value: string) => value.slice(7),
+    };
+    const saving = wrapClockifyInstallationStoreWithEncryption(raw, codec).save(record);
+    hook.path = "/changed";
+    hook.authToken = "changed";
+    record.webhooks.length = 0;
+    record.installedAt = 2;
+    await saving;
+    expect(await raw.load(record.workspaceId, record.addonId)).toMatchObject({
+      installedAt: 1,
+      authToken: "sealed-installation-secret",
+      webhooks: [{ path: "/event", authToken: "sealed-original-hook" }],
+    });
+  });
+
+  it("authenticates metadata, webhook membership and token roles with the rotating codec", async () => {
+    const key = () =>
+      crypto.subtle.generateKey({ name: "AES-GCM", length: 192 }, false, ["encrypt", "decrypt"]);
+    const old = createClockifyAesGcmTokenCodec(await key(), { keyId: "former" });
+    const current = createClockifyAesGcmTokenCodec(await key(), { keyId: "new:key" });
+    const rotating = createRotatingClockifyTokenCodec(current, old);
+    const raw = new InMemoryClockifyInstallationStore();
+    const record = { ...context(1), backendUrl: "https://regional.example/api" };
+    await wrapClockifyInstallationStoreWithEncryption(raw, old).save(record);
+    const sealed = (await raw.load(record.workspaceId, record.addonId))!;
+    const onError = vi.fn();
+    const read = vi.fn(async () => sealed);
+    const wrapped = wrapClockifyInstallationStoreWithEncryption(
+      {
+        load: read,
+        save: vi.fn(),
+        delete: vi.fn(),
+      },
+      rotating,
+      onError,
+    );
+    expect(await wrapped.load(record.workspaceId, record.addonId)).toEqual(record);
+    for (const patch of [
+      { installedAt: 2 },
+      { workspaceId: "other" },
+      { addonId: "other" },
+      { apiUrl: "https://other.example" },
+      { backendUrl: undefined },
+      { webhooks: [] },
+      { webhooks: [{ ...sealed.webhooks![0], path: "/changed" }] },
+      { webhooks: [{ ...sealed.webhooks![0], authToken: sealed.authToken }] },
+    ]) {
+      const changed = { ...sealed, ...patch };
+      read.mockResolvedValueOnce(changed);
+      expect(await wrapped.load(changed.workspaceId, changed.addonId)).toBeNull();
+    }
+    expect(onError).toHaveBeenCalledTimes(8);
+    const migrated = await rotating.migrate(await old.encode("value", "role"), "role");
+    expect(migrated).toContain("enc:v2:new%3Akey:");
+    await expect(current.decode(migrated, "role")).resolves.toBe("value");
+    await expect(current.decode(migrated, "other")).rejects.toThrow();
+  });
+
+  it("reports a mismatched row before calling the decoder", async () => {
+    const codec = { encode: vi.fn(), decode: vi.fn() };
+    const onError = vi.fn();
+    const store = wrapClockifyInstallationStoreWithEncryption(
+      {
+        load: async () => context(1),
+        save: vi.fn(),
+        delete: vi.fn(),
+      },
+      codec,
+      onError,
+    );
+    expect(await store.load("other", "addon-1")).toBeNull();
+    expect(codec.decode).not.toHaveBeenCalled();
+    expect(onError).toHaveBeenCalledWith(expect.any(Error), "other", "addon-1");
+  });
+
+  it("requires secret AES-GCM keys with supported length and both usages", async () => {
+    const key = await crypto.subtle.generateKey({ name: "AES-GCM", length: 128 }, false, [
+      "encrypt",
+      "decrypt",
+    ]);
+    for (const patch of [
+      { type: "public" },
+      { algorithm: { name: "AES-CBC", length: 128 } },
+      { algorithm: { name: "AES-GCM", length: 64 } },
+      { usages: ["encrypt"] },
+      { usages: ["decrypt"] },
+    ]) {
+      expect(() =>
+        createClockifyAesGcmTokenCodec({
+          type: key.type,
+          algorithm: key.algorithm,
+          usages: key.usages,
+          ...patch,
+        } as CryptoKey),
+      ).toThrow(/AES-GCM/);
+    }
+    expect(() => createClockifyAesGcmTokenCodec(key, { keyId: " " })).toThrow(/key ID/);
+  });
+
+  it("validates the optional backend URL on write and on legacy reads", async () => {
+    const raw = new InMemoryClockifyInstallationStore();
+    await raw.save({ ...context(1), backendUrl: "http://[::1]:3000/api" });
+    const invalid = { ...context(1), backendUrl: "http://127.1/api" };
+    await expect(raw.save(invalid)).rejects.toThrow(/backendUrl/);
+    const store = wrapClockifyInstallationStoreWithEncryption(
+      {
+        load: async () => invalid,
+        save: vi.fn(),
+        delete: vi.fn(),
+      },
+      { encode: async (x) => x, decode: async (x) => x },
+    );
+    expect(await store.load(invalid.workspaceId, invalid.addonId)).toBeNull();
+  });
+
+  it("looks up a stored webhook by route within the installation's base path", async () => {
+    const raw = new InMemoryClockifyInstallationStore();
+    const row = context(1);
+    const input = { workspaceId: row.workspaceId, addonId: row.addonId, eventType: "fixture" };
+    const baseUrl = "https://addon.example/mount/";
+    await raw.save({
+      ...row,
+      webhooks: [
+        { ...row.webhooks![0], path: "/mountain/expense", authToken: "unrelated" },
+        { ...row.webhooks![0], path: baseUrl + "expense/" },
+      ],
+    });
+    const lookup = createClockifyInstallationWebhookTokenLookup(raw, "/expense", { baseUrl });
+    expect(await lookup(input)).toBe("webhook-secret");
+    expect(await lookup({ ...input, workspaceId: "other" })).toBeUndefined();
+    expect(
+      await createClockifyInstallationWebhookTokenLookup(raw, "/expense")(input),
+    ).toBeUndefined();
+    expect(
+      await createClockifyInstallationWebhookTokenLookup(raw, "/mount", { baseUrl })(input),
+    ).toBeUndefined();
   });
 });

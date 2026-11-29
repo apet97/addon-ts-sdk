@@ -1,7 +1,7 @@
 # Secure Server Recipe
 
 This reference follows one add-on from schema declaration through verified teardown. The
-[builder guides](../../docs/getting-started.md) own the step-by-step tutorial; this page keeps the
+[builder guides](https://github.com/apet97/addon-ts-sdk/blob/main/docs/getting-started.md) own the step-by-step tutorial; this page keeps the
 security-sensitive server flow together.
 
 ## Build and register schema 1.5 descriptors
@@ -26,28 +26,33 @@ Registration paths must start with `/` and must not end with `/`. Use the matchi
 
 ## Verify and store INSTALLED
 
-Register `INSTALLED` with `withClockifyInstalledLifecycleRequest()`. The wrapper reads the single
-`X-Addon-Lifecycle-Token`, verifies the RS256 token and required expiration, validates the payload,
-and matches its `workspaceId` and `addonId` to the signed claims before the handler runs.
+`withClockifyInstalledLifecycleRequest()` and the registration shortcut below verify the single
+`X-Addon-Lifecycle-Token` JWT and match its workspace and add-on IDs to the payload.
+Like `verifyClockifyLifecycleRequest()`, both accept a missing header `exp` by default
+(`requireExpiration: false`), reject an expired supplied value, and accept
+`{ requireExpiration: true }` for deployments that require it. Component verification defaults
+to `requireExpiration: true`.
+
+Keep the payload `authToken`, its nested webhook tokens, and the service URLs server-side.
+Have the durable store commit the complete record atomically. The encrypted store wrapper makes
+one underlying save with the matched payload’s `apiUrl`, the signed `backendUrl`, and ciphertext.
 
 ```typescript
-addon.registerLifecycleEvent(
-  ClockifyLifecycleEvent.v1_5Builder().path("/lifecycle/installed").onInstalled().build(),
-  withClockifyInstalledLifecycleRequest(parser, async (_request, payload, claims) => {
-    await installations.save({
+const installationStore = wrapClockifyInstallationStoreWithEncryption(durableStore, codec);
+
+addon.registerVerifiedInstalledLifecycle(
+  "/lifecycle/installed",
+  { parser },
+  async (_req, payload, claims) => {
+    await installationStore.save({
       ...payload,
+      backendUrl: claims.backendUrl,
       installedAt: Date.now(),
     });
-    await storeVerifiedBackendUrl(claims.workspaceId, claims.addonId, claims.backendUrl);
     return { status: 204 };
-  }),
+  },
 );
 ```
-
-Persist the installation `authToken`, every nested webhook `authToken`, and the verified
-environment context only on the server. Wrap a durable `ClockifyInstallationStore` with
-`wrapClockifyInstallationStoreWithEncryption()`; the in-memory store is for tests and
-single-process local development.
 
 ## Render a verified component
 
@@ -84,25 +89,15 @@ The webhook wrapper requires one token source. A lookup runs only after the sign
 nonblank signed installation context pass the first verification stage.
 
 ```typescript
-addon.registerWebhook(
+addon.registerVerifiedWebhook(
   ClockifyWebhook.v1_5Builder().onExpenseCreated().path("/webhooks/expense-created").build(),
-  withClockifyVerifiedWebhookRequest(
-    parser,
-    {
-      expectedEventType: "EXPENSE_CREATED",
-      getExpectedWebhookAuthToken({ workspaceId, addonId, eventType }) {
-        return installations.findWebhookAuthToken({
-          workspaceId,
-          addonId,
-          eventType,
-          path: "/webhooks/expense-created",
-        });
-      },
-    },
-    verifiedExpenseHandler,
-  ),
+  { parser, installationStore, baseUrl: manifest.baseUrl },
+  verifiedExpenseHandler,
 );
 ```
+
+The registration derives the expected event and path from the descriptor. For a wrapper with
+an explicit lookup, pass `getExpectedWebhookAuthToken: createClockifyInstallationWebhookTokenLookup(installationStore, path)`.
 
 `verifyClockifyWebhookRequest()` is the lower-level fixed-token API. Dynamic per-installation
 lookup belongs in `withClockifyVerifiedWebhookRequest()`, which accepts exactly one fixed or lookup
@@ -112,14 +107,15 @@ token source.
 
 Authentication and idempotency are separate. Inside the verified handler, derive a stable key from
 verified installation context, event type, and a provider event identifier; give each processing
-attempt a unique owner.
+attempt a unique owner by omitting `owner`. Use a store implementing `claimState` to
+distinguish completed work from an active attempt.
 
 ```typescript
 const result = await runClockifyIdempotentWebhook(
   leases,
   {
     key: stableEventKey,
-    owner: crypto.randomUUID(),
+    distinguishInProgress: true,
     leaseMs: 30_000,
   },
   async () => {
@@ -127,7 +123,10 @@ const result = await runClockifyIdempotentWebhook(
     return { status: 204 };
   },
 );
-return result.status === "duplicate" ? { status: 204 } : result.value;
+if (result.status === "duplicate") {
+  return { status: result.duplicateReason === "completed" ? 204 : 503 };
+}
+return result.value;
 ```
 
 Production `claim`, `complete`, and `release` operations must be durable, atomic, and conditional
@@ -140,12 +139,11 @@ Load the decrypted installation token and its verified `backendUrl` only inside 
 then construct `ClockifyAddonClient`.
 
 ```typescript
-const client = new ClockifyAddonClient({
-  token: installation.authToken,
-  backendUrl: installation.backendUrl,
-});
+const record = await installationStore.load(workspaceId, addonId);
+if (!record) throw new Error("Installation unavailable");
+const client = ClockifyAddonClient.fromInstallation(record);
 
-const settings = await client.getSettings(installation.workspaceId);
+const settings = await client.getSettings(record.workspaceId);
 const userToken = await client.exchangeUserToken(userId);
 ```
 
@@ -163,7 +161,7 @@ only its `workspaceId` and `addonId` requests an unconditional delete of that in
 addon.registerLifecycleEvent(
   ClockifyLifecycleEvent.v1_5Builder().path("/lifecycle/deleted").onDeleted().build(),
   withClockifyDeletedLifecycleRequest(parser, async (_request, payload) => {
-    await installations.delete({
+    await installationStore.delete({
       workspaceId: payload.workspaceId,
       addonId: payload.addonId,
     });
@@ -176,6 +174,9 @@ addon.registerLifecycleEvent(
 Do not invent an installation generation from request time. If the application has a trusted
 correlation mechanism, it may qualify cleanup itself; the platform payload alone cannot.
 
+After all routes are registered, call `finalizeClockifyAddon(addon)` before handing the add-on
+to the runtime adapter. This validates the manifest including its registered descriptors.
+
 ## Run locally and deploy
 
 `npm run dev:clockify-local -- --once` signs local test tokens and replays the secure example.
@@ -185,10 +186,10 @@ or Fetch adapter for the host runtime. Probe the deployed `/manifest` and exerci
 flow in an authenticated Clockify developer workspace; local replay and CI are not live proof.
 
 Continue with the canonical guides for
-[installation and storage](../../docs/guides/installation-and-storage.md),
-[webhooks and idempotency](../../docs/guides/webhooks-and-idempotency.md),
-[calling Clockify](../../docs/guides/calling-clockify.md), and
-[deployment and operations](../../docs/guides/deployment-and-operations.md).
+[installation and storage](https://github.com/apet97/addon-ts-sdk/blob/main/docs/guides/installation-and-storage.md),
+[webhooks and idempotency](https://github.com/apet97/addon-ts-sdk/blob/main/docs/guides/webhooks-and-idempotency.md),
+[calling Clockify](https://github.com/apet97/addon-ts-sdk/blob/main/docs/guides/calling-clockify.md), and
+[deployment and operations](https://github.com/apet97/addon-ts-sdk/blob/main/docs/guides/deployment-and-operations.md).
 
 ## Boundary
 

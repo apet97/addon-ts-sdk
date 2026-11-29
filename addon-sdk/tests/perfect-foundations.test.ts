@@ -6,6 +6,8 @@ import {
   assertClockifyManifest,
   buildClockifySecurityHeaders,
   createClockifyHtmlResponse,
+  createClockifyComponentHtmlResponse,
+  escapeClockifyHtmlText,
   createClockifyJsonResponse,
   resolveClockifyPublicOrigin,
   validateClockifyManifest,
@@ -127,4 +129,33 @@ describe("runtime-neutral foundations", () => {
       }),
     ).toThrow(/HTTP/i);
   });
+});
+
+it("renders component HTML with explicit parent origins and escaped text", () => {
+  const origins = ["https://one.example", "https://two.example"];
+  const html = "<p>" + escapeClockifyHtmlText("<one & two> \"'") + "</p>";
+  const res = createClockifyComponentHtmlResponse(html, { parentOrigin: origins, status: 201 });
+  expect(res.status).toBe(201);
+  expect(res.body).toBe("<p>&lt;one &amp; two&gt; &quot;&#39;</p>");
+  expect(res.headers?.["content-security-policy"]).toContain(
+    "frame-ancestors " + origins.join(" "),
+  );
+  expect(
+    createClockifyComponentHtmlResponse("", { parentOrigin: origins[0] }).headers?.[
+      "cache-control"
+    ],
+  ).toBe("no-store");
+  for (const invalid of [
+    [],
+    ["https://*.example"],
+    "https://app.example/path",
+    "'self'",
+    "'none'",
+  ]) {
+    expect(() => createClockifyComponentHtmlResponse("", { parentOrigin: invalid })).toThrow();
+  }
+  for (const keyword of ["'self'", "'none'"])
+    expect(
+      buildClockifySecurityHeaders({ frameAncestors: [keyword] })["content-security-policy"],
+    ).toContain("frame-ancestors " + keyword);
 });

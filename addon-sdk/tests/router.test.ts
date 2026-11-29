@@ -121,7 +121,6 @@ describe("Router", () => {
     const addon = new ClockifyAddon(mockManifest);
     addon.registerHandler("/test", "GET", () => ({ status: 200, body: "get" }));
 
-    // Warms the per-path allowed-methods cache with just GET.
     const beforePost = await addon.handle({ method: "POST", path: "/test", headers: {} });
     expect(beforePost.status).toBe(405);
     expect(beforePost.headers?.allow).toBe("GET, HEAD, OPTIONS");
@@ -243,7 +242,6 @@ describe("Router", () => {
     });
     expect(context.request.rawBody).toBeUndefined();
     expect("rawBody" in context.request).toBe(false);
-    // The original request object passed to handle() must not be mutated.
     expect(request.headers["clockify-signature"]).toBe("jwt.jwt.jwt");
     expect(query.get("auth_token")).toBe("secret-token");
     expect(new TextDecoder().decode(request.rawBody)).toContain("raw-body-secret");
@@ -361,5 +359,97 @@ describe("Router", () => {
     } finally {
       consoleError.mockRestore();
     }
+  });
+});
+
+describe("route registration and reporting boundaries", () => {
+  const build = () => new ClockifyAddon({ schemaVersion: "1.4" as const });
+  it.each(["get ", "\tPOST", "A:B", "MÉTHOD", "GET\n"])("rejects invalid method %j", (method) => {
+    expect(() => build().registerHandler("/path", method, () => ({}))).toThrow(ValidationException);
+  });
+  it.each(["/a/../b", "/.", "/b/..", "/a/%2E./b", "/a\u0000b", "/a\tb"])(
+    "rejects noncanonical paths %j",
+    (path) => {
+      expect(() => build().registerHandler(path, "GET", () => ({}))).toThrow(ValidationException);
+    },
+  );
+  it("prefers explicit HEAD and drops bodies on success, miss, method rejection and failure", async () => {
+    const app = build();
+    const head = (path: string) => app.handle({ method: "head", path, headers: {} });
+    app.registerHandler("/manifest", "head", () => ({ status: 202, body: "explicit" }));
+    app.registerHandler("/post", "POST", () => ({}));
+    app.registerHandler("/fail", "HEAD", () => {
+      throw new Error();
+    });
+    for (const [path, status] of [
+      ["/manifest", 202],
+      ["/missing", 404],
+      ["/post", 405],
+      ["/fail", 500],
+    ] as const) {
+      const result = await head(path);
+      expect(result.status).toBe(status);
+      expect(result.body).toBeUndefined();
+    }
+    for (let i = 0; i < 100; i++) await head("/unknown-" + i);
+    expect(
+      (app as unknown as { allowedMethodsByPath: Map<string, unknown> }).allowedMethodsByPath.size,
+    ).toBe(3);
+  });
+  it("projects bounded data without evaluating accessors or retaining credentials", () => {
+    const getter = vi.fn(() => "sensitive");
+    const body = Object.create(null);
+    Object.defineProperty(body, "__proto__", { value: { visible: true }, enumerable: true });
+    Object.defineProperty(body, "getter", { get: getter, enumerable: true });
+    body.self = body;
+    body.url = "https://example.test?a=sensitive";
+    body.deep = Array.from({ length: 50 }).reduce((next) => ({ next }), {});
+    body.wide = Array(500).fill("item");
+    const headers = Object.fromEntries(
+      [
+        "Cookie",
+        "Set-Cookie",
+        "Proxy-Authorization",
+        "X-Custom-Sig",
+        "X-Private-Key",
+        "X-Secret",
+        "X-AUTH",
+        "X-Bearer-Token",
+      ].map((key) => [key, "sensitive"]),
+    );
+    const projection = redactAddonRequest({
+      method: "POST",
+      path: "/path?q=sensitive",
+      headers,
+      body,
+      query: new URLSearchParams("q=sensitive"),
+    });
+    expect(Object.getPrototypeOf(projection.headers)).toBe(null);
+    expect(Object.getPrototypeOf(projection.body)).toBe(null);
+    expect(Object.values(projection.headers)).toEqual(Array(8).fill("__redacted__"));
+    expect(projection.query?.get("q")).toBe("__redacted__");
+    expect(JSON.stringify(projection)).not.toContain("sensitive");
+    expect(projection.body).toMatchObject({ self: "__redacted__", getter: "__redacted__" });
+    expect(body.wide.length).toBe(500);
+    expect((projection.body as typeof body).wide.length).toBeLessThan(256);
+    expect(getter).not.toHaveBeenCalled();
+  });
+  it("skips the projection entirely without a reporter", async () => {
+    const app = build();
+    app.registerHandler("/fail", "GET", () => {
+      throw new Error();
+    });
+    const observe = vi.fn();
+    const req = new Proxy(
+      { method: "GET", path: "/fail", headers: {} },
+      {
+        getOwnPropertyDescriptor(target, key) {
+          observe();
+          return Reflect.getOwnPropertyDescriptor(target, key);
+        },
+      },
+    );
+    expect((await app.handle(req)).status).toBe(500);
+    expect(observe).not.toHaveBeenCalled();
   });
 });

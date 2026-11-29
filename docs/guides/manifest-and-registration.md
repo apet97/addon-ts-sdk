@@ -21,6 +21,12 @@ webhooks are `POST`.
 schema 1.5 objects. `createValidatedClockifyAddon()` validates the base manifest against the
 embedded draft-04 schema and automatically registers `GET /manifest`.
 
+Across the six schemas from 1.2 through 1.6, use matching manifest and descriptor factories.
+`ClockifyManifest.v1_5_1Builder()` and `generated.v1_5_1` add the webhook event
+`TIME_OFF_REQUEST_STARTED`. Choose 1.6 for `timeentries.action.uiblocks`. For imported JSON
+with an omitted version, `normalizeClockifyManifestSchemaVersion(manifest, version)` returns a
+copy tagged with the selected version and rejects an existing conflicting version.
+
 Registration is atomic with respect to the manifest and router:
 
 - A descriptor absent from the manifest is appended only after its route binds successfully.
@@ -43,13 +49,14 @@ public deployment exposes every declared route.
 
 ## Smallest correct path
 
-This is the registration shape emitted by the creator, reduced to one component:
+Register the verified component, then validate the manifest that will be served:
 
 ```typescript
 import {
   ClockifyComponent,
   ClockifyManifest,
   createValidatedClockifyAddon,
+  finalizeClockifyAddon,
   resolveClockifyPublicOrigin,
 } from "@apet97/clockify-addon-sdk";
 
@@ -73,10 +80,16 @@ export function createAddon(environment: {
     .build();
   const addon = createValidatedClockifyAddon(manifest);
 
-  addon.registerComponent(component, async () => ({ status: 204 }));
+  addon.registerVerifiedComponent(component, {}, async () => ({ status: 204 }));
+  finalizeClockifyAddon(addon);
   return addon;
 }
 ```
+
+Use `validateClockifyMarketplaceRules(manifest)` when you need individual issue paths, for
+example when presenting validation errors in a manifest editor. The check validates the schema,
+the 20-webhook and one-sidebar limits, and structured settings. Final validation belongs after
+the last registration, before startup.
 
 ## Failure behavior
 

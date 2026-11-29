@@ -28,8 +28,6 @@ describe("Clockify platform public key", () => {
   it("matches the public key published in the Marketplace authentication docs", () => {
     const here = dirname(fileURLToPath(import.meta.url));
     const docPath = resolve(here, "../../MARKETPLACE_DOCS/08-authentication-and-authorization.md");
-    // MARKETPLACE_DOCS lives at the repo root, outside the published tarball, so a
-    // standalone install can't run this drift guard — skip it gracefully when absent.
     if (!existsSync(docPath)) return;
 
     const published = readFileSync(docPath, "utf8").match(PEM_BLOCK);

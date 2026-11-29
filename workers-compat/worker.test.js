@@ -21,7 +21,9 @@ describe("@apet97/clockify-addon-sdk on Cloudflare Workers", () => {
 
   it("verifies an RS256-signed component request in workerd", async () => {
     const keys = await generateTestKeys();
-    const token = await signTestToken(keys.privateKey, ADDON_KEY, { workspaceId: "w1" });
+    const token = await signTestToken(keys.privateKey, ADDON_KEY, {
+      workspaceId: "w1",
+    });
     const res = await handleFetchRequest(
       buildAddon(keys.pem),
       new Request(`https://test.local/component?auth_token=${token}`),

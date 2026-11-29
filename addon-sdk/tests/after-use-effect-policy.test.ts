@@ -1,0 +1,88 @@
+import { ESLint } from "eslint";
+import { globSync } from "node:fs";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { describe, expect, it } from "vitest";
+import { scaffoldClockifyAddon } from "../../create-clockify-addon/src/index.mjs";
+
+const root = resolve(import.meta.dirname, "../..");
+const rule = "repo/no-after-use-effect";
+const lint = new ESLint({ cwd: root });
+const probe = join(root, "addon-sdk/tests/policy-probe.tsx");
+
+describe("afterUseEffect policy", () => {
+  it.each([
+    "addon-sdk/src/index.ts",
+    "create-clockify-addon/src/index.mjs",
+    "scripts/verify-docs.mjs",
+    "workers-compat/worker.js",
+  ])("enables the error in %s", async (file) => {
+    const config = await lint.calculateConfigForFile(join(root, file));
+    expect(config.rules[rule][0]).toBe(2);
+  });
+
+  it.each([
+    "afterUseEffect()",
+    "afteruseeffect()",
+    "bridge.AFTERUSEEFFECT()",
+    'bridge["AfterUseEffect"]()',
+    "bridge[`afterUseEffect`]()",
+    'bridge["AFTER" + "use" + "effect"]()',
+    'const { "afterUseEffect": subscribe } = bridge',
+    'const api = { "afterUseEffect"() {} }',
+    "class Bridge { #afterUseEffect() {} }",
+    'class Bridge { "afterUseEffect" = 1 }',
+    'interface Bridge { "afterUseEffect": number }',
+    'interface Bridge { "afterUseEffect"(): void }',
+    'import { "afterUseEffect" as subscribe } from "bridge"',
+    'export { subscribe as "afterUseEffect" } from "bridge"',
+    'import "bridge/AFTERuseEffect/index.tsx"',
+    'export * as "afterUseEffect" from "bridge"',
+    'export * from "./afterUseEffect.js"',
+    'export { default } from "afterUseEffect"',
+    'require("./afterUseEffect.cjs")',
+    'import("./after" + "UseEffect.mts")',
+    'import subscribe = require("bridge/afterUseEffect/index")',
+    "const element = <AfterUseEffect />",
+  ])("rejects %s", async (code) => {
+    const [result] = await lint.lintText(code, { filePath: probe });
+    expect(result.messages).toContainEqual(expect.objectContaining({ ruleId: rule, severity: 2 }));
+  });
+
+  it("accepts ordinary strings and subscription APIs", async () => {
+    const [result] = await lint.lintText(
+      'import bridge from "bridge/afterUseEffectHelpers"; export const label = "afterUseEffect"; bridge.subscribe(label);',
+      { filePath: probe },
+    );
+    expect(result.messages).toEqual([]);
+  });
+
+  it.each([
+    ["node", "minimal"],
+    ["node", "all"],
+    ["worker", "minimal"],
+    ["worker", "all"],
+  ])("checks the rendered %s %s TypeScript", async (runtime, features) => {
+    const directory = await mkdtemp(join(tmpdir(), "addon-policy-"));
+    try {
+      await scaffoldClockifyAddon({ directory, runtime, features });
+      const files = globSync("**/*.{ts,tsx,mts,cts}", { cwd: directory });
+      expect(files.length).toBeGreaterThan(0);
+      for (const file of files) {
+        const filePath = join(root, "addon-sdk", file);
+        expect((await lint.calculateConfigForFile(filePath))?.rules[rule][0], file).toBe(2);
+        const [result] = await lint.lintText(await readFile(join(directory, file), "utf8"), {
+          filePath,
+        });
+        expect(result.fatalErrorCount, file).toBe(0);
+        expect(
+          result.messages.filter((message) => message.ruleId === rule),
+          file,
+        ).toEqual([]);
+      }
+    } finally {
+      await rm(directory, { recursive: true, force: true });
+    }
+  });
+});

@@ -1,6 +1,3 @@
-// End-to-end request/JWT path: drives the ported EXPENSE_CREATED webhook handler
-// (snippets/expense-webhook) through addon.handle() with REAL RS256 tokens, mirroring
-// mileage-for-clockify's MileageWebhookIntegrationTest.
 import { describe, it, expect, beforeAll } from "vitest";
 import type { ClockifyWebhookAuthTokenLookup } from "../../src";
 import { generateTestKeys, signTestToken } from "../../src/testing";

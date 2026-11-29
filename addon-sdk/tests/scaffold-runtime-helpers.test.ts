@@ -288,4 +288,56 @@ descendant.once("message", () => {
       ),
     ).toThrow(/worker-minimal[\s\S]*unexpected workerd manifest shape/u);
   });
+  it("consumes the readiness response and checks its identity and schema", async () => {
+    const { waitForScaffoldManifest } = await loadHelpers();
+    const publicBaseUrl = "https://probe.example";
+    const manifest = {
+      key: "replace-with-your-unique-addon-key",
+      baseUrl: publicBaseUrl,
+      components: [{}],
+      lifecycle: [],
+      webhooks: [],
+    };
+    const response = new Response(JSON.stringify(manifest));
+    const validateClockifyManifest = vi.fn(() => ({ ok: true }));
+    const options = {
+      child: { exitCode: null, signalCode: null },
+      readOutput: () => "",
+      variant: { name: "worker-minimal", features: "minimal" },
+      publicBaseUrl,
+      validateClockifyManifest,
+      fetchManifest: async () => response,
+    };
+    await expect(waitForScaffoldManifest("http://localhost", options)).resolves.toEqual(manifest);
+    expect(response.bodyUsed).toBe(true);
+    expect(validateClockifyManifest).toHaveBeenCalledWith(manifest);
+    await expect(
+      waitForScaffoldManifest("http://localhost", {
+        ...options,
+        fetchManifest: async () =>
+          new Response(JSON.stringify({ ...manifest, baseUrl: "https://other.example" })),
+      }),
+    ).rejects.toThrow(/port collision/);
+    await expect(
+      waitForScaffoldManifest("http://localhost", {
+        ...options,
+        validateClockifyManifest: () => ({ ok: false, issues: ["invalid schema"] }),
+        fetchManifest: async () => new Response(JSON.stringify(manifest)),
+      }),
+    ).rejects.toThrow(/invalid schema/);
+  });
+
+  it("reports a child exit before probing an unrelated listener", async () => {
+    const { waitForScaffoldManifest } = await loadHelpers();
+    const fetchManifest = vi.fn();
+    await expect(
+      waitForScaffoldManifest("http://localhost", {
+        child: { exitCode: 1, signalCode: null },
+        readOutput: () => "address in use",
+        variant: { name: "worker-all" },
+        fetchManifest,
+      }),
+    ).rejects.toThrow(/exited before readiness[\s\S]*address in use/);
+    expect(fetchManifest).not.toHaveBeenCalled();
+  });
 });

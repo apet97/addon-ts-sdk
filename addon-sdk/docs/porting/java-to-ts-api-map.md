@@ -41,5 +41,5 @@ ports:
   and the browser-only `/ui` entrypoint.
 
 For source-by-source maintainer evidence, use the repository
-[Java parity evidence map](../../../docs/maintainers/java-parity/evidence-map.md). For the exhaustive
-shipped declarations, use the generated [public API snapshot](../../public-api.snapshot.md).
+[Java parity evidence map](https://github.com/apet97/addon-ts-sdk/blob/main/docs/maintainers/java-parity/evidence-map.md). For the exhaustive
+shipped declarations, use the generated [public API snapshot](https://github.com/apet97/addon-ts-sdk/blob/main/addon-sdk/public-api.snapshot.md).

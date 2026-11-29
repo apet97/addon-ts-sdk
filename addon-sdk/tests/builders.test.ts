@@ -9,6 +9,7 @@ import {
   ClockifySettingsHeader,
   ClockifySettingsTab,
   ClockifyWebhook,
+  validateClockifyManifest,
 } from "../src";
 
 describe("Builders", () => {
@@ -172,6 +173,58 @@ describe("Builders", () => {
     expect(selfHosted.settings).toBe("/iframe/settings");
   });
 
+  it("builds every 1.5.1 model through its versioned entrypoint", () => {
+    const webhook = ClockifyWebhook.v1_5_1Builder()
+      .onTimeOffRequestStarted()
+      .path("/started")
+      .build();
+    const lifecycle = ClockifyLifecycleEvent.v1_5_1Builder()
+      .path("/installed")
+      .onInstalled()
+      .build();
+    const component = ClockifyComponent.v1_5_1Builder()
+      .sidebar()
+      .allowEveryone()
+      .path("/sidebar")
+      .label("Sidebar")
+      .build();
+    const setting = ClockifySetting.v1_5_1Builder()
+      .id("rate")
+      .name("Rate")
+      .allowAdmins()
+      .asNumber()
+      .value(0)
+      .build();
+    const header = ClockifySettingsHeader.v1_5_1Builder().title("Rates").build();
+    const group = ClockifySettingsGroup.v1_5_1Builder()
+      .id("rates")
+      .title("Rates")
+      .settings([setting])
+      .header(header)
+      .build();
+    const tab = ClockifySettingsTab.v1_5_1Builder()
+      .id("general")
+      .name("General")
+      .groups([group])
+      .build();
+    const settings = ClockifySettings.v1_5_1Builder().tabs([tab]).build();
+    const manifest = ClockifyManifest.v1_5_1Builder()
+      .key("test-addon")
+      .name("Test")
+      .baseUrl("https://example.com")
+      .requireFreePlan()
+      .webhooks([webhook])
+      .lifecycle([lifecycle])
+      .components([component])
+      .settings(settings)
+      .build();
+
+    expect(manifest.schemaVersion).toBe("1.5.1");
+    expect(manifest.webhooks?.[0].event).toBe("TIME_OFF_REQUEST_STARTED");
+    expect(ClockifyComponent.v1_5_1Builder()).not.toHaveProperty("timeentriesActionUiblocks");
+    expect(validateClockifyManifest(manifest)).toEqual({ ok: true, value: manifest });
+  });
+
   it("should build v1.6 manifest with the new time-off-started webhook and uiblocks component", () => {
     const manifest = ClockifyManifest.v1_6Builder()
       .key("my-addon-v6")
@@ -220,7 +273,7 @@ describe("Builders", () => {
       .key("test")
       .name("test")
       .baseUrl("https://example.com");
-    // Missing minimalSubscriptionPlan
+
     expect(() => (builder as any).build()).toThrow(
       "Required field 'minimalSubscriptionPlan' is missing.",
     );

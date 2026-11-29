@@ -38,6 +38,16 @@ options. The `/ui` entrypoint also exports the runtime-neutral `isClockifyAdminR
 browser code does not have to import the broader Clockify entrypoint. These helpers do not verify a
 token themselves.
 
+To render component text, interpolate `escapeClockifyHtmlText(label)` into the HTML and return
+`createClockifyComponentHtmlResponse(html, { parentOrigin })`. CSP exact-origin validation
+rejects wildcard hosts, including `https://*.example.com`.
+
+From `@apet97/clockify-addon-sdk/ui`, use `CLOCKIFY_WINDOW_EVENTS` for the documented event
+titles. `bridge.subscribe(CLOCKIFY_WINDOW_EVENTS.URL_CHANGED, handler)` delivers a string and
+drops non-string bodies. Other event bodies are typed as `unknown`. The subscription returns
+an unsubscribe function. Use `createClockifyDateFormatter(locale, options)` to reuse the same
+`Intl.DateTimeFormat` when rendering multiple dates.
+
 ## What your application must do
 
 Set `CLOCKIFY_PARENT_ORIGIN` to the exact origin that actually embeds the component, such as the

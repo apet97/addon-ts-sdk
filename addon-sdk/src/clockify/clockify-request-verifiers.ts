@@ -1,3 +1,4 @@
+import { reportAddonError } from "../shared/addon";
 import type { AddonRequest } from "../shared/request";
 import { constantTimeEqual } from "../shared/constant-time";
 import { ClockifyAddonClaims, ClockifySignatureParser } from "./clockify-signature-parser";
@@ -6,7 +7,7 @@ import {
   ClockifyRequestVerificationResult,
   ClockifyTokenVerificationOptions,
   ClockifyTokenVerificationResult,
-  ClockifyWebhookVerificationOptions,
+  ClockifyVerifiedWebhookRequestOptions,
   ClockifyWebhookVerificationResult,
 } from "./clockify-request-types";
 import {
@@ -61,13 +62,30 @@ export async function verifyClockifyRequest(
   request: AddonRequest,
   options: ClockifyRequestVerificationOptions = {},
 ): Promise<ClockifyRequestVerificationResult> {
-  const signatureHeader = options.signatureHeader ?? ClockifyHeaders.SIGNATURE;
-  const signature = getSingleClockifyHeader(
-    request.headers,
-    signatureHeader,
-    "ambiguous-signature",
-  );
+  return verifyEnvelope(parser, readEnvelope(request, options), options);
+}
 
+function readEnvelope(request: AddonRequest, options: ClockifyRequestVerificationOptions) {
+  const { headers } = request;
+  return {
+    signature: getSingleClockifyHeader(
+      headers,
+      options.signatureHeader ?? ClockifyHeaders.SIGNATURE,
+      "ambiguous-signature",
+    ),
+    event: getSingleClockifyHeader(
+      headers,
+      options.eventHeader ?? ClockifyHeaders.WEBHOOK_EVENT_TYPE,
+      "ambiguous-event-type",
+    ),
+  } as const;
+}
+
+async function verifyEnvelope(
+  parser: ClockifySignatureParser,
+  { signature, event }: ReturnType<typeof readEnvelope>,
+  options: ClockifyRequestVerificationOptions,
+): Promise<ClockifyRequestVerificationResult> {
   if (!signature.ok) {
     return signature;
   }
@@ -92,9 +110,6 @@ export async function verifyClockifyRequest(
   if (contextMismatch) {
     return { ok: false, reason: contextMismatch };
   }
-  const eventHeader = options.eventHeader ?? ClockifyHeaders.WEBHOOK_EVENT_TYPE;
-  const event = getSingleClockifyHeader(request.headers, eventHeader, "ambiguous-event-type");
-
   if (!event.ok) {
     return event;
   }
@@ -116,7 +131,7 @@ export async function verifyClockifyRequest(
 export async function verifyClockifyWebhookRequest(
   parser: ClockifySignatureParser,
   request: AddonRequest,
-  options: ClockifyWebhookVerificationOptions,
+  options: ClockifyVerifiedWebhookRequestOptions,
 ): Promise<ClockifyWebhookVerificationResult> {
   if (
     options == null ||
@@ -125,37 +140,17 @@ export async function verifyClockifyWebhookRequest(
   ) {
     return { ok: false, reason: "missing-expected-event-type" };
   }
+  const fixed = options.expectedWebhookAuthToken;
+  const lookup = options.getExpectedWebhookAuthToken;
   if (
-    typeof options.expectedWebhookAuthToken !== "string" ||
-    options.expectedWebhookAuthToken.trim() === ""
+    lookup === undefined
+      ? typeof fixed !== "string" || !fixed.trim()
+      : typeof lookup !== "function" || fixed !== undefined
   ) {
     return { ok: false, reason: "missing-expected-webhook-auth-token" };
   }
-
-  const signatureHeader = options.signatureHeader ?? ClockifyHeaders.SIGNATURE;
-
-  // Read the signature header once, before verification, and reuse this same
-  // captured value for the token comparison below. verifyClockifyRequest also
-  // reads this header internally to verify the JWT, but that second read
-  // happens synchronously right after this one (no await in between), so it
-  // cannot observe a different value. Reusing `token` instead of reading the
-  // header again after the `await` below closes a gap where middleware could
-  // otherwise mutate `request.headers` between the JWT check and the token
-  // compare.
-  const signature = getSingleClockifyHeader(
-    request.headers,
-    signatureHeader,
-    "ambiguous-signature",
-  );
-  if (!signature.ok) return signature;
-  const token = signature.value;
-
-  // Verify the signed JWT before comparing the stored webhook token. Comparing
-  // first would let an attacker probe for the correct token with an arbitrary
-  // unsigned string, never needing a request Clockify actually signed.
-  const result = await verifyClockifyRequest(parser, request, {
-    signatureHeader,
-    eventHeader: options.eventHeader,
+  const envelope = readEnvelope(request, options);
+  const result = await verifyEnvelope(parser, envelope, {
     expectedEventType: options.expectedEventType,
     requireExpiration: options.requireExpiration,
   });
@@ -174,11 +169,28 @@ export async function verifyClockifyWebhookRequest(
     return { ok: false, reason: contextMismatch };
   }
 
-  if (!token || !constantTimeEqual(token, options.expectedWebhookAuthToken)) {
+  const eventType = result.eventType!;
+  const { workspaceId, addonId } = result.claims;
+  const expected = lookup ? await lookup({ workspaceId, addonId, eventType }) : fixed;
+  if (typeof expected !== "string" || !expected.trim()) {
+    if (options.getExpectedWebhookAuthToken) {
+      reportAddonError(
+        options.onError,
+        new Error("getExpectedWebhookAuthToken returned no stored token."),
+        { source: "router", request },
+      );
+    }
+    return { ok: false, reason: "missing-expected-webhook-auth-token" };
+  }
+  if (
+    !envelope.signature.ok ||
+    !envelope.signature.value ||
+    !constantTimeEqual(envelope.signature.value, expected)
+  ) {
     return { ok: false, reason: "webhook-token-mismatch" };
   }
 
-  return { ok: true, claims: result.claims, eventType: result.eventType! };
+  return { ok: true, claims: result.claims, eventType };
 }
 
 export async function verifyClockifyToken(
@@ -240,21 +252,10 @@ export async function verifyClockifyLifecycleRequest(
 
   return verifyClockifyToken(parser, token.value, {
     ...options,
-    // The lifecycle authToken (read from the INSTALLED payload) does not expire per
-    // MARKETPLACE_DOCS/08-authentication-and-authorization.md. Requiring `exp` here by
-    // default would reject legitimate lifecycle requests. Callers with a custom signer
-    // that does add `exp` can still opt in with `{ requireExpiration: true }`.
+
     requireExpiration: options.requireExpiration ?? false,
   });
 }
-
-// --- Naming aliases ---------------------------------------------------------
-//
-// The canonical names above verify a "request" (signature + claims), which
-// reads awkwardly for the component/lifecycle cases that are really "check
-// this bearer token". These aliases give that reading without renaming the
-// canonical export. Additive only: nothing above changes, and no call site in
-// this package switches to the alias.
 
 /** @deprecated Alias of {@link verifyClockifyComponentRequest}. */
 export const verifyComponentToken = verifyClockifyComponentRequest;

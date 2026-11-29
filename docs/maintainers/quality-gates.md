@@ -5,8 +5,9 @@ remain manual. Builders generally need the focused commands in the task guides, 
 inventory.
 
 The root `npm run ci:verify` script is the canonical local and CI gate. It runs the package checks
-through npm workspaces, includes the package's `prepack` chain, and adds installed-package checks so
-the publishable artifacts are always built and verified from a green tree.
+through npm workspaces, includes the package's `prepack` chain, and adds installed-package checks to
+exercise the artifacts that would be distributed. Locked inputs make many local checks repeatable.
+Scaffold dependency installation and npm advisory audits also depend on external registry state.
 
 For day-to-day SDK hacking, use **`npm run verify:fast`** from the repo root. It runs type-check,
 generated drift, the local Clockify replay tests, build, and `verify:dist` without pack, package
@@ -20,31 +21,34 @@ consumer, audit, or live-schema checks.
 3. **`npm run verify:generated`** — verifies schema provenance, generates fresh output in a temporary
    directory, compares it with committed `src/clockify/generated/**`, and removes the temporary files
    before exit.
-4. **`npm run verify:docs`** — checks active authored Markdown links and anchors, required builder
-   navigation, the synchronized `AGENTS.md`/`CLAUDE.md` body, and configured stale claims. Captured
+4. **`npm run verify:marketplace-docs`** — verifies the captured Marketplace files against their provenance.
+5. **`npm run verify:docs`** — checks active authored Markdown links and anchors, required builder
+   navigation, the `@AGENTS.md` pointer in `CLAUDE.md` to the canonical instructions, and configured stale claims. Captured
    upstream snapshots, generated evidence, historical plans, archives, and ignored local execution
    notes remain outside the active-doc set.
-5. **`npm run test:coverage`** — the full `vitest` suite plus enforced handwritten-code floors of
+6. **`npm run test:coverage`** — the full SDK Vitest suite with V8 coverage for SDK source,
+   excluding generated files, declarations and `src/testing/`. The aggregate floors are
    97% statements, 92% branches, 98% functions, and 98% lines.
    - **`npm run test:replay`** — focused local Clockify replay coverage for component auth-token,
      installed lifecycle, stored-token webhook verification, and negative token/workspace cases.
-6. **`npm run test`** — the full non-coverage Vitest suite for local development.
-7. **`npm run lint`** — check-only ESLint over the package plus every root `scripts/*.mjs` release
-   tool through the shared flat configuration.
-8. **`npm run format:check`** — check-only Prettier over the package and root release tools. Vendored
+7. **`npm run lint`** — checks SDK, repository scripts, creator, and Workers source using ESLint.
+   The `repo/no-after-use-effect` rule rejects references to the unsupported `afterUseEffect` API.
+8. **`npm run format:check`** — checks formatting in `addon-sdk/`, `scripts/`,
+   `create-clockify-addon/`, and `workers-compat/`. Vendored
    Marketplace docs, manifest schemas, generated Clockify models, build output, coverage, and
    tarballs are ignored.
 9. **`npm run build`** — emits the ESM and CJS outputs with type declarations.
-10. **`npm run verify:public-api`** — compares the built ESM declaration surface for the root,
-    `/clockify`, `/adapters`, `/client`, `/ui`, and `/testing` entry points against
+10. **`npm run verify:public-api`** — compares the built ESM declarations for all nine JavaScript entry points
+    (root, `/clockify`, `/adapters`, `/adapters/node`, `/adapters/express`, `/adapters/fetch`,
+    `/client`, `/ui`, and `/testing`) against
     `addon-sdk/public-api.snapshot.md`. Intentional public API changes must run
     `npm run build` and then
     `npm run verify:public-api -w @apet97/clockify-addon-sdk -- --update` from the repository root and
     include the snapshot diff.
 11. **`npm run verify:dist`** — imports the **built** ESM and CJS and boots the README quick-start; a
     green `build` alone does not prove the package imports.
-12. **`npm run pack:dry-run`** — confirms the SDK tarball contains its built output, docs, vendored
-    schemas, license, and README, while the creator tarball contains its bin, typed source export,
+12. **`npm run pack:dry-run`** — lists the package contents for inspection. The expected SDK contents include its built output, docs, vendored
+    schemas, third-party notices, license, and README, while the creator tarball contains its bin, typed source export,
     license, and README.
 13. **`npm run verify:package-lint`** — packs both artifacts with `--ignore-scripts`, then runs
     `publint --strict` and Are The Types Wrong against each tarball. The dual-format SDK uses the
@@ -66,12 +70,16 @@ consumer, audit, or live-schema checks.
 16. **`npm audit --omit=dev --json` and `npm audit --json`** — production and full dependency audit;
     both should report 0 vulnerabilities.
 
-Manual freshness check:
+### Independent checks
+
+The [Workers compatibility workflow](../../.github/workflows/workers-compat.yml) builds the SDK
+and uses the independent `workers-compat/` lockfile to run workerd tests and bundle the fixture.
+The root gate separately exercises generated Worker projects through `verify:scaffolds`.
+
+### Manual freshness check
 
 - **`npm run verify:schema-live`** — fetches the live Clockify manifest schema endpoint, verifies
-  versions 1.2–1.6 are structurally identical to the vendored schemas, and confirms version 1.7 still
-  returns HTTP 400. This is intentionally outside `ci:verify` so CI remains deterministic and does not
-  depend on Clockify network availability. `.github/workflows/schema-live.yml` runs this check on a
+  all six versions from 1.2 through 1.6, including 1.5.1, are structurally identical to the vendored schemas, and checks that the unsupported-version probe (1.7 by default) returns HTTP 400. This is intentionally outside `ci:verify` so the root gate can run without access to the Clockify schema endpoint. `.github/workflows/schema-live.yml` runs this check on a
   Monday schedule, on manual dispatch, and (non-blocking) on pull requests that touch vendored
   schemas or generated manifest code; failures should be triaged as possible upstream schema drift
   or network outages, not as deterministic SDK regressions.
@@ -119,9 +127,10 @@ Makefile shortcuts:
 - `make verify-fast`, `make ci-verify`, `make release-verify`, `make schema-live`,
   `make package-lint`, and `make package-consumer` are thin aliases for the canonical root npm
   scripts. Legacy `addon-sdk-package` and `addon-sdk-parity` targets point at `ci-verify` and
-  `verify-fast` respectively.
+  `verify-fast` respectively. Run the Java parity tests directly with
+  `npm test -w @apet97/clockify-addon-sdk -- tests/parity`.
 
-GitHub Actions runs the same root gate on Node 22.13.0 and 24.x for pushes to `main`, pull requests,
+GitHub Actions runs the same root gate on Node 22.13.0 and 24.x for pushes to `main` and `codex/**`, pull requests,
 and manual dispatches. Source development and both published packages require Node 22.13.0 or
 newer. The source-build toolchain remains TypeScript 6, Vitest 4, and Vite 8.
 

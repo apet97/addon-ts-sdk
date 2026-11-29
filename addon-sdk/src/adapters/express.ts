@@ -1,6 +1,7 @@
+import { isCanonicalRequestPath } from "../shared/path";
 import { Addon, AddonErrorReporter, reportAddonError } from "../shared/addon";
 import { AddonRequest } from "../shared/request";
-import { AddonResponse, isJsonBody } from "../shared/response";
+import { AddonResponse, encodeAddonResponseBody } from "../shared/response";
 import { InvalidRequestTargetError, parseHttpRequestTarget } from "./request-target";
 
 export interface ExpressLikeRequest {
@@ -39,12 +40,6 @@ function queryParamsFromExpressRequest(req: ExpressLikeRequest, requestUrl: URL)
   return requestUrl.searchParams;
 }
 
-/**
- * Unlike the Fetch and Node adapters, this handler enforces no body-size limit itself — it trusts
- * `req.body`/`req.rawBody` exactly as Express (or an upstream middleware) already produced them.
- * The host application must configure a limit before this handler runs, e.g.
- * `app.use(express.json({ limit: "1mb" }))`. Without one, a request body is unbounded.
- */
 export function createExpressAddonHandler(
   addon: Addon<unknown>,
   options: { readonly onError?: AddonErrorReporter } = {},
@@ -56,6 +51,8 @@ export function createExpressAddonHandler(
   ) {
     try {
       const requestUrl = parseHttpRequestTarget(req.url);
+      if (req.path && !isCanonicalRequestPath(req.path))
+        throw new InvalidRequestTargetError(req.path);
       const queryParams = queryParamsFromExpressRequest(req, requestUrl);
 
       const addonRequest: AddonRequest = {
@@ -69,35 +66,24 @@ export function createExpressAddonHandler(
 
       const response: AddonResponse = await addon.handle(addonRequest);
 
+      const encoded = encodeAddonResponseBody(response, req.method);
       res.status(response.status || 200);
-      if (response.headers) {
-        res.set(response.headers);
+      if (response.headers) res.set(response.headers);
+      if (
+        encoded.json &&
+        !Object.keys(response.headers ?? {}).some((key) => key.toLowerCase() === "content-type")
+      ) {
+        res.set({ "content-type": "application/json" });
       }
-
-      if (response.body !== undefined && response.body !== null) {
-        if (isJsonBody(response.body)) {
-          res.json(response.body);
-        } else if (response.body instanceof Uint8Array) {
-          // express's res.send JSON-encodes a plain Uint8Array; wrap it so it ships as raw bytes.
-          res.send(Buffer.from(response.body));
-        } else {
-          res.send(response.body);
-        }
-      } else {
-        res.end();
-      }
+      if (encoded.body === null) res.end();
+      else if (typeof encoded.body === "string") res.send(encoded.body);
+      else res.send(Buffer.from(encoded.body));
     } catch (e) {
-      // A malformed request target is a client error, not a server fault —
-      // matches the Node adapter's 400 for the same InvalidRequestTargetError,
-      // and is not reported through onError (same as the Node adapter).
       if (e instanceof InvalidRequestTargetError) {
         res.status(400).send("Bad Request");
         return;
       }
-      // addon.handle() already reports errors from inside the handler/middleware
-      // chain through its own onError (set on the ClockifyAddon/Addon instance).
-      // This covers what that path can't see: an error thrown before dispatch
-      // or while writing the response.
+
       reportAddonError(options.onError, e, { source: "express-adapter" });
       if (next) {
         next(e);

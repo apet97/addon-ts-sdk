@@ -57,9 +57,6 @@ describe("Adapters", () => {
   });
 
   it("rejects an absolute-form Node request-target before it can pick its own host", async () => {
-    // A single-"/" target is always prefixed with http://localhost, so it can
-    // never resolve to a foreign host. Only a full "scheme://host/..." target
-    // bypasses that prefix entirely and lets the target pick its own host.
     const mockReq = new IncomingMessage(new Socket());
     mockReq.headers = { host: "localhost" };
     mockReq.url = "http://evil.example/manifest";
@@ -130,8 +127,6 @@ describe("Adapters", () => {
   });
 
   it("rejects Node HTTP requests with a duplicate content-length header", async () => {
-    // Node's IncomingMessage.headers silently keeps only the first content-length
-    // value; the duplicate is only visible on rawHeaders.
     const mockReq = new IncomingMessage(new Socket());
     mockReq.headers = { host: "localhost", "content-length": "5" };
     mockReq.rawHeaders = ["host", "localhost", "content-length", "5", "content-length", "6"];
@@ -145,10 +140,6 @@ describe("Adapters", () => {
   });
 
   it("delivers a Fetch request's raw (possibly comma-joined) header value to the handler", async () => {
-    // The Fetch Headers object folds a repeated header into one comma-joined
-    // string before the SDK ever sees it; verifying that duplicate signatures
-    // are rejected as ambiguous is covered in request-verification.test.ts,
-    // against the same comma-joined shape asserted here.
     const addon = new ClockifyAddon(mockManifest);
     let receivedSignature: string | string[] | undefined;
     addon.registerHandler("/component", "GET", (req) => {
@@ -384,10 +375,6 @@ describe("Adapters", () => {
   it.each(["10, 10", "5,5", " 10, 10"])(
     "explicitly rejects a folded duplicate Fetch content-length %j",
     async (contentLength) => {
-      // The Fetch Headers object folds a client-repeated content-length
-      // header into one comma-joined string instead of exposing it as a
-      // list, matching how node-http.ts rejects a duplicate observed via
-      // rawHeaders — reject it explicitly here too.
       const addon = new ClockifyAddon(mockManifest);
       const handler = vi.fn(() => ({ status: 204 }));
       addon.registerHandler("/webhook", "POST", handler);
@@ -426,6 +413,7 @@ describe("Adapters", () => {
       status: statusSpy.mockImplementation(() => mockRes),
       set: setSpy.mockImplementation(() => mockRes),
       json: jsonSpy.mockImplementation(() => mockRes),
+      send: vi.fn(),
       end: endSpy.mockImplementation(() => mockRes),
     };
 
@@ -433,7 +421,7 @@ describe("Adapters", () => {
 
     expect(statusSpy).toHaveBeenCalledWith(200);
     expect(setSpy).toHaveBeenCalledWith({ "content-type": "application/json" });
-    expect(jsonSpy).toHaveBeenCalledWith(mockManifest);
+    expect(mockRes.send).toHaveBeenCalledWith(JSON.stringify(mockManifest));
   });
 
   it("parses query params from req.url when Express-like req.query is unavailable", async () => {
@@ -589,7 +577,6 @@ describe("Adapters", () => {
     mockReq.url = "/test-route?param=abc";
     mockReq.method = "POST";
 
-    // Simulate reading body stream
     const promise = fromNodeRequest(mockReq);
     mockReq.emit("data", Buffer.from('{"key":"value"}'));
     mockReq.emit("end");
@@ -601,7 +588,6 @@ describe("Adapters", () => {
     expect(parsed.body).toEqual({ key: "value" });
     expect(Buffer.from(parsed.rawBody!)).toEqual(Buffer.from('{"key":"value"}'));
 
-    // Test malformed JSON fallback to string
     const mockReqText = new IncomingMessage(new Socket());
     mockReqText.headers = { host: "localhost" };
     mockReqText.url = "/test-route";
@@ -666,7 +652,7 @@ describe("Adapters", () => {
       send: sendSpy.mockImplementation(() => mockRes),
     };
 
-    await handler(mockReq, mockRes); // no next callback passed
+    await handler(mockReq, mockRes);
 
     expect(statusSpy).toHaveBeenCalledWith(500);
     expect(sendSpy).toHaveBeenCalledWith("Internal Server Error");
@@ -717,10 +703,6 @@ describe("Adapters", () => {
   });
 
   it("rejects a malformed absolute-form Express request-target with 400, without reporting or calling next()", async () => {
-    // A malformed request target is a client error, not a server fault: it
-    // returns 400 directly without dispatch, matching the Node adapter's
-    // InvalidRequestTargetError handling and the Fetch adapter's un-reported
-    // 400/413 for malformed/oversized content-length above.
     const addon = new ClockifyAddon(mockManifest);
     const onError = vi.fn();
     const handler = createExpressAddonHandler(addon, { onError });
@@ -749,9 +731,6 @@ describe("Adapters", () => {
   });
 
   it("reports an Express adapter error via onError before falling through to next()", async () => {
-    // addon.handle() reports errors from inside the handler chain via its own
-    // onError; this covers what happens for an error the router itself
-    // surfaces after successful dispatch, while writing the response.
     const addon = new ClockifyAddon(mockManifest);
     addon.registerHandler("/component", "GET", () => ({
       status: 204,
@@ -879,4 +858,139 @@ describe("Adapters", () => {
 
     expect(setSpy).toHaveBeenCalledWith({ "set-cookie": ["a=1", "b=2"] });
   });
+});
+
+describe("adapter parity", () => {
+  const app = () => new ClockifyAddon({ schemaVersion: "1.4" as const });
+  const expressResponse = () => ({
+    status: vi.fn().mockReturnThis(),
+    set: vi.fn().mockReturnThis(),
+    json: vi.fn(),
+    send: vi.fn(),
+    end: vi.fn(),
+  });
+  it.each([
+    [{ ok: true }, '{"ok":true}'],
+    [Object.assign(Object.create(null), { item: 3 }), '{"item":3}'],
+    [[1], "[1]"],
+    [new Date(0), '"1970-01-01T00:00:00.000Z"'],
+    ["hello", "hello"],
+    [Uint8Array.of(65), "A"],
+    [Uint8Array.of(65).buffer, "A"],
+    [null, ""],
+    [undefined, ""],
+  ] as const)("writes the same response bytes for %j", async (body, expected) => {
+    const addon = app();
+    addon.registerHandler("/item", "GET", () => ({ body }));
+    const express = expressResponse();
+    await createExpressAddonHandler(addon)({ url: "/item" }, express);
+    expect(String(express.send.mock.calls[0]?.[0] ?? "")).toBe(expected);
+    const node = { setHeader: vi.fn(), getHeader: vi.fn(), end: vi.fn() };
+    writeNodeResponse(node as unknown as ServerResponse, { body });
+    const written = node.end.mock.calls[0]?.[0];
+    expect(written instanceof Uint8Array ? Buffer.from(written).toString() : (written ?? "")).toBe(
+      expected,
+    );
+    const fetchResponse = await handleFetchRequest(addon, new Request("https://test.invalid/item"));
+    expect(await fetchResponse.text()).toBe(expected);
+  });
+  it.each([new Map(), new Set(), /x/])(
+    "rejects unsupported response classes across adapters",
+    async (body) => {
+      const addon = app();
+      addon.registerHandler("/item", "GET", () => ({ body }));
+      const express = expressResponse();
+      const next = vi.fn();
+      await createExpressAddonHandler(addon)({ url: "/item" }, express, next);
+      expect(next).toHaveBeenCalledWith(expect.any(TypeError));
+      expect(() => writeNodeResponse({} as ServerResponse, { body })).toThrow(TypeError);
+      expect(
+        (await handleFetchRequest(addon, new Request("https://test.invalid/item"))).status,
+      ).toBe(500);
+    },
+  );
+  it.each([204, 205, 304])("suppresses a body for status %i before encoding", async (status) => {
+    const addon = app();
+    addon.registerHandler("/item", "GET", () => ({ status, body: new Map() }));
+    const res = await handleFetchRequest(addon, new Request("https://test.invalid/item"));
+    expect([res.status, res.body]).toEqual([status, null]);
+    const express = expressResponse();
+    await createExpressAddonHandler(addon)({ url: "/item" }, express);
+    expect(express.end).toHaveBeenCalledOnce();
+    const node = { end: vi.fn() };
+    writeNodeResponse(node as unknown as ServerResponse, { status, body: new Map() });
+    expect(node.end).toHaveBeenCalledExactlyOnceWith();
+  });
+  it.each([
+    "/a/../manifest",
+    "/./manifest",
+    "/a/%2e%2e/manifest",
+    "/manifest#fragment",
+    "/a\u0001b",
+  ])("rejects the raw target %j before normalization", async (target) => {
+    const addon = app();
+    const express = expressResponse();
+    await createExpressAddonHandler(addon)({ url: target }, express);
+    expect(express.status).toHaveBeenCalledWith(400);
+    const req = new IncomingMessage(new Socket());
+    req.url = target;
+    await expect(fromNodeRequest(req)).rejects.toBeInstanceOf(InvalidRequestTargetError);
+    const fetchRequest = { url: "https://example.test" + target, method: "GET" } as Request;
+    expect((await handleFetchRequest(addon, fetchRequest)).status).toBe(400);
+  });
+  it.each([1, 2])(
+    "unlocks the Fetch reader after completion or size rejection at %i bytes",
+    async (maxBodyBytes) => {
+      const addon = app();
+      addon.registerHandler("/item", "POST", (req) => ({ body: String(req.body) }));
+      const stream = new ReadableStream({
+        start(controller) {
+          controller.enqueue(new Uint8Array());
+          controller.enqueue(Uint8Array.of(97, 98));
+          controller.close();
+        },
+      });
+      const req = {
+        url: "https://example.test/item",
+        method: "POST",
+        headers: new Headers(),
+        body: stream,
+      } as Request;
+      const response = await handleFetchRequest(addon, req, { maxBodyBytes });
+      expect(stream.locked).toBe(false);
+      expect(await response.text()).toBe(maxBodyBytes === 2 ? "ab" : "Payload Too Large");
+    },
+  );
+  it("never concatenates after rejecting a Node body", async () => {
+    const req = new IncomingMessage(new Socket());
+    req.url = "/item";
+    const body = fromNodeRequest(req, { maxBodyBytes: 1 });
+    req.emit("data", Buffer.from("a"));
+    req.emit("data", Buffer.from("b"));
+    await expect(body).rejects.toBeInstanceOf(PayloadTooLargeError);
+    const concat = vi.spyOn(Buffer, "concat");
+    try {
+      req.emit("data", Buffer.from("c"));
+      req.emit("end");
+      expect(concat).not.toHaveBeenCalled();
+    } finally {
+      concat.mockRestore();
+    }
+  });
+});
+
+it("decodes a non-JSON Node request body once", async () => {
+  const req = new IncomingMessage(new Socket());
+  req.url = "/item";
+  const decoding = vi.spyOn(Buffer.prototype, "toString");
+  try {
+    const pending = fromNodeRequest(req);
+    req.emit("data", Buffer.from("plain text"));
+    req.emit("end");
+    const result = await pending;
+    expect(result.body).toBe("plain text");
+    expect(decoding.mock.contexts.filter((context) => context === result.rawBody)).toHaveLength(1);
+  } finally {
+    decoding.mockRestore();
+  }
 });

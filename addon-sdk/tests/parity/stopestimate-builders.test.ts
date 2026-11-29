@@ -1,15 +1,3 @@
-// Builder-API parity against a real, working SDK-based add-on: apet97/StopEstimate (schema 1.3).
-//
-// Unlike mileage (which hand-rolled its manifest POJO), StopEstimate builds its manifest with the
-// Java add-on SDK's STEP BUILDERS:
-//   ClockifyManifest.v1_3Builder()....build()
-//   ClockifyComponent.builder().sidebar().allowAdmins().path("/sidebar").label(...).build()
-//   ClockifyWebhook.builder().onNewTimerStarted().path("/webhook/new-timer-started").build()
-//   ClockifyLifecycleEvent.builder().path("/lifecycle/installed").onInstalled().build()
-//
-// This reconstructs that manifest with the TS v1_3 builders using the IDENTICAL builder calls,
-// proving the TS builder API matches real-world Java usage — including the component step order
-// (type → accessLevel → path → label) that the §9 parity fix established.
 import { describe, it, expect } from "vitest";
 import { ClockifyManifest, generated } from "../../src";
 

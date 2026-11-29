@@ -26,12 +26,10 @@ function sameList(a, b) {
 }
 
 try {
-  const tsxPackagePath = require.resolve("tsx/package.json");
-  const tsxCli = path.join(path.dirname(tsxPackagePath), "dist", "cli.mjs");
   const generator = path.join(__dirname, "generate-clockify-manifest.ts");
   const generated = spawnSync(
     process.execPath,
-    [tsxCli, generator, "--out-dir", tempGeneratedDir],
+    ["--import", "tsx", generator, "--out-dir", tempGeneratedDir],
     {
       cwd: rootDir,
       encoding: "utf8",
@@ -40,7 +38,9 @@ try {
   );
 
   if (generated.status !== 0) {
-    process.exit(generated.status ?? 1);
+    throw (
+      generated.error ?? new Error(`Generator failed (${generated.signal ?? generated.status}).`)
+    );
   }
 
   const committedFiles = listFiles(committedDir);
@@ -54,7 +54,9 @@ try {
     drift = true;
   }
 
-  for (const file of committedFiles.filter((fileName) => generatedFiles.includes(fileName))) {
+  const generatedSet = new Set(generatedFiles);
+  for (const file of committedFiles) {
+    if (!generatedSet.has(file)) continue;
     const committed = fs.readFileSync(path.join(committedDir, file), "utf8");
     const fresh = fs.readFileSync(path.join(tempGeneratedDir, file), "utf8");
     if (committed !== fresh) {
@@ -64,13 +66,15 @@ try {
   }
 
   if (drift) {
-    console.error(
+    throw new Error(
       "Generated models are out of sync with the schemas. Run `npm run generate` and commit the result.",
     );
-    process.exit(1);
   }
 
   console.log("OK: generated models are in sync with the schemas.");
+} catch (error) {
+  console.error(error.message);
+  process.exitCode = 1;
 } finally {
   fs.rmSync(tempRoot, { recursive: true, force: true });
 }

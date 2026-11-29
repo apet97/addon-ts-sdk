@@ -1,26 +1,15 @@
-// Port of the `mileage-for-clockify` EXPENSE_CREATED webhook handler onto the TypeScript SDK.
-//
-// Java reference:
-//   webhook/ExpenseCreatedWebhookHandler.java     (handler: resolve expenseId → convertIfEligible)
-//   core/auth/filter/ClockifyWebhookAuthFilter     (verifies the Clockify-Signature JWT → 401)
-//
-// Real Clockify webhook request (see MileageWebhookIntegrationTest):
-//   POST /webhook/expense-created
-//   Clockify-Signature: <RSA JWT>            ← verified by ClockifySignatureParser
-//   Clockify-Webhook-Event-Type: EXPENSE_CREATED
-//   { "id": "...", "workspaceId": "...", "userId": "...", ... }   (or a reference payload with "expenseId")
 import {
   ClockifyAddon,
   ClockifyManifest,
-  ClockifySignatureParser,
+  type ClockifySignatureParser,
+  type CreateClockifySignatureParserOptions,
+  createClockifySignatureParser,
   ClockifyAddonClaims,
-  ClockifyHeaders,
   ClockifyWebhook,
   ClockifyWebhookAuthTokenLookup,
   withClockifyVerifiedWebhookRequest,
 } from "../../src";
 
-/** The Clockify expense webhook body. Full payloads carry `id`; reference payloads carry `expenseId`. */
 export interface ExpenseWebhookPayload {
   id?: string;
   expenseId?: string;
@@ -33,7 +22,6 @@ export interface ExpenseWebhookPayload {
   total?: number;
 }
 
-/** Mirrors ExpenseCreatedWebhookHandler.expenseId(): `id` if non-blank, else `expenseId`, else null. */
 export function resolveExpenseId(payload: ExpenseWebhookPayload | null | undefined): string | null {
   if (!payload) return null;
   if (typeof payload.id === "string" && payload.id.trim() !== "") return payload.id;
@@ -54,22 +42,17 @@ export interface ExpenseWebhookAddonOptions {
   key: string;
   name: string;
   baseUrl: string;
-  /** The Clockify RSA public key (SPKI PEM) used to verify webhook signatures. */
-  publicKey: string;
-  /** Loads the stored webhook token for the verified installation context. */
+  publicKey?: CreateClockifySignatureParserOptions["publicKey"];
+  signatureParser?: ClockifySignatureParser;
   getExpectedWebhookAuthToken: ClockifyWebhookAuthTokenLookup;
-  /** Business hook invoked once a webhook is authenticated and an expense id is resolved. */
   onConvert: ConvertFn;
 }
 
-/**
- * Builds a Clockify add-on that registers the EXPENSE_CREATED webhook (schema 1.5) and routes it
- * through signature verification + the mileage conversion logic.
- */
 export function createExpenseWebhookAddon(
   opts: ExpenseWebhookAddonOptions,
 ): ClockifyAddon<ClockifyManifest<"1.5">> {
-  const parser = new ClockifySignatureParser(opts.key, opts.publicKey);
+  const parser =
+    opts.signatureParser ?? createClockifySignatureParser(opts.key, { publicKey: opts.publicKey });
 
   const manifest = ClockifyManifest.v1_5Builder()
     .key(opts.key)
@@ -92,15 +75,11 @@ export function createExpenseWebhookAddon(
       parser,
       {
         expectedEventType: "EXPENSE_CREATED",
-        eventHeader: ClockifyHeaders.WEBHOOK_EVENT_TYPE,
         getExpectedWebhookAuthToken: opts.getExpectedWebhookAuthToken,
       },
       async (req, claims, context) => {
         const expenseId = resolveExpenseId(req.body as ExpenseWebhookPayload | undefined);
-        if (!expenseId) {
-          // Java handler returns void -> 200 with no conversion.
-          return { status: 200 };
-        }
+        if (!expenseId) return { status: 200 };
         await opts.onConvert(claims, expenseId, "WEBHOOK_CREATED", context.eventType);
         return { status: 200 };
       },

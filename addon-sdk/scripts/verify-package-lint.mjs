@@ -8,11 +8,6 @@ import { fileURLToPath } from "node:url";
 const require = createRequire(import.meta.url);
 const packageRoot = fileURLToPath(new URL("..", import.meta.url));
 const creatorRoot = join(packageRoot, "..", "create-clockify-addon");
-const workspace = mkdtempSync(join(tmpdir(), "clockify-addon-sdk-package-lint-"));
-const attwPackageJson = require.resolve("@arethetypeswrong/cli/package.json");
-const publintBin = join(dirname(require.resolve("publint")), "cli.js");
-const attwBin = join(dirname(attwPackageJson), "dist", "index.js");
-
 function run(command, args, options = {}) {
   return execFileSync(command, args, {
     cwd: options.cwd ?? packageRoot,
@@ -21,7 +16,11 @@ function run(command, args, options = {}) {
   });
 }
 
+const workspace = mkdtempSync(join(tmpdir(), "clockify-addon-sdk-package-lint-"));
 try {
+  const attwPackageJson = require.resolve("@arethetypeswrong/cli/package.json");
+  const publintBin = join(dirname(require.resolve("publint")), "cli.js");
+  const attwBin = join(dirname(attwPackageJson), "dist", "index.js");
   for (const { root, profile } of [
     { root: packageRoot, profile: "node16" },
     { root: creatorRoot, profile: "esm-only" },

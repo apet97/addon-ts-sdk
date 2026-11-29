@@ -1,10 +1,41 @@
 import { describe, expect, it } from "vitest";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { installedJsExports, verifyInstalledDocs } from "../scripts/verify-package-consumer.mjs";
 import { resolve } from "node:path";
 
 describe("package consumer verification script", () => {
   const packageRoot = process.cwd();
   const repoRoot = resolve(packageRoot, "..");
+
+  it("enumerates newly advertised runtime modules and validates shipped docs in place", async () => {
+    const dir = mkdtempSync(resolve(tmpdir(), "addon-package-probe-"));
+    try {
+      mkdirSync(resolve(dir, "docs/nested"), { recursive: true });
+      mkdirSync(resolve(dir, "dist/tools"), { recursive: true });
+      writeFileSync(
+        resolve(dir, "package.json"),
+        JSON.stringify({
+          name: "pkg",
+          exports: {
+            ".": { import: { types: "./index.d.ts", default: "./index.js" } },
+            "./new": "./dist/new.mjs",
+            "./more/*": "./dist/tools/*.js",
+            "./schema": "./schema.json",
+            "./types": { types: "./index.d.ts" },
+          },
+        }),
+      );
+      writeFileSync(resolve(dir, "dist/tools/extra.js"), "");
+      expect(installedJsExports(dir)).toEqual(["pkg", "pkg/more/extra", "pkg/new"]);
+      writeFileSync(resolve(dir, "docs/nested/readme.md"), "[Guide](../guide.md)");
+      await expect(verifyInstalledDocs(dir)).rejects.toThrow(/missing link target/);
+      writeFileSync(resolve(dir, "docs/guide.md"), "# Guide");
+      await expect(verifyInstalledDocs(dir)).resolves.toBeUndefined();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
 
   it("is wired as a root/package gate without recursively running prepack", () => {
     const scriptPath = resolve(packageRoot, "scripts", "verify-package-consumer.mjs");

@@ -15,7 +15,7 @@ database, or implement its business behavior.
 
 1. Scaffold a Node or Worker project.
 2. Configure the public base URL, Clockify parent origin, and durable installation storage.
-3. Build a schema 1.5 manifest and register components, lifecycle handlers, and webhooks.
+3. Build a manifest (schema 1.5 by default) and register components, lifecycle handlers, and webhooks.
 4. Serve `/manifest`, keeping descriptors and executable routes aligned.
 5. Verify `INSTALLED` and persist installation and webhook credentials.
 6. Verify a component's `auth_token`, return iframe-safe HTML, and use the exact parent origin.
@@ -45,8 +45,7 @@ error messages, or unrelated services.
 ## Storage lifecycle
 
 After a verified `INSTALLED` request, the add-on application persists the installation record for
-the matching workspace and add-on. That record includes the installation credential, Clockify API
-context, application user context, an application-assigned `installedAt`, and any per-route webhook
+the matching workspace and add-on. That record includes the installation credential, payload `apiUrl`, signed `backendUrl` when supplied, application user context, an application-assigned `installedAt`, and any per-route webhook
 tokens supplied by Clockify.
 
 Webhook verification should look up the expected token by verified workspace and add-on context,
@@ -90,7 +89,7 @@ behavior" section adds detail specific to that guide's topic rather than repeati
 - `500 Internal Server Error`: the router contains handler or middleware failures, and the Node and
   Fetch adapters contain unexpected adapter failures.
 - `503 Service Unavailable`: the generated component and lifecycle handlers fail closed when required
-  iframe parent-origin, installation storage, or deletion cleanup setup is absent.
+  iframe parent-origin or installation storage is absent.
 
 See [Routing and Middleware](../addon-sdk/docs/routing.md) for dispatch and adapter details and
 [Token Signature Verification](../addon-sdk/docs/token-validation.md) for the credential contracts.

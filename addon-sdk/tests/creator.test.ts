@@ -1,9 +1,14 @@
 import { spawn } from "node:child_process";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, open, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { scaffoldClockifyAddon } from "../../create-clockify-addon/src/index.mjs";
+
+vi.mock("node:fs/promises", async (importOriginal) => {
+  const fs = await importOriginal<typeof import("node:fs/promises")>();
+  return { ...fs, open: vi.fn(fs.open) };
+});
 
 const creatorBin = resolve(
   import.meta.dirname,
@@ -57,7 +62,6 @@ describe("create-clockify-addon", () => {
     const parent = await mkdtemp(join(tmpdir(), "clockify-addon-creator-"));
     const directory = join(parent, "default-spec-addon");
     try {
-      // No sdkSpec override — exercises the same default `npm create clockify-addon` uses.
       await scaffoldClockifyAddon({ directory, runtime: "node", features: "minimal" });
       const packageJson = JSON.parse(await readFile(join(directory, "package.json"), "utf8"));
 
@@ -91,9 +95,8 @@ describe("create-clockify-addon", () => {
       expect(source).toContain("ALLOW_EPHEMERAL_STORAGE");
       expect(source).toContain("withClockifyInstalledLifecycleRequest");
       expect(source).toContain("getExpectedWebhookAuthToken");
-      expect(source).toContain("normalizeClockifyWebhookPath(entry.path)");
-      expect(source).toContain("normalizeClockifyWebhookPath(entry.path) === webhook.path");
-      expect(source).not.toContain('entry.path.endsWith("/webhooks/time-entry")');
+      expect(source).toContain("createClockifyInstallationWebhookTokenLookup");
+      expect(source).toContain("finalizeClockifyAddon(addon)");
       expect(source).not.toContain(".components([component])");
       expect(source).not.toContain(".lifecycle([installed, deleted])");
       expect(source).not.toContain(".webhooks([webhook])");
@@ -118,6 +121,116 @@ describe("create-clockify-addon", () => {
       }
     } finally {
       await rm(parent, { recursive: true, force: true });
+    }
+  });
+
+  it.each(["1.5", "1.5.1", "1.6"])(
+    "generates a %s Worker with the supplied metadata",
+    async (version) => {
+      const parent = await mkdtemp(join(tmpdir(), "clockify-schema-"));
+      const directory = join(parent, "team_tools");
+      try {
+        const result = await runCreator([
+          directory,
+          "--runtime",
+          "worker",
+          "--schema-version",
+          version,
+          "--key",
+          "team-tools",
+          "--name",
+          'Team "tools"',
+          "--plan",
+          "pro",
+        ]);
+        expect(result.exitCode, result.stderr).toBe(0);
+        const source = await readFile(join(directory, "src/addon.ts"), "utf8");
+        const builder = "v" + version.replaceAll(".", "_") + "Builder()";
+        for (const descriptor of [
+          "ClockifyManifest",
+          "ClockifyComponent",
+          "ClockifyWebhook",
+          "ClockifyLifecycleEvent",
+        ]) {
+          expect(source).toContain(descriptor + "." + builder);
+        }
+        expect(source).toContain('.key("team-tools")');
+        expect(source).toContain(".name(" + JSON.stringify('Team "tools"') + ")");
+        expect(source).toContain('.minimalSubscriptionPlan("PRO")');
+        expect(await readFile(join(directory, "wrangler.toml"), "utf8")).toContain(
+          'name = "team-tools"',
+        );
+        expect(
+          JSON.parse(await readFile(join(directory, "tsconfig.json"), "utf8")).compilerOptions.lib,
+        ).toEqual(["ES2022", "WebWorker"]);
+        const ignores = (await readFile(join(directory, ".gitignore"), "utf8")).split("\n");
+        expect(ignores).toEqual(
+          expect.arrayContaining([
+            ".env",
+            ".env.*",
+            "!.env.example",
+            ".dev.vars",
+            "node_modules/",
+            "dist/",
+            ".wrangler/",
+          ]),
+        );
+      } finally {
+        await rm(parent, { recursive: true, force: true });
+      }
+    },
+  );
+
+  it("rolls back its files after a concurrent writer claims a target", async () => {
+    const directory = await mkdtemp(join(tmpdir(), "clockify-exclusive-"));
+    const { open: openFile } =
+      await vi.importActual<typeof import("node:fs/promises")>("node:fs/promises");
+    const collision = join(directory, "src/addon.ts");
+    vi.mocked(open).mockImplementation(async (path, flags, mode) => {
+      if (path === collision) await writeFile(collision, "owned by another writer", { flag: "wx" });
+      return openFile(path, flags, mode);
+    });
+    try {
+      await expect(
+        scaffoldClockifyAddon({ directory, runtime: "worker", features: "all" }),
+      ).rejects.toMatchObject({ code: "EEXIST" });
+      expect(await readdir(directory)).toEqual(["src"]);
+      expect(await readdir(join(directory, "src"))).toEqual(["addon.ts"]);
+      expect(await readFile(collision, "utf8")).toBe("owned by another writer");
+    } finally {
+      vi.mocked(open).mockImplementation(openFile);
+      await rm(directory, { recursive: true, force: true });
+    }
+  });
+
+  it("removes partial writes and preserves a concurrently replaced file", async () => {
+    const directory = await mkdtemp(join(tmpdir(), "clockify-partial-"));
+    const fs = await vi.importActual<typeof import("node:fs/promises")>("node:fs/promises");
+    const replaced = join(directory, "README.md");
+    vi.mocked(open).mockImplementation(async (path, flags, mode) => {
+      const handle = await fs.open(path, flags, mode);
+      if (path === replaced || path === join(directory, "src/index.ts")) {
+        const write = handle.writeFile.bind(handle);
+        vi.spyOn(handle, "writeFile").mockImplementationOnce(async () => {
+          await write("partial write");
+          if (path === replaced) {
+            await fs.unlink(replaced);
+            await fs.writeFile(replaced, "replacement", { flag: "wx" });
+          }
+          throw new Error("interrupted write");
+        });
+      }
+      return handle;
+    });
+    try {
+      await expect(
+        scaffoldClockifyAddon({ directory, runtime: "node", features: "minimal" }),
+      ).rejects.toThrow("interrupted write");
+      expect(await readdir(directory)).toEqual(["README.md"]);
+      expect(await readFile(replaced, "utf8")).toBe("replacement");
+    } finally {
+      vi.mocked(open).mockImplementation(fs.open);
+      await rm(directory, { recursive: true, force: true });
     }
   });
 
@@ -213,7 +326,7 @@ describe("create-clockify-addon", () => {
         const bootstrap = await readFile(join(directory, "src", "index.ts"), "utf8");
         const readme = await readFile(join(directory, "README.md"), "utf8");
         expect(packageJson.scripts.start).toBe(
-          runtime === "node" ? "tsx src/index.ts" : "wrangler dev src/index.ts",
+          runtime === "node" ? "tsx src/index.ts" : "wrangler dev",
         );
         expect(bootstrap).toContain(
           `@apet97/clockify-addon-sdk/adapters/${runtime === "node" ? "node" : "fetch"}`,
@@ -252,6 +365,10 @@ describe("create-clockify-addon", () => {
     ["invalid features", ["--features", "everything"]],
     ["missing runtime value", ["--runtime"]],
     ["missing features value", ["--features"]],
+    ["invalid schema version", ["--schema-version", "1.7"]],
+    ["invalid plan", ["--plan=trial"]],
+    ["short key", ["--key=x"]],
+    ["empty name", ["--name="]],
     ["extra positional", ["another-directory"]],
   ] as const)("rejects %s before creating project files", async (_label, invalidArgs) => {
     const parent = await mkdtemp(join(tmpdir(), "clockify-addon-cli-invalid-"));

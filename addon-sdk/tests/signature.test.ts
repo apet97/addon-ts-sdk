@@ -1,4 +1,4 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import { ClockifySignatureParser, ClockifySignatureClaims } from "../src";
 import { generateTestKeys, signTestToken } from "../src/testing";
 import { generateKeyPair, SignJWT } from "jose";
@@ -86,7 +86,7 @@ describe("ClockifySignatureParser", () => {
   it("should fail validation if type claim is not addon", async () => {
     const { publicKey, privateKey } = await generateTestKeys();
     const token = await signTestToken(privateKey, addonKey, {
-      type: "user-token", // Not "addon"
+      type: "user-token",
     });
 
     const parser = new ClockifySignatureParser(addonKey, publicKey);
@@ -97,7 +97,6 @@ describe("ClockifySignatureParser", () => {
     const { publicKey } = await generateTestKeys();
     const otherKeys = await generateTestKeys();
 
-    // Sign token with different private key
     const token = await signTestToken(otherKeys.privateKey, addonKey);
 
     const parser = new ClockifySignatureParser(addonKey, publicKey);
@@ -137,7 +136,6 @@ describe("ClockifySignatureParser", () => {
 
   it("should fail validation if token has expired", async () => {
     const { publicKey, privateKey } = await generateTestKeys();
-    // Sign token with -1s expiration
     const token = await signTestToken(privateKey, addonKey, {}, "-1s");
 
     const parser = new ClockifySignatureParser(addonKey, publicKey);
@@ -164,4 +162,40 @@ describe("ClockifySignatureParser", () => {
     expect(ClockifySignatureClaims.LANGUAGE).toBe("language");
     expect(ClockifySignatureClaims.THEME).toBe("theme");
   });
+});
+
+it("deduplicates concurrent PEM imports across parsers and retries failed imports", async () => {
+  const { pem, privateKey } = await generateTestKeys();
+  const token = await signTestToken(privateKey, "test");
+  const parsers = [
+    new ClockifySignatureParser("test", pem),
+    new ClockifySignatureParser("test", pem),
+  ];
+  const imports = vi
+    .spyOn(crypto.subtle, "importKey")
+    .mockRejectedValueOnce(new Error("transient"));
+  try {
+    const failures = await Promise.allSettled(parsers.map((parser) => parser.parseClaims(token)));
+    expect(failures.map((result) => result.status)).toEqual(["rejected", "rejected"]);
+    expect(imports).toHaveBeenCalledTimes(1);
+    expect(await Promise.all(parsers.map((parser) => parser.parseClaims(token)))).toHaveLength(2);
+    expect(imports).toHaveBeenCalledTimes(2);
+  } finally {
+    imports.mockRestore();
+  }
+});
+it("exposes optional known claims only when they have the documented string type", async () => {
+  const keys = await generateTestKeys();
+  const invalid = {
+    workspaceRole: ["ADMIN"],
+    backendUrl: 42,
+    apiUrl: false,
+    language: {},
+    theme: null,
+  };
+  const claims = await new ClockifySignatureParser("test", keys.publicKey).parseClaims(
+    await signTestToken(keys.privateKey, "test", { ...invalid, custom: 123 }),
+  );
+  for (const key of Object.keys(invalid)) expect(claims).not.toHaveProperty(key);
+  expect(claims.custom).toBe(123);
 });

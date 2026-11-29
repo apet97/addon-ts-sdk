@@ -87,12 +87,17 @@ const supportedVersions = provenance.supportedVersions ?? [];
 
 for (const version of supportedVersions) {
   const entry = provenance.schemas?.[version];
-  if (!entry?.file) {
-    fail(`Missing provenance entry for schema version ${version}.`);
+  if (entry?.file !== `${version}.json`) {
+    fail(`Expected provenance file ${version}.json for schema version ${version}.`);
     continue;
   }
 
-  const vendored = JSON.parse(readFileSync(join(schemasDir, entry.file), "utf8"));
+  const bytes = readFileSync(join(schemasDir, entry.file));
+  const vendored = JSON.parse(bytes.toString("utf8"));
+  if (vendored?.version !== version) {
+    fail(`Expected ${entry.file} to declare version ${version}.`);
+    continue;
+  }
   const fetched = await fetchSchema(baseUrl, version, timeoutMs);
   if (!fetched) continue;
   const { response, body } = fetched;
@@ -116,7 +121,7 @@ for (const version of supportedVersions) {
   }
 
   const rawHash = hashBody(body);
-  const vendoredHash = hashBody(readFileSync(join(schemasDir, entry.file)));
+  const vendoredHash = hashBody(bytes);
   const rawSuffix = rawHash === vendoredHash ? "" : ` (raw hash differs: live ${rawHash})`;
   console.log(`OK: live schema ${version} matches ${entry.file} structurally${rawSuffix}`);
 }

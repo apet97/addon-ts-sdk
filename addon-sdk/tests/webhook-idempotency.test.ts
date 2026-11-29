@@ -123,9 +123,7 @@ describe("webhook idempotency leases", () => {
     }
 
     expect(store.size()).toBe(2);
-    // "a" was evicted (oldest completed entry), so it is claimable again.
     await expect(store.claim("a", "owner", 1000)).resolves.toBe(true);
-    // "b" and "c" are still retained as completed duplicates.
     await expect(store.claim("b", "owner", 1000)).resolves.toBe(false);
     await expect(store.claim("c", "owner", 1000)).resolves.toBe(false);
   });
@@ -228,5 +226,106 @@ describe("webhook idempotency leases", () => {
     expect(store.size()).toBe(1);
     await store.complete("key", "owner");
     expect(store.size()).toBe(1);
+  });
+
+  it("reports duplicate state on request while retaining legacy claim-only support", async () => {
+    const store = new InMemoryClockifyIdempotencyLeaseStore(() => 0);
+    const options = { key: "item", leaseMs: 1, distinguishInProgress: true };
+    const work = vi.fn(async () => ({ status: 204 }));
+    await store.claim("item", "first", 1);
+    expect(await runClockifyIdempotentWebhook(store, options, work)).toEqual({
+      status: "duplicate",
+      duplicateReason: "in_progress",
+    });
+    await store.complete("item", "first");
+    expect(await runClockifyIdempotentWebhook(store, options, work)).toEqual({
+      status: "duplicate",
+      duplicateReason: "completed",
+    });
+    const legacy = { claim: vi.fn(async () => false), complete: vi.fn(), release: vi.fn() };
+    expect(await runClockifyIdempotentWebhook(legacy, options, work)).toEqual({
+      status: "duplicate",
+    });
+    expect(work).not.toHaveBeenCalled();
+  });
+
+  it("snapshots completion TTL and uses a unique owner on each attempt", async () => {
+    let now = 10;
+    const store = new InMemoryClockifyIdempotencyLeaseStore(() => now);
+    const claim = vi.spyOn(store, "claim");
+    const options = { key: "item", leaseMs: 2, completedTtlMs: 4 };
+    await runClockifyIdempotentWebhook(store, options, async () => {
+      options.key = "other";
+      options.completedTtlMs = 10;
+      return { status: 200 };
+    });
+    now = 13;
+    expect(store.claimState("item", "other", 1)).toBe("completed");
+    now = 14;
+    options.key = "item";
+    expect(
+      await runClockifyIdempotentWebhook(store, options, async () => ({ status: 503 })),
+    ).toMatchObject({ released: true });
+    expect(claim.mock.calls[0][1]).toBeTruthy();
+    expect(claim.mock.calls[0][1]).not.toBe(claim.mock.calls[1][1]);
+  });
+
+  it.each([0.00001, 1.5, 0, NaN, Infinity, Number.MAX_SAFE_INTEGER + 1])(
+    "rejects invalid duration %s before changing ownership",
+    async (duration) => {
+      const store = new InMemoryClockifyIdempotencyLeaseStore(() => 1700000000000);
+      await expect(store.claim("item", "A", duration)).rejects.toThrow(/leaseMs/);
+      expect(
+        () => new InMemoryClockifyIdempotencyLeaseStore(Date.now, { completedTtlMs: duration }),
+      ).toThrow(/completedTtlMs/);
+      expect(await store.claim("item", "A", 1)).toBe(true);
+      await expect(store.complete("item", "A", duration)).rejects.toThrow(/completedTtlMs/);
+      expect(await store.claim("item", "B", 1)).toBe(false);
+    },
+  );
+
+  it("holds one-millisecond active and completed leases until the next epoch millisecond", async () => {
+    let now = 1700000000000;
+    const store = new InMemoryClockifyIdempotencyLeaseStore(() => now, { completedTtlMs: 1 });
+    expect(await store.claim("item", "A", 1)).toBe(true);
+    expect(store.claimState("item", "B", 1)).toBe("in_progress");
+    now++;
+    expect(await store.claim("item", "B", 1)).toBe(true);
+    expect(await store.complete("item", "B")).toBe(true);
+    expect(store.claimState("item", "C", 1)).toBe("completed");
+    now++;
+    expect(await store.claim("item", "C", 1)).toBe(true);
+  });
+
+  it("rejects a deadline that fails to advance at the clock's precision", async () => {
+    const store = new InMemoryClockifyIdempotencyLeaseStore(() => 2 ** 54);
+    await expect(store.claim("item", "A", 1)).rejects.toThrow(/advance/);
+    expect(await store.claim("item", "A", 16)).toBe(true);
+    await expect(store.complete("item", "A", 1)).rejects.toThrow(/advance/);
+    expect(await store.release("item", "A")).toBe(true);
+  });
+
+  it("expires mixed deadlines across arbitrary releases, completions and key reuse", async () => {
+    let now = 0;
+    const store = new InMemoryClockifyIdempotencyLeaseStore(() => now);
+    const deadlines = new Map<string, number>();
+    for (let i = 0; i < 89; i++) {
+      const key = String(i);
+      const ttl = ((i * 31) % 89) + 1;
+      await store.claim(key, "owner", ttl);
+      deadlines.set(key, ttl);
+    }
+    for (let i = 0; i < 89; i += 3) {
+      const key = String(i);
+      await store.release(key, "owner");
+      await store.claim(key, "next", 90);
+      await store.complete(key, "next", 90 - i);
+      deadlines.set(key, 90 - i);
+    }
+    for (now = 1; now <= 90; now++) {
+      expect(store.size()).toBe(
+        [...deadlines.values()].filter((deadline) => deadline > now).length,
+      );
+    }
   });
 });

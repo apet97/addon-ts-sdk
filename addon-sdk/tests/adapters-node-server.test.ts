@@ -66,10 +66,6 @@ describe("Node HTTP server boot (integration)", () => {
   });
 
   it("rejects a double-slash request target with 400 instead of treating it as a literal path", async () => {
-    // A "//host/path" target is authority-form grammar, not origin-form. A
-    // downstream proxy that forwards the raw target could interpret it as
-    // absolute with host "host", so the server rejects it outright rather
-    // than silently treating it as a literal, harmless path.
     const addon = new ClockifyAddon(base());
     const handler = vi.fn(() => ({ status: 204 }));
     addon.registerHandler("/component", "GET", handler);

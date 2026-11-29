@@ -1,7 +1,3 @@
-// Compile-only fidelity probe: the SDK's generated v1.2 types must accept REAL official Clockify
-// manifests. This is the `ui-example` manifest from github.com/clockify/addon-examples verbatim
-// (every component type + fully nested structured settings). If the generated types drift from what
-// Clockify actually ships, `satisfies` fails to compile. Compiled by tsconfig.typecheck.json.
 import { generated } from "../../src";
 
 const _uiExample = {

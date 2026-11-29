@@ -12,7 +12,8 @@ const schemasDir = resolve(packageRoot, "schemas", "clockify-manifests");
 const execFileAsync = promisify(execFile);
 
 function listen(server: ReturnType<typeof createServer>): Promise<number> {
-  return new Promise((resolvePort) => {
+  return new Promise((resolvePort, reject) => {
+    server.once("error", reject);
     server.listen(0, "127.0.0.1", () => {
       const address = server.address();
       if (address == null || typeof address === "string") {
@@ -73,7 +74,7 @@ describe("live schema verification script", () => {
         return;
       }
 
-      if (version && ["1.2", "1.3", "1.4", "1.5", "1.6"].includes(version)) {
+      if (version && ["1.2", "1.3", "1.4", "1.5", "1.5.1", "1.6"].includes(version)) {
         const schema = JSON.parse(readFileSync(resolve(schemasDir, `${version}.json`), "utf8"));
         res.writeHead(200, { "content-type": "application/json" });
         res.end(JSON.stringify(schema));
@@ -100,6 +101,7 @@ describe("live schema verification script", () => {
         { cwd: packageRoot, encoding: "utf8" },
       );
 
+      expect(stdout).toContain("live schema 1.5.1 matches 1.5.1.json structurally");
       expect(stdout).toContain("Live schema verification OK");
     } finally {
       await close(server);
@@ -107,9 +109,7 @@ describe("live schema verification script", () => {
   }, 15_000);
 
   it("fails clearly when the live schema endpoint exceeds the configured timeout", async () => {
-    const server = createServer(() => {
-      // Intentionally never responds; the verification script must enforce its own fetch timeout.
-    });
+    const server = createServer(() => {});
 
     const port = await listen(server);
     try {
@@ -127,10 +127,7 @@ describe("live schema verification script", () => {
             "--timeout-ms",
             "20",
           ],
-          // The outer timeout is a safety net, not the assertion: the script's own --timeout-ms
-          // bounds each version's fetch to 20ms, so it always exits well before this fires. Kept
-          // generous so CPU contention across a full test run can't race the outer net closed
-          // before the script's first per-version timeout even lands.
+
           { cwd: packageRoot, encoding: "utf8", timeout: 15_000 },
         ),
       ).rejects.toMatchObject({

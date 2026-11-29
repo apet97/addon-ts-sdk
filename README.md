@@ -21,7 +21,7 @@ components, webhooks, and Marketplace-specific API calls.
 ## Build your first add-on
 
 1. `npm create clockify-addon@latest my-addon`
-2. Configure `.env` and replace the manifest key.
+2. Supply the public and iframe parent origins through the environment or a local `.env` file. Set your assigned manifest key.
 3. Run the generated project and open `GET /manifest`.
 4. Add the manifest URL in the Clockify developer workspace.
 
@@ -47,7 +47,7 @@ Clockify request
 
 | Capability             | SDK support                                                                                 |
 | ---------------------- | ------------------------------------------------------------------------------------------- |
-| Typed manifests        | Schema 1.2–1.6 builders and runtime validation                                              |
+| Typed manifests        | Six schemas from 1.2 through 1.6, including 1.5.1, with builders and runtime validation     |
 | Verified requests      | RS256 component, lifecycle, and stored-token webhook verification with context checks       |
 | Runtime adapters       | Node.js `http`, optional Express integration, and the standard Fetch API                    |
 | Add-on services        | Claim-driven token exchange, settings, and encoded path/query requests with bounded retries |

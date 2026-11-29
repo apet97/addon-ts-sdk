@@ -17,8 +17,6 @@ describe("isJsonBody", () => {
   });
 
   it("does not treat a class instance as JSON, even when JSON.stringify would silently discard its data", () => {
-    // JSON.stringify(new Map(...)) / JSON.stringify(new Set(...)) both produce "{}",
-    // silently dropping every entry — these must never be classified as a JSON body.
     expect(isJsonBody(new Map([["a", 1]]))).toBe(false);
     expect(isJsonBody(new Set([1, 2]))).toBe(false);
     expect(isJsonBody(/re/)).toBe(false);

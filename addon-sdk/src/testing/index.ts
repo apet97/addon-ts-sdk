@@ -16,7 +16,6 @@ export async function generateTestKeys(): Promise<ClockifyTestKeys> {
   return { publicKey, privateKey, pem };
 }
 
-/** Builds an `AddonRequest` for a signed component GET request, e.g. `?auth_token=<jwt>`. */
 export function createTestComponentRequest(
   token: string,
   overrides: Partial<AddonRequest> = {},
@@ -31,7 +30,6 @@ export function createTestComponentRequest(
   };
 }
 
-/** Builds an `AddonRequest` for a signed lifecycle POST request carrying `payload`. */
 export function createTestLifecycleRequest(
   token: string,
   payload: unknown,
@@ -46,7 +44,6 @@ export function createTestLifecycleRequest(
   };
 }
 
-/** Builds an `AddonRequest` for a signed webhook POST delivery carrying `payload`. */
 export function createTestWebhookRequest(
   token: string,
   eventType: string,
@@ -65,7 +62,6 @@ export function createTestWebhookRequest(
   };
 }
 
-/** Builds a documented `INSTALLED` lifecycle payload with sensible test defaults. */
 export function buildInstalledPayload(
   overrides: Partial<ClockifyInstalledLifecyclePayload> = {},
 ): ClockifyInstalledLifecyclePayload {
@@ -84,17 +80,23 @@ export async function signTestToken(
   privateKey: ClockifyPrivateKeyInput,
   addonKey: string,
   claims: Record<string, unknown> = {},
-  expiresIn = "30m",
+  expiresIn: string | { readonly includeExpiration?: boolean; readonly expiresIn?: string } = "30m",
+  options: boolean | { readonly includeExpiration?: boolean } = true,
 ) {
   const { SignJWT } = await import("jose");
 
-  return await new SignJWT({
-    type: "addon",
-    ...claims,
-  })
+  const policy = typeof expiresIn === "string" ? options : expiresIn;
+  const includeExpiration =
+    typeof policy === "boolean" ? policy : (policy.includeExpiration ?? true);
+  const payload = { type: "addon", ...claims } as Record<string, unknown>;
+  if (!includeExpiration) delete payload.exp;
+  const token = new SignJWT(payload)
     .setProtectedHeader({ alg: "RS256" })
     .setIssuer("clockify")
-    .setSubject(addonKey)
-    .setExpirationTime(expiresIn)
-    .sign(privateKey);
+    .setSubject(addonKey);
+  if (includeExpiration)
+    token.setExpirationTime(
+      typeof expiresIn === "string" ? expiresIn : (expiresIn.expiresIn ?? "30m"),
+    );
+  return token.sign(privateKey);
 }

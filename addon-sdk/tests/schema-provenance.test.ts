@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, cpSync, rmSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -32,6 +33,29 @@ describe("schema provenance verification", () => {
       rmSync(dir, { recursive: true, force: true });
     }
   }, 15_000);
+
+  it.each(["entry", "contents"])(
+    "rejects a cross-mapped patch schema with a matching hash (%s)",
+    (caseName) => {
+      const dir = mkdtempSync(join(tmpdir(), "clockify-schema-mapping-"));
+      try {
+        cpSync(schemasDir, dir, { recursive: true });
+        const provenancePath = join(dir, "provenance.json");
+        const provenance = JSON.parse(readFileSync(provenancePath, "utf8"));
+        const bytes = readFileSync(join(dir, "1.6.json"));
+        const entry = provenance.schemas["1.5.1"];
+        entry.sha256 = createHash("sha256").update(bytes).digest("hex");
+        if (caseName === "entry") entry.file = "1.6.json";
+        else writeFileSync(join(dir, entry.file), bytes);
+        writeFileSync(provenancePath, JSON.stringify(provenance));
+        expect(() => runVerifier(dir)).toThrow(
+          caseName === "entry" ? /must use file 1\.5\.1/ : /must declare version 1\.5\.1/,
+        );
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    },
+  );
 
   it("fails when a supported schema hash changes", () => {
     const dir = mkdtempSync(join(tmpdir(), "clockify-schema-hash-"));

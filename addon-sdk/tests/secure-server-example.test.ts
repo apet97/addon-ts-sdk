@@ -1,82 +1,78 @@
-import { describe, expect, it, vi, beforeEach } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import {
+  buildInstalledPayload,
+  generateTestKeys,
+  signTestToken,
+  createTestComponentRequest,
+  createTestWebhookRequest,
+  createTestLifecycleRequest,
+} from "../src/testing";
 
-const { createNodeHttpAddonServer } = vi.hoisted(() => ({
-  createNodeHttpAddonServer: vi.fn(() => ({
-    listen: vi.fn(),
-  })),
-}));
-
-vi.mock("../src/adapters", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("../src/adapters")>();
-  return {
-    ...actual,
-    createNodeHttpAddonServer,
-  };
-});
+const { createNodeHttpAddonServer } = vi.hoisted(() => ({ createNodeHttpAddonServer: vi.fn() }));
+vi.mock("../src/adapters", () => ({ createNodeHttpAddonServer }));
 
 describe("secure server example", () => {
-  beforeEach(() => {
-    vi.resetModules();
-    createNodeHttpAddonServer.mockClear();
+  it("does not start a server on import", async () => {
+    await import("../snippets/secure-server");
+    expect(createNodeHttpAddonServer).not.toHaveBeenCalled();
   });
 
-  it("does not start a server when the example module is imported", async () => {
-    await import("../snippets/secure-server");
-
-    expect(createNodeHttpAddonServer).not.toHaveBeenCalled();
-  }, 15_000);
-
-  it("finds stored webhook tokens when Clockify reports absolute lifecycle webhook paths", async () => {
-    const { createInMemorySecureServerStore } = await import("../snippets/secure-server");
-    const store = createInMemorySecureServerStore("https://example.com/addon");
-
-    await store.saveInstallation(
-      {
-        addonId: "addon-1",
-        authToken: "installation-token",
-        workspaceId: "workspace-1",
-        asUser: "user-1",
-        apiUrl: "https://api.clockify.example/api",
-        addonUserId: "addon-user-1",
-        webhooks: [
-          {
-            path: "https://example.com/addon/webhooks/expense-created",
-            webhookType: "ADDON",
-            authToken: "webhook-token",
-          },
-        ],
-      },
-      {
-        type: "addon",
-        iss: "clockify",
-        sub: "secure-addon",
-        workspaceId: "workspace-1",
-        addonId: "addon-1",
-      },
+  it("replaces webhook credentials on reinstall and deletes the whole installation", async () => {
+    const { createSecureServerAddon, createInMemorySecureServerStore } =
+      await import("../snippets/secure-server");
+    const store = createInMemorySecureServerStore();
+    const baseUrl = "https://example.com/addon";
+    const parentOrigin = "https://host.example";
+    const key = "secure-addon";
+    const { publicKey, privateKey } = await generateTestKeys();
+    const onExpenseCreated = vi.fn();
+    const addon = createSecureServerAddon({
+      key,
+      name: "Example",
+      baseUrl,
+      parentOrigin,
+      store,
+      publicKey,
+      onExpenseCreated,
+    });
+    const claims = {
+      workspaceId: "ws-test",
+      addonId: "addon-test",
+      backendUrl: "https://backend.example/api",
+      workspaceRole: "OWNER",
+    };
+    const token = await signTestToken(privateKey, key, claims);
+    const component = await addon.handle(createTestComponentRequest(token));
+    expect(component.headers?.["content-security-policy"]).toContain(
+      "frame-ancestors " + parentOrigin,
     );
-
-    await expect(
-      Promise.resolve(
-        store.findWebhookAuthToken({
-          workspaceId: "workspace-1",
-          addonId: "addon-1",
-          path: "/webhooks/expense-created",
-          eventType: "EXPENSE_CREATED",
-        }),
-      ),
-    ).resolves.toBe("webhook-token");
-  }, 15_000);
-
-  it("uses the SDK verification wrappers instead of local payload guards", async () => {
-    const source = await import("node:fs/promises").then((fs) =>
-      fs.readFile(new URL("../snippets/secure-server/index.ts", import.meta.url), "utf8"),
+    const path = "/webhooks/expense-created";
+    const payload = buildInstalledPayload({
+      webhooks: [{ path: baseUrl + path, webhookType: "ADDON", authToken: token }],
+    });
+    const install = (body: unknown) =>
+      addon.handle(createTestLifecycleRequest(token, body, { path: "/lifecycle/installed" }));
+    const deliver = () =>
+      addon.handle(
+        createTestWebhookRequest(token, "EXPENSE_CREATED", { id: "expense-1" }, { path }),
+      );
+    expect((await install(payload)).status).toBe(204);
+    expect(await store.load(claims.workspaceId, claims.addonId)).toMatchObject({
+      backendUrl: claims.backendUrl,
+      installedAt: expect.any(Number),
+    });
+    expect((await deliver()).status).toBe(204);
+    expect((await install({ ...payload, webhooks: [] })).status).toBe(204);
+    expect((await deliver()).status).toBe(401);
+    expect((await install(payload)).status).toBe(204);
+    const deleted = createTestLifecycleRequest(
+      token,
+      { workspaceId: claims.workspaceId, addonId: claims.addonId, asUser: payload.asUser },
+      { path: "/lifecycle/deleted" },
     );
-
-    expect(source).toContain("withClockifyVerifiedComponentRequest");
-    expect(source).toContain("withClockifyInstalledLifecycleRequest");
-    expect(source).toContain("withClockifyVerifiedWebhookRequest");
-    expect(source).not.toContain("function isInstalledPayload");
-    expect(source).not.toContain("function installationPayloadMatchesClaims");
-    expect(source).not.toContain("as VerifiedInstallationClaims");
+    expect((await addon.handle(deleted)).status).toBe(204);
+    expect(await store.load(claims.workspaceId, claims.addonId)).toBeNull();
+    expect((await deliver()).status).toBe(401);
+    expect(onExpenseCreated).toHaveBeenCalledTimes(1);
   });
 });

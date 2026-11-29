@@ -199,7 +199,7 @@ For a plain Fetch handler, return `handleFetchRequest(addon, request)` from `fet
 
 ### Cloudflare Workers support
 
-Cloudflare Workers is a tested runtime: the `workers-compat/` CI gate runs the published package
+Cloudflare Workers is a tested runtime: the `workers-compat/` CI gate runs the locally built SDK
 shape inside workerd on every push, covering the Fetch adapter, manifest serving, and RS256
 signature verification. The SDK uses only Web APIs on this path (Fetch, WebCrypto through `jose`),
 so **no `nodejs_compat` compatibility flag is required**. The Node and Express adapters live on
@@ -265,13 +265,13 @@ Clockify credentials.
 
 ## Schema versions
 
-1.2–1.4 are ported from the Clockify add-on Java SDK; 1.5 and 1.6 are taken from the live schema
-endpoint (`GET https://developer.clockify.me/api/addons/manifest-schema?version=1.6`, also served
-identically from `api.clockify.me`). Schema 1.6 is additive over 1.5 — one new webhook event and one
-new component type, no changed or removed fields. The copies vendored under
-`schemas/clockify-manifests/` are structurally identical to those sources, and the generated
-builders are reproducible from them. Run `npm run verify:schema-live` manually when you want to
-compare the vendored schemas against Clockify's live endpoint.
+The SDK supports six manifest schemas from 1.2 through 1.6. Versions 1.2–1.4 and 1.5.1
+come from Java SDK resources. Versions 1.5 and 1.6 come from the Clockify schema endpoint.
+`ClockifyManifest.v1_5_1Builder()` emits the exact patch version and `generated.v1_5_1`
+exposes its types and enums, including the webhook event `TIME_OFF_REQUEST_STARTED`.
+Version 1.6 adds the component location `timeentries.action.uiblocks`. The unversioned
+`ClockifyManifest.builder()` still builds 1.5. Run `npm run verify:schema-live` to compare
+every version in the provenance inventory with the live endpoint.
 
 The packaged tarball intentionally exposes the vendored schema JSON files. ESM consumers can
 import a schema or the provenance file directly:

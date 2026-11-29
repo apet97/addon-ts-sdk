@@ -27,7 +27,6 @@ function readManifest(root, directory) {
   };
 }
 
-/** Read the two independently published workspace package versions. */
 export function readReleasePackages(root = defaultRoot) {
   return [
     readManifest(root, "addon-sdk"),
@@ -35,7 +34,6 @@ export function readReleasePackages(root = defaultRoot) {
   ];
 }
 
-/** Resolve the npm registry used by npm itself, falling back to the public registry. */
 export function configuredRegistry(environment = process.env) {
   const configured =
     environment.npm_config_registry ??
@@ -55,18 +53,19 @@ function packageEndpoint(registry, packageName) {
 async function readRegistryVersions(releasePackage, options) {
   const registry = options.registry ?? configuredRegistry();
   const fetchImplementation = options.fetchImplementation ?? fetch;
-  const signal =
-    options.signal ?? AbortSignal.timeout(options.timeoutMs ?? 10_000);
+  const timeout = AbortSignal.timeout(options.timeoutMs ?? 10_000);
+  const signal = options.signal
+    ? AbortSignal.any([options.signal, timeout])
+    : timeout;
   const endpoint = packageEndpoint(registry, releasePackage.name);
   const response = await fetchImplementation(endpoint, {
     headers: { accept: "application/json" },
     signal,
   });
 
-  if (response.status === 404) {
-    return null;
-  }
   if (!response.ok) {
+    await response.body?.cancel().catch(() => {});
+    if (response.status === 404) return null;
     throw new Error(
       `Registry lookup failed for ${releasePackage.name}: HTTP ${response.status}`,
     );
@@ -126,7 +125,6 @@ function missingVersionsError(missing) {
   );
 }
 
-/** Fail when any exact workspace version already exists in the configured registry. */
 export async function assertVersionsUnpublished(packages, options = {}) {
   const results = await inspectExactVersions(packages, options);
   const conflicts = results.filter((result) => result.published);
@@ -140,7 +138,6 @@ export async function assertVersionsUnpublished(packages, options = {}) {
   return results;
 }
 
-/** Fail when any exact workspace version is absent from the configured registry. */
 export async function assertVersionsPublished(packages, options = {}) {
   const results = await inspectExactVersions(packages, options);
   const missing = results.filter((result) => !result.published);
@@ -150,7 +147,6 @@ export async function assertVersionsPublished(packages, options = {}) {
   return results;
 }
 
-/** Wait briefly for exact package versions to become visible after publication. */
 export async function waitForVersionsPublished(packages, options = {}) {
   const maxAttempts = options.maxAttempts ?? 7;
   const retryDelayMs = options.retryDelayMs ?? 5_000;

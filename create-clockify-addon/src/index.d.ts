@@ -1,14 +1,19 @@
 export type ClockifyAddonRuntime = "node" | "worker";
 export type ClockifyAddonFeatureSet = "all" | "minimal";
 
-export interface ScaffoldClockifyAddonOptions {
+export interface CreateClockifyAddonOptions {
   readonly directory: string;
   readonly runtime: ClockifyAddonRuntime;
   readonly features: ClockifyAddonFeatureSet;
   readonly sdkSpec?: string;
+  readonly schemaVersion?: "1.5" | "1.5.1" | "1.6";
+  readonly key?: string;
+  readonly name?: string;
+  readonly plan?: "FREE" | "BASIC" | "STANDARD" | "PRO" | "ENTERPRISE";
 }
 
-/** Creates a Clockify add-on project without overwriting existing files. */
+export type ScaffoldClockifyAddonOptions = CreateClockifyAddonOptions;
+
 export function scaffoldClockifyAddon(
-  options: ScaffoldClockifyAddonOptions,
+  options: CreateClockifyAddonOptions,
 ): Promise<string>;

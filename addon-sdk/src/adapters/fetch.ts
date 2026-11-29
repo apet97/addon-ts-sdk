@@ -1,6 +1,7 @@
+import { InvalidRequestTargetError, parseHttpRequestTarget } from "./request-target";
 import { Addon, AddonErrorReporter, reportAddonError } from "../shared/addon";
 import { AddonRequest } from "../shared/request";
-import { AddonResponse, isJsonBody } from "../shared/response";
+import { AddonResponse, encodeAddonResponseBody } from "../shared/response";
 import {
   BodyLimitOptions,
   PayloadTooLargeError,
@@ -9,31 +10,27 @@ import {
 } from "./body-limit";
 
 async function readFetchBody(request: Request, maxBodyBytes: number): Promise<Uint8Array> {
-  // request.body is read exactly once here and never read again from the
-  // original request, so cloning it first would only duplicate the stream.
   if (!request.body) return new Uint8Array();
 
   const reader = request.body.getReader();
   const chunks: Uint8Array[] = [];
   let total = 0;
 
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    if (!value) continue;
-    total += value.byteLength;
-    if (total > maxBodyBytes) {
-      // A host-provided stream may throw synchronously from cancel(). The
-      // size violation must remain the reported error regardless of whether
-      // cleanup succeeds.
-      try {
-        void Promise.resolve(reader.cancel()).catch(() => undefined);
-      } catch {
-        // Best-effort stream cleanup must not replace PayloadTooLargeError.
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value?.byteLength) continue;
+      total += value.byteLength;
+      if (total > maxBodyBytes) {
+        const cancel = async () => reader.cancel();
+        void cancel().catch(() => undefined);
+        throw new PayloadTooLargeError(maxBodyBytes);
       }
-      throw new PayloadTooLargeError(maxBodyBytes);
+      chunks.push(value);
     }
-    chunks.push(value);
+  } finally {
+    reader.releaseLock();
   }
 
   const body = new Uint8Array(total);
@@ -57,21 +54,20 @@ export async function handleFetchRequest(
   const maxBodyBytes = resolveMaxBodyBytes(options);
 
   try {
-    const url = new URL(request.url);
+    const rawTarget = /^[a-z][a-z\d+.-]*:\/\/[^/?#\\]+([\s\S]*)$/i.exec(request.url)?.[1];
+    if (rawTarget === undefined) throw new InvalidRequestTargetError("");
+    const url = parseHttpRequestTarget(
+      rawTarget.startsWith("?") ? "/" + rawTarget : rawTarget || "/",
+    );
 
     let rawBody: Uint8Array | undefined = undefined;
     let body: unknown = undefined;
 
     try {
       const contentLength = request.headers.get("content-length");
-      // The Fetch Headers object folds a client-repeated header into one
-      // comma-joined string (e.g. two "Content-Length: 10" lines become
-      // "10, 10") instead of exposing the duplicate as a list. Node's raw
-      // headers preserve duplicates and are rejected explicitly in
-      // node-http.ts; reject the folded form here too instead of relying on
-      // parseContentLength's regex to reject it implicitly.
+
       if (contentLength !== null && contentLength.includes(",")) {
-        return new Response("Bad Request", { status: 400 });
+        return new Response(request.method === "HEAD" ? null : "Bad Request", { status: 400 });
       }
       if ((parseContentLength(contentLength) ?? 0) > maxBodyBytes) {
         throw new PayloadTooLargeError(maxBodyBytes);
@@ -90,12 +86,14 @@ export async function handleFetchRequest(
       }
     } catch (e) {
       if (e instanceof PayloadTooLargeError) {
-        return new Response("Payload Too Large", { status: 413 });
+        return new Response(request.method === "HEAD" ? null : "Payload Too Large", {
+          status: 413,
+        });
       }
-      return new Response("Bad Request", { status: 400 });
+      return new Response(request.method === "HEAD" ? null : "Bad Request", { status: 400 });
     }
 
-    const headers: Record<string, string> = {};
+    const headers: Record<string, string> = Object.create(null);
     request.headers.forEach((value, key) => {
       headers[key] = value;
     });
@@ -124,26 +122,21 @@ export async function handleFetchRequest(
       }
     }
 
-    let responseBody: any = null;
-    if (response.body !== undefined && response.body !== null) {
-      if (isJsonBody(response.body)) {
-        if (!responseHeaders.has("content-type")) {
-          responseHeaders.set("content-type", "application/json");
-        }
-        responseBody = JSON.stringify(response.body);
-      } else {
-        responseBody = response.body as any;
-      }
-    }
-
-    return new Response(responseBody, {
+    const encoded = encodeAddonResponseBody(response, request.method);
+    if (encoded.json && !responseHeaders.has("content-type"))
+      responseHeaders.set("content-type", "application/json");
+    return new Response(encoded.body as BodyInit | null, {
       status: response.status || 200,
       headers: responseHeaders,
     });
   } catch (e) {
+    if (e instanceof InvalidRequestTargetError)
+      return new Response(request.method === "HEAD" ? null : "Bad Request", { status: 400 });
     reportAddonError(options.onError, e, {
       source: "fetch-adapter",
     });
-    return new Response("Internal Server Error", { status: 500 });
+    return new Response(request.method === "HEAD" ? null : "Internal Server Error", {
+      status: 500,
+    });
   }
 }

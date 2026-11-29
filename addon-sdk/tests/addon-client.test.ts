@@ -237,9 +237,6 @@ describe("ClockifyAddonClient", () => {
       });
 
       if (segment === "%252e") {
-        // Decodes once to the literal text "%2e", not a dot segment — a
-        // single decode never resolves it to traversal, so it is accepted
-        // and encoded opaquely, matching the caller's literal intent.
         await expect(client.request([segment])).resolves.toBeInstanceOf(Response);
         return;
       }
@@ -253,9 +250,6 @@ describe("ClockifyAddonClient", () => {
   );
 
   it("still safely encodes a segment containing literal path-separator-like characters", async () => {
-    // encodeURIComponent keeps embedded '/', '?', '#' confined to one opaque
-    // path segment; only a segment that resolves to a bare dot or dot-dot is
-    // rejected as traversal.
     const fetch = vi
       .fn<typeof globalThis.fetch>()
       .mockResolvedValue(new Response("ok", { status: 200 }));
@@ -447,10 +441,6 @@ describe("ClockifyAddonClient", () => {
   });
 
   it("propagates a rejecting retry delay exactly once", async () => {
-    // sleepOrAbort races sleep(ms) against the signal aborting; this covers
-    // the branch where sleep() itself rejects (not the signal), which must
-    // still surface as the retry's rejection and still remove its abort
-    // listener instead of leaking it.
     const fetch = vi
       .fn<typeof globalThis.fetch>()
       .mockResolvedValueOnce(new Response("busy", { status: 429 }));
@@ -855,33 +845,29 @@ describe("ClockifyAddonClient", () => {
       .mockResolvedValueOnce(
         new Response("busy", { status: 429, headers: { "retry-after": "30" } }),
       );
-    let sleepStarted = false;
+    let notifySleepStarted!: () => void;
+    const sleepStarted = new Promise<void>((resolve) => {
+      notifySleepStarted = resolve;
+    });
     const client = new ClockifyAddonClient({
       token: "token",
       backendUrl: "https://api.example/api",
       fetch,
       signal: controller.signal,
-      sleep: (ms) => {
-        sleepStarted = true;
-        return new Promise((resolve) => setTimeout(resolve, ms));
+      sleep: () => {
+        notifySleepStarted();
+        return new Promise(() => {});
       },
     });
 
     const pending = client.request(["v1"]);
-    // Let the fetch resolve, the body cancel, and the retry-delay sleep begin
-    // (all microtask-driven) before the caller aborts.
-    await new Promise((resolve) => setTimeout(resolve, 0));
-    expect(sleepStarted).toBe(true);
+    await sleepStarted;
     controller.abort(new Error("caller stopped during backoff"));
 
     await expect(pending).rejects.toThrow("caller stopped during backoff");
   });
 
   it("re-checks the caller's abort flag immediately after registering the internal abort listener", async () => {
-    // Simulates the signal aborting in the narrow synchronous gap between
-    // send()'s pre-loop check and its addEventListener call: without the
-    // re-check this fix adds, the internal AbortController would never be
-    // told to abort, and the fetch below would hang until the test times out.
     let listenerAdded = false;
     const reason = new Error("aborted while registering the listener");
     const fakeSignal = {
@@ -899,7 +885,6 @@ describe("ClockifyAddonClient", () => {
       (_input, init) =>
         new Promise((_resolve, reject) => {
           if (init?.signal?.aborted) reject(init.signal.reason);
-          // Otherwise never resolves — only the pre-fetch abort check saves this test.
         }),
     );
     const client = new ClockifyAddonClient({
@@ -962,7 +947,7 @@ describe("ClockifyAddonClient", () => {
     expect(delays).toEqual([30_000]);
   });
 
-  it("falls back to exponential backoff for a Retry-After HTTP-date already in the past", async () => {
+  it("retries immediately for a Retry-After HTTP-date already in the past", async () => {
     const fetch = vi
       .fn<typeof globalThis.fetch>()
       .mockResolvedValueOnce(
@@ -984,7 +969,7 @@ describe("ClockifyAddonClient", () => {
 
     await client.getSettings("w1");
 
-    expect(delays).toEqual([100]);
+    expect(delays).toEqual([0]);
   });
 
   it("does not retry a 429 whose request body is a non-replayable stream", async () => {
@@ -1078,5 +1063,278 @@ describe("ClockifyAddonClient", () => {
     const sentHeaders = new Headers(fetch.mock.calls[0][1]?.headers);
     expect(sentHeaders.has("authorization")).toBe(false);
     expect(sentHeaders.get("x-addon-token")).toBe("installation-token");
+  });
+
+  it("constructs from the verified installation backend and reports missing fields", async () => {
+    const record = {
+      workspaceId: "workspace",
+      addonId: "addon",
+      addonUserId: "addon-user",
+      asUser: "owner",
+      installedAt: 1,
+      authToken: "installation",
+      apiUrl: "https://entity.example/api",
+      backendUrl: "https://market.example/api",
+    };
+    const fetch = vi.fn<typeof globalThis.fetch>(async () => Response.json({ tabs: [] }));
+    const client = ClockifyAddonClient.fromInstallation(record, { fetch });
+    expect((await client.getSettings(record.workspaceId)).tabs).toEqual([]);
+    const [url, init] = fetch.mock.calls[0];
+    expect(String(url)).toBe("https://market.example/api/addon/workspaces/workspace/settings");
+    expect(new Headers(init?.headers).get("x-addon-token")).toBe("installation");
+    expect(() =>
+      ClockifyAddonClient.fromInstallation({ ...record, backendUrl: undefined }),
+    ).toThrow(/backendUrl.*INSTALLED/);
+    for (const field of ["workspaceId", "addonId", "authToken"]) {
+      expect(() => ClockifyAddonClient.fromInstallation({ ...record, [field]: " " })).toThrow(
+        field,
+      );
+    }
+  });
+
+  it("accepts empty settings updates and preserves stream errors separately from JSON syntax errors", async () => {
+    const reason = new TypeError("read interrupted");
+    const fetch = vi
+      .fn<typeof globalThis.fetch>()
+      .mockResolvedValueOnce(new Response(null, { status: 204 }))
+      .mockResolvedValueOnce(new Response(""))
+      .mockResolvedValueOnce(new Response(" "))
+      .mockResolvedValueOnce(
+        new Response(
+          new ReadableStream({
+            start(controller) {
+              controller.error(reason);
+            },
+          }),
+        ),
+      );
+    const client = new ClockifyAddonClient({
+      token: "fixture",
+      backendUrl: "https://example.invalid",
+      fetch,
+    });
+    await expect(client.updateSettings("w", [])).resolves.toBeUndefined();
+    await expect(client.updateSettings("w", [])).resolves.toBeUndefined();
+    await expect(client.updateSettings("w", [])).rejects.toMatchObject({
+      cause: expect.any(SyntaxError),
+    });
+    await expect(client.updateSettings("w", [])).rejects.toBe(reason);
+  });
+
+  it("sends a JSON content type on token exchange and rejects a blank token", async () => {
+    const fetch = vi.fn<typeof globalThis.fetch>(async () => new Response("  "));
+    const client = new ClockifyAddonClient({
+      token: "fixture",
+      backendUrl: "https://example.invalid",
+      fetch,
+    });
+    await expect(client.exchangeUserToken("u")).rejects.toThrow(/empty user token/);
+    expect(new Headers(fetch.mock.calls[0][1]?.headers).get("content-type")).toBe(
+      "application/json",
+    );
+  });
+
+  it.each(["timeout", "abort"])(
+    "cancels a stalled PATCH response reader on %s even when the transport ignores the signal",
+    async (stop) => {
+      vi.useFakeTimers();
+      try {
+        let signalStarted!: () => void;
+        const reading = new Promise<void>((resolve) => {
+          signalStarted = resolve;
+        });
+        const cancel = vi.fn(() => new Promise<void>(() => {}));
+        const fetch = vi.fn<typeof globalThis.fetch>(
+          async () =>
+            new Response(new ReadableStream({ pull: signalStarted, cancel }, { highWaterMark: 0 })),
+        );
+        const controller = new AbortController();
+        const client = new ClockifyAddonClient({
+          token: "fixture",
+          backendUrl: "https://example.invalid",
+          fetch,
+          signal: controller.signal,
+          timeoutMs: 10,
+        });
+        const pending = client.updateSettings("w", []);
+        await reading;
+        const error = new Error("caller stopped");
+        if (stop === "abort") {
+          controller.abort(error);
+          await expect(pending).rejects.toBe(error);
+        } else {
+          vi.advanceTimersByTime(10);
+          await expect(pending).rejects.toThrow(/timed out/);
+        }
+        expect(fetch).toHaveBeenCalledTimes(1);
+        expect(cancel).toHaveBeenCalledTimes(1);
+        expect(vi.getTimerCount()).toBe(0);
+      } finally {
+        vi.useRealTimers();
+      }
+    },
+  );
+
+  it("truncates an oversized error body and immediately cancels its stream", async () => {
+    const cancel = vi.fn(() => new Promise<void>(() => {}));
+    const response = new Response(
+      new ReadableStream({
+        start(controller) {
+          controller.enqueue(new TextEncoder().encode("x".repeat(9000)));
+        },
+        cancel,
+      }),
+      { status: 400 },
+    );
+    const client = new ClockifyAddonClient({
+      token: "fixture",
+      backendUrl: "https://example.invalid",
+      fetch: async () => response,
+    });
+    await expect(client.request(["item"])).rejects.toMatchObject({
+      status: 400,
+      responseBody: "x".repeat(8192) + "… [truncated]",
+    });
+    expect(cancel).toHaveBeenCalledOnce();
+  });
+
+  it("cancels a late response after a caller abort", async () => {
+    let respond!: (response: Response) => void;
+    const fetch = vi.fn<typeof globalThis.fetch>(
+      () =>
+        new Promise((resolve) => {
+          respond = resolve;
+        }),
+    );
+    const controller = new AbortController();
+    const client = new ClockifyAddonClient({
+      token: "fixture",
+      backendUrl: "https://example.invalid",
+      fetch,
+    });
+    const pending = client.request(["item"], { signal: controller.signal });
+    const reason = new Error("stop");
+    controller.abort(reason);
+    await expect(pending).rejects.toBe(reason);
+    let notify!: () => void;
+    const cancelled = new Promise<void>((resolve) => {
+      notify = resolve;
+    });
+    respond(new Response(new ReadableStream({ cancel: notify })));
+    await cancelled;
+    expect(fetch).toHaveBeenCalledOnce();
+  });
+
+  it("discards headers delivered by the timeout event and retries the safe request", async () => {
+    vi.useFakeTimers();
+    try {
+      const cancel = vi.fn();
+      const fetch = vi
+        .fn<typeof globalThis.fetch>()
+        .mockImplementationOnce(
+          (_url, init) =>
+            new Promise((resolve) => {
+              init!.signal!.addEventListener("abort", () =>
+                resolve(new Response(new ReadableStream({ cancel }))),
+              );
+            }),
+        )
+        .mockResolvedValueOnce(Response.json({ tabs: [] }));
+      const client = new ClockifyAddonClient({
+        token: "fixture",
+        backendUrl: "https://example.invalid",
+        fetch,
+        timeoutMs: 10,
+        sleep: async () => {},
+      });
+      const pending = client.getSettings("w");
+      vi.advanceTimersByTime(10);
+      expect(await pending).toEqual({ tabs: [] });
+      expect(cancel).toHaveBeenCalledOnce();
+      expect(fetch).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("clears the default backoff timer when the caller aborts", async () => {
+    vi.useFakeTimers();
+    try {
+      const controller = new AbortController();
+      let notify!: () => void;
+      const backingOff = new Promise<void>((resolve) => {
+        notify = resolve;
+      });
+      const client = new ClockifyAddonClient({
+        token: "fixture",
+        backendUrl: "https://example.invalid",
+        fetch: async () => new Response(null, { status: 429, headers: { "retry-after": "30" } }),
+        onRetry: notify,
+        signal: controller.signal,
+      });
+      const pending = client.request(["item"]);
+      await backingOff;
+      expect(vi.getTimerCount()).toBe(1);
+      controller.abort();
+      expect(vi.getTimerCount()).toBe(0);
+      await expect(pending).rejects.toBe(controller.signal.reason);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("preserves DataView byte offsets and lengths across confirmed 429 replays", async () => {
+    const bytes = new Uint8Array([10, 20, 30, 40]);
+    const body = new DataView(bytes.buffer, 1, 2);
+    const received: number[][] = [];
+    const fetch = vi.fn<typeof globalThis.fetch>(async (_url, init) => {
+      received.push([...new Uint8Array(await new Response(init?.body).arrayBuffer())]);
+      return new Response(null, { status: received.length === 1 ? 429 : 200 });
+    });
+    const client = new ClockifyAddonClient({
+      token: "fixture",
+      backendUrl: "https://example.invalid",
+      fetch,
+      sleep: async () => {
+        bytes.fill(0);
+      },
+    });
+    await client.request(["item"], { method: "POST", body });
+    expect(received).toEqual([
+      [20, 30],
+      [20, 30],
+    ]);
+  });
+
+  it.each(["1.5", "-1", "+1", "1e3", "0x10"])(
+    "ignores malformed Retry-After delay %s",
+    async (value) => {
+      const fetch = vi
+        .fn<typeof globalThis.fetch>()
+        .mockResolvedValueOnce(
+          new Response(null, { status: 429, headers: { "retry-after": value } }),
+        )
+        .mockResolvedValueOnce(new Response(null));
+      const sleep = vi.fn(async () => {});
+      const client = new ClockifyAddonClient({
+        token: "fixture",
+        backendUrl: "https://example.invalid",
+        fetch,
+        sleep,
+      });
+      await client.request(["item"]);
+      expect(sleep).toHaveBeenCalledWith(100);
+    },
+  );
+
+  it("rejects attempts above the safe integer range", () => {
+    expect(
+      () =>
+        new ClockifyAddonClient({
+          token: "fixture",
+          backendUrl: "https://example.invalid",
+          maxAttempts: Number.MAX_SAFE_INTEGER + 1,
+        }),
+    ).toThrow(/maxAttempts/);
   });
 });

@@ -1,10 +1,5 @@
-// Smoke-tests the BUILT package (dist/), not the TypeScript sources.
-//
-// Regression guard for the "ESM build emits CommonJS mislabeled as ESM" bug: every existing test
-// runs against src/ via vitest, so a broken dist/ shipped green. This imports the emitted ESM and
-// CJS entry points the way a consumer does, asserts the public API resolves, and boots the README
-// quick-start server end-to-end. Run after `npm run build`; wired into `prepack`.
-import { createRequire } from "node:module";
+import { moduleSpecifiers } from "../../scripts/javascript-runtime-inspection.mjs";
+import { createRequire, isBuiltin } from "node:module";
 import { fileURLToPath } from "node:url";
 import * as path from "node:path";
 import { readFileSync } from "node:fs";
@@ -14,8 +9,7 @@ const dist = path.join(here, "..", "dist");
 const require = createRequire(import.meta.url);
 
 const fail = (msg) => {
-  console.error("verify:dist FAILED — " + msg);
-  process.exit(1);
+  throw new Error("verify:dist FAILED — " + msg);
 };
 const expectFn = (label, v) => {
   if (typeof v !== "function") fail(`${label} is not a function (got ${typeof v})`);
@@ -24,26 +18,23 @@ const expectObj = (label, v) => {
   if (v === null || typeof v !== "object") fail(`${label} is not an object (got ${typeof v})`);
 };
 
-// --- 0. The portable root entry's transitive graph must never import node:*. ---
-// Walks only relative specifiers from dist/esm/index.js; a node:* import
-// anywhere in that closure would mean a Worker/browser consumer of the bare
-// package import silently pulls in a Node-only module. `client` and `testing`
-// are deprecated re-exports from the root (src/index.ts), but the walk keeps
-// covering them for as long as they stay reachable from index.js — so a
-// future node:* import inside either one remains visible here rather than
-// only in a package.json comment.
 function assertNoNodeImportsInPortableGraph() {
-  const entry = path.join(dist, "esm", "index.js");
   const visited = new Set();
-  const stack = [entry];
+  const stack = [
+    "index.js",
+    "clockify/index.js",
+    "client/index.js",
+    "testing/index.js",
+    "ui/index.js",
+    "adapters/fetch.js",
+  ].map((entry) => path.join(dist, "esm", entry));
   while (stack.length > 0) {
     const file = stack.pop();
     if (visited.has(file)) continue;
     visited.add(file);
     const source = readFileSync(file, "utf8");
-    for (const match of source.matchAll(/from\s+["']([^"']+)["']/g)) {
-      const specifier = match[1];
-      if (specifier.startsWith("node:")) {
+    for (const { value: specifier } of moduleSpecifiers(source)) {
+      if (specifier.startsWith("node:") || isBuiltin(specifier)) {
         fail(`portable entry graph imports '${specifier}' via ${path.relative(dist, file)}`);
       }
       if (specifier.startsWith(".")) {
@@ -54,7 +45,6 @@ function assertNoNodeImportsInPortableGraph() {
 }
 assertNoNodeImportsInPortableGraph();
 
-// --- 1. The emitted ESM entry must expose the public API as real named exports. ---
 const esm = await import(path.join(dist, "esm", "index.js")).catch((e) =>
   fail("ESM import threw: " + e.message),
 );
@@ -90,19 +80,16 @@ expectFn("esm /adapters createNodeHttpAddonServer", esmAdapters.createNodeHttpAd
 expectFn("esm /client ClockifyAddonClient", esmClient.ClockifyAddonClient);
 expectFn("esm /ui createClockifyBridge", esmUi.createClockifyBridge);
 
-// All four subpath entry points (".", "./clockify", "./adapters", "./testing") must load as ESM.
 const esmClockify = await import(path.join(dist, "esm", "clockify", "index.js")).catch((e) =>
   fail("ESM /clockify import threw: " + e.message),
 );
-const esmTesting = await import(path.join(dist, "esm", "testing", "index.js")).catch((e) =>
-  fail("ESM /testing import threw: " + e.message),
-);
+const esmTesting = await import("@apet97/clockify-addon-sdk/testing");
+const { generateTestKeys, signTestToken } = esmTesting;
 expectFn("esm /clockify ClockifyAddon", esmClockify.ClockifyAddon);
 expectFn("esm /clockify createClockifyTextSetting", esmClockify.createClockifyTextSetting);
 expectFn("esm /testing generateTestKeys", esmTesting.generateTestKeys);
 expectFn("esm root testing.signTestToken", esm.testing && esm.testing.signTestToken);
 
-// --- 2. The emitted CJS entry must expose the same API via require(). ---
 const cjs = require(path.join(dist, "cjs", "index.js"));
 const cjsAdapters = require(path.join(dist, "cjs", "adapters", "index.js"));
 const cjsClockify = require(path.join(dist, "cjs", "clockify", "index.js"));
@@ -130,35 +117,50 @@ expectFn("cjs /testing generateTestKeys", cjsTesting.generateTestKeys);
 expectFn("cjs /client ClockifyAddonClient", cjsClient.ClockifyAddonClient);
 expectFn("cjs /ui createClockifyBridge", cjsUi.createClockifyBridge);
 
-// --- 3. The README quick-start must actually boot and serve /manifest (from the ESM build). ---
-const { ClockifyAddon, ClockifyManifest, ClockifyComponent, ClockifyScope } = esm;
-const { createNodeHttpAddonServer } = esmAdapters;
+const {
+  ClockifyAddon,
+  ClockifyManifest,
+  ClockifyComponent,
+  createClockifySignatureParser,
+  verifyClockifyComponentRequest,
+  isClockifyAdminRole,
+} = esm;
+const keys = await generateTestKeys();
+const parser = createClockifySignatureParser("my-clockify-addon", { publicKey: keys.publicKey });
+const { createNodeHttpAddonServer } = await import("@apet97/clockify-addon-sdk/adapters/node");
 
-const manifest = ClockifyManifest.v1_4Builder()
+const manifest = ClockifyManifest.v1_5Builder()
   .key("my-clockify-addon")
   .name("My Add-on")
   .baseUrl("https://example.com/addon")
   .requireBasicPlan()
-  .scopes([ClockifyScope.PROJECT_READ, ClockifyScope.PROJECT_WRITE])
   .build();
 
 const addon = new ClockifyAddon(manifest);
 addon.registerComponent(
-  ClockifyComponent.v1_4Builder()
+  ClockifyComponent.v1_5Builder()
     .activityTab()
     .allowAdmins()
     .path("/component")
     .label("Activity Tab")
     .build(),
-  async () => ({
-    status: 200,
-    headers: { "content-type": "text/html" },
-    body: "<html><body>Hello Clockify!</body></html>",
-  }),
+  async (request) => {
+    const verification = await verifyClockifyComponentRequest(parser, request);
+    if (!verification.ok) return { status: 401, body: "Unauthorized" };
+    if (!isClockifyAdminRole(verification.claims.workspaceRole))
+      return { status: 403, body: "Admins only" };
+    return {
+      status: 200,
+      headers: { "content-type": "text/html" },
+      body: "<html><body>Hello Clockify!</body></html>",
+    };
+  },
 );
 
 const server = createNodeHttpAddonServer(addon);
-const port = await new Promise((resolve) => server.listen(0, () => resolve(server.address().port)));
+const port = await new Promise((resolve, reject) =>
+  server.once("error", reject).listen(0, "127.0.0.1", () => resolve(server.address().port)),
+);
 try {
   const res = await fetch(`http://127.0.0.1:${port}/manifest`);
   if (res.status !== 200) fail(`GET /manifest returned ${res.status}`);
@@ -166,17 +168,35 @@ try {
     fail("GET /manifest content-type not application/json");
   const body = await res.json();
   if (body.key !== "my-clockify-addon") fail(`served wrong manifest (key=${body.key})`);
-  if (body.schemaVersion !== "1.4") fail(`served wrong schemaVersion (${body.schemaVersion})`);
+  if (body.schemaVersion !== "1.5") fail(`served wrong schemaVersion (${body.schemaVersion})`);
 
-  const comp = await fetch(`http://127.0.0.1:${port}/component`);
-  if (comp.status !== 200) fail(`GET /component returned ${comp.status}`);
+  for (const [workspaceRole, expected] of [
+    [undefined, 401],
+    ["USER", 403],
+    ["OWNER", 200],
+  ]) {
+    const url = new URL(`http://127.0.0.1:${port}/component`);
+    if (workspaceRole) {
+      url.searchParams.set(
+        "auth_token",
+        await signTestToken(keys.privateKey, manifest.key, { workspaceRole }),
+      );
+    }
+    const component = await fetch(url);
+    await component.body?.cancel();
+    if (component.status !== expected)
+      fail(
+        `Component (${workspaceRole ?? "unsigned"}) returned ${component.status}, expected ${expected}`,
+      );
+  }
 
   const miss = await fetch(`http://127.0.0.1:${port}/nope`);
+  await miss.body?.cancel();
   if (miss.status !== 404) fail(`GET /nope returned ${miss.status}, expected 404`);
 } finally {
   await new Promise((resolve) => server.close(resolve));
 }
 
 console.log(
-  "verify:dist OK — ESM + CJS exports resolve and the README quick-start serves /manifest.",
+  "verify:dist OK — ESM + CJS exports resolve and the README quick-start checks manifest, authentication, and admin access.",
 );

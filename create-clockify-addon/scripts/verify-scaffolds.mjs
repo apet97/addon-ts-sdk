@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
+import { randomUUID } from "node:crypto";
+import { createRequire } from "node:module";
 import {
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -12,24 +15,28 @@ import {
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { inspectRuntimeJavaScript } from "../../scripts/javascript-runtime-inspection.mjs";
 import {
   createChildClosePromise,
-  parseWorkerManifest,
+  waitForScaffoldManifest,
   terminateChildProcessTree,
 } from "./scaffold-runtime-helpers.mjs";
 import { WRANGLER_COMPATIBILITY_DATE } from "../src/wrangler-date.mjs";
 
 const root = fileURLToPath(new URL("../..", import.meta.url));
-const tsxCli = fileURLToPath(import.meta.resolve("tsx/cli"));
+const tsxLoader = import.meta.resolve("tsx");
 const temp = mkdtempSync(join(tmpdir(), "clockify-addon-scaffolds-"));
 const variants = [
   { name: "node-minimal", runtime: "node", features: "minimal" },
   { name: "node-all", runtime: "node", features: "all" },
   { name: "worker-minimal", runtime: "worker", features: "minimal" },
-  { name: "worker-all", runtime: "worker", features: "all" },
+  {
+    name: "worker-all",
+    directory: "team_tools",
+    runtime: "worker",
+    features: "all",
+  },
 ];
 
 function packWorkspace(workspace) {
@@ -99,7 +106,7 @@ try {
     server.close((error) => (error ? reject(error) : resolve()));
   });
 }`
-      : `const { default: worker } = await import("./src/index.ts");
+      : `const { default: worker, createWorker } = await import("./src/index.ts");
 assert.equal(typeof worker.fetch, "function");
 assert.throws(
   () => worker.fetch(new Request("https://request.example/manifest"), {}),
@@ -107,7 +114,17 @@ assert.throws(
 );
 await verifyResponses((path) =>
   worker.fetch(new Request(\`https://request.example\${path}\`), environment),
-);`;
+);
+let builds = 0;
+const cached = createWorker({ get signatureParser() { builds++; return undefined; } });
+for (const parent of ["https://first.example", "https://first.example", "https://second.example"]) {
+  const response = await cached.fetch(new Request("https://request.example/manifest"), {
+    ...environment, CLOCKIFY_PARENT_ORIGIN: parent,
+  });
+  assert.equal(response.status, 200);
+  await response.arrayBuffer();
+}
+assert.equal(builds, 2);`;
 
   return `import assert from "node:assert/strict";
 import { once } from "node:events";
@@ -137,6 +154,13 @@ async function verifyResponses(request) {
   assert.equal(componentResponse.status, 401);
 }
 
+${
+  features === "all"
+    ? `const { verifySignedScaffold } = await import(${JSON.stringify(new URL("./scaffold-runtime-helpers.mjs", import.meta.url).href)});
+const { createAddon } = await import("./src/addon.ts");
+await verifySignedScaffold(createAddon, environment, await import("@apet97/clockify-addon-sdk"), await import("@apet97/clockify-addon-sdk/testing"));`
+    : ""
+}
 ${runtimeProbe}
 `;
 }
@@ -166,96 +190,77 @@ function captureChildOutput(child) {
   return () => output;
 }
 
-async function waitForWorker(origin, child, readOutput, readSpawnError) {
-  const deadline = Date.now() + 30_000;
-  while (Date.now() < deadline) {
-    const spawnError = readSpawnError();
-    if (spawnError) throw spawnError;
-    if (child.exitCode !== null || child.signalCode !== null) {
-      throw new Error(
-        `Wrangler exited before becoming ready.\n${readOutput()}`,
-      );
-    }
-    try {
-      await fetch(`${origin}/manifest`, { signal: AbortSignal.timeout(1_000) });
-      return;
-    } catch {
-      await sleep(100);
-    }
-  }
-  throw new Error(
-    `Timed out waiting for Wrangler at ${origin}.\n${readOutput()}`,
-  );
-}
-
-async function verifyWorkerThroughWrangler(directory, variant) {
+async function verifyRunningScaffold(directory, variant) {
   const port = await availablePort();
   const origin = `http://127.0.0.1:${port}`;
-  const wrangler = join(
-    directory,
-    "node_modules",
-    "wrangler",
-    "bin",
-    "wrangler.js",
-  );
-  const child = spawn(
-    process.execPath,
-    [
-      wrangler,
-      "dev",
-      "src/index.ts",
-      "--ip",
-      "127.0.0.1",
-      "--port",
-      String(port),
-      "--compatibility-date",
-      WRANGLER_COMPATIBILITY_DATE,
-      "--var",
-      "PUBLIC_BASE_URL:https://generated-addon.example",
-      "--var",
-      "CLOCKIFY_PARENT_ORIGIN:https://app.clockify.me",
-      "--var",
-      "ALLOW_LOCAL_REQUEST_ORIGIN:false",
-      "--var",
-      "ALLOW_EPHEMERAL_STORAGE:false",
-    ],
-    {
-      cwd: directory,
-      detached: process.platform !== "win32",
-      env: { ...process.env, WRANGLER_SEND_METRICS: "false" },
-      stdio: ["ignore", "pipe", "pipe"],
+  const publicBaseUrl = `https://probe-${randomUUID()}.example`;
+  const environment = {
+    PUBLIC_BASE_URL: publicBaseUrl,
+    CLOCKIFY_PARENT_ORIGIN: "https://app.clockify.me",
+    ALLOW_EPHEMERAL_STORAGE: "true",
+    ALLOW_LOCAL_REQUEST_ORIGIN: "false",
+  };
+  const worker = variant.runtime === "worker";
+  const args = worker
+    ? [
+        join(directory, "node_modules/wrangler/bin/wrangler.js"),
+        "dev",
+        "--ip",
+        "127.0.0.1",
+        "--port",
+        String(port),
+        ...Object.entries(environment).flatMap(([key, value]) => [
+          "--var",
+          `${key}:${value}`,
+        ]),
+      ]
+    : ["start"];
+  const installed = createRequire(join(directory, "package.json"));
+  const { validateClockifyManifest } = installed("@apet97/clockify-addon-sdk");
+  assert.equal(existsSync(join(directory, ".env")), false);
+  const child = spawn(worker ? process.execPath : "npm", args, {
+    cwd: directory,
+    detached: process.platform !== "win32",
+    env: {
+      ...process.env,
+      ...environment,
+      PORT: String(port),
+      WRANGLER_SEND_METRICS: "false",
     },
-  );
-  const processGroupId = process.platform === "win32" ? undefined : child.pid;
+    stdio: ["ignore", "pipe", "pipe"],
+  });
   const closed = createChildClosePromise(child);
   const readOutput = captureChildOutput(child);
-  let spawnError;
-  child.once("error", (error) => {
-    spawnError = error;
-  });
-
-  const request = async (path, expectedStatus) => {
-    const response = await fetch(`${origin}${path}`, {
-      signal: AbortSignal.timeout(5_000),
+  const startup = new AbortController();
+  child.once("error", (error) => startup.abort(error));
+  const processGroupId = process.platform === "win32" ? undefined : child.pid;
+  try {
+    await waitForScaffoldManifest(origin, {
+      signal: startup.signal,
+      child,
+      readOutput,
+      variant,
+      publicBaseUrl,
+      validateClockifyManifest,
     });
-    const body = await response.text();
-    if (response.status !== expectedStatus) {
-      throw new Error(
-        `${variant.name} ${path}: expected HTTP ${expectedStatus}, received ${response.status}.\n` +
-          `Body: ${body}\nWrangler output:\n${readOutput()}`,
+    const routes = [
+      ["/missing", 404],
+      ["/component", 401],
+    ];
+    if (!worker) routes.push(["/healthz", 200]);
+    for (const [path, status] of routes) {
+      const response = await fetch(origin + path, {
+        signal: AbortSignal.timeout(5_000),
+      });
+      const body = await response.text();
+      assert.equal(
+        response.status,
+        status,
+        `${variant.name} ${path}: ${body}\n${readOutput()}`,
       );
     }
-    return body;
-  };
-
-  try {
-    await waitForWorker(origin, child, readOutput, () => spawnError);
-    const manifestBody = await request("/manifest", 200);
-    parseWorkerManifest(manifestBody, variant, readOutput());
-    await request("/missing", 404);
-    await request("/component", 401);
     console.log(
-      `${variant.name}: real workerd routes returned /manifest 200, /missing 404, /component 401.`,
+      `${variant.name}: served a schema-valid manifest from ${worker ? "workerd" : "npm start"}.`,
     );
   } finally {
     await terminateChildProcessTree(child, closed, { processGroupId });
@@ -303,7 +308,7 @@ try {
   const creatorRunner = installPackedCreator(creatorTarball);
 
   for (const variant of variants) {
-    const directory = join(temp, variant.name);
+    const directory = join(temp, variant.directory ?? variant.name);
     execFileSync(process.execPath, [
       creatorRunner,
       directory,
@@ -323,18 +328,18 @@ try {
       cwd: directory,
       stdio: "inherit",
     });
-    if (variant.features === "all") {
-      const addonSource = readFileSync(join(directory, "src", "addon.ts"), "utf8");
-      assert.match(
-        addonSource,
-        /runClockifyIdempotentWebhook/,
-        `${variant.name}: generated src/addon.ts must teach idempotent webhook processing.`,
-      );
-    }
     if (variant.runtime === "worker") {
-      const wranglerToml = readFileSync(join(directory, "wrangler.toml"), "utf8");
+      const wranglerToml = readFileSync(
+        join(directory, "wrangler.toml"),
+        "utf8",
+      );
       assert.match(wranglerToml, /^main = "src\/index\.ts"$/m);
-      assert.match(wranglerToml, /^compatibility_date = "\d{4}-\d{2}-\d{2}"$/m);
+      assert.equal(
+        /^compatibility_date = "([^"]+)"$/m.exec(wranglerToml)?.[1],
+        WRANGLER_COMPATIBILITY_DATE,
+      );
+      if (variant.directory === "team_tools")
+        assert.match(wranglerToml, /^name = "team-tools"$/m);
       const bundleDirectory = join(directory, ".wrangler-verify-bundle");
       execFileSync(
         "npm",
@@ -343,11 +348,6 @@ try {
           "--",
           "wrangler",
           "deploy",
-          "src/index.ts",
-          "--name",
-          variant.name,
-          "--compatibility-date",
-          WRANGLER_COMPATIBILITY_DATE,
           "--outdir",
           bundleDirectory,
           "--dry-run",
@@ -359,14 +359,14 @@ try {
         },
       );
       verifyWorkerBundle(bundleDirectory, variant);
-      await verifyWorkerThroughWrangler(directory, variant);
     }
     const probe = join(directory, "verify-runtime.mjs");
     writeFileSync(probe, runtimeProbeSource(variant));
-    execFileSync(process.execPath, [tsxCli, probe], {
+    execFileSync(process.execPath, ["--import", tsxLoader, probe], {
       cwd: directory,
       stdio: "inherit",
     });
+    await verifyRunningScaffold(directory, variant);
   }
 
   console.log(

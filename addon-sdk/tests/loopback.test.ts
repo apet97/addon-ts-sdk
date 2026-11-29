@@ -1,3 +1,8 @@
+import {
+  ClockifyAddonClient,
+  resolveClockifyPublicOrigin,
+  resolveClockifyApiBaseUrl,
+} from "../src";
 import { describe, expect, it } from "vitest";
 import { isCanonicalLoopbackHostname, isHttpsOrLoopbackHttp } from "../src/shared/loopback";
 
@@ -8,9 +13,6 @@ describe("isCanonicalLoopbackHostname", () => {
   });
 
   it("recognizes IPv6 loopback whether or not the caller kept the brackets", () => {
-    // Node's WHATWG URL keeps the brackets in `.hostname` ("[::1]"), but some
-    // runtimes (browsers, workerd) may report it unbracketed ("::1") — both
-    // forms must be treated as the same canonical loopback host.
     expect(isCanonicalLoopbackHostname("[::1]")).toBe(true);
     expect(isCanonicalLoopbackHostname("::1")).toBe(true);
   });
@@ -33,4 +35,30 @@ describe("isHttpsOrLoopbackHttp", () => {
     expect(isHttpsOrLoopbackHttp(new URL("http://127.0.0.1:8080/api"))).toBe(true);
     expect(isHttpsOrLoopbackHttp(new URL("http://api.example/api"))).toBe(false);
   });
+});
+
+it("applies the raw canonical host policy consistently to local origins and API bases", () => {
+  for (const host of [
+    "127.1",
+    "0177.0.0.1",
+    "0x7f000001",
+    "2130706433",
+    "LOCALHOST",
+    "[0:0:0:0:0:0:0:1]",
+    "user@localhost",
+  ]) {
+    const requestUrl = "http://" + host + "/base";
+    expect(() =>
+      resolveClockifyPublicOrigin({ requestUrl, allowLocalRequestOrigin: true }),
+    ).toThrow();
+    expect(resolveClockifyApiBaseUrl({ apiUrl: requestUrl })).toBeUndefined();
+    expect(() => new ClockifyAddonClient({ backendUrl: requestUrl, token: "test" })).toThrow();
+  }
+  for (const host of ["localhost", "127.0.0.1", "[::1]"]) {
+    const requestUrl = "http://" + host + ":8080/base";
+    expect(resolveClockifyPublicOrigin({ requestUrl, allowLocalRequestOrigin: true })).toBe(
+      new URL(requestUrl).origin,
+    );
+    expect(resolveClockifyApiBaseUrl({ apiUrl: requestUrl })).toBe(requestUrl + "/v1");
+  }
 });

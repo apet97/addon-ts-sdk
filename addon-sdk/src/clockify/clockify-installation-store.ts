@@ -1,39 +1,38 @@
-import { isHttpsOrLoopbackHttp } from "../shared/loopback";
-import type { ClockifyLifecycleWebhookToken } from "./clockify-lifecycle";
+import { isCanonicalLoopbackUrlString, isHttpsOrLoopbackHttp } from "../shared/loopback";
+import {
+  normalizeClockifyWebhookPath,
+  type ClockifyLifecycleWebhookToken,
+} from "./clockify-lifecycle";
+import type { ClockifyWebhookAuthTokenLookup } from "./clockify-request-types";
 import type { ClockifyCryptoKey } from "./clockify-crypto-key";
 
-/** Web Crypto AES-GCM key accepted without requiring consumer DOM library declarations. */
 export type ClockifyAesGcmKey = Extract<
   ClockifyCryptoKey,
   { readonly algorithm: unknown; readonly usages: readonly string[] }
 >;
 
-/** Persisted server-side context for one Clockify add-on installation. */
 export interface ClockifyInstallationContext {
   readonly workspaceId: string;
   readonly addonId: string;
   readonly addonUserId: string;
   readonly asUser: string;
   readonly apiUrl: string;
+  readonly backendUrl?: string;
   readonly authToken: string;
   readonly installedAt: number;
   readonly webhooks?: readonly ClockifyLifecycleWebhookToken[];
 }
 
-/**
- * Input used to delete one installation. Supplying `installedAt` enables the generation guard;
- * omitting it requests unconditional deletion of the matching workspace/add-on record.
- */
+export type ClockifyInstallationRecord = ClockifyInstallationContext;
+
 export interface ClockifyInstallationDeleteInput {
   readonly workspaceId: string;
   readonly addonId: string;
   readonly installedAt?: number;
 }
 
-/** Result of an installation deletion attempt. */
 export type ClockifyInstallationDeleteResult = "deleted" | "missing" | "stale";
 
-/** Minimal persistence contract required by the lifecycle helpers. */
 export interface ClockifyInstallationStore {
   load(workspaceId: string, addonId: string): Promise<ClockifyInstallationContext | null>;
   save(context: ClockifyInstallationContext): Promise<void>;
@@ -45,13 +44,11 @@ function storageKey(workspaceId: string, addonId: string): string {
 }
 
 function cloneContext(context: ClockifyInstallationContext): ClockifyInstallationContext {
-  return {
-    ...context,
-    ...(context.webhooks ? { webhooks: context.webhooks.map((webhook) => ({ ...webhook })) } : {}),
-  };
+  const snapshot = { ...context };
+  if (snapshot.webhooks) snapshot.webhooks = snapshot.webhooks.map((hook) => ({ ...hook }));
+  return snapshot;
 }
 
-/** In-memory installation store intended for tests and single-process development. */
 export class InMemoryClockifyInstallationStore implements ClockifyInstallationStore {
   private readonly records = new Map<string, ClockifyInstallationContext>();
 
@@ -79,17 +76,11 @@ export class InMemoryClockifyInstallationStore implements ClockifyInstallationSt
   }
 }
 
-/** Reversible token codec used by encrypted installation-store wrappers. */
 export interface ClockifyTokenCodec {
-  encode(token: string): Promise<string>;
-  decode(encoded: string): Promise<string>;
+  encode(token: string, context?: string): Promise<string>;
+  decode(encoded: string, context?: string): Promise<string>;
 }
 
-// Node and workerd (with nodejs_compat) expose Buffer; plain browsers and a
-// bare workerd runtime do not, so both codecs fall back to the Web Crypto
-// btoa/atob path. Neither loop nor conversion is skipped based on environment
-// detection at module load time — only at the point of use — so a single
-// bundle works unmodified across all three runtimes.
 function bytesToBase64(bytes: Uint8Array): string {
   if (typeof globalThis.Buffer !== "undefined") {
     return globalThis.Buffer.from(bytes).toString("base64");
@@ -109,68 +100,88 @@ function base64ToBytes(value: string): Uint8Array<ArrayBuffer> {
   return bytes;
 }
 
-/** Creates an AES-256-GCM token codec backed exclusively by Web Crypto. */
-export function createClockifyAesGcmTokenCodec(key: ClockifyAesGcmKey): ClockifyTokenCodec {
+export function createClockifyAesGcmTokenCodec(
+  key: ClockifyAesGcmKey,
+  { keyId }: { readonly keyId?: string } = {},
+): ClockifyTokenCodec {
+  if (
+    key.type !== "secret" ||
+    key.algorithm.name !== "AES-GCM" ||
+    ![128, 192, 256].includes((key.algorithm as AesKeyAlgorithm).length) ||
+    !key.usages.includes("encrypt") ||
+    !key.usages.includes("decrypt")
+  ) {
+    throw new Error(
+      "Expected a 128-, 192-, or 256-bit secret AES-GCM key with encrypt and decrypt usages.",
+    );
+  }
+  if (keyId !== undefined) assertNonEmpty(keyId, "key ID");
+  const id = encodeURIComponent(keyId ?? "");
+  const encoder = new TextEncoder();
   return {
-    async encode(token) {
-      if (token.trim() === "") throw new Error("Clockify auth token must not be empty.");
-      if (!globalThis.crypto?.getRandomValues) {
+    async encode(token, context) {
+      assertNonEmpty(token, "auth token");
+      if (!globalThis.crypto?.getRandomValues)
         throw new Error("Web Crypto is required for token encryption.");
-      }
-      const iv = globalThis.crypto.getRandomValues(new Uint8Array(12));
-      const ciphertext = await globalThis.crypto.subtle.encrypt(
-        { name: "AES-GCM", iv },
+      const iv = crypto.getRandomValues(new Uint8Array(12));
+      const version2 = context !== undefined || keyId !== undefined;
+      const ciphertext = await crypto.subtle.encrypt(
+        { name: "AES-GCM", iv, additionalData: version2 ? encoder.encode(context) : undefined },
         key,
-        new TextEncoder().encode(token),
+        encoder.encode(token),
       );
-      return `enc:v1:${bytesToBase64(iv)}:${bytesToBase64(new Uint8Array(ciphertext))}`;
+      const prefix = version2 ? `enc:v2:${id}` : "enc:v1";
+      return `${prefix}:${bytesToBase64(iv)}:${bytesToBase64(new Uint8Array(ciphertext))}`;
     },
-    async decode(encoded) {
+    async decode(encoded, context) {
       const parts = encoded.split(":");
-      if (parts.length !== 4 || parts[0] !== "enc" || parts[1] !== "v1") {
+      const legacy = parts[1] === "v1" && parts.length === 4;
+      const current = parts[1] === "v2" && parts.length === 5 && parts[2] === id;
+      if (parts[0] !== "enc" || !(legacy || current)) {
         throw new Error("Invalid encrypted Clockify token encoding.");
       }
-      const plaintext = await globalThis.crypto.subtle.decrypt(
-        { name: "AES-GCM", iv: base64ToBytes(parts[2]) },
+      const [iv, ciphertext] = parts.slice(-2);
+      const plaintext = await crypto.subtle.decrypt(
+        {
+          name: "AES-GCM",
+          iv: base64ToBytes(iv),
+          additionalData: legacy ? undefined : encoder.encode(context),
+        },
         key,
-        base64ToBytes(parts[3]),
+        base64ToBytes(ciphertext),
       );
       return new TextDecoder().decode(plaintext);
     },
   };
 }
 
-/**
- * Composes two codecs to support key rotation without a storage migration.
- * Encodes only with `newCodec`; decodes by trying `newCodec` first, falling
- * back to `oldCodec` for a row encrypted before the rotation. Once every
- * stored row has been re-saved (and so re-encrypted with the new key), drop
- * `oldCodec` and use `newCodec` alone. See the public-key-rotation
- * deployment guide for the equivalent recipe applied to signature keys.
- */
 export function createRotatingClockifyTokenCodec(
   newCodec: ClockifyTokenCodec,
   oldCodec: ClockifyTokenCodec,
-): ClockifyTokenCodec {
-  return {
-    encode: (token) => newCodec.encode(token),
-    async decode(encoded) {
+): ClockifyTokenCodec & { migrate(encoded: string, context?: string): Promise<string> } {
+  async function decode(encoded: string, context?: string): Promise<string> {
+    try {
+      return await newCodec.decode(encoded, context);
+    } catch (newError) {
       try {
-        return await newCodec.decode(encoded);
-      } catch (newError) {
-        try {
-          return await oldCodec.decode(encoded);
-        } catch (oldError) {
-          throw new AggregateError(
-            [newError, oldError],
-            "Both Clockify token codecs failed to decode the stored value.",
-            { cause: oldError },
-          );
-        }
+        return await oldCodec.decode(encoded, context);
+      } catch (oldError) {
+        throw new AggregateError(
+          [newError, oldError],
+          "Both Clockify token codecs failed to decode the stored value.",
+          { cause: oldError },
+        );
       }
-    },
+    }
+  }
+  return {
+    encode: (token, context) => newCodec.encode(token, context),
+    decode,
+    migrate: async (encoded, context) => newCodec.encode(await decode(encoded, context), context),
   };
 }
+
+export { createRotatingClockifyTokenCodec as createClockifyRotatingTokenCodec };
 
 function assertNonEmpty(value: string, field: string): void {
   if (value.trim() === "") throw new Error(`Clockify ${field} must not be empty.`);
@@ -184,23 +195,8 @@ function assertInstallationContext(context: ClockifyInstallationContext): void {
   assertNonEmpty(context.addonUserId, "addonUserId");
   if (!Number.isFinite(context.installedAt))
     throw new Error("Clockify installedAt must be finite.");
-  let apiUrl: URL;
-  try {
-    apiUrl = new URL(context.apiUrl);
-  } catch {
-    throw new Error("Clockify apiUrl must be a valid URL.");
-  }
-  if (
-    apiUrl.username !== "" ||
-    apiUrl.password !== "" ||
-    apiUrl.search !== "" ||
-    apiUrl.hash !== ""
-  ) {
-    throw new Error("Clockify apiUrl must not include credentials, a query, or a fragment.");
-  }
-  if (!isHttpsOrLoopbackHttp(apiUrl)) {
-    throw new Error("Clockify apiUrl must use HTTPS outside canonical loopback hosts.");
-  }
+  assertServiceUrl(context.apiUrl, "apiUrl");
+  if (context.backendUrl !== undefined) assertServiceUrl(context.backendUrl, "backendUrl");
   for (const webhook of context.webhooks ?? []) {
     assertNonEmpty(webhook.path, "webhook path");
     if (webhook.webhookType !== "ADDON") {
@@ -210,18 +206,74 @@ function assertInstallationContext(context: ClockifyInstallationContext): void {
   }
 }
 
-/**
- * Wraps a store so installation and nested webhook credentials are encrypted at rest.
- *
- * A `load()` whose stored row fails to decode (wrong key, tampering, corruption) returns `null`,
- * the same result as "no installation" — the caller must fail closed either way.
- *
- * @param onDecodeError - Required in production. Called when a stored row fails to decrypt
- *   (wrong key or corrupted data). It does not change what `load()` returns — decode failures
- *   stay indistinguishable from "never installed" to the caller either way — but without it, a
- *   decode failure is silent, with no signal that storage is misconfigured or corrupted rather
- *   than simply unpopulated. Wire it to your logger or alerting.
- */
+function assertServiceUrl(value: string, field: "apiUrl" | "backendUrl"): void {
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    throw new Error(`Clockify ${field} must be a valid URL.`);
+  }
+  if (url.username || url.password || url.search || url.hash) {
+    throw new Error(`Clockify ${field} must not include credentials, a query, or a fragment.`);
+  }
+  if (
+    !isHttpsOrLoopbackHttp(url) ||
+    (field === "backendUrl" && url.protocol === "http:" && !isCanonicalLoopbackUrlString(value))
+  ) {
+    throw new Error(`Clockify ${field} must use HTTPS outside canonical loopback hosts.`);
+  }
+}
+
+export function createClockifyInstallationWebhookTokenLookup(
+  store: Pick<ClockifyInstallationStore, "load">,
+  path: string,
+  options?: { readonly baseUrl?: string },
+): ClockifyWebhookAuthTokenLookup {
+  const base = options?.baseUrl && normalizeClockifyWebhookPath(new URL(options.baseUrl).pathname);
+  const route = (path: string) => {
+    const normalized = normalizeClockifyWebhookPath(path);
+    if (base && normalized === base) return "/";
+    return base && normalized.startsWith(base + "/") ? normalized.slice(base.length) : normalized;
+  };
+  const expected = route(path);
+  return async ({ workspaceId, addonId }) => {
+    const record = await store.load(workspaceId, addonId);
+    if (record?.workspaceId !== workspaceId || record.addonId !== addonId) return undefined;
+    return record.webhooks?.find((hook) => route(hook.path) === expected)?.authToken;
+  };
+}
+
+async function transformTokens(
+  record: ClockifyInstallationRecord,
+  transform: (token: string, context: string) => Promise<string>,
+): Promise<ClockifyInstallationRecord> {
+  const metadata = [
+    record.workspaceId,
+    record.addonId,
+    record.installedAt,
+    record.apiUrl,
+    record.backendUrl ?? "",
+    record.asUser,
+    record.addonUserId,
+  ];
+  const paths = record.webhooks?.map((hook) => hook.path) ?? [];
+  const authToken = await transform(
+    record.authToken,
+    JSON.stringify([...metadata, "authToken", paths]),
+  );
+  if (!record.webhooks) return { ...record, authToken };
+  const webhooks = await Promise.all(
+    record.webhooks.map(async (hook, index) => ({
+      ...hook,
+      authToken: await transform(
+        hook.authToken,
+        JSON.stringify([...metadata, "webhook", index, hook.path]),
+      ),
+    })),
+  );
+  return { ...record, authToken, webhooks };
+}
+
 export function wrapClockifyInstallationStoreWithEncryption(
   store: ClockifyInstallationStore,
   codec: ClockifyTokenCodec,
@@ -232,51 +284,28 @@ export function wrapClockifyInstallationStoreWithEncryption(
       const stored = await store.load(workspaceId, addonId);
       if (!stored) return null;
       try {
-        const decoded = {
-          ...stored,
-          authToken: await codec.decode(stored.authToken),
-          ...(stored.webhooks
-            ? {
-                webhooks: await Promise.all(
-                  stored.webhooks.map(async (webhook) => ({
-                    ...webhook,
-                    authToken: await codec.decode(webhook.authToken),
-                  })),
-                ),
-              }
-            : {}),
-        };
-        // Treat the persistence boundary as untrusted. A durable store may
-        // contain rows written by an older version, a migration, or a caller
-        // that bypassed the TypeScript contract. Validate the fully decoded
-        // context before exposing credentials or URLs to application code.
+        const snapshot = cloneContext(stored);
+        if (snapshot.workspaceId !== workspaceId || snapshot.addonId !== addonId) {
+          throw new Error(
+            "Stored Clockify installation identity does not match the requested row.",
+          );
+        }
+        const decoded = await transformTokens(snapshot, (token, aad) => codec.decode(token, aad));
         assertInstallationContext(decoded);
         return decoded;
       } catch (error) {
         try {
           onDecodeError?.(error, workspaceId, addonId);
         } catch {
-          // An observer must not change the fail-closed load result.
+          return null;
         }
         return null;
       }
     },
     async save(context) {
-      assertInstallationContext(context);
-      await store.save({
-        ...context,
-        authToken: await codec.encode(context.authToken),
-        ...(context.webhooks
-          ? {
-              webhooks: await Promise.all(
-                context.webhooks.map(async (webhook) => ({
-                  ...webhook,
-                  authToken: await codec.encode(webhook.authToken),
-                })),
-              ),
-            }
-          : {}),
-      });
+      const snapshot = cloneContext(context);
+      assertInstallationContext(snapshot);
+      await store.save(await transformTokens(snapshot, (token, aad) => codec.encode(token, aad)));
     },
     delete(input) {
       return store.delete(input);

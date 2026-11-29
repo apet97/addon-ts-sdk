@@ -4,6 +4,7 @@ import {
   ClockifyManifest,
   IllegalArgumentException,
   createValidatedClockifyAddon,
+  finalizeClockifyAddon,
 } from "../src";
 import { generated } from "../src";
 
@@ -326,7 +327,6 @@ describe("Clockify Addon Hooks", () => {
       addon.registerComponent(component2, () => ({ status: 200 }));
     }).toThrow();
 
-    // Check manifest components list was NOT mutated to include the duplicate
     expect(addon.getManifest().components?.length).toBe(1);
     expect(addon.getManifest().components?.[0]).toEqual(component1);
   });
@@ -343,9 +343,6 @@ describe("Clockify Addon Hooks", () => {
     const handler = () => ({ status: 200 });
 
     addon.registerWebhook(webhook, handler);
-    // Re-declaring the exact same webhook (e.g. a module re-evaluated during
-    // hot reload) must be a no-op, not throw "Handler has already been
-    // registered" from the underlying router.
     expect(() => addon.registerWebhook(webhook, handler)).not.toThrow();
     expect(addon.getManifest().webhooks).toHaveLength(1);
     expect(addon.getRegisteredRequests().filter((r) => r.path === "/hooks/p")).toHaveLength(1);
@@ -358,5 +355,89 @@ describe("Clockify Addon Hooks", () => {
     expect(() => addon.registerWebhook(conflicting, handler)).toThrow(IllegalArgumentException);
     expect(addon.getManifest().webhooks).toHaveLength(1);
     expect(addon.getManifest().webhooks?.[0]).toEqual(webhook);
+  });
+});
+
+describe("atomic manifest registration", () => {
+  const webhook = { event: "NEW_PROJECT", path: "/item" } as const;
+  const base = {
+    schemaVersion: "1.4",
+    key: "addon",
+    name: "Addon",
+    baseUrl: "https://example.test",
+    minimalSubscriptionPlan: "BASIC",
+  } as const;
+  it("restores a partially appended descriptor, binding and Allow header", async () => {
+    const webhooks: (typeof webhook)[] = [];
+    webhooks.push = function (...items) {
+      Array.prototype.push.apply(this, items);
+      throw new Error("append failed");
+    };
+    const app = new ClockifyAddon({ ...base, webhooks });
+    app.registerHandler("/item", "GET", () => ({}));
+    expect(() => app.registerWebhook(webhook, () => ({}))).toThrow("append failed");
+    expect(webhooks.length).toBe(0);
+    expect(await app.handle({ path: "/item", method: "OPTIONS", headers: {} })).toMatchObject({
+      headers: { allow: "GET, HEAD, OPTIONS" },
+    });
+    delete (webhooks as { push?: unknown }).push;
+    app.registerWebhook(webhook, () => ({ status: 201 }));
+    expect(webhooks).toEqual([webhook]);
+  });
+  it("restores an omitted property if assignment throws after installation", async () => {
+    const manifest = new Proxy(
+      { ...base },
+      {
+        set(target, key, value) {
+          Reflect.set(target, key, value);
+          throw new Error("write failed");
+        },
+      },
+    );
+    const app = new ClockifyAddon(manifest);
+    expect(() => app.registerCustomSettings("/settings", () => ({}))).toThrow("write failed");
+    expect(manifest).not.toHaveProperty("settings");
+    expect((await app.handle({ method: "GET", path: "/settings", headers: {} })).status).toBe(404);
+  });
+  it("rejects an unrelated binding for a predeclared descriptor and frozen manifest changes", () => {
+    const app = new ClockifyAddon({ ...base, webhooks: [webhook] });
+    app.registerHandler(webhook.path, "POST", () => ({}));
+    expect(() => app.registerWebhook(webhook, () => ({}))).toThrow(IllegalArgumentException);
+    for (const manifest of [
+      Object.freeze({ ...base }),
+      { ...base, webhooks: Object.freeze([]) },
+      Object.freeze({ ...base, webhooks: [] }),
+    ]) {
+      const frozen = new ClockifyAddon(manifest);
+      expect(() => frozen.registerWebhook(webhook, () => ({}))).toThrow();
+      expect(frozen.getRegisteredRequests()).toEqual([{ method: "GET", path: "/manifest" }]);
+    }
+  });
+  it("finalizes the current manifest with the schema and Marketplace rules", () => {
+    const manifest = { ...base };
+    const app = new ClockifyAddon(manifest);
+    expect(finalizeClockifyAddon(app)).toBe(manifest);
+    for (let i = 0; i < 21; i++)
+      app.registerWebhook({ ...webhook, path: "/hook-" + i }, () => ({}));
+    expect(() => finalizeClockifyAddon(app)).toThrow(/20 webhooks/);
+    expect(() => finalizeClockifyAddon(new ClockifyAddon({ ...base, key: "" }))).toThrow(
+      /Invalid Clockify manifest/,
+    );
+    const sidebars = new ClockifyAddon({ ...base });
+    for (const path of ["/a", "/b"])
+      sidebars.registerComponent(
+        { type: "sidebar", accessLevel: "EVERYONE", label: "One", path },
+        () => ({}),
+      );
+    expect(() => finalizeClockifyAddon(sidebars)).toThrow(/sidebar/);
+    expect(() =>
+      finalizeClockifyAddon(
+        new ClockifyAddon({
+          ...base,
+          schemaVersion: "1.5",
+          settings: { tabs: [{ id: "tab", name: "Tab", settings: [] }] },
+        }),
+      ),
+    ).toThrow(/tab must contain/i);
   });
 });
