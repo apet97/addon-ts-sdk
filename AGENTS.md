@@ -37,6 +37,10 @@ Run commands from the repository root unless noted otherwise.
 | `npm run release:verify`                                         | Run CI, live-schema, and publish dry-run checks only for new unpublished workspace versions.                                           |
 | `npm run verify:registry`                                        | Verify both exact public artifacts from a disposable consumer after publication.                                                       |
 
+`npm run verify:formal` checks bounded storage, lease, client retry, webhook authentication,
+and registration invariants. The [project-local verification skill](.claude/skills/verify-clockify-addon-invariants/SKILL.md)
+documents selectors, counterexamples, and the optional TLC model check. Inspect group statuses.
+
 The root lint and format checks cover `addon-sdk/`, `scripts/`, `create-clockify-addon/`, and
 `workers-compat/`. The `repo/no-after-use-effect` ESLint rule rejects references to
 `afterUseEffect`. Use the supported subscription APIs.

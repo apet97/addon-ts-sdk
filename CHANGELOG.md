@@ -22,6 +22,8 @@ All notable changes to this SDK are recorded here.
   `signTestToken(..., { includeExpiration: false })`.
 - Creator options `--schema-version`, `--key`, `--name`, and `--plan`; generated projects accept
   injected dependencies and include `.gitignore`, `/healthz`, and graceful shutdown.
+- `npm run verify:formal`: bounded checks against the real source plus a pinned TLC model of the
+  webhook lease protocol.
 - The `repo/no-after-use-effect` lint rule across all four code areas.
 
 ### Fixed

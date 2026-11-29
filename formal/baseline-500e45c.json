@@ -1,0 +1,974 @@
+{
+  "results": [
+    {
+      "name": "storage",
+      "status": "fail",
+      "bounds": {
+        "generation histories": 1120
+      },
+      "properties": [
+        {
+          "name": "stored generation and credentials",
+          "status": "pass",
+          "observations": 7840
+        },
+        {
+          "name": "generation-qualified delete",
+          "status": "pass",
+          "observations": 1120
+        },
+        {
+          "name": "every persisted webhook value was encoded",
+          "status": "fail",
+          "observations": 1,
+          "steps": [
+            "start encrypted save",
+            "unset caller's webhooks while encoding",
+            "observe backing save"
+          ],
+          "actual": false,
+          "expected": true
+        },
+        {
+          "name": "matching row loads",
+          "status": "pass",
+          "observations": 1
+        },
+        {
+          "name": "loaded row matches requested workspace",
+          "status": "fail",
+          "observations": 1,
+          "steps": [
+            "load(other, X)",
+            "backing store returns intact W/X row"
+          ],
+          "actual": true,
+          "expected": false
+        },
+        {
+          "name": "loaded row matches requested add-on",
+          "status": "fail",
+          "observations": 1,
+          "steps": [
+            "load(W, other)",
+            "backing store returns intact W/X row"
+          ],
+          "actual": true,
+          "expected": false
+        },
+        {
+          "name": "writes use new AES key",
+          "status": "pass",
+          "observations": 1
+        },
+        {
+          "name": "new envelopes decode",
+          "status": "pass",
+          "observations": 1
+        },
+        {
+          "name": "old envelopes decode",
+          "status": "pass",
+          "observations": 1
+        },
+        {
+          "name": "stored generation metadata integrity",
+          "status": "fail",
+          "observations": 1,
+          "steps": [
+            "encrypt generation 1",
+            "backing row reports generation 2",
+            "load W/X"
+          ],
+          "actual": 2,
+          "expected": null
+        },
+        {
+          "name": "corrupt envelope fails closed",
+          "status": "pass",
+          "observations": 1
+        }
+      ]
+    },
+    {
+      "name": "leases",
+      "status": "fail",
+      "bounds": {
+        "length-five lease histories": 98304,
+        "FIFO cases": 18,
+        "wrapper schedules": 480
+      },
+      "properties": [
+        {
+          "name": "lease claim",
+          "status": "pass",
+          "observations": 122880
+        },
+        {
+          "name": "lease complete",
+          "status": "pass",
+          "observations": 122880
+        },
+        {
+          "name": "lease release",
+          "status": "pass",
+          "observations": 122880
+        },
+        {
+          "name": "lease size",
+          "status": "pass",
+          "observations": 61440
+        },
+        {
+          "name": "completed FIFO eviction",
+          "status": "pass",
+          "observations": 54
+        },
+        {
+          "name": "wrapper admits live lease holder",
+          "status": "pass",
+          "observations": 960
+        },
+        {
+          "name": "wrapper outcome",
+          "status": "pass",
+          "observations": 1920
+        },
+        {
+          "name": "wrapper retention",
+          "status": "pass",
+          "observations": 1920
+        },
+        {
+          "name": "shared options preserve ok finalization",
+          "status": "fail",
+          "observations": 2,
+          "steps": [
+            "A claims first",
+            "reuse options for B to claim second",
+            "A finishes ok"
+          ],
+          "actual": [
+            [
+              "complete",
+              "second",
+              "B"
+            ]
+          ],
+          "expected": [
+            [
+              "complete",
+              "first",
+              "A"
+            ]
+          ]
+        },
+        {
+          "name": "shared options preserve 503 finalization",
+          "status": "fail",
+          "observations": 2,
+          "steps": [
+            "A claims first",
+            "reuse options for B to claim second",
+            "A finishes 503"
+          ],
+          "actual": [
+            [
+              "release",
+              "second",
+              "B"
+            ]
+          ],
+          "expected": [
+            [
+              "release",
+              "first",
+              "A"
+            ]
+          ]
+        },
+        {
+          "name": "shared options preserve throw finalization",
+          "status": "fail",
+          "observations": 2,
+          "steps": [
+            "A claims first",
+            "reuse options for B to claim second",
+            "A finishes throw"
+          ],
+          "actual": [
+            [
+              "release",
+              "second",
+              "B"
+            ]
+          ],
+          "expected": [
+            [
+              "release",
+              "first",
+              "A"
+            ]
+          ]
+        },
+        {
+          "name": "active deadline advances",
+          "status": "fail",
+          "observations": 1,
+          "steps": [
+            "claim A at epoch 1700000000000 for 0.00001 ms",
+            "claim B at same time"
+          ],
+          "actual": true,
+          "expected": false
+        },
+        {
+          "name": "completed deadline advances",
+          "status": "fail",
+          "observations": 1,
+          "steps": [
+            "claim A at epoch 1700000000000 for 1 ms",
+            "complete with 0.00001 ms TTL",
+            "claim B at same time"
+          ],
+          "actual": true,
+          "expected": false
+        }
+      ]
+    },
+    {
+      "name": "client",
+      "status": "fail",
+      "bounds": {
+        "transport cases": 1008
+      },
+      "properties": [
+        {
+          "name": "dispatch count",
+          "status": "pass",
+          "observations": 1008
+        },
+        {
+          "name": "terminal response",
+          "status": "pass",
+          "observations": 1008
+        },
+        {
+          "name": "redirect mode",
+          "status": "pass",
+          "observations": 1008
+        },
+        {
+          "name": "discard redirect",
+          "status": "pass",
+          "observations": 189
+        },
+        {
+          "name": "discard before backoff",
+          "status": "pass",
+          "observations": 132
+        },
+        {
+          "name": "explicit redirect follow rejected before dispatch",
+          "status": "pass",
+          "observations": 1
+        },
+        {
+          "name": "getSettings honors abort",
+          "status": "fail",
+          "observations": 1,
+          "steps": [
+            "receive headers",
+            "begin SDK read for getSettings",
+            "abort before EOF"
+          ],
+          "actual": {
+            "state": "pending",
+            "closed": false
+          },
+          "expected": {
+            "state": "rejected",
+            "closed": true
+          }
+        },
+        {
+          "name": "getSettings honors timeout",
+          "status": "fail",
+          "observations": 1,
+          "steps": [
+            "receive headers",
+            "begin SDK read for getSettings",
+            "timeout before EOF"
+          ],
+          "actual": {
+            "state": "pending",
+            "closed": false
+          },
+          "expected": {
+            "state": "rejected",
+            "closed": true
+          }
+        },
+        {
+          "name": "exchangeUserToken honors abort",
+          "status": "fail",
+          "observations": 1,
+          "steps": [
+            "receive headers",
+            "begin SDK read for exchangeUserToken",
+            "abort before EOF"
+          ],
+          "actual": {
+            "state": "pending",
+            "closed": false
+          },
+          "expected": {
+            "state": "rejected",
+            "closed": true
+          }
+        },
+        {
+          "name": "exchangeUserToken honors timeout",
+          "status": "fail",
+          "observations": 1,
+          "steps": [
+            "receive headers",
+            "begin SDK read for exchangeUserToken",
+            "timeout before EOF"
+          ],
+          "actual": {
+            "state": "pending",
+            "closed": false
+          },
+          "expected": {
+            "state": "rejected",
+            "closed": true
+          }
+        },
+        {
+          "name": "error body honors abort",
+          "status": "fail",
+          "observations": 1,
+          "steps": [
+            "receive headers",
+            "begin SDK read for error body",
+            "abort before EOF"
+          ],
+          "actual": {
+            "state": "pending",
+            "closed": false
+          },
+          "expected": {
+            "state": "rejected",
+            "closed": true
+          }
+        },
+        {
+          "name": "error body honors timeout",
+          "status": "fail",
+          "observations": 1,
+          "steps": [
+            "receive headers",
+            "begin SDK read for error body",
+            "timeout before EOF"
+          ],
+          "actual": {
+            "state": "pending",
+            "closed": false
+          },
+          "expected": {
+            "state": "rejected",
+            "closed": true
+          }
+        },
+        {
+          "name": "cancel late timed-out response",
+          "status": "fail",
+          "observations": 1,
+          "steps": [
+            "dispatch GET",
+            "expire first attempt",
+            "retry succeeds",
+            "first transport returns body"
+          ],
+          "actual": false,
+          "expected": true
+        },
+        {
+          "name": "URLSearchParams replays identical bytes",
+          "status": "fail",
+          "observations": 1,
+          "steps": [
+            "POST fixture",
+            "receive 429",
+            "edit caller body in backoff",
+            "retry POST"
+          ],
+          "actual": false,
+          "expected": true
+        },
+        {
+          "name": "Uint8Array replays identical bytes",
+          "status": "fail",
+          "observations": 1,
+          "steps": [
+            "POST fixture",
+            "receive 429",
+            "edit caller body in backoff",
+            "retry POST"
+          ],
+          "actual": false,
+          "expected": true
+        }
+      ]
+    },
+    {
+      "name": "auth",
+      "status": "fail",
+      "bounds": {
+        "signed request cases": 264
+      },
+      "properties": [
+        {
+          "name": "startup rejects both",
+          "status": "pass",
+          "observations": 1
+        },
+        {
+          "name": "startup rejects neither",
+          "status": "pass",
+          "observations": 1
+        },
+        {
+          "name": "startup rejects blank fixed",
+          "status": "fail",
+          "observations": 1,
+          "steps": [
+            "configure blank fixed source",
+            "construct webhook handler"
+          ],
+          "actual": false,
+          "expected": true
+        },
+        {
+          "name": "fixed verification order",
+          "status": "pass",
+          "observations": 132
+        },
+        {
+          "name": "fixed delivery decision",
+          "status": "pass",
+          "observations": 132
+        },
+        {
+          "name": "lookup verification order",
+          "status": "pass",
+          "observations": 132
+        },
+        {
+          "name": "lookup delivery decision",
+          "status": "pass",
+          "observations": 132
+        }
+      ]
+    },
+    {
+      "name": "registration",
+      "status": "fail",
+      "bounds": {},
+      "properties": [
+        {
+          "name": "registerWebhook atomic on frozen array",
+          "status": "fail",
+          "observations": 1,
+          "steps": [
+            "freeze manifest array",
+            "registerWebhook(/item)"
+          ],
+          "actual": {
+            "manifest": [],
+            "routes": [
+              {
+                "path": "/manifest",
+                "method": "GET"
+              },
+              {
+                "path": "/item",
+                "method": "POST"
+              }
+            ],
+            "status": 203
+          },
+          "expected": {
+            "manifest": [],
+            "routes": [
+              {
+                "path": "/manifest",
+                "method": "GET"
+              }
+            ],
+            "status": 404
+          }
+        },
+        {
+          "name": "registerWebhook atomic on frozen property",
+          "status": "fail",
+          "observations": 1,
+          "steps": [
+            "freeze manifest property",
+            "registerWebhook(/item)"
+          ],
+          "actual": {
+            "manifest": null,
+            "routes": [
+              {
+                "path": "/manifest",
+                "method": "GET"
+              },
+              {
+                "path": "/item",
+                "method": "POST"
+              }
+            ],
+            "status": 203
+          },
+          "expected": {
+            "manifest": null,
+            "routes": [
+              {
+                "path": "/manifest",
+                "method": "GET"
+              }
+            ],
+            "status": 404
+          }
+        },
+        {
+          "name": "registerWebhook atomic on frozen property with mutable array",
+          "status": "fail",
+          "observations": 1,
+          "steps": [
+            "freeze manifest property with mutable array",
+            "registerWebhook(/item)"
+          ],
+          "actual": {
+            "manifest": [
+              {
+                "path": "/item",
+                "event": "NEW_PROJECT"
+              }
+            ],
+            "routes": [
+              {
+                "path": "/manifest",
+                "method": "GET"
+              },
+              {
+                "path": "/item",
+                "method": "POST"
+              }
+            ],
+            "status": 203
+          },
+          "expected": {
+            "manifest": [],
+            "routes": [
+              {
+                "path": "/manifest",
+                "method": "GET"
+              }
+            ],
+            "status": 404
+          }
+        },
+        {
+          "name": "registerWebhook recognizes binding ownership",
+          "status": "fail",
+          "observations": 1,
+          "steps": [
+            "predeclare webhooks",
+            "bind manual handler",
+            "registerWebhook with another handler",
+            "dispatch /item"
+          ],
+          "actual": 201,
+          "expected": 203
+        },
+        {
+          "name": "identical registerWebhook reuses handler",
+          "status": "pass",
+          "observations": 1
+        },
+        {
+          "name": "ordinary registerWebhook conflict atomic",
+          "status": "pass",
+          "observations": 1
+        },
+        {
+          "name": "registerLifecycleEvent atomic on frozen array",
+          "status": "fail",
+          "observations": 1,
+          "steps": [
+            "freeze manifest array",
+            "registerLifecycleEvent(/item)"
+          ],
+          "actual": {
+            "manifest": [],
+            "routes": [
+              {
+                "path": "/manifest",
+                "method": "GET"
+              },
+              {
+                "path": "/item",
+                "method": "POST"
+              }
+            ],
+            "status": 203
+          },
+          "expected": {
+            "manifest": [],
+            "routes": [
+              {
+                "path": "/manifest",
+                "method": "GET"
+              }
+            ],
+            "status": 404
+          }
+        },
+        {
+          "name": "registerLifecycleEvent atomic on frozen property",
+          "status": "fail",
+          "observations": 1,
+          "steps": [
+            "freeze manifest property",
+            "registerLifecycleEvent(/item)"
+          ],
+          "actual": {
+            "manifest": null,
+            "routes": [
+              {
+                "path": "/manifest",
+                "method": "GET"
+              },
+              {
+                "path": "/item",
+                "method": "POST"
+              }
+            ],
+            "status": 203
+          },
+          "expected": {
+            "manifest": null,
+            "routes": [
+              {
+                "path": "/manifest",
+                "method": "GET"
+              }
+            ],
+            "status": 404
+          }
+        },
+        {
+          "name": "registerLifecycleEvent atomic on frozen property with mutable array",
+          "status": "fail",
+          "observations": 1,
+          "steps": [
+            "freeze manifest property with mutable array",
+            "registerLifecycleEvent(/item)"
+          ],
+          "actual": {
+            "manifest": [
+              {
+                "path": "/item",
+                "type": "INSTALLED"
+              }
+            ],
+            "routes": [
+              {
+                "path": "/manifest",
+                "method": "GET"
+              },
+              {
+                "path": "/item",
+                "method": "POST"
+              }
+            ],
+            "status": 203
+          },
+          "expected": {
+            "manifest": [],
+            "routes": [
+              {
+                "path": "/manifest",
+                "method": "GET"
+              }
+            ],
+            "status": 404
+          }
+        },
+        {
+          "name": "registerLifecycleEvent recognizes binding ownership",
+          "status": "fail",
+          "observations": 1,
+          "steps": [
+            "predeclare lifecycle",
+            "bind manual handler",
+            "registerLifecycleEvent with another handler",
+            "dispatch /item"
+          ],
+          "actual": 201,
+          "expected": 203
+        },
+        {
+          "name": "identical registerLifecycleEvent reuses handler",
+          "status": "pass",
+          "observations": 1
+        },
+        {
+          "name": "ordinary registerLifecycleEvent conflict atomic",
+          "status": "pass",
+          "observations": 1
+        },
+        {
+          "name": "registerComponent atomic on frozen array",
+          "status": "fail",
+          "observations": 1,
+          "steps": [
+            "freeze manifest array",
+            "registerComponent(/item)"
+          ],
+          "actual": {
+            "manifest": [],
+            "routes": [
+              {
+                "path": "/manifest",
+                "method": "GET"
+              },
+              {
+                "path": "/item",
+                "method": "GET"
+              }
+            ],
+            "status": 203
+          },
+          "expected": {
+            "manifest": [],
+            "routes": [
+              {
+                "path": "/manifest",
+                "method": "GET"
+              }
+            ],
+            "status": 404
+          }
+        },
+        {
+          "name": "registerComponent atomic on frozen property",
+          "status": "fail",
+          "observations": 1,
+          "steps": [
+            "freeze manifest property",
+            "registerComponent(/item)"
+          ],
+          "actual": {
+            "manifest": null,
+            "routes": [
+              {
+                "path": "/manifest",
+                "method": "GET"
+              },
+              {
+                "path": "/item",
+                "method": "GET"
+              }
+            ],
+            "status": 203
+          },
+          "expected": {
+            "manifest": null,
+            "routes": [
+              {
+                "path": "/manifest",
+                "method": "GET"
+              }
+            ],
+            "status": 404
+          }
+        },
+        {
+          "name": "registerComponent atomic on frozen property with mutable array",
+          "status": "fail",
+          "observations": 1,
+          "steps": [
+            "freeze manifest property with mutable array",
+            "registerComponent(/item)"
+          ],
+          "actual": {
+            "manifest": [
+              {
+                "path": "/item",
+                "type": "sidebar",
+                "accessLevel": "EVERYONE",
+                "label": "Item"
+              }
+            ],
+            "routes": [
+              {
+                "path": "/manifest",
+                "method": "GET"
+              },
+              {
+                "path": "/item",
+                "method": "GET"
+              }
+            ],
+            "status": 203
+          },
+          "expected": {
+            "manifest": [],
+            "routes": [
+              {
+                "path": "/manifest",
+                "method": "GET"
+              }
+            ],
+            "status": 404
+          }
+        },
+        {
+          "name": "registerComponent recognizes binding ownership",
+          "status": "fail",
+          "observations": 1,
+          "steps": [
+            "predeclare components",
+            "bind manual handler",
+            "registerComponent with another handler",
+            "dispatch /item"
+          ],
+          "actual": 201,
+          "expected": 203
+        },
+        {
+          "name": "identical registerComponent reuses handler",
+          "status": "pass",
+          "observations": 1
+        },
+        {
+          "name": "ordinary registerComponent conflict atomic",
+          "status": "pass",
+          "observations": 1
+        },
+        {
+          "name": "registerCustomSettings atomic on frozen property",
+          "status": "fail",
+          "observations": 1,
+          "steps": [
+            "freeze manifest property",
+            "registerCustomSettings(/item)"
+          ],
+          "actual": {
+            "manifest": null,
+            "routes": [
+              {
+                "path": "/manifest",
+                "method": "GET"
+              },
+              {
+                "path": "/item",
+                "method": "GET"
+              }
+            ],
+            "status": 203
+          },
+          "expected": {
+            "manifest": null,
+            "routes": [
+              {
+                "path": "/manifest",
+                "method": "GET"
+              }
+            ],
+            "status": 404
+          }
+        },
+        {
+          "name": "registerCustomSettings recognizes binding ownership",
+          "status": "fail",
+          "observations": 1,
+          "steps": [
+            "predeclare settings",
+            "bind manual handler",
+            "registerCustomSettings with another handler",
+            "dispatch /item"
+          ],
+          "actual": 201,
+          "expected": 203
+        },
+        {
+          "name": "identical registerCustomSettings reuses handler",
+          "status": "pass",
+          "observations": 1
+        },
+        {
+          "name": "ordinary registerCustomSettings conflict atomic",
+          "status": "pass",
+          "observations": 1
+        },
+        {
+          "name": "route miss returns 404",
+          "status": "pass",
+          "observations": 3
+        },
+        {
+          "name": "path cache bounded by registered paths",
+          "status": "fail",
+          "observations": 3,
+          "steps": [
+            "GET /one",
+            "GET /two"
+          ],
+          "actual": 2,
+          "expected": "within bound"
+        },
+        {
+          "name": "middleware next single-use",
+          "status": "pass",
+          "observations": 2
+        }
+      ]
+    },
+    {
+      "name": "tla",
+      "status": "pass",
+      "bounds": {
+        "generated states": 8197,
+        "distinct states": 840
+      },
+      "properties": [
+        {
+          "name": "UniqueOwner",
+          "status": "pass",
+          "observations": 1
+        },
+        {
+          "name": "LiveOwnerPreserved",
+          "status": "pass",
+          "observations": 1
+        },
+        {
+          "name": "CompletionRetained",
+          "status": "pass",
+          "observations": 1
+        },
+        {
+          "name": "CompletionOwner",
+          "status": "pass",
+          "observations": 1
+        }
+      ]
+    }
+  ],
+  "elapsedMs": 986
+}

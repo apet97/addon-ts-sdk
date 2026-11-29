@@ -1,0 +1,409 @@
+import { source, deferred, schedules } from "./harness.mjs";
+const {
+  InMemoryClockifyIdempotencyLeaseStore: Store,
+  runClockifyIdempotentWebhook: execute,
+} = source("clockify/clockify-webhook-idempotency");
+const actions = [
+  "claim A",
+  "claim B",
+  "complete A",
+  "complete B",
+  "release A",
+  "release B",
+  "tick",
+  "size",
+];
+const profiles = [
+  {},
+  { completedTtlMs: 2, maxCompletedEntries: 1 },
+  { maxCompletedEntries: 0 },
+];
+
+async function storeHistory(r, word, profile) {
+  let now = 0,
+    owner = null,
+    until = 0,
+    completed = false;
+  const store = new Store(() => now, profile);
+  const detailed = new Store(() => now, profile);
+  for (let i = 0; i < word.length; i++) {
+    const [op, worker] = word[i].split(" ");
+    if (op === "tick") {
+      now++;
+      continue;
+    }
+    const live = until > now;
+    let expected, actual;
+    if (op === "size") {
+      actual = store.size();
+      detailed.size();
+      expected = Number(live);
+    } else if (op === "claim") {
+      actual = await store.claim("item", worker, 1);
+      expected = !live;
+      const state = detailed.claimState("item", worker, 1);
+      r.equal(
+        "claimState classification",
+        word.slice(0, i + 1),
+        state,
+        live ? (completed ? "completed" : "in_progress") : "acquired",
+      );
+      if (expected) {
+        owner = worker;
+        until = now + 1;
+        completed = false;
+      }
+    } else {
+      expected = live && !completed && owner === worker;
+      actual = await store[op]("item", worker);
+      await detailed[op]("item", worker);
+      if (expected) {
+        completed = op === "complete";
+        until =
+          completed && profile.maxCompletedEntries !== 0
+            ? now + (profile.completedTtlMs ?? Infinity)
+            : now;
+      }
+    }
+    r.equal(
+      "lease " + op,
+      word
+        .slice(0, i + 1)
+        .map((step, idx) =>
+          idx ? step : step + " with retention " + JSON.stringify(profile),
+        ),
+      actual,
+      expected,
+    );
+  }
+  r.count("length-five lease histories");
+}
+
+const turn = () => new Promise((resolve) => setImmediate(resolve));
+async function wrapperHistory(r, order, outcomes, distinguishInProgress) {
+  let now = 0,
+    owner = null,
+    retained = false;
+  const store = new Store(() => now);
+  const gates = {},
+    entered = {},
+    results = {},
+    expected = {};
+  const steps = [];
+  for (const event of order) {
+    if (event === "tick") {
+      steps.push("tick to lease deadline");
+      now++;
+      if (!retained) owner = null;
+      continue;
+    }
+    const [op, worker] = event.split(" ");
+    if (op === "claim") {
+      steps.push(event);
+      const admitted = owner === null;
+      if (admitted) owner = worker;
+      else
+        expected[worker] = distinguishInProgress
+          ? {
+              status: "duplicate",
+              duplicateReason: retained ? "completed" : "in_progress",
+            }
+          : { status: "duplicate" };
+      gates[worker] = deferred();
+      void execute(
+        store,
+        { key: "item", owner: worker, leaseMs: 1, distinguishInProgress },
+        () => {
+          entered[worker] = true;
+          return gates[worker].promise;
+        },
+      ).then(
+        (value) => {
+          results[worker] = value;
+        },
+        (error) => {
+          results[worker] = error.message;
+        },
+      );
+      await turn();
+      r.equal(
+        "wrapper admits live lease holder",
+        steps,
+        Boolean(entered[worker]),
+        admitted,
+      );
+    } else {
+      const outcome = outcomes[worker];
+      steps.push(worker + " work " + outcome);
+      if (outcome !== "suspended" && entered[worker]) {
+        if (outcome === "throw") gates[worker].reject(Error("work threw"));
+        else gates[worker].resolve({ status: outcome === "ok" ? 200 : 503 });
+        const owns = owner === worker && !retained;
+        if (outcome === "ok") {
+          expected[worker] = owns
+            ? { status: "completed", value: { status: 200 } }
+            : "Clockify webhook lease ownership was lost before completion.";
+          if (owns) retained = true;
+        } else {
+          expected[worker] =
+            outcome === "throw"
+              ? "work threw"
+              : { status: "completed", value: { status: 503 }, released: owns };
+          if (owns) owner = null;
+        }
+      }
+      await turn();
+    }
+    r.equal(
+      "wrapper outcome",
+      steps,
+      results[worker] ?? "pending",
+      expected[worker] ?? "pending",
+    );
+    r.equal("wrapper retention", steps, store.size(), Number(owner !== null));
+  }
+  r.count("wrapper schedules");
+}
+
+export async function run(r) {
+  for (const profile of profiles) {
+    for (let n = 0; n < actions.length ** 5; n++) {
+      let index = n;
+      const word = Array.from({ length: 5 }, () => {
+        const action = actions[index % actions.length];
+        index = Math.floor(index / actions.length);
+        return action;
+      });
+      await storeHistory(r, word, profile);
+    }
+  }
+  for (const order of schedules(["one"], ["two"], ["three"])) {
+    for (const cap of [0, 1, 2]) {
+      const store = new Store(() => 0, { maxCompletedEntries: cap });
+      const steps = [];
+      for (const key of order) {
+        await store.claim(key, "A", 1);
+        await store.complete(key, "A");
+        steps.push("claim and complete " + key);
+      }
+      for (const [i, key] of order.entries()) {
+        r.equal(
+          "completed FIFO eviction",
+          [...steps, "claim " + key + " at cap " + cap],
+          await store.claim(key, "B", 1),
+          i < order.length - cap,
+        );
+      }
+      r.count("FIFO cases");
+    }
+  }
+  const outcomes = ["ok", "503", "throw", "suspended"];
+  for (const order of schedules(
+    ["claim A", "finish A"],
+    ["claim B", "finish B"],
+    ["tick"],
+  )) {
+    for (const A of outcomes)
+      for (const B of outcomes)
+        for (const detailed of [false, true])
+          await wrapperHistory(r, order, { A, B }, detailed);
+  }
+
+  for (const outcome of ["ok", "503", "throw"]) {
+    const store = new Store(() => 0);
+    const finalizations = [];
+    const observed = { claim: store.claim.bind(store) };
+    for (const op of ["complete", "release"]) {
+      observed[op] = (key, owner) => {
+        finalizations.push([op, key, owner]);
+        return store[op](key, owner);
+      };
+    }
+    const options = { key: "first", owner: "A", leaseMs: 1 };
+    const a = deferred(),
+      b = deferred();
+    const finishA = execute(observed, options, () => a.promise).catch(
+      (error) => error,
+    );
+    await turn();
+    Object.assign(options, { key: "second", owner: "B" });
+    const finishB = execute(observed, options, () => b.promise).catch(
+      (error) => error,
+    );
+    await turn();
+    if (outcome === "throw") a.reject(Error("work threw"));
+    else a.resolve({ status: outcome === "ok" ? 200 : 503 });
+    await finishA;
+    const steps = [
+      "A claims first",
+      "reuse options for B to claim second",
+      "A finishes " + outcome,
+    ];
+    r.equal(
+      "shared options preserve " + outcome + " finalization",
+      steps,
+      [...finalizations],
+      [[outcome === "ok" ? "complete" : "release", "first", "A"]],
+    );
+    b.resolve({ status: 200 });
+    const result = await finishB;
+    const firstClaimable = await store.claim("first", "observer", 1);
+    r.equal(
+      "shared options preserve " + outcome + " finalization",
+      [...steps, "B completes and inspect first lease"],
+      [result.status ?? "lost", firstClaimable],
+      ["completed", outcome !== "ok"],
+    );
+  }
+
+  for (const order of schedules(["one"], ["two"], ["three"])) {
+    let time = 0;
+    const store = new Store(() => time);
+    const durations = { one: 1, two: 2, three: 3 };
+    for (const key of order) store.claimState(key, "A", durations[key]);
+    await store.release("two", "A");
+    store.claimState("two", "B", 1);
+    await store.complete("two", "B", 4);
+    for (time = 1; time <= 4; time++)
+      r.equal(
+        "mixed-key ordered expiry",
+        [...order, "replace two with completion", "tick to " + time],
+        store.size(),
+        [1, 3, 4].filter((end) => end > time).length,
+      );
+  }
+  const epoch = 1700000000000;
+  for (const duration of [
+    0.00001,
+    0,
+    -1,
+    1.5,
+    Infinity,
+    NaN,
+    Number.MAX_SAFE_INTEGER + 1,
+  ]) {
+    const store = new Store(() => epoch);
+    for (const [op, field, invoke] of [
+      [
+        "constructor",
+        "completedTtlMs",
+        () => new Store(() => epoch, { completedTtlMs: duration }),
+      ],
+      ["claim", "leaseMs", () => store.claim("item", "A", duration)],
+      ["claimState", "leaseMs", () => store.claimState("item", "A", duration)],
+      [
+        "wrapper lease",
+        "leaseMs",
+        () => execute(store, { key: "unused", leaseMs: duration }, () => 1),
+      ],
+      [
+        "wrapper TTL",
+        "completedTtlMs",
+        () =>
+          execute(
+            store,
+            { key: "unused", leaseMs: 1, completedTtlMs: duration },
+            () => 1,
+          ),
+      ],
+    ]) {
+      const error = await Promise.resolve()
+        .then(invoke)
+        .then(
+          () => null,
+          (e) => e.message,
+        );
+      r.equal(
+        op + " rejects invalid duration",
+        [field + " = " + duration],
+        [error, store.size()],
+        [field + " must be a positive safe integer.", 0],
+      );
+    }
+    await store.claim("item", "A", 1);
+    const rejected = await store.complete("item", "A", duration).then(
+      () => false,
+      (e) => e.message === "completedTtlMs must be a positive safe integer.",
+    );
+    r.equal(
+      "invalid completion preserves owner",
+      ["complete with TTL " + duration],
+      [rejected, await store.release("item", "A")],
+      [true, true],
+    );
+  }
+  for (const state of ["in_progress", "completed"]) {
+    let now = epoch;
+    const store = new Store(() => now, { completedTtlMs: 1 });
+    const acquired = store.claimState("item", "A", 1);
+    if (state === "completed") await store.complete("item", "A");
+    r.equal(
+      "one millisecond " + state + " deadline",
+      ["claim at " + now, "observe before deadline"],
+      [acquired, store.claimState("item", "B", 1)],
+      ["acquired", state],
+    );
+    now++;
+    r.equal(
+      "one millisecond " + state + " deadline",
+      ["reach deadline " + now],
+      store.size(),
+      0,
+    );
+  }
+  let now = epoch;
+  const store = new Store(() => now);
+  let callbacks = 0;
+  const legacy = { claim: async () => false };
+  const duplicate = await execute(
+    legacy,
+    { key: "item", leaseMs: 1, distinguishInProgress: true },
+    () => ++callbacks,
+  );
+  r.equal(
+    "legacy store returns unclassified duplicate",
+    ["request detailed result from claim-only store"],
+    [duplicate, callbacks],
+    [{ status: "duplicate" }, 0],
+  );
+  const owners = [];
+  const observed = {
+    claimState(key, owner, ttl) {
+      owners.push(owner);
+      return store.claimState(key, owner, ttl);
+    },
+    complete: store.complete.bind(store),
+    release: store.release.bind(store),
+  };
+  const options = { key: "item", leaseMs: 1, distinguishInProgress: true };
+  const gate = deferred();
+  const first = execute(observed, options, () => gate.promise).catch(
+    (e) => e.message,
+  );
+  now++;
+  const successor = deferred();
+  const second = execute(observed, options, () => successor.promise).catch(
+    (e) => e.message,
+  );
+  gate.resolve("first");
+  const stale = await first;
+  successor.resolve("second");
+  r.equal(
+    "generated owners fence expired attempts",
+    ["start A", "expire A", "start B with same options", "finish A then B"],
+    [
+      owners.length,
+      new Set(owners).size,
+      owners.every((owner) => typeof owner === "string" && !!owner.trim()),
+      stale,
+      await second,
+    ],
+    [
+      2,
+      2,
+      true,
+      "Clockify webhook lease ownership was lost before completion.",
+      { status: "completed", value: "second" },
+    ],
+  );
+}

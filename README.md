@@ -97,6 +97,8 @@ The repository verifies what users install, not only workspace source:
 - All four Node/Worker and minimal/all-feature projects are generated and executed from tarballs.
 - Generated manifests are validated, and failure paths are exercised.
 - Vendored schemas and public API declarations are checked for drift.
+- Bounded formal checks (`npm run verify:formal`) and a pinned TLC model verify storage, lease,
+  client retry, webhook authentication, and registration invariants.
 
 The canonical gate is:
 

@@ -1,0 +1,85 @@
+import { parseArgs } from "node:util";
+import { performance } from "node:perf_hooks";
+import { Report } from "../formal/harness.mjs";
+
+const groups = ["storage", "leases", "client", "auth", "registration", "tla"];
+async function check(name) {
+  const report = new Report();
+  try {
+    const group = await import("../formal/" + name + ".mjs");
+    const outcome = await group.run(report);
+    const properties = [...report.properties.values()];
+    return {
+      name,
+      status: properties.some((p) => p.status === "fail") ? "fail" : "pass",
+      ...outcome,
+      bounds: report.bounds,
+      properties,
+    };
+  } catch (error) {
+    return {
+      name,
+      status: "error",
+      reason: error.message,
+      bounds: report.bounds,
+      properties: [...report.properties.values()],
+    };
+  }
+}
+
+async function main() {
+  const { values } = parseArgs({
+    options: {
+      check: { type: "string", default: "all" },
+      json: { type: "boolean", default: false },
+    },
+  });
+  if (values.check !== "all" && !groups.includes(values.check))
+    throw Error("Expected --check " + [...groups, "all"].join("|"));
+  const start = performance.now();
+  const selected = values.check === "all" ? groups : [values.check];
+  const tla = selected.includes("tla") ? check("tla") : null;
+  const results = [];
+  for (const name of selected)
+    if (name !== "tla") results.push(await check(name));
+  if (tla) results.push(await tla);
+  const elapsedMs = Math.round(performance.now() - start);
+  if (values.json) console.log(JSON.stringify({ results, elapsedMs }, null, 2));
+  else {
+    for (const { name, status, properties, bounds, reason } of results) {
+      console.log(name + " — " + status + " " + JSON.stringify(bounds));
+      if (reason) console.log("  " + reason);
+      for (const property of properties) {
+        console.log(
+          "  " + property.status.toUpperCase() + "  " + property.name,
+        );
+        if (property.status === "fail") {
+          console.log("    " + property.steps.join(" → "));
+          console.log(
+            "    observed " +
+              JSON.stringify(property.actual) +
+              ", expected " +
+              JSON.stringify(property.expected),
+          );
+        }
+      }
+    }
+    console.log("Elapsed " + elapsedMs + " ms");
+  }
+  if (
+    results.some(
+      (r) =>
+        r.status === "error" ||
+        (r.status === "blocked" && values.check === "tla"),
+    )
+  )
+    return 2;
+  return results.some((r) => r.status === "fail") ? 1 : 0;
+}
+
+try {
+  process.exitCode = await main();
+} catch (error) {
+  console.error(error.message);
+  process.exitCode = 2;
+}

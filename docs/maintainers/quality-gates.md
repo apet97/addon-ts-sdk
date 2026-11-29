@@ -72,6 +72,12 @@ consumer, audit, or live-schema checks.
 
 ### Independent checks
 
+`npm run verify:formal` runs bounded schedules for storage, leases, retries, webhook authentication
+and atomic registration. An optional TLC model checks lease ownership. A combined run can succeed
+with TLC reported as blocked. Use `npm run verify:formal -- --check tla` to require that group.
+The [project-local skill](../../.claude/skills/verify-clockify-addon-invariants/SKILL.md) documents
+the bounds, prerequisites, and interpretation of counterexamples.
+
 The [Workers compatibility workflow](../../.github/workflows/workers-compat.yml) builds the SDK
 and uses the independent `workers-compat/` lockfile to run workerd tests and bundle the fixture.
 The root gate separately exercises generated Worker projects through `verify:scaffolds`.
