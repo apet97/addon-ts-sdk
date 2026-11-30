@@ -126,7 +126,7 @@ alias for the same shape. Use uppercase plan values in programmatic calls.
 
 Importing `create-clockify-addon` does not run the CLI or touch the file system. Files are created
 only when `scaffoldClockifyAddon()` is called. The optional `sdkSpec` field lets repository tooling
-substitute a packed SDK; normal generated projects use `^1.3.1`.
+substitute a packed SDK; normal generated projects use `^1.4.0`.
 
 ## Before production
 

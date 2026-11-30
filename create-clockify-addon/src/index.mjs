@@ -442,7 +442,7 @@ export async function scaffoldClockifyAddon(options) {
     name = "Clockify Add-on",
     plan = "BASIC",
   } = options;
-  const sdkSpec = options.sdkSpec ?? "^1.3.1";
+  const sdkSpec = options.sdkSpec ?? "^1.4.0";
   const worker = runtime === "worker";
   const pkg = {
     name: packageName(directory),
