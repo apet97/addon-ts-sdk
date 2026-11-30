@@ -38,3 +38,6 @@ jobs:
 
       - name: Verify SDK
         run: npm run ci:verify
+
+      - name: Verify formal invariants
+        run: npm run verify:formal
