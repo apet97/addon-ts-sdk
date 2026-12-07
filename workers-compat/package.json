@@ -11,7 +11,7 @@
     "@apet97/clockify-addon-sdk": "file:../addon-sdk"
   },
   "devDependencies": {
-    "@cloudflare/vitest-plugin": "^1.10.1",
+    "@cloudflare/vitest-plugin": "^1.10.3",
     "vitest": "^5.1.2",
     "wrangler": "^4.169.1"
   }
