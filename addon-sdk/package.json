@@ -172,12 +172,12 @@
     "eslint": "^10.8.1",
     "eslint-config-prettier": "^10.1.8",
     "express": "^5.2.1",
-    "prettier": "^3.9.6",
+    "prettier": "^3.10.2",
     "publint": "^0.3.24",
     "tsx": "^4.23.12",
     "typescript": "^6.0.3",
     "typescript-eslint": "^8.67.0",
-    "vite": "^8.2.2",
+    "vite": "^8.4.1",
     "vitest": "^4.1.10"
   },
   "dependencies": {
