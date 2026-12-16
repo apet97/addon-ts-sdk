@@ -1,11 +1,24 @@
 #!/usr/bin/env node
 import { parseArgs } from "node:util";
+import { dirname } from "node:path";
 
-import { scaffoldClockifyAddon } from "../src/index.mjs";
+import {
+  AddonSpecError,
+  checkGeneratedAddon,
+  doctorAddonSpec,
+  generateFromSpec,
+  scaffoldClockifyAddon,
+} from "../src/index.mjs";
 
 const HELP = `Usage: create-clockify-addon <directory> [options]
+       create-clockify-addon [directory] --spec <file> [--regenerate | --check | --doctor]
+       create-clockify-addon [directory] --regenerate | --check | --doctor
 
 Options:
+  --spec <file>                Generate from a v2 spec. Defaults to the spec directory.
+  --regenerate                 Rebuild generated files and add missing handlers.
+  --check                      Check the spec, handlers and generated files without writing.
+  --doctor                     Check the spec and handler list without writing.
   --runtime <node|worker>       Runtime bootstrap to generate. Default: node.
   --features <all|minimal>     Include lifecycle and webhook routes. Default: all.
   --schema-version <1.5|1.5.1|1.6>  Manifest schema. Default: 1.5.
@@ -24,6 +37,10 @@ try {
     args: process.argv.slice(2),
     allowPositionals: true,
     options: {
+      spec: { type: "string" },
+      check: { type: "boolean" },
+      doctor: { type: "boolean" },
+      regenerate: { type: "boolean" },
       runtime: { type: "string" },
       features: { type: "string" },
       "schema-version": { type: "string" },
@@ -37,6 +54,36 @@ try {
 
   if (values.help) {
     console.log(HELP);
+  } else if (
+    values.spec !== undefined ||
+    values.check ||
+    values.doctor ||
+    values.regenerate
+  ) {
+    if (
+      positionals.length > 1 ||
+      values.spec === "" ||
+      [values.check, values.doctor, values.regenerate].filter(Boolean).length >
+        1 ||
+      Object.keys(values).some(
+        (key) => !["spec", "check", "doctor", "regenerate"].includes(key),
+      )
+    ) {
+      throw new Error(
+        "Use one spec command and at most one directory. Set runtime and features in the spec.",
+      );
+    }
+    const directory =
+      positionals[0] ?? (values.spec ? dirname(values.spec) : ".");
+    const run = values.check
+      ? checkGeneratedAddon
+      : values.doctor
+        ? doctorAddonSpec
+        : generateFromSpec;
+    const result = await run({ directory, specFile: values.spec });
+    console.log(
+      `${values.check || values.doctor ? "Checked" : "Generated"} ${result.directory} (${result.handlers.length} handlers, ${result.scopes.length} scopes)`,
+    );
   } else {
     if (positionals.length !== 1) {
       throw new Error(
@@ -66,6 +113,6 @@ try {
 } catch (error) {
   const message = error instanceof Error ? error.message : String(error);
   console.error(message);
-  console.error(`\n${HELP}`);
+  if (!(error instanceof AddonSpecError)) console.error(`\n${HELP}`);
   process.exitCode = 1;
 }

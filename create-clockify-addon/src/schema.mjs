@@ -22,7 +22,9 @@ const types = {
   null: (value) => value === null,
   array: Array.isArray,
   object: (value) =>
-    value !== null && typeof value === "object" && !Array.isArray(value),
+    value !== null &&
+    typeof value === "object" &&
+    [null, Object.prototype].includes(Object.getPrototypeOf(value)),
 };
 
 function issue(rule, value, path) {
@@ -42,12 +44,17 @@ function issue(rule, value, path) {
   }
   if (rule.anyOf) {
     let best;
+    let match;
     for (const choice of rule.anyOf) {
       const error = issue(choice, value, path);
       if (!error) return;
+      if (choice.$ref && typeof value?.kind === "string") {
+        const branch = schema.definitions[choice.$ref.split("/").at(-1)];
+        if (branch.properties?.kind?.const === value.kind) match = error;
+      }
       if (!best || error.item.length > best.item.length) best = error;
     }
-    return best;
+    return match ?? best;
   }
   if (rule.type && !types[rule.type](value))
     return invalid(`Expected ${rule.type}.`);

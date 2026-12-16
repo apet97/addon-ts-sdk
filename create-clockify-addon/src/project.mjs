@@ -1,0 +1,214 @@
+import pkg from "../package.json" with { type: "json" };
+import { e2e } from "./e2e.mjs";
+import { header, sources } from "./typescript.mjs";
+import { WRANGLER_COMPATIBILITY_DATE } from "./wrangler-date.mjs";
+
+const sdk = "@apet97/clockify-addon-sdk";
+const client = "@apet97/clockify115-sdk";
+const kit = "@apet97/clockify115-testkit";
+
+const codec = `import {createClockifyAesGcmTokenCodec, type ClockifyTokenCodec} from "${sdk}";
+
+export function tokenCodec(secret:unknown): ClockifyTokenCodec {
+  if (typeof secret !== "string" || !secret) throw new Error("Set ADDON_KEY to a base64-encoded 32-byte secret.");
+  const bytes = Uint8Array.from(atob(secret), char=>char.charCodeAt(0));
+  if(bytes.length !== 32) throw new Error("ADDON_KEY must decode to 32 bytes.");
+  let pending:Promise<ClockifyTokenCodec> | undefined;
+  const load=()=>pending ??= crypto.subtle.importKey("raw",bytes,"AES-GCM",false,["encrypt","decrypt"])
+    .then(key=>createClockifyAesGcmTokenCodec(key));
+  return {
+    encode: async (...args)=>(await load()).encode(...args),
+    decode: async (...args)=>(await load()).decode(...args),
+  };
+}`;
+
+const lint = `import tseslint from "typescript-eslint";
+export default [
+  ...tseslint.configs.recommended,
+  {
+    files:["**/*.ts"],
+    languageOptions:{parserOptions:{projectService:true,tsconfigRootDir:import.meta.dirname}},
+    rules:{
+      "@typescript-eslint/switch-exhaustiveness-check":"error",
+      "@typescript-eslint/no-unnecessary-condition":"error"
+    }
+  }
+];`;
+
+const tsconfig = {
+  compilerOptions: {
+    target: "ES2022",
+    module: "NodeNext",
+    lib: ["ES2022", "DOM", "DOM.Iterable", "ESNext.Disposable"],
+    types: ["node"],
+    strict: true,
+    noEmit: true,
+    skipLibCheck: true,
+    resolveJsonModule: true,
+  },
+  include: ["src/**/*.ts", "tests/**/*.ts"],
+};
+
+function packageJson({ name, worker, postgres, d1, once, store }, options) {
+  return {
+    name,
+    private: true,
+    type: "module",
+    clockifyAddon: { runtime: worker ? "worker" : "node", store, once },
+    ...(!worker && { engines: { node: ">=24.15.0" } }),
+    scripts: {
+      dev: "tsx --watch --test tests/addon.e2e.test.ts",
+      start: worker
+        ? "wrangler dev"
+        : "node --env-file-if-exists=.env --import tsx src/index.ts",
+      typecheck: "tsc --noEmit",
+      "spec:check": "create-clockify-addon --check",
+      doctor: "create-clockify-addon --doctor",
+      regenerate: "create-clockify-addon --regenerate",
+      lint: "eslint src tests --max-warnings=0",
+      "format:check": "prettier --check .",
+      test: "tsx --test tests/*.test.ts",
+      "verify:fast": "npm run typecheck && npm run spec:check",
+      verify:
+        "npm run verify:fast && npm run lint && npm run format:check && npm test",
+    },
+    dependencies: {
+      [sdk]: options.sdkSpec ?? pkg.peerDependencies[sdk],
+      [client]: options.clientSpec ?? "^0.15.0",
+      ...(postgres && { pg: "^8.23.1" }),
+      ...(once && { "@noble/hashes": "^2.0.1" }),
+    },
+    devDependencies: {
+      [pkg.name]: options.creatorSpec ?? "^" + pkg.version,
+      [kit]: options.testkitSpec ?? "^0.5.0",
+      "@types/node": "^24.0.0",
+      eslint: "^10.8.1",
+      prettier: pkg.dependencies.prettier,
+      tsx: "^4.23.12",
+      typescript: "^6.0.3",
+      "typescript-eslint": "^8.67.0",
+      ...(postgres && { "@types/pg": "^8.23.1" }),
+      ...(worker && {
+        wrangler: "^4.0.0",
+        miniflare: "^5.20261210.0",
+        esbuild: "^0.28.2",
+      }),
+      ...(d1 && { "@cloudflare/workers-types": "^5.20261210.1" }),
+    },
+  };
+}
+
+function instructions({ runtime, store }) {
+  const config = {
+    memory: "Memory storage is for local use only.",
+    sqlite: "Set DATABASE_PATH to the SQLite file.",
+    postgres:
+      "Set DATABASE_URL for the service. Use a separate CLOCKIFY_TEST_POSTGRES_URL for tests. The test user needs permission to create and drop schemas.",
+    d1: "Replace the D1 database ID in wrangler.toml and bind the database as DB.",
+  };
+  return `# Clockify add-on
+
+Edit addon.spec.json. Run npm run regenerate. Implement the matching files in src/handlers. Keep user code out of src/generated and manifest.json. The generator owns both. Review unused files with npm run doctor.
+
+Run npm install and npm run verify. Use npm run dev to repeat the signed offline test on changes. No Clockify account is needed. For a new operation, add it to the handler's uses list. Omit scopes to derive the exact list. Use reconcile for entity changes. The once mode treats identical payloads as one business event.
+
+For npm start set PUBLIC_BASE_URL and CLOCKIFY_PARENT_ORIGIN in ${runtime === "node" ? ".env" : ".dev.vars"} or the host environment. Use exact HTTPS origins. ${config[store]} ${store === "memory" ? "" : "Keep ADDON_KEY stable in the host secret store. Use 32 random bytes encoded as base64."}
+
+Keep credentials and tokens out of logs and browser responses. DELETED runs after the SDK removes the installation. This hook cannot call Clockify.
+`;
+}
+
+export function project(plan, options, previous) {
+  const { manifest, slots } = plan;
+  const spec = previous ? { ...plan.spec, ...previous } : plan.spec;
+  const worker = spec.runtime === "worker";
+  const d1 = spec.store === "d1";
+  const memory = spec.store === "memory";
+  const postgres = spec.store === "postgres";
+  const once =
+    previous?.once ?? slots.some((s) => s.descriptor.mode === "once");
+  const name =
+    spec.key
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-|-$/g, "") || "clockify-addon";
+  const start = worker ? "worker" : "serve";
+  const modules = [
+    sdk + "/define",
+    sdk + "/runtime/" + spec.runtime,
+    sdk + "/clockify115",
+    sdk + "/ui/component",
+    ...(!memory ? [sdk + "/stores/" + spec.store, sdk + "/jobs"] : []),
+    client + "/addon-scopes",
+    client + "/webhook-events",
+    client + "/webhook-codecs",
+    kit + "/addon",
+  ];
+  const agent = {
+    hooks: {
+      Stop: [{ hooks: [{ type: "command", command: "npm run verify:fast" }] }],
+    },
+  };
+  return {
+    "addon.spec.json": JSON.stringify({
+      ...spec,
+      $schema: "./node_modules/create-clockify-addon/addon.spec.schema.json",
+    }),
+    "manifest.json": JSON.stringify(manifest),
+    "package.json": JSON.stringify(
+      packageJson(
+        { name, worker, d1, postgres, once, store: spec.store },
+        options,
+      ),
+    ),
+    "tsconfig.json": JSON.stringify(
+      d1
+        ? {
+            ...tsconfig,
+            compilerOptions: {
+              ...tsconfig.compilerOptions,
+              types: ["node", "@cloudflare/workers-types"],
+            },
+          }
+        : tsconfig,
+    ),
+    "eslint.config.mjs": lint,
+    ".gitignore":
+      "node_modules/\n.env*\n.dev.vars*\n.wrangler*/\n*.sqlite*\ncoverage/\ndist/\n",
+    ".prettierignore": "package-lock.json\n",
+    "AGENTS.md": instructions(spec),
+    "CLAUDE.md": "@AGENTS.md\n",
+    "llms.txt": modules.join("\n") + "\n",
+    ".claude/skills/verify-addon/SKILL.md": `---
+name: verify-addon
+description: Verify the Clockify add-on after a spec or handler change.
+---
+
+Run npm run doctor. Check every reported handler against addon.spec.json. Run npm run verify from the project root. Check the signed lifecycle, component and webhook results. Use npm run regenerate to rebuild generated files. Keep handler edits.
+`,
+    ".claude/settings.json": JSON.stringify(agent),
+    ...(worker && {
+      "wrangler.toml": `name = "${name}"
+main = "src/index.ts"
+compatibility_date = "${WRANGLER_COMPATIBILITY_DATE}"
+${
+  d1
+    ? `
+[[d1_databases]]
+binding = "DB"
+database_name = "${name}"
+database_id = "00000000-0000-0000-0000-000000000000"
+`
+    : ""
+}`,
+    }),
+    "src/index.ts": `import {${start}} from "${sdk}/runtime/${spec.runtime}";
+      import {addon} from "./generated/addon.js";
+      ${d1 ? 'import {env} from "cloudflare:workers";' : ""}
+      ${memory ? "" : 'import {tokenCodec} from "./generated/codec.js";'}
+      ${worker ? "export default" : "await"} ${start}(addon${memory ? "" : `, {codec:tokenCodec(${d1 ? 'Reflect.get(env,"ADDON_KEY")' : "process.env.ADDON_KEY"})}`});`,
+    ...(!memory && { "src/generated/codec.ts": header + codec }),
+    "tests/addon.e2e.test.ts": e2e(spec),
+    ...sources(plan),
+  };
+}

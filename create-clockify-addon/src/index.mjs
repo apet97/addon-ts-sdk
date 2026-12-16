@@ -2,6 +2,13 @@ import { lstat, mkdir, open, readdir, rmdir, unlink } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
 import { WRANGLER_COMPATIBILITY_DATE } from "./wrangler-date.mjs";
 
+export { AddonSpecError } from "./schema.mjs";
+export {
+  generateFromSpec,
+  checkGeneratedAddon,
+  doctorAddonSpec,
+} from "./spec.mjs";
+
 const builders = new Map([
   ["1.5", "v1_5Builder"],
   ["1.5.1", "v1_5_1Builder"],

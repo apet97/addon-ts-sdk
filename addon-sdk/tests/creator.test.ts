@@ -1,13 +1,29 @@
 import { spawn } from "node:child_process";
-import { mkdtemp, open, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import {
+  mkdtemp,
+  open,
+  readdir,
+  readFile,
+  rm,
+  writeFile,
+  stat,
+  symlink,
+  unlink,
+  rename,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { Ajv } from "ajv";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import schema from "../../create-clockify-addon/addon.spec.schema.json" with { type: "json" };
 import { compileSpec } from "../../create-clockify-addon/src/compile.mjs";
 import { validateSpec } from "../../create-clockify-addon/src/schema.mjs";
-import { scaffoldClockifyAddon } from "../../create-clockify-addon/src/index.mjs";
+import {
+  scaffoldClockifyAddon,
+  generateFromSpec,
+  doctorAddonSpec,
+  checkGeneratedAddon,
+} from "../../create-clockify-addon/src/index.mjs";
 
 vi.mock("node:fs/promises", async (importOriginal) => {
   const fs = await importOriginal<typeof import("node:fs/promises")>();
@@ -453,9 +469,9 @@ const settings = {
 
 describe("add-on spec v2", () => {
   const ajv = new Ajv({ strict: true, ownProperties: true }).compile(schema);
-  function parity(value: unknown, expected: boolean) {
+  function parity(value: unknown, expected?: boolean) {
     const valid = ajv(value);
-    expect(valid, JSON.stringify(ajv.errors)).toBe(expected);
+    if (expected !== undefined) expect(valid, JSON.stringify(ajv.errors)).toBe(expected);
     if (valid) expect(() => validateSpec(value)).not.toThrow();
     else expect(() => validateSpec(value)).toThrow();
   }
@@ -501,7 +517,14 @@ describe("add-on spec v2", () => {
         });
         parity(spec, false);
         Reflect.deleteProperty(value, "unexpected");
-        for (const [key, child] of Object.entries(value)) if (key !== "options") visit(child);
+        for (const [key, child] of Object.entries(value)) {
+          for (const invalid of [null, 1.5, false, "", [], {}]) {
+            Reflect.set(value, key, invalid);
+            parity(spec);
+          }
+          Reflect.set(value, key, child);
+          if (key !== "options") visit(child);
+        }
       }
       visit(spec);
     }
@@ -613,6 +636,7 @@ describe("add-on spec v2", () => {
       "auditLogReport.search",
     ],
     [{ lifecycle: { deleted: { uses: [] } } }, "E_HANDLER_DELETE_CLOCKIFY", "deleted.uses"],
+    [{ settings: { kind: "hosted", url: "/bad" } }, "E_SPEC_SCHEMA", "$.settings.url"],
     [{ webhooks: { sync: { events: ["NEW_TAG", "DUMMY"] } } }, "E_WEBHOOK_EVENT_UNKNOWN", "DUMMY"],
     [{ views: { dup: { path: "/healthz" } } }, "E_SPEC_SCHEMA", "GET /healthz"],
     [
@@ -647,5 +671,166 @@ describe("add-on spec v2", () => {
     expect(() => compileSpec({ ...baseSpec, ...patch })).toThrow(
       expect.objectContaining({ code, message: expect.stringContaining(item) }),
     );
+  });
+});
+
+describe("spec project ownership", () => {
+  async function fixture() {
+    const directory = await mkdtemp(join(tmpdir(), "spec-creator-"));
+    onTestFinished(() => rm(directory, { recursive: true, force: true }));
+    return { directory, at: (name: string) => join(directory, name) };
+  }
+  const project = {
+    ...baseSpec,
+    components: { audit: { type: "sidebar", uses: ["workspaces.get"] } },
+    webhooks: { count: { events: ["NEW_TIME_ENTRY", "TIME_ENTRY_UPDATED"] } },
+    lifecycle: { installed: {}, deleted: {}, settingsUpdated: {}, statusChanged: {} },
+    jobs: { backfill: { concurrency: "one-per-workspace" } },
+    settings: { kind: "hosted", actions: { start: { start: "backfill" } } },
+  } as const;
+
+  it("runs the CLI in place, repairs drift and leaves handler bytes and timestamps alone", async () => {
+    const { directory, at } = await fixture();
+    const file = at("addon.spec.json");
+    await writeFile(file, JSON.stringify(project));
+    const generate = await runCreator(["--spec", file]);
+    expect(generate.exitCode, generate.stderr).toBe(0);
+    const handler = at("src/handlers/components.audit.ts");
+    const generated = at("src/generated/addon.ts");
+    const original = await readFile(generated, "utf8");
+    const edited = "export default () => 9;\n";
+    await writeFile(handler, edited);
+    const before = await stat(handler);
+    expect((await runCreator([directory, "--check"])).exitCode).toBe(0);
+    await writeFile(generated, "drift");
+    const drift = await runCreator(["--check", "--spec", file]);
+    expect(drift.exitCode).toBe(1);
+    expect(drift.stderr).toContain("E_GENERATED_DRIFT src/generated/addon.ts");
+    expect(await readFile(generated, "utf8")).toBe("drift");
+    for (const flags of [
+      ["--spec", file],
+      [directory, "--regenerate"],
+      [directory, "--doctor"],
+    ]) {
+      const result = await runCreator(flags);
+      expect(result.exitCode, result.stderr).toBe(0);
+    }
+    expect(await readFile(handler, "utf8")).toBe(edited);
+    expect((await stat(handler)).mtimeMs).toBe(before.mtimeMs);
+    expect(await readFile(generated, "utf8")).toBe(original);
+    expect(await readFile(at("CLAUDE.md"), "utf8")).toBe("@AGENTS.md\n");
+    expect(
+      JSON.parse(await readFile(at(".claude/settings.json"), "utf8")).hooks.Stop[0].hooks[0]
+        .command,
+    ).toBe("npm run verify:fast");
+    expect(await readFile(at(".claude/skills/verify-addon/SKILL.md"), "utf8")).toContain(
+      "npm run verify",
+    );
+    expect(JSON.parse(await readFile(file, "utf8")).$schema).toBe(
+      "./node_modules/create-clockify-addon/addon.spec.schema.json",
+    );
+  }, 15000);
+
+  it("uses an injected catalog and checks both orphan and missing handler files", async () => {
+    const { directory, at } = await fixture();
+    const operations = [
+      {
+        operation: "workspaces.get",
+        service: "regular",
+        path: "/workspaces/{workspaceId}",
+        method: "GET",
+        addonScope: { status: "documented", scope: "WORKSPACE_READ" },
+      },
+    ] as const;
+    const result = await generateFromSpec({ directory, spec: project, operations });
+    expect(result.scopes).toEqual(["WORKSPACE_READ"]);
+    await expect(doctorAddonSpec({ spec: project, operations: [] })).rejects.toMatchObject({
+      code: "E_OPERATION_UNKNOWN",
+    });
+    const name = "src/handlers/webhooks.count.ts";
+    await unlink(at(name));
+    for (const check of [doctorAddonSpec, checkGeneratedAddon])
+      await expect(check({ directory })).rejects.toMatchObject({
+        code: "E_MISSING_HANDLER",
+        item: name,
+      });
+    await generateFromSpec({ directory });
+    const saved = await readFile(at(name), "utf8");
+    await generateFromSpec({ directory, spec: { ...project, webhooks: {} } });
+    expect(await readFile(at(name), "utf8")).toBe(saved);
+    for (const check of [doctorAddonSpec, checkGeneratedAddon])
+      await expect(check({ directory })).rejects.toMatchObject({
+        code: "E_UNUSED_HANDLER",
+        item: name,
+      });
+  });
+
+  it("regenerates a different target and prunes obsolete generated files", async () => {
+    const { directory, at } = await fixture();
+    await generateFromSpec({ directory, spec: { ...project, settings } });
+    const component = at("src/handlers/components.audit.ts");
+    await writeFile(component, "user code");
+    await generateFromSpec({ directory, spec: { ...project, runtime: "worker", store: "d1" } });
+    expect(await readdir(at("src/generated"))).not.toContain("settings.ts");
+    expect(await readFile(at("wrangler.toml"), "utf8")).toContain("[[d1_databases]]");
+    expect(await readFile(at("src/index.ts"), "utf8")).toContain("/runtime/worker");
+    await checkGeneratedAddon({ directory });
+    await generateFromSpec({ directory, spec: project });
+    expect(await readFile(component, "utf8")).toBe("user code");
+    expect(await readdir(directory)).not.toContain("wrangler.toml");
+    expect(JSON.parse(await readFile(at("package.json"), "utf8")).engines.node).toBe(">=24.15.0");
+    await checkGeneratedAddon({ directory });
+  });
+
+  it("keeps user dependencies and only installs a hash implementation for once mode", async () => {
+    const { directory, at } = await fixture();
+    const spec = { ...project, webhooks: { count: { events: "NEW_TAG", mode: "once" } } };
+    await generateFromSpec({ directory, spec });
+    const pkg = at("package.json");
+    const read = async () => JSON.parse(await readFile(pkg, "utf8"));
+    const current = await read();
+    expect(current.dependencies["@noble/hashes"]).toBeTruthy();
+    current.dependencies.custom = "file:./custom";
+    current.scripts.start = "node custom.js";
+    await writeFile(pkg, JSON.stringify(current));
+    await generateFromSpec({ directory, spec: project });
+    const updated = await read();
+    expect(updated.dependencies).not.toHaveProperty("@noble/hashes");
+    expect(updated.dependencies.custom).toBe("file:./custom");
+    expect(updated.scripts.start).toBe("node custom.js");
+    await checkGeneratedAddon({ directory });
+  });
+
+  it("refuses invalid inputs and foreign targets before changing any files", async () => {
+    const { directory, at } = await fixture();
+    const external = at("spec.json");
+    await writeFile(external, JSON.stringify({ ...project, unexpected: true }));
+    const result = await runCreator([at("never"), "--spec", external]);
+    expect(result.exitCode).toBe(1);
+    expect(result.stderr).toContain("E_SPEC_SCHEMA $.unexpected");
+    await expect(generateFromSpec({ directory, spec: project })).rejects.toMatchObject({
+      code: "E_SPEC_TARGET",
+    });
+    for (const flags of [
+      ["--runtime", "node"],
+      ["--check", "--regenerate"],
+      ["--doctor", "--check"],
+    ])
+      expect((await runCreator([at("never"), "--spec", external, ...flags])).exitCode).toBe(1);
+    expect(await readdir(directory)).toEqual(["spec.json"]);
+  });
+
+  it("rejects redirected handler directories before touching generated files", async () => {
+    const { directory, at } = await fixture();
+    await generateFromSpec({ directory, spec: project });
+    await rename(at("src/handlers"), at("saved"));
+    await symlink(at("saved"), at("src/handlers"), "junction");
+    const spec = { ...project, actions: { extra: {} } };
+    for (const run of [generateFromSpec, checkGeneratedAddon, doctorAddonSpec])
+      await expect(run({ directory, spec })).rejects.toMatchObject({
+        code: "E_SPEC_TARGET",
+      });
+    expect(await readdir(at("saved"))).not.toContain("actions.extra.ts");
+    expect(JSON.parse(await readFile(at("addon.spec.json"), "utf8")).actions).toBeUndefined();
   });
 });

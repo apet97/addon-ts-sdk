@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import { createRequire } from "node:module";
 import { resolve } from "node:path";
 import { refuse, validateSpec } from "./schema.mjs";
@@ -26,6 +27,16 @@ function peer(name, directory) {
     }
     return load(file);
   }
+  const local = createRequire(import.meta.url);
+  if (
+    name.startsWith(sdk + "/") &&
+    existsSync(new URL("../../package.json", import.meta.url)) &&
+    local("../../package.json").name === "clockify-addon-ts-monorepo"
+  )
+    return local("tsx/cjs/api").require(
+      "../../addon-sdk/src/" + name.slice(sdk.length + 1),
+      import.meta.url,
+    );
   refuse(
     "E_SPEC_PEER",
     name,
@@ -172,6 +183,7 @@ function managed(settings) {
 
 function declarations(spec, directory) {
   const slots = [];
+  const deliveries = [];
   const filenames = new Set();
   const paths = new Map();
   const jobs = spec.jobs && peer(sdk + "/jobs", directory);
@@ -246,6 +258,7 @@ function declarations(spec, directory) {
             `webhooks.${id} conflicts with webhooks.${paths.get(path)}.`,
           );
         paths.set(path, id);
+        deliveries.push({ event, path, once: item.mode === "once" });
       }
       return slot("Webhook", "webhooks." + id, item);
     }),
@@ -261,7 +274,7 @@ function declarations(spec, directory) {
       slot("Job", "jobs." + id, jobOptions(id, item, jobs)),
     ),
   };
-  return { bindings, slots };
+  return { bindings, slots, deliveries };
 }
 
 export function compileSpec(spec, { directory = ".", operations } = {}) {
@@ -327,7 +340,7 @@ export function compileSpec(spec, { directory = ".", operations } = {}) {
       }
     }
   }
-  const { bindings, slots } = declarations(spec, directory);
+  const { bindings, slots, deliveries } = declarations(spec, directory);
   const catalog =
     operations ??
     peer(client + "/addon-scopes", directory).ADDON_SCOPE_OPERATIONS;
@@ -351,7 +364,9 @@ export function compileSpec(spec, { directory = ".", operations } = {}) {
       ...bindings,
       migrations,
     }).compile({ operations: catalog });
-    return { spec, manifest, metadata, bindings, slots };
+    metadata.schemaVersion = manifest.schemaVersion;
+    metadata.minimalSubscriptionPlan = manifest.minimalSubscriptionPlan;
+    return { spec, manifest, metadata, bindings, slots, deliveries };
   } catch (error) {
     refuse("E_SPEC_SCHEMA", key, error.message);
   }
