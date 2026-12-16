@@ -39,6 +39,8 @@ import {
 } from "../src/define";
 import { MAX_RECONCILE_PASSES, reconcile } from "../src/define/webhooks";
 import { defineJobStates, job as preset, STANDARD_JOB_STATES } from "../src/jobs";
+import { CLOCKIFY_JOB_MIGRATIONS } from "../src/jobs/schema";
+import { CLOCKIFY_JOBS_NAMESPACE, migrate } from "../src/stores/sql";
 import {
   createClockifyStores,
   createSqliteDatabase,
@@ -1689,6 +1691,61 @@ describe("durable jobs", () => {
       await jobs.start("publish", { subjectId: "public", expectedGeneration: crypto.randomUUID() }),
     ).toMatchObject({ reason: "conflict" });
   });
+
+  it.each([1, 2])(
+    "preserves existing jobs when %i managed subjects need one slot",
+    async (count) => {
+      const db = sqlite();
+      await migrate(db, {
+        namespace: CLOCKIFY_JOBS_NAMESPACE,
+        migrations: CLOCKIFY_JOB_MIGRATIONS.slice(0, 1),
+      });
+      const ids = { workspaceId: "w", addonId: "a" };
+      const names = ["sync", "publish"].slice(0, count);
+      const states = { ...STANDARD_JOB_STATES, open: ["idle", "running", "interrupted"] };
+      const build = (concurrency: "one-per-workspace" | "one-per-job") => {
+        const spec = job({ states, concurrency, run: () => true });
+        return defineAddon({ ...base, jobs: { sync: spec, publish: spec } }).instantiate({
+          db,
+          parentOrigin,
+        });
+      };
+      await db.run(
+        sql(`INSERT INTO clockify_installations
+      (workspace_id,addon_id,addon_user_id,as_user,api_url,auth_token,installed_at,updated_at)
+      VALUES ('w','a','u','u','test','test',1,1)`),
+      );
+      for (const name of names) {
+        const kind = JSON.stringify([name, "run"]);
+        await db.run(
+          sql(
+            `INSERT INTO clockify_job_subjects VALUES
+        (?,'w','a',?,'interrupted',2,NULL,?,'{}',1,1)`,
+            [JSON.stringify(["w", "a", name]), kind, JSON.stringify(["w", "a", kind])],
+          ),
+        );
+      }
+      if (count === 2)
+        await expect(build("one-per-workspace")).rejects.toThrow(/same open job slot/);
+      const app = await build(count === 1 ? "one-per-workspace" : "one-per-job");
+      try {
+        const jobs = app.jobs.forInstallation(ids, async () => {
+          throw Error("No new admission expected.");
+        });
+        await app.jobs.repairInterrupted();
+        const generations = new Set();
+        for (const name of names) {
+          const subject = await jobs.status(name);
+          expect(subject).toMatchObject({ id: name, revision: 2, state: "interrupted" });
+          generations.add(subject?.generation);
+        }
+        expect(generations.size).toBe(count);
+        expect(await jobs.start("publish")).toMatchObject({ reason: "open-subject-exists" });
+      } finally {
+        await app.shutdown();
+      }
+    },
+  );
 
   it("recovers a legacy reservation and atomically rolls back a failed new admission", async () => {
     let jobs!: AddonJobs;

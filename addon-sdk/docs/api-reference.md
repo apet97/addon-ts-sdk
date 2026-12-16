@@ -67,8 +67,9 @@ Use `once` with a stable delivery key to retain successful completion for the co
 Throws, 429 and 5xx responses release that lease. See the [delivery guide](https://github.com/apet97/addon-ts-sdk/blob/main/docs/guides/webhooks-and-idempotency.md).
 
 Builder callbacks and inline descriptors both infer the declared settings and the operations of
-each handler. An omitted `uses` list grants no methods. To declare helpers in a separate module,
-bind them to the same settings first. An unbound helper has no managed fields.
+each handler. An omitted `uses` list grants no methods. For direct calls to helpers such as
+`component.sidebar` or `webhook`, bind them with `handlersFor(settings)` first. This applies
+inside a definition and in a separate module. An unbound helper has no managed fields.
 
 ```typescript
 import {
@@ -211,6 +212,10 @@ older managed admissions. `one-per-workspace` shares one open slot across jobs t
 policy for an installation. `one-per-job` gives each named job one slot across all its stages
 in that installation. `parallel` has no open-slot restriction. An open terminal or repair state
 requires an open running state when the table limits open subjects.
+
+On upgrade, startup assigns each open managed subject from the first job schema to its declared
+slot. If several subjects require the same slot, startup stops and keeps the records. Finish the
+earlier jobs before the upgrade, or select `one-per-job` for jobs that need independent slots.
 
 The default `maxConcurrentJobs` is four across all state graphs of one instance. A job runs up to
 `maxConcurrentRows` distinct rows at a time (default 24, maximum 32). It queues up to

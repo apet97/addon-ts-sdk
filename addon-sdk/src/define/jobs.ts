@@ -12,7 +12,8 @@ import {
 } from "../jobs";
 import { runnerLifecycle, runnerWithLifecycle } from "../jobs/runner";
 import { loadSubject } from "../jobs/repair";
-import { sql, sqlText, type SqlDatabase } from "../stores/sql";
+import { isOpenConflict, openKey } from "../jobs/subjects";
+import { firstRow, sql, sqlInt, sqlOptionalText, sqlText, type SqlDatabase } from "../stores/sql";
 import { AddonDefinitionError } from "./common";
 import { storedKind, type Machine } from "./job-machines";
 import type { HandlerContext } from "./handlers";
@@ -64,6 +65,58 @@ type Bind = (
 export type JobOptionsOverride = Omit<JobRunnerOptions<JobStateTableSpec>, "states">;
 export type JobService = Awaited<ReturnType<typeof startRunners>>;
 
+const SLOT_PAGE_SIZE = 64;
+
+async function restoreOpenSlots(
+  db: SqlDatabase,
+  byKind: ReadonlyMap<string, { machine: Machine }>,
+) {
+  const legacy = "creation = 'legacy' AND (open_key IS NOT NULL OR running_owner IS NOT NULL)";
+  const [count] = await db.run(
+    sql(`SELECT count(*) AS total FROM clockify_job_subjects WHERE ${legacy}`),
+  );
+  const pages = Math.ceil(sqlInt(count.total, "total") / SLOT_PAGE_SIZE);
+  let cursor = "";
+  for (let page = 0; page < pages; page++) {
+    const rows = await db.run(
+      sql(
+        `SELECT id, generation, revision, kind, workspace_id, addon_id, state, open_key
+      FROM clockify_job_subjects WHERE ${legacy} AND id > ? ORDER BY id LIMIT ?`,
+        [cursor, SLOT_PAGE_SIZE],
+      ),
+    );
+    const changes = [];
+    for (const row of rows) {
+      cursor = sqlText(row.id, "id");
+      const kind = sqlText(row.kind, "kind");
+      const current = byKind.get(kind);
+      if (!current) continue;
+      const identity = {
+        kind,
+        workspaceId: sqlText(row.workspace_id, "workspace_id"),
+        addonId: sqlText(row.addon_id, "addon_id"),
+      };
+      const key = openKey(current.machine.table, identity, sqlText(row.state, "state"));
+      if (key === row.open_key) continue;
+      changes.push(
+        sql(
+          `UPDATE clockify_job_subjects SET open_key = ?
+          WHERE id = ? AND generation = ? AND revision = ? AND COALESCE(open_key, '') = ?`,
+          [
+            key,
+            cursor,
+            sqlText(row.generation, "generation"),
+            sqlInt(row.revision, "revision"),
+            sqlOptionalText(row.open_key, "open_key") ?? "",
+          ],
+        ),
+      );
+    }
+    if (changes.length) await db.atomic(changes);
+    if (rows.length < SLOT_PAGE_SIZE) break;
+  }
+}
+
 export async function startRunners(
   db: SqlDatabase | undefined,
   machines: readonly Machine[],
@@ -84,7 +137,7 @@ export async function startRunners(
   }
 
   async function repairInterrupted() {
-    if (!db) return;
+    if (!db || !byKind.size) return;
     for (const key of byKind.keys()) {
       await db.run(
         sql(
@@ -100,7 +153,16 @@ export async function startRunners(
         ),
       );
     }
-    for (const runner of runners.values()) await runner.repairInterrupted();
+    try {
+      for (const runner of runners.values()) await runner.repairInterrupted();
+      await restoreOpenSlots(db, byKind);
+    } catch (cause) {
+      if (!isOpenConflict(cause)) throw cause;
+      throw new AddonDefinitionError(
+        "Existing subjects need the same open job slot. Finish the earlier jobs or select a separate slot per job.",
+        { cause },
+      );
+    }
   }
 
   function forInstallation(
@@ -112,14 +174,13 @@ export async function startRunners(
     async function lookup(subjectId: string) {
       if (!db || !runners.size) return;
       const id = scoped(subjectId);
-      const row = (
-        await db.run(
-          sql(
-            "SELECT kind, generation FROM clockify_job_subjects WHERE id = ? AND workspace_id = ? AND addon_id = ?",
-            [id, workspaceId, addonId],
-          ),
-        )
-      ).at(0);
+      const row = await firstRow(
+        db,
+        sql(
+          "SELECT kind, generation FROM clockify_job_subjects WHERE id = ? AND workspace_id = ? AND addon_id = ?",
+          [id, workspaceId, addonId],
+        ),
+      );
       if (!row) return;
       const found = byKind.get(sqlText(row.kind, "kind"));
       if (!found) return null;

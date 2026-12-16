@@ -1099,6 +1099,61 @@ async function jobScopes(r, signed, { dialect, first, clock }) {
   const completions = [];
   try {
     await signed.install(app);
+    const priorSlot = (id, name, stage, generation) => {
+      const kind = JSON.stringify([name, stage]);
+      return sql(
+        `INSERT INTO clockify_job_subjects
+         (id,workspace_id,addon_id,kind,state,revision,open_key,data_json,created_at,updated_at,generation)
+         VALUES (?,'W','X',?,'idle',2,?,'{}',1,1,?)`,
+        [id, kind, JSON.stringify(["W", "X", kind]), generation],
+      );
+    };
+    const previous = Array.from({ length: 65 }, (_, index) => {
+      const name = "earlier-" + index;
+      return priorSlot(
+        JSON.stringify(["W", "X", name]),
+        name,
+        "run",
+        crypto.randomUUID(),
+      );
+    });
+    await first.db.atomic(previous);
+    for (const [name, stage, other, next] of [
+      ["workspace", "run", "stages", "review"],
+      ["upload", "prepare", "upload", "review"],
+    ]) {
+      const id = JSON.stringify(["W", "X", "prior"]);
+      const generation = crypto.randomUUID();
+      await first.db.run(priorSlot(id, name, stage, generation));
+      await app.jobs.repairInterrupted();
+      const before = await jobs.status("prior");
+      const attempt = await jobs.start(other, { kind: next });
+      if (attempt.status === "started") completions.push(attempt.completion);
+      r.equal(
+        "legacy open slots retain their declared scope on upgrade",
+        [dialect, name, stage, other, next],
+        [before?.revision, before?.generation === generation, attempt.reason],
+        [2, true, "open-subject-exists"],
+      );
+      await first.db.run(
+        sql(
+          "DELETE FROM clockify_job_subjects WHERE id = ? AND generation = ?",
+          [id, generation],
+        ),
+      );
+      r.count("legacy slot upgrades");
+    }
+    const earlier = await first.db.run(
+      sql(
+        "SELECT open_key FROM clockify_job_subjects WHERE creation = 'legacy' ORDER BY id",
+      ),
+    );
+    r.equal(
+      "slot recovery preserves earlier jobs from other declarations",
+      [dialect, "page past unrelated slots"],
+      earlier.map((row) => row.open_key).sort(),
+      previous.map((statement) => statement.params[2]).sort(),
+    );
     for (const [name, kind, expected] of [
       ["stages", "prepare", "started"],
       ["workspace", "run", "open-subject-exists"],
