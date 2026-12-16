@@ -85,7 +85,7 @@ export async function beginRun<T extends JobStateTableSpec>(
   );
   const existing = "revision" in subject;
   const changes = existing
-    ? [changeSubject(states, subject, running, owner, time, guard)]
+    ? [changeSubject(states, subject, running, owner, time, guard, { kind })]
     : [
         subjectInsert(states, subject, time, owner),
         acquireLease(subject, owner, time, leaseExpiry(time, subject.leaseMs)),
@@ -95,12 +95,11 @@ export async function beginRun<T extends JobStateTableSpec>(
     sql(
       `INSERT INTO clockify_job_receipts
       (id, subject_id, generation, workspace_id, addon_id, kind, owner, status, started_at)
-      SELECT ?, id, generation, workspace_id, addon_id, ?, running_owner, 'running', ? FROM clockify_job_subjects
+      SELECT ?, id, generation, workspace_id, addon_id, kind, running_owner, 'running', ? FROM clockify_job_subjects
       WHERE id = ? AND generation = ? AND running_owner = ? AND state = ? AND revision = ?
         AND ${lease.sql} RETURNING id`,
       [
         receiptId,
-        kind,
         time,
         subject.id,
         subject.generation,
@@ -152,7 +151,7 @@ export async function finishRun<T extends JobStateTableSpec>(
   const result = outcome.status === "succeeded" ? outcome.resultJson : null;
   const error = outcome.status === "succeeded" ? null : outcome.error;
   const [changes, receipts] = await db.atomic([
-    changeSubject(states, subject, next, null, time, guard),
+    changeSubject(states, subject, next, null, time, guard, { kind }),
     sql(
       `UPDATE clockify_job_receipts SET status = ?, finished_at = ?, result_json = ?, error = ?
       WHERE id = ? AND subject_id = ? AND generation = ? AND owner = ? AND status = 'running'

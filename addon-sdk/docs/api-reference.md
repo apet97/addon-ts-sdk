@@ -213,9 +213,15 @@ policy for an installation. `one-per-job` gives each named job one slot across a
 in that installation. `parallel` has no open-slot restriction. An open terminal or repair state
 requires an open running state when the table limits open subjects.
 
-On upgrade, startup assigns each open managed subject from the first job schema to its declared
-slot. If several subjects require the same slot, startup stops and keeps the records. Finish the
-earlier jobs before the upgrade, or select `one-per-job` for jobs that need independent slots.
+For a list such as `oneOpenPerWorkspace: ["save"]`, each listed stage has its own slot. The
+subject and receipt take the kind of the stage being entered. A transition from `fetch` to
+`save` reserves the save slot until the subject leaves the open states for that stage.
+
+Drain previous workers before changing slot policies. On every startup the SDK checks all
+managed subjects, including migrated and previously unrestricted jobs. It releases obsolete
+slots before assigning the new ones. If a conditional update loses a race, retry startup.
+If multiple subjects need the same slot, startup stops and keeps the records. Finish the
+earlier jobs or select independent slots before retrying.
 
 The default `maxConcurrentJobs` is four across all state graphs of one instance. A job runs up to
 `maxConcurrentRows` distinct rows at a time (default 24, maximum 32). It queues up to

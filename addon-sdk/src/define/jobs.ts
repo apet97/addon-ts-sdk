@@ -70,50 +70,68 @@ const SLOT_PAGE_SIZE = 64;
 async function restoreOpenSlots(
   db: SqlDatabase,
   byKind: ReadonlyMap<string, { machine: Machine }>,
+  phase: "release" | "assign",
 ) {
-  const legacy = "creation = 'legacy' AND (open_key IS NOT NULL OR running_owner IS NOT NULL)";
-  const [count] = await db.run(
-    sql(`SELECT count(*) AS total FROM clockify_job_subjects WHERE ${legacy}`),
-  );
-  const pages = Math.ceil(sqlInt(count.total, "total") / SLOT_PAGE_SIZE);
-  let cursor = "";
-  for (let page = 0; page < pages; page++) {
+  let cursor: string | undefined;
+  for (;;) {
     const rows = await db.run(
       sql(
-        `SELECT id, generation, revision, kind, workspace_id, addon_id, state, open_key
-      FROM clockify_job_subjects WHERE ${legacy} AND id > ? ORDER BY id LIMIT ?`,
-        [cursor, SLOT_PAGE_SIZE],
+        `SELECT s.id, s.generation, s.revision, s.kind, s.workspace_id, s.addon_id, s.state, s.open_key,
+          (SELECT r.kind FROM clockify_job_receipts r WHERE r.subject_id = s.id AND r.generation = s.generation
+            AND r.owner = s.running_owner AND r.status = 'running') AS running_kind
+         FROM clockify_job_subjects s
+         WHERE ${phase === "release" ? "s.open_key IS NOT NULL AND " : ""}${cursor === undefined ? "1 = 1" : "s.id > ?"}
+         ORDER BY s.id LIMIT ?`,
+        cursor === undefined ? [SLOT_PAGE_SIZE] : [cursor, SLOT_PAGE_SIZE],
       ),
     );
     const changes = [];
     for (const row of rows) {
       cursor = sqlText(row.id, "id");
-      const kind = sqlText(row.kind, "kind");
-      const current = byKind.get(kind);
+      const previous = sqlText(row.kind, "kind");
+      const current = byKind.get(previous);
       if (!current) continue;
-      const identity = {
-        kind,
-        workspaceId: sqlText(row.workspace_id, "workspace_id"),
-        addonId: sqlText(row.addon_id, "addon_id"),
-      };
-      const key = openKey(current.machine.table, identity, sqlText(row.state, "state"));
-      if (key === row.open_key) continue;
+      const kind = sqlOptionalText(row.running_kind, "running_kind") ?? previous;
+      const state = sqlText(row.state, "state");
+      if (
+        byKind.get(kind)?.machine !== current.machine ||
+        !current.machine.table.states.includes(state)
+      )
+        throw new AddonDefinitionError("Cannot restore a job slot for an unknown stage or state.");
+      const key = openKey(
+        current.machine.table,
+        {
+          kind,
+          workspaceId: sqlText(row.workspace_id, "workspace_id"),
+          addonId: sqlText(row.addon_id, "addon_id"),
+        },
+        state,
+      );
+      if (key === row.open_key && kind === previous) continue;
       changes.push(
         sql(
-          `UPDATE clockify_job_subjects SET open_key = ?
-          WHERE id = ? AND generation = ? AND revision = ? AND COALESCE(open_key, '') = ?`,
+          `UPDATE clockify_job_subjects SET open_key = ?, kind = ?
+          WHERE id = ? AND generation = ? AND revision = ? AND kind = ? AND state = ?
+            AND open_key IS NOT DISTINCT FROM ? RETURNING id`,
           [
-            key,
+            phase === "release" ? null : key,
+            kind,
             cursor,
             sqlText(row.generation, "generation"),
             sqlInt(row.revision, "revision"),
-            sqlOptionalText(row.open_key, "open_key") ?? "",
+            previous,
+            state,
+            sqlOptionalText(row.open_key, "open_key") ?? null,
           ],
         ),
       );
     }
-    if (changes.length) await db.atomic(changes);
-    if (rows.length < SLOT_PAGE_SIZE) break;
+    if (changes.length) {
+      const results = await db.atomic(changes);
+      if (results.length !== changes.length || results.some((updated) => updated.length !== 1))
+        throw new AddonDefinitionError("A job changed while restoring open slots. Retry startup.");
+    }
+    if (rows.length < SLOT_PAGE_SIZE) return;
   }
 }
 
@@ -154,8 +172,9 @@ export async function startRunners(
       );
     }
     try {
+      await restoreOpenSlots(db, byKind, "release");
       for (const runner of runners.values()) await runner.repairInterrupted();
-      await restoreOpenSlots(db, byKind);
+      await restoreOpenSlots(db, byKind, "assign");
     } catch (cause) {
       if (!isOpenConflict(cause)) throw cause;
       throw new AddonDefinitionError(
@@ -186,10 +205,12 @@ export async function startRunners(
       if (!found) return null;
       const store = runners.get(found.machine.table)!.store;
       const subject = await loadSubject(store, id, sqlText(row.generation, "generation"));
-      if (!subject || subject.kind !== row.kind) return null;
+      if (!subject) return null;
+      const active = byKind.get(subject.kind);
+      if (active?.machine !== found.machine) return null;
       return {
         machine: found.machine,
-        subject: { ...subject, id: subjectId, kind: found.kind },
+        subject: { ...subject, id: subjectId, kind: active.kind },
       };
     }
     const jobs: AddonJobs = {

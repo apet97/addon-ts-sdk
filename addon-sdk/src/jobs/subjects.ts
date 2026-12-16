@@ -180,13 +180,13 @@ export function changeSubject<T extends JobStateTableSpec>(
   owner: string | null,
   time: number,
   guard: SqlStatement,
-  data?: unknown,
+  { kind = subject.kind, data }: { kind?: Kind<T>; data?: unknown } = {},
 ): SqlStatement {
   const { id, generation, state, revision, workspaceId, addonId } = subject;
   const running = subject.status === "running";
   return sql(
     `UPDATE clockify_job_subjects
-        SET state = ?, revision = revision + 1, running_owner = ?, open_key = ?,
+        SET state = ?, revision = revision + 1, running_owner = ?, kind = ?, open_key = ?,
             updated_at = ?, data_json = COALESCE(?, data_json)
       WHERE id = ? AND generation = ? AND workspace_id = ? AND addon_id = ? AND state = ? AND revision = ?
         AND revision < ?
@@ -196,7 +196,8 @@ export function changeSubject<T extends JobStateTableSpec>(
     [
       to,
       owner,
-      openKey(states, subject, to),
+      kind,
+      openKey(states, { workspaceId, addonId, kind }, to),
       time,
       data === undefined ? null : JSON.stringify(data),
       id,

@@ -64,7 +64,7 @@ export async function moveSubject<T extends JobStateTableSpec>(
       to === from ? (expectedOwner ?? null) : null,
       time,
       guard,
-      data,
+      { data },
     );
     let row: SqlRow | undefined;
     if (subject.status === "running" && from !== to) {

@@ -1185,6 +1185,119 @@ async function jobScopes(r, signed, { dialect, first, clock }) {
   }
 }
 
+async function slotChanges(r, signed, { dialect, first, second, clock }) {
+  const db = first.db;
+  const name = "staged";
+  const states = {
+    ...STANDARD_JOB_STATES,
+    open: ["running", "succeeded"],
+    kinds: {
+      fetch: STANDARD_JOB_STATES.kinds.run,
+      save: STANDARD_JOB_STATES.kinds.run,
+    },
+  };
+  const gate = deferred();
+  function start(concurrency) {
+    return defineAddon({
+      ...base,
+      jobs: {
+        [name]: job({
+          concurrency,
+          states: concurrency
+            ? states
+            : { ...states, open: ["running"], oneOpenPerWorkspace: ["save"] },
+          run: (ctx) => (ctx.kind === "save" ? gate.promise : true),
+        }),
+      },
+    }).instantiate({
+      ...signed.env,
+      db,
+      now: clock.now,
+      jobOptions: { autoRenew: false },
+    });
+  }
+  const identity = JSON.stringify(["W", "X", "prior"]);
+  const kind = (stage) => JSON.stringify([name, stage]);
+  const generation = crypto.randomUUID();
+  await db.run(
+    sql(
+      `INSERT INTO clockify_job_subjects
+    (id, workspace_id, addon_id, kind, state, revision, data_json, created_at, updated_at, generation, creation)
+    VALUES (?, 'W', 'X', ?, 'succeeded', 2, '{}', 1, 1, ?, 'admission')`,
+      [identity, kind("fetch"), generation],
+    ),
+  );
+  const workspace = JSON.stringify(["W", "X"]);
+  const named = JSON.stringify(["W", "X", "job", name]);
+  for (const [policy, slot] of [
+    ["one-per-workspace", workspace],
+    ["one-per-job", named],
+    ["parallel", null],
+    ["one-per-job", named],
+    ["one-per-workspace", workspace],
+    ["parallel", null],
+  ]) {
+    const app = await start(policy);
+    try {
+      const rows = await second.db.run(
+        sql(
+          "SELECT open_key, generation, revision FROM clockify_job_subjects WHERE id = ?",
+          [identity],
+        ),
+      );
+      r.equal(
+        "restart applies the current policy past the first page",
+        [dialect, policy],
+        rows.map((row) => [row.open_key, row.generation, Number(row.revision)]),
+        [[slot, generation, 2]],
+      );
+      r.count("slot policy changes");
+    } finally {
+      await app.shutdown();
+    }
+  }
+  const app = await start();
+  const jobs = app.jobs.forInstallation(ids, async () => ({}));
+  const completions = [];
+  async function admit(subjectId, stage) {
+    const result = await jobs.start(name, { subjectId, kind: stage });
+    if (result.status === "started") completions.push(result.completion);
+    return result;
+  }
+  try {
+    const other = await admit("another", "fetch");
+    await other.completion;
+    const active = await admit("prior", "save");
+    await app.jobs.repairInterrupted();
+    const blocked = await admit("another", "save");
+    const subject = await jobs.status("prior");
+    r.equal(
+      "running stage binds the slot and receipt",
+      [dialect, "fetch", "save", "repair", "second save"],
+      [
+        subject.kind,
+        (await readReceipt(second.db, active.receiptId)).kind,
+        blocked.reason,
+        (await jobs.status("another")).kind,
+      ],
+      ["save", kind("save"), "open-subject-exists", "fetch"],
+    );
+    gate.resolve(true);
+    await active.completion;
+    const next = await admit("another", "save");
+    r.equal(
+      "closing the active stage releases its slot",
+      [dialect, "finish", "second save"],
+      [(await next.completion)?.status, (await jobs.status("another")).kind],
+      ["succeeded", "save"],
+    );
+  } finally {
+    gate.resolve(true);
+    await Promise.all(completions);
+    await app.shutdown();
+  }
+}
+
 async function browser(r, signed) {
   const { callAction, callView, defineComponent } = source("ui/component");
   const scriptPath = "/assets/app.js",
@@ -1461,6 +1574,9 @@ export async function run(r) {
   await subscriptions(r, signed);
   await forEachStore(r, async (pair) => {
     await lifecycle(r, signed, pair);
-    if (pair.first.db) await jobScopes(r, signed, pair);
+    if (pair.first.db) {
+      await jobScopes(r, signed, pair);
+      await slotChanges(r, signed, pair);
+    }
   });
 }

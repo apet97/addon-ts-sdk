@@ -1747,6 +1747,201 @@ describe("durable jobs", () => {
     },
   );
 
+  it("rekeys every page on upgrades, downgrades and retries after a concurrent change", async () => {
+    const db = sqlite();
+    const states = { ...STANDARD_JOB_STATES, open: ["idle", "running", "succeeded"] };
+    const build = (concurrency: "parallel" | "one-per-workspace" | "one-per-job") =>
+      defineAddon({
+        ...base,
+        jobs: { sync: job({ states, concurrency, run: () => true }) },
+      }).instantiate({ db, parentOrigin });
+    await migrate(db, {
+      namespace: CLOCKIFY_JOBS_NAMESPACE,
+      migrations: CLOCKIFY_JOB_MIGRATIONS.slice(0, 1),
+    });
+    const kind = JSON.stringify(["sync", "run"]);
+    const workspaces = Array.from({ length: 131 }, (_, i) => String(i).padStart(3, "0"));
+    const id = (w: string) => JSON.stringify([w, "a", "first"]);
+    await db.atomic(
+      workspaces.map((w) =>
+        sql(
+          `INSERT INTO clockify_installations
+       (workspace_id,addon_id,addon_user_id,as_user,api_url,auth_token,installed_at,updated_at)
+       VALUES (?,'a','u','u','test','test',1,1)`,
+          [w],
+        ),
+      ),
+    );
+    await db.atomic(
+      workspaces.map((w) =>
+        sql(
+          "INSERT INTO clockify_job_subjects VALUES (?,?,'a',?,'succeeded',2,NULL,NULL,'{}',1,1)",
+          [id(w), w, kind],
+        ),
+      ),
+    );
+    const upgraded = await build("one-per-workspace");
+    await upgraded.shutdown();
+    const check = async (policy: "parallel" | "one-per-workspace" | "one-per-job") => {
+      const rows = await db.run(sql("SELECT open_key FROM clockify_job_subjects ORDER BY id"));
+      expect(rows.map((row) => row.open_key)).toEqual(
+        workspaces.map((w) =>
+          policy === "parallel"
+            ? null
+            : JSON.stringify(policy === "one-per-job" ? [w, "a", "job", "sync"] : [w, "a"]),
+        ),
+      );
+    };
+    await check("one-per-workspace");
+    await db.run(
+      sql(`UPDATE clockify_job_subjects SET creation =
+      CASE WHEN workspace_id < '064' THEN 'store' WHEN workspace_id < '130' THEN 'admission' ELSE 'legacy' END`),
+    );
+    for (const policy of [
+      "one-per-job",
+      "parallel",
+      "one-per-workspace",
+      "parallel",
+      "one-per-job",
+      "one-per-workspace",
+    ] as const) {
+      const app = await build(policy);
+      try {
+        await check(policy);
+        if (policy !== "parallel") {
+          const jobs = app.jobs.forInstallation({ workspaceId: "129", addonId: "a" }, async () => {
+            throw Error("unexpected admission");
+          });
+          expect(await jobs.start("sync")).toMatchObject({ reason: "open-subject-exists" });
+        }
+      } finally {
+        await app.shutdown();
+      }
+    }
+    const atomic = db.atomic;
+    let changed = false;
+    const updates = vi.spyOn(db, "atomic").mockImplementation(async (batch) => {
+      if (
+        !changed &&
+        batch.some(
+          (q) => q.sql.includes("UPDATE clockify_job_subjects") && q.params.includes(id("129")),
+        )
+      ) {
+        changed = true;
+        await db.run(
+          sql("UPDATE clockify_job_subjects SET revision = revision + 1 WHERE id = ?", [id("129")]),
+        );
+      }
+      return atomic(batch);
+    });
+    try {
+      await expect(build("parallel")).rejects.toThrow(/changed.*slot/i);
+      expect(changed).toBe(true);
+    } finally {
+      updates.mockRestore();
+    }
+    await (await build("parallel")).shutdown();
+    await check("parallel");
+    await db.run(
+      sql(`UPDATE clockify_job_subjects SET workspace_id = '000' WHERE workspace_id = '130'`),
+    );
+    await expect(build("one-per-workspace")).rejects.toThrow(/same open job slot/);
+    await (await build("parallel")).shutdown();
+    await check("parallel");
+  });
+
+  it("keeps a save-only slot through a stage change and restart until save closes", async () => {
+    const db = sqlite();
+    const gate = latch();
+    let jobs!: AddonJobs;
+    const states = defineJobStates({
+      states: ["ready", "fetching", "review", "saving", "done"],
+      initial: "ready",
+      open: ["saving"],
+      oneOpenPerWorkspace: ["save"],
+      moves: {
+        ready: ["fetching"],
+        fetching: ["ready", "review"],
+        review: ["saving"],
+        saving: ["review", "done"],
+        done: [],
+      },
+      kinds: {
+        fetch: {
+          from: ["ready"],
+          running: "fetching",
+          succeeded: "review",
+          failed: "ready",
+          interrupted: "ready",
+        },
+        save: {
+          from: ["review"],
+          running: "saving",
+          succeeded: "done",
+          failed: "review",
+          interrupted: "review",
+        },
+      },
+    });
+    const addon = defineAddon({
+      ...base,
+      onInstalled(ctx) {
+        jobs = ctx.jobs;
+      },
+      jobs: {
+        sync: job({
+          states,
+          run: async (ctx) => {
+            if (ctx.kind === "save") await gate.ready;
+            return ctx.subject.kind;
+          },
+        }),
+      },
+    });
+    const { emulator, ids } = await emulate(addon, { db });
+    await emulator.sendLifecycle("INSTALLED");
+    for (const subjectId of ["one", "two"]) {
+      const first = await jobs.start("sync", { subjectId, kind: "fetch" });
+      if (first.status !== "started") throw Error(first.reason);
+      expect(await first.completion).toMatchObject({ status: "succeeded", result: "fetch" });
+    }
+    const active = await jobs.start("sync", { subjectId: "one", kind: "save" });
+    if (active.status !== "started") throw Error(active.reason);
+    const next = { subjectId: "two", kind: "save" };
+    try {
+      expect(await jobs.status("one")).toMatchObject({ state: "saving", kind: "save" });
+      expect(await jobs.start("sync", next)).toMatchObject({ reason: "open-subject-exists" });
+      expect(await jobs.status("two")).toMatchObject({ state: "review", kind: "fetch" });
+      await db.run(
+        sql("UPDATE clockify_job_subjects SET kind = ?, open_key = NULL WHERE running_owner = ?", [
+          JSON.stringify(["sync", "fetch"]),
+          active.owner,
+        ]),
+      );
+      const restarted = await addon.instantiate({ db, parentOrigin });
+      try {
+        const peer = restarted.jobs.forInstallation(ids, async () => {
+          throw Error("unexpected admission");
+        });
+        expect(await peer.status("one")).toMatchObject({
+          kind: "save",
+          runningOwner: active.owner,
+        });
+        expect(await peer.start("sync", next)).toMatchObject({ reason: "open-subject-exists" });
+      } finally {
+        await restarted.shutdown();
+      }
+    } finally {
+      gate.release();
+      await active.completion;
+    }
+    expect(await active.completion).toMatchObject({ status: "succeeded", result: "save" });
+    expect(await jobs.status("one")).toMatchObject({ state: "done", kind: "save" });
+    const admitted = await jobs.start("sync", next);
+    if (admitted.status !== "started") throw Error(admitted.reason);
+    expect(await admitted.completion).toMatchObject({ status: "succeeded", result: "save" });
+  });
+
   it("recovers a legacy reservation and atomically rolls back a failed new admission", async () => {
     let jobs!: AddonJobs;
     const addon = defineAddon({

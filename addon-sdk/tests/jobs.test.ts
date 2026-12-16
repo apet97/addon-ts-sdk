@@ -1271,13 +1271,21 @@ describe.each([
     });
     const started = await holdJob(runner, "save");
     time += 11;
-    expect(await peer.store.getSubject("task")).toMatchObject({ state: "retry", revision: 4 });
+    expect(await peer.store.getSubject("task")).toMatchObject({
+      kind: "save",
+      state: "retry",
+      revision: 4,
+    });
     expect(await peer.store.getReceipt(started.receiptId)).toMatchObject({
       kind: "save",
       status: "interrupted",
     });
     expect(await peer.repairInterrupted()).toBe(0);
-    expect(await peer.store.getSubject("task")).toMatchObject({ state: "retry", revision: 4 });
+    expect(await peer.store.getSubject("task")).toMatchObject({
+      kind: "save",
+      state: "retry",
+      revision: 4,
+    });
     expect(await peer.executeOnce(save)).toMatchObject({ status: "succeeded" });
     await started.finish();
     expect(await runner.store.getSubject("task")).toMatchObject({ state: "done", revision: 6 });
