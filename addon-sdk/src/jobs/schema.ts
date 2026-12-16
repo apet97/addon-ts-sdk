@@ -113,6 +113,17 @@ export const CLOCKIFY_JOB_MIGRATIONS: readonly SqlMigration[] = [
       ...indexes,
     ],
   },
+  {
+    version: 3,
+    description: "Identify each acquisition and keep extensions private until confirmation.",
+    statements: [
+      "ALTER TABLE clockify_job_leases ADD COLUMN token TEXT NOT NULL DEFAULT ''",
+      "ALTER TABLE clockify_job_leases ADD COLUMN confirmed_until BIGINT NOT NULL DEFAULT 0",
+      withUuid(
+        (uuid) => `UPDATE clockify_job_leases SET token = ${uuid}, confirmed_until = expires_at`,
+      ),
+    ],
+  },
 ];
 
 export function migrateJobs(db: SqlDatabase, options: { now?: () => number } = {}) {

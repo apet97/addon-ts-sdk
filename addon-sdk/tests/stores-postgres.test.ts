@@ -1,4 +1,5 @@
 import { reconcileStalls } from "./reconcile-stalls";
+import { createJobStore, migrateJobs } from "../src/jobs";
 import pg from "pg";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import {
@@ -62,10 +63,52 @@ describe("PostgreSQL with independent sessions", () => {
     }
   });
 
-  it("never acknowledges a dirty delivery across a SQL stall past expiry", async () => {
+  it("checks once and reconciliation deadlines across delayed SQL and replies", async () => {
     const { installations } = createClockifyStores(db);
     await installations.save(record);
     await reconcileStalls(db);
+  });
+
+  it("leaves a same-owner insert after an empty READ COMMITTED renewal read intact", async () => {
+    await createClockifyStores(db).installations.save(record);
+    await migrateJobs(db);
+    const now = () => 100;
+    const peer = createJobStore(other, { now });
+    const created = await peer.createSubject({ ...ids, id: "empty", kind: "run" });
+    if (!created.ok) throw new Error(created.reason);
+    let interleaved = false;
+    const slow = createPostgresDatabase(
+      {
+        async connect() {
+          const client = await pool.connect();
+          return {
+            async query(text, values) {
+              const result = await client.query(text, values);
+              if (/^SELECT .*FROM clockify_job_leases/s.test(text)) {
+                expect(result.rows).toEqual([]);
+                expect((await client.query("SHOW transaction_isolation")).rows[0]).toEqual({
+                  transaction_isolation: "read committed",
+                });
+                expect(await peer.leaseAcquire(created.subject, "A", 5)).toEqual({ ok: true });
+                interleaved = true;
+              }
+              return result;
+            },
+            release: (discard) => client.release(discard),
+          };
+        },
+      },
+      { schema },
+    );
+    expect(await createJobStore(slow, { now }).leaseRenew(created.subject, "A", 10)).toEqual({
+      ok: false,
+      reason: "lost-lease",
+    });
+    expect(interleaved).toBe(true);
+    expect(await peer.leaseHolder(created.subject)).toBe("A");
+    expect(await other.run(sql("SELECT expires_at FROM clockify_job_leases"))).toEqual([
+      { expires_at: "105" },
+    ]);
   });
 
   it("uses distinct server connections, translates parameters, and keeps the search path local", async () => {

@@ -1,45 +1,74 @@
-import { expect, vi } from "vitest";
-import { reconcile } from "../src/define/webhooks";
-import { createClockifyStores, sql, type SqlDatabase } from "../src/stores/schema";
+import { expect } from "vitest";
+import {
+  createClockifyStores,
+  sql,
+  type SqlDatabase,
+  WebhookLeaseExpiredError,
+} from "../src/stores/schema";
 
 export async function reconcileStalls(db: SqlDatabase) {
   let time = 0;
   const options = { now: () => time };
-  const { reconcileLeases } = createClockifyStores(db, options);
+  const stores = createClockifyStores(db, options);
+  const { reconcileLeases } = stores;
+  const base = { workspaceId: "W", addonId: "A", leaseMs: 10, owner: "A" };
   for (const side of ["before", "after"]) {
-    for (const gap of [1, 2]) {
-      const key = side + gap;
-      const input = { workspaceId: "W", addonId: "A", key, leaseMs: 10, owner: "A" };
-      const deadline = time + input.leaseMs;
-      expect(await reconcileLeases.startReconcile(input)).toBe("acquired");
+    const stall = async <T>(run: () => Promise<T>) => {
+      if (side === "before") time += 2;
+      const result = await run();
+      if (side === "after") time += 2;
+      return result;
+    };
+    for (const finalPass of [false, true]) {
+      for (const dirty of [false, true]) {
+        const stages = dirty && !finalPass ? ["DELETE", "SELECT", "UPDATE"] : ["DELETE"];
+        for (const stage of stages) {
+          const key = [side, finalPass, dirty, stage].join("-");
+          const lease = { ...base, key };
+          const next = { ...lease, owner: "B" };
+          const deadline = time + lease.leaseMs;
+          expect(await reconcileLeases.startReconcile(lease)).toBe("acquired");
+          if (dirty) expect(await reconcileLeases.startReconcile(next)).toBe("dirty");
+          time += 9;
+          const slow = createClockifyStores(
+            {
+              ...db,
+              run: (query) =>
+                query.sql.startsWith(stage) ? stall(() => db.run(query)) : db.run(query),
+            },
+            options,
+          );
+          expect(await slow.reconcileLeases.finishReconcile(lease, finalPass), key).toBe("lost");
+          const rows = await db.run(
+            sql(
+              "SELECT dirty, expires_at FROM clockify_installation_webhook_leases WHERE lease_key = ?",
+              [key],
+            ),
+          );
+          if (dirty && !finalPass && stage !== "UPDATE") {
+            expect([Number(rows[0].dirty), Number(rows[0].expires_at)]).toEqual([1, deadline]);
+          } else expect(rows).toEqual([]);
+          expect(await reconcileLeases.startReconcile(next)).toBe("acquired");
+        }
+      }
+    }
+    const slow = createClockifyStores(
+      { ...db, atomic: (queries) => stall(() => db.atomic(queries)) },
+      options,
+    );
+    for (const select of [
+      (s: typeof stores) => s.webhookLeases,
+      (s: typeof stores) => s.reconcileLeases.once("W", "A"),
+    ]) {
+      const key = "once-" + side;
+      expect(await select(stores).claimState(key, "A", 10)).toBe("acquired");
       time += 9;
-      const slow = createClockifyStores(
-        {
-          ...db,
-          async run(statement) {
-            if (side === "before") time += gap;
-            const row = await db.run(statement);
-            if (side === "after") time += gap;
-            return row;
-          },
-        },
-        options,
+      await expect(select(slow).claimState(key, "B", 10)).rejects.toBeInstanceOf(
+        WebhookLeaseExpiredError,
       );
-      const work = vi.fn(async () => ({ status: 204 }));
-      const delivery = { ...input, owner: "B" };
-      expect(await reconcile(slow.reconcileLeases, delivery, work, vi.fn())).toEqual({
-        status: 503,
-      });
-      expect(work).not.toHaveBeenCalled();
-      const [row] = await db.run(
-        sql(
-          "SELECT owner, dirty, expires_at FROM clockify_installation_webhook_leases WHERE lease_key = ? AND mode = 'reconcile'",
-          [key],
-        ),
-      );
-      expect([row.owner, Number(row.dirty), Number(row.expires_at)]).toEqual(["A", 1, deadline]);
-      expect(await reconcile(reconcileLeases, delivery, work, vi.fn())).toEqual({ status: 204 });
-      expect(work).toHaveBeenCalledOnce();
+      expect(await select(stores).claimState(key, "B", 10)).toBe("acquired");
+      expect(await select(stores).complete(key, "B")).toBe(true);
+      expect(await select(slow).claimState(key, "C", 10)).toBe("completed");
     }
   }
 }

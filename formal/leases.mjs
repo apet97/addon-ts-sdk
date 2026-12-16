@@ -571,6 +571,7 @@ async function checkDialectLeases(r, pair) {
   if (first.db) {
     await delayedAcquisition(r, pair);
     await delayedDirty(r, pair);
+    await lateFinish(r, pair);
   }
   await first.reconcileLeases.startReconcile(lease);
   await second.installations.delete(ids);
@@ -626,6 +627,8 @@ async function delayedDirty(r, { first, second, clock, dialect }) {
       };
       const expires = clock.time + lease.leaseMs;
       const initial = await first.reconcileLeases.startReconcile(lease);
+      if (delay === 2)
+        await second.reconcileLeases.startReconcile({ ...lease, owner: "B" });
       clock.time += 9;
       const slow = createClockifyStores(
         {
@@ -673,6 +676,66 @@ async function delayedDirty(r, { first, second, clock, dialect }) {
       );
       r.count("delayed dirty deliveries");
     }
+  }
+}
+
+async function lateFinish(r, { dialect, first, second, clock }) {
+  const { createClockifyStores, WebhookLeaseExpiredError } =
+    source("stores/schema");
+  const { db } = first;
+  const slow = createClockifyStores(
+    {
+      ...db,
+      async run(statement) {
+        const rows = await db.run(statement);
+        clock.time++;
+        return rows;
+      },
+      async atomic(batch) {
+        const rows = await db.atomic(batch);
+        clock.time++;
+        return rows;
+      },
+    },
+    clock,
+  );
+  const other = second.reconcileLeases;
+  for (const finalPass of [true, false]) {
+    for (const dirty of [true, false]) {
+      const key = "finish-" + finalPass + dirty;
+      const lease = { ...ids, key, owner: "A", leaseMs: 10 };
+      const next = { ...lease, owner: "B" };
+      await other.startReconcile(lease);
+      if (dirty) await other.startReconcile(next);
+      clock.time += 9;
+      r.equal(
+        "a delayed finish never acknowledges an expired pass",
+        [dialect, "final " + finalPass, "dirty " + dirty, "finish at expiry"],
+        [
+          await slow.reconcileLeases.finishReconcile(lease, finalPass),
+          await other.startReconcile(next),
+        ],
+        ["lost", "acquired"],
+      );
+      r.count("delayed finishes");
+    }
+  }
+  for (const [scope, current, delayed] of [
+    ["standalone", second.webhookLeases, slow.webhookLeases],
+    ["once", other.once("W", "X"), slow.reconcileLeases.once("W", "X")],
+  ]) {
+    const key = "conflict-" + scope;
+    await current.claimState(key, "A", 10);
+    clock.time += 9;
+    const result = await delayed
+      .claimState(key, "B", 10)
+      .catch((error) => error instanceof WebhookLeaseExpiredError);
+    r.equal(
+      "an expired conflict cannot count as in progress",
+      [dialect, scope, "read at expiry"],
+      [result, await current.claimState(key, "B", 10)],
+      [true, "acquired"],
+    );
   }
 }
 
@@ -748,7 +811,11 @@ async function retryPasses(r, { dialect, first, second }) {
     MAX_RECONCILE_PASSES,
     3,
   );
-  for (const dirtyCount of [1, 3]) {
+  for (const [dirtyCount, failAt] of [
+    [1, 1],
+    [3, 1],
+    [3, 3],
+  ]) {
     let passes = 0;
     const reported = [];
     const result = await reconcile(
@@ -757,14 +824,14 @@ async function retryPasses(r, { dialect, first, second }) {
       async () => {
         if (++passes <= dirtyCount)
           await second.reconcileLeases.startReconcile({ ...lease, owner: "B" });
-        if (passes === 1) throw Error("first pass");
+        if (passes === failAt) throw Error("pass " + failAt);
         return { status: 201 };
       },
       (error) => reported.push(error.message),
     );
     r.equal(
       "bounded reconciliation forgets earlier errors and releases the lease",
-      [dialect, dirtyCount + " overlaps"],
+      [dialect, dirtyCount + " overlaps", "failure on pass " + failAt],
       [
         passes,
         result.status,
@@ -774,7 +841,7 @@ async function retryPasses(r, { dialect, first, second }) {
       [
         Math.min(dirtyCount + 1, 3),
         dirtyCount === 1 ? 201 : 503,
-        ["first pass"],
+        ["pass " + failAt],
         "acquired",
       ],
     );

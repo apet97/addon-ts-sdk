@@ -358,8 +358,12 @@ export class WebhookLeaseExpiredError extends Error {
   override readonly name = "WebhookLeaseExpiredError";
 }
 
-function acquired(now: () => number, expires: number): "acquired" {
-  if (now() < expires) return "acquired";
+function liveClaim<T extends "acquired" | "dirty" | "in_progress">(
+  state: T,
+  now: () => number,
+  expires: number,
+): T {
+  if (now() < expires) return state;
   throw new WebhookLeaseExpiredError("The Clockify webhook lease expired during acquisition.");
 }
 
@@ -403,10 +407,12 @@ function webhookLeaseStore(
            RETURNING lease_key`,
         [key, owner, expires, time],
       ),
-      sql("SELECT completed FROM clockify_webhook_leases WHERE lease_key = ?", [key]),
+      sql("SELECT completed, expires_at FROM clockify_webhook_leases WHERE lease_key = ?", [key]),
     ]);
-    if (claimed.length) return acquired(now, expires);
-    return sqlInt(current.completed, "completed") === 1 ? "completed" : "in_progress";
+    if (claimed.length) return liveClaim("acquired", now, expires);
+    return sqlInt(current.completed, "completed") === 1
+      ? "completed"
+      : liveClaim("in_progress", now, sqlInt(current.expires_at, "expires_at"));
   }
 
   async function release(key: string, owner: string, time = now()): Promise<boolean> {
@@ -503,14 +509,16 @@ function scopedLeaseStore(db: SqlDatabase, now: () => number, completedTtlMs?: n
              RETURNING lease_key`,
           [key, owner, expires, time, ...ids],
         ),
-        sql(`SELECT status FROM ${scopedTable} WHERE ${scopedWhere} AND mode = 'once'`, [
-          ...ids,
-          key,
-        ]),
+        sql(
+          `SELECT status, expires_at FROM ${scopedTable} WHERE ${scopedWhere} AND mode = 'once'`,
+          [...ids, key],
+        ),
       ]);
-      if (claimed.length) return acquired(now, expires);
+      if (claimed.length) return liveClaim("acquired", now, expires);
       if (!existing.length) throw new Error("Missing Clockify installation.");
-      return existing[0].status === "completed" ? "completed" : "in_progress";
+      return existing[0].status === "completed"
+        ? "completed"
+        : liveClaim("in_progress", now, sqlInt(existing[0].expires_at, "expires_at"));
     }
     return {
       claimState,
@@ -570,8 +578,11 @@ function scopedLeaseStore(db: SqlDatabase, now: () => number, completedTtlMs?: n
         ),
       );
       if (!row) return "missing-installation";
-      const claim = acquired(now, sqlInt(row.expires_at, "expires_at"));
-      return sqlInt(row.dirty, "dirty") === 1 ? "dirty" : claim;
+      return liveClaim(
+        sqlInt(row.dirty, "dirty") === 1 ? "dirty" : "acquired",
+        now,
+        sqlInt(row.expires_at, "expires_at"),
+      );
     },
     async finishReconcile(
       { workspaceId, addonId, key, owner, leaseMs }: ReconcileLeaseInput,
@@ -579,33 +590,53 @@ function scopedLeaseStore(db: SqlDatabase, now: () => number, completedTtlMs?: n
     ): Promise<"again" | "idle" | "lost"> {
       const time = now();
       const expires = leaseDeadline(key, owner, leaseMs, time);
-      if (finalPass) {
-        const row = await firstRow(
-          db,
-          sql(`DELETE FROM ${scopedTable} WHERE ${owned} AND mode = 'reconcile' RETURNING dirty`, [
-            workspaceId,
-            addonId,
-            key,
-            owner,
-            time,
-          ]),
-        );
-        return row && sqlInt(row.dirty, "dirty") === 0 ? "idle" : "lost";
+      const match = `${scopedWhere} AND mode = 'reconcile' AND status = 'running' AND owner = ?`;
+      const ids = [workspaceId, addonId, key, owner];
+      const finish = finalPass
+        ? "RETURNING dirty, expires_at"
+        : "AND dirty = 0 RETURNING expires_at";
+      const removed = await firstRow(
+        db,
+        sql(`DELETE FROM ${scopedTable} WHERE ${match} AND expires_at > ? ${finish}`, [
+          ...ids,
+          time,
+        ]),
+      );
+      if (removed) {
+        return (!finalPass || sqlInt(removed.dirty, "dirty") === 0) &&
+          sqlInt(removed.expires_at, "expires_at") > now()
+          ? "idle"
+          : "lost";
       }
+      if (finalPass) return "lost";
+
+      const before = now();
+      if (before >= expires) return "lost";
       const row = await firstRow(
         db,
+        sql(`SELECT dirty, expires_at FROM ${scopedTable} WHERE ${match} AND expires_at > ?`, [
+          ...ids,
+          before,
+        ]),
+      );
+      if (!row || sqlInt(row.dirty, "dirty") !== 1) return "lost";
+      const incumbent = sqlInt(row.expires_at, "expires_at");
+      const checked = now();
+      if (checked >= incumbent || checked >= expires) return "lost";
+      const promoted = await firstRow(
+        db,
         sql(
-          `UPDATE ${scopedTable} SET
-           status = CASE WHEN dirty = 1 THEN 'running' ELSE 'idle' END,
-           owner = CASE WHEN dirty = 1 THEN owner ELSE NULL END,
-           expires_at = CASE WHEN dirty = 1 THEN CAST(? AS BIGINT) ELSE 0 END,
-           dirty = 0, updated_at = ?
-         WHERE ${owned} AND mode = 'reconcile' RETURNING status`,
-          [expires, time, workspaceId, addonId, key, owner, time],
+          `UPDATE ${scopedTable} SET expires_at = ?, dirty = 0, updated_at = ?
+           WHERE ${match} AND dirty = 1 AND expires_at = ? AND expires_at > ? RETURNING expires_at`,
+          [expires, checked, ...ids, incumbent, checked],
         ),
       );
-      if (!row) return "lost";
-      return row.status === "running" ? (now() < expires ? "again" : "lost") : "idle";
+      if (!promoted) return "lost";
+      if (now() < Math.min(incumbent, expires)) return "again";
+      await db.run(
+        sql(`DELETE FROM ${scopedTable} WHERE ${match} AND expires_at = ?`, [...ids, expires]),
+      );
+      return "lost";
     },
     async clearForInstallation(workspaceId: string, addonId: string): Promise<void> {
       await db.run(

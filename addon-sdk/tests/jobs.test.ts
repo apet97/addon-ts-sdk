@@ -312,7 +312,16 @@ describe.each([
         "INSERT INTO clockify_job_rows VALUES ('old','row','old','addon','marker','possibly-committed',NULL,'A',NULL,'timeout',1)",
       ),
     ]);
-    expect(await migrateJobs(db)).toEqual([2]);
+    expect(await migrateJobs(db)).toEqual([2, 3]);
+    const [lease] = await other.run(sql("SELECT token, confirmed_until FROM clockify_job_leases"));
+    expect(lease.token).toMatch(/^[0-9a-f-]{36}$/);
+    expect(Number(lease.confirmed_until)).toBe(100);
+    expect(await createJobStore(other, { now: () => 99 }).leaseRenew("old", "A", 5)).toEqual({
+      ok: true,
+    });
+    const [renewed] = await db.run(sql("SELECT token, confirmed_until FROM clockify_job_leases"));
+    expect(renewed.token).not.toBe(lease.token);
+    expect(Number(renewed.confirmed_until)).toBe(104);
     const generations = await other.run(
       sql("SELECT generation FROM clockify_job_subjects ORDER BY id"),
     );
@@ -339,6 +348,7 @@ describe.each([
     ).toEqual([
       { namespace: "clockify-sdk-jobs", version: 1 },
       { namespace: "clockify-sdk-jobs", version: 2 },
+      { namespace: "clockify-sdk-jobs", version: 3 },
     ]);
     for (const table of ["subjects", "leases", "receipts", "rows"]) {
       expect(await other.run(sql(`SELECT * FROM clockify_job_${table}`))).toEqual([]);
@@ -533,6 +543,7 @@ describe.each([
         {
           ...db,
           async run(query) {
+            if (query.sql.startsWith("UPDATE clockify_job_leases SET token")) renewals++;
             if (query.sql.startsWith("DELETE FROM clockify_job_leases")) {
               if (stage === "release") await stall();
               try {
@@ -544,8 +555,6 @@ describe.each([
             return db.run(query);
           },
           async atomic(queries) {
-            if (queries.some((query) => query.sql.startsWith("UPDATE clockify_job_leases")))
-              renewals++;
             if (
               stage === "receipt" &&
               queries.some((q) => q.sql.startsWith("UPDATE clockify_job_receipts"))
@@ -835,10 +844,6 @@ describe.each([
           ...db,
           run: (statement) =>
             update(statement.sql) ? stall(() => db.run(statement)) : db.run(statement),
-          atomic: (batch) =>
-            batch.some((statement) => update(statement.sql))
-              ? stall(() => db.atomic(batch))
-              : db.atomic(batch),
         },
         { now },
       );
@@ -852,6 +857,135 @@ describe.each([
     },
   );
 
+  it.each(["read", "promote"] as const)(
+    "keeps an unconfirmed deadline out of peer fences and takeover during the %s reply",
+    async (phase) => {
+      const runner = createJobRunner(other, { now, autoRenew: false, leaseMs: 10 });
+      await runner.store.createSubject(input);
+      const started = await holdJob(runner, "run");
+      const peer = runner.store;
+      const pause = async () => {
+        time += 2;
+        expect(await peer.leaseHolder(input.id)).toBeUndefined();
+        await expect(started.ctx.fence()).rejects.toMatchObject({ reason: "lost-lease" });
+        expect(await peer.leaseAcquire(input.id, "B", 10)).toEqual({ ok: true });
+        expect(await peer.leaseRenew(input.id, started.owner, 12)).toMatchObject({
+          reason: "lost-lease",
+        });
+      };
+      const slow = createJobStore(
+        {
+          ...db,
+          async run(statement) {
+            const rows = await db.run(statement);
+            if (statement.sql.startsWith(phase === "read" ? "SELECT" : "UPDATE")) await pause();
+            return rows;
+          },
+        },
+        { now },
+      );
+      time += 9;
+      expect(await slow.leaseRenew(input.id, started.owner, 10)).toEqual({
+        ok: false,
+        reason: "lost-lease",
+      });
+      expect(await peer.leaseHolder(input.id)).toBe("B");
+      expect(await started.finish()).toMatchObject({ status: "interrupted", reason: "lost-lease" });
+    },
+  );
+
+  it.each(["read", "promote"] as const)(
+    "cannot delete a same-owner acquisition with the same proposed expiry after a late %s",
+    async (phase) => {
+      const peer = createJobStore(other, { now });
+      await peer.createSubject(input);
+      expect(await peer.leaseAcquire(input.id, "A", 10)).toEqual({ ok: true });
+      time += 9;
+      let replaced = false;
+      const slow = createJobStore(
+        {
+          ...db,
+          async run(query) {
+            if (query.sql.startsWith("DELETE FROM clockify_job_leases")) {
+              expect(await peer.leaseAcquire(input.id, "A", 8)).toEqual({ ok: true });
+              replaced = true;
+            }
+            const rows = await db.run(query);
+            if (query.sql.startsWith(phase === "read" ? "SELECT" : "UPDATE")) time += 2;
+            return rows;
+          },
+        },
+        { now },
+      );
+      expect(await slow.leaseRenew(input.id, "A", 10)).toEqual({ ok: false, reason: "lost-lease" });
+      expect(replaced).toBe(true);
+      expect(await peer.leaseHolder(input.id)).toBe("A");
+      time += 8;
+      expect(await peer.leaseHolder(input.id)).toBeUndefined();
+    },
+  );
+
+  it.each(["reacquire", "renew"] as const)(
+    "rejects a stale renewal after a same-owner %s with an unchanged deadline",
+    async (operation) => {
+      const peer = createJobStore(other, { now });
+      await peer.createSubject(input);
+      await peer.leaseAcquire(input.id, "A", 10);
+      time += 1;
+      const slow = createJobStore(
+        {
+          ...db,
+          async run(query) {
+            const rows = await db.run(query);
+            if (query.sql.startsWith("SELECT")) {
+              if (operation === "reacquire") {
+                expect(await peer.leaseRelease(input.id, "A")).toEqual({ ok: true });
+                expect(await peer.leaseAcquire(input.id, "A", 9)).toEqual({ ok: true });
+              } else expect(await peer.leaseRenew(input.id, "A", 9)).toEqual({ ok: true });
+            }
+            return rows;
+          },
+        },
+        { now },
+      );
+      expect(await slow.leaseRenew(input.id, "A", 20)).toMatchObject({ reason: "lost-lease" });
+      expect(await peer.leaseHolder(input.id)).toBe("A");
+      time += 9;
+      expect(await peer.leaseHolder(input.id)).toBeUndefined();
+    },
+  );
+
+  it.each(["renew", "reacquire"] as const)(
+    "preserves a later same-owner %s while cleaning up a delayed confirmation",
+    async (operation) => {
+      const peer = createJobStore(other, { now });
+      await peer.createSubject(input);
+      await peer.leaseAcquire(input.id, "A", 10);
+      time += 9;
+      const slow = createJobStore(
+        {
+          ...db,
+          async run(query) {
+            if (query.sql.startsWith("DELETE")) {
+              if (operation === "renew")
+                expect(await peer.leaseRenew(input.id, "A", 8)).toEqual({ ok: true });
+              else {
+                expect(await peer.leaseRelease(input.id, "A")).toEqual({ ok: true });
+                expect(await peer.leaseAcquire(input.id, "A", 8)).toEqual({ ok: true });
+              }
+            }
+            const rows = await db.run(query);
+            if (query.sql.startsWith("UPDATE clockify_job_leases SET confirmed_until")) time += 2;
+            return rows;
+          },
+        },
+        { now },
+      );
+      expect(await slow.leaseRenew(input.id, "A", 10)).toMatchObject({ reason: "lost-lease" });
+      expect(await peer.leaseHolder(input.id)).toBe("A");
+    },
+  );
+
   it("does not discard a successor's lease when a late renewal is rolled back", async () => {
     const peer = createJobStore(other, { now });
     await peer.createSubject(input);
@@ -860,10 +994,12 @@ describe.each([
     const slow = createJobStore(
       {
         ...db,
-        async atomic(batch) {
-          const result = await db.atomic(batch);
-          time += 10;
-          expect(await peer.leaseAcquire(input.id, "B", 20)).toEqual({ ok: true });
+        async run(statement) {
+          const result = await db.run(statement);
+          if (statement.sql.startsWith("UPDATE clockify_job_leases")) {
+            time += 10;
+            expect(await peer.leaseAcquire(input.id, "B", 20)).toEqual({ ok: true });
+          }
           return result;
         },
       },
@@ -1093,9 +1229,8 @@ describe.each([
 
   it("drains with renewal, fences new writes and interrupts blocked work at the deadline", async () => {
     const run = vi.fn(db.run);
-    const atomic = vi.fn(db.atomic);
     const runner = createJobRunner(
-      { ...db, run, atomic },
+      { ...db, run },
       {
         now,
         autoRenew: true,
@@ -1121,9 +1256,7 @@ describe.each([
     expect(run).not.toHaveBeenCalled();
     await draining;
     expect(
-      atomic.mock.calls.some(([batch]) =>
-        batch.some((item) => item.sql.startsWith("UPDATE clockify_job_leases")),
-      ),
+      run.mock.calls.some(([query]) => query.sql.startsWith("UPDATE clockify_job_leases")),
     ).toBe(true);
     expect(runner.lifecycle).toBe("stopped");
     expect(await started.completion).toMatchObject({
@@ -1548,19 +1681,16 @@ describe.each([
     const runner = createJobRunner(
       {
         ...db,
-        async atomic(batch) {
-          if (
-            !batch.some((item) => item.sql.startsWith("UPDATE clockify_job_leases")) ||
-            time === 1000
-          )
-            return db.atomic(batch);
+        async run(query) {
+          if (!query.sql.startsWith("UPDATE clockify_job_leases SET token") || time === 1000)
+            return db.run(query);
           if (++attempts === 1) throw new Error("try again");
           if (attempts > 2) {
             renewed.resolve();
             await takeover.promise;
           }
-          const rows = await db.atomic(batch);
-          if (!rows[1].length) refused.resolve();
+          const rows = await db.run(query);
+          if (!rows.length) refused.resolve();
           return rows;
         },
       },

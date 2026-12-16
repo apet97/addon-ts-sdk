@@ -87,7 +87,7 @@ export async function moveSubject<T extends JobStateTableSpec>(
           [store.interruptedJobMessage, time, ...params, ...guard.params],
         ),
         sql(
-          `DELETE FROM clockify_job_leases WHERE subject_id = ? AND generation = ? AND owner = ? AND ${moved} AND expires_at > ?`,
+          `DELETE FROM clockify_job_leases WHERE subject_id = ? AND generation = ? AND owner = ? AND ${moved} AND confirmed_until > ?`,
           [...params, time],
         ),
       ]);

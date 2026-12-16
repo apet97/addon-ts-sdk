@@ -233,7 +233,7 @@ export function runnerWithLifecycle<T extends JobStateTableSpec>(
       sql(
         `SELECT l.owner FROM clockify_job_subjects s
        JOIN clockify_installations i ON i.workspace_id = s.workspace_id AND i.addon_id = s.addon_id
-       LEFT JOIN clockify_job_leases l ON l.subject_id = s.id AND l.generation = s.generation AND l.expires_at > ?
+       LEFT JOIN clockify_job_leases l ON l.subject_id = s.id AND l.generation = s.generation AND l.confirmed_until > ?
        WHERE s.id = ? AND s.generation = ? AND i.status = 'ACTIVE'`,
         [store.now(), subject.id, subject.generation],
       ),

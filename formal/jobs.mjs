@@ -129,10 +129,6 @@ async function delayedRenewals(r, { dialect, first, second, clock }) {
           ...first.db,
           run: (s) =>
             renews(s) ? dispatch(() => first.db.run(s)) : first.db.run(s),
-          atomic: (batch) =>
-            batch.some(renews)
-              ? dispatch(() => first.db.atomic(batch))
-              : first.db.atomic(batch),
         },
         options(clock),
       );
@@ -160,6 +156,96 @@ async function delayedRenewals(r, { dialect, first, second, clock }) {
       r.count("delayed renewals");
     }
   }
+}
+
+async function renewalInterleavings(r, { dialect, first, second, clock }) {
+  const { jobFence } = source("jobs/fence");
+  const peer = createJobStore(second.db, { ...options(clock), leaseMs: 10 });
+  for (const phase of ["read", "promotion"]) {
+    for (const owner of ["A", "B"]) {
+      const id = "stalled-" + phase + owner;
+      const run = await running(peer, id);
+      const fence = jobFence(peer, run, () => true);
+      const steps = [
+        dialect,
+        phase + " reply delayed",
+        owner + " takes over",
+        "cleanup",
+      ];
+      const deadline = clock.time + 10;
+      const slow = createJobStore(
+        {
+          ...first.db,
+          async run(statement) {
+            const result = await first.db.run(statement);
+            if (
+              statement.sql.startsWith(phase === "read" ? "SELECT" : "UPDATE")
+            ) {
+              clock.time += 2;
+              const [row] = await second.db.run(
+                sql(
+                  "SELECT expires_at, confirmed_until FROM clockify_job_leases WHERE subject_id = ?",
+                  [id],
+                ),
+              );
+              r.equal(
+                "an unconfirmed job deadline cannot fence a write or prevent takeover",
+                steps,
+                [
+                  Number(row.expires_at),
+                  Number(row.confirmed_until),
+                  await peer.leaseHolder(id),
+                  await fence().catch((error) => error.reason),
+                  (await peer.leaseAcquire(id, owner, 8)).ok,
+                ],
+                [
+                  phase === "read" ? deadline : deadline + 9,
+                  deadline,
+                  undefined,
+                  "lost-lease",
+                  true,
+                ],
+              );
+            }
+            return result;
+          },
+        },
+        options(clock),
+      );
+      clock.time += 9;
+      const renewal = await slow.leaseRenew(id, "A", 10);
+      r.equal(
+        "late cleanup preserves a fresh token even at the same owner and expiry",
+        steps,
+        [renewal.reason, await peer.leaseHolder(id)],
+        ["lost-lease", owner],
+      );
+      r.count("contested renewals");
+    }
+  }
+
+  const subject = await create(peer, "no-incumbent");
+  const slow = createJobStore(
+    {
+      ...first.db,
+      async run(statement) {
+        const result = await first.db.run(statement);
+        if (statement.sql.startsWith("SELECT"))
+          await peer.leaseAcquire(subject, "A", 5);
+        return result;
+      },
+    },
+    options(clock),
+  );
+  const renewal = await slow.leaseRenew(subject, "A", 10);
+  const holder = await peer.leaseHolder(subject);
+  clock.time += 5;
+  r.equal(
+    "a renewal with no incumbent leaves a concurrent insert alone",
+    [dialect, "read empty", "insert A for five ticks", "finish renewal"],
+    [renewal.reason, holder, await peer.leaseHolder(subject)],
+    ["lost-lease", "A", undefined],
+  );
 }
 
 function pausedRead(db, clock, move) {
@@ -459,6 +545,7 @@ export async function run(r) {
       for (const check of [
         leaseSchedules,
         delayedRenewals,
+        renewalInterleavings,
         generations,
         moveSchedules,
         fences,
@@ -1166,16 +1253,6 @@ async function blockedShutdown(r, { dialect, first, second, clock }) {
         ...first.db,
         async atomic(batch) {
           if (
-            batch.some((query) =>
-              query.sql.startsWith("UPDATE clockify_job_leases"),
-            )
-          ) {
-            const results = await first.db.atomic(batch);
-            ticks++;
-            if (results[1].length) renewed.resolve();
-            return results;
-          }
-          if (
             stage === "receipt" &&
             batch.some((query) =>
               query.sql.startsWith("UPDATE clockify_job_receipts"),
@@ -1187,6 +1264,14 @@ async function blockedShutdown(r, { dialect, first, second, clock }) {
           return first.db.atomic(batch);
         },
         async run(statement) {
+          if (
+            statement.sql.startsWith("UPDATE clockify_job_leases SET token")
+          ) {
+            const rows = await first.db.run(statement);
+            ticks++;
+            if (rows.length) renewed.resolve();
+            return rows;
+          }
           if (statement.sql.startsWith("DELETE FROM clockify_job_leases")) {
             if (stage === "release") {
               stalled.resolve();

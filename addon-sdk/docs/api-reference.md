@@ -63,8 +63,10 @@ The manifest allows one sidebar and up to
 `hostedSettings` for an admin page at `/settings`. A `reconcile` webhook coalesces overlapping work.
 Each pass must read the latest entity state. The SDK uses the first payload for up to three passes.
 If work is still pending, it releases the lease and returns 503. A delivery that overlaps a live
-owner gets 202. If SQL takes until the owner’s deadline, the store throws
-`WebhookLeaseExpiredError` and the reconciliation route returns 503 for redelivery.
+owner gets 202. In both modes, a SQL claim that returns at or after the running lease’s deadline
+throws `WebhookLeaseExpiredError`. The route returns 503 for redelivery. A reconciliation pass
+that finishes too late also returns 503. If the last pass fails while work is still pending, the
+SDK reports the failure to `onError` and returns 503.
 For reconciliation, choose either `coalesceKey` or `key`, or omit both to use the entity key.
 Use `once` with a stable `key` to retain successful completion for the configured interval.
 A `once` webhook rejects `coalesceKey`.
@@ -236,6 +238,8 @@ response and throw on a failed HTTP status.
 
 Run `migrateJobs(db)` before using a low-level job store. The second job migration assigns a
 generation UUID to each existing subject and links its leases, receipts and rows to that generation.
+The third job migration adds a token and a confirmed deadline to existing leases in place.
+Drain old workers before either migration. Each acquisition and renewal gets a fresh token.
 Pass the subject itself to lease methods to pin its generation. A string ID selects the current
 subject. Pass `expectedGeneration` and `expectedRevision` when you act on a previous read.
 Only runner admission can enter a running state. Reading a stale subject or its running receipt
@@ -280,7 +284,8 @@ settlement wait and a complete follow-up search, for example with the peer's
 
 The fence checks the active installation, subject generation, running owner and live lease before
 each external write. A renewal must return before both the original and proposed deadlines.
-A late renewal reports `lost-lease` and discards only its own extension. At expiry the owner
+While confirmation is pending, peers and write fences still use the earlier deadline.
+A late renewal reports `lost-lease` and discards only its own token. At expiry the owner
 loses the fence and another worker can repair or acquire immediately. The check and the external write cannot commit atomically.
 
 `app.jobs.shutdown()` and `app.shutdown()` start the same drain and stop request dispatch.

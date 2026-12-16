@@ -56,7 +56,7 @@ beforeEach(async () => {
   ]);
 });
 
-it("never acknowledges a dirty delivery across a SQL stall past expiry", async () => {
+it("checks once and reconciliation deadlines across delayed SQL and replies", async () => {
   const { db, installations } = stores;
   await installations.save(record);
   await reconcileStalls(db);

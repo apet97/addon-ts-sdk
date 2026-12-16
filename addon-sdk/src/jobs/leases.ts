@@ -33,12 +33,13 @@ function identity(subject: SubjectRef, column = "subject_id") {
 export function acquireLease(subject: SubjectRef, owner: string, time: number, expires: number) {
   const match = identity(subject, "id");
   return sql(
-    `INSERT INTO clockify_job_leases (subject_id, generation, workspace_id, addon_id, owner, expires_at)
-     SELECT id, generation, workspace_id, addon_id, ?, ? FROM clockify_job_subjects WHERE ${match.sql}
-     ON CONFLICT (subject_id) DO UPDATE SET owner = EXCLUDED.owner, expires_at = EXCLUDED.expires_at
-       WHERE clockify_job_leases.generation = EXCLUDED.generation AND clockify_job_leases.expires_at <= ?
+    `INSERT INTO clockify_job_leases (subject_id, generation, workspace_id, addon_id, owner, expires_at, confirmed_until, token)
+     SELECT id, generation, workspace_id, addon_id, ?, ?, ?, ? FROM clockify_job_subjects WHERE ${match.sql}
+     ON CONFLICT (subject_id) DO UPDATE SET owner = EXCLUDED.owner, token = EXCLUDED.token,
+       expires_at = EXCLUDED.expires_at, confirmed_until = EXCLUDED.confirmed_until
+       WHERE clockify_job_leases.generation = EXCLUDED.generation AND clockify_job_leases.confirmed_until <= ?
      RETURNING owner`,
-    [owner, expires, ...match.params, time],
+    [owner, expires, expires, crypto.randomUUID(), ...match.params, time],
   );
 }
 
@@ -64,50 +65,72 @@ export function jobLeases(db: SqlDatabase, now: () => number, ttl: number): JobL
       return write(acquireLease(subject, owner, time, expires), "already-running", expires);
     },
     async leaseRenew(subject, owner, leaseMs = ttl) {
-      const time = now();
-      const expires = leaseExpiry(time, leaseMs);
+      const expires = leaseExpiry(now(), leaseMs);
       const match = identity(subject);
-      const lock = db.dialect === "postgres" ? " FOR UPDATE" : "";
-      const owned = `${match.sql} AND owner = ? AND expires_at > ?`;
-      const params = [...match.params, owner, time];
-      const [incumbent, changes] = await db.atomic([
-        sql(`SELECT generation, expires_at FROM clockify_job_leases WHERE ${owned}${lock}`, params),
+      const lost = { ok: false, reason: "lost-lease" } as const;
+      const row = await firstRow(
+        db,
         sql(
-          `UPDATE clockify_job_leases SET expires_at = ? WHERE ${owned}
-           RETURNING subject_id, generation`,
-          [expires, ...params],
+          `SELECT subject_id, generation, expires_at, token FROM clockify_job_leases
+           WHERE ${match.sql} AND owner = ? AND expires_at = confirmed_until`,
+          [...match.params, owner],
         ),
-      ]);
-      const updated = changes.at(0);
-      if (updated) {
-        const previous = incumbent.at(0);
-        const checked = now();
-        if (
-          previous?.generation === updated.generation &&
-          sqlInt(previous.expires_at, "expires_at") > checked &&
-          expires > checked
-        )
-          return { ok: true };
+      );
+      if (!row) return lost;
+      const previous = sqlInt(row.expires_at, "expires_at");
+      const key = "subject_id = ? AND generation = ? AND owner = ? AND token = ?";
+      const ids = [
+        sqlText(row.subject_id, "subject_id"),
+        sqlText(row.generation, "generation"),
+        owner,
+      ];
+      const incumbent = [...ids, sqlText(row.token, "token")];
+      const checked = now();
+      if (checked >= previous) {
         await db.run(
+          sql(`DELETE FROM clockify_job_leases WHERE ${key} AND expires_at <= ?`, [
+            ...incumbent,
+            checked,
+          ]),
+        );
+        return lost;
+      }
+      if (checked >= expires) return lost;
+
+      const token = crypto.randomUUID();
+      const promoted = await firstRow(
+        db,
+        sql(
+          `UPDATE clockify_job_leases SET token = ?, expires_at = ?, confirmed_until = ?
+           WHERE ${key} AND expires_at = ? AND expires_at > ? RETURNING token`,
+          [token, expires, Math.min(previous, expires), ...incumbent, previous, checked],
+        ),
+      );
+      if (!promoted) return lost;
+      const proposal = [...ids, token];
+      let confirmed = now();
+      if (previous < expires && confirmed < previous) {
+        const published = await firstRow(
+          db,
           sql(
-            `DELETE FROM clockify_job_leases
-           WHERE subject_id = ? AND generation = ? AND owner = ? AND expires_at = ?`,
-            [
-              sqlText(updated.subject_id, "subject_id"),
-              sqlText(updated.generation, "generation"),
-              owner,
-              expires,
-            ],
+            `UPDATE clockify_job_leases SET confirmed_until = expires_at
+             WHERE ${key} AND confirmed_until > ? RETURNING token`,
+            [...proposal, confirmed],
           ),
         );
+        if (!published) return lost;
+        confirmed = now();
       }
-      return { ok: false, reason: "lost-lease" };
+      if (confirmed < Math.min(previous, expires)) return { ok: true };
+      if (confirmed >= previous)
+        await db.run(sql(`DELETE FROM clockify_job_leases WHERE ${key}`, proposal));
+      return lost;
     },
     leaseRelease(subject, owner) {
       const match = identity(subject);
       return write(
         sql(
-          `DELETE FROM clockify_job_leases WHERE ${match.sql} AND owner = ? AND expires_at > ? RETURNING owner`,
+          `DELETE FROM clockify_job_leases WHERE ${match.sql} AND owner = ? AND confirmed_until > ? RETURNING owner`,
           [...match.params, owner, now()],
         ),
         "lost-lease",
@@ -118,11 +141,11 @@ export function jobLeases(db: SqlDatabase, now: () => number, ttl: number): JobL
       const row = await firstRow(
         db,
         sql(
-          `SELECT owner,expires_at FROM clockify_job_leases WHERE ${match.sql} AND expires_at > ?`,
+          `SELECT owner, confirmed_until FROM clockify_job_leases WHERE ${match.sql} AND confirmed_until > ?`,
           [...match.params, now()],
         ),
       );
-      return row && sqlInt(row.expires_at, "expires_at") > now()
+      return row && sqlInt(row.confirmed_until, "confirmed_until") > now()
         ? sqlText(row.owner, "owner")
         : undefined;
     },
@@ -137,7 +160,7 @@ export function leaseGuard(
 ) {
   const lock = db.dialect === "postgres" ? " FOR UPDATE" : "";
   return sql(
-    `EXISTS (SELECT 1 FROM clockify_job_leases WHERE subject_id = ? AND generation = ? AND owner = ? AND expires_at > ?${lock})`,
+    `EXISTS (SELECT 1 FROM clockify_job_leases WHERE subject_id = ? AND generation = ? AND owner = ? AND confirmed_until > ?${lock})`,
     [subject.id, subject.generation, owner, at],
   );
 }

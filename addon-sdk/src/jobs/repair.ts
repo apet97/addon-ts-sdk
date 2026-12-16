@@ -20,7 +20,7 @@ export function pendingRepair(error: unknown) {
 type RepairStore<T extends JobStateTableSpec> = Storage<T> & JobLeases;
 const REPAIR_PAGE_SIZE = 128;
 const stale = `r.subject_id = s.id AND r.generation = s.generation AND r.status = 'running'
-  AND NOT EXISTS (SELECT 1 FROM clockify_job_leases l WHERE l.subject_id = s.id AND l.generation = s.generation AND l.owner = r.owner AND l.expires_at > ?)`;
+  AND NOT EXISTS (SELECT 1 FROM clockify_job_leases l WHERE l.subject_id = s.id AND l.generation = s.generation AND l.owner = r.owner AND l.confirmed_until > ?)`;
 const candidate = "s.*, r.id AS receipt_id, r.kind AS running_kind, r.owner AS receipt_owner";
 
 async function repair<T extends JobStateTableSpec>(
@@ -41,7 +41,7 @@ async function repair<T extends JobStateTableSpec>(
        WHERE id = ? AND subject_id = ? AND generation = ? AND owner = ? AND status = 'running'
        AND EXISTS (SELECT 1 FROM clockify_job_subjects WHERE id = ? AND generation = ? AND revision = ?
          AND (running_owner IS NULL OR running_owner <> ?))
-       AND NOT EXISTS (SELECT 1 FROM clockify_job_leases WHERE subject_id = ? AND generation = ? AND owner = ? AND expires_at > ?)
+       AND NOT EXISTS (SELECT 1 FROM clockify_job_leases WHERE subject_id = ? AND generation = ? AND owner = ? AND confirmed_until > ?)
        RETURNING id`,
         [
           store.interruptedJobMessage,

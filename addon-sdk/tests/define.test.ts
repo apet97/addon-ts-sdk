@@ -1336,6 +1336,37 @@ function latch() {
   return { ready, release };
 }
 
+it("asks for a retry when a once-only duplicate waits past the incumbent deadline", async () => {
+  let time = 0;
+  const db = sqlite();
+  const handler = vi.fn(() => ({ status: 204 }));
+  const addon = defineAddon({
+    ...base,
+    webhooks: {
+      tag: webhook({ events: "NEW_TAG", mode: "once", key: () => "event", handler }),
+    },
+  });
+  const { emulator, app, ids } = await emulate(addon, { db, now: () => time, webhookLeaseMs: 10 });
+  await emulator.sendLifecycle("INSTALLED");
+  const { path } = app.manifest.webhooks![0];
+  const key = JSON.stringify(["once", path, "NEW_TAG", "event"]);
+  const once = app.stores.reconcileLeases.once(ids.workspaceId, ids.addonId);
+  expect(await once.claim(key, "A", 10)).toBe(true);
+  time = 9;
+  const atomic = db.atomic;
+  vi.spyOn(db, "atomic").mockImplementationOnce(async (batch) => {
+    const rows = await atomic(batch);
+    time = 11;
+    return rows;
+  });
+  const send = () =>
+    emulator.sendWebhook("NEW_TAG", { id: "tag", name: "Audit", ...ids, userId: "u1" });
+  expect((await send()).status).toBe(503);
+  expect(handler).not.toHaveBeenCalled();
+  expect((await send()).status).toBe(204);
+  expect(handler).toHaveBeenCalledOnce();
+});
+
 describe.each(["memory", "sqlite"] as const)("%s webhook delivery", (store) => {
   it("keeps a successful trailing pass, reports the first failure, and releases a busy key at the bound", async () => {
     const { app, emulator, ids } = await emulate(defineAddon({ ...base, store }), {
@@ -1405,6 +1436,32 @@ describe.each(["memory", "sqlite"] as const)("%s webhook delivery", (store) => {
       ),
     ).rejects.toBe(finishing);
     expect(report).toHaveBeenCalledTimes(2);
+  });
+
+  it("reports a third failed dirty pass once and returns 503", async () => {
+    const { app, emulator, ids } = await emulate(defineAddon({ ...base, store }), {
+      db: store === "sqlite" ? sqlite() : undefined,
+    });
+    await emulator.sendLifecycle("INSTALLED");
+    const leases = app.stores.reconcileLeases;
+    const lease = { ...ids, key: "busy", owner: "A", leaseMs: 10000 };
+    const report = vi.fn();
+    const failure = new Error("third");
+    let calls = 0;
+    const result = await reconcile(
+      leases,
+      lease,
+      async () => {
+        await leases.startReconcile({ ...lease, owner: "B" });
+        if (++calls === MAX_RECONCILE_PASSES) throw failure;
+        return { status: 204 };
+      },
+      report,
+    );
+    expect(result.status).toBe(503);
+    expect(calls).toBe(3);
+    expect(report).toHaveBeenCalledExactlyOnceWith(failure);
+    expect(await leases.startReconcile(lease)).toBe("acquired");
   });
 
   it("decodes the signed event, coalesces only overlapping work, and releases failed attempts", async () => {

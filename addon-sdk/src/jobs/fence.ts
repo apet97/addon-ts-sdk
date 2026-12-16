@@ -27,10 +27,10 @@ export function jobFence<T extends JobStateTableSpec>(
     const row = await firstRow(
       db,
       sql(
-        `SELECT l.owner, l.expires_at FROM clockify_job_subjects s
+        `SELECT l.owner, l.confirmed_until FROM clockify_job_subjects s
        JOIN clockify_installations i ON i.workspace_id = s.workspace_id AND i.addon_id = s.addon_id
        LEFT JOIN clockify_job_leases l ON l.subject_id = s.id AND l.generation = s.generation
-         AND l.owner = ? AND l.expires_at > ? AND s.running_owner = ? AND s.state = ?
+         AND l.owner = ? AND l.confirmed_until > ? AND s.running_owner = ? AND s.state = ?
        WHERE s.id = ? AND s.generation = ? AND s.workspace_id = ? AND s.addon_id = ? AND i.status = 'ACTIVE'`,
         [
           owner,
@@ -46,7 +46,7 @@ export function jobFence<T extends JobStateTableSpec>(
     );
     checkLifecycle();
     if (!row) throw new JobFenceError("installation-removed");
-    if (row.owner !== owner || sqlInt(row.expires_at, "expires_at") <= now())
+    if (row.owner !== owner || sqlInt(row.confirmed_until, "confirmed_until") <= now())
       throw new JobFenceError("lost-lease");
     return { ok: true };
   };

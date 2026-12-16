@@ -176,7 +176,7 @@ export async function startRunners(
           `DELETE FROM clockify_job_subjects
          WHERE kind = ? AND creation = 'legacy' AND revision = 0 AND running_owner IS NULL
            AND NOT EXISTS (SELECT 1 FROM clockify_job_leases l WHERE l.subject_id = clockify_job_subjects.id
-              AND l.generation = clockify_job_subjects.generation AND l.expires_at > ?)
+              AND l.generation = clockify_job_subjects.generation AND l.confirmed_until > ?)
            AND NOT EXISTS (SELECT 1 FROM clockify_job_receipts r WHERE r.subject_id = clockify_job_subjects.id
               AND r.generation = clockify_job_subjects.generation)
            AND NOT EXISTS (SELECT 1 FROM clockify_job_rows r WHERE r.subject_id = clockify_job_subjects.id

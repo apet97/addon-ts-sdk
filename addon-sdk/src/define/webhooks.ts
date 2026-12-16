@@ -22,16 +22,18 @@ function entity(payload: ClockifyWebhookEvent) {
 
 export const MAX_RECONCILE_PASSES = 3;
 
+function expiredLease(error: unknown) {
+  if (error instanceof WebhookLeaseExpiredError) return "expired" as const;
+  throw error;
+}
+
 export async function reconcile(
   leases: AddonStores["reconcileLeases"],
   lease: ReconcileLeaseInput,
   work: () => Promise<AddonResponse>,
   report: (error: unknown) => void,
 ): Promise<AddonResponse> {
-  const state = await leases.startReconcile(lease).catch((error: unknown) => {
-    if (error instanceof WebhookLeaseExpiredError) return "expired" as const;
-    throw error;
-  });
+  const state = await leases.startReconcile(lease).catch(expiredLease);
   if (state === "expired") return { status: 503 };
   if (state !== "acquired") return { status: state === "dirty" ? 202 : 401 };
   for (let pass = 1; pass <= MAX_RECONCILE_PASSES; pass++) {
@@ -54,8 +56,12 @@ export async function reconcile(
         report(new Error(`Reconciliation pass returned HTTP ${result.status}.`));
       continue;
     }
+    if (next === "lost") {
+      if (failure) report(failure.error);
+      return { status: 503 };
+    }
     if (failure) throw failure.error;
-    return next === "idle" ? result : { status: 503 };
+    return result;
   }
   return { status: 503 };
 }
@@ -117,7 +123,8 @@ export function registerWebhooks(router: Router, services: Services) {
           reconcileLeases.once(workspaceId, addonId),
           { key, leaseMs, distinguishInProgress: true },
           work,
-        );
+        ).catch(expiredLease);
+        if (delivery === "expired") return { status: 503 };
         return delivery.status === "completed"
           ? delivery.value
           : { status: delivery.duplicateReason === "in_progress" ? 202 : 204 };
