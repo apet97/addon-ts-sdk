@@ -1,0 +1,841 @@
+import {
+  ADDON_SCOPE_OPERATIONS as operations,
+  scopesForOperations,
+} from "@apet97/clockify115-sdk/addon-scopes";
+import { CLOCKIFY_WEBHOOK_EVENT_NAMES as events } from "@apet97/clockify115-sdk/webhook-events";
+import { source, deferred } from "./harness.mjs";
+import { forEachStore, ids, installation } from "./databases.mjs";
+
+const {
+  defineAddon,
+  AddonDefinitionError,
+  component,
+  webhook,
+  job,
+  hostedSettings,
+  managedSettings,
+  text,
+  number,
+  checkbox,
+  dropdown,
+  dropdownMultiple,
+  userDropdown,
+  userDropdownMultiple,
+  link,
+} = source("define/index");
+const {
+  generateTestKeys,
+  signTestToken,
+  buildInstalledPayload,
+  createTestLifecycleRequest,
+  createTestComponentRequest,
+  createTestWebhookRequest,
+} = source("testing/index");
+const { sql, defineInstallationTable } = source("stores/schema");
+const { createJobStore } = source("jobs/index");
+const { readReceipt } = source("jobs/receipts");
+const base = {
+  key: "formal",
+  name: "Checks",
+  baseUrl: "https://addon.example",
+};
+const handler = () => ({ status: 200 });
+
+async function signedRequests() {
+  const keys = await generateTestKeys();
+  const sign = (claims) =>
+    signTestToken(keys.privateKey, base.key, { ...ids, ...claims });
+  const payload = buildInstalledPayload(ids);
+  const services = {
+    user: payload.addonUserId,
+    backendUrl: payload.apiUrl,
+    reportsUrl: "https://reports.api.clockify.me",
+  };
+  const lifecycle = await sign({});
+  const authToken = await sign(services);
+  const hook = await sign({ delivery: "fixture" });
+  const admin = await sign({ ...services, workspaceRole: "ADMIN" });
+  const member = await sign({ ...services, workspaceRole: "USER" });
+  const send = async (app, request) => (await app.handle(request)).status;
+  const event = (app, type, data) => {
+    const { path } = app.manifest.lifecycle.find((row) => row.type === type);
+    return send(
+      app,
+      createTestLifecycleRequest(lifecycle, { ...ids, ...data }, { path }),
+    );
+  };
+  return {
+    env: { publicKey: keys.publicKey, parentOrigin: "https://app.clockify.me" },
+    event,
+    install(app) {
+      const paths = new Set(app.manifest.webhooks.map((row) => row.path));
+      const webhooks = [...paths].map((path) => ({
+        path,
+        webhookType: "ADDON",
+        authToken: hook,
+      }));
+      return event(app, "INSTALLED", { ...payload, authToken, webhooks });
+    },
+    page: (app, path, isAdmin = false) =>
+      send(app, createTestComponentRequest(isAdmin ? admin : member, { path })),
+    deliver(app, name, data = delivery(name)) {
+      const { path } = app.manifest.webhooks.find((row) => row.event === name);
+      return send(app, createTestWebhookRequest(hook, name, data, { path }));
+    },
+  };
+}
+
+async function refused(r, name, steps, build, reason) {
+  try {
+    await build();
+    r.equal(name, steps, "accepted", "refused");
+  } catch (error) {
+    if (!(error instanceof AddonDefinitionError)) throw error;
+    r.equal(
+      name,
+      steps,
+      reason.test(error.message) ? "refused" : error.message,
+      "refused",
+    );
+  }
+}
+
+const componentTypes = {
+  sidebar: "sidebar",
+  widget: "widget",
+  timeoffTab: "timeoff.tab",
+  scheduleTab: "schedule.tab",
+  approvalsTab: "approvals.tab",
+  reportsTab: "reports.tab",
+  activityTab: "activity.tab",
+  teamTab: "team.tab",
+  projectsTab: "projects.tab",
+  invoicesAction: "invoices.action",
+  timeentriesAction: "timeentries.action.uiblocks",
+};
+
+async function components(r, signed) {
+  const all = {};
+  r.equal(
+    "component catalog",
+    [],
+    Object.keys(component).sort(),
+    Object.keys(componentTypes).sort(),
+  );
+  for (const [name, type] of Object.entries(componentTypes)) {
+    const widget = type === "widget";
+    all[name] = component[name]({
+      handler,
+      ...(widget && { width: 40, height: 30 }),
+    });
+    for (const dimension of ["width", "height"]) {
+      const input = { handler, [dimension]: widget ? 1.5 : 10 };
+      const invalid = { ...base, components: { bad: { type, ...input } } };
+      for (const build of [
+        () => component[name](input),
+        () => defineAddon(invalid).compile(),
+      ]) {
+        await refused(
+          r,
+          "only widgets accept integer dimensions",
+          [name, dimension],
+          build,
+          new RegExp(dimension),
+        );
+        r.count("dimension refusals");
+      }
+    }
+  }
+  const app = await defineAddon({ ...base, components: all }).instantiate(
+    signed.env,
+  );
+  try {
+    r.equal(
+      "component install",
+      ["eleven components"],
+      await signed.install(app),
+      204,
+    );
+    for (const [name, type] of Object.entries(componentTypes)) {
+      const path = "/components/" + name;
+      const row = app.manifest.components.find((item) => item.path === path);
+      r.equal(
+        "component manifest and signed handler",
+        [name],
+        [row, await signed.page(app, path)],
+        [
+          {
+            type,
+            label: base.name,
+            path,
+            accessLevel: "EVERYONE",
+            ...(type === "widget" && { width: 40, height: 30 }),
+          },
+          200,
+        ],
+      );
+      r.count("components");
+    }
+  } finally {
+    await app.shutdown();
+  }
+  await refused(
+    r,
+    "at most one sidebar",
+    ["two distinct sidebar routes"],
+    () =>
+      defineAddon({
+        ...base,
+        components: { left: all.sidebar, right: all.sidebar },
+      }).compile(),
+    /one sidebar/i,
+  );
+}
+
+async function scopes(r) {
+  const compile = (uses, explicit) =>
+    defineAddon({
+      ...base,
+      scopes: explicit,
+      components: { page: component.sidebar({ handler, uses }) },
+    }).compile();
+  const reachable = operations.filter((row) => "scope" in row.addonScope);
+  for (const { operation, addonScope } of reachable) {
+    const plan = await compile([operation]);
+    r.equal("minimal operation scope", [operation], plan.manifest.scopes, [
+      addonScope.scope,
+    ]);
+    r.equal(
+      "handler grants only its operation",
+      [operation],
+      plan.policy.guard(plan.pages[0].spec).allowedOperations,
+      [operation],
+    );
+    await refused(
+      r,
+      "missing scope refused",
+      [operation, "empty scopes"],
+      () => compile([operation], []),
+      /Missing scopes/,
+    );
+    r.count("derived operation scopes");
+  }
+  const uses = ["workspaces.get", "tags.create", "projects.get"];
+  const expected = scopesForOperations(uses).scopes.slice().sort();
+  const spec = {
+    ...base,
+    onInstalled: { handler, uses: [uses[0]] },
+    webhooks: [webhook({ events: "NEW_TAG", handler, uses: [uses[1]] })],
+    jobs: { audit: job({ run: handler, uses: [uses[2]] }) },
+  };
+  for (const scopes of [undefined, expected.slice().reverse()]) {
+    const addon = defineAddon({ ...spec, scopes });
+    for (const input of [{}, { operations }]) {
+      const { manifest } = await addon.compile(input);
+      r.equal(
+        "lifecycle, webhook and job scope union",
+        uses,
+        manifest.scopes,
+        expected,
+      );
+    }
+  }
+  await refused(
+    r,
+    "unused scope refused",
+    ["unused"],
+    () => compile([uses[0]], expected),
+    /Unused scopes/,
+  );
+  await refused(
+    r,
+    "duplicate scope refused",
+    ["duplicate"],
+    () => compile(uses, [...expected, expected[0]]),
+    /Duplicate/,
+  );
+  for (const { operation, addonScope } of operations.filter(
+    (row) => !("scope" in row.addonScope),
+  ))
+    await refused(
+      r,
+      "unverified or unreachable operation not derived",
+      [operation],
+      () => compile([operation]),
+      new RegExp(addonScope.status),
+    );
+}
+
+const fields = {
+  title: ["TXT", text, "Hello"],
+  days: ["NUMBER", number, 7],
+  show: ["CHECKBOX", checkbox, false],
+  help: ["LINK", link, "https://example.org"],
+  mode: ["DROPDOWN_SINGLE", dropdown, "week", ["week", "month"]],
+  names: ["DROPDOWN_MULTIPLE", dropdownMultiple, ["one"], ["one", "two"]],
+  user: ["USER_DROPDOWN_SINGLE", userDropdown, "alice"],
+  users: ["USER_DROPDOWN_MULTIPLE", userDropdownMultiple, ["alice", "bob"]],
+};
+const defaults = Object.fromEntries(
+  Object.entries(fields).map(([id, [, , value]]) => [id, value]),
+);
+const settings = managedSettings({
+  tabs: {
+    main: {
+      name: "Preferences",
+      settings: Object.fromEntries(
+        Object.entries(fields).map(([id, [, create, value, allowedValues]]) => [
+          id,
+          create({ name: id, value, ...(allowedValues && { allowedValues }) }),
+        ]),
+      ),
+    },
+  },
+});
+
+async function settingsPages(r, signed) {
+  const managed = await defineAddon({ ...base, settings }).instantiate(
+    signed.env,
+  );
+  try {
+    const declared = managed.manifest.settings.tabs[0].settings;
+    r.equal("eight managed fields", [], declared.length, 8);
+    r.equal("managed install", ["install"], await signed.install(managed), 204);
+    const initial = await managed.stores.settings.load("W", "X");
+    r.equal("managed defaults", ["install", "load"], initial, {
+      revision: 1,
+      values: defaults,
+    });
+    for (const [id, [type, , value]] of Object.entries(fields)) {
+      const field = declared.find((item) => item.id === id);
+      r.equal(
+        "managed field codec",
+        [id],
+        [field.type, field.accessLevel, field.value],
+        [type, "ADMINS", value],
+      );
+      const status = await signed.event(managed, "SETTINGS_UPDATED", {
+        settings: [{ id, name: id, value: {} }],
+      });
+      r.equal(
+        "invalid setting leaves revision intact",
+        [id],
+        [status, await managed.stores.settings.load("W", "X")],
+        [400, initial],
+      );
+      r.count("settings fields");
+    }
+  } finally {
+    await managed.shutdown();
+  }
+  const hosted = await defineAddon({
+    ...base,
+    settings: hostedSettings({ handler }),
+  }).instantiate(signed.env);
+  try {
+    await signed.install(hosted);
+    r.equal(
+      "hosted settings require admin",
+      ["GET /settings"],
+      [
+        hosted.manifest.settings,
+        await signed.page(hosted, "/settings"),
+        await signed.page(hosted, "/settings", true),
+      ],
+      ["/settings", 403, 200],
+    );
+  } finally {
+    await hosted.shutdown();
+  }
+}
+
+function delivery(event) {
+  const { workspaceId } = ids;
+  const entity = { workspaceId, id: "item" };
+  const user = { ...entity, email: "user@example.invalid", name: "Example" };
+  const member = { ...entity, userId: "user" };
+  const start = "2026-01-01T00:00:00Z",
+    end = "2026-01-02T00:00:00Z";
+  const dateRange = { start, end };
+  if (/TIMER|TIME_ENTRY/.test(event))
+    return {
+      ...member,
+      projectId: null,
+      taskId: null,
+      tagIds: [],
+      description: "Test",
+      timeInterval: { start, end: null, duration: null },
+      billable: false,
+      isLocked: false,
+      hourlyRate: null,
+      costRate: null,
+      customFieldValues: [],
+    };
+  if (event.includes("INVOICE"))
+    return {
+      ...member,
+      number: "1",
+      status: "DRAFT",
+      issuedDate: start,
+      dueDate: end,
+      subtotal: 1,
+      discount: 0,
+      tax: 0,
+      tax2: 0,
+      discountAmount: 0,
+      taxAmount: 0,
+      tax2Amount: 0,
+      amount: 1,
+      currency: "EUR",
+      subject: "Test",
+      note: "",
+      clientId: "client",
+      clientName: "Client",
+      clientAddress: "",
+      items: [],
+    };
+  if (event.startsWith("USER_GROUP"))
+    return { ...entity, name: "Group", userIds: [], teamManagers: [] };
+  if (event.startsWith("USER_"))
+    return { ...user, oldEmail: "old@example.invalid" };
+  if (event.includes("USERS_"))
+    return {
+      workspaceId,
+      inviter: user,
+      invitedUserEmails: [],
+      invitedUserNames: [],
+    };
+  if (event.includes("APPROVAL"))
+    return {
+      ...entity,
+      ownerId: "user",
+      dateRange,
+      status: {
+        state: "PENDING",
+        updatedBy: "user",
+        updatedAt: start,
+        note: "",
+      },
+    };
+  if (event.startsWith("TIME_OFF"))
+    return {
+      ...member,
+      policyId: "policy",
+      timeZone: "UTC",
+      halfDay: false,
+      timeOffPeriod: { period: dateRange },
+      note: null,
+      balanceDiff: 1,
+      createdAt: start,
+      requesterUserId: "user",
+      excludeDays: [],
+      negativeBalanceUsed: 0,
+      balanceValueAtRequest: 10,
+      status: {
+        statusType: "PENDING",
+        changedByUserId: null,
+        changedByUserName: null,
+        changedAt: null,
+        note: null,
+      },
+    };
+  if (event === "BALANCE_UPDATED")
+    return { ...member, value: "1", note: "", updatedBy: "user" };
+  if (event.startsWith("EXPENSE"))
+    return {
+      ...member,
+      expenseId: "item",
+      projectId: "project",
+      categoryId: "category",
+      date: start,
+      notes: "",
+      quantity: 1,
+      billable: false,
+      fileId: "file",
+      total: 1,
+    };
+  if (event.startsWith("ASSIGNMENT"))
+    return { ...member, projectId: "project", assignmentId: "item" };
+  if (event.includes("RATE_UPDATED"))
+    return {
+      workspaceId,
+      rateChangeSource: "USER",
+      currency: { id: "currency", code: "EUR" },
+      amount: 1,
+      since: start,
+      modifiedEntity: {
+        userId: "user",
+        hourlyRate: { amount: 1 },
+        costRate: { amount: 1 },
+        targetId: "entity",
+        membershipType: "WORKSPACE",
+        membershipStatus: "ACTIVE",
+      },
+    };
+  return entity;
+}
+
+async function subscriptions(r, signed) {
+  r.equal(
+    "webhook catalog",
+    [],
+    [events.length, new Set(events).size],
+    [51, 51],
+  );
+  r.bounds.events = events.length;
+  for (const mode of ["reconcile", "once"]) {
+    const spec = (names, work) =>
+      webhook({
+        mode,
+        events: names,
+        handler: work,
+        ...(mode === "once" && { key: () => "same" }),
+      });
+    await refused(
+      r,
+      "webhook limit counts events",
+      [mode, "21 events"],
+      () =>
+        defineAddon({
+          ...base,
+          webhooks: [spec(events.slice(0, 21), handler)],
+        }).compile(),
+      /20/,
+    );
+    for (let start = 0; start < events.length; start += 20) {
+      const batch = events.slice(start, start + 20);
+      const seen = [];
+      const app = await defineAddon({
+        ...base,
+        webhooks: [
+          spec(batch, (ctx) => {
+            seen.push([ctx.event, ctx.payload.event]);
+            return { status: 200 };
+          }),
+        ],
+      }).instantiate(signed.env);
+      try {
+        r.equal(
+          "manifest preserves webhook events",
+          [mode, "offset " + start],
+          app.manifest.webhooks.map((row) => row.event),
+          batch,
+        );
+        r.equal(
+          "webhook installation",
+          [mode, "offset " + start],
+          await signed.install(app),
+          204,
+        );
+        for (const name of batch) {
+          seen.length = 0;
+          const first = await signed.deliver(app, name);
+          const second = await signed.deliver(app, name);
+          r.equal(
+            "signed payload and duplicate decision",
+            [mode, name],
+            [first, second, [...seen]],
+            mode === "once"
+              ? [200, 204, [[name, name]]]
+              : [
+                  200,
+                  200,
+                  [
+                    [name, name],
+                    [name, name],
+                  ],
+                ],
+          );
+          r.count("event and mode cases");
+        }
+      } finally {
+        await app.shutdown();
+      }
+    }
+  }
+  await refused(
+    r,
+    "once requires business key",
+    ["missing key"],
+    () =>
+      defineAddon({
+        ...base,
+        webhooks: [webhook({ mode: "once", events: "NEW_TAG", handler })],
+      }).compile(),
+    /key function/,
+  );
+}
+
+async function overlapping(r, signed, app, dialect, event, control) {
+  const once = event === "TAG_UPDATED";
+  const steps = [dialect, event];
+  const deliver = () => signed.deliver(app, event);
+  const first = deliver();
+  try {
+    const entered = await Promise.race([
+      control.entered.promise.then(() => true),
+      first.then(() => false),
+    ]);
+    r.equal("handler admitted", steps, entered, true);
+    if (!entered) return;
+    const overlap = await Promise.all([deliver(), deliver()]);
+    r.equal(
+      "overlap returns accepted without parallel work",
+      steps,
+      [overlap, control.calls],
+      [[202, 202], 1],
+    );
+  } finally {
+    control.release.resolve();
+  }
+  r.equal(
+    "only reconciliation drains a trailing pass",
+    steps,
+    [await first, control.calls],
+    [200, once ? 1 : 2],
+  );
+  r.equal(
+    "once retains completion but reconciliation reopens",
+    steps,
+    [await deliver(), control.calls],
+    once ? [204, 1] : [200, 3],
+  );
+  r.count("overlap schedules");
+}
+
+function controlledWebhook(event) {
+  const state = { calls: 0, entered: deferred(), release: deferred() };
+  const spec = webhook({
+    events: event,
+    ...(event === "TAG_UPDATED" && {
+      mode: "once",
+      key: (payload) => payload.id,
+    }),
+    async handler() {
+      state.calls++;
+      if (state.calls === 1) {
+        state.entered.resolve();
+        await state.release.promise;
+      }
+      return { status: 200 };
+    },
+  });
+  return { state, spec };
+}
+
+async function lifecycle(r, signed, { dialect, first, second, clock }) {
+  const { db } = first;
+  const reconcile = controlledWebhook("NEW_TAG"),
+    once = controlledWebhook("TAG_UPDATED");
+  const hooks = [];
+  const table = defineInstallationTable({
+    name: "owned",
+    columnsSql: "value TEXT",
+    primaryKeySql: "workspace_id, addon_id",
+  });
+  const paused = deferred(),
+    resume = deferred();
+  let admission;
+  const addon = defineAddon({
+    ...base,
+    settings,
+    components: { page: component.sidebar({ handler }) },
+    webhooks: [reconcile.spec, once.spec],
+    ...(db && {
+      migrations: [{ version: 1, statements: [table] }],
+      jobs: {
+        sync: job({
+          async run(ctx) {
+            await ctx.processRow({
+              rowKey: "row",
+              marker: "marker",
+              send: () => ({ status: "created", targetId: "stored" }),
+            });
+            paused.resolve();
+            await resume.promise;
+          },
+        }),
+      },
+    }),
+    async onInstalled(ctx) {
+      hooks.push("installed");
+      if (db)
+        admission = await ctx.jobs.start("sync", { subjectId: "example" });
+    },
+    onStatusChanged(ctx) {
+      hooks.push(ctx.payload.status);
+    },
+    onSettingsUpdated(ctx) {
+      hooks.push(ctx.settings.days);
+    },
+    onDeleted(ctx) {
+      hooks.push("clockify" in ctx ? "client exposed" : "deleted");
+    },
+  });
+  const env = {
+    ...signed.env,
+    db,
+    now: clock.now,
+    jobOptions: { leaseMs: 1, autoRenew: false, shutdownWaitMs: 0 },
+  };
+  const app = await addon.instantiate(env);
+  const status = (status) => signed.event(app, "STATUS_CHANGED", { status });
+  const remove = () => signed.event(app, "DELETED", { asUser: "owner" });
+  const page = () => signed.page(app, "/components/page");
+  const update = () =>
+    signed.event(app, "SETTINGS_UPDATED", {
+      settings: [{ id: "days", name: "days", value: 9 }],
+    });
+  const tables = [
+    "clockify_installations",
+    "clockify_settings",
+    "clockify_installation_webhook_leases",
+    "clockify_job_subjects",
+    "clockify_job_leases",
+    "clockify_job_receipts",
+    "clockify_job_rows",
+    "owned",
+  ];
+  async function tableSizes() {
+    const sizes = [];
+    for (const name of tables) {
+      const rows = await second.db.run(
+        sql(
+          "SELECT 1 FROM " + name + " WHERE workspace_id = ? AND addon_id = ?",
+          ["W", "X"],
+        ),
+      );
+      sizes.push(rows.length);
+    }
+    return sizes;
+  }
+  try {
+    r.equal(
+      "missing installation denied",
+      [dialect],
+      [await page(), await update(), await status("ACTIVE")],
+      [403, 401, 401],
+    );
+    r.equal(
+      "active installation",
+      [dialect],
+      [await signed.install(app), await page(), await update()],
+      [204, 200, 204],
+    );
+    r.equal(
+      "managed update preserves defaults",
+      [dialect],
+      await app.stores.settings.load("W", "X"),
+      { revision: 2, values: { ...defaults, days: 9 } },
+    );
+    await overlapping(r, signed, app, dialect, "NEW_TAG", reconcile.state);
+    await overlapping(r, signed, app, dialect, "TAG_UPDATED", once.state);
+    r.equal(
+      "inactive installation denied",
+      [dialect],
+      [
+        await status("INACTIVE"),
+        await page(),
+        await signed.deliver(app, "NEW_TAG"),
+        await signed.deliver(app, "TAG_UPDATED"),
+      ],
+      [204, 403, 403, 403],
+    );
+    r.equal(
+      "reactivation restores handlers",
+      [dialect],
+      [
+        await status("ACTIVE"),
+        await page(),
+        await signed.deliver(app, "NEW_TAG"),
+      ],
+      [204, 200, 200],
+    );
+    if (db) {
+      if (admission?.status !== "started")
+        throw Error("Expected a running job after installation");
+      await Promise.race([paused.promise, admission.completion]);
+      clock.time += 2;
+      const restarted = await addon.instantiate({ ...env, db: second.db });
+      try {
+        const receipt = await readReceipt(db, admission.receiptId);
+        r.equal(
+          "runtime startup repairs before any subject read",
+          [dialect, "expire", "instantiate"],
+          receipt.status,
+          "interrupted",
+        );
+        resume.resolve();
+        r.equal(
+          "old invocation cannot complete after startup repair",
+          [dialect],
+          (await admission.completion).status,
+          "interrupted",
+        );
+        const leases = createJobStore(db, { now: clock.now });
+        await leases.leaseAcquire(receipt.subjectId, "inspection");
+      } finally {
+        await restarted.shutdown();
+      }
+      await db.run(
+        sql("INSERT INTO owned VALUES (?, ?, ?)", ["W", "X", "owned"]),
+      );
+      await second.installations.save({
+        ...installation(),
+        workspaceId: "other",
+      });
+      r.equal(
+        "cascade starts with every table populated",
+        [dialect, ...tables],
+        await tableSizes(),
+        [1, 1, 2, 1, 1, 1, 1, 1],
+      );
+    }
+    r.equal(
+      "DELETED removes installation",
+      [dialect],
+      [
+        await remove(),
+        await page(),
+        await update(),
+        await signed.deliver(app, "NEW_TAG"),
+      ],
+      [204, 403, 401, 401],
+    );
+    if (db) {
+      r.equal(
+        "ON DELETE CASCADE clears only this installation",
+        [dialect, ...tables],
+        [
+          await tableSizes(),
+          await second.installations.getStatus("other", "X"),
+        ],
+        [tables.map(() => 0), "ACTIVE"],
+      );
+      r.bounds["cascade tables"] =
+        (r.bounds["cascade tables"] ?? 0) + tables.length;
+    }
+    r.equal(
+      "unconditional deletion omits clockify",
+      [dialect, "repeat DELETED"],
+      [await remove(), hooks],
+      [204, ["installed", 9, "INACTIVE", "ACTIVE", "deleted", "deleted"]],
+    );
+    r.count("lifecycle histories");
+  } finally {
+    resume.resolve();
+    reconcile.state.release.resolve();
+    once.state.release.resolve();
+    await app.shutdown();
+    await admission?.completion;
+  }
+}
+
+export async function run(r) {
+  const signed = await signedRequests();
+  await components(r, signed);
+  await scopes(r);
+  await settingsPages(r, signed);
+  await subscriptions(r, signed);
+  await forEachStore(r, (pair) => lifecycle(r, signed, pair));
+}

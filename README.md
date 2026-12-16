@@ -97,10 +97,12 @@ The repository verifies what users install, not only workspace source:
 - All four Node/Worker and minimal/all-feature projects are generated and executed from tarballs.
 - Generated manifests are validated, and failure paths are exercised.
 - Vendored schemas and public API declarations are checked for drift.
-- Bounded formal checks (`npm run verify:formal`) and a pinned TLC model verify storage, lease,
-  client retry, webhook authentication, and registration invariants.
+- Bounded [formal checks](docs/maintainers/quality-gates.md#independent-checks) exercise storage,
+  leases, client retries, webhook authentication, registration, the bridge, jobs, and definitions.
+  Pinned TLC checks both webhook and job models.
 
-The canonical gate is:
+Prepare the [integration dependencies and test database](docs/maintainers/quality-gates.md)
+for the canonical gate.
 
 ```bash
 npm ci

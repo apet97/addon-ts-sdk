@@ -1,13 +1,27 @@
 import { parseArgs } from "node:util";
 import { performance } from "node:perf_hooks";
 import { Report } from "../formal/harness.mjs";
+import { dialects, verifyDialect } from "../formal/databases.mjs";
 
-const groups = ["storage", "leases", "client", "auth", "registration", "tla"];
+const groups = [
+  "storage",
+  "leases",
+  ...dialects,
+  "client",
+  "auth",
+  "registration",
+  "bridge",
+  "jobs",
+  "define",
+  "tla",
+];
 async function check(name) {
   const report = new Report();
   try {
-    const group = await import("../formal/" + name + ".mjs");
-    const outcome = await group.run(report);
+    const { run } = dialects.includes(name)
+      ? { run: verifyDialect }
+      : await import("../formal/" + name + ".mjs");
+    const outcome = await run(report, name);
     const properties = [...report.properties.values()];
     return {
       name,

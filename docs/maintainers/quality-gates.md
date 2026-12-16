@@ -9,6 +9,13 @@ through npm workspaces, includes the package's `prepack` chain, and adds install
 exercise the artifacts that would be distributed. Locked inputs make many local checks repeatable.
 Scaffold dependency installation and npm advisory audits also depend on external registry state.
 
+For this checkout, make the built `@apet97/clockify115-sdk` and its
+`@apet97/clockify115-testkit` available to the workspace after installing dependencies. The
+source build uses the peer's declarations and integration tests use its fixtures. Set
+`CLOCKIFY_TEST_POSTGRES_URL` to an isolated PostgreSQL 16 test database with permission to create
+and drop schemas. The local fallback is `postgres://15x@localhost:5432/end_state_test`.
+SQLite and Miniflare D1 use disposable local databases.
+
 For day-to-day SDK hacking, use **`npm run verify:fast`** from the repo root. It runs type-check,
 generated drift, the local Clockify replay tests, build, and `verify:dist` without pack, package
 consumer, audit, or live-schema checks.
@@ -38,9 +45,8 @@ consumer, audit, or live-schema checks.
    Marketplace docs, manifest schemas, generated Clockify models, build output, coverage, and
    tarballs are ignored.
 9. **`npm run build`** — emits the ESM and CJS outputs with type declarations.
-10. **`npm run verify:public-api`** — compares the built ESM declarations for all nine JavaScript entry points
-    (root, `/clockify`, `/adapters`, `/adapters/node`, `/adapters/express`, `/adapters/fetch`,
-    `/client`, `/ui`, and `/testing`) against
+10. **`npm run verify:public-api`** — compares the built ESM declarations for all 19
+    [JavaScript entry points](../../addon-sdk/docs/api-reference.md#entry-points) against
     `addon-sdk/public-api.snapshot.md`. Intentional public API changes must run
     `npm run build` and then
     `npm run verify:public-api -w @apet97/clockify-addon-sdk -- --update` from the repository root and
@@ -56,9 +62,11 @@ consumer, audit, or live-schema checks.
     blockers because both packages require Node 22.13.0 or newer.
 14. **`npm run verify:package-consumer`** — packs the already-built package with `--ignore-scripts`,
     installs that tarball into temporary runtime ESM/CJS and TypeScript ESM/CJS consumers, imports
-    the root and subpath entry points, checks `generated.v1_5`, type-checks declarations without
-    requiring Express types, signs/verifies JWTs through `jose@6` dynamic imports, and boots a
-    `/manifest` server smoke from the installed package.
+    every JavaScript entry point, checks `generated.v1_5`, signs and verifies JWTs through
+    `jose@6` dynamic imports, and boots a `/manifest` server. Standalone consumers check the stores,
+    jobs, and component UI with `skipLibCheck: false` and no optional peers installed. When the
+    client is available locally, a separate consumer links it, compiles both module formats, and
+    exercises the bridge, definition, and Node and Worker runtimes.
 15. **`npm run verify:scaffolds`** — packs both packages, installs the creator tarball into a
     temporary runner, and generates Node minimal, Node all-features, Worker minimal, and
     Worker all-features projects through that installed export. It installs and type-checks each
@@ -72,8 +80,10 @@ consumer, audit, or live-schema checks.
 
 ### Independent checks
 
-`npm run verify:formal` runs bounded schedules for storage, leases, retries, webhook authentication
-and atomic registration. An optional TLC model checks lease ownership. `SDK CI` runs
+`npm run verify:formal` checks storage, leases, database migrations, retries, webhook authentication,
+atomic registration, the client bridge, jobs, and add-on definitions. Every PostgreSQL group uses
+a fresh schema, drops it on exit, and queries the catalog for removal. Check
+`postgresSchemaCleaned` in the group bounds. Pinned TLC checks webhook leases and jobs. `SDK CI` runs
 `npm run verify:formal` on every push and pull request; a combined run can succeed with TLC reported
 as blocked when the pinned jar is absent. Use `npm run verify:formal -- --check tla` to require that
 group. The [project-local skill](../../.claude/skills/verify-clockify-addon-invariants/SKILL.md)

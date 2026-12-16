@@ -1,4 +1,5 @@
 import { source, deferred, schedules } from "./harness.mjs";
+import { forEachStore, ids, installation } from "./databases.mjs";
 const {
   InMemoryClockifyIdempotencyLeaseStore: Store,
   runClockifyIdempotentWebhook: execute,
@@ -166,6 +167,7 @@ async function wrapperHistory(r, order, outcomes, distinguishInProgress) {
 }
 
 export async function run(r) {
+  await forEachStore(r, (pair) => checkDialectLeases(r, pair));
   for (const profile of profiles) {
     for (let n = 0; n < actions.length ** 5; n++) {
       let index = n;
@@ -405,5 +407,166 @@ export async function run(r) {
       "Clockify webhook lease ownership was lost before completion.",
       { status: "completed", value: "second" },
     ],
+  );
+}
+
+async function deliveryHistory(r, pair, order, outcomes, scoped, key) {
+  const { dialect, first, second, clock } = pair;
+  const leases = (stores) =>
+    scoped ? stores.reconcileLeases.once("W", "X") : stores.webhookLeases;
+  const workers = { A: leases(first), B: leases(second) };
+  const name = scoped ? "once" : "webhookLeases";
+  const steps = [dialect, name, outcomes.A + "/" + outcomes.B];
+  let owner,
+    completed = false,
+    until = 0;
+  for (const action of [...order, "claim B"]) {
+    steps.push(action);
+    if (action === "tick") {
+      clock.time++;
+      continue;
+    }
+    const [op, worker] = action.split(" ");
+    const store = workers[worker];
+    const live = clock.time < until;
+    if (op === "claim") {
+      const expected = !live
+        ? "acquired"
+        : completed
+          ? "completed"
+          : "in_progress";
+      r.equal(
+        name + " classification",
+        steps,
+        await store.claimState(key, worker, 1),
+        expected,
+      );
+      if (!live) {
+        owner = worker;
+        completed = false;
+        until = clock.time + 1;
+      }
+    } else {
+      const owns = live && !completed && owner === worker;
+      const finish = outcomes[worker];
+      const actual =
+        finish === "complete"
+          ? await store.complete(key, worker, 2)
+          : await store.release(key, worker);
+      r.equal(name + " " + finish, steps, actual, owns);
+      if (owns) {
+        completed = finish === "complete";
+        until = clock.time + (completed ? 2 : 0);
+      }
+    }
+  }
+  clock.time += 2;
+  r.equal(
+    name + " permits reuse at expiry",
+    [...steps, "expire"],
+    await workers.A.claim(key, "A", 1),
+    true,
+  );
+  r.count(name + " schedules");
+}
+
+async function reconcileHistory(
+  r,
+  { dialect, first, second, clock },
+  order,
+  key,
+) {
+  const workers = { A: first.reconcileLeases, B: second.reconcileLeases };
+  const steps = [dialect, "reconcile"];
+  let owner,
+    dirty = false,
+    until = 0;
+  for (const action of [...order, "finish A", "finish B", "claim B"]) {
+    steps.push(action);
+    if (action === "tick") {
+      clock.time++;
+      continue;
+    }
+    const [op, worker] = action.split(" ");
+    const input = { ...ids, key, owner: worker, leaseMs: 2 };
+    const store = workers[worker];
+    const live = clock.time < until;
+    if (op === "claim") {
+      r.equal(
+        "reconcile coalesces live deliveries",
+        steps,
+        await store.startReconcile(input),
+        live ? "dirty" : "acquired",
+      );
+      dirty = live;
+      if (!live) {
+        owner = worker;
+        until = clock.time + 2;
+      }
+    } else {
+      const owns = live && worker === owner;
+      const expected = !owns ? "lost" : dirty ? "again" : "idle";
+      r.equal(
+        "only live owner drains dirty work",
+        steps,
+        await store.finishReconcile(input),
+        expected,
+      );
+      if (owns) {
+        until = clock.time + (dirty ? 2 : 0);
+        dirty = false;
+      }
+    }
+  }
+  r.count("reconcile schedules");
+}
+
+async function checkDialectLeases(r, pair) {
+  const { dialect, first, second } = pair;
+  await first.installations.save(installation());
+  let next = 0;
+  for (const order of schedules(
+    ["claim A", "finish A"],
+    ["claim B", "finish B"],
+    ["tick", "tick"],
+  )) {
+    for (const A of ["complete", "release"])
+      for (const B of ["complete", "release"])
+        for (const scoped of [false, true])
+          await deliveryHistory(
+            r,
+            pair,
+            order,
+            { A, B },
+            scoped,
+            "item-" + next++,
+          );
+    await reconcileHistory(r, pair, order, "sync-" + next++);
+  }
+
+  const lease = { ...ids, key: "sync", owner: "A", leaseMs: 2 };
+  const once = first.reconcileLeases.once("W", "X");
+  await once.claim("event", "A", 2);
+  await once.complete("event", "A");
+  await first.reconcileLeases.startReconcile(lease);
+  await second.installations.delete(ids);
+  r.equal(
+    "deletion invalidates scoped leases",
+    [dialect, "delete", "finish", "claim"],
+    [
+      await first.reconcileLeases.finishReconcile(lease),
+      await second.reconcileLeases.startReconcile(lease),
+    ],
+    ["lost", "missing-installation"],
+  );
+  await second.installations.save(installation("next", 2));
+  r.equal(
+    "fresh installation can reuse both keys",
+    [dialect, "reinstall", "claim"],
+    [
+      await first.reconcileLeases.once("W", "X").claimState("event", "B", 2),
+      await second.reconcileLeases.startReconcile(lease),
+    ],
+    ["acquired", "acquired"],
   );
 }

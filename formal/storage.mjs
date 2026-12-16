@@ -1,4 +1,5 @@
 import { source, deferred, schedules } from "./harness.mjs";
+import { forEachStore, ids, installation as row } from "./databases.mjs";
 const {
   InMemoryClockifyInstallationStore: MemoryStore,
   createClockifyAesGcmTokenCodec: aes,
@@ -7,21 +8,6 @@ const {
   wrapClockifyInstallationStoreWithEncryption: wrap,
 } = source("clockify/clockify-installation-store");
 
-const ids = { workspaceId: "W", addonId: "X" };
-function row(who, installedAt) {
-  return {
-    ...ids,
-    installedAt,
-    asUser: "fixture",
-    addonUserId: "fixture",
-    apiUrl: "https://example.invalid",
-    backendUrl: "https://backend.example.invalid",
-    authToken: who,
-    webhooks: [
-      { path: "/item", webhookType: "ADDON", authToken: who + "-hook" },
-    ],
-  };
-}
 const labelCodec = {
   encode: async (value) => "encoded-" + value,
   decode: async (value) => value.slice(8),
@@ -204,6 +190,10 @@ export async function run(r) {
   const oldKey = await key();
   const current = aes(await key(), { keyId: "current" }),
     old = aes(oldKey, { keyId: "old" });
+  await forEachStore(r, async (pair) => {
+    await installationOrders(r, pair, current);
+    await settingsRaces(r, pair);
+  });
   const attempts = [];
   const observe = (codec, name) => ({
     ...codec,
@@ -345,4 +335,139 @@ export async function run(r) {
       );
     }
   }
+}
+
+async function installationOrders(r, { dialect, first, second }, codec) {
+  const a = wrap(first.installations, codec);
+  const b = wrap(second.installations, codec);
+  for (const order of schedules(["A"], ["B"], ["delete"])) {
+    for (const generation of [1, 2]) {
+      for (const installedAt of [undefined, 0, 1, 2]) {
+        const steps = [
+          dialect,
+          "B generation " + generation,
+          "delete generation " + (installedAt ?? "any"),
+        ];
+        let expected = null;
+        for (const action of order) {
+          steps.push(action);
+          if (action === "delete") {
+            const result = !expected
+              ? "missing"
+              : installedAt === undefined ||
+                  installedAt === expected.installedAt
+                ? "deleted"
+                : "stale";
+            r.equal(
+              "conditional and unconditional deletion",
+              steps,
+              await b.delete({ ...ids, installedAt }),
+              result,
+            );
+            if (result === "deleted") expected = null;
+          } else {
+            const record = row(action, action === "A" ? 1 : generation);
+            await (action === "A" ? a : b).save(record);
+            if (!expected || expected.installedAt <= record.installedAt)
+              expected = record;
+          }
+          const raw = await second.installations.load("W", "X");
+          if (expected) {
+            r.equal(
+              "both credentials sealed at rest",
+              steps,
+              [raw?.authToken, raw?.webhooks?.[0]?.authToken].map((value) =>
+                value?.startsWith("enc:v2:current:"),
+              ),
+              [true, true],
+            );
+          }
+          r.equal(
+            "encrypted generation visible on peer",
+            steps,
+            await (action === "A" ? b : a).load("W", "X"),
+            expected,
+          );
+        }
+        await a.delete(ids);
+        r.count("encrypted store histories");
+      }
+    }
+  }
+}
+
+async function settingsRaces(r, { dialect, first, second }) {
+  const { installations, settings } = first;
+  const other = second.installations;
+  const read = () => second.settings.load("W", "X");
+  const input = { ...ids, expectedRevision: 0, values: { items: ["A"] } };
+  const missing = { ok: false, reason: "missing-installation" };
+  const conflict = { ok: false, reason: "revision-conflict" };
+  r.equal(
+    "settings require installation",
+    [dialect, "save before install"],
+    await settings.save(input),
+    missing,
+  );
+  await installations.save(row("A", 2));
+  await other.setStatus("W", "X", "INACTIVE");
+  for (const generation of [1, 2, 3]) {
+    await installations.save(row("B", generation));
+    r.equal(
+      "only newer generation reactivates",
+      [dialect, "inactive at 2", "save " + generation],
+      await other.getStatus("W", "X"),
+      generation === 3 ? "ACTIVE" : "INACTIVE",
+    );
+  }
+  for (const expectedRevision of [0, 1, 2]) {
+    const attempts = [first, second].map(({ settings }, index) => ({
+      settings,
+      values: { items: [index, expectedRevision] },
+    }));
+    const results = await Promise.all(
+      attempts.map(({ settings, values }) =>
+        settings.save({ ...ids, expectedRevision, values }),
+      ),
+    );
+    const winners = results.flatMap((result, i) => (result.ok ? [i] : []));
+    const revision = expectedRevision + 1;
+    const steps = [dialect, "two writers at revision " + expectedRevision];
+    r.equal("exactly one settings CAS succeeds", steps, winners.length, 1);
+    const winner = winners[0] ?? 0;
+    r.equal(
+      "loser sees revision conflict",
+      steps,
+      [results[winner], results[1 - winner]],
+      [{ ok: true, revision }, conflict],
+    );
+    attempts[winner].values.items[0] = -1;
+    const copy = await read();
+    if (copy) copy.values.items[0] = -2;
+    r.equal("settings CAS stores an isolated snapshot", steps, await read(), {
+      revision,
+      values: { items: [winner, expectedRevision] },
+    });
+    r.equal(
+      "stale settings CAS fails",
+      steps,
+      await settings.save(input),
+      conflict,
+    );
+    r.count("settings races");
+  }
+  await other.delete(ids);
+  r.equal(
+    "installation deletion clears settings",
+    [dialect, "delete", "load", "CAS"],
+    [await read(), await settings.save({ ...input, expectedRevision: 3 })],
+    [null, missing],
+  );
+  await installations.save(row("new", 4));
+  r.equal(
+    "reinstall starts revision one",
+    [dialect, "reinstall"],
+    await settings.save(input),
+    { ok: true, revision: 1 },
+  );
 }

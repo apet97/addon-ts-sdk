@@ -7,26 +7,36 @@ import { promisify } from "node:util";
 
 const sha = "936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88";
 const jar = join(homedir(), ".cache/tla2tools/v1.7.4/tla2tools.jar");
-const model = "ClockifyWebhookIdempotency";
-const invariants = [
-  "UniqueOwner",
-  "LiveOwnerPreserved",
-  "CompletionRetained",
-  "CompletionOwner",
-  "ClaimResult",
-];
+const models = {
+  ClockifyWebhookIdempotency: [
+    "UniqueOwner",
+    "LiveOwnerPreserved",
+    "CompletionRetained",
+    "CompletionOwner",
+    "ClaimResult",
+  ],
+  ClockifyJobs: [
+    "LeaseExclusion",
+    "JobOwnerPreserved",
+    "JobRevisionCAS",
+    "FencedWrites",
+    "NoRowReplay",
+    "StaleRepairOnly",
+    "DeletionCascades",
+  ],
+};
 
-async function explore(cwd, config) {
+async function explore(cwd, model, config) {
   try {
     const { stdout } = await promisify(execFile)(
       "/usr/bin/java",
       [
         "-XX:+UseParallelGC",
+        "-Djava.io.tmpdir=" + cwd,
         "-cp",
         jar,
         "tlc2.TLC",
-        "-dfid",
-        "20",
+        ...(model === "ClockifyWebhookIdempotency" ? ["-dfid", "20"] : []),
         "-fp",
         "0",
         "-seed",
@@ -41,11 +51,21 @@ async function explore(cwd, config) {
     );
     if (!stdout.includes("No error has been found")) throw Error(stdout);
     const counts = stdout.match(
-      /^([\d,]+) states generated, ([\d,]+) distinct states found\.$/m,
+      /^([\d,]+) states generated, ([\d,]+) distinct states found(?:, 0 states left on queue)?\.$/m,
     );
     if (!counts) throw Error("Missing final TLC exploration statistics");
+    const [generated, distinct] = counts
+      .slice(1)
+      .map((n) => Number(n.replaceAll(",", "")));
+    const depth = stdout.match(
+      /depth of the complete state graph search is (\d+)\./,
+    );
     return {
-      counts: counts.slice(1).map((n) => Number(n.replaceAll(",", ""))),
+      counts: {
+        generated,
+        distinct,
+        ...(depth && { depth: Number(depth[1]) }),
+      },
     };
   } catch (error) {
     const log = [error.stdout, error.stderr].filter(Boolean).join("\n");
@@ -57,12 +77,19 @@ async function explore(cwd, config) {
         };
       throw Error(log || error.message, { cause: error });
     }
-    const states = [
-      ...log.matchAll(/^State \d+:\s*\n((?:\/\\ [^\n]+\n)+)/gm),
-    ].map((m) => m[1].trim());
+    const trace = [
+      ...log.matchAll(
+        /^State \d+: *([^\n]*)\n((?:\/\\ [^\n]+\n(?: +[^\n]+\n)*)+)/gm,
+      ),
+    ];
+    const states = trace.map((m) => m[2].trim());
     if (!states.length)
       throw Error("Missing TLC counterexample: " + log, { cause: error });
-    return { violation: violation[1], states };
+    const steps =
+      model === "ClockifyWebhookIdempotency"
+        ? describe(states)
+        : trace.map((m) => m[1].split(" line ")[0].replace(/[<>]/g, ""));
+    return { violation: violation[1], states, steps };
   }
 }
 
@@ -118,6 +145,13 @@ export async function run(r) {
   }
   if (createHash("sha256").update(contents).digest("hex") !== sha)
     throw Error("TLC jar checksum mismatch. Expected " + sha);
+  for (const [model, invariants] of Object.entries(models)) {
+    const outcome = await checkModel(r, model, invariants);
+    if (outcome) return outcome;
+  }
+}
+
+async function checkModel(r, model, invariants) {
   const cwd = await mkdtemp(join(tmpdir(), "clockify-tlc-"));
   try {
     await copyFile(
@@ -130,13 +164,12 @@ export async function run(r) {
     );
     const declaration = /^INVARIANTS ([^\n]+)$/m;
     if (config.match(declaration)?.[1] !== invariants.join(" "))
-      throw Error("TLC coverage list and config disagree");
+      throw Error(model + " coverage list and config disagree");
     await writeFile(join(cwd, model + ".cfg"), config);
-    const result = await explore(cwd, model + ".cfg");
+    const result = await explore(cwd, model, model + ".cfg");
     if (result.blocked) return { status: "blocked", reason: result.blocked };
     if (result.counts) {
-      [r.bounds["generated states"], r.bounds["distinct states"]] =
-        result.counts;
+      r.bounds[model] = result.counts;
       for (const name of invariants) r.equal(name, [], true, true);
       return;
     }
@@ -145,15 +178,10 @@ export async function run(r) {
         join(cwd, "one.cfg"),
         config.replace(declaration, "INVARIANT " + name),
       );
-      const single = await explore(cwd, "one.cfg");
+      const single = await explore(cwd, model, "one.cfg");
       if (single.counts) r.equal(name, [], true, true);
       else if (single.violation === name)
-        r.equal(
-          name,
-          describe(single.states),
-          single.states,
-          "invariant holds",
-        );
+        r.equal(name, single.steps, single.states, "invariant holds");
       else throw Error("TLC did not evaluate " + name);
     }
   } finally {
