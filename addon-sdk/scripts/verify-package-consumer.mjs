@@ -116,7 +116,7 @@ function standaloneProbe(commonJs = false) {
     "stores/postgres": "createPostgresDatabase",
     "stores/d1": "createD1Database",
     jobs: "migrateJobs, createJobRunner",
-    "ui/component": "renderComponentDocument",
+    "ui/component": "renderComponentDocument, callView, callAction",
   }).map(([subpath, names]) => {
     const specifier = JSON.stringify("@apet97/clockify-addon-sdk/" + subpath);
     return commonJs
@@ -142,6 +142,9 @@ async function exerciseSubpaths() {
   if (postgres.dialect !== "postgres" || d1.dialect !== "d1") throw new Error("Wrong dialect");
   const page = renderComponentDocument({ parentOrigin: "https://app.clockify.me", title: "Test" });
   if (page.status !== 200) throw new Error("Component render failed");
+  const view = await callView("/views/page", "fixture", async () => Response.json("ok"));
+  const action = await callAction("/actions/save", { page: 1 }, "fixture", async () => Response.json("saved"));
+  if (view !== "ok" || action !== "saved") throw new Error("Component request failed");
 }
 `;
 }
@@ -427,7 +430,7 @@ function runPeerConsumer(workspace, tarball, typesRoot, tscBin, peer) {
   const probe = `import assert from "node:assert/strict";
 import { ClockifySignatureParser } from "@apet97/clockify-addon-sdk/clockify";
 import { createClockifyBridgeClient } from "@apet97/clockify-addon-sdk/clockify115";
-import { defineAddon, component } from "@apet97/clockify-addon-sdk/define";
+import { defineAddon, handlersFor, managedSettings, number } from "@apet97/clockify-addon-sdk/define";
 import { serve } from "@apet97/clockify-addon-sdk/runtime/node";
 import { worker } from "@apet97/clockify-addon-sdk/runtime/worker";
 import { generateTestKeys, signTestToken } from "@apet97/clockify-addon-sdk/testing";
@@ -449,10 +452,17 @@ async function smoke() {
     fetch: async () => Response.json({ id: workspaceId }),
   });
   assert.equal((await bridge.workspace.workspaces.get()).id, workspaceId);
+  const settings = managedSettings({
+    tabs: { general: { name: "General", settings: { days: number({ name: "Days", value: 7 }) } } },
+  });
+  const { component } = handlersFor(settings);
   const addon = defineAddon({
-    key, name: "Peer probe", store: "memory",
+    key, name: "Peer probe", store: "memory", settings,
+    views: { days: { handler: ctx => ctx.settings.days.toFixed() } },
     components: { page: component.sidebar({
-      uses: ["workspaces.get"], handler: ctx => ctx.clockify.workspaces.get(),
+      uses: ["workspaces.get"], handler: async ctx => ({
+        id: (await ctx.clockify.workspaces.get()).id, days: ctx.settings.days.toFixed(),
+      }),
     }) },
   });
   const options = { publicOrigin, parentOrigin };

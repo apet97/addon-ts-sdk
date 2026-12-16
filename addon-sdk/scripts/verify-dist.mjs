@@ -74,7 +74,7 @@ const subpaths = {
     "sqlText",
     "sqlOptionalText",
     "sqlInt",
-    "sqlOptionalInt",
+    "firstRow",
     "translatePostgresPlaceholders",
     "migrate",
   ],
@@ -92,6 +92,9 @@ const subpaths = {
   define: [
     "AddonDefinitionError",
     "defineAddon",
+    "handlersFor",
+    "httpResponse",
+    "json",
     "webhook",
     "action",
     "view",
@@ -118,6 +121,7 @@ const subpaths = {
     "defineComponent",
     "mountClockifyComponent",
     "callAction",
+    "callView",
   ],
 };
 for (const [subpath, functions] of Object.entries(subpaths)) {

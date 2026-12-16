@@ -23,8 +23,9 @@ consumer, audit, or live-schema checks.
 1. **`npm run verify:deps`** — `npm ls --workspaces --depth=0`. Confirms the workspace dependency
    tree resolves before the heavier package checks run.
 2. **`npm run type-check`** — `tsc -p tsconfig.typecheck.json`. Compiles `src`, the generator,
-   `snippets`, and the type-state probes under `tests/types/*.probe.ts` (guarded by
-   `tests/typecheck-gate.test.ts`), so a weakened builder fails this gate.
+   `snippets`, the type probes under `tests/types/*.probe.ts` and the runtime tests that contain
+   type assertions. `tests/typecheck-gate.test.ts` checks the compiler's file list. A weakened
+   handler, job, UI or bridge type must fail its negative probes.
 3. **`npm run verify:generated`** — verifies schema provenance, generates fresh output in a temporary
    directory, compares it with committed `src/clockify/generated/**`, and removes the temporary files
    before exit.
@@ -40,6 +41,8 @@ consumer, audit, or live-schema checks.
      installed lifecycle, stored-token webhook verification, and negative token/workspace cases.
 7. **`npm run lint`** — checks SDK, repository scripts, creator, and Workers source using ESLint.
    The `repo/no-after-use-effect` rule rejects references to the unsupported `afterUseEffect` API.
+   TypeScript files also run `@typescript-eslint/switch-exhaustiveness-check` and
+   `@typescript-eslint/no-unnecessary-condition` as errors using `addon-sdk/tsconfig.eslint.json`.
 8. **`npm run format:check`** — checks formatting in `addon-sdk/`, `scripts/`,
    `create-clockify-addon/`, and `workers-compat/`. Vendored
    Marketplace docs, manifest schemas, generated Clockify models, build output, coverage, and
@@ -81,7 +84,10 @@ consumer, audit, or live-schema checks.
 ### Independent checks
 
 `npm run verify:formal` checks storage, leases, database migrations, retries, webhook authentication,
-atomic registration, the client bridge, jobs, and add-on definitions. Every PostgreSQL group uses
+atomic registration, the client bridge, jobs, and add-on definitions. The definition checks use a
+loopback HTTP server for early request IDs and shutdown with an active connection. The job checks
+cover generation changes on reinstallation, takeover at the exact deadline, bounded row processing
+and delayed read-back. Every PostgreSQL group uses
 a fresh schema, drops it on exit, and queries the catalog for removal. Check
 `postgresSchemaCleaned` in the group bounds. Pinned TLC checks webhook leases and jobs. `SDK CI` runs
 `npm run verify:formal` on every push and pull request; a combined run can succeed with TLC reported

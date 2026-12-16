@@ -60,8 +60,16 @@ export async function run(r) {
       requireSource.resolve("../addon-sdk/src/shared/constant-time.ts")
     ];
   const original = module.exports;
+  const imports = [
+    "clockify-request-verifiers",
+    "clockify-request-handlers",
+  ].map((file) =>
+    requireSource.resolve(`../addon-sdk/src/clockify/${file}.ts`),
+  );
+  const cached = imports.map((path) => [path, requireSource.cache[path]]);
   let wire;
   try {
+    for (const path of imports) delete requireSource.cache[path];
     module.exports = {
       ...original,
       constantTimeEqual(...args) {
@@ -74,6 +82,10 @@ export async function run(r) {
     ));
   } finally {
     module.exports = original;
+    for (const [path, previous] of cached) {
+      if (previous) requireSource.cache[path] = previous;
+      else delete requireSource.cache[path];
+    }
   }
 
   const observedParser = {
