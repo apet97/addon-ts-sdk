@@ -61,6 +61,8 @@ async function explore(cwd, model, config) {
     const [generated, distinct] = counts
       .slice(1)
       .map((n) => Number(n.replaceAll(",", "")));
+    if (!distinct || generated < distinct)
+      throw Error("Invalid TLC exploration statistics");
     const depth = stdout.match(
       /depth of the complete state graph search is (\d+)\./,
     );
@@ -150,42 +152,76 @@ export async function run(r) {
   if (createHash("sha256").update(contents).digest("hex") !== sha)
     throw Error("TLC jar checksum mismatch. Expected " + sha);
   for (const [model, invariants] of Object.entries(models)) {
-    const outcome = await checkModel(r, model, invariants);
+    const config = await readFile(
+      new URL("./" + model + ".cfg", import.meta.url),
+      "utf8",
+    );
+    if (config.match(declaration)?.[1] !== invariants.join(" "))
+      throw Error(model + " coverage list and config disagree");
+    const expected = model === "ClockifyJobs" ? 2 : 1;
+    if (Number(config.match(leaseDuration)?.[1]) !== expected)
+      throw Error(model + " must exercise a lease of " + expected + " ticks");
+    const outcome = await checkModel(r, model, invariants, config, model);
     if (outcome) return outcome;
+    if (model === "ClockifyJobs") {
+      const short = config.replace(leaseDuration, "  LeaseMs = 1");
+      const extra = await checkModel(
+        r,
+        model,
+        invariants,
+        short,
+        "ClockifyJobsLease1",
+      );
+      if (extra) return extra;
+    }
   }
 }
 
-async function checkModel(r, model, invariants) {
+const leaseDuration = /^[ \t]*LeaseMs = (\d+)$/m;
+const declaration = /^INVARIANTS ([^\n]+)$/m;
+
+async function checkModel(r, model, invariants, config, label) {
   const cwd = await mkdtemp(join(tmpdir(), "clockify-tlc-"));
   try {
     await copyFile(
       new URL("./" + model + ".tla", import.meta.url),
       join(cwd, model + ".tla"),
     );
-    const config = await readFile(
-      new URL("./" + model + ".cfg", import.meta.url),
-      "utf8",
-    );
-    const declaration = /^INVARIANTS ([^\n]+)$/m;
-    if (config.match(declaration)?.[1] !== invariants.join(" "))
-      throw Error(model + " coverage list and config disagree");
     await writeFile(join(cwd, model + ".cfg"), config);
     const result = await explore(cwd, model, model + ".cfg");
     if (result.blocked) return { status: "blocked", reason: result.blocked };
     if (result.counts) {
-      r.bounds[model] = result.counts;
-      for (const name of invariants) r.equal(name, [], true, true);
+      r.bounds[label] = {
+        ...result.counts,
+        leaseMs: Number(config.match(leaseDuration)[1]),
+        invariants: invariants.length,
+      };
+      for (const name of invariants) r.observe(name);
       return;
     }
+    if (!invariants.includes(result.violation))
+      throw Error("Unexpected TLC violation");
+    r.equal(
+      result.violation,
+      [label, ...result.steps],
+      result.states,
+      "invariant holds",
+    );
     for (const name of invariants) {
+      if (name === result.violation) continue;
       await writeFile(
         join(cwd, "one.cfg"),
         config.replace(declaration, "INVARIANT " + name),
       );
       const single = await explore(cwd, model, "one.cfg");
-      if (single.counts) r.equal(name, [], true, true);
+      if (single.counts) r.observe(name);
       else if (single.violation === name)
-        r.equal(name, single.steps, single.states, "invariant holds");
+        r.equal(
+          name,
+          [label, ...single.steps],
+          single.states,
+          "invariant holds",
+        );
       else throw Error("TLC did not evaluate " + name);
     }
   } finally {

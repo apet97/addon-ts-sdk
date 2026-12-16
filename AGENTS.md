@@ -39,7 +39,8 @@ Run commands from the repository root unless noted otherwise.
 
 `npm run verify:formal` checks bounded storage, lease, client retry, webhook authentication,
 and registration invariants. The [project-local verification skill](.claude/skills/verify-clockify-addon-invariants/SKILL.md)
-documents selectors, counterexamples, and the optional TLC model check. Inspect group statuses.
+documents selectors, counterexamples, and the pinned TLC model checks. All 12 groups must pass.
+Use `--allow-blocked` only for a partial diagnostic run.
 
 The root lint and format checks cover `addon-sdk/`, `scripts/`, `create-clockify-addon/`, and
 `workers-compat/`. The `repo/no-after-use-effect` ESLint rule rejects references to

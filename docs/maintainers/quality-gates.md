@@ -89,10 +89,14 @@ loopback HTTP server for early request IDs and shutdown with an active connectio
 cover generation changes on reinstallation, takeover at the exact deadline, bounded row processing
 and delayed read-back. Every PostgreSQL group uses
 a fresh schema, drops it on exit, and queries the catalog for removal. Check
-`postgresSchemaCleaned` in the group bounds. Pinned TLC checks webhook leases and jobs. `SDK CI` runs
-`npm run verify:formal` on every push and pull request; a combined run can succeed with TLC reported
-as blocked when the pinned jar is absent. Use `npm run verify:formal -- --check tla` to require that
-group. The [project-local skill](../../.claude/skills/verify-clockify-addon-invariants/SKILL.md)
+`postgresSchemaCleaned` in the group bounds. Pinned TLC checks five webhook invariants and eleven
+job invariants. The job model runs with both a two-tick lease and a one-tick lease. Each run
+reports its own state counts.
+
+Both the full formal gate and individual selectors fail on blocked groups or empty property lists.
+Run `npm run verify:formal -- --check tla` to check the local Java and TLC setup. For partial local
+diagnostics only, `--allow-blocked` permits blocked groups while retaining their status in the report.
+Errors and invariant failures still fail the run. The [project-local skill](../../.claude/skills/verify-clockify-addon-invariants/SKILL.md)
 documents the bounds, prerequisites, and interpretation of counterexamples.
 
 The [Workers compatibility workflow](../../.github/workflows/workers-compat.yml) builds the SDK and

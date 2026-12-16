@@ -23,10 +23,20 @@ async function check(name) {
       : await import("../formal/" + name + ".mjs");
     const outcome = await run(report, name);
     const properties = [...report.properties.values()];
+    let status = outcome?.status ?? "pass";
+    if (!["pass", "fail", "blocked", "error"].includes(status))
+      throw Error("Unknown verification status: " + status);
+    if (status !== "error" && properties.some((p) => p.status === "fail"))
+      status = "fail";
+    let reason = outcome?.reason;
+    if (!properties.length && status === "pass") {
+      status = "blocked";
+      reason = "No properties checked.";
+    }
     return {
       name,
-      status: properties.some((p) => p.status === "fail") ? "fail" : "pass",
-      ...outcome,
+      status,
+      reason,
       bounds: report.bounds,
       properties,
     };
@@ -46,6 +56,7 @@ async function main() {
     options: {
       check: { type: "string", default: "all" },
       json: { type: "boolean", default: false },
+      "allow-blocked": { type: "boolean", default: false },
     },
   });
   if (values.check !== "all" && !groups.includes(values.check))
@@ -84,7 +95,7 @@ async function main() {
     results.some(
       (r) =>
         r.status === "error" ||
-        (r.status === "blocked" && values.check === "tla"),
+        (r.status === "blocked" && !values["allow-blocked"]),
     )
   )
     return 2;

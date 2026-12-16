@@ -37,7 +37,7 @@ export class Report {
     this.bounds[name] = (this.bounds[name] ?? 0) + 1;
   }
 
-  equal(name, steps, actual, expected) {
+  observe(name) {
     const row = this.properties.get(name) ?? {
       name,
       status: "pass",
@@ -45,6 +45,11 @@ export class Report {
     };
     this.properties.set(name, row);
     row.observations++;
+    return row;
+  }
+
+  equal(name, steps, actual, expected) {
+    const row = this.observe(name);
     if (isDeepStrictEqual(actual, expected)) return;
     if (!row.steps || steps.length < row.steps.length) {
       Object.assign(row, {
