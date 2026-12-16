@@ -18,7 +18,17 @@ export function storedKind(name: string, kind: string) {
   return JSON.stringify([name, kind]);
 }
 
+function validateStates(name: string, states: JobStateTableSpec) {
+  try {
+    return defineJobStates(states);
+  } catch (cause) {
+    const detail = cause instanceof Error ? cause.message : "Invalid job states.";
+    throw new AddonDefinitionError(`Job ${name}: ${detail}`, { cause });
+  }
+}
+
 export function jobMachines(jobs: Readonly<Record<string, Declaration>> = {}): Machine[] {
+  if (Array.isArray(jobs)) throw new AddonDefinitionError("Declare jobs in a map keyed by name.");
   return Object.entries(jobs).map(([name, spec]) => {
     if (!name.trim()) throw new AddonDefinitionError("Provide a job name.");
     if (spec.id !== undefined && spec.id !== name)
@@ -34,14 +44,12 @@ export function jobMachines(jobs: Readonly<Record<string, Declaration>> = {}): M
       concurrency !== "one-per-job"
     )
       throw new AddonDefinitionError(`Unsupported job concurrency for ${name}.`);
-    const original = custom ?? STANDARD_JOB_STATES;
-    const source: JobStateTableSpec = defineJobStates({
+    const original: JobStateTableSpec = custom ?? STANDARD_JOB_STATES;
+    const source = validateStates(name, {
       ...original,
       oneOpenPerWorkspace:
         concurrency === undefined
-          ? "oneOpenPerWorkspace" in original
-            ? original.oneOpenPerWorkspace
-            : false
+          ? (original.oneOpenPerWorkspace ?? false)
           : concurrency === "one-per-job"
             ? { job: name }
             : concurrency === "one-per-workspace",
@@ -50,7 +58,7 @@ export function jobMachines(jobs: Readonly<Record<string, Declaration>> = {}): M
     const kind = spec.kind ?? kinds[0];
     if (!kinds.includes(kind)) throw new AddonDefinitionError(`Unknown job kind ${kind}.`);
     const limit = source.oneOpenPerWorkspace;
-    const table = defineJobStates({
+    const table = validateStates(name, {
       ...source,
       kinds: Object.fromEntries(
         kinds.map((stage) => [storedKind(name, stage), source.kinds[stage]]),

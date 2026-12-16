@@ -12,7 +12,10 @@ import type { SqlDatabase, SqlDialect, SqlMigration } from "../stores/sql";
 import { AddonDefinitionError, snapshot, type Collection } from "./common";
 import {
   action,
+  job,
   component,
+  type ComponentType,
+  type RouteList,
   view,
   webhook,
   type Component,
@@ -23,13 +26,13 @@ import {
   type Webhook,
 } from "./handlers";
 import type { job as preset } from "../jobs";
-import { job, type JobDefinition } from "./jobs";
+import { type JobDefinition } from "./jobs";
 import type { Allowed, OperationList, PolicyInput, UnverifiedOperation, Uses } from "./policy";
 import type { ManagedSettings, SettingsValues, Values } from "./settings";
 
 export type Store = "memory" | SqlDialect;
 
-export function checkTarget(runtime?: "node" | "worker", store?: Store) {
+export function checkTarget(runtime?: unknown, store?: Store) {
   if (
     (runtime !== undefined && runtime !== "node" && runtime !== "worker") ||
     (store !== undefined && !["memory", "sqlite", "postgres", "d1"].includes(store)) ||
@@ -59,7 +62,14 @@ type Built<T, F> = T | ((builder: F) => T);
 type Settings<U extends Uses> = ManagedSettings | HostedSettings<U, Values>;
 type Routes<U extends Uses, S> = Collection<Route<U, S>>;
 
+export interface ComponentAsset {
+  readonly type: "module" | "style";
+  readonly body: string;
+}
+
 interface Metadata extends PolicyInput {
+  /** Public static modules and styles keyed by same-origin path. */
+  readonly assets?: Readonly<Record<string, ComponentAsset>>;
   readonly key: string;
   readonly name: string;
   readonly schemaVersion?: ClockifySchemaVersion;
@@ -96,16 +106,79 @@ export interface AddonDefinition<
   readonly onSettingsUpdated?: Hook<ClockifySettingsUpdatedLifecyclePayload, M, S>;
 }
 
+type Builders = {
+  components: typeof component;
+  actions: typeof action;
+  views: typeof view;
+  jobs: typeof job;
+  webhooks: typeof webhook;
+};
+
+type Group = keyof Builders;
+type Declaration<
+  K extends Group,
+  U extends Uses,
+  S,
+  E extends WebhookEventName,
+> = K extends "components"
+  ? Component<U, S, ComponentType, unknown>
+  : K extends "webhooks"
+    ? Webhook<E, U, S>
+    : K extends "jobs"
+      ? JobDefinition<U, S> | ReturnType<typeof preset<unknown, readonly U[]>>
+      : Route<U, S>;
+
+type Selection<H, U extends Uses, S> = {
+  readonly [P in keyof H & ("uses" | "events" | "actions" | "views")]?: P extends "events"
+    ? H[P] | readonly H[P][]
+    : P extends "uses"
+      ? readonly H[P][]
+      : RouteList<H[P], U, S>;
+};
+
+type Reserved<K extends Group> = (K extends "webhooks" ? unknown : { readonly events?: never }) &
+  (K extends "components" ? unknown : { readonly actions?: never; readonly views?: never });
+
+type Declarations<K extends Group, H, U extends Uses, S> = {
+  readonly [P in keyof H]: Selection<H[P], U, S> &
+    Reserved<K> &
+    Declaration<
+      K,
+      Extract<H[P]["uses" & keyof H[P]], U>,
+      S,
+      Extract<H[P]["events" & keyof H[P]], WebhookEventName>
+    >;
+};
+
+type Authored<G, U extends Uses, S> = {
+  readonly [K in keyof G & Group]?: Built<
+    Declarations<K, G[K], U, S> & (K extends "jobs" ? Readonly<Record<string, unknown>> : unknown),
+    Builders[K]
+  >;
+};
+
+type NoSettings = SettingsValues<undefined>;
+type HostedInput<H, U extends Uses> = Selection<H, U, NoSettings> &
+  HostedSettings<Extract<H["uses" & keyof H], U>, NoSettings, unknown> & {
+    readonly events?: never;
+  };
+
 export type AuthorInput<
-  T extends Settings<Uses> | undefined,
+  T extends ManagedSettings | undefined,
   A extends UnverifiedOperation,
   I extends Allowed<A>,
   C extends Allowed<A>,
   M extends Allowed<A>,
-> = AddonDefinition<Allowed<NoInfer<A>>, SettingsValues<NoInfer<T>>, I, C, M> & {
-  readonly settings?: T;
-  readonly acceptUnverifiedOperations?: readonly A[];
-};
+  G extends object,
+  H extends object,
+> = Omit<
+  AddonDefinition<Allowed<NoInfer<A>>, SettingsValues<NoInfer<T>>, I, C, M>,
+  Group | "settings"
+> &
+  Authored<G, Allowed<NoInfer<A>>, SettingsValues<NoInfer<T>>> & {
+    readonly settings?: T | HostedInput<H, Allowed<NoInfer<A>>>;
+    readonly acceptUnverifiedOperations?: readonly A[];
+  };
 
 export type Definition = {
   [K in keyof AddonDefinition]: K extends "jobs"

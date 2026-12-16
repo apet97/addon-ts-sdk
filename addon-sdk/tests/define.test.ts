@@ -20,6 +20,8 @@ import {
   group,
   header,
   hostedSettings,
+  httpResponse,
+  json,
   job,
   link,
   managedSettings,
@@ -51,7 +53,7 @@ import {
   generateTestKeys,
   signTestToken,
 } from "../src/testing";
-import { defineComponent } from "../src/ui/component";
+import { callAction, callView, defineComponent } from "../src/ui/component";
 
 const base = { key: "entry-audit", name: "Entry audit", baseUrl: "https://audit.example" };
 const parentOrigin = "https://app.clockify.me";
@@ -930,7 +932,159 @@ describe("verified browser and application routes", () => {
     expect((await member.send("/views/current", "GET")).status).toBe(403);
   });
 
-  it("infers named action and view settings and supports plain text and Fetch responses", async () => {
+  it("accepts browser same-origin metadata for views and requires exact action origins", async () => {
+    const current = view({ handler: () => ({ status: "active", items: ["one"] }) });
+    const save = action({
+      parseBody(input) {
+        if (
+          !input ||
+          typeof input !== "object" ||
+          !("page" in input) ||
+          typeof input.page !== "number"
+        )
+          throw TypeError();
+        return { page: input.page };
+      },
+      handler: (ctx) => ({ body: "raw", page: ctx.body.page }),
+    });
+    const scriptPath = "/assets/client.js",
+      stylePath = "/assets/page.css";
+    const addon = defineAddon({
+      ...base,
+      assets: {
+        [scriptPath]: { type: "module", body: "export const loaded = true;" },
+        [stylePath]: { type: "style", body: "main {display:block}" },
+      },
+      components: {
+        home: component.sidebar({
+          handler: defineComponent({ title: "Panel", scriptPath, stylePath }),
+        }),
+      },
+      views: { current },
+      actions: { save },
+    });
+    const signed = await emulate(addon);
+    const { app, emulator } = signed;
+    await emulator.sendLifecycle("INSTALLED");
+    const page = await (await emulator.sendComponent()).text();
+    for (const [path, mime] of [
+      [scriptPath, "text/javascript"],
+      [stylePath, "text/css"],
+    ]) {
+      expect(page).toContain(path);
+      const asset = await app.fetchHandler(new Request(base.baseUrl + path));
+      expect(asset.headers.get("content-type")).toContain(mime);
+      expect(asset.headers.get("x-content-type-options")).toBe("nosniff");
+      expect(await asset.text()).toBe(addon.definition.assets![path].body);
+    }
+    const dispatch: typeof fetch = async (path, init) => {
+      const headers = new Headers(init?.headers);
+      headers.set("sec-fetch-site", "same-origin");
+      if (init?.method === "POST") headers.set("origin", base.baseUrl);
+      return app.fetchHandler(new Request(base.baseUrl + path, { ...init, headers }));
+    };
+    expect(await callView<typeof current>("/views/current", signed.viewer, dispatch)).toEqual({
+      status: "active",
+      items: ["one"],
+    });
+    expect(
+      await callAction<typeof save>("/actions/save", { page: 2 }, signed.viewer, dispatch),
+    ).toEqual({ body: "raw", page: 2 });
+    await expect(
+      callAction("/actions/save", { page: "bad" }, signed.viewer, dispatch),
+    ).rejects.toThrow(/400/);
+    for (const [origin, site, get, post] of [
+      [undefined, undefined, 403, 403],
+      [undefined, "same-origin", 200, 403],
+      [undefined, "same-site", 403, 403],
+      [undefined, "cross-site", 403, 403],
+      [base.baseUrl, "cross-site", 403, 403],
+      ["https://other.example", "same-origin", 403, 403],
+      [base.baseUrl, "same-origin", 200, 200],
+      [base.baseUrl, undefined, 200, 200],
+    ] as const) {
+      for (const [method, path, status] of [
+        ["GET", "/views/current", get],
+        ["POST", "/actions/save", post],
+      ] as const) {
+        const result = await app.fetchHandler(
+          new Request(base.baseUrl + path, {
+            method,
+            headers: {
+              ...(origin && { origin }),
+              ...(site && { "sec-fetch-site": site }),
+              "x-addon-token": signed.viewer,
+            },
+            ...(method === "POST" && { body: '{"page":3}' }),
+          }),
+        );
+        expect(result.status, path + " " + origin + " " + site).toBe(status);
+      }
+    }
+  });
+
+  it("returns action data as JSON, retaining explicit and legacy HTTP responses", async () => {
+    const results = [
+      ["Hello", "Hello"],
+      [
+        { body: "raw", page: 2 },
+        { body: "raw", page: 2 },
+      ],
+      [
+        { status: 200, items: [1] },
+        { status: 200, items: [1] },
+      ],
+      [
+        { status: "active", items: [1] },
+        { status: "active", items: [1] },
+      ],
+      [{ status: "active" }, { status: "active" }],
+      [{ headers: "title" }, { headers: "title" }],
+      [{ body: 42 }, { body: 42 }],
+      [json({ body: "text" }), { body: "text" }],
+      [json({ status: 204 }), { status: 204 }],
+      [httpResponse({ body: "text", status: 201 }), "text"],
+      [{ status: 201, headers: { "content-type": "text/plain" }, body: "legacy" }, "legacy"],
+      [{ status: 204 }, undefined],
+      [new Response("plain"), "plain"],
+      [undefined, undefined],
+    ] as const;
+    const signed = await emulate(
+      defineAddon({
+        ...base,
+        components: { home: component.sidebar({ handler }) },
+        actions: Object.fromEntries(
+          results.map(([value], index) => [String(index), action({ handler: () => value })]),
+        ),
+      }),
+    );
+    await signed.emulator.sendLifecycle("INSTALLED");
+    await signed.emulator.sendComponent();
+    for (const [index, [, expected]] of results.entries()) {
+      const path = "/actions/" + index;
+      const response = await signed.send(path);
+      expect(await callAction(path, {}, signed.viewer, async () => response)).toEqual(expected);
+    }
+  });
+
+  it("validates asset types, reserved paths, and parsers before binding", async () => {
+    for (const assets of [
+      { "/a": { type: "img", body: "x" } },
+      { "/a": { type: "module", body: 0 } },
+      { "/manifest": { type: "style", body: "css" } },
+    ])
+      await expect(defineAddon({ ...base, assets: assets as never }).compile()).rejects.toThrow(
+        AddonDefinitionError,
+      );
+    await expect(
+      defineAddon({
+        ...base,
+        actions: { save: action({ handler, parseBody: 42 as never }) },
+      }).compile(),
+    ).rejects.toThrow(/parseBody/);
+  });
+
+  it("infers named action and view settings and supports JSON strings and Fetch responses", async () => {
     const addon = defineAddon({
       ...base,
       settings,
@@ -960,8 +1114,8 @@ describe("verified browser and application routes", () => {
     await emulator.sendLifecycle("INSTALLED");
     await emulator.sendComponent();
     const title = await send("/actions/title");
-    expect(title.headers.get("content-type")).toContain("text/plain");
-    expect(await title.text()).toBe("Hello");
+    expect(title.headers.get("content-type")).toContain("application/json");
+    expect(await title.json()).toBe("Hello");
     const days = await send("/views/days", "GET");
     expect(days.headers.get("x-days")).toBe("true");
     expect(await days.text()).toBe("7");
@@ -1399,6 +1553,9 @@ describe("durable jobs", () => {
 
   it("refuses mismatched job IDs and validates open states after concurrency overrides", async () => {
     await expect(
+      defineAddon({ ...base, jobs: [job({ run: () => true })] as never }).compile(),
+    ).rejects.toThrow(/map keyed by name/);
+    await expect(
       defineAddon({ ...base, jobs: { publish: job({ id: "send", run: () => true }) } }).compile(),
     ).rejects.toThrow(/match its name publish/);
     const states = { ...STANDARD_JOB_STATES, open: ["idle", "interrupted"] };
@@ -1433,7 +1590,7 @@ describe("durable jobs", () => {
     });
     const { emulator } = await emulate(addon, { db: sqlite() });
     await emulator.sendLifecycle("INSTALLED");
-    const completions = [];
+    const completions: Promise<unknown>[] = [];
     const start = async (name: string, kind?: string) => {
       const admitted = await jobs.start(name, { kind });
       if (admitted.status === "started") completions.push(admitted.completion);

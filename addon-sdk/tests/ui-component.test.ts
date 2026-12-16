@@ -3,6 +3,7 @@ import { CLOCKIFY_WINDOW_EVENTS, type ClockifyDocumentRoot } from "../src/ui";
 import {
   buildComponentBootstrap,
   callAction,
+  callView,
   defineComponent,
   mountClockifyComponent,
   renderComponentDocument,
@@ -190,6 +191,32 @@ describe("component client", () => {
       ambiguous.history.state,
       "",
       origin + "/sidebar#section",
+    );
+  });
+
+  it("fetches a view with no request body or scripted origin and clears its token on disposal", async () => {
+    const dispatch = vi.fn<typeof fetch>(async () => Response.json({ title: "hello" }));
+    const mounted = mountClockifyComponent({ window: browser().window, fetch: dispatch });
+    expect(await mounted.callView<{ title: string }>("/views/title")).toEqual({ title: "hello" });
+    expect(dispatch).toHaveBeenCalledWith("/views/title", {
+      method: "GET",
+      mode: "same-origin",
+      credentials: "omit",
+      redirect: "error",
+      cache: "no-store",
+      referrerPolicy: "no-referrer",
+      headers: { "x-addon-token": "viewer" },
+    });
+    mounted.dispose();
+    await expect(mounted.callView("/views/title")).rejects.toThrow(/token/);
+    await expect(callView("//other", "token", dispatch)).rejects.toThrow(/same-origin/);
+    dispatch.mockResolvedValueOnce(new Response(null, { status: 200 }));
+    expect(await callView("/views/empty", "token", dispatch)).toBeUndefined();
+    dispatch.mockResolvedValueOnce(
+      new Response("not json", { headers: { "content-type": "application/json" } }),
+    );
+    await expect(callView("/views/title", "token", dispatch)).rejects.toThrow(
+      "View returned invalid JSON.",
     );
   });
 

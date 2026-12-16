@@ -31,7 +31,7 @@ highlights the stable boundaries and commonly used symbols; the generated
 | `@apet97/clockify-addon-sdk/define`           | Add-on definitions, typed handlers, and manifest compilation              |
 | `@apet97/clockify-addon-sdk/runtime/node`     | Node startup and graceful shutdown                                        |
 | `@apet97/clockify-addon-sdk/runtime/worker`   | Worker fetch handler with D1 support                                      |
-| `@apet97/clockify-addon-sdk/ui/component`     | Component documents, browser mounting, and action calls                   |
+| `@apet97/clockify-addon-sdk/ui/component`     | Component documents, browser mounting, actions and views                  |
 
 ## Defining and running an add-on
 
@@ -40,17 +40,17 @@ Declare each handler's operations in `uses`. You can inspect the resulting manif
 a server or opening a database.
 
 ```typescript
-import { component, defineAddon } from "@apet97/clockify-addon-sdk/define";
+import { defineAddon } from "@apet97/clockify-addon-sdk/define";
 
 const addon = defineAddon({
   key: "workspace-summary",
   name: "Workspace summary",
-  components: {
+  components: (component) => ({
     summary: component.sidebar({
       uses: ["workspaces.get"],
       handler: async (ctx) => ({ name: (await ctx.clockify.workspaces.get()).name }),
     }),
-  },
+  }),
 });
 
 const plan = await addon.compile({ publicOrigin: "https://addon.example" });
@@ -64,7 +64,34 @@ The manifest allows one sidebar and up to
 Each pass must read the latest entity state. The SDK uses the first payload for up to three passes.
 If work is still pending, it releases the lease and returns 503.
 Use `once` with a stable delivery key to retain successful completion for the configured interval.
-Throws, 429 and 5xx responses release that lease. See the [delivery guide](../../docs/guides/webhooks-and-idempotency.md).
+Throws, 429 and 5xx responses release that lease. See the [delivery guide](https://github.com/apet97/addon-ts-sdk/blob/main/docs/guides/webhooks-and-idempotency.md).
+
+Builder callbacks and inline descriptors both infer the declared settings and the operations of
+each handler. An omitted `uses` list grants no methods. To declare helpers in a separate module,
+bind them to the same settings first. An unbound helper has no managed fields.
+
+```typescript
+import {
+  defineAddon,
+  handlersFor,
+  managedSettings,
+  number,
+} from "@apet97/clockify-addon-sdk/define";
+
+const settings = managedSettings({
+  tabs: {
+    general: { name: "General", settings: { days: number({ name: "Days", value: 7 }) } },
+  },
+});
+const { component } = handlersFor(settings);
+const summary = component.sidebar({ handler: (ctx) => ({ days: ctx.settings.days }) });
+const addon = defineAddon({
+  key: "time-window",
+  name: "Time window",
+  settings,
+  components: { summary },
+});
+```
 
 Separate webhook declarations can share the same POST path if each event occurs once on that path.
 Component options must contain only JSON values. Convert dates to text and large integers to
@@ -101,6 +128,72 @@ Put a table and its index in separate elements of the same migration. A trailing
 The second SDK migration preserves completed once-only keys and separates reconciliation by mode.
 Drain old workers before an upgrade. A running legacy lease with no dirty flag is retained as `once`
 until its deadline.
+
+### Component modules, actions and views
+
+Bundle the browser entry as an ES module. For example, run
+`npx esbuild client.ts --bundle --format=esm --outfile=public/panel.js`.
+Pass the bundle and styles as text. The Node example reads the module at startup. A Worker can
+import the same bundle as text at build time. Assets are public. Keep all credentials and
+installation data out of them. A static host at the same origin can serve these paths instead.
+
+```typescript
+import { readFileSync } from "node:fs";
+import { action, component, defineAddon, view } from "@apet97/clockify-addon-sdk/define";
+import { defineComponent } from "@apet97/clockify-addon-sdk/ui/component";
+
+export const current = view({ handler: (ctx) => ({ userId: ctx.userId }) });
+export const confirm = action({
+  parseBody(value) {
+    if (typeof value !== "string") throw new TypeError("Expected a user ID.");
+    return value;
+  },
+  handler: (ctx) => ({ confirmed: ctx.body === ctx.userId }),
+});
+const scriptPath = "/assets/panel.js";
+const stylePath = "/assets/panel.css";
+
+export const addon = defineAddon({
+  key: "viewer-panel",
+  name: "Viewer panel",
+  assets: {
+    [scriptPath]: { type: "module", body: readFileSync("public/panel.js", "utf8") },
+    [stylePath]: { type: "style", body: "main { padding: 1rem }" },
+  },
+  components: {
+    panel: component.sidebar({
+      handler: defineComponent({ title: "Viewer", scriptPath, stylePath }),
+    }),
+  },
+  views: { current },
+  actions: { confirm },
+});
+```
+
+Use type-only imports from the server in `client.ts`. The browser supplies the origin headers.
+The GET view accepts the exact public origin. If `Origin` is absent, it requires
+`Sec-Fetch-Site: same-origin`. A POST action always needs the exact public origin. Neither route
+accepts cross-site requests. Both check the viewer credential and the installation.
+
+```typescript
+import type { confirm, current } from "./server";
+import { mountClockifyComponent } from "@apet97/clockify-addon-sdk/ui/component";
+
+const panel = mountClockifyComponent();
+const viewer = await panel.callView<typeof current>("/views/current");
+if (viewer) {
+  const result = await panel.callAction<typeof confirm>("/actions/confirm", viewer.userId);
+  document.querySelector("h1")!.textContent = result?.confirmed ? "Confirmed" : "Try again";
+}
+window.addEventListener("pagehide", () => panel.dispose(), { once: true });
+```
+
+A parser exception returns HTTP 400. Actions and views send ordinary values as JSON, including
+strings and objects with fields such as `body` and `page`. Use `json({ status: 200 })` for data that
+has only HTTP response fields. Use `httpResponse({ status: 201, body: "Created" })` or a Fetch
+`Response` for a custom response. A valid legacy `AddonResponse` with only `status`, `headers` and
+`body` fields still works. Client helpers read JSON and text, return `undefined` for an empty
+response and throw on a failed HTTP status.
 
 ### Durable jobs
 

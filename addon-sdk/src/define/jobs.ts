@@ -26,7 +26,7 @@ export type AddonJobContext<U extends Uses = never, S = Values> = JobContext<Job
     readonly data: unknown;
   };
 
-interface JobOptions<U extends Uses, S> extends OperationList<U> {
+export interface JobOptions<U extends Uses, S> extends OperationList<U> {
   readonly id?: string;
   readonly kind?: string;
   readonly concurrency?: JobConcurrency;
@@ -53,13 +53,6 @@ export interface AddonJobs {
     options?: StartOptions,
   ): Promise<JobStart<unknown> & { readonly subjectId: string }>;
   status(subjectId: string): Promise<JobSubject | undefined>;
-}
-
-/** A job with a workspace client restricted to its own operations. */
-export function job<const U extends Uses = never, S = Values>(
-  spec: JobOptions<U, S> & { readonly states?: JobStateTableSpec },
-): JobDefinition<NoInfer<U>, S> {
-  return spec as JobDefinition<NoInfer<U>, S>;
 }
 
 type Identity = { readonly workspaceId: string; readonly addonId: string };

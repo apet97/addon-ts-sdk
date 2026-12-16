@@ -4,7 +4,6 @@ import type { BodyLimitOptions } from "../adapters/body-limit";
 import type { ClockifyPublicKeyInput } from "../clockify/clockify-crypto-key";
 import type { ClockifyLifecycleMatchedClaims } from "../clockify/clockify-lifecycle";
 import { createClockifySignatureParser } from "../clockify/clockify-public-key";
-import { createClockifyJsonResponse } from "../clockify/clockify-security";
 import type {
   ClockifyAddonClaims,
   ClockifySignatureParser,
@@ -20,10 +19,9 @@ import {
 } from "../clockify115";
 import type { AddonErrorReporter } from "../shared/addon";
 import type { AddonRequest } from "../shared/request";
-import type { AddonResponse } from "../shared/response";
 import type { AddonPlan, CompileOptions } from "./compile";
 import type { Definition } from "./definition";
-import type { HandlerContext, Result } from "./handlers";
+import type { HandlerContext } from "./handlers";
 import type { JobOptionsOverride, JobService } from "./jobs";
 import type { OperationList, Uses } from "./policy";
 import { settingValues, type Values } from "./settings";
@@ -62,36 +60,6 @@ export function errorReporter(onError?: AddonErrorReporter): AddonErrorReporter 
       ...(request && { request: { method: request.method, path: request.path, headers: {} } }),
     });
   };
-}
-
-export async function response(result: Result): Promise<AddonResponse> {
-  const value = await result;
-  if (value === undefined) return { status: 204 };
-  if (value instanceof Response) {
-    return {
-      status: value.status,
-      headers: Object.fromEntries(value.headers),
-      body: value.body ? new Uint8Array(await value.arrayBuffer()) : undefined,
-    };
-  }
-  if (typeof value === "string")
-    return {
-      status: 200,
-      body: value,
-      headers: {
-        "content-type": "text/plain; charset=utf-8",
-        "cache-control": "no-store",
-      },
-    };
-  if (value === null || typeof value !== "object")
-    return { ...createClockifyJsonResponse(null), body: JSON.stringify(value) };
-  if (
-    ("status" in value && typeof value.status === "number") ||
-    "headers" in value ||
-    "body" in value
-  )
-    return value as AddonResponse;
-  return createClockifyJsonResponse(value);
 }
 
 function emptyWorkspace(workspaceId: string) {

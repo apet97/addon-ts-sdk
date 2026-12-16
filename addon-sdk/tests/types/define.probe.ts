@@ -1,0 +1,293 @@
+import { expectTypeOf } from "vitest";
+import type { WebhookEventOf } from "@apet97/clockify115-sdk/webhook-events";
+import type { BridgeWorkspace } from "../../src/clockify115";
+import {
+  action as unbound,
+  defineAddon,
+  handlersFor,
+  managedSettings,
+  number,
+} from "../../src/define";
+
+const settings = managedSettings({
+  tabs: { general: { name: "General", settings: { days: number({ name: "Days", value: 1 }) } } },
+});
+const base = { key: "probe", name: "Probe", settings };
+const { component, action, view, job, webhook } = handlersFor(settings);
+type Values = { days: number };
+type Client = BridgeWorkspace<"workspaces.get">;
+const uses = ["workspaces.get"] as const;
+
+defineAddon({
+  ...base,
+  components: (c) => ({
+    panel: c.sidebar({
+      uses,
+      handler(ctx) {
+        expectTypeOf(ctx.settings).toEqualTypeOf<Values>();
+        expectTypeOf(ctx.clockify).toEqualTypeOf<Client>();
+        // @ts-expect-error The client is already bound to the current workspace.
+        ctx.clockify.workspaces.get({ workspaceId: "another" });
+        // @ts-expect-error Another handler cannot grant this handler access.
+        ctx.clockify.users.getCurrentUser();
+      },
+    }),
+  }),
+  webhooks: (w) => [
+    w({
+      events: "NEW_TAG",
+      uses,
+      handler(ctx) {
+        expectTypeOf(ctx.payload).toEqualTypeOf<WebhookEventOf<"NEW_TAG">>();
+        expectTypeOf(ctx.settings).toEqualTypeOf<Values>();
+        expectTypeOf(ctx.clockify).toEqualTypeOf<Client>();
+      },
+    }),
+  ],
+  jobs: (j) => ({
+    sync: j({
+      uses,
+      run(ctx) {
+        expectTypeOf(ctx.settings).toEqualTypeOf<Values>();
+        expectTypeOf(ctx.clockify).toEqualTypeOf<Client>();
+      },
+    }),
+  }),
+  actions: (a) => ({
+    save: a({
+      uses,
+      handler(ctx) {
+        expectTypeOf(ctx.settings).toEqualTypeOf<Values>();
+        expectTypeOf(ctx.clockify).toEqualTypeOf<Client>();
+      },
+    }),
+  }),
+  views: (v) => ({
+    read: v({
+      uses: ["users.getCurrentUser"],
+      handler(ctx) {
+        expectTypeOf(ctx.settings).toEqualTypeOf<Values>();
+        expectTypeOf(ctx.clockify).toEqualTypeOf<BridgeWorkspace<"users.getCurrentUser">>();
+      },
+    }),
+  }),
+});
+
+defineAddon({
+  ...base,
+  components: {
+    panel: component.sidebar({
+      uses,
+      handler(ctx) {
+        const days: number = ctx.settings.days;
+        // @ts-expect-error The setting name must match a declared field.
+        void ctx.settings.missing;
+        expectTypeOf(ctx.clockify).toEqualTypeOf<Client>();
+        return days;
+      },
+      actions: {
+        first: {
+          uses: ["tags.list"],
+          handler(ctx) {
+            expectTypeOf(ctx.settings).toEqualTypeOf<Values>();
+            expectTypeOf(ctx.clockify).toEqualTypeOf<BridgeWorkspace<"tags.list">>();
+          },
+        },
+        second: {
+          handler(ctx) {
+            expectTypeOf(ctx.clockify).toEqualTypeOf<BridgeWorkspace<never>>();
+          },
+        },
+      },
+    }),
+  },
+  webhooks: [
+    webhook({
+      events: "NEW_TAG",
+      uses,
+      handler(ctx) {
+        expectTypeOf(ctx.settings).toEqualTypeOf<Values>();
+        expectTypeOf(ctx.clockify).toEqualTypeOf<Client>();
+        expectTypeOf(ctx.payload).toEqualTypeOf<WebhookEventOf<"NEW_TAG">>();
+      },
+    }),
+  ],
+  jobs: {
+    sync: job({
+      uses,
+      run(ctx) {
+        expectTypeOf(ctx.settings).toEqualTypeOf<Values>();
+        expectTypeOf(ctx.clockify).toEqualTypeOf<Client>();
+      },
+    }),
+  },
+  actions: {
+    save: action({
+      uses,
+      handler(ctx) {
+        expectTypeOf(ctx.settings).toEqualTypeOf<Values>();
+        expectTypeOf(ctx.clockify).toEqualTypeOf<Client>();
+      },
+    }),
+  },
+  views: {
+    read: view({
+      uses,
+      handler(ctx) {
+        expectTypeOf(ctx.settings).toEqualTypeOf<Values>();
+        expectTypeOf(ctx.clockify).toEqualTypeOf<Client>();
+      },
+    }),
+  },
+});
+
+defineAddon({
+  ...base,
+  components: {
+    panel: {
+      type: "sidebar",
+      uses: ["workspaces.get"],
+      handler(ctx) {
+        expectTypeOf(ctx.settings).toEqualTypeOf<Values>();
+        expectTypeOf(ctx.clockify).toEqualTypeOf<Client>();
+        // @ts-expect-error A raw component receives only its own operations.
+        ctx.clockify.users.getCurrentUser();
+      },
+      views: {
+        first: {
+          uses: ["users.getCurrentUser"],
+          handler(ctx) {
+            expectTypeOf(ctx.settings).toEqualTypeOf<Values>();
+            expectTypeOf(ctx.clockify).toEqualTypeOf<BridgeWorkspace<"users.getCurrentUser">>();
+          },
+        },
+        second: {
+          handler(ctx) {
+            expectTypeOf(ctx.clockify).toEqualTypeOf<BridgeWorkspace<never>>();
+          },
+        },
+      },
+    },
+  },
+  webhooks: [
+    {
+      id: "one",
+      events: "NEW_TAG",
+      uses,
+      mode: "once",
+      key: (p) => p.id ?? p.event,
+      handler(ctx) {
+        expectTypeOf(ctx.settings).toEqualTypeOf<Values>();
+        expectTypeOf(ctx.clockify).toEqualTypeOf<Client>();
+        expectTypeOf(ctx.payload).toEqualTypeOf<WebhookEventOf<"NEW_TAG">>();
+      },
+    },
+    {
+      id: "two",
+      events: ["NEW_TIME_ENTRY", "TIMER_STOPPED"],
+      handler(ctx) {
+        expectTypeOf(ctx.clockify).toEqualTypeOf<BridgeWorkspace<never>>();
+        expectTypeOf(ctx.payload).toEqualTypeOf<
+          WebhookEventOf<"NEW_TIME_ENTRY" | "TIMER_STOPPED">
+        >();
+      },
+    },
+  ],
+  jobs: {
+    sync: {
+      uses: ["workspaces.get"],
+      run(ctx) {
+        expectTypeOf(ctx.settings).toEqualTypeOf<Values>();
+        expectTypeOf(ctx.clockify).toEqualTypeOf<Client>();
+      },
+    },
+  },
+  actions: {
+    save: {
+      uses: ["workspaces.get"],
+      handler(ctx) {
+        expectTypeOf(ctx.settings).toEqualTypeOf<Values>();
+        expectTypeOf(ctx.clockify).toEqualTypeOf<Client>();
+      },
+    },
+    other: {
+      uses: ["tags.list"],
+      handler(ctx) {
+        expectTypeOf(ctx.clockify).toEqualTypeOf<BridgeWorkspace<"tags.list">>();
+      },
+    },
+  },
+  views: {
+    read: {
+      uses: ["workspaces.get"],
+      handler(ctx) {
+        expectTypeOf(ctx.settings).toEqualTypeOf<Values>();
+        expectTypeOf(ctx.clockify).toEqualTypeOf<Client>();
+      },
+    },
+  },
+  onInstalled(ctx) {
+    // @ts-expect-error An empty operation list grants no workspace methods.
+    ctx.clockify.users.getCurrentUser();
+  },
+  onDeleted(ctx) {
+    // @ts-expect-error Deleted installations have no live client.
+    void ctx.clockify;
+  },
+});
+
+const handler = () => {};
+unbound({
+  handler(ctx) {
+    // @ts-expect-error A standalone helper needs an explicit source of settings.
+    void ctx.settings.missing;
+  },
+});
+// @ts-expect-error Only a widget accepts width.
+component.sidebar({ width: 12, handler });
+// @ts-expect-error Only a widget accepts height.
+component.activityTab({ height: 5, handler });
+// @ts-expect-error Raw components also enforce widget dimensions.
+defineAddon({ ...base, components: { invalid: { type: "sidebar", height: 1, handler } } });
+// @ts-expect-error A once handler must supply a business key.
+webhook({ events: "NEW_TAG", mode: "once", handler });
+// @ts-expect-error This operation is unreachable with an add-on credential.
+action({ uses: ["webhooks.create"], handler });
+// @ts-expect-error A rejected operation cannot be registered.
+defineAddon({ ...base, actions: { save: { uses: ["webhooks.create"], handler } } });
+const read = action({ uses: ["sharedReports.view"], handler });
+// @ts-expect-error An unverified operation needs explicit acceptance.
+defineAddon({ ...base, actions: { read } });
+defineAddon({ ...base, acceptUnverifiedOperations: ["sharedReports.view"], actions: { read } });
+// @ts-expect-error An unverified operation in a nested route also needs acceptance.
+defineAddon({ ...base, components: { page: component.sidebar({ handler, actions: { read } }) } });
+// @ts-expect-error Only webhooks have events.
+defineAddon({ ...base, actions: { save: { events: "NEW_TAG", handler } } });
+// @ts-expect-error Only components have nested views.
+defineAddon({ ...base, actions: { save: { views: {}, handler } } });
+// @ts-expect-error A declaration group must be a map, array or builder callback.
+defineAddon({ ...base, actions: "invalid" });
+
+// @ts-expect-error Jobs are keyed by name even when other declaration groups accept arrays.
+defineAddon({ ...base, jobs: [{ run() {} }] });
+defineAddon({
+  key: "settings",
+  name: "Settings",
+  settings: {
+    kind: "hosted",
+    uses,
+    handler(ctx) {
+      expectTypeOf(ctx.clockify).toEqualTypeOf<Client>();
+      // @ts-expect-error A hosted page has no managed fields.
+      void ctx.settings.days;
+    },
+    views: {
+      members: {
+        uses: ["users.getCurrentUser"],
+        handler(ctx) {
+          expectTypeOf(ctx.clockify).toEqualTypeOf<BridgeWorkspace<"users.getCurrentUser">>();
+        },
+      },
+    },
+  },
+});

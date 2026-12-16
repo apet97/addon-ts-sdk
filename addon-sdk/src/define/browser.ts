@@ -5,7 +5,8 @@ import {
   isClockifyAdminRole,
 } from "../clockify/clockify-request-wire";
 import type { AddonRequest } from "../shared/request";
-import { response, type Services } from "./context";
+import type { Services } from "./context";
+import { response } from "./responses";
 import type { Router } from "./lifecycle";
 
 function headers(request: AddonRequest, name: string) {
@@ -23,14 +24,35 @@ async function viewer(request: AddonRequest, subroute: boolean, { env }: Service
   return tokens.length === 1 ? tokens[0] : undefined;
 }
 
+function sameOrigin(request: AddonRequest, publicOrigin: string, method: "POST" | "GET") {
+  const origins = headers(request, "origin");
+  const sites = headers(request, "sec-fetch-site");
+  if (
+    sites.length > 1 ||
+    sites.some((site) => site.includes(",") || site.toLowerCase() === "cross-site")
+  )
+    return false;
+  if (origins.length) return origins.length === 1 && origins[0] === publicOrigin;
+  return method === "GET" && sites[0] === "same-origin";
+}
+
 export function registerPages(router: Router, services: Services) {
   const { plan, context, publicOrigin, verification, verifyOrigins, stores } = services;
+  for (const [path, { type, body }] of Object.entries(services.definition.assets ?? {})) {
+    router.registerHandler(path, "GET", () => ({
+      status: 200,
+      body,
+      headers: {
+        "content-type":
+          type === "module" ? "text/javascript; charset=utf-8" : "text/css; charset=utf-8",
+        "x-content-type-options": "nosniff",
+        "cache-control": "no-store",
+      },
+    }));
+  }
   for (const { method, path, admin, subroute, spec } of plan.pages) {
     router.registerHandler(path, method, async (request) => {
-      if (subroute) {
-        const origins = headers(request, "origin");
-        if (origins.length !== 1 || origins[0] !== publicOrigin) return { status: 403 };
-      }
+      if (subroute && !sameOrigin(request, publicOrigin, method)) return { status: 403 };
       const token = await viewer(request, subroute, services);
       if (!token) return { status: 401 };
       const result = await verifyClockifyToken(verification.parser, token, {
@@ -47,7 +69,15 @@ export function registerPages(router: Router, services: Services) {
       const ctx = await context(request, { ...result.claims, workspaceId, addonId }, spec, {
         viewer: token,
       });
-      return response(spec.handler({ ...ctx, userId: user, body: request.body }));
+      let body = request.body;
+      if (spec.parseBody) {
+        try {
+          body = spec.parseBody(body);
+        } catch {
+          return { status: 400 };
+        }
+      }
+      return response(spec.handler({ ...ctx, userId: user, body }), subroute ? "json" : "default");
     });
   }
 }

@@ -15,6 +15,7 @@ import {
 } from "../clockify/clockify-security";
 import { ClockifyHeaders, ClockifyQueryParams } from "../clockify/clockify-request-wire";
 import { isCanonicalRequestPath } from "../shared/path";
+import type { JsonResult, HttpResult } from "../define/responses";
 import type { AddonResponse } from "../shared/response";
 
 export interface ComponentDocument extends Pick<
@@ -131,26 +132,80 @@ export interface MountOptions extends Pick<
   readonly fetch?: typeof fetch;
 }
 
-/** Send the transient component token to a local action and decode its JSON response. */
-export async function callAction<T = unknown, Body = unknown>(
-  actionPath: string,
-  body: Body,
-  token: string,
-  dispatch: typeof fetch = globalThis.fetch,
-): Promise<T | undefined> {
-  if (!token?.trim()) throw new Error("A component token is required.");
-  const response = await dispatch(path(actionPath), {
-    method: "POST",
+type Input<T, Body> = T extends { handler(ctx: infer Context): unknown }
+  ? Context extends { readonly body: infer Parsed }
+    ? Parsed
+    : Body
+  : Body;
+
+type Data<T> =
+  T extends JsonResult<infer Value>
+    ? Value
+    : T extends HttpResult | Response
+      ? unknown
+      : T extends void
+        ? undefined
+        : T extends AddonResponse
+          ? keyof T extends keyof AddonResponse
+            ? T["body"]
+            : T
+          : T;
+type Reply<T> = T extends { handler(ctx: never): infer Output } ? Data<Awaited<Output>> : T;
+
+async function call<T>(
+  method: "GET" | "POST",
+  route: string,
+  token: unknown,
+  dispatch: typeof fetch,
+  body?: unknown,
+): Promise<Reply<T> | undefined> {
+  if (typeof token !== "string" || !token.trim()) throw new Error("A component token is required.");
+  const post = method === "POST";
+  const headers: Record<string, string> = { [ClockifyHeaders.ADDON_TOKEN]: token };
+  if (post) headers["content-type"] = "application/json";
+  const response = await dispatch(path(route), {
+    method,
     mode: "same-origin",
     credentials: "omit",
     redirect: "error",
     cache: "no-store",
     referrerPolicy: "no-referrer",
-    headers: { "content-type": "application/json", [ClockifyHeaders.ADDON_TOKEN]: token },
-    body: JSON.stringify(body),
+    headers,
+    ...(post && { body: JSON.stringify(body) }),
   });
-  if (!response.ok) throw new Error(`Action failed (HTTP ${response.status}).`);
-  return response.status === 204 ? undefined : response.json();
+  const name = post ? "Action" : "View";
+  if (!response.ok) throw new Error(`${name} failed (HTTP ${response.status}).`);
+  if (response.status === 204 || response.status === 205) return;
+  const content = await response.text();
+  if (!content) return;
+  if (
+    !/^(?:application\/json|[^;]+\+json)(?:;|$)/i.test(response.headers.get("content-type") ?? "")
+  )
+    return content as Reply<T>;
+  try {
+    return JSON.parse(content);
+  } catch {
+    throw new Error(`${name} returned invalid JSON.`);
+  }
+}
+
+/** Supply typeof the action to infer the validated request body and the handler result. */
+export function callAction<T = unknown, Body = unknown>(
+  actionPath: string,
+  body: Input<T, Body>,
+  token: string,
+  dispatch: typeof fetch = globalThis.fetch,
+): Promise<Reply<T> | undefined> {
+  return call<T>("POST", actionPath, token, dispatch, body);
+}
+
+/** Fetch a same-origin view. Supply typeof the view or its JSON result type. */
+export function callView<T = unknown>(
+  viewPath: string,
+  token: string,
+  dispatch: typeof fetch = globalThis.fetch,
+): Promise<Reply<T> | undefined> {
+  return call<T>("GET", viewPath, token, dispatch);
 }
 
 /** Remove the credential from browser history and keep it in this mount's closure. */
@@ -186,8 +241,13 @@ export function mountClockifyComponent(options: MountOptions = {}) {
     bridge,
     events: CLOCKIFY_WINDOW_EVENTS,
     dates: createClockifyDateFormatter(root.lang),
-    callAction: <T = unknown, Body = unknown>(path: string, body: Body, credential = token) =>
-      callAction<T, Body>(path, body, credential, options.fetch),
+    callAction: <T = unknown, Body = unknown>(
+      path: string,
+      body: Input<T, Body>,
+      credential = token,
+    ) => callAction<T, Body>(path, body, credential, options.fetch),
+    callView: <T = unknown>(path: string, credential = token) =>
+      callView<T>(path, credential, options.fetch),
     dispose() {
       token = "";
       bridge.dispose();

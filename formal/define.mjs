@@ -10,6 +10,10 @@ const {
   defineAddon,
   AddonDefinitionError,
   component,
+  action,
+  view,
+  json,
+  httpResponse,
   webhook,
   job,
   hostedSettings,
@@ -67,6 +71,7 @@ async function signedRequests() {
   return {
     env: { publicKey: keys.publicKey, parentOrigin: "https://app.clockify.me" },
     event,
+    viewer: member,
     install(app) {
       const paths = new Set(app.manifest.webhooks.map((row) => row.path));
       const webhooks = [...paths].map((path) => ({
@@ -530,6 +535,31 @@ function delivery(event) {
 }
 
 async function startup(r, signed) {
+  const run = () => true;
+  for (const [name, jobs, reason] of [
+    ["array", [job({ run })], /map keyed by name/],
+    ["mismatched ID", { sync: job({ id: "send", run }) }, /match its name/],
+    ...["one-per-workspace", "one-per-job"].map((concurrency) => [
+      concurrency,
+      {
+        sync: job({
+          states: { ...STANDARD_JOB_STATES, open: ["idle", "interrupted"] },
+          concurrency,
+          run,
+        }),
+      },
+      /running state open/,
+    ]),
+  ]) {
+    await refused(
+      r,
+      "job declarations reserve named open slots",
+      [name],
+      () => defineAddon({ ...base, jobs }).compile(),
+      reason,
+    );
+    r.count("invalid job declarations");
+  }
   const cycle = {};
   cycle.self = cycle;
   for (const [name, value] of Object.entries({
@@ -1040,13 +1070,266 @@ async function lifecycle(r, signed, { dialect, first, second, clock }) {
   }
 }
 
+async function jobScopes(r, signed, { dialect, first, clock }) {
+  const gate = deferred();
+  const run = () => gate.promise;
+  const { run: stage } = STANDARD_JOB_STATES.kinds;
+  const stages = {
+    ...STANDARD_JOB_STATES,
+    kinds: { prepare: stage, review: stage },
+  };
+  let jobs;
+  const app = await defineAddon({
+    ...base,
+    onInstalled(ctx) {
+      jobs = ctx.jobs;
+    },
+    jobs: {
+      workspace: job({ concurrency: "one-per-workspace", run }),
+      stages: job({ states: { ...stages, oneOpenPerWorkspace: true }, run }),
+      upload: job({ states: stages, concurrency: "one-per-job", run }),
+      export: job({ concurrency: "one-per-job", run }),
+    },
+  }).instantiate({
+    ...signed.env,
+    db: first.db,
+    now: clock.now,
+    jobOptions: { maxConcurrentJobs: 6, autoRenew: false },
+  });
+  const completions = [];
+  try {
+    await signed.install(app);
+    for (const [name, kind, expected] of [
+      ["stages", "prepare", "started"],
+      ["workspace", "run", "open-subject-exists"],
+      ["upload", "prepare", "started"],
+      ["upload", "review", "open-subject-exists"],
+      ["export", "run", "started"],
+    ]) {
+      const subjectId = name + "-" + kind;
+      const result = await jobs.start(name, { kind, subjectId });
+      if (result.status === "started") completions.push(result.completion);
+      r.equal(
+        "workspace and job slots span the right stages",
+        [dialect, name, kind],
+        [result.reason ?? result.status, !!(await jobs.status(subjectId))],
+        [expected, expected === "started"],
+      );
+      r.count("open slot admissions");
+    }
+  } finally {
+    gate.resolve(true);
+    const results = await Promise.all(completions);
+    await app.shutdown();
+    r.equal(
+      "distinct slot owners can all finish",
+      [dialect],
+      results.map((x) => x.status),
+      ["succeeded", "succeeded", "succeeded"],
+    );
+  }
+}
+
+async function browser(r, signed) {
+  const { callAction, callView, defineComponent } = source("ui/component");
+  const scriptPath = "/assets/app.js",
+    stylePath = "/assets/app.css";
+  const assets = {
+    [scriptPath]: { type: "module", body: "export const ready = true;" },
+    [stylePath]: { type: "style", body: "main { display: block }" },
+  };
+  const results = [
+    ["hello", "hello"],
+    [
+      { body: "raw", page: 2 },
+      { body: "raw", page: 2 },
+    ],
+    [
+      { status: 200, items: [1] },
+      { status: 200, items: [1] },
+    ],
+    [
+      { status: "active", items: [2] },
+      { status: "active", items: [2] },
+    ],
+    [json({ status: 204 }), { status: 204 }],
+    [httpResponse({ status: 200, body: "text" }), "text"],
+    [
+      {
+        status: 201,
+        headers: { "content-type": "text/plain" },
+        body: "legacy",
+      },
+      "legacy",
+    ],
+    [{ status: 204 }, undefined],
+  ];
+  const app = await defineAddon({
+    ...base,
+    assets,
+    components: {
+      panel: component.sidebar({
+        handler: defineComponent({ title: "Panel", scriptPath, stylePath }),
+      }),
+    },
+    views: { current: view({ handler: () => ({ page: 2 }) }) },
+    actions: {
+      save: action({
+        parseBody(input) {
+          if (!Number.isInteger(input)) throw Error();
+          return input;
+        },
+        handler: ({ body }) => results[body][0],
+      }),
+    },
+  }).instantiate(signed.env);
+  try {
+    await signed.install(app);
+    for (const [path, asset] of Object.entries(assets)) {
+      const res = await app.fetchHandler(new Request(base.baseUrl + path));
+      r.equal(
+        "public module and stylesheet routes",
+        [path],
+        [
+          res.status,
+          res.headers.get("content-type").split(";")[0],
+          await res.text(),
+        ],
+        [
+          200,
+          asset.type === "module" ? "text/javascript" : "text/css",
+          asset.body,
+        ],
+      );
+      r.count("public assets");
+    }
+    for (const origin of [
+      undefined,
+      "",
+      base.baseUrl,
+      "https://other.invalid",
+    ]) {
+      for (const site of [
+        undefined,
+        "same-origin",
+        "same-site",
+        "cross-site",
+      ]) {
+        for (const method of ["GET", "POST"]) {
+          const headers = { "x-addon-token": signed.viewer };
+          if (origin !== undefined) headers.origin = origin;
+          if (site !== undefined) headers["sec-fetch-site"] = site;
+          const post = method === "POST";
+          const res = await app.fetchHandler(
+            new Request(
+              base.baseUrl + (post ? "/actions/save" : "/views/current"),
+              { method, headers, ...(post && { body: "0" }) },
+            ),
+          );
+          const allowed =
+            site !== "cross-site" &&
+            (origin === base.baseUrl ||
+              (!post && origin === undefined && site === "same-origin"));
+          r.equal(
+            "view fallback requires same-origin metadata and an absent Origin",
+            [origin, site, method],
+            res.status,
+            allowed ? 200 : 403,
+          );
+          r.count("browser origin cases");
+        }
+      }
+    }
+    const dispatch = (path, init) => {
+      const headers = new Headers(init.headers);
+      headers.set("sec-fetch-site", "same-origin");
+      if (init.method === "POST") headers.set("origin", base.baseUrl);
+      return app.fetchHandler(
+        new Request(base.baseUrl + path, { ...init, headers }),
+      );
+    };
+    r.equal(
+      "signed view without a scripted Origin",
+      ["GET"],
+      await callView("/views/current", signed.viewer, dispatch),
+      { page: 2 },
+    );
+    for (const [index, [, expected]] of results.entries()) {
+      const result = await callAction(
+        "/actions/save",
+        index,
+        signed.viewer,
+        dispatch,
+      );
+      r.equal(
+        "JSON and explicit HTTP actions round trip",
+        ["POST", index],
+        result,
+        expected,
+      );
+      r.count("action results");
+    }
+  } finally {
+    await app.shutdown();
+  }
+}
+
+async function stalledHttp(r, running, trust) {
+  const entered = deferred();
+  const resume = deferred();
+  running.addon.registerHandler("/pending", "GET", async () => {
+    entered.resolve("entered");
+    await resume.promise;
+    return { status: 200 };
+  });
+  const response = fetch(running.url + "/pending", {
+    signal: AbortSignal.timeout(3000),
+  }).then(
+    () => "returned",
+    (error) => (error.name === "TimeoutError" ? "timeout" : "closed"),
+  );
+  let timer;
+  try {
+    const state = await Promise.race([entered.promise, response]);
+    const drain = running.close();
+    const shared = running.close() === drain;
+    const result = await Promise.race([
+      Promise.all([drain, response]).then(([, status]) => status),
+      new Promise((resolve) => {
+        timer = setTimeout(() => resolve("stalled"), 1_000);
+      }),
+    ]);
+    r.equal(
+      "Node closes a pending HTTP exchange within the shared drain",
+      [trust, "enter handler", "close twice"],
+      [
+        state,
+        shared,
+        result,
+        running.server.listening,
+        running.addon.jobs.accepting,
+      ],
+      ["entered", true, "closed", false, false],
+    );
+    r.count("HTTP shutdown schedules");
+  } finally {
+    clearTimeout(timer);
+    resume.resolve();
+  }
+}
+
 async function requestIds(r, signed) {
+  const { serve } = source("runtime/node");
   for (const trustIncomingRequestId of [false, true]) {
-    const app = await defineAddon(base).instantiate({
+    const running = await serve(defineAddon({ ...base, store: "memory" }), {
       ...signed.env,
       trustIncomingRequestId,
       maxBodyBytes: 2,
+      env: {},
+      port: 0,
+      jobOptions: { shutdownWaitMs: 40 },
     });
+    const app = running.addon;
     try {
       let handlerId;
       app.registerHandler("/fail", "GET", (req) => {
@@ -1058,40 +1341,56 @@ async function requestIds(r, signed) {
         return { body: new Map() };
       });
       const ids = new Set();
-      for (const [method, path, status, body] of [
-        ["GET", "/missing", 404],
-        ["POST", "/manifest", 405],
-        ["OPTIONS", "/manifest", 204],
-        ["POST", "/manifest", 413, "large"],
-        ["GET", "/fail", 500],
-        ["GET", "/invalid", 500],
+      for (const [adapter, dispatch] of [
+        [
+          "Fetch",
+          (path, init) =>
+            app.fetchHandler(new Request(base.baseUrl + path, init)),
+        ],
+        [
+          "Node",
+          (path, init) =>
+            fetch(running.url + path, {
+              ...init,
+              signal: AbortSignal.timeout(3000),
+            }),
+        ],
       ]) {
-        handlerId = undefined;
-        const response = await app.fetchHandler(
-          new Request(base.baseUrl + path, {
+        for (const [method, path, status, body] of [
+          ["GET", "/missing", 404],
+          ["POST", "/manifest", 405],
+          ["OPTIONS", "/manifest", 204],
+          ["POST", "/manifest", 413, "large"],
+          ["GET", "/fail", 500],
+          ["GET", "/invalid", 500],
+        ]) {
+          handlerId = undefined;
+          const response = await dispatch(path, {
             method,
             body,
             headers: { "Request-Id": "incoming" },
-          }),
-        );
-        const id = response.headers.get("request-id");
-        r.equal(
-          "request ID covers parser, router, handler and encoding errors",
-          [trustIncomingRequestId, method, path, status],
-          [
-            response.status,
-            trustIncomingRequestId
-              ? id === "incoming"
-              : /^[a-f0-9-]{36}$/.test(id) && !ids.has(id),
-            handlerId,
-          ],
-          [status, true, status === 500 ? id : undefined],
-        );
-        ids.add(id);
-        r.count("request ID cases");
+          });
+          const id = response.headers.get("request-id");
+          await response.arrayBuffer();
+          r.equal(
+            "request ID covers parser, router, handler and encoding errors",
+            [adapter, trustIncomingRequestId, method, path, status],
+            [
+              response.status,
+              trustIncomingRequestId
+                ? id === "incoming"
+                : /^[a-f0-9-]{36}$/.test(id) && !ids.has(id),
+              handlerId,
+            ],
+            [status, true, status === 500 ? id : undefined],
+          );
+          ids.add(id);
+          r.count("request ID cases");
+        }
       }
+      await stalledHttp(r, running, trustIncomingRequestId);
     } finally {
-      await app.shutdown();
+      await running.close();
     }
   }
 }
@@ -1100,9 +1399,13 @@ export async function run(r) {
   const signed = await signedRequests();
   await startup(r, signed);
   await requestIds(r, signed);
+  await browser(r, signed);
   await components(r, signed);
   await scopes(r);
   await settingsPages(r, signed);
   await subscriptions(r, signed);
-  await forEachStore(r, (pair) => lifecycle(r, signed, pair));
+  await forEachStore(r, async (pair) => {
+    await lifecycle(r, signed, pair);
+    if (pair.first.db) await jobScopes(r, signed, pair);
+  });
 }

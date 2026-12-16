@@ -47,6 +47,14 @@ const lifecycle: ClockifyLifecycleEvent[] = (
   ["INSTALLED", "DELETED", "STATUS_CHANGED", "SETTINGS_UPDATED"] as const
 ).map((type) => ({ type, path: "/lifecycle/" + slug(type) }));
 
+function validAsset(asset?: { type?: unknown; body?: unknown }) {
+  return (asset?.type === "module" || asset?.type === "style") && typeof asset.body === "string";
+}
+
+function validHook(hook?: { handler?: unknown }) {
+  return typeof hook?.handler === "function";
+}
+
 function routes(def: Definition) {
   const registered = new Set([
     "GET /manifest",
@@ -75,11 +83,10 @@ function routes(def: Definition) {
     reserve(method, path);
     if (typeof spec.handler !== "function")
       throw new AddonDefinitionError(`Missing handler for ${path}.`);
-    if (
-      spec.accessLevel !== undefined &&
-      spec.accessLevel !== "ADMINS" &&
-      spec.accessLevel !== "EVERYONE"
-    )
+    if (spec.parseBody !== undefined && typeof spec.parseBody !== "function")
+      throw new AddonDefinitionError(`Supply a parseBody function for ${path}.`);
+    const access: unknown = spec.accessLevel;
+    if (access !== undefined && access !== "ADMINS" && access !== "EVERYONE")
       throw new AddonDefinitionError(`Invalid access level for ${path}.`);
     pages.push({ spec, path, admin: admin || spec.accessLevel === "ADMINS", subroute, method });
   }
@@ -92,6 +99,12 @@ function routes(def: Definition) {
       page(spec, spec.path ?? "/actions/" + id, admin, true, "POST");
     for (const [id, spec] of entries(source.views))
       page(spec, spec.path ?? "/views/" + id, admin, true);
+  }
+
+  for (const [path, asset] of Object.entries(def.assets ?? {})) {
+    reserve("GET", path);
+    if (!validAsset(asset))
+      throw new AddonDefinitionError(`Supply a module or style with a text body for ${path}.`);
   }
 
   for (const [id, spec] of entries(def.components)) {
@@ -145,7 +158,8 @@ function routes(def: Definition) {
       throw new AddonDefinitionError("A once webhook requires a key function.");
     if (spec.coalesceKey !== undefined && typeof spec.coalesceKey !== "function")
       throw new AddonDefinitionError("Expected a webhook coalesceKey function.");
-    if (spec.mode !== undefined && spec.mode !== "once" && spec.mode !== "reconcile")
+    const mode: unknown = spec.mode;
+    if (mode !== undefined && mode !== "once" && mode !== "reconcile")
       throw new AddonDefinitionError("Unknown webhook mode.");
     for (const event of events) {
       const path = spec.path ?? "/webhooks/" + slug(event);
@@ -188,8 +202,7 @@ export function buildPlan(def: Definition, options: CompileOptions) {
   ];
   for (const hook of [def.onInstalled, def.onStatusChanged, def.onSettingsUpdated]) {
     if (hook === undefined || typeof hook === "function") continue;
-    if (typeof hook?.handler !== "function")
-      throw new AddonDefinitionError("Missing lifecycle handler.");
+    if (!validHook(hook)) throw new AddonDefinitionError("Missing lifecycle handler.");
     handlers.push(hook);
   }
   if (def.onDeleted !== undefined && typeof def.onDeleted !== "function")

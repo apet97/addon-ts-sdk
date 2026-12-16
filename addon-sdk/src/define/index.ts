@@ -8,25 +8,35 @@ import {
   type Definition,
 } from "./definition";
 import { instantiate, type AddonInstance } from "./instance";
+import type { ManagedSettings } from "./settings";
 import type { Allowed, UnverifiedOperation } from "./policy";
 
 export { AddonDefinitionError, type JsonValue } from "./common";
+export { json, httpResponse, type JsonResult, type HttpResult } from "./responses";
 export type { AddonPlan, CompileOptions } from "./compile";
 export type { RuntimeEnv } from "./context";
-export type { AddonDefinition, DeletedContext, LifecycleContext, Store } from "./definition";
+export type {
+  AddonDefinition,
+  ComponentAsset,
+  DeletedContext,
+  LifecycleContext,
+  Store,
+} from "./definition";
 export {
   component,
   webhook,
   action,
   view,
   hostedSettings,
+  handlersFor,
+  job,
   type ComponentContext,
   type HandlerContext,
   type HandlerResult,
   type WebhookContext,
 } from "./handlers";
 export type { AddonInstance } from "./instance";
-export { job, type AddonJobContext, type AddonJobs, type StartOptions } from "./jobs";
+export { type AddonJobContext, type AddonJobs, type StartOptions } from "./jobs";
 export type { Uses, UnverifiedOperation } from "./policy";
 export {
   managedSettings,
@@ -66,16 +76,18 @@ export interface CompiledAddon {
 
 /**
  * Compile one immutable definition for either runtime. Maps supply route IDs.
- * Use a builder callback such as `components: component => ({ ... })` to infer managed
- * settings in nested handlers. Lifecycle callbacks infer settings directly.
+ * Raw handlers and builder callbacks infer the declared settings and each handler's operations.
+ * Use handlersFor(settings) to type helpers declared outside the definition.
  */
 export function defineAddon<
-  const T extends AddonDefinition["settings"] = undefined,
+  const T extends ManagedSettings | undefined = undefined,
   const A extends UnverifiedOperation = never,
   const I extends Allowed<NoInfer<A>> = never,
   const C extends Allowed<NoInfer<A>> = never,
   const M extends Allowed<NoInfer<A>> = never,
->(input: AuthorInput<T, A, I, C, M>): CompiledAddon {
+  const G extends object = object,
+  const H extends object = object,
+>(input: AuthorInput<T, A, I, C, M, G, H>): CompiledAddon {
   const definition = resolveDefinition(input as AddonDefinition);
   function compile(options: SyncOptions): AddonPlan;
   function compile(options?: LazyOptions): Promise<AddonPlan>;

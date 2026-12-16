@@ -7,7 +7,8 @@ import { reportAddonError } from "../shared/addon";
 import type { AddonResponse } from "../shared/response";
 import type { ReconcileLeaseInput } from "../stores/schema";
 import type { Subscription } from "./compile";
-import { response, type Services } from "./context";
+import type { Services } from "./context";
+import { response } from "./responses";
 import type { Router } from "./lifecycle";
 import type { AddonStores } from "./storage";
 
