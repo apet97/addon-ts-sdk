@@ -351,9 +351,13 @@ function leaseDeadline(key: string, owner: string, leaseMs: number, time: number
   return sqlInt(time + leaseMs, "lease deadline");
 }
 
+export class WebhookLeaseExpiredError extends Error {
+  override readonly name = "WebhookLeaseExpiredError";
+}
+
 function acquired(now: () => number, expires: number): "acquired" {
   if (now() < expires) return "acquired";
-  throw new Error("The Clockify webhook lease expired during acquisition.");
+  throw new WebhookLeaseExpiredError("The Clockify webhook lease expired during acquisition.");
 }
 
 function completedDeadline(time: number, ttl?: number): number {
@@ -558,12 +562,13 @@ function scopedLeaseStore(db: SqlDatabase, now: () => number, completedTtlMs?: n
           owner = CASE WHEN ${running} THEN ${scopedTable}.owner ELSE excluded.owner END,
           expires_at = CASE WHEN ${running} THEN ${scopedTable}.expires_at ELSE excluded.expires_at END,
           dirty = CASE WHEN ${running} THEN 1 ELSE 0 END
-         RETURNING dirty`,
+         RETURNING dirty, expires_at`,
           [key, owner, expires, time, workspaceId, addonId],
         ),
       );
       if (!row) return "missing-installation";
-      return sqlInt(row.dirty, "dirty") === 1 ? "dirty" : acquired(now, expires);
+      const claim = acquired(now, sqlInt(row.expires_at, "expires_at"));
+      return sqlInt(row.dirty, "dirty") === 1 ? "dirty" : claim;
     },
     async finishReconcile(
       { workspaceId, addonId, key, owner, leaseMs }: ReconcileLeaseInput,

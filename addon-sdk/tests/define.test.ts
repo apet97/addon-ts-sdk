@@ -1272,6 +1272,20 @@ describe.each(["memory", "sqlite"] as const)("%s webhook delivery", (store) => {
     ).toEqual({ status: 503 });
     expect(calls).toBe(MAX_RECONCILE_PASSES);
     expect(await reconcile(leases, lease, work, report)).toEqual({ status: 201 });
+    const unavailable = new Error("storage unavailable");
+    await expect(
+      reconcile(
+        {
+          ...leases,
+          startReconcile: async () => {
+            throw unavailable;
+          },
+        },
+        lease,
+        work,
+        report,
+      ),
+    ).rejects.toBe(unavailable);
     const finishing = new Error("finalizer");
     await expect(
       reconcile(

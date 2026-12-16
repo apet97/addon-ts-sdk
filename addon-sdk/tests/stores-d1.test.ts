@@ -1,3 +1,4 @@
+import { reconcileStalls } from "./reconcile-stalls";
 import { convertV4MiniflareOptions, Miniflare } from "miniflare";
 import { afterAll, beforeAll, beforeEach, expect, it } from "vitest";
 import {
@@ -53,6 +54,12 @@ beforeEach(async () => {
     sql("DELETE FROM clockify_installations"),
     sql("DELETE FROM clockify_webhook_leases"),
   ]);
+});
+
+it("never acknowledges a dirty delivery across a SQL stall past expiry", async () => {
+  const { db, installations } = stores;
+  await installations.save(record);
+  await reconcileStalls(db);
 });
 
 it("retries foreign key setup after a failed first request and shares it between callers", async () => {

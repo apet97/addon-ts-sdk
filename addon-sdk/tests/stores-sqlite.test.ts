@@ -1,3 +1,4 @@
+import { reconcileStalls } from "./reconcile-stalls";
 import { once } from "node:events";
 import { mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
@@ -62,6 +63,12 @@ async function encryptedStore(stores: Awaited<ReturnType<typeof memory>>) {
     createClockifyAesGcmTokenCodec(key, { keyId: "current" }),
   );
 }
+
+it("never acknowledges a dirty delivery across a SQL stall past expiry", async () => {
+  const { db, installations } = await memory();
+  await installations.save(record);
+  await reconcileStalls(db);
+});
 
 it("retries a busy WAL setup and closes the connection after a permanent setup error", async () => {
   const exec = DatabaseSync.prototype.exec;

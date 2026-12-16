@@ -67,14 +67,41 @@ export function jobLeases(db: SqlDatabase, now: () => number, ttl: number): JobL
       const time = now();
       const expires = leaseExpiry(time, leaseMs);
       const match = identity(subject);
-      return write(
+      const lock = db.dialect === "postgres" ? " FOR UPDATE" : "";
+      const owned = `${match.sql} AND owner = ? AND expires_at > ?`;
+      const params = [...match.params, owner, time];
+      const [incumbent, changes] = await db.atomic([
+        sql(`SELECT generation, expires_at FROM clockify_job_leases WHERE ${owned}${lock}`, params),
         sql(
-          `UPDATE clockify_job_leases SET expires_at = ? WHERE ${match.sql} AND owner = ? AND expires_at > ? RETURNING owner`,
-          [expires, ...match.params, owner, time],
+          `UPDATE clockify_job_leases SET expires_at = ? WHERE ${owned}
+           RETURNING subject_id, generation`,
+          [expires, ...params],
         ),
-        "lost-lease",
-        expires,
-      );
+      ]);
+      const updated = changes.at(0);
+      if (updated) {
+        const previous = incumbent.at(0);
+        const checked = now();
+        if (
+          previous?.generation === updated.generation &&
+          sqlInt(previous.expires_at, "expires_at") > checked &&
+          expires > checked
+        )
+          return { ok: true };
+        await db.run(
+          sql(
+            `DELETE FROM clockify_job_leases
+           WHERE subject_id = ? AND generation = ? AND owner = ? AND expires_at = ?`,
+            [
+              sqlText(updated.subject_id, "subject_id"),
+              sqlText(updated.generation, "generation"),
+              owner,
+              expires,
+            ],
+          ),
+        );
+      }
+      return { ok: false, reason: "lost-lease" };
     },
     leaseRelease(subject, owner) {
       const match = identity(subject);

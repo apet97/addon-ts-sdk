@@ -568,7 +568,10 @@ async function checkDialectLeases(r, pair) {
     ["acquired", false, "idle", "completed"],
   );
   await retryPasses(r, pair);
-  if (first.db) await delayedAcquisition(r, pair);
+  if (first.db) {
+    await delayedAcquisition(r, pair);
+    await delayedDirty(r, pair);
+  }
   await first.reconcileLeases.startReconcile(lease);
   await second.installations.delete(ids);
   r.equal(
@@ -608,6 +611,69 @@ async function checkDialectLeases(r, pair) {
     ],
     ["acquired", "acquired"],
   );
+}
+
+async function delayedDirty(r, { first, second, clock, dialect }) {
+  const { createClockifyStores, sql } = source("stores/schema");
+  const { reconcile } = source("define/webhooks");
+  for (const side of ["before", "after"]) {
+    for (const delay of [1, 2]) {
+      const lease = {
+        ...ids,
+        key: "dirty-" + side + delay,
+        owner: "A",
+        leaseMs: 10,
+      };
+      const expires = clock.time + lease.leaseMs;
+      const initial = await first.reconcileLeases.startReconcile(lease);
+      clock.time += 9;
+      const slow = createClockifyStores(
+        {
+          ...first.db,
+          async run(statement) {
+            if (side === "before") clock.time += delay;
+            const rows = await first.db.run(statement);
+            if (side === "after") clock.time += delay;
+            return rows;
+          },
+        },
+        clock,
+      );
+      let calls = 0;
+      const work = async () => {
+        calls++;
+        return { status: 204 };
+      };
+      const next = { ...lease, owner: "B" };
+      const dispatch = (store) =>
+        reconcile(store.reconcileLeases, next, work, (error) => {
+          throw error;
+        });
+      const response = await dispatch(slow);
+      const [row] = await second.db.run(
+        sql(
+          "SELECT owner, expires_at, dirty FROM clockify_installation_webhook_leases WHERE lease_key = ? AND mode = 'reconcile'",
+          [lease.key],
+        ),
+      );
+      r.equal(
+        "expired dirty classification asks the sender to retry",
+        [dialect, side + " SQL", "delay " + delay, "redelivery"],
+        [
+          initial,
+          response.status,
+          calls,
+          row.owner,
+          Number(row.expires_at),
+          Number(row.dirty),
+          (await dispatch(second)).status,
+          calls,
+        ],
+        ["acquired", 503, 0, "A", expires, 1, 204, 1],
+      );
+      r.count("delayed dirty deliveries");
+    }
+  }
 }
 
 async function delayedAcquisition(r, { first, clock, dialect }) {
@@ -650,12 +716,15 @@ async function delayedAcquisition(r, { first, clock, dialect }) {
     }
     const result = await slow.reconcileLeases
       .startReconcile(lease)
-      .catch(() => "expired");
+      .catch((error) => [error.name, error.message]);
     r.equal(
       "reconciliation checks the post-commit clock",
       [dialect, "stall reconciliation " + delay],
       result,
-      "expired",
+      [
+        "WebhookLeaseExpiredError",
+        "The Clockify webhook lease expired during acquisition.",
+      ],
     );
     const next = { ...lease, owner: "B" };
     await first.reconcileLeases.startReconcile(next);
@@ -673,7 +742,13 @@ async function delayedAcquisition(r, { first, clock, dialect }) {
 async function retryPasses(r, { dialect, first, second }) {
   const { reconcile, MAX_RECONCILE_PASSES } = source("define/webhooks");
   const lease = { ...ids, owner: "A", leaseMs: 5, key: "trailing" };
-  for (const dirtyCount of [1, MAX_RECONCILE_PASSES]) {
+  r.equal(
+    "three reconciliation passes per delivery",
+    [dialect],
+    MAX_RECONCILE_PASSES,
+    3,
+  );
+  for (const dirtyCount of [1, 3]) {
     let passes = 0;
     const reported = [];
     const result = await reconcile(
@@ -697,7 +772,7 @@ async function retryPasses(r, { dialect, first, second }) {
         await first.reconcileLeases.startReconcile(lease),
       ],
       [
-        Math.min(dirtyCount + 1, MAX_RECONCILE_PASSES),
+        Math.min(dirtyCount + 1, 3),
         dirtyCount === 1 ? 201 : 503,
         ["first pass"],
         "acquired",

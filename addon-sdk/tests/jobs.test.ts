@@ -533,7 +533,6 @@ describe.each([
         {
           ...db,
           async run(query) {
-            if (query.sql.startsWith("UPDATE clockify_job_leases")) renewals++;
             if (query.sql.startsWith("DELETE FROM clockify_job_leases")) {
               if (stage === "release") await stall();
               try {
@@ -545,6 +544,8 @@ describe.each([
             return db.run(query);
           },
           async atomic(queries) {
+            if (queries.some((query) => query.sql.startsWith("UPDATE clockify_job_leases")))
+              renewals++;
             if (
               stage === "receipt" &&
               queries.some((q) => q.sql.startsWith("UPDATE clockify_job_receipts"))
@@ -816,6 +817,62 @@ describe.each([
     expect(await second.getSubject(input.id)).toMatchObject({ state: "succeeded", revision: 2 });
   });
 
+  it.each(["before", "after"] as const)(
+    "cannot renew past the incumbent deadline when stalled %s SQL",
+    async (side) => {
+      const peer = createJobStore(other, { now });
+      const subject = await peer.createSubject(input);
+      if (!subject.ok) throw Error(subject.reason);
+      const update = (text: string) => text.startsWith("UPDATE clockify_job_leases");
+      const stall = async <T>(write: () => Promise<T>) => {
+        if (side === "before") time += 2;
+        const result = await write();
+        if (side === "after") time += 2;
+        return result;
+      };
+      const owner = createJobStore(
+        {
+          ...db,
+          run: (statement) =>
+            update(statement.sql) ? stall(() => db.run(statement)) : db.run(statement),
+          atomic: (batch) =>
+            batch.some((statement) => update(statement.sql))
+              ? stall(() => db.atomic(batch))
+              : db.atomic(batch),
+        },
+        { now },
+      );
+      for (const ref of [input.id, subject.subject]) {
+        expect(await owner.leaseAcquire(ref, "A", 10)).toEqual({ ok: true });
+        time += 9;
+        expect(await owner.leaseRenew(ref, "A", 10)).toEqual({ ok: false, reason: "lost-lease" });
+        expect(await peer.leaseHolder(ref)).toBeUndefined();
+        expect(await other.run(sql("SELECT owner FROM clockify_job_leases"))).toEqual([]);
+      }
+    },
+  );
+
+  it("does not discard a successor's lease when a late renewal is rolled back", async () => {
+    const peer = createJobStore(other, { now });
+    await peer.createSubject(input);
+    expect(await peer.leaseAcquire(input.id, "A", 10)).toEqual({ ok: true });
+    time += 9;
+    const slow = createJobStore(
+      {
+        ...db,
+        async atomic(batch) {
+          const result = await db.atomic(batch);
+          time += 10;
+          expect(await peer.leaseAcquire(input.id, "B", 20)).toEqual({ ok: true });
+          return result;
+        },
+      },
+      { now },
+    );
+    expect(await slow.leaseRenew(input.id, "A", 10)).toEqual({ ok: false, reason: "lost-lease" });
+    expect(await peer.leaseHolder(input.id)).toBe("B");
+  });
+
   it("acquires with one write and keeps the strict boundary for renewal and takeover", async () => {
     const run = vi.fn(db.run.bind(db));
     const first = createJobStore({ ...db, run }, { now });
@@ -1036,8 +1093,9 @@ describe.each([
 
   it("drains with renewal, fences new writes and interrupts blocked work at the deadline", async () => {
     const run = vi.fn(db.run);
+    const atomic = vi.fn(db.atomic);
     const runner = createJobRunner(
-      { ...db, run },
+      { ...db, run, atomic },
       {
         now,
         autoRenew: true,
@@ -1062,9 +1120,11 @@ describe.each([
     await expect(started.ctx.fence()).rejects.toMatchObject({ reason: "shutting-down" });
     expect(run).not.toHaveBeenCalled();
     await draining;
-    expect(run.mock.calls.some(([item]) => item.sql.startsWith("UPDATE clockify_job_leases"))).toBe(
-      true,
-    );
+    expect(
+      atomic.mock.calls.some(([batch]) =>
+        batch.some((item) => item.sql.startsWith("UPDATE clockify_job_leases")),
+      ),
+    ).toBe(true);
     expect(runner.lifecycle).toBe("stopped");
     expect(await started.completion).toMatchObject({
       status: "interrupted",
@@ -1451,14 +1511,19 @@ describe.each([
     const runner = createJobRunner(
       {
         ...db,
-        async run(item) {
-          if (!item.sql.startsWith("UPDATE clockify_job_leases") || time === 1000)
-            return db.run(item);
+        async atomic(batch) {
+          if (
+            !batch.some((item) => item.sql.startsWith("UPDATE clockify_job_leases")) ||
+            time === 1000
+          )
+            return db.atomic(batch);
           if (++attempts === 1) throw new Error("try again");
-          if (attempts > 2) await takeover.promise;
-          const rows = await db.run(item);
-          if (rows.length) renewed.resolve();
-          else refused.resolve();
+          if (attempts > 2) {
+            renewed.resolve();
+            await takeover.promise;
+          }
+          const rows = await db.atomic(batch);
+          if (!rows[1].length) refused.resolve();
           return rows;
         },
       },

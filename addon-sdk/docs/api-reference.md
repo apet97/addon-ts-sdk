@@ -62,7 +62,9 @@ The manifest allows one sidebar and up to
 20 webhook subscriptions. Only widgets accept `width` and `height`. Choose managed fields or
 `hostedSettings` for an admin page at `/settings`. A `reconcile` webhook coalesces overlapping work.
 Each pass must read the latest entity state. The SDK uses the first payload for up to three passes.
-If work is still pending, it releases the lease and returns 503.
+If work is still pending, it releases the lease and returns 503. A delivery that overlaps a live
+owner gets 202. If SQL takes until the owner’s deadline, the store throws
+`WebhookLeaseExpiredError` and the reconciliation route returns 503 for redelivery.
 Use `once` with a stable delivery key to retain successful completion for the configured interval.
 Throws, 429 and 5xx responses release that lease. See the [delivery guide](https://github.com/apet97/addon-ts-sdk/blob/main/docs/guides/webhooks-and-idempotency.md).
 
@@ -237,8 +239,9 @@ settlement wait and a complete follow-up search, for example with the peer's
 `resolveUncertainWrite`. A provider can still commit after an early negative result.
 
 The fence checks the active installation, subject generation, running owner and live lease before
-each external write. At expiry the owner loses the fence and cannot renew. Another worker can
-repair or acquire immediately. The check and the external write cannot commit atomically.
+each external write. A renewal must return before both the original and proposed deadlines.
+A late renewal reports `lost-lease` and discards only its own extension. At expiry the owner
+loses the fence and another worker can repair or acquire immediately. The check and the external write cannot commit atomically.
 
 `app.jobs.shutdown()` and `app.shutdown()` start the same drain and stop request dispatch.
 Concurrent calls share a promise. Cancellation immediately blocks pending jobs from starting

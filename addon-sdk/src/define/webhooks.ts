@@ -5,7 +5,7 @@ import { ClockifyHeaders, getClockifyHeaderValues } from "../clockify/clockify-r
 import { runClockifyIdempotentWebhook } from "../clockify/clockify-webhook-idempotency";
 import { reportAddonError } from "../shared/addon";
 import type { AddonResponse } from "../shared/response";
-import type { ReconcileLeaseInput } from "../stores/schema";
+import { WebhookLeaseExpiredError, type ReconcileLeaseInput } from "../stores/schema";
 import type { Subscription } from "./compile";
 import type { Services } from "./context";
 import { response } from "./responses";
@@ -28,7 +28,11 @@ export async function reconcile(
   work: () => Promise<AddonResponse>,
   report: (error: unknown) => void,
 ): Promise<AddonResponse> {
-  const state = await leases.startReconcile(lease);
+  const state = await leases.startReconcile(lease).catch((error: unknown) => {
+    if (error instanceof WebhookLeaseExpiredError) return "expired" as const;
+    throw error;
+  });
+  if (state === "expired") return { status: 503 };
   if (state !== "acquired") return { status: state === "dirty" ? 202 : 401 };
   for (let pass = 1; pass <= MAX_RECONCILE_PASSES; pass++) {
     let failure: { error: unknown } | undefined;

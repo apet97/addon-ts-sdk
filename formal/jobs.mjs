@@ -84,6 +84,83 @@ async function leaseSchedules(r, { dialect, first, second, clock }) {
   }
 }
 
+async function delayedRenewals(r, { dialect, first, second, clock }) {
+  const peer = createJobStore(second.db, options(clock));
+  const subject = await create(peer, "extend");
+  const at = clock.time;
+  const acquired = await peer.leaseAcquire(subject, "A", 2);
+  clock.time++;
+  const extended = await peer.leaseRenew(subject, "A", 2);
+  clock.time++;
+  const holder = await peer.leaseHolder(subject);
+  const protectedSlot = await peer.leaseAcquire(subject, "B", 2);
+  clock.time++;
+  const expired = await peer.leaseRenew(subject, "A", 2);
+  const takeover = await peer.leaseAcquire(subject, "B", 2);
+  r.equal(
+    "TTL two renewal extends once and expires at three",
+    [dialect, "acquire 0", "renew 1", "compete 2", "renew and take over 3"],
+    [
+      acquired.ok,
+      extended.ok,
+      holder,
+      protectedSlot.reason,
+      clock.time - at,
+      expired.reason,
+      takeover.ok,
+      await peer.leaseHolder(subject),
+    ],
+    [true, true, "A", "already-running", 3, "lost-lease", true, "B"],
+  );
+  for (const side of ["before", "after"]) {
+    for (const delay of [1, 2]) {
+      const id = "renew-" + side + delay;
+      const ref = await create(peer, id);
+      const dispatch = async (operation) => {
+        if (side === "before") clock.time += delay;
+        const result = await operation();
+        if (side === "after") clock.time += delay;
+        return result;
+      };
+      const renews = (s) => s.sql.startsWith("UPDATE clockify_job_leases");
+      const slow = createJobStore(
+        {
+          ...first.db,
+          run: (s) =>
+            renews(s) ? dispatch(() => first.db.run(s)) : first.db.run(s),
+          atomic: (batch) =>
+            batch.some(renews)
+              ? dispatch(() => first.db.atomic(batch))
+              : first.db.atomic(batch),
+        },
+        options(clock),
+      );
+      const claim = await peer.leaseAcquire(ref, "A", 10);
+      clock.time += 9;
+      const renewal = await slow.leaseRenew(ref, "A", 10);
+      const persisted = await second.db.run(
+        sql(
+          "SELECT owner, expires_at FROM clockify_job_leases WHERE subject_id = ?",
+          [id],
+        ),
+      );
+      r.equal(
+        "late SQL cannot revive the incumbent job lease",
+        [dialect, side + " SQL", "delay " + delay],
+        [
+          claim.ok,
+          renewal,
+          persisted,
+          await peer.leaseHolder(ref),
+          (await peer.leaseAcquire(ref, "B", 2)).ok,
+        ],
+        [true, { ok: false, reason: "lost-lease" }, [], undefined, true],
+      );
+      r.count("delayed renewals");
+    }
+  }
+}
+
 function pausedRead(db, clock, move) {
   const ready = deferred(),
     resume = deferred();
@@ -356,6 +433,7 @@ export async function run(r) {
       await migrateJobs(pair.first.db, { now: pair.clock.now });
       for (const check of [
         leaseSchedules,
+        delayedRenewals,
         generations,
         moveSchedules,
         fences,
@@ -1034,9 +1112,27 @@ async function rowBounds(r, { dialect, first, second, clock }) {
   }
 }
 
+async function boundedWait(task, label) {
+  let timer;
+  try {
+    await Promise.race([
+      task,
+      new Promise((_, reject) => {
+        timer = setTimeout(
+          () => reject(Error("Timed out waiting for " + label)),
+          2000,
+        );
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 async function blockedShutdown(r, { dialect, first, second, clock }) {
   for (const stage of ["receipt", "release"]) {
-    const stalled = deferred(),
+    const renewed = deferred(),
+      stalled = deferred(),
       resume = deferred(),
       released = deferred();
     let ticks = 0;
@@ -1044,6 +1140,16 @@ async function blockedShutdown(r, { dialect, first, second, clock }) {
       {
         ...first.db,
         async atomic(batch) {
+          if (
+            batch.some((query) =>
+              query.sql.startsWith("UPDATE clockify_job_leases"),
+            )
+          ) {
+            const results = await first.db.atomic(batch);
+            ticks++;
+            if (results[1].length) renewed.resolve();
+            return results;
+          }
           if (
             stage === "receipt" &&
             batch.some((query) =>
@@ -1056,7 +1162,6 @@ async function blockedShutdown(r, { dialect, first, second, clock }) {
           return first.db.atomic(batch);
         },
         async run(statement) {
-          if (statement.sql.startsWith("UPDATE clockify_job_leases")) ticks++;
           if (statement.sql.startsWith("DELETE FROM clockify_job_leases")) {
             if (stage === "release") {
               stalled.resolve();
@@ -1080,7 +1185,12 @@ async function blockedShutdown(r, { dialect, first, second, clock }) {
     );
     const id = "blocked-" + stage;
     await create(runner.store, id);
-    const start = await runner.start(makeJob(id, () => 1));
+    const start = await runner.start(
+      makeJob(id, async () => {
+        await boundedWait(renewed.promise, "first renewal");
+        return 1;
+      }),
+    );
     await waitForPause(start, stalled);
     const steps = [dialect, "stall " + stage, "shutdown twice"];
     let timer;
@@ -1098,8 +1208,8 @@ async function blockedShutdown(r, { dialect, first, second, clock }) {
       r.equal(
         "hard stop bounds persistence and timer lifetime",
         steps,
-        [result, runner.lifecycle, shared, before === ticks],
-        ["stopped", "stopped", true, true],
+        [result, runner.lifecycle, shared, before > 0, before === ticks],
+        ["stopped", "stopped", true, true, true],
       );
       clock.time++;
       const peer = createJobStore(second.db, options(clock));
@@ -1113,7 +1223,7 @@ async function blockedShutdown(r, { dialect, first, second, clock }) {
     } finally {
       clearTimeout(timer);
       resume.resolve();
-      await released.promise;
+      await boundedWait(released.promise, "shutdown cleanup");
     }
   }
 }

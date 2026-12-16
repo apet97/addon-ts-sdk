@@ -1,3 +1,4 @@
+import { reconcileStalls } from "./reconcile-stalls";
 import pg from "pg";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import {
@@ -59,6 +60,12 @@ describe("PostgreSQL with independent sessions", () => {
     } finally {
       await Promise.all([pool.end(), peer.end()]);
     }
+  });
+
+  it("never acknowledges a dirty delivery across a SQL stall past expiry", async () => {
+    const { installations } = createClockifyStores(db);
+    await installations.save(record);
+    await reconcileStalls(db);
   });
 
   it("uses distinct server connections, translates parameters, and keeps the search path local", async () => {
