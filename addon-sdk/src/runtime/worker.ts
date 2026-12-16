@@ -1,0 +1,88 @@
+import { AddonDefinitionError, type AddonInstance, type CompiledAddon } from "../define";
+import { errorReporter } from "../define/context";
+import { reportAddonError } from "../shared/addon";
+import { createD1Database, type D1DatabaseLike } from "../stores/d1";
+import {
+  configuration,
+  configuredStore,
+  enabled,
+  type Bindings,
+  type RuntimeOptions,
+} from "./shared";
+
+export interface WorkerOptions extends RuntimeOptions {
+  readonly d1Binding?: string;
+}
+
+export interface WorkerContext {
+  waitUntil(task: Promise<unknown>): void;
+}
+
+function isD1(binding: unknown): binding is D1DatabaseLike {
+  return (
+    typeof binding === "object" &&
+    binding !== null &&
+    "prepare" in binding &&
+    typeof binding.prepare === "function" &&
+    "batch" in binding &&
+    typeof binding.batch === "function"
+  );
+}
+
+/** A single isolate can serve different bindings and origins. Failed startup must remain retryable. */
+export function worker(compiled: CompiledAddon, options: WorkerOptions = {}) {
+  const store = configuredStore(compiled, options, "worker");
+  const { d1Binding = "DB" } = options;
+  const onError = errorReporter(options.onError);
+  const cache = new WeakMap<object, Map<string, Promise<AddonInstance>>>();
+  const memory = {};
+
+  function start(request: Request, env: Bindings) {
+    const config = configuration(compiled, options, env, request.url);
+    const injected = options.db ?? options.stores?.db;
+    const binding = injected || store === "memory" ? undefined : env[d1Binding];
+    if (binding !== undefined && !isD1(binding))
+      throw new AddonDefinitionError(`Expected a D1 binding named ${d1Binding}.`);
+    if (
+      !injected &&
+      !binding &&
+      store !== "memory" &&
+      (store === "d1" ||
+        !(options.allowEphemeralStorage ?? enabled(env, "ALLOW_EPHEMERAL_STORAGE")))
+    )
+      throw new AddonDefinitionError(
+        `Supply a D1 binding named ${d1Binding} or select memory storage.`,
+      );
+    const owner = injected ?? binding ?? memory;
+    const key = JSON.stringify(config);
+    const instances = cache.get(owner) ?? new Map<string, Promise<AddonInstance>>();
+    cache.set(owner, instances);
+    let pending = instances.get(key);
+    if (!pending) {
+      pending = compiled
+        .instantiate({
+          ...options,
+          ...config,
+          db: injected ?? (binding && createD1Database(binding)),
+        })
+        .catch((error: unknown) => {
+          instances.delete(key);
+          throw error;
+        });
+      instances.set(key, pending);
+    }
+    return pending;
+  }
+
+  return {
+    async fetch(request: Request, env: object = {}, ctx?: WorkerContext): Promise<Response> {
+      try {
+        const instance = await start(request, env as Bindings);
+        return await instance.fetchHandler(request, ctx && ((task) => ctx.waitUntil(task)));
+      } catch (error) {
+        reportAddonError(onError, error, { source: "fetch-adapter" });
+        return new Response(null, { status: 503 });
+      }
+    },
+  };
+}

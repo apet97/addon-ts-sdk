@@ -1,0 +1,132 @@
+import { once } from "node:events";
+import type { Server } from "node:http";
+import { createNodeHttpAddonServer } from "../adapters/node-http";
+import { AddonDefinitionError, type CompiledAddon, type AddonInstance } from "../define";
+import { errorReporter } from "../define/context";
+import { Addon, reportAddonError } from "../shared/addon";
+import type { AddonRequest } from "../shared/request";
+import { createPostgresDatabase, type PgPoolLike } from "../stores/postgres";
+import type { SqlDatabase } from "../stores/sql";
+import {
+  configuration,
+  configuredStore,
+  enabled,
+  variable,
+  type Bindings,
+  type RuntimeOptions,
+} from "./shared";
+
+export interface ServeOptions extends RuntimeOptions {
+  readonly env?: Bindings;
+  readonly port?: number;
+  readonly host?: string;
+  readonly listener?: boolean;
+  readonly databasePath?: string;
+  readonly databaseUrl?: string;
+  readonly pool?: PgPoolLike;
+}
+
+export interface RunningAddon {
+  readonly server: Server;
+  readonly port: number;
+  readonly url: string;
+  readonly addon: AddonInstance;
+  close(): Promise<void>;
+}
+
+function listenPort(value: number | string) {
+  if (!/^\d+$/.test(String(value)) || Number(value) > 65535)
+    throw new RangeError("PORT must be an integer between 0 and 65535.");
+  return Number(value);
+}
+
+async function database(
+  addon: CompiledAddon,
+  options: ServeOptions,
+  env: Bindings,
+): Promise<SqlDatabase | undefined> {
+  const configured = configuredStore(addon, options, "node");
+  if (options.db || options.stores) return;
+  const url = options.databaseUrl ?? variable(env, "DATABASE_URL");
+  const store = configured ?? (options.pool || url ? "postgres" : "sqlite");
+  if (store === "memory") return;
+  if (store === "postgres") {
+    if (options.pool) return createPostgresDatabase(options.pool);
+    if (!url) throw new AddonDefinitionError("PostgreSQL requires a pool or DATABASE_URL.");
+    const { Pool } = await import("pg");
+    const pool = new Pool({ connectionString: url });
+    return { ...createPostgresDatabase(pool), close: () => pool.end() };
+  }
+  const filename = options.databasePath ?? variable(env, "DATABASE_PATH") ?? ":memory:";
+  if (
+    !filename ||
+    (filename === ":memory:" &&
+      !(options.allowEphemeralStorage ?? enabled(env, "ALLOW_EPHEMERAL_STORAGE")))
+  )
+    throw new AddonDefinitionError(
+      "Set DATABASE_PATH or explicitly allow ephemeral SQLite storage.",
+    );
+  const { createSqliteDatabase } = await import("../stores/sqlite.js");
+  return createSqliteDatabase(filename);
+}
+
+async function closeServer(server: Server) {
+  if (server.listening)
+    await new Promise<void>((resolve, reject) =>
+      server.close((error) => (error ? reject(error) : resolve())),
+    );
+}
+
+/** Start a Node listener. The caller retains ownership of injected pools and databases. */
+export async function serve(
+  compiled: CompiledAddon,
+  options: ServeOptions = {},
+): Promise<RunningAddon> {
+  const { env = process.env, host = "127.0.0.1", listener = true } = options;
+  const requested = listenPort(options.port ?? variable(env, "PORT") ?? 8080);
+  const onError = errorReporter(options.onError);
+  let instance: AddonInstance | undefined;
+  const router = new (class extends Addon<null> {
+    override async handle(request: AddonRequest) {
+      return instance ? instance.handle(request) : { status: 503 };
+    }
+  })(null);
+  const server = createNodeHttpAddonServer(router, { maxBodyBytes: options.maxBodyBytes, onError });
+  let owned: SqlDatabase | undefined;
+  let closing: Promise<void> | undefined;
+  function signal() {
+    void close().catch((error) =>
+      reportAddonError(onError, error, { source: "node-http-adapter" }),
+    );
+  }
+  async function drain() {
+    process.off("SIGINT", signal);
+    process.off("SIGTERM", signal);
+    try {
+      await Promise.all([closeServer(server), instance?.shutdown()]);
+    } finally {
+      await owned?.close?.();
+    }
+  }
+  const close = () => (closing ??= drain());
+  try {
+    if (listener) {
+      server.listen(requested, host);
+      await once(server, "listening");
+    }
+    const address = server.address();
+    const port = address && typeof address === "object" ? address.port : requested;
+    const url = "http://" + (host.includes(":") ? "[" + host + "]" : host) + ":" + port;
+    const config = configuration(compiled, options, env, url);
+    owned = await database(compiled, options, env);
+    instance = await compiled.instantiate({ ...options, ...config, db: owned ?? options.db });
+    if (listener) {
+      process.once("SIGINT", signal);
+      process.once("SIGTERM", signal);
+    }
+    return { server, port, url, addon: instance, close };
+  } catch (error) {
+    await close();
+    throw error;
+  }
+}

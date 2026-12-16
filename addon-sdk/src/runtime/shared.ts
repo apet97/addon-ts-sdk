@@ -1,0 +1,72 @@
+import { resolveClockifyPublicOrigin } from "../clockify/clockify-public-origin";
+import type { CompiledAddon, RuntimeEnv, Store } from "../define";
+import { AddonDefinitionError } from "../define";
+import { checkTarget } from "../define/definition";
+import { parseVerifiedHttpUrl } from "../shared/loopback";
+
+export interface RuntimeOptions extends RuntimeEnv {
+  readonly publicBaseUrl?: string;
+  readonly allowLocalRequestOrigin?: boolean;
+  readonly allowEphemeralStorage?: boolean;
+}
+
+export type Bindings = Readonly<Record<string, unknown>>;
+
+export function variable(env: Bindings, name: string): string | undefined {
+  const value = env[name];
+  if (value === undefined || value === "") return;
+  if (typeof value !== "string") throw new TypeError(`Expected a string for ${name}.`);
+  return value;
+}
+
+export function enabled(env: Bindings, name: string): boolean {
+  const value = env[name];
+  if (value === undefined || value === false || value === "false" || value === "0") return false;
+  if (value === true || value === "true" || value === "1") return true;
+  throw new TypeError(`Use true or false for ${name}.`);
+}
+
+export function configuration(
+  addon: CompiledAddon,
+  options: RuntimeOptions,
+  env: Bindings,
+  requestUrl: string,
+) {
+  const publicBaseUrl =
+    options.publicOrigin ??
+    options.publicBaseUrl ??
+    options.baseUrl ??
+    variable(env, "PUBLIC_BASE_URL") ??
+    addon.definition.baseUrl;
+  const publicOrigin = resolveClockifyPublicOrigin({
+    publicBaseUrl,
+    requestUrl,
+    allowLocalRequestOrigin:
+      options.allowLocalRequestOrigin ?? enabled(env, "ALLOW_LOCAL_REQUEST_ORIGIN"),
+  });
+  const parentOrigin = options.parentOrigin ?? variable(env, "CLOCKIFY_PARENT_ORIGIN");
+  if (
+    parentOrigin !== undefined &&
+    (parseVerifiedHttpUrl(parentOrigin).origin !== parentOrigin || parentOrigin.includes("*"))
+  )
+    throw new AddonDefinitionError("Use an exact CLOCKIFY_PARENT_ORIGIN.");
+  const developer = options.developer ?? enabled(env, "DEVELOPER_MODE");
+  return { publicOrigin, parentOrigin, developer };
+}
+
+export function configuredStore(
+  addon: CompiledAddon,
+  options: RuntimeOptions,
+  runtime: "node" | "worker",
+): Store | undefined {
+  const { definition } = addon;
+  const store =
+    options.store ?? definition.store ?? options.stores?.db.dialect ?? options.db?.dialect;
+  checkTarget(runtime, store);
+  if (
+    (definition.runtime && definition.runtime !== runtime) ||
+    (options.store && definition.store && definition.store !== options.store)
+  )
+    throw new AddonDefinitionError(`Incompatible ${runtime} runtime and store.`);
+  return store;
+}

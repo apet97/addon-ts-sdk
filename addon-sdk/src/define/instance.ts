@@ -1,0 +1,83 @@
+import { handleFetchRequest } from "../adapters/fetch";
+import { ClockifyAddon } from "../clockify/clockify-addon";
+import { createClockifyRequestIdMiddleware } from "../clockify/clockify-observability";
+import { reportAddonError } from "../shared/addon";
+import { sql } from "../stores/sql";
+import { registerPages } from "./browser";
+import { AddonDefinitionError } from "./common";
+import { buildPlan, type AddonPlan } from "./compile";
+import {
+  continuation,
+  InstallationRemoved,
+  services,
+  type RuntimeEnv,
+  type Services,
+  type WaitUntil,
+} from "./context";
+import type { Definition } from "./definition";
+import { startRunners, type JobService } from "./jobs";
+import { registerLifecycle, type Router } from "./lifecycle";
+import { migrateApplication, openStores, type AddonStores } from "./storage";
+import { registerWebhooks } from "./webhooks";
+
+export class AddonInstance extends ClockifyAddon<AddonPlan["manifest"]> {
+  declare readonly manifest: AddonPlan["manifest"];
+  readonly stores: AddonStores;
+  readonly jobs: JobService;
+  private draining?: Promise<void>;
+  private readonly adapter: Parameters<typeof handleFetchRequest>[2];
+
+  constructor(runtime: Services, jobs: JobService) {
+    const { plan, stores, onError, env } = runtime;
+    super(plan.manifest, undefined, { onError });
+    this.stores = stores;
+    this.jobs = jobs;
+    this.adapter = { maxBodyBytes: env.maxBodyBytes, onError };
+    this.use(createClockifyRequestIdMiddleware({ trustIncoming: env.trustIncomingRequestId }));
+    this.use(async (request, next) => {
+      if (this.draining) return { status: 503 };
+      try {
+        return await next(request);
+      } catch (error) {
+        if (error instanceof InstallationRemoved) return { status: 401 };
+        reportAddonError(onError, error, { source: "router", request });
+        return { status: 500, body: "Internal Server Error" };
+      }
+    });
+    this.registerHealthEndpoint("/healthz", async () => {
+      await stores.db?.run(sql("SELECT 1 FROM clockify_installations LIMIT 0"));
+      return !this.draining && jobs.accepting;
+    });
+    registerLifecycle(this, runtime);
+    registerPages(this, runtime);
+    registerWebhooks(this, runtime);
+  }
+
+  /** Attach the continuation to this request only. A cached Worker can handle concurrent requests. */
+  readonly fetchHandler = (request: Request, waitUntil?: WaitUntil): Promise<Response> => {
+    if (!waitUntil) return handleFetchRequest(this, request, this.adapter);
+    const scoped: Router = Object.create(this);
+    scoped.handle = (req) => this.handle(Object.assign(req, { [continuation]: waitUntil }));
+    return handleFetchRequest(scoped, request, this.adapter);
+  };
+
+  shutdown(): Promise<void> {
+    return (this.draining ??= this.jobs.shutdown());
+  }
+}
+
+export async function instantiate(definition: Definition, env: RuntimeEnv) {
+  const options = { ...env };
+  const plan = await buildPlan(definition, options);
+  const lease = options.webhookLeaseMs;
+  if (lease !== undefined && (!Number.isSafeInteger(lease) || lease < 1))
+    throw new AddonDefinitionError("webhookLeaseMs must be a positive integer.");
+  const stores = await openStores(definition, options);
+  const jobs = await startRunners(stores.db, plan.machines, {
+    now: options.now,
+    ...options.jobOptions,
+  });
+  await migrateApplication(definition, stores.db, options.now);
+  await jobs.repairInterrupted();
+  return new AddonInstance(services(definition, plan, stores, jobs, options), jobs);
+}

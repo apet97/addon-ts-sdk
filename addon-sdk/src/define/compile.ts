@@ -1,0 +1,214 @@
+import type { AddonScopeOperation } from "@apet97/clockify115-sdk/addon-scopes";
+import type { WebhookEventName } from "@apet97/clockify115-sdk/webhook-events";
+import { validateClockifyMarketplaceRules } from "../clockify/clockify-manifest-validation";
+import type {
+  ClockifyComponent,
+  ClockifyLifecycleEvent,
+  ClockifySettings,
+  ClockifyWebhook,
+} from "../clockify/generated/v1_6";
+import { isCanonicalRequestPath } from "../shared/path";
+import { parseVerifiedHttpUrl } from "../shared/loopback";
+import { AddonDefinitionError, entries, slug, snapshot, type Collection } from "./common";
+import { checkTarget, type Definition } from "./definition";
+import { checkDimensions, type Route, type Webhook } from "./handlers";
+import { jobMachines } from "./job-machines";
+import { compilePolicies, type OperationList, type Policy, type Uses } from "./policy";
+import { settingsManifest, type Values } from "./settings";
+
+export interface CompileOptions {
+  readonly publicOrigin?: string;
+  readonly baseUrl?: string;
+  readonly operations?: readonly AddonScopeOperation[];
+}
+
+type Page = Route<Uses, Values>;
+
+export interface BrowserRoute {
+  readonly method: "GET" | "POST";
+  readonly path: string;
+  readonly spec: Page;
+  readonly admin: boolean;
+  readonly subroute: boolean;
+}
+
+export interface Subscription extends ClockifyWebhook {
+  readonly spec: Webhook<WebhookEventName, Uses, Values>;
+}
+
+const lifecycle: ClockifyLifecycleEvent[] = (
+  ["INSTALLED", "DELETED", "STATUS_CHANGED", "SETTINGS_UPDATED"] as const
+).map((type) => ({ type, path: "/lifecycle/" + slug(type) }));
+
+function routes(def: Definition) {
+  const registered = new Set([
+    "GET /manifest",
+    "GET /healthz",
+    ...lifecycle.map((item) => "POST " + item.path),
+  ]);
+  const pages: BrowserRoute[] = [];
+  const subscriptions: Subscription[] = [];
+  const components: ClockifyComponent[] = [];
+
+  function reserve(method: string, path: string) {
+    if (!isCanonicalRequestPath(path) || path.endsWith("/") || path.includes("//"))
+      throw new AddonDefinitionError(`Invalid route path ${path}.`);
+    const key = `${method} ${path}`;
+    if (registered.has(key)) throw new AddonDefinitionError(`Duplicate route ${key}.`);
+    registered.add(key);
+  }
+
+  function page(
+    spec: Page,
+    path: string,
+    admin: boolean,
+    subroute = false,
+    method: "GET" | "POST" = "GET",
+  ) {
+    reserve(method, path);
+    if (typeof spec.handler !== "function")
+      throw new AddonDefinitionError(`Missing handler for ${path}.`);
+    if (
+      spec.accessLevel !== undefined &&
+      spec.accessLevel !== "ADMINS" &&
+      spec.accessLevel !== "EVERYONE"
+    )
+      throw new AddonDefinitionError(`Invalid access level for ${path}.`);
+    pages.push({ spec, path, admin: admin || spec.accessLevel === "ADMINS", subroute, method });
+  }
+
+  function subroutes(
+    source: { actions?: Collection<Page>; views?: Collection<Page> },
+    admin = false,
+  ) {
+    for (const [id, spec] of entries(source.actions))
+      page(spec, spec.path ?? "/actions/" + id, admin, true, "POST");
+    for (const [id, spec] of entries(source.views))
+      page(spec, spec.path ?? "/views/" + id, admin, true);
+  }
+
+  for (const [id, spec] of entries(def.components)) {
+    const {
+      type,
+      options,
+      iconPath,
+      width,
+      height,
+      label = def.name,
+      accessLevel = "EVERYONE",
+    } = spec;
+    checkDimensions(type, spec);
+    const path = spec.path ?? "/components/" + (id || type);
+    const admin = accessLevel === "ADMINS";
+    page(spec, path, admin);
+    subroutes(spec, admin);
+    components.push({
+      type,
+      label,
+      path,
+      accessLevel,
+      ...(options !== undefined && { options }),
+      ...(iconPath !== undefined && { iconPath }),
+      ...(width !== undefined && { width }),
+      ...(height !== undefined && { height }),
+    });
+  }
+  let settings: string | ClockifySettings | undefined;
+  if (def.settings?.kind === "hosted") {
+    settings = def.settings.path ?? "/settings";
+    page(def.settings, settings, true);
+    subroutes(def.settings, true);
+  } else if (def.settings) {
+    settings = settingsManifest(def.settings);
+  }
+  subroutes(def);
+  for (const [, spec] of entries(def.webhooks)) {
+    const events = typeof spec.events === "string" ? [spec.events] : spec.events;
+    if (
+      !Array.isArray(events) ||
+      !events.length ||
+      events.some((event) => typeof event !== "string") ||
+      new Set(events).size !== events.length
+    )
+      throw new AddonDefinitionError("Provide distinct webhook events.");
+    if (typeof spec.handler !== "function")
+      throw new AddonDefinitionError("Missing webhook handler.");
+    if ((spec.mode === "once" || spec.key !== undefined) && typeof spec.key !== "function")
+      throw new AddonDefinitionError("A once webhook requires a key function.");
+    if (spec.coalesceKey !== undefined && typeof spec.coalesceKey !== "function")
+      throw new AddonDefinitionError("Expected a webhook coalesceKey function.");
+    if (spec.mode !== undefined && spec.mode !== "once" && spec.mode !== "reconcile")
+      throw new AddonDefinitionError("Unknown webhook mode.");
+    if (spec.path !== undefined) reserve("POST", spec.path);
+    for (const event of events) {
+      const path = spec.path ?? "/webhooks/" + slug(event);
+      if (spec.path === undefined) reserve("POST", path);
+      subscriptions.push({ event, path, spec });
+    }
+  }
+  return { pages, subscriptions, components, settings };
+}
+
+export function buildPlan(def: Definition, options: CompileOptions) {
+  const {
+    key,
+    name,
+    schemaVersion = "1.6",
+    minimalSubscriptionPlan = "FREE",
+    description,
+    iconPath,
+  } = def;
+  checkTarget(def.runtime, def.store);
+  const baseUrl = options.publicOrigin ?? options.baseUrl ?? def.baseUrl ?? "https://addon.invalid";
+  if (parseVerifiedHttpUrl(baseUrl).origin !== baseUrl)
+    throw new AddonDefinitionError("Use a bare public origin as the add-on base URL.");
+  const { pages, subscriptions, components, settings } = routes(def);
+  const machines = jobMachines(def.jobs);
+  if (def.store === "memory" && machines.length)
+    throw new AddonDefinitionError("Jobs require SQL storage");
+  const handlers: OperationList[] = [
+    ...pages.map((route) => route.spec),
+    ...subscriptions.map((hook) => hook.spec),
+    ...machines.map((machine) => machine.spec),
+  ];
+  for (const hook of [def.onInstalled, def.onStatusChanged, def.onSettingsUpdated]) {
+    if (hook === undefined || typeof hook === "function") continue;
+    if (typeof hook?.handler !== "function")
+      throw new AddonDefinitionError("Missing lifecycle handler.");
+    handlers.push(hook);
+  }
+  if (def.onDeleted !== undefined && typeof def.onDeleted !== "function")
+    throw new AddonDefinitionError("Expected an onDeleted callback.");
+  function finalize(policy: Policy) {
+    const validated = validateClockifyMarketplaceRules({
+      key,
+      name,
+      schemaVersion,
+      minimalSubscriptionPlan,
+      baseUrl,
+      scopes: policy.scopes,
+      lifecycle,
+      components,
+      webhooks: subscriptions.map(({ event, path }) => ({ event, path })),
+      ...(settings !== undefined && { settings }),
+      ...(description !== undefined && { description }),
+      ...(iconPath !== undefined && { iconPath }),
+    });
+    if (!validated.ok)
+      throw new AddonDefinitionError(
+        validated.issues.map((issue) => `${issue.instancePath} ${issue.message}`).join(". "),
+      );
+    return {
+      manifest: snapshot(validated.value),
+      policy,
+      pages,
+      subscriptions,
+      machines,
+      managed: typeof settings === "object" ? settings : undefined,
+    };
+  }
+  const policy = compilePolicies(def, handlers, options.operations);
+  return policy instanceof Promise ? policy.then(finalize) : finalize(policy);
+}
+
+export type AddonPlan = Awaited<ReturnType<typeof buildPlan>>;

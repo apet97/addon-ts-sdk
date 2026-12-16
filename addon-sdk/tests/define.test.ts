@@ -1,0 +1,1439 @@
+import { describe, expect, expectTypeOf, it, onTestFinished, vi } from "vitest";
+import { ADDON_SCOPE_OPERATIONS as operations } from "@apet97/clockify115-sdk/addon-scopes";
+import { decodeWebhookPayload } from "@apet97/clockify115-sdk/webhook-codecs";
+import {
+  CLOCKIFY_WEBHOOK_EVENT_NAMES,
+  type WebhookEventOf,
+} from "@apet97/clockify115-sdk/webhook-events";
+import { emulateAddon } from "@apet97/clockify115-testkit/addon";
+import { createClockifyAesGcmTokenCodec } from "../src/clockify/clockify-installation-store";
+import { ClockifySignatureParser } from "../src/clockify/clockify-signature-parser";
+import { BridgeGuardError } from "../src/clockify115";
+import {
+  action,
+  AddonDefinitionError,
+  checkbox,
+  component,
+  defineAddon,
+  dropdown,
+  dropdownMultiple,
+  group,
+  header,
+  hostedSettings,
+  job,
+  link,
+  managedSettings,
+  number,
+  tab,
+  text,
+  userDropdown,
+  userDropdownMultiple,
+  view,
+  webhook,
+  type AddonJobs,
+  type CompiledAddon,
+  type RuntimeEnv,
+  type SettingsValues,
+} from "../src/define";
+import { defineJobStates, job as preset, STANDARD_JOB_STATES } from "../src/jobs";
+import {
+  createClockifyStores,
+  createSqliteDatabase,
+  defineInstallationTable,
+  sql,
+} from "../src/stores/sqlite";
+import {
+  buildInstalledPayload,
+  createTestComponentRequest,
+  createTestLifecycleRequest,
+  createTestWebhookRequest,
+  generateTestKeys,
+  signTestToken,
+} from "../src/testing";
+import { defineComponent } from "../src/ui/component";
+
+const base = { key: "entry-audit", name: "Entry audit", baseUrl: "https://audit.example" };
+const parentOrigin = "https://app.clockify.me";
+const handler = () => ({ status: 204 });
+
+function sqlite() {
+  const db = createSqliteDatabase(":memory:");
+  onTestFinished(() => db.close());
+  return db;
+}
+
+async function emulate(
+  addon: CompiledAddon,
+  options: RuntimeEnv = {},
+  role: "owner" | "member" = "owner",
+) {
+  const { manifest } = await addon.compile();
+  let viewer = "";
+  const emulator = emulateAddon({
+    manifest,
+    role,
+    handler: (request) => {
+      viewer = new URL(request.url).searchParams.get("auth_token") ?? viewer;
+      return addon.fetchHandler(request);
+    },
+  });
+  const app = await addon.ready({
+    parentOrigin,
+    publicKey: emulator.publicKeyPem,
+    fetch: emulator.fetch,
+    ...options,
+  });
+  onTestFinished(async () => {
+    await app.shutdown();
+    await emulator.close();
+  });
+  const ids = { workspaceId: emulator.workspaceId, addonId: emulator.addonId };
+  const send = (
+    path: string,
+    method = "POST",
+    origin: string | undefined = base.baseUrl,
+    token = viewer,
+  ) =>
+    app.fetchHandler(
+      new Request(base.baseUrl + path, {
+        method,
+        headers: {
+          "content-type": "application/json",
+          ...(origin && { origin }),
+          ...(token && { "X-Addon-Token": token }),
+        },
+        ...(method === "POST" && { body: JSON.stringify({ active: true }) }),
+      }),
+    );
+  return {
+    app,
+    emulator,
+    ids,
+    send,
+    get viewer() {
+      return viewer;
+    },
+  };
+}
+
+describe("declarations", () => {
+  it("compiles each component type, including a default widget label, from one immutable definition", async () => {
+    const options = { layout: { columns: 2 } };
+    const components = {
+      audit: component.sidebar({
+        label: "Review",
+        accessLevel: "ADMINS",
+        options,
+        iconPath: "/icon",
+        handler,
+      }),
+      widget: component.widget({ width: 40, height: 30, handler }),
+      timeoff: component.timeoffTab({ handler }),
+      schedule: component.scheduleTab({ handler }),
+      approvals: component.approvalsTab({ handler }),
+      reports: component.reportsTab({ handler }),
+      activity: component.activityTab({ handler }),
+      team: component.teamTab({ handler }),
+      projects: component.projectsTab({ handler }),
+      invoice: component.invoicesAction({ handler }),
+      entries: component.timeentriesAction({ handler }),
+    };
+    const addon = defineAddon({
+      ...base,
+      components,
+      description: "Review time",
+      iconPath: "/logo",
+    });
+    options.layout.columns = 3;
+    expect(Object.isFrozen(addon.definition.components)).toBe(true);
+    const { manifest } = await addon.compile();
+    expect(manifest).toMatchObject({
+      ...base,
+      schemaVersion: "1.6",
+      minimalSubscriptionPlan: "FREE",
+      description: "Review time",
+      iconPath: "/logo",
+      scopes: [],
+    });
+    expect(manifest.components?.map((row) => row.type)).toEqual([
+      "sidebar",
+      "widget",
+      "timeoff.tab",
+      "schedule.tab",
+      "approvals.tab",
+      "reports.tab",
+      "activity.tab",
+      "team.tab",
+      "projects.tab",
+      "invoices.action",
+      "timeentries.action.uiblocks",
+    ]);
+    expect(manifest.components?.[0]).toEqual({
+      type: "sidebar",
+      path: "/components/audit",
+      label: "Review",
+      accessLevel: "ADMINS",
+      options: { layout: { columns: 2 } },
+      iconPath: "/icon",
+    });
+    expect(manifest.components?.[1]).toEqual({
+      type: "widget",
+      path: "/components/widget",
+      label: base.name,
+      accessLevel: "EVERYONE",
+      width: 40,
+      height: 30,
+    });
+    expect(Object.isFrozen(manifest.components)).toBe(true);
+    const app = await addon.instantiate();
+    expect(app.getRegisteredRequests()).toHaveLength(17);
+    expect(await (await app.fetchHandler(new Request(base.baseUrl + "/manifest"))).json()).toEqual(
+      manifest,
+    );
+  });
+
+  it("shares startup by environment and lets a prepared handler follow ready()", async () => {
+    const addon = defineAddon(base);
+    const handle = addon.fetchHandler();
+    const left = { publicOrigin: "https://left.example" };
+    const right = { publicOrigin: "https://right.example" };
+    const a = addon.ready(left);
+    expect(addon.ready(left)).toBe(a);
+    expect(addon.ready()).toBe(a);
+    expect(await addon.instantiate(left)).not.toBe(await a);
+    const rightHandler = addon.fetchHandler(right);
+    const manifest = async (fn: typeof handle) =>
+      (await (await fn(new Request(base.baseUrl + "/manifest"))).json()).baseUrl;
+    expect(await manifest(handle)).toBe(left.publicOrigin);
+    expect(await manifest(rightHandler)).toBe(right.publicOrigin);
+    expect(await manifest(handle)).toBe(left.publicOrigin);
+    await addon.ready(right);
+    expect(await manifest(handle)).toBe(right.publicOrigin);
+    expect(addon.ready(left)).toBe(a);
+    const config = { publicOrigin: "https://bad.example/not-an-origin" };
+    await expect(addon.ready(config)).rejects.toThrow();
+    config.publicOrigin = base.baseUrl;
+    expect((await addon.ready(config)).manifest.baseUrl).toBe(base.baseUrl);
+  });
+
+  it("rejects invalid untyped policy and route inputs before registration", async () => {
+    for (const uses of [["absent.operation"], "workspaces.get", null, [3]]) {
+      const invalid = defineAddon({
+        ...base,
+        views: [view({ handler, path: "/list", uses: uses as never })],
+      });
+      await expect(invalid.compile()).rejects.toThrow(AddonDefinitionError);
+    }
+    const invalid = defineAddon({
+      ...base,
+      actions: { save: action({ handler, accessLevel: "ADMIN" as never }) },
+    });
+    await expect(invalid.compile()).rejects.toThrow(/access level/);
+    for (const extra of [
+      { onInstalled: {} },
+      { onDeleted: {} },
+      { jobs: { broken: {} } },
+      { jobs: { broken: { concurrency: "unknown", run: handler } } },
+      { runtime: "node", store: "d1" },
+      { runtime: "worker", store: "postgres" },
+    ]) {
+      await expect(defineAddon({ ...base, ...extra } as never).compile()).rejects.toThrow(
+        AddonDefinitionError,
+      );
+    }
+    const event = { events: "NEW_TAG", handler } as const;
+    for (const spec of [
+      { ...event, mode: "unexpected" },
+      { ...event, coalesceKey: "unique" },
+      { events: "NEW_TAG" },
+    ]) {
+      await expect(defineAddon({ ...base, webhooks: [spec as never] }).compile()).rejects.toThrow(
+        AddonDefinitionError,
+      );
+    }
+    await expect(
+      defineAddon({ ...base, views: { page: { path: "/page" } as never } }).compile(),
+    ).rejects.toThrow(/Missing handler/);
+    await expect(
+      defineAddon({
+        ...base,
+        jobs: { invalid: job({ states: STANDARD_JOB_STATES, kind: "missing", run: handler }) },
+      }).compile(),
+    ).rejects.toThrow(/Unknown job kind/);
+  });
+
+  it("blocks undeclared operations even when a handler declares none", async () => {
+    const addon = defineAddon({
+      ...base,
+      onInstalled(ctx) {
+        expect(ctx.clockify.workspaceId).toBe(ctx.workspaceId);
+        expect(JSON.stringify(ctx.clockify)).toBe(JSON.stringify({ workspaceId: ctx.workspaceId }));
+        // @ts-expect-error An empty uses list grants no workspace methods.
+        expect(() => ctx.clockify.users.getCurrentUser()).toThrow(BridgeGuardError);
+      },
+    });
+    const { emulator } = await emulate(addon);
+    expect((await emulator.sendLifecycle("INSTALLED")).status).toBe(204);
+  });
+
+  it.each(["1.2", "1.3", "1.4", "1.5", "1.5.1", "1.6"] as const)(
+    "honors the selected %s schema",
+    async (schemaVersion) => {
+      const addon = defineAddon({ ...base, schemaVersion, minimalSubscriptionPlan: "ENTERPRISE" });
+      expect((await addon.compile()).manifest).toMatchObject({
+        schemaVersion,
+        minimalSubscriptionPlan: "ENTERPRISE",
+      });
+    },
+  );
+
+  it("rejects dimensions on other surfaces, bad sizes and invalid routes", async () => {
+    // @ts-expect-error Only a widget accepts width.
+    expect(() => component.sidebar({ width: 12, handler })).toThrow(/width/);
+    // @ts-expect-error Only a widget accepts height.
+    expect(() => component.activityTab({ height: 5, handler })).toThrow(/height/);
+    expect(() => component.widget({ height: 2.5, handler })).toThrow(/integer/);
+    const sidebar = component.sidebar({ handler });
+    const raw = defineAddon({
+      ...base,
+      // @ts-expect-error The compiler checks raw descriptors, too.
+      components: { invalid: { ...sidebar, height: 1 } },
+    });
+    await expect(raw.compile()).rejects.toThrow(/height/);
+    await expect(
+      defineAddon({ ...base, components: { a: sidebar, b: sidebar } }).compile(),
+    ).rejects.toThrow(/one sidebar/);
+    await expect(
+      defineAddon({
+        ...base,
+        components: [component.widget({ path: "/manifest", handler })],
+      }).compile(),
+    ).rejects.toThrow(/Duplicate route/);
+    await expect(
+      defineAddon({ ...base, actions: [action({ path: "/a/../b", handler })] }).compile(),
+    ).rejects.toThrow(/Invalid route/);
+    await expect(
+      defineAddon({
+        ...base,
+        schemaVersion: "1.2",
+        components: [component.invoicesAction({ handler })],
+      }).compile(),
+    ).rejects.toThrow(AddonDefinitionError);
+  });
+
+  it("checks every webhook name against the schema and counts subscriptions after expansion", async () => {
+    expect(CLOCKIFY_WEBHOOK_EVENT_NAMES).toHaveLength(51);
+    for (let i = 0; i < 51; i += 20) {
+      const events = CLOCKIFY_WEBHOOK_EVENT_NAMES.slice(i, i + 20);
+      const addon = defineAddon({ ...base, webhooks: [webhook({ events, handler })] });
+      const { manifest } = await addon.compile();
+      expect(manifest.webhooks?.map((item) => item.event)).toEqual(events);
+    }
+    const tooMany = webhook({ events: CLOCKIFY_WEBHOOK_EVENT_NAMES.slice(0, 21), handler });
+    await expect(defineAddon({ ...base, webhooks: [tooMany] }).compile()).rejects.toThrow(
+      /20 webhook/,
+    );
+    const repeated = webhook({ events: ["NEW_TAG", "NEW_TAG"], handler });
+    await expect(defineAddon({ ...base, webhooks: [repeated] }).compile()).rejects.toThrow(
+      /distinct/,
+    );
+    // @ts-expect-error A once handler must supply a business key.
+    const invalid = webhook({ events: "NEW_TAG", mode: "once", handler });
+    await expect(defineAddon({ ...base, webhooks: [invalid] }).compile()).rejects.toThrow(
+      /key function/,
+    );
+  });
+
+  it("derives sorted scopes from all declarations with synchronous or lazy policy resolution", async () => {
+    const input = {
+      ...base,
+      components: {
+        main: component.sidebar({
+          uses: ["users.list"],
+          handler,
+          actions: { save: action({ uses: ["tags.create"], handler }) },
+        }),
+      },
+      settings: hostedSettings({ uses: ["workspaces.get"], handler }),
+      actions: { action: action({ uses: ["timeEntries.listForUser"], handler }) },
+      views: { data: view({ uses: ["workspaces.get"], handler }) },
+      webhooks: { listener: webhook({ events: "NEW_PROJECT", uses: ["projects.list"], handler }) },
+      jobs: {
+        audit: preset({
+          id: "audit",
+          uses: ["tags.list"],
+          run() {
+            return 1;
+          },
+        }),
+      },
+    };
+    const expected = [
+      "PROJECT_READ",
+      "TAG_READ",
+      "TAG_WRITE",
+      "TIME_ENTRY_READ",
+      "USER_READ",
+      "WORKSPACE_READ",
+    ] as const;
+    expect((await defineAddon(input).compile()).manifest.scopes).toEqual(expected);
+    expect(
+      defineAddon({ ...input, scopes: [...expected].reverse() }).compile({ operations }).manifest
+        .scopes,
+    ).toEqual(expected);
+    expect(() =>
+      defineAddon({ ...input, scopes: ["INVOICE_READ"] }).compile({ operations }),
+    ).toThrow(/Missing scopes.*PROJECT_READ.*projects.list.*Unused scopes.*INVOICE_READ/);
+    await expect(defineAddon({ ...base, scopes: ["TAG_READ"] }).compile()).rejects.toThrow(
+      /Unused scopes.*TAG_READ/,
+    );
+    await expect(
+      defineAddon({ ...input, scopes: [...expected, "USER_READ"] }).compile(),
+    ).rejects.toThrow(/Duplicate/);
+  });
+
+  it("refuses unreachable and unaccepted operations, and never invents a scope for an opt-in", async () => {
+    // @ts-expect-error This operation is unreachable with an add-on credential.
+    const unreachable = action({ uses: ["webhooks.create"], handler });
+    const refused = defineAddon({
+      ...base,
+      // @ts-expect-error A rejected operation cannot be registered.
+      actions: { save: unreachable },
+    });
+    await expect(refused.compile()).rejects.toThrow(/webhooks.create.*unreachable/);
+    const experimental = action({ uses: ["sharedReports.view"], handler });
+    // @ts-expect-error An experimental operation must be accepted by this add-on.
+    const unaccepted = defineAddon({ ...base, actions: { read: experimental } });
+    await expect(unaccepted.compile()).rejects.toThrow(/sharedReports.view.*unverified/);
+    const accepted = defineAddon({
+      ...base,
+      acceptUnverifiedOperations: ["sharedReports.view"],
+      actions: { read: experimental },
+    });
+    expect((await accepted.compile()).manifest.scopes).toEqual([]);
+    expect(() => accepted.compile({ operations: [] })).toThrow(/sharedReports.view/);
+  });
+});
+
+const settings = managedSettings({
+  tabs: {
+    display: tab({
+      name: "Display",
+      header: header("Pick a display"),
+      settings: {
+        title: text({
+          name: "Title",
+          value: "Hello",
+          placeholder: "Title",
+          accessLevel: "EVERYONE",
+        }),
+        days: number({ name: "Days", value: 7, required: true }),
+        show: checkbox({ name: "Show", value: false }),
+        help: link({ name: "Help", value: "https://example.org", copyable: true, readOnly: true }),
+      },
+      groups: {
+        group: group({
+          title: "Audience",
+          header: "Audience settings",
+          description: "Choose viewers",
+          settings: [
+            dropdown({ id: "mode", name: "Mode", value: "week", allowedValues: ["week", "month"] }),
+            dropdownMultiple({
+              id: "fields",
+              name: "Fields",
+              value: ["time"],
+              allowedValues: ["time", "name"],
+            }),
+            userDropdown({ id: "user", name: "User", value: "user1" }),
+            userDropdownMultiple({ id: "users", name: "Users", value: ["user2"] }),
+          ],
+        }),
+      },
+    }),
+  },
+});
+
+type Values = {
+  title: string;
+  days: number;
+  show: boolean;
+  help: string;
+  mode: string;
+  fields: string[];
+  user: string;
+  users: string[];
+};
+const defaults = {
+  title: "Hello",
+  days: 7,
+  show: false,
+  help: "https://example.org",
+  mode: "week",
+  fields: ["time"],
+  user: "user1",
+  users: ["user2"],
+};
+const entry = (workspaceId: string) => ({
+  workspaceId,
+  id: "abc",
+  userId: "userA",
+  description: "Complete a report",
+  billable: true,
+  tagIds: ["tagA"],
+  projectId: "projectA",
+  taskId: null,
+  timeInterval: { start: "2026-01-01T00:00:00Z", end: null, duration: null },
+});
+
+describe("signed lifecycle", { timeout: 20000 }, () => {
+  it("infers all field IDs and values, persists updates, enforces status, and cascades deletion", async () => {
+    expectTypeOf<SettingsValues<typeof settings>>().toEqualTypeOf<Values>();
+    const db = sqlite();
+    const codec = createClockifyAesGcmTokenCodec(
+      await crypto.subtle.generateKey({ name: "AES-GCM", length: 256 }, false, [
+        "encrypt",
+        "decrypt",
+      ]),
+    );
+    const hooks: string[] = [];
+    const observed: Values[] = [];
+    const addon = defineAddon({
+      ...base,
+      store: "sqlite",
+      settings,
+      migrations: [
+        {
+          version: 1,
+          statements: [
+            defineInstallationTable({
+              name: "audit",
+              columnsSql: "name TEXT NOT NULL",
+              primaryKeySql: "workspace_id, addon_id, name",
+            }),
+          ],
+        },
+      ],
+      jobs: { export: preset({ id: "export", run: () => ({ done: true }) }) },
+      onInstalled: {
+        uses: ["workspaces.get"],
+        async handler(ctx) {
+          expectTypeOf(ctx.settings).toEqualTypeOf<Values>();
+          expect((await ctx.clockify.workspaces.get()).id).toBe(ctx.workspaceId);
+          await ctx.db!.run(
+            sql("INSERT INTO audit VALUES (?, ?, ?)", [ctx.workspaceId, ctx.addonId, "installed"]),
+          );
+          const started = await ctx.jobs.start("export", { subjectId: "first" });
+          expect(started.status).toBe("started");
+          if (started.status === "started")
+            expect((await started.completion).status).toBe("succeeded");
+          hooks.push("installed");
+          observed.push(ctx.settings);
+        },
+      },
+      onStatusChanged(ctx) {
+        hooks.push(ctx.payload.status);
+      },
+      onSettingsUpdated(ctx) {
+        hooks.push("settings");
+        observed.push(ctx.settings);
+      },
+      async onDeleted(ctx) {
+        expect("clockify" in ctx).toBe(false);
+        // @ts-expect-error Deleted installations have no live client.
+        expect(ctx.clockify).toBeUndefined();
+        expect(await ctx.db!.run(sql("SELECT * FROM audit"))).toEqual([]);
+        hooks.push("deleted");
+      },
+      components: (component) => ({
+        summary: component.sidebar({
+          handler(ctx) {
+            expectTypeOf(ctx.settings).toEqualTypeOf<Values>();
+            return { days: ctx.settings.days, show: ctx.settings.show };
+          },
+        }),
+      }),
+      webhooks: (webhook) => [
+        webhook({
+          events: "NEW_TIME_ENTRY",
+          mode: "once",
+          key: (payload) => payload.id,
+          handler(ctx) {
+            expectTypeOf(ctx.payload).toEqualTypeOf<WebhookEventOf<"NEW_TIME_ENTRY">>();
+            expectTypeOf(ctx.settings).toEqualTypeOf<Values>();
+            observed.push(ctx.settings);
+          },
+        }),
+      ],
+    });
+    const { emulator, app, ids } = await emulate(addon, { db, codec });
+    expect(app.manifest.settings).toMatchObject({
+      tabs: [
+        {
+          id: "display",
+          name: "Display",
+          header: { title: "Pick a display" },
+          settings: [
+            { id: "title", type: "TXT", accessLevel: "EVERYONE", placeholder: "Title" },
+            { id: "days", type: "NUMBER", required: true },
+            { id: "show", type: "CHECKBOX" },
+            { id: "help", type: "LINK", copyable: true, readOnly: true },
+          ],
+          groups: [
+            {
+              id: "group",
+              header: { title: "Audience settings" },
+              description: "Choose viewers",
+              settings: [
+                { type: "DROPDOWN_SINGLE", allowedValues: ["week", "month"] },
+                { type: "DROPDOWN_MULTIPLE" },
+                { type: "USER_DROPDOWN_SINGLE" },
+                { type: "USER_DROPDOWN_MULTIPLE" },
+              ],
+            },
+          ],
+        },
+      ],
+    });
+    expect((await emulator.sendLifecycle("INSTALLED")).status).toBe(204);
+    const [row] = await db.run(sql("SELECT * FROM clockify_installations"));
+    expect(row.auth_token).toMatch(/^enc:v2:/);
+    expect(row.webhooks_json).toContain("enc:v2:");
+    expect(row.backend_url).toBe(emulator.backendUrl);
+    const { installations } = app.stores;
+    expect((await installations.load(ids.workspaceId, ids.addonId))?.authToken).toBe(
+      emulator.authToken,
+    );
+    const update = (...fields: { id: string; value: unknown }[]) =>
+      emulator.sendLifecycle("SETTINGS_UPDATED", {
+        settings: fields.map((field) => ({ ...field, name: field.id })),
+      });
+    for (const [id, value] of Object.entries({
+      days: "tomorrow",
+      mode: "year",
+      fields: ["unexpected"],
+      users: [123],
+      invalid: true,
+    }))
+      expect((await update({ id, value })).status).toBe(400);
+    expect((await update({ id: "days", value: 42 }, { id: "days", value: 21 })).status).toBe(400);
+    expect((await update({ id: "days", value: 5 }, { id: "show", value: true })).status).toBe(204);
+    const changed = { ...defaults, days: 5, show: true };
+    expect(await app.stores.settings.load(ids.workspaceId, ids.addonId)).toEqual({
+      revision: 2,
+      values: changed,
+    });
+    expect(await (await emulator.sendComponent()).json()).toEqual({ days: 5, show: true });
+    expect((await emulator.sendWebhook("NEW_TIME_ENTRY", entry(ids.workspaceId))).status).toBe(204);
+    expect(observed).toEqual([defaults, changed, changed]);
+    expect((await emulator.sendLifecycle("STATUS_CHANGED", { status: "INACTIVE" })).status).toBe(
+      204,
+    );
+    expect(await installations.getStatus(ids.workspaceId, ids.addonId)).toBe("INACTIVE");
+    expect((await emulator.sendComponent()).status).toBe(403);
+    expect((await emulator.sendWebhook("NEW_TIME_ENTRY", entry(ids.workspaceId))).status).toBe(403);
+    expect((await emulator.sendLifecycle("STATUS_CHANGED", { status: "ACTIVE" })).status).toBe(204);
+    const tables = [
+      "clockify_installations",
+      "clockify_settings",
+      "clockify_installation_webhook_leases",
+      "clockify_job_subjects",
+      "clockify_job_receipts",
+      "audit",
+    ];
+    for (const table of tables) expect(await db.run(sql("SELECT 1 FROM " + table))).toHaveLength(1);
+    expect((await emulator.sendLifecycle("DELETED")).status).toBe(204);
+    for (const table of tables) expect(await db.run(sql("SELECT 1 FROM " + table))).toHaveLength(0);
+    expect((await emulator.sendLifecycle("DELETED")).status).toBe(204);
+    expect(hooks).toEqual(["installed", "settings", "INACTIVE", "ACTIVE", "deleted", "deleted"]);
+  });
+
+  it("cancels a lifecycle callback when deletion wins the race to load its client", async () => {
+    const stores = createClockifyStores(sqlite());
+    const callback = vi.fn(handler);
+    const addon = defineAddon({
+      ...base,
+      onStatusChanged: { uses: ["workspaces.get"], handler: callback },
+    });
+    const { emulator } = await emulate(addon, { stores });
+    await emulator.sendLifecycle("INSTALLED");
+    const change = stores.installations.setStatus;
+    vi.spyOn(stores.installations, "setStatus").mockImplementationOnce(
+      async (workspaceId, addonId, status) => {
+        const changed = await change(workspaceId, addonId, status);
+        await stores.installations.delete({ workspaceId, addonId });
+        return changed;
+      },
+    );
+    expect((await emulator.sendLifecycle("STATUS_CHANGED", { status: "ACTIVE" })).status).toBe(401);
+    expect(callback).not.toHaveBeenCalled();
+    expect(emulator.requests).toHaveLength(0);
+  });
+
+  it("does not invoke hooks after a settings conflict or removal during an update", async () => {
+    const seen = vi.fn(handler);
+    const stores = createClockifyStores(sqlite());
+    const addon = defineAddon({ ...base, settings, onSettingsUpdated: seen });
+    const { emulator } = await emulate(addon, { stores });
+    await emulator.sendLifecycle("INSTALLED");
+    const save = vi.spyOn(stores.settings, "save");
+    const update = () =>
+      emulator.sendLifecycle("SETTINGS_UPDATED", {
+        settings: [{ id: "days", name: "Days", value: 20 }],
+      });
+    save.mockResolvedValueOnce({ ok: false, reason: "revision-conflict" });
+    expect((await update()).status).toBe(409);
+    save.mockResolvedValueOnce({ ok: false, reason: "missing-installation" });
+    expect((await update()).status).toBe(401);
+    expect(seen).not.toHaveBeenCalled();
+    expect((await update()).status).toBe(204);
+    expect(seen).toHaveBeenCalledOnce();
+  });
+
+  it("widens generated setting defaults to their declared value types", async () => {
+    const generated = managedSettings({
+      tabs: [
+        {
+          id: "audit",
+          name: "Audit",
+          settings: [
+            {
+              id: "enabled",
+              type: "CHECKBOX",
+              accessLevel: "ADMINS",
+              name: "Enabled",
+              value: false,
+            },
+            { id: "limit", type: "NUMBER", accessLevel: "ADMINS", name: "Limit", value: 2 },
+            { id: "name", type: "TXT", accessLevel: "ADMINS", name: "Name", value: "Report" },
+          ],
+        },
+      ],
+    });
+    expectTypeOf<SettingsValues<typeof generated>>().toEqualTypeOf<{
+      enabled: boolean;
+      limit: number;
+      name: string;
+    }>();
+    const addon = defineAddon({ ...base, settings: generated });
+    expect((await addon.compile()).manifest.settings).toEqual({ tabs: generated.tabs });
+  });
+
+  it("applies marketplace setting constraints to arrays and maps", async () => {
+    const field = text({ id: "duplicate", name: "Test", value: "default" });
+    const invalid = [
+      managedSettings({ tabs: [{ id: "u", name: "Empty" }] }),
+      managedSettings({ tabs: [{ id: "dup", name: "Duplicates", settings: [field, field] }] }),
+      managedSettings({
+        tabs: {
+          choose: {
+            name: "Pick one",
+            settings: { a: dropdown({ name: "Item", value: "none", allowedValues: ["one"] }) },
+          },
+        },
+      }),
+    ];
+    for (const item of invalid)
+      await expect(defineAddon({ ...base, settings: item }).compile()).rejects.toThrow(
+        AddonDefinitionError,
+      );
+  });
+});
+
+describe("verified browser and application routes", () => {
+  it("bounds viewer operations, supports exact-origin POST and GET, and handles hosted settings", async () => {
+    const addon = defineAddon({
+      ...base,
+      settings: hostedSettings({
+        handler: defineComponent({ title: "Configure", scriptPath: "/client.js" }),
+        actions: {
+          save: action({
+            uses: ["workspaces.get"],
+            async handler(ctx) {
+              expect(ctx.body).toEqual({ active: true });
+              expectTypeOf(ctx.clockify).not.toHaveProperty("tags");
+              return Response.json({ workspaceId: (await ctx.clockify.workspaces.get()).id });
+            },
+          }),
+        },
+        views: {
+          current: view({
+            uses: ["users.getCurrentUser"],
+            async handler(ctx) {
+              return { user: (await ctx.clockify.users.getCurrentUser()).id };
+            },
+          }),
+        },
+      }),
+      components: {
+        home: component.sidebar({
+          uses: ["workspaces.get"],
+          async handler(ctx) {
+            // @ts-expect-error The workspace has already been bound.
+            expect(() => ctx.clockify.workspaces.get({ workspaceId: "another" })).toThrow(
+              BridgeGuardError,
+            );
+            // @ts-expect-error A permission declared by another handler gives this page no access.
+            expect(() => ctx.clockify.users.getCurrentUser()).toThrow(BridgeGuardError);
+            return { workspaceId: (await ctx.clockify.workspaces.get()).id };
+          },
+        }),
+      },
+    });
+    let session = "";
+    const verified = await emulate(addon, {
+      verifySession: async (request) =>
+        request.headers["x-app-session"] === "session" ? session : undefined,
+    });
+    const { emulator, send, app } = verified;
+    expect(app.manifest.settings).toBe("/settings");
+    expect(app.manifest).not.toHaveProperty("selfHostedSettings");
+    expect((await emulator.sendComponent()).status).toBe(403);
+    await emulator.sendLifecycle("INSTALLED");
+    expect(await (await emulator.sendComponent()).json()).toEqual({
+      workspaceId: emulator.workspaceId,
+    });
+    const page = await emulator.sendComponent("/settings", { theme: "DARK", language: "pt_BR" });
+    expect(page.status).toBe(200);
+    expect(page.headers.get("content-security-policy")).toContain(
+      "frame-ancestors " + parentOrigin,
+    );
+    expect(await page.text()).toContain('lang="pt-br" data-clockify-theme="dark"');
+    expect(await (await send("/actions/save")).json()).toEqual({
+      workspaceId: emulator.workspaceId,
+    });
+    expect(await (await send("/views/current", "GET")).json()).toEqual({ user: emulator.userId });
+    for (const origin of [
+      "",
+      parentOrigin,
+      base.baseUrl + ".other",
+      base.baseUrl + "/",
+      base.baseUrl + ",",
+      base.baseUrl + ", " + base.baseUrl,
+    ]) {
+      expect((await send("/actions/save", "POST", origin)).status).toBe(403);
+      expect((await send("/views/current", "GET", origin)).status).toBe(403);
+    }
+    expect((await send("/actions/save", "GET")).status).toBe(405);
+    expect((await send("/actions/save", "POST", base.baseUrl, "invalid")).status).toBe(401);
+    expect((await send("/actions/save", "POST", base.baseUrl, "")).status).toBe(401);
+    expect((await send("/views/current?auth_token=second", "GET")).status).toBe(401);
+    session = verified.viewer;
+    const sessionView = await app.fetchHandler(
+      new Request(base.baseUrl + "/views/current", {
+        headers: { origin: base.baseUrl, "x-app-session": "session" },
+      }),
+    );
+    expect(sessionView.status).toBe(200);
+    const member = await emulate(addon, {}, "member");
+    await member.emulator.sendLifecycle("INSTALLED");
+    expect((await member.emulator.sendComponent("/settings")).status).toBe(403);
+    expect((await member.send("/actions/save")).status).toBe(403);
+    expect((await member.send("/views/current", "GET")).status).toBe(403);
+  });
+
+  it("infers named action and view settings and supports plain text and Fetch responses", async () => {
+    const addon = defineAddon({
+      ...base,
+      settings,
+      actions: (action) => ({
+        title: action({
+          handler(ctx) {
+            expectTypeOf(ctx.settings).toEqualTypeOf<Values>();
+            return ctx.settings.title;
+          },
+        }),
+      }),
+      views: (view) => ({
+        days: view({
+          handler(ctx) {
+            expectTypeOf(ctx.settings.days).toBeNumber();
+            return new Response(String(ctx.settings.days), { headers: { "x-days": "true" } });
+          },
+        }),
+        empty: view({ handler: () => new Response(null, { status: 204 }) }),
+        show: view({ handler: (ctx) => ctx.settings.show }),
+        limit: view({ handler: (ctx) => ctx.settings.days }),
+        none: view({ handler: () => null }),
+      }),
+      components: { home: component.sidebar({ handler }) },
+    });
+    const { emulator, send } = await emulate(addon);
+    await emulator.sendLifecycle("INSTALLED");
+    await emulator.sendComponent();
+    const title = await send("/actions/title");
+    expect(title.headers.get("content-type")).toContain("text/plain");
+    expect(await title.text()).toBe("Hello");
+    const days = await send("/views/days", "GET");
+    expect(days.headers.get("x-days")).toBe("true");
+    expect(await days.text()).toBe("7");
+    expect((await send("/views/empty", "GET")).status).toBe(204);
+    expect(await (await send("/views/show", "GET")).json()).toBe(false);
+    expect(await (await send("/views/limit", "GET")).json()).toBe(7);
+    expect(await (await send("/views/none", "GET")).json()).toBeNull();
+  });
+
+  it("verifies the installation credential, viewer, webhook token and lifecycle identity independently", async () => {
+    const keys = await generateTestKeys();
+    const parser = new ClockifySignatureParser(base.key, keys.publicKey);
+    const payload = buildInstalledPayload();
+    const { workspaceId, addonId, addonUserId, apiUrl } = payload;
+    const claims = { workspaceId, addonId };
+    const sign = (values: object, includeExpiration = true) =>
+      signTestToken(keys.privateKey, base.key, { ...claims, ...values }, { includeExpiration });
+    const lifecycle = await sign({}, false);
+    const service = {
+      user: addonUserId,
+      backendUrl: apiUrl,
+      reportsUrl: "https://reports.api.clockify.me",
+    };
+    const authToken = await sign(service, false);
+    const hook = await sign({ delivery: "one" }, false);
+    const path = "/webhooks/new-tag";
+    const installed = {
+      ...payload,
+      authToken,
+      webhooks: [{ path, webhookType: "ADDON", authToken: hook }],
+    };
+    const calls = vi.fn(handler);
+    const decode = vi.fn(decodeWebhookPayload);
+    const addon = defineAddon({
+      ...base,
+      webhooks: [webhook({ events: "NEW_TAG", handler: calls })],
+      components: { page: component.teamTab({ accessLevel: "ADMINS", handler: calls }) },
+    });
+    const app = await addon.instantiate({ parser, parentOrigin, decodeWebhookPayload: decode });
+    const install = (body: object) =>
+      app.handle(createTestLifecycleRequest(lifecycle, body, { path: "/lifecycle/installed" }));
+    for (const override of [
+      { addonId: "other" },
+      { authToken: "invalid" },
+      { apiUrl: "https://different.example/api" },
+      { authToken: await sign({ ...service, user: "other" }) },
+      { authToken: await sign({ ...service, workspaceId: "other" }) },
+      { authToken: await sign({ ...service, reportsUrl: "https://different.example/report" }) },
+      { authToken: await sign({}) },
+    ])
+      expect((await install({ ...installed, ...override })).status).toBe(401);
+    expect(await app.stores.installations.load(workspaceId, addonId)).toBeNull();
+    expect((await install(installed)).status).toBe(204);
+    const componentRequest = (token: string) =>
+      app.handle(createTestComponentRequest(token, { path: "/components/page" }));
+    expect((await componentRequest(authToken)).status).toBe(401);
+    expect((await componentRequest(await sign(service))).status).toBe(401);
+    expect(
+      (await componentRequest(await sign({ ...service, workspaceRole: "MEMBER" }))).status,
+    ).toBe(403);
+    expect(
+      (await componentRequest(await sign({ ...service, workspaceRole: "ADMIN" }, false))).status,
+    ).toBe(401);
+    const send = (token: string, event: string) =>
+      app.handle(createTestWebhookRequest(token, event, { workspaceId, id: "1" }, { path }));
+    expect((await send(await sign({ delivery: "two" }), "NEW_TAG")).status).toBe(401);
+    expect((await send(hook, "TAG_UPDATED")).status).toBe(401);
+    expect(calls).not.toHaveBeenCalled();
+    expect(decode).not.toHaveBeenCalled();
+    expect((await send(hook, "NEW_TAG")).status).toBe(204);
+    expect(decode).toHaveBeenCalledWith("NEW_TAG", { workspaceId, id: "1" }, { workspaceId });
+    expect(
+      (await componentRequest(await sign({ ...service, workspaceRole: "ADMIN" }))).status,
+    ).toBe(204);
+    expect(calls).toHaveBeenCalledTimes(2);
+  });
+});
+
+function latch() {
+  let release!: () => void;
+  const ready = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  return { ready, release };
+}
+
+describe.each(["memory", "sqlite"] as const)("%s webhook delivery", (store) => {
+  it("decodes the signed event, coalesces only overlapping work, and releases failed attempts", async () => {
+    const entered = latch(),
+      finish = latch();
+    let calls = 0;
+    let fail = false;
+    const addon = defineAddon({
+      ...base,
+      store,
+      webhooks: {
+        entry: webhook({
+          events: "NEW_TIME_ENTRY",
+          uses: ["workspaces.get"],
+          coalesceKey: (payload, claims) => claims.workspaceId + payload.id,
+          async handler(ctx) {
+            expectTypeOf(ctx.payload).toEqualTypeOf<WebhookEventOf<"NEW_TIME_ENTRY">>();
+            expect(ctx.payload.event).toBe("NEW_TIME_ENTRY");
+            expect(ctx.payload.workspaceId).toBe(ctx.clockify.workspaceId);
+            expect(ctx.db?.dialect).toBe(store === "memory" ? undefined : "sqlite");
+            expect((await ctx.clockify.workspaces.get()).id).toBe(ctx.workspaceId);
+            calls++;
+            if (fail) throw new Error("Retry this pass");
+            if (calls === 1) {
+              entered.release();
+              await finish.ready;
+            }
+          },
+        }),
+      },
+    });
+    const { emulator, ids } = await emulate(addon, {
+      db: store === "sqlite" ? sqlite() : undefined,
+    });
+    await emulator.sendLifecycle("INSTALLED");
+    const body = entry(ids.workspaceId);
+    const deliver = (payload: object = body) => emulator.sendWebhook("NEW_TIME_ENTRY", payload);
+    expect((await deliver({ workspaceId: ids.workspaceId })).status).toBe(400);
+    expect((await deliver({ ...body, workspaceId: "other" })).status).toBe(401);
+    expect((await deliver({ ...body, event: "TIME_ENTRY_UPDATED" })).status).toBe(401);
+    expect(calls).toBe(0);
+    const first = deliver();
+    await entered.ready;
+    const overlapping = await Promise.all([deliver(), deliver(), deliver()]);
+    expect(overlapping.map((r) => r.status)).toEqual([202, 202, 202]);
+    expect(calls).toBe(1);
+    finish.release();
+    expect((await first).status).toBe(204);
+    expect(calls).toBe(2);
+    expect((await deliver()).status).toBe(204);
+    expect(calls).toBe(3);
+    fail = true;
+    expect((await deliver()).status).toBe(500);
+    fail = false;
+    expect((await deliver()).status).toBe(204);
+    expect(calls).toBe(5);
+  });
+
+  it("derives stable keys from assignment, rate and balance events and releases expired leases", async () => {
+    let now = 10;
+    const seen: string[] = [];
+    const addon = defineAddon({
+      ...base,
+      store,
+      webhooks: [
+        webhook({
+          events: ["ASSIGNMENT_UPDATED", "COST_RATE_UPDATED", "BALANCE_UPDATED"],
+          handler({ event }) {
+            seen.push(event);
+            if (seen.length === 1) now += 101;
+          },
+        }),
+      ],
+    });
+    const { app, emulator, ids } = await emulate(addon, {
+      db: store === "sqlite" ? sqlite() : undefined,
+      now: () => now,
+      webhookLeaseMs: 100,
+    });
+    await emulator.sendLifecycle("INSTALLED");
+    const { workspaceId, addonId } = ids;
+    const member = { workspaceId, userId: "person" };
+    const assignment = () =>
+      emulator.sendWebhook("ASSIGNMENT_UPDATED", {
+        ...member,
+        projectId: "p",
+        assignmentId: "slot",
+      });
+    expect((await assignment()).status).toBe(503);
+    expect((await assignment()).status).toBe(204);
+    expect(
+      (
+        await emulator.sendWebhook("BALANCE_UPDATED", {
+          ...member,
+          value: "10",
+          note: "ok",
+          updatedBy: "user",
+        })
+      ).status,
+    ).toBe(204);
+    expect(
+      (
+        await emulator.sendWebhook("COST_RATE_UPDATED", {
+          workspaceId,
+          rateChangeSource: "project",
+          currency: { id: "dollar", code: "USD" },
+          amount: 12,
+          since: "today",
+          modifiedEntity: {
+            userId: "person",
+            hourlyRate: { amount: 5 },
+            costRate: { amount: 12 },
+            targetId: "target",
+            membershipType: "type",
+            membershipStatus: "active",
+          },
+        })
+      ).status,
+    ).toBe(204);
+    expect(seen).toEqual([
+      "ASSIGNMENT_UPDATED",
+      "ASSIGNMENT_UPDATED",
+      "BALANCE_UPDATED",
+      "COST_RATE_UPDATED",
+    ]);
+    const lease = { ...ids, key: "pending", owner: "owner", leaseMs: 100 };
+    expect(await app.stores.reconcileLeases.startReconcile(lease)).toBe("acquired");
+    await app.stores.reconcileLeases.clearForInstallation(workspaceId, addonId);
+    expect(await app.stores.reconcileLeases.finishReconcile(lease)).toBe("lost");
+    await emulator.sendLifecycle("DELETED");
+    expect(await app.stores.reconcileLeases.startReconcile(lease)).toBe("missing-installation");
+    expect(
+      await app.stores.settings.save({ ...ids, expectedRevision: 0, values: {} }),
+    ).toMatchObject({ ok: false, reason: "missing-installation" });
+  });
+
+  it("shares an explicit event path, releases 5xx responses and scopes once-only work to an installation", async () => {
+    let attempts = 0;
+    const entered = latch(),
+      release = latch();
+    const addon = defineAddon({
+      ...base,
+      store,
+      webhooks: [
+        webhook({
+          path: "/hooks/entry",
+          events: ["NEW_TIME_ENTRY", "TIMER_STOPPED"],
+          mode: "once",
+          key: (payload, claims) => payload.id && claims.workspaceId + payload.id,
+          async handler(ctx) {
+            expectTypeOf(ctx.payload).toEqualTypeOf<
+              WebhookEventOf<"NEW_TIME_ENTRY" | "TIMER_STOPPED">
+            >();
+            attempts++;
+            if (attempts === 1) return { status: 503 };
+            if (attempts === 2) {
+              entered.release();
+              await release.ready;
+            }
+            return { status: 200 };
+          },
+        }),
+      ],
+    });
+    const { emulator, ids } = await emulate(addon, {
+      db: store === "sqlite" ? sqlite() : undefined,
+    });
+    await emulator.sendLifecycle("INSTALLED");
+    const send = (id = "same", name = "NEW_TIME_ENTRY") =>
+      emulator.sendWebhook(name, { ...entry(ids.workspaceId), id });
+    expect((await send("")).status).toBe(400);
+    expect((await send()).status).toBe(503);
+    const accepted = send();
+    await entered.ready;
+    expect((await send()).status).toBe(202);
+    release.release();
+    expect((await accepted).status).toBe(200);
+    expect((await send()).status).toBe(204);
+    expect(attempts).toBe(2);
+    expect((await send("same", "TIMER_STOPPED")).status).toBe(200);
+    expect((await send("new")).status).toBe(200);
+    expect(attempts).toBe(4);
+    expect((await emulator.sendLifecycle("DELETED")).status).toBe(204);
+    await emulator.sendLifecycle("INSTALLED");
+    expect((await send()).status).toBe(200);
+    expect(attempts).toBe(5);
+  });
+
+  it("persists settings changes while preserving defaults and honors lifecycle status", async () => {
+    const values: Values[] = [];
+    const addon = defineAddon({
+      ...base,
+      store,
+      settings,
+      onInstalled: (ctx) => {
+        values.push(ctx.settings);
+      },
+      onSettingsUpdated: (ctx) => {
+        values.push(ctx.settings);
+      },
+      webhooks: [
+        webhook({
+          events: "EXPENSE_UPDATED",
+          handler: (ctx) => {
+            expectTypeOf(ctx.payload.expenseId).toBeString();
+          },
+        }),
+      ],
+    });
+    const { emulator, ids, app } = await emulate(addon, {
+      db: store === "sqlite" ? sqlite() : undefined,
+    });
+    const update = () =>
+      emulator.sendLifecycle("SETTINGS_UPDATED", {
+        settings: [{ id: "title", name: "Title", value: "Changed" }],
+      });
+    expect((await update()).status).toBe(401);
+    expect((await emulator.sendLifecycle("STATUS_CHANGED", { status: "ACTIVE" })).status).toBe(401);
+    await emulator.sendLifecycle("INSTALLED");
+    expect((await update()).status).toBe(204);
+    expect((await app.stores.settings.save({ ...ids, expectedRevision: 1, values: {} })).ok).toBe(
+      false,
+    );
+    expect(values).toEqual([defaults, { ...defaults, title: "Changed" }]);
+    expect(
+      (
+        await emulator.sendWebhook("EXPENSE_UPDATED", {
+          workspaceId: ids.workspaceId,
+          userId: "u",
+          projectId: "p",
+          categoryId: "c",
+          expenseId: "e",
+        })
+      ).status,
+    ).toBe(204);
+    await emulator.sendLifecycle("STATUS_CHANGED", { status: "INACTIVE" });
+    expect(await app.stores.installations.getStatus(ids.workspaceId, ids.addonId)).toBe("INACTIVE");
+    await emulator.sendLifecycle("DELETED");
+    expect(await app.stores.settings.load(ids.workspaceId, ids.addonId)).toBeNull();
+  });
+});
+
+describe("durable jobs", () => {
+  it("refuses memory storage, incompatible stores, and migrations without a database", async () => {
+    const jobs = { sync: preset({ id: "sync", run: () => true }) };
+    await expect(defineAddon({ ...base, store: "memory", jobs }).compile()).rejects.toThrow(
+      "Jobs require SQL storage",
+    );
+    await expect(defineAddon({ ...base, jobs }).instantiate({ store: "memory" })).rejects.toThrow(
+      "Jobs require SQL storage",
+    );
+    await expect(
+      defineAddon({ ...base, store: "d1" }).instantiate({ db: sqlite() }),
+    ).rejects.toThrow(/match the database/);
+    await expect(defineAddon({ ...base, store: "postgres" }).instantiate()).rejects.toThrow(
+      /postgres database/,
+    );
+    await expect(
+      defineAddon({
+        ...base,
+        migrations: [{ version: 1, statements: ["SELECT 1"] }],
+      }).instantiate(),
+    ).rejects.toThrow(/SQL storage/);
+    await expect(defineAddon(base).instantiate({ webhookLeaseMs: 0 })).rejects.toThrow(/positive/);
+  });
+
+  it("initializes a supplied store collection and keeps its custom implementations", async () => {
+    const stores = createClockifyStores(sqlite());
+    const save = vi.spyOn(stores.installations, "save");
+    const { emulator, app } = await emulate(defineAddon(base), { stores });
+    expect(app.stores).toBe(stores);
+    expect((await emulator.sendLifecycle("INSTALLED")).status).toBe(204);
+    expect(save).toHaveBeenCalledOnce();
+  });
+
+  it("leaves no idle subject on refused admission, so the next workspace job can start", async () => {
+    const resume = latch();
+    let jobs!: AddonJobs;
+    const addon = defineAddon({
+      ...base,
+      jobs: {
+        blocking: job({ run: () => resume.ready }),
+        publish: job({ concurrency: "one-per-workspace", run: () => true }),
+      },
+      onInstalled(ctx) {
+        jobs = ctx.jobs;
+      },
+    });
+    const { emulator, app } = await emulate(addon, {
+      db: sqlite(),
+      jobOptions: { maxConcurrentJobs: 1 },
+    });
+    await emulator.sendLifecycle("INSTALLED");
+    const first = await jobs.start("blocking");
+    if (first.status !== "started") throw new Error(first.reason);
+    try {
+      expect(await jobs.start("publish", { subjectId: "unavailable" })).toMatchObject({
+        reason: "too-many-jobs",
+      });
+      expect(await jobs.status("unavailable")).toBeUndefined();
+    } finally {
+      resume.release();
+      await first.completion;
+    }
+    expect(
+      await jobs.start("publish", { subjectId: "conflict", expectedRevision: 10 }),
+    ).toMatchObject({ reason: "conflict" });
+    expect(await jobs.status("conflict")).toBeUndefined();
+    const next = await jobs.start("publish");
+    if (next.status !== "started") throw new Error(next.reason);
+    expect(await next.completion).toMatchObject({ status: "succeeded" });
+    await app.shutdown();
+    expect(await jobs.start("publish", { subjectId: "stopped" })).toMatchObject({
+      reason: "shutting-down",
+    });
+    expect(await jobs.status("stopped")).toBeUndefined();
+  });
+
+  it("binds a job's own scopes, enforces concurrency and checks its fence before each external write", async () => {
+    const entered = latch(),
+      resume = latch();
+    let jobs!: AddonJobs;
+    const addon = defineAddon({
+      ...base,
+      settings,
+      onInstalled(ctx) {
+        jobs = ctx.jobs;
+      },
+      jobs: (job) => ({
+        publish: job({
+          id: "publish",
+          uses: ["tags.create"],
+          concurrency: "one-per-workspace",
+          async run(ctx) {
+            expectTypeOf(ctx.settings).toEqualTypeOf<Values>();
+            expectTypeOf(ctx.clockify).not.toHaveProperty("workspaces");
+            expect(ctx.settings.days).toBe(7);
+            if (ctx.subjectId === "first") {
+              entered.release();
+              await resume.ready;
+            } else {
+              await ctx.db.run(sql("DELETE FROM clockify_job_leases WHERE owner = ?", [ctx.owner]));
+            }
+            await ctx.clockify.tags.create({ name: "published" });
+            return ctx.data;
+          },
+        }),
+        refresh: job({ run: () => true }),
+      }),
+    });
+    const db = sqlite();
+    const { emulator, app } = await emulate(addon, { db });
+    expect(app.manifest.scopes).toEqual(["TAG_WRITE"]);
+    await emulator.sendLifecycle("INSTALLED");
+    expect(await jobs.status("absent")).toBeUndefined();
+    expect(await jobs.start("absent")).toMatchObject({ reason: "invalid-kind" });
+    const first = await jobs.start("publish", { subjectId: "first", data: { work: 1 } });
+    if (first.status !== "started") throw new Error(first.reason);
+    await entered.ready;
+    expect(await jobs.status("first")).toMatchObject({ state: "running", status: "running" });
+    expect(await jobs.start("publish", { subjectId: "second" })).toMatchObject({
+      reason: "open-subject-exists",
+    });
+    expect(await jobs.start("refresh", { subjectId: "first" })).toMatchObject({
+      reason: "conflict",
+    });
+    expect(await jobs.start("publish", { kind: "refresh" })).toMatchObject({
+      reason: "invalid-kind",
+    });
+    resume.release();
+    expect(await first.completion).toMatchObject({ status: "succeeded", result: { work: 1 } });
+    expect(await jobs.status("first")).toMatchObject({
+      state: "succeeded",
+      revision: 2,
+      id: "first",
+    });
+    const second = await jobs.start("publish", { subjectId: "second" });
+    if (second.status !== "started") throw new Error(second.reason);
+    expect(await second.completion).toMatchObject({ status: "interrupted", reason: "lost-lease" });
+    expect((await jobs.status("second"))?.state).toBe("interrupted");
+    expect(emulator.requests.filter((row) => row.action === "tags.create")).toHaveLength(1);
+    await emulator.sendLifecycle("DELETED");
+    expect(await jobs.status("first")).toBeUndefined();
+    expect(await jobs.start("refresh")).toMatchObject({ reason: "installation-removed" });
+  });
+
+  it("keeps identically named stages independent across custom workflows", async () => {
+    const states = defineJobStates({
+      states: ["planned", "working", "published", "blocked"],
+      initial: "planned",
+      open: ["planned", "working"],
+      moves: {
+        planned: ["working"],
+        working: ["published", "blocked"],
+        published: [],
+        blocked: ["working"],
+      },
+      kinds: {
+        run: {
+          from: ["planned", "blocked"],
+          running: "working",
+          succeeded: "published",
+          failed: "blocked",
+          interrupted: "blocked",
+        },
+      },
+    });
+    const run = vi.fn(() => true);
+    let jobs!: AddonJobs;
+    const addon = defineAddon({
+      ...base,
+      jobs: {
+        early: job({ states, kind: "run", concurrency: "one-per-workspace", run }),
+        late: job({ states, kind: "run", run }),
+        nightly: preset({ id: "nightly", run }),
+      },
+      onInstalled(ctx) {
+        jobs = ctx.jobs;
+      },
+    });
+    const { emulator } = await emulate(addon, { db: sqlite() });
+    await emulator.sendLifecycle("INSTALLED");
+    for (const name of ["early", "late", "nightly"]) {
+      const admitted = await jobs.start(name, { subjectId: name, kind: "run" });
+      if (admitted.status !== "started") throw new Error(admitted.reason);
+      expect((await admitted.completion).status).toBe("succeeded");
+      expect(await jobs.status(name)).toMatchObject({
+        kind: "run",
+        state: name === "nightly" ? "succeeded" : "published",
+      });
+    }
+    expect(await jobs.start("late", { subjectId: "early" })).toMatchObject({ reason: "conflict" });
+    expect(run).toHaveBeenCalledTimes(3);
+  });
+
+  it("combines the existing job preset, a multi-stage state machine and an application-provided run callback", async () => {
+    const states = defineJobStates({
+      ...STANDARD_JOB_STATES,
+      kinds: {
+        prepare: STANDARD_JOB_STATES.kinds.run,
+        review: { ...STANDARD_JOB_STATES.kinds.run, from: ["succeeded"] },
+      },
+    });
+    const steps: string[] = [];
+    let jobs!: AddonJobs;
+    const addon = defineAddon({
+      ...base,
+      jobs: {
+        standard: preset({
+          id: "standard",
+          concurrency: "one-per-workspace",
+          run: (ctx) => ctx.fence(),
+        }),
+        workflow: job({
+          states,
+          kind: "prepare",
+          run: (ctx) => {
+            steps.push(ctx.kind);
+          },
+        }),
+        custom: STANDARD_JOB_STATES,
+      },
+      onInstalled(ctx) {
+        jobs = ctx.jobs;
+      },
+    });
+    const { emulator } = await emulate(addon, { db: sqlite() });
+    await emulator.sendLifecycle("INSTALLED");
+    const completed = async (name: string, options?: Parameters<AddonJobs["start"]>[1]) => {
+      const result = await jobs.start(name, options);
+      if (result.status !== "started") throw new Error(result.reason);
+      expect(await result.completion).toMatchObject({ status: "succeeded" });
+      return result.subjectId;
+    };
+    await completed("standard");
+    const subjectId = await completed("workflow");
+    expect(
+      await jobs.start("workflow", { kind: "review", subjectId, expectedRevision: 1 }),
+    ).toMatchObject({ reason: "conflict" });
+    await completed("workflow", { kind: "review", subjectId, expectedRevision: 2 });
+    expect((await jobs.status(subjectId))?.revision).toBe(4);
+    await completed("custom", {
+      run: (ctx) => {
+        steps.push(ctx.kind);
+      },
+    });
+    expect(steps).toEqual(["prepare", "review", "run"]);
+  });
+});

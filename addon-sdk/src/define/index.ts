@@ -1,0 +1,117 @@
+import type { AddonScopeOperation } from "@apet97/clockify115-sdk/addon-scopes";
+import { buildPlan, type AddonPlan, type CompileOptions } from "./compile";
+import type { RuntimeEnv } from "./context";
+import {
+  resolveDefinition,
+  type AddonDefinition,
+  type AuthorInput,
+  type Definition,
+} from "./definition";
+import { instantiate, type AddonInstance } from "./instance";
+import type { Allowed, UnverifiedOperation } from "./policy";
+
+export { AddonDefinitionError } from "./common";
+export type { AddonPlan, CompileOptions } from "./compile";
+export type { RuntimeEnv } from "./context";
+export type { AddonDefinition, DeletedContext, LifecycleContext, Store } from "./definition";
+export {
+  component,
+  webhook,
+  action,
+  view,
+  hostedSettings,
+  type ComponentContext,
+  type HandlerContext,
+  type HandlerResult,
+  type WebhookContext,
+} from "./handlers";
+export type { AddonInstance } from "./instance";
+export { job, type AddonJobContext, type AddonJobs, type StartOptions } from "./jobs";
+export type { Uses, UnverifiedOperation } from "./policy";
+export {
+  managedSettings,
+  checkbox,
+  dropdown,
+  dropdownMultiple,
+  text,
+  number,
+  link,
+  userDropdown,
+  userDropdownMultiple,
+  tab,
+  group,
+  header,
+  type ManagedSettings,
+  type SettingsValues,
+} from "./settings";
+export type { AddonStores } from "./storage";
+
+type SyncOptions = CompileOptions & { readonly operations: readonly AddonScopeOperation[] };
+type LazyOptions = CompileOptions & { readonly operations?: undefined };
+
+export interface CompiledAddon {
+  readonly definition: Definition;
+  /** Supplying the operation catalog makes compilation synchronous. No database is opened. */
+  compile(options: SyncOptions): AddonPlan;
+  compile(options?: LazyOptions): Promise<AddonPlan>;
+  compile(options: CompileOptions): AddonPlan | Promise<AddonPlan>;
+  /** Create a fresh router and initialize storage, migrations and job recovery. */
+  instantiate(env?: RuntimeEnv): Promise<AddonInstance>;
+  /** Reuse startup for the same options object and select it for calls without options. */
+  ready(options?: RuntimeEnv): Promise<AddonInstance>;
+  /** Dispatch on the selected instance or bind a handler to an explicit environment. */
+  fetchHandler(request: Request): Promise<Response>;
+  fetchHandler(options?: RuntimeEnv): (request: Request) => Promise<Response>;
+}
+
+/**
+ * Compile one immutable definition for either runtime. Maps supply route IDs.
+ * Use a builder callback such as `components: component => ({ ... })` to infer managed
+ * settings in nested handlers. Lifecycle callbacks infer settings directly.
+ */
+export function defineAddon<
+  const T extends AddonDefinition["settings"] = undefined,
+  const A extends UnverifiedOperation = never,
+  const I extends Allowed<NoInfer<A>> = never,
+  const C extends Allowed<NoInfer<A>> = never,
+  const M extends Allowed<NoInfer<A>> = never,
+>(input: AuthorInput<T, A, I, C, M>): CompiledAddon {
+  const definition = resolveDefinition(input as AddonDefinition);
+  function compile(options: SyncOptions): AddonPlan;
+  function compile(options?: LazyOptions): Promise<AddonPlan>;
+  function compile(options: CompileOptions): AddonPlan | Promise<AddonPlan>;
+  function compile(options: CompileOptions = {}) {
+    if (options.operations) return buildPlan(definition, options);
+    return Promise.resolve().then(() => buildPlan(definition, options));
+  }
+  const instances = new WeakMap<RuntimeEnv, Promise<AddonInstance>>();
+  let current: RuntimeEnv = {};
+  function getInstance(env: RuntimeEnv) {
+    let pending = instances.get(env);
+    if (!pending) {
+      pending = instantiate(definition, env).catch((error: unknown) => {
+        instances.delete(env);
+        throw error;
+      });
+      instances.set(env, pending);
+    }
+    return pending;
+  }
+  function ready(env = current) {
+    current = env;
+    return getInstance(env);
+  }
+  function fetchHandler(request: Request): Promise<Response>;
+  function fetchHandler(options?: RuntimeEnv): (request: Request) => Promise<Response>;
+  function fetchHandler(input?: Request | RuntimeEnv) {
+    if (input instanceof Request) return ready().then((app) => app.fetchHandler(input));
+    return async (request: Request) => (await getInstance(input ?? current)).fetchHandler(request);
+  }
+  return Object.freeze({
+    definition,
+    compile,
+    ready,
+    fetchHandler,
+    instantiate: (env: RuntimeEnv = {}) => instantiate(definition, env),
+  });
+}

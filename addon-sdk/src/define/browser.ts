@@ -1,0 +1,51 @@
+import { verifyClockifyToken } from "../clockify/clockify-request-verifiers";
+import {
+  ClockifyHeaders,
+  ClockifyQueryParams,
+  isClockifyAdminRole,
+} from "../clockify/clockify-request-wire";
+import type { AddonRequest } from "../shared/request";
+import { response, type Services } from "./context";
+import type { Router } from "./lifecycle";
+
+function headers(request: AddonRequest, name: string) {
+  return Object.entries(request.headers)
+    .filter(([key]) => key.toLowerCase() === name.toLowerCase())
+    .flatMap(([, value]) => value ?? []);
+}
+
+async function viewer(request: AddonRequest, subroute: boolean, { env }: Services) {
+  const tokens = request.query?.getAll(ClockifyQueryParams.AUTH_TOKEN) ?? [];
+  if (subroute) {
+    tokens.push(...headers(request, ClockifyHeaders.ADDON_TOKEN));
+    if (!tokens.length) return env.verifySession?.(request);
+  }
+  return tokens.length === 1 ? tokens[0] : undefined;
+}
+
+export function registerPages(router: Router, services: Services) {
+  const { plan, context, publicOrigin, verification, verifyOrigins, stores } = services;
+  for (const { method, path, admin, subroute, spec } of plan.pages) {
+    router.registerHandler(path, method, async (request) => {
+      if (subroute) {
+        const origins = headers(request, "origin");
+        if (origins.length !== 1 || origins[0] !== publicOrigin) return { status: 403 };
+      }
+      const token = await viewer(request, subroute, services);
+      if (!token) return { status: 401 };
+      const result = await verifyClockifyToken(verification.parser, token, {
+        ...verification,
+        requireExpiration: true,
+      });
+      if (!result.ok || !verifyOrigins(result.claims)) return { status: 401 };
+      const { workspaceId, addonId, user, workspaceRole } = result.claims;
+      if (!workspaceId || !addonId || !user?.trim() || !workspaceRole?.trim())
+        return { status: 401 };
+      if (admin && !isClockifyAdminRole(workspaceRole)) return { status: 403 };
+      if ((await stores.installations.getStatus(workspaceId, addonId)) !== "ACTIVE")
+        return { status: 403 };
+      const ctx = await context(request, { ...result.claims, workspaceId, addonId }, spec, token);
+      return response(spec.handler({ ...ctx, userId: user, body: request.body }));
+    });
+  }
+}

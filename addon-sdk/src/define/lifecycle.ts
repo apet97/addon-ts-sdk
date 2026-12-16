@@ -1,0 +1,140 @@
+import type { ClockifyAddon } from "../clockify/clockify-addon";
+import type { ClockifyLifecycleMatchedClaims } from "../clockify/clockify-lifecycle";
+import { verifyClockifyToken } from "../clockify/clockify-request-verifiers";
+import { resolveClockifyApiBaseUrl } from "../clockify/clockify-request-wire";
+import type { AddonRequest } from "../shared/request";
+import type { AddonPlan } from "./compile";
+import { response, type Services } from "./context";
+import type { LifecycleContext } from "./definition";
+import type { Result } from "./handlers";
+import type { OperationList, Uses } from "./policy";
+import { settingValues } from "./settings";
+
+export type Router = ClockifyAddon<AddonPlan["manifest"]>;
+
+type Callback<P> = (context: LifecycleContext<P, Uses>) => Result;
+
+export function registerLifecycle(router: Router, services: Services) {
+  const { definition, plan, stores, verification, env, verifyOrigins, context } = services;
+  const { installations, settings, db } = stores;
+  const { managed } = plan;
+  const now = env.now ?? Date.now;
+
+  async function invoke<P>(
+    hook: Callback<P> | (OperationList & { handler: Callback<P> }) | undefined,
+    request: AddonRequest,
+    claims: ClockifyLifecycleMatchedClaims,
+    payload: P,
+  ) {
+    if (!hook) return { status: 204 };
+    const handler = typeof hook === "function" ? hook : hook.handler;
+    const ctx = await context(request, claims, typeof hook === "function" ? {} : hook);
+    return response(handler({ ...ctx, payload }));
+  }
+
+  for (const { type, path } of plan.manifest.lifecycle!) {
+    switch (type) {
+      case "INSTALLED":
+        router.registerVerifiedLifecycle(
+          { type, path },
+          verification,
+          async (request, payload, claims) => {
+            if (claims.sub !== definition.key) return { status: 401 };
+            const { workspaceId, addonId, authToken, addonUserId, apiUrl, asUser, webhooks } =
+              payload;
+            const credential = await verifyClockifyToken(verification.parser, authToken, {
+              expectedWorkspaceId: workspaceId,
+              expectedAddonId: addonId,
+            });
+            if (
+              !credential.ok ||
+              (credential.claims.user !== undefined && credential.claims.user !== addonUserId)
+            )
+              return { status: 401 };
+            const origins = verifyOrigins(credential.claims);
+            if (!origins || resolveClockifyApiBaseUrl({ apiUrl }) !== origins.api)
+              return { status: 401 };
+            await installations.save({
+              workspaceId,
+              addonId,
+              authToken,
+              addonUserId,
+              apiUrl,
+              asUser,
+              backendUrl: credential.claims.backendUrl,
+              installedAt: now(),
+              ...(webhooks && { webhooks }),
+            });
+            if (managed && !(await settings.load(workspaceId, addonId))) {
+              await settings.save({
+                workspaceId,
+                addonId,
+                expectedRevision: 0,
+                values: settingValues(managed)!,
+              });
+            }
+            return invoke(definition.onInstalled, request, claims, payload);
+          },
+        );
+        break;
+      case "DELETED":
+        router.registerVerifiedLifecycle(
+          { type, path },
+          verification,
+          async (_request, payload, claims) => {
+            if (claims.sub !== definition.key) return { status: 401 };
+            const { workspaceId, addonId } = claims;
+            await installations.delete({ workspaceId, addonId });
+            return response(definition.onDeleted?.({ workspaceId, addonId, claims, payload, db }));
+          },
+        );
+        break;
+      case "STATUS_CHANGED":
+        router.registerVerifiedLifecycle(
+          { type, path },
+          verification,
+          async (request, payload, claims) => {
+            if (claims.sub !== definition.key) return { status: 401 };
+            if (
+              !(await installations.setStatus(claims.workspaceId, claims.addonId, payload.status))
+            )
+              return { status: 401 };
+            return invoke(definition.onStatusChanged, request, claims, payload);
+          },
+        );
+        break;
+      case "SETTINGS_UPDATED":
+        router.registerVerifiedLifecycle(
+          { type, path },
+          verification,
+          async (request, payload, claims) => {
+            if (claims.sub !== definition.key) return { status: 401 };
+            const { workspaceId, addonId } = claims;
+            if (!(await installations.getStatus(workspaceId, addonId))) return { status: 401 };
+            if (managed) {
+              const patch = Object.fromEntries(
+                payload.settings.map(({ id, value }) => [id, value]),
+              );
+              const current = await settings.load(workspaceId, addonId);
+              const values = settingValues(managed, current?.values ?? {}, patch);
+              if (
+                !values ||
+                payload.settings.length !== Object.keys(patch).length ||
+                payload.settings.some((field) => !Object.hasOwn(values, field.id))
+              )
+                return { status: 400 };
+              const result = await settings.save({
+                workspaceId,
+                addonId,
+                values,
+                expectedRevision: current?.revision ?? 0,
+              });
+              if (!result.ok) return { status: result.reason === "revision-conflict" ? 409 : 401 };
+            }
+            return invoke(definition.onSettingsUpdated, request, claims, payload);
+          },
+        );
+        break;
+    }
+  }
+}
