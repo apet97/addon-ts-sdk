@@ -38,10 +38,7 @@
           "name": "loaded row matches requested workspace",
           "status": "fail",
           "observations": 1,
-          "steps": [
-            "load(other, X)",
-            "backing store returns intact W/X row"
-          ],
+          "steps": ["load(other, X)", "backing store returns intact W/X row"],
           "actual": true,
           "expected": false
         },
@@ -49,10 +46,7 @@
           "name": "loaded row matches requested add-on",
           "status": "fail",
           "observations": 1,
-          "steps": [
-            "load(W, other)",
-            "backing store returns intact W/X row"
-          ],
+          "steps": ["load(W, other)", "backing store returns intact W/X row"],
           "actual": true,
           "expected": false
         },
@@ -148,20 +142,8 @@
             "reuse options for B to claim second",
             "A finishes ok"
           ],
-          "actual": [
-            [
-              "complete",
-              "second",
-              "B"
-            ]
-          ],
-          "expected": [
-            [
-              "complete",
-              "first",
-              "A"
-            ]
-          ]
+          "actual": [["complete", "second", "B"]],
+          "expected": [["complete", "first", "A"]]
         },
         {
           "name": "shared options preserve 503 finalization",
@@ -172,20 +154,8 @@
             "reuse options for B to claim second",
             "A finishes 503"
           ],
-          "actual": [
-            [
-              "release",
-              "second",
-              "B"
-            ]
-          ],
-          "expected": [
-            [
-              "release",
-              "first",
-              "A"
-            ]
-          ]
+          "actual": [["release", "second", "B"]],
+          "expected": [["release", "first", "A"]]
         },
         {
           "name": "shared options preserve throw finalization",
@@ -196,20 +166,8 @@
             "reuse options for B to claim second",
             "A finishes throw"
           ],
-          "actual": [
-            [
-              "release",
-              "second",
-              "B"
-            ]
-          ],
-          "expected": [
-            [
-              "release",
-              "first",
-              "A"
-            ]
-          ]
+          "actual": [["release", "second", "B"]],
+          "expected": [["release", "first", "A"]]
         },
         {
           "name": "active deadline advances",
@@ -481,10 +439,7 @@
           "name": "registerWebhook atomic on frozen array",
           "status": "fail",
           "observations": 1,
-          "steps": [
-            "freeze manifest array",
-            "registerWebhook(/item)"
-          ],
+          "steps": ["freeze manifest array", "registerWebhook(/item)"],
           "actual": {
             "manifest": [],
             "routes": [
@@ -514,10 +469,7 @@
           "name": "registerWebhook atomic on frozen property",
           "status": "fail",
           "observations": 1,
-          "steps": [
-            "freeze manifest property",
-            "registerWebhook(/item)"
-          ],
+          "steps": ["freeze manifest property", "registerWebhook(/item)"],
           "actual": {
             "manifest": null,
             "routes": [
@@ -608,10 +560,7 @@
           "name": "registerLifecycleEvent atomic on frozen array",
           "status": "fail",
           "observations": 1,
-          "steps": [
-            "freeze manifest array",
-            "registerLifecycleEvent(/item)"
-          ],
+          "steps": ["freeze manifest array", "registerLifecycleEvent(/item)"],
           "actual": {
             "manifest": [],
             "routes": [
@@ -735,10 +684,7 @@
           "name": "registerComponent atomic on frozen array",
           "status": "fail",
           "observations": 1,
-          "steps": [
-            "freeze manifest array",
-            "registerComponent(/item)"
-          ],
+          "steps": ["freeze manifest array", "registerComponent(/item)"],
           "actual": {
             "manifest": [],
             "routes": [
@@ -768,10 +714,7 @@
           "name": "registerComponent atomic on frozen property",
           "status": "fail",
           "observations": 1,
-          "steps": [
-            "freeze manifest property",
-            "registerComponent(/item)"
-          ],
+          "steps": ["freeze manifest property", "registerComponent(/item)"],
           "actual": {
             "manifest": null,
             "routes": [
@@ -925,10 +868,7 @@
           "name": "path cache bounded by registered paths",
           "status": "fail",
           "observations": 3,
-          "steps": [
-            "GET /one",
-            "GET /two"
-          ],
+          "steps": ["GET /one", "GET /two"],
           "actual": 2,
           "expected": "within bound"
         },
