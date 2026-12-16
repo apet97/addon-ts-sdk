@@ -65,7 +65,9 @@ Each pass must read the latest entity state. The SDK uses the first payload for 
 If work is still pending, it releases the lease and returns 503. A delivery that overlaps a live
 owner gets 202. If SQL takes until the owner’s deadline, the store throws
 `WebhookLeaseExpiredError` and the reconciliation route returns 503 for redelivery.
-Use `once` with a stable delivery key to retain successful completion for the configured interval.
+For reconciliation, choose either `coalesceKey` or `key`, or omit both to use the entity key.
+Use `once` with a stable `key` to retain successful completion for the configured interval.
+A `once` webhook rejects `coalesceKey`.
 Throws, 429 and 5xx responses release that lease. See the [delivery guide](https://github.com/apet97/addon-ts-sdk/blob/main/docs/guides/webhooks-and-idempotency.md).
 
 Builder callbacks and inline descriptors both infer the declared settings and the operations of
@@ -249,6 +251,9 @@ policy for an installation. `one-per-job` gives each named job one slot across a
 in that installation. `parallel` has no open-slot restriction. An open terminal or repair state
 requires an open running state when the table limits open subjects.
 
+When supplying both `concurrency` and a state table with an explicit `oneOpenPerWorkspace`,
+use matching limits. `parallel` matches `false`, `one-per-workspace` matches `true` and
+`one-per-job` matches `{ job: name }` for that job. Omit `concurrency` for per-stage limits.
 For a list such as `oneOpenPerWorkspace: ["save"]`, each listed stage has its own slot. The
 subject and receipt take the kind of the stage being entered. A transition from `fetch` to
 `save` reserves the save slot until the subject leaves the open states for that stage.

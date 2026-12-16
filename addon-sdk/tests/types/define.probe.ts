@@ -1,5 +1,6 @@
 import { expectTypeOf } from "vitest";
 import type { WebhookEventOf } from "@apet97/clockify115-sdk/webhook-events";
+import { job as presetJob, STANDARD_JOB_STATES } from "../../src/jobs";
 import { callAction, mountClockifyComponent } from "../../src/ui/component";
 import type { BridgeWorkspace } from "../../src/clockify115";
 import {
@@ -279,6 +280,48 @@ component.activityTab({ height: 5, handler });
 defineAddon({ ...base, components: { invalid: { type: "sidebar", height: 1, handler } } });
 // @ts-expect-error A once handler must supply a business key.
 webhook({ events: "NEW_TAG", mode: "once", handler });
+const hook = { events: "NEW_TAG", handler } as const;
+const key = () => "tag";
+webhook({ ...hook, mode: "once", key });
+webhook({ ...hook, mode: "reconcile", key });
+webhook({ ...hook, coalesceKey: key });
+// @ts-expect-error A once webhook cannot coalesce deliveries.
+webhook({ ...hook, mode: "once", key, coalesceKey: key });
+// @ts-expect-error Reconciliation can use only one key selector.
+webhook({ ...hook, mode: "reconcile", key, coalesceKey: key });
+// @ts-expect-error Reconcile is the default even without an explicit mode.
+webhook({ ...hook, key, coalesceKey: key });
+// @ts-expect-error Inline definitions follow the same once policy.
+defineAddon({ ...base, webhooks: [{ ...hook, mode: "once", key, coalesceKey: key }] });
+
+const workspace = { ...STANDARD_JOB_STATES, oneOpenPerWorkspace: true } as const;
+const parallel = { ...STANDARD_JOB_STATES, oneOpenPerWorkspace: false } as const;
+const named = { ...STANDARD_JOB_STATES, oneOpenPerWorkspace: { job: "sync" } } as const;
+const stages = { ...STANDARD_JOB_STATES, oneOpenPerWorkspace: ["run"] } as const;
+const run = handler;
+job({ states: workspace, concurrency: "one-per-workspace", run });
+job({ states: parallel, concurrency: "parallel", run });
+job({ states: named, concurrency: "one-per-job", run });
+job({ states: stages, run });
+job({ states: STANDARD_JOB_STATES, concurrency: "one-per-job", run });
+// @ts-expect-error A workspace slot conflicts with parallel admission.
+job({ states: workspace, concurrency: "parallel", run });
+// @ts-expect-error An unrestricted table cannot require a workspace slot.
+job({ states: parallel, concurrency: "one-per-workspace", run });
+// @ts-expect-error A per-stage list cannot reserve a shared job slot.
+job({ states: stages, concurrency: "one-per-job", run });
+// @ts-expect-error A named job slot is distinct from a workspace slot.
+job({ states: named, concurrency: "one-per-workspace", run });
+// @ts-expect-error A named job slot must agree with an explicit job ID.
+job({ id: "other", states: named, concurrency: "one-per-job", run });
+const preset = presetJob({ id: "sync", run });
+const invalidPreset = { ...preset, states: workspace, concurrency: "parallel" } as const;
+// @ts-expect-error A preset cannot bypass the same job policy.
+defineAddon({ ...base, jobs: { sync: invalidPreset } });
+// @ts-expect-error Inline jobs must use a consistent admission policy.
+defineAddon({ ...base, jobs: { sync: { states: workspace, concurrency: "parallel", run } } });
+// @ts-expect-error Bare state tables cannot contradict the declared policy either.
+defineAddon({ ...base, jobs: { sync: { ...workspace, concurrency: "parallel" } } });
 // @ts-expect-error This operation is unreachable with an add-on credential.
 action({ uses: ["webhooks.create"], handler });
 // @ts-expect-error A rejected operation cannot be registered.

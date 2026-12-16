@@ -370,6 +370,41 @@ describe("declarations", () => {
     ).rejects.toThrow(/Unknown job kind/);
   });
 
+  it("rejects conflicting webhook selectors before binding", async () => {
+    const key = () => "tag";
+    for (const mode of ["once", "reconcile", undefined]) {
+      const spec = { events: "NEW_TAG", handler, mode, key, coalesceKey: key };
+      await expect(defineAddon({ ...base, webhooks: [spec as never] }).compile()).rejects.toThrow(
+        /coalesceKey/,
+      );
+    }
+  });
+
+  it("rejects conflicting job slot declarations and accepts matching limits", async () => {
+    const run = () => true;
+    const named = { job: "sync" };
+    for (const [concurrency, expected] of [
+      ["parallel", false],
+      ["one-per-workspace", true],
+      ["one-per-job", named],
+    ] as const) {
+      for (const oneOpenPerWorkspace of [false, true, named, { job: "other" }, ["run"]]) {
+        const states = { ...STANDARD_JOB_STATES, oneOpenPerWorkspace };
+        for (const spec of [
+          { states, concurrency, run },
+          { ...states, concurrency },
+        ]) {
+          const plan = defineAddon({ ...base, jobs: { sync: spec as never } }).compile();
+          if (oneOpenPerWorkspace === expected) {
+            await expect(plan).resolves.toBeDefined();
+          } else {
+            await expect(plan).rejects.toThrow(/oneOpenPerWorkspace/);
+          }
+        }
+      }
+    }
+  });
+
   it("blocks undeclared operations even when a handler declares none", async () => {
     const addon = defineAddon({
       ...base,

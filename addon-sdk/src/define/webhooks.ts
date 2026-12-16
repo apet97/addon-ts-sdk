@@ -101,7 +101,7 @@ export function registerWebhooks(router: Router, services: Services) {
       if (decoded.event !== event) return { status: 401 };
       const payload = { ...decoded.payload, event } as ClockifyWebhookEvent;
       const mode = spec.mode ?? "reconcile";
-      const select = spec.mode === "once" ? spec.key : (spec.coalesceKey ?? spec.key ?? entity);
+      const select = spec.key ?? spec.coalesceKey ?? entity;
       const part = select(payload, claims);
       if (typeof part !== "string" || !part.trim()) return { status: 400 };
       const key = JSON.stringify([mode, path, event, part]);

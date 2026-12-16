@@ -7,7 +7,6 @@ import type { Result } from "./responses";
 import type { SqlDatabase } from "../stores/sql";
 import { AddonDefinitionError, type Collection, type JsonValue } from "./common";
 import type { AddonJobs, JobDefinition, JobOptions } from "./jobs";
-import type { JobStateTableSpec } from "../jobs";
 import type { OperationList, Uses } from "./policy";
 import type { ManagedSettings, SettingsValues, Values } from "./settings";
 
@@ -120,11 +119,11 @@ export type Webhook<
   readonly id?: string;
   readonly events: E | readonly E[];
   readonly path?: string;
-  readonly coalesceKey?: Key<E>;
   handler(ctx: WebhookContext<D, U, S>): Result;
 } & (
-    | { readonly mode: "once"; readonly key: Key<E> }
-    | { readonly mode?: "reconcile"; readonly key?: Key<E> }
+    | { readonly mode: "once"; readonly key: Key<E>; readonly coalesceKey?: never }
+    | { readonly mode?: "reconcile"; readonly key?: Key<E>; readonly coalesceKey?: never }
+    | { readonly mode?: "reconcile"; readonly key?: never; readonly coalesceKey: Key<E> }
   );
 
 /** A signed, admin-only settings page. */
@@ -188,8 +187,8 @@ export function handlersFor<const M extends ManagedSettings | undefined = undefi
   ): Webhook<NoInfer<E>, NoInfer<U>, S> {
     return spec as Webhook<NoInfer<E>, NoInfer<U>, S>;
   }
-  function job<const U extends Uses = never, S = Defaults>(
-    spec: JobOptions<U, S> & { readonly states?: JobStateTableSpec },
+  function job<const U extends Uses = never, S = Defaults, const Id extends string = string>(
+    spec: JobOptions<U, S, Id>,
   ): JobDefinition<NoInfer<U>, S> {
     return spec as JobDefinition<NoInfer<U>, S>;
   }

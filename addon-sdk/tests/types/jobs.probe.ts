@@ -11,6 +11,9 @@ import {
 
 const preset = job({ id: "read", uses: ["projects.list"], run() {} });
 expectTypeOf(preset.uses).items.toEqualTypeOf<"projects.list">();
+expectTypeOf(preset.states.oneOpenPerWorkspace).toEqualTypeOf<false>();
+const named = job({ id: "read", concurrency: "one-per-job", run() {} });
+expectTypeOf(named.states.oneOpenPerWorkspace.job).toBeString();
 
 type Move = JobMove<typeof STANDARD_JOB_STATES>;
 const subject = { subjectId: "id", expectedRevision: 1, expectedGeneration: "generation" };

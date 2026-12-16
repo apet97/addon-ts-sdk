@@ -561,6 +561,49 @@ async function startup(r, signed) {
     );
     r.count("invalid job declarations");
   }
+  for (const [concurrency, oneOpenPerWorkspace] of [
+    ["parallel", true],
+    ["one-per-workspace", false],
+    ["one-per-workspace", { job: "sync" }],
+    ["one-per-job", ["run"]],
+    ["one-per-job", { job: "other" }],
+  ]) {
+    const states = { ...STANDARD_JOB_STATES, oneOpenPerWorkspace };
+    await refused(
+      r,
+      "explicit job policies agree with state slot limits",
+      [concurrency, oneOpenPerWorkspace],
+      () =>
+        defineAddon({
+          ...base,
+          jobs: { sync: job({ states, concurrency, run }) },
+        }).compile(),
+      /oneOpenPerWorkspace/,
+    );
+    r.count("invalid job declarations");
+  }
+  const key = () => "tag";
+  for (const mode of ["once", "reconcile", undefined]) {
+    await refused(
+      r,
+      "a webhook has only one key selector",
+      [mode ?? "default"],
+      () =>
+        defineAddon({
+          ...base,
+          webhooks: [
+            webhook({
+              mode,
+              events: "NEW_TAG",
+              handler,
+              key,
+              coalesceKey: key,
+            }),
+          ],
+        }).compile(),
+      /coalesceKey/,
+    );
+  }
   const cycle = {};
   cycle.self = cycle;
   for (const [name, value] of Object.entries({

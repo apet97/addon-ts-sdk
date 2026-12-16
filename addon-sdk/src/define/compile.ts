@@ -55,6 +55,25 @@ function validHook(hook?: { handler?: unknown }) {
   return typeof hook?.handler === "function";
 }
 
+function checkWebhookOptions({
+  mode,
+  key,
+  coalesceKey,
+}: {
+  readonly mode?: unknown;
+  readonly key?: unknown;
+  readonly coalesceKey?: unknown;
+}) {
+  if (mode !== undefined && mode !== "once" && mode !== "reconcile")
+    throw new AddonDefinitionError("Unknown webhook mode.");
+  if (coalesceKey !== undefined && (mode === "once" || key !== undefined))
+    throw new AddonDefinitionError("Use coalesceKey only for reconciliation without a key.");
+  if ((mode === "once" || key !== undefined) && typeof key !== "function")
+    throw new AddonDefinitionError("A once webhook requires a key function.");
+  if (coalesceKey !== undefined && typeof coalesceKey !== "function")
+    throw new AddonDefinitionError("Expected a webhook coalesceKey function.");
+}
+
 function routes(def: Definition) {
   const registered = new Set([
     "GET /manifest",
@@ -154,13 +173,7 @@ function routes(def: Definition) {
       throw new AddonDefinitionError("Provide distinct webhook events.");
     if (typeof spec.handler !== "function")
       throw new AddonDefinitionError("Missing webhook handler.");
-    if ((spec.mode === "once" || spec.key !== undefined) && typeof spec.key !== "function")
-      throw new AddonDefinitionError("A once webhook requires a key function.");
-    if (spec.coalesceKey !== undefined && typeof spec.coalesceKey !== "function")
-      throw new AddonDefinitionError("Expected a webhook coalesceKey function.");
-    const mode: unknown = spec.mode;
-    if (mode !== undefined && mode !== "once" && mode !== "reconcile")
-      throw new AddonDefinitionError("Unknown webhook mode.");
+    checkWebhookOptions(spec);
     for (const event of events) {
       const path = spec.path ?? "/webhooks/" + slug(event);
       let names = webhookPaths.get(path);

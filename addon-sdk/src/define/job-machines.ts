@@ -1,4 +1,5 @@
 import { defineJobStates, STANDARD_JOB_STATES, type JobStateTableSpec } from "../jobs";
+import { jobLimit } from "../jobs/preset";
 import { AddonDefinitionError } from "./common";
 import type { JobDefinition } from "./jobs";
 import type { Uses } from "./policy";
@@ -27,6 +28,16 @@ function validateStates(name: string, states: JobStateTableSpec) {
   }
 }
 
+function matchesLimit(required: boolean | { job: string }, declared: unknown) {
+  if (typeof required === "boolean") return declared === required;
+  return (
+    typeof declared === "object" &&
+    declared !== null &&
+    "job" in declared &&
+    declared.job === required.job
+  );
+}
+
 export function jobMachines(jobs: Readonly<Record<string, Declaration>> = {}): Machine[] {
   if (Array.isArray(jobs)) throw new AddonDefinitionError("Declare jobs in a map keyed by name.");
   return Object.entries(jobs).map(([name, spec]) => {
@@ -45,14 +56,15 @@ export function jobMachines(jobs: Readonly<Record<string, Declaration>> = {}): M
     )
       throw new AddonDefinitionError(`Unsupported job concurrency for ${name}.`);
     const original: JobStateTableSpec = custom ?? STANDARD_JOB_STATES;
+    const declared = original.oneOpenPerWorkspace;
+    const required = jobLimit(name, concurrency ?? "parallel");
+    if (concurrency !== undefined && declared !== undefined && !matchesLimit(required, declared))
+      throw new AddonDefinitionError(
+        `Job ${name}: concurrency conflicts with oneOpenPerWorkspace.`,
+      );
     const source = validateStates(name, {
       ...original,
-      oneOpenPerWorkspace:
-        concurrency === undefined
-          ? (original.oneOpenPerWorkspace ?? false)
-          : concurrency === "one-per-job"
-            ? { job: name }
-            : concurrency === "one-per-workspace",
+      oneOpenPerWorkspace: declared ?? required,
     });
     const kinds = Object.keys(source.kinds);
     const kind = spec.kind ?? kinds[0];

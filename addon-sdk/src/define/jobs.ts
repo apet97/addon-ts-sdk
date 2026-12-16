@@ -10,6 +10,7 @@ import {
   type JobStateTableSpec,
   type JobSubject,
 } from "../jobs";
+import type { JobLimits } from "../jobs/preset";
 import { runnerLifecycle, runnerWithLifecycle } from "../jobs/runner";
 import { loadSubject, pendingRepair } from "../jobs/repair";
 import { isOpenConflict, openKey } from "../jobs/subjects";
@@ -27,16 +28,29 @@ export type AddonJobContext<U extends Uses = never, S = Values> = JobContext<Job
     readonly data: unknown;
   };
 
-export interface JobOptions<U extends Uses, S> extends OperationList<U> {
-  readonly id?: string;
+interface JobHandler<U extends Uses, S, Id extends string = string> extends OperationList<U> {
+  readonly id?: Id;
   readonly kind?: string;
-  readonly concurrency?: JobConcurrency;
   run(ctx: AddonJobContext<U, S>): unknown;
 }
 
+type LimitedStates<L> = JobStateTableSpec & { readonly oneOpenPerWorkspace?: L };
+type StateOptions<Bare extends boolean, L> = Bare extends true
+  ? LimitedStates<L>
+  : { readonly states?: LimitedStates<L> };
+
+type JobPolicy<Bare extends boolean, Id extends string> =
+  | ({ readonly concurrency?: never } & StateOptions<Bare, unknown>)
+  | ({ readonly concurrency: JobConcurrency } & StateOptions<Bare, never>)
+  | {
+      [C in JobConcurrency]: { readonly concurrency: C } & StateOptions<Bare, JobLimits<Id>[C]>;
+    }[JobConcurrency];
+
+export type JobOptions<U extends Uses, S, Id extends string = string> = JobHandler<U, S, Id> &
+  JobPolicy<false, NoInfer<Id>>;
+
 export type JobDefinition<U extends Uses, S> =
-  | (JobOptions<U, S> & { readonly states?: JobStateTableSpec })
-  | (JobStateTableSpec & Partial<JobOptions<U, S>>);
+  JobOptions<U, S> | (Partial<JobHandler<U, S>> & JobPolicy<true, string>);
 
 export interface StartOptions {
   readonly subjectId?: string;
