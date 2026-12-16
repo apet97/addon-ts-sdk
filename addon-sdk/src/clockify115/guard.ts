@@ -3,33 +3,52 @@ import type {
   AddonScopeName,
   AddonScopeOperation,
   AddonScopeOperationName,
+  OperationPolicy,
 } from "@apet97/clockify115-sdk/addon-scopes";
 import { assertNever } from "../shared/assert-never";
 import type { ServiceOrigins } from "./origins";
+
+export class IncompleteResponseError extends Error {
+  override readonly name = "IncompleteResponseError";
+}
 
 export class BridgeGuardError extends Error {
   override readonly name = "BridgeGuardError";
 }
 
-export interface ManifestScopeOptions {
-  readonly scopes: readonly AddonScopeName[];
+export type OperationsForScopes<Scope extends AddonScopeName> = {
+  [K in AddonScopeOperationName]: OperationPolicy[K] extends { readonly scope: Scope } ? K : never;
+}[AddonScopeOperationName];
+
+export interface ManifestScopeOptions<
+  Name extends AddonScopeOperationName = AddonScopeOperationName,
+  Scope extends AddonScopeName = AddonScopeName,
+> {
+  readonly scopes: readonly Scope[];
   /** Supply the peer's operation table for synchronous compilation. */
   readonly operations?: readonly AddonScopeOperation[];
-  readonly allowedOperations?: readonly AddonScopeOperationName[];
+  readonly allowedOperations?: readonly Name[];
   /** Only explicitly named handler operations can opt in. */
   readonly acceptUnverifiedOperations?: boolean | readonly AddonScopeOperationName[];
 }
 
-interface Route {
-  readonly operation: AddonScopeOperationName;
+interface Route<Name extends AddonScopeOperationName = AddonScopeOperationName> {
+  readonly operation: Name;
   readonly write: boolean;
 }
 
-export interface ManifestScopeGuard {
-  readonly allowedOperations: readonly AddonScopeOperationName[];
+export interface ManifestScopeGuard<
+  Name extends AddonScopeOperationName = AddonScopeOperationName,
+> {
+  readonly allowedOperations: readonly Name[];
   allows(operation: string): boolean;
   /** Match a service-relative path within the verified workspace. */
-  match(service: "regular" | "reports", method: string, path: string, workspaceId: string): Route;
+  match(
+    service: "regular" | "reports",
+    method: string,
+    path: string,
+    workspaceId: string,
+  ): Route<Name>;
 }
 
 function permitted(
@@ -56,14 +75,60 @@ function permitted(
   }
 }
 
-function templates({ operation, path }: AddonScopeOperation): string[] {
-  const template = path.replace(/\{(?:\w+Id|id)\}/g, "{id}");
-  if (operation !== "approvals.submitWithType" && operation !== "approvals.submitForUserWithType") {
-    return [template];
-  }
-  const types = ["TIMESHEET", "EXPENSE"];
-  if (operation === "approvals.submitForUserWithType") types.push("TIMESHEET_AND_EXPENSE");
-  return types.map((type) => template.slice(0, template.lastIndexOf("/") + 1) + type);
+const ENTITY_LENGTH = 24;
+const RECEIPT_LENGTH = 39;
+const entityId = /^[\da-f]{24}$/i;
+const paymentId = /^[a-z\d]{24}$/i;
+const receiptKey = /^[a-z\d_-]+(?:\.[a-z\d_-]+)+$/i;
+const order = /^[1-9]\d{0,15}$/;
+const approvalTypes = ["TIMESHEET", "EXPENSE"];
+const userApprovalTypes = [...approvalTypes, "TIMESHEET_AND_EXPENSE"];
+
+type SegmentCheck = (segment: string) => boolean;
+
+function parameter(operation: AddonScopeOperationName, name: string): SegmentCheck {
+  if (operation === "approvals.submitWithType" && name === "approvalRequestId")
+    return (value) => approvalTypes.includes(value);
+  if (operation === "approvals.submitForUserWithType" && name === "type")
+    return (value) => userApprovalTypes.includes(value);
+  if (name === "order") return (value) => order.test(value) && Number.isSafeInteger(Number(value));
+  if (name === "paymentId") return (value) => paymentId.test(value);
+  if (operation === "expenses.downloadReceipt" && name === "fileId")
+    return (value) => value.length === RECEIPT_LENGTH && receiptKey.test(value);
+  if (/^(?:\w+Id|id)$/.test(name)) return (value) => entityId.test(value);
+  throw new BridgeGuardError("Unknown Clockify path parameter.");
+}
+
+function compilePath({ operation, path, service, method }: AddonScopeOperation) {
+  const checks: { index: number; test: SegmentCheck }[] = [];
+  const template = path.split("/").map((part, index) => {
+    const name = /^\{(\w+)\}$/.exec(part)?.[1];
+    if (!name) return part;
+    if (name !== "workspaceId") checks.push({ index, test: parameter(operation, name) });
+    return "{}";
+  });
+  return { key: service + " " + method + " " + template.join("/"), checks };
+}
+
+function routePath(parts: string[], workspaceId: string) {
+  return parts
+    .map((part, index) => {
+      if (!index) return part;
+      if (!part || part === "." || part.includes("..") || /[{}%\\]/.test(part))
+        throw new BridgeGuardError("Invalid operation path.");
+      if (index === 2 && parts[1] === "workspaces") {
+        if (part !== workspaceId)
+          throw new BridgeGuardError("The request is outside the Clockify workspace.");
+        return "{}";
+      }
+      return part.length === ENTITY_LENGTH ||
+        part.length === RECEIPT_LENGTH ||
+        order.test(part) ||
+        userApprovalTypes.includes(part)
+        ? "{}"
+        : part;
+    })
+    .join("/");
 }
 
 function manifestGuard(
@@ -73,7 +138,10 @@ function manifestGuard(
   const scopes = new Set(options.scopes);
   const requested = options.allowedOperations && new Set(options.allowedOperations);
   const accepted = options.acceptUnverifiedOperations;
-  const routes = new Map<string, Route>();
+  const routes = new Map<
+    string,
+    { route: Route; checks: ReturnType<typeof compilePath>["checks"] }
+  >();
   const allowed = new Set<AddonScopeOperationName>();
   for (const row of operations) {
     const { operation, method, service, addonScope } = row;
@@ -85,11 +153,9 @@ function manifestGuard(
     const write =
       method !== "GET" && !("scope" in addonScope && addonScope.scope.endsWith("_READ"));
     const route = Object.freeze({ operation, write });
-    for (const template of templates(row)) {
-      const key = service + " " + method + " " + template;
-      if (routes.has(key)) throw new BridgeGuardError("Ambiguous Clockify operation path.");
-      routes.set(key, route);
-    }
+    const { key, checks } = compilePath(row);
+    if (routes.has(key)) throw new BridgeGuardError("Ambiguous Clockify operation path.");
+    routes.set(key, { route, checks });
     allowed.add(operation);
   }
   if (requested && requested.size !== allowed.size)
@@ -98,34 +164,36 @@ function manifestGuard(
     allowedOperations: Object.freeze([...allowed]),
     allows: (operation: string) => allowed.has(operation as AddonScopeOperationName),
     match(service: "regular" | "reports", method: string, path: string, workspaceId: string) {
-      if (path.includes("{")) throw new BridgeGuardError("Invalid operation path.");
-      if (path.startsWith("/workspaces/")) {
-        const prefix = "/workspaces/" + workspaceId;
-        if (path !== prefix && !path.startsWith(prefix + "/")) {
-          throw new BridgeGuardError("The request is outside the Clockify workspace.");
-        }
-        path = "/workspaces/{id}" + path.slice(prefix.length);
-      }
-      const template = path
-        .replace(/\/[\da-f]{24}(?=\/|$)/gi, "/{id}")
-        .replace(/\/[1-9]\d{0,14}$/, "/{order}");
-      const route = routes.get(service + " " + method + " " + template);
-      if (!route) throw new BridgeGuardError("The Clockify operation is not permitted.");
-      return route;
+      const parts = path.split("/");
+      const match = routes.get(service + " " + method + " " + routePath(parts, workspaceId));
+      if (!match || !match.checks.every(({ index, test }) => test(parts[index])))
+        throw new BridgeGuardError("The Clockify operation is not permitted.");
+      return match.route;
     },
   });
 }
 
 /** Compile a reusable manifest and handler policy. Inject the operation table for a synchronous result. */
-export function compileManifestScopeGuard(
-  options: ManifestScopeOptions & { readonly operations: readonly AddonScopeOperation[] },
-): ManifestScopeGuard;
-export function compileManifestScopeGuard(
-  options: ManifestScopeOptions & { readonly operations?: undefined },
-): Promise<ManifestScopeGuard>;
-export function compileManifestScopeGuard(
-  options: ManifestScopeOptions,
-): ManifestScopeGuard | Promise<ManifestScopeGuard>;
+export function compileManifestScopeGuard<
+  const Scope extends AddonScopeName,
+  const Name extends AddonScopeOperationName = OperationsForScopes<Scope>,
+>(
+  options: ManifestScopeOptions<Name, Scope> & {
+    readonly operations: readonly AddonScopeOperation[];
+  },
+): ManifestScopeGuard<Name>;
+export function compileManifestScopeGuard<
+  const Scope extends AddonScopeName,
+  const Name extends AddonScopeOperationName = OperationsForScopes<Scope>,
+>(
+  options: ManifestScopeOptions<Name, Scope> & { readonly operations?: undefined },
+): Promise<ManifestScopeGuard<Name>>;
+export function compileManifestScopeGuard<
+  const Scope extends AddonScopeName,
+  const Name extends AddonScopeOperationName = OperationsForScopes<Scope>,
+>(
+  options: ManifestScopeOptions<Name, Scope>,
+): ManifestScopeGuard<Name> | Promise<ManifestScopeGuard<Name>>;
 export function compileManifestScopeGuard(
   options: ManifestScopeOptions,
 ): ManifestScopeGuard | Promise<ManifestScopeGuard> {
@@ -210,6 +278,10 @@ export function createBridgeGuard({
     const send = async () => {
       if (request.signal.aborted) throw request.signal.reason;
       const res = await dispatch(request, TRANSPORT);
+      if (res.status === 206) {
+        res.body?.cancel().catch(() => {});
+        throw new IncompleteResponseError("Clockify returned a partial response.");
+      }
       if (res.type === "opaqueredirect" || (res.status >= 300 && res.status < 400)) {
         res.body?.cancel().catch(() => {});
         throw new BridgeGuardError("The Clockify request must not follow redirects.");

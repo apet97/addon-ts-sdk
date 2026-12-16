@@ -192,7 +192,61 @@ async function components(r, signed) {
   );
 }
 
+function sharedPolicy(r) {
+  const reads = [];
+  const catalog = operations.map((row) => ({
+    ...row,
+    get path() {
+      reads.push(row.operation);
+      return row.path;
+    },
+  }));
+  const names = ["workspaces.get", "projects.get"];
+  const addon = defineAddon({
+    ...base,
+    webhooks: [
+      webhook({ events: events.slice(0, 20), uses: [names[0]], handler }),
+    ],
+    components: { page: component.sidebar({ handler, uses: [names[1]] }) },
+  });
+  const plan = addon.compile({ operations: catalog });
+  r.equal(
+    "one route table for twenty subscriptions and a page",
+    names,
+    [...reads].sort(),
+    [...names].sort(),
+  );
+  const guards = [
+    plan.policy.guard(plan.subscriptions[0].spec),
+    plan.policy.guard(plan.pages[0].spec),
+  ];
+  const ws = "a".repeat(24);
+  const paths = [
+    "/workspaces/" + ws,
+    "/workspaces/" + ws + "/projects/" + "b".repeat(24),
+  ];
+  const { BridgeGuardError } = source("clockify115/index");
+  for (const [index, guard] of guards.entries()) {
+    for (const [target, path] of paths.entries()) {
+      let granted;
+      try {
+        granted = guard.match("regular", "GET", path, ws).operation;
+      } catch (error) {
+        if (!(error instanceof BridgeGuardError)) throw error;
+      }
+      r.equal(
+        "handler method and transport policies agree",
+        [index, target],
+        [guard.allows(names[target]), granted],
+        [index === target, index === target ? names[target] : undefined],
+      );
+      r.count("shared policy checks");
+    }
+  }
+}
+
 async function scopes(r) {
+  sharedPolicy(r);
   const compile = (uses, explicit) =>
     defineAddon({
       ...base,

@@ -1,8 +1,9 @@
 import type { AddonTokenRestrictionError } from "@apet97/clockify115-sdk/errors";
+import { BridgeGuardError, IncompleteResponseError } from "./guard";
 
 export type ClockifyFailure =
   | { readonly kind: "expired" }
-  | { readonly kind: "forbidden" }
+  | { readonly kind: "forbidden"; readonly reason?: "plan" | "permission" }
   | { readonly kind: "restricted"; readonly error: AddonTokenRestrictionError }
   | { readonly kind: "rate-limited"; readonly retryAfterMs?: number }
   | { readonly kind: "incomplete" }
@@ -12,64 +13,102 @@ function fields(value: unknown): Record<string, unknown> {
   return value && typeof value === "object" ? (value as Record<string, unknown>) : {};
 }
 
-function restrictionMarker(error: Record<string, unknown>): boolean {
-  const { message, code, error: detail } = fields(error.body);
-  return [error.message, error.body, message, code, detail, fields(detail).message].some(
-    (value) => typeof value === "string" && value.includes("API is not accessible"),
-  );
+const MAX_CAUSE_DEPTH = 8;
+
+function transportError(error: unknown) {
+  let next = error;
+  for (let depth = 0; next && depth < MAX_CAUSE_DEPTH; depth++) {
+    if (next instanceof BridgeGuardError || next instanceof IncompleteResponseError) return next;
+    next = fields(next).cause;
+  }
+  return undefined;
 }
 
-/** Classify failures without retaining the original message, response, or credentials. */
-export async function classifyClockifyFailure(error: unknown): Promise<ClockifyFailure> {
+async function providerFailure(
+  error: unknown,
+): Promise<ClockifyFailure | BridgeGuardError | undefined> {
   const {
     AddonTokenRestrictionError,
-    mapAddonTokenRestriction,
+    classifyClockifyError,
     PartialOperationError,
     promoteApiError,
   } = await import("@apet97/clockify115-sdk/errors");
-  try {
-    const failure = fields(error);
-    const status = failure.statusCode ?? failure.status ?? fields(failure.rawResponse).status;
-    if (
-      error instanceof PartialOperationError ||
-      failure.kind === "incomplete" ||
-      failure.kind === "partial" ||
-      failure.partial === true ||
-      failure.name === "IncompletePagesError" ||
-      failure.message === "incomplete record" ||
-      status === 206
-    ) {
-      return { kind: "incomplete" };
-    }
-    if (
-      error instanceof AddonTokenRestrictionError ||
-      failure.name === "AddonTokenRestrictionError" ||
-      failure.code === "addon_token_restricted" ||
-      (status === 401 &&
-        (mapAddonTokenRestriction(error, { authScheme: "addonToken" }) instanceof
-          AddonTokenRestrictionError ||
-          restrictionMarker(failure)))
-    ) {
-      return {
-        kind: "restricted",
-        error: new AddonTokenRestrictionError({
-          method: "?",
-          path: "?",
-          statusCode: 401,
-          message: "Clockify does not allow this add-on operation.",
-        }),
-      };
-    }
-    if (status === 401) return { kind: "expired" };
-    if (status === 402 || status === 403) return { kind: "forbidden" };
-    if (status === 429) {
-      const { retryAfterMs } = fields(promoteApiError(error));
-      return typeof retryAfterMs === "number" && Number.isFinite(retryAfterMs) && retryAfterMs >= 0
-        ? { kind: "rate-limited", retryAfterMs }
-        : { kind: "rate-limited" };
-    }
-  } catch {
-    return { kind: "unavailable" };
+  const transport = transportError(error);
+  if (transport instanceof BridgeGuardError) return transport;
+  const failure = fields(error);
+  const classification = classifyClockifyError(error);
+  const status =
+    classification?.statusCode ??
+    failure.statusCode ??
+    failure.status ??
+    fields(failure.rawResponse).status;
+  if (
+    transport instanceof IncompleteResponseError ||
+    error instanceof PartialOperationError ||
+    failure.kind === "incomplete" ||
+    failure.kind === "partial" ||
+    failure.partial === true ||
+    failure.name === "IncompletePagesError" ||
+    failure.message === "incomplete record" ||
+    status === 206
+  ) {
+    return { kind: "incomplete" };
   }
+  const code = classification?.code ?? failure.code;
+  const { message, code: bodyCode, error: detail } = fields(failure.body);
+  const messages = [
+    failure.message,
+    failure.body,
+    message,
+    bodyCode,
+    detail,
+    fields(detail).message,
+  ].filter((value): value is string => typeof value === "string");
+  if (
+    code === "addon_token_restricted" ||
+    failure.name === "AddonTokenRestrictionError" ||
+    (status === 401 && messages.some((value) => value.includes("API is not accessible")))
+  ) {
+    return {
+      kind: "restricted",
+      error: new AddonTokenRestrictionError({
+        method: "?",
+        path: "?",
+        statusCode: 401,
+        message: "Clockify does not allow this add-on operation.",
+      }),
+    };
+  }
+  if (status === 401 || status === 403) {
+    if (
+      code === "feature_unavailable" ||
+      messages.some((value) => /^wrong subscription plan$/i.test(value.trim()))
+    )
+      return { kind: "forbidden", reason: "plan" };
+    if (
+      messages.some((value) =>
+        /\b(?:permissions?|missing (?:operation )?scope|insufficient scope)\b/i.test(value),
+      )
+    )
+      return { kind: "forbidden", reason: "permission" };
+    return status === 401 ? { kind: "expired" } : { kind: "forbidden" };
+  }
+  if (status === 402) return { kind: "forbidden" };
+  if (status === 429) {
+    const { retryAfterMs } = fields(promoteApiError(error));
+    return typeof retryAfterMs === "number" && Number.isFinite(retryAfterMs) && retryAfterMs >= 0
+      ? { kind: "rate-limited", retryAfterMs }
+      : { kind: "rate-limited" };
+  }
+  if (classification || typeof status === "number") return { kind: "unavailable" };
+  return undefined;
+}
+
+/** Sanitize provider failures. Guard refusals and unrecognized application errors propagate to the caller. */
+export async function classifyClockifyFailure(error: unknown): Promise<ClockifyFailure> {
+  const failure = await providerFailure(error).catch(() => undefined);
+  if (failure instanceof BridgeGuardError) throw failure;
+  if (failure) return failure;
+  if (error instanceof Error) throw error;
   return { kind: "unavailable" };
 }

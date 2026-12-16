@@ -1,4 +1,4 @@
-import type { AddonScopeOperationName } from "@apet97/clockify115-sdk/addon-scopes";
+import type { AddonScopeName, AddonScopeOperationName } from "@apet97/clockify115-sdk/addon-scopes";
 import type { ClockifyClient } from "@apet97/clockify115-sdk/create-client" with {
   "resolution-mode": "import",
 };
@@ -13,6 +13,7 @@ import {
   type BridgeGuardOptions,
   type ManifestScopeGuard,
   type ManifestScopeOptions,
+  type OperationsForScopes,
 } from "./guard";
 import { serviceOrigins, type ServiceOriginOptions, type ServiceOrigins } from "./origins";
 
@@ -24,6 +25,7 @@ export {
   type BridgeGuardOptions,
   type ManifestScopeGuard,
   type ManifestScopeOptions,
+  type OperationsForScopes,
 } from "./guard";
 export {
   serviceOrigins,
@@ -64,12 +66,11 @@ export type ClockifyBridgeOptions<Name extends AddonScopeOperationName = AddonSc
       readonly expectedWorkspaceId?: string;
       readonly expectedAddonId?: string;
     } & (
-      | (ManifestScopeOptions & {
-          readonly allowedOperations?: readonly Name[];
+      | (ManifestScopeOptions<Name> & {
           readonly scopeGuard?: never;
         })
       | {
-          readonly scopeGuard: ManifestScopeGuard;
+          readonly scopeGuard: ManifestScopeGuard<Name>;
           readonly scopes?: never;
           readonly allowedOperations?: never;
         }
@@ -84,8 +85,8 @@ export interface ClockifyBridgeClient<
   readonly workspaceId: string;
   readonly addonId: string;
   readonly userId: string;
-  readonly allowedOperations: readonly AddonScopeOperationName[];
-  /** Return the callback value on success or a sanitized failure on error. */
+  readonly allowedOperations: readonly Name[];
+  /** Return the callback value or a sanitized provider failure. Guard refusals and application errors propagate. */
   run<T>(
     fn: (workspace: BridgeWorkspace<Name>) => T | PromiseLike<T>,
   ): Promise<T | ClockifyFailure>;
@@ -173,9 +174,18 @@ function boundWorkspace<Name extends AddonScopeOperationName>(
 }
 
 /** Build a workspace client from a verified credential and a manifest or precompiled policy. */
-export async function createClockifyBridgeClient<
-  const Name extends AddonScopeOperationName = AddonScopeOperationName,
->(options: ClockifyBridgeOptions<Name>): Promise<ClockifyBridgeClient<Name>> {
+export function createClockifyBridgeClient<const Scope extends AddonScopeName>(
+  options: ClockifyBridgeOptions & {
+    readonly scopes: readonly Scope[];
+    readonly allowedOperations?: never;
+  },
+): Promise<ClockifyBridgeClient<OperationsForScopes<Scope>>>;
+export async function createClockifyBridgeClient<const Name extends AddonScopeOperationName>(
+  options: ClockifyBridgeOptions<Name>,
+): Promise<ClockifyBridgeClient<Name>>;
+export async function createClockifyBridgeClient<Name extends AddonScopeOperationName>(
+  options: ClockifyBridgeOptions<Name>,
+): Promise<ClockifyBridgeClient<Name>> {
   const { parentOrigin, developer, developerWorkspaceId, localEmulatorOrigin, fetch, writeFence } =
     options;
   if (

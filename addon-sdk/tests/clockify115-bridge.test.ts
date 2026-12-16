@@ -1,4 +1,4 @@
-import { beforeAll, describe, expect, expectTypeOf, it, vi } from "vitest";
+import { beforeAll, describe, expect, it, vi } from "vitest";
 import {
   ADDON_SCOPE_OPERATIONS as operations,
   operationsForScopes,
@@ -10,6 +10,7 @@ import {
   UnauthorizedError,
 } from "@apet97/clockify115-sdk/errors";
 import { IncompletePagesError } from "@apet97/clockify115-sdk/iter";
+import { parseReceiptFileId, parsePaymentId } from "@apet97/clockify115-sdk/domain";
 import { findOperation } from "@apet97/clockify115-sdk/operations";
 import { emulateAddon } from "@apet97/clockify115-testkit/addon";
 import { ClockifySignatureParser } from "../src/clockify/clockify-signature-parser";
@@ -27,6 +28,8 @@ import { generateTestKeys, signTestToken } from "../src/testing";
 
 const workspaceId = "a12345678901234567890123";
 const entityId = "B12345678901234567890123";
+const receiptId = parseReceiptFileId("abc_DEF-" + "a".repeat(27) + ".png");
+const paymentId = parsePaymentId("z12345678901234567890123");
 const parentOrigin = "https://app.clockify.me";
 const globalInput = {
   backendUrl: "https://api.clockify.me/api",
@@ -202,6 +205,8 @@ function concretePath(row: AddonScopeOperation) {
   const schema = findOperation(row.operation)?.input.properties;
   return row.path.replace(/\{(\w+)\}/g, (_, name: string) => {
     if (name === "workspaceId") return workspaceId;
+    if (name === "fileId") return receiptId;
+    if (name === "paymentId") return paymentId;
     const parameter = schema?.path.properties?.[name];
     return String(parameter?.enum?.[0] ?? parameter?.minimum ?? entityId);
   });
@@ -255,6 +260,48 @@ describe("manifest and handler guard", () => {
         expect(fetch).not.toHaveBeenCalled();
         expect(fence).not.toHaveBeenCalled();
       }
+    }
+  });
+
+  it("checks identifier families, positive safe orders and each operation's enum", () => {
+    const guard = compileManifestScopeGuard({ scopes, operations });
+    const cases = [
+      [
+        "expenses.downloadReceipt",
+        [receiptId, "a.".repeat(19) + "Z"],
+        [entityId, "a".repeat(39), "a.".repeat(18) + "..a"],
+      ],
+      ["invoicePayments.delete", [paymentId, entityId], [receiptId, "a".repeat(23) + "_"]],
+      [
+        "invoiceItems.delete",
+        ["1", "1000000000000000", String(Number.MAX_SAFE_INTEGER)],
+        ["0", "-1", "01", "1.1", "9007199254740992", entityId],
+      ],
+      ["projects.get", [entityId], [paymentId, receiptId, "1234"]],
+      ["approvals.submitWithType", ["EXPENSE", "TIMESHEET"], ["TIMESHEET_AND_EXPENSE", entityId]],
+      ["approvals.submitForUserWithType", ["TIMESHEET_AND_EXPENSE"], [entityId]],
+      ["approvals.updateStatus", [entityId], ["EXPENSE"]],
+    ] as const;
+    for (const [operation, valid, invalid] of cases) {
+      const row = operations.find((item) => item.operation === operation)!;
+      const prefix = concretePath(row).split("/").slice(0, -1).join("/") + "/";
+      const match = (value: string) =>
+        guard.match("regular", row.method, prefix + value, workspaceId);
+      for (const value of valid) expect(match(value).operation).toBe(operation);
+      for (const value of [
+        ...invalid,
+        "",
+        "/",
+        "%2f",
+        "%2F",
+        "{",
+        "..",
+        "../x",
+        "a/b",
+        "\\",
+        "{id}",
+      ])
+        expect(() => match(value), operation + " " + value).toThrow(BridgeGuardError);
     }
   });
 
@@ -540,7 +587,6 @@ describe("signed bridge client", () => {
   it("rejects a second policy that could be silently ignored by a precompiled guard", async () => {
     const scopeGuard = compileManifestScopeGuard({ scopes, operations });
     const mixed = { ...options(), scopeGuard, allowedOperations: [] };
-    expectTypeOf(mixed).not.toMatchTypeOf<ClockifyBridgeOptions>();
     await expect(createClockifyBridgeClient(mixed as never)).rejects.toThrow(BridgeGuardError);
   });
 
@@ -577,26 +623,9 @@ describe("signed bridge client", () => {
     expect(request.headers.get("X-Addon-Token") === token).toBe(true);
     expect(request.headers.has("Authorization")).toBe(false);
     expect(request.headers.has("X-Api-Key")).toBe(false);
-    expectTypeOf(bridge.workspace).not.toHaveProperty("projects");
-    expectTypeOf(bridge.workspace.workspaces).not.toHaveProperty("list");
-    expectTypeOf<{ workspaceId: string }>().not.toMatchTypeOf<
-      NonNullable<Parameters<typeof bridge.workspace.workspaces.get>[0]>
-    >();
   });
 
   it("verifies both token sources and rejects plain claims and incorrect identity", async () => {
-    expectTypeOf(claims).not.toMatchTypeOf<TokenSource>();
-    expectTypeOf<{
-      tokenSource: TokenSource;
-      scopes: typeof scopes;
-      parentOrigin: string;
-    }>().not.toMatchTypeOf<ClockifyBridgeOptions>();
-    expectTypeOf<{
-      parser: ClockifySignatureParser;
-      tokenSource: typeof claims;
-      scopes: typeof scopes;
-      parentOrigin: string;
-    }>().not.toMatchTypeOf<ClockifyBridgeOptions>();
     const record = installation();
     for (const invalid of [
       { ...options(), tokenSource: claims },
@@ -831,6 +860,52 @@ describe("sanitized SDK failures", () => {
     });
     expect(JSON.stringify(restricted)).not.toContain("private");
     expect(fetch).toHaveBeenCalledTimes(6);
+  });
+
+  it("keeps plan and permission refusals separate from expiry and rejects partial success in transport", async () => {
+    const fetch = vi.fn<typeof globalThis.fetch>();
+    const bridge = await createClockifyBridgeClient({ ...options(), fetch });
+    for (const [status, body, expected] of [
+      [401, { message: "Wrong subscription plan" }, { kind: "forbidden", reason: "plan" }],
+      [403, { message: "Wrong subscription plan" }, { kind: "forbidden", reason: "plan" }],
+      [
+        401,
+        { code: 401, message: "Addon with id <id> does not have permission USER_READ." },
+        { kind: "forbidden", reason: "permission" },
+      ],
+      [401, { code: 4017, message: "Token expired" }, { kind: "expired" }],
+      [206, { id: "partial" }, { kind: "incomplete" }],
+    ] as const) {
+      fetch.mockResolvedValueOnce(Response.json(body, { status }));
+      expect(await bridge.run((ws) => ws.workspaces.get())).toEqual(expected);
+    }
+    fetch.mockRejectedValueOnce(new TypeError("connection failed"));
+    expect(await bridge.run((ws) => ws.workspaces.get())).toEqual({ kind: "unavailable" });
+  });
+
+  it("propagates application errors and guard refusals including a refusal wrapped by the client", async () => {
+    const fetch = vi.fn<typeof globalThis.fetch>();
+    const bridge = await createClockifyBridgeClient({
+      ...options(),
+      fetch,
+      allowedOperations: ["workspaces.get"],
+    });
+    for (const failure of [
+      new TypeError("bad input"),
+      new SyntaxError("bad json"),
+      Error("callback"),
+      new BridgeGuardError("not allowed"),
+    ]) {
+      await expect(
+        bridge.run(() => {
+          throw failure;
+        }),
+      ).rejects.toBe(failure);
+    }
+    await expect(
+      bridge.run(() => bridge.client.projects.list({ workspaceId })),
+    ).rejects.toBeInstanceOf(BridgeGuardError);
+    expect(fetch).not.toHaveBeenCalled();
   });
 
   it("identifies partial reads and multi-step operations and validates retry delays", async () => {

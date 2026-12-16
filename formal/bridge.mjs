@@ -2,6 +2,11 @@ import {
   ADDON_SCOPE_OPERATIONS as operations,
   operationsForScopes,
 } from "@apet97/clockify115-sdk/addon-scopes";
+import {
+  parsePaymentId,
+  parseReceiptFileId,
+  parseId,
+} from "@apet97/clockify115-sdk/domain";
 import { findOperation } from "@apet97/clockify115-sdk/operations";
 import { source } from "./harness.mjs";
 
@@ -18,7 +23,9 @@ const { ClockifySignatureParser } = source(
 );
 
 const workspaceId = "a12345678901234567890123";
-const entityId = "b12345678901234567890123";
+const entityId = parseId("project", "b12345678901234567890123");
+const paymentId = parsePaymentId("Z12345678901234567890123");
+const receiptKey = parseReceiptFileId("abcdef.ghijklmnop_-" + "x".repeat(20));
 const parentOrigin = "https://app.clockify.me";
 const globalServices = {
   workspaceId,
@@ -242,9 +249,13 @@ function concretePaths(row) {
   let paths = [row.path];
   for (const [placeholder, name] of row.path.matchAll(/\{(\w+)\}/g)) {
     const field = schema?.[name];
-    const values = field?.enum ?? [
-      name === "workspaceId" ? workspaceId : (field?.minimum ?? entityId),
-    ];
+    const values = field?.enum ??
+      {
+        workspaceId: [workspaceId],
+        paymentId: [entityId, paymentId],
+        fileId: [receiptKey, parseReceiptFileId("a.".repeat(19) + "Z")],
+        order: [field?.minimum, 1000000000000000, Number.MAX_SAFE_INTEGER],
+      }[name] ?? [entityId];
     paths = paths.flatMap((path) =>
       values.map((value) => path.replace(placeholder, value)),
     );
@@ -316,13 +327,7 @@ async function checkRoutes(r, guard, scope, allowed, rows) {
 }
 
 async function catalog(r) {
-  const scopes = [
-    ...new Set(
-      operations.flatMap(({ addonScope }) =>
-        "scope" in addonScope ? [addonScope.scope] : [],
-      ),
-    ),
-  ];
+  const scopes = catalogScopes();
   r.bounds.operations = operations.length;
   r.bounds.scopes = scopes.length;
   for (const selection of [[], ...scopes.map((scope) => [scope]), scopes]) {
@@ -396,8 +401,134 @@ async function catalog(r) {
   }
 }
 
+function catalogScopes() {
+  return [
+    ...new Set(
+      operations.flatMap(({ addonScope }) =>
+        "scope" in addonScope ? [addonScope.scope] : [],
+      ),
+    ),
+  ];
+}
+
+function invalidParameters(r) {
+  const scopes = catalogScopes();
+  const guard = compileManifestScopeGuard({ scopes, operations });
+  for (const row of operationsForScopes(scopes)) {
+    const { operation, service, method } = row;
+    const valid = concretePaths(row)[0].split("/");
+    const template = row.path.split("/");
+    for (const [index, part] of template.entries()) {
+      if (!part.startsWith("{")) continue;
+      const field =
+        findOperation(operation).input.properties.path?.properties?.[
+          part.slice(1, -1)
+        ];
+      const wrong = [
+        "",
+        "/",
+        "a/b",
+        "%2f",
+        "%2F",
+        "{id}",
+        ".",
+        "..",
+        "../..",
+        "x".repeat(23) + "_",
+        "a".repeat(37) + "..",
+      ];
+      if (part === "{order}")
+        wrong.push("0", "01", "-1", "1.5", "9007199254740992", entityId);
+      else wrong.push("1234");
+      if (part !== "{paymentId}") wrong.push(paymentId);
+      if (part !== "{fileId}") wrong.push(receiptKey);
+      if (part === "{fileId}" || field?.enum) wrong.push(entityId);
+      if (field?.enum && !field.enum.includes("TIMESHEET_AND_EXPENSE"))
+        wrong.push("TIMESHEET_AND_EXPENSE");
+      for (const segment of wrong) {
+        const path = valid.with(index, segment).join("/");
+        let accepted = true;
+        try {
+          guard.match(service, method, path, workspaceId);
+        } catch (error) {
+          if (!(error instanceof BridgeGuardError)) throw error;
+          accepted = false;
+        }
+        r.equal(
+          "parameter stays within the peer's identifier family",
+          [operation, part, segment],
+          accepted,
+          false,
+        );
+        r.count("invalid parameters");
+      }
+    }
+  }
+}
+
+async function failureMatrix(r) {
+  const key = "bridge-failures";
+  const keys = await generateTestKeys();
+  const componentToken = await signTestToken(keys.privateKey, key, {
+    ...globalServices,
+    addonId: "addon",
+    user: "viewer",
+  });
+  let response;
+  const client = await createClockifyBridgeClient({
+    parentOrigin,
+    tokenSource: { kind: "viewer", componentToken },
+    parser: new ClockifySignatureParser(key, keys.publicKey),
+    scopes: ["WORKSPACE_READ"],
+    fetch: async () => response,
+  });
+  for (const [status, message, expected] of [
+    [206, "partial", { kind: "incomplete" }],
+    [401, "expired", { kind: "expired" }],
+    [
+      401,
+      "Addon with id <id> does not have permission USER_READ.",
+      { kind: "forbidden", reason: "permission" },
+    ],
+    [401, "Wrong subscription plan", { kind: "forbidden", reason: "plan" }],
+    [403, "Wrong subscription plan", { kind: "forbidden", reason: "plan" }],
+    [403, "denied", { kind: "forbidden" }],
+    [429, "busy", { kind: "rate-limited" }],
+    [503, "unavailable", { kind: "unavailable" }],
+  ]) {
+    response = Response.json({ message }, { status });
+    r.equal(
+      "provider outcome through peer transport",
+      [status, message],
+      await client.run((ws) => ws.workspaces.get()),
+      expected,
+    );
+    r.count("provider outcomes");
+  }
+  for (const error of [
+    new TypeError(),
+    new SyntaxError(),
+    new BridgeGuardError(),
+  ]) {
+    const caught = await client
+      .run(() => {
+        throw error;
+      })
+      .catch((reason) => reason);
+    r.equal(
+      "local failures propagate unchanged",
+      [error.name],
+      caught === error,
+      true,
+    );
+    r.count("local failures");
+  }
+}
+
 export async function run(r) {
   originMatrix(r);
   await tokenMatrix(r);
   await catalog(r);
+  invalidParameters(r);
+  await failureMatrix(r);
 }

@@ -71,6 +71,16 @@ exact `CLOCKIFY_PARENT_ORIGIN`. Provide an application-owned token `codec` to en
 and webhook credentials at rest. Keep the viewer token request-scoped. The bridge rejects redirects
 even when the host only supports manual redirect handling. The `onDeleted` context omits `clockify`.
 
+The compiler builds one route table from the operation catalog. Each handler can call only its
+declared operations. Use literal scopes or a literal `allowedOperations` list to keep that restriction
+in TypeScript, including when you pass a precompiled guard. Receipt downloads need a 39-character
+dotted file key. Invoice payments use a 24-character alphanumeric ID. Invoice item orders start at 1
+and must be safe integers. Other entity IDs use 24 hexadecimal characters.
+
+`bridge.run` returns `incomplete` for HTTP 206. A plan or permission refusal returns `forbidden`
+with the corresponding `reason`. A restriction on add-on tokens returns `restricted`. An ordinary
+401 returns `expired`. The bridge propagates guard refusals and application exceptions.
+
 On Node, choose a persistent SQLite `DATABASE_PATH`, a PostgreSQL `DATABASE_URL`, or an injected
 pool. Call `close()` to drain the server and jobs. Workers use the `DB` binding by default.
 Reserve memory storage for local development. SQL stores check settings revisions and cascade
