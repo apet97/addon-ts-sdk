@@ -167,6 +167,7 @@
       "else": { "properties": { "width": false, "height": false } }
     },
     "event": {
+      "type": "string",
       "enum": [
         "APPROVAL_REQUEST_STATUS_UPDATED",
         "ASSIGNMENT_CREATED",

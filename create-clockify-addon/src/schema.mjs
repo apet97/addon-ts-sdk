@@ -27,6 +27,20 @@ const types = {
     [null, Object.prototype].includes(Object.getPrototypeOf(value)),
 };
 
+function branchMatch(choice, value) {
+  const rule = choice.$ref
+    ? schema.definitions[choice.$ref.split("/").at(-1)]
+    : choice;
+  if (!types[rule.type](value)) return 0;
+  let matches = 1;
+  for (const [key, field] of Object.entries(rule.properties ?? {})) {
+    if (!Object.hasOwn(value, key)) continue;
+    if (field.const !== undefined && field.const !== value[key]) return 0;
+    matches++;
+  }
+  return matches;
+}
+
 function issue(rule, value, path) {
   const invalid = (reason, item = path) =>
     new AddonSpecError("E_SPEC_SCHEMA", item, reason);
@@ -44,17 +58,17 @@ function issue(rule, value, path) {
   }
   if (rule.anyOf) {
     let best;
-    let match;
+    let bestScore = -1;
     for (const choice of rule.anyOf) {
       const error = issue(choice, value, path);
       if (!error) return;
-      if (choice.$ref && typeof value?.kind === "string") {
-        const branch = schema.definitions[choice.$ref.split("/").at(-1)];
-        if (branch.properties?.kind?.const === value.kind) match = error;
+      const score = branchMatch(choice, value);
+      if (score > bestScore) {
+        best = error;
+        bestScore = score;
       }
-      if (!best || error.item.length > best.item.length) best = error;
     }
-    return match ?? best;
+    return best;
   }
   if (rule.type && !types[rule.type](value))
     return invalid(`Expected ${rule.type}.`);

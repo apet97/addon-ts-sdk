@@ -637,7 +637,15 @@ describe("add-on spec v2", () => {
     ],
     [{ lifecycle: { deleted: { uses: [] } } }, "E_HANDLER_DELETE_CLOCKIFY", "deleted.uses"],
     [{ settings: { kind: "hosted", url: "/bad" } }, "E_SPEC_SCHEMA", "$.settings.url"],
+    [{ settings: { kind: "hosted", tabs: [] } }, "E_SPEC_SCHEMA", "$.settings.tabs"],
     [{ webhooks: { sync: { events: ["NEW_TAG", "DUMMY"] } } }, "E_WEBHOOK_EVENT_UNKNOWN", "DUMMY"],
+    [
+      { webhooks: { sync: { events: schema.definitions.event.enum.slice(0, 21) } } },
+      "E_SPEC_SCHEMA",
+      "At most 20",
+    ],
+    [{ webhooks: { sync: { events: ["NEW_TAG", "NEW_TAG"] } } }, "E_SPEC_SCHEMA", "unique"],
+    [{ webhooks: { sync: { events: [] } } }, "E_SPEC_SCHEMA", "nonempty list"],
     [{ views: { dup: { path: "/healthz" } } }, "E_SPEC_SCHEMA", "GET /healthz"],
     [
       { actions: { dup: { path: "/lifecycle/deleted" } } },
