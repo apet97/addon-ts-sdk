@@ -543,7 +543,8 @@ describe.each([
     async (stage) => {
       const paused = barrier(),
         resume = barrier(),
-        resumed = barrier();
+        resumed = barrier(),
+        released = barrier();
       const pauseAt =
         stage === "read"
           ? "SELECT subject_id, generation, expires_at, token"
@@ -556,6 +557,7 @@ describe.each([
           async run(query) {
             if (stopped) late.push(query.sql);
             const rows = await db.run(query);
+            if (query.sql.startsWith("DELETE FROM clockify_job_leases")) released.resolve();
             if (query.sql.startsWith(pauseAt)) {
               paused.resolve();
               await resume.promise;
@@ -568,7 +570,7 @@ describe.each([
           now: () => time++,
           autoRenew: true,
           renewIntervalMs: 5,
-          shutdownWaitMs: 60,
+          shutdownWaitMs: 0,
           leaseMs: 100,
         },
       );
@@ -576,7 +578,7 @@ describe.each([
       const job = await holdJob(runner, "run");
       try {
         await Promise.race([paused.promise, job.completion]);
-        await runner.shutdown();
+        await Promise.all([runner.shutdown(), released.promise]);
         stopped = true;
         expect(await job.completion).toMatchObject({ status: "interrupted" });
       } finally {
