@@ -10,6 +10,7 @@ export * from "./clockify-models";
 export * from "./clockify-settings";
 export * from "./clockify-manifest-validation";
 export * from "./clockify-security";
+export * from "./clockify-observability";
 export * from "./clockify-public-origin";
 export * from "./clockify-installation-store";
 export * from "./clockify-webhook-idempotency";

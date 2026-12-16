@@ -1,0 +1,246 @@
+import { describe, expect, it, vi } from "vitest";
+import { handleFetchRequest } from "../src/adapters/fetch";
+import { Addon } from "../src/shared/addon";
+import {
+  buildClockifySecurityHeaders,
+  createClockifyComponentHtmlResponse,
+  type ClockifySecurityHeaderOptions,
+} from "../src/clockify/clockify-security";
+import {
+  createClockifyRequestIdMiddleware,
+  redactClockifyError,
+} from "../src/clockify/clockify-observability";
+import type { AddonRequest } from "../src/shared/request";
+
+function csp(options: ClockifySecurityHeaderOptions) {
+  return buildClockifySecurityHeaders(options)["content-security-policy"];
+}
+
+describe("named connect-src policies", () => {
+  it("requires an explicit frame ancestor even when connections are restricted", () => {
+    expect(() => csp({ frameAncestors: [], socketPolicy: "none" })).toThrow(/frame ancestor/);
+  });
+
+  it("sets one exact WebSocket origin even when the service hosts coincide", () => {
+    const response = createClockifyComponentHtmlResponse("ok", {
+      parentOrigin: "https://developer.clockify.me",
+      socketPolicy: ["wss://reports.invalid", "wss://reports.invalid"],
+      connectPolicy: ["https://developer.clockify.me", "https://developer.clockify.me"],
+      contentSecurityPolicy: { "script-src": ["'self'"] },
+    });
+    expect(response.headers?.["content-security-policy"]).toBe(
+      "default-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors https://developer.clockify.me; script-src 'self'; connect-src 'self' wss://reports.invalid https://developer.clockify.me",
+    );
+  });
+
+  it("preserves old policies and emits only self for an empty named policy", () => {
+    expect(csp({})).not.toContain("connect-src");
+    expect(csp({ contentSecurityPolicy: { "connect-src": ["'none'"] } })).toContain(
+      "connect-src 'none'",
+    );
+    expect(csp({ socketPolicy: "none" })).toMatch(/connect-src 'self'$/);
+    expect(csp({ connectPolicy: [] })).toMatch(/connect-src 'self'$/);
+    expect(
+      csp({
+        socketPolicy: ["ws://127.0.0.1:8787", "ws://localhost"],
+        connectPolicy: ["http://localhost:3000", "http://127.0.0.1"],
+      }),
+    ).toContain(
+      "connect-src 'self' ws://127.0.0.1:8787 ws://localhost http://localhost:3000 http://127.0.0.1",
+    );
+  });
+
+  it.each([{ socketPolicy: "none" as const }, { socketPolicy: [] }, { connectPolicy: [] }])(
+    "does not allow a custom directive alongside %j",
+    (options) => {
+      expect(() => csp({ ...options, contentSecurityPolicy: { "connect-src": ["*"] } })).toThrow(
+        /connect-src/,
+      );
+    },
+  );
+
+  it.each([
+    "*",
+    "wss:",
+    "ws:",
+    "'self'",
+    "ws://example.org",
+    "ws://127.1",
+    "ws://localhost.example.org",
+    "wss://*.example.org",
+    "wss://u:p@host",
+    "wss://host/",
+    "wss://host/path",
+    "wss://host?",
+    "wss://host?query",
+    "wss://host#",
+    "wss://host#part",
+    "wss://host;script-src",
+    "wss://host\n",
+  ])("rejects an unsafe origin %j for both policies", (origin) => {
+    expect(() => csp({ socketPolicy: [origin] })).toThrow();
+    expect(() => csp({ connectPolicy: [origin.replace(/^ws/, "http")] })).toThrow();
+  });
+
+  it("checks the scheme and the policy container at runtime", () => {
+    expect(() => csp({ socketPolicy: ["https://a.test"] })).toThrow();
+    expect(() => csp({ connectPolicy: ["wss://a.test"] })).toThrow();
+    expect(() => csp({ socketPolicy: "wss://a.test" as never })).toThrow();
+    expect(() => csp({ connectPolicy: null as never })).toThrow();
+  });
+});
+
+describe("request IDs", () => {
+  it("propagates the same server ID through the Fetch adapter, router, and handler", async () => {
+    class TestAddon extends Addon<null> {}
+    const addon = new TestAddon(null);
+    addon.use(createClockifyRequestIdMiddleware());
+    addon.registerHandler("/id", "GET", ({ headers }) => ({ body: { id: headers["request-id"] } }));
+    const request = new Request("https://example.test/id", {
+      headers: { "Request-Id": "untrusted" },
+    });
+    const response = await handleFetchRequest(addon, request);
+    const id = response.headers.get("Request-Id");
+    expect(id).toMatch(/^[\da-f-]{36}$/);
+    expect(await response.json()).toEqual({ id });
+    expect(request.headers.get("Request-Id")).toBe("untrusted");
+  });
+
+  const run = async (headers: AddonRequest["headers"], trustIncoming?: boolean) => {
+    const request = Object.freeze({ method: "GET", path: "/", headers: Object.freeze(headers) });
+    const response = Object.freeze({
+      status: 201,
+      headers: Object.freeze({ "REQUEST-id": "other", "set-cookie": ["a", "b"] }),
+    });
+    const next = vi.fn(async (_request: AddonRequest) => response);
+    const middleware = createClockifyRequestIdMiddleware(
+      trustIncoming === undefined ? undefined : { trustIncoming },
+    );
+    const result = await middleware(request, next);
+    const id = result.headers?.["Request-Id"];
+    expect(result).toEqual({
+      status: 201,
+      headers: { "Request-Id": id, "set-cookie": ["a", "b"] },
+    });
+    expect(next).toHaveBeenCalledExactlyOnceWith({
+      ...request,
+      headers: { "request-id": id, other: "ok" },
+    });
+    return id;
+  };
+
+  it("replaces caller IDs with fresh UUIDs unless trusted", async () => {
+    const headers = { "Request-Id": "incoming", other: "ok" };
+    const id = await run(headers);
+    expect(id).toMatch(/^[\da-f]{8}-[\da-f]{4}-4[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}$/);
+    expect(await run(headers)).not.toBe(id);
+    expect(await run({ other: "ok" }, true)).toMatch(/^[\da-f-]{36}$/);
+    for (const value of ["a", "Az0-_.", "z".repeat(128)]) {
+      expect(await run({ "ReQuEsT-Id": value, other: "ok" }, true)).toBe(value);
+    }
+  });
+
+  it("replaces malformed or ambiguous IDs even from trusted callers", async () => {
+    for (const value of ["", " a", "a,b", "x\r\nHeader: x", "ü", "a".repeat(129), ["a", "b"]]) {
+      expect(await run({ "request-id": value, other: "ok" }, true)).toMatch(/^[\da-f-]{36}$/);
+    }
+    expect(await run({ "request-id": "a", "Request-ID": "b", other: "ok" }, true)).toMatch(
+      /^[\da-f-]{36}$/,
+    );
+  });
+});
+
+describe("Clockify error redaction", () => {
+  it("discards messages below a named provider even without response fields", () => {
+    const error = Object.assign(new Error("private", { cause: new SyntaxError("private") }), {
+      name: "ClockifyApiError",
+    });
+    const copy = redactClockifyError(error);
+    expect(copy.message).not.toContain("private");
+    expect(copy.cause?.message).not.toContain("private");
+  });
+
+  it("preserves the local chain and removes provider text, contents, query and original stack", () => {
+    const upstream = Object.assign(
+      new Error("private answer", { cause: new Error("private transport detail") }),
+      {
+        statusCode: 401,
+        body: "private body",
+        rawResponse: "private response",
+        token: "private token",
+        headers: { Authorization: "private value" },
+        request: {
+          method: "GET",
+          path: "/report?customer=private",
+          headers: { foo: "private" },
+          body: "private",
+        },
+      },
+    );
+    const original = new AggregateError([upstream, new Error("local failure")], "load failed", {
+      cause: new TypeError("bad argument"),
+    });
+    const copy = redactClockifyError(original);
+    expect(copy).toBeInstanceOf(AggregateError);
+    expect(copy.message).toBe("load failed");
+    expect(copy.cause?.message).toBe("bad argument");
+    const provider = copy.errors?.[0];
+    expect(provider).not.toBe(upstream);
+    expect(provider?.message).toContain("401");
+    expect(provider?.cause?.message).not.toContain("private");
+    expect(provider?.request).toEqual({ method: "GET", path: "/report" });
+    expect(copy.errors?.[1].message).toBe("local failure");
+    for (const key of ["rawResponse", "body", "headers", "stack", "token"])
+      expect(provider).not.toHaveProperty(key);
+    expect(JSON.stringify(copy)).not.toContain("private");
+    expect(upstream.body).toBe("private body");
+  });
+
+  it.each([
+    "X-Addon-Token: value",
+    "Clockify-Signature: value",
+    "Authorization: Bearer value",
+    "auth=value",
+    "sig=value",
+    "x\u001bvalue",
+    "body: value",
+    "eyJhbGciOi.value.xyz",
+    "/api?key=value",
+    "Cookie: value",
+    "https://user:value@a.test",
+    "a\nvalue",
+  ])("does not include credentials in %s", (message) => {
+    expect(redactClockifyError(new Error(message)).message).not.toContain("value");
+  });
+
+  it("visits only data properties, including symbol error lists, with a bounded budget", () => {
+    const getter = vi.fn(() => {
+      throw Error("private");
+    });
+    const root = Object.defineProperties(new Error("root"), {
+      cause: { get: getter },
+      stack: { get: getter },
+      [Symbol("errors")]: { value: [new Error("child"), "private"] },
+    });
+    expect(redactClockifyError(root).errors?.map((child) => child.message)).toEqual([
+      "child",
+      "[redacted]",
+    ]);
+    expect(getter).not.toHaveBeenCalled();
+  });
+
+  it("bounds cycles, wide lists, deep chains and objects that cannot be inspected", () => {
+    const cyclic = new Error("cycle");
+    cyclic.cause = cyclic;
+    expect(redactClockifyError(cyclic).cause?.message).toBe("[redacted]");
+    const many = new AggregateError(Array.from({ length: 100 }, () => new Error("child")));
+    expect(redactClockifyError(many).errors).toHaveLength(31);
+    let deep = new Error("private");
+    for (let i = 0; i < 10; i++) deep = new Error("local", { cause: deep });
+    expect(JSON.stringify(redactClockifyError(deep))).not.toContain("private");
+    const { proxy, revoke } = Proxy.revocable({}, {});
+    revoke();
+    expect(redactClockifyError(proxy).message).toBe("[redacted]");
+    expect(redactClockifyError(null).message).toBe("[redacted]");
+  });
+});

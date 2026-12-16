@@ -4,6 +4,10 @@ import type { AddonResponse } from "../shared/response";
 export interface ClockifySecurityHeaderOptions {
   readonly frameAncestors?: readonly string[];
   readonly contentSecurityPolicy?: Readonly<Record<string, readonly string[]>>;
+  /** Exact WebSocket origins for connect-src. Use "none" to omit sockets. */
+  readonly socketPolicy?: "none" | readonly string[];
+  /** Exact HTTP origins for connect-src. The policy always includes 'self'. */
+  readonly connectPolicy?: readonly string[];
 }
 
 const FORBIDDEN_DIRECTIVE_VALUE = /[;,\r\n]/;
@@ -26,7 +30,7 @@ function browserSecurityHeaders(): Record<string, string> {
 
 function assertDirectiveValue(value: string): void {
   if (value.trim() === "" || FORBIDDEN_DIRECTIVE_VALUE.test(value)) {
-    throw new Error(`Invalid CSP directive value: ${JSON.stringify(value)}`);
+    throw new Error("Invalid CSP directive value.");
   }
 }
 
@@ -36,14 +40,30 @@ function directive(name: string, values: readonly string[]): string {
   return `${name} ${values.join(" ")}`;
 }
 
-function assertFrameAncestor(value: string): void {
+function assertOrigin(value: string, socket = false): void {
   assertDirectiveValue(value);
-  if (value === "'none'" || value === "'self'") return;
   const url = new URL(value);
-  if (url.hostname.includes("*")) throw new Error("CSP frame ancestors must be exact origins.");
-  if (url.origin !== value) throw new Error("CSP frame ancestors must be origins without paths.");
-  if (!isHttpsOrLoopbackHttp(url)) {
-    throw new Error("CSP frame ancestors must use HTTPS outside localhost.");
+  if (url.hostname.includes("*") || url.origin !== value) {
+    throw new Error("Use exact CSP origins without paths.");
+  }
+  const secure = socket
+    ? url.protocol === "wss:" ||
+      (url.protocol === "ws:" && ["localhost", "127.0.0.1"].includes(url.hostname))
+    : isHttpsOrLoopbackHttp(url);
+  if (!secure) {
+    throw new Error("CSP origins require HTTPS or WSS outside localhost.");
+  }
+}
+
+function addConnections(
+  sources: Set<string>,
+  socket: boolean,
+  values: readonly string[] = [],
+): void {
+  if (!Array.isArray(values)) throw new TypeError("Expected an array of CSP origins.");
+  for (const value of values) {
+    assertOrigin(value, socket);
+    sources.add(value);
   }
 }
 
@@ -54,14 +74,24 @@ export function buildClockifySecurityHeaders(
   if (!Array.isArray(configured) || !configured.length)
     throw new Error("Expected at least one frame ancestor.");
   const frameAncestors: string[] = [...configured];
-  for (const value of frameAncestors) assertFrameAncestor(value);
+  for (const value of frameAncestors) {
+    if (value !== "'none'" && value !== "'self'") assertOrigin(value);
+  }
   const customPolicies = Object.entries(options.contentSecurityPolicy ?? {});
+  const { socketPolicy, connectPolicy } = options;
+  const manageConnections = socketPolicy !== undefined || connectPolicy !== undefined;
   for (const [name] of customPolicies) {
-    if (MANAGED_CSP_DIRECTIVES.has(name)) {
+    if (MANAGED_CSP_DIRECTIVES.has(name) || (manageConnections && name === "connect-src")) {
       throw new Error(
         `Custom contentSecurityPolicy cannot override managed CSP directive ${name}.`,
       );
     }
+  }
+  if (manageConnections) {
+    const sources = new Set(["'self'"]);
+    if (socketPolicy !== "none") addConnections(sources, true, socketPolicy);
+    addConnections(sources, false, connectPolicy);
+    customPolicies.push(["connect-src", [...sources]]);
   }
   const policies: Array<[string, readonly string[]]> = [
     ["default-src", ["'none'"]],

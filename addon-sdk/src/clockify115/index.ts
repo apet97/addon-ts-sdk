@@ -1,0 +1,237 @@
+import type { AddonScopeOperationName } from "@apet97/clockify115-sdk/addon-scopes";
+import type { ClockifyClient } from "@apet97/clockify115-sdk/create-client" with {
+  "resolution-mode": "import",
+};
+import type { ClockifyInstallationContext } from "../clockify/clockify-installation-store";
+import { verifyClockifyToken } from "../clockify/clockify-request-verifiers";
+import { ClockifySignatureParser } from "../clockify/clockify-signature-parser";
+import { classifyClockifyFailure, type ClockifyFailure } from "./failures";
+import {
+  BridgeGuardError,
+  compileManifestScopeGuard,
+  createBridgeGuard,
+  type BridgeGuardOptions,
+  type ManifestScopeGuard,
+  type ManifestScopeOptions,
+} from "./guard";
+import { serviceOrigins, type ServiceOriginOptions, type ServiceOrigins } from "./origins";
+
+export { classifyClockifyFailure, type ClockifyFailure } from "./failures";
+export {
+  BridgeGuardError,
+  compileManifestScopeGuard,
+  createBridgeGuard,
+  type BridgeGuardOptions,
+  type ManifestScopeGuard,
+  type ManifestScopeOptions,
+} from "./guard";
+export {
+  serviceOrigins,
+  type ServiceOriginInput,
+  type ServiceOriginOptions,
+  type ServiceOrigins,
+} from "./origins";
+
+export type TokenSource =
+  | { readonly kind: "installation"; readonly record: ClockifyInstallationContext }
+  | { readonly kind: "viewer"; readonly componentToken: string };
+
+type Workspace = ReturnType<ClockifyClient["workspace"]>;
+
+export type BridgeWorkspace<Name extends AddonScopeOperationName = AddonScopeOperationName> = Pick<
+  Workspace,
+  "workspaceId"
+> & {
+  readonly [
+    Resource in keyof Workspace & string as Extract<Name, `${Resource}.${string}`> extends never
+      ? never
+      : Resource
+  ]: {
+    readonly [
+      Method in keyof Workspace[Resource] & string as `${Resource}.${Method}` extends Name
+        ? Method
+        : never
+    ]: Workspace[Resource][Method];
+  };
+};
+
+export type ClockifyBridgeOptions<Name extends AddonScopeOperationName = AddonScopeOperationName> =
+  ServiceOriginOptions &
+    Pick<BridgeGuardOptions, "fetch" | "writeFence"> & {
+      readonly parser: ClockifySignatureParser;
+      readonly tokenSource: TokenSource;
+      readonly parentOrigin: string;
+      readonly expectedWorkspaceId?: string;
+      readonly expectedAddonId?: string;
+    } & (
+      | (ManifestScopeOptions & {
+          readonly allowedOperations?: readonly Name[];
+          readonly scopeGuard?: never;
+        })
+      | {
+          readonly scopeGuard: ManifestScopeGuard;
+          readonly scopes?: never;
+          readonly allowedOperations?: never;
+        }
+    );
+
+export interface ClockifyBridgeClient<
+  Name extends AddonScopeOperationName = AddonScopeOperationName,
+> {
+  readonly client: ClockifyClient;
+  readonly workspace: BridgeWorkspace<Name>;
+  readonly origins: ServiceOrigins;
+  readonly workspaceId: string;
+  readonly addonId: string;
+  readonly userId: string;
+  readonly allowedOperations: readonly AddonScopeOperationName[];
+  /** Return the callback value on success or a sanitized failure on error. */
+  run<T>(
+    fn: (workspace: BridgeWorkspace<Name>) => T | PromiseLike<T>,
+  ): Promise<T | ClockifyFailure>;
+}
+
+function hasSourceTag(value: unknown): boolean {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    "kind" in value &&
+    (value.kind === "installation" || value.kind === "viewer")
+  );
+}
+
+async function verifySource({
+  tokenSource: source,
+  parser,
+  expectedWorkspaceId,
+  expectedAddonId,
+}: ClockifyBridgeOptions) {
+  if (!(parser instanceof ClockifySignatureParser) || !hasSourceTag(source)) {
+    throw new TypeError("Supply a Clockify signature parser and a tagged token source.");
+  }
+  const record = source.kind === "installation" ? source.record : undefined;
+  const token = source.kind === "viewer" ? source.componentToken : record?.authToken;
+  const installation = record && {
+    workspaceId: record.workspaceId,
+    addonId: record.addonId,
+    userId: record.addonUserId,
+  };
+  if (typeof token !== "string") throw new TypeError("Missing Clockify credential.");
+  const result = await verifyClockifyToken(parser, token, {
+    expectedWorkspaceId,
+    expectedAddonId,
+    requireExpiration: source.kind === "viewer",
+  });
+  if (!result.ok) throw new Error("Clockify credential verification failed.");
+  const { workspaceId, addonId, user, backendUrl, reportsUrl, ptoUrl } = result.claims;
+  const userId = user ?? installation?.userId;
+  if (!workspaceId?.trim() || !addonId?.trim() || !userId?.trim() || !backendUrl || !reportsUrl) {
+    throw new Error("Missing signed Clockify identity or service address.");
+  }
+  if (
+    installation &&
+    (workspaceId !== installation.workspaceId ||
+      addonId !== installation.addonId ||
+      userId !== installation.userId)
+  )
+    throw new Error("Clockify installation identity mismatch.");
+  return { token, workspaceId, addonId, userId, backendUrl, reportsUrl, ptoUrl };
+}
+
+function boundWorkspace<Name extends AddonScopeOperationName>(
+  workspace: Workspace,
+  policy: ManifestScopeGuard,
+): BridgeWorkspace<Name> {
+  const resources = new Map<string, object>();
+  const { workspaceId } = workspace;
+  return new Proxy(Object.freeze({ workspaceId }), {
+    get(target, key) {
+      if (typeof key !== "string" || key === "workspaceId") return Reflect.get(target, key);
+      if (resources.has(key)) return resources.get(key);
+      const resource = Reflect.get(workspace, key);
+      if (!resource || typeof resource !== "object" || key.startsWith("_")) return undefined;
+      const methods = new Proxy(
+        {},
+        {
+          get(_, method) {
+            if (typeof method !== "string" || method === "then" || method === "toJSON")
+              return undefined;
+            if (!policy.allows(key + "." + method))
+              throw new BridgeGuardError("The handler cannot use this Clockify operation.");
+            return (request?: { workspaceId?: string }, options?: object) => {
+              if (request?.workspaceId !== undefined)
+                throw new BridgeGuardError("The Clockify workspace is already bound.");
+              return resource[method](request, { ...options, maxRetries: 0 });
+            };
+          },
+        },
+      );
+      resources.set(key, methods);
+      return methods;
+    },
+  }) as BridgeWorkspace<Name>;
+}
+
+/** Build a workspace client from a verified credential and a manifest or precompiled policy. */
+export async function createClockifyBridgeClient<
+  const Name extends AddonScopeOperationName = AddonScopeOperationName,
+>(options: ClockifyBridgeOptions<Name>): Promise<ClockifyBridgeClient<Name>> {
+  const { parentOrigin, developer, developerWorkspaceId, localEmulatorOrigin, fetch, writeFence } =
+    options;
+  if (
+    options.scopeGuard &&
+    ("allowedOperations" in options ||
+      "scopes" in options ||
+      "acceptUnverifiedOperations" in options ||
+      "operations" in options)
+  ) {
+    throw new BridgeGuardError(
+      "Declare scopes and handler operations when you compile the policy.",
+    );
+  }
+  const policy = options.scopeGuard ?? compileManifestScopeGuard(options);
+  const [verified, scopeGuard] = await Promise.all([verifySource(options), policy]);
+  const { token, workspaceId, addonId, userId, backendUrl, reportsUrl, ptoUrl } = verified;
+  const origins = serviceOrigins({
+    backendUrl,
+    reportsUrl,
+    ptoUrl,
+    parentOrigin,
+    workspaceId,
+    developer,
+    developerWorkspaceId,
+    localEmulatorOrigin,
+  });
+  const guardedFetch = createBridgeGuard({ workspaceId, origins, scopeGuard, fetch, writeFence });
+  const { createClockifyClient } = await import("@apet97/clockify115-sdk/create-client");
+  const client = createClockifyClient({
+    addonToken: () => token,
+    maxRetries: 0,
+    retryPolicy: false,
+    requestId: false,
+    userAgent: false,
+    routing: {
+      profile: "custom",
+      allowCustomHttpsHosts: true,
+      services: { regular: origins.api, reports: origins.reports },
+    },
+    fetch: guardedFetch,
+  });
+  const workspace = boundWorkspace<Name>(client.workspace(workspaceId), scopeGuard);
+  return {
+    client,
+    workspace,
+    origins,
+    workspaceId,
+    addonId,
+    userId,
+    allowedOperations: scopeGuard.allowedOperations,
+    async run(fn) {
+      try {
+        return await fn(workspace);
+      } catch (error) {
+        return classifyClockifyFailure(error);
+      }
+    },
+  };
+}

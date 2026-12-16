@@ -1,0 +1,145 @@
+import { redactAddonRequest } from "../shared/addon";
+import type { AddonMiddleware } from "../shared/handler";
+import { hasAsciiControl } from "../shared/path";
+import type { AddonRequest } from "../shared/request";
+
+const REQUEST_ID = "request-id";
+const VALID_ID = /^[A-Za-z0-9._-]{1,128}$/;
+
+export interface ClockifyRequestIdOptions {
+  /** Accept a single valid Request-Id from a trusted upstream proxy. */
+  readonly trustIncoming?: boolean;
+}
+
+function removeRequestId(headers: Record<string, unknown>): unknown {
+  let value: unknown;
+  let count = 0;
+  for (const key of Object.keys(headers)) {
+    if (key.toLowerCase() !== REQUEST_ID) continue;
+    value = headers[key];
+    delete headers[key];
+    count++;
+  }
+  return count === 1 ? value : undefined;
+}
+
+/** Assign one request ID to the downstream request and its response. */
+export function createClockifyRequestIdMiddleware({
+  trustIncoming = false,
+}: ClockifyRequestIdOptions = {}): AddonMiddleware {
+  return async (request, next) => {
+    const headers = { ...request.headers };
+    const incoming = removeRequestId(headers);
+    const id =
+      trustIncoming === true && typeof incoming === "string" && VALID_ID.test(incoming)
+        ? incoming
+        : crypto.randomUUID();
+    headers[REQUEST_ID] = id;
+    const response = await next({ ...request, headers });
+    const outgoing = { ...response.headers };
+    removeRequestId(outgoing);
+    outgoing["Request-Id"] = id;
+    return { ...response, headers: outgoing };
+  };
+}
+
+const MAX_ERRORS = 32;
+const MAX_DEPTH = 8;
+const MAX_TEXT = 256;
+const REDACTED = "[redacted]";
+const SENSITIVE =
+  /token|signature|auth|bearer|basic\s|password|cookie|secret|api[-_ ]?key|private[-_ ]?key|claim|rawResponse|\b(?:key|jwt|sig|headers|body)\b|[?#@]|eyJ[\w-]+\.[\w-]+\.|[\w-]{40,}/i;
+
+function data(value: object, key: PropertyKey): unknown {
+  return Object.getOwnPropertyDescriptor(value, key)?.value;
+}
+
+function safeText(value: unknown): string {
+  return typeof value === "string" &&
+    value.length <= MAX_TEXT &&
+    !hasAsciiControl(value) &&
+    !SENSITIVE.test(value)
+    ? value
+    : REDACTED;
+}
+
+function errorRequest(error: object): Pick<AddonRequest, "method" | "path"> | undefined {
+  const request = data(error, "request");
+  if (!request || typeof request !== "object") return;
+  const { method, path } = redactAddonRequest({
+    method: data(request, "method") as string,
+    path: data(request, "path") as string,
+    headers: {},
+  });
+  return { method: safeText(method), path: safeText(path) };
+}
+
+function errorList(error: object): unknown {
+  const errors = data(error, "errors");
+  if (errors !== undefined) return errors;
+  const key = Object.getOwnPropertySymbols(error).find((symbol) => symbol.description === "errors");
+  return key && data(error, key);
+}
+
+export interface RedactedClockifyError extends Error {
+  readonly cause?: RedactedClockifyError;
+  readonly errors?: readonly RedactedClockifyError[];
+  readonly request?: Pick<AddonRequest, "method" | "path">;
+}
+
+function logError(
+  message: string,
+  cause?: RedactedClockifyError,
+  errors?: RedactedClockifyError[],
+  request?: RedactedClockifyError["request"],
+): RedactedClockifyError {
+  const result = errors ? new AggregateError(errors, message) : new Error(message);
+  delete result.stack;
+  return Object.assign(result, { cause, request });
+}
+
+/** Copy bounded error chains without provider text, headers, payloads, or original stacks. */
+export function redactClockifyError(error: unknown): RedactedClockifyError {
+  const seen = new WeakSet<object>();
+  let remaining = MAX_ERRORS;
+  function copy(value: unknown, depth: number, belowProvider: boolean): RedactedClockifyError {
+    remaining--;
+    if (!value || typeof value !== "object" || seen.has(value) || depth >= MAX_DEPTH) {
+      return logError(REDACTED);
+    }
+    seen.add(value);
+    const status = data(value, "statusCode") ?? data(value, "status");
+    const name = data(value, "name");
+    const provider =
+      belowProvider ||
+      status !== undefined ||
+      (typeof name === "string" && /Clockify|Harvest|AddonToken/.test(name)) ||
+      ["rawResponse", "body", "headers", "token", "claims"].some((key) =>
+        Object.hasOwn(value, key),
+      );
+    const message = provider
+      ? typeof status === "number" && Number.isInteger(status) && status >= 100 && status < 600
+        ? "Clockify request failed (HTTP " + status + ")."
+        : "Clockify request failed."
+      : safeText(data(value, "message"));
+    const cause = data(value, "cause");
+    const parent =
+      cause !== undefined && remaining > 0 ? copy(cause, depth + 1, provider) : undefined;
+    const errors = errorList(value);
+    const request = errorRequest(value);
+    if (Array.isArray(errors)) {
+      const children: RedactedClockifyError[] = [];
+      for (let index = 0; index < errors.length && remaining > 0; index++) {
+        children.push(copy(data(errors, index), depth + 1, provider));
+      }
+      return logError(message, parent, children, request);
+    }
+    return logError(message, parent, undefined, request);
+  }
+
+  try {
+    return copy(error, 0, false);
+  } catch {
+    return logError(REDACTED);
+  }
+}

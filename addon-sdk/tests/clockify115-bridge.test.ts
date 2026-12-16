@@ -1,0 +1,872 @@
+import { beforeAll, describe, expect, expectTypeOf, it, vi } from "vitest";
+import {
+  ADDON_SCOPE_OPERATIONS as operations,
+  operationsForScopes,
+  type AddonScopeOperation,
+} from "@apet97/clockify115-sdk/addon-scopes";
+import {
+  AddonTokenRestrictionError,
+  PartialOperationError,
+  UnauthorizedError,
+} from "@apet97/clockify115-sdk/errors";
+import { IncompletePagesError } from "@apet97/clockify115-sdk/iter";
+import { findOperation } from "@apet97/clockify115-sdk/operations";
+import { emulateAddon } from "@apet97/clockify115-testkit/addon";
+import { ClockifySignatureParser } from "../src/clockify/clockify-signature-parser";
+import {
+  BridgeGuardError,
+  classifyClockifyFailure,
+  compileManifestScopeGuard,
+  createBridgeGuard,
+  createClockifyBridgeClient,
+  serviceOrigins,
+  type ClockifyBridgeOptions,
+  type TokenSource,
+} from "../src/clockify115";
+import { generateTestKeys, signTestToken } from "../src/testing";
+
+const workspaceId = "a12345678901234567890123";
+const entityId = "B12345678901234567890123";
+const parentOrigin = "https://app.clockify.me";
+const globalInput = {
+  backendUrl: "https://api.clockify.me/api",
+  reportsUrl: "https://reports.api.clockify.me",
+  ptoUrl: "https://pto.api.clockify.me",
+  workspaceId,
+  parentOrigin,
+};
+const origins = serviceOrigins(globalInput);
+const scopedPath = "/workspaces/" + workspaceId;
+const workspaceApi = origins.api + scopedPath;
+const developer = "https://developer.clockify.me";
+
+function shared(origin: string) {
+  return {
+    workspaceId,
+    backendUrl: origin + "/api/v1/",
+    reportsUrl: origin + "/report/",
+    ptoUrl: origin + "/pto",
+    parentOrigin: origin,
+  };
+}
+
+describe("verified service addresses", () => {
+  it("normalizes global URLs and accepts the configured parent for reports", () => {
+    expect(origins).toEqual({
+      kind: "global",
+      api: "https://api.clockify.me/api/v1",
+      reports: "https://reports.api.clockify.me/v1",
+      pto: "https://pto.api.clockify.me/v1",
+      parent: parentOrigin,
+    });
+    expect(
+      serviceOrigins({
+        ...globalInput,
+        backendUrl: origins.api,
+        reportsUrl: origins.reports,
+        ptoUrl: origins.pto,
+      }),
+    ).toEqual(origins);
+    const parentReports = serviceOrigins({
+      ...globalInput,
+      reportsUrl: parentOrigin + "/report/v1/",
+      ptoUrl: undefined,
+    });
+    expect(parentReports.reports).toBe(parentOrigin + "/report/v1");
+    expect(parentReports).not.toHaveProperty("pto");
+  });
+
+  it.each(["euc1", "use2", "euw2", "apse2"])(
+    "keeps all regional services together in %s",
+    (region) => {
+      const origin = "https://" + region + ".clockify.me";
+      const input = { ...shared(origin), parentOrigin };
+      expect(serviceOrigins(input)).toEqual({
+        kind: "regional",
+        region,
+        api: origin + "/api/v1",
+        reports: origin + "/report/v1",
+        pto: origin + "/pto/v1",
+        parent: parentOrigin,
+      });
+      expect(
+        serviceOrigins({
+          ...input,
+          reportsUrl: parentOrigin + "/report",
+          ptoUrl: globalInput.ptoUrl + "/pto/v1/",
+        }),
+      ).toMatchObject({
+        reports: parentOrigin + "/report/v1",
+        pto: globalInput.ptoUrl + "/pto/v1",
+      });
+      const other = region === "use2" ? "https://euc1.clockify.me" : "https://use2.clockify.me";
+      for (const mismatch of [
+        { reportsUrl: other + "/report" },
+        { reportsUrl: other + "/report", parentOrigin: other },
+        { reportsUrl: globalInput.reportsUrl },
+        { ptoUrl: other + "/pto" },
+      ])
+        expect(() => serviceOrigins({ ...input, ...mismatch })).toThrow();
+    },
+  );
+
+  it("requires developer mode and applies the workspace pin only if configured", () => {
+    const input = shared(developer);
+    expect(() => serviceOrigins(input)).toThrow();
+    expect(serviceOrigins(input, { developer: true })).toMatchObject({
+      kind: "developer",
+      parent: developer,
+    });
+    expect(
+      serviceOrigins({ ...input, developer: true, developerWorkspaceId: workspaceId }).kind,
+    ).toBe("developer");
+    expect(() =>
+      serviceOrigins(input, { developer: true, developerWorkspaceId: "other" }),
+    ).toThrow();
+    for (const field of ["backendUrl", "reportsUrl", "ptoUrl", "parentOrigin"] as const) {
+      expect(() =>
+        serviceOrigins({ ...input, [field]: globalInput[field], developer: true }),
+      ).toThrow();
+    }
+    expect(() => serviceOrigins({ ...globalInput, parentOrigin: developer })).toThrow();
+  });
+
+  it("binds all emulator services to an exact, explicitly enabled loopback origin", () => {
+    for (const origin of ["http://localhost:8181", "http://127.0.0.1:49200"]) {
+      const input = shared(origin);
+      const options = { developer: true, localEmulatorOrigin: origin };
+      expect(serviceOrigins(input, options).api).toBe(origin + "/api/v1");
+      expect(() => serviceOrigins(input, { developer: true })).toThrow();
+      expect(() => serviceOrigins(input, { localEmulatorOrigin: origin })).toThrow();
+      expect(() =>
+        serviceOrigins({ ...input, ptoUrl: "http://localhost:4100/pto" }, options),
+      ).toThrow();
+    }
+    for (const origin of [
+      "http://127.1",
+      "http://example.org",
+      "https://example.org",
+      "http://localhost.attacker.test",
+      "http://localhost:80",
+    ]) {
+      expect(() =>
+        serviceOrigins(shared(origin), { developer: true, localEmulatorOrigin: origin }),
+      ).toThrow();
+    }
+  });
+
+  it("checks the original text of every address, including default ports and empty separators", () => {
+    for (const [field, value] of Object.entries(globalInput)) {
+      if (field === "workspaceId") continue;
+      const url = new URL(value);
+      for (const bad of [
+        value + "?",
+        value + "#",
+        value + "?x",
+        value + "#x",
+        value + "\n",
+        "not a URL",
+        value.replace("https:", "http:"),
+        value.replace("//", "//user:pass@"),
+        value.replace("//", "//@"),
+        value.replace(url.host, url.host + ":443"),
+        value.replace(url.host, url.host + ":9443"),
+      ]) {
+        expect(() => serviceOrigins({ ...globalInput, [field]: bad })).toThrow();
+      }
+    }
+  });
+
+  it("rejects unrelated services, dot segments, unexpected paths and non-bare parents", () => {
+    for (const input of [
+      { workspaceId: " " },
+      { backendUrl: "https://elsewhere.clockify.me/api" },
+      { backendUrl: globalInput.backendUrl + "/v2" },
+      { backendUrl: globalInput.backendUrl + "//" },
+      { backendUrl: "https://api.clockify.me/old/../api" },
+      { reportsUrl: globalInput.reportsUrl + "/report" },
+      { reportsUrl: parentOrigin },
+      { reportsUrl: "https://wrong.clockify.me/report" },
+      { ptoUrl: parentOrigin + "/pto" },
+      { ptoUrl: globalInput.ptoUrl + "/api" },
+      { parentOrigin: parentOrigin + "/" },
+      { parentOrigin: parentOrigin + "/path" },
+      { parentOrigin: "https://two.labels.clockify.me" },
+      { parentOrigin: "https://clockify.me" },
+    ])
+      expect(() => serviceOrigins({ ...globalInput, ...input })).toThrow();
+  });
+});
+
+function concretePath(row: AddonScopeOperation) {
+  const schema = findOperation(row.operation)?.input.properties;
+  return row.path.replace(/\{(\w+)\}/g, (_, name: string) => {
+    if (name === "workspaceId") return workspaceId;
+    const parameter = schema?.path.properties?.[name];
+    return String(parameter?.enum?.[0] ?? parameter?.minimum ?? entityId);
+  });
+}
+
+const scopes = [
+  ...new Set(
+    operations.flatMap(({ addonScope }) => ("scope" in addonScope ? [addonScope.scope] : [])),
+  ),
+];
+
+describe("manifest and handler guard", () => {
+  it("agrees with the SDK for each scope and every catalogued method and path", async () => {
+    const guard = await compileManifestScopeGuard({ scopes });
+    expect(guard.allowedOperations).toEqual(
+      operationsForScopes(scopes).map((row) => row.operation),
+    );
+    for (const scope of scopes) {
+      const single = compileManifestScopeGuard({ scopes: [scope], operations });
+      expect(single.allowedOperations).toEqual(
+        operationsForScopes([scope]).map((row) => row.operation),
+      );
+    }
+    const fetch = vi.fn(async () => new Response());
+    const fence = vi.fn();
+    const send = createBridgeGuard({
+      workspaceId,
+      origins,
+      scopeGuard: guard,
+      fetch,
+      writeFence: fence,
+    });
+    for (const row of operations) {
+      const path = concretePath(row);
+      const url = (row.service === "regular" ? origins.api : origins.reports) + path;
+      const request = () => send(url, { method: row.method });
+      fetch.mockClear();
+      fence.mockClear();
+      if ("scope" in row.addonScope) {
+        if (row.service === "audit") throw new Error("The audit host needs a verified origin.");
+        expect(guard.match(row.service, row.method, path, workspaceId).operation).toBe(
+          row.operation,
+        );
+        await request();
+        expect(fetch, row.operation).toHaveBeenCalledOnce();
+        expect(fence, row.operation).toHaveBeenCalledTimes(
+          findOperation(row.operation)?.effect === "read" ? 0 : 1,
+        );
+      } else {
+        expect(request, row.operation).toThrow(BridgeGuardError);
+        expect(fetch).not.toHaveBeenCalled();
+        expect(fence).not.toHaveBeenCalled();
+      }
+    }
+  });
+
+  it("fails immediately on missing, unknown, unreachable, and unconfirmed operations", async () => {
+    const make = (allowedOperations: NonNullable<ClockifyBridgeOptions["allowedOperations"]>) =>
+      compileManifestScopeGuard({ operations, scopes: [], allowedOperations });
+    expect(() => make(["webhooks.create"])).toThrow(/unreachable/);
+    expect(() => make(["templateDeprecated.update"])).toThrow(/unverified/);
+    expect(() => make(["projects.get"])).toThrow(/scope/);
+    expect(() => make(["unknown" as never])).toThrow(/Unknown/);
+    await expect(
+      compileManifestScopeGuard({ scopes, allowedOperations: ["webhooks.list"] }),
+    ).rejects.toThrow(BridgeGuardError);
+    const policy = {
+      operations,
+      scopes: [],
+      allowedOperations: ["templateDeprecated.update"],
+    } as const;
+    expect(
+      compileManifestScopeGuard({ ...policy, acceptUnverifiedOperations: true }).allowedOperations,
+    ).toEqual(policy.allowedOperations);
+    expect(() =>
+      compileManifestScopeGuard({ ...policy, acceptUnverifiedOperations: ["sharedReports.view"] }),
+    ).toThrow(/unverified/);
+    expect(() =>
+      compileManifestScopeGuard({
+        ...policy,
+        allowedOperations: ["auditLogReport.search"],
+        acceptUnverifiedOperations: true,
+      }),
+    ).toThrow(/audit/);
+    expect(
+      compileManifestScopeGuard({ operations, scopes: [], acceptUnverifiedOperations: true })
+        .allowedOperations,
+    ).toEqual([]);
+  });
+
+  it("accepts documented scopes and refuses ambiguous templates", () => {
+    const row: AddonScopeOperation = {
+      operation: "projects.get",
+      method: "GET",
+      service: "regular",
+      path: "/workspaces/{workspaceId}/projects/{projectId}",
+      addonScope: { status: "documented", scope: "PROJECT_READ" },
+    };
+    const policy = { scopes, operations: [row] };
+    expect(compileManifestScopeGuard(policy).allowedOperations).toEqual(["projects.get"]);
+    expect(() => compileManifestScopeGuard({ ...policy, operations: [row, row] })).toThrow(
+      /Ambiguous/,
+    );
+    expect(() =>
+      compileManifestScopeGuard({
+        ...policy,
+        operations: [row, { ...row, operation: "tags.get" }],
+      }),
+    ).toThrow(/Ambiguous/);
+    expect(() =>
+      compileManifestScopeGuard({
+        ...policy,
+        operations: [{ ...row, addonScope: { status: "unknown" } as never }],
+      }),
+    ).toThrow();
+  });
+
+  it("does not turn invalid JavaScript policies into unrestricted handlers", () => {
+    for (const invalid of [
+      { allowedOperations: null },
+      { allowedOperations: "" },
+      { operations: false },
+      { scopes: undefined },
+    ]) {
+      expect(() => compileManifestScopeGuard({ scopes, operations, ...invalid } as never)).toThrow(
+        BridgeGuardError,
+      );
+    }
+  });
+
+  it("binds an experimental opt-in to named operations before loading the table", async () => {
+    const accepted: "templateDeprecated.update"[] = ["templateDeprecated.update"];
+    const pending = compileManifestScopeGuard({
+      scopes: [],
+      allowedOperations: [...accepted],
+      acceptUnverifiedOperations: accepted,
+    });
+    accepted.length = 0;
+    const policy = await pending;
+    expect(policy.allows("templateDeprecated.update")).toBe(true);
+    expect(policy.allows("templateDeprecated.delete1")).toBe(false);
+    const denied = compileManifestScopeGuard({
+      scopes: [],
+      allowedOperations: ["templateDeprecated.update"],
+      acceptUnverifiedOperations: false,
+    });
+    await expect(denied).rejects.toThrow(/unverified/);
+    expect(() =>
+      policy.match("regular", "PATCH", scopedPath + "/templates/{id}", workspaceId),
+    ).toThrow(BridgeGuardError);
+  });
+
+  it("binds the exact service, workspace, method and handler before network dispatch", async () => {
+    const fetch = vi.fn<typeof globalThis.fetch>(async () => new Response());
+    const scopeGuard = compileManifestScopeGuard({
+      operations,
+      scopes,
+      allowedOperations: ["users.getCurrentUser", "projects.get", "reports.detailed"],
+    });
+    const send = createBridgeGuard({ workspaceId, origins, scopeGuard, fetch });
+    const api = workspaceApi + "/projects/" + entityId;
+    const report = origins.reports + scopedPath + "/reports/detailed";
+    await send(api + "?page=1", {
+      credentials: "include",
+      cache: "default",
+      redirect: "follow",
+      referrerPolicy: "origin",
+    });
+    await send(new URL(origins.api + "/user"));
+    await send(new Request(report, { method: "POST", body: "{}" }));
+    expect(fetch).toHaveBeenCalledTimes(3);
+    for (const [request, init] of fetch.mock.calls) {
+      expect(request).toBeInstanceOf(Request);
+      expect(request).toMatchObject(init!);
+      expect(init).toEqual({
+        credentials: "omit",
+        cache: "no-store",
+        redirect: "error",
+        referrerPolicy: "no-referrer",
+      });
+    }
+    for (const url of [
+      api + "/",
+      api + "/more",
+      api.toUpperCase(),
+      api.replace("projects", "Projects"),
+      api.replace(entityId, "1234"),
+      api.replace(entityId, "{id}"),
+      api.replace(workspaceId, entityId),
+      api.replace(workspaceId, workspaceId.toUpperCase()),
+      api.replace(origins.api, origins.reports),
+      api.replace("api.clockify.me", "api.clockify.me.invalid"),
+      api.replace("projects/", "tags/../projects/"),
+      workspaceApi + "/projects",
+      origins.api + "/user/",
+      workspaceApi + "/users",
+      origins.reports + "/user",
+      "bad URL",
+    ])
+      expect(() => send(url)).toThrow(BridgeGuardError);
+    for (const method of ["POST", "PUT", "DELETE", "PATCH", "HEAD", "OPTIONS"]) {
+      expect(() => send(api, { method })).toThrow(BridgeGuardError);
+    }
+    expect(() => send(report)).toThrow(BridgeGuardError);
+    expect(() => send(report.replace(origins.reports, origins.api), { method: "POST" })).toThrow(
+      BridgeGuardError,
+    );
+    expect(() => send(new Request(api), { method: "DELETE" })).toThrow(BridgeGuardError);
+    expect(fetch).toHaveBeenCalledTimes(3);
+  });
+
+  it("probes redirect support once and rejects manual redirects even if cancellation fails", async () => {
+    const probe = vi.fn();
+    const cancel = vi.fn(async () => {
+      throw new Error("discard failed");
+    });
+    const responses = [
+      new Response(new ReadableStream({ cancel }), { status: 302 }),
+      new Response(null, { status: 300 }),
+      new Response(null, { status: 399 }),
+      Object.defineProperty(new Response(), "type", { value: "opaqueredirect" }),
+      new Response(null, { status: 299 }),
+      new Response(null, { status: 400 }),
+    ];
+    const dispatch = vi.fn<typeof fetch>(async () => responses.shift()!);
+    class ManualRequest extends Request {
+      constructor(input: RequestInfo | URL, init?: RequestInit) {
+        if (init?.redirect === "error") {
+          probe();
+          throw new TypeError("Unsupported redirect mode");
+        }
+        super(input, init);
+      }
+    }
+    vi.resetModules();
+    vi.stubGlobal("Request", ManualRequest);
+    try {
+      const guard = await import("../src/clockify115/guard.js");
+      const scopeGuard = compileManifestScopeGuard({ scopes, operations });
+      const send = guard.createBridgeGuard({ workspaceId, origins, scopeGuard, fetch: dispatch });
+      const init = Object.assign(Object.create({ method: "DELETE" }), {
+        redirect: "follow",
+        headers: { "x-test": "own" },
+      });
+      for (let index = 0; index < 4; index++) {
+        await expect(send(origins.api + "/user", init)).rejects.toEqual(
+          new guard.BridgeGuardError("The Clockify request must not follow redirects."),
+        );
+      }
+      expect(cancel).toHaveBeenCalledOnce();
+      for (const status of [299, 400])
+        expect((await send(origins.api + "/user", init)).status).toBe(status);
+      expect(probe).toHaveBeenCalledOnce();
+      for (const [request, options] of dispatch.mock.calls) {
+        expect(request).toMatchObject({ redirect: "manual", method: "GET" });
+        expect((request as Request).headers.get("x-test")).toBe("own");
+        expect(options?.redirect).toBe("manual");
+      }
+    } finally {
+      vi.unstubAllGlobals();
+      vi.resetModules();
+    }
+  });
+
+  it("snapshots the manifest before loading the peer and treats an empty handler list as deny-all", async () => {
+    const input = { scopes: [...scopes], allowedOperations: [] as "users.getCurrentUser"[] };
+    const loading = compileManifestScopeGuard(input);
+    input.allowedOperations.push("users.getCurrentUser");
+    const scopeGuard = await loading;
+    expect(scopeGuard.allowedOperations).toEqual([]);
+    expect(Object.isFrozen(scopeGuard.allowedOperations)).toBe(true);
+    expect(() =>
+      createBridgeGuard({ workspaceId, origins, scopeGuard })(origins.api + "/user"),
+    ).toThrow(BridgeGuardError);
+    expect(() => createBridgeGuard({ workspaceId: "a/b", origins, scopeGuard })).toThrow(
+      BridgeGuardError,
+    );
+  });
+
+  it("never sends a cancelled write before or after the fence", async () => {
+    const controller = new AbortController();
+    const scopeGuard = compileManifestScopeGuard({ scopes: ["TAG_WRITE"], operations });
+    const fetch = vi.fn<typeof globalThis.fetch>();
+    const writeFence = vi.fn(async () => {});
+    const guarded = createBridgeGuard({ workspaceId, origins, scopeGuard, fetch, writeFence });
+    const send = () =>
+      guarded(workspaceApi + "/tags", { method: "POST", signal: controller.signal });
+    const pending = send();
+    controller.abort();
+    await expect(pending).rejects.toMatchObject({ name: "AbortError" });
+    await expect(send()).rejects.toMatchObject({ name: "AbortError" });
+    expect(writeFence).toHaveBeenCalledOnce();
+    expect(fetch).not.toHaveBeenCalled();
+  });
+});
+
+const key = "test-addon";
+const identity = { workspaceId, addonId: "addon", user: "user" };
+const claims = {
+  ...identity,
+  backendUrl: globalInput.backendUrl,
+  reportsUrl: globalInput.reportsUrl,
+  ptoUrl: globalInput.ptoUrl,
+};
+let keys: Awaited<ReturnType<typeof generateTestKeys>>;
+let parser: ClockifySignatureParser;
+let token: string;
+beforeAll(async () => {
+  keys = await generateTestKeys();
+  parser = new ClockifySignatureParser(key, keys.publicKey);
+  token = await signTestToken(keys.privateKey, key, claims);
+});
+
+function installation(authToken = token) {
+  return {
+    authToken,
+    workspaceId,
+    addonId: identity.addonId,
+    addonUserId: identity.user,
+    asUser: "owner",
+    installedAt: 1,
+    apiUrl: "https://wrong.invalid",
+    backendUrl: "https://wrong.invalid/api",
+  };
+}
+
+function viewer(componentToken = token) {
+  return { kind: "viewer", componentToken } as const;
+}
+
+function options(tokenSource: TokenSource = viewer()) {
+  return { parser, tokenSource, parentOrigin, scopes };
+}
+
+describe("signed bridge client", () => {
+  it("rejects a second policy that could be silently ignored by a precompiled guard", async () => {
+    const scopeGuard = compileManifestScopeGuard({ scopes, operations });
+    const mixed = { ...options(), scopeGuard, allowedOperations: [] };
+    expectTypeOf(mixed).not.toMatchTypeOf<ClockifyBridgeOptions>();
+    await expect(createClockifyBridgeClient(mixed as never)).rejects.toThrow(BridgeGuardError);
+  });
+
+  it("uses only the verified installation token and snapshots the row before verification", async () => {
+    const record = installation();
+    const fetch = vi.fn<typeof globalThis.fetch>(async () => Response.json({ id: workspaceId }));
+    const creating = createClockifyBridgeClient({
+      ...options({ kind: "installation", record }),
+      fetch,
+      allowedOperations: ["workspaces.get"],
+    });
+    Object.assign(record, {
+      authToken: "changed",
+      workspaceId: "changed",
+      addonId: "changed",
+      addonUserId: "changed",
+    });
+    const bridge = await creating;
+    expect(bridge.origins).toEqual(origins);
+    expect(bridge).toMatchObject({
+      workspaceId,
+      addonId: identity.addonId,
+      userId: identity.user,
+      allowedOperations: ["workspaces.get"],
+    });
+    expect(bridge.workspace.workspaceId).toBe(workspaceId);
+    expect(JSON.stringify(bridge.workspace)).toBe(JSON.stringify({ workspaceId }));
+    expect(JSON.stringify(bridge.workspace.workspaces)).toBe("{}");
+    expect(await bridge.run((workspace) => workspace.workspaces.get())).toEqual({
+      id: workspaceId,
+    });
+    const request = fetch.mock.calls[0][0] as Request;
+    expect(request.url).toBe(workspaceApi);
+    expect(request.headers.get("X-Addon-Token") === token).toBe(true);
+    expect(request.headers.has("Authorization")).toBe(false);
+    expect(request.headers.has("X-Api-Key")).toBe(false);
+    expectTypeOf(bridge.workspace).not.toHaveProperty("projects");
+    expectTypeOf(bridge.workspace.workspaces).not.toHaveProperty("list");
+    expectTypeOf<{ workspaceId: string }>().not.toMatchTypeOf<
+      NonNullable<Parameters<typeof bridge.workspace.workspaces.get>[0]>
+    >();
+  });
+
+  it("verifies both token sources and rejects plain claims and incorrect identity", async () => {
+    expectTypeOf(claims).not.toMatchTypeOf<TokenSource>();
+    expectTypeOf<{
+      tokenSource: TokenSource;
+      scopes: typeof scopes;
+      parentOrigin: string;
+    }>().not.toMatchTypeOf<ClockifyBridgeOptions>();
+    expectTypeOf<{
+      parser: ClockifySignatureParser;
+      tokenSource: typeof claims;
+      scopes: typeof scopes;
+      parentOrigin: string;
+    }>().not.toMatchTypeOf<ClockifyBridgeOptions>();
+    const record = installation();
+    for (const invalid of [
+      { ...options(), tokenSource: claims },
+      { ...options(), tokenSource: undefined },
+      { ...options(), parser: undefined },
+      { ...options(), parser: claims },
+      { ...options(), tokenSource: { kind: "viewer", componentToken: claims } },
+      options(viewer("bad")),
+      options({ kind: "installation", record: installation("bad") }),
+      { ...options(), expectedWorkspaceId: "other" },
+      { ...options(), expectedAddonId: "other" },
+      ...["workspaceId", "addonId", "addonUserId"].map((field) =>
+        options({ kind: "installation", record: { ...record, [field]: "other" } }),
+      ),
+    ]) {
+      await expect(createClockifyBridgeClient(invalid as ClockifyBridgeOptions)).rejects.toThrow();
+    }
+    for (const field of ["workspaceId", "addonId", "backendUrl", "reportsUrl"]) {
+      const incomplete = await signTestToken(keys.privateKey, key, {
+        ...claims,
+        [field]: undefined,
+        apiUrl: globalInput.backendUrl,
+      });
+      await expect(
+        createClockifyBridgeClient(
+          options({ kind: "installation", record: installation(incomplete) }),
+        ),
+      ).rejects.toThrow(/Missing signed/);
+    }
+    const wrongKey = await signTestToken(keys.privateKey, "different-addon", claims);
+    await expect(createClockifyBridgeClient(options(viewer(wrongKey)))).rejects.toThrow(
+      /verification/,
+    );
+    const badService = await signTestToken(keys.privateKey, key, {
+      ...claims,
+      reportsUrl: "https://elsewhere.invalid/report",
+    });
+    await expect(
+      createClockifyBridgeClient(
+        options({ kind: "installation", record: installation(badService) }),
+      ),
+    ).rejects.toThrow(/region/);
+  });
+
+  it("requires interactive expiry, permits an installation without user, and checks supplied expiry", async () => {
+    const permanent = await signTestToken(
+      keys.privateKey,
+      key,
+      { ...claims, user: undefined },
+      { includeExpiration: false },
+    );
+    const bridge = await createClockifyBridgeClient(
+      options({ kind: "installation", record: installation(permanent) }),
+    );
+    expect(bridge.userId).toBe(identity.user);
+    await expect(createClockifyBridgeClient(options(viewer(permanent)))).rejects.toThrow(
+      /verification/,
+    );
+    const expired = await signTestToken(keys.privateKey, key, claims, "-1h");
+    await expect(
+      createClockifyBridgeClient(options({ kind: "installation", record: installation(expired) })),
+    ).rejects.toThrow(/verification/);
+  });
+
+  it("constrains typed calls and raw SDK traffic and routes time off to the regular service", async () => {
+    const fetch = vi.fn<typeof globalThis.fetch>(async () => Response.json([]));
+    const writeFence = vi.fn();
+    const bridge = await createClockifyBridgeClient({
+      ...options(),
+      fetch,
+      writeFence,
+      allowedOperations: ["timeOff.list", "reports.detailed", "users.getCurrentUser"],
+    });
+    await bridge.workspace.timeOff.list({});
+    await bridge.workspace.reports.detailed({
+      dateRangeStart: "2026-10-01",
+      dateRangeEnd: "2026-10-30",
+      detailedFilter: {},
+    });
+    await bridge.workspace.users.getCurrentUser();
+    expect(fetch.mock.calls.map(([input]) => (input as Request).url)).toEqual([
+      workspaceApi + "/time-off/requests",
+      origins.reports + scopedPath + "/reports/detailed",
+      origins.api + "/user",
+    ]);
+    expect(writeFence).not.toHaveBeenCalled();
+    expect(() => bridge.workspace.timeOff.list({ workspaceId: entityId } as never)).toThrow(
+      BridgeGuardError,
+    );
+    const unrestricted = bridge.client.workspace(entityId);
+    await expect(unrestricted.timeOff.list({})).rejects.toMatchObject({
+      cause: expect.any(BridgeGuardError),
+    });
+    await expect(bridge.client.projects.list({ workspaceId })).rejects.toMatchObject({
+      cause: expect.any(BridgeGuardError),
+    });
+    expect(() =>
+      (bridge.workspace as unknown as typeof unrestricted).users.list({ "include-roles": false }),
+    ).toThrow(BridgeGuardError);
+    expect(fetch).toHaveBeenCalledTimes(3);
+  });
+
+  it("waits for the write fence and does not retry or dispatch a refused write", async () => {
+    const steps: string[] = [];
+    const fetch = vi.fn<typeof globalThis.fetch>(async () => {
+      steps.push("fetch");
+      return Response.json(
+        { message: "private" },
+        { status: 429, headers: { "Retry-After": "2" } },
+      );
+    });
+    const writeFence = vi.fn(async () => {
+      steps.push("start");
+      await Promise.resolve();
+      steps.push("finish");
+    });
+    const bridge = await createClockifyBridgeClient({
+      ...options(),
+      fetch,
+      writeFence,
+      allowedOperations: ["tags.create"],
+    });
+    expect(await bridge.run((workspace) => workspace.tags.create({ name: "safe" }))).toEqual({
+      kind: "rate-limited",
+      retryAfterMs: 2000,
+    });
+    expect(steps).toEqual(["start", "finish", "fetch"]);
+    writeFence.mockRejectedValueOnce(new Error("lease lost"));
+    await expect(bridge.workspace.tags.create({ name: "no" })).rejects.toThrow(/lease lost/);
+    expect(writeFence).toHaveBeenCalledTimes(2);
+    expect(fetch).toHaveBeenCalledOnce();
+  });
+
+  it("uses a signed emulator viewer in the browser flow and the stored credential on loopback", async () => {
+    let componentToken = "";
+    const emulator = emulateAddon({
+      manifest: { key, scopes: ["WORKSPACE_READ", "USER_READ"] },
+      handler(request) {
+        componentToken = new URL(request.url).searchParams.get("auth_token") ?? "";
+        return new Response();
+      },
+    });
+    try {
+      const parser = new ClockifySignatureParser(key, emulator.publicKeyPem);
+      const scopeGuard = await compileManifestScopeGuard({
+        scopes: ["WORKSPACE_READ", "USER_READ"],
+      });
+      await emulator.sendComponent();
+      const browser = await createClockifyBridgeClient({
+        parser,
+        tokenSource: viewer(componentToken),
+        scopeGuard,
+        parentOrigin,
+        fetch: emulator.fetch,
+      });
+      expect((await browser.workspace.users.getCurrentUser()).id).toBe(emulator.userId);
+      expect((await browser.workspace.workspaces.get()).id).toBe(emulator.workspaceId);
+      const local = new URL(await emulator.listen()).origin;
+      const record = {
+        ...installation(emulator.authToken),
+        workspaceId: emulator.workspaceId,
+        addonId: emulator.addonId,
+        addonUserId: emulator.userId,
+      };
+      const server = await createClockifyBridgeClient({
+        parser,
+        tokenSource: { kind: "installation", record },
+        scopeGuard,
+        parentOrigin: local,
+        developer: true,
+        localEmulatorOrigin: local,
+      });
+      expect(server.origins).toMatchObject({
+        kind: "developer",
+        api: local + "/api/v1",
+        pto: local + "/pto/v1",
+      });
+      expect((await server.workspace.workspaces.get()).id).toBe(emulator.workspaceId);
+    } finally {
+      await emulator.close();
+    }
+  });
+});
+
+describe("sanitized SDK failures", () => {
+  it("maps an add-on restriction to a clean peer error without the upstream response", async () => {
+    for (const source of [
+      new AddonTokenRestrictionError({
+        method: "GET",
+        path: "/private?secret",
+        body: "private",
+        cause: Error("private"),
+      }),
+      new UnauthorizedError({ message: "API is not accessible. private" }),
+      { status: 401, body: "API is not accessible. private" },
+      { statusCode: 401, body: { error: { message: "API is not accessible. private" } } },
+      { statusCode: 401, message: "API is not accessible. private" },
+      { name: "AddonTokenRestrictionError", message: "private" },
+      { code: "addon_token_restricted", body: "private" },
+    ]) {
+      const result = await classifyClockifyFailure(source);
+      if (result.kind !== "restricted") throw new Error("Expected a restricted operation.");
+      expect(result.error).toBeInstanceOf(AddonTokenRestrictionError);
+      expect(result.error.message).not.toContain("private");
+      expect(result.error.body).toBeUndefined();
+      expect(result.error.rawResponse).toBeUndefined();
+      expect(result.error.cause).toBeUndefined();
+      expect(JSON.stringify(result)).not.toContain("private");
+    }
+  });
+
+  it("normalizes failures from the real client without returning the response text", async () => {
+    const fetch = vi.fn<typeof globalThis.fetch>();
+    const bridge = await createClockifyBridgeClient({ ...options(), fetch });
+    for (const [status, kind] of [
+      [401, "expired"],
+      [402, "forbidden"],
+      [403, "forbidden"],
+      [429, "rate-limited"],
+      [500, "unavailable"],
+    ] as const) {
+      fetch.mockResolvedValueOnce(Response.json({ message: "private" }, { status }));
+      expect(await bridge.run((workspace) => workspace.workspaces.get())).toEqual({ kind });
+    }
+    fetch.mockResolvedValueOnce(
+      Response.json({ message: "API is not accessible. private" }, { status: 401 }),
+    );
+    const restricted = await bridge.run((workspace) => workspace.workspaces.get());
+    expect(restricted).toMatchObject({
+      kind: "restricted",
+      error: expect.any(AddonTokenRestrictionError),
+    });
+    expect(JSON.stringify(restricted)).not.toContain("private");
+    expect(fetch).toHaveBeenCalledTimes(6);
+  });
+
+  it("identifies partial reads and multi-step operations and validates retry delays", async () => {
+    for (const partial of [
+      new IncompletePagesError({ kind: "page-limit", limit: 5 }),
+      { name: "IncompletePagesError" },
+      { statusCode: 206 },
+      new Error("incomplete record"),
+      { partial: true },
+      { kind: "partial" },
+      new PartialOperationError("private", {
+        entity: "tag",
+        id: entityId,
+        applied: ["update"],
+        failed: "read-back",
+        failedOutcome: "not-applied",
+      }),
+    ])
+      expect(await classifyClockifyFailure(partial)).toEqual({ kind: "incomplete" });
+    for (const retryAfterMs of [0, 500]) {
+      expect(await classifyClockifyFailure({ statusCode: 429, retryAfterMs })).toEqual({
+        kind: "rate-limited",
+        retryAfterMs,
+      });
+    }
+    for (const retryAfterMs of [-1, Infinity, NaN, "500"]) {
+      expect(await classifyClockifyFailure({ statusCode: 429, retryAfterMs })).toEqual({
+        kind: "rate-limited",
+      });
+    }
+    expect(await classifyClockifyFailure(null)).toEqual({ kind: "unavailable" });
+    const unreadable = Object.defineProperty({}, "statusCode", {
+      get() {
+        throw new Error("private");
+      },
+    });
+    expect(await classifyClockifyFailure(unreadable)).toEqual({ kind: "unavailable" });
+  });
+});
