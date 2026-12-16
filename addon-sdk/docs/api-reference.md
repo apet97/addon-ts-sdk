@@ -71,6 +71,11 @@ exact `CLOCKIFY_PARENT_ORIGIN`. Provide an application-owned token `codec` to en
 and webhook credentials at rest. Keep the viewer token request-scoped. The bridge rejects redirects
 even when the host only supports manual redirect handling. The `onDeleted` context omits `clockify`.
 
+Defined add-ons use `createClockifyRequestIdMiddleware` at the request boundary. With the low-level
+router, register it with `addon.use`. Fetch and Node assign the ID before reading the body and return
+it even on a routing, body limit or response encoding error. Set `trustIncomingRequestId` only behind
+a trusted proxy that supplies a single valid `Request-Id`.
+
 The compiler builds one route table from the operation catalog. Each handler can call only its
 declared operations. Use literal scopes or a literal `allowedOperations` list to keep that restriction
 in TypeScript, including when you pass a precompiled guard. Receipt downloads need a 39-character

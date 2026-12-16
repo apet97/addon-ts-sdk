@@ -1,5 +1,6 @@
 import { once } from "node:events";
 import type { Server } from "node:http";
+import { createClockifyRequestIdMiddleware } from "../clockify/clockify-observability";
 import { createNodeHttpAddonServer } from "../adapters/node-http";
 import { AddonDefinitionError, type CompiledAddon, type AddonInstance } from "../define";
 import { errorReporter } from "../define/context";
@@ -92,6 +93,7 @@ export async function serve(
       return instance ? instance.handle(request) : { status: 503 };
     }
   })(null);
+  router.use(createClockifyRequestIdMiddleware({ trustIncoming: options.trustIncomingRequestId }));
   const server = createNodeHttpAddonServer(router, { maxBodyBytes: options.maxBodyBytes, onError });
   let owned: SqlDatabase | undefined;
   let closing: Promise<void> | undefined;

@@ -1,5 +1,6 @@
 import { redactAddonRequest } from "../shared/addon";
 import type { AddonMiddleware } from "../shared/handler";
+import { requestId } from "../shared/request-id";
 import { hasAsciiControl } from "../shared/path";
 import type { AddonRequest } from "../shared/request";
 
@@ -27,13 +28,17 @@ function removeRequestId(headers: Record<string, unknown>): unknown {
 export function createClockifyRequestIdMiddleware({
   trustIncoming = false,
 }: ClockifyRequestIdOptions = {}): AddonMiddleware {
-  return async (request, next) => {
+  const issue = (incoming: unknown) =>
+    trustIncoming === true && typeof incoming === "string" && VALID_ID.test(incoming)
+      ? incoming
+      : crypto.randomUUID();
+  const middleware: AddonMiddleware = async (
+    request: AddonRequest & { readonly [requestId]?: string },
+    next,
+  ) => {
     const headers = { ...request.headers };
     const incoming = removeRequestId(headers);
-    const id =
-      trustIncoming === true && typeof incoming === "string" && VALID_ID.test(incoming)
-        ? incoming
-        : crypto.randomUUID();
+    const id = request[requestId] ?? issue(incoming);
     headers[REQUEST_ID] = id;
     const response = await next({ ...request, headers });
     const outgoing = { ...response.headers };
@@ -41,6 +46,7 @@ export function createClockifyRequestIdMiddleware({
     outgoing["Request-Id"] = id;
     return { ...response, headers: outgoing };
   };
+  return Object.assign(middleware, { [requestId]: issue });
 }
 
 const MAX_ERRORS = 32;

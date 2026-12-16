@@ -106,6 +106,60 @@ describe("request IDs", () => {
     expect(request.headers.get("Request-Id")).toBe("untrusted");
   });
 
+  it.each([false, true])(
+    "carries one ID through early Fetch and router returns with trustIncoming=%s",
+    async (trustIncoming) => {
+      const addon = new (class extends Addon<null> {})(null);
+      const application = vi.fn();
+      addon.use((request, next) => {
+        application(request.headers["request-id"]);
+        return next(request);
+      });
+      addon.use(createClockifyRequestIdMiddleware({ trustIncoming }));
+      addon.registerHandler("/fail", "GET", () => {
+        throw Error("handler");
+      });
+      addon.registerHandler("/encoding", "GET", () => ({
+        headers: { "request-id": "forged" },
+        body: new Map(),
+      }));
+      const generated = new Set<string>();
+      for (const [method, path, status, body, extra] of [
+        ["GET", "/missing", 404],
+        ["POST", "/manifest", 405],
+        ["OPTIONS", "/manifest", 204],
+        ["HEAD", "/missing", 404],
+        ["GET", "/fail", 500],
+        ["GET", "/encoding", 500],
+        ["POST", "/manifest", 413, "12345"],
+        ["POST", "/manifest", 413, undefined, { "content-length": "5" }],
+        ["HEAD", "/manifest", 400, undefined, { "content-length": "-1" }],
+      ] as const) {
+        application.mockClear();
+        const response = await handleFetchRequest(
+          addon,
+          new Request("https://example.test" + path, {
+            method,
+            body,
+            headers: { "Request-Id": "trace", ...extra },
+          }),
+          { maxBodyBytes: 4 },
+        );
+        const id = response.headers.get("request-id")!;
+        expect(response.status).toBe(status);
+        if (trustIncoming) expect(id).toBe("trace");
+        else {
+          expect(id).toMatch(/^[a-f0-9-]{36}$/);
+          expect(generated.has(id)).toBe(false);
+          generated.add(id);
+        }
+        if (method === "HEAD") expect(await response.text()).toBe("");
+        if (status === 500) expect(application).toHaveBeenCalledExactlyOnceWith(id);
+        else expect(application).not.toHaveBeenCalled();
+      }
+    },
+  );
+
   const run = async (headers: AddonRequest["headers"], trustIncoming?: boolean) => {
     const request = Object.freeze({ method: "GET", path: "/", headers: Object.freeze(headers) });
     const response = Object.freeze({

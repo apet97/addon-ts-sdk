@@ -35,6 +35,25 @@ function latch() {
 }
 
 describe("Node runtime", { timeout: 20000 }, () => {
+  it("preserves trusted request IDs before the Node runtime dispatches", async () => {
+    const app = await serve(defineAddon(definition), {
+      env: local,
+      maxBodyBytes: 2,
+      trustIncomingRequestId: true,
+    });
+    try {
+      const response = await fetch(app.url + "/manifest", {
+        method: "POST",
+        body: "large",
+        headers: { "Request-Id": "trace" },
+      });
+      expect(response.status).toBe(413);
+      expect(response.headers.get("request-id")).toBe("trace");
+    } finally {
+      await app.close();
+    }
+  });
+
   it("uses the same signed routes on a real ephemeral listener and drains interrupted work", async () => {
     const onError = vi.fn();
     const entered = latch(),

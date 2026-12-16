@@ -1,3 +1,4 @@
+import { requestId, requestIdIssuer } from "./request-id";
 import { AddonRequest } from "./request";
 import { AddonResponse } from "./response";
 import { RequestHandler, AddonMiddleware } from "./handler";
@@ -197,11 +198,21 @@ export abstract class Addon<M> {
     return list;
   }
 
+  private identify?: AddonMiddleware;
+
   use(middleware: AddonMiddleware): void {
-    this.middlewares.push(middleware);
+    const issue = requestIdIssuer(middleware);
+    if (issue) {
+      Object.assign(this, { [requestId]: issue });
+      this.identify = middleware;
+    } else this.middlewares.push(middleware);
   }
 
   async handle(request: AddonRequest): Promise<AddonResponse> {
+    return this.identify ? this.identify(request, (req) => this.route(req)) : this.route(request);
+  }
+
+  private async route(request: AddonRequest): Promise<AddonResponse> {
     let headRequest = false;
     try {
       const method = request.method.toUpperCase();

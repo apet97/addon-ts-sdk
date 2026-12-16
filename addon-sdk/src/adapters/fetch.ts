@@ -1,5 +1,6 @@
 import { InvalidRequestTargetError, parseHttpRequestTarget } from "./request-target";
 import { Addon, AddonErrorReporter, reportAddonError } from "../shared/addon";
+import { requestId, requestIdIssuer } from "../shared/request-id";
 import { AddonRequest } from "../shared/request";
 import { AddonResponse, encodeAddonResponseBody } from "../shared/response";
 import {
@@ -52,6 +53,12 @@ export async function handleFetchRequest(
   options: BodyLimitOptions & { readonly onError?: AddonErrorReporter } = {},
 ): Promise<Response> {
   const maxBodyBytes = resolveMaxBodyBytes(options);
+  const id = requestIdIssuer(addon)?.(request.headers.get("request-id"));
+  const failure = (status: number, message: string) =>
+    new Response(request.method === "HEAD" ? null : message, {
+      status,
+      headers: id ? { "Request-Id": id } : undefined,
+    });
 
   try {
     const rawTarget = /^[a-z][a-z\d+.-]*:\/\/[^/?#\\]+([\s\S]*)$/i.exec(request.url)?.[1];
@@ -66,9 +73,6 @@ export async function handleFetchRequest(
     try {
       const contentLength = request.headers.get("content-length");
 
-      if (contentLength !== null && contentLength.includes(",")) {
-        return new Response(request.method === "HEAD" ? null : "Bad Request", { status: 400 });
-      }
       if ((parseContentLength(contentLength) ?? 0) > maxBodyBytes) {
         throw new PayloadTooLargeError(maxBodyBytes);
       }
@@ -86,11 +90,9 @@ export async function handleFetchRequest(
       }
     } catch (e) {
       if (e instanceof PayloadTooLargeError) {
-        return new Response(request.method === "HEAD" ? null : "Payload Too Large", {
-          status: 413,
-        });
+        return failure(413, "Payload Too Large");
       }
-      return new Response(request.method === "HEAD" ? null : "Bad Request", { status: 400 });
+      return failure(400, "Bad Request");
     }
 
     const headers: Record<string, string> = Object.create(null);
@@ -107,6 +109,7 @@ export async function handleFetchRequest(
       rawBody,
     };
 
+    if (id) Object.assign(addonRequest, { [requestId]: id });
     const response: AddonResponse = await addon.handle(addonRequest);
 
     const responseHeaders = new Headers();
@@ -130,13 +133,10 @@ export async function handleFetchRequest(
       headers: responseHeaders,
     });
   } catch (e) {
-    if (e instanceof InvalidRequestTargetError)
-      return new Response(request.method === "HEAD" ? null : "Bad Request", { status: 400 });
+    if (e instanceof InvalidRequestTargetError) return failure(400, "Bad Request");
     reportAddonError(options.onError, e, {
       source: "fetch-adapter",
     });
-    return new Response(request.method === "HEAD" ? null : "Internal Server Error", {
-      status: 500,
-    });
+    return failure(500, "Internal Server Error");
   }
 }

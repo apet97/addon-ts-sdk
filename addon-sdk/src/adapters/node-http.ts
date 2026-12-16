@@ -1,6 +1,7 @@
 import { Buffer } from "node:buffer";
 import { createServer, IncomingMessage, ServerResponse } from "node:http";
 import { Addon, AddonErrorReporter, reportAddonError } from "../shared/addon";
+import { requestId, requestIdIssuer } from "../shared/request-id";
 import { AddonRequest } from "../shared/request";
 import { AddonResponse, encodeAddonResponseBody } from "../shared/response";
 import {
@@ -116,24 +117,22 @@ export function createNodeHttpAddonServer(
 
   return createServer(async (req, res) => {
     try {
+      const id = requestIdIssuer(addon)?.(req.headers["request-id"]);
+      if (id) res.setHeader("Request-Id", id);
       const addonRequest = await fromNodeRequest(req, { maxBodyBytes });
+      if (id) Object.assign(addonRequest, { [requestId]: id });
       const addonResponse = await addon.handle(addonRequest);
       writeNodeResponse(res, addonResponse);
     } catch (e) {
-      if (e instanceof InvalidContentLengthError || e instanceof InvalidRequestTargetError) {
-        res.statusCode = 400;
+      const tooLarge = isPayloadTooLargeError(e);
+      if (
+        tooLarge ||
+        e instanceof InvalidContentLengthError ||
+        e instanceof InvalidRequestTargetError
+      ) {
+        res.statusCode = tooLarge ? 413 : 400;
         res.setHeader("connection", "close");
-        res.end("Bad Request", () => {
-          req.destroy();
-        });
-        return;
-      }
-      if (isPayloadTooLargeError(e)) {
-        res.statusCode = 413;
-        res.setHeader("connection", "close");
-        res.end("Payload Too Large", () => {
-          req.destroy();
-        });
+        res.end(tooLarge ? "Payload Too Large" : "Bad Request", () => req.destroy());
         return;
       }
       reportAddonError(options.onError, e, {

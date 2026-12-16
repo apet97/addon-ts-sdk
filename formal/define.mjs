@@ -937,8 +937,65 @@ async function lifecycle(r, signed, { dialect, first, second, clock }) {
   }
 }
 
+async function requestIds(r, signed) {
+  for (const trustIncomingRequestId of [false, true]) {
+    const app = await defineAddon(base).instantiate({
+      ...signed.env,
+      trustIncomingRequestId,
+      maxBodyBytes: 2,
+    });
+    try {
+      let handlerId;
+      app.registerHandler("/fail", "GET", (req) => {
+        handlerId = req.headers["request-id"];
+        throw Error("failed");
+      });
+      app.registerHandler("/invalid", "GET", (req) => {
+        handlerId = req.headers["request-id"];
+        return { body: new Map() };
+      });
+      const ids = new Set();
+      for (const [method, path, status, body] of [
+        ["GET", "/missing", 404],
+        ["POST", "/manifest", 405],
+        ["OPTIONS", "/manifest", 204],
+        ["POST", "/manifest", 413, "large"],
+        ["GET", "/fail", 500],
+        ["GET", "/invalid", 500],
+      ]) {
+        handlerId = undefined;
+        const response = await app.fetchHandler(
+          new Request(base.baseUrl + path, {
+            method,
+            body,
+            headers: { "Request-Id": "incoming" },
+          }),
+        );
+        const id = response.headers.get("request-id");
+        r.equal(
+          "request ID covers parser, router, handler and encoding errors",
+          [trustIncomingRequestId, method, path, status],
+          [
+            response.status,
+            trustIncomingRequestId
+              ? id === "incoming"
+              : /^[a-f0-9-]{36}$/.test(id) && !ids.has(id),
+            handlerId,
+          ],
+          [status, true, status === 500 ? id : undefined],
+        );
+        ids.add(id);
+        r.count("request ID cases");
+      }
+    } finally {
+      await app.shutdown();
+    }
+  }
+}
+
 export async function run(r) {
   const signed = await signedRequests();
+  await requestIds(r, signed);
   await components(r, signed);
   await scopes(r);
   await settingsPages(r, signed);

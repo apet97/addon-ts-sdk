@@ -1,7 +1,12 @@
 import { describe, it, expect, afterEach, vi } from "vitest";
 import type { Server } from "node:http";
 import { connect, type AddressInfo } from "node:net";
-import { ClockifyAddon, ClockifyManifest, generated } from "../src";
+import {
+  createClockifyRequestIdMiddleware,
+  ClockifyAddon,
+  ClockifyManifest,
+  generated,
+} from "../src";
 import { createNodeHttpAddonServer } from "../src/adapters";
 
 describe("Node HTTP server boot (integration)", () => {
@@ -64,6 +69,52 @@ describe("Node HTTP server boot (integration)", () => {
     const res = await fetch(`http://127.0.0.1:${port}/nope`);
     expect(res.status).toBe(404);
   });
+
+  it.each([false, true])(
+    "keeps the Node request ID on router and adapter errors with trustIncoming=%s",
+    async (trustIncoming) => {
+      const addon = new ClockifyAddon(base());
+      const seen = vi.fn();
+      addon.use(createClockifyRequestIdMiddleware({ trustIncoming }));
+      addon.registerHandler("/fail", "GET", ({ headers }) => {
+        seen(headers["request-id"]);
+        throw Error("handler");
+      });
+      addon.registerHandler("/encoding", "GET", ({ headers }) => {
+        seen(headers["request-id"]);
+        return { body: new Map() };
+      });
+      const port = await listen(addon, { maxBodyBytes: 4 });
+      for (const [method, path, status, body] of [
+        ["GET", "/missing", 404],
+        ["OPTIONS", "/manifest", 204],
+        ["POST", "/manifest", 405],
+        ["GET", "/fail", 500],
+        ["GET", "/encoding", 500],
+        ["POST", "/manifest", 413, "12345"],
+      ] as const) {
+        seen.mockClear();
+        const response = await fetch(`http://127.0.0.1:${port}${path}`, {
+          method,
+          body,
+          headers: { "Request-Id": "trace" },
+        });
+        expect(response.status).toBe(status);
+        const id = response.headers.get("request-id");
+        if (trustIncoming) expect(id).toBe("trace");
+        else expect(id).toMatch(/^[a-f0-9-]{36}$/);
+        if (status === 500) expect(seen).toHaveBeenCalledExactlyOnceWith(id);
+        else expect(seen).not.toHaveBeenCalled();
+        await response.text();
+      }
+      const raw = await sendRawHttp(
+        port,
+        "GET //invalid HTTP/1.1\r\nHost: localhost\r\nRequest-Id: trace\r\nRequest-Id: other\r\nConnection: close\r\n\r\n",
+      );
+      expect(raw).toMatch(/^HTTP\/1\.1 400 /);
+      expect(raw).toMatch(/Request-Id: [a-f0-9-]{36}\r\n/i);
+    },
+  );
 
   it("rejects a double-slash request target with 400 instead of treating it as a literal path", async () => {
     const addon = new ClockifyAddon(base());
