@@ -2,7 +2,7 @@ import { resolveClockifyPublicOrigin } from "../clockify/clockify-public-origin"
 import type { CompiledAddon, RuntimeEnv, Store } from "../define";
 import { AddonDefinitionError } from "../define";
 import { checkTarget } from "../define/definition";
-import { parseVerifiedHttpUrl } from "../shared/loopback";
+import { requireParentOrigin } from "../define/common";
 
 export interface RuntimeOptions extends RuntimeEnv {
   readonly publicBaseUrl?: string;
@@ -44,12 +44,9 @@ export function configuration(
     allowLocalRequestOrigin:
       options.allowLocalRequestOrigin ?? enabled(env, "ALLOW_LOCAL_REQUEST_ORIGIN"),
   });
-  const parentOrigin = options.parentOrigin ?? variable(env, "CLOCKIFY_PARENT_ORIGIN");
-  if (
-    parentOrigin !== undefined &&
-    (parseVerifiedHttpUrl(parentOrigin).origin !== parentOrigin || parentOrigin.includes("*"))
-  )
-    throw new AddonDefinitionError("Use an exact CLOCKIFY_PARENT_ORIGIN.");
+  const parentOrigin = requireParentOrigin(
+    options.parentOrigin ?? variable(env, "CLOCKIFY_PARENT_ORIGIN"),
+  );
   const developer = options.developer ?? enabled(env, "DEVELOPER_MODE");
   return { publicOrigin, parentOrigin, developer };
 }

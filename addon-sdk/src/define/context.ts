@@ -26,7 +26,7 @@ import type { Definition } from "./definition";
 import type { HandlerContext, Result } from "./handlers";
 import type { JobOptionsOverride, JobService } from "./jobs";
 import type { OperationList, Uses } from "./policy";
-import { settingValues } from "./settings";
+import { settingValues, type Values } from "./settings";
 import type { AddonStores, StorageOptions } from "./storage";
 
 export interface RuntimeEnv
@@ -109,16 +109,10 @@ export function services(
   plan: AddonPlan,
   stores: AddonStores,
   jobs: JobService,
-  env: RuntimeEnv,
+  env: RuntimeEnv & { readonly parentOrigin: string },
 ) {
   const { key } = definition;
-  const {
-    publicKey,
-    parentOrigin = "",
-    developer,
-    developerWorkspaceId,
-    localEmulatorOrigin,
-  } = env;
+  const { publicKey, parentOrigin, developer, developerWorkspaceId, localEmulatorOrigin } = env;
   const parser = env.parser ?? createClockifySignatureParser(key, { publicKey });
   const verification = {
     parser,
@@ -156,7 +150,7 @@ export function services(
     request: ContextRequest,
     claims: ClockifyLifecycleMatchedClaims,
     handler: OperationList,
-    viewer?: string,
+    { viewer, acceptedSettings }: { viewer?: string; acceptedSettings?: Values } = {},
   ): Promise<HandlerContext<Uses>> {
     const { workspaceId, addonId } = claims;
     async function client(
@@ -182,10 +176,10 @@ export function services(
       });
       return bridge.workspace;
     }
-    async function bind(spec: OperationList, writeFence?: () => Promise<void>) {
+    async function bind(spec: OperationList, writeFence?: () => Promise<void>, saved?: Values) {
       const [clockify, values] = await Promise.all([
         client(spec, writeFence ? undefined : viewer, writeFence),
-        settings(workspaceId, addonId),
+        saved ?? settings(workspaceId, addonId),
       ]);
       return { clockify, settings: values };
     }
@@ -197,7 +191,7 @@ export function services(
       publicOrigin,
       parentOrigin,
       db: stores.db,
-      ...(await bind(handler)),
+      ...(await bind(handler, undefined, acceptedSettings)),
       jobs: jobs.forInstallation({ workspaceId, addonId }, bind, request[continuation]),
     };
   }

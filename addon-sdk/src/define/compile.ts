@@ -9,7 +9,14 @@ import type {
 } from "../clockify/generated/v1_6";
 import { isCanonicalRequestPath } from "../shared/path";
 import { parseVerifiedHttpUrl } from "../shared/loopback";
-import { AddonDefinitionError, entries, slug, snapshot, type Collection } from "./common";
+import {
+  AddonDefinitionError,
+  assertManifestJson,
+  entries,
+  slug,
+  snapshot,
+  type Collection,
+} from "./common";
 import { checkTarget, type Definition } from "./definition";
 import { checkDimensions, type Route, type Webhook } from "./handlers";
 import { jobMachines } from "./job-machines";
@@ -122,6 +129,7 @@ function routes(def: Definition) {
     settings = settingsManifest(def.settings);
   }
   subroutes(def);
+  const webhookPaths = new Map<string, Set<string>>();
   for (const [, spec] of entries(def.webhooks)) {
     const events = typeof spec.events === "string" ? [spec.events] : spec.events;
     if (
@@ -139,10 +147,17 @@ function routes(def: Definition) {
       throw new AddonDefinitionError("Expected a webhook coalesceKey function.");
     if (spec.mode !== undefined && spec.mode !== "once" && spec.mode !== "reconcile")
       throw new AddonDefinitionError("Unknown webhook mode.");
-    if (spec.path !== undefined) reserve("POST", spec.path);
     for (const event of events) {
       const path = spec.path ?? "/webhooks/" + slug(event);
-      if (spec.path === undefined) reserve("POST", path);
+      let names = webhookPaths.get(path);
+      if (!names) {
+        reserve("POST", path);
+        names = new Set();
+        webhookPaths.set(path, names);
+      }
+      if (names.has(event))
+        throw new AddonDefinitionError(`Duplicate webhook ${event} at ${path}.`);
+      names.add(event);
       subscriptions.push({ event, path, spec });
     }
   }
@@ -180,7 +195,7 @@ export function buildPlan(def: Definition, options: CompileOptions) {
   if (def.onDeleted !== undefined && typeof def.onDeleted !== "function")
     throw new AddonDefinitionError("Expected an onDeleted callback.");
   function finalize(policy: Policy) {
-    const validated = validateClockifyMarketplaceRules({
+    const manifest = {
       key,
       name,
       schemaVersion,
@@ -193,7 +208,9 @@ export function buildPlan(def: Definition, options: CompileOptions) {
       ...(settings !== undefined && { settings }),
       ...(description !== undefined && { description }),
       ...(iconPath !== undefined && { iconPath }),
-    });
+    };
+    assertManifestJson(manifest);
+    const validated = validateClockifyMarketplaceRules(manifest);
     if (!validated.ok)
       throw new AddonDefinitionError(
         validated.issues.map((issue) => `${issue.instancePath} ${issue.message}`).join(". "),

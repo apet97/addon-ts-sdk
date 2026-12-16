@@ -1,3 +1,5 @@
+import { parseVerifiedHttpUrl } from "../shared/loopback";
+
 export class AddonDefinitionError extends Error {
   override readonly name = "AddonDefinitionError";
 }
@@ -11,12 +13,61 @@ export function entries<T extends { readonly id?: string }>(
   return Array.isArray(items) ? items.map((item) => [item.id ?? "", item]) : Object.entries(items);
 }
 
-export function snapshot<T>(value: T): T {
+export type JsonValue =
+  string | number | boolean | null | readonly JsonValue[] | { readonly [name: string]: JsonValue };
+
+function plainObject(value: object) {
+  const prototype = Object.getPrototypeOf(value);
+  return prototype === Object.prototype || prototype === null;
+}
+
+export function snapshot<T>(value: T, seen = new WeakMap<object, object>()): T {
   if (value === null || typeof value !== "object") return value;
-  if (Array.isArray(value)) return Object.freeze(value.map(snapshot)) as T;
-  return Object.freeze(
-    Object.fromEntries(Object.entries(value).map(([k, v]) => [k, snapshot(v)])),
-  ) as T;
+  if (!Array.isArray(value) && !plainObject(value)) return value;
+  const previous = seen.get(value);
+  if (previous) return previous as T;
+  const copy = Array.isArray(value) ? new Array(value.length) : {};
+  seen.set(value, copy);
+  for (const [key, item] of Object.entries(value)) {
+    Object.defineProperty(copy, key, { value: snapshot(item, seen), enumerable: true });
+  }
+  return Object.freeze(copy) as T;
+}
+
+export function assertManifestJson(value: unknown, ancestors = new Set<object>()): void {
+  if (
+    value === null ||
+    typeof value === "string" ||
+    typeof value === "boolean" ||
+    Number.isFinite(value)
+  )
+    return;
+  if (
+    typeof value !== "object" ||
+    ancestors.has(value) ||
+    (!Array.isArray(value) && !plainObject(value))
+  )
+    throw new AddonDefinitionError(
+      "Use only finite numbers, text, booleans, null, arrays and plain objects in manifest JSON. Remove cycles.",
+    );
+  ancestors.add(value);
+  for (const field of Array.isArray(value) ? value : Object.values(value))
+    assertManifestJson(field, ancestors);
+  ancestors.delete(value);
+}
+
+export function requireParentOrigin(value: unknown): string {
+  if (
+    typeof value !== "string" ||
+    !value.trim() ||
+    value.includes("*") ||
+    !URL.canParse(value) ||
+    parseVerifiedHttpUrl(value).origin !== value
+  )
+    throw new AddonDefinitionError(
+      "Set parentOrigin or CLOCKIFY_PARENT_ORIGIN to an exact Clockify parent origin.",
+    );
+  return value;
 }
 
 export function slug(name: string): string {

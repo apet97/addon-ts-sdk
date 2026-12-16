@@ -4,7 +4,7 @@ import { createClockifyRequestIdMiddleware } from "../clockify/clockify-observab
 import { reportAddonError } from "../shared/addon";
 import { sql } from "../stores/sql";
 import { registerPages } from "./browser";
-import { AddonDefinitionError } from "./common";
+import { AddonDefinitionError, requireParentOrigin } from "./common";
 import { buildPlan, type AddonPlan } from "./compile";
 import {
   continuation,
@@ -67,7 +67,7 @@ export class AddonInstance extends ClockifyAddon<AddonPlan["manifest"]> {
 }
 
 export async function instantiate(definition: Definition, env: RuntimeEnv) {
-  const options = { ...env };
+  const options = { ...env, parentOrigin: requireParentOrigin(env.parentOrigin) };
   const plan = await buildPlan(definition, options);
   const lease = options.webhookLeaseMs;
   if (lease !== undefined && (!Number.isSafeInteger(lease) || lease < 1))

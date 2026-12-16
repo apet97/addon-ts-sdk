@@ -5,7 +5,7 @@ import type { BridgeWorkspace } from "../clockify115";
 import type { AddonRequest } from "../shared/request";
 import type { AddonResponse } from "../shared/response";
 import type { SqlDatabase } from "../stores/sql";
-import { AddonDefinitionError, type Collection } from "./common";
+import { AddonDefinitionError, type Collection, type JsonValue } from "./common";
 import type { AddonJobs } from "./jobs";
 import type { OperationList, Uses } from "./policy";
 import type { Values } from "./settings";
@@ -59,7 +59,7 @@ type ComponentOptions<T extends ComponentType, U extends Uses, S, N extends Uses
   Dimensions<T> & {
     readonly label?: string;
     readonly iconPath?: string;
-    readonly options?: Record<string, unknown>;
+    readonly options?: Readonly<Record<string, JsonValue>>;
   };
 
 export type Component<
@@ -123,11 +123,7 @@ export function action<const U extends Uses = never, S = Values>(
 }
 
 /** A same-origin GET handler authenticated with the component credential. */
-export function view<const U extends Uses = never, S = Values>(
-  spec: Route<U, S>,
-): Route<NoInfer<U>, S> {
-  return spec as Route<NoInfer<U>, S>;
-}
+export const view = action;
 
 export type WebhookContext<
   E extends WebhookEventName,

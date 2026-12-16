@@ -186,7 +186,7 @@ describe("declarations", () => {
       height: 30,
     });
     expect(Object.isFrozen(manifest.components)).toBe(true);
-    const app = await addon.instantiate();
+    const app = await addon.instantiate({ parentOrigin });
     expect(app.getRegisteredRequests()).toHaveLength(17);
     expect(await (await app.fetchHandler(new Request(base.baseUrl + "/manifest"))).json()).toEqual(
       manifest,
@@ -196,8 +196,8 @@ describe("declarations", () => {
   it("shares startup by environment and lets a prepared handler follow ready()", async () => {
     const addon = defineAddon(base);
     const handle = addon.fetchHandler();
-    const left = { publicOrigin: "https://left.example" };
-    const right = { publicOrigin: "https://right.example" };
+    const left = { parentOrigin, publicOrigin: "https://left.example" };
+    const right = { parentOrigin, publicOrigin: "https://right.example" };
     const a = addon.ready(left);
     expect(addon.ready(left)).toBe(a);
     expect(addon.ready()).toBe(a);
@@ -211,10 +211,77 @@ describe("declarations", () => {
     await addon.ready(right);
     expect(await manifest(handle)).toBe(right.publicOrigin);
     expect(addon.ready(left)).toBe(a);
-    const config = { publicOrigin: "https://bad.example/not-an-origin" };
+    const config = { parentOrigin, publicOrigin: "https://bad.example/not-an-origin" };
     await expect(addon.ready(config)).rejects.toThrow();
     config.publicOrigin = base.baseUrl;
     expect((await addon.ready(config)).manifest.baseUrl).toBe(base.baseUrl);
+  });
+
+  it("requires a parent for all signed lifecycle routes before any migration", async () => {
+    const db = sqlite();
+    const atomic = vi.spyOn(db, "atomic");
+    for (const parentOrigin of [undefined, "", " ", "*", "https://app.clockify.me/"]) {
+      for (const actions of [undefined, { load: action({ uses: ["workspaces.get"], handler }) }]) {
+        const addon = defineAddon({ ...base, actions });
+        await expect(addon.instantiate({ parentOrigin, db })).rejects.toThrow(/parentOrigin/);
+      }
+    }
+    expect(atomic).not.toHaveBeenCalled();
+  });
+
+  it("rejects non-JSON values and cycles before a manifest can be served", async () => {
+    const cycle: Record<string, unknown> = {};
+    cycle.self = cycle;
+    for (const value of [
+      0n,
+      NaN,
+      Infinity,
+      -Infinity,
+      new Date(),
+      new Map(),
+      undefined,
+      Symbol(),
+      () => null,
+      cycle,
+      Array(1),
+    ]) {
+      const addon = defineAddon({
+        ...base,
+        components: { panel: component.widget({ handler, options: { nested: [value as never] } }) },
+      });
+      await expect(addon.compile()).rejects.toThrow(/manifest JSON/);
+      expect(() => addon.compile({ operations })).toThrow(AddonDefinitionError);
+    }
+    const shared = { count: 0 };
+    const { manifest } = await defineAddon({
+      ...base,
+      components: { panel: component.widget({ handler, options: { a: shared, b: shared } }) },
+    }).compile();
+    expect(JSON.parse(JSON.stringify(manifest))).toEqual(manifest);
+  });
+
+  it("routes separate signed webhook declarations by path and event", async () => {
+    const path = "/hooks/time";
+    const first = webhook({ path, events: "NEW_TIME_ENTRY", handler: ({ event }) => ({ event }) });
+    const second = webhook({ path, events: "TIMER_STOPPED", handler: ({ event }) => ({ event }) });
+    const addon = defineAddon({ ...base, webhooks: [first, second] });
+    const { app, emulator, ids } = await emulate(addon);
+    expect(app.getRegisteredRequests().filter((row) => row.path === path)).toHaveLength(1);
+    expect((await emulator.sendLifecycle("INSTALLED")).status).toBe(204);
+    for (const event of ["NEW_TIME_ENTRY", "TIMER_STOPPED"] as const)
+      expect(await (await emulator.sendWebhook(event, entry(ids.workspaceId))).json()).toEqual({
+        event,
+      });
+    await expect(defineAddon({ ...base, webhooks: [first, first] }).compile()).rejects.toThrow(
+      /Duplicate webhook/,
+    );
+    await expect(
+      defineAddon({
+        ...base,
+        actions: { time: action({ path, handler }) },
+        webhooks: [first],
+      }).compile(),
+    ).rejects.toThrow(/Duplicate route/);
   });
 
   it("rejects invalid untyped policy and route inputs before registration", async () => {
@@ -668,6 +735,37 @@ describe("signed lifecycle", { timeout: 20000 }, () => {
     expect((await emulator.sendLifecycle("STATUS_CHANGED", { status: "ACTIVE" })).status).toBe(401);
     expect(callback).not.toHaveBeenCalled();
     expect(emulator.requests).toHaveLength(0);
+  });
+
+  it("binds each update to the revision it saved even when another update completes first", async () => {
+    const observed: unknown[] = [];
+    const stores = createClockifyStores(sqlite());
+    const addon = defineAddon({
+      ...base,
+      settings,
+      onSettingsUpdated(ctx) {
+        observed.push([ctx.payload.settings[0].value, ctx.settings.days, ctx.settings.title]);
+      },
+    });
+    const { emulator } = await emulate(addon, { stores });
+    await emulator.sendLifecycle("INSTALLED");
+    const load = vi.spyOn(stores.settings, "load");
+    const original = stores.settings.save;
+    const update = (value: number) =>
+      emulator.sendLifecycle("SETTINGS_UPDATED", {
+        settings: [{ id: "days", name: "Days", value }],
+      });
+    vi.spyOn(stores.settings, "save").mockImplementationOnce(async (input) => {
+      const accepted = await original(input);
+      expect((await update(3)).status).toBe(204);
+      return accepted;
+    });
+    expect((await update(2)).status).toBe(204);
+    expect(load).toHaveBeenCalledTimes(2);
+    expect(observed).toEqual([
+      [3, 3, "Hello"],
+      [2, 2, "Hello"],
+    ]);
   });
 
   it("does not invoke hooks after a settings conflict or removal during an update", async () => {
@@ -1270,22 +1368,24 @@ describe("durable jobs", () => {
     await expect(defineAddon({ ...base, store: "memory", jobs }).compile()).rejects.toThrow(
       "Jobs require SQL storage",
     );
-    await expect(defineAddon({ ...base, jobs }).instantiate({ store: "memory" })).rejects.toThrow(
-      "Jobs require SQL storage",
-    );
     await expect(
-      defineAddon({ ...base, store: "d1" }).instantiate({ db: sqlite() }),
+      defineAddon({ ...base, jobs }).instantiate({ parentOrigin, store: "memory" }),
+    ).rejects.toThrow("Jobs require SQL storage");
+    await expect(
+      defineAddon({ ...base, store: "d1" }).instantiate({ parentOrigin, db: sqlite() }),
     ).rejects.toThrow(/match the database/);
-    await expect(defineAddon({ ...base, store: "postgres" }).instantiate()).rejects.toThrow(
-      /postgres database/,
-    );
+    await expect(
+      defineAddon({ ...base, store: "postgres" }).instantiate({ parentOrigin }),
+    ).rejects.toThrow(/postgres database/);
     await expect(
       defineAddon({
         ...base,
         migrations: [{ version: 1, statements: ["SELECT 1"] }],
-      }).instantiate(),
+      }).instantiate({ parentOrigin }),
     ).rejects.toThrow(/SQL storage/);
-    await expect(defineAddon(base).instantiate({ webhookLeaseMs: 0 })).rejects.toThrow(/positive/);
+    await expect(
+      defineAddon(base).instantiate({ parentOrigin, webhookLeaseMs: 0 }),
+    ).rejects.toThrow(/positive/);
   });
 
   it("initializes a supplied store collection and keeps its custom implementations", async () => {

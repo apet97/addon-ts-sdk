@@ -276,7 +276,7 @@ describe("Node runtime", { timeout: 20000 }, () => {
   it("resolves a loopback origin from the bound port, and never takes the origin from Host", async () => {
     const running = await serve(defineAddon({ ...definition, store: "memory" }), {
       port: 0,
-      env: { ALLOW_LOCAL_REQUEST_ORIGIN: "true" },
+      env: { CLOCKIFY_PARENT_ORIGIN: parentOrigin, ALLOW_LOCAL_REQUEST_ORIGIN: "true" },
     });
     onTestFinished(() => running.close());
     const response = await fetch(running.url + "/manifest", {
@@ -344,6 +344,21 @@ describe("Node runtime", { timeout: 20000 }, () => {
     await managed.close();
     expect(end).toHaveBeenCalledOnce();
   });
+
+  it.each([undefined, "", "  "])(
+    "fails startup without a usable parent origin (%j)",
+    async (value) => {
+      const vars = { ...local, CLOCKIFY_PARENT_ORIGIN: value };
+      const addon = defineAddon({ ...definition, store: "memory" });
+      await expect(serve(addon, { env: vars, listener: false })).rejects.toThrow(
+        /CLOCKIFY_PARENT_ORIGIN/,
+      );
+      const runtime = worker(addon);
+      const health = new Request(origin + "/healthz");
+      expect((await runtime.fetch(health, vars)).status).toBe(503);
+      expect((await runtime.fetch(health, env)).status).toBe(200);
+    },
+  );
 
   it("rejects invalid startup configuration and incompatible runtimes", async () => {
     const addon = defineAddon(definition);
@@ -562,6 +577,7 @@ describe("Worker runtime", { timeout: 20000 }, () => {
     expect((await runtime.fetch(health(), env)).status).toBe(503);
     const localWorker = worker(defineAddon({ ...definition, store: "memory" }), {
       allowLocalRequestOrigin: true,
+      parentOrigin,
     });
     const request = new Request("http://localhost:8888/manifest");
     expect(await (await localWorker.fetch(request)).json()).toMatchObject({
@@ -662,7 +678,7 @@ describe("Worker runtime", { timeout: 20000 }, () => {
         stdin: {
           contents: `import {defineAddon} from "./src/define";
             const addon = defineAddon({key:"offline",name:"Offline"});
-            addon.fetchHandler(new Request("https://offline.example/manifest"))
+            addon.fetchHandler({parentOrigin:${JSON.stringify(parentOrigin)}})(new Request("https://offline.example/manifest"))
               .then(r => r.json()).then(manifest => process.stdout.write(manifest.key));`,
           resolveDir: root,
           loader: "ts",

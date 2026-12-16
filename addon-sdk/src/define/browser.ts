@@ -44,7 +44,9 @@ export function registerPages(router: Router, services: Services) {
       if (admin && !isClockifyAdminRole(workspaceRole)) return { status: 403 };
       if ((await stores.installations.getStatus(workspaceId, addonId)) !== "ACTIVE")
         return { status: 403 };
-      const ctx = await context(request, { ...result.claims, workspaceId, addonId }, spec, token);
+      const ctx = await context(request, { ...result.claims, workspaceId, addonId }, spec, {
+        viewer: token,
+      });
       return response(spec.handler({ ...ctx, userId: user, body: request.body }));
     });
   }

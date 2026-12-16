@@ -66,8 +66,15 @@ If work is still pending, it releases the lease and returns 503.
 Use `once` with a stable delivery key to retain successful completion for the configured interval.
 Throws, 429 and 5xx responses release that lease. See the [delivery guide](../../docs/guides/webhooks-and-idempotency.md).
 
+Separate webhook declarations can share the same POST path if each event occurs once on that path.
+Component options must contain only JSON values. Convert dates to text and large integers to
+strings before compilation. Each `onSettingsUpdated` callback gets the values from its own
+successful save, even when a later revision finishes first.
+
 Pass the definition to `serve` on Node or `worker` on Workers. Configure `PUBLIC_BASE_URL` and the
-exact `CLOCKIFY_PARENT_ORIGIN`. Provide an application-owned token `codec` to encrypt installation
+exact `CLOCKIFY_PARENT_ORIGIN`. Every definition includes signed lifecycle routes. For direct
+`instantiate` or `ready` calls, pass `parentOrigin`. Startup fails before migrations if it is missing.
+Manifest-only `compile()` needs no parent origin. Provide an application-owned token `codec` to encrypt installation
 and webhook credentials at rest. Keep the viewer token request-scoped. The bridge rejects redirects
 even when the host only supports manual redirect handling. The `onDeleted` context omits `clockify`.
 

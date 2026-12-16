@@ -10,7 +10,7 @@ import {
 import { instantiate, type AddonInstance } from "./instance";
 import type { Allowed, UnverifiedOperation } from "./policy";
 
-export { AddonDefinitionError } from "./common";
+export { AddonDefinitionError, type JsonValue } from "./common";
 export type { AddonPlan, CompileOptions } from "./compile";
 export type { RuntimeEnv } from "./context";
 export type { AddonDefinition, DeletedContext, LifecycleContext, Store } from "./definition";

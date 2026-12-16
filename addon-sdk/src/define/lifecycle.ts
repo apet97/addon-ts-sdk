@@ -8,7 +8,8 @@ import { response, type Services } from "./context";
 import type { LifecycleContext } from "./definition";
 import type { Result } from "./handlers";
 import type { OperationList, Uses } from "./policy";
-import { settingValues } from "./settings";
+import { assertNever } from "../shared/assert-never";
+import { settingValues, type Values } from "./settings";
 
 export type Router = ClockifyAddon<AddonPlan["manifest"]>;
 
@@ -25,10 +26,13 @@ export function registerLifecycle(router: Router, services: Services) {
     request: AddonRequest,
     claims: ClockifyLifecycleMatchedClaims,
     payload: P,
+    acceptedSettings?: Values,
   ) {
     if (!hook) return { status: 204 };
     const handler = typeof hook === "function" ? hook : hook.handler;
-    const ctx = await context(request, claims, typeof hook === "function" ? {} : hook);
+    const ctx = await context(request, claims, typeof hook === "function" ? {} : hook, {
+      acceptedSettings,
+    });
     return response(handler({ ...ctx, payload }));
   }
 
@@ -130,11 +134,14 @@ export function registerLifecycle(router: Router, services: Services) {
                 expectedRevision: current?.revision ?? 0,
               });
               if (!result.ok) return { status: result.reason === "revision-conflict" ? 409 : 401 };
+              return invoke(definition.onSettingsUpdated, request, claims, payload, values);
             }
             return invoke(definition.onSettingsUpdated, request, claims, payload);
           },
         );
         break;
+      default:
+        assertNever(type);
     }
   }
 }

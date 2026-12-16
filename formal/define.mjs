@@ -529,6 +529,79 @@ function delivery(event) {
   return entity;
 }
 
+async function startup(r, signed) {
+  const cycle = {};
+  cycle.self = cycle;
+  for (const [name, value] of Object.entries({
+    integer: 1n,
+    time: new Date(0),
+    number: NaN,
+    infinity: Infinity,
+    cycle,
+    missing: undefined,
+    callable: () => null,
+  })) {
+    const addon = defineAddon({
+      ...base,
+      components: {
+        panel: component.widget({ handler, options: { x: [value] } }),
+      },
+    });
+    await refused(
+      r,
+      "manifest is JSON without conversions",
+      [name],
+      () => addon.compile(),
+      /manifest JSON/,
+    );
+    r.count("non-JSON manifest cases");
+  }
+  for (const parentOrigin of [
+    undefined,
+    "",
+    " ",
+    "*",
+    "https://app.clockify.me/",
+  ]) {
+    await refused(
+      r,
+      "parent origin required before serving",
+      [String(parentOrigin)],
+      () => defineAddon(base).instantiate({ ...signed.env, parentOrigin }),
+      /parentOrigin/,
+    );
+    r.count("parent origin refusals");
+  }
+  const path = "/hook";
+  const hooks = ["NEW_TAG", "TAG_UPDATED"].map((events, index) =>
+    webhook({ events, path, handler: () => ({ status: 201 + index }) }),
+  );
+  await refused(
+    r,
+    "same event cannot be registered twice on a path",
+    [path],
+    () => defineAddon({ ...base, webhooks: [hooks[0], hooks[0]] }).compile(),
+    /Duplicate webhook/,
+  );
+  const app = await defineAddon({ ...base, webhooks: hooks }).instantiate(
+    signed.env,
+  );
+  try {
+    r.equal(
+      "shared path dispatches each event to its own declaration",
+      [path],
+      [
+        await signed.install(app),
+        await signed.deliver(app, "NEW_TAG"),
+        await signed.deliver(app, "TAG_UPDATED"),
+      ],
+      [204, 201, 202],
+    );
+  } finally {
+    await app.shutdown();
+  }
+}
+
 async function subscriptions(r, signed) {
   r.equal(
     "webhook catalog",
@@ -807,6 +880,36 @@ async function lifecycle(r, signed, { dialect, first, second, clock }) {
       await app.stores.settings.load("W", "X"),
       { revision: 2, values: { ...defaults, days: 9 } },
     );
+    const managed = app.stores.settings;
+    const { load, save } = managed;
+    let reads = 0;
+    const change = (value) =>
+      signed.event(app, "SETTINGS_UPDATED", {
+        settings: [{ id: "days", name: "days", value }],
+      });
+    const accepted = [];
+    try {
+      managed.load = (...args) => {
+        reads++;
+        return load(...args);
+      };
+      managed.save = async (input) => {
+        const saved = await save(input);
+        if (input.values.days === 2) accepted.push(await change(3));
+        return saved;
+      };
+      accepted.push(await change(2));
+      r.equal(
+        "hook sees its own accepted revision with one load per update",
+        [dialect, "save 2", "save 3", "deliver 3", "deliver 2"],
+        [reads, accepted, hooks.slice(-2)],
+        [2, [204, 204], [3, 2]],
+      );
+      r.count("settings interleavings");
+    } finally {
+      managed.load = load;
+      managed.save = save;
+    }
     await overlapping(r, signed, app, dialect, "NEW_TAG", reconcile.state);
     await overlapping(r, signed, app, dialect, "TAG_UPDATED", once.state);
     r.equal(
@@ -925,7 +1028,7 @@ async function lifecycle(r, signed, { dialect, first, second, clock }) {
       "unconditional deletion omits clockify",
       [dialect, "repeat DELETED"],
       [await remove(), hooks],
-      [204, ["installed", 9, "INACTIVE", "ACTIVE", "deleted", "deleted"]],
+      [204, ["installed", 9, 3, 2, "INACTIVE", "ACTIVE", "deleted", "deleted"]],
     );
     r.count("lifecycle histories");
   } finally {
@@ -995,6 +1098,7 @@ async function requestIds(r, signed) {
 
 export async function run(r) {
   const signed = await signedRequests();
+  await startup(r, signed);
   await requestIds(r, signed);
   await components(r, signed);
   await scopes(r);
