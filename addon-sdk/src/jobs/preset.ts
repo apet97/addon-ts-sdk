@@ -1,0 +1,29 @@
+import type { JobContext } from "./runner";
+import { defineJobStates, STANDARD_JOB_STATES } from "./states";
+
+type PresetStates = typeof STANDARD_JOB_STATES & { readonly oneOpenPerWorkspace: boolean };
+
+export interface JobSpec<R, Uses extends readonly string[] = readonly string[]> {
+  readonly id: string;
+  readonly concurrency?: "one-per-workspace" | "parallel";
+  readonly uses?: Uses;
+  readonly run: (context: JobContext<PresetStates>) => R | Promise<R>;
+}
+
+/** Pass the preset to createJobRunner and add the subjectId to start a run. */
+export function job<R, const Uses extends readonly string[] = readonly []>(spec: JobSpec<R, Uses>) {
+  if (!spec.id.trim()) throw new TypeError("Set the job ID.");
+  const concurrency = spec.concurrency ?? "parallel";
+  const states: PresetStates = defineJobStates({
+    ...STANDARD_JOB_STATES,
+    oneOpenPerWorkspace: concurrency === "one-per-workspace",
+  });
+  return Object.freeze({
+    id: spec.id,
+    concurrency,
+    uses: Object.freeze([...(spec.uses ?? [])]),
+    states,
+    kind: "run" as const,
+    run: spec.run,
+  });
+}

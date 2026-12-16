@@ -1,0 +1,1538 @@
+import { Miniflare, convertV4MiniflareOptions } from "miniflare";
+import { createD1Database } from "../src/stores/d1";
+import { rmSync } from "node:fs";
+import { resolve } from "node:path";
+import { createSqliteDatabase } from "../src/stores/sqlite";
+import { createPostgresDatabase } from "../src/stores/postgres";
+import { Pool } from "pg";
+import {
+  afterAll,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  expectTypeOf,
+  it,
+  onTestFinished,
+  vi,
+} from "vitest";
+import {
+  createJobRunner,
+  createJobStore,
+  INTERRUPTED_JOB_MESSAGE,
+  JobFenceError,
+  job,
+  defineJobStates,
+  type JobContext,
+  type JobRunner,
+  type JobMove,
+  type JobStateTableSpec,
+  migrateJobs,
+  STANDARD_JOB_STATES,
+} from "../src/jobs";
+import { sql, type SqlDatabase } from "../src/stores/sql";
+
+describe("job states", () => {
+  it("rejects repair targets that the running state cannot reach", () => {
+    const table = STANDARD_JOB_STATES;
+    expect(() =>
+      defineJobStates({
+        ...table,
+        kinds: { run: { ...table.kinds.run, interrupted: "idle" } },
+      }),
+    ).toThrow(/running -> idle/);
+  });
+
+  it("preserves declared moves and preset operations in the public types", () => {
+    const preset = job({
+      id: "audit",
+      uses: ["projects.list"],
+      concurrency: "one-per-workspace",
+      run: () => 1,
+    });
+    expectTypeOf(preset.uses).items.toEqualTypeOf<"projects.list">();
+    expect(preset.states.oneOpenPerWorkspace).toBe(true);
+    type Move = JobMove<typeof STANDARD_JOB_STATES>;
+    const start = { subjectId: "id", from: "idle", to: "running", expectedRevision: 0 } as const;
+    expectTypeOf(start).toExtend<Move>();
+    expectTypeOf({ ...start, to: "failed" } as const).not.toExtend<Move>();
+  });
+
+  it("refuses a memory store or invalid job bounds before any work starts", async () => {
+    const unsupported = { dialect: "memory" } as unknown as SqlDatabase;
+    expect(() => createJobRunner(unsupported)).toThrow(/SQL/);
+    expect(() => job({ id: " ", run: () => 1 })).toThrow(/ID/);
+    const db = { dialect: "sqlite", run: vi.fn(), atomic: vi.fn() } as const;
+    for (const [name, value] of Object.entries({
+      leaseMs: 0,
+      maxConcurrentJobs: -1,
+      renewIntervalMs: NaN,
+      shutdownWaitMs: 2 ** 31,
+    })) {
+      expect(() => createJobRunner(db, { [name]: value })).toThrow(name);
+    }
+    const store = createJobStore(db, { now: () => NaN });
+    await expect(store.leaseRenew("task", "owner")).rejects.toThrow("expiresAt");
+    expect(db.run).not.toHaveBeenCalled();
+  });
+
+  const { moves, kinds } = STANDARD_JOB_STATES;
+  const run = (fields: Partial<typeof kinds.run> | Record<string, unknown>) => ({
+    kinds: { run: { ...kinds.run, ...fields } },
+  });
+  it.each([
+    [{ states: [] }, /states/i],
+    [{ states: ["idle", "idle"] }, /idle/],
+    [{ initial: "other" }, /other/],
+    [{ open: ["other"] }, /other/],
+    [{ moves: { ...moves, unknown: ["idle"] } }, /unknown/],
+    [{ moves: { ...moves, idle: ["unknown"] } }, /unknown/],
+    [{ moves: { idle: [] } }, /running/],
+    [{ moves: { ...moves, idle: [] } }, /idle -> running/],
+    [{ kinds: {} }, /kind/i],
+    [{ oneOpenPerWorkspace: ["noJob"] }, /noJob/],
+    [run({ from: [] }), /run/],
+    [run({ from: "idle" }), /run.from/],
+    [run({ busyStaleRepair: "sometimes" }), /busyStaleRepair/],
+    [run({ from: ["start"] }), /start/],
+    [run({ running: "unknown" }), /unknown/],
+    [run({ succeeded: "running" }), /running/],
+    [run({ failed: "missing" }), /missing/],
+    [run({ interrupted: "missing" }), /missing/],
+  ] as const)("rejects an inconsistent declaration %j", (fields, error) => {
+    expect(() => defineJobStates({ ...STANDARD_JOB_STATES, ...fields })).toThrow(error);
+  });
+});
+
+function barrier() {
+  let resolve!: () => void;
+  const promise = new Promise<void>((done) => {
+    resolve = done;
+  });
+  return { promise, resolve };
+}
+
+async function holdJob<T extends JobStateTableSpec>(
+  runner: JobRunner<T>,
+  kind: keyof T["kinds"] & string,
+) {
+  const gate = barrier();
+  let entered!: (ctx: JobContext<T>) => void;
+  const ready = new Promise<JobContext<T>>((resolve) => {
+    entered = resolve;
+  });
+  const started = await runner.start({
+    subjectId: "task",
+    kind,
+    async run(ctx) {
+      entered(ctx);
+      await gate.promise;
+      return "late";
+    },
+  });
+  if (started.status !== "started") throw new Error(started.reason);
+  const finish = () => {
+    gate.resolve();
+    return started.completion;
+  };
+  onTestFinished(async () => {
+    await finish();
+  });
+  return { ...started, ctx: await ready, finish };
+}
+
+interface Connections {
+  first: SqlDatabase;
+  second: SqlDatabase;
+  close(): Promise<void> | void;
+}
+
+function sqlite(): Connections {
+  const path = resolve(`.jobs-${crypto.randomUUID()}.sqlite`);
+  const first = createSqliteDatabase(path);
+  const second = createSqliteDatabase(path);
+  return {
+    first,
+    second,
+    close() {
+      first.close();
+      second.close();
+      rmSync(path);
+    },
+  };
+}
+
+async function postgres(): Promise<Connections> {
+  const schema = "jobs_" + crypto.randomUUID().replaceAll("-", "");
+  const connectionString =
+    process.env.CLOCKIFY_TEST_POSTGRES_URL ?? "postgres://15x@localhost:5432/end_state_test";
+  const config = {
+    connectionString,
+    max: 1,
+    options: `-c search_path=${schema}`,
+    connectionTimeoutMillis: 3000,
+  };
+  const pool = new Pool(config);
+  const created = pool.query(`CREATE SCHEMA ${schema}`);
+  const peer = new Pool(config);
+  async function close() {
+    try {
+      await created;
+      await pool.query(`DROP SCHEMA ${schema} CASCADE`);
+    } finally {
+      await Promise.all([pool.end(), peer.end()]);
+    }
+  }
+  try {
+    await created;
+    const first = createPostgresDatabase(pool);
+    const second = createPostgresDatabase(peer);
+    const identity = sql("SELECT pg_backend_pid() AS pid, current_schema() AS name");
+    const [[a], [b]] = await Promise.all([first.run(identity), second.run(identity)]);
+    expect([a.name, b.name]).toEqual([schema, schema]);
+    expect(a.pid).not.toBe(b.pid);
+    return { first, second, close };
+  } catch (error) {
+    await close();
+    throw error;
+  }
+}
+
+async function d1(): Promise<Connections> {
+  const mf = new Miniflare(
+    convertV4MiniflareOptions({
+      cf: false,
+      modules: true,
+      script: 'export default {fetch(){return new Response("ok")}}',
+      d1Databases: { DB: "job-tests" },
+    }),
+  );
+  const connect = async () => createD1Database(await mf.getD1Database("DB"));
+  return { first: await connect(), second: await connect(), close: () => mf.dispose() };
+}
+
+describe.each([
+  { name: "D1", connect: d1 },
+  { name: "SQLite", connect: sqlite },
+  { name: "PostgreSQL", connect: postgres },
+])("$name job database", ({ connect }) => {
+  let databases: Connections | undefined;
+  let db: SqlDatabase;
+  let other: SqlDatabase;
+  beforeAll(async () => {
+    databases = await connect();
+    db = databases.first;
+    other = databases.second;
+    await migrateJobs(db);
+  });
+
+  afterAll(async () => {
+    await databases?.close();
+  });
+
+  it("installs the four tables once in the jobs namespace", async () => {
+    expect(await migrateJobs(other)).toEqual([]);
+    expect(await db.run(sql("SELECT namespace FROM clockify_migrations"))).toEqual([
+      { namespace: "clockify-sdk-jobs" },
+    ]);
+    for (const table of ["subjects", "leases", "receipts", "rows"]) {
+      expect(await other.run(sql(`SELECT * FROM clockify_job_${table}`))).toEqual([]);
+    }
+  });
+
+  const input = { id: "task", workspaceId: "ws", addonId: "addon", kind: "run" } as const;
+  let time = 1000;
+  const now = () => time;
+  beforeEach(async () => {
+    time = 1000;
+    await db.run(sql("DELETE FROM clockify_installations"));
+    await db.run(
+      sql(`INSERT INTO clockify_installations
+      (workspace_id, addon_id, addon_user_id, as_user, api_url, auth_token, installed_at, updated_at)
+      VALUES ('ws', 'addon', 'user', 'user', 'test', 'test', 0, 0)`),
+    );
+  });
+
+  it("creates only one open subject and reads the same data from a second connection", async () => {
+    const states = defineJobStates({ ...STANDARD_JOB_STATES, oneOpenPerWorkspace: true });
+    const first = createJobStore(db, { states, now });
+    const second = createJobStore(other, { states, now });
+    const attempts = await Promise.all([
+      first.createSubject({ ...input, data: { count: 1 } }),
+      second.createSubject({ ...input, id: "competing", data: { count: 1 } }),
+    ]);
+    expect(attempts.filter((r) => r.ok)).toHaveLength(1);
+    expect(attempts).toContainEqual({ ok: false, reason: "open-subject-exists" });
+    const id = attempts[0].ok ? "task" : "competing";
+    expect(await second.getSubject(id)).toMatchObject({
+      id,
+      state: "idle",
+      revision: 0,
+      data: { count: 1 },
+      createdAt: time,
+      updatedAt: time,
+    });
+    expect(await first.createSubject({ ...input, id })).toEqual({
+      ok: false,
+      reason: "subject-exists",
+    });
+    expect(await first.createSubject({ ...input, workspaceId: "gone" })).toEqual({
+      ok: false,
+      reason: "installation-removed",
+    });
+  });
+
+  it("limits each selected kind independently and leaves other kinds unrestricted", async () => {
+    const { run } = STANDARD_JOB_STATES.kinds;
+    const states = defineJobStates({
+      ...STANDARD_JOB_STATES,
+      kinds: { run, other: run, free: run },
+      oneOpenPerWorkspace: ["run", "other"],
+    });
+    const store = createJobStore(db, { states, now });
+    for (const kind of ["run", "other", "free"] as const) {
+      expect((await store.createSubject({ ...input, id: kind, kind })).ok).toBe(true);
+      const second = await store.createSubject({ ...input, id: kind + "-2", kind });
+      if (kind === "free") expect(second.ok).toBe(true);
+      else expect(second).toEqual({ ok: false, reason: "open-subject-exists" });
+    }
+  });
+
+  it("allows only a declared move with the exact revision and owner", async () => {
+    const states = defineJobStates({ ...STANDARD_JOB_STATES, oneOpenPerWorkspace: ["run"] });
+    const first = createJobStore(db, { states, now });
+    const second = createJobStore(other, { states, now });
+    await first.createSubject(input);
+    const move = { subjectId: input.id, from: "idle", to: "running", expectedRevision: 0 } as const;
+    expect(await second.moveSubject({ ...move, expectedOwner: "wrong" })).toMatchObject({
+      ok: false,
+      reason: "conflict",
+    });
+    const dynamic = createJobStore<JobStateTableSpec>(db, { states, now });
+    expect(await dynamic.moveSubject({ ...move, to: "failed" })).toEqual({
+      ok: false,
+      reason: "invalid-transition",
+    });
+    time++;
+    const attempts = await Promise.all([
+      first.moveSubject({ ...move, data: { writer: 1 } }),
+      second.moveSubject({ ...move, data: { writer: 2 } }),
+    ]);
+    expect(attempts.filter((r) => r.ok)).toHaveLength(1);
+    expect(attempts).toContainEqual({ ok: false, reason: "conflict" });
+    const data = { writer: attempts[0].ok ? 1 : 2 };
+    expect(await second.getSubject(input.id)).toMatchObject({
+      revision: 1,
+      state: "running",
+      data,
+      updatedAt: time,
+    });
+    const finish = {
+      subjectId: input.id,
+      from: "running",
+      to: "succeeded",
+      expectedRevision: 1,
+    } as const;
+    expect(await first.moveSubject({ ...finish, expectedRevision: 0 })).toEqual({
+      ok: false,
+      reason: "conflict",
+    });
+    expect(await first.moveSubject(finish)).toMatchObject({
+      ok: true,
+      subject: { state: "succeeded", revision: 2, data },
+    });
+    expect((await second.createSubject({ ...input, id: "new" })).ok).toBe(true);
+    expect(await first.moveSubject({ ...move, from: "succeeded", expectedRevision: 2 })).toEqual({
+      ok: false,
+      reason: "open-subject-exists",
+    });
+    expect(await second.getSubject(input.id)).toMatchObject({ state: "succeeded", revision: 2 });
+  });
+
+  it("acquires with one write and keeps the strict boundary for renewal and takeover", async () => {
+    const run = vi.fn(db.run.bind(db));
+    const first = createJobStore({ ...db, run }, { now });
+    const second = createJobStore(other, { now });
+    await first.createSubject(input);
+    run.mockClear();
+    expect(await first.leaseAcquire("task", "a", 10)).toEqual({ ok: true });
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(run.mock.calls[0][0].sql).toMatch(/^INSERT INTO clockify_job_leases/i);
+    expect(await first.leaseAcquire("task", "a")).toEqual({ ok: false, reason: "already-running" });
+    expect(await second.leaseHolder("task")).toBe("a");
+    expect(await second.leaseRelease("task", "b")).toEqual({ ok: false, reason: "lost-lease" });
+    expect(await second.leaseRenew("task", "b")).toEqual({ ok: false, reason: "lost-lease" });
+    time += 10;
+    expect(await first.leaseHolder("task")).toBeUndefined();
+    expect(await second.leaseAcquire("task", "b")).toEqual({
+      ok: false,
+      reason: "already-running",
+    });
+    time++;
+    expect(await first.leaseRenew("task", "a", 10)).toEqual({ ok: true });
+    expect(await second.leaseHolder("task")).toBe("a");
+    time += 11;
+    expect(await second.leaseAcquire("task", "b")).toEqual({ ok: true });
+    expect((await first.leaseRenew("task", "a")).ok).toBe(false);
+    expect((await first.leaseRelease("task", "a")).ok).toBe(false);
+    time += 119_999;
+    expect(await first.leaseHolder("task")).toBe("b");
+    expect(await second.leaseRelease("task", "b")).toEqual({ ok: true });
+    expect(await first.leaseHolder("task")).toBeUndefined();
+  });
+
+  it("runs one body across competing starts and finishes the same receipt", async () => {
+    const a = createJobRunner(db, { now, autoRenew: false });
+    const b = createJobRunner(other, { now, autoRenew: false });
+    await a.store.createSubject(input);
+    const gate = barrier();
+    const run = vi.fn(async () => {
+      await gate.promise;
+      return { changed: 4 };
+    });
+    const start = { subjectId: "task", kind: "run", run } as const;
+    const results = await Promise.all(
+      Array.from({ length: 8 }, (_, i) => (i % 2 ? a : b).start(start)),
+    );
+    const started = results.find((r) => r.status === "started")!;
+    expect(results.filter((r) => r.status === "started")).toHaveLength(1);
+    expect(results.filter((r) => r.status === "refused")).toEqual(
+      Array(7).fill({ status: "refused", reason: "already-running" }),
+    );
+    expect(await b.store.getSubject("task")).toMatchObject({
+      state: "running",
+      runningOwner: started.owner,
+      revision: 1,
+    });
+    expect(await b.store.getReceipt(started.receiptId)).toMatchObject({
+      status: "running",
+      owner: started.owner,
+      startedAt: time,
+    });
+    time++;
+    gate.resolve();
+    expect(await started.completion).toMatchObject({ status: "succeeded", result: { changed: 4 } });
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(await b.store.getReceipt(started.receiptId)).toMatchObject({
+      status: "succeeded",
+      result: { changed: 4 },
+      finishedAt: time,
+    });
+    expect(await b.store.getSubject("task")).toMatchObject({ state: "succeeded", revision: 2 });
+    expect(await b.store.leaseHolder("task")).toBeUndefined();
+  });
+
+  it.each(["takeover", "uninstall", "expiry", "owner", "state"] as const)(
+    "uses one query per fence and stops before the next write after %s",
+    async (cause) => {
+      const run = vi.fn(db.run);
+      const runner = createJobRunner({ ...db, run }, { now, autoRenew: false });
+      const peer = createJobStore(other, { now });
+      await runner.store.createSubject(input);
+      const writes: number[] = [];
+      let failure: unknown;
+      const outcome = await runner.executeOnce({
+        subjectId: "task",
+        kind: "run",
+        async run(ctx) {
+          run.mockClear();
+          await ctx.fence();
+          writes.push(run.mock.calls.length);
+          if (cause === "takeover" || cause === "expiry") time += 120001;
+          if (cause === "takeover") await peer.leaseAcquire("task", "other");
+          if (cause === "uninstall") await other.run(sql("DELETE FROM clockify_installations"));
+          if (cause === "owner")
+            await other.run(sql("UPDATE clockify_job_subjects SET running_owner = 'other'"));
+          if (cause === "state")
+            await other.run(sql("UPDATE clockify_job_subjects SET state = 'idle'"));
+          run.mockClear();
+          try {
+            await ctx.fence();
+            writes.push(0);
+          } catch (error) {
+            failure = error;
+            writes.push(run.mock.calls.length);
+            throw error;
+          }
+        },
+      });
+      const reason = cause === "uninstall" ? "installation-removed" : "lost-lease";
+      expect(writes).toEqual([1, 1]);
+      expect(failure).toBeInstanceOf(JobFenceError);
+      expect(failure).toMatchObject({ reason });
+      expect(outcome).toMatchObject({ status: "interrupted", reason });
+      if (cause === "takeover") expect(await peer.leaseHolder("task")).toBe("other");
+    },
+  );
+
+  it.each(["startup", "read", "start"] as const)(
+    "repairs only after lease expiry on %s and rejects a late finish",
+    async (path) => {
+      const first = createJobRunner(db, { now, autoRenew: false, leaseMs: 10 });
+      const second = createJobRunner(other, { now, autoRenew: false, leaseMs: 10 });
+      await first.store.createSubject(input);
+      const run = await holdJob(first, "run");
+      expect(await second.repairInterrupted()).toBe(0);
+      expect(await second.store.getSubject(input.id)).toMatchObject({
+        status: "running",
+        runningOwner: run.owner,
+      });
+      time += 10;
+      expect(await second.repairInterrupted()).toBe(0);
+      time++;
+      if (path === "startup") {
+        expect(await second.repairInterrupted()).toBe(1);
+        expect(await second.repairInterrupted()).toBe(0);
+      }
+      if (path !== "start") {
+        expect(await second.store.getSubject(input.id)).toMatchObject({
+          state: "interrupted",
+          revision: 2,
+        });
+        expect(await second.store.leaseHolder(input.id)).toBeUndefined();
+      }
+      expect(
+        await second.executeOnce({ subjectId: input.id, kind: "run", run: () => "new" }),
+      ).toMatchObject({ status: "succeeded", result: "new" });
+      expect(await second.store.getReceipt(run.receiptId)).toMatchObject({
+        status: "interrupted",
+        error: INTERRUPTED_JOB_MESSAGE,
+        finishedAt: time,
+      });
+      expect(await run.finish()).toMatchObject({ status: "interrupted", reason: "lost-lease" });
+      expect(await first.store.getSubject(input.id)).toMatchObject({
+        state: "succeeded",
+        revision: 4,
+      });
+    },
+  );
+
+  it("claims unsent, marks sent before dispatch, and only reads back a crashed send", async () => {
+    const peer = createJobRunner(other, { now, autoRenew: false });
+    const observations: unknown[] = [];
+    const runner = createJobRunner(
+      {
+        ...db,
+        async run(item) {
+          const rows = await db.run(item);
+          if (item.sql.includes("INSERT INTO clockify_job_rows")) {
+            observations.push(await peer.store.getRow("task", "item"));
+          }
+          return rows;
+        },
+      },
+      { now, autoRenew: false, leaseMs: 10 },
+    );
+    await runner.store.createSubject(input);
+    const inFlight = barrier();
+    const reply = barrier();
+    const send = vi.fn(async () => {
+      observations.push(await peer.store.getRow("task", "item"));
+      inFlight.resolve();
+      await reply.promise;
+      return { status: "created" as const, value: { id: "late" } };
+    });
+    const item = { rowKey: "item", marker: "original", send };
+    const first = await runner.start({
+      subjectId: "task",
+      kind: "run",
+      run: (ctx) => ctx.processRow(item),
+    });
+    if (first.status !== "started") throw new Error(first.reason);
+    try {
+      await Promise.race([inFlight.promise, first.completion]);
+      expect(observations).toMatchObject([
+        { status: "pending", attempt: "unsent", owner: first.owner },
+        { status: "pending", attempt: "sent", owner: first.owner },
+      ]);
+      time += 11;
+      expect(await peer.repairInterrupted()).toBe(1);
+      const readBack = vi.fn(async () => ({ status: "found", value: { id: "adopted" } }) as const);
+      const resume = () =>
+        peer.executeOnce({
+          subjectId: "task",
+          kind: "run",
+          run: (ctx) => ctx.processRow({ ...item, marker: "changed", readBack }),
+        });
+      const expected = { status: "created", targetId: "adopted", marker: "original" };
+      expect(await resume()).toMatchObject({ status: "succeeded", result: expected });
+      expect(await resume()).toMatchObject({ status: "succeeded", result: expected });
+      expect(readBack).toHaveBeenCalledTimes(1);
+      expect(readBack).toHaveBeenCalledWith("original");
+      expect(send).toHaveBeenCalledTimes(1);
+    } finally {
+      reply.resolve();
+      await first.completion;
+    }
+    expect(await peer.store.getRow("task", "item")).toMatchObject({
+      status: "created",
+      targetId: "adopted",
+    });
+  });
+
+  it("drains with renewal, fences new writes and interrupts blocked work at the deadline", async () => {
+    const run = vi.fn(db.run);
+    const runner = createJobRunner(
+      { ...db, run },
+      {
+        now,
+        autoRenew: true,
+        leaseMs: 100,
+        renewIntervalMs: 10,
+        shutdownWaitMs: 50,
+        maxConcurrentJobs: 1,
+      },
+    );
+    await runner.store.createSubject(input);
+    const started = await holdJob(runner, "run");
+    expect(runner.lifecycle).toBe("accepting");
+    const next = { subjectId: "other", kind: "run", run: vi.fn() } as const;
+    expect(await runner.start(next)).toEqual({ status: "refused", reason: "too-many-jobs" });
+    time += 60;
+    const draining = runner.shutdown();
+    expect(runner.lifecycle).toBe("draining");
+    await runner.shutdown();
+    expect(runner.lifecycle).toBe("draining");
+    expect(await runner.start(next)).toEqual({ status: "refused", reason: "shutting-down" });
+    run.mockClear();
+    await expect(started.ctx.fence()).rejects.toMatchObject({ reason: "shutting-down" });
+    expect(run).not.toHaveBeenCalled();
+    await draining;
+    expect(run.mock.calls.some(([item]) => item.sql.startsWith("UPDATE clockify_job_leases"))).toBe(
+      true,
+    );
+    expect(runner.lifecycle).toBe("stopped");
+    expect(await started.completion).toMatchObject({
+      status: "interrupted",
+      reason: "shutting-down",
+    });
+    expect(await runner.store.getReceipt(started.receiptId)).toMatchObject({
+      status: "interrupted",
+      error: INTERRUPTED_JOB_MESSAGE,
+    });
+    expect(await runner.store.getSubject("task")).toMatchObject({
+      state: "interrupted",
+      revision: 2,
+    });
+    expect(await runner.store.leaseHolder("task")).toBeUndefined();
+  });
+
+  it("uses the single-step preset and a timer-free invocation with a bridge write fence", async () => {
+    const uses = ["projects.create"];
+    const preset = job({
+      id: "backfill",
+      concurrency: "one-per-workspace",
+      uses,
+      run: async ({ writeFence }) => {
+        await writeFence();
+        return 5;
+      },
+    });
+    uses.push("later");
+    expect(preset.uses).toEqual(["projects.create"]);
+    const runner = createJobRunner(db, { ...preset, now, autoRenew: false });
+    await runner.store.createSubject(input);
+    expect(await runner.store.createSubject({ ...input, id: "duplicate" })).toEqual({
+      ok: false,
+      reason: "open-subject-exists",
+    });
+    const timer = vi.spyOn(globalThis, "setInterval");
+    try {
+      expect(await runner.executeOnce({ ...preset, subjectId: "task" })).toMatchObject({
+        status: "succeeded",
+        result: 5,
+      });
+      expect(timer).not.toHaveBeenCalled();
+    } finally {
+      timer.mockRestore();
+    }
+    expect((await runner.store.createSubject({ ...input, id: "new" })).ok).toBe(true);
+    expect(await runner.executeOnce({ ...preset, subjectId: "task" })).toEqual({
+      status: "refused",
+      reason: "open-subject-exists",
+    });
+    expect(await runner.store.leaseHolder("task")).toBeUndefined();
+  });
+
+  it("shares a concurrent claim for the same key without sending or reconciling twice", async () => {
+    const runner = createJobRunner(db, { now });
+    await runner.store.createSubject(input);
+    const send = vi.fn(() => ({ status: "created" as const, targetId: "one" }));
+    const readBack = vi.fn(() => ({ status: "absent" as const }));
+    const row = { rowKey: "same", marker: "marker", send, readBack };
+    const result = await runner.executeOnce({
+      subjectId: "task",
+      kind: "run",
+      run: ({ processRow }) => Promise.all([processRow(row), processRow(row)]),
+    });
+    expect(result).toMatchObject({
+      status: "succeeded",
+      result: Array(2).fill({ status: "created", targetId: "one" }),
+    });
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(readBack).not.toHaveBeenCalled();
+  });
+
+  it("stores uncertain transport failures and retries only the marker search", async () => {
+    const runner = createJobRunner(db, { now, autoRenew: false });
+    await runner.store.createSubject(input);
+    const send = vi.fn(() => {
+      throw new Error("disconnected");
+    });
+    const search = vi
+      .fn()
+      .mockRejectedValueOnce(new Error("read failed"))
+      .mockResolvedValueOnce({ status: "unreadable", reason: "blocked", error: new Error() })
+      .mockResolvedValueOnce({ status: "absent" });
+    const start = () =>
+      runner.executeOnce({
+        subjectId: "task",
+        kind: "run",
+        run: ({ processRow }) => processRow({ rowKey: "r", marker: "m", send, readBack: search }),
+      });
+    for (const status of ["possibly-committed", "possibly-committed", "refused", "refused"]) {
+      expect(await start()).toMatchObject({ status: "succeeded", result: { status } });
+      expect(await runner.store.getRow("task", "r")).toMatchObject({ status });
+    }
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(search).toHaveBeenCalledTimes(3);
+  });
+
+  it("interrupts even a lapsed lease on shutdown if the owner still matches", async () => {
+    const runner = createJobRunner(db, { now, autoRenew: false, leaseMs: 1, shutdownWaitMs: 0 });
+    await runner.store.createSubject(input);
+    const started = await holdJob(runner, "run");
+    time += 2;
+    await runner.shutdown();
+    expect(await runner.repairInterrupted()).toBe(0);
+    expect(await runner.store.getReceipt(started.receiptId)).toMatchObject({
+      status: "interrupted",
+    });
+  });
+
+  it.each(["revision", "lease", "uninstall"] as const)(
+    "prevents a stray receipt when %s changes just before the start transaction",
+    async (what) => {
+      const peer = createJobStore(other, { now });
+      const atomic = vi.fn<SqlDatabase["atomic"]>(async (statements) => {
+        if (what === "revision")
+          await other.run(sql("UPDATE clockify_job_subjects SET revision = 1 WHERE id = 'task'"));
+        if (what === "lease") {
+          time += 11;
+          await peer.leaseAcquire("task", "new");
+        }
+        if (what === "uninstall") await other.run(sql("DELETE FROM clockify_installations"));
+        return db.atomic(statements);
+      });
+      const runner = createJobRunner({ ...db, atomic }, { now, leaseMs: 10, autoRenew: false });
+      await peer.createSubject(input);
+      const run = vi.fn();
+      const result = await runner.start({ subjectId: "task", kind: "run", run });
+      const reason = {
+        revision: "conflict",
+        lease: "lost-lease",
+        uninstall: "installation-removed",
+      }[what];
+      expect(result).toEqual({ status: "refused", reason });
+      expect(run).not.toHaveBeenCalled();
+      expect(atomic).toHaveBeenCalledTimes(1);
+      expect(await other.run(sql("SELECT id FROM clockify_job_receipts"))).toEqual([]);
+      expect(await peer.leaseHolder("task")).toBe(what === "lease" ? "new" : undefined);
+    },
+  );
+
+  it.each(["claim", "sent", "takeover"] as const)(
+    "checks the fence after %s before the next callback",
+    async (step) => {
+      const peer = createJobRunner(other, { now, autoRenew: false });
+      await peer.store.createSubject(input);
+      const row = { rowKey: "source", marker: "original" };
+      if (step === "takeover")
+        await peer.executeOnce({
+          subjectId: "task",
+          kind: "run",
+          run: ({ processRow }) =>
+            processRow({
+              ...row,
+              send: () => ({ status: "possibly-committed", cause: "timeout" }),
+            }),
+        });
+      const match = step === "sent" ? "UPDATE clockify_job_rows" : "INSERT INTO clockify_job_rows";
+      const runner = createJobRunner(
+        {
+          ...db,
+          async run(item) {
+            const rows = await db.run(item);
+            if (item.sql.startsWith(match)) {
+              time += 11;
+              await peer.store.leaseAcquire("task", "peer");
+            }
+            return rows;
+          },
+        },
+        { now, leaseMs: 10, autoRenew: false },
+      );
+      const send = vi.fn(() => ({ status: "created" as const, targetId: "only-once" }));
+      const readBack = vi.fn(() => ({ status: "absent" as const }));
+      const work = {
+        subjectId: "task",
+        kind: "run",
+        run: ({ processRow }: JobContext) => processRow({ ...row, send, readBack }),
+      } as const;
+      expect(await runner.executeOnce(work)).toMatchObject({
+        status: "interrupted",
+        reason: "lost-lease",
+      });
+      expect(send).not.toHaveBeenCalled();
+      expect(readBack).not.toHaveBeenCalled();
+      await peer.store.leaseRelease("task", "peer");
+      expect(await peer.executeOnce(work)).toMatchObject({ status: "succeeded" });
+      expect(send).toHaveBeenCalledTimes(step === "claim" ? 1 : 0);
+      expect(readBack).toHaveBeenCalledTimes(step === "claim" ? 0 : 1);
+    },
+  );
+
+  it("can repair a stale receipt when it is read directly", async () => {
+    const runner = createJobRunner(db, { now, leaseMs: 5, autoRenew: false });
+    const peer = createJobStore(other, { now });
+    await runner.store.createSubject(input);
+    const run = await holdJob(runner, "run");
+    time += 6;
+    expect(await peer.getReceipt(run.receiptId)).toMatchObject({
+      status: "interrupted",
+      error: INTERRUPTED_JOB_MESSAGE,
+    });
+    expect(await peer.repairInterrupted()).toBe(0);
+  });
+
+  it("uses the running receipt kind for a multi-step workflow and keeps read repair optional", async () => {
+    const states = defineJobStates({
+      states: ["ready", "fetching", "review", "saving", "done", "retry"],
+      initial: "ready",
+      open: ["ready", "fetching", "review", "saving", "retry"],
+      oneOpenPerWorkspace: ["fetch"],
+      moves: {
+        ready: ["fetching"],
+        fetching: ["ready", "review"],
+        review: ["saving"],
+        saving: ["retry", "done"],
+        done: [],
+        retry: ["saving"],
+      },
+      kinds: {
+        fetch: {
+          from: ["ready"],
+          running: "fetching",
+          succeeded: "review",
+          failed: "ready",
+          interrupted: "ready",
+        },
+        save: {
+          from: ["review", "retry"],
+          running: "saving",
+          succeeded: "done",
+          failed: "retry",
+          interrupted: "retry",
+          busyStaleRepair: false,
+        },
+      },
+    });
+    const runner = createJobRunner(db, { states, now, autoRenew: false, leaseMs: 10 });
+    const peer = createJobRunner(other, { states, now, autoRenew: false, leaseMs: 10 });
+    await runner.store.createSubject({ ...input, kind: "fetch" });
+    const save = { subjectId: "task", kind: "save", run: () => 22 } as const;
+    expect(await peer.start(save)).toEqual({ status: "refused", reason: "invalid-state" });
+    expect(await runner.executeOnce({ ...save, kind: "fetch" })).toMatchObject({
+      status: "succeeded",
+      result: 22,
+    });
+    expect(await peer.start({ ...save, expectedRevision: 1 })).toEqual({
+      status: "refused",
+      reason: "conflict",
+    });
+    const started = await holdJob(runner, "save");
+    time += 11;
+    expect(await peer.store.getSubject("task")).toMatchObject({ state: "saving", revision: 3 });
+    expect(await peer.store.getReceipt(started.receiptId)).toMatchObject({
+      kind: "save",
+      status: "running",
+    });
+    expect(await peer.repairInterrupted()).toBe(1);
+    expect(await peer.store.getSubject("task")).toMatchObject({ state: "retry", revision: 4 });
+    expect(await peer.executeOnce(save)).toMatchObject({ status: "succeeded" });
+    await started.finish();
+    expect(await runner.store.getSubject("task")).toMatchObject({ state: "done", revision: 6 });
+  });
+
+  const progressStates = defineJobStates({
+    ...STANDARD_JOB_STATES,
+    moves: {
+      ...STANDARD_JOB_STATES.moves,
+      running: ["running", ...STANDARD_JOB_STATES.moves.running],
+    },
+  });
+
+  it("preserves an owner's guarded progress when it finishes the job", async () => {
+    const runner = createJobRunner(db, { states: progressStates, now, autoRenew: false });
+    await runner.store.createSubject(input);
+    const result = await runner.executeOnce({
+      kind: "run",
+      subjectId: "task",
+      async run({ store, owner }) {
+        const change = {
+          subjectId: "task",
+          from: "running",
+          to: "running",
+          expectedRevision: 1,
+          data: { rows: 2 },
+        } as const;
+        const wrong = await store.moveSubject({ ...change, expectedOwner: "different" });
+        const right = await store.moveSubject({ ...change, expectedOwner: owner });
+        return [wrong.ok, right.ok];
+      },
+    });
+    expect(result).toMatchObject({ status: "succeeded", result: [false, true] });
+    expect(await runner.store.getSubject("task")).toMatchObject({
+      state: "succeeded",
+      revision: 3,
+      data: { rows: 2 },
+    });
+  });
+
+  it.each([false, true])(
+    "closes a superseded receipt after an owned move (progress allowed: %s)",
+    async (progress) => {
+      const states = progress ? progressStates : STANDARD_JOB_STATES;
+      const runner = createJobRunner(db, { states, now, autoRenew: false });
+      await runner.store.createSubject(input);
+      const result = await runner.executeOnce({
+        subjectId: "task",
+        kind: "run",
+        async run({ owner, store, fence }) {
+          const move = await store.moveSubject({
+            subjectId: "task",
+            from: "running",
+            to: "failed",
+            expectedRevision: 1,
+            expectedOwner: owner,
+          });
+          if (!move.ok) throw new Error(move.reason);
+          await fence();
+        },
+      });
+      if (result.status === "refused") throw new Error(result.reason);
+      expect(result).toMatchObject({ status: "interrupted", reason: "lost-lease" });
+      expect(await runner.store.getSubject("task")).toMatchObject({ state: "failed", revision: 2 });
+      expect(await runner.store.getReceipt(result.receiptId)).toMatchObject({
+        status: "interrupted",
+      });
+      expect(await runner.store.leaseHolder("task")).toBeUndefined();
+    },
+  );
+
+  it("keeps the recorded result and frees the slot if releasing the lease fails", async () => {
+    const runner = createJobRunner(
+      {
+        ...db,
+        async run(item) {
+          if (item.sql.startsWith("DELETE FROM clockify_job_leases")) throw new Error("offline");
+          return db.run(item);
+        },
+      },
+      { now, autoRenew: false, leaseMs: 5, maxConcurrentJobs: 1 },
+    );
+    const store = runner.store;
+    await store.createSubject(input);
+    const result = await runner.executeOnce({ subjectId: "task", kind: "run", run: () => 42 });
+    if (result.status === "refused") throw new Error(result.reason);
+    expect(await store.getReceipt(result.receiptId)).toMatchObject({
+      status: "succeeded",
+      result: 42,
+    });
+    time += 6;
+    const next = await runner.executeOnce({
+      subjectId: "task",
+      kind: "run",
+      run: () => {
+        throw new Error("private provider text");
+      },
+    });
+    if (next.status === "refused") throw new Error(next.reason);
+    expect(await store.getReceipt(next.receiptId)).toMatchObject({
+      status: "failed",
+      error: "The job failed.",
+    });
+    expect(await store.getSubject("task")).toMatchObject({ state: "failed", revision: 4 });
+  });
+
+  it("keeps renewing after a failed tick without extending a replacement lease", async () => {
+    let attempts = 0;
+    const renewed = barrier();
+    const takeover = barrier();
+    const refused = barrier();
+    const runner = createJobRunner(
+      {
+        ...db,
+        async run(item) {
+          if (!item.sql.startsWith("UPDATE clockify_job_leases") || time === 1000)
+            return db.run(item);
+          if (++attempts === 1) throw new Error("try again");
+          if (attempts > 2) await takeover.promise;
+          const rows = await db.run(item);
+          if (rows.length) renewed.resolve();
+          else refused.resolve();
+          return rows;
+        },
+      },
+      { now, leaseMs: 100, renewIntervalMs: 10, autoRenew: true },
+    );
+    const peer = createJobStore(other, { now });
+    await peer.createSubject(input);
+    const started = await holdJob(runner, "run");
+    time += 70;
+    try {
+      await renewed.promise;
+      expect(attempts).toBeGreaterThanOrEqual(2);
+      time += 40;
+      expect(await peer.leaseHolder("task")).toBe(started.owner);
+      time += 61;
+      expect(await peer.leaseAcquire("task", "other")).toEqual({ ok: true });
+    } finally {
+      takeover.resolve();
+    }
+    await refused.promise;
+    expect(await started.finish()).toMatchObject({ status: "interrupted", reason: "lost-lease" });
+    expect(await peer.leaseHolder("task")).toBe("other");
+  });
+
+  it("never admits a body after shutdown while the start transaction is in flight", async () => {
+    const committed = barrier();
+    const delayed = barrier();
+    const runner = createJobRunner(
+      {
+        ...db,
+        async atomic(statements) {
+          const result = await db.atomic(statements);
+          if (statements.some((s) => s.sql.includes("INSERT INTO clockify_job_receipts"))) {
+            committed.resolve();
+            await delayed.promise;
+          }
+          return result;
+        },
+      },
+      { now, shutdownWaitMs: 0, autoRenew: false },
+    );
+    await runner.store.createSubject(input);
+    const run = vi.fn();
+    const admission = runner.start({ subjectId: "task", kind: "run", run });
+    await committed.promise;
+    try {
+      await runner.shutdown();
+      expect(await runner.store.leaseHolder("task")).toBeUndefined();
+      expect(await other.run(sql("SELECT status FROM clockify_job_receipts"))).toEqual([
+        { status: "interrupted" },
+      ]);
+    } finally {
+      delayed.resolve();
+      await admission;
+    }
+    expect(await admission).toEqual({ status: "refused", reason: "shutting-down" });
+    expect(run).not.toHaveBeenCalled();
+  });
+
+  it("deletes all job records with the installation and fences the next row before claim", async () => {
+    const runner = createJobRunner(db, { now, autoRenew: false });
+    await runner.store.createSubject(input);
+    const send = vi.fn(() => ({ status: "created" as const, value: { id: "ok" } }));
+    const result = await runner.executeOnce({
+      subjectId: "task",
+      kind: "run",
+      async run({ processRow }) {
+        await processRow({ rowKey: "1", marker: "m1", send });
+        await other.run(
+          sql("DELETE FROM clockify_installations WHERE workspace_id = ? AND addon_id = ?", [
+            "ws",
+            "addon",
+          ]),
+        );
+        return processRow({ rowKey: "2", marker: "m2", send });
+      },
+    });
+    expect(result).toMatchObject({ status: "interrupted", reason: "installation-removed" });
+    expect(send).toHaveBeenCalledTimes(1);
+    for (const table of ["subjects", "leases", "receipts", "rows"])
+      expect(await db.run(sql(`SELECT * FROM clockify_job_${table}`))).toEqual([]);
+  });
+
+  it("does not repair a newer revision between the stale read and lease acquisition", async () => {
+    const first = createJobRunner(db, { now, autoRenew: false, leaseMs: 5 });
+    await first.store.createSubject(input);
+    await holdJob(first, "run");
+    time += 6;
+    const second = createJobStore(
+      {
+        ...other,
+        async run(statement) {
+          if (statement.sql.startsWith("INSERT INTO clockify_job_leases")) {
+            await db.run(
+              sql("UPDATE clockify_job_subjects SET revision = revision + 1 WHERE id = 'task'"),
+            );
+          }
+          return other.run(statement);
+        },
+      },
+      { now },
+    );
+    expect(await second.repairInterrupted()).toBe(0);
+    expect(await db.run(sql("SELECT status FROM clockify_job_receipts"))).toEqual([
+      { status: "running" },
+    ]);
+    expect(await second.leaseHolder("task")).toBeUndefined();
+    expect(await first.store.repairInterrupted()).toBe(1);
+  });
+
+  it("rolls back both start writes if the receipt batch fails, and returns the slot", async () => {
+    const atomic = vi
+      .fn(db.atomic)
+      .mockImplementationOnce((statements) =>
+        db.atomic([...statements, sql("UPDATE clockify_job_receipts SET status = 'invalid'")]),
+      );
+    const runner = createJobRunner(
+      { ...db, atomic },
+      { now, autoRenew: false, maxConcurrentJobs: 1 },
+    );
+    await runner.store.createSubject(input);
+    const run = vi.fn(() => 42);
+    const start = { subjectId: "task", kind: "run", run } as const;
+    await expect(runner.start(start)).rejects.toThrow();
+    expect(run).not.toHaveBeenCalled();
+    expect(await runner.store.getSubject("task")).toMatchObject({ state: "idle", revision: 0 });
+    expect(await runner.store.leaseHolder("task")).toBeUndefined();
+    expect(await db.run(sql("SELECT id FROM clockify_job_receipts"))).toEqual([]);
+    expect(await runner.executeOnce(start)).toMatchObject({ status: "succeeded", result: 42 });
+  });
+
+  it("persists structural write outcomes, including a safe refusal and a missing target ID", async () => {
+    const runner = createJobRunner(db, { now, autoRenew: false });
+    await runner.store.createSubject(input);
+    const refused = vi.fn(() => ({
+      status: "refused" as const,
+      reason: { kind: "validation", code: "bad_request" },
+      error: new Error("private"),
+      statusCode: 400,
+    }));
+    const uncertain = vi.fn(() => ({
+      status: "possibly-committed" as const,
+      cause: "io",
+      error: new Error("private"),
+    }));
+    const missing = vi.fn(() => ({ status: "created" as const, value: {} }));
+    const readBack = vi.fn(() => ({ status: "found" as const, value: { key: "stored-id" } }));
+    const start = () =>
+      runner.executeOnce({
+        subjectId: "task",
+        kind: "run",
+        async run({ processRow }) {
+          return [
+            await processRow({ rowKey: "1", marker: "m1", send: refused }),
+            await processRow({
+              rowKey: "2",
+              marker: "m2",
+              send: uncertain,
+              readBack,
+              extractId: (row) => row.key,
+            }),
+            await processRow({ rowKey: "3", marker: "m3", send: missing }),
+          ];
+        },
+      });
+    const result = [
+      { status: "refused", reason: "validation" },
+      { status: "created", targetId: "stored-id" },
+      { status: "possibly-committed", reason: "missing-id" },
+    ];
+    expect(await start()).toMatchObject({ status: "succeeded", result });
+    expect(await start()).toMatchObject({ status: "succeeded", result });
+    for (const callback of [refused, uncertain, missing, readBack])
+      expect(callback).toHaveBeenCalledTimes(1);
+  });
+
+  it("returns tagged refusals for missing subjects, foreign kinds and a lease held without a receipt", async () => {
+    const preset = job({ id: "backfill", run: () => 1 });
+    expect(preset.uses).toEqual([]);
+    const runner = createJobRunner<JobStateTableSpec>(db, { now, states: preset.states });
+    const start = { subjectId: input.id, kind: "run", run: vi.fn() };
+    expect(await runner.executeOnce(start)).toEqual({
+      status: "refused",
+      reason: "installation-removed",
+    });
+    expect(await runner.store.getSubject(input.id)).toBeUndefined();
+    expect(await runner.store.getReceipt("missing")).toBeUndefined();
+    expect(await runner.store.getRow(input.id, "missing")).toBeUndefined();
+    const invalid = "toString";
+    expect(await runner.store.createSubject({ ...input, kind: invalid })).toEqual({
+      ok: false,
+      reason: "invalid-kind",
+    });
+    expect(await runner.start({ ...start, kind: invalid })).toEqual({
+      status: "refused",
+      reason: "invalid-kind",
+    });
+    const subject = await runner.store.createSubject({
+      workspaceId: "ws",
+      addonId: "addon",
+      kind: "run",
+    });
+    if (!subject.ok) throw new Error(subject.reason);
+    expect(subject.subject.id).toBeTruthy();
+    await runner.store.leaseAcquire(subject.subject.id, "external");
+    expect(await runner.start({ ...start, subjectId: subject.subject.id })).toEqual({
+      status: "refused",
+      reason: "already-running",
+    });
+    expect(start.run).not.toHaveBeenCalled();
+    await other.run(sql("UPDATE clockify_job_subjects SET state = 'removed-from-table'"));
+    await expect(runner.store.getSubject(subject.subject.id)).rejects.toThrow(/removed-from-table/);
+  });
+
+  it("treats a sent row with the same owner as uncertain and refuses a changed row owner", async () => {
+    const runner = createJobRunner(db, { now, autoRenew: false });
+    await runner.store.createSubject(input);
+    const send = vi.fn(() => ({ status: "created" as const, targetId: "duplicate" }));
+    const search = vi.fn(async () => {
+      await other.run(
+        sql("UPDATE clockify_job_rows SET owner = 'replacement' WHERE row_key = 'one'"),
+      );
+      return { status: "found" as const, value: "found" };
+    });
+    const result = await runner.executeOnce({
+      subjectId: "task",
+      kind: "run",
+      async run({ owner, processRow }) {
+        await db.run(
+          sql(
+            `INSERT INTO clockify_job_rows
+        (subject_id, row_key, workspace_id, addon_id, marker, status, attempt, owner, updated_at)
+        VALUES ('task','one','ws','addon','source','pending','sent',?,?)`,
+            [owner, time],
+          ),
+        );
+        await processRow({ rowKey: "one", marker: "changed", send, readBack: search });
+      },
+    });
+    expect(result).toMatchObject({ status: "interrupted", reason: "lost-lease" });
+    expect(await runner.store.getRow("task", "one")).toMatchObject({
+      status: "possibly-committed",
+      owner: "replacement",
+    });
+    expect(send).not.toHaveBeenCalled();
+    expect(search).toHaveBeenCalledWith("source");
+  });
+
+  it.each(["missing", "pending"])(
+    "blocks dispatch when an unconfirmed claim leaves a %s row",
+    async (state) => {
+      const runner = createJobRunner(
+        {
+          ...db,
+          async run(query) {
+            if (!query.sql.includes("INSERT INTO clockify_job_rows")) return db.run(query);
+            if (state === "pending") await db.run(query);
+            return [];
+          },
+        },
+        { now, autoRenew: false },
+      );
+      await runner.store.createSubject(input);
+      const send = vi.fn(() => ({ status: "created" as const, targetId: "unexpected" }));
+      const result = await runner.executeOnce({
+        subjectId: input.id,
+        kind: "run",
+        run: ({ processRow }) => processRow({ rowKey: "one", marker: "original", send }),
+      });
+      expect(result).toMatchObject({ status: "interrupted", reason: "lost-lease" });
+      expect(send).not.toHaveBeenCalled();
+      const saved = await runner.store.getRow(input.id, "one");
+      if (state === "pending")
+        expect(saved).toMatchObject({ status: "pending", attempt: "unsent" });
+      else expect(saved).toBeUndefined();
+    },
+  );
+
+  it("keeps an unknown write outcome uncertain and rejects unrecognized stored statuses", async () => {
+    const runner = createJobRunner(db, { now, autoRenew: false });
+    await runner.store.createSubject(input);
+    const send = vi.fn(() => ({ status: "unknown" }) as never);
+    const work = {
+      subjectId: input.id,
+      kind: input.kind,
+      run: ({ processRow }: JobContext) => processRow({ rowKey: "one", marker: "original", send }),
+    };
+    const attempt = await runner.executeOnce(work);
+    if (attempt.status === "refused") throw new Error(attempt.reason);
+    for (const result of [attempt, await runner.executeOnce(work)])
+      expect(result).toMatchObject({
+        status: "succeeded",
+        result: { status: "possibly-committed", reason: "unreadable" },
+      });
+    expect(send).toHaveBeenCalledOnce();
+    const reader = createJobStore({
+      ...other,
+      async run(query) {
+        return (await other.run(query)).map((row) => ({ ...row, status: "unknown" }));
+      },
+    });
+    await expect(reader.getRow(input.id, "one")).rejects.toThrow(/Unexpected variant/);
+    await expect(reader.getReceipt(attempt.receiptId)).rejects.toThrow(/Unexpected variant/);
+  });
+
+  it("never assumes that a pending row with missing attempt information is safe to send", async () => {
+    const runner = createJobRunner(db, { now, autoRenew: false });
+    await runner.store.createSubject(input);
+    await db.run(
+      sql(
+        `INSERT INTO clockify_job_rows
+      (subject_id,row_key,workspace_id,addon_id,marker,status,updated_at)
+      VALUES ('task','one','ws','addon','original','pending',?)`,
+        [time],
+      ),
+    );
+    await expect(runner.store.getRow("task", "one")).rejects.toThrow(/attempt/);
+    const send = vi.fn(() => ({ status: "created" as const, value: "wrong" }));
+    const work = {
+      subjectId: "task",
+      kind: "run",
+      run: ({ processRow }: JobContext) =>
+        processRow({
+          rowKey: "one",
+          marker: "new",
+          send,
+          readBack: () => ({ status: "refused", reason: "duplicate" }),
+        }),
+    } as const;
+    expect(await runner.executeOnce(work)).toMatchObject({
+      status: "succeeded",
+      result: { status: "refused", reason: "duplicate" },
+    });
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it.each(["load", "lease"] as const)(
+    "stops admission during the subject %s without leaving a receipt",
+    async (phase) => {
+      const paused = barrier();
+      const resume = barrier();
+      const runner = createJobRunner(
+        {
+          ...db,
+          async run(statement) {
+            const data = await db.run(statement);
+            if (
+              statement.sql.startsWith(
+                phase === "load" ? "SELECT s.*" : "INSERT INTO clockify_job_leases",
+              )
+            ) {
+              paused.resolve();
+              await resume.promise;
+            }
+            return data;
+          },
+        },
+        { now, autoRenew: false, shutdownWaitMs: 1000 },
+      );
+      await runner.store.createSubject(input);
+      const run = vi.fn();
+      const admission = runner.start({ subjectId: "task", kind: "run", run });
+      await paused.promise;
+      const draining = runner.shutdown();
+      resume.resolve();
+      expect(await admission).toEqual({ status: "refused", reason: "shutting-down" });
+      await draining;
+      expect(await runner.store.leaseHolder("task")).toBeUndefined();
+      expect(await other.run(sql("SELECT id FROM clockify_job_receipts"))).toEqual([]);
+      expect(run).not.toHaveBeenCalled();
+    },
+  );
+
+  it("loses the repair race if a lapsed owner renews first", async () => {
+    const first = createJobRunner(db, { now, autoRenew: false, leaseMs: 10 });
+    await first.store.createSubject(input);
+    const started = await holdJob(first, "run");
+    time += 11;
+    const second = createJobStore(
+      {
+        ...other,
+        async run(statement) {
+          if (statement.sql.startsWith("INSERT INTO clockify_job_leases"))
+            await first.store.leaseRenew("task", started.owner);
+          return other.run(statement);
+        },
+      },
+      { now },
+    );
+    expect(await second.repairInterrupted()).toBe(0);
+    expect(await second.getReceipt(started.receiptId)).toMatchObject({ status: "running" });
+    expect(await second.leaseHolder("task")).toBe(started.owner);
+    await started.finish();
+    expect(await second.getReceipt(started.receiptId)).toMatchObject({ status: "succeeded" });
+  });
+
+  it("propagates an unrelated SQL error while leaving the revision unchanged", async () => {
+    const store = createJobStore(
+      {
+        ...db,
+        async run(statement) {
+          if (statement.sql.startsWith("UPDATE clockify_job_subjects"))
+            throw new Error("transaction failed");
+          return db.run(statement);
+        },
+      },
+      { now },
+    );
+    await store.createSubject(input);
+    await expect(
+      store.moveSubject({ subjectId: "task", expectedRevision: 0, from: "idle", to: "running" }),
+    ).rejects.toThrow("transaction failed");
+    expect(await store.getSubject("task")).toMatchObject({ revision: 0, state: "idle" });
+  });
+
+  it("keeps the last safe revision available for finishing a running job", async () => {
+    const states = defineJobStates({
+      ...STANDARD_JOB_STATES,
+      moves: {
+        ...STANDARD_JOB_STATES.moves,
+        running: ["running", ...STANDARD_JOB_STATES.moves.running],
+      },
+    });
+    const runner = createJobRunner(db, { states, now, autoRenew: false });
+    await runner.store.createSubject(input);
+    const max = Number.MAX_SAFE_INTEGER;
+    await db.run(
+      sql("UPDATE clockify_job_subjects SET revision = ? WHERE id = ?", [max - 2, input.id]),
+    );
+    const result = await runner.executeOnce({
+      subjectId: input.id,
+      kind: "run",
+      run: ({ store, owner }) =>
+        store.moveSubject({
+          subjectId: input.id,
+          expectedRevision: max - 1,
+          expectedOwner: owner,
+          from: "running",
+          to: "running",
+        }),
+    });
+    expect(result).toMatchObject({
+      status: "succeeded",
+      result: { ok: false, reason: "conflict" },
+    });
+    expect(await runner.store.getSubject(input.id)).toMatchObject({
+      state: "succeeded",
+      revision: max,
+    });
+    expect(await runner.start({ subjectId: input.id, kind: "run", run: vi.fn() })).toEqual({
+      status: "refused",
+      reason: "conflict",
+    });
+    expect(await db.run(sql("SELECT status FROM clockify_job_receipts"))).toEqual([
+      { status: "succeeded" },
+    ]);
+  });
+
+  it("cannot finish the receipt after losing the lease even if a writer reached the same state", async () => {
+    const runner = createJobRunner(db, { now, autoRenew: false, leaseMs: 10 });
+    const peer = createJobStore(other, { now });
+    await runner.store.createSubject(input);
+    const started = await holdJob(runner, "run");
+    time += 11;
+    expect(await peer.leaseAcquire(input.id, "other")).toEqual({ ok: true });
+    await other.run(
+      sql(
+        "UPDATE clockify_job_subjects SET revision = 2, state = 'succeeded', running_owner = NULL WHERE id = ?",
+        [input.id],
+      ),
+    );
+    expect(await started.finish()).toMatchObject({ status: "interrupted", reason: "lost-lease" });
+    expect(await peer.getReceipt(started.receiptId)).toMatchObject({ status: "running" });
+    expect(await peer.leaseHolder(input.id)).toBe("other");
+  });
+
+  it("uses the configured interruption message on shutdown and on read repair", async () => {
+    const options = {
+      now,
+      autoRenew: false,
+      shutdownWaitMs: 0,
+      leaseMs: 10,
+      interruptedJobMessage: "Stopped during the import.",
+    };
+    const first = createJobRunner(db, options);
+    const second = createJobRunner(other, options);
+    await first.store.createSubject(input);
+    const killed = await holdJob(first, "run");
+    time += 11;
+    const expected = { status: "interrupted", error: options.interruptedJobMessage };
+    expect(await second.store.getReceipt(killed.receiptId)).toMatchObject(expected);
+    const live = await holdJob(second, "run");
+    await second.shutdown();
+    expect(await live.completion).toMatchObject(expected);
+    expect(await first.store.getReceipt(live.receiptId)).toMatchObject(expected);
+    expect(await killed.finish()).toMatchObject(expected);
+  });
+
+  it("marks a job with a non-JSON result failed and leaves it ready to retry", async () => {
+    const runner = createJobRunner(db, { now, autoRenew: false });
+    await runner.store.createSubject(input);
+    const result = await runner.executeOnce({
+      subjectId: "task",
+      kind: "run",
+      run: () => ({ count: 42n }),
+    });
+    if (result.status === "refused") throw new Error(result.reason);
+    expect(result.status).toBe("failed");
+    expect(await runner.store.getReceipt(result.receiptId)).toMatchObject({ status: "failed" });
+    expect(await runner.store.getSubject(input.id)).toMatchObject({ state: "failed", revision: 2 });
+    expect(
+      await runner.executeOnce({ subjectId: "task", kind: "run", run: () => ({ count: 42 }) }),
+    ).toMatchObject({ status: "succeeded" });
+  });
+
+  it("can repair a failed completion transaction without sending again", async () => {
+    const released = barrier();
+    const runner = createJobRunner(
+      {
+        ...db,
+        async atomic(statements) {
+          if (
+            statements.some((statement) => statement.sql.startsWith("UPDATE clockify_job_receipts"))
+          )
+            throw new Error("commit failed");
+          return db.atomic(statements);
+        },
+        async run(statement) {
+          const result = await db.run(statement);
+          if (statement.sql.startsWith("DELETE FROM clockify_job_leases")) released.resolve();
+          return result;
+        },
+      },
+      { now, autoRenew: false },
+    );
+    await runner.store.createSubject(input);
+    const send = vi.fn(() => ({ status: "created" as const, targetId: "stored" }));
+    const work = {
+      subjectId: "task",
+      kind: "run",
+      run: ({ processRow }: JobContext) => processRow({ rowKey: "row", marker: "source", send }),
+    } as const;
+    const started = await runner.start(work);
+    if (started.status !== "started") throw new Error(started.reason);
+    await released.promise;
+    const peer = createJobRunner(other, { now, autoRenew: false });
+    expect(await peer.store.getReceipt(started.receiptId)).toMatchObject({ status: "interrupted" });
+    await expect(started.completion).rejects.toThrow("commit failed");
+    expect(await peer.executeOnce(work)).toMatchObject({
+      status: "succeeded",
+      result: { status: "created", targetId: "stored" },
+    });
+    expect(send).toHaveBeenCalledTimes(1);
+  });
+});

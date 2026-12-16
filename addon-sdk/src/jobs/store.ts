@@ -1,0 +1,66 @@
+import { readRow, type JobRow } from "./ledger";
+import { loadSubject, repairInterrupted } from "./repair";
+import { readReceipt, type JobReceipt } from "./receipts";
+import { jobLeases, type JobLeases } from "./leases";
+import { bounded, DEFAULT_JOB_LEASE_MS, INTERRUPTED_JOB_MESSAGE } from "./options";
+import type { SqlDatabase } from "../stores/sql";
+import { defineJobStates, STANDARD_JOB_STATES, type JobStateTableSpec } from "./states";
+import { moveSubject, type JobMove } from "./moves";
+import {
+  createSubject,
+  type NewSubject,
+  type JobSubject,
+  type Storage,
+  type SubjectResult,
+} from "./subjects";
+
+export interface JobStoreOptions<T extends JobStateTableSpec = typeof STANDARD_JOB_STATES> {
+  readonly states?: T;
+  readonly leaseMs?: number;
+  readonly interruptedJobMessage?: string;
+  readonly now?: () => number;
+}
+
+export interface JobStore<T extends JobStateTableSpec = typeof STANDARD_JOB_STATES>
+  extends Storage<T>, JobLeases {
+  createSubject(input: NewSubject<T>): Promise<SubjectResult<T>>;
+  moveSubject(move: JobMove<T>): Promise<SubjectResult<T>>;
+  getSubject(subjectId: string): Promise<JobSubject<T> | undefined>;
+  getRow(subjectId: string, rowKey: string): Promise<JobRow | undefined>;
+  getReceipt(id: string): Promise<JobReceipt | undefined>;
+  /** Returns the number of receipts interrupted by this sweep. */
+  repairInterrupted(): Promise<number>;
+}
+
+/** Apply migrateJobs once before the first store operation. */
+export function createJobStore<const T extends JobStateTableSpec = typeof STANDARD_JOB_STATES>(
+  db: SqlDatabase,
+  options: JobStoreOptions<T> = {},
+): JobStore<T> {
+  if (!["sqlite", "postgres", "d1"].includes(db.dialect))
+    throw new TypeError("Jobs need a durable SQL database.");
+  const states = defineJobStates(options.states ?? STANDARD_JOB_STATES) as T;
+  const now = options.now ?? Date.now;
+  const storage = {
+    db,
+    states,
+    now,
+    interruptedJobMessage: options.interruptedJobMessage ?? INTERRUPTED_JOB_MESSAGE,
+    ...jobLeases(db, now, bounded(options.leaseMs ?? DEFAULT_JOB_LEASE_MS, "leaseMs")),
+  };
+  return Object.freeze<JobStore<T>>({
+    ...storage,
+    getRow: (id: string, rowKey: string) => readRow(db, id, rowKey),
+    async getReceipt(id: string) {
+      const receipt = await readReceipt(db, id);
+      if (receipt?.status !== "running") return receipt;
+      const subject = await loadSubject(storage, receipt.subjectId, "read");
+      if (subject?.status === "running" && subject.runningOwner === receipt.owner) return receipt;
+      return readReceipt(db, id);
+    },
+    createSubject: (input: NewSubject<T>) => createSubject(storage, input),
+    moveSubject: (move: JobMove<T>) => moveSubject(storage, move),
+    getSubject: (subjectId: string) => loadSubject(storage, subjectId, "read"),
+    repairInterrupted: () => repairInterrupted(storage),
+  });
+}
