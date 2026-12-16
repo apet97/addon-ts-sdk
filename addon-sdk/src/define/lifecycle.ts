@@ -4,7 +4,7 @@ import { verifyClockifyToken } from "../clockify/clockify-request-verifiers";
 import { resolveClockifyApiBaseUrl } from "../clockify/clockify-request-wire";
 import type { AddonRequest } from "../shared/request";
 import type { AddonPlan } from "./compile";
-import type { Services } from "./context";
+import { InstallationRemoved, type Services } from "./context";
 import { response } from "./responses";
 import type { LifecycleContext } from "./definition";
 import type { Result } from "./handlers";
@@ -31,14 +31,21 @@ export function registerLifecycle(router: Router, services: Services) {
   ) {
     if (!hook) return { status: 204 };
     const handler = typeof hook === "function" ? hook : hook.handler;
+    const { workspaceId, addonId } = claims;
+    const status =
+      accepted && (() => installations.getStatus(workspaceId, addonId, accepted.generation));
     const ctx = await context(request, claims, typeof hook === "function" ? {} : hook, {
       acceptedSettings: accepted?.values,
+      writeFence:
+        status &&
+        (async () => {
+          if (!(await status()))
+            throw new InstallationRemoved(
+              "The installation that accepted these settings was removed.",
+            );
+        }),
     });
-    if (
-      accepted &&
-      !(await installations.getStatus(claims.workspaceId, claims.addonId, accepted.generation))
-    )
-      return { status: 409 };
+    if (status && !(await status())) return { status: 409 };
     return response(handler({ ...ctx, payload }));
   }
 

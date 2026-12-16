@@ -102,10 +102,22 @@ const addon = defineAddon({
 
 Separate webhook declarations can share the same POST path if each event occurs once on that path.
 Component options must contain only JSON values. Convert dates to text and large integers to
-strings before compilation. For managed settings, each `onSettingsUpdated` callback gets the
-values from its own successful save, even when a later revision finishes first. For managed and
-hosted settings, a concurrent deletion and reinstall invalidates the earlier generation and
-suppresses the stale callback.
+strings before compilation.
+
+A settings event takes its installation generation from the first `settings.load`. Clockify
+does not supply a generation with the event. A request delayed before that read can therefore
+select a replacement installation. For managed settings, the SQL write checks both the loaded
+generation and revision. The in-memory store checks the same fields. Each managed
+`onSettingsUpdated` callback gets the values from its own successful save, even when a later
+revision finishes first.
+
+For managed and hosted settings, the SDK checks the generation with `getStatus` after binding
+the client. If the check sees a deletion or replacement, the handler returns HTTP 409 without
+calling the hook. A deletion after the status read can still race callback dispatch. Each
+`ctx.clockify` write checks that same generation again before sending. A missing or replaced
+installation blocks the write and an uncaught removal returns HTTP 401. The check cannot be
+atomic with the external request. Apply your own ordering to database writes, job starts and
+other effects that require it.
 
 Pass the definition to `serve` on Node or `worker` on Workers. Configure `PUBLIC_BASE_URL` and the
 exact `CLOCKIFY_PARENT_ORIGIN`. Every definition includes signed lifecycle routes. For direct
@@ -136,11 +148,14 @@ pool. Call `close()` to drain the server and jobs. Workers use the `DB` binding 
 Reserve memory storage for local development. SQL stores check settings revisions and cascade
 installation deletion to dependent records. Each migration element must contain one SQL statement.
 Put a table and its index in separate elements of the same migration. A trailing semicolon is valid.
-The second SDK migration preserves completed once-only keys and separates reconciliation by mode.
-Drain old workers before an upgrade. A running legacy lease with no dirty flag is retained as `once`
-until its deadline.
+Drain old workers before applying either SDK migration `v2` or `v3`. Migration `v2` preserves
+completed once-only keys and separates reconciliation by mode. A running legacy lease with no
+dirty flag is retained as `once` until its deadline.
 
-The third SDK migration gives each installation a generation UUID and retains existing settings.
+Migration `v3` adds and backfills installation generation UUIDs in place, preserving existing
+settings and foreign keys to `clockify_installations`. Older workers can insert installations
+without a generation, so keep them stopped after the upgrade.
+
 `settings.load(workspaceId, addonId)` returns `null` for a missing installation. Before the first
 save, an installed workspace returns its generation, revision zero and empty values. Pass **both**
 `expectedGeneration` and `expectedRevision` from the same read to every `settings.save` call.

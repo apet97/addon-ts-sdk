@@ -38,7 +38,11 @@ export class AddonInstance extends ClockifyAddon<AddonPlan["manifest"]> {
       try {
         return await next(request);
       } catch (error) {
-        if (error instanceof InstallationRemoved) return { status: 401 };
+        if (
+          error instanceof InstallationRemoved ||
+          (error instanceof Error && error.cause instanceof InstallationRemoved)
+        )
+          return { status: 401 };
         reportAddonError(onError, error, { source: "router", request });
         return { status: 500, body: "Internal Server Error" };
       }

@@ -123,7 +123,15 @@ export function services(
     request: ContextRequest,
     claims: ClockifyLifecycleMatchedClaims,
     handler: OperationList,
-    { viewer, acceptedSettings }: { viewer?: string; acceptedSettings?: Values } = {},
+    {
+      viewer,
+      acceptedSettings,
+      writeFence: handlerFence,
+    }: {
+      viewer?: string;
+      acceptedSettings?: Values;
+      writeFence?: () => Promise<void>;
+    } = {},
   ): Promise<HandlerContext<Uses>> {
     const { workspaceId, addonId } = claims;
     async function client(
@@ -164,7 +172,7 @@ export function services(
       publicOrigin,
       parentOrigin,
       db: stores.db,
-      ...(await bind(handler, undefined, acceptedSettings)),
+      ...(await bind(handler, handlerFence, acceptedSettings)),
       jobs: jobs.forInstallation({ workspaceId, addonId }, bind, request[continuation]),
     };
   }

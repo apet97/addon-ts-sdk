@@ -1056,6 +1056,87 @@ async function hostedSettingsReinstall(
   }
 }
 
+async function settingsWriteFence(
+  r,
+  signed,
+  { dialect, first, second, clock },
+) {
+  for (const page of [settings, hostedSettings({ handler })]) {
+    let entered = 0,
+      writes = 0;
+    const addon = defineAddon({
+      ...base,
+      settings: page,
+      onSettingsUpdated: {
+        uses: ["tags.create"],
+        async handler(ctx) {
+          entered++;
+          await ctx.clockify.tags.create({ name: "Changed" });
+        },
+      },
+    });
+    const instantiate = ({ db }) =>
+      addon.instantiate({
+        ...signed.env,
+        db,
+        now: clock.now,
+        fetch: async () => {
+          writes++;
+          return Response.json({ id: "tag", name: "Changed" });
+        },
+      });
+    const app = await instantiate(first);
+    const peer = first === second ? app : await instantiate(second);
+    const remove = () => signed.event(peer, "DELETED", { asUser: "owner" });
+    const change = () =>
+      signed.event(app, "SETTINGS_UPDATED", {
+        settings: [{ id: "days", name: "days", value: 24 }],
+      });
+    const { installations } = app.stores;
+    const { getStatus } = installations;
+    try {
+      await signed.install(peer);
+      const previous = await peer.stores.settings.load("W", "X");
+      installations.getStatus = async (...args) => {
+        installations.getStatus = getStatus;
+        const status = await getStatus(...args);
+        await remove();
+        await signed.install(peer);
+        return status;
+      };
+      const stale = await change();
+      const replacement = await peer.stores.settings.load("W", "X");
+      r.equal(
+        "settings writes recheck generation after a delayed successful preflight",
+        [
+          dialect,
+          page.kind,
+          "read ACTIVE",
+          "reinstall",
+          "return ACTIVE",
+          "write",
+          "fresh update",
+        ],
+        [
+          previous.generation !== replacement.generation,
+          stale,
+          entered,
+          writes,
+          await change(),
+          entered,
+          writes,
+        ],
+        [true, 401, 1, 0, 204, 2, 1],
+      );
+      r.count("delayed settings preflights");
+    } finally {
+      installations.getStatus = getStatus;
+      await remove();
+      await Promise.all([peer.shutdown(), app.shutdown()]);
+    }
+  }
+}
+
 async function lifecycle(r, signed, { dialect, first, second, clock }) {
   const { db } = first;
   const reconcile = controlledWebhook("NEW_TAG"),
@@ -1908,6 +1989,7 @@ export async function run(r) {
     if (pair.first.db) await coldStartAndDrain(r, signed, pair);
     await settingsReinstall(r, signed, pair);
     await hostedSettingsReinstall(r, signed, pair);
+    await settingsWriteFence(r, signed, pair);
     await lifecycle(r, signed, pair);
     if (pair.first.db) {
       await jobScopes(r, signed, pair);

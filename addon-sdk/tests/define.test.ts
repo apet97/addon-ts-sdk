@@ -1699,6 +1699,67 @@ describe.each(["memory", "sqlite"] as const)("%s webhook delivery", (store) => {
     expect(attempts).toBe(6);
   });
 
+  it.each(["managed", "hosted"] as const)(
+    "fences every %s settings write across deletion and reinstallation",
+    async (mode) => {
+      const paused = latch(),
+        resume = latch();
+      const dispatch = vi.fn(async () => Response.json({ id: "tag", name: "Changed" }));
+      let callbacks = 0;
+      const { app, emulator, ids } = await emulate(
+        defineAddon({
+          ...base,
+          store,
+          settings: mode === "managed" ? settings : hostedSettings({ handler }),
+          onSettingsUpdated: {
+            uses: ["tags.create"],
+            async handler(ctx) {
+              callbacks++;
+              if (callbacks === 1) {
+                await ctx.clockify.tags.create({ name: "Before reinstall" });
+                paused.release();
+                await resume.ready;
+              }
+              await ctx.clockify.tags.create({ name: "After reinstall" });
+            },
+          },
+        }),
+        { db: store === "sqlite" ? sqlite() : undefined, now: () => 1000, fetch: dispatch },
+      );
+      const { installations, settings: saved } = app.stores;
+      const current = () => saved.load(ids.workspaceId, ids.addonId);
+      const update = () =>
+        emulator.sendLifecycle("SETTINGS_UPDATED", {
+          settings: [{ id: "days", name: "Days", value: 24 }],
+        });
+      expect((await emulator.sendLifecycle("INSTALLED")).status).toBe(204);
+      const first = await current();
+      const status = vi.spyOn(installations, "getStatus");
+      const pending = update();
+      try {
+        await Promise.race([paused.ready, pending]);
+        expect(dispatch).toHaveBeenCalledOnce();
+        expect((await emulator.sendLifecycle("DELETED")).status).toBe(204);
+        expect((await emulator.sendLifecycle("INSTALLED")).status).toBe(204);
+      } finally {
+        resume.release();
+      }
+      expect((await pending).status).toBe(401);
+      expect(dispatch).toHaveBeenCalledOnce();
+      expect(status).toHaveBeenLastCalledWith(ids.workspaceId, ids.addonId, first?.generation);
+      const replacement = await current();
+      expect(replacement?.generation).not.toBe(first?.generation);
+      expect((await update()).status).toBe(204);
+      expect(callbacks).toBe(2);
+      expect(dispatch).toHaveBeenCalledTimes(2);
+      expect(status).toHaveBeenLastCalledWith(
+        ids.workspaceId,
+        ids.addonId,
+        replacement?.generation,
+      );
+    },
+  );
+
   it("drops a hosted settings callback if reinstall occurs during client creation", async () => {
     const callback = vi.fn(handler);
     const { app, emulator } = await emulate(

@@ -9830,9 +9830,10 @@ export declare function services(definition: Definition, plan: AddonPlan, stores
         readonly parentOrigin: string;
     };
     stores: AddonStores;
-    context: (request: ContextRequest, claims: ClockifyLifecycleMatchedClaims, handler: OperationList, { viewer, acceptedSettings }?: {
+    context: (request: ContextRequest, claims: ClockifyLifecycleMatchedClaims, handler: OperationList, { viewer, acceptedSettings, writeFence: handlerFence, }?: {
         viewer?: string;
         acceptedSettings?: Values;
+        writeFence?: () => Promise<void>;
     }) => Promise<HandlerContext<Uses>>;
     verification: {
         parser: ClockifySignatureParser;
