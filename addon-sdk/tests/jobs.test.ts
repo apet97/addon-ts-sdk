@@ -1010,8 +1010,8 @@ describe.each([
     },
   );
 
-  it.each(["renew", "reacquire"] as const)(
-    "preserves a later same-owner %s while cleaning up a delayed confirmation",
+  it.each(["observe", "renew", "reacquire", "expire"] as const)(
+    "does not revoke a confirmed extension while its publication reply is delayed (%s)",
     async (operation) => {
       const peer = createJobStore(other, { now });
       await peer.createSubject(input);
@@ -1021,23 +1021,30 @@ describe.each([
         {
           ...db,
           async run(query) {
-            if (query.sql.startsWith("DELETE")) {
-              if (operation === "renew")
-                expect(await peer.leaseRenew(input.id, "A", 8)).toEqual({ ok: true });
-              else {
-                expect(await peer.leaseRelease(input.id, "A")).toEqual({ ok: true });
-                expect(await peer.leaseAcquire(input.id, "A", 8)).toEqual({ ok: true });
+            const rows = await db.run(query);
+            if (query.sql.startsWith("UPDATE clockify_job_leases SET confirmed_until")) {
+              time += operation === "expire" ? 10 : 2;
+              if (operation === "expire") {
+                expect(await peer.leaseAcquire(input.id, "B", 10)).toEqual({ ok: true });
+              } else {
+                expect(await peer.leaseHolder(input.id)).toBe("A");
+                if (operation === "renew")
+                  expect(await peer.leaseRenew(input.id, "A", 8)).toEqual({ ok: true });
+                if (operation === "reacquire") {
+                  expect(await peer.leaseRelease(input.id, "A")).toEqual({ ok: true });
+                  expect(await peer.leaseAcquire(input.id, "A", 8)).toEqual({ ok: true });
+                }
               }
             }
-            const rows = await db.run(query);
-            if (query.sql.startsWith("UPDATE clockify_job_leases SET confirmed_until")) time += 2;
             return rows;
           },
         },
         { now },
       );
-      expect(await slow.leaseRenew(input.id, "A", 10)).toMatchObject({ reason: "lost-lease" });
-      expect(await peer.leaseHolder(input.id)).toBe("A");
+      expect(await slow.leaseRenew(input.id, "A", 10)).toEqual(
+        operation === "expire" ? { ok: false, reason: "lost-lease" } : { ok: true },
+      );
+      expect(await peer.leaseHolder(input.id)).toBe(operation === "expire" ? "B" : "A");
     },
   );
 

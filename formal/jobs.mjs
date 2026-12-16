@@ -224,6 +224,36 @@ async function renewalInterleavings(r, { dialect, first, second, clock }) {
     }
   }
 
+  const granted = await create(peer, "confirmed");
+  await peer.leaseAcquire(granted, "A", 10);
+  clock.time += 9;
+  let visible;
+  const delayed = createJobStore(
+    {
+      ...first.db,
+      async run(statement) {
+        const result = await first.db.run(statement);
+        if (
+          statement.sql.startsWith(
+            "UPDATE clockify_job_leases SET confirmed_until",
+          )
+        ) {
+          clock.time += 2;
+          visible = await peer.leaseHolder(granted);
+        }
+        return result;
+      },
+    },
+    options(clock),
+  );
+  const grant = await delayed.leaseRenew(granted, "A", 10);
+  r.equal(
+    "a timely confirmation and a peer's observed grant agree after a delayed publication reply",
+    [dialect, "confirm at 9", "publish", "peer reads at 11", "deliver reply"],
+    [visible, grant.ok, await peer.leaseHolder(granted)],
+    ["A", true, "A"],
+  );
+
   const subject = await create(peer, "no-incumbent");
   const slow = createJobStore(
     {

@@ -307,10 +307,12 @@ settlement wait and a complete follow-up search, for example with the peer's
 `resolveUncertainWrite`. A provider can still commit after an early negative result.
 
 The fence checks the active installation, subject generation, running owner and live lease before
-each external write. A renewal must return before both the original and proposed deadlines.
-While confirmation is pending, peers and write fences still use the earlier deadline.
-A late renewal reports `lost-lease` and discards only its own token. At expiry the owner
-loses the fence and another worker can repair or acquire immediately. The check and the external write cannot commit atomically.
+each external write. The conditional token rotation must return before both the original and
+proposed deadlines. Until then, peers and write fences use the earlier deadline. A late rotation
+returns `lost-lease` and can discard only its own token. A timely rotation lets the SDK publish
+the confirmed extension if the token still matches. Once published, the new deadline governs
+ownership, even if the publication reply is delayed. At expiry another worker can repair or
+acquire immediately. The check and the external write cannot commit atomically.
 
 `app.jobs.shutdown()` and `app.shutdown()` start the same drain and stop request dispatch.
 Concurrent calls share a promise. Cancellation immediately blocks pending jobs from starting

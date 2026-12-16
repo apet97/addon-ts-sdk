@@ -108,23 +108,23 @@ export function jobLeases(db: SqlDatabase, now: () => number, ttl: number): JobL
       );
       if (!promoted) return lost;
       const proposal = [...ids, token];
-      let confirmed = now();
-      if (previous < expires && confirmed < previous) {
-        const published = await firstRow(
-          db,
-          sql(
-            `UPDATE clockify_job_leases SET confirmed_until = expires_at
-             WHERE ${key} AND confirmed_until > ? RETURNING token`,
-            [...proposal, confirmed],
-          ),
-        );
-        if (!published) return lost;
-        confirmed = now();
-      }
-      if (confirmed < Math.min(previous, expires)) return { ok: true };
-      if (confirmed >= previous)
+      const confirmedAt = now();
+      if (confirmedAt >= previous) {
         await db.run(sql(`DELETE FROM clockify_job_leases WHERE ${key}`, proposal));
-      return lost;
+        return lost;
+      }
+      if (confirmedAt >= expires) return lost;
+      if (expires <= previous) return { ok: true };
+
+      return write(
+        sql(
+          `UPDATE clockify_job_leases SET confirmed_until = expires_at
+           WHERE ${key} AND confirmed_until > ? RETURNING token`,
+          [...proposal, confirmedAt],
+        ),
+        "lost-lease",
+        expires,
+      );
     },
     leaseRelease(subject, owner) {
       const match = identity(subject);
