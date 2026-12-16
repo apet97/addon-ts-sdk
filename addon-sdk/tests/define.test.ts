@@ -1611,6 +1611,39 @@ describe.each(["memory", "sqlite"] as const)("%s webhook delivery", (store) => {
     expect(attempts).toBe(6);
   });
 
+  it("drops a hosted settings callback if reinstall occurs during client creation", async () => {
+    const callback = vi.fn(handler);
+    const { app, emulator } = await emulate(
+      defineAddon({
+        ...base,
+        store,
+        settings: hostedSettings({ handler }),
+        onSettingsUpdated: { uses: ["workspaces.get"], handler: callback },
+      }),
+      { db: store === "sqlite" ? sqlite() : undefined, now: () => 1000 },
+    );
+    const change = () =>
+      emulator.sendLifecycle("SETTINGS_UPDATED", {
+        settings: [{ id: "days", name: "Days", value: 24 }],
+      });
+    expect((await emulator.sendLifecycle("INSTALLED")).status).toBe(204);
+    const { installations } = app.stores;
+    const load = installations.load;
+    vi.spyOn(installations, "load").mockImplementationOnce(async (...ids) => {
+      const previous = await load(...ids);
+      expect((await emulator.sendLifecycle("DELETED")).status).toBe(204);
+      expect((await emulator.sendLifecycle("INSTALLED")).status).toBe(204);
+      return previous;
+    });
+    expect((await change()).status).toBe(409);
+    expect(callback).not.toHaveBeenCalled();
+    expect((await change()).status).toBe(204);
+    expect(callback).toHaveBeenCalledOnce();
+    expect((await emulator.sendLifecycle("DELETED")).status).toBe(204);
+    expect((await change()).status).toBe(401);
+    expect(callback).toHaveBeenCalledOnce();
+  });
+
   it.each(["before", "after"] as const)(
     "rejects a settings update paused %s saving across reinstall",
     async (side) => {

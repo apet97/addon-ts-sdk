@@ -100,9 +100,10 @@ const addon = defineAddon({
 
 Separate webhook declarations can share the same POST path if each event occurs once on that path.
 Component options must contain only JSON values. Convert dates to text and large integers to
-strings before compilation. Each `onSettingsUpdated` callback gets the values from its own
-successful save, even when a later revision finishes first. A concurrent deletion and reinstall
-invalidates the earlier generation and suppresses the stale callback.
+strings before compilation. For managed settings, each `onSettingsUpdated` callback gets the
+values from its own successful save, even when a later revision finishes first. For managed and
+hosted settings, a concurrent deletion and reinstall invalidates the earlier generation and
+suppresses the stale callback.
 
 Pass the definition to `serve` on Node or `worker` on Workers. Configure `PUBLIC_BASE_URL` and the
 exact `CLOCKIFY_PARENT_ORIGIN`. Every definition includes signed lifecycle routes. For direct

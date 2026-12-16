@@ -905,6 +905,63 @@ async function settingsReinstall(r, signed, { dialect, first, second, clock }) {
   }
 }
 
+async function hostedSettingsReinstall(
+  r,
+  signed,
+  { dialect, first, second, clock },
+) {
+  let calls = 0;
+  const definition = defineAddon({
+    ...base,
+    settings: hostedSettings({ handler }),
+    onSettingsUpdated: {
+      uses: ["workspaces.get"],
+      handler() {
+        calls++;
+      },
+    },
+  });
+  const instantiate = ({ db }) =>
+    definition.instantiate({ ...signed.env, db, now: clock.now });
+  const app = await instantiate(first);
+  const peer = first === second ? app : await instantiate(second);
+  const installations = app.stores.installations;
+  const { load } = installations;
+  const remove = () => signed.event(peer, "DELETED", { asUser: "owner" });
+  const change = () =>
+    signed.event(app, "SETTINGS_UPDATED", {
+      settings: [{ id: "days", name: "days", value: 24 }],
+    });
+  try {
+    await signed.install(peer);
+    installations.load = async (...ids) => {
+      installations.load = load;
+      const record = await load(...ids);
+      await remove();
+      await signed.install(peer);
+      return record;
+    };
+    r.equal(
+      "hosted settings callbacks recheck generation after binding a client",
+      [dialect, "load client", "delete", "reinstall", "resume", "new update"],
+      [
+        await change(),
+        calls,
+        await change(),
+        calls,
+        await remove(),
+        await change(),
+        calls,
+      ],
+      [409, 0, 204, 1, 204, 401, 1],
+    );
+    r.count("hosted settings reinstalls");
+  } finally {
+    installations.load = load;
+    await Promise.all([peer.shutdown(), app.shutdown()]);
+  }
+}
+
 async function lifecycle(r, signed, { dialect, first, second, clock }) {
   const { db } = first;
   const reconcile = controlledWebhook("NEW_TAG"),
@@ -1736,6 +1793,7 @@ export async function run(r) {
   await subscriptions(r, signed);
   await forEachStore(r, async (pair) => {
     await settingsReinstall(r, signed, pair);
+    await hostedSettingsReinstall(r, signed, pair);
     await lifecycle(r, signed, pair);
     if (pair.first.db) {
       await jobScopes(r, signed, pair);

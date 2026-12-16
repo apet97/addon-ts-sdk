@@ -27,7 +27,7 @@ export function registerLifecycle(router: Router, services: Services) {
     request: AddonRequest,
     claims: ClockifyLifecycleMatchedClaims,
     payload: P,
-    accepted?: { values: Values; generation: string },
+    accepted?: { values?: Values; generation: string },
   ) {
     if (!hook) return { status: 204 };
     const handler = typeof hook === "function" ? hook : hook.handler;
@@ -126,34 +126,32 @@ export function registerLifecycle(router: Router, services: Services) {
           async (request, payload, claims) => {
             if (claims.sub !== definition.key) return { status: 401 };
             const { workspaceId, addonId } = claims;
-            if (managed) {
-              const patch = Object.fromEntries(
-                payload.settings.map(({ id, value }) => [id, value]),
-              );
-              const current = await settings.load(workspaceId, addonId);
-              if (!current) return { status: 401 };
-              const values = settingValues(managed, current.values, patch);
-              if (
-                !values ||
-                payload.settings.length !== Object.keys(patch).length ||
-                payload.settings.some((field) => !Object.hasOwn(values, field.id))
-              )
-                return { status: 400 };
-              const result = await settings.save({
-                workspaceId,
-                addonId,
-                values,
-                expectedGeneration: current.generation,
-                expectedRevision: current.revision,
-              });
-              if (!result.ok) return { status: result.reason === "revision-conflict" ? 409 : 401 };
+            const current = await settings.load(workspaceId, addonId);
+            if (!current) return { status: 401 };
+            if (!managed)
               return invoke(definition.onSettingsUpdated, request, claims, payload, {
-                values,
                 generation: current.generation,
               });
-            }
-            if (!(await installations.getStatus(workspaceId, addonId))) return { status: 401 };
-            return invoke(definition.onSettingsUpdated, request, claims, payload);
+            const patch = Object.fromEntries(payload.settings.map(({ id, value }) => [id, value]));
+            const values = settingValues(managed, current.values, patch);
+            if (
+              !values ||
+              payload.settings.length !== Object.keys(patch).length ||
+              payload.settings.some((field) => !Object.hasOwn(values, field.id))
+            )
+              return { status: 400 };
+            const result = await settings.save({
+              workspaceId,
+              addonId,
+              values,
+              expectedGeneration: current.generation,
+              expectedRevision: current.revision,
+            });
+            if (!result.ok) return { status: result.reason === "revision-conflict" ? 409 : 401 };
+            return invoke(definition.onSettingsUpdated, request, claims, payload, {
+              values,
+              generation: current.generation,
+            });
           },
         );
         break;
