@@ -124,6 +124,14 @@ export const CLOCKIFY_JOB_MIGRATIONS: readonly SqlMigration[] = [
       ),
     ],
   },
+  {
+    version: 4,
+    description: "Keep the acquisition ID stable across lease renewals.",
+    statements: [
+      "ALTER TABLE clockify_job_leases ADD COLUMN acquisition TEXT NOT NULL DEFAULT ''",
+      "UPDATE clockify_job_leases SET acquisition = token",
+    ],
+  },
 ];
 
 export function migrateJobs(db: SqlDatabase, options: { now?: () => number } = {}) {

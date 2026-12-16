@@ -160,20 +160,24 @@ async function delayedRenewals(r, { dialect, first, second, clock }) {
 
 async function delayedReleases(r, { dialect, first, second, clock }) {
   const peer = createJobStore(second.db, options(clock));
-  for (const stage of ["read", "delete"]) {
+  for (const stage of ["queue", "read", "delete"]) {
     const ref = await create(peer, "release-" + stage);
     await peer.leaseAcquire(ref, "A", 2);
     clock.time++;
+    const owner = stage === "queue" ? "B" : "A";
     let replaced = false;
     const reacquire = async () => {
       clock.time++;
-      replaced = (await peer.leaseAcquire(ref, "A", 2)).ok;
+      replaced = (await peer.leaseAcquire(ref, owner, 2)).ok;
     };
     const slow = createJobStore(
       {
         ...first.db,
         async run(statement) {
-          if (stage === "delete" && statement.sql.startsWith("DELETE"))
+          if (
+            (stage === "queue" && statement.sql.startsWith("SELECT")) ||
+            (stage === "delete" && statement.sql.startsWith("DELETE"))
+          )
             await reacquire();
           const rows = await first.db.run(statement);
           if (stage === "read" && statement.sql.startsWith("SELECT"))
@@ -188,10 +192,12 @@ async function delayedReleases(r, { dialect, first, second, clock }) {
       "A",
     );
     r.equal(
-      "a queued release cannot delete a new lease with the same owner",
+      stage === "queue"
+        ? "distinct owners protect a replacement before the first release read"
+        : "a queued release cannot delete a new lease with the same owner",
       [dialect, "release at 1", "stall " + stage, "reacquire at 2"],
       [replaced, released.reason, await peer.leaseHolder(ref)],
-      [true, "lost-lease", "A"],
+      [true, "lost-lease", owner],
     );
     r.count("delayed releases");
   }
@@ -617,6 +623,7 @@ export async function run(r) {
         rowBounds,
         draining,
         stoppedRenewals,
+        releaseDuringRenewal,
         blockedShutdown,
       ]) {
         await pair.first.installations.save(installation());
@@ -1353,6 +1360,88 @@ async function stoppedRenewals(r, { dialect, first, second, clock }) {
   }
 }
 
+async function releaseDuringRenewal(r, { dialect, first, second, clock }) {
+  const rotating = deferred(),
+    read = deferred(),
+    rotated = deferred();
+  const id = "t1";
+  const lease = sql(
+    "SELECT acquisition, token FROM clockify_job_leases WHERE subject_id = ?",
+    [id],
+  );
+  let rotation, released;
+  const runner = createJobRunner(
+    {
+      ...first.db,
+      async run(statement) {
+        if (statement.sql.startsWith("UPDATE clockify_job_leases SET token")) {
+          rotating.resolve();
+          await read.promise;
+          const rows = await first.db.run(statement);
+          rotated.resolve();
+          return rows;
+        }
+        const rows = await first.db.run(statement);
+        if (
+          !rotation &&
+          statement.sql.startsWith(
+            "SELECT subject_id, generation, acquisition, confirmed_until",
+          )
+        ) {
+          const [before] = await second.db.run(lease);
+          read.resolve();
+          await boundedWait(rotated.promise, "token rotation");
+          const [after] = await second.db.run(lease);
+          rotation = [
+            before.acquisition !== before.token,
+            before.acquisition === after.acquisition,
+            before.token !== after.token,
+          ];
+        }
+        if (statement.sql.startsWith("DELETE FROM clockify_job_leases"))
+          released = rows[0]?.owner;
+        return rows;
+      },
+    },
+    { ...options(clock), autoRenew: true, renewIntervalMs: 5 },
+  );
+  const steps = [dialect, "finish", "read lease", "rotate token", "delete"];
+  try {
+    await create(runner.store, id);
+    const start = await runner.start(
+      makeJob(id, () => boundedWait(rotating.promise, "automatic renewal")),
+    );
+    if (start.status !== "started") throw Error(start.reason);
+    await boundedWait(start.completion, "release during renewal");
+    const completion = await start.completion;
+    r.equal(
+      "automatic renewal rotates only the token during release",
+      steps,
+      rotation,
+      [true, true, true],
+    );
+    const holder = await runner.store.leaseHolder(id);
+    const next = await runner.start(makeJob(id, () => "again"));
+    r.equal(
+      "completion releases the acquisition for immediate restart",
+      [...steps, "restart without a tick"],
+      [
+        completion.status,
+        released === start.owner,
+        holder,
+        next.status,
+        next.reason,
+      ],
+      ["succeeded", true, undefined, "started", undefined],
+    );
+    if (next.status === "started") await next.completion;
+    r.count("releases during renewal");
+  } finally {
+    read.resolve();
+    await runner.shutdown();
+  }
+}
+
 async function blockedShutdown(r, { dialect, first, second, clock }) {
   for (const stage of ["receipt", "release"]) {
     const renewed = deferred(),
@@ -1361,7 +1450,7 @@ async function blockedShutdown(r, { dialect, first, second, clock }) {
       released = deferred();
     const releaseStep =
       stage === "receipt"
-        ? "SELECT subject_id, generation, token, confirmed_until"
+        ? "SELECT subject_id, generation, acquisition, confirmed_until"
         : "DELETE FROM clockify_job_leases";
     let ticks = 0;
     const runner = createJobRunner(

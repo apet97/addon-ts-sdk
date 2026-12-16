@@ -15,6 +15,7 @@ type LeaseResult<R extends string> =
 export type SubjectRef = string | { readonly id: string; readonly generation: string };
 
 export interface JobLeases {
+  /** Use a fresh owner ID for each acquisition attempt, including retries. */
   leaseAcquire(
     subject: SubjectRef,
     owner: string,
@@ -41,13 +42,14 @@ function identity(subject: SubjectRef, column = "subject_id") {
 export function acquireLease(subject: SubjectRef, owner: string, time: number, expires: number) {
   const match = identity(subject, "id");
   return sql(
-    `INSERT INTO clockify_job_leases (subject_id, generation, workspace_id, addon_id, owner, expires_at, confirmed_until, token)
-     SELECT id, generation, workspace_id, addon_id, ?, ?, ?, ? FROM clockify_job_subjects WHERE ${match.sql}
-     ON CONFLICT (subject_id) DO UPDATE SET owner = EXCLUDED.owner, token = EXCLUDED.token,
+    `INSERT INTO clockify_job_leases (subject_id, generation, workspace_id, addon_id, owner, expires_at, confirmed_until, acquisition, token)
+     SELECT id, generation, workspace_id, addon_id, ?, ?, ?, ?, ? FROM clockify_job_subjects WHERE ${match.sql}
+     ON CONFLICT (subject_id) DO UPDATE SET owner = EXCLUDED.owner,
+       acquisition = EXCLUDED.acquisition, token = EXCLUDED.token,
        expires_at = EXCLUDED.expires_at, confirmed_until = EXCLUDED.confirmed_until
        WHERE clockify_job_leases.generation = EXCLUDED.generation AND clockify_job_leases.confirmed_until <= ?
      RETURNING owner`,
-    [owner, expires, expires, crypto.randomUUID(), ...match.params, time],
+    [owner, expires, expires, crypto.randomUUID(), crypto.randomUUID(), ...match.params, time],
   );
 }
 
@@ -62,14 +64,10 @@ export function jobLeases(
   canRenew = () => true,
 ): JobLeases {
   const lost = Object.freeze({ ok: false, reason: "lost-lease" });
-  const key = "subject_id = ? AND generation = ? AND owner = ? AND token = ?";
-  function leaseKey(row: SqlRow, owner: string, token = sqlText(row.token, "token")) {
-    return [
-      sqlText(row.subject_id, "subject_id"),
-      sqlText(row.generation, "generation"),
-      owner,
-      token,
-    ];
+  const owned = "subject_id = ? AND generation = ? AND owner = ?";
+  const key = `${owned} AND token = ?`;
+  function leaseKey(row: SqlRow, owner: string) {
+    return [sqlText(row.subject_id, "subject_id"), sqlText(row.generation, "generation"), owner];
   }
 
   async function write<R extends string>(
@@ -101,7 +99,7 @@ export function jobLeases(
       );
       if (!row || !canRenew()) return lost;
       const previous = sqlInt(row.expires_at, "expires_at");
-      const incumbent = leaseKey(row, owner);
+      const incumbent = [...leaseKey(row, owner), sqlText(row.token, "token")];
       const checked = now();
       if (checked >= previous) {
         await db.run(
@@ -124,7 +122,7 @@ export function jobLeases(
         ),
       );
       if (!rotated || !canRenew()) return lost;
-      const proposal = leaseKey(row, owner, token);
+      const proposal = [...leaseKey(row, owner), token];
       const confirmedAt = now();
       if (confirmedAt >= previous) {
         await db.run(sql(`DELETE FROM clockify_job_leases WHERE ${key}`, proposal));
@@ -148,7 +146,7 @@ export function jobLeases(
       const row = await firstRow(
         db,
         sql(
-          `SELECT subject_id, generation, token, confirmed_until FROM clockify_job_leases
+          `SELECT subject_id, generation, acquisition, confirmed_until FROM clockify_job_leases
            WHERE ${match.sql} AND owner = ? AND confirmed_until > ?`,
           [...match.params, owner, now()],
         ),
@@ -159,8 +157,8 @@ export function jobLeases(
       if (checked >= expires) return lost;
       return write(
         sql(
-          `DELETE FROM clockify_job_leases WHERE ${key} AND confirmed_until > ? RETURNING owner`,
-          [...leaseKey(row, owner), checked],
+          `DELETE FROM clockify_job_leases WHERE ${owned} AND acquisition = ? AND confirmed_until > ? RETURNING owner`,
+          [...leaseKey(row, owner), sqlText(row.acquisition, "acquisition"), checked],
         ),
         "lost-lease",
         expires,

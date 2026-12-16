@@ -254,13 +254,16 @@ Then `callAction<typeof convert>` accepts `{ countText: "42" }` and the handler 
 `ctx.body.count` as a number. With no parser or an `unknown` parameter, the client uses the
 declared handler body. To specify the types for a transforming action, supply all five, as in
 `action<never, Values, Parsed, Reply, Wire>`. If `Wire` is omitted it defaults to `Parsed`.
-If any wire value cannot be assigned to `Parsed`, the action requires a parser. Validate
-incoming values at runtime. A parser exception returns HTTP 400. Views use a bodyless GET
-and reject `parseBody`.
+If any wire value cannot be assigned to `Parsed`, the action requires a parser, including
+when you copy the route using `typeof convert`. Replacement handlers must accept the full
+declared context. Validate incoming values at runtime. A parser exception returns HTTP 400.
+Views use a bodyless GET and reject `parseBody`.
 
 Actions and views send ordinary values as JSON, including strings and objects like
-`{ status: 204 }` and `{ body: "text" }`. Each value's `toJSON()` runs once. A date in a returned
-object or array becomes a string. A `toJSON()` method that directly returns a `Date` produces
+`{ status: 204 }` and `{ body: "text" }`. Each value's `toJSON()` runs once. A callable field with
+`toJSON()` contributes its serialized value. Plain functions and fields whose `toJSON()` returns
+`undefined` are omitted. A date in a returned object or array becomes a string.
+A `toJSON()` method that directly returns a `Date` produces
 `{}` because the date has no enumerable fields. An `undefined` array element becomes `null`.
 The inferred client type falls back to `unknown` at twelve levels of nesting. Use
 `json(value, 201)` to set a JSON status, or `httpResponse({ status: 204 })` or a Fetch
@@ -273,7 +276,8 @@ response and throw on a failed HTTP status.
 Run `migrateJobs(db)` before using a low-level job store. The second job migration assigns a
 generation UUID to each existing subject and links its leases, receipts and rows to that generation.
 The third job migration adds a token and a confirmed deadline to existing leases in place.
-Drain old workers before either migration. Each acquisition and renewal gets a fresh token.
+The fourth copies each existing token into a stable acquisition ID. Drain old workers before
+upgrading. Each new lease gets a fresh acquisition ID and a separate renewal token.
 Pass the subject itself to lease methods to pin its generation. A string ID selects the current
 subject. Pass `expectedGeneration` and `expectedRevision` when you act on a previous read.
 Only runner admission can enter a running state. Reading a stale subject or its running receipt
@@ -327,9 +331,12 @@ proposed deadlines. Rotation leaves the original deadline in effect. If renewal 
 the owner can retry while its lease remains live. A shorter proposal never shortens the
 original lease. A timely rotation lets the SDK publish the extension if the token still matches.
 Once published, the new deadline governs ownership, even if the publication reply is delayed.
-Release checks the token it read, so a delayed delete cannot remove a later acquisition by
-the same owner. At expiry another worker can repair or acquire immediately. The check and the
-external write cannot commit atomically.
+Release checks the acquisition ID it read. A concurrent token rotation leaves that ID intact,
+and a later acquisition changes it. When calling `leaseAcquire` directly, use a fresh owner ID
+for each attempt. A release queued before its first database read can only identify the lease
+by subject, generation and owner. The runner generates a fresh owner automatically. At expiry
+another worker can repair or acquire immediately. The check and the external write cannot
+commit atomically.
 
 `app.jobs.shutdown()` and `app.shutdown()` start the same drain and stop request dispatch.
 Concurrent calls share a promise. Cancellation immediately blocks pending jobs from starting

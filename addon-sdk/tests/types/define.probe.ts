@@ -263,6 +263,14 @@ const explicit = action<never, Values, Parsed, Parsed, Wire>({
   parseBody,
   handler: (ctx) => ctx.body,
 });
+const copied: typeof explicit = { parseBody, handler: explicit.handler };
+// @ts-expect-error A copy must still convert the wire body before dispatch.
+const missing: typeof explicit = { handler: explicit.handler };
+const needsExtra = (ctx: ComponentContext<never, Values, Parsed & { extra: string }>) => ctx.body;
+// @ts-expect-error The parser supplies only count.
+const narrowed: typeof explicit = { parseBody, handler: needsExtra };
+// @ts-expect-error The returned action's handler is read-only.
+explicit.handler = () => ({ count: 0 });
 expectTypeOf<Parameters<typeof callAction<typeof convert>>[1]>().toEqualTypeOf<Wire>();
 expectTypeOf<Parameters<typeof callAction<typeof explicit>>[1]>().toEqualTypeOf<Wire>();
 action<never, Values, Parsed>({
@@ -277,15 +285,28 @@ view<never, Values, Parsed, Parsed>({
   parseBody,
   handler: (ctx) => ctx.body,
 });
-defineAddon({ ...base, actions: { convert, direct, explicit } });
-const table: AddonDefinition<never, Values> = { ...base, actions: { convert, direct, explicit } };
+const viewer = view({ handler: (ctx) => ctx.userId });
+// @ts-expect-error A returned view still forbids a body parser.
+const parsedView: typeof viewer = { ...viewer, parseBody };
+// @ts-expect-error The returned view's handler is read-only.
+viewer.handler = () => "user";
+defineAddon({ ...base, actions: { convert, direct, explicit, copied }, views: { viewer } });
+const table: AddonDefinition<never, Values> = {
+  ...base,
+  actions: { convert, direct, explicit },
+  components: {
+    form: { type: "sidebar", handler: () => 1, actions: { explicit }, views: { viewer } },
+  },
+};
 defineAddon({
   ...base,
-  components: { form: component.sidebar({ handler: () => 1, actions: { convert } }) },
+  components: { form: component.sidebar({ handler: () => 1, actions: { convert, explicit } }) },
 });
 const narrowBody = (ctx: ComponentContext<never, Values, Parsed & { extra: string }>) =>
   ctx.body.extra.trim();
 const narrowUser = (ctx: ComponentContext<never, Values> & { userId: "owner" }) => ctx.userId;
+// @ts-expect-error A replacement view handler must accept every viewer.
+const narrowedView: typeof viewer = { handler: narrowUser };
 const narrowSettings = (ctx: ComponentContext<never, Values & { extra: string }>) =>
   ctx.settings.extra;
 // @ts-expect-error The handler cannot declare extra settings on a bound action.
@@ -336,7 +357,7 @@ component.widget({ handler: narrowBody });
 component.sidebar({ handler: () => 1, actions: { save: { handler: narrowUser } } });
 // @ts-expect-error A nested view cannot declare a body parser.
 component.sidebar({ handler: () => 1, views: { read: { parseBody, handler: () => 1 } } });
-void table;
+void [table, missing, narrowed, parsedView, narrowedView];
 
 const self = view({
   handler: () => ({
@@ -347,16 +368,34 @@ const self = view({
   }),
 });
 const date = view({ handler: () => new Date(0) });
+const fields = view({
+  handler: () => ({
+    item: Object.assign(() => 0, { toJSON: () => 42 }),
+    keyed: Object.assign(() => 0, { toJSON: (key: string) => key }),
+    plain: () => 1,
+    omitted: { toJSON: () => undefined },
+    self: {
+      n: 1,
+      toJSON() {
+        return this;
+      },
+    },
+    date: new Date(0),
+  }),
+});
 const returnedDate = view({ handler: () => ({ toJSON: () => new Date(0) }) });
 const dated = view({ handler: () => ({ toJSON: () => ({ at: new Date(0) }) }) });
 const array = view({ handler: (): (string | undefined)[] => ["ok", undefined] });
 const returnedArray = view({
   handler: () => ({ toJSON: () => [new Date(0), undefined] as const }),
 });
-defineAddon({ ...base, views: { self, date, returnedDate, dated, array, returnedArray } });
+defineAddon({ ...base, views: { self, date, fields, returnedDate, dated, array, returnedArray } });
 type ViewData<V> = Awaited<ReturnType<typeof callView<V>>>;
 expectTypeOf<ViewData<typeof self>>().toEqualTypeOf<{ n: number } | undefined>();
 expectTypeOf<ViewData<typeof date>>().toEqualTypeOf<string | undefined>();
+expectTypeOf<ViewData<typeof fields>>().toEqualTypeOf<
+  { item: 42; keyed: string; self: { n: number }; date: string } | undefined
+>();
 expectTypeOf<keyof NonNullable<ViewData<typeof returnedDate>>>().toBeNever();
 expectTypeOf<ViewData<typeof dated>>().toEqualTypeOf<{ at: string } | undefined>();
 expectTypeOf<ViewData<typeof array>>().toEqualTypeOf<(string | null)[] | undefined>();

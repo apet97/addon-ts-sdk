@@ -53,16 +53,13 @@ type ActionBody<Body, Wire> = [Wire] extends [Body]
   ? { readonly parseBody?: (input: Wire) => Body }
   : { readonly parseBody: (input: Wire) => Body };
 
-export type Route<
-  U extends Uses,
-  S,
-  Body = unknown,
-  Reply extends Result = Result,
-  Wire = unknown,
-> = RouteOptions<U> & {
-  handler(ctx: ComponentContext<U, S, Body>): Reply;
+type Action<U extends Uses, S, Body, Reply extends Result, Wire> = RouteHandler<U, S, Body, Reply> &
+  ActionBody<Body, Wire>;
+
+export type Route<U extends Uses, S> = RouteOptions<U> & {
+  handler(ctx: ComponentContext<U, S>): Result;
   /** Validate input before dispatch. Throw to reject a malformed request with HTTP 400. */
-  readonly parseBody?: { parse(input: Wire): Body }["parse"];
+  readonly parseBody?: { parse(input: unknown): unknown }["parse"];
 };
 
 type ParsedBody<H> = H extends { readonly parseBody?: (input: never) => infer B } ? B : unknown;
@@ -204,10 +201,8 @@ export function handlersFor<const M extends ManagedSettings | undefined = undefi
     Body = unknown,
     Reply extends Result = Result,
     Wire = Body,
-  >(
-    spec: RouteHandler<U, NoInfer<S>, Body, Reply> & ActionBody<Body, Wire>,
-  ): Route<NoInfer<U>, S, Body, Reply, Wire> {
-    return spec as Route<NoInfer<U>, S, Body, Reply, Wire>;
+  >(spec: Action<U, NoInfer<S>, Body, Reply, Wire>): Action<NoInfer<U>, S, Body, Reply, Wire> {
+    return spec;
   }
 
   function view<
@@ -216,7 +211,7 @@ export function handlersFor<const M extends ManagedSettings | undefined = undefi
     Body = unknown,
     Reply extends Result = Result,
   >(spec: View<U, NoInfer<S>, Body, Reply>): View<NoInfer<U>, S, Body, Reply> {
-    return spec as View<NoInfer<U>, S, Body, Reply>;
+    return spec;
   }
 
   function webhook<const E extends WebhookEventName, const U extends Uses = never, S = Defaults>(

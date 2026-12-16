@@ -323,14 +323,26 @@ describe.each([
         "INSERT INTO clockify_job_rows VALUES ('old','row','old','addon','marker','possibly-committed',NULL,'A',NULL,'timeout',1)",
       ),
     ]);
-    expect(await migrateJobs(db)).toEqual([2, 3]);
+    expect(
+      await migrate(db, {
+        namespace: CLOCKIFY_JOBS_NAMESPACE,
+        migrations: CLOCKIFY_JOB_MIGRATIONS.slice(0, 3),
+      }),
+    ).toEqual([2, 3]);
     const [lease] = await other.run(sql("SELECT token, confirmed_until FROM clockify_job_leases"));
     expect(lease.token).toMatch(/^[0-9a-f-]{36}$/);
     expect(Number(lease.confirmed_until)).toBe(100);
+    const subjects = sql("SELECT * FROM clockify_job_subjects ORDER BY id");
+    const before = await other.run(subjects);
+    expect(await migrateJobs(db)).toEqual([4]);
+    expect(await other.run(subjects)).toEqual(before);
+    const current = sql("SELECT acquisition, token, confirmed_until FROM clockify_job_leases");
+    expect(await other.run(current)).toEqual([{ ...lease, acquisition: lease.token }]);
     expect(await createJobStore(other, { now: () => 99 }).leaseRenew("old", "A", 5)).toEqual({
       ok: true,
     });
-    const [renewed] = await db.run(sql("SELECT token, confirmed_until FROM clockify_job_leases"));
+    const [renewed] = await db.run(current);
+    expect(renewed.acquisition).toBe(lease.token);
     expect(renewed.token).not.toBe(lease.token);
     expect(Number(renewed.confirmed_until)).toBe(104);
     const generations = await other.run(
@@ -360,6 +372,7 @@ describe.each([
       { namespace: "clockify-sdk-jobs", version: 1 },
       { namespace: "clockify-sdk-jobs", version: 2 },
       { namespace: "clockify-sdk-jobs", version: 3 },
+      { namespace: "clockify-sdk-jobs", version: 4 },
     ]);
     for (const table of ["subjects", "leases", "receipts", "rows"]) {
       expect(await other.run(sql(`SELECT * FROM clockify_job_${table}`))).toEqual([]);
@@ -539,6 +552,55 @@ describe.each([
     });
   });
 
+  it("releases a completed job when automatic renewal rotates the token before deletion", async () => {
+    const rotating = barrier(),
+      read = barrier(),
+      rotated = barrier();
+    let before: unknown, after: unknown, released: unknown;
+    const runner = createJobRunner(
+      {
+        ...db,
+        async run(query) {
+          if (query.sql.startsWith("UPDATE clockify_job_leases SET token")) {
+            rotating.resolve();
+            await read.promise;
+            const rows = await db.run(query);
+            after = rows[0]?.token;
+            rotated.resolve();
+            return rows;
+          }
+          const rows = await db.run(query);
+          if (query.sql.startsWith("SELECT subject_id, generation, acquisition, confirmed_until")) {
+            const [lease] = await other.run(sql("SELECT token FROM clockify_job_leases"));
+            before = lease.token;
+            read.resolve();
+            await rotated.promise;
+          }
+          if (query.sql.startsWith("DELETE FROM clockify_job_leases")) released = rows[0]?.owner;
+          return rows;
+        },
+      },
+      { now, autoRenew: true, renewIntervalMs: 5, leaseMs: 100 },
+    );
+    const job = { subjectId: "t1", kind: "run" } as const;
+    try {
+      const first = await runner.start({ ...job, create: input, run: () => rotating.promise });
+      if (first.status !== "started") throw Error(first.reason);
+      expect((await first.completion).status).toBe("succeeded");
+      expect(before).toBeTypeOf("string");
+      expect(after).toBeTypeOf("string");
+      expect(after).not.toBe(before);
+      expect.soft(released).toBe(first.owner);
+      expect.soft(await runner.store.leaseHolder(job.subjectId)).toBeUndefined();
+      const next = await runner.start({ ...job, run: () => "again" });
+      if (next.status !== "started") throw Error(next.reason);
+      expect((await next.completion).status).toBe("succeeded");
+    } finally {
+      read.resolve();
+      await runner.shutdown();
+    }
+  });
+
   it.each(["read", "rotation"] as const)(
     "stops an automatic renewal suspended after its %s at shutdown",
     async (stage) => {
@@ -604,7 +666,7 @@ describe.each([
       };
       const releaseStep =
         stage === "receipt"
-          ? "SELECT subject_id, generation, token, confirmed_until"
+          ? "SELECT subject_id, generation, acquisition, confirmed_until"
           : "DELETE FROM clockify_job_leases";
       let renewals = 0;
       const runner = createJobRunner(

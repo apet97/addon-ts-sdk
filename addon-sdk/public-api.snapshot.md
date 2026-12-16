@@ -9274,6 +9274,7 @@ export type SubjectRef = string | {
     readonly generation: string;
 };
 export interface JobLeases {
+    /** Use a fresh owner ID for each acquisition attempt, including retries. */
     leaseAcquire(subject: SubjectRef, owner: string, leaseMs?: number): Promise<LeaseResult<"already-running">>;
     leaseRenew(subject: SubjectRef, owner: string, leaseMs?: number): Promise<LeaseResult<"lost-lease">>;
     leaseRelease(subject: SubjectRef, owner: string): Promise<LeaseResult<"lost-lease">>;
@@ -10010,11 +10011,12 @@ type ActionBody<Body, Wire> = [Wire] extends [Body] ? {
 } : {
     readonly parseBody: (input: Wire) => Body;
 };
-export type Route<U extends Uses, S, Body = unknown, Reply extends Result = Result, Wire = unknown> = RouteOptions<U> & {
-    handler(ctx: ComponentContext<U, S, Body>): Reply;
+type Action<U extends Uses, S, Body, Reply extends Result, Wire> = RouteHandler<U, S, Body, Reply> & ActionBody<Body, Wire>;
+export type Route<U extends Uses, S> = RouteOptions<U> & {
+    handler(ctx: ComponentContext<U, S>): Result;
     /** Validate input before dispatch. Throw to reject a malformed request with HTTP 400. */
     readonly parseBody?: {
-        parse(input: Wire): Body;
+        parse(input: unknown): unknown;
     }["parse"];
 };
 type ParsedBody<H> = H extends {
@@ -10101,7 +10103,7 @@ export declare function handlersFor<const M extends ManagedSettings | undefined 
         invoicesAction: <const U extends Uses = never, S = SettingsValues<M>, const N extends object = object>(spec: ComponentOptions<"invoices.action", U, NoInfer<S>, Nested<N, Uses, NoInfer<S>>>) => ComponentDescriptor<"invoices.action", NoInfer<U>, S, ComponentChildren<N, S>>;
         timeentriesAction: <const U extends Uses = never, S = SettingsValues<M>, const N extends object = object>(spec: ComponentOptions<"timeentries.action.uiblocks", U, NoInfer<S>, Nested<N, Uses, NoInfer<S>>>) => ComponentDescriptor<"timeentries.action.uiblocks", NoInfer<U>, S, ComponentChildren<N, S>>;
     };
-    action: <const U extends Uses = never, S = SettingsValues<M>, Body = unknown, Reply extends Result = Result, Wire = Body>(spec: RouteHandler<U, NoInfer<S>, Body, Reply> & ActionBody<Body, Wire>) => Route<NoInfer<U>, S, Body, Reply, Wire>;
+    action: <const U extends Uses = never, S = SettingsValues<M>, Body = unknown, Reply extends Result = Result, Wire = Body>(spec: Action<U, NoInfer<S>, Body, Reply, Wire>) => Action<NoInfer<U>, S, Body, Reply, Wire>;
     view: <const U extends Uses = never, S = SettingsValues<M>, Body = unknown, Reply extends Result = Result>(spec: View<U, NoInfer<S>, Body, Reply>) => View<NoInfer<U>, S, Body, Reply>;
     webhook: <const E extends WebhookEventName, const U extends Uses = never, S = SettingsValues<M>>(spec: Webhook<E, U, S>) => Webhook<NoInfer<E>, NoInfer<U>, S>;
     job: <const U extends Uses = never, S = SettingsValues<M>, const Id extends string = string, const Slot extends NoInfer<Id> = Id>(spec: JobOptions<U, S, Id, Slot>) => JobOptions<NoInfer<U>, S, Id, Slot>;
@@ -10120,13 +10122,7 @@ export declare const component: {
     timeentriesAction: <const U extends Uses = never, S = Record<never, never>, const N extends object = object>(spec: ComponentOptions<"timeentries.action.uiblocks", U, NoInfer<S>, Nested<N, Uses, NoInfer<S>>>) => ComponentDescriptor<"timeentries.action.uiblocks", NoInfer<U>, S, ComponentChildren<N, S>>;
 };
 /** A same-origin POST handler authenticated with the component credential. */
-export declare const action: <const U extends Uses = never, S = Record<never, never>, Body = unknown, Reply extends Result = Result, Wire = Body>(spec: OperationList<U> & {
-    readonly id?: string;
-    readonly path?: string;
-    readonly accessLevel?: ClockifyComponent["accessLevel"];
-} & {
-    readonly handler: (ctx: ComponentContext<NoInfer<U>, NoInfer<S>, NoInfer<Body>>) => Reply;
-} & ActionBody<Body, Wire>) => Route<NoInfer<U>, S, Body, Reply, Wire>;
+export declare const action: <const U extends Uses = never, S = Record<never, never>, Body = unknown, Reply extends Result = Result, Wire = Body>(spec: Action<U, NoInfer<S>, Body, Reply, Wire>) => Action<NoInfer<U>, S, Body, Reply, Wire>;
 /** A same-origin GET handler authenticated with the component credential. */
 export declare const view: <const U extends Uses = never, S = Record<never, never>, Body = unknown, Reply extends Result = Result>(spec: View<U, NoInfer<S>, Body, Reply>) => View<NoInfer<U>, S, Body, Reply>;
 /** Reconcile entity notifications by default. Once-only work needs a stable business key. */
@@ -10607,15 +10603,16 @@ type Input<T, Body> = T extends {
     parseBody?(input: infer Wire): unknown;
 } ? unknown extends Wire ? HandlerBody<T, Body> : Wire : HandlerBody<T, Body>;
 type OmittedValue = undefined | symbol | ((...args: never[]) => unknown);
+type JsonOutput<T> = T extends {
+    toJSON(key: string): infer Value;
+} ? Value : T;
 type JsonElement<T> = T extends OmittedValue ? null : T;
 type JsonFields<T, Depth extends unknown[]> = T extends readonly unknown[] ? {
     [K in keyof T]: JsonElement<JsonData<T[K], Depth>>;
 } : T extends OmittedValue ? undefined : T extends object ? {
-    [K in keyof T as K extends symbol ? never : T[K] extends OmittedValue ? never : K]: JsonData<T[K], Depth>;
+    [K in keyof T as K extends symbol ? never : JsonOutput<T[K]> extends OmittedValue ? never : K]: JsonData<T[K], Depth>;
 } : T;
-type JsonData<T, Depth extends unknown[] = []> = Depth["length"] extends 12 ? unknown : JsonFields<T extends {
-    toJSON(key: string): infer Value;
-} ? Value : T, [...Depth, unknown]>;
+type JsonData<T, Depth extends unknown[] = []> = Depth["length"] extends 12 ? unknown : JsonFields<JsonOutput<T>, [...Depth, unknown]>;
 type Data<T> = T extends JsonResult<infer Value> ? JsonData<Value> : T extends HttpResult | Response ? unknown : T extends void ? undefined : JsonData<T>;
 type Reply<T> = T extends {
     handler(ctx: never): infer Output;

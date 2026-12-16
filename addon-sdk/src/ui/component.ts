@@ -145,6 +145,7 @@ type Input<T, Body> = T extends { parseBody?(input: infer Wire): unknown }
   : HandlerBody<T, Body>;
 
 type OmittedValue = undefined | symbol | ((...args: never[]) => unknown);
+type JsonOutput<T> = T extends { toJSON(key: string): infer Value } ? Value : T;
 type JsonElement<T> = T extends OmittedValue ? null : T;
 type JsonFields<T, Depth extends unknown[]> = T extends readonly unknown[]
   ? { [K in keyof T]: JsonElement<JsonData<T[K], Depth>> }
@@ -153,13 +154,17 @@ type JsonFields<T, Depth extends unknown[]> = T extends readonly unknown[]
     : T extends object
       ? {
           [
-            K in keyof T as K extends symbol ? never : T[K] extends OmittedValue ? never : K
+            K in keyof T as K extends symbol
+              ? never
+              : JsonOutput<T[K]> extends OmittedValue
+                ? never
+                : K
           ]: JsonData<T[K], Depth>;
         }
       : T;
 type JsonData<T, Depth extends unknown[] = []> = Depth["length"] extends 12
   ? unknown
-  : JsonFields<T extends { toJSON(key: string): infer Value } ? Value : T, [...Depth, unknown]>;
+  : JsonFields<JsonOutput<T>, [...Depth, unknown]>;
 
 type Data<T> =
   T extends JsonResult<infer Value>

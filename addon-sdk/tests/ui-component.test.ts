@@ -220,6 +220,29 @@ describe("component client", () => {
     );
   });
 
+  it("applies toJSON once before omitting fields from a view reply", async () => {
+    const payload = {
+      item: Object.assign(() => 0, { toJSON: (key?: string): number => (key === "item" ? 42 : 0) }),
+      plain: () => 1,
+      omitted: { toJSON: () => undefined },
+      self: {
+        n: 1,
+        toJSON() {
+          return this;
+        },
+      },
+      date: new Date(0),
+    };
+    const route = { handler: () => payload };
+    const result = await callView<typeof route>("/views/data", "viewer", async () =>
+      Response.json(route.handler()),
+    );
+    expectTypeOf(result).toEqualTypeOf<
+      { item: number; self: { n: number }; date: string } | undefined
+    >();
+    expect(result).toStrictEqual({ item: 42, self: { n: 1 }, date: "1970-01-01T00:00:00.000Z" });
+  });
+
   it("keeps credentials in a same-origin POST header and discards them on disposal", async () => {
     const dispatch = vi.fn<typeof fetch>(async () => Response.json({ done: true }));
     const mounted = mountClockifyComponent({ window: browser().window, fetch: dispatch });
