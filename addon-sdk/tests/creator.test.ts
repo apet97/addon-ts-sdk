@@ -2,7 +2,11 @@ import { spawn } from "node:child_process";
 import { mkdtemp, open, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { Ajv } from "ajv";
 import { describe, expect, it, vi } from "vitest";
+import schema from "../../create-clockify-addon/addon.spec.schema.json" with { type: "json" };
+import { compileSpec } from "../../create-clockify-addon/src/compile.mjs";
+import { validateSpec } from "../../create-clockify-addon/src/schema.mjs";
 import { scaffoldClockifyAddon } from "../../create-clockify-addon/src/index.mjs";
 
 vi.mock("node:fs/promises", async (importOriginal) => {
@@ -49,7 +53,9 @@ describe("create-clockify-addon", () => {
     expect(packageJson.types).toBe("./src/index.d.ts");
     expect(packageJson.exports).toEqual({
       ".": { types: "./src/index.d.ts", import: "./src/index.mjs" },
+      "./addon.spec.schema.json": "./addon.spec.schema.json",
     });
+    expect(packageJson.files).toContain("addon.spec.schema.json");
     expect(packageJson.scripts.test).toBe(
       "npm test -w @apet97/clockify-addon-sdk -- tests/creator.test.ts",
     );
@@ -405,5 +411,241 @@ describe("create-clockify-addon", () => {
     expect(gate).toContain("/manifest");
     expect(gate).toContain("/component");
     expect(gate).toContain("/missing");
+  });
+});
+
+const baseSpec = {
+  specVersion: 2,
+  key: "entry-audit",
+  name: "Entry audit",
+  runtime: "node",
+  store: "sqlite",
+} as const;
+
+const custom = {
+  initial: "idle",
+  open: ["running"],
+  moves: { idle: ["running"], running: ["idle"] },
+  kinds: {
+    run: {
+      from: ["idle"],
+      running: "running",
+      succeeded: "idle",
+      failed: "idle",
+      interrupted: "idle",
+    },
+  },
+};
+
+const field = { id: "level", name: "Level", type: "NUMBER", value: 3 };
+const settings = {
+  tabs: [
+    {
+      id: "main",
+      name: "Main",
+      header: { title: "Setup" },
+      groups: [
+        { id: "defaults", title: "Defaults", header: { title: "Range" }, settings: [field] },
+      ],
+    },
+  ],
+};
+
+describe("add-on spec v2", () => {
+  const ajv = new Ajv({ strict: true, ownProperties: true }).compile(schema);
+  function parity(value: unknown, expected: boolean) {
+    const valid = ajv(value);
+    expect(valid, JSON.stringify(ajv.errors)).toBe(expected);
+    if (valid) expect(() => validateSpec(value)).not.toThrow();
+    else expect(() => validateSpec(value)).toThrow();
+  }
+
+  it("agrees with strict AJV on every closed object and permits arbitrary component options", () => {
+    const nested = { actions: { save: { uses: ["workspaces.get"] } }, views: { recent: {} } };
+    const complete = {
+      ...baseSpec,
+      ...nested,
+      settings,
+      components: {
+        summary: {
+          type: "widget",
+          width: 30,
+          height: 20,
+          options: { columns: [{ title: "Custom" }] },
+          ...nested,
+        },
+      },
+      webhooks: { changed: { events: ["NEW_TIME_ENTRY", "TIME_ENTRY_UPDATED"] } },
+      jobs: { run: { ...custom, oneOpenPerWorkspace: { job: "run" } } },
+      lifecycle: { installed: {}, deleted: {}, statusChanged: {}, settingsUpdated: {} },
+      migrations: [
+        {
+          version: 1,
+          statements: [
+            "SELECT 1",
+            { sql: "SELECT ?", params: [null, "ok", 1] },
+            { d1: "SELECT 2", sqlite: "SELECT 2", postgres: "SELECT 2" },
+          ],
+        },
+      ],
+    };
+    for (const spec of [complete, { ...baseSpec, settings: { kind: "hosted", ...nested } }]) {
+      parity(spec, true);
+      function visit(value: unknown) {
+        if (value === null || typeof value !== "object") return;
+        if (Array.isArray(value)) return value.forEach(visit);
+        Object.defineProperty(value, "unexpected", {
+          value: 42,
+          enumerable: true,
+          configurable: true,
+        });
+        parity(spec, false);
+        Reflect.deleteProperty(value, "unexpected");
+        for (const [key, child] of Object.entries(value)) if (key !== "options") visit(child);
+      }
+      visit(spec);
+    }
+  });
+
+  it("keeps scalar, union, array and conditional constraints in sync with the editor schema", () => {
+    for (const version of schema.properties.schemaVersion.enum)
+      parity({ ...baseSpec, schemaVersion: version }, true);
+    for (const event of schema.definitions.event.enum)
+      parity({ ...baseSpec, webhooks: { event: { events: event } } }, true);
+    for (const type of schema.definitions.component.properties.type.enum) {
+      parity({ ...baseSpec, components: { main: { type, width: 10 } } }, type === "widget");
+      parity({ ...baseSpec, components: { main: { type, height: 2.1 } } }, false);
+    }
+    for (const [type, value] of Object.entries({
+      CHECKBOX: true,
+      NUMBER: 2,
+      TXT: "ok",
+      LINK: "https://example.org",
+      DROPDOWN_SINGLE: "x",
+      DROPDOWN_MULTIPLE: ["x"],
+      USER_DROPDOWN_SINGLE: "u",
+      USER_DROPDOWN_MULTIPLE: ["u"],
+    })) {
+      const setting = {
+        ...field,
+        type,
+        value,
+        ...(type.startsWith("DROPDOWN") && { allowedValues: ["x"] }),
+      };
+      const withField = (entry: unknown) => ({
+        ...baseSpec,
+        settings: { tabs: [{ id: "main", name: "Main", settings: [entry] }] },
+      });
+      parity(withField(setting), true);
+      parity(withField({ ...setting, value: null }), false);
+      const { allowedValues: _options, ...bare } = setting;
+      parity(withField(bare), !type.startsWith("DROPDOWN"));
+    }
+    for (const patch of [
+      { specVersion: 1 },
+      { key: "x" },
+      { name: " " },
+      { name: "😀".repeat(51) },
+      { minimalSubscriptionPlan: "TRIAL" },
+      { scopes: ["READ", "READ"] },
+      { migrations: [{ version: 0, statements: ["SELECT 1"] }] },
+      { webhooks: { bad: { events: [] } } },
+      { webhooks: { bad: { events: ["NEW_TAG", "NEW_TAG"] } } },
+      { webhooks: { bad: { events: "UNKNOWN" } } },
+      { settings: { kind: "managed", tabs: [] } },
+      { settings: { kind: "hosted", tabs: [] } },
+      { components: { "../escape": { type: "widget" } } },
+      { jobs: { run: { initial: "idle" } } },
+      { lifecycle: { deleted: { uses: [] } } },
+      ...["a", "/", "//evil", "/bad?x", "/a/../b", "/a/%2E", "/a//b", "/a/"].map((path) => ({
+        views: { v: { path } },
+      })),
+    ])
+      parity({ ...baseSpec, ...patch }, false);
+  });
+
+  it("derives one sorted manifest from all handler groups and preserves SDK defaults", () => {
+    const spec = {
+      ...baseSpec,
+      components: {
+        entries: { type: "widget", actions: { reload: { uses: ["workspaces.get"] } } },
+      },
+      settings: { kind: "hosted", views: { recent: { uses: ["users.list"] } } },
+      lifecycle: { installed: { uses: ["timeEntries.listForUser"] }, deleted: {} },
+      jobs: { run: { ...custom, uses: ["users.list"] } },
+      webhooks: { change: { events: "NEW_TIME_ENTRY" } },
+    };
+    const { manifest } = compileSpec(spec);
+    expect(manifest).toMatchObject({
+      schemaVersion: "1.6",
+      minimalSubscriptionPlan: "FREE",
+      scopes: ["TIME_ENTRY_READ", "USER_READ", "WORKSPACE_READ"],
+      components: [{ path: "/components/entries", label: spec.name }],
+      webhooks: [{ path: "/webhooks/new-time-entry" }],
+      settings: "/settings",
+    });
+    expect(manifest.lifecycle).toHaveLength(4);
+    expect(compileSpec({ ...spec, scopes: [...manifest.scopes].reverse() }).manifest).toEqual(
+      manifest,
+    );
+    expect(
+      compileSpec({ ...baseSpec, settings }).manifest.settings.tabs[0].groups[0].settings[0]
+        .accessLevel,
+    ).toBe("ADMINS");
+  });
+
+  it.each([
+    [{ actions: { bad: { uses: ["not.real"] } } }, "E_OPERATION_UNKNOWN", "not.real"],
+    [
+      { actions: { bad: { uses: ["webhooks.create"] } } },
+      "E_OPERATION_UNREACHABLE",
+      "webhooks.create",
+    ],
+    [
+      { views: { bad: { uses: ["sharedReports.view"] } } },
+      "E_OPERATION_UNVERIFIED",
+      "sharedReports.view",
+    ],
+    [{ acceptUnverifiedOperations: ["workspaces.get"] }, "E_OPTIN_INVALID", "workspaces.get"],
+    [
+      { actions: { bad: { uses: ["auditLogReport.search"] } } },
+      "E_AUDIT_BRIDGE",
+      "auditLogReport.search",
+    ],
+    [{ lifecycle: { deleted: { uses: [] } } }, "E_HANDLER_DELETE_CLOCKIFY", "deleted.uses"],
+    [{ webhooks: { sync: { events: ["NEW_TAG", "DUMMY"] } } }, "E_WEBHOOK_EVENT_UNKNOWN", "DUMMY"],
+    [{ views: { dup: { path: "/healthz" } } }, "E_SPEC_SCHEMA", "GET /healthz"],
+    [
+      { actions: { dup: { path: "/lifecycle/deleted" } } },
+      "E_SPEC_SCHEMA",
+      "POST /lifecycle/deleted",
+    ],
+    [
+      { components: { a: { type: "widget", actions: { b: {} } } }, actions: { b: {} } },
+      "E_SPEC_SCHEMA",
+      "POST /actions/b",
+    ],
+    [
+      { jobs: { run: { ...custom, concurrency: "parallel", oneOpenPerWorkspace: true } } },
+      "E_JOB_STATES",
+      "run",
+    ],
+    [{ jobs: { run: { ...custom, initial: "bad" } } }, "E_JOB_STATES", "bad"],
+    [
+      { store: "memory", migrations: [{ version: 1, statements: ["SELECT 1"] }] },
+      "E_JOBS_MEMORY",
+      "migrations",
+    ],
+    [{ store: "d1" }, "E_STORE_RUNTIME", "node + d1"],
+    [
+      { scopes: [], actions: { reload: { uses: ["workspaces.get"] } } },
+      "E_SCOPE_MISSING",
+      "WORKSPACE_READ (workspaces.get)",
+    ],
+    [{ scopes: ["USER_WRITE"] }, "E_SCOPE_UNUSED", "USER_WRITE"],
+  ] as const)("refuses %j with %s", (patch, code, item) => {
+    expect(() => compileSpec({ ...baseSpec, ...patch })).toThrow(
+      expect.objectContaining({ code, message: expect.stringContaining(item) }),
+    );
   });
 });

@@ -31,9 +31,11 @@
     ".": {
       "types": "./src/index.d.ts",
       "import": "./src/index.mjs"
-    }
+    },
+    "./addon.spec.schema.json": "./addon.spec.schema.json"
   },
   "files": [
+    "addon.spec.schema.json",
     "bin",
     "src",
     "README.md",
@@ -41,6 +43,21 @@
   ],
   "engines": {
     "node": ">=22.13.0"
+  },
+  "dependencies": {
+    "prettier": "3.10.1"
+  },
+  "peerDependencies": {
+    "@apet97/clockify-addon-sdk": "^1.4.0",
+    "@apet97/clockify115-sdk": ">=0.15.0 <2.0.0"
+  },
+  "peerDependenciesMeta": {
+    "@apet97/clockify-addon-sdk": {
+      "optional": true
+    },
+    "@apet97/clockify115-sdk": {
+      "optional": true
+    }
   },
   "scripts": {
     "test": "npm test -w @apet97/clockify-addon-sdk -- tests/creator.test.ts"
