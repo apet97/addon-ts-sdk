@@ -23,6 +23,10 @@ const models = {
     "NoRowReplay",
     "StaleRepairOnly",
     "DeletionCascades",
+    "GenerationIsolation",
+    "DeadlineTakeover",
+    "DeadlineRepair",
+    "NoLapsedRenewal",
   ],
 };
 

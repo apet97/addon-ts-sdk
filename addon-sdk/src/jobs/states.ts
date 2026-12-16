@@ -4,14 +4,16 @@ interface JobKindSpec<S extends string> {
   readonly succeeded: S;
   readonly failed: S;
   readonly interrupted: S;
-  readonly busyStaleRepair?: boolean;
 }
+
+export type JobConcurrency = "parallel" | "one-per-workspace" | "one-per-job";
 
 export interface JobStateTableSpec<S extends string = string, K extends string = string> {
   readonly states: readonly S[];
   readonly initial: S;
   readonly open: readonly S[];
-  readonly oneOpenPerWorkspace?: boolean | readonly K[];
+  /** True reserves the whole installation. A job key shares one slot across its stages. A list limits each named kind separately. */
+  readonly oneOpenPerWorkspace?: boolean | readonly K[] | { readonly job: string };
   readonly moves: Readonly<Record<S, readonly S[]>>;
   readonly kinds: Readonly<Record<K, JobKindSpec<S>>>;
 }
@@ -52,13 +54,15 @@ export function defineJobStates<const T extends JobStateTableSpec>(spec: T): T {
   const keys = new Set(names(Object.keys(spec.kinds), "kinds"));
   if (!keys.size) throw new Error("Declare at least one job kind.");
   const limit = spec.oneOpenPerWorkspace;
-  if (limit !== undefined && typeof limit !== "boolean") names(limit, "oneOpenPerWorkspace", keys);
+  if (limit !== undefined && typeof limit !== "boolean") {
+    if ("job" in limit) names([limit.job], "job");
+    else names(limit, "oneOpenPerWorkspace", keys);
+  }
+  const runningStates = new Set(Object.values(spec.kinds).map((kind) => kind.running));
+  if (runningStates.has(spec.initial))
+    throw new Error("The initial state cannot be a running state.");
   const kinds = Object.fromEntries(
     Object.entries(spec.kinds).map(([name, kind]) => {
-      const repair: unknown = kind.busyStaleRepair;
-      if (repair !== undefined && typeof repair !== "boolean") {
-        throw new TypeError(`Set ${name}.busyStaleRepair to true or false.`);
-      }
       const from = names(kind.from, `${name}.from`, states);
       if (!from.length) throw new Error(`Declare a start state for ${name}.`);
       names([kind.running], `${name}.running`, states);
@@ -70,8 +74,18 @@ export function defineJobStates<const T extends JobStateTableSpec>(spec: T): T {
       for (const state of from) check(state, kind.running);
       for (const outcome of ["succeeded", "failed", "interrupted"] as const) {
         names([kind[outcome]], `${name}.${outcome}`, states);
-        if (kind[outcome] === kind.running)
+        if (runningStates.has(kind[outcome]))
           throw new Error(`Job ${name} cannot end in ${kind.running}.`);
+        if (
+          limit &&
+          (!Array.isArray(limit) || limit.length) &&
+          !open.includes(kind.running) &&
+          open.includes(kind[outcome])
+        ) {
+          throw new Error(
+            `Job ${name} must keep its running state open before an open ${outcome} state.`,
+          );
+        }
         check(kind.running, kind[outcome]);
       }
       return [name, Object.freeze({ ...kind, from: Object.freeze(from) })];
@@ -83,7 +97,10 @@ export function defineJobStates<const T extends JobStateTableSpec>(spec: T): T {
     open: Object.freeze(open),
     moves: Object.freeze(moves),
     kinds: Object.freeze(kinds),
-    ...(Array.isArray(limit) && { oneOpenPerWorkspace: Object.freeze([...limit]) }),
+    ...(limit &&
+      typeof limit === "object" && {
+        oneOpenPerWorkspace: Object.freeze("job" in limit ? { ...limit } : [...limit]),
+      }),
   });
 }
 

@@ -1,17 +1,26 @@
-import { leaseGuard } from "./leases";
+import { acquireLease, leaseExpiry, leaseGuard } from "./leases";
 import { assertNever } from "../shared/assert-never";
 import { firstRow, sqlInt, sql, sqlText, type SqlDatabase } from "../stores/sql";
 import type { JobStateTableSpec, Kind } from "./states";
-import { changeSubject, readSubject, subjectFrom, type JobSubject, type Storage } from "./subjects";
+import {
+  changeSubject,
+  readSubject,
+  subjectFrom,
+  subjectInsert,
+  type NewSubject,
+  type JobSubject,
+  type Storage,
+} from "./subjects";
 
-type Outcome<R> =
+export type Outcome<R, Details = unknown> =
   | { readonly status: "succeeded"; readonly result: R }
   | { readonly status: "failed"; readonly error: string }
-  | { readonly status: "interrupted"; readonly error: string };
+  | ({ readonly status: "interrupted"; readonly error: string } & Details);
 
 export type JobReceipt = {
   readonly id: string;
   readonly subjectId: string;
+  readonly generation: string;
   readonly kind: string;
   readonly owner: string;
   readonly startedAt: number;
@@ -23,6 +32,7 @@ export async function readReceipt(db: SqlDatabase, id: string): Promise<JobRecei
   const base = {
     id,
     subjectId: sqlText(row.subject_id, "subject_id"),
+    generation: sqlText(row.generation, "generation"),
     kind: sqlText(row.kind, "kind"),
     owner: sqlText(row.owner, "owner"),
     startedAt: sqlInt(row.started_at, "started_at"),
@@ -60,31 +70,48 @@ export interface JobRun<T extends JobStateTableSpec> {
 
 export async function beginRun<T extends JobStateTableSpec>(
   { db, states, now }: Storage<T>,
-  subject: JobSubject<T>,
+  subject: JobSubject<T> | (NewSubject<T> & { id: string; generation: string; leaseMs: number }),
   kind: Kind<T>,
   owner: string,
 ): Promise<JobRun<T> | undefined> {
   const time = now();
   const receiptId = crypto.randomUUID();
   const running = states.kinds[kind].running;
-  const lease = leaseGuard(db, subject.id, owner, time);
+  const lease = leaseGuard(db, subject, owner, time);
   const guard = sql(
     `${lease.sql}
     AND EXISTS (SELECT 1 FROM clockify_installations WHERE workspace_id = ? AND addon_id = ? AND status = 'ACTIVE')`,
     [...lease.params, subject.workspaceId, subject.addonId],
   );
-  const [changes, receipts] = await db.atomic([
-    changeSubject(states, subject, running, owner, time, guard),
+  const existing = "revision" in subject;
+  const changes = existing
+    ? [changeSubject(states, subject, running, owner, time, guard)]
+    : [
+        subjectInsert(states, subject, time, owner),
+        acquireLease(subject, owner, time, leaseExpiry(time, subject.leaseMs)),
+      ];
+  const results = await db.atomic([
+    ...changes,
     sql(
       `INSERT INTO clockify_job_receipts
-      (id, subject_id, workspace_id, addon_id, kind, owner, status, started_at)
-      SELECT ?, id, workspace_id, addon_id, ?, running_owner, 'running', ? FROM clockify_job_subjects
-      WHERE id = ? AND running_owner = ? AND state = ? AND revision = ?
+      (id, subject_id, generation, workspace_id, addon_id, kind, owner, status, started_at)
+      SELECT ?, id, generation, workspace_id, addon_id, ?, running_owner, 'running', ? FROM clockify_job_subjects
+      WHERE id = ? AND generation = ? AND running_owner = ? AND state = ? AND revision = ?
         AND ${lease.sql} RETURNING id`,
-      [receiptId, kind, time, subject.id, owner, running, subject.revision + 1, ...lease.params],
+      [
+        receiptId,
+        kind,
+        time,
+        subject.id,
+        subject.generation,
+        owner,
+        running,
+        existing ? subject.revision + 1 : 1,
+        ...lease.params,
+      ],
     ),
   ]);
-  const row = receipts.length === 1 ? changes.at(0) : undefined;
+  const row = results[changes.length].length === 1 ? results[0].at(0) : undefined;
   return row && { subject: subjectFrom(row, states), kind, owner, receiptId };
 }
 
@@ -96,25 +123,31 @@ export async function finishRun<T extends JobStateTableSpec>(
   store: Storage<T>,
   run: JobRun<T>,
   outcome:
-    | { status: "succeeded"; resultJson: string }
-    | { status: "failed" | "interrupted"; error: string },
+    | Exclude<Outcome<unknown>, { status: "succeeded" }>
+    | { status: "succeeded"; resultJson: string },
   holder = run.owner,
 ): Promise<boolean> {
   const { db, states, now } = store;
   const { kind, receiptId, owner } = run;
   const { id, state } = run.subject;
   const canReportProgress = holder === owner && states.moves[state].includes(state);
-  const subject = canReportProgress ? await readSubject(store, id) : run.subject;
-  if (subject?.status !== "running" || subject.runningOwner !== owner || subject.state !== state)
+  const subject = canReportProgress
+    ? await readSubject(store, id, run.subject.generation)
+    : run.subject;
+  if (
+    subject?.status !== "running" ||
+    subject.generation !== run.subject.generation ||
+    subject.runningOwner !== owner ||
+    subject.state !== state
+  )
     return false;
   const time = now();
   const next = states.kinds[kind][outcome.status];
-  const endingOwnRun = outcome.status === "interrupted" && holder === owner;
-  const lease = leaseGuard(db, subject.id, holder, endingOwnRun ? "owner-only" : time);
+  const lease = leaseGuard(db, subject, holder, time);
   const guard = sql(
     `${lease.sql} AND EXISTS (SELECT 1 FROM clockify_job_receipts
-    WHERE id = ? AND subject_id = ? AND owner = ? AND status = 'running')`,
-    [...lease.params, receiptId, subject.id, owner],
+    WHERE id = ? AND subject_id = ? AND generation = ? AND owner = ? AND status = 'running')`,
+    [...lease.params, receiptId, subject.id, subject.generation, owner],
   );
   const result = outcome.status === "succeeded" ? outcome.resultJson : null;
   const error = outcome.status === "succeeded" ? null : outcome.error;
@@ -122,9 +155,9 @@ export async function finishRun<T extends JobStateTableSpec>(
     changeSubject(states, subject, next, null, time, guard),
     sql(
       `UPDATE clockify_job_receipts SET status = ?, finished_at = ?, result_json = ?, error = ?
-      WHERE id = ? AND subject_id = ? AND owner = ? AND status = 'running'
+      WHERE id = ? AND subject_id = ? AND generation = ? AND owner = ? AND status = 'running'
         AND ${lease.sql}
-        AND EXISTS (SELECT 1 FROM clockify_job_subjects WHERE id = ? AND state = ?
+        AND EXISTS (SELECT 1 FROM clockify_job_subjects WHERE id = ? AND generation = ? AND state = ?
           AND running_owner IS NULL AND revision = ?) RETURNING id`,
       [
         outcome.status,
@@ -133,9 +166,11 @@ export async function finishRun<T extends JobStateTableSpec>(
         error,
         receiptId,
         subject.id,
+        subject.generation,
         owner,
         ...lease.params,
         subject.id,
+        subject.generation,
         next,
         subject.revision + 1,
       ],

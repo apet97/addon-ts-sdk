@@ -1,3 +1,4 @@
+import type { ProcessedRow } from "./ledger";
 import { assertNever } from "../shared/assert-never";
 
 export type WriteOutcome<T = unknown> =
@@ -8,7 +9,7 @@ export type WriteOutcome<T = unknown> =
 
 export type ReadbackOutcome<T = unknown> =
   | { readonly status: "found"; readonly value: T }
-  | { readonly status: "absent" }
+  | { readonly status: "absent"; readonly confirmed?: boolean }
   | { readonly status: "unreadable"; readonly reason: string };
 
 type Awaitable<T> = T | Promise<T>;
@@ -17,8 +18,13 @@ export interface ProcessRow<T = unknown> {
   readonly rowKey: string;
   readonly marker: string;
   readonly send: (marker: string) => Awaitable<WriteOutcome<T>>;
-  /** Search for the stored marker. Return absent only after a complete search. */
-  readonly readBack?: (marker: string) => Awaitable<ReadbackOutcome<T> | WriteOutcome<T>>;
+  /** Minimum age of the persisted attempt before read-back. An earlier call returns the uncertain row. */
+  readonly settlementMs?: number;
+  /** Set confirmed on an absent result only after settlement and a complete follow-up search. */
+  readonly readBack?: (
+    marker: string,
+    row: Extract<ProcessedRow, { status: "possibly-committed" }>,
+  ) => Awaitable<ReadbackOutcome<T> | WriteOutcome<T>>;
   readonly extractId?: (value: T) => string | null | undefined;
 }
 
@@ -52,7 +58,7 @@ export function rowResult<T>(
         reason: typeof answer.reason === "string" ? answer.reason : answer.reason.kind,
       };
     case "absent":
-      return { status: "refused", reason: "absent" };
+      return { status: answer.confirmed ? "refused" : "possibly-committed", reason: "absent" };
     case "unreadable":
       return { status: "possibly-committed", reason: "unreadable" };
     case "possibly-committed":

@@ -54,13 +54,13 @@ export function createJobStore<const T extends JobStateTableSpec = typeof STANDA
     async getReceipt(id: string) {
       const receipt = await readReceipt(db, id);
       if (receipt?.status !== "running") return receipt;
-      const subject = await loadSubject(storage, receipt.subjectId, "read");
+      const subject = await loadSubject(storage, receipt.subjectId, receipt.generation, receipt.id);
       if (subject?.status === "running" && subject.runningOwner === receipt.owner) return receipt;
       return readReceipt(db, id);
     },
     createSubject: (input: NewSubject<T>) => createSubject(storage, input),
     moveSubject: (move: JobMove<T>) => moveSubject(storage, move),
-    getSubject: (subjectId: string) => loadSubject(storage, subjectId, "read"),
+    getSubject: (subjectId: string) => loadSubject(storage, subjectId),
     repairInterrupted: () => repairInterrupted(storage),
   });
 }

@@ -3,6 +3,7 @@ import type { Server } from "node:http";
 import { createNodeHttpAddonServer } from "../adapters/node-http";
 import { AddonDefinitionError, type CompiledAddon, type AddonInstance } from "../define";
 import { errorReporter } from "../define/context";
+import { DEFAULT_JOB_SHUTDOWN_WAIT_MS } from "../jobs/options";
 import { Addon, reportAddonError } from "../shared/addon";
 import type { AddonRequest } from "../shared/request";
 import { createPostgresDatabase, type PgPoolLike } from "../stores/postgres";
@@ -102,10 +103,28 @@ export async function serve(
   async function drain() {
     process.off("SIGINT", signal);
     process.off("SIGTERM", signal);
+    const waitMs = instance
+      ? (options.jobOptions?.shutdownWaitMs ?? DEFAULT_JOB_SHUTDOWN_WAIT_MS)
+      : 0;
+    let closingDatabase: Promise<void> | undefined;
+    const closeOwned = () => (closingDatabase ??= Promise.resolve().then(() => owned?.close?.()));
+    const drained = Promise.all([closeServer(server), instance?.shutdown()])
+      .then(() => undefined)
+      .finally(closeOwned);
+    let timer!: ReturnType<typeof setTimeout>;
+    const deadline = new Promise<void>((resolve) => {
+      timer = setTimeout(() => {
+        server.closeAllConnections();
+        void closeOwned().catch((error) =>
+          reportAddonError(onError, error, { source: "node-http-adapter" }),
+        );
+        resolve();
+      }, waitMs);
+    });
     try {
-      await Promise.all([closeServer(server), instance?.shutdown()]);
+      await Promise.race([drained, deadline]);
     } finally {
-      await owned?.close?.();
+      clearTimeout(timer);
     }
   }
   const close = () => (closing ??= drain());

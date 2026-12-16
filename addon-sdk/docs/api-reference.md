@@ -80,10 +80,46 @@ The second SDK migration preserves completed once-only keys and separates reconc
 Drain old workers before an upgrade. A running legacy lease with no dirty flag is retained as `once`
 until its deadline.
 
-Jobs require SQL storage. The runner checks lease ownership and installation status before external
-writes. Keep the row marker stable across attempts. A sent row with an uncertain outcome requires
-`readBack` to resolve it. Return `absent` only after a complete search. This records a refusal and
-does not automatically send the row again.
+### Durable jobs
+
+Run `migrateJobs(db)` before using a low-level job store. The second job migration assigns a
+generation UUID to each existing subject and links its leases, receipts and rows to that generation.
+Pass the subject itself to lease methods to pin its generation. A string ID selects the current
+subject. Pass `expectedGeneration` and `expectedRevision` when you act on a previous read.
+Only runner admission can enter a running state. Reading a stale subject or its running receipt
+repairs it. Startup also closes orphaned receipts without changing a newer subject.
+
+In `defineAddon`, use the job map key as the name. An optional `id` must match it. Use
+`ctx.subjectId` for `ctx.store.getSubject` and `ctx.store.getRow`. A new managed subject, lease
+and running receipt commit together. Startup removes unused revision-zero reservations from
+older managed admissions. `one-per-workspace` shares one open slot across jobs that select this
+policy for an installation. `one-per-job` gives each named job one slot across all its stages
+in that installation. `parallel` has no open-slot restriction. An open terminal or repair state
+requires an open running state when the table limits open subjects.
+
+The default `maxConcurrentJobs` is four across all state graphs of one instance. A job runs up to
+`maxConcurrentRows` distinct rows at a time (default 24, maximum 32). It queues up to
+`maxQueuedRows` more (default 1,024). Duplicate keys share work. A full queue rejects new keys
+before any claim. Submit large imports in batches.
+
+Keep each row marker stable. A sent row is never sent again. Use `readBack(marker, row)` to find
+a late success. `row.updatedAt` retains the time of the uncertain write across takeovers and
+negative searches. With `settlementMs`, an early call returns `possibly-committed` without a
+search. Call `processRow` again after the interval. A single `{ status: "absent" }` keeps the
+row eligible for later searches. Return `{ status: "absent", confirmed: true }` only after a
+settlement wait and a complete follow-up search, for example with the peer's
+`resolveUncertainWrite`. A provider can still commit after an early negative result.
+
+The fence checks the active installation, subject generation, running owner and live lease before
+each external write. At expiry the owner loses the fence and cannot renew. Another worker can
+repair or acquire immediately. The check and the external write cannot commit atomically.
+
+Concurrent shutdown calls share a promise. `shutdownWaitMs` (default 30 seconds) covers draining
+and finalization, including the HTTP listener on Node. The runner reserves up to the last third
+of the interval, capped at one second, to interrupt remaining work. At the deadline it stops
+renewals and Node closes active connections. A stalled database can leave an unconfirmed
+receipt. After lease expiry, the next startup or read repairs it. Check persisted rows before
+resuming an interrupted job.
 
 ## Core Runtime
 

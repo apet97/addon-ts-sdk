@@ -26,6 +26,7 @@ export interface NewSubject<T extends JobStateTableSpec> {
 
 export type JobSubject<T extends JobStateTableSpec = JobStateTableSpec> = {
   readonly id: string;
+  readonly generation: string;
   readonly workspaceId: string;
   readonly addonId: string;
   readonly kind: Kind<T>;
@@ -60,6 +61,7 @@ export function openKey(
   if (!limit || !table.open.includes(state)) return null;
   const { workspaceId, addonId, kind } = input;
   if (limit === true) return JSON.stringify([workspaceId, addonId]);
+  if ("job" in limit) return JSON.stringify([workspaceId, addonId, "job", limit.job]);
   return limit.includes(kind) ? JSON.stringify([workspaceId, addonId, kind]) : null;
 }
 
@@ -71,6 +73,7 @@ export function subjectFrom<T extends JobStateTableSpec>(row: SqlRow, table: T):
   }
   return {
     id: sqlText(row.id, "id"),
+    generation: sqlText(row.generation, "generation"),
     workspaceId: sqlText(row.workspace_id, "workspace_id"),
     addonId: sqlText(row.addon_id, "addon_id"),
     kind: kind as Kind<T>,
@@ -85,40 +88,66 @@ export function subjectFrom<T extends JobStateTableSpec>(row: SqlRow, table: T):
   };
 }
 
+export function subjectInsert<T extends JobStateTableSpec>(
+  states: T,
+  input: NewSubject<T> & { readonly id: string; readonly generation: string },
+  time: number,
+  owner?: string,
+) {
+  const { id, generation, workspaceId, addonId, kind } = input;
+  const state = owner ? states.kinds[kind].running : states.initial;
+  return sql(
+    `INSERT INTO clockify_job_subjects
+    (id, generation, workspace_id, addon_id, kind, state, revision, running_owner, open_key, data_json, created_at, updated_at, creation)
+    SELECT ?, ?, workspace_id, addon_id, ?, ?, ?, ?, ?, ?, ?, ?, ? FROM clockify_installations
+    WHERE workspace_id = ? AND addon_id = ?${owner ? " AND status = 'ACTIVE'" : ""}
+    ON CONFLICT DO NOTHING RETURNING *`,
+    [
+      id,
+      generation,
+      kind,
+      state,
+      owner ? 1 : 0,
+      owner ?? null,
+      openKey(states, input, state),
+      JSON.stringify(input.data === undefined ? {} : input.data),
+      time,
+      time,
+      owner ? "admission" : "store",
+      workspaceId,
+      addonId,
+    ],
+  );
+}
+
 export async function createSubject<T extends JobStateTableSpec>(
   { db, states, now }: Storage<T>,
   input: NewSubject<T>,
 ): Promise<SubjectResult<T>> {
   const { id = crypto.randomUUID(), workspaceId, addonId, kind } = input;
   if (!Object.hasOwn(states.kinds, kind)) return { ok: false, reason: "invalid-kind" };
-  const time = now();
   const row = await firstRow(
     db,
-    sql(
-      `INSERT INTO clockify_job_subjects
-      (id, workspace_id, addon_id, kind, state, revision, open_key, data_json, created_at, updated_at)
-      SELECT ?, workspace_id, addon_id, ?, ?, 0, ?, ?, ?, ? FROM clockify_installations
-      WHERE workspace_id = ? AND addon_id = ?
-      ON CONFLICT DO NOTHING RETURNING *`,
-      [
-        id,
-        kind,
-        states.initial,
-        openKey(states, input, states.initial),
-        JSON.stringify(input.data === undefined ? {} : input.data),
-        time,
-        time,
-        workspaceId,
-        addonId,
-      ],
-    ),
+    subjectInsert(states, { ...input, id, generation: crypto.randomUUID() }, now()),
   );
   if (row) return { ok: true, subject: subjectFrom(row, states) };
+  return creationFailure(db, id, workspaceId, addonId);
+}
+
+export async function creationFailure(
+  db: SqlDatabase,
+  id: string,
+  workspaceId: string,
+  addonId: string,
+): Promise<{
+  ok: false;
+  reason: "installation-removed" | "subject-exists" | "open-subject-exists";
+}> {
   const conflict = await firstRow(
     db,
     sql(
       `SELECT CASE WHEN EXISTS (SELECT 1 FROM clockify_job_subjects WHERE id = ?) THEN 1 ELSE 0 END AS duplicate
-       FROM clockify_installations WHERE workspace_id = ? AND addon_id = ?`,
+       FROM clockify_installations WHERE workspace_id = ? AND addon_id = ? AND status = 'ACTIVE'`,
       [id, workspaceId, addonId],
     ),
   );
@@ -132,8 +161,15 @@ export async function createSubject<T extends JobStateTableSpec>(
 export async function readSubject<T extends JobStateTableSpec>(
   { db, states }: Storage<T>,
   id: string,
+  generation?: string,
 ): Promise<JobSubject<T> | undefined> {
-  const row = await firstRow(db, sql("SELECT * FROM clockify_job_subjects WHERE id = ?", [id]));
+  const row = await firstRow(
+    db,
+    sql(
+      `SELECT * FROM clockify_job_subjects WHERE id = ?${generation === undefined ? "" : " AND generation = ?"}`,
+      generation === undefined ? [id] : [id, generation],
+    ),
+  );
   return row && subjectFrom(row, states);
 }
 
@@ -146,13 +182,13 @@ export function changeSubject<T extends JobStateTableSpec>(
   guard: SqlStatement,
   data?: unknown,
 ): SqlStatement {
-  const { id, state, revision, workspaceId, addonId } = subject;
+  const { id, generation, state, revision, workspaceId, addonId } = subject;
   const running = subject.status === "running";
   return sql(
     `UPDATE clockify_job_subjects
         SET state = ?, revision = revision + 1, running_owner = ?, open_key = ?,
             updated_at = ?, data_json = COALESCE(?, data_json)
-      WHERE id = ? AND workspace_id = ? AND addon_id = ? AND state = ? AND revision = ?
+      WHERE id = ? AND generation = ? AND workspace_id = ? AND addon_id = ? AND state = ? AND revision = ?
         AND revision < ?
         AND running_owner ${running ? "= ?" : "IS NULL"}
         AND ${guard.sql}
@@ -164,6 +200,7 @@ export function changeSubject<T extends JobStateTableSpec>(
       time,
       data === undefined ? null : JSON.stringify(data),
       id,
+      generation,
       workspaceId,
       addonId,
       state,

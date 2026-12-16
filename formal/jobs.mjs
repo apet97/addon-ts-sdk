@@ -1,8 +1,15 @@
 import { deferred, schedules, source } from "./harness.mjs";
 import { forEachStore, ids, installation } from "./databases.mjs";
 
-const { createJobRunner, createJobStore, migrateJobs } = source("jobs/index");
+const {
+  createJobRunner,
+  createJobStore,
+  migrateJobs,
+  STANDARD_JOB_STATES,
+  defineJobStates,
+} = source("jobs/index");
 const { beginRun, readReceipt } = source("jobs/receipts");
+const { sql } = source("stores/sql");
 const { readSubject } = source("jobs/subjects");
 const { createBridgeGuard, compileManifestScopeGuard } =
   source("clockify115/guard");
@@ -51,8 +58,8 @@ async function leaseSchedules(r, { dialect, first, second, clock }) {
         const [operation, worker] = action.split(" ");
         const acquiring = operation === "Acquire";
         const allowed = acquiring
-          ? !owner || deadline < clock.time
-          : owner === worker;
+          ? !owner || deadline <= clock.time
+          : owner === worker && deadline > clock.time;
         const result = await stores[worker]["lease" + operation](id, worker);
         const reason = acquiring ? "already-running" : "lost-lease";
         r.equal(
@@ -294,9 +301,8 @@ async function repairs(r, { dialect, first, second, clock }) {
     const id = "repair-" + entry;
     const { receiptId } = await running(a, id);
     const steps = [dialect, entry];
-    clock.time++;
     r.equal(
-      "no repair at equality",
+      "no early repair",
       steps,
       [await b.repairInterrupted(), (await b.store.getSubject(id)).status],
       [0, "running"],
@@ -350,11 +356,15 @@ export async function run(r) {
       await migrateJobs(pair.first.db, { now: pair.clock.now });
       for (const check of [
         leaseSchedules,
+        generations,
         moveSchedules,
         fences,
         repairs,
+        orphans,
         ledger,
+        rowBounds,
         draining,
+        blockedShutdown,
       ]) {
         await pair.first.installations.save(installation());
         await check(r, pair);
@@ -504,11 +514,7 @@ async function ledgerHistory(r, pair, phase, readback, resumeFirst) {
     const final = await a.store.getRow(subjectId, rowKey);
     const safe = phase === "unsent";
     const state =
-      safe || readback === "found"
-        ? "created"
-        : readback === "absent"
-          ? "refused"
-          : "possibly-committed";
+      safe || readback === "found" ? "created" : "possibly-committed";
     const marker = safe ? "replacement" : "original";
     const targetId = safe ? "new" : readback === "found" ? "found" : undefined;
     for (const row of [attempt.result, retry.result, final]) {
@@ -557,7 +563,7 @@ async function draining(r, { dialect, first, second, clock }) {
       resume = deferred();
     const runner = createJobRunner(first.db, {
       ...options(clock),
-      shutdownWaitMs: graceful ? 5000 : 0,
+      shutdownWaitMs: graceful ? 5000 : 240,
     });
     await create(runner.store, subjectId);
     const start = await runner.start(
@@ -569,6 +575,12 @@ async function draining(r, { dialect, first, second, clock }) {
     try {
       const ctx = await waitForPause(start, pause);
       const stopping = runner.shutdown();
+      r.equal(
+        "shutdown callers share one drain",
+        steps,
+        runner.shutdown() === stopping,
+        true,
+      );
       r.equal("shutdown enters draining", steps, runner.lifecycle, "draining");
       const next = await runner.start(makeJob(subjectId, () => "unexpected"));
       const fence = await ctx.writeFence().then(
@@ -624,7 +636,7 @@ async function draining(r, { dialect, first, second, clock }) {
         return results;
       },
     },
-    options(clock),
+    { ...options(clock), shutdownWaitMs: 240 },
   );
   const id = "admitting";
   await create(runner.store, id);
@@ -649,4 +661,399 @@ async function draining(r, { dialect, first, second, clock }) {
     ["refused", "shutting-down", 0, "interrupted", undefined],
   );
   r.count("shutdown schedules");
+}
+
+async function generations(r, { dialect, first, second, clock }) {
+  const states = defineJobStates({
+    ...STANDARD_JOB_STATES,
+    moves: { ...STANDARD_JOB_STATES.moves, idle: ["idle", "running"] },
+  });
+  const peer = createJobStore(second.db, { ...options(clock), states });
+  for (const step of ["move", "acquire", "begin", "finish"]) {
+    const id = "aba-" + step;
+    const steps = [dialect, step, "delete", "reinstall", "replace", "resume"];
+    const old = await create(peer, id);
+    const wait = deferred(),
+      resume = deferred();
+    const stop = async () => {
+      wait.resolve();
+      await resume.promise;
+    };
+    const actor = createJobRunner(
+      {
+        ...first.db,
+        async run(statement) {
+          if (
+            (step === "move" &&
+              statement.sql.startsWith("UPDATE clockify_job_subjects")) ||
+            (step === "acquire" &&
+              statement.sql.startsWith("INSERT INTO clockify_job_leases"))
+          )
+            await stop();
+          return first.db.run(statement);
+        },
+        async atomic(items) {
+          if (
+            (step === "begin" &&
+              items.some((x) =>
+                x.sql.startsWith("INSERT INTO clockify_job_receipts"),
+              )) ||
+            (step === "finish" &&
+              items.some((x) =>
+                x.sql.startsWith("UPDATE clockify_job_receipts"),
+              ))
+          )
+            await stop();
+          return first.db.atomic(items);
+        },
+      },
+      { ...options(clock), states },
+    );
+    let calls = 0;
+    const result =
+      step === "move"
+        ? actor.store.moveSubject({
+            subjectId: id,
+            from: "idle",
+            to: "idle",
+            expectedRevision: 0,
+            data: "stale",
+          })
+        : actor.executeOnce(makeJob(id, () => ++calls));
+    try {
+      await Promise.race([wait.promise, result]);
+      await second.installations.delete(ids);
+      await second.installations.save(installation("replacement"));
+      const fresh = await create(peer, id);
+      resume.resolve();
+      const outcome = await result;
+      r.equal(
+        "reinstall rejects stale mutations at every job stage",
+        steps,
+        [
+          fresh.generation !== old.generation,
+          fresh.createdAt === old.createdAt,
+          outcome.ok ?? outcome.status,
+          calls,
+          await peer.getSubject(id),
+          await peer.leaseHolder(fresh),
+        ],
+        [
+          true,
+          true,
+          step === "move"
+            ? false
+            : step === "finish"
+              ? "interrupted"
+              : "refused",
+          step === "finish" ? 1 : 0,
+          fresh,
+          undefined,
+        ],
+      );
+      const acquire = await peer.leaseAcquire(fresh, "A");
+      r.equal(
+        "even a reused owner cannot renew or release a replacement",
+        steps,
+        [
+          acquire.ok,
+          (await peer.leaseRenew(old, "A")).ok,
+          (await peer.leaseRelease(old, "A")).ok,
+          await peer.leaseHolder(old),
+          await peer.leaseHolder(fresh),
+        ],
+        [true, false, false, undefined, "A"],
+      );
+      r.count("reinstall schedules");
+    } finally {
+      resume.resolve();
+      await actor.shutdown();
+    }
+  }
+}
+
+async function orphans(r, { dialect, first, second, clock }) {
+  const a = createJobStore(first.db, options(clock));
+  const b = createJobStore(second.db, options(clock));
+  for (const mode of ["read", "sweep", "new-lease"]) {
+    const id = "orphan-" + mode;
+    const { receiptId } = await running(a, id);
+    await second.db.run(
+      sql(
+        "UPDATE clockify_job_subjects SET running_owner=NULL,state='succeeded',revision=2 WHERE id=?",
+        [id],
+      ),
+    );
+    const current = await readSubject(b, id);
+    clock.time++;
+    if (mode === "new-lease") {
+      r.equal(
+        "new owner takes a lease before orphan repair",
+        [dialect],
+        await b.leaseAcquire(current, "new"),
+        { ok: true },
+      );
+    }
+    if (mode === "read") await a.getReceipt(receiptId);
+    else await b.repairInterrupted();
+    r.equal(
+      "orphan repair only closes the stale receipt",
+      [dialect, mode],
+      [
+        (await readReceipt(first.db, receiptId)).status,
+        await readSubject(a, id),
+        await b.repairInterrupted(),
+      ],
+      ["interrupted", current, 0],
+    );
+    r.count("orphan schedules");
+  }
+  const id = "ownerless";
+  await create(a, id);
+  r.equal(
+    "only runner admission can enter a running state",
+    [dialect, "move"],
+    await a.moveSubject({
+      subjectId: id,
+      from: "idle",
+      to: "running",
+      expectedRevision: 0,
+    }),
+    { ok: false, reason: "invalid-transition" },
+  );
+  for (const outcome of ["succeeded", "failed", "interrupted"]) {
+    let accepted = true;
+    try {
+      defineJobStates({
+        ...STANDARD_JOB_STATES,
+        oneOpenPerWorkspace: true,
+        open: ["idle", outcome],
+      });
+    } catch {
+      accepted = false;
+    }
+    r.equal(
+      "limited jobs cannot reclaim an open slot after running",
+      [dialect, outcome],
+      accepted,
+      false,
+    );
+  }
+}
+
+async function rowBounds(r, { dialect, first, second, clock }) {
+  const limit = 2;
+  const runner = createJobRunner(first.db, {
+    ...options(clock),
+    maxConcurrentRows: limit,
+    maxQueuedRows: 2,
+  });
+  const id = "limited";
+  await create(runner.store, id);
+  const full = deferred(),
+    resume = deferred();
+  let active = 0,
+    peak = 0,
+    total = 0;
+  const item = (key) => ({
+    rowKey: key,
+    marker: key,
+    async send() {
+      total++;
+      peak = Math.max(peak, ++active);
+      if (active === limit) full.resolve();
+      await resume.promise;
+      active--;
+      return { status: "created", value: key };
+    },
+  });
+  const admitted = await runner.start(
+    makeJob(id, ({ processRow }) =>
+      Promise.allSettled(
+        ["a", "b", "c", "d", "d", "e"].map((k) => processRow(item(k))),
+      ).then((values) => values.map((v) => v.status)),
+    ),
+  );
+  try {
+    await waitForPause(admitted, full);
+  } finally {
+    resume.resolve();
+  }
+  const completed = await admitted.completion;
+  r.equal(
+    "bounded active rows, queue and duplicate coalescing",
+    [dialect, "6 submissions"],
+    [total, peak, completed.result],
+    [
+      4,
+      2,
+      [
+        "fulfilled",
+        "fulfilled",
+        "fulfilled",
+        "fulfilled",
+        "fulfilled",
+        "rejected",
+      ],
+    ],
+  );
+  const started = deferred(),
+    land = deferred();
+  const at = clock.time;
+  let sends = 0,
+    landed = false;
+  const late = {
+    rowKey: "late",
+    marker: "stored",
+    async send() {
+      sends++;
+      started.resolve();
+      await land.promise;
+      landed = true;
+      return { status: "created", value: "late-id" };
+    },
+  };
+  const a = await runner.start(makeJob(id, (ctx) => ctx.processRow(late)));
+  const worker = createJobRunner(second.db, options(clock));
+  const reads = [];
+  const recover = async () =>
+    (
+      await worker.executeOnce(
+        makeJob(id, (ctx) =>
+          ctx.processRow({
+            ...late,
+            marker: "new",
+            settlementMs: 2,
+            readBack(marker, row) {
+              reads.push([marker, row.updatedAt, clock.time]);
+              return landed
+                ? { status: "found", value: "late-id" }
+                : { status: "absent" };
+            },
+          }),
+        ),
+      )
+    ).result;
+  try {
+    await waitForPause(a, started);
+    clock.time++;
+    const early = await recover();
+    clock.time++;
+    const absent = await recover();
+    land.resolve();
+    await a.completion;
+    const found = await recover();
+    const retained = await recover();
+    r.equal(
+      "late success survives an empty search after settlement",
+      [dialect, "send", "repair", "wait", "absent", "land", "found"],
+      [
+        sends,
+        reads,
+        early.status,
+        absent.status,
+        found.targetId,
+        retained.targetId,
+      ],
+      [
+        1,
+        [
+          ["stored", at, at + 2],
+          ["stored", at, at + 2],
+        ],
+        "possibly-committed",
+        "possibly-committed",
+        "late-id",
+        "late-id",
+      ],
+    );
+    r.count("late write schedules");
+  } finally {
+    land.resolve();
+    await Promise.all([runner.shutdown(), worker.shutdown()]);
+  }
+}
+
+async function blockedShutdown(r, { dialect, first, second, clock }) {
+  for (const stage of ["receipt", "release"]) {
+    const stalled = deferred(),
+      resume = deferred(),
+      released = deferred();
+    let ticks = 0;
+    const runner = createJobRunner(
+      {
+        ...first.db,
+        async atomic(batch) {
+          if (
+            stage === "receipt" &&
+            batch.some((query) =>
+              query.sql.startsWith("UPDATE clockify_job_receipts"),
+            )
+          ) {
+            stalled.resolve();
+            await resume.promise;
+          }
+          return first.db.atomic(batch);
+        },
+        async run(statement) {
+          if (statement.sql.startsWith("UPDATE clockify_job_leases")) ticks++;
+          if (statement.sql.startsWith("DELETE FROM clockify_job_leases")) {
+            if (stage === "release") {
+              stalled.resolve();
+              await resume.promise;
+            }
+            try {
+              return await first.db.run(statement);
+            } finally {
+              released.resolve();
+            }
+          }
+          return first.db.run(statement);
+        },
+      },
+      {
+        ...options(clock),
+        autoRenew: true,
+        renewIntervalMs: 5,
+        shutdownWaitMs: 40,
+      },
+    );
+    const id = "blocked-" + stage;
+    await create(runner.store, id);
+    const start = await runner.start(makeJob(id, () => 1));
+    await waitForPause(start, stalled);
+    const steps = [dialect, "stall " + stage, "shutdown twice"];
+    let timer;
+    try {
+      const stop = runner.shutdown();
+      const shared = stop === runner.shutdown();
+      const result = await Promise.race([
+        Promise.all([stop, start.completion]).then(() => "stopped"),
+        new Promise((resolve) => {
+          timer = setTimeout(() => resolve("timeout"), 500);
+        }),
+      ]);
+      const before = ticks;
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      r.equal(
+        "hard stop bounds persistence and timer lifetime",
+        steps,
+        [result, runner.lifecycle, shared, before === ticks],
+        ["stopped", "stopped", true, true],
+      );
+      clock.time++;
+      const peer = createJobStore(second.db, options(clock));
+      r.equal(
+        "next worker repairs unacknowledged completion",
+        steps,
+        await peer.repairInterrupted(),
+        stage === "receipt" ? 1 : 0,
+      );
+      r.count("stalled shutdown schedules");
+    } finally {
+      clearTimeout(timer);
+      resume.resolve();
+      await released.promise;
+    }
+  }
 }

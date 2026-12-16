@@ -29,10 +29,19 @@ export function jobFence<T extends JobStateTableSpec>(
       sql(
         `SELECT l.owner, l.expires_at FROM clockify_job_subjects s
        JOIN clockify_installations i ON i.workspace_id = s.workspace_id AND i.addon_id = s.addon_id
-       LEFT JOIN clockify_job_leases l ON l.subject_id = s.id
+       LEFT JOIN clockify_job_leases l ON l.subject_id = s.id AND l.generation = s.generation
          AND l.owner = ? AND l.expires_at > ? AND s.running_owner = ? AND s.state = ?
-       WHERE s.id = ? AND s.workspace_id = ? AND s.addon_id = ? AND i.status = 'ACTIVE'`,
-        [owner, now(), owner, subject.state, subject.id, subject.workspaceId, subject.addonId],
+       WHERE s.id = ? AND s.generation = ? AND s.workspace_id = ? AND s.addon_id = ? AND i.status = 'ACTIVE'`,
+        [
+          owner,
+          now(),
+          owner,
+          subject.state,
+          subject.id,
+          subject.generation,
+          subject.workspaceId,
+          subject.addonId,
+        ],
       ),
     );
     checkLifecycle();

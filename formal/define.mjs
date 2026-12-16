@@ -32,7 +32,7 @@ const {
   createTestWebhookRequest,
 } = source("testing/index");
 const { sql, defineInstallationTable } = source("stores/schema");
-const { createJobStore } = source("jobs/index");
+const { createJobStore, STANDARD_JOB_STATES } = source("jobs/index");
 const { readReceipt } = source("jobs/receipts");
 const base = {
   key: "formal",
@@ -635,7 +635,7 @@ async function lifecycle(r, signed, { dialect, first, second, clock }) {
   });
   const paused = deferred(),
     resume = deferred();
-  let admission;
+  let admission, jobControl;
   const addon = defineAddon({
     ...base,
     settings,
@@ -644,6 +644,10 @@ async function lifecycle(r, signed, { dialect, first, second, clock }) {
     ...(db && {
       migrations: [{ version: 1, statements: [table] }],
       jobs: {
+        other: job({
+          states: { ...STANDARD_JOB_STATES, open: ["running"] },
+          run: () => true,
+        }),
         sync: job({
           async run(ctx) {
             await ctx.processRow({
@@ -651,6 +655,21 @@ async function lifecycle(r, signed, { dialect, first, second, clock }) {
               marker: "marker",
               send: () => ({ status: "created", targetId: "stored" }),
             });
+            const saved = await ctx.store.getSubject(ctx.subjectId);
+            const row = await ctx.store.getRow(ctx.subjectId, "row");
+            const receipt = await ctx.store.getReceipt(ctx.receiptId);
+            r.equal(
+              "job context presents public IDs throughout",
+              [dialect, "subject", "row", "receipt"],
+              [
+                saved?.id,
+                saved?.kind,
+                row?.subjectId,
+                receipt?.subjectId,
+                receipt?.kind,
+              ],
+              ["example", "run", "example", "example", "run"],
+            );
             paused.resolve();
             await resume.promise;
           },
@@ -659,6 +678,7 @@ async function lifecycle(r, signed, { dialect, first, second, clock }) {
     }),
     async onInstalled(ctx) {
       hooks.push("installed");
+      jobControl = ctx.jobs;
       if (db)
         admission = await ctx.jobs.start("sync", { subjectId: "example" });
     },
@@ -676,7 +696,12 @@ async function lifecycle(r, signed, { dialect, first, second, clock }) {
     ...signed.env,
     db,
     now: clock.now,
-    jobOptions: { leaseMs: 1, autoRenew: false, shutdownWaitMs: 0 },
+    jobOptions: {
+      maxConcurrentJobs: 1,
+      leaseMs: 1,
+      autoRenew: false,
+      shutdownWaitMs: 0,
+    },
   };
   const app = await addon.instantiate(env);
   const status = (status) => signed.event(app, "STATUS_CHANGED", { status });
@@ -755,9 +780,36 @@ async function lifecycle(r, signed, { dialect, first, second, clock }) {
       if (admission?.status !== "started")
         throw Error("Expected a running job after installation");
       await Promise.race([paused.promise, admission.completion]);
-      clock.time += 2;
+      const refused = await jobControl.start("other", { subjectId: "second" });
+      r.equal(
+        "admission capacity spans all state tables",
+        [dialect, "first running", "second starts"],
+        [refused.reason, await jobControl.status("second")],
+        ["too-many-jobs", undefined],
+      );
+      const legacyId = JSON.stringify(["W", "X", "orphan"]);
+      await db.run(
+        sql(
+          `INSERT INTO clockify_job_subjects
+      (id,workspace_id,addon_id,kind,state,revision,open_key,data_json,created_at,updated_at,generation)
+      VALUES (?,'W','X',?,'idle',0,?,'{}',1,1,?)`,
+          [
+            legacyId,
+            JSON.stringify(["sync", "run"]),
+            JSON.stringify(["W", "X"]),
+            crypto.randomUUID(),
+          ],
+        ),
+      );
+      clock.time++;
       const restarted = await addon.instantiate({ ...env, db: second.db });
       try {
+        r.equal(
+          "startup removes stranded managed revision-zero reservations",
+          [dialect, "insert without receipt", "restart"],
+          await jobControl.status("orphan"),
+          undefined,
+        );
         const receipt = await readReceipt(db, admission.receiptId);
         r.equal(
           "runtime startup repairs before any subject read",

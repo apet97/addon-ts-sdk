@@ -220,7 +220,9 @@ describe("PostgreSQL with independent sessions", () => {
   });
 
   it("authenticates stored metadata and commits generation-qualified cascading deletion", async () => {
-    const { installations, settings, reconcileLeases } = createClockifyStores(db);
+    const { installations, settings, reconcileLeases } = createClockifyStores(db, {
+      now: () => epoch,
+    });
     const key = await crypto.subtle.generateKey({ name: "AES-GCM", length: 256 }, false, [
       "encrypt",
       "decrypt",
@@ -273,8 +275,8 @@ describe("PostgreSQL with independent sessions", () => {
   });
 
   it("serializes installation-scoped inserts against a concurrent uninstall", async () => {
-    const a = createClockifyStores(db);
-    const b = createClockifyStores(other);
+    const a = createClockifyStores(db, { now: () => epoch });
+    const b = createClockifyStores(other, { now: () => epoch });
     const write = { ...ids, expectedRevision: 0, values: { enabled: true } };
     const webhook = { ...ids, owner: "a", key: "entry", leaseMs: 100 };
     for (const start of [

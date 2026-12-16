@@ -28,9 +28,11 @@ import {
   type JobMove,
   type JobStateTableSpec,
   migrateJobs,
+  CLOCKIFY_JOB_MIGRATIONS,
+  CLOCKIFY_JOBS_NAMESPACE,
   STANDARD_JOB_STATES,
 } from "../src/jobs";
-import { sql, type SqlDatabase } from "../src/stores/sql";
+import { migrate, sql, type SqlDatabase } from "../src/stores/sql";
 
 describe("job states", () => {
   it("rejects repair targets that the running state cannot reach", () => {
@@ -54,7 +56,13 @@ describe("job states", () => {
     expect(preset.states.oneOpenPerWorkspace).toBe(true);
     type Move = JobMove<typeof STANDARD_JOB_STATES>;
     const start = { subjectId: "id", from: "idle", to: "running", expectedRevision: 0 } as const;
-    expectTypeOf(start).toExtend<Move>();
+    expectTypeOf(start).not.toExtend<Move>();
+    expectTypeOf({
+      ...start,
+      from: "running",
+      to: "interrupted",
+      expectedOwner: "worker",
+    } as const).toExtend<Move>();
     expectTypeOf({ ...start, to: "failed" } as const).not.toExtend<Move>();
   });
 
@@ -66,6 +74,8 @@ describe("job states", () => {
     for (const [name, value] of Object.entries({
       leaseMs: 0,
       maxConcurrentJobs: -1,
+      maxConcurrentRows: 33,
+      maxQueuedRows: -1,
       renewIntervalMs: NaN,
       shutdownWaitMs: 2 ** 31,
     })) {
@@ -93,7 +103,16 @@ describe("job states", () => {
     [{ oneOpenPerWorkspace: ["noJob"] }, /noJob/],
     [run({ from: [] }), /run/],
     [run({ from: "idle" }), /run.from/],
-    [run({ busyStaleRepair: "sometimes" }), /busyStaleRepair/],
+    [{ initial: "running" }, /initial state/],
+    [
+      { oneOpenPerWorkspace: true, open: ["idle", "succeeded", "interrupted"] },
+      /running state open/,
+    ],
+    [{ oneOpenPerWorkspace: ["run"], open: ["idle", "failed"] }, /running state open/],
+    [
+      { oneOpenPerWorkspace: { job: "import" }, open: ["idle", "interrupted"] },
+      /running state open/,
+    ],
     [run({ from: ["start"] }), /start/],
     [run({ running: "unknown" }), /unknown/],
     [run({ succeeded: "running" }), /running/],
@@ -223,7 +242,39 @@ describe.each([
     databases = await connect();
     db = databases.first;
     other = databases.second;
-    await migrateJobs(db);
+    await migrate(db, {
+      namespace: CLOCKIFY_JOBS_NAMESPACE,
+      migrations: CLOCKIFY_JOB_MIGRATIONS.slice(0, 1),
+    });
+    await db.atomic([
+      sql(
+        "INSERT INTO clockify_installations (workspace_id,addon_id,addon_user_id,as_user,api_url,auth_token,installed_at,updated_at) VALUES ('old','addon','u','u','test','test',1,1)",
+      ),
+      sql(
+        "INSERT INTO clockify_job_subjects VALUES ('old','old','addon','run','running',1,'A',NULL,'{}',1,1), ('other','old','addon','run','idle',0,NULL,NULL,'{}',1,1)",
+      ),
+      sql("INSERT INTO clockify_job_leases VALUES ('old','old','addon','A',100)"),
+      sql(
+        "INSERT INTO clockify_job_receipts VALUES ('receipt','old','old','addon','run','A','running',1,NULL,NULL,NULL)",
+      ),
+      sql(
+        "INSERT INTO clockify_job_rows VALUES ('old','row','old','addon','marker','possibly-committed',NULL,'A',NULL,'timeout',1)",
+      ),
+    ]);
+    expect(await migrateJobs(db)).toEqual([2]);
+    const generations = await other.run(
+      sql("SELECT generation FROM clockify_job_subjects ORDER BY id"),
+    );
+    expect(new Set(generations.map((row) => row.generation)).size).toBe(2);
+    for (const row of generations)
+      expect(row.generation).toMatch(
+        /^[\da-f]{8}-[\da-f]{4}-4[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}$/,
+      );
+    for (const table of ["leases", "receipts", "rows"]) {
+      expect(await other.run(sql(`SELECT generation FROM clockify_job_${table}`))).toEqual([
+        generations[0],
+      ]);
+    }
   });
 
   afterAll(async () => {
@@ -232,8 +283,11 @@ describe.each([
 
   it("installs the four tables once in the jobs namespace", async () => {
     expect(await migrateJobs(other)).toEqual([]);
-    expect(await db.run(sql("SELECT namespace FROM clockify_migrations"))).toEqual([
-      { namespace: "clockify-sdk-jobs" },
+    expect(
+      await db.run(sql("SELECT namespace,version FROM clockify_migrations ORDER BY version")),
+    ).toEqual([
+      { namespace: "clockify-sdk-jobs", version: 1 },
+      { namespace: "clockify-sdk-jobs", version: 2 },
     ]);
     for (const table of ["subjects", "leases", "receipts", "rows"]) {
       expect(await other.run(sql(`SELECT * FROM clockify_job_${table}`))).toEqual([]);
@@ -251,6 +305,348 @@ describe.each([
       (workspace_id, addon_id, addon_user_id, as_user, api_url, auth_token, installed_at, updated_at)
       VALUES ('ws', 'addon', 'user', 'user', 'test', 'test', 0, 0)`),
     );
+  });
+
+  async function reinstall() {
+    await other.run(sql("DELETE FROM clockify_installations"));
+    await other.run(
+      sql(`INSERT INTO clockify_installations
+      (workspace_id, addon_id, addon_user_id, as_user, api_url, auth_token, installed_at, updated_at)
+      VALUES ('ws', 'addon', 'user', 'user', 'test', 'new', 1, 1)`),
+    );
+    const second = createJobStore(other, { now });
+    const made = await second.createSubject({ ...input, data: "replacement" });
+    if (!made.ok) throw new Error(made.reason);
+    return { second, replacement: made.subject };
+  }
+
+  it.each(["move", "lease", "begin"] as const)(
+    "rejects a stale %s after reinstall with the same ID, timestamp and revision",
+    async (step) => {
+      const states = defineJobStates({
+        ...STANDARD_JOB_STATES,
+        moves: { ...STANDARD_JOB_STATES.moves, idle: ["idle", "running"] },
+      });
+      const paused = barrier(),
+        resume = barrier();
+      const wait = async () => {
+        paused.resolve();
+        await resume.promise;
+      };
+      const first = createJobRunner(
+        {
+          ...db,
+          async run(statement) {
+            if (
+              statement.sql.startsWith(
+                step === "move"
+                  ? "UPDATE clockify_job_subjects"
+                  : "INSERT INTO clockify_job_leases",
+              ) &&
+              step !== "begin"
+            )
+              await wait();
+            return db.run(statement);
+          },
+          async atomic(statements) {
+            if (step === "begin") await wait();
+            return db.atomic(statements);
+          },
+        },
+        { states, now, autoRenew: false },
+      );
+      const created = await first.store.createSubject(input);
+      if (!created.ok) throw new Error(created.reason);
+      const old = created.subject;
+      const run = vi.fn();
+      const pending =
+        step === "move"
+          ? first.store.moveSubject({
+              subjectId: "task",
+              expectedRevision: 0,
+              from: "idle",
+              to: "idle",
+              data: "stale",
+            })
+          : first.start({ subjectId: "task", kind: "run", run });
+      await Promise.race([paused.promise, pending]);
+      const { second, replacement } = await reinstall();
+      resume.resolve();
+      const result = await pending;
+      expect(result).toMatchObject(
+        step === "move"
+          ? { ok: false, reason: "conflict" }
+          : { status: "refused", reason: "installation-removed" },
+      );
+      expect(run).not.toHaveBeenCalled();
+      expect(replacement.generation).not.toBe(old.generation);
+      expect(await second.getSubject("task")).toEqual(replacement);
+      expect(await second.leaseHolder("task")).toBeUndefined();
+      expect((await second.leaseAcquire(old, "A")).ok).toBe(false);
+      expect((await second.leaseAcquire(replacement, "A")).ok).toBe(true);
+      expect((await second.leaseRenew(old, "A")).ok).toBe(false);
+      expect((await second.leaseRelease(old, "A")).ok).toBe(false);
+      expect(await second.leaseHolder(old)).toBeUndefined();
+      expect(await second.leaseHolder(replacement)).toBe("A");
+      expect(await db.run(sql("SELECT id FROM clockify_job_receipts"))).toEqual([]);
+      expect(
+        await first.store.moveSubject({
+          subjectId: "task",
+          from: "idle",
+          to: "idle",
+          expectedRevision: 0,
+          expectedGeneration: old.generation,
+        }),
+      ).toEqual({ ok: false, reason: "conflict" });
+    },
+  );
+
+  it("rejects old write and receipt owners after the replacement reuses the same owner", async () => {
+    const runner = createJobRunner(db, { now, autoRenew: false });
+    await runner.store.createSubject(input);
+    const started = await holdJob(runner, "run");
+    const { second, replacement } = await reinstall();
+    expect((await second.leaseAcquire(replacement, started.owner)).ok).toBe(true);
+    await other.run(
+      sql(
+        "UPDATE clockify_job_subjects SET running_owner=?,state='running',revision=1 WHERE id='task'",
+        [started.owner],
+      ),
+    );
+    await expect(started.ctx.writeFence()).rejects.toMatchObject({
+      reason: "installation-removed",
+    });
+    const send = vi.fn();
+    await expect(
+      started.ctx.processRow({ rowKey: "key", marker: "old", send }),
+    ).rejects.toMatchObject({ reason: "installation-removed" });
+    expect(send).not.toHaveBeenCalled();
+    expect(await started.finish()).toMatchObject({ status: "interrupted" });
+    expect(await second.leaseHolder(replacement)).toBe(started.owner);
+    expect(await second.getSubject("task")).toMatchObject({
+      generation: replacement.generation,
+      revision: 1,
+      state: "running",
+    });
+    expect(await second.getReceipt(started.receiptId)).toBeUndefined();
+    expect(await second.getRow("task", "key")).toBeUndefined();
+  });
+
+  it("retains the local slot until the refusal lookup finishes", async () => {
+    const waiting = barrier(),
+      resume = barrier();
+    const runner = createJobRunner(
+      {
+        ...db,
+        async run(statement) {
+          if (statement.sql.startsWith("SELECT l.owner FROM clockify_job_subjects")) {
+            waiting.resolve();
+            await resume.promise;
+          }
+          return db.run(statement);
+        },
+      },
+      { maxConcurrentJobs: 1, now },
+    );
+    await runner.store.createSubject(input);
+    await runner.store.leaseAcquire("task", "peer");
+    const request = { subjectId: "task", kind: "run", run: vi.fn() } as const;
+    const blocked = runner.start(request);
+    await Promise.race([waiting.promise, blocked]);
+    try {
+      expect(await runner.start({ ...request, subjectId: "different" })).toEqual({
+        status: "refused",
+        reason: "too-many-jobs",
+      });
+    } finally {
+      resume.resolve();
+    }
+    expect(await blocked).toMatchObject({ reason: "already-running" });
+    expect(await runner.start({ ...request, subjectId: "different" })).toMatchObject({
+      reason: "installation-removed",
+    });
+  });
+
+  it.each(["receipt", "release"] as const)(
+    "stops renewal and settles both shutdown calls with stalled %s persistence",
+    async (stage) => {
+      const pending = barrier(),
+        resume = barrier(),
+        finished = barrier();
+      const stall = async () => {
+        pending.resolve();
+        await resume.promise;
+      };
+      let renewals = 0;
+      const runner = createJobRunner(
+        {
+          ...db,
+          async run(query) {
+            if (query.sql.startsWith("UPDATE clockify_job_leases")) renewals++;
+            if (query.sql.startsWith("DELETE FROM clockify_job_leases")) {
+              if (stage === "release") await stall();
+              try {
+                return await db.run(query);
+              } finally {
+                finished.resolve();
+              }
+            }
+            return db.run(query);
+          },
+          async atomic(queries) {
+            if (
+              stage === "receipt" &&
+              queries.some((q) => q.sql.startsWith("UPDATE clockify_job_receipts"))
+            )
+              await stall();
+            return db.atomic(queries);
+          },
+        },
+        { now, autoRenew: true, renewIntervalMs: 5, shutdownWaitMs: 45, leaseMs: 100 },
+      );
+      await runner.store.createSubject(input);
+      const start = await runner.start({ subjectId: "task", kind: "run", run: () => "result" });
+      if (start.status !== "started") throw new Error(start.reason);
+      await Promise.race([pending.promise, start.completion]);
+      let alarm: ReturnType<typeof setTimeout> | undefined;
+      try {
+        const stop = runner.shutdown();
+        expect(runner.shutdown()).toBe(stop);
+        await Promise.race([
+          stop,
+          new Promise((_, reject) => {
+            alarm = setTimeout(() => reject(Error("Shutdown exceeded its hard deadline")), 500);
+          }),
+        ]);
+        expect(runner.lifecycle).toBe("stopped");
+        expect(runner.shutdown()).toBe(stop);
+        expect(await start.completion).toMatchObject({
+          status: stage === "receipt" ? "interrupted" : "succeeded",
+        });
+        const count = renewals;
+        await new Promise((resolve) => setTimeout(resolve, 25));
+        expect(renewals).toBe(count);
+        time += 100;
+        const peer = createJobStore(other, { now });
+        expect(await peer.repairInterrupted()).toBe(stage === "receipt" ? 1 : 0);
+        expect(await peer.getReceipt(start.receiptId)).toMatchObject({
+          status: stage === "receipt" ? "interrupted" : "succeeded",
+        });
+      } finally {
+        clearTimeout(alarm);
+        resume.resolve();
+        await finished.promise;
+      }
+    },
+  );
+
+  it("recovers a late write after an empty marker search and preserves the original settlement clock", async () => {
+    const first = createJobRunner(db, { now, autoRenew: false, leaseMs: 10 });
+    const next = createJobRunner(other, { now, autoRenew: false, leaseMs: 10 });
+    await first.store.createSubject(input);
+    const sent = barrier(),
+      land = barrier();
+    let landed = false;
+    const send = vi.fn(async () => {
+      sent.resolve();
+      await land.promise;
+      landed = true;
+      return { status: "created", targetId: "late" } as const;
+    });
+    const item = { rowKey: "a", marker: "original", send };
+    const start = await first.start({
+      ...input,
+      subjectId: "task",
+      run: ({ processRow }) => processRow(item),
+    });
+    if (start.status !== "started") throw new Error(start.reason);
+    const readBack = vi.fn(() =>
+      landed
+        ? ({ status: "found", value: { id: "late" } } as const)
+        : ({ status: "absent" } as const),
+    );
+    const retry = () =>
+      next.executeOnce({
+        subjectId: "task",
+        kind: "run",
+        run: ({ processRow }) => processRow({ ...item, marker: "new", settlementMs: 20, readBack }),
+      });
+    try {
+      await Promise.race([sent.promise, start.completion]);
+      time += 10;
+      expect(await retry()).toMatchObject({
+        result: { status: "possibly-committed", updatedAt: 1000 },
+      });
+      expect(readBack).not.toHaveBeenCalled();
+      time += 10;
+      expect(await retry()).toMatchObject({
+        result: { status: "possibly-committed", reason: "absent", updatedAt: 1000 },
+      });
+      expect(readBack).toHaveBeenCalledWith(
+        "original",
+        expect.objectContaining({ updatedAt: 1000, rowKey: "a", status: "possibly-committed" }),
+      );
+    } finally {
+      land.resolve();
+      await start.completion;
+    }
+    expect(await start.completion).toMatchObject({ status: "interrupted", reason: "lost-lease" });
+    for (let n = 0; n < 2; n++)
+      expect(await retry()).toMatchObject({
+        result: { status: "created", targetId: "late", marker: "original" },
+      });
+    expect(readBack).toHaveBeenCalledTimes(2);
+    expect(send).toHaveBeenCalledOnce();
+  });
+
+  it("bounds active and queued row operations and shares queued duplicate calls", async () => {
+    const runner = createJobRunner(db, {
+      now,
+      maxConcurrentRows: 2,
+      maxQueuedRows: 3,
+      autoRenew: false,
+    });
+    await runner.store.createSubject(input);
+    const reached = barrier(),
+      resume = barrier();
+    let active = 0,
+      peak = 0;
+    const send = vi.fn(async (marker: string) => {
+      peak = Math.max(peak, ++active);
+      if (active === 2) reached.resolve();
+      await resume.promise;
+      active--;
+      return { status: "created" as const, targetId: marker };
+    });
+    const start = await runner.start({
+      subjectId: "task",
+      kind: "run",
+      async run({ processRow }) {
+        const submit = (rowKey: string) => processRow({ rowKey, marker: rowKey, send });
+        const rows = ["1", "2", "3", "4", "5"].map(submit);
+        const duplicate = submit("4");
+        const overflow = submit("6").catch((error: Error) => error.message);
+        return {
+          shared: duplicate === rows[3],
+          values: await Promise.all(rows),
+          overflow: await overflow,
+        };
+      },
+    });
+    if (start.status !== "started") throw new Error(start.reason);
+    try {
+      await Promise.race([reached.promise, start.completion]);
+      expect(send).toHaveBeenCalledTimes(2);
+    } finally {
+      resume.resolve();
+    }
+    expect(await start.completion).toMatchObject({
+      status: "succeeded",
+      result: { shared: true, overflow: "The job row queue is full." },
+    });
+    expect(peak).toBe(2);
+    expect(send).toHaveBeenCalledTimes(5);
+    expect(await runner.store.getRow("task", "6")).toBeUndefined();
   });
 
   it("creates only one open subject and reads the same data from a second connection", async () => {
@@ -299,11 +695,31 @@ describe.each([
   });
 
   it("allows only a declared move with the exact revision and owner", async () => {
-    const states = defineJobStates({ ...STANDARD_JOB_STATES, oneOpenPerWorkspace: ["run"] });
+    const states = defineJobStates({
+      ...STANDARD_JOB_STATES,
+      oneOpenPerWorkspace: ["run"],
+      states: [...STANDARD_JOB_STATES.states, "ready"],
+      open: [...STANDARD_JOB_STATES.open, "ready"],
+      moves: {
+        ...STANDARD_JOB_STATES.moves,
+        idle: ["running", "ready"],
+        ready: ["succeeded"],
+        succeeded: ["running", "ready"],
+      },
+    });
     const first = createJobStore(db, { states, now });
     const second = createJobStore(other, { states, now });
     await first.createSubject(input);
-    const move = { subjectId: input.id, from: "idle", to: "running", expectedRevision: 0 } as const;
+    const move = { subjectId: input.id, from: "idle", to: "ready", expectedRevision: 0 } as const;
+    expect(
+      await createJobStore<JobStateTableSpec>(db, { states, now }).moveSubject({
+        ...move,
+        to: "running",
+      }),
+    ).toEqual({
+      ok: false,
+      reason: "invalid-transition",
+    });
     expect(await second.moveSubject({ ...move, expectedOwner: "wrong" })).toMatchObject({
       ok: false,
       reason: "conflict",
@@ -323,13 +739,13 @@ describe.each([
     const data = { writer: attempts[0].ok ? 1 : 2 };
     expect(await second.getSubject(input.id)).toMatchObject({
       revision: 1,
-      state: "running",
+      state: "ready",
       data,
       updatedAt: time,
     });
     const finish = {
       subjectId: input.id,
-      from: "running",
+      from: "ready",
       to: "succeeded",
       expectedRevision: 1,
     } as const;
@@ -364,14 +780,8 @@ describe.each([
     expect(await second.leaseRenew("task", "b")).toEqual({ ok: false, reason: "lost-lease" });
     time += 10;
     expect(await first.leaseHolder("task")).toBeUndefined();
-    expect(await second.leaseAcquire("task", "b")).toEqual({
-      ok: false,
-      reason: "already-running",
-    });
-    time++;
-    expect(await first.leaseRenew("task", "a", 10)).toEqual({ ok: true });
-    expect(await second.leaseHolder("task")).toBe("a");
-    time += 11;
+    expect(await first.leaseRenew("task", "a", 10)).toEqual({ ok: false, reason: "lost-lease" });
+    expect(await first.leaseRelease("task", "a")).toEqual({ ok: false, reason: "lost-lease" });
     expect(await second.leaseAcquire("task", "b")).toEqual({ ok: true });
     expect((await first.leaseRenew("task", "a")).ok).toBe(false);
     expect((await first.leaseRelease("task", "a")).ok).toBe(false);
@@ -477,7 +887,7 @@ describe.each([
         status: "running",
         runningOwner: run.owner,
       });
-      time += 10;
+      time += 9;
       expect(await second.repairInterrupted()).toBe(0);
       time++;
       if (path === "startup") {
@@ -558,7 +968,10 @@ describe.each([
       expect(await resume()).toMatchObject({ status: "succeeded", result: expected });
       expect(await resume()).toMatchObject({ status: "succeeded", result: expected });
       expect(readBack).toHaveBeenCalledTimes(1);
-      expect(readBack).toHaveBeenCalledWith("original");
+      expect(readBack).toHaveBeenCalledWith(
+        "original",
+        expect.objectContaining({ marker: "original", updatedAt: 1000 }),
+      );
       expect(send).toHaveBeenCalledTimes(1);
     } finally {
       reply.resolve();
@@ -591,7 +1004,7 @@ describe.each([
     time += 60;
     const draining = runner.shutdown();
     expect(runner.lifecycle).toBe("draining");
-    await runner.shutdown();
+    expect(runner.shutdown()).toBe(draining);
     expect(runner.lifecycle).toBe("draining");
     expect(await runner.start(next)).toEqual({ status: "refused", reason: "shutting-down" });
     run.mockClear();
@@ -683,28 +1096,35 @@ describe.each([
       .fn()
       .mockRejectedValueOnce(new Error("read failed"))
       .mockResolvedValueOnce({ status: "unreadable", reason: "blocked", error: new Error() })
-      .mockResolvedValueOnce({ status: "absent" });
+      .mockResolvedValueOnce({ status: "absent" })
+      .mockResolvedValueOnce({ status: "absent", confirmed: true });
     const start = () =>
       runner.executeOnce({
         subjectId: "task",
         kind: "run",
         run: ({ processRow }) => processRow({ rowKey: "r", marker: "m", send, readBack: search }),
       });
-    for (const status of ["possibly-committed", "possibly-committed", "refused", "refused"]) {
+    for (const status of [
+      "possibly-committed",
+      "possibly-committed",
+      "possibly-committed",
+      "refused",
+      "refused",
+    ]) {
       expect(await start()).toMatchObject({ status: "succeeded", result: { status } });
       expect(await runner.store.getRow("task", "r")).toMatchObject({ status });
     }
     expect(send).toHaveBeenCalledTimes(1);
-    expect(search).toHaveBeenCalledTimes(3);
+    expect(search).toHaveBeenCalledTimes(4);
   });
 
-  it("interrupts even a lapsed lease on shutdown if the owner still matches", async () => {
+  it("leaves an expired lease for repair instead of letting the former owner interrupt", async () => {
     const runner = createJobRunner(db, { now, autoRenew: false, leaseMs: 1, shutdownWaitMs: 0 });
     await runner.store.createSubject(input);
     const started = await holdJob(runner, "run");
     time += 2;
     await runner.shutdown();
-    expect(await runner.repairInterrupted()).toBe(0);
+    expect(await runner.repairInterrupted()).toBe(1);
     expect(await runner.store.getReceipt(started.receiptId)).toMatchObject({
       status: "interrupted",
     });
@@ -805,7 +1225,7 @@ describe.each([
     expect(await peer.repairInterrupted()).toBe(0);
   });
 
-  it("uses the running receipt kind for a multi-step workflow and keeps read repair optional", async () => {
+  it("always repairs a multi-step workflow by the running receipt kind on read", async () => {
     const states = defineJobStates({
       states: ["ready", "fetching", "review", "saving", "done", "retry"],
       initial: "ready",
@@ -833,7 +1253,6 @@ describe.each([
           succeeded: "done",
           failed: "retry",
           interrupted: "retry",
-          busyStaleRepair: false,
         },
       },
     });
@@ -852,12 +1271,12 @@ describe.each([
     });
     const started = await holdJob(runner, "save");
     time += 11;
-    expect(await peer.store.getSubject("task")).toMatchObject({ state: "saving", revision: 3 });
+    expect(await peer.store.getSubject("task")).toMatchObject({ state: "retry", revision: 4 });
     expect(await peer.store.getReceipt(started.receiptId)).toMatchObject({
       kind: "save",
-      status: "running",
+      status: "interrupted",
     });
-    expect(await peer.repairInterrupted()).toBe(1);
+    expect(await peer.repairInterrupted()).toBe(0);
     expect(await peer.store.getSubject("task")).toMatchObject({ state: "retry", revision: 4 });
     expect(await peer.executeOnce(save)).toMatchObject({ status: "succeeded" });
     await started.finish();
@@ -1020,7 +1439,7 @@ describe.each([
           return result;
         },
       },
-      { now, shutdownWaitMs: 0, autoRenew: false },
+      { now, shutdownWaitMs: 250, autoRenew: false },
     );
     await runner.store.createSubject(input);
     const run = vi.fn();
@@ -1212,8 +1631,8 @@ describe.each([
         await db.run(
           sql(
             `INSERT INTO clockify_job_rows
-        (subject_id, row_key, workspace_id, addon_id, marker, status, attempt, owner, updated_at)
-        VALUES ('task','one','ws','addon','source','pending','sent',?,?)`,
+        (subject_id, row_key, workspace_id, addon_id, marker, status, attempt, owner, updated_at,generation)
+        SELECT id,'one','ws','addon','source','pending','sent',?,?,generation FROM clockify_job_subjects WHERE id='task'`,
             [owner, time],
           ),
         );
@@ -1226,7 +1645,7 @@ describe.each([
       owner: "replacement",
     });
     expect(send).not.toHaveBeenCalled();
-    expect(search).toHaveBeenCalledWith("source");
+    expect(search).toHaveBeenCalledWith("source", expect.objectContaining({ marker: "source" }));
   });
 
   it.each(["missing", "pending"])(
@@ -1292,8 +1711,8 @@ describe.each([
     await db.run(
       sql(
         `INSERT INTO clockify_job_rows
-      (subject_id,row_key,workspace_id,addon_id,marker,status,updated_at)
-      VALUES ('task','one','ws','addon','original','pending',?)`,
+      (subject_id,row_key,workspace_id,addon_id,marker,status,updated_at,generation)
+      SELECT id,'one','ws','addon','original','pending',?,generation FROM clockify_job_subjects WHERE id='task'`,
         [time],
       ),
     );
@@ -1354,7 +1773,7 @@ describe.each([
     },
   );
 
-  it("loses the repair race if a lapsed owner renews first", async () => {
+  it("refuses renewal by an expired owner during a repair race", async () => {
     const first = createJobRunner(db, { now, autoRenew: false, leaseMs: 10 });
     await first.store.createSubject(input);
     const started = await holdJob(first, "run");
@@ -1364,17 +1783,20 @@ describe.each([
         ...other,
         async run(statement) {
           if (statement.sql.startsWith("INSERT INTO clockify_job_leases"))
-            await first.store.leaseRenew("task", started.owner);
+            expect(await first.store.leaseRenew("task", started.owner)).toMatchObject({
+              ok: false,
+              reason: "lost-lease",
+            });
           return other.run(statement);
         },
       },
       { now },
     );
-    expect(await second.repairInterrupted()).toBe(0);
-    expect(await second.getReceipt(started.receiptId)).toMatchObject({ status: "running" });
-    expect(await second.leaseHolder("task")).toBe(started.owner);
+    expect(await second.repairInterrupted()).toBe(1);
+    expect(await second.getReceipt(started.receiptId)).toMatchObject({ status: "interrupted" });
+    expect(await second.leaseHolder("task")).toBeUndefined();
     await started.finish();
-    expect(await second.getReceipt(started.receiptId)).toMatchObject({ status: "succeeded" });
+    expect(await second.getReceipt(started.receiptId)).toMatchObject({ status: "interrupted" });
   });
 
   it("propagates an unrelated SQL error while leaving the revision unchanged", async () => {
@@ -1387,11 +1809,17 @@ describe.each([
           return db.run(statement);
         },
       },
-      { now },
+      {
+        now,
+        states: {
+          ...STANDARD_JOB_STATES,
+          moves: { ...STANDARD_JOB_STATES.moves, idle: ["idle", "running"] },
+        },
+      },
     );
     await store.createSubject(input);
     await expect(
-      store.moveSubject({ subjectId: "task", expectedRevision: 0, from: "idle", to: "running" }),
+      store.moveSubject({ subjectId: "task", expectedRevision: 0, from: "idle", to: "idle" }),
     ).rejects.toThrow("transaction failed");
     expect(await store.getSubject("task")).toMatchObject({ revision: 0, state: "idle" });
   });
@@ -1453,15 +1881,22 @@ describe.each([
       ),
     );
     expect(await started.finish()).toMatchObject({ status: "interrupted", reason: "lost-lease" });
-    expect(await peer.getReceipt(started.receiptId)).toMatchObject({ status: "running" });
+    const newer = await peer.getSubject(input.id);
+    expect(await peer.repairInterrupted()).toBe(1);
     expect(await peer.leaseHolder(input.id)).toBe("other");
+    expect(await peer.getReceipt(started.receiptId)).toMatchObject({
+      status: "interrupted",
+      finishedAt: time,
+    });
+    expect(await peer.getSubject(input.id)).toEqual(newer);
+    expect(await peer.repairInterrupted()).toBe(0);
   });
 
   it("uses the configured interruption message on shutdown and on read repair", async () => {
     const options = {
       now,
       autoRenew: false,
-      shutdownWaitMs: 0,
+      shutdownWaitMs: 250,
       leaseMs: 10,
       interruptedJobMessage: "Stopped during the import.",
     };

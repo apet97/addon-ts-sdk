@@ -1,83 +1,99 @@
-import type { JobLeases } from "./leases";
+import type { JobLeases, SubjectRef } from "./leases";
 
 export type JobLifecycle = "accepting" | "draining" | "stopped";
 
 type Slot =
-  | { status: "starting"; owner: string }
-  | { status: "running"; interrupt(): void; completion: Promise<unknown> };
+  | { status: "starting"; cancel(): Promise<void> }
+  | { status: "running"; interrupt(): void; force(): void; completion: Promise<unknown> };
 
-export function jobLifecycle(
-  maxJobs: number,
-  waitMs: number,
-  cancelStart: (id: string, owner: string) => Promise<void>,
-) {
+type Lifecycle =
+  | { status: "accepting" }
+  | { status: "draining"; done: Promise<void>; finish(): void }
+  | { status: "stopped"; done: Promise<void> };
+
+const MAX_FINALIZATION_MS = 1_000;
+
+export function jobLifecycle(maxJobs: number, waitMs: number) {
   const slots = new Map<string, Slot>();
-  let lifecycle: JobLifecycle = "accepting";
-  let drained: () => void = () => {};
+  let lifecycle: Lifecycle = { status: "accepting" };
 
-  function reserve(id: string, owner: string) {
-    if (lifecycle !== "accepting") return "shutting-down";
+  function reserve(id: string, cancel: () => Promise<void>) {
+    if (lifecycle.status !== "accepting") return "shutting-down";
     if (slots.has(id)) return "already-running";
     if (slots.size >= maxJobs) return "too-many-jobs";
-    slots.set(id, { status: "starting", owner });
+    slots.set(id, { status: "starting", cancel });
     return "reserved";
   }
 
   function release(id: string) {
     slots.delete(id);
-    if (!slots.size) drained();
+    if (!slots.size && lifecycle.status === "draining") lifecycle.finish();
   }
 
-  async function shutdown() {
-    if (lifecycle !== "accepting") return;
-    lifecycle = "draining";
-    try {
-      if (slots.size && waitMs) {
-        await new Promise<void>((resolve) => {
-          const timer = setTimeout(resolve, waitMs);
-          drained = () => {
-            clearTimeout(timer);
-            resolve();
-          };
-        });
-      }
-      const remaining = [];
-      for (const [id, slot] of slots) {
-        if (slot.status === "running") {
+  function shutdown() {
+    if (lifecycle.status !== "accepting") return lifecycle.done;
+    let resolve!: () => void;
+    const done = new Promise<void>((complete) => {
+      resolve = complete;
+    });
+    let grace: ReturnType<typeof setTimeout> | undefined;
+    const deadline = setTimeout(() => {
+      for (const slot of slots.values()) if (slot.status === "running") slot.force();
+      finish();
+    }, waitMs);
+    function finish() {
+      if (lifecycle.status !== "draining") return;
+      clearTimeout(deadline);
+      clearTimeout(grace);
+      slots.clear();
+      lifecycle = { status: "stopped", done };
+      resolve();
+    }
+    function interrupt() {
+      const pending = [];
+      for (const slot of slots.values()) {
+        if (slot.status === "starting") pending.push(slot.cancel());
+        else {
           slot.interrupt();
-          remaining.push(slot.completion);
-        } else {
-          remaining.push(cancelStart(id, slot.owner));
+          pending.push(slot.completion);
         }
       }
-      await Promise.allSettled(remaining);
-    } finally {
-      slots.clear();
-      lifecycle = "stopped";
+      void Promise.allSettled(pending).then(finish);
     }
+    lifecycle = { status: "draining", done, finish };
+    const graceMs = waitMs - Math.min(MAX_FINALIZATION_MS, Math.ceil(waitMs / 3));
+    if (!slots.size) finish();
+    else if (graceMs) grace = setTimeout(interrupt, graceMs);
+    else interrupt();
+    return done;
   }
 
   return {
     get state(): JobLifecycle {
-      return lifecycle;
+      return lifecycle.status;
     },
-    accepting: () => lifecycle === "accepting",
+    accepting: () => lifecycle.status === "accepting",
     reserve,
     release,
     shutdown,
-    running(id: string, interrupt: () => void, completion: Promise<unknown>) {
-      slots.set(id, { status: "running", interrupt, completion });
+    running(id: string, slot: Extract<Slot, { status: "running" }>) {
+      slots.set(id, slot);
     },
   };
 }
 
-export function renewLease(store: JobLeases, subjectId: string, owner: string, intervalMs: number) {
+export function renewLease(
+  store: JobLeases,
+  subject: SubjectRef,
+  owner: string,
+  intervalMs: number,
+) {
   let phase: "waiting" | "renewing" = "waiting";
   const timer = setInterval(() => {
     if (phase === "renewing") return;
     phase = "renewing";
     void store
-      .leaseRenew(subjectId, owner)
+      .leaseRenew(subject, owner)
       .then((result) => {
         if (!result.ok) clearInterval(timer);
       })

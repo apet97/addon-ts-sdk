@@ -155,6 +155,45 @@ describe("Node runtime", { timeout: 20000 }, () => {
     expect(process.listeners(signal)).toEqual(previous);
   });
 
+  it("closes active HTTP connections at the shared shutdown deadline", async () => {
+    const entered = latch(),
+      resume = latch();
+    const app = await serve(defineAddon(definition), {
+      env: local,
+      jobOptions: { shutdownWaitMs: 40 },
+    });
+    const force = vi.spyOn(app.server, "closeAllConnections");
+    app.addon.registerHandler("/pending", "GET", async () => {
+      entered.release();
+      await resume.ready;
+      return { status: 200 };
+    });
+    const pending = fetch(app.url + "/pending").then(
+      () => "returned",
+      () => "closed",
+    );
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      await Promise.race([entered.ready, pending]);
+      const close = app.close();
+      expect(app.close()).toBe(close);
+      await Promise.race([
+        close,
+        new Promise((_, reject) => {
+          timer = setTimeout(() => reject(Error("HTTP drain stalled")), 500);
+        }),
+      ]);
+      expect(force).toHaveBeenCalledOnce();
+      expect(app.server.listening).toBe(false);
+      expect(await pending).toBe("closed");
+      expect(app.addon.jobs.accepting).toBe(false);
+    } finally {
+      clearTimeout(timer);
+      resume.release();
+      await app.close();
+    }
+  });
+
   it("repairs a stale receipt before the replacement server becomes ready", async () => {
     const db = createSqliteDatabase(":memory:");
     const resume = latch(),

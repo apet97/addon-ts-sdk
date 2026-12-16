@@ -1,11 +1,13 @@
 import type { JobContext } from "./runner";
-import { defineJobStates, STANDARD_JOB_STATES } from "./states";
+import { defineJobStates, STANDARD_JOB_STATES, type JobConcurrency } from "./states";
 
-type PresetStates = typeof STANDARD_JOB_STATES & { readonly oneOpenPerWorkspace: boolean };
+type PresetStates = typeof STANDARD_JOB_STATES & {
+  readonly oneOpenPerWorkspace: boolean | { readonly job: string };
+};
 
 export interface JobSpec<R, Uses extends readonly string[] = readonly string[]> {
   readonly id: string;
-  readonly concurrency?: "one-per-workspace" | "parallel";
+  readonly concurrency?: JobConcurrency;
   readonly uses?: Uses;
   readonly run: (context: JobContext<PresetStates>) => R | Promise<R>;
 }
@@ -16,7 +18,8 @@ export function job<R, const Uses extends readonly string[] = readonly []>(spec:
   const concurrency = spec.concurrency ?? "parallel";
   const states: PresetStates = defineJobStates({
     ...STANDARD_JOB_STATES,
-    oneOpenPerWorkspace: concurrency === "one-per-workspace",
+    oneOpenPerWorkspace:
+      concurrency === "one-per-job" ? { job: spec.id } : concurrency === "one-per-workspace",
   });
   return Object.freeze({
     id: spec.id,

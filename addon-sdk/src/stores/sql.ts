@@ -14,7 +14,7 @@ export interface SqlStatement {
 export interface SqlMigration {
   readonly version: number;
   readonly description?: string;
-  readonly statements: readonly (string | SqlStatement)[];
+  readonly statements: readonly (string | SqlStatement | Readonly<Record<SqlDialect, string>>)[];
 }
 
 export interface MigrateOptions {
@@ -103,7 +103,7 @@ function validateMigrations(
   dialect: SqlDialect,
   namespace: string,
   migrations: readonly SqlMigration[],
-): SqlMigration[] {
+) {
   if (typeof namespace !== "string" || !namespace.trim()) {
     throw new Error("Migration namespace must not be empty.");
   }
@@ -119,15 +119,16 @@ function validateMigrations(
     if (!entry.statements.length) {
       throw new Error(`Migration ${entry.version} for ${namespace} must define statements.`);
     }
-    for (const statement of entry.statements) {
-      singleStatement(typeof statement === "string" ? statement : statement.sql, dialect);
-    }
   }
-  return sorted;
-}
-
-function toStatements(items: readonly (string | SqlStatement)[]): SqlStatement[] {
-  return items.map((item) => (typeof item === "string" ? sql(item) : item));
+  return sorted.map(({ version, statements }) => ({
+    version,
+    statements: statements.map((item) => {
+      const statement =
+        typeof item === "string" ? sql(item) : "sql" in item ? item : sql(item[dialect]);
+      singleStatement(statement.sql, dialect);
+      return statement;
+    }),
+  }));
 }
 
 export async function migrate(
@@ -151,7 +152,7 @@ export async function migrate(
     for (const migration of migrations) {
       if (applied.has(migration.version)) continue;
       const statements = [
-        ...toStatements(migration.statements),
+        ...migration.statements,
         sql(
           "INSERT INTO clockify_migrations (namespace, version, applied_at) VALUES (?, ?, ?) ON CONFLICT (namespace, version) DO NOTHING",
           [options.namespace, migration.version, now()],

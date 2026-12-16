@@ -6,53 +6,90 @@ import { readSubject, subjectFrom, type Storage } from "./subjects";
 
 type RepairStore<T extends JobStateTableSpec> = Storage<T> & JobLeases;
 const REPAIR_PAGE_SIZE = 128;
-const stale = `r.subject_id = s.id AND r.owner = s.running_owner AND r.status = 'running'
-  AND NOT EXISTS (SELECT 1 FROM clockify_job_leases l WHERE l.subject_id = s.id AND l.expires_at >= ?)`;
-const candidate = "s.*, r.id AS receipt_id, r.kind AS running_kind";
+const stale = `r.subject_id = s.id AND r.generation = s.generation AND r.status = 'running'
+  AND NOT EXISTS (SELECT 1 FROM clockify_job_leases l WHERE l.subject_id = s.id AND l.generation = s.generation AND l.owner = r.owner AND l.expires_at > ?)`;
+const candidate = "s.*, r.id AS receipt_id, r.kind AS running_kind, r.owner AS receipt_owner";
 
 async function repair<T extends JobStateTableSpec>(
   store: RepairStore<T>,
   row: SqlRow,
-  source: "start" | "read",
 ): Promise<boolean> {
   const kind = sqlText(row.running_kind, "running_kind") as Kind<T>;
   if (!Object.hasOwn(store.states.kinds, kind)) return false;
   const rule = store.states.kinds[kind];
-  if (source === "read" && rule.busyStaleRepair === false) return false;
   const subject = subjectFrom(row, store.states);
-  if (subject.status !== "running" || subject.state !== rule.running) return false;
+  const receiptId = sqlText(row.receipt_id, "receipt_id");
+  const previous = sqlText(row.receipt_owner, "receipt_owner");
+  if (subject.status !== "running" || subject.runningOwner !== previous) {
+    const time = store.now();
+    const rows = await store.db.run(
+      sql(
+        `UPDATE clockify_job_receipts SET status = 'interrupted', error = ?, finished_at = ?
+       WHERE id = ? AND subject_id = ? AND generation = ? AND owner = ? AND status = 'running'
+       AND EXISTS (SELECT 1 FROM clockify_job_subjects WHERE id = ? AND generation = ? AND revision = ?
+         AND (running_owner IS NULL OR running_owner <> ?))
+       AND NOT EXISTS (SELECT 1 FROM clockify_job_leases WHERE subject_id = ? AND generation = ? AND owner = ? AND expires_at > ?)
+       RETURNING id`,
+        [
+          store.interruptedJobMessage,
+          time,
+          receiptId,
+          subject.id,
+          subject.generation,
+          previous,
+          subject.id,
+          subject.generation,
+          subject.revision,
+          previous,
+          subject.id,
+          subject.generation,
+          previous,
+          time,
+        ],
+      ),
+    );
+    return rows.length > 0;
+  }
+  if (subject.state !== rule.running) return false;
   const owner = crypto.randomUUID();
-  if (!(await store.leaseAcquire(subject.id, owner)).ok) return false;
+  if (!(await store.leaseAcquire(subject, owner)).ok) return false;
   try {
     const run = {
       subject,
       kind,
       owner: subject.runningOwner,
-      receiptId: sqlText(row.receipt_id, "receipt_id"),
+      receiptId,
     };
     return await finishRun(store, run, interruption(store), owner);
   } finally {
-    await store.leaseRelease(subject.id, owner);
+    await store.leaseRelease(subject, owner);
   }
 }
 
 export async function loadSubject<T extends JobStateTableSpec>(
   store: RepairStore<T>,
   id: string,
-  source: "start" | "read",
+  generation?: string,
+  receiptId?: string,
 ) {
   const row = await firstRow(
     store.db,
     sql(
       `SELECT ${candidate} FROM clockify_job_subjects s
-     LEFT JOIN clockify_job_receipts r ON ${stale} WHERE s.id = ?`,
-      [store.now(), id],
+     LEFT JOIN clockify_job_receipts r ON ${stale}${receiptId === undefined ? " AND r.owner = s.running_owner" : " AND r.id = ?"}
+     WHERE s.id = ?${generation === undefined ? "" : " AND s.generation = ?"}`,
+      [
+        store.now(),
+        ...(receiptId === undefined ? [] : [receiptId]),
+        id,
+        ...(generation === undefined ? [] : [generation]),
+      ],
     ),
   );
   if (!row) return undefined;
   if (row.receipt_id === null) return subjectFrom(row, store.states);
-  await repair(store, row, source);
-  return readSubject(store, id);
+  await repair(store, row);
+  return readSubject(store, id, sqlText(row.generation, "generation"));
 }
 
 export async function repairInterrupted<T extends JobStateTableSpec>(store: RepairStore<T>) {
@@ -73,7 +110,7 @@ export async function repairInterrupted<T extends JobStateTableSpec>(store: Repa
     );
     for (const row of rows) {
       cursor = sqlText(row.receipt_id, "receipt_id");
-      if (await repair(store, row, "start")) repaired++;
+      if (await repair(store, row)) repaired++;
     }
     if (rows.length < REPAIR_PAGE_SIZE) break;
   }

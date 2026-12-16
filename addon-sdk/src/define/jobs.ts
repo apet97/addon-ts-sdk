@@ -1,5 +1,7 @@
 import {
-  createJobRunner,
+  type JobConcurrency,
+  type SubjectRef,
+  type JobStore,
   migrateJobs,
   type JobContext,
   type JobRunner,
@@ -8,7 +10,9 @@ import {
   type JobStateTableSpec,
   type JobSubject,
 } from "../jobs";
-import { sql, type SqlDatabase } from "../stores/sql";
+import { runnerLifecycle, runnerWithLifecycle } from "../jobs/runner";
+import { loadSubject } from "../jobs/repair";
+import { sql, sqlText, type SqlDatabase } from "../stores/sql";
 import { AddonDefinitionError } from "./common";
 import { storedKind, type Machine } from "./job-machines";
 import type { HandlerContext } from "./handlers";
@@ -25,7 +29,7 @@ export type AddonJobContext<U extends Uses = never, S = Values> = JobContext<Job
 interface JobOptions<U extends Uses, S> extends OperationList<U> {
   readonly id?: string;
   readonly kind?: string;
-  readonly concurrency?: "one-per-workspace" | "parallel";
+  readonly concurrency?: JobConcurrency;
   run(ctx: AddonJobContext<U, S>): unknown;
 }
 
@@ -38,6 +42,7 @@ export interface StartOptions {
   readonly data?: unknown;
   readonly kind?: string;
   readonly expectedRevision?: number;
+  readonly expectedGeneration?: string;
   /** Supply the implementation at admission when using a bare state table. */
   run?(ctx: AddonJobContext): unknown;
 }
@@ -71,6 +76,7 @@ export async function startRunners(
   machines: readonly Machine[],
   options?: JobOptionsOverride,
 ) {
+  const local = runnerLifecycle(options);
   const runners = new Map<JobStateTableSpec, JobRunner<JobStateTableSpec>>();
   const byKind = new Map<string, { machine: Machine; kind: string }>();
   if (machines.length) {
@@ -79,16 +85,29 @@ export async function startRunners(
     for (const machine of machines) {
       const { table, name, kinds } = machine;
       for (const kind of kinds) byKind.set(storedKind(name, kind), { machine, kind });
-      if (runners.has(table)) continue;
-      const runner = createJobRunner(db, { ...options, states: table });
+      const runner = runnerWithLifecycle(db, { ...options, states: table }, local);
       runners.set(table, runner);
     }
   }
 
   async function repairInterrupted() {
-    for (const runner of runners.values()) {
-      await runner.repairInterrupted();
+    if (!db) return;
+    for (const key of byKind.keys()) {
+      await db.run(
+        sql(
+          `DELETE FROM clockify_job_subjects
+         WHERE kind = ? AND creation = 'legacy' AND revision = 0 AND running_owner IS NULL
+           AND NOT EXISTS (SELECT 1 FROM clockify_job_leases l WHERE l.subject_id = clockify_job_subjects.id
+              AND l.generation = clockify_job_subjects.generation AND l.expires_at > ?)
+           AND NOT EXISTS (SELECT 1 FROM clockify_job_receipts r WHERE r.subject_id = clockify_job_subjects.id
+              AND r.generation = clockify_job_subjects.generation)
+           AND NOT EXISTS (SELECT 1 FROM clockify_job_rows r WHERE r.subject_id = clockify_job_subjects.id
+              AND r.generation = clockify_job_subjects.generation)`,
+          [key, (options?.now ?? Date.now)()],
+        ),
+      );
     }
+    for (const runner of runners.values()) await runner.repairInterrupted();
   }
 
   function forInstallation(
@@ -100,16 +119,20 @@ export async function startRunners(
     async function lookup(subjectId: string) {
       if (!db || !runners.size) return;
       const id = scoped(subjectId);
-      const [row] = await db.run(
-        sql(
-          "SELECT kind FROM clockify_job_subjects WHERE id = ? AND workspace_id = ? AND addon_id = ?",
-          [id, workspaceId, addonId],
-        ),
-      );
-      const found = row && byKind.get(String(row.kind));
-      if (!found) return;
-      const subject = await runners.get(found.machine.table)?.store.getSubject(id);
-      if (!subject || subject.kind !== row.kind) return;
+      const row = (
+        await db.run(
+          sql(
+            "SELECT kind, generation FROM clockify_job_subjects WHERE id = ? AND workspace_id = ? AND addon_id = ?",
+            [id, workspaceId, addonId],
+          ),
+        )
+      ).at(0);
+      if (!row) return;
+      const found = byKind.get(sqlText(row.kind, "kind"));
+      if (!found) return null;
+      const store = runners.get(found.machine.table)!.store;
+      const subject = await loadSubject(store, id, sqlText(row.generation, "generation"));
+      if (!subject || subject.kind !== row.kind) return null;
       return {
         machine: found.machine,
         subject: { ...subject, id: subjectId, kind: found.kind },
@@ -131,48 +154,35 @@ export async function startRunners(
         const key = storedKind(name, kind);
         if (runner.lifecycle !== "accepting")
           return { status: "refused", subjectId, reason: "shutting-down" };
-        const id = scoped(subjectId);
-        const made = await runner.store.createSubject({
-          id,
-          workspaceId,
-          addonId,
-          kind: key,
-          data,
-        });
-        if (!made.ok && made.reason !== "subject-exists") {
-          const reason = made.reason === "invalid-transition" ? "invalid-state" : made.reason;
-          return { status: "refused", subjectId, reason };
-        }
-        const existing = made.ok ? { machine, subject: made.subject } : await lookup(subjectId);
-        if (existing?.machine !== machine)
+        const existing = input.subjectId === undefined ? undefined : await lookup(subjectId);
+        if (
+          existing === null ||
+          (existing && existing.machine !== machine) ||
+          (input.expectedGeneration !== undefined &&
+            input.expectedGeneration !== existing?.subject.generation)
+        )
           return { status: "refused", subjectId, reason: "conflict" };
         const started = await runner.start({
-          subjectId: id,
+          subjectId: scoped(subjectId),
           kind: key,
-          expectedRevision,
-          run: async (context) =>
-            run({
-              ...context,
+          expectedRevision: expectedRevision ?? existing?.subject.revision,
+          expectedGeneration: existing?.subject.generation,
+          create: existing ? undefined : { workspaceId, addonId, data },
+          run: async (context) => {
+            const visible = publicJobContext(context, machine, subjectId, scoped);
+            return run({
+              ...visible,
               ...(await bind(machine.spec, context.writeFence)),
               workspaceId,
               addonId,
               subjectId,
               kind,
-              data: existing.subject.data,
+              data: context.subject.data,
               jobs,
-            }),
+            });
+          },
         });
         if (started.status === "started") waitUntil?.(started.completion);
-        else if (made.ok)
-          await runner.store.db.run(
-            sql(
-              `DELETE FROM clockify_job_subjects
-              WHERE id = ? AND workspace_id = ? AND addon_id = ? AND kind = ? AND created_at = ?
-                AND revision = 0 AND running_owner IS NULL
-                AND NOT EXISTS (SELECT 1 FROM clockify_job_leases WHERE subject_id = ?)`,
-              [id, workspaceId, addonId, key, made.subject.createdAt, id],
-            ),
-          );
         return { ...started, subjectId };
       },
     };
@@ -182,11 +192,94 @@ export async function startRunners(
   return {
     forInstallation,
     repairInterrupted,
-    async shutdown() {
-      await Promise.all([...runners.values()].map((runner) => runner.shutdown()));
-    },
+    shutdown: local.shutdown,
     get accepting() {
-      return [...runners.values()].every((runner) => runner.lifecycle === "accepting");
+      return local.accepting();
+    },
+  };
+}
+
+function publicJobContext(
+  context: JobContext<JobStateTableSpec>,
+  machine: Machine,
+  subjectId: string,
+  scoped: (id: string) => string,
+): JobContext<JobStateTableSpec> {
+  const { store, subject } = context;
+  const { workspaceId, addonId, generation } = subject;
+  const ref = (target: SubjectRef) =>
+    typeof target === "string"
+      ? target === subjectId
+        ? { id: subject.id, generation }
+        : scoped(target)
+      : { id: scoped(target.id), generation: target.generation };
+  const kindOf = (name: string) =>
+    machine.kinds.find((kind) => storedKind(machine.name, kind) === name);
+  const expose = (row: JobSubject, id: string) => ({
+    ...row,
+    id,
+    kind: kindOf(row.kind) ?? machine.kind,
+  });
+  const visible: JobStore<JobStateTableSpec> = {
+    ...store,
+    states: machine.source,
+    async createSubject(input) {
+      const id = input.id ?? crypto.randomUUID();
+      const result = await store.createSubject({
+        ...input,
+        id: scoped(id),
+        workspaceId,
+        addonId,
+        kind: storedKind(machine.name, input.kind),
+      });
+      return result.ok ? { ok: true, subject: expose(result.subject, id) } : result;
+    },
+    async getSubject(id) {
+      const row = await loadSubject(store, scoped(id), id === subjectId ? generation : undefined);
+      return row && expose(row, id);
+    },
+    async getRow(id, rowKey) {
+      const row = await store.getRow(scoped(id), rowKey);
+      return row && (id !== subjectId || row.generation === generation)
+        ? { ...row, subjectId: id }
+        : undefined;
+    },
+    async getReceipt(id) {
+      const row = await store.getReceipt(id);
+      if (!row || row.subjectId !== subject.id || row.generation !== generation) return;
+      return { ...row, subjectId, kind: kindOf(row.kind) ?? machine.kind };
+    },
+    async moveSubject(move) {
+      const id = move.subjectId;
+      if (
+        id === subjectId &&
+        move.expectedGeneration !== undefined &&
+        move.expectedGeneration !== generation
+      )
+        return { ok: false, reason: "conflict" };
+      const result = await store.moveSubject({
+        ...move,
+        subjectId: scoped(id),
+        expectedGeneration: id === subjectId ? generation : move.expectedGeneration,
+      });
+      return result.ok ? { ok: true, subject: expose(result.subject, id) } : result;
+    },
+    leaseAcquire: (id, ...args) => store.leaseAcquire(ref(id), ...args),
+    leaseRenew: (id, ...args) => store.leaseRenew(ref(id), ...args),
+    leaseRelease: (id, owner) => store.leaseRelease(ref(id), owner),
+    leaseHolder: (id) => store.leaseHolder(ref(id)),
+  };
+  return {
+    ...context,
+    store: visible,
+    subject: expose(subject, subjectId),
+    async processRow(input) {
+      const { readBack } = input;
+      const result = await context.processRow({
+        ...input,
+        readBack: readBack && ((marker, row) => readBack(marker, { ...row, subjectId })),
+      });
+      return { ...result, subjectId };
     },
   };
 }

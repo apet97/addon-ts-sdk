@@ -8,15 +8,21 @@ import {
 
 const installation = `FOREIGN KEY (workspace_id, addon_id)
   REFERENCES clockify_installations(workspace_id, addon_id) ON DELETE CASCADE`;
-const subject = `FOREIGN KEY (subject_id) REFERENCES clockify_job_subjects(id) ON DELETE CASCADE`;
+const indexes = [
+  `CREATE UNIQUE INDEX IF NOT EXISTS clockify_job_subjects_open_key_idx
+      ON clockify_job_subjects(open_key)`,
+  `CREATE INDEX IF NOT EXISTS clockify_job_receipts_status_idx
+      ON clockify_job_receipts(status, subject_id)`,
+];
 
-export const CLOCKIFY_JOB_MIGRATIONS: readonly SqlMigration[] = [
-  {
-    version: 1,
-    description: "Store job subjects, leases, receipts and row outcomes.",
-    statements: [
-      CLOCKIFY_INSTALLATIONS_TABLE_SQL,
-      `CREATE TABLE IF NOT EXISTS clockify_job_subjects (
+function tables(version: 1 | 2) {
+  const subject =
+    version === 1
+      ? "FOREIGN KEY (subject_id) REFERENCES clockify_job_subjects(id) ON DELETE CASCADE"
+      : `generation TEXT NOT NULL,
+       FOREIGN KEY (subject_id, generation) REFERENCES clockify_job_subjects(id, generation) ON DELETE CASCADE`;
+  return [
+    `CREATE TABLE IF NOT EXISTS clockify_job_subjects (
       id TEXT PRIMARY KEY,
       workspace_id TEXT NOT NULL,
       addon_id TEXT NOT NULL,
@@ -28,11 +34,16 @@ export const CLOCKIFY_JOB_MIGRATIONS: readonly SqlMigration[] = [
       data_json TEXT NOT NULL,
       created_at BIGINT NOT NULL,
       updated_at BIGINT NOT NULL,
+      ${
+        version === 2
+          ? `generation TEXT NOT NULL CHECK(length(generation) = 36),
+       creation TEXT NOT NULL DEFAULT 'legacy' CHECK(creation IN ('legacy', 'store', 'admission')),
+       UNIQUE(id, generation),`
+          : ""
+      }
       ${installation}
     )`,
-      `CREATE UNIQUE INDEX IF NOT EXISTS clockify_job_subjects_open_key_idx
-      ON clockify_job_subjects(open_key)`,
-      `CREATE TABLE IF NOT EXISTS clockify_job_leases (
+    `CREATE TABLE IF NOT EXISTS clockify_job_leases (
       subject_id TEXT PRIMARY KEY,
       workspace_id TEXT NOT NULL,
       addon_id TEXT NOT NULL,
@@ -41,7 +52,7 @@ export const CLOCKIFY_JOB_MIGRATIONS: readonly SqlMigration[] = [
       ${subject},
       ${installation}
     )`,
-      `CREATE TABLE IF NOT EXISTS clockify_job_receipts (
+    `CREATE TABLE IF NOT EXISTS clockify_job_receipts (
       id TEXT PRIMARY KEY,
       subject_id TEXT NOT NULL,
       workspace_id TEXT NOT NULL,
@@ -56,9 +67,7 @@ export const CLOCKIFY_JOB_MIGRATIONS: readonly SqlMigration[] = [
       ${subject},
       ${installation}
     )`,
-      `CREATE INDEX IF NOT EXISTS clockify_job_receipts_status_idx
-      ON clockify_job_receipts(status, subject_id)`,
-      `CREATE TABLE IF NOT EXISTS clockify_job_rows (
+    `CREATE TABLE IF NOT EXISTS clockify_job_rows (
       subject_id TEXT NOT NULL,
       row_key TEXT NOT NULL,
       workspace_id TEXT NOT NULL,
@@ -70,10 +79,40 @@ export const CLOCKIFY_JOB_MIGRATIONS: readonly SqlMigration[] = [
       target_id TEXT,
       reason TEXT,
       updated_at BIGINT NOT NULL,
-      PRIMARY KEY (subject_id, row_key),
       ${subject},
+      PRIMARY KEY (subject_id, row_key),
       ${installation}
     )`,
+  ];
+}
+
+const names = ["subjects", "leases", "receipts", "rows"];
+const copySubjects = (uuid: string) =>
+  `INSERT INTO clockify_job_subjects SELECT s.*, ${uuid}, 'legacy' FROM clockify_job_subjects_v1 s`;
+const sqliteCopy = copySubjects(`lower(hex(randomblob(4)) || '-' || hex(randomblob(2)) ||
+  '-4' || substr(hex(randomblob(2)), 2) || '-' || substr('89ab', 1 + abs(random() % 4), 1) ||
+  substr(hex(randomblob(2)), 2) || '-' || hex(randomblob(6)))`);
+
+export const CLOCKIFY_JOB_MIGRATIONS: readonly SqlMigration[] = [
+  {
+    version: 1,
+    description: "Store job subjects, leases, receipts and row outcomes.",
+    statements: [CLOCKIFY_INSTALLATIONS_TABLE_SQL, ...tables(1), ...indexes],
+  },
+  {
+    version: 2,
+    description: "Give each subject and its dependent rows a shared generation UUID.",
+    statements: [
+      ...names.map((name) => `ALTER TABLE clockify_job_${name} RENAME TO clockify_job_${name}_v1`),
+      ...tables(2),
+      { sqlite: sqliteCopy, d1: sqliteCopy, postgres: copySubjects("gen_random_uuid()::text") },
+      ...names.slice(1).map(
+        (name) => `INSERT INTO clockify_job_${name}
+        SELECT child.*, s.generation FROM clockify_job_${name}_v1 child
+        JOIN clockify_job_subjects s ON s.id = child.subject_id`,
+      ),
+      ...[...names].reverse().map((name) => `DROP TABLE clockify_job_${name}_v1`),
+      ...indexes,
     ],
   },
 ];

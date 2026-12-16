@@ -2,6 +2,7 @@ import { assertNever } from "../shared/assert-never";
 import { firstRow, sqlInt, sql, sqlText, type SqlDatabase, type SqlRow } from "../stores/sql";
 import { JobFenceError, type JobFence } from "./fence";
 import { rowResult, type ProcessRow, type RowResult } from "./outcomes";
+import { bounded, MAX_TIMER_MS } from "./options";
 import { leaseGuard } from "./leases";
 import type { JobRun } from "./receipts";
 import type { JobStateTableSpec } from "./states";
@@ -9,6 +10,7 @@ import { type Storage } from "./subjects";
 
 interface RowIdentity {
   readonly subjectId: string;
+  readonly generation: string;
   readonly rowKey: string;
   readonly marker: string;
   readonly owner: string | null;
@@ -22,6 +24,7 @@ export type ProcessedRow = RowIdentity & RowResult;
 function rowFrom(row: SqlRow): JobRow {
   const base = {
     subjectId: sqlText(row.subject_id, "subject_id"),
+    generation: sqlText(row.generation, "generation"),
     rowKey: sqlText(row.row_key, "row_key"),
     marker: sqlText(row.marker, "marker"),
     owner: row.owner === null ? null : sqlText(row.owner, "owner"),
@@ -47,13 +50,14 @@ export async function readRow(
   db: SqlDatabase,
   subjectId: string,
   rowKey: string,
+  generation?: string,
 ): Promise<JobRow | undefined> {
   const row = await firstRow(
     db,
-    sql("SELECT * FROM clockify_job_rows WHERE subject_id = ? AND row_key = ?", [
-      subjectId,
-      rowKey,
-    ]),
+    sql(
+      `SELECT * FROM clockify_job_rows WHERE subject_id = ? AND row_key = ?${generation === undefined ? "" : " AND generation = ?"}`,
+      [subjectId, rowKey, ...(generation === undefined ? [] : [generation])],
+    ),
   );
   return row && rowFrom(row);
 }
@@ -64,31 +68,33 @@ export function rowProcessor<T extends JobStateTableSpec>(
   { db, now }: Storage<T>,
   { subject, owner }: JobRun<T>,
   fence: JobFence,
+  limit: number,
+  maxQueued: number,
 ) {
   const id = subject.id;
   async function claim(rowKey: string, marker: string) {
     await fence();
     const time = now();
-    const lease = leaseGuard(db, id, owner, time);
+    const lease = leaseGuard(db, subject, owner, time);
     const row = await firstRow(
       db,
       sql(
         `INSERT INTO clockify_job_rows
-        (subject_id,row_key,workspace_id,addon_id,marker,status,attempt,owner,updated_at)
-       SELECT id, ?, workspace_id, addon_id, ?, 'pending', 'unsent', running_owner, ?
-         FROM clockify_job_subjects WHERE id = ? AND running_owner = ? AND state = ? AND ${lease.sql}
+        (subject_id,generation,row_key,workspace_id,addon_id,marker,status,attempt,owner,updated_at)
+       SELECT id, generation, ?, workspace_id, addon_id, ?, 'pending', 'unsent', running_owner, ?
+         FROM clockify_job_subjects WHERE id = ? AND generation = ? AND running_owner = ? AND state = ? AND ${lease.sql}
        ON CONFLICT (subject_id,row_key) DO UPDATE SET
-         owner = EXCLUDED.owner, updated_at = EXCLUDED.updated_at,
+         owner = EXCLUDED.owner, updated_at = CASE WHEN ${unsent} THEN EXCLUDED.updated_at ELSE clockify_job_rows.updated_at END,
          marker = CASE WHEN ${unsent} THEN EXCLUDED.marker ELSE clockify_job_rows.marker END,
          status = CASE WHEN ${unsent} THEN 'pending' ELSE 'possibly-committed' END,
          attempt = CASE WHEN ${unsent} THEN 'unsent' ELSE NULL END,
          reason = CASE WHEN ${unsent} THEN NULL ELSE COALESCE(clockify_job_rows.reason,'sent') END
-       WHERE clockify_job_rows.status IN ('pending','possibly-committed')
+       WHERE clockify_job_rows.generation = EXCLUDED.generation AND clockify_job_rows.status IN ('pending','possibly-committed')
        RETURNING *`,
-        [rowKey, marker, time, id, owner, subject.state, ...lease.params],
+        [rowKey, marker, time, id, subject.generation, owner, subject.state, ...lease.params],
       ),
     );
-    const result = row ? rowFrom(row) : await readRow(db, id, rowKey);
+    const result = row ? rowFrom(row) : await readRow(db, id, rowKey, subject.generation);
     await fence();
     if (!result || (!row && result.status !== "created" && result.status !== "refused"))
       throw new JobFenceError("lost-lease");
@@ -97,22 +103,25 @@ export function rowProcessor<T extends JobStateTableSpec>(
 
   async function update(row: JobRow, outcome: RowResult | { status: "pending"; attempt: "sent" }) {
     const time = now();
-    const lease = leaseGuard(db, id, owner, time);
+    const lease = leaseGuard(db, subject, owner, time);
     const saved = await firstRow(
       db,
       sql(
         `UPDATE clockify_job_rows SET status = ?, attempt = ?, target_id = ?, reason = ?, updated_at = ?
-       WHERE subject_id = ? AND row_key = ? AND owner = ? AND marker = ? AND status = ?
+       WHERE subject_id = ? AND generation = ? AND row_key = ? AND owner = ? AND marker = ? AND status = ?
          AND ${row.status === "pending" ? "attempt = ?" : "attempt IS NULL"}
          AND ${lease.sql} AND EXISTS (SELECT 1 FROM clockify_job_subjects
-           WHERE id = ? AND running_owner = ? AND state = ?) RETURNING *`,
+           WHERE id = ? AND generation = ? AND running_owner = ? AND state = ?) RETURNING *`,
         [
           outcome.status,
           "attempt" in outcome ? outcome.attempt : null,
           "targetId" in outcome ? outcome.targetId : null,
           "reason" in outcome ? outcome.reason : null,
-          time,
+          row.status === "possibly-committed" && outcome.status === "possibly-committed"
+            ? row.updatedAt
+            : time,
           id,
+          subject.generation,
           row.rowKey,
           owner,
           row.marker,
@@ -120,6 +129,7 @@ export function rowProcessor<T extends JobStateTableSpec>(
           ...(row.status === "pending" ? [row.attempt] : []),
           ...lease.params,
           id,
+          subject.generation,
           owner,
           subject.state,
         ],
@@ -133,13 +143,12 @@ export function rowProcessor<T extends JobStateTableSpec>(
   }
 
   async function check<V>(
-    action: NonNullable<ProcessRow<V>["readBack"]>,
-    marker: string,
+    action: () => ReturnType<NonNullable<ProcessRow<V>["readBack"]>>,
     extractId: ProcessRow<V>["extractId"],
   ): Promise<RowResult> {
     await fence();
     try {
-      return rowResult(await action(marker), extractId);
+      return rowResult(await action(), extractId);
     } catch (error) {
       if (error instanceof JobFenceError) throw error;
       return { status: "possibly-committed", reason: "unreadable" };
@@ -147,18 +156,36 @@ export function rowProcessor<T extends JobStateTableSpec>(
   }
 
   async function process<V>(input: ProcessRow<V>): Promise<ProcessedRow> {
+    const settle = bounded(input.settlementMs ?? 0, "settlementMs", 0, MAX_TIMER_MS);
     let row = await claim(input.rowKey, input.marker);
     if (row.status === "pending") {
       row = await update(row, { status: "pending", attempt: "sent" });
-      const outcome = await check(input.send, row.marker, input.extractId);
+      const outcome = await check(() => input.send(row.marker), input.extractId);
       row = await update(row, outcome);
     }
-    if (row.status === "possibly-committed" && input.readBack) {
-      const found = await check(input.readBack, row.marker, input.extractId);
+    const { readBack } = input;
+    if (row.status === "possibly-committed" && readBack && now() - row.updatedAt >= settle) {
+      const previous = row;
+      const found = await check(() => readBack(previous.marker, { ...previous }), input.extractId);
       row = await update(row, found);
     }
     if (row.status === "pending") throw new Error("The job row has no outcome.");
     return row;
+  }
+
+  const queue: (() => void)[] = [];
+  let running = 0;
+  async function schedule<V>(input: ProcessRow<V>) {
+    if (running === limit) {
+      await new Promise<void>((resolve) => queue.push(resolve));
+    } else running++;
+    try {
+      return await process(input);
+    } finally {
+      const next = queue.shift();
+      if (next) next();
+      else running--;
+    }
   }
 
   const active = new Map<string, Promise<ProcessedRow>>();
@@ -166,7 +193,9 @@ export function rowProcessor<T extends JobStateTableSpec>(
     const { rowKey } = input;
     const pending = active.get(rowKey);
     if (pending) return pending;
-    const result = process({ ...input }).finally(() => active.delete(rowKey));
+    if (running === limit && queue.length >= maxQueued)
+      return Promise.reject(new RangeError("The job row queue is full."));
+    const result = schedule({ ...input }).finally(() => active.delete(rowKey));
     active.set(rowKey, result);
     return result;
   };

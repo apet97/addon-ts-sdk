@@ -1,4 +1,9 @@
-export { defineJobStates, STANDARD_JOB_STATES, type JobStateTableSpec } from "./states";
+export {
+  defineJobStates,
+  STANDARD_JOB_STATES,
+  type JobStateTableSpec,
+  type JobConcurrency,
+} from "./states";
 export { CLOCKIFY_JOBS_NAMESPACE } from "../stores/sql";
 export { CLOCKIFY_JOB_MIGRATIONS, migrateJobs } from "./schema";
 export { createJobStore, type JobStore, type JobStoreOptions } from "./store";
@@ -9,9 +14,12 @@ export {
   DEFAULT_JOB_RENEW_INTERVAL_MS,
   DEFAULT_JOB_SHUTDOWN_WAIT_MS,
   DEFAULT_MAX_CONCURRENT_JOBS,
+  DEFAULT_MAX_CONCURRENT_ROWS,
+  DEFAULT_MAX_QUEUED_ROWS,
+  MAX_CONCURRENT_ROWS,
   INTERRUPTED_JOB_MESSAGE,
 } from "./options";
-export type { JobLeases } from "./leases";
+export type { JobLeases, SubjectRef } from "./leases";
 export type { JobReceipt } from "./receipts";
 export {
   createJobRunner,

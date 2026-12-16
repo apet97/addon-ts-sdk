@@ -1297,13 +1297,201 @@ describe("durable jobs", () => {
     expect(save).toHaveBeenCalledOnce();
   });
 
+  it("refuses mismatched job IDs and validates open states after concurrency overrides", async () => {
+    await expect(
+      defineAddon({ ...base, jobs: { publish: job({ id: "send", run: () => true }) } }).compile(),
+    ).rejects.toThrow(/match its name publish/);
+    const states = { ...STANDARD_JOB_STATES, open: ["idle", "interrupted"] };
+    for (const concurrency of ["one-per-workspace", "one-per-job"] as const)
+      await expect(
+        defineAddon({
+          ...base,
+          jobs: { publish: job({ states, concurrency, run: () => true }) },
+        }).compile(),
+      ).rejects.toThrow(/running state open/);
+  });
+
+  it("applies workspace and named-job slots uniformly across single and multi-stage machines", async () => {
+    const states = {
+      ...STANDARD_JOB_STATES,
+      kinds: { prepare: STANDARD_JOB_STATES.kinds.run, review: STANDARD_JOB_STATES.kinds.run },
+    };
+    const wait = latch();
+    let jobs!: AddonJobs;
+    const run = () => wait.ready;
+    const addon = defineAddon({
+      ...base,
+      onInstalled(ctx) {
+        jobs = ctx.jobs;
+      },
+      jobs: {
+        global: job({ concurrency: "one-per-workspace", run }),
+        globalStages: job({ states, concurrency: "one-per-workspace", run }),
+        import: job({ states, concurrency: "one-per-job", run }),
+        export: job({ concurrency: "one-per-job", run }),
+      },
+    });
+    const { emulator } = await emulate(addon, { db: sqlite() });
+    await emulator.sendLifecycle("INSTALLED");
+    const completions = [];
+    const start = async (name: string, kind?: string) => {
+      const admitted = await jobs.start(name, { kind });
+      if (admitted.status === "started") completions.push(admitted.completion);
+      return admitted;
+    };
+    try {
+      expect(await start("globalStages", "prepare")).toMatchObject({ status: "started" });
+      expect(await start("global")).toMatchObject({ reason: "open-subject-exists" });
+      expect(await start("import", "prepare")).toMatchObject({ status: "started" });
+      expect(await start("import", "review")).toMatchObject({ reason: "open-subject-exists" });
+      expect(await start("export")).toMatchObject({ status: "started" });
+    } finally {
+      wait.release();
+      await Promise.all(completions);
+    }
+  });
+
+  it("uses public subject and stage names throughout a job context and its row read-back", async () => {
+    let jobs!: AddonJobs;
+    const addon = defineAddon({
+      ...base,
+      onInstalled(ctx) {
+        jobs = ctx.jobs;
+      },
+      jobs: {
+        publish: job({
+          async run(ctx) {
+            const { store, subjectId, subject } = ctx;
+            const saved = await store.getSubject(subjectId);
+            const receipt = await store.getReceipt(ctx.receiptId);
+            const processed = await ctx.processRow({
+              marker: "item",
+              rowKey: "row",
+              send: () => ({ status: "possibly-committed", cause: "io" }),
+              readBack: (_marker, row) => ({ status: "found", value: row.subjectId }),
+            });
+            const row = await store.getRow(subjectId, "row");
+            const created = await store.createSubject({
+              id: "draft",
+              kind: ctx.kind,
+              workspaceId: ctx.workspaceId,
+              addonId: ctx.addonId,
+            });
+            if (!created.ok) throw Error(created.reason);
+            const stale = await store.moveSubject({
+              subjectId,
+              expectedGeneration: crypto.randomUUID(),
+              expectedOwner: ctx.owner,
+              expectedRevision: subject.revision,
+              from: "running",
+              to: "interrupted",
+            });
+            const draft = created.subject;
+            return {
+              created,
+              stale,
+              acquired: await store.leaseAcquire(draft, "draft-worker"),
+              renewed: await store.leaseRenew("draft", "draft-worker"),
+              released: await store.leaseRelease(draft, "draft-worker"),
+              subject,
+              saved,
+              receipt,
+              processed,
+              row,
+              holder: await store.leaseHolder(subjectId),
+            };
+          },
+        }),
+      },
+    });
+    const { app, emulator } = await emulate(addon, { db: sqlite() });
+    await emulator.sendLifecycle("INSTALLED");
+    const start = await jobs.start("publish", { subjectId: "public" });
+    if (start.status !== "started") throw Error(start.reason);
+    const subject = { id: "public", kind: "run", runningOwner: start.owner };
+    const row = { subjectId: "public", status: "created", targetId: "public" };
+    expect(await start.completion).toMatchObject({
+      status: "succeeded",
+      result: {
+        created: { ok: true, subject: { id: "draft", kind: "run" } },
+        stale: { ok: false, reason: "conflict" },
+        acquired: { ok: true },
+        renewed: { ok: true },
+        released: { ok: true },
+        subject,
+        saved: subject,
+        receipt: { subjectId: "public", kind: "run" },
+        row,
+        processed: row,
+        holder: start.owner,
+      },
+    });
+    await app.jobs.repairInterrupted();
+    expect(await jobs.status("draft")).toMatchObject({ id: "draft", revision: 0 });
+    expect(
+      await jobs.start("publish", { subjectId: "public", expectedGeneration: crypto.randomUUID() }),
+    ).toMatchObject({ reason: "conflict" });
+  });
+
+  it("recovers a legacy reservation and atomically rolls back a failed new admission", async () => {
+    let jobs!: AddonJobs;
+    const addon = defineAddon({
+      ...base,
+      onInstalled(ctx) {
+        jobs = ctx.jobs;
+      },
+      jobs: {
+        sync: job({ concurrency: "one-per-workspace", run: () => true }),
+      },
+    });
+    const db = sqlite();
+    const { app, emulator, ids } = await emulate(addon, { db });
+    await emulator.sendLifecycle("INSTALLED");
+    const key = [ids.workspaceId, ids.addonId];
+    await db.run(
+      sql(
+        `INSERT INTO clockify_job_subjects
+      (id,workspace_id,addon_id,kind,state,revision,open_key,data_json,created_at,updated_at,generation)
+      VALUES (?,?,?,?,'idle',0,?,'{}',1,1,?)`,
+        [
+          JSON.stringify([...key, "lost"]),
+          ...key,
+          JSON.stringify(["sync", "run"]),
+          JSON.stringify(key),
+          crypto.randomUUID(),
+        ],
+      ),
+    );
+    expect(await jobs.start("sync")).toMatchObject({ reason: "open-subject-exists" });
+    await app.jobs.repairInterrupted();
+    expect(await jobs.status("lost")).toBeUndefined();
+    const atomic = db.atomic;
+    const failed = vi.spyOn(db, "atomic").mockImplementationOnce((queries) => {
+      expect(queries.map((query) => query.sql.split(/\s+/)[2])).toEqual([
+        "clockify_job_subjects",
+        "clockify_job_leases",
+        "clockify_job_receipts",
+      ]);
+      return atomic([...queries, sql("UPDATE clockify_job_receipts SET status = 'invalid'")]);
+    });
+    await expect(jobs.start("sync", { subjectId: "restart" })).rejects.toThrow(/CHECK/);
+    failed.mockRestore();
+    expect(await jobs.status("restart")).toBeUndefined();
+    const start = await jobs.start("sync");
+    if (start.status !== "started") throw Error(start.reason);
+    expect(await start.completion).toMatchObject({ status: "succeeded" });
+  });
+
   it("leaves no idle subject on refused admission, so the next workspace job can start", async () => {
     const resume = latch();
     let jobs!: AddonJobs;
     const addon = defineAddon({
       ...base,
       jobs: {
-        blocking: job({ run: () => resume.ready }),
+        blocking: job({
+          states: { ...STANDARD_JOB_STATES, open: ["running"] },
+          run: () => resume.ready,
+        }),
         publish: job({ concurrency: "one-per-workspace", run: () => true }),
       },
       onInstalled(ctx) {

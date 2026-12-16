@@ -7,19 +7,25 @@ import { firstRow, sql, type SqlDatabase } from "../stores/sql";
 import {
   bounded,
   DEFAULT_MAX_CONCURRENT_JOBS,
+  DEFAULT_JOB_LEASE_MS,
+  DEFAULT_MAX_CONCURRENT_ROWS,
+  DEFAULT_MAX_QUEUED_ROWS,
+  MAX_CONCURRENT_ROWS,
   DEFAULT_JOB_RENEW_INTERVAL_MS,
   DEFAULT_JOB_SHUTDOWN_WAIT_MS,
   MAX_TIMER_MS,
 } from "./options";
-import { beginRun, finishRun, interruption, type JobRun } from "./receipts";
+import { beginRun, finishRun, interruption, type Outcome, type JobRun } from "./receipts";
 import type { JobStateTableSpec, Kind, STANDARD_JOB_STATES } from "./states";
 import { createJobStore, type JobStore, type JobStoreOptions } from "./store";
-import { isOpenConflict } from "./subjects";
+import { creationFailure, isOpenConflict, type JobSubject } from "./subjects";
 
 export interface JobRunnerOptions<
   T extends JobStateTableSpec = typeof STANDARD_JOB_STATES,
 > extends JobStoreOptions<T> {
   readonly maxConcurrentJobs?: number;
+  readonly maxConcurrentRows?: number;
+  readonly maxQueuedRows?: number;
   readonly autoRenew?: boolean;
   readonly renewIntervalMs?: number;
   readonly shutdownWaitMs?: number;
@@ -39,6 +45,7 @@ export interface JobContext<
   readonly writeFence: () => Promise<void>;
   /** Send at most once for each row key. Use the stored marker for read-back. */
   processRow<V>(input: ProcessRow<V>): Promise<ProcessedRow>;
+  readonly subject: JobSubject<T>;
   readonly db: SqlDatabase;
   readonly store: JobStore<T>;
 }
@@ -47,6 +54,13 @@ export interface StartJob<T extends JobStateTableSpec, R> {
   readonly subjectId: string;
   readonly kind: Kind<T>;
   readonly expectedRevision?: number;
+  readonly expectedGeneration?: string;
+  /** Create and admit a new subject in one transaction. An existing ID is a conflict. */
+  readonly create?: {
+    readonly workspaceId: string;
+    readonly addonId: string;
+    readonly data?: unknown;
+  };
   /** The receipt stores the result as JSON. Keep credentials out of the result. */
   readonly run: (context: JobContext<T>) => R | Promise<R>;
 }
@@ -65,12 +79,11 @@ export type JobRefusal = {
     | "lost-lease";
 };
 
-type Unsuccessful =
-  | { readonly status: "failed"; readonly error: string }
-  | { readonly status: "interrupted"; readonly reason: JobFenceReason; readonly error: string };
-
-type Success<R> = { readonly status: "succeeded"; readonly result: R };
-export type JobCompletion<R> = Identity & (Success<R> | Unsuccessful);
+type LiveOutcome<R> = Outcome<R, { readonly reason: JobFenceReason }>;
+type Invocation<R> =
+  | (Extract<LiveOutcome<R>, { status: "succeeded" }> & { resultJson: string })
+  | Exclude<LiveOutcome<R>, { status: "succeeded" }>;
+export type JobCompletion<R> = Identity & LiveOutcome<R>;
 
 export type JobStart<R> =
   | JobRefusal
@@ -92,8 +105,12 @@ export function createJobRunner<const T extends JobStateTableSpec = typeof STAND
   db: SqlDatabase,
   options: JobRunnerOptions<T> = {},
 ): JobRunner<T> {
-  const store = createJobStore(db, options);
-  const interrupted = interruption(store);
+  return runnerWithLifecycle(db, options, runnerLifecycle(options));
+}
+
+export function runnerLifecycle(
+  options: Pick<JobRunnerOptions, "maxConcurrentJobs" | "shutdownWaitMs"> = {},
+) {
   const limit = bounded(
     options.maxConcurrentJobs ?? DEFAULT_MAX_CONCURRENT_JOBS,
     "maxConcurrentJobs",
@@ -104,6 +121,23 @@ export function createJobRunner<const T extends JobStateTableSpec = typeof STAND
     0,
     MAX_TIMER_MS,
   );
+  return jobLifecycle(limit, waitMs);
+}
+
+export function runnerWithLifecycle<T extends JobStateTableSpec>(
+  db: SqlDatabase,
+  options: JobRunnerOptions<T>,
+  local: ReturnType<typeof jobLifecycle>,
+): JobRunner<T> {
+  const store = createJobStore(db, options);
+  const interrupted = interruption(store);
+  const rowLimit = bounded(
+    options.maxConcurrentRows ?? DEFAULT_MAX_CONCURRENT_ROWS,
+    "maxConcurrentRows",
+    1,
+    MAX_CONCURRENT_ROWS,
+  );
+  const queueLimit = bounded(options.maxQueuedRows ?? DEFAULT_MAX_QUEUED_ROWS, "maxQueuedRows", 0);
   const renewMs = bounded(
     options.renewIntervalMs ?? DEFAULT_JOB_RENEW_INTERVAL_MS,
     "renewIntervalMs",
@@ -111,23 +145,15 @@ export function createJobRunner<const T extends JobStateTableSpec = typeof STAND
     MAX_TIMER_MS,
   );
   const autoRenew = options.autoRenew ?? db.dialect !== "d1";
-  const local = jobLifecycle(limit, waitMs, async (id, owner) => {
-    const released = await store.leaseRelease(id, owner);
-    if (released.ok) await loadSubject(store, id, "start");
-  });
-
-  async function release(id: string, owner: string) {
+  async function release(subject: { id: string; generation: string }, owner: string) {
     try {
-      await store.leaseRelease(id, owner).catch(() => undefined);
+      await store.leaseRelease(subject, owner).catch(() => undefined);
     } finally {
-      local.release(id);
+      local.release(subject.id);
     }
   }
 
-  async function invoke<R>(
-    job: StartJob<T, R>,
-    run: JobRun<T>,
-  ): Promise<(Success<R> & { resultJson: string }) | Unsuccessful> {
+  async function invoke<R>(job: StartJob<T, R>, run: JobRun<T>): Promise<Invocation<R>> {
     const { owner, receiptId } = run;
     const fence = jobFence(store, run, local.accepting);
     try {
@@ -136,12 +162,13 @@ export function createJobRunner<const T extends JobStateTableSpec = typeof STAND
         owner,
         receiptId,
         db,
+        subject: { ...run.subject },
         store,
         fence,
         writeFence: async () => {
           await fence();
         },
-        processRow: rowProcessor(store, run, fence),
+        processRow: rowProcessor(store, run, fence, rowLimit, queueLimit),
       });
       const resultJson = JSON.stringify(result ?? null);
       if (!resultJson) return { status: "failed", error: "The job result must be JSON." };
@@ -155,34 +182,49 @@ export function createJobRunner<const T extends JobStateTableSpec = typeof STAND
 
   function launch<R>(job: StartJob<T, R>, run: JobRun<T>): JobStart<R> {
     const { owner, receiptId, subject } = run;
-    const stop = autoRenew ? renewLease(store, subject.id, owner, renewMs) : () => {};
+    const stop = autoRenew ? renewLease(store, subject, owner, renewMs) : () => {};
+    const aborted = { ...interrupted, reason: "shutting-down" } as const;
     let interrupt!: () => void;
-    const timeout = new Promise<Unsuccessful>((resolve) => {
-      interrupt = () => resolve({ ...interrupted, reason: "shutting-down" });
+    const timeout = new Promise<typeof aborted>((resolve) => {
+      interrupt = () => {
+        stop();
+        resolve(aborted);
+      };
     });
-    const completion = Promise.race([invoke(job, run), timeout])
+    let force!: () => void;
+    let recorded: JobCompletion<R> | undefined;
+    const deadline = new Promise<JobCompletion<R>>((resolve) => {
+      force = () => {
+        interrupt();
+        resolve(recorded ?? { owner, receiptId, ...aborted });
+      };
+    });
+    const finalize = Promise.race([invoke(job, run), timeout])
       .then(async (outcome): Promise<JobCompletion<R>> => {
-        const recorded = await finishRun(store, run, outcome);
-        if (!recorded && outcome.status !== "interrupted")
+        const persisted = await finishRun(store, run, outcome);
+        if (!persisted && outcome.status !== "interrupted")
           return { owner, receiptId, ...interrupted, reason: "lost-lease" };
         return outcome.status === "succeeded"
           ? { owner, receiptId, status: outcome.status, result: outcome.result }
           : { owner, receiptId, ...outcome };
       })
+      .then((result) => (recorded = result))
       .finally(async () => {
         stop();
-        await release(subject.id, owner);
+        await release(subject, owner);
       });
-    local.running(
-      subject.id,
+    const completion = Promise.race([finalize, deadline]);
+    local.running(subject.id, {
+      status: "running",
       interrupt,
-      completion.catch(() => undefined),
-    );
+      force,
+      completion: completion.catch(() => undefined),
+    });
     return { status: "started", owner, receiptId, completion };
   }
 
   async function refusedStart(
-    id: string,
+    subject: { id: string; generation: string },
     owner: string,
     stage: "acquire" | "begin",
   ): Promise<JobRefusal> {
@@ -191,9 +233,9 @@ export function createJobRunner<const T extends JobStateTableSpec = typeof STAND
       sql(
         `SELECT l.owner FROM clockify_job_subjects s
        JOIN clockify_installations i ON i.workspace_id = s.workspace_id AND i.addon_id = s.addon_id
-       LEFT JOIN clockify_job_leases l ON l.subject_id = s.id AND l.expires_at > ?
-       WHERE s.id = ? AND i.status = 'ACTIVE'`,
-        [store.now(), id],
+       LEFT JOIN clockify_job_leases l ON l.subject_id = s.id AND l.generation = s.generation AND l.expires_at > ?
+       WHERE s.id = ? AND s.generation = ? AND i.status = 'ACTIVE'`,
+        [store.now(), subject.id, subject.generation],
       ),
     );
     if (!current) return { status: "refused", reason: "installation-removed" };
@@ -202,31 +244,71 @@ export function createJobRunner<const T extends JobStateTableSpec = typeof STAND
   }
 
   async function start<R>(job: StartJob<T, R>): Promise<JobStart<R>> {
-    const { subjectId, kind, expectedRevision } = job;
+    const { subjectId, kind, expectedRevision, expectedGeneration, create } = job;
     const owner = crypto.randomUUID();
-    const reservation = local.reserve(subjectId, owner);
+    let target: { id: string; generation: string } | undefined;
+    async function cancel() {
+      if (!target) return;
+      const released = await store.leaseRelease(target, owner);
+      if (released.ok) await loadSubject(store, target.id, target.generation);
+    }
+    const reservation = local.reserve(subjectId, cancel);
     if (reservation !== "reserved") return { status: "refused", reason: reservation };
     let phase: "reserved" | "leased" | "running" = "reserved";
     try {
       if (!Object.hasOwn(store.states.kinds, kind))
         return { status: "refused", reason: "invalid-kind" };
-      const subject = await loadSubject(store, subjectId, "start");
-      if (!local.accepting()) return { status: "refused", reason: "shutting-down" };
-      if (!subject) return { status: "refused", reason: "installation-removed" };
-      if (subject.status === "running") return { status: "refused", reason: "already-running" };
-      if (
-        subject.revision >= Number.MAX_SAFE_INTEGER - 1 ||
-        (expectedRevision !== undefined && expectedRevision !== subject.revision)
-      )
-        return { status: "refused", reason: "conflict" };
-      if (!store.states.kinds[kind].from.includes(subject.state))
-        return { status: "refused", reason: "invalid-state" };
-      const lease = await store.leaseAcquire(subjectId, owner);
-      if (!lease.ok) return refusedStart(subjectId, owner, "acquire");
-      phase = "leased";
-      if (!local.accepting()) return { status: "refused", reason: "shutting-down" };
-      const run = await beginRun(store, subject, kind, owner);
-      if (!run) return await refusedStart(subjectId, owner, "begin");
+      const rule = store.states.kinds[kind];
+      let run: JobRun<T> | undefined;
+      if (create) {
+        if (
+          expectedGeneration !== undefined ||
+          (expectedRevision !== undefined && expectedRevision !== 0)
+        )
+          return { status: "refused", reason: "conflict" };
+        if (!rule.from.includes(store.states.initial))
+          return { status: "refused", reason: "invalid-state" };
+        const fresh = {
+          ...create,
+          id: subjectId,
+          kind,
+          generation: crypto.randomUUID(),
+          leaseMs: options.leaseMs ?? DEFAULT_JOB_LEASE_MS,
+        };
+        target = fresh;
+        run = await beginRun(store, fresh, kind, owner);
+        if (!run) {
+          const conflict = await creationFailure(db, subjectId, create.workspaceId, create.addonId);
+          return {
+            status: "refused",
+            reason: conflict.reason === "subject-exists" ? "conflict" : conflict.reason,
+          };
+        }
+        phase = "leased";
+      } else {
+        const subject = await loadSubject(store, subjectId, expectedGeneration);
+        if (!local.accepting()) return { status: "refused", reason: "shutting-down" };
+        if (!subject)
+          return {
+            status: "refused",
+            reason: expectedGeneration === undefined ? "installation-removed" : "conflict",
+          };
+        if (subject.status === "running") return { status: "refused", reason: "already-running" };
+        if (
+          subject.revision >= Number.MAX_SAFE_INTEGER - 1 ||
+          (expectedRevision !== undefined && expectedRevision !== subject.revision)
+        )
+          return { status: "refused", reason: "conflict" };
+        if (!rule.from.includes(subject.state))
+          return { status: "refused", reason: "invalid-state" };
+        target = subject;
+        const lease = await store.leaseAcquire(subject, owner);
+        if (!lease.ok) return await refusedStart(subject, owner, "acquire");
+        phase = "leased";
+        if (!local.accepting()) return { status: "refused", reason: "shutting-down" };
+        run = await beginRun(store, subject, kind, owner);
+        if (!run) return await refusedStart(subject, owner, "begin");
+      }
       if (!local.accepting()) {
         await finishRun(store, run, interrupted);
         return { status: "refused", reason: "shutting-down" };
@@ -238,7 +320,7 @@ export function createJobRunner<const T extends JobStateTableSpec = typeof STAND
       if (isOpenConflict(error)) return { status: "refused", reason: "open-subject-exists" };
       throw error;
     } finally {
-      if (phase === "leased") await release(subjectId, owner);
+      if (phase === "leased" && target) await release(target, owner);
       if (phase === "reserved") local.release(subjectId);
     }
   }
