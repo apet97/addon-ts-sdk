@@ -1,4 +1,4 @@
-import { reconcileStalls } from "./reconcile-stalls";
+import { reconcilePublication, reconcileStalls } from "./reconcile-stalls";
 import { createJobStore, migrateJobs } from "../src/jobs";
 import pg from "pg";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -46,7 +46,7 @@ describe("PostgreSQL with independent sessions", () => {
     created = true;
     const options = { namespace: CLOCKIFY_SDK_NAMESPACE, migrations: CLOCKIFY_SDK_MIGRATIONS };
     expect((await Promise.all([migrate(db, options), migrate(other, options)])).flat()).toEqual([
-      1, 2, 3,
+      1, 2, 3, 4,
     ]);
   });
   beforeEach(async () => {
@@ -61,6 +61,11 @@ describe("PostgreSQL with independent sessions", () => {
     } finally {
       await Promise.all([pool.end(), peer.end()]);
     }
+  });
+
+  it("preserves peer work across a delayed reconciliation publication", async () => {
+    await createClockifyStores(db).installations.save(record);
+    await reconcilePublication(db);
   });
 
   it("checks once and reconciliation deadlines across delayed SQL and replies", async () => {

@@ -148,13 +148,18 @@ pool. Call `close()` to drain the server and jobs. Workers use the `DB` binding 
 Reserve memory storage for local development. SQL stores check settings revisions and cascade
 installation deletion to dependent records. Each migration element must contain one SQL statement.
 Put a table and its index in separate elements of the same migration. A trailing semicolon is valid.
-Drain old workers before applying either SDK migration `v2` or `v3`. Migration `v2` preserves
-completed once-only keys and separates reconciliation by mode. A running legacy lease with no
-dirty flag is retained as `once` until its deadline.
+Drain old workers before applying SDK migrations `v2` through `v4`. Migration `v2` preserves
+completed once-only keys, separates reconciliation by mode and initializes the confirmed
+deadline from each stored expiry. A running legacy lease with no dirty flag is retained as
+`once` until its deadline.
 
 Migration `v3` adds and backfills installation generation UUIDs in place, preserving existing
 settings and foreign keys to `clockify_installations`. Older workers can insert installations
 without a generation, so keep them stopped after the upgrade.
+
+Migration `v4` also covers databases that already applied an earlier `v2` or `v3` without
+`confirmed_until`. It rebuilds the installation webhook lease table with both modes, preserving
+owners, pending work and completion deadlines, including the unlimited retention value `-1`.
 
 `settings.load(workspaceId, addonId)` returns `null` for a missing installation. Before the first
 save, an installed workspace returns its generation, revision zero and empty values. Pass **both**

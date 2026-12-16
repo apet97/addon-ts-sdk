@@ -1,4 +1,4 @@
-import { reconcileStalls } from "./reconcile-stalls";
+import { reconcilePublication, reconcileStalls } from "./reconcile-stalls";
 import { once } from "node:events";
 import { mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
@@ -63,6 +63,12 @@ async function encryptedStore(stores: Awaited<ReturnType<typeof memory>>) {
     createClockifyAesGcmTokenCodec(key, { keyId: "current" }),
   );
 }
+
+it("preserves peer work across a delayed reconciliation publication", async () => {
+  const { db, installations } = await memory();
+  await installations.save(record);
+  await reconcilePublication(db);
+});
 
 it("checks once and reconciliation deadlines across delayed SQL and replies", async () => {
   const { db, installations } = await memory();
@@ -160,7 +166,7 @@ it("races independent SQLite connections in two threads on migration, claim and 
     const results = await Promise.all(
       workers.map(async (worker) => (await once(worker, "message"))[0]),
     );
-    expect(results.flatMap((r) => r.versions)).toEqual([1, 2, 3]);
+    expect(results.flatMap((r) => r.versions)).toEqual([1, 2, 3, 4]);
     expect(results.map((r) => r.claim).sort()).toEqual(["acquired", "in_progress"]);
     for (const [index, field] of ["first", "next"].entries()) {
       expect(results.map((r) => r[field])).toEqual(
@@ -539,6 +545,19 @@ it("keeps once deliveries isolated and coalesces a burst into one renewed traili
   expect(await leases.once("V", "A").claim("event", "a", 5)).toBe(false);
 });
 
+it("clears pending work without shortening a confirmed reconciliation lease", async () => {
+  let time = epoch;
+  const { installations, reconcileLeases: leases } = await memory({ now: () => time });
+  await installations.save(record);
+  const lease = { ...ids, key: "short", owner: "A", leaseMs: 10 };
+  expect(await leases.startReconcile(lease)).toBe("acquired");
+  expect(await leases.startReconcile({ ...lease, owner: "B" })).toBe("dirty");
+  time++;
+  expect(await leases.finishReconcile({ ...lease, leaseMs: 2 })).toBe("again");
+  time += 8;
+  expect(await leases.finishReconcile(lease)).toBe("idle");
+});
+
 it.each([0, 1])(
   "refuses webhook claims that wait until expiry plus %i ms for a database lock",
   async (delay) => {
@@ -606,7 +625,7 @@ it("keeps a populated v2 installation usable on another connection and rejects s
     sql(defineInstallationTable(appTable)),
     sql("INSERT INTO app_rows VALUES ('W','A','old',3)"),
   ]);
-  expect(await migrate(other, plan)).toEqual([3]);
+  expect(await migrate(other, plan)).toEqual([3, 4]);
   const { installations, settings } = createClockifyStores(first);
   const before = await settings.load("W", "A");
   expect(before).toEqual({
@@ -654,7 +673,11 @@ it("retains existing once completions when the migration separates lease modes",
       "INSERT INTO clockify_installation_webhook_leases VALUES ('W','A','same',NULL,-1,'completed',0,1)",
     ),
   );
-  expect(await migrate(db, plan)).toEqual([2, 3]);
+  expect(await migrate(db, { ...plan, migrations: plan.migrations.slice(0, 2) })).toEqual([2]);
+  expect(
+    await db.run(sql("SELECT mode, confirmed_until FROM clockify_installation_webhook_leases")),
+  ).toEqual([{ mode: "once", confirmed_until: -1 }]);
+  expect(await migrate(db, plan)).toEqual([3, 4]);
   const stores = createClockifyStores(db);
   const lease = { ...ids, key: "same", owner: "A", leaseMs: 10000 };
   const { reconcileLeases: leases } = stores;

@@ -571,6 +571,8 @@ async function checkDialectLeases(r, pair) {
   if (first.db) {
     await delayedAcquisition(r, pair);
     await delayedDirty(r, pair);
+    await confirmedDeadlines(r, pair);
+    await publicationRaces(r, pair);
     await lateFinish(r, pair);
   }
   await first.reconcileLeases.startReconcile(lease);
@@ -675,6 +677,137 @@ async function delayedDirty(r, { first, second, clock, dialect }) {
         ["acquired", 503, 0, "A", expires, 1, 204, 1],
       );
       r.count("delayed dirty deliveries");
+    }
+  }
+}
+
+async function confirmedDeadlines(r, { dialect, first, second, clock }) {
+  const { sql } = source("stores/schema");
+  const leases = first.reconcileLeases;
+  const once = leases.once("W", "X");
+  const lease = { ...ids, key: "unconfirmed", owner: "A", leaseMs: 10 };
+  await leases.startReconcile(lease);
+  await once.claim(lease.key, "A", 10);
+  await first.db.run(
+    sql(
+      "UPDATE clockify_installation_webhook_leases SET expires_at = expires_at + 9 WHERE lease_key = ?",
+      [lease.key],
+    ),
+  );
+  clock.time += 10;
+  const peer = second.reconcileLeases;
+  r.equal(
+    "only a confirmed deadline authorizes a scoped claim or finish",
+    [dialect, "unpublished expiry", "confirmed deadline", "take over"],
+    [
+      await leases.finishReconcile(lease),
+      await leases.finishReconcile(lease, true),
+      await once.complete(lease.key, "A"),
+      await once.release(lease.key, "A"),
+      await peer.startReconcile({ ...lease, owner: "C" }),
+      await peer.once("W", "X").claimState(lease.key, "C", 10),
+    ],
+    ["lost", "lost", false, false, "acquired", "acquired"],
+  );
+}
+
+async function publicationRaces(r, { dialect, first, second, clock }) {
+  const { createClockifyStores, sql } = source("stores/schema");
+  const { reconcile } = source("define/webhooks");
+  const peer = second.reconcileLeases;
+  for (const phase of ["check", "publish", "expire"]) {
+    for (const arrival of [10, 11]) {
+      const lease = { ...ids, key: phase + arrival, owner: "A", leaseMs: 10 };
+      const base = clock.time;
+      const steps = [
+        dialect,
+        "A acquires",
+        "B overlaps",
+        "A pauses after " + phase,
+        "C at " + arrival,
+      ];
+      const snapshot = async () => {
+        const [row] = await second.db.run(
+          sql(
+            `SELECT owner, expires_at, confirmed_until, dirty FROM clockify_installation_webhook_leases
+               WHERE lease_key = ? AND mode = 'reconcile'`,
+            [lease.key],
+          ),
+        );
+        return (
+          row && [
+            row.owner,
+            Number(row.expires_at) - base,
+            Number(row.confirmed_until) - base,
+            Number(row.dirty),
+          ]
+        );
+      };
+      await first.reconcileLeases.startReconcile(lease);
+      await peer.startReconcile({ ...lease, owner: "B" });
+      clock.time += 9;
+      const checking = phase === "check";
+      let updates = 0;
+      let observed;
+      let delivery;
+      const slow = createClockifyStores(
+        {
+          ...first.db,
+          async run(statement) {
+            const result = await first.db.run(statement);
+            if (
+              statement.sql.startsWith("UPDATE") &&
+              ++updates === (checking ? 1 : 2)
+            ) {
+              clock.time = base + arrival;
+              observed = await snapshot();
+              const next = { ...lease, owner: "C" };
+              delivery = checking
+                ? await peer.startReconcile(next)
+                : (
+                    await reconcile(
+                      peer,
+                      next,
+                      async () => ({ status: 204 }),
+                      (error) => {
+                        throw error;
+                      },
+                    )
+                  ).status;
+              if (phase === "expire") clock.time = base + 19;
+            }
+            return result;
+          },
+        },
+        clock,
+      );
+      const finish = await slow.reconcileLeases.finishReconcile(lease);
+      if (checking) {
+        r.equal(
+          "an unconfirmed reconciliation cannot acknowledge a peer past the incumbent deadline",
+          steps,
+          [observed, delivery, finish, await snapshot()],
+          [
+            ["A", 10, 10, 1],
+            "acquired",
+            "lost",
+            ["C", arrival + 10, arrival + 10, 0],
+          ],
+        );
+      } else {
+        r.equal(
+          "a delayed publication reply preserves dirty work acknowledged with 202",
+          steps,
+          [observed, delivery, finish, await snapshot()],
+          [
+            ["A", 19, 19, 0],
+            202,
+            phase === "expire" ? "lost" : "again",
+            ["A", 19, 19, 1],
+          ],
+        );
+      }
+      r.count("reconciliation publication races");
     }
   }
 }

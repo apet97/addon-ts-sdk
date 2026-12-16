@@ -228,7 +228,8 @@ async function settingsUpgrade(r, dialect, db, other) {
               ('V','X','user','user','https://example.invalid','fixture',1,1)`),
     sql(`INSERT INTO clockify_settings VALUES ('W','X',8,'{"saved":true}',2)`),
   ]);
-  const migrated = await migrate(other, plan);
+  const v3 = { ...plan, migrations: plan.migrations.slice(0, 3) };
+  const migrated = await migrate(other, v3);
   const { settings, installations } = createClockifyStores(db);
   const { generation } = await settings.load("W", "X");
   const control = await settings.load("V", "X");
@@ -245,7 +246,7 @@ async function settingsUpgrade(r, dialect, db, other) {
       generation !== control.generation,
       await settings.load("W", "X"),
       control.revision,
-      await migrate(db, plan),
+      await migrate(db, v3),
     ],
     [
       [3],
@@ -281,5 +282,53 @@ async function settingsUpgrade(r, dialect, db, other) {
       }),
     ],
     [true, { ok: true, revision: 9 }],
+  );
+
+  await db.atomic([
+    sql(
+      "ALTER TABLE clockify_installation_webhook_leases DROP COLUMN confirmed_until",
+    ),
+    sql(`INSERT INTO clockify_installation_webhook_leases
+         (workspace_id, addon_id, lease_key, owner, expires_at, status, dirty, updated_at, mode)
+       VALUES ('W','X','same',NULL,-1,'completed',0,1,'once'),
+              ('W','X','same','A',10,'running',1,1,'reconcile'),
+              ('W','X','pending','B',12,'running',0,1,'once')`),
+  ]);
+  const upgrades = await Promise.all(
+    [db, other].map((handle) => migrate(handle, plan)),
+  );
+  const leases = await db.run(
+    sql(`SELECT mode, owner, expires_at, confirmed_until, dirty
+         FROM clockify_installation_webhook_leases ORDER BY expires_at`),
+  );
+  r.equal(
+    "the legacy webhook upgrade preserves both modes and confirms each existing deadline",
+    [
+      dialect,
+      "populate legacy v3",
+      "race two upgrades",
+      "check rows",
+      "repeat",
+    ],
+    [
+      upgrades.flat(),
+      leases.map((row) => [
+        row.mode,
+        row.owner,
+        Number(row.expires_at),
+        Number(row.confirmed_until),
+        Number(row.dirty),
+      ]),
+      await migrate(other, plan),
+    ],
+    [
+      [4],
+      [
+        ["once", null, -1, -1, 0],
+        ["reconcile", "A", 10, 10, 1],
+        ["once", "B", 12, 12, 0],
+      ],
+      [],
+    ],
   );
 }

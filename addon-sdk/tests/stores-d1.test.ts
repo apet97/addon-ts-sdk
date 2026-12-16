@@ -1,4 +1,4 @@
-import { reconcileStalls } from "./reconcile-stalls";
+import { reconcilePublication, reconcileStalls } from "./reconcile-stalls";
 import { convertV4MiniflareOptions, Miniflare } from "miniflare";
 import { afterAll, beforeAll, beforeEach, expect, it } from "vitest";
 import {
@@ -54,6 +54,11 @@ beforeEach(async () => {
     sql("DELETE FROM clockify_installations"),
     sql("DELETE FROM clockify_webhook_leases"),
   ]);
+});
+
+it("preserves peer work across a delayed reconciliation publication", async () => {
+  await stores.installations.save(record);
+  await reconcilePublication(stores.db);
 });
 
 it("checks once and reconciliation deadlines across delayed SQL and replies", async () => {
@@ -174,6 +179,7 @@ it("checks the migration ledger on a second binding and rolls back a failed migr
     { version: 1, applied_at: epoch },
     { version: 2, applied_at: epoch },
     { version: 3, applied_at: epoch },
+    { version: 4, applied_at: epoch },
   ]);
   const namespace = "app";
   const create = "CREATE TABLE counts (id INTEGER PRIMARY KEY)";

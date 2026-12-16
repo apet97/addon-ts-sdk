@@ -45,6 +45,9 @@ const expiryIndex = `CREATE INDEX IF NOT EXISTS clockify_installation_completion
        WHERE status = 'completed' AND expires_at <> -1`;
 
 function leaseTable(name: string, namespaced: boolean) {
+  const modeColumns = `,
+          mode TEXT NOT NULL CHECK (mode IN ('once', 'reconcile')),
+          confirmed_until BIGINT NOT NULL DEFAULT 0`;
   return defineInstallationTable({
     name,
     columnsSql: `lease_key TEXT NOT NULL,
@@ -52,9 +55,20 @@ function leaseTable(name: string, namespaced: boolean) {
           expires_at BIGINT NOT NULL,
           status TEXT NOT NULL CHECK (status IN ('running', 'completed', 'idle')),
           dirty INTEGER NOT NULL DEFAULT 0 CHECK (dirty IN (0, 1)),
-          updated_at BIGINT NOT NULL${namespaced ? ", mode TEXT NOT NULL CHECK (mode IN ('once', 'reconcile'))" : ""}`,
+          updated_at BIGINT NOT NULL${namespaced ? modeColumns : ""}`,
     primaryKeySql: namespaced ? scopedKey + ", mode" : scopedKey,
   });
+}
+
+function migrateScopedLeases(name: string, mode: string) {
+  return [
+    leaseTable(name, true),
+    `INSERT INTO ${name} (${leaseColumns}, mode, confirmed_until)
+     SELECT ${leaseColumns}, ${mode}, expires_at FROM ${scopedTable}`,
+    `DROP TABLE ${scopedTable}`,
+    `ALTER TABLE ${name} RENAME TO ${scopedTable}`,
+    expiryIndex,
+  ];
 }
 
 const settingsColumns = `revision BIGINT NOT NULL CHECK (revision >= 0 AND revision <= 9007199254740991),
@@ -87,15 +101,10 @@ export const CLOCKIFY_SDK_MIGRATIONS: readonly SqlMigration[] = [
   {
     version: 2,
     description: "Keep reconciliation separate from completed once-only deliveries.",
-    statements: [
-      leaseTable("clockify_webhook_modes", true),
-      `INSERT INTO clockify_webhook_modes (${leaseColumns}, mode)
-       SELECT ${leaseColumns}, CASE WHEN status = 'idle' OR dirty = 1 THEN 'reconcile' ELSE 'once' END
-       FROM ${scopedTable}`,
-      `DROP TABLE ${scopedTable}`,
-      `ALTER TABLE clockify_webhook_modes RENAME TO ${scopedTable}`,
-      expiryIndex,
-    ],
+    statements: migrateScopedLeases(
+      "clockify_webhook_modes",
+      "CASE WHEN status = 'idle' OR dirty = 1 THEN 'reconcile' ELSE 'once' END",
+    ),
   },
   {
     version: 3,
@@ -118,6 +127,11 @@ export const CLOCKIFY_SDK_MIGRATIONS: readonly SqlMigration[] = [
       "DROP TABLE clockify_settings",
       "ALTER TABLE clockify_settings_v3 RENAME TO clockify_settings",
     ],
+  },
+  {
+    version: 4,
+    description: "Backfill confirmed webhook deadlines for databases already on v2 or v3.",
+    statements: migrateScopedLeases("clockify_webhook_deadlines", "mode"),
   },
 ];
 
@@ -487,14 +501,14 @@ export interface ReconcileLeaseInput extends InstallationId {
   readonly leaseMs: number;
 }
 
-const running = `${scopedTable}.status = 'running' AND ${scopedTable}.expires_at > excluded.updated_at`;
-const owned = `${scopedWhere} AND status = 'running' AND owner = ? AND expires_at > ?`;
+const running = `${scopedTable}.status = 'running' AND ${scopedTable}.confirmed_until > excluded.updated_at`;
+const owned = `${scopedWhere} AND status = 'running' AND owner = ? AND confirmed_until > ?`;
 
 function scopedLeaseStore(db: SqlDatabase, now: () => number, completedTtlMs?: number) {
   const insert = (
     mode: "once" | "reconcile",
-  ) => `INSERT INTO ${scopedTable} (${scopedKey}, mode, owner, expires_at, status, dirty, updated_at)
-    SELECT ${installationKey}, ?, '${mode}', ?, ?, 'running', 0, ? ${installationSource(db)}
+  ) => `INSERT INTO ${scopedTable} (${scopedKey}, mode, owner, expires_at, confirmed_until, status, dirty, updated_at)
+    SELECT ${installationKey}, ?, '${mode}', ?, ?, ?, 'running', 0, ? ${installationSource(db)}
     ON CONFLICT (${scopedKey}, mode) DO UPDATE SET status = 'running', updated_at = excluded.updated_at`;
 
   function once(workspaceId: string, addonId: string): Omit<SqlWebhookLeaseStore, "size"> {
@@ -508,14 +522,15 @@ function scopedLeaseStore(db: SqlDatabase, now: () => number, completedTtlMs?: n
       const expires = leaseDeadline(key, owner, leaseMs, time);
       const [claimed, existing] = await db.atomic([
         sql(
-          `${insert("once")}, owner = excluded.owner, expires_at = excluded.expires_at, dirty = 0
+          `${insert("once")}, owner = excluded.owner, expires_at = excluded.expires_at,
+             confirmed_until = excluded.confirmed_until, dirty = 0
              WHERE ${scopedTable}.status = 'idle' OR
-               (${scopedTable}.expires_at <> -1 AND ${scopedTable}.expires_at <= excluded.updated_at)
+               (${scopedTable}.confirmed_until <> -1 AND ${scopedTable}.confirmed_until <= excluded.updated_at)
              RETURNING lease_key`,
-          [key, owner, expires, time, ...ids],
+          [key, owner, expires, expires, time, ...ids],
         ),
         sql(
-          `SELECT status, expires_at FROM ${scopedTable} WHERE ${scopedWhere} AND mode = 'once'`,
+          `SELECT status, confirmed_until FROM ${scopedTable} WHERE ${scopedWhere} AND mode = 'once'`,
           [...ids, key],
         ),
       ]);
@@ -523,7 +538,7 @@ function scopedLeaseStore(db: SqlDatabase, now: () => number, completedTtlMs?: n
       if (!existing.length) throw new Error("Missing Clockify installation.");
       return existing[0].status === "completed"
         ? "completed"
-        : liveClaim("in_progress", now, sqlInt(existing[0].expires_at, "expires_at"));
+        : liveClaim("in_progress", now, sqlInt(existing[0].confirmed_until, "confirmed_until"));
     }
     return {
       claimState,
@@ -532,11 +547,12 @@ function scopedLeaseStore(db: SqlDatabase, now: () => number, completedTtlMs?: n
       },
       async complete(key, owner, ttl = completedTtlMs) {
         const time = now();
+        const expires = completedDeadline(time, ttl);
         const [rows] = await db.atomic([
           sql(
             `UPDATE ${scopedTable} SET status = 'completed', owner = NULL, dirty = 0,
-            expires_at = ?, updated_at = ? WHERE ${owned} AND mode = 'once' RETURNING lease_key`,
-            [completedDeadline(time, ttl), time, ...ids, key, owner, time],
+            expires_at = ?, confirmed_until = ?, updated_at = ? WHERE ${owned} AND mode = 'once' RETURNING lease_key`,
+            [expires, expires, time, ...ids, key, owner, time],
           ),
           sql(
             `DELETE FROM ${scopedTable} WHERE ${installationWhere}
@@ -577,16 +593,17 @@ function scopedLeaseStore(db: SqlDatabase, now: () => number, completedTtlMs?: n
           `${insert("reconcile")},
           owner = CASE WHEN ${running} THEN ${scopedTable}.owner ELSE excluded.owner END,
           expires_at = CASE WHEN ${running} THEN ${scopedTable}.expires_at ELSE excluded.expires_at END,
+          confirmed_until = CASE WHEN ${running} THEN ${scopedTable}.confirmed_until ELSE excluded.confirmed_until END,
           dirty = CASE WHEN ${running} THEN 1 ELSE 0 END
-         RETURNING dirty, expires_at`,
-          [key, owner, expires, time, workspaceId, addonId],
+         RETURNING dirty, confirmed_until`,
+          [key, owner, expires, expires, time, workspaceId, addonId],
         ),
       );
       if (!row) return "missing-installation";
       return liveClaim(
         sqlInt(row.dirty, "dirty") === 1 ? "dirty" : "acquired",
         now,
-        sqlInt(row.expires_at, "expires_at"),
+        sqlInt(row.confirmed_until, "confirmed_until"),
       );
     },
     async finishReconcile(
@@ -597,19 +614,18 @@ function scopedLeaseStore(db: SqlDatabase, now: () => number, completedTtlMs?: n
       const expires = leaseDeadline(key, owner, leaseMs, time);
       const match = `${scopedWhere} AND mode = 'reconcile' AND status = 'running' AND owner = ?`;
       const ids = [workspaceId, addonId, key, owner];
-      const finish = finalPass
-        ? "RETURNING dirty, expires_at"
-        : "AND dirty = 0 RETURNING expires_at";
+      const finish = finalPass ? "" : "AND dirty = 0";
       const removed = await firstRow(
         db,
-        sql(`DELETE FROM ${scopedTable} WHERE ${match} AND expires_at > ? ${finish}`, [
-          ...ids,
-          time,
-        ]),
+        sql(
+          `DELETE FROM ${scopedTable} WHERE ${match} AND confirmed_until > ? ${finish}
+           RETURNING dirty, confirmed_until`,
+          [...ids, time],
+        ),
       );
       if (removed) {
-        return (!finalPass || sqlInt(removed.dirty, "dirty") === 0) &&
-          sqlInt(removed.expires_at, "expires_at") > now()
+        return sqlInt(removed.confirmed_until, "confirmed_until") > now() &&
+          sqlInt(removed.dirty, "dirty") === 0
           ? "idle"
           : "lost";
       }
@@ -617,29 +633,43 @@ function scopedLeaseStore(db: SqlDatabase, now: () => number, completedTtlMs?: n
 
       const before = now();
       if (before >= expires) return "lost";
+      const dirty = `${match} AND dirty = 1 AND confirmed_until > ?`;
       const row = await firstRow(
         db,
-        sql(`SELECT dirty, expires_at FROM ${scopedTable} WHERE ${match} AND expires_at > ?`, [
-          ...ids,
-          before,
-        ]),
+        sql(`SELECT confirmed_until FROM ${scopedTable} WHERE ${dirty}`, [...ids, before]),
       );
-      if (!row || sqlInt(row.dirty, "dirty") !== 1) return "lost";
-      const incumbent = sqlInt(row.expires_at, "expires_at");
+      if (!row) return "lost";
+      const incumbent = sqlInt(row.confirmed_until, "confirmed_until");
       const checked = now();
       if (checked >= incumbent || checked >= expires) return "lost";
-      const promoted = await firstRow(
+      const guard = `${dirty} AND confirmed_until = ?`;
+      const verified = await firstRow(
+        db,
+        sql(`UPDATE ${scopedTable} SET updated_at = ? WHERE ${guard} RETURNING confirmed_until`, [
+          checked,
+          ...ids,
+          checked,
+          incumbent,
+        ]),
+      );
+      const confirmedAt = now();
+      if (!verified || confirmedAt >= incumbent || confirmedAt >= expires) return "lost";
+      const until = Math.max(incumbent, expires);
+      const published = await firstRow(
         db,
         sql(
-          `UPDATE ${scopedTable} SET expires_at = ?, dirty = 0, updated_at = ?
-           WHERE ${match} AND dirty = 1 AND expires_at = ? AND expires_at > ? RETURNING expires_at`,
-          [expires, checked, ...ids, incumbent, checked],
+          `UPDATE ${scopedTable} SET expires_at = ?, confirmed_until = ?, dirty = 0, updated_at = ?
+           WHERE ${guard} RETURNING confirmed_until`,
+          [until, until, confirmedAt, ...ids, confirmedAt, incumbent],
         ),
       );
-      if (!promoted) return "lost";
-      if (now() < Math.min(incumbent, expires)) return "again";
+      if (!published) return "lost";
+      if (now() < until) return "again";
       await db.run(
-        sql(`DELETE FROM ${scopedTable} WHERE ${match} AND expires_at = ?`, [...ids, expires]),
+        sql(`DELETE FROM ${scopedTable} WHERE ${match} AND confirmed_until = ? AND dirty = 0`, [
+          ...ids,
+          until,
+        ]),
       );
       return "lost";
     },
