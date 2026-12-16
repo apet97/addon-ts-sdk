@@ -1427,9 +1427,11 @@ describe.each([
   it("never admits a body after shutdown while the start transaction is in flight", async () => {
     const committed = barrier();
     const delayed = barrier();
+    const commands = vi.fn(db.run);
     const runner = createJobRunner(
       {
         ...db,
+        run: commands,
         async atomic(statements) {
           const result = await db.atomic(statements);
           if (statements.some((s) => s.sql.includes("INSERT INTO clockify_job_receipts"))) {
@@ -1439,14 +1441,18 @@ describe.each([
           return result;
         },
       },
-      { now, shutdownWaitMs: 250, autoRenew: false },
+      { now, autoRenew: false },
     );
     await runner.store.createSubject(input);
     const run = vi.fn();
     const admission = runner.start({ subjectId: "task", kind: "run", run });
     await committed.promise;
     try {
-      await runner.shutdown();
+      const stopping = runner.shutdown();
+      expect(
+        commands.mock.calls.some(([s]) => s.sql.startsWith("DELETE FROM clockify_job_leases")),
+      ).toBe(true);
+      await stopping;
       expect(await runner.store.leaseHolder("task")).toBeUndefined();
       expect(await other.run(sql("SELECT status FROM clockify_job_receipts"))).toEqual([
         { status: "interrupted" },

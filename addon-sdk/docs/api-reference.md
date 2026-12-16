@@ -234,8 +234,9 @@ The fence checks the active installation, subject generation, running owner and 
 each external write. At expiry the owner loses the fence and cannot renew. Another worker can
 repair or acquire immediately. The check and the external write cannot commit atomically.
 
-Concurrent shutdown calls share a promise. `shutdownWaitMs` (default 30 seconds) covers draining
-and finalization, including the HTTP listener on Node. The runner reserves up to the last third
+Concurrent shutdown calls share a promise. The runner cancels pending admissions immediately.
+Only running jobs get time to finish. `shutdownWaitMs` (default 30 seconds) covers draining and
+finalization, including the HTTP listener on Node. The runner reserves up to the last third
 of the interval, capped at one second, to interrupt remaining work. At the deadline it stops
 renewals and Node closes active connections. A stalled database can leave an unconfirmed
 receipt. After lease expiry, the next startup or read repairs it. Check persisted rows before

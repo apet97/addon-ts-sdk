@@ -8,7 +8,7 @@ type Slot =
 
 type Lifecycle =
   | { status: "accepting" }
-  | { status: "draining"; done: Promise<void>; finish(): void }
+  | { status: "draining"; done: Promise<void> }
   | { status: "stopped"; done: Promise<void> };
 
 const MAX_FINALIZATION_MS = 1_000;
@@ -27,7 +27,6 @@ export function jobLifecycle(maxJobs: number, waitMs: number) {
 
   function release(id: string) {
     slots.delete(id);
-    if (!slots.size && lifecycle.status === "draining") lifecycle.finish();
   }
 
   function shutdown() {
@@ -50,21 +49,19 @@ export function jobLifecycle(maxJobs: number, waitMs: number) {
       resolve();
     }
     function interrupt() {
-      const pending = [];
-      for (const slot of slots.values()) {
-        if (slot.status === "starting") pending.push(slot.cancel());
-        else {
-          slot.interrupt();
-          pending.push(slot.completion);
-        }
-      }
-      void Promise.allSettled(pending).then(finish);
+      for (const slot of slots.values()) if (slot.status === "running") slot.interrupt();
     }
-    lifecycle = { status: "draining", done, finish };
-    const graceMs = waitMs - Math.min(MAX_FINALIZATION_MS, Math.ceil(waitMs / 3));
+    lifecycle = { status: "draining", done };
     if (!slots.size) finish();
-    else if (graceMs) grace = setTimeout(interrupt, graceMs);
-    else interrupt();
+    else {
+      const pending = Array.from(slots.values(), (slot) =>
+        slot.status === "starting" ? slot.cancel() : slot.completion,
+      );
+      void Promise.allSettled(pending).then(finish);
+      const graceMs = waitMs - Math.min(MAX_FINALIZATION_MS, Math.ceil(waitMs / 3));
+      if (graceMs) grace = setTimeout(interrupt, graceMs);
+      else interrupt();
+    }
     return done;
   }
 

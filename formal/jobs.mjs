@@ -619,10 +619,16 @@ async function draining(r, { dialect, first, second, clock }) {
 
   const pause = deferred(),
     resume = deferred();
-  let calls = 0;
+  let calls = 0,
+    cancellations = 0;
   const runner = createJobRunner(
     {
       ...first.db,
+      run(query) {
+        if (query.sql.startsWith("DELETE FROM clockify_job_leases"))
+          cancellations++;
+        return first.db.run(query);
+      },
       async atomic(queries) {
         const results = await first.db.atomic(queries);
         if (
@@ -643,7 +649,14 @@ async function draining(r, { dialect, first, second, clock }) {
   const starting = runner.start(makeJob(id, () => ++calls));
   await Promise.race([pause.promise, starting]);
   try {
-    await runner.shutdown();
+    const stopping = runner.shutdown();
+    r.equal(
+      "shutdown cancels unstarted work without a grace period",
+      [dialect, "committed admission", "shutdown"],
+      cancellations,
+      1,
+    );
+    await stopping;
   } finally {
     resume.resolve();
   }
