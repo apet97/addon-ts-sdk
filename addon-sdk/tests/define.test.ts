@@ -230,6 +230,33 @@ describe("declarations", () => {
     expect((await addon.ready(config)).manifest.baseUrl).toBe(base.baseUrl);
   });
 
+  it("falls back to a pending cold start when a later environment is invalid", async () => {
+    const addon = defineAddon(base);
+    const db = sqlite();
+    const entered = latch(),
+      resume = latch();
+    const execute = db.withMigrationLock!;
+    vi.spyOn(db, "withMigrationLock").mockImplementationOnce(async (...args) => {
+      entered.release();
+      await resume.ready;
+      return execute(...args);
+    });
+    const slow = addon.ready({ db, parentOrigin, publicOrigin: "https://cold.example" });
+    await entered.ready;
+    try {
+      await expect(addon.ready({})).rejects.toThrow(/parentOrigin/);
+      const fallback = addon.ready();
+      expect(fallback).toBe(slow);
+      const request = addon.fetchHandler(new Request(base.baseUrl + "/manifest"));
+      resume.release();
+      expect(await (await request).json()).toMatchObject({ baseUrl: "https://cold.example" });
+      expect(addon.ready()).toBe(slow);
+    } finally {
+      resume.release();
+      await (await slow).shutdown();
+    }
+  });
+
   it("keeps the last successful selection through slow startup and a shared jobs drain", async () => {
     const addon = defineAddon(base);
     const first = await addon.ready({ parentOrigin });

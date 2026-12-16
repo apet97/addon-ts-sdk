@@ -1,3 +1,4 @@
+import { brandClass } from "../shared/brand";
 import type {
   ClockifyInstallationContext,
   ClockifyInstallationStore,
@@ -355,6 +356,10 @@ function leaseDeadline(key: string, owner: string, leaseMs: number, time: number
 }
 
 export class WebhookLeaseExpiredError extends Error {
+  static {
+    brandClass(this, "WebhookLeaseExpiredError");
+  }
+
   override readonly name = "WebhookLeaseExpiredError";
 }
 

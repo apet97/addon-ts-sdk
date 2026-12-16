@@ -9414,13 +9414,13 @@ export declare function createJobRunner<const T extends JobStateTableSpec = type
 export declare function runnerLifecycle(options?: Pick<JobRunnerOptions, "maxConcurrentJobs" | "shutdownWaitMs">): {
     readonly state: JobLifecycle;
     accepting: () => boolean;
-    reserve: (id: string, cancel: () => Promise<void>) => "already-running" | "shutting-down" | "too-many-jobs" | "reserved";
+    reserve: (id: string, settled: Promise<void>) => "already-running" | "shutting-down" | "too-many-jobs" | "reserved";
     trackLookup: <T>(task: Promise<T>) => Promise<T>;
     release: (id: string) => void;
     shutdown: () => Promise<void>;
     running(id: string, slot: Extract<{
         status: "starting";
-        cancel(): Promise<void>;
+        settled: Promise<void>;
     } | {
         status: "running";
         interrupt(): void;
@@ -9560,7 +9560,7 @@ import type { JobLeases, SubjectRef } from "./leases.js";
 export type JobLifecycle = "accepting" | "draining" | "stopped";
 type Slot = {
     status: "starting";
-    cancel(): Promise<void>;
+    settled: Promise<void>;
 } | {
     status: "running";
     interrupt(): void;
@@ -9576,7 +9576,7 @@ export declare class JobAdmissionTimeoutError extends Error {
 export declare function jobLifecycle(maxJobs: number, waitMs: number): {
     readonly state: JobLifecycle;
     accepting: () => boolean;
-    reserve: (id: string, cancel: () => Promise<void>) => "already-running" | "shutting-down" | "too-many-jobs" | "reserved";
+    reserve: (id: string, settled: Promise<void>) => "already-running" | "shutting-down" | "too-many-jobs" | "reserved";
     trackLookup: <T>(task: Promise<T>) => Promise<T>;
     release: (id: string) => void;
     shutdown: () => Promise<void>;

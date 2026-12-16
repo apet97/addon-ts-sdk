@@ -1,3 +1,4 @@
+import { brandClass } from "../shared/brand";
 import type { decodeWebhookPayload } from "@apet97/clockify115-sdk/webhook-codecs";
 import type { WebhookEventName } from "@apet97/clockify115-sdk/webhook-events";
 import type { BodyLimitOptions } from "../adapters/body-limit";
@@ -47,7 +48,11 @@ export interface RuntimeEnv
   ) => string | undefined | Promise<string | undefined>;
 }
 
-export class InstallationRemoved extends Error {}
+export class InstallationRemoved extends Error {
+  static {
+    brandClass(this, "InstallationRemoved");
+  }
+}
 
 export type WaitUntil = (task: Promise<unknown>) => void;
 export const continuation = Symbol("waitUntil");

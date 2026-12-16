@@ -824,6 +824,72 @@ function controlledWebhook(event) {
   return { state, spec };
 }
 
+async function coldStartAndDrain(r, signed, { dialect, first, clock }) {
+  const locked = deferred(),
+    migrate = deferred();
+  const binding = deferred(),
+    resume = deferred();
+  let calls = 0;
+  const addon = defineAddon({
+    ...base,
+    jobs: { sync: job({ run: () => calls++ }) },
+  });
+  const slow = addon.ready({
+    ...signed.env,
+    now: clock.now,
+    jobOptions: { shutdownWaitMs: 75, autoRenew: false },
+    db: {
+      ...first.db,
+      async withMigrationLock(...args) {
+        locked.resolve();
+        await migrate.promise;
+        return first.db.withMigrationLock(...args);
+      },
+    },
+  });
+  try {
+    await Promise.race([locked.promise, slow]);
+    const invalid = await addon.ready({}).catch((error) => error.message);
+    const fallback = addon.ready();
+    migrate.resolve();
+    const selected = await fallback.catch(() => undefined);
+    r.equal(
+      "a failed override retains the pending cold startup",
+      [dialect, "pause migration", "reject missing parent", "select default"],
+      [
+        /parentOrigin/.test(invalid),
+        slow === fallback,
+        selected === (await slow),
+      ],
+      [true, true, true],
+    );
+    const app = await slow;
+    await signed.install(app);
+    const jobs = app.jobs.forInstallation(ids, async () => {
+      await app.stores.settings.load("W", "X");
+      binding.resolve();
+      await resume.promise;
+      return {};
+    });
+    const started = await jobs.start("sync");
+    await Promise.race([binding.promise, started.completion]);
+    await app.shutdown();
+    resume.resolve();
+    await new Promise((resolve) => setImmediate(resolve));
+    r.equal(
+      "a binding resumed after shutdown cannot enter a job",
+      [dialect, "pause after settings", "drain", "resume binding"],
+      [started.status, (await started.completion).reason, calls],
+      ["started", "shutting-down", 0],
+    );
+  } finally {
+    migrate.resolve();
+    resume.resolve();
+    await (await slow).shutdown();
+    await first.installations.delete(ids);
+  }
+}
+
 async function settingsReinstall(r, signed, { dialect, first, second, clock }) {
   const callbacks = [];
   const addon = defineAddon({
@@ -1210,6 +1276,25 @@ async function lifecycle(r, signed, { dialect, first, second, clock }) {
       await second.installations.save({
         ...installation(),
         workspaceId: "other",
+      });
+      r.equal(
+        "clean reconciliation removes its row and retains once completion",
+        [dialect, "finish clean", "check persisted modes"],
+        (
+          await db.run(
+            sql(
+              "SELECT mode, status FROM clockify_installation_webhook_leases WHERE workspace_id = ? AND addon_id = ?",
+              ["W", "X"],
+            ),
+          )
+        ).map(({ mode, status }) => [mode, status]),
+        [["once", "completed"]],
+      );
+      await app.stores.reconcileLeases.startReconcile({
+        ...ids,
+        key: "active",
+        owner: "pending",
+        leaseMs: 10,
       });
       r.equal(
         "cascade starts with every table populated",
@@ -1792,6 +1877,7 @@ export async function run(r) {
   await settingsPages(r, signed);
   await subscriptions(r, signed);
   await forEachStore(r, async (pair) => {
+    if (pair.first.db) await coldStartAndDrain(r, signed, pair);
     await settingsReinstall(r, signed, pair);
     await hostedSettingsReinstall(r, signed, pair);
     await lifecycle(r, signed, pair);

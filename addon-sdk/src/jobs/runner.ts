@@ -251,7 +251,7 @@ export function runnerWithLifecycle<T extends JobStateTableSpec>(
       settle = resolve;
     });
     const stopping = { status: "refused", reason: "shutting-down" } as const;
-    const reservation = local.reserve(subjectId, () => settled);
+    const reservation = local.reserve(subjectId, settled);
     if (reservation !== "reserved") return { status: "refused", reason: reservation };
     let leased: { id: string; generation: string } | undefined;
     let launched = false;

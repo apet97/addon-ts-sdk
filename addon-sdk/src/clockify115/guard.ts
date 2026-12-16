@@ -1,3 +1,4 @@
+import { brandClass } from "../shared/brand";
 import type {
   AddonScope,
   AddonScopeName,
@@ -9,10 +10,18 @@ import { assertNever } from "../shared/assert-never";
 import type { ServiceOrigins } from "./origins";
 
 export class IncompleteResponseError extends Error {
+  static {
+    brandClass(this, "IncompleteResponseError");
+  }
+
   override readonly name = "IncompleteResponseError";
 }
 
 export class BridgeGuardError extends Error {
+  static {
+    brandClass(this, "BridgeGuardError");
+  }
+
   override readonly name = "BridgeGuardError";
 }
 

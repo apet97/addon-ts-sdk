@@ -98,39 +98,36 @@ export function defineAddon<
   }
   const instances = new WeakMap<RuntimeEnv, Promise<AddonInstance>>();
   let current: Promise<AddonInstance> | undefined;
-  let initial: Promise<AddonInstance> | undefined;
-  let requested = 0;
-  let selected = 0;
+  const pending: { promise: Promise<AddonInstance> }[] = [];
   function getInstance(env: RuntimeEnv) {
-    let pending = instances.get(env);
-    if (!pending) {
-      pending = instantiate(definition, env).catch((error: unknown) => {
+    let instance = instances.get(env);
+    if (!instance) {
+      instance = instantiate(definition, env).catch((error: unknown) => {
         instances.delete(env);
         throw error;
       });
-      instances.set(env, pending);
+      instances.set(env, instance);
     }
-    return pending;
+    return instance;
   }
   function ready(env?: RuntimeEnv) {
-    const active = current ?? initial;
+    const active = current ?? pending.at(-1)?.promise;
     if (!env && active) return active;
-    const pending = getInstance(env ?? {});
-    const order = ++requested;
-    if (!current) initial = pending;
-    void pending.then(
+    const startup = { promise: getInstance(env ?? {}) };
+    pending.push(startup);
+    void startup.promise.then(
       () => {
-        if (order > selected) {
-          selected = order;
-          current = pending;
-          initial = undefined;
-        }
+        const index = pending.indexOf(startup);
+        if (index < 0) return;
+        current = startup.promise;
+        pending.splice(0, index + 1);
       },
       () => {
-        if (initial === pending) initial = undefined;
+        const index = pending.indexOf(startup);
+        if (index >= 0) pending.splice(index, 1);
       },
     );
-    return pending;
+    return startup.promise;
   }
   function fetchHandler(request: Request): Promise<Response>;
   function fetchHandler(options?: RuntimeEnv): (request: Request) => Promise<Response>;

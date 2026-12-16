@@ -1,3 +1,4 @@
+import { brandClass } from "../shared/brand";
 import { assertNever } from "../shared/assert-never";
 import type { ClockifyManifest, ClockifyManifestSchemaVersion } from "./clockify-manifest";
 import type { ClockifySetting } from "./clockify-models";
@@ -22,6 +23,10 @@ export type ClockifyManifestValidationResult =
   | { readonly ok: false; readonly issues: readonly ClockifyManifestValidationIssue[] };
 
 export class ClockifyManifestValidationError extends Error {
+  static {
+    brandClass(this, "ClockifyManifestValidationError");
+  }
+
   readonly issues: readonly ClockifyManifestValidationIssue[];
 
   constructor(issues: readonly ClockifyManifestValidationIssue[]) {

@@ -1,9 +1,10 @@
+import { brandClass } from "../shared/brand";
 import type { JobLeases, SubjectRef } from "./leases";
 
 export type JobLifecycle = "accepting" | "draining" | "stopped";
 
 type Slot =
-  | { status: "starting"; cancel(): Promise<void> }
+  | { status: "starting"; settled: Promise<void> }
   | { status: "running"; interrupt(): void; force(): void; completion: Promise<unknown> };
 
 type Lifecycle =
@@ -13,6 +14,10 @@ type Lifecycle =
 
 /** Shutdown timed out during admission. Wait for settled before closing caller-owned storage. */
 export class JobAdmissionTimeoutError extends Error {
+  static {
+    brandClass(this, "JobAdmissionTimeoutError");
+  }
+
   override readonly name = "JobAdmissionTimeoutError";
   constructor(readonly settled: Promise<void>) {
     super("A job admission was still using storage at the shutdown deadline.");
@@ -26,11 +31,11 @@ export function jobLifecycle(maxJobs: number, waitMs: number) {
   const lookups = new Set<Promise<unknown>>();
   let lifecycle: Lifecycle = { status: "accepting" };
 
-  function reserve(id: string, cancel: () => Promise<void>) {
+  function reserve(id: string, settled: Promise<void>) {
     if (lifecycle.status !== "accepting") return "shutting-down";
     if (slots.has(id)) return "already-running";
     if (slots.size >= maxJobs) return "too-many-jobs";
-    slots.set(id, { status: "starting", cancel });
+    slots.set(id, { status: "starting", settled });
     return "reserved";
   }
 
@@ -57,7 +62,7 @@ export function jobLifecycle(maxJobs: number, waitMs: number) {
     const admissions = [...lookups];
     const running = [];
     for (const slot of slots.values()) {
-      if (slot.status === "starting") admissions.push(slot.cancel());
+      if (slot.status === "starting") admissions.push(slot.settled);
       else running.push(slot.completion);
     }
     let admitting = admissions.length > 0;

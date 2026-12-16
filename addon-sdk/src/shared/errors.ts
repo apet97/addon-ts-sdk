@@ -1,16 +1,24 @@
+import { brandClass } from "./brand";
+
 export class ValidationException extends Error {
+  static {
+    brandClass(this, "ValidationException");
+  }
+
   constructor(message: string) {
     super(message);
     this.name = "ValidationException";
-    Object.setPrototypeOf(this, ValidationException.prototype);
   }
 }
 
 export class IllegalArgumentException extends Error {
+  static {
+    brandClass(this, "IllegalArgumentException");
+  }
+
   constructor(message: string) {
     super(message);
     this.name = "IllegalArgumentException";
-    Object.setPrototypeOf(this, IllegalArgumentException.prototype);
   }
 }
 

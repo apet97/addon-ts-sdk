@@ -110,6 +110,8 @@ suppresses the stale callback.
 Pass the definition to `serve` on Node or `worker` on Workers. Configure `PUBLIC_BASE_URL` and the
 exact `CLOCKIFY_PARENT_ORIGIN`. Every definition includes signed lifecycle routes. For direct
 `instantiate` or `ready` calls, pass `parentOrigin`. Startup fails before migrations if it is missing.
+During cold startup, `ready()` shares the latest pending request if a later environment fails.
+Once a startup succeeds, unbound requests use the most recently requested successful instance.
 Manifest-only `compile()` needs no parent origin. Provide an application-owned token `codec` to encrypt installation
 and webhook credentials at rest. Keep the viewer token request-scoped. The bridge rejects redirects
 even when the host only supports manual redirect handling. The `onDeleted` context omits `clockify`.

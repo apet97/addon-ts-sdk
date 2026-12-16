@@ -1,3 +1,4 @@
+import { brandClass } from "../shared/brand";
 import { firstRow, sqlInt, sql, sqlText, type SqlRow } from "../stores/sql";
 import type { JobLeases } from "./leases";
 import { finishRun, interruption } from "./receipts";
@@ -6,6 +7,10 @@ import { readSubject, subjectFrom, type Storage } from "./subjects";
 
 /** A replacement holds the lease while the prior run is still recorded. Retry the read. */
 export class JobRepairPendingError extends Error {
+  static {
+    brandClass(this, "JobRepairPendingError");
+  }
+
   override readonly name = "JobRepairPendingError";
   constructor() {
     super("Job recovery is in progress. Retry the read.");

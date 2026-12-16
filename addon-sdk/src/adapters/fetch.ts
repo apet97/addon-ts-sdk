@@ -1,6 +1,7 @@
 import { parseRequestBody } from "./request-body";
 import { InvalidRequestTargetError, parseHttpRequestTarget } from "./request-target";
-import { Addon, AddonErrorReporter, reportAddonError } from "../shared/addon";
+import { Addon, AddonErrorReporter } from "../shared/addon";
+import { reportAdapterError } from "./report";
 import { requestId, requestIdIssuer } from "../shared/request-id";
 import { AddonRequest } from "../shared/request";
 import { AddonResponse, encodeAddonResponseBody } from "../shared/response";
@@ -120,9 +121,7 @@ export async function handleFetchRequest(
     });
   } catch (e) {
     if (e instanceof InvalidRequestTargetError) return failure(400, "Bad Request");
-    reportAddonError(options.onError, e, {
-      source: "fetch-adapter",
-    });
+    reportAdapterError(options.onError, e, "fetch-adapter");
     return failure(500, "Internal Server Error");
   }
 }

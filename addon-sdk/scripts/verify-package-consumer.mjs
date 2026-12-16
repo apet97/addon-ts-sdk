@@ -434,9 +434,16 @@ function localPeer() {
   return candidates.find((dir) => existsSync(join(dir, "package.json")));
 }
 
+export function runMixedConsumer(dir) {
+  const probe = "mixed-runtime.mjs";
+  cpSync(join(packageRoot, "scripts", probe), join(dir, probe));
+  run(process.execPath, [probe], { cwd: dir, stdio: "inherit" });
+}
+
 function runPeerConsumer(workspace, tarball, typesRoot, tscBin, peer) {
   const dir = prepareConsumer(workspace, "peer-consumer", "module", tarball);
   symlinkSync(realpathSync(peer), join(dir, "node_modules/@apet97/clockify115-sdk"), "junction");
+  runMixedConsumer(dir);
   const probe = `import assert from "node:assert/strict";
 import { ClockifySignatureParser } from "@apet97/clockify-addon-sdk/clockify";
 import { createClockifyBridgeClient } from "@apet97/clockify-addon-sdk/clockify115";

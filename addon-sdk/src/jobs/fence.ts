@@ -1,3 +1,4 @@
+import { brandClass } from "../shared/brand";
 import { firstRow, sqlInt, sql } from "../stores/sql";
 import type { JobRun } from "./receipts";
 import type { JobStateTableSpec } from "./states";
@@ -6,6 +7,10 @@ import { type Storage } from "./subjects";
 export type JobFenceReason = "shutting-down" | "lost-lease" | "installation-removed";
 
 export class JobFenceError extends Error {
+  static {
+    brandClass(this, "JobFenceError");
+  }
+
   override readonly name = "JobFenceError";
   constructor(readonly reason: JobFenceReason) {
     super(reason);

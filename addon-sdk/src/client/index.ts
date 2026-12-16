@@ -1,3 +1,4 @@
+import { brandClass } from "../shared/brand";
 import { isCanonicalLoopbackHostname } from "../shared/loopback";
 import type { ClockifyInstallationRecord } from "../clockify/clockify-installation-store";
 import type { ClockifySettings } from "../clockify/clockify-models";
@@ -32,6 +33,10 @@ export interface ClockifyAddonRequestOptions extends RequestInit {
 }
 
 export class ClockifyAddonHttpError extends Error {
+  static {
+    brandClass(this, "ClockifyAddonHttpError");
+  }
+
   readonly status: number;
   readonly responseBody: string;
 

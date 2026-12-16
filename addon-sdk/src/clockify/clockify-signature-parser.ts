@@ -1,3 +1,4 @@
+import { brandClass } from "../shared/brand";
 import type { ClockifyCryptoKey, ClockifyPublicKeyInput } from "./clockify-crypto-key";
 
 export const ClockifySignatureClaims = {
@@ -41,6 +42,10 @@ export interface ClockifyAddonClaims {
 const importedKeys = new Map<string, Promise<ClockifyCryptoKey>>();
 
 export class ClockifySignatureParser {
+  static {
+    brandClass(this, "ClockifySignatureParser");
+  }
+
   private readonly addonKey: string;
   private readonly publicKey: ClockifyPublicKeyInput;
 

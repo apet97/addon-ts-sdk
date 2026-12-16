@@ -265,9 +265,11 @@ export async function startRunners(
           create: existing ? undefined : { workspaceId, addonId, data },
           run: async (context) => {
             const visible = publicJobContext(context, machine, subjectId, scoped);
+            const bound = await bind(machine.spec, context.writeFence);
+            await context.fence();
             return run({
               ...visible,
-              ...(await bind(machine.spec, context.writeFence)),
+              ...bound,
               workspaceId,
               addonId,
               subjectId,

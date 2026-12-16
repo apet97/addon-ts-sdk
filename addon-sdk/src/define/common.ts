@@ -1,6 +1,11 @@
+import { brandClass } from "../shared/brand";
 import { parseVerifiedHttpUrl } from "../shared/loopback";
 
 export class AddonDefinitionError extends Error {
+  static {
+    brandClass(this, "AddonDefinitionError");
+  }
+
   override readonly name = "AddonDefinitionError";
 }
 

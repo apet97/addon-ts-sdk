@@ -1,5 +1,7 @@
 import { execFileSync } from "node:child_process";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
+import { runMixedConsumer } from "../scripts/verify-package-consumer.mjs";
 import { build } from "esbuild";
 import { Miniflare, convertV4MiniflareOptions } from "miniflare";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
@@ -35,6 +37,45 @@ function latch() {
 }
 
 describe("Node runtime", { timeout: 20000 }, () => {
+  it("mixes CommonJS definitions and SQLite with ESM serve and define in either direction", async () => {
+    const dir = mkdtempSync(resolve(root, ".mixed-"));
+    onTestFinished(() => rmSync(dir, { recursive: true, force: true }));
+    const branches = (name: string) => ({
+      import: "./" + name + ".mjs",
+      require: "./" + name + ".cjs",
+    });
+    writeFileSync(
+      resolve(dir, "package.json"),
+      JSON.stringify({
+        name: "@apet97/clockify-addon-sdk",
+        exports: { ".": branches("index"), "./*": branches("*") },
+      }),
+    );
+    for (const format of ["esm", "cjs"] as const) {
+      await build({
+        absWorkingDir: root,
+        entryPoints: {
+          index: "src/index.ts",
+          adapters: "src/adapters/index.ts",
+          clockify115: "src/clockify115/index.ts",
+          define: "src/define/index.ts",
+          jobs: "src/jobs/index.ts",
+          "runtime/node": "src/runtime/node.ts",
+          "stores/sqlite": "src/stores/sqlite.ts",
+          testing: "src/testing/index.ts",
+        },
+        outdir: dir,
+        outExtension: { ".js": format === "esm" ? ".mjs" : ".cjs" },
+        format,
+        minify: true,
+        bundle: true,
+        packages: "external",
+        platform: "node",
+      });
+    }
+    runMixedConsumer(dir);
+  });
+
   it("preserves trusted request IDs before the Node runtime dispatches", async () => {
     const app = await serve(defineAddon(definition), {
       env: local,
@@ -254,6 +295,53 @@ describe("Node runtime", { timeout: 20000 }, () => {
       expect(run).not.toHaveBeenCalled();
       await vi.waitFor(() => expect(close).toHaveBeenCalledOnce());
       await expect(execute(sql("SELECT 1"))).rejects.toThrow(/not open/);
+    },
+  );
+
+  it.each(["shutdown", "takeover"])(
+    "rechecks the job fence after binding stalls across %s",
+    async (cause) => {
+      const paused = latch(),
+        resume = latch();
+      const run = vi.fn();
+      const runtime = await serve(defineAddon({ ...definition, jobs: { task: job({ run }) } }), {
+        env: local,
+        listener: false,
+        jobOptions: { autoRenew: false, shutdownWaitMs: 30 },
+      });
+      const { jobs, stores } = runtime.addon;
+      const db = stores.db!;
+      const ids = { workspaceId: "W", addonId: "A" };
+      await stores.installations.save({ ...buildInstalledPayload(ids), installedAt: 1 });
+      const bind = vi.fn().mockImplementation(async () => {
+        const settings = await stores.settings.load(ids.workspaceId, ids.addonId);
+        paused.release();
+        await resume.ready;
+        return { clockify: {}, settings: settings?.values };
+      });
+      const service = jobs.forInstallation(ids, bind);
+      const start = await service.start("task");
+      if (start.status !== "started") throw Error(start.reason);
+      try {
+        await Promise.race([paused.ready, start.completion]);
+        expect(bind).toHaveBeenCalledOnce();
+        if (cause === "shutdown") {
+          await runtime.close();
+          await expect(db.run(sql("SELECT 1"))).rejects.toThrow(/not open/);
+        } else {
+          await db.run(sql("UPDATE clockify_job_leases SET owner = 'peer'"));
+        }
+        resume.release();
+        expect(await start.completion).toMatchObject({
+          status: "interrupted",
+          reason: cause === "shutdown" ? "shutting-down" : "lost-lease",
+        });
+        await new Promise<void>((resolve) => setImmediate(resolve));
+        expect(run).not.toHaveBeenCalled();
+      } finally {
+        resume.release();
+        await runtime.close();
+      }
     },
   );
 

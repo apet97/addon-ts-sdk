@@ -1,7 +1,8 @@
 import { parseRequestBody } from "./request-body";
 import { Buffer } from "node:buffer";
 import { createServer, IncomingMessage, ServerResponse } from "node:http";
-import { Addon, AddonErrorReporter, reportAddonError } from "../shared/addon";
+import { Addon, AddonErrorReporter } from "../shared/addon";
+import { reportAdapterError } from "./report";
 import { requestId, requestIdIssuer } from "../shared/request-id";
 import { AddonRequest } from "../shared/request";
 import { AddonResponse, encodeAddonResponseBody } from "../shared/response";
@@ -129,9 +130,7 @@ export function createNodeHttpAddonServer(
         res.end(tooLarge ? "Payload Too Large" : "Bad Request", () => req.destroy());
         return;
       }
-      reportAddonError(options.onError, e, {
-        source: "node-http-adapter",
-      });
+      reportAdapterError(options.onError, e, "node-http-adapter");
       res.statusCode = 500;
       res.end("Internal Server Error");
     }

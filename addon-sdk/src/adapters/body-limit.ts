@@ -1,3 +1,5 @@
+import { brandClass } from "../shared/brand";
+
 export const DEFAULT_MAX_BODY_BYTES = 1_048_576;
 
 export interface BodyLimitOptions {
@@ -5,6 +7,10 @@ export interface BodyLimitOptions {
 }
 
 export class PayloadTooLargeError extends Error {
+  static {
+    brandClass(this, "PayloadTooLargeError");
+  }
+
   constructor(readonly maxBodyBytes: number) {
     super(`Request body exceeds ${maxBodyBytes} bytes.`);
     this.name = "PayloadTooLargeError";
@@ -12,6 +18,10 @@ export class PayloadTooLargeError extends Error {
 }
 
 export class InvalidContentLengthError extends Error {
+  static {
+    brandClass(this, "InvalidContentLengthError");
+  }
+
   constructor(readonly value: string) {
     super("Content-Length must be a non-negative integer.");
     this.name = "InvalidContentLengthError";
