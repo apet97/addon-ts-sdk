@@ -563,6 +563,11 @@ async function startup(r, signed) {
     ["mismatched ID", { sync: job({ id: "send", run }) }, /match its name/],
     ["preset ID", { send: preset({ id: "sync", run }) }, /match its name/],
     ["bare slot", { send: custom }, /oneOpenPerWorkspace/],
+    ...["oneOpenPerWorkspace", "initial", "open", "moves"].map((field) => [
+      "misplaced " + field,
+      { sync: { run, [field]: custom[field] } },
+      new RegExp(field),
+    ]),
     [
       "implicit slot",
       { send: job({ states: custom, run }) },

@@ -247,14 +247,17 @@ For a transforming action, annotate the input to `parseBody` with the expected r
 For example, `parseBody(input: { countText: string })` can return `{ count: Number(input.countText) }`.
 Then `callAction<typeof convert>` accepts `{ countText: "42" }` and the handler receives
 `ctx.body.count` as a number. With no parser or an `unknown` parameter, the client uses the
-declared handler body. When specifying type arguments for a transforming action or view,
-supply all five, as in `action<never, Values, Parsed, Reply, Wire>`. Omitting `Wire` requires a
-parser that accepts `unknown`. Validate incoming values at runtime. A parser exception returns
-HTTP 400.
+declared handler body. To specify the types for a transforming action, supply all five, as in
+`action<never, Values, Parsed, Reply, Wire>`. If `Wire` is omitted it defaults to `Parsed`.
+If any wire value cannot be assigned to `Parsed`, the action requires a parser. Validate
+incoming values at runtime. A parser exception returns HTTP 400. Views use a bodyless GET
+and reject `parseBody`.
 
 Actions and views send ordinary values as JSON, including strings and objects like
-`{ status: 204 }` and `{ body: "text" }`. JSON dates arrive as strings, including dates nested
-inside an object returned by `toJSON()`. Use
+`{ status: 204 }` and `{ body: "text" }`. Each value's `toJSON()` runs once. A date in a returned
+object or array becomes a string. A `toJSON()` method that directly returns a `Date` produces
+`{}` because the date has no enumerable fields. An `undefined` array element becomes `null`.
+The inferred client type falls back to `unknown` at twelve levels of nesting. Use
 `json(value, 201)` to set a JSON status, or `httpResponse({ status: 204 })` or a Fetch
 `Response` for a custom response. Components and hosted settings pages still accept legacy
 `AddonResponse` objects. Client helpers read JSON and text, return `undefined` for an empty
@@ -276,8 +279,10 @@ without changing a newer subject.
 
 In `defineAddon`, use the job map key as the name. An optional `id` and any named slot
 `oneOpenPerWorkspace: { job: name }` must match that key, even if you omit `concurrency`.
+The SDK checks the name at compilation even when TypeScript only knows the ID as `string`.
 The `job` preset from `/jobs` supplies standard states and rejects custom `states`. Use the
-`job` helper from `/define` or an inline job to provide a custom state table. Use
+`job` helper from `/define` or an inline job to provide a custom state table. On a job with
+`{ run, states }`, put `initial`, `open`, `moves` and `oneOpenPerWorkspace` inside `states`. Use
 `ctx.subjectId` for `ctx.store.getSubject` and `ctx.store.getRow`. A new managed subject, lease
 and running receipt commit together. Startup removes unused revision-zero reservations from
 older managed admissions. `one-per-workspace` shares one open slot across jobs that select this

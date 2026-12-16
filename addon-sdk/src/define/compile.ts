@@ -102,6 +102,8 @@ function routes(def: Definition) {
     reserve(method, path);
     if (typeof spec.handler !== "function")
       throw new AddonDefinitionError(`Missing handler for ${path}.`);
+    if (subroute && method === "GET" && spec.parseBody !== undefined)
+      throw new AddonDefinitionError(`A GET view cannot declare parseBody for ${path}.`);
     if (spec.parseBody !== undefined && typeof spec.parseBody !== "function")
       throw new AddonDefinitionError(`Supply a parseBody function for ${path}.`);
     const access: unknown = spec.accessLevel;

@@ -1,7 +1,7 @@
 import { expectTypeOf } from "vitest";
 import type { WebhookEventOf } from "@apet97/clockify115-sdk/webhook-events";
 import { job as presetJob, STANDARD_JOB_STATES } from "../../src/jobs";
-import { callAction, mountClockifyComponent } from "../../src/ui/component";
+import { callAction, callView, mountClockifyComponent } from "../../src/ui/component";
 import type { BridgeWorkspace } from "../../src/clockify115";
 import {
   action as unbound,
@@ -9,6 +9,8 @@ import {
   handlersFor,
   managedSettings,
   number,
+  type AddonDefinition,
+  type ComponentContext,
 } from "../../src/define";
 
 const settings = managedSettings({
@@ -252,6 +254,11 @@ const direct = action<never, Values, { count: number }>({ handler: (ctx) => ctx.
 type Wire = { countText: string };
 type Parsed = { count: number };
 const parseBody = (input: Wire) => ({ count: Number(input.countText) });
+// @ts-expect-error The wire format needs a parser to produce the declared body.
+action<never, Values, Parsed, Parsed, Wire>({ handler: (ctx) => ctx.body });
+// @ts-expect-error Every member of a wire union must be usable without a parser.
+action<never, Values, Parsed, Parsed, Parsed | Wire>({ handler: (ctx) => ctx.body });
+action<never, Values, Parsed, Parsed, Parsed & { note: string }>({ handler: (ctx) => ctx.body });
 const explicit = action<never, Values, Parsed, Parsed, Wire>({
   parseBody,
   handler: (ctx) => ctx.body,
@@ -259,18 +266,113 @@ const explicit = action<never, Values, Parsed, Parsed, Wire>({
 expectTypeOf<Parameters<typeof callAction<typeof convert>>[1]>().toEqualTypeOf<Wire>();
 expectTypeOf<Parameters<typeof callAction<typeof explicit>>[1]>().toEqualTypeOf<Wire>();
 action<never, Values, Parsed>({
-  // @ts-expect-error Supply Wire when a parser requires a narrower input than unknown.
+  // @ts-expect-error A transforming parser needs its distinct Wire type.
   parseBody(input: Wire) {
     return parseBody(input);
   },
   handler: (ctx) => ctx.body,
 });
 view<never, Values, Parsed, Parsed>({
-  // @ts-expect-error Partial arguments also leave the view parser input unknown.
+  // @ts-expect-error A GET view cannot parse a request body.
   parseBody,
   handler: (ctx) => ctx.body,
 });
 defineAddon({ ...base, actions: { convert, direct, explicit } });
+const table: AddonDefinition<never, Values> = { ...base, actions: { convert, direct, explicit } };
+defineAddon({
+  ...base,
+  components: { form: component.sidebar({ handler: () => 1, actions: { convert } }) },
+});
+const narrowBody = (ctx: ComponentContext<never, Values, Parsed & { extra: string }>) =>
+  ctx.body.extra.trim();
+const narrowUser = (ctx: ComponentContext<never, Values> & { userId: "owner" }) => ctx.userId;
+const narrowSettings = (ctx: ComponentContext<never, Values & { extra: string }>) =>
+  ctx.settings.extra;
+// @ts-expect-error The handler cannot declare extra settings on a bound action.
+action({ handler: narrowSettings });
+// @ts-expect-error A view uses the configured settings.
+view({ handler: narrowSettings });
+// @ts-expect-error Components also use the configured settings.
+component.sidebar({ handler: narrowSettings });
+// @ts-expect-error A parser cannot promise the additional field.
+action<never, Values, Parsed, string, Wire>({ parseBody, handler: narrowBody });
+// @ts-expect-error An inferred parser must also supply the whole handler body.
+action({ parseBody, handler: narrowBody });
+// @ts-expect-error Actions can receive other users.
+action({ handler: narrowUser });
+// @ts-expect-error Views can receive other users.
+view({ handler: narrowUser });
+// @ts-expect-error Views cannot parse even an unknown input.
+view({ parseBody: (value: unknown) => value, handler: () => 1 });
+// @ts-expect-error Inline views have no parser either.
+defineAddon({ ...base, views: { read: { parseBody, handler: () => 1 } } });
+// @ts-expect-error Inline views can receive other users.
+defineAddon({ ...base, views: { read: { handler: narrowUser } } });
+// @ts-expect-error Inline actions must accept the actual context.
+defineAddon({ ...base, actions: { save: { handler: narrowBody } } });
+// @ts-expect-error An inline parser cannot supply extra fields required by the handler.
+defineAddon({ ...base, actions: { save: { parseBody, handler: narrowBody } } });
+// @ts-expect-error Callback forms reject a narrowed view context as well.
+defineAddon({ ...base, views: (make) => ({ read: make({ handler: narrowUser }) }) });
+defineAddon({
+  ...base,
+  actions: {
+    inline: {
+      parseBody,
+      handler(ctx) {
+        expectTypeOf(ctx.body).toEqualTypeOf<Parsed>();
+        return ctx.body.count;
+      },
+    },
+  },
+});
+// @ts-expect-error An inline component cannot require a particular user.
+defineAddon({ ...base, components: { page: { type: "sidebar", handler: narrowUser } } });
+// @ts-expect-error Sidebar handlers cannot require a narrower context.
+component.sidebar({ handler: narrowUser });
+// @ts-expect-error Widget handlers cannot require a narrower context.
+component.widget({ handler: narrowBody });
+// @ts-expect-error Nested handlers obey the same context rules.
+component.sidebar({ handler: () => 1, actions: { save: { handler: narrowUser } } });
+// @ts-expect-error A nested view cannot declare a body parser.
+component.sidebar({ handler: () => 1, views: { read: { parseBody, handler: () => 1 } } });
+void table;
+
+const self = view({
+  handler: () => ({
+    n: 1,
+    toJSON() {
+      return this;
+    },
+  }),
+});
+const date = view({ handler: () => new Date(0) });
+const returnedDate = view({ handler: () => ({ toJSON: () => new Date(0) }) });
+const dated = view({ handler: () => ({ toJSON: () => ({ at: new Date(0) }) }) });
+const array = view({ handler: (): (string | undefined)[] => ["ok", undefined] });
+const returnedArray = view({
+  handler: () => ({ toJSON: () => [new Date(0), undefined] as const }),
+});
+defineAddon({ ...base, views: { self, date, returnedDate, dated, array, returnedArray } });
+type ViewData<V> = Awaited<ReturnType<typeof callView<V>>>;
+expectTypeOf<ViewData<typeof self>>().toEqualTypeOf<{ n: number } | undefined>();
+expectTypeOf<ViewData<typeof date>>().toEqualTypeOf<string | undefined>();
+expectTypeOf<keyof NonNullable<ViewData<typeof returnedDate>>>().toBeNever();
+expectTypeOf<ViewData<typeof dated>>().toEqualTypeOf<{ at: string } | undefined>();
+expectTypeOf<ViewData<typeof array>>().toEqualTypeOf<(string | null)[] | undefined>();
+expectTypeOf<ViewData<typeof returnedArray>>().toEqualTypeOf<readonly [string, null] | undefined>();
+async function _serializedViews() {
+  const value = await callView<typeof self>("/views/self", "token");
+  // @ts-expect-error The serializer itself does not cross the wire.
+  value?.toJSON();
+  const result = await callView<typeof returnedDate>("/views/returned-date", "token");
+  // @ts-expect-error The serializer returns a Date object whose methods are omitted.
+  result?.toUpperCase();
+  const values = await mountClockifyComponent().callView<typeof array>("/views/array");
+  // @ts-expect-error An undefined array entry arrives as null.
+  const missing: (string | undefined)[] | undefined = values;
+  void missing;
+}
 async function _wireBody() {
   const panel = mountClockifyComponent();
   const body = { countText: "42" };
@@ -320,6 +422,34 @@ const parallel = { ...STANDARD_JOB_STATES, oneOpenPerWorkspace: false } as const
 const named = { ...STANDARD_JOB_STATES, oneOpenPerWorkspace: { job: "sync" } } as const;
 const stages = { ...STANDARD_JOB_STATES, oneOpenPerWorkspace: ["run"] } as const;
 const run = handler;
+const explicitJob = job<never, Record<never, never>>({ id: "sync", run });
+const explicitPreset = presetJob<void>({ id: "sync", run });
+defineAddon({ ...base, jobs: { sync: explicitJob } });
+defineAddon({ ...base, jobs: { sync: explicitPreset } });
+defineAddon({ ...base, jobs: { sync: presetJob<void>({ id: "sync", run }) } });
+defineAddon({ ...base, jobs: (make) => ({ sync: make<never, Values>({ id: "sync", run }) }) });
+const widened: string = "sync";
+defineAddon({ ...base, jobs: { sync: { id: widened, run } } });
+defineAddon({ ...base, jobs: { sync: job({ id: widened, states: named, run }) } });
+// @ts-expect-error A known slot still has to match the map even when the ID is widened.
+defineAddon({ ...base, jobs: { other: job({ id: widened, states: named, run }) } });
+// @ts-expect-error Inline job IDs must match the job key.
+defineAddon({ ...base, jobs: { other: { id: "sync", run } } });
+// @ts-expect-error A wrapped job declares its workspace limit inside states.
+defineAddon({ ...base, jobs: { sync: { run, oneOpenPerWorkspace: { job: "sync" } } } });
+// @ts-expect-error Put initial on the state table.
+defineAddon({ ...base, jobs: { sync: { run, initial: "idle" } } });
+// @ts-expect-error Put open on the state table.
+defineAddon({ ...base, jobs: { sync: { run, open: ["idle"] } } });
+// @ts-expect-error Put moves on the state table.
+defineAddon({ ...base, jobs: { sync: { run, moves: { idle: ["running"] } } } });
+const misplaced = { run, states: named, oneOpenPerWorkspace: true };
+// @ts-expect-error Wrapping the table cannot introduce a second policy.
+job(misplaced);
+// @ts-expect-error An inline variable with a misplaced policy is invalid too.
+defineAddon({ ...base, jobs: { sync: misplaced } });
+// @ts-expect-error A builder cannot put state fields on the wrapper.
+defineAddon({ ...base, jobs: (make) => ({ sync: make({ run, initial: "idle" }) }) });
 job({ states: workspace, concurrency: "one-per-workspace", run });
 job({ states: parallel, concurrency: "parallel", run });
 job({ states: named, concurrency: "one-per-job", run });

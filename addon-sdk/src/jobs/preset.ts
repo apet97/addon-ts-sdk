@@ -1,6 +1,13 @@
 import type { JobContext } from "./runner";
 import { defineJobStates, STANDARD_JOB_STATES, type JobConcurrency } from "./states";
 
+const stateFields = ["oneOpenPerWorkspace", "initial", "open", "moves"] as const;
+export type WrappedJobFields = { readonly [K in (typeof stateFields)[number]]?: never };
+
+export function misplacedStateField(spec: object) {
+  return stateFields.find((field) => field in spec);
+}
+
 export type JobLimits<Id extends string = string> = {
   parallel: false;
   "one-per-workspace": true;
@@ -19,7 +26,7 @@ export interface JobSpec<
   Uses extends readonly string[] = readonly string[],
   C extends JobConcurrency = JobConcurrency,
   Id extends string = string,
-> {
+> extends WrappedJobFields {
   readonly id: Id;
   readonly states?: never;
   readonly concurrency?: C;
@@ -41,7 +48,8 @@ export type Preset<
     kind: "run";
     run: JobSpec<R, Uses, Mode, Id>["run"];
   }>;
-}[C];
+}[C] &
+  WrappedJobFields;
 
 /** Pass the preset to createJobRunner and add the subjectId to start a run. */
 export function job<
@@ -67,6 +75,8 @@ export function job<R, const Uses extends readonly string[], C extends JobConcur
 ) {
   if ("states" in spec && spec.states !== undefined)
     throw new TypeError("The job preset supplies its own states.");
+  const field = misplacedStateField(spec);
+  if (field) throw new TypeError(`The job preset supplies its own ${field}.`);
   if (!spec.id.trim()) throw new TypeError("Set the job ID.");
   const concurrency = spec.concurrency ?? "parallel";
   const states: PresetStates = defineJobStates({

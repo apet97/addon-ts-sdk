@@ -9594,6 +9594,11 @@ export {};
 ```ts
 import type { JobContext } from "./runner.js";
 import { STANDARD_JOB_STATES, type JobConcurrency } from "./states.js";
+declare const stateFields: readonly ["oneOpenPerWorkspace", "initial", "open", "moves"];
+export type WrappedJobFields = {
+    readonly [K in (typeof stateFields)[number]]?: never;
+};
+export declare function misplacedStateField(spec: object): "open" | "initial" | "oneOpenPerWorkspace" | "moves" | undefined;
 export type JobLimits<Id extends string = string> = {
     parallel: false;
     "one-per-workspace": true;
@@ -9604,7 +9609,7 @@ export type JobLimits<Id extends string = string> = {
 type PresetStates<C extends JobConcurrency = JobConcurrency, Id extends string = string> = typeof STANDARD_JOB_STATES & {
     readonly oneOpenPerWorkspace: JobLimits<Id>[C];
 };
-export interface JobSpec<R, Uses extends readonly string[] = readonly string[], C extends JobConcurrency = JobConcurrency, Id extends string = string> {
+export interface JobSpec<R, Uses extends readonly string[] = readonly string[], C extends JobConcurrency = JobConcurrency, Id extends string = string> extends WrappedJobFields {
     readonly id: Id;
     readonly states?: never;
     readonly concurrency?: C;
@@ -9620,7 +9625,7 @@ export type Preset<R, Uses extends readonly string[], Id extends string, C exten
         kind: "run";
         run: JobSpec<R, Uses, Mode, Id>["run"];
     }>;
-}[C];
+}[C] & WrappedJobFields;
 /** Pass the preset to createJobRunner and add the subjectId to start a run. */
 export declare function job<R, const Uses extends readonly string[] = readonly [], const Id extends string = string>(spec: JobSpec<R, Uses, "parallel", Id> & {
     readonly concurrency?: never;
@@ -9858,7 +9863,7 @@ import type { ClockifyMinimalSubscriptionPlan } from "../clockify/generated/v1_6
 import type { ClockifyDeletedLifecyclePayload, ClockifyInstalledLifecyclePayload, ClockifyLifecycleMatchedClaims, ClockifySettingsUpdatedLifecyclePayload, ClockifyStatusChangedLifecyclePayload } from "../clockify/clockify-lifecycle.js";
 import type { SqlDatabase, SqlDialect, SqlMigration } from "../stores/sql.js";
 import { type Collection } from "./common.js";
-import { action, job, component, type ComponentType, type RouteList, view, webhook, type Component, type HandlerContext, type HostedSettings, type Result, type Route, type Webhook } from "./handlers.js";
+import { action, job, component, type ComponentType, type DeclaredRoute, type RouteList, view, webhook, type Component, type HandlerContext, type HostedSettings, type Result, type Route, type View, type Webhook } from "./handlers.js";
 import type { Preset } from "../jobs/preset.js";
 import { type JobDefinition } from "./jobs.js";
 import type { Allowed, OperationList, PolicyInput, UnverifiedOperation, Uses } from "./policy.js";
@@ -9906,7 +9911,7 @@ export interface AddonDefinition<U extends Uses = Uses, S = Values, I extends U 
     readonly components?: Built<Collection<Component<U, S>>, typeof component>;
     readonly webhooks?: Built<Collection<Webhook<WebhookEventName, U, S, never>>, typeof webhook>;
     readonly actions?: Built<Routes<U, S>, typeof action>;
-    readonly views?: Built<Routes<U, S>, typeof view>;
+    readonly views?: Built<Collection<View<U, S>>, typeof view>;
     readonly jobs?: Built<Readonly<Record<string, Job<U, S>>>, typeof job>;
     readonly onInstalled?: Hook<ClockifyInstalledLifecyclePayload, I, S>;
     readonly onStatusChanged?: Hook<ClockifyStatusChangedLifecyclePayload, C, S>;
@@ -9920,9 +9925,16 @@ type Builders = {
     webhooks: typeof webhook;
 };
 type Group = keyof Builders;
-type Declaration<K extends Group, U extends Uses, S, E extends WebhookEventName, Id extends string> = K extends "components" ? Component<U, S, ComponentType, unknown> : K extends "webhooks" ? Webhook<E, U, S> : K extends "jobs" ? Job<U, S, Id> : Route<U, S>;
+type SlotOf<T> = T extends {
+    readonly oneOpenPerWorkspace?: infer Limit;
+} ? Extract<Limit, {
+    readonly job: string;
+}>["job"] : never;
+type MatchingSlot<H, Name, Slot = SlotOf<H> | SlotOf<H["states" & keyof H]>> = string extends Slot ? unknown : [Slot] extends [Name] ? unknown : never;
+type Declaration<K extends Group, U extends Uses, S, E extends WebhookEventName, Name extends string, H, Id extends string = Extract<H["id" & keyof H], string>> = K extends "components" ? Component<U, S, ComponentType, unknown> : K extends "webhooks" ? Webhook<E, U, S> : K extends "jobs" ? string extends Id ? Job<U, S> & MatchingSlot<H, Name> : Job<U, S, Name> : DeclaredRoute<H, U, S, K>;
+type InferredFields = "id" | "states" | "oneOpenPerWorkspace" | "parseBody";
 type Selection<H, U extends Uses, S> = {
-    readonly [P in keyof H & ("uses" | "events" | "actions" | "views")]?: P extends "events" ? H[P] | readonly H[P][] : P extends "uses" ? readonly H[P][] : RouteList<H[P], U, S>;
+    readonly [P in keyof H & ("uses" | "events" | "actions" | "views" | InferredFields)]?: P extends "events" ? H[P] | readonly H[P][] : P extends "uses" ? readonly H[P][] : P extends InferredFields ? H[P] : RouteList<H[P], U, S, P>;
 };
 type Reserved<K extends Group> = (K extends "webhooks" ? unknown : {
     readonly events?: never;
@@ -9931,7 +9943,7 @@ type Reserved<K extends Group> = (K extends "webhooks" ? unknown : {
     readonly views?: never;
 });
 type Declarations<K extends Group, H, U extends Uses, S> = {
-    readonly [P in keyof H]: Selection<H[P], U, S> & Reserved<K> & Declaration<K, Extract<H[P]["uses" & keyof H[P]], U>, S, Extract<H[P]["events" & keyof H[P]], WebhookEventName>, Extract<P, string>>;
+    readonly [P in keyof H]: Selection<H[P], U, S> & Reserved<K> & Declaration<K, Extract<H[P]["uses" & keyof H[P]], U>, S, Extract<H[P]["events" & keyof H[P]], WebhookEventName>, Extract<P, string>, H[P]>;
 };
 type Authored<G, U extends Uses, S> = {
     readonly [K in keyof G & Group]?: Built<Declarations<K, G[K], U, S> & (K extends "jobs" ? Readonly<Record<string, unknown>> : unknown), Builders[K]>;
@@ -9982,31 +9994,47 @@ export type ComponentContext<U extends Uses = never, S = Values, Body = unknown>
     readonly userId: string;
     readonly body: Body;
 };
-type RouteHandler<U extends Uses, S, Body, Reply extends Result> = OperationList<U> & {
+type RouteOptions<U extends Uses> = OperationList<U> & {
     readonly id?: string;
     readonly path?: string;
     readonly accessLevel?: ClockifyComponent["accessLevel"];
-    handler(ctx: ComponentContext<U, S, Body>): Reply;
 };
-export type Route<U extends Uses, S, Body = unknown, Reply extends Result = Result, Wire = unknown> = RouteHandler<U, S, Body, Reply> & {
+type RouteHandler<U extends Uses, S, Body, Reply extends Result> = RouteOptions<U> & {
+    readonly handler: (ctx: ComponentContext<NoInfer<U>, S, NoInfer<Body>>) => Reply;
+};
+export type View<U extends Uses, S, Body = unknown, Reply extends Result = Result> = RouteHandler<U, S, Body, Reply> & {
+    readonly parseBody?: never;
+};
+type ActionBody<Body, Wire> = [Wire] extends [Body] ? {
+    readonly parseBody?: (input: Wire) => Body;
+} : {
+    readonly parseBody: (input: Wire) => Body;
+};
+export type Route<U extends Uses, S, Body = unknown, Reply extends Result = Result, Wire = unknown> = RouteOptions<U> & {
+    handler(ctx: ComponentContext<U, S, Body>): Reply;
     /** Validate input before dispatch. Throw to reject a malformed request with HTTP 400. */
     readonly parseBody?: {
         parse(input: Wire): Body;
     }["parse"];
 };
+type ParsedBody<H> = H extends {
+    readonly parseBody?: (input: never) => infer B;
+} ? B : unknown;
+type Page<U extends Uses, S, Body = unknown> = RouteHandler<U, S, Body, Result> & Pick<Route<U, S>, "parseBody">;
+export type DeclaredRoute<H, U extends Uses, S, Group> = Group extends "views" ? View<U, S> : Page<U, S, ParsedBody<H>>;
 interface Subroutes<U extends Uses, S> {
     readonly actions?: Collection<Route<U, S>>;
-    readonly views?: Collection<Route<U, S>>;
+    readonly views?: Collection<View<U, S>>;
 }
-export type RouteList<C, U extends Uses, S> = {
-    readonly [K in keyof C]: Route<Extract<C[K], U>, S> & {
-        readonly uses?: readonly C[K][];
+export type RouteList<C, U extends Uses, S, Group> = {
+    readonly [K in keyof C]: DeclaredRoute<C[K], Extract<C[K]["uses" & keyof C[K]], U>, S, Group> & {
+        readonly [P in keyof C[K] & ("uses" | "parseBody")]?: P extends "uses" ? readonly C[K][P][] : C[K][P];
     };
 };
 type Nested<C, U extends Uses, S> = {
-    readonly [K in keyof C & ("actions" | "views")]?: RouteList<C[K], U, S>;
+    readonly [K in keyof C & ("actions" | "views")]?: RouteList<C[K], U, S, K>;
 };
-export type HostedSettings<U extends Uses, S, N = Subroutes<U, S>> = Route<U, S> & N & {
+export type HostedSettings<U extends Uses, S, N = Subroutes<U, S>> = Page<U, S> & N & {
     readonly kind: "hosted";
 };
 export type ComponentType = ClockifyComponent["type"];
@@ -10017,7 +10045,7 @@ type Dimensions<T extends ComponentType> = T extends "widget" ? {
     readonly width?: never;
     readonly height?: never;
 };
-type ComponentOptions<T extends ComponentType, U extends Uses, S, N> = Route<U, S> & N & Dimensions<T> & {
+type ComponentOptions<T extends ComponentType, U extends Uses, S, N> = Page<U, S> & N & Dimensions<T> & {
     readonly label?: string;
     readonly iconPath?: string;
     readonly options?: Readonly<Record<string, JsonValue>>;
@@ -10056,67 +10084,55 @@ export type Webhook<E extends WebhookEventName, U extends Uses, S, D extends Web
     readonly coalesceKey: Key<E>;
 });
 /** A signed, admin-only settings page. */
-export declare function hostedSettings<const U extends Uses = never, S = Record<never, never>, const N extends object = object>(spec: Route<U, S> & Nested<N, Uses, S>): HostedSettings<NoInfer<U>, S, ComponentChildren<N, S>>;
+export declare function hostedSettings<const U extends Uses = never, S = Record<never, never>, const N extends object = object>(spec: Page<U, S> & Nested<N, Uses, S>): HostedSettings<NoInfer<U>, S, ComponentChildren<N, S>>;
 type ComponentChildren<N, S> = keyof N extends never ? unknown : Nested<N, Uses, S>;
 /** Bind separately declared handlers to the same managed settings as the add-on. */
 export declare function handlersFor<const M extends ManagedSettings | undefined = undefined>(_settings?: M): {
     component: {
-        sidebar: <const U extends Uses = never, S = SettingsValues<M>, const N extends object = object>(spec: ComponentOptions<"sidebar", U, S, Nested<N, Uses, S>>) => ComponentDescriptor<"sidebar", NoInfer<U>, S, ComponentChildren<N, S>>;
-        widget: <const U extends Uses = never, S = SettingsValues<M>, const N extends object = object>(spec: ComponentOptions<"widget", U, S, Nested<N, Uses, S>>) => ComponentDescriptor<"widget", NoInfer<U>, S, ComponentChildren<N, S>>;
-        timeoffTab: <const U extends Uses = never, S = SettingsValues<M>, const N extends object = object>(spec: ComponentOptions<"timeoff.tab", U, S, Nested<N, Uses, S>>) => ComponentDescriptor<"timeoff.tab", NoInfer<U>, S, ComponentChildren<N, S>>;
-        scheduleTab: <const U extends Uses = never, S = SettingsValues<M>, const N extends object = object>(spec: ComponentOptions<"schedule.tab", U, S, Nested<N, Uses, S>>) => ComponentDescriptor<"schedule.tab", NoInfer<U>, S, ComponentChildren<N, S>>;
-        approvalsTab: <const U extends Uses = never, S = SettingsValues<M>, const N extends object = object>(spec: ComponentOptions<"approvals.tab", U, S, Nested<N, Uses, S>>) => ComponentDescriptor<"approvals.tab", NoInfer<U>, S, ComponentChildren<N, S>>;
-        reportsTab: <const U extends Uses = never, S = SettingsValues<M>, const N extends object = object>(spec: ComponentOptions<"reports.tab", U, S, Nested<N, Uses, S>>) => ComponentDescriptor<"reports.tab", NoInfer<U>, S, ComponentChildren<N, S>>;
-        activityTab: <const U extends Uses = never, S = SettingsValues<M>, const N extends object = object>(spec: ComponentOptions<"activity.tab", U, S, Nested<N, Uses, S>>) => ComponentDescriptor<"activity.tab", NoInfer<U>, S, ComponentChildren<N, S>>;
-        teamTab: <const U extends Uses = never, S = SettingsValues<M>, const N extends object = object>(spec: ComponentOptions<"team.tab", U, S, Nested<N, Uses, S>>) => ComponentDescriptor<"team.tab", NoInfer<U>, S, ComponentChildren<N, S>>;
-        projectsTab: <const U extends Uses = never, S = SettingsValues<M>, const N extends object = object>(spec: ComponentOptions<"projects.tab", U, S, Nested<N, Uses, S>>) => ComponentDescriptor<"projects.tab", NoInfer<U>, S, ComponentChildren<N, S>>;
-        invoicesAction: <const U extends Uses = never, S = SettingsValues<M>, const N extends object = object>(spec: ComponentOptions<"invoices.action", U, S, Nested<N, Uses, S>>) => ComponentDescriptor<"invoices.action", NoInfer<U>, S, ComponentChildren<N, S>>;
-        timeentriesAction: <const U extends Uses = never, S = SettingsValues<M>, const N extends object = object>(spec: ComponentOptions<"timeentries.action.uiblocks", U, S, Nested<N, Uses, S>>) => ComponentDescriptor<"timeentries.action.uiblocks", NoInfer<U>, S, ComponentChildren<N, S>>;
+        sidebar: <const U extends Uses = never, S = SettingsValues<M>, const N extends object = object>(spec: ComponentOptions<"sidebar", U, NoInfer<S>, Nested<N, Uses, NoInfer<S>>>) => ComponentDescriptor<"sidebar", NoInfer<U>, S, ComponentChildren<N, S>>;
+        widget: <const U extends Uses = never, S = SettingsValues<M>, const N extends object = object>(spec: ComponentOptions<"widget", U, NoInfer<S>, Nested<N, Uses, NoInfer<S>>>) => ComponentDescriptor<"widget", NoInfer<U>, S, ComponentChildren<N, S>>;
+        timeoffTab: <const U extends Uses = never, S = SettingsValues<M>, const N extends object = object>(spec: ComponentOptions<"timeoff.tab", U, NoInfer<S>, Nested<N, Uses, NoInfer<S>>>) => ComponentDescriptor<"timeoff.tab", NoInfer<U>, S, ComponentChildren<N, S>>;
+        scheduleTab: <const U extends Uses = never, S = SettingsValues<M>, const N extends object = object>(spec: ComponentOptions<"schedule.tab", U, NoInfer<S>, Nested<N, Uses, NoInfer<S>>>) => ComponentDescriptor<"schedule.tab", NoInfer<U>, S, ComponentChildren<N, S>>;
+        approvalsTab: <const U extends Uses = never, S = SettingsValues<M>, const N extends object = object>(spec: ComponentOptions<"approvals.tab", U, NoInfer<S>, Nested<N, Uses, NoInfer<S>>>) => ComponentDescriptor<"approvals.tab", NoInfer<U>, S, ComponentChildren<N, S>>;
+        reportsTab: <const U extends Uses = never, S = SettingsValues<M>, const N extends object = object>(spec: ComponentOptions<"reports.tab", U, NoInfer<S>, Nested<N, Uses, NoInfer<S>>>) => ComponentDescriptor<"reports.tab", NoInfer<U>, S, ComponentChildren<N, S>>;
+        activityTab: <const U extends Uses = never, S = SettingsValues<M>, const N extends object = object>(spec: ComponentOptions<"activity.tab", U, NoInfer<S>, Nested<N, Uses, NoInfer<S>>>) => ComponentDescriptor<"activity.tab", NoInfer<U>, S, ComponentChildren<N, S>>;
+        teamTab: <const U extends Uses = never, S = SettingsValues<M>, const N extends object = object>(spec: ComponentOptions<"team.tab", U, NoInfer<S>, Nested<N, Uses, NoInfer<S>>>) => ComponentDescriptor<"team.tab", NoInfer<U>, S, ComponentChildren<N, S>>;
+        projectsTab: <const U extends Uses = never, S = SettingsValues<M>, const N extends object = object>(spec: ComponentOptions<"projects.tab", U, NoInfer<S>, Nested<N, Uses, NoInfer<S>>>) => ComponentDescriptor<"projects.tab", NoInfer<U>, S, ComponentChildren<N, S>>;
+        invoicesAction: <const U extends Uses = never, S = SettingsValues<M>, const N extends object = object>(spec: ComponentOptions<"invoices.action", U, NoInfer<S>, Nested<N, Uses, NoInfer<S>>>) => ComponentDescriptor<"invoices.action", NoInfer<U>, S, ComponentChildren<N, S>>;
+        timeentriesAction: <const U extends Uses = never, S = SettingsValues<M>, const N extends object = object>(spec: ComponentOptions<"timeentries.action.uiblocks", U, NoInfer<S>, Nested<N, Uses, NoInfer<S>>>) => ComponentDescriptor<"timeentries.action.uiblocks", NoInfer<U>, S, ComponentChildren<N, S>>;
     };
-    action: <const U extends Uses = never, S = SettingsValues<M>, Body = unknown, Reply extends Result = Result, Wire = unknown>(spec: RouteHandler<U, S, Body, Reply> & {
-        readonly parseBody?: (input: Wire) => Body;
-    }) => Route<NoInfer<U>, S, Body, Reply, Wire>;
-    view: <const U extends Uses = never, S = SettingsValues<M>, Body = unknown, Reply extends Result = Result, Wire = unknown>(spec: RouteHandler<U, S, Body, Reply> & {
-        readonly parseBody?: (input: Wire) => Body;
-    }) => Route<NoInfer<U>, S, Body, Reply, Wire>;
+    action: <const U extends Uses = never, S = SettingsValues<M>, Body = unknown, Reply extends Result = Result, Wire = Body>(spec: RouteHandler<U, NoInfer<S>, Body, Reply> & ActionBody<Body, Wire>) => Route<NoInfer<U>, S, Body, Reply, Wire>;
+    view: <const U extends Uses = never, S = SettingsValues<M>, Body = unknown, Reply extends Result = Result>(spec: View<U, NoInfer<S>, Body, Reply>) => View<NoInfer<U>, S, Body, Reply>;
     webhook: <const E extends WebhookEventName, const U extends Uses = never, S = SettingsValues<M>>(spec: Webhook<E, U, S>) => Webhook<NoInfer<E>, NoInfer<U>, S>;
-    job: <const U extends Uses = never, S = SettingsValues<M>, const Id extends string = never, const Slot extends ([Id] extends [never] ? string : NoInfer<Id>) = Id>(spec: JobOptions<U, S, Id, Slot>) => JobOptions<NoInfer<U>, S, Id, Slot>;
+    job: <const U extends Uses = never, S = SettingsValues<M>, const Id extends string = string, const Slot extends NoInfer<Id> = Id>(spec: JobOptions<U, S, Id, Slot>) => JobOptions<NoInfer<U>, S, Id, Slot>;
 };
 export declare const component: {
-    sidebar: <const U extends Uses = never, S = Record<never, never>, const N extends object = object>(spec: ComponentOptions<"sidebar", U, S, Nested<N, Uses, S>>) => ComponentDescriptor<"sidebar", NoInfer<U>, S, ComponentChildren<N, S>>;
-    widget: <const U extends Uses = never, S = Record<never, never>, const N extends object = object>(spec: ComponentOptions<"widget", U, S, Nested<N, Uses, S>>) => ComponentDescriptor<"widget", NoInfer<U>, S, ComponentChildren<N, S>>;
-    timeoffTab: <const U extends Uses = never, S = Record<never, never>, const N extends object = object>(spec: ComponentOptions<"timeoff.tab", U, S, Nested<N, Uses, S>>) => ComponentDescriptor<"timeoff.tab", NoInfer<U>, S, ComponentChildren<N, S>>;
-    scheduleTab: <const U extends Uses = never, S = Record<never, never>, const N extends object = object>(spec: ComponentOptions<"schedule.tab", U, S, Nested<N, Uses, S>>) => ComponentDescriptor<"schedule.tab", NoInfer<U>, S, ComponentChildren<N, S>>;
-    approvalsTab: <const U extends Uses = never, S = Record<never, never>, const N extends object = object>(spec: ComponentOptions<"approvals.tab", U, S, Nested<N, Uses, S>>) => ComponentDescriptor<"approvals.tab", NoInfer<U>, S, ComponentChildren<N, S>>;
-    reportsTab: <const U extends Uses = never, S = Record<never, never>, const N extends object = object>(spec: ComponentOptions<"reports.tab", U, S, Nested<N, Uses, S>>) => ComponentDescriptor<"reports.tab", NoInfer<U>, S, ComponentChildren<N, S>>;
-    activityTab: <const U extends Uses = never, S = Record<never, never>, const N extends object = object>(spec: ComponentOptions<"activity.tab", U, S, Nested<N, Uses, S>>) => ComponentDescriptor<"activity.tab", NoInfer<U>, S, ComponentChildren<N, S>>;
-    teamTab: <const U extends Uses = never, S = Record<never, never>, const N extends object = object>(spec: ComponentOptions<"team.tab", U, S, Nested<N, Uses, S>>) => ComponentDescriptor<"team.tab", NoInfer<U>, S, ComponentChildren<N, S>>;
-    projectsTab: <const U extends Uses = never, S = Record<never, never>, const N extends object = object>(spec: ComponentOptions<"projects.tab", U, S, Nested<N, Uses, S>>) => ComponentDescriptor<"projects.tab", NoInfer<U>, S, ComponentChildren<N, S>>;
-    invoicesAction: <const U extends Uses = never, S = Record<never, never>, const N extends object = object>(spec: ComponentOptions<"invoices.action", U, S, Nested<N, Uses, S>>) => ComponentDescriptor<"invoices.action", NoInfer<U>, S, ComponentChildren<N, S>>;
-    timeentriesAction: <const U extends Uses = never, S = Record<never, never>, const N extends object = object>(spec: ComponentOptions<"timeentries.action.uiblocks", U, S, Nested<N, Uses, S>>) => ComponentDescriptor<"timeentries.action.uiblocks", NoInfer<U>, S, ComponentChildren<N, S>>;
+    sidebar: <const U extends Uses = never, S = Record<never, never>, const N extends object = object>(spec: ComponentOptions<"sidebar", U, NoInfer<S>, Nested<N, Uses, NoInfer<S>>>) => ComponentDescriptor<"sidebar", NoInfer<U>, S, ComponentChildren<N, S>>;
+    widget: <const U extends Uses = never, S = Record<never, never>, const N extends object = object>(spec: ComponentOptions<"widget", U, NoInfer<S>, Nested<N, Uses, NoInfer<S>>>) => ComponentDescriptor<"widget", NoInfer<U>, S, ComponentChildren<N, S>>;
+    timeoffTab: <const U extends Uses = never, S = Record<never, never>, const N extends object = object>(spec: ComponentOptions<"timeoff.tab", U, NoInfer<S>, Nested<N, Uses, NoInfer<S>>>) => ComponentDescriptor<"timeoff.tab", NoInfer<U>, S, ComponentChildren<N, S>>;
+    scheduleTab: <const U extends Uses = never, S = Record<never, never>, const N extends object = object>(spec: ComponentOptions<"schedule.tab", U, NoInfer<S>, Nested<N, Uses, NoInfer<S>>>) => ComponentDescriptor<"schedule.tab", NoInfer<U>, S, ComponentChildren<N, S>>;
+    approvalsTab: <const U extends Uses = never, S = Record<never, never>, const N extends object = object>(spec: ComponentOptions<"approvals.tab", U, NoInfer<S>, Nested<N, Uses, NoInfer<S>>>) => ComponentDescriptor<"approvals.tab", NoInfer<U>, S, ComponentChildren<N, S>>;
+    reportsTab: <const U extends Uses = never, S = Record<never, never>, const N extends object = object>(spec: ComponentOptions<"reports.tab", U, NoInfer<S>, Nested<N, Uses, NoInfer<S>>>) => ComponentDescriptor<"reports.tab", NoInfer<U>, S, ComponentChildren<N, S>>;
+    activityTab: <const U extends Uses = never, S = Record<never, never>, const N extends object = object>(spec: ComponentOptions<"activity.tab", U, NoInfer<S>, Nested<N, Uses, NoInfer<S>>>) => ComponentDescriptor<"activity.tab", NoInfer<U>, S, ComponentChildren<N, S>>;
+    teamTab: <const U extends Uses = never, S = Record<never, never>, const N extends object = object>(spec: ComponentOptions<"team.tab", U, NoInfer<S>, Nested<N, Uses, NoInfer<S>>>) => ComponentDescriptor<"team.tab", NoInfer<U>, S, ComponentChildren<N, S>>;
+    projectsTab: <const U extends Uses = never, S = Record<never, never>, const N extends object = object>(spec: ComponentOptions<"projects.tab", U, NoInfer<S>, Nested<N, Uses, NoInfer<S>>>) => ComponentDescriptor<"projects.tab", NoInfer<U>, S, ComponentChildren<N, S>>;
+    invoicesAction: <const U extends Uses = never, S = Record<never, never>, const N extends object = object>(spec: ComponentOptions<"invoices.action", U, NoInfer<S>, Nested<N, Uses, NoInfer<S>>>) => ComponentDescriptor<"invoices.action", NoInfer<U>, S, ComponentChildren<N, S>>;
+    timeentriesAction: <const U extends Uses = never, S = Record<never, never>, const N extends object = object>(spec: ComponentOptions<"timeentries.action.uiblocks", U, NoInfer<S>, Nested<N, Uses, NoInfer<S>>>) => ComponentDescriptor<"timeentries.action.uiblocks", NoInfer<U>, S, ComponentChildren<N, S>>;
 };
 /** A same-origin POST handler authenticated with the component credential. */
-export declare const action: <const U extends Uses = never, S = Record<never, never>, Body = unknown, Reply extends Result = Result, Wire = unknown>(spec: OperationList<U> & {
+export declare const action: <const U extends Uses = never, S = Record<never, never>, Body = unknown, Reply extends Result = Result, Wire = Body>(spec: OperationList<U> & {
     readonly id?: string;
     readonly path?: string;
     readonly accessLevel?: ClockifyComponent["accessLevel"];
-    handler(ctx: ComponentContext<U, S, Body>): Reply;
 } & {
-    readonly parseBody?: ((input: Wire) => Body) | undefined;
-}) => Route<NoInfer<U>, S, Body, Reply, Wire>;
+    readonly handler: (ctx: ComponentContext<NoInfer<U>, NoInfer<S>, NoInfer<Body>>) => Reply;
+} & ActionBody<Body, Wire>) => Route<NoInfer<U>, S, Body, Reply, Wire>;
 /** A same-origin GET handler authenticated with the component credential. */
-export declare const view: <const U extends Uses = never, S = Record<never, never>, Body = unknown, Reply extends Result = Result, Wire = unknown>(spec: OperationList<U> & {
-    readonly id?: string;
-    readonly path?: string;
-    readonly accessLevel?: ClockifyComponent["accessLevel"];
-    handler(ctx: ComponentContext<U, S, Body>): Reply;
-} & {
-    readonly parseBody?: ((input: Wire) => Body) | undefined;
-}) => Route<NoInfer<U>, S, Body, Reply, Wire>;
+export declare const view: <const U extends Uses = never, S = Record<never, never>, Body = unknown, Reply extends Result = Result>(spec: View<U, NoInfer<S>, Body, Reply>) => View<NoInfer<U>, S, Body, Reply>;
 /** Reconcile entity notifications by default. Once-only work needs a stable business key. */
 export declare const webhook: <const E extends WebhookEventName, const U extends Uses = never, S = Record<never, never>>(spec: Webhook<E, U, S, E>) => Webhook<NoInfer<E>, NoInfer<U>, S, NoInfer<E>>;
 /** A job with a workspace client restricted to its own operations. */
-export declare const job: <const U extends Uses = never, S = Record<never, never>, const Id extends string = never, const Slot extends [Id] extends [never] ? string : NoInfer<Id> = Id>(spec: JobOptions<U, S, Id, Slot>) => JobOptions<NoInfer<U>, S, Id, Slot>;
+export declare const job: <const U extends Uses = never, S = Record<never, never>, const Id extends string = string, const Slot extends NoInfer<Id> = Id>(spec: JobOptions<U, S, Id, Slot>) => JobOptions<NoInfer<U>, S, Id, Slot>;
 ```
 
 ### define/instance.d.ts
@@ -10145,7 +10161,7 @@ export declare function instantiate(definition: Definition, env: RuntimeEnv): Pr
 
 ```ts
 import { type JobConcurrency, type JobContext, type JobRunnerOptions, type JobStart, type JobStateTableSpec, type JobSubject } from "../jobs/index.js";
-import type { JobLimits } from "../jobs/preset.js";
+import type { JobLimits, WrappedJobFields } from "../jobs/preset.js";
 import { type SqlDatabase } from "../stores/sql.js";
 import { type Machine } from "./job-machines.js";
 import type { HandlerContext } from "./handlers.js";
@@ -10176,7 +10192,7 @@ type JobPolicy<Bare extends boolean, Id extends string> = ({
         readonly concurrency: C;
     } & StateOptions<Bare, JobLimits<Id>[C]>;
 }[JobConcurrency];
-export type JobOptions<U extends Uses, S, Id extends string = string, Slot extends string = Id> = JobHandler<U, S, Id> & JobPolicy<false, Slot>;
+export type JobOptions<U extends Uses, S, Id extends string = string, Slot extends string = Id> = JobHandler<U, S, Id> & WrappedJobFields & JobPolicy<false, Slot>;
 export type JobDefinition<U extends Uses, S, Id extends string = string> = JobOptions<U, S, Id> | (Partial<JobHandler<U, S, Id>> & JobPolicy<true, Id>);
 export interface StartOptions {
     readonly subjectId?: string;
@@ -10590,11 +10606,16 @@ type HandlerBody<T, Body> = T extends {
 type Input<T, Body> = T extends {
     parseBody?(input: infer Wire): unknown;
 } ? unknown extends Wire ? HandlerBody<T, Body> : Wire : HandlerBody<T, Body>;
-type JsonData<T> = T extends {
-    toJSON(): infer Value;
-} ? JsonData<Value> : T extends object ? {
-    [K in keyof T]: JsonData<T[K]>;
+type OmittedValue = undefined | symbol | ((...args: never[]) => unknown);
+type JsonElement<T> = T extends OmittedValue ? null : T;
+type JsonFields<T, Depth extends unknown[]> = T extends readonly unknown[] ? {
+    [K in keyof T]: JsonElement<JsonData<T[K], Depth>>;
+} : T extends OmittedValue ? undefined : T extends object ? {
+    [K in keyof T as K extends symbol ? never : T[K] extends OmittedValue ? never : K]: JsonData<T[K], Depth>;
 } : T;
+type JsonData<T, Depth extends unknown[] = []> = Depth["length"] extends 12 ? unknown : JsonFields<T extends {
+    toJSON(key: string): infer Value;
+} ? Value : T, [...Depth, unknown]>;
 type Data<T> = T extends JsonResult<infer Value> ? JsonData<Value> : T extends HttpResult | Response ? unknown : T extends void ? undefined : JsonData<T>;
 type Reply<T> = T extends {
     handler(ctx: never): infer Output;

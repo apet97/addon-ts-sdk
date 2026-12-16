@@ -1,5 +1,5 @@
 import { defineJobStates, STANDARD_JOB_STATES, type JobStateTableSpec } from "../jobs";
-import { jobLimit } from "../jobs/preset";
+import { jobLimit, misplacedStateField } from "../jobs/preset";
 import { AddonDefinitionError } from "./common";
 import type { JobDefinition } from "./jobs";
 import type { Uses } from "./policy";
@@ -34,7 +34,12 @@ export function jobMachines(jobs: Readonly<Record<string, Declaration>> = {}): M
     if (!name.trim()) throw new AddonDefinitionError("Provide a job name.");
     if (spec.id !== undefined && spec.id !== name)
       throw new AddonDefinitionError(`Job ID must match its name ${name}.`);
-    const custom = "kinds" in spec ? spec : spec.states;
+    const bare = "kinds" in spec;
+    if (!bare) {
+      const field = misplacedStateField(spec);
+      if (field) throw new AddonDefinitionError(`Job ${name}: put ${field} inside states.`);
+    }
+    const custom = bare ? spec : spec.states;
     if (!custom && typeof spec.run !== "function")
       throw new AddonDefinitionError(`Missing run method for job ${name}.`);
     const concurrency: unknown = spec.concurrency;

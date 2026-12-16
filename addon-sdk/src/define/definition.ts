@@ -15,6 +15,7 @@ import {
   job,
   component,
   type ComponentType,
+  type DeclaredRoute,
   type RouteList,
   view,
   webhook,
@@ -23,6 +24,7 @@ import {
   type HostedSettings,
   type Result,
   type Route,
+  type View,
   type Webhook,
 } from "./handlers";
 import type { Preset } from "../jobs/preset";
@@ -96,7 +98,7 @@ export interface AddonDefinition<
   readonly components?: Built<Collection<Component<U, S>>, typeof component>;
   readonly webhooks?: Built<Collection<Webhook<WebhookEventName, U, S, never>>, typeof webhook>;
   readonly actions?: Built<Routes<U, S>, typeof action>;
-  readonly views?: Built<Routes<U, S>, typeof view>;
+  readonly views?: Built<Collection<View<U, S>>, typeof view>;
   readonly jobs?: Built<Readonly<Record<string, Job<U, S>>>, typeof job>;
   readonly onInstalled?: Hook<ClockifyInstalledLifecyclePayload, I, S>;
   readonly onStatusChanged?: Hook<ClockifyStatusChangedLifecyclePayload, C, S>;
@@ -112,26 +114,44 @@ type Builders = {
 };
 
 type Group = keyof Builders;
+type SlotOf<T> = T extends { readonly oneOpenPerWorkspace?: infer Limit }
+  ? Extract<Limit, { readonly job: string }>["job"]
+  : never;
+type MatchingSlot<H, Name, Slot = SlotOf<H> | SlotOf<H["states" & keyof H]>> = string extends Slot
+  ? unknown
+  : [Slot] extends [Name]
+    ? unknown
+    : never;
+
 type Declaration<
   K extends Group,
   U extends Uses,
   S,
   E extends WebhookEventName,
-  Id extends string,
+  Name extends string,
+  H,
+  Id extends string = Extract<H["id" & keyof H], string>,
 > = K extends "components"
   ? Component<U, S, ComponentType, unknown>
   : K extends "webhooks"
     ? Webhook<E, U, S>
     : K extends "jobs"
-      ? Job<U, S, Id>
-      : Route<U, S>;
+      ? string extends Id
+        ? Job<U, S> & MatchingSlot<H, Name>
+        : Job<U, S, Name>
+      : DeclaredRoute<H, U, S, K>;
 
+type InferredFields = "id" | "states" | "oneOpenPerWorkspace" | "parseBody";
 type Selection<H, U extends Uses, S> = {
-  readonly [P in keyof H & ("uses" | "events" | "actions" | "views")]?: P extends "events"
+  readonly [
+    P in keyof H & ("uses" | "events" | "actions" | "views" | InferredFields)
+  ]?: P extends "events"
     ? H[P] | readonly H[P][]
     : P extends "uses"
       ? readonly H[P][]
-      : RouteList<H[P], U, S>;
+      : P extends InferredFields
+        ? H[P]
+        : RouteList<H[P], U, S, P>;
 };
 
 type Reserved<K extends Group> = (K extends "webhooks" ? unknown : { readonly events?: never }) &
@@ -145,7 +165,8 @@ type Declarations<K extends Group, H, U extends Uses, S> = {
       Extract<H[P]["uses" & keyof H[P]], U>,
       S,
       Extract<H[P]["events" & keyof H[P]], WebhookEventName>,
-      Extract<P, string>
+      Extract<P, string>,
+      H[P]
     >;
 };
 

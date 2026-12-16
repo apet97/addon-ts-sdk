@@ -11,7 +11,7 @@ import {
   type JobStateTableSpec,
   type JobSubject,
 } from "../jobs";
-import type { JobLimits } from "../jobs/preset";
+import type { JobLimits, WrappedJobFields } from "../jobs/preset";
 import { runnerLifecycle, runnerWithLifecycle } from "../jobs/runner";
 import { loadSubject, pendingRepair } from "../jobs/repair";
 import { isOpenConflict, openKey } from "../jobs/subjects";
@@ -57,7 +57,7 @@ export type JobOptions<
   S,
   Id extends string = string,
   Slot extends string = Id,
-> = JobHandler<U, S, Id> & JobPolicy<false, Slot>;
+> = JobHandler<U, S, Id> & WrappedJobFields & JobPolicy<false, Slot>;
 
 export type JobDefinition<U extends Uses, S, Id extends string = string> =
   JobOptions<U, S, Id> | (Partial<JobHandler<U, S, Id>> & JobPolicy<true, Id>);

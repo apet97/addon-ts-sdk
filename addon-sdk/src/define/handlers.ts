@@ -33,12 +33,25 @@ export type ComponentContext<U extends Uses = never, S = Values, Body = unknown>
   readonly body: Body;
 };
 
-type RouteHandler<U extends Uses, S, Body, Reply extends Result> = OperationList<U> & {
+type RouteOptions<U extends Uses> = OperationList<U> & {
   readonly id?: string;
   readonly path?: string;
   readonly accessLevel?: ClockifyComponent["accessLevel"];
-  handler(ctx: ComponentContext<U, S, Body>): Reply;
 };
+type RouteHandler<U extends Uses, S, Body, Reply extends Result> = RouteOptions<U> & {
+  readonly handler: (ctx: ComponentContext<NoInfer<U>, S, NoInfer<Body>>) => Reply;
+};
+
+export type View<U extends Uses, S, Body = unknown, Reply extends Result = Result> = RouteHandler<
+  U,
+  S,
+  Body,
+  Reply
+> & { readonly parseBody?: never };
+
+type ActionBody<Body, Wire> = [Wire] extends [Body]
+  ? { readonly parseBody?: (input: Wire) => Body }
+  : { readonly parseBody: (input: Wire) => Body };
 
 export type Route<
   U extends Uses,
@@ -46,25 +59,37 @@ export type Route<
   Body = unknown,
   Reply extends Result = Result,
   Wire = unknown,
-> = RouteHandler<U, S, Body, Reply> & {
+> = RouteOptions<U> & {
+  handler(ctx: ComponentContext<U, S, Body>): Reply;
   /** Validate input before dispatch. Throw to reject a malformed request with HTTP 400. */
   readonly parseBody?: { parse(input: Wire): Body }["parse"];
 };
 
+type ParsedBody<H> = H extends { readonly parseBody?: (input: never) => infer B } ? B : unknown;
+type Page<U extends Uses, S, Body = unknown> = RouteHandler<U, S, Body, Result> &
+  Pick<Route<U, S>, "parseBody">;
+export type DeclaredRoute<H, U extends Uses, S, Group> = Group extends "views"
+  ? View<U, S>
+  : Page<U, S, ParsedBody<H>>;
+
 interface Subroutes<U extends Uses, S> {
   readonly actions?: Collection<Route<U, S>>;
-  readonly views?: Collection<Route<U, S>>;
+  readonly views?: Collection<View<U, S>>;
 }
 
-export type RouteList<C, U extends Uses, S> = {
-  readonly [K in keyof C]: Route<Extract<C[K], U>, S> & { readonly uses?: readonly C[K][] };
+export type RouteList<C, U extends Uses, S, Group> = {
+  readonly [K in keyof C]: DeclaredRoute<C[K], Extract<C[K]["uses" & keyof C[K]], U>, S, Group> & {
+    readonly [P in keyof C[K] & ("uses" | "parseBody")]?: P extends "uses"
+      ? readonly C[K][P][]
+      : C[K][P];
+  };
 };
 
 type Nested<C, U extends Uses, S> = {
-  readonly [K in keyof C & ("actions" | "views")]?: RouteList<C[K], U, S>;
+  readonly [K in keyof C & ("actions" | "views")]?: RouteList<C[K], U, S, K>;
 };
 
-export type HostedSettings<U extends Uses, S, N = Subroutes<U, S>> = Route<U, S> &
+export type HostedSettings<U extends Uses, S, N = Subroutes<U, S>> = Page<U, S> &
   N & { readonly kind: "hosted" };
 
 export type ComponentType = ClockifyComponent["type"];
@@ -72,7 +97,7 @@ type Dimensions<T extends ComponentType> = T extends "widget"
   ? { readonly width?: number; readonly height?: number }
   : { readonly width?: never; readonly height?: never };
 
-type ComponentOptions<T extends ComponentType, U extends Uses, S, N> = Route<U, S> &
+type ComponentOptions<T extends ComponentType, U extends Uses, S, N> = Page<U, S> &
   N &
   Dimensions<T> & {
     readonly label?: string;
@@ -134,7 +159,7 @@ export function hostedSettings<
   const U extends Uses = never,
   S = Record<never, never>,
   const N extends object = object,
->(spec: Route<U, S> & Nested<N, Uses, S>): HostedSettings<NoInfer<U>, S, ComponentChildren<N, S>> {
+>(spec: Page<U, S> & Nested<N, Uses, S>): HostedSettings<NoInfer<U>, S, ComponentChildren<N, S>> {
   return {
     ...spec,
     kind: "hosted",
@@ -152,7 +177,7 @@ export function handlersFor<const M extends ManagedSettings | undefined = undefi
   type Defaults = SettingsValues<M>;
   function constructor<T extends ComponentType>(type: T) {
     return <const U extends Uses = never, S = Defaults, const N extends object = object>(
-      spec: ComponentOptions<T, U, S, Nested<N, Uses, S>>,
+      spec: ComponentOptions<T, U, NoInfer<S>, Nested<N, Uses, NoInfer<S>>>,
     ): ComponentDescriptor<T, NoInfer<U>, S, ComponentChildren<N, S>> => {
       checkDimensions(type, spec);
       return { ...spec, type } as ComponentDescriptor<T, NoInfer<U>, S, ComponentChildren<N, S>>;
@@ -178,14 +203,21 @@ export function handlersFor<const M extends ManagedSettings | undefined = undefi
     S = Defaults,
     Body = unknown,
     Reply extends Result = Result,
-    Wire = unknown,
+    Wire = Body,
   >(
-    spec: RouteHandler<U, S, Body, Reply> & { readonly parseBody?: (input: Wire) => Body },
+    spec: RouteHandler<U, NoInfer<S>, Body, Reply> & ActionBody<Body, Wire>,
   ): Route<NoInfer<U>, S, Body, Reply, Wire> {
     return spec as Route<NoInfer<U>, S, Body, Reply, Wire>;
   }
 
-  const view = action;
+  function view<
+    const U extends Uses = never,
+    S = Defaults,
+    Body = unknown,
+    Reply extends Result = Result,
+  >(spec: View<U, NoInfer<S>, Body, Reply>): View<NoInfer<U>, S, Body, Reply> {
+    return spec as View<NoInfer<U>, S, Body, Reply>;
+  }
 
   function webhook<const E extends WebhookEventName, const U extends Uses = never, S = Defaults>(
     spec: Webhook<E, U, S>,
@@ -195,8 +227,8 @@ export function handlersFor<const M extends ManagedSettings | undefined = undefi
   function job<
     const U extends Uses = never,
     S = Defaults,
-    const Id extends string = never,
-    const Slot extends ([Id] extends [never] ? string : NoInfer<Id>) = Id,
+    const Id extends string = string,
+    const Slot extends NoInfer<Id> = Id,
   >(spec: JobOptions<U, S, Id, Slot>): JobOptions<NoInfer<U>, S, Id, Slot> {
     return spec as JobOptions<NoInfer<U>, S, Id, Slot>;
   }

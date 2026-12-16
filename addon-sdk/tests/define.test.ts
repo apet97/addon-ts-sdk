@@ -407,6 +407,32 @@ describe("declarations", () => {
     }
   });
 
+  it.each(["oneOpenPerWorkspace", "initial", "open", "moves"] as const)(
+    "rejects %s on a job wrapper or preset",
+    async (field) => {
+      const value = field === "oneOpenPerWorkspace" ? { job: "sync" } : STANDARD_JOB_STATES[field];
+      const spec = { id: "sync", run: handler, [field]: value };
+      expect(() => preset(spec)).toThrow(field);
+      for (const wrapped of [spec, { ...spec, states: STANDARD_JOB_STATES }]) {
+        await expect(defineAddon({ ...base, jobs: { sync: wrapped } }).compile()).rejects.toThrow(
+          field,
+        );
+      }
+    },
+  );
+
+  it("checks widened job and preset IDs at compilation", async () => {
+    for (const sync of [
+      job<never, Record<never, never>>({ id: "sync", run: handler }),
+      preset<void>({ id: "sync", run() {} }),
+    ]) {
+      await expect(defineAddon({ ...base, jobs: { sync } }).compile()).resolves.toBeDefined();
+      await expect(defineAddon({ ...base, jobs: { other: sync } }).compile()).rejects.toThrow(
+        /match its name other/,
+      );
+    }
+  });
+
   it("rejects conflicting job slot declarations and accepts matching limits", async () => {
     const run = () => true;
     const named = { job: "sync" };
@@ -1031,6 +1057,51 @@ describe("verified browser and application routes", () => {
     expect((await member.emulator.sendComponent("/settings")).status).toBe(403);
     expect((await member.send("/actions/save")).status).toBe(403);
     expect((await member.send("/views/current", "GET")).status).toBe(403);
+  });
+
+  it("rejects body parsers on GET views from JavaScript callers", async () => {
+    const read = { parseBody: () => 1, handler };
+    await expect(
+      defineAddon({ ...base, views: { read: read as never } }).compile(),
+    ).rejects.toThrow(/parseBody/);
+  });
+
+  it("serializes each view value once and maps nested fields and array elements", async () => {
+    const self = view({
+      handler: () => ({
+        n: 1,
+        toJSON() {
+          return this;
+        },
+      }),
+    });
+    const date = view({ handler: () => new Date(0) });
+    const returned = view({ handler: () => ({ toJSON: () => new Date(0) }) });
+    const nested = view({ handler: () => ({ toJSON: () => ({ at: new Date(0) }) }) });
+    const values = view({ handler: () => ["ok", undefined] });
+    const tuple = view({ handler: () => ({ toJSON: () => [new Date(0), undefined] }) });
+    const signed = await emulate(
+      defineAddon({
+        ...base,
+        components: { home: component.sidebar({ handler }) },
+        views: { self, date, returned, nested, values, tuple },
+      }),
+    );
+    await signed.emulator.sendLifecycle("INSTALLED");
+    await signed.emulator.sendComponent();
+    const dispatch: typeof fetch = async (path, init) => {
+      const headers = new Headers(init?.headers);
+      headers.set("sec-fetch-site", "same-origin");
+      return signed.app.fetchHandler(new Request(base.baseUrl + path, { ...init, headers }));
+    };
+    const get = <V>(name: string) => callView<V>("/views/" + name, signed.viewer, dispatch);
+    const iso = "1970-01-01T00:00:00.000Z";
+    expect(await get<typeof self>("self")).toStrictEqual({ n: 1 });
+    expect(await get<typeof date>("date")).toBe(iso);
+    expect(await get<typeof returned>("returned")).toStrictEqual({});
+    expect(await get<typeof nested>("nested")).toStrictEqual({ at: iso });
+    expect(await get<typeof values>("values")).toStrictEqual(["ok", null]);
+    expect(await get<typeof tuple>("tuple")).toStrictEqual([iso, null]);
   });
 
   it("accepts browser same-origin metadata for views and requires exact action origins", async () => {
