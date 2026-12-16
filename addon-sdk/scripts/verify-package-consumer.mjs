@@ -448,7 +448,8 @@ function runPeerConsumer(workspace, tarball, typesRoot, tscBin, peer) {
 import { ClockifySignatureParser } from "@apet97/clockify-addon-sdk/clockify";
 import { createClockifyBridgeClient } from "@apet97/clockify-addon-sdk/clockify115";
 import { defineAddon, handlersFor, managedSettings, number } from "@apet97/clockify-addon-sdk/define";
-import { callAction } from "@apet97/clockify-addon-sdk/ui/component";
+import { callAction, callView } from "@apet97/clockify-addon-sdk/ui/component";
+import { STANDARD_JOB_STATES, job as preset } from "@apet97/clockify-addon-sdk/jobs";
 import { serve } from "@apet97/clockify-addon-sdk/runtime/node";
 import { worker } from "@apet97/clockify-addon-sdk/runtime/worker";
 import { generateTestKeys, signTestToken } from "@apet97/clockify-addon-sdk/testing";
@@ -473,7 +474,7 @@ async function smoke() {
   const settings = managedSettings({
     tabs: { general: { name: "General", settings: { days: number({ name: "Days", value: 7 }) } } },
   });
-  const { component, action } = handlersFor(settings);
+  const { component, action, view, job } = handlersFor(settings);
   const convert = action({
     parseBody(input: { countText: string }) {
       if (typeof input.countText !== "string") throw new TypeError();
@@ -487,6 +488,50 @@ async function smoke() {
   // @ts-expect-error The caller sends the parser input.
   const parsed: Parameters<typeof callAction<typeof convert>>[1] = { count: 204 };
   void parsed;
+  type Wire = { countText: string };
+  type Body = { count: number };
+  type Values = { days: number };
+  const transform = {
+    parseBody(input: Wire) { return { count: Number(input.countText) }; },
+    handler: ({ body }: { body: Body }) => body,
+  };
+  // @ts-expect-error A transforming parser requires Wire with explicit type arguments.
+  action<never, Values, Body>(transform);
+  // @ts-expect-error The same constraint applies to views.
+  view<never, Values, Body>(transform);
+  const explicit = action<never, Values, Body, Body, Wire>(transform);
+  const wire: Parameters<typeof callAction<typeof explicit>>[1] = { countText: "42" };
+  assert.equal(explicit.parseBody?.(wire).count, 42);
+  // @ts-expect-error Parsed bodies are internal to the handler.
+  const wrong: Parameters<typeof callAction<typeof explicit>>[1] = { count: 42 };
+  void wrong;
+  const custom = { toJSON() { return { at: new Date(0) }; } };
+  const stamp = view({ handler: () => custom });
+  const stored = await callView<typeof stamp>("/views/stamp", "fixture", async () => Response.json(custom));
+  const at: string | undefined = stored?.at;
+  assert.equal(at, new Date(0).toISOString());
+  // @ts-expect-error A date nested in a toJSON result becomes text.
+  const date: Date | undefined = stored?.at;
+  void date;
+  const run = () => true;
+  const named = { ...STANDARD_JOB_STATES, oneOpenPerWorkspace: { job: "sync" } } as const;
+  const base = { key, name: "Jobs", settings };
+  const slotted = job({ states: named, concurrency: "one-per-job", run });
+  const standard = preset({ id: "sync", run });
+  await defineAddon({ ...base, jobs: { sync: slotted } }).compile();
+  await defineAddon({ ...base, jobs: { sync: standard } }).compile();
+  // @ts-expect-error A named slot must match the containing key.
+  const inline = defineAddon({ ...base, jobs: { other: { id: "other", states: named, concurrency: "one-per-job", run } } });
+  // @ts-expect-error A helper cannot erase the name of a slot.
+  const inferred = defineAddon({ ...base, jobs: { other: slotted } });
+  // @ts-expect-error A preset retains its ID.
+  const mismatch = defineAddon({ ...base, jobs: { other: standard } });
+  await assert.rejects(inline.compile(), /oneOpenPerWorkspace/);
+  await assert.rejects(inferred.compile(), /oneOpenPerWorkspace/);
+  await assert.rejects(mismatch.compile(), /match its name/);
+  const bypass = { id: "sync", concurrency: "parallel", states: named, run } as const;
+  // @ts-expect-error Presets reject custom states even on nonliteral inputs.
+  assert.throws(() => preset(bypass), TypeError);
   const addon = defineAddon({
     key, name: "Peer probe", store: "memory", settings,
     actions: { convert },

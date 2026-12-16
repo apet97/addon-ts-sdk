@@ -34,23 +34,32 @@ interface JobHandler<U extends Uses, S, Id extends string = string> extends Oper
   run(ctx: AddonJobContext<U, S>): unknown;
 }
 
-type LimitedStates<L> = JobStateTableSpec & { readonly oneOpenPerWorkspace?: L };
+type LimitedStates<L> = Omit<JobStateTableSpec, "oneOpenPerWorkspace"> & {
+  readonly oneOpenPerWorkspace?: L;
+};
 type StateOptions<Bare extends boolean, L> = Bare extends true
   ? LimitedStates<L>
   : { readonly states?: LimitedStates<L> };
 
 type JobPolicy<Bare extends boolean, Id extends string> =
-  | ({ readonly concurrency?: never } & StateOptions<Bare, unknown>)
+  | ({ readonly concurrency?: never } & StateOptions<
+      Bare,
+      boolean | readonly string[] | JobLimits<Id>["one-per-job"]
+    >)
   | ({ readonly concurrency: JobConcurrency } & StateOptions<Bare, never>)
   | {
       [C in JobConcurrency]: { readonly concurrency: C } & StateOptions<Bare, JobLimits<Id>[C]>;
     }[JobConcurrency];
 
-export type JobOptions<U extends Uses, S, Id extends string = string> = JobHandler<U, S, Id> &
-  JobPolicy<false, NoInfer<Id>>;
+export type JobOptions<
+  U extends Uses,
+  S,
+  Id extends string = string,
+  Slot extends string = Id,
+> = JobHandler<U, S, Id> & JobPolicy<false, Slot>;
 
-export type JobDefinition<U extends Uses, S> =
-  JobOptions<U, S> | (Partial<JobHandler<U, S>> & JobPolicy<true, string>);
+export type JobDefinition<U extends Uses, S, Id extends string = string> =
+  JobOptions<U, S, Id> | (Partial<JobHandler<U, S, Id>> & JobPolicy<true, Id>);
 
 export interface StartOptions {
   readonly subjectId?: string;

@@ -145,7 +145,7 @@ type Input<T, Body> = T extends { parseBody?(input: infer Wire): unknown }
   : HandlerBody<T, Body>;
 
 type JsonData<T> = T extends { toJSON(): infer Value }
-  ? Value
+  ? JsonData<Value>
   : T extends object
     ? { [K in keyof T]: JsonData<T[K]> }
     : T;

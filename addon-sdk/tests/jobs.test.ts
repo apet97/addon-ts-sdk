@@ -66,6 +66,16 @@ describe("job states", () => {
     expectTypeOf({ ...start, to: "failed" } as const).not.toExtend<Move>();
   });
 
+  it("refuses custom states on a preset even through a variable or prototype", () => {
+    const spec = { id: "sync", concurrency: "parallel", run: () => true } as const;
+    const states = { ...STANDARD_JOB_STATES, oneOpenPerWorkspace: { job: "sync" } };
+    const bypass = { ...spec, states };
+    // @ts-expect-error Presets reject user-provided states at compile time and runtime.
+    expect(() => job(bypass)).toThrow(TypeError);
+    expect(() => job(Object.assign(Object.create({ states }), spec))).toThrow(/states/);
+    expect(job({ ...spec, states: undefined }).states.oneOpenPerWorkspace).toBe(false);
+  });
+
   it("refuses a memory store or invalid job bounds before any work starts", async () => {
     const unsupported = { dialect: "memory" } as unknown as SqlDatabase;
     expect(() => createJobRunner(unsupported)).toThrow(/SQL/);

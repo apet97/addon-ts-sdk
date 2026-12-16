@@ -25,7 +25,7 @@ import {
   type Route,
   type Webhook,
 } from "./handlers";
-import type { job as preset } from "../jobs";
+import type { Preset } from "../jobs/preset";
 import { type JobDefinition } from "./jobs";
 import type { Allowed, OperationList, PolicyInput, UnverifiedOperation, Uses } from "./policy";
 import type { ManagedSettings, SettingsValues, Values } from "./settings";
@@ -61,6 +61,8 @@ type Hook<P, U extends Uses, S> =
 type Built<T, F> = T | ((builder: F) => T);
 type Settings<U extends Uses> = ManagedSettings | HostedSettings<U, Values>;
 type Routes<U extends Uses, S> = Collection<Route<U, S>>;
+type Job<U extends Uses, S, Id extends string = string> =
+  JobDefinition<U, S, Id> | Preset<unknown, readonly U[], Id>;
 
 export interface ComponentAsset {
   readonly type: "module" | "style";
@@ -95,12 +97,7 @@ export interface AddonDefinition<
   readonly webhooks?: Built<Collection<Webhook<WebhookEventName, U, S, never>>, typeof webhook>;
   readonly actions?: Built<Routes<U, S>, typeof action>;
   readonly views?: Built<Routes<U, S>, typeof view>;
-  readonly jobs?: Built<
-    Readonly<
-      Record<string, JobDefinition<U, S> | ReturnType<typeof preset<unknown, readonly U[]>>>
-    >,
-    typeof job
-  >;
+  readonly jobs?: Built<Readonly<Record<string, Job<U, S>>>, typeof job>;
   readonly onInstalled?: Hook<ClockifyInstalledLifecyclePayload, I, S>;
   readonly onStatusChanged?: Hook<ClockifyStatusChangedLifecyclePayload, C, S>;
   readonly onSettingsUpdated?: Hook<ClockifySettingsUpdatedLifecyclePayload, M, S>;
@@ -120,12 +117,13 @@ type Declaration<
   U extends Uses,
   S,
   E extends WebhookEventName,
+  Id extends string,
 > = K extends "components"
   ? Component<U, S, ComponentType, unknown>
   : K extends "webhooks"
     ? Webhook<E, U, S>
     : K extends "jobs"
-      ? JobDefinition<U, S> | ReturnType<typeof preset<unknown, readonly U[]>>
+      ? Job<U, S, Id>
       : Route<U, S>;
 
 type Selection<H, U extends Uses, S> = {
@@ -146,7 +144,8 @@ type Declarations<K extends Group, H, U extends Uses, S> = {
       K,
       Extract<H[P]["uses" & keyof H[P]], U>,
       S,
-      Extract<H[P]["events" & keyof H[P]], WebhookEventName>
+      Extract<H[P]["events" & keyof H[P]], WebhookEventName>,
+      Extract<P, string>
     >;
 };
 

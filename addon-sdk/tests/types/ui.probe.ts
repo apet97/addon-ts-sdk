@@ -1,3 +1,4 @@
+import { expectTypeOf } from "vitest";
 import { applyClockifyLanguage, applyClockifyTheme, isClockifyAdminRole } from "../../src/ui";
 
 applyClockifyTheme("DARK", document.documentElement);
@@ -18,20 +19,38 @@ const save = action({
   },
 });
 const load = view({ handler: async () => json({ count: 2, at: new Date() }) });
+const custom = view({
+  handler: () => ({
+    toJSON() {
+      return { at: new Date(0) };
+    },
+  }),
+});
+const nested = action({
+  handler: () => json({ toJSON: () => [{ next: { toJSON: () => ({ at: new Date(0) }) } }] }),
+});
+type Serialized = Awaited<ReturnType<typeof callView<typeof custom>>>;
+expectTypeOf<Serialized>().toEqualTypeOf<{ at: string } | undefined>();
 const statusAction = action({ handler: () => ({ status: 204 }) });
 const statusView = view({ handler: () => ({ status: 200 }) });
 
 defineAddon({
   key: "typed-panel",
   name: "Panel",
-  actions: { save, statusAction },
-  views: { load, statusView },
+  actions: { save, nested, statusAction },
+  views: { load, custom, statusView },
 });
 
 async function _calls() {
   const app = mountClockifyComponent();
   const saved = await callAction<typeof save>("/actions/save", { days: 2 }, "token");
   const days: number | undefined = saved?.days;
+  const response = await app.callAction<typeof nested>("/actions/nested", {});
+  expectTypeOf(response).toEqualTypeOf<{ next: { at: string } }[] | undefined>();
+  // @ts-expect-error Nested serialization also converts dates to text.
+  void response?.[0].next.at.getTime();
+  // @ts-expect-error A view result no longer exposes its custom serializer.
+  void (await callView<typeof custom>("/views/custom", "token"))?.toJSON();
   const view = await callView<typeof load>("/views/load", "token");
   const count: number | undefined = view?.count;
   // @ts-expect-error The action parses a numeric field.

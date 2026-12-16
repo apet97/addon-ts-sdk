@@ -249,7 +249,28 @@ const convert = action({
   },
 });
 const direct = action<never, Values, { count: number }>({ handler: (ctx) => ctx.body });
-defineAddon({ ...base, actions: { convert, direct } });
+type Wire = { countText: string };
+type Parsed = { count: number };
+const parseBody = (input: Wire) => ({ count: Number(input.countText) });
+const explicit = action<never, Values, Parsed, Parsed, Wire>({
+  parseBody,
+  handler: (ctx) => ctx.body,
+});
+expectTypeOf<Parameters<typeof callAction<typeof convert>>[1]>().toEqualTypeOf<Wire>();
+expectTypeOf<Parameters<typeof callAction<typeof explicit>>[1]>().toEqualTypeOf<Wire>();
+action<never, Values, Parsed>({
+  // @ts-expect-error Supply Wire when a parser requires a narrower input than unknown.
+  parseBody(input: Wire) {
+    return parseBody(input);
+  },
+  handler: (ctx) => ctx.body,
+});
+view<never, Values, Parsed, Parsed>({
+  // @ts-expect-error Partial arguments also leave the view parser input unknown.
+  parseBody,
+  handler: (ctx) => ctx.body,
+});
+defineAddon({ ...base, actions: { convert, direct, explicit } });
 async function _wireBody() {
   const panel = mountClockifyComponent();
   const body = { countText: "42" };
@@ -315,6 +336,46 @@ job({ states: named, concurrency: "one-per-workspace", run });
 // @ts-expect-error A named job slot must agree with an explicit job ID.
 job({ id: "other", states: named, concurrency: "one-per-job", run });
 const preset = presetJob({ id: "sync", run });
+const namedPreset = presetJob({ id: "sync", concurrency: "one-per-job", run });
+const slotted = job({ states: named, concurrency: "one-per-job", run });
+const identified = job({ id: "sync", run });
+job<never, Values, "sync">({ id: "sync", states: named, concurrency: "one-per-job", run });
+type Limit = NonNullable<NonNullable<typeof slotted.states>["oneOpenPerWorkspace"]>;
+expectTypeOf<Extract<Limit, { job: string }>["job"]>().toEqualTypeOf<"sync">();
+expectTypeOf<NonNullable<typeof identified.id>>().toEqualTypeOf<"sync">();
+expectTypeOf(namedPreset.id).toEqualTypeOf<"sync">();
+expectTypeOf(namedPreset.states.oneOpenPerWorkspace.job).toEqualTypeOf<"sync">();
+defineAddon({ ...base, jobs: { sync: slotted, free: job({ run }) } });
+defineAddon({ ...base, jobs: { sync: identified } });
+defineAddon({ ...base, jobs: { sync: namedPreset } });
+defineAddon({ ...base, jobs: { sync: named } });
+defineAddon({ ...base, jobs: (make) => ({ sync: make({ id: "sync", states: named, run }) }) });
+defineAddon({
+  ...base,
+  // @ts-expect-error The map key must equal the slot even when the inline ID agrees.
+  jobs: { other: { id: "other", states: named, concurrency: "one-per-job", run } },
+});
+// @ts-expect-error Omitting the ID in the helper must preserve the slot.
+defineAddon({ ...base, jobs: { other: job({ states: named, concurrency: "one-per-job", run }) } });
+// @ts-expect-error The builder must preserve the slot even with no explicit ID.
+defineAddon({ ...base, jobs: (make) => ({ other: make({ states: named, run }) }) });
+// @ts-expect-error A separately declared helper still has a named slot.
+defineAddon({ ...base, jobs: { other: slotted } });
+// @ts-expect-error Every key is checked independently.
+defineAddon({ ...base, jobs: { sync: slotted, other: identified } });
+// @ts-expect-error Bare tables also reserve their own job's slot.
+defineAddon({ ...base, jobs: { other: named } });
+// @ts-expect-error A named slot applies even without an explicit concurrency policy.
+defineAddon({ ...base, jobs: { other: job({ states: named, run }) } });
+// @ts-expect-error The builder also preserves an explicit ID.
+defineAddon({ ...base, jobs: (make) => ({ other: make({ id: "sync", run }) }) });
+// @ts-expect-error A preset keeps its ID with the default policy.
+defineAddon({ ...base, jobs: { other: preset } });
+// @ts-expect-error A preset also keeps a named slot.
+defineAddon({ ...base, jobs: { other: namedPreset } });
+const bypass = { id: "sync", concurrency: "parallel", states: named, run } as const;
+// @ts-expect-error A preset always supplies its own states, including for nonliteral inputs.
+presetJob(bypass);
 const invalidPreset = { ...preset, states: workspace, concurrency: "parallel" } as const;
 // @ts-expect-error A preset cannot bypass the same job policy.
 defineAddon({ ...base, jobs: { sync: invalidPreset } });

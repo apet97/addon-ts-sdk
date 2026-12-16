@@ -9600,33 +9600,34 @@ export type JobLimits<Id extends string = string> = {
         readonly job: Id;
     };
 };
-type PresetStates<C extends JobConcurrency = JobConcurrency> = typeof STANDARD_JOB_STATES & {
-    readonly oneOpenPerWorkspace: JobLimits[C];
+type PresetStates<C extends JobConcurrency = JobConcurrency, Id extends string = string> = typeof STANDARD_JOB_STATES & {
+    readonly oneOpenPerWorkspace: JobLimits<Id>[C];
 };
-export interface JobSpec<R, Uses extends readonly string[] = readonly string[], C extends JobConcurrency = JobConcurrency> {
-    readonly id: string;
+export interface JobSpec<R, Uses extends readonly string[] = readonly string[], C extends JobConcurrency = JobConcurrency, Id extends string = string> {
+    readonly id: Id;
+    readonly states?: never;
     readonly concurrency?: C;
     readonly uses?: Uses;
-    readonly run: (context: JobContext<PresetStates<C>>) => R | Promise<R>;
+    readonly run: (context: JobContext<PresetStates<C, Id>>) => R | Promise<R>;
 }
-type Preset<R, Uses extends readonly string[], C extends JobConcurrency> = {
+export type Preset<R, Uses extends readonly string[], Id extends string, C extends JobConcurrency = JobConcurrency> = {
     [Mode in C]: Readonly<{
-        id: string;
+        id: Id;
         concurrency: Mode;
         uses: readonly Uses[number][];
-        states: PresetStates<Mode>;
+        states: PresetStates<Mode, Id>;
         kind: "run";
-        run: JobSpec<R, Uses, Mode>["run"];
+        run: JobSpec<R, Uses, Mode, Id>["run"];
     }>;
 }[C];
 /** Pass the preset to createJobRunner and add the subjectId to start a run. */
-export declare function job<R, const Uses extends readonly string[] = readonly []>(spec: JobSpec<R, Uses, "parallel"> & {
+export declare function job<R, const Uses extends readonly string[] = readonly [], const Id extends string = string>(spec: JobSpec<R, Uses, "parallel", Id> & {
     readonly concurrency?: never;
-}): Preset<R, Uses, "parallel">;
-export declare function job<R, const Uses extends readonly string[] = readonly [], C extends JobConcurrency = JobConcurrency>(spec: JobSpec<R, Uses, C> & {
+}): Preset<R, Uses, Id, "parallel">;
+export declare function job<R, const Uses extends readonly string[] = readonly [], C extends JobConcurrency = JobConcurrency, const Id extends string = string>(spec: JobSpec<R, Uses, C, Id> & {
     readonly concurrency: C;
-}): Preset<R, Uses, C>;
-export declare function job<R, const Uses extends readonly string[] = readonly []>(spec: JobSpec<R, Uses>): Preset<R, Uses, JobConcurrency>;
+}): Preset<R, Uses, Id, C>;
+export declare function job<R, const Uses extends readonly string[] = readonly [], const Id extends string = string>(spec: JobSpec<R, Uses, JobConcurrency, Id>): Preset<R, Uses, Id>;
 export declare function jobLimit<C extends JobConcurrency>(id: string, concurrency: C): JobLimits[C];
 export {};
 ```
@@ -9856,7 +9857,7 @@ import type { ClockifyDeletedLifecyclePayload, ClockifyInstalledLifecyclePayload
 import type { SqlDatabase, SqlDialect, SqlMigration } from "../stores/sql.js";
 import { type Collection } from "./common.js";
 import { action, job, component, type ComponentType, type RouteList, view, webhook, type Component, type HandlerContext, type HostedSettings, type Result, type Route, type Webhook } from "./handlers.js";
-import type { job as preset } from "../jobs/index.js";
+import type { Preset } from "../jobs/preset.js";
 import { type JobDefinition } from "./jobs.js";
 import type { Allowed, OperationList, PolicyInput, UnverifiedOperation, Uses } from "./policy.js";
 import type { ManagedSettings, SettingsValues, Values } from "./settings.js";
@@ -9878,6 +9879,7 @@ type Hook<P, U extends Uses, S> = ((ctx: LifecycleContext<P, U, S>) => Result) |
 type Built<T, F> = T | ((builder: F) => T);
 type Settings<U extends Uses> = ManagedSettings | HostedSettings<U, Values>;
 type Routes<U extends Uses, S> = Collection<Route<U, S>>;
+type Job<U extends Uses, S, Id extends string = string> = JobDefinition<U, S, Id> | Preset<unknown, readonly U[], Id>;
 export interface ComponentAsset {
     readonly type: "module" | "style";
     readonly body: string;
@@ -9903,7 +9905,7 @@ export interface AddonDefinition<U extends Uses = Uses, S = Values, I extends U 
     readonly webhooks?: Built<Collection<Webhook<WebhookEventName, U, S, never>>, typeof webhook>;
     readonly actions?: Built<Routes<U, S>, typeof action>;
     readonly views?: Built<Routes<U, S>, typeof view>;
-    readonly jobs?: Built<Readonly<Record<string, JobDefinition<U, S> | ReturnType<typeof preset<unknown, readonly U[]>>>>, typeof job>;
+    readonly jobs?: Built<Readonly<Record<string, Job<U, S>>>, typeof job>;
     readonly onInstalled?: Hook<ClockifyInstalledLifecyclePayload, I, S>;
     readonly onStatusChanged?: Hook<ClockifyStatusChangedLifecyclePayload, C, S>;
     readonly onSettingsUpdated?: Hook<ClockifySettingsUpdatedLifecyclePayload, M, S>;
@@ -9916,7 +9918,7 @@ type Builders = {
     webhooks: typeof webhook;
 };
 type Group = keyof Builders;
-type Declaration<K extends Group, U extends Uses, S, E extends WebhookEventName> = K extends "components" ? Component<U, S, ComponentType, unknown> : K extends "webhooks" ? Webhook<E, U, S> : K extends "jobs" ? JobDefinition<U, S> | ReturnType<typeof preset<unknown, readonly U[]>> : Route<U, S>;
+type Declaration<K extends Group, U extends Uses, S, E extends WebhookEventName, Id extends string> = K extends "components" ? Component<U, S, ComponentType, unknown> : K extends "webhooks" ? Webhook<E, U, S> : K extends "jobs" ? Job<U, S, Id> : Route<U, S>;
 type Selection<H, U extends Uses, S> = {
     readonly [P in keyof H & ("uses" | "events" | "actions" | "views")]?: P extends "events" ? H[P] | readonly H[P][] : P extends "uses" ? readonly H[P][] : RouteList<H[P], U, S>;
 };
@@ -9927,7 +9929,7 @@ type Reserved<K extends Group> = (K extends "webhooks" ? unknown : {
     readonly views?: never;
 });
 type Declarations<K extends Group, H, U extends Uses, S> = {
-    readonly [P in keyof H]: Selection<H[P], U, S> & Reserved<K> & Declaration<K, Extract<H[P]["uses" & keyof H[P]], U>, S, Extract<H[P]["events" & keyof H[P]], WebhookEventName>>;
+    readonly [P in keyof H]: Selection<H[P], U, S> & Reserved<K> & Declaration<K, Extract<H[P]["uses" & keyof H[P]], U>, S, Extract<H[P]["events" & keyof H[P]], WebhookEventName>, Extract<P, string>>;
 };
 type Authored<G, U extends Uses, S> = {
     readonly [K in keyof G & Group]?: Built<Declarations<K, G[K], U, S> & (K extends "jobs" ? Readonly<Record<string, unknown>> : unknown), Builders[K]>;
@@ -9958,7 +9960,7 @@ import type { AddonRequest } from "../shared/request.js";
 import type { Result } from "./responses.js";
 import type { SqlDatabase } from "../stores/sql.js";
 import { type Collection, type JsonValue } from "./common.js";
-import type { AddonJobs, JobDefinition, JobOptions } from "./jobs.js";
+import type { AddonJobs, JobOptions } from "./jobs.js";
 import type { OperationList, Uses } from "./policy.js";
 import type { ManagedSettings, SettingsValues, Values } from "./settings.js";
 export type { HandlerResult, Result } from "./responses.js";
@@ -9978,15 +9980,17 @@ export type ComponentContext<U extends Uses = never, S = Values, Body = unknown>
     readonly userId: string;
     readonly body: Body;
 };
-export type Route<U extends Uses, S, Body = unknown, Reply extends Result = Result, Wire = unknown> = OperationList<U> & {
+type RouteHandler<U extends Uses, S, Body, Reply extends Result> = OperationList<U> & {
     readonly id?: string;
     readonly path?: string;
     readonly accessLevel?: ClockifyComponent["accessLevel"];
+    handler(ctx: ComponentContext<U, S, Body>): Reply;
+};
+export type Route<U extends Uses, S, Body = unknown, Reply extends Result = Result, Wire = unknown> = RouteHandler<U, S, Body, Reply> & {
     /** Validate input before dispatch. Throw to reject a malformed request with HTTP 400. */
     readonly parseBody?: {
         parse(input: Wire): Body;
     }["parse"];
-    handler(ctx: ComponentContext<U, S, Body>): Reply;
 };
 interface Subroutes<U extends Uses, S> {
     readonly actions?: Collection<Route<U, S>>;
@@ -10067,10 +10071,14 @@ export declare function handlersFor<const M extends ManagedSettings | undefined 
         invoicesAction: <const U extends Uses = never, S = SettingsValues<M>, const N extends object = object>(spec: ComponentOptions<"invoices.action", U, S, Nested<N, Uses, S>>) => ComponentDescriptor<"invoices.action", NoInfer<U>, S, ComponentChildren<N, S>>;
         timeentriesAction: <const U extends Uses = never, S = SettingsValues<M>, const N extends object = object>(spec: ComponentOptions<"timeentries.action.uiblocks", U, S, Nested<N, Uses, S>>) => ComponentDescriptor<"timeentries.action.uiblocks", NoInfer<U>, S, ComponentChildren<N, S>>;
     };
-    action: <const U extends Uses = never, S = SettingsValues<M>, Body = unknown, Reply extends Result = Result, Wire = unknown>(spec: Route<U, S, Body, Reply, Wire>) => Route<NoInfer<U>, S, Body, Reply, Wire>;
-    view: <const U extends Uses = never, S = SettingsValues<M>, Body = unknown, Reply extends Result = Result, Wire = unknown>(spec: Route<U, S, Body, Reply, Wire>) => Route<NoInfer<U>, S, Body, Reply, Wire>;
+    action: <const U extends Uses = never, S = SettingsValues<M>, Body = unknown, Reply extends Result = Result, Wire = unknown>(spec: RouteHandler<U, S, Body, Reply> & {
+        readonly parseBody?: (input: Wire) => Body;
+    }) => Route<NoInfer<U>, S, Body, Reply, Wire>;
+    view: <const U extends Uses = never, S = SettingsValues<M>, Body = unknown, Reply extends Result = Result, Wire = unknown>(spec: RouteHandler<U, S, Body, Reply> & {
+        readonly parseBody?: (input: Wire) => Body;
+    }) => Route<NoInfer<U>, S, Body, Reply, Wire>;
     webhook: <const E extends WebhookEventName, const U extends Uses = never, S = SettingsValues<M>>(spec: Webhook<E, U, S>) => Webhook<NoInfer<E>, NoInfer<U>, S>;
-    job: <const U extends Uses = never, S = SettingsValues<M>, const Id extends string = string>(spec: JobOptions<U, S, Id>) => JobDefinition<NoInfer<U>, S>;
+    job: <const U extends Uses = never, S = SettingsValues<M>, const Id extends string = never, const Slot extends ([Id] extends [never] ? string : NoInfer<Id>) = Id>(spec: JobOptions<U, S, Id, Slot>) => JobOptions<NoInfer<U>, S, Id, Slot>;
 };
 export declare const component: {
     sidebar: <const U extends Uses = never, S = Record<never, never>, const N extends object = object>(spec: ComponentOptions<"sidebar", U, S, Nested<N, Uses, S>>) => ComponentDescriptor<"sidebar", NoInfer<U>, S, ComponentChildren<N, S>>;
@@ -10086,13 +10094,27 @@ export declare const component: {
     timeentriesAction: <const U extends Uses = never, S = Record<never, never>, const N extends object = object>(spec: ComponentOptions<"timeentries.action.uiblocks", U, S, Nested<N, Uses, S>>) => ComponentDescriptor<"timeentries.action.uiblocks", NoInfer<U>, S, ComponentChildren<N, S>>;
 };
 /** A same-origin POST handler authenticated with the component credential. */
-export declare const action: <const U extends Uses = never, S = Record<never, never>, Body = unknown, Reply extends Result = Result, Wire = unknown>(spec: Route<U, S, Body, Reply, Wire>) => Route<NoInfer<U>, S, Body, Reply, Wire>;
+export declare const action: <const U extends Uses = never, S = Record<never, never>, Body = unknown, Reply extends Result = Result, Wire = unknown>(spec: OperationList<U> & {
+    readonly id?: string;
+    readonly path?: string;
+    readonly accessLevel?: ClockifyComponent["accessLevel"];
+    handler(ctx: ComponentContext<U, S, Body>): Reply;
+} & {
+    readonly parseBody?: ((input: Wire) => Body) | undefined;
+}) => Route<NoInfer<U>, S, Body, Reply, Wire>;
 /** A same-origin GET handler authenticated with the component credential. */
-export declare const view: <const U extends Uses = never, S = Record<never, never>, Body = unknown, Reply extends Result = Result, Wire = unknown>(spec: Route<U, S, Body, Reply, Wire>) => Route<NoInfer<U>, S, Body, Reply, Wire>;
+export declare const view: <const U extends Uses = never, S = Record<never, never>, Body = unknown, Reply extends Result = Result, Wire = unknown>(spec: OperationList<U> & {
+    readonly id?: string;
+    readonly path?: string;
+    readonly accessLevel?: ClockifyComponent["accessLevel"];
+    handler(ctx: ComponentContext<U, S, Body>): Reply;
+} & {
+    readonly parseBody?: ((input: Wire) => Body) | undefined;
+}) => Route<NoInfer<U>, S, Body, Reply, Wire>;
 /** Reconcile entity notifications by default. Once-only work needs a stable business key. */
 export declare const webhook: <const E extends WebhookEventName, const U extends Uses = never, S = Record<never, never>>(spec: Webhook<E, U, S, E>) => Webhook<NoInfer<E>, NoInfer<U>, S, NoInfer<E>>;
 /** A job with a workspace client restricted to its own operations. */
-export declare const job: <const U extends Uses = never, S = Record<never, never>, const Id extends string = string>(spec: JobOptions<U, S, Id>) => JobDefinition<NoInfer<U>, S>;
+export declare const job: <const U extends Uses = never, S = Record<never, never>, const Id extends string = never, const Slot extends [Id] extends [never] ? string : NoInfer<Id> = Id>(spec: JobOptions<U, S, Id, Slot>) => JobOptions<NoInfer<U>, S, Id, Slot>;
 ```
 
 ### define/instance.d.ts
@@ -10137,7 +10159,7 @@ interface JobHandler<U extends Uses, S, Id extends string = string> extends Oper
     readonly kind?: string;
     run(ctx: AddonJobContext<U, S>): unknown;
 }
-type LimitedStates<L> = JobStateTableSpec & {
+type LimitedStates<L> = Omit<JobStateTableSpec, "oneOpenPerWorkspace"> & {
     readonly oneOpenPerWorkspace?: L;
 };
 type StateOptions<Bare extends boolean, L> = Bare extends true ? LimitedStates<L> : {
@@ -10145,15 +10167,15 @@ type StateOptions<Bare extends boolean, L> = Bare extends true ? LimitedStates<L
 };
 type JobPolicy<Bare extends boolean, Id extends string> = ({
     readonly concurrency?: never;
-} & StateOptions<Bare, unknown>) | ({
+} & StateOptions<Bare, boolean | readonly string[] | JobLimits<Id>["one-per-job"]>) | ({
     readonly concurrency: JobConcurrency;
 } & StateOptions<Bare, never>) | {
     [C in JobConcurrency]: {
         readonly concurrency: C;
     } & StateOptions<Bare, JobLimits<Id>[C]>;
 }[JobConcurrency];
-export type JobOptions<U extends Uses, S, Id extends string = string> = JobHandler<U, S, Id> & JobPolicy<false, NoInfer<Id>>;
-export type JobDefinition<U extends Uses, S> = JobOptions<U, S> | (Partial<JobHandler<U, S>> & JobPolicy<true, string>);
+export type JobOptions<U extends Uses, S, Id extends string = string, Slot extends string = Id> = JobHandler<U, S, Id> & JobPolicy<false, Slot>;
+export type JobDefinition<U extends Uses, S, Id extends string = string> = JobOptions<U, S, Id> | (Partial<JobHandler<U, S, Id>> & JobPolicy<true, Id>);
 export interface StartOptions {
     readonly subjectId?: string;
     readonly data?: unknown;
@@ -10568,7 +10590,7 @@ type Input<T, Body> = T extends {
 } ? unknown extends Wire ? HandlerBody<T, Body> : Wire : HandlerBody<T, Body>;
 type JsonData<T> = T extends {
     toJSON(): infer Value;
-} ? Value : T extends object ? {
+} ? JsonData<Value> : T extends object ? {
     [K in keyof T]: JsonData<T[K]>;
 } : T;
 type Data<T> = T extends JsonResult<infer Value> ? JsonData<Value> : T extends HttpResult | Response ? unknown : T extends void ? undefined : JsonData<T>;

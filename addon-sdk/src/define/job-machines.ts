@@ -28,16 +28,6 @@ function validateStates(name: string, states: JobStateTableSpec) {
   }
 }
 
-function matchesLimit(required: boolean | { job: string }, declared: unknown) {
-  if (typeof required === "boolean") return declared === required;
-  return (
-    typeof declared === "object" &&
-    declared !== null &&
-    "job" in declared &&
-    declared.job === required.job
-  );
-}
-
 export function jobMachines(jobs: Readonly<Record<string, Declaration>> = {}): Machine[] {
   if (Array.isArray(jobs)) throw new AddonDefinitionError("Declare jobs in a map keyed by name.");
   return Object.entries(jobs).map(([name, spec]) => {
@@ -57,14 +47,18 @@ export function jobMachines(jobs: Readonly<Record<string, Declaration>> = {}): M
       throw new AddonDefinitionError(`Unsupported job concurrency for ${name}.`);
     const original: JobStateTableSpec = custom ?? STANDARD_JOB_STATES;
     const declared = original.oneOpenPerWorkspace;
-    const required = jobLimit(name, concurrency ?? "parallel");
-    if (concurrency !== undefined && declared !== undefined && !matchesLimit(required, declared))
+    const required = concurrency === undefined ? undefined : jobLimit(name, concurrency);
+    if (declared && typeof declared === "object" && "job" in declared) {
+      if (declared.job !== name || typeof required === "boolean")
+        throw new AddonDefinitionError(`Job ${name}: invalid oneOpenPerWorkspace job slot.`);
+    } else if (declared !== undefined && required !== undefined && declared !== required) {
       throw new AddonDefinitionError(
         `Job ${name}: concurrency conflicts with oneOpenPerWorkspace.`,
       );
+    }
     const source = validateStates(name, {
       ...original,
-      oneOpenPerWorkspace: declared ?? required,
+      oneOpenPerWorkspace: declared ?? required ?? false,
     });
     const kinds = Object.keys(source.kinds);
     const kind = spec.kind ?? kinds[0];

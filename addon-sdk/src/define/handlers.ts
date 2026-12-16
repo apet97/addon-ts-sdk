@@ -6,7 +6,7 @@ import type { AddonRequest } from "../shared/request";
 import type { Result } from "./responses";
 import type { SqlDatabase } from "../stores/sql";
 import { AddonDefinitionError, type Collection, type JsonValue } from "./common";
-import type { AddonJobs, JobDefinition, JobOptions } from "./jobs";
+import type { AddonJobs, JobOptions } from "./jobs";
 import type { OperationList, Uses } from "./policy";
 import type { ManagedSettings, SettingsValues, Values } from "./settings";
 
@@ -33,19 +33,22 @@ export type ComponentContext<U extends Uses = never, S = Values, Body = unknown>
   readonly body: Body;
 };
 
+type RouteHandler<U extends Uses, S, Body, Reply extends Result> = OperationList<U> & {
+  readonly id?: string;
+  readonly path?: string;
+  readonly accessLevel?: ClockifyComponent["accessLevel"];
+  handler(ctx: ComponentContext<U, S, Body>): Reply;
+};
+
 export type Route<
   U extends Uses,
   S,
   Body = unknown,
   Reply extends Result = Result,
   Wire = unknown,
-> = OperationList<U> & {
-  readonly id?: string;
-  readonly path?: string;
-  readonly accessLevel?: ClockifyComponent["accessLevel"];
+> = RouteHandler<U, S, Body, Reply> & {
   /** Validate input before dispatch. Throw to reject a malformed request with HTTP 400. */
   readonly parseBody?: { parse(input: Wire): Body }["parse"];
-  handler(ctx: ComponentContext<U, S, Body>): Reply;
 };
 
 interface Subroutes<U extends Uses, S> {
@@ -176,7 +179,9 @@ export function handlersFor<const M extends ManagedSettings | undefined = undefi
     Body = unknown,
     Reply extends Result = Result,
     Wire = unknown,
-  >(spec: Route<U, S, Body, Reply, Wire>): Route<NoInfer<U>, S, Body, Reply, Wire> {
+  >(
+    spec: RouteHandler<U, S, Body, Reply> & { readonly parseBody?: (input: Wire) => Body },
+  ): Route<NoInfer<U>, S, Body, Reply, Wire> {
     return spec as Route<NoInfer<U>, S, Body, Reply, Wire>;
   }
 
@@ -187,10 +192,13 @@ export function handlersFor<const M extends ManagedSettings | undefined = undefi
   ): Webhook<NoInfer<E>, NoInfer<U>, S> {
     return spec as Webhook<NoInfer<E>, NoInfer<U>, S>;
   }
-  function job<const U extends Uses = never, S = Defaults, const Id extends string = string>(
-    spec: JobOptions<U, S, Id>,
-  ): JobDefinition<NoInfer<U>, S> {
-    return spec as JobDefinition<NoInfer<U>, S>;
+  function job<
+    const U extends Uses = never,
+    S = Defaults,
+    const Id extends string = never,
+    const Slot extends ([Id] extends [never] ? string : NoInfer<Id>) = Id,
+  >(spec: JobOptions<U, S, Id, Slot>): JobOptions<NoInfer<U>, S, Id, Slot> {
+    return spec as JobOptions<NoInfer<U>, S, Id, Slot>;
   }
 
   return { component, action, view, webhook, job };

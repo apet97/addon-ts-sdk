@@ -227,10 +227,14 @@ For a transforming action, annotate the input to `parseBody` with the expected r
 For example, `parseBody(input: { countText: string })` can return `{ count: Number(input.countText) }`.
 Then `callAction<typeof convert>` accepts `{ countText: "42" }` and the handler receives
 `ctx.body.count` as a number. With no parser or an `unknown` parameter, the client uses the
-declared handler body. Validate incoming values at runtime. A parser exception returns HTTP 400.
+declared handler body. When specifying type arguments for a transforming action or view,
+supply all five, as in `action<never, Values, Parsed, Reply, Wire>`. Omitting `Wire` requires a
+parser that accepts `unknown`. Validate incoming values at runtime. A parser exception returns
+HTTP 400.
 
 Actions and views send ordinary values as JSON, including strings and objects like
-`{ status: 204 }` and `{ body: "text" }`. JSON dates arrive as strings. Use
+`{ status: 204 }` and `{ body: "text" }`. JSON dates arrive as strings, including dates nested
+inside an object returned by `toJSON()`. Use
 `json(value, 201)` to set a JSON status, or `httpResponse({ status: 204 })` or a Fetch
 `Response` for a custom response. Components and hosted settings pages still accept legacy
 `AddonResponse` objects. Client helpers read JSON and text, return `undefined` for an empty
@@ -250,7 +254,10 @@ the subject, reads throw `JobRepairPendingError` from `/jobs`. Retry the read af
 Starts during this interval return `already-running`. Startup also closes orphaned receipts
 without changing a newer subject.
 
-In `defineAddon`, use the job map key as the name. An optional `id` must match it. Use
+In `defineAddon`, use the job map key as the name. An optional `id` and any named slot
+`oneOpenPerWorkspace: { job: name }` must match that key, even if you omit `concurrency`.
+The `job` preset from `/jobs` supplies standard states and rejects custom `states`. Use the
+`job` helper from `/define` or an inline job to provide a custom state table. Use
 `ctx.subjectId` for `ctx.store.getSubject` and `ctx.store.getRow`. A new managed subject, lease
 and running receipt commit together. Startup removes unused revision-zero reservations from
 older managed admissions. `one-per-workspace` shares one open slot across jobs that select this

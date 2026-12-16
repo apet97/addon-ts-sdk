@@ -36,7 +36,11 @@ const {
   createTestWebhookRequest,
 } = source("testing/index");
 const { sql, defineInstallationTable } = source("stores/schema");
-const { createJobStore, STANDARD_JOB_STATES } = source("jobs/index");
+const {
+  createJobStore,
+  STANDARD_JOB_STATES,
+  job: preset,
+} = source("jobs/index");
 const { readReceipt } = source("jobs/receipts");
 const base = {
   key: "formal",
@@ -537,9 +541,33 @@ function delivery(event) {
 
 async function startup(r, signed) {
   const run = () => true;
+  const custom = {
+    ...STANDARD_JOB_STATES,
+    oneOpenPerWorkspace: { job: "sync" },
+  };
+  const input = { id: "sync", concurrency: "parallel", states: custom, run };
+  let invalid;
+  try {
+    preset(input);
+  } catch (error) {
+    invalid = error;
+  }
+  r.equal(
+    "a preset cannot silently discard a custom state table",
+    ["preset", "variable with states"],
+    invalid instanceof TypeError,
+    true,
+  );
   for (const [name, jobs, reason] of [
     ["array", [job({ run })], /map keyed by name/],
     ["mismatched ID", { sync: job({ id: "send", run }) }, /match its name/],
+    ["preset ID", { send: preset({ id: "sync", run }) }, /match its name/],
+    ["bare slot", { send: custom }, /oneOpenPerWorkspace/],
+    [
+      "implicit slot",
+      { send: job({ states: custom, run }) },
+      /oneOpenPerWorkspace/,
+    ],
     ...["one-per-workspace", "one-per-job"].map((concurrency) => [
       concurrency,
       {

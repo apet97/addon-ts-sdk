@@ -1885,8 +1885,15 @@ describe("durable jobs", () => {
       defineAddon({ ...base, jobs: [job({ run: () => true })] as never }).compile(),
     ).rejects.toThrow(/map keyed by name/);
     await expect(
+      // @ts-expect-error Check the runtime guard for JavaScript callers too.
       defineAddon({ ...base, jobs: { publish: job({ id: "send", run: () => true }) } }).compile(),
     ).rejects.toThrow(/match its name publish/);
+    const named = { ...STANDARD_JOB_STATES, oneOpenPerWorkspace: { job: "send" } } as const;
+    await expect(
+      // @ts-expect-error The slot still names another job when concurrency is omitted.
+      defineAddon({ ...base, jobs: { publish: named } }).compile(),
+    ).rejects.toThrow(/oneOpenPerWorkspace/);
+    await expect(defineAddon({ ...base, jobs: { send: named } }).compile()).resolves.toBeDefined();
     const states = { ...STANDARD_JOB_STATES, open: ["idle", "interrupted"] };
     for (const concurrency of ["one-per-workspace", "one-per-job"] as const)
       await expect(
