@@ -79,7 +79,7 @@ export async function response(
       const tagged = value as JsonResult<unknown> | HttpResult;
       return tagged[responseKind] === "http" ? tagged.value : jsonBody(tagged.value, tagged.status);
     }
-    if (legacyResponse(value)) return value;
+    if (format === "default" && legacyResponse(value)) return value;
   }
   return jsonBody(value);
 }

@@ -216,11 +216,17 @@ if (viewer) {
 window.addEventListener("pagehide", () => panel.dispose(), { once: true });
 ```
 
-A parser exception returns HTTP 400. Actions and views send ordinary values as JSON, including
-strings and objects with fields such as `body` and `page`. Use `json({ status: 200 })` for data that
-has only HTTP response fields. Use `httpResponse({ status: 201, body: "Created" })` or a Fetch
-`Response` for a custom response. A valid legacy `AddonResponse` with only `status`, `headers` and
-`body` fields still works. Client helpers read JSON and text, return `undefined` for an empty
+For a transforming action, annotate the input to `parseBody` with the expected request shape.
+For example, `parseBody(input: { countText: string })` can return `{ count: Number(input.countText) }`.
+Then `callAction<typeof convert>` accepts `{ countText: "42" }` and the handler receives
+`ctx.body.count` as a number. With no parser or an `unknown` parameter, the client uses the
+declared handler body. Validate incoming values at runtime. A parser exception returns HTTP 400.
+
+Actions and views send ordinary values as JSON, including strings and objects like
+`{ status: 204 }` and `{ body: "text" }`. JSON dates arrive as strings. Use
+`json(value, 201)` to set a JSON status, or `httpResponse({ status: 204 })` or a Fetch
+`Response` for a custom response. Components and hosted settings pages still accept legacy
+`AddonResponse` objects. Client helpers read JSON and text, return `undefined` for an empty
 response and throw on a failed HTTP status.
 
 ### Durable jobs

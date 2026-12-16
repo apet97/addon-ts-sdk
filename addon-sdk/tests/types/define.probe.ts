@@ -1,5 +1,6 @@
 import { expectTypeOf } from "vitest";
 import type { WebhookEventOf } from "@apet97/clockify115-sdk/webhook-events";
+import { callAction, mountClockifyComponent } from "../../src/ui/component";
 import type { BridgeWorkspace } from "../../src/clockify115";
 import {
   action as unbound,
@@ -235,6 +236,33 @@ defineAddon({
     void ctx.clockify;
   },
 });
+
+const convert = action({
+  parseBody(input: { countText: string }) {
+    if (typeof input.countText !== "string") throw new TypeError();
+    return { count: Number(input.countText) };
+  },
+  handler(ctx) {
+    expectTypeOf(ctx.body).toEqualTypeOf<{ count: number }>();
+    return ctx.body;
+  },
+});
+const direct = action<never, Values, { count: number }>({ handler: (ctx) => ctx.body });
+defineAddon({ ...base, actions: { convert, direct } });
+async function _wireBody() {
+  const panel = mountClockifyComponent();
+  const body = { countText: "42" };
+  const result = await callAction<typeof convert>("/actions/convert", body, "token");
+  expectTypeOf(result).toEqualTypeOf<{ count: number } | undefined>();
+  panel.callAction<typeof convert>("/actions/convert", body);
+  // @ts-expect-error The parser requires text on the wire.
+  callAction<typeof convert>("/actions/convert", { count: 42 }, "token");
+  // @ts-expect-error Mounted actions also receive the parser input.
+  panel.callAction<typeof convert>("/actions/convert", { count: 42 });
+  callAction<typeof direct>("/actions/direct", { count: 42 }, "token");
+  // @ts-expect-error Without a parser, the declared handler body is required.
+  panel.callAction<typeof direct>("/actions/direct", body);
+}
 
 const handler = () => {};
 unbound({

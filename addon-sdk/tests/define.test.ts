@@ -986,6 +986,13 @@ describe("verified browser and application routes", () => {
       },
       handler: (ctx) => ({ body: "raw", page: ctx.body.page }),
     });
+    const convert = action({
+      parseBody(input: { countText: string }) {
+        if (typeof input.countText !== "string") throw TypeError();
+        return { count: Number(input.countText) };
+      },
+      handler: (ctx) => json({ count: ctx.body.count, at: new Date(0) }),
+    });
     const scriptPath = "/assets/client.js",
       stylePath = "/assets/page.css";
     const addon = defineAddon({
@@ -1000,7 +1007,7 @@ describe("verified browser and application routes", () => {
         }),
       },
       views: { current },
-      actions: { save },
+      actions: { save, convert },
     });
     const signed = await emulate(addon);
     const { app, emulator } = signed;
@@ -1032,6 +1039,20 @@ describe("verified browser and application routes", () => {
     await expect(
       callAction("/actions/save", { page: "bad" }, signed.viewer, dispatch),
     ).rejects.toThrow(/400/);
+    expect(
+      await callAction<typeof convert>(
+        "/actions/convert",
+        { countText: "42" },
+        signed.viewer,
+        dispatch,
+      ),
+    ).toEqual({
+      count: 42,
+      at: "1970-01-01T00:00:00.000Z",
+    });
+    await expect(
+      callAction("/actions/convert", { count: 42 }, signed.viewer, dispatch),
+    ).rejects.toThrow(/400/);
     for (const [origin, site, get, post] of [
       [undefined, undefined, 403, 403],
       [undefined, "same-origin", 200, 403],
@@ -1062,7 +1083,37 @@ describe("verified browser and application routes", () => {
     }
   });
 
-  it("returns action data as JSON, retaining explicit and legacy HTTP responses", async () => {
+  it("keeps status-only data as JSON on actions and views and legacy HTTP on pages", async () => {
+    const ok = () => ({ status: 200 });
+    const signed = await emulate(
+      defineAddon({
+        ...base,
+        components: { home: component.sidebar({ handler }) },
+        settings: hostedSettings({ handler }),
+        actions: { empty: action({ handler }), ok: action({ handler: ok }) },
+        views: { empty: view({ handler }), ok: view({ handler: ok }) },
+      }),
+    );
+    await signed.emulator.sendLifecycle("INSTALLED");
+    expect((await signed.emulator.sendComponent()).status).toBe(204);
+    expect((await signed.emulator.sendComponent("/settings")).status).toBe(204);
+    for (const [group, method] of [
+      ["actions", "POST"],
+      ["views", "GET"],
+    ]) {
+      for (const [name, status] of [
+        ["empty", 204],
+        ["ok", 200],
+      ] as const) {
+        const reply = await signed.send(`/${group}/${name}`, method);
+        expect(reply.status).toBe(200);
+        expect(reply.headers.get("content-type")).toContain("application/json");
+        expect(await reply.json()).toEqual({ status });
+      }
+    }
+  });
+
+  it("returns action data as JSON and honors explicit HTTP responses", async () => {
     const results = [
       ["Hello", "Hello"],
       [
@@ -1083,8 +1134,13 @@ describe("verified browser and application routes", () => {
       [json({ body: "text" }), { body: "text" }],
       [json({ status: 204 }), { status: 204 }],
       [httpResponse({ body: "text", status: 201 }), "text"],
-      [{ status: 201, headers: { "content-type": "text/plain" }, body: "legacy" }, "legacy"],
-      [{ status: 204 }, undefined],
+      [
+        httpResponse({ status: 201, headers: { "content-type": "text/plain" }, body: "created" }),
+        "created",
+      ],
+      [httpResponse({ status: 204 }), undefined],
+      [{ body: "raw" }, { body: "raw" }],
+      [{ headers: { "x-title": "hello" } }, { headers: { "x-title": "hello" } }],
       [new Response("plain"), "plain"],
       [undefined, undefined],
     ] as const;

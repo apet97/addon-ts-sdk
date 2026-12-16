@@ -1411,14 +1411,18 @@ async function browser(r, signed) {
     [json({ status: 204 }), { status: 204 }],
     [httpResponse({ status: 200, body: "text" }), "text"],
     [
-      {
+      httpResponse({
         status: 201,
         headers: { "content-type": "text/plain" },
-        body: "legacy",
-      },
-      "legacy",
+        body: "created",
+      }),
+      "created",
     ],
-    [{ status: 204 }, undefined],
+    [httpResponse({ status: 204 }), undefined],
+    [{ status: 204 }, { status: 204 }],
+    [{ status: 200 }, { status: 200 }],
+    [{ body: "text" }, { body: "text" }],
+    [json({ at: new Date(0) }), { at: "1970-01-01T00:00:00.000Z" }],
   ];
   const app = await defineAddon({
     ...base,
@@ -1428,8 +1432,18 @@ async function browser(r, signed) {
         handler: defineComponent({ title: "Panel", scriptPath, stylePath }),
       }),
     },
-    views: { current: view({ handler: () => ({ page: 2 }) }) },
+    views: {
+      current: view({ handler: () => ({ page: 2 }) }),
+      status: view({ handler: () => ({ status: 204 }) }),
+    },
     actions: {
+      convert: action({
+        parseBody(input) {
+          if (typeof input?.countText !== "string") throw TypeError();
+          return { count: Number(input.countText) };
+        },
+        handler: ({ body }) => body,
+      }),
       save: action({
         parseBody(input) {
           if (!Number.isInteger(input)) throw Error();
@@ -1509,6 +1523,23 @@ async function browser(r, signed) {
       ["GET"],
       await callView("/views/current", signed.viewer, dispatch),
       { page: 2 },
+    );
+    r.equal(
+      "status-only views preserve JSON data",
+      ["GET", "status"],
+      await callView("/views/status", signed.viewer, dispatch),
+      { status: 204 },
+    );
+    r.equal(
+      "actions transform the wire value before dispatch",
+      ["POST", "convert"],
+      await callAction(
+        "/actions/convert",
+        { countText: "42" },
+        signed.viewer,
+        dispatch,
+      ),
+      { count: 42 },
     );
     for (const [index, [, expected]] of results.entries()) {
       const result = await callAction(

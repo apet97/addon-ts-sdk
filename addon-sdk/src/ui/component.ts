@@ -132,24 +132,32 @@ export interface MountOptions extends Pick<
   readonly fetch?: typeof fetch;
 }
 
-type Input<T, Body> = T extends { handler(ctx: infer Context): unknown }
+type HandlerBody<T, Body> = T extends { handler(ctx: infer Context): unknown }
   ? Context extends { readonly body: infer Parsed }
     ? Parsed
     : Body
   : Body;
 
+type Input<T, Body> = T extends { parseBody?(input: infer Wire): unknown }
+  ? unknown extends Wire
+    ? HandlerBody<T, Body>
+    : Wire
+  : HandlerBody<T, Body>;
+
+type JsonData<T> = T extends { toJSON(): infer Value }
+  ? Value
+  : T extends object
+    ? { [K in keyof T]: JsonData<T[K]> }
+    : T;
+
 type Data<T> =
   T extends JsonResult<infer Value>
-    ? Value
+    ? JsonData<Value>
     : T extends HttpResult | Response
       ? unknown
       : T extends void
         ? undefined
-        : T extends AddonResponse
-          ? keyof T extends keyof AddonResponse
-            ? T["body"]
-            : T
-          : T;
+        : JsonData<T>;
 type Reply<T> = T extends { handler(ctx: never): infer Output } ? Data<Awaited<Output>> : T;
 
 async function call<T>(
@@ -189,7 +197,7 @@ async function call<T>(
   }
 }
 
-/** Supply typeof the action to infer the validated request body and the handler result. */
+/** Supply typeof the action to infer the wire request body and the handler result. */
 export function callAction<T = unknown, Body = unknown>(
   actionPath: string,
   body: Input<T, Body>,

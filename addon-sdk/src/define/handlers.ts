@@ -39,12 +39,13 @@ export type Route<
   S,
   Body = unknown,
   Reply extends Result = Result,
+  Wire = unknown,
 > = OperationList<U> & {
   readonly id?: string;
   readonly path?: string;
   readonly accessLevel?: ClockifyComponent["accessLevel"];
   /** Validate input before dispatch. Throw to reject a malformed request with HTTP 400. */
-  readonly parseBody?: (input: unknown) => Body;
+  readonly parseBody?: { parse(input: Wire): Body }["parse"];
   handler(ctx: ComponentContext<U, S, Body>): Reply;
 };
 
@@ -175,8 +176,9 @@ export function handlersFor<const M extends ManagedSettings | undefined = undefi
     S = Defaults,
     Body = unknown,
     Reply extends Result = Result,
-  >(spec: Route<U, S, Body, Reply>): Route<NoInfer<U>, S, Body, Reply> {
-    return spec as Route<NoInfer<U>, S, Body, Reply>;
+    Wire = unknown,
+  >(spec: Route<U, S, Body, Reply, Wire>): Route<NoInfer<U>, S, Body, Reply, Wire> {
+    return spec as Route<NoInfer<U>, S, Body, Reply, Wire>;
   }
 
   const view = action;
