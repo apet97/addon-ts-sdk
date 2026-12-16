@@ -4,6 +4,19 @@ import { finishRun, interruption } from "./receipts";
 import type { JobStateTableSpec, Kind } from "./states";
 import { readSubject, subjectFrom, type Storage } from "./subjects";
 
+/** A replacement holds the lease while the prior run is still recorded. Retry the read. */
+export class JobRepairPendingError extends Error {
+  override readonly name = "JobRepairPendingError";
+  constructor() {
+    super("Job recovery is in progress. Retry the read.");
+  }
+}
+
+export function pendingRepair(error: unknown) {
+  if (error instanceof JobRepairPendingError) return "already-running" as const;
+  throw error;
+}
+
 type RepairStore<T extends JobStateTableSpec> = Storage<T> & JobLeases;
 const REPAIR_PAGE_SIZE = 128;
 const stale = `r.subject_id = s.id AND r.generation = s.generation AND r.status = 'running'
@@ -50,7 +63,8 @@ async function repair<T extends JobStateTableSpec>(
     );
     return rows.length > 0;
   }
-  if (subject.state !== rule.running) return false;
+  if (subject.state !== rule.running || (await store.leaseHolder(subject)) !== undefined)
+    return false;
   const owner = crypto.randomUUID();
   if (!(await store.leaseAcquire(subject, owner)).ok) return false;
   try {
@@ -88,8 +102,16 @@ export async function loadSubject<T extends JobStateTableSpec>(
   );
   if (!row) return undefined;
   if (row.receipt_id === null) return subjectFrom(row, store.states);
-  await repair(store, row);
-  return readSubject(store, id, sqlText(row.generation, "generation"));
+  const repaired = await repair(store, row);
+  const current = await readSubject(store, id, sqlText(row.generation, "generation"));
+  if (
+    !repaired &&
+    current?.status === "running" &&
+    current.runningOwner === row.receipt_owner &&
+    (await store.leaseHolder(current)) !== current.runningOwner
+  )
+    throw new JobRepairPendingError();
+  return current;
 }
 
 export async function repairInterrupted<T extends JobStateTableSpec>(store: RepairStore<T>) {

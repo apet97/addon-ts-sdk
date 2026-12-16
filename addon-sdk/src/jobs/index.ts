@@ -34,5 +34,6 @@ export {
 export { JobFenceError, type JobFence, type JobFenceReason } from "./fence";
 export type { JobRow, ProcessedRow } from "./ledger";
 export type { WriteOutcome, ReadbackOutcome, ProcessRow, RowResult } from "./outcomes";
+export { JobRepairPendingError } from "./repair";
 export { JobAdmissionTimeoutError, type JobLifecycle } from "./lifecycle";
 export { job, type JobSpec } from "./preset";

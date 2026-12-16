@@ -11,7 +11,7 @@ import {
   type JobSubject,
 } from "../jobs";
 import { runnerLifecycle, runnerWithLifecycle } from "../jobs/runner";
-import { loadSubject } from "../jobs/repair";
+import { loadSubject, pendingRepair } from "../jobs/repair";
 import { isOpenConflict, openKey } from "../jobs/subjects";
 import { firstRow, sql, sqlInt, sqlOptionalText, sqlText, type SqlDatabase } from "../stores/sql";
 import { AddonDefinitionError } from "./common";
@@ -230,8 +230,12 @@ export async function startRunners(
         if (runner.lifecycle !== "accepting")
           return { status: "refused", subjectId, reason: "shutting-down" };
         const existing =
-          input.subjectId === undefined ? undefined : await local.trackLookup(lookup(subjectId));
+          input.subjectId === undefined
+            ? undefined
+            : await local.trackLookup(lookup(subjectId)).catch(pendingRepair);
         if (!local.accepting()) return { status: "refused", subjectId, reason: "shutting-down" };
+        if (existing === "already-running")
+          return { status: "refused", subjectId, reason: existing };
         if (
           existing === null ||
           (existing && existing.machine !== machine) ||

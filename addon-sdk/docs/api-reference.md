@@ -230,7 +230,10 @@ generation UUID to each existing subject and links its leases, receipts and rows
 Pass the subject itself to lease methods to pin its generation. A string ID selects the current
 subject. Pass `expectedGeneration` and `expectedRevision` when you act on a previous read.
 Only runner admission can enter a running state. Reading a stale subject or its running receipt
-repairs it. Startup also closes orphaned receipts without changing a newer subject.
+repairs it. If a replacement already holds the lease and the previous owner still appears on
+the subject, reads throw `JobRepairPendingError` from `/jobs`. Retry the read after recovery.
+Starts during this interval return `already-running`. Startup also closes orphaned receipts
+without changing a newer subject.
 
 In `defineAddon`, use the job map key as the name. An optional `id` must match it. Use
 `ctx.subjectId` for `ctx.store.getSubject` and `ctx.store.getRow`. A new managed subject, lease

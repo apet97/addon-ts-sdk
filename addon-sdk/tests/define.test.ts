@@ -38,7 +38,13 @@ import {
   type SettingsValues,
 } from "../src/define";
 import { MAX_RECONCILE_PASSES, reconcile } from "../src/define/webhooks";
-import { defineJobStates, job as preset, STANDARD_JOB_STATES } from "../src/jobs";
+import {
+  createJobStore,
+  defineJobStates,
+  JobRepairPendingError,
+  job as preset,
+  STANDARD_JOB_STATES,
+} from "../src/jobs";
 import { CLOCKIFY_JOB_MIGRATIONS } from "../src/jobs/schema";
 import { CLOCKIFY_JOBS_NAMESPACE, migrate } from "../src/stores/sql";
 import {
@@ -2049,6 +2055,45 @@ describe("durable jobs", () => {
     const admitted = await jobs.start("sync", next);
     if (admitted.status !== "started") throw Error(admitted.reason);
     expect(await admitted.completion).toMatchObject({ status: "succeeded", result: "save" });
+  });
+
+  it("reports pending repair on managed reads and refuses admission during takeover", async () => {
+    const db = sqlite();
+    const gate = latch();
+    let time = 100;
+    const now = () => time;
+    let jobs!: AddonJobs;
+    const { emulator, ids } = await emulate(
+      defineAddon({
+        ...base,
+        onInstalled(ctx) {
+          jobs = ctx.jobs;
+        },
+        jobs: { sync: job({ run: () => gate.ready }) },
+      }),
+      { db, now, jobOptions: { autoRenew: false, leaseMs: 10 } },
+    );
+    await emulator.sendLifecycle("INSTALLED");
+    const subjectId = "takeover";
+    const start = await jobs.start("sync", { subjectId });
+    if (start.status !== "started") throw Error(start.reason);
+    const peer = createJobStore(db, { now });
+    const key = JSON.stringify([ids.workspaceId, ids.addonId, subjectId]);
+    try {
+      time += 10;
+      expect(await peer.leaseAcquire(key, "replacement")).toEqual({ ok: true });
+      await expect(jobs.status(subjectId)).rejects.toBeInstanceOf(JobRepairPendingError);
+      expect(await jobs.start("sync", { subjectId })).toEqual({
+        status: "refused",
+        reason: "already-running",
+        subjectId,
+      });
+      expect(await peer.leaseRelease(key, "replacement")).toEqual({ ok: true });
+      expect(await jobs.status(subjectId)).toMatchObject({ state: "interrupted" });
+    } finally {
+      gate.release();
+      await start.completion;
+    }
   });
 
   it("recovers a legacy reservation and atomically rolls back a failed new admission", async () => {

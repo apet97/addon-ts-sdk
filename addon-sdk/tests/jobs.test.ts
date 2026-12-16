@@ -1323,6 +1323,43 @@ describe.each([
     },
   );
 
+  it("does not report or repair an expired predecessor under a live replacement lease", async () => {
+    const first = createJobRunner(db, { now, autoRenew: false, leaseMs: 10 });
+    await first.store.createSubject(input);
+    const old = await holdJob(first, "run");
+    time += 10;
+    expect(await first.store.leaseAcquire(input.id, "replacement")).toEqual({ ok: true });
+    const acquisitions = vi.fn();
+    const peer = createJobRunner(
+      {
+        ...other,
+        run(query) {
+          if (query.sql.startsWith("INSERT INTO clockify_job_leases")) acquisitions();
+          return other.run(query);
+        },
+      },
+      { now, autoRenew: false },
+    );
+    await expect(peer.store.getSubject(input.id)).rejects.toMatchObject({
+      name: "JobRepairPendingError",
+    });
+    await expect(peer.store.getReceipt(old.receiptId)).rejects.toMatchObject({
+      name: "JobRepairPendingError",
+    });
+    expect(await peer.repairInterrupted()).toBe(0);
+    expect(await peer.start({ subjectId: input.id, kind: "run", run: vi.fn() })).toEqual({
+      status: "refused",
+      reason: "already-running",
+    });
+    expect(acquisitions).not.toHaveBeenCalled();
+    expect(await peer.store.leaseHolder(input.id)).toBe("replacement");
+    expect(await old.finish()).toMatchObject({ status: "interrupted", reason: "lost-lease" });
+    expect(await first.store.leaseRelease(input.id, "replacement")).toEqual({ ok: true });
+    expect(await peer.store.getSubject(input.id)).toMatchObject({ state: "interrupted" });
+    expect(await peer.store.getReceipt(old.receiptId)).toMatchObject({ status: "interrupted" });
+    expect(acquisitions).toHaveBeenCalledOnce();
+  });
+
   it("can repair a stale receipt when it is read directly", async () => {
     const runner = createJobRunner(db, { now, leaseMs: 5, autoRenew: false });
     const peer = createJobStore(other, { now });

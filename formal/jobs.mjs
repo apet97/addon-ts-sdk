@@ -2,6 +2,7 @@ import { deferred, schedules, source } from "./harness.mjs";
 import { forEachStore, ids, installation } from "./databases.mjs";
 
 const {
+  JobRepairPendingError,
   createJobRunner,
   createJobStore,
   migrateJobs,
@@ -374,7 +375,13 @@ async function fences(r, { dialect, first, second, clock }) {
 async function repairs(r, { dialect, first, second, clock }) {
   const a = createJobStore(first.db, options(clock));
   const b = createJobRunner(second.db, options(clock));
-  for (const entry of ["startup", "subject", "receipt", "concurrent sweeps"]) {
+  for (const entry of [
+    "startup",
+    "subject",
+    "receipt",
+    "concurrent sweeps",
+    "live replacement",
+  ]) {
     const id = "repair-" + entry;
     const { receiptId } = await running(a, id);
     const steps = [dialect, entry];
@@ -398,6 +405,24 @@ async function repairs(r, { dialect, first, second, clock }) {
         b.repairInterrupted(),
       ]);
       r.equal("one repair winner", steps, counts.sort(), [0, 1]);
+    } else if (entry === "live replacement") {
+      const pending = (error) => error instanceof JobRepairPendingError;
+      r.equal(
+        "read repair defers to a live replacement without reporting the old owner",
+        steps,
+        [
+          (await a.leaseAcquire(id, "B")).ok,
+          await b.store.getSubject(id).catch(pending),
+          await b.store.getReceipt(receiptId).catch(pending),
+          (await b.start(makeJob(id, () => "unexpected"))).reason,
+          await b.repairInterrupted(),
+          await a.leaseHolder(id),
+          (await readReceipt(first.db, receiptId)).status,
+          (await a.leaseRelease(id, "B")).ok,
+          await b.repairInterrupted(),
+        ],
+        [true, true, true, "already-running", 0, "B", "running", true, 1],
+      );
     } else if (entry === "subject") await b.store.getSubject(id);
     else await b.store.getReceipt(receiptId);
     const subject = await readSubject(a, id);
