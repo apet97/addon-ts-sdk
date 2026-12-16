@@ -59,7 +59,7 @@ consumer, audit, or live-schema checks.
     green `build` alone does not prove the package imports.
 12. **`npm run pack:dry-run`** — lists the package contents for inspection. The expected SDK contents include its built output, docs, vendored
     schemas, third-party notices, license, and README, while the creator tarball contains its bin, typed source export,
-    license, and README.
+    add-on spec schema, license, and README.
 13. **`npm run verify:package-lint`** — packs both artifacts with `--ignore-scripts`, then runs
     `publint --strict` and Are The Types Wrong against each tarball. The dual-format SDK uses the
     Node16 profile; the ESM-only creator uses the `esm-only` profile. Node10 findings are not release
@@ -78,14 +78,27 @@ consumer, audit, or live-schema checks.
     requests `/manifest`, validates the response with the packed SDK, and asserts exact
     component/lifecycle/webhook counts. It also probes 404 handling, unsigned component rejection,
     and production configuration failure. Separate Wrangler dry-runs bundle both Worker entry
-    points. This is packed runtime proof, not a source grep or type-check proxy.
+    points.
+
+    With a sibling `../clockify-ts-sdk` checkout, the gate also packs the built `wrapper` and
+    `testkit` from disposable copies. It generates and installs five spec projects covering
+    Node with memory, SQLite or PostgreSQL and Workers with memory or D1. It regenerates after
+    edits, checks handlers, resolves installed exports and runs each project's `npm run verify`.
+    Signed tests exercise all component types and webhook events across the projects.
+    Both Worker bundles pass a Wrangler dry-run, AST inspection and a real `workerd` startup.
+    PostgreSQL requires version 16 and a clean temporary schema. Without the sibling checkout,
+    the gate explicitly reports that only the four template variants ran. A full spec
+    verification requires all five `PASS` lines.
 16. **`npm audit --omit=dev --json` and `npm audit --json`** — production and full dependency audit;
     both should report 0 vulnerabilities.
 
 ### Independent checks
 
 `npm run verify:formal` checks storage, leases, database migrations, retries, webhook authentication,
-atomic registration, the client bridge, jobs, and add-on definitions. The definition checks use a
+atomic registration, the client bridge, jobs, add-on definitions and spec generation.
+Run `npm run verify:formal -- --check generator` to compare the editor schema to the manifest
+and installed catalogs, exercise refusals and verify that regeneration preserves handlers.
+The definition checks use a
 loopback HTTP server for early request IDs and shutdown with an active connection. The job checks
 cover generation changes on reinstallation, takeover at the exact deadline, bounded row processing
 and delayed read-back. Every PostgreSQL group uses

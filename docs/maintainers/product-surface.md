@@ -53,6 +53,10 @@ Clockify. The SDK and the `create-clockify-addon` creator are published to the n
   generates Node/Worker minimal/all projects that install the packed SDK, type-check, execute their
   runtime, serve schema-valid manifests with exact route counts, exercise Worker routes in real
   `workerd` sessions, and compile Worker entry points in Wrangler dry-runs.
+- The [v2 spec compiler](../../create-clockify-addon/README.md#generate-from-a-spec)
+  validates a closed JSON document, derives scopes from handler operations and builds a
+  `defineAddon` project. It preserves local handler files and supports the five Node or
+  Worker storage combinations, including signed offline tests with the Clockify testkit.
 
 ### Exclusions
 

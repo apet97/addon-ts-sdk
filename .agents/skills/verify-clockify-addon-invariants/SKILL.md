@@ -1,6 +1,6 @@
 ---
 name: verify-clockify-addon-invariants
-description: Check bounded storage, webhook leases, SQL adapters, jobs, Clockify clients, registration, signed handlers, definitions, and both TLA+ models.
+description: Check bounded storage, webhook leases, SQL adapters, jobs, Clockify clients, registration, signed handlers, definitions, spec generation, and both TLA+ models.
 ---
 
 # Verify Clockify add-on invariants
@@ -14,7 +14,7 @@ npm run format:check
 npm run verify:docs
 ```
 
-Check that each of the 12 group headers says `pass`. The [runner](../../../scripts/verify-formal.mjs) accepts `--check storage|leases|sqlite|postgres|d1|client|auth|registration|bridge|jobs|define|tla|all` and `--json`. For example, run `npm run --silent verify:formal -- --check leases --json`. Exit 1 means an invariant violation. Exit 2 means a runner error or a blocked group, including a missing TLC dependency or a group with no properties. This applies to every selector and the combined run. For partial local diagnostics only, append `--allow-blocked` to allow blocked groups. The report still marks them blocked and errors and violations still fail.
+Check that each of the 13 group headers says `pass`. The [runner](../../../scripts/verify-formal.mjs) accepts `--check storage|leases|sqlite|postgres|d1|client|auth|registration|bridge|jobs|define|generator|tla|all` and `--json`. For example, run `npm run --silent verify:formal -- --check leases --json`. Exit 1 means an invariant violation. Exit 2 means a runner error or a blocked group, including a missing TLC dependency or a group with no properties. This applies to every selector and the combined run. For partial local diagnostics only, append `--allow-blocked` to allow blocked groups. The report still marks them blocked and errors and violations still fail.
 
 Lint and format the verifier modules explicitly as well. The root scripts cover the package and release tools.
 
@@ -47,6 +47,7 @@ git ls-files -co --exclude-standard -- addon-sdk/src | LC_ALL=C sort -u | xargs 
 - [Bridge](../../../formal/bridge.mjs) crosses signed viewer and installation sources with service profiles and compares route decisions to the installed client's scope catalog. Writes require a successful fence. Read-only operations include report POSTs. Check distinct receipt, payment, order and enum parameter shapes, partial results and local callback errors.
 - [Jobs](../../../formal/jobs.mjs) interleaves two workers with clock ticks, guarded transitions, recovery and shutdown on each SQL database. At the exact deadline the old lease is expired. A new owner can take over and repair. Reinstallation can reuse a subject ID and revision, so compare its generation on every write. Check orphaned receipts, pending repair under a replacement lease, bounded row concurrency, late read-back after settlement, admission barriers and stalled persistence at shutdown.
 - [Definitions](../../../formal/define.mjs) checks component shape, settings, operation-derived scopes and each webhook event in both modes. Signed schedules cover accepted settings during concurrent updates and reinstall, browser origin checks, transforming parsers, status-only JSON, assets, early request IDs, bounded reconciliation and capacity shared across job tables. Check startup slot changes across pages, active stages and rejection of conflicting policies. Deactivation and cascade deletion keep an independent workspace as a control.
+- [Generator](../../../formal/generator.mjs) compares the v2 schema to the manifest and installed client. Check every operation and scope, all eight runtime and store combinations, each component, webhook event and managed setting type, hosted settings, job policies and file ownership. The five unverified rows require opt-in. The audit service remains unavailable through the bridge even with opt-in. Repeating generation must repair drift and preserve edited handlers.
 
 ## Reading the models
 

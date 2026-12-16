@@ -30,16 +30,16 @@ Run commands from the repository root unless noted otherwise.
 | `npm run verify:fast`                                            | Type-check, check generated drift, replay local Clockify fixtures, build, and verify built imports.                                    |
 | `npm run verify:docs`                                            | Check active documentation links, anchors, required navigation, the canonical agent-instructions pointer, and configured stale claims. |
 | `npm run verify:generated`                                       | Check schema provenance and compare fresh temporary generation with committed output.                                                  |
-| `npm run verify:scaffolds`                                       | Pack both packages and execute generated Node and real `workerd` Worker projects, plus Wrangler dry-runs.                              |
+| `npm run verify:scaffolds`                                       | Exercise four templates and, with the built client and testkit checkout, the five spec targets including PostgreSQL and D1.           |
 | `npm run ci:verify`                                              | Run the full local/CI gate, including docs, coverage, package, scaffold, and audit checks.                                             |
 | `npm run verify:schema-live`                                     | Manually compare vendored schemas with Clockify's live schema endpoint; this is intentionally outside the root CI gate.                |
 | `npm run release:preflight`                                      | Confirm proposed workspace versions are absent from npm immediately before an authorized publish.                                      |
 | `npm run release:verify`                                         | Run CI, live-schema, and publish dry-run checks only for new unpublished workspace versions.                                           |
 | `npm run verify:registry`                                        | Verify both exact public artifacts from a disposable consumer after publication.                                                       |
 
-`npm run verify:formal` checks bounded storage, lease, client retry, webhook authentication,
-and registration invariants. The [project-local verification skill](.claude/skills/verify-clockify-addon-invariants/SKILL.md)
-documents selectors, counterexamples, and the pinned TLC model checks. All 12 groups must pass.
+`npm run verify:formal` checks bounded storage, leases, clients, signed requests, registration,
+jobs, definitions and spec generation. The [project-local verification skill](.claude/skills/verify-clockify-addon-invariants/SKILL.md)
+documents selectors, counterexamples, and the pinned TLC model checks. All 13 groups must pass.
 Use `--allow-blocked` only for a partial diagnostic run.
 
 The root lint and format checks cover `addon-sdk/`, `scripts/`, `create-clockify-addon/`, and

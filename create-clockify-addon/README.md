@@ -17,6 +17,153 @@ npm start
 
 The default is `--runtime node --features all`.
 
+## Generate from a spec
+
+Use a v2 spec to keep routes, settings, storage and the operations allowed in each
+handler together. Start with compatible builds of `create-clockify-addon`,
+`@apet97/clockify-addon-sdk` and `@apet97/clockify115-sdk` installed in the
+project or the directory running the CLI. The two SDK peers are optional for
+the original templates. The spec compiler needs the add-on definition API and
+the client’s operation and event catalogs.
+
+Save this as `addon.spec.json`.
+
+```json
+{
+  "specVersion": 2,
+  "key": "entry-audit",
+  "name": "Entry audit",
+  "runtime": "node",
+  "store": "sqlite",
+  "components": {
+    "audit": { "type": "sidebar", "uses": ["workspaces.get"] }
+  },
+  "webhooks": {
+    "count": {
+      "events": ["NEW_TIME_ENTRY", "TIME_ENTRY_UPDATED"],
+      "uses": ["timeEntries.get"]
+    }
+  },
+  "settings": {
+    "kind": "hosted",
+    "actions": { "backfill": { "start": "backfill" } }
+  },
+  "jobs": {
+    "backfill": { "concurrency": "one-per-workspace", "uses": ["users.list"] }
+  }
+}
+```
+
+```bash
+npx create-clockify-addon ./entry-audit --spec ./addon.spec.json
+cd entry-audit
+npm install
+npm run verify
+npm run dev
+```
+
+With no directory argument, `--spec` generates beside the input file. The project
+copy of `addon.spec.json` points to the installed
+`create-clockify-addon/addon.spec.schema.json` for editor completion. Edit that
+copy from then on. The manifest defaults to schema `1.6` and plan `FREE`.
+`manifest.json` previews the compiled manifest at `https://addon.invalid`.
+The running service uses your configured public origin.
+
+### Implement handlers and regenerate
+
+Each declaration creates a matching TypeScript file under `src/handlers/`.
+For example, `src/handlers/components.audit.ts` can read the current workspace.
+
+```ts
+import type { ComponentHandler } from "../generated/handlers.js";
+
+const audit: ComponentHandler<"components.audit"> = async (ctx) => {
+  const workspace = await ctx.clockify.workspaces.get();
+  return { name: workspace.name };
+};
+export default audit;
+```
+
+The generated signature limits `ctx.clockify` to this slot’s `uses` and binds
+the workspace ID. Webhooks also get the declared events’ decoded payloads.
+Managed settings infer `ctx.settings` from fields in tabs and groups. Pick
+`kind: "hosted"` for a signed settings page with its own actions and views.
+The SDK persists installations and removes them on deletion. Lifecycle
+handlers run after those steps. The deletion hook has no Clockify client.
+
+| Command               | Behavior                                                                                                                                       |
+| --------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
+| `npm run regenerate`  | Runs `--regenerate`. Repeating `--spec addon.spec.json` also rebuilds `src/generated/` and `manifest.json`. Only missing handlers are created. |
+| `npm run doctor`      | Runs `--doctor` to validate the spec and identify missing or orphaned handler files.                                                           |
+| `npm run spec:check`  | Runs `--check` to include missing, extra or edited generated files. Both checks are read-only.                                                 |
+| `npm run verify:fast` | Type-checks the project and checks generated files. The Claude Stop hook runs this command.                                                    |
+| `npm run verify`      | Adds ESLint, Prettier and signed end-to-end tests.                                                                                             |
+| `npm run dev`         | Reruns the offline test on changes using the local Clockify emulator.                                                                          |
+
+The generator owns `src/generated/`. Keep business logic in handlers. After a
+rename, move edits to the new handler and remove the old file when ready. Run
+`npm install` after a runtime, store or webhook mode change that updates dependencies.
+
+### Choose a runtime and store
+
+Node projects require Node 24.15.0 or newer. For `npm start`, set
+`PUBLIC_BASE_URL` and `CLOCKIFY_PARENT_ORIGIN` to exact HTTPS origins in
+the host environment, `.env` on Node, or `.dev.vars` on Workers. SQL stores
+also need a stable `ADDON_KEY` containing 32 random bytes encoded as base64.
+Keep it in a secret store. Offline tests use a fresh key.
+
+| Runtime        | Store      | Configuration                                                                                                                               |
+| -------------- | ---------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| Node or Worker | `memory`   | Local development only. Jobs and migrations require SQL.                                                                                    |
+| Node           | `sqlite`   | Set `DATABASE_PATH` to a file. Tests use a temporary in-memory SQLite database.                                                             |
+| Node           | `postgres` | Set `DATABASE_URL` for the service. Export `CLOCKIFY_TEST_POSTGRES_URL` for tests to create and drop an isolated schema in a test database. |
+| Worker         | `d1`       | Replace the placeholder database ID in `wrangler.toml`. Miniflare supplies a local `DB` in tests.                                           |
+
+The default `reconcile` webhook mode handles changes to an entity. Use `once`
+when identical decoded payloads represent the same event. The generator hashes
+the payload with sorted object keys. The SDK scopes the key to the installation,
+path and event. For jobs, pick `parallel`, `one-per-job` or `one-per-workspace`,
+or supply `initial`, `open`, `moves` and `kinds` for validation by `defineJobStates`.
+
+### Diagnose a refusal
+
+Errors include a code, the affected item and a reason. Leave `scopes` out to
+derive the exact sorted set from all handlers. If supplied, it must match.
+
+| Code                                                         | What to check                                                                                                                         |
+| ------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------- |
+| `E_SPEC_SCHEMA`, `E_WEBHOOK_EVENT_UNKNOWN`                   | Check names, paths, route collisions and events. Only widgets take dimensions. The limits are one sidebar and 20 event subscriptions. |
+| `E_STORE_RUNTIME`, `E_JOBS_MEMORY`, `E_JOB_STATES`           | Check the store, state table, job name and concurrency policy.                                                                        |
+| `E_OPERATION_UNKNOWN`, `E_OPERATION_UNREACHABLE`             | Choose an operation supported by the installed client and available to add-ons.                                                       |
+| `E_OPERATION_UNVERIFIED`, `E_OPTIN_INVALID`                  | Only unverified operations qualify for `acceptUnverifiedOperations`.                                                                  |
+| `E_AUDIT_BRIDGE`, `E_HANDLER_DELETE_CLOCKIFY`                | Audit operations and Clockify calls from `lifecycle.deleted` are unavailable even with opt-in.                                        |
+| `E_SCOPE_MISSING`, `E_SCOPE_UNUSED`                          | Add the scope required by the named operation or remove the unused scope.                                                             |
+| `E_MISSING_HANDLER`, `E_UNUSED_HANDLER`, `E_GENERATED_DRIFT` | Regenerate and review orphaned handlers.                                                                                              |
+| `E_SPEC_PEER`, `E_SPEC_TARGET`                               | Check installed SDK exports and choose an empty directory or an existing spec project.                                                |
+
+### Generate programmatically
+
+```ts
+import {
+  generateFromSpec,
+  checkGeneratedAddon,
+  doctorAddonSpec,
+} from "create-clockify-addon";
+
+const directory = "./entry-audit";
+await generateFromSpec({ directory, spec: "./addon.spec.json" });
+await doctorAddonSpec({ directory });
+const { manifest, handlers, scopes } = await checkGeneratedAddon({ directory });
+```
+
+Pass an `AddonSpec` object or file path as `spec`. Calling `doctorAddonSpec({ spec })`
+with an object and no directory validates the input before generation.
+The three functions accept an injected `operations` catalog and return an
+`AddonSpecReport`. Catch `AddonSpecError` to read `code`, `item` and `reason`.
+For local builds, pass `file:` tarball references as `sdkSpec`, `clientSpec`,
+`testkitSpec` and `creatorSpec` to `generateFromSpec`. Install the two SDK
+peers beside the creator first so the compiler can read their exports.
+
 ## CLI options
 
 Pass creator options after npm's `--` separator. Separated values work:
@@ -49,7 +196,7 @@ The creator also refuses to overwrite a non-empty target directory.
 
 ## Generated project
 
-Every variant contains:
+The four template variants use this layout.
 
 ```text
 my-addon/
@@ -124,9 +271,9 @@ await scaffoldClockifyAddon({
 `CreateClockifyAddonOptions` describes these inputs. `ScaffoldClockifyAddonOptions` is a type
 alias for the same shape. Use uppercase plan values in programmatic calls.
 
-Importing `create-clockify-addon` does not run the CLI or touch the file system. Files are created
-only when `scaffoldClockifyAddon()` is called. The optional `sdkSpec` field lets repository tooling
-substitute a packed SDK; normal generated projects use `^1.4.0`.
+Importing `create-clockify-addon` leaves the project untouched. The optional
+`sdkSpec` field lets repository tooling substitute a packed SDK. Generated
+templates use `^1.4.0` by default.
 
 ## Before production
 
@@ -173,3 +320,7 @@ Repository verification packs both packages, imports the installed creator artif
 four variants, installs the packed SDK, executes the Node scaffolds and real local `workerd` routes,
 and separately Wrangler-dry-runs both Worker entry points. Generated projects do not rely on
 monorepo source imports.
+
+With the built client and testkit in a sibling `clockify-ts-sdk` checkout, the
+same gate also packs both peers and exercises all five spec targets. The
+PostgreSQL run requires a PostgreSQL 16 test database.

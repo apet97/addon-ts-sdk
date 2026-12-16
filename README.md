@@ -85,6 +85,7 @@ npm install @apet97/clockify-addon-sdk
 - [How an add-on works](docs/how-an-addon-works.md)
 - [SDK package guide](addon-sdk/README.md)
 - [Creator CLI and programmatic API](create-clockify-addon/README.md)
+- [Generate a typed project from an add-on spec](create-clockify-addon/README.md#generate-from-a-spec)
 - [API reference](addon-sdk/docs/api-reference.md)
 - [Changelog](CHANGELOG.md)
 
