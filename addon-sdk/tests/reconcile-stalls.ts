@@ -52,6 +52,35 @@ export async function reconcileStalls(db: SqlDatabase) {
         }
       }
     }
+    const lease = { ...base, key: "replacement-" + side };
+    const dirty = () => reconcileLeases.startReconcile({ ...lease, owner: "B" });
+    expect(await reconcileLeases.startReconcile(lease)).toBe("acquired");
+    expect(await dirty()).toBe("dirty");
+    time += 9;
+    const replace = async () => {
+      time += 2;
+      if (side === "after") expect(await reconcileLeases.finishReconcile(lease, true)).toBe("idle");
+      expect(await reconcileLeases.startReconcile(lease)).toBe("acquired");
+      expect(await dirty()).toBe("dirty");
+    };
+    const racing = createClockifyStores(
+      {
+        ...db,
+        async run(query) {
+          if (!query.sql.startsWith("UPDATE")) return db.run(query);
+          if (side === "before") await replace();
+          const rows = await db.run(query);
+          if (side === "after") await replace();
+          return rows;
+        },
+      },
+      options,
+    );
+    expect(await racing.reconcileLeases.finishReconcile(lease)).toBe("lost");
+    expect(await reconcileLeases.finishReconcile(lease)).toBe("again");
+    expect(await reconcileLeases.finishReconcile(lease, true)).toBe("idle");
+    expect(await reconcileLeases.finishReconcile(lease, true)).toBe("lost");
+
     const slow = createClockifyStores(
       { ...db, atomic: (queries) => stall(() => db.atomic(queries)) },
       options,

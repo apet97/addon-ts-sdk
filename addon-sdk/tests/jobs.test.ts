@@ -867,6 +867,51 @@ describe.each([
     },
   );
 
+  it.each(["SELECT", "UPDATE"])(
+    "refuses a shorter proposal that expires during the %s reply",
+    async (stage) => {
+      const peer = createJobStore(other, { now });
+      await peer.createSubject(input);
+      await peer.leaseAcquire(input.id, "A", 10);
+      const slow = createJobStore(
+        {
+          ...db,
+          async run(query) {
+            const rows = await db.run(query);
+            if (query.sql.startsWith(stage)) time++;
+            return rows;
+          },
+        },
+        { now },
+      );
+      expect(await slow.leaseRenew(input.id, "A", 1)).toEqual({ ok: false, reason: "lost-lease" });
+      expect(await peer.leaseHolder(input.id)).toBe(stage === "SELECT" ? "A" : undefined);
+    },
+  );
+
+  it("cannot publish an extension after its owner releases and reacquires during confirmation", async () => {
+    const peer = createJobStore(other, { now });
+    await peer.createSubject(input);
+    await peer.leaseAcquire(input.id, "A", 10);
+    const slow = createJobStore(
+      {
+        ...db,
+        async run(query) {
+          if (query.sql.startsWith("UPDATE clockify_job_leases SET confirmed_until")) {
+            expect(await peer.leaseRelease(input.id, "A")).toEqual({ ok: true });
+            expect(await peer.leaseAcquire(input.id, "A", 5)).toEqual({ ok: true });
+          }
+          return db.run(query);
+        },
+      },
+      { now },
+    );
+    expect(await slow.leaseRenew(input.id, "A", 20)).toEqual({ ok: false, reason: "lost-lease" });
+    expect(await peer.leaseHolder(input.id)).toBe("A");
+    time += 5;
+    expect(await peer.leaseHolder(input.id)).toBeUndefined();
+  });
+
   it.each(["read", "promote"] as const)(
     "keeps an unconfirmed deadline out of peer fences and takeover during the %s reply",
     async (phase) => {
