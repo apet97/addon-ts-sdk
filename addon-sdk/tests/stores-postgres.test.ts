@@ -1,0 +1,325 @@
+import pg from "pg";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  createClockifyAesGcmTokenCodec,
+  wrapClockifyInstallationStoreWithEncryption,
+} from "../src/clockify/clockify-installation-store";
+import {
+  CLOCKIFY_SDK_MIGRATIONS,
+  CLOCKIFY_SDK_NAMESPACE,
+  createClockifyStores,
+  createPostgresClockifyStores,
+  createPostgresDatabase,
+  defineInstallationTable,
+  migrate,
+  sql,
+} from "../src/stores/postgres";
+
+const ids = { workspaceId: "W", addonId: "A" };
+const epoch = 1_700_000_000_000;
+const record = {
+  ...ids,
+  installedAt: epoch,
+  addonUserId: "user",
+  asUser: "owner",
+  apiUrl: "https://api.example.invalid",
+  backendUrl: "https://backend.example.invalid",
+  authToken: "installation-fixture",
+  webhooks: [{ webhookType: "ADDON" as const, path: "/entry", authToken: "webhook-fixture" }],
+};
+
+describe("PostgreSQL with independent sessions", () => {
+  const connectionString =
+    process.env.CLOCKIFY_TEST_POSTGRES_URL ?? "postgres://15x@localhost:5432/end_state_test";
+  const config = { connectionString, max: 1, connectionTimeoutMillis: 3000 };
+  const pool = new pg.Pool(config);
+  const peer = new pg.Pool(config);
+  const schema = "test_" + crypto.randomUUID().replaceAll("-", "");
+  const db = createPostgresDatabase(pool, { schema });
+  const other = createPostgresDatabase(peer, { schema });
+  let created = false;
+
+  beforeAll(async () => {
+    await pool.query(`CREATE SCHEMA ${schema}`);
+    created = true;
+    const options = { namespace: CLOCKIFY_SDK_NAMESPACE, migrations: CLOCKIFY_SDK_MIGRATIONS };
+    expect((await Promise.all([migrate(db, options), migrate(other, options)])).flat()).toEqual([
+      1,
+    ]);
+  });
+  beforeEach(async () => {
+    await db.atomic([
+      sql("DELETE FROM clockify_installations"),
+      sql("DELETE FROM clockify_webhook_leases"),
+    ]);
+  });
+  afterAll(async () => {
+    try {
+      if (created) await pool.query(`DROP SCHEMA ${schema} CASCADE`);
+    } finally {
+      await Promise.all([pool.end(), peer.end()]);
+    }
+  });
+
+  it("uses distinct server connections, translates parameters, and keeps the search path local", async () => {
+    const identity = sql(
+      "SELECT pg_backend_pid() AS pid, current_schema() AS name, current_setting('transaction_isolation') AS isolation",
+    );
+    const [[first], [second]] = await Promise.all([db.run(identity), other.run(identity)]);
+    expect(first.pid).not.toBe(second.pid);
+    expect(first).toMatchObject({ name: schema, isolation: "read committed" });
+    expect(second.name).toBe(schema);
+    const plain = createPostgresDatabase(pool);
+    expect((await plain.run(identity))[0].name).not.toBe(schema);
+    expect(await plain.run(sql(`SELECT '?' AS "?", ?::text AS value /* ? */`, ["data?"]))).toEqual([
+      { "?": "?", value: "data?" },
+    ]);
+    expect(() => createPostgresDatabase(pool, { schema: "invalid,public" })).toThrow(/schema/);
+  });
+
+  it("serializes initial ledger creation across different namespaces", async () => {
+    const fresh = "test_" + crypto.randomUUID().replaceAll("-", "");
+    await pool.query(`CREATE SCHEMA ${fresh}`);
+    try {
+      const migrations = [pool, peer].map((client, index) => {
+        const namespace = `app_${index}`;
+        return migrate(createPostgresDatabase(client, { schema: fresh }), {
+          namespace,
+          migrations: [{ version: 1, statements: [`CREATE TABLE ${namespace} (id INTEGER)`] }],
+        });
+      });
+      expect(await Promise.all(migrations)).toEqual([[1], [1]]);
+    } finally {
+      await pool.query(`DROP SCHEMA ${fresh} CASCADE`);
+    }
+  });
+
+  it("holds the namespace advisory lock for the entire migration on one session", async () => {
+    const namespace = "test-migration-" + schema;
+    const probe = sql("SELECT pg_try_advisory_xact_lock(hashtext(?)) AS acquired", [
+      `clockify_sdk_migrate:${namespace}`,
+    ]);
+    await db.withMigrationLock!(namespace, async (locked) => {
+      expect(await other.run(probe)).toEqual([{ acquired: false }]);
+      const pid = sql("SELECT pg_backend_pid() AS pid");
+      const session = await locked.run(pid);
+      expect(await locked.atomic([pid, pid])).toEqual([session, session]);
+    });
+    expect(await other.run(probe)).toEqual([{ acquired: true }]);
+    const insert = "INSERT INTO applied VALUES (1)";
+    const migration = {
+      namespace,
+      migrations: [
+        { version: 1, statements: ["CREATE TABLE applied (id INTEGER PRIMARY KEY)", insert] },
+      ],
+    };
+    expect((await Promise.all([migrate(db, migration), migrate(other, migration)])).flat()).toEqual(
+      [1],
+    );
+    await expect(
+      migrate(db, {
+        namespace,
+        migrations: [{ version: 2, statements: ["INSERT INTO applied VALUES (2)", insert] }],
+      }),
+    ).rejects.toMatchObject({ code: "23505" });
+    expect(await other.run(sql("SELECT * FROM applied"))).toEqual([{ id: 1 }]);
+    expect(
+      await migrate(other, {
+        namespace,
+        migrations: [{ version: 2, statements: ["INSERT INTO applied VALUES (2)"] }],
+      }),
+    ).toEqual([2]);
+  });
+
+  it("allows one claimant through a race and fences the old owner at exact expiry", async () => {
+    let time = epoch;
+    const [a, b] = [db, other].map(
+      (database) => createClockifyStores(database, { now: () => time }).webhookLeases,
+    );
+    const race = await Promise.all([a.claimState("k", "a", 1), b.claimState("k", "b", 1)]);
+    const winner = race[0] === "acquired" ? "a" : "b";
+    expect(race.sort()).toEqual(["acquired", "in_progress"]);
+    expect(await b.claim("k", winner, 20)).toBe(false);
+    time++;
+    expect(await a.claim("k", "successor", 1)).toBe(true);
+    expect(await b.release("k", winner)).toBe(false);
+    expect(await b.complete("k", winner)).toBe(false);
+    expect(await a.complete("k", "successor", 1)).toBe(true);
+    expect(await b.claimState("k", "observer", 1)).toBe("completed");
+    time++;
+    expect(await b.size()).toBe(0);
+  });
+
+  it("enforces the FIFO cap under concurrent completions at the same instant", async () => {
+    const [a, b] = [db, other].map(
+      (database) =>
+        createClockifyStores(database, { now: () => epoch, maxCompletedEntries: 1 }).webhookLeases,
+    );
+    for (const key of ["one", "two", "live"]) expect(await a.claim(key, "a", 10)).toBe(true);
+    expect(await Promise.all([a.complete("one", "a"), b.complete("two", "a")])).toEqual([
+      true,
+      true,
+    ]);
+    expect(await b.size()).toBe(2);
+    const rows = await other.run(
+      sql("SELECT lease_key FROM clockify_webhook_leases WHERE completed = 1"),
+    );
+    expect(rows).toHaveLength(1);
+    expect(await a.complete("live", "a")).toBe(true);
+    expect(await b.size()).toBe(1);
+    expect(await a.claimState("live", "b", 5)).toBe("completed");
+  });
+
+  it("guards the first settings write and each subsequent revision across two clients", async () => {
+    const a = await createPostgresClockifyStores(pool, { schema });
+    const b = createClockifyStores(other);
+    const write = { ...ids, expectedRevision: 0, values: { source: "a" } };
+    expect(await a.settings.save(write)).toEqual({ ok: false, reason: "missing-installation" });
+    await Promise.all([
+      a.installations.save(record),
+      b.installations.save({ ...record, installedAt: epoch - 1 }),
+    ]);
+    expect(await b.installations.load("W", "A")).toEqual(record);
+    for (const expectedRevision of [0, 1, 2]) {
+      const results = await Promise.all(
+        [a, b].map(({ settings }, source) =>
+          settings.save({ ...ids, expectedRevision, values: { source } }),
+        ),
+      );
+      const revision = expectedRevision + 1;
+      expect(results).toEqual(
+        expect.arrayContaining([
+          { ok: true, revision },
+          { ok: false, reason: "revision-conflict" },
+        ]),
+      );
+      expect(await a.settings.load("W", "A")).toEqual({
+        revision,
+        values: { source: results.findIndex((r) => r.ok) },
+      });
+    }
+  });
+
+  it("coalesces competing deliveries and renews the owner with a BIGINT deadline", async () => {
+    let time = epoch;
+    const [a, b] = [db, other].map((connection) =>
+      createClockifyStores(connection, { now: () => time }),
+    );
+    await a.installations.save(record);
+    const input = { ...ids, key: "k", owner: "a", leaseMs: 3 };
+    const results = await Promise.all([
+      a.reconcileLeases.startReconcile(input),
+      b.reconcileLeases.startReconcile({ ...input, owner: "b" }),
+    ]);
+    const owner = results[0] === "acquired" ? "a" : "b";
+    expect(results.sort()).toEqual(["acquired", "dirty"]);
+    time += 2;
+    expect(await b.reconcileLeases.finishReconcile({ ...input, owner })).toBe("again");
+    time++;
+    expect(await a.reconcileLeases.finishReconcile({ ...input, owner })).toBe("idle");
+  });
+
+  it("authenticates stored metadata and commits generation-qualified cascading deletion", async () => {
+    const { installations, settings, reconcileLeases } = createClockifyStores(db);
+    const key = await crypto.subtle.generateKey({ name: "AES-GCM", length: 256 }, false, [
+      "encrypt",
+      "decrypt",
+    ]);
+    const encrypted = wrapClockifyInstallationStoreWithEncryption(
+      installations,
+      createClockifyAesGcmTokenCodec(key),
+    );
+    await encrypted.save(record);
+    const raw = await installations.load("W", "A");
+    expect(raw?.authToken).toMatch(/^enc:v2:/);
+    expect(raw?.webhooks?.[0].authToken).toMatch(/^enc:v2:/);
+    for (const edit of [
+      "installed_at = installed_at - 1",
+      "backend_url = NULL",
+      "backend_url = 'https://other.invalid'",
+    ]) {
+      await other.run(sql(`UPDATE clockify_installations SET ${edit}`));
+      expect(await encrypted.load("W", "A")).toBeNull();
+      await encrypted.save(record);
+    }
+    expect(await encrypted.load("W", "A")).toEqual(record);
+    await db.run(
+      sql(
+        defineInstallationTable({
+          name: "notes",
+          columnsSql: "content TEXT NOT NULL",
+          primaryKeySql: "workspace_id, addon_id",
+        }),
+      ),
+    );
+    const insert = sql("INSERT INTO notes VALUES (?, ?, ?)", ["W", "A", "note"]);
+    await db.run(insert);
+    await settings.save({ ...ids, expectedRevision: 0, values: { enabled: true } });
+    expect(await reconcileLeases.once("W", "A").claim("event", "a", 100)).toBe(true);
+    const children = ["notes", "clockify_settings", "clockify_installation_webhook_leases"].map(
+      (table) => sql(`SELECT workspace_id FROM ${table}`),
+    );
+    expect(await encrypted.delete({ ...ids, installedAt: epoch - 1 })).toBe("stale");
+    const before = await other.atomic(children);
+    expect(before.map((rows) => rows.length)).toEqual([1, 1, 1]);
+    await expect(
+      db.atomic([sql("DELETE FROM clockify_installations"), insert]),
+    ).rejects.toMatchObject({ code: "23503" });
+    expect(await other.atomic(children)).toEqual(before);
+    expect(await encrypted.delete({ ...ids, installedAt: epoch })).toBe("deleted");
+    expect(await other.atomic(children)).toEqual([[], [], []]);
+    expect(await encrypted.delete(record)).toBe("missing");
+    await expect(db.run(insert)).rejects.toMatchObject({ code: "23503" });
+  });
+
+  it("serializes installation-scoped inserts against a concurrent uninstall", async () => {
+    const a = createClockifyStores(db);
+    const b = createClockifyStores(other);
+    const write = { ...ids, expectedRevision: 0, values: { enabled: true } };
+    const webhook = { ...ids, owner: "a", key: "entry", leaseMs: 100 };
+    for (const start of [
+      () => a.settings.save(write),
+      () => a.reconcileLeases.startReconcile(webhook),
+    ]) {
+      await a.installations.save(record);
+      const [, removed] = await Promise.all([start(), b.installations.delete(record)]);
+      expect(removed).toBe("deleted");
+      expect(await a.settings.load("W", "A")).toBeNull();
+      expect(await db.run(sql("SELECT * FROM clockify_installation_webhook_leases"))).toEqual([]);
+    }
+  });
+});
+
+it.each(["atomic", "migration"])(
+  "discards the %s client and preserves both errors if rollback fails",
+  async (operation) => {
+    const original = new Error("write failed");
+    const rollback = new Error("rollback failed");
+    const release = vi.fn();
+    const query = vi.fn(async (text: string) => {
+      if (text === "ROLLBACK") throw rollback;
+      if (text === "WRITE") throw original;
+      return { rows: [] };
+    });
+    const db = createPostgresDatabase({ connect: async () => ({ query, release }) });
+    const result =
+      operation === "atomic"
+        ? db.atomic([sql("WRITE")])
+        : db.withMigrationLock!("app", async (locked) => {
+            await locked.run(sql("WRITE"));
+          });
+    await expect(result).rejects.toBeInstanceOf(AggregateError);
+    await expect(result).rejects.toMatchObject({ cause: original, errors: [original, rollback] });
+    expect(query.mock.calls[0][0]).toBe("BEGIN ISOLATION LEVEL READ COMMITTED");
+    expect(release).toHaveBeenCalledExactlyOnceWith(true);
+  },
+);
+
+it("discards a connection if BEGIN fails before the transaction opens", async () => {
+  const release = vi.fn();
+  const query = vi.fn().mockRejectedValue(new Error("begin failed"));
+  const db = createPostgresDatabase({ connect: async () => ({ query, release }) });
+  await expect(db.atomic([])).rejects.toThrow("begin failed");
+  expect(query).toHaveBeenCalledTimes(1);
+  expect(release).toHaveBeenCalledExactlyOnceWith(true);
+});
