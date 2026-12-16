@@ -160,6 +160,57 @@ async function holdJob<T extends JobStateTableSpec>(
   return { ...started, ctx: await ready, finish };
 }
 
+it.each([false, true])(
+  "can close SQLite immediately after draining a paused start (create = %s)",
+  async (create) => {
+    const db = createSqliteDatabase(":memory:");
+    const ids = { workspaceId: "ws", addonId: "addon" };
+    const paused = barrier(),
+      resume = barrier();
+    const pause = async () => {
+      paused.resolve();
+      await resume.promise;
+    };
+    await migrateJobs(db);
+    await db.run(
+      sql(`INSERT INTO clockify_installations
+    (workspace_id,addon_id,addon_user_id,as_user,api_url,auth_token,installed_at,updated_at)
+    VALUES ('ws','addon','u','u','test','test',1,1)`),
+    );
+    const runner = createJobRunner(
+      {
+        ...db,
+        async run(statement) {
+          const result = await db.run(statement);
+          if (!create && statement.sql.startsWith("INSERT INTO clockify_job_leases")) await pause();
+          return result;
+        },
+        async atomic(batch) {
+          if (create && batch.some((q) => q.sql.includes("INSERT INTO clockify_job_receipts")))
+            await pause();
+          return db.atomic(batch);
+        },
+      },
+      { shutdownWaitMs: 1000 },
+    );
+    if (!create) await runner.store.createSubject({ ...ids, id: "task", kind: "run" });
+    const run = vi.fn();
+    const start = runner.start({
+      subjectId: "task",
+      kind: "run",
+      create: create ? ids : undefined,
+      run,
+    });
+    await Promise.race([paused.promise, start]);
+    const stop = runner.shutdown();
+    setImmediate(resume.resolve);
+    await stop;
+    db.close();
+    expect(await start).toEqual({ status: "refused", reason: "shutting-down" });
+    expect(run).not.toHaveBeenCalled();
+  },
+);
+
 interface Connections {
   first: SqlDatabase;
   second: SqlDatabase;
@@ -1432,46 +1483,74 @@ describe.each([
     expect(await peer.leaseHolder("task")).toBe("other");
   });
 
-  it("never admits a body after shutdown while the start transaction is in flight", async () => {
-    const committed = barrier();
-    const delayed = barrier();
-    const commands = vi.fn(db.run);
-    const runner = createJobRunner(
-      {
-        ...db,
-        run: commands,
-        async atomic(statements) {
-          const result = await db.atomic(statements);
-          if (statements.some((s) => s.sql.includes("INSERT INTO clockify_job_receipts"))) {
-            committed.resolve();
-            await delayed.promise;
-          }
-          return result;
+  it.each(["before lease", "before begin", "during begin", "after begin"] as const)(
+    "drains admission paused %s before closing its database",
+    async (phase) => {
+      const paused = barrier(),
+        resume = barrier();
+      const pause = async () => {
+        paused.resolve();
+        await resume.promise;
+      };
+      let releases = 0;
+      const creating = phase === "during begin" || phase === "after begin";
+      const runner = createJobRunner(
+        {
+          ...db,
+          async run(query) {
+            if (query.sql.startsWith("DELETE FROM clockify_job_leases")) releases++;
+            if (!query.sql.startsWith("INSERT INTO clockify_job_leases")) return db.run(query);
+            if (phase === "before lease") await pause();
+            const result = await db.run(query);
+            if (phase === "before begin") await pause();
+            return result;
+          },
+          async atomic(queries) {
+            if (!queries.some((q) => q.sql.includes("INSERT INTO clockify_job_receipts")))
+              return db.atomic(queries);
+            if (phase === "during begin") await pause();
+            const result = await db.atomic(queries);
+            if (phase === "after begin") await pause();
+            return result;
+          },
         },
-      },
-      { now, autoRenew: false },
-    );
-    await runner.store.createSubject(input);
-    const run = vi.fn();
-    const admission = runner.start({ subjectId: "task", kind: "run", run });
-    await committed.promise;
-    try {
-      const stopping = runner.shutdown();
+        { now, autoRenew: false, shutdownWaitMs: 1000 },
+      );
+      if (!creating) await runner.store.createSubject(input);
+      const run = vi.fn();
+      const admission = runner.start({
+        subjectId: "task",
+        kind: "run",
+        run,
+        create: creating ? input : undefined,
+      });
+      await Promise.race([paused.promise, admission]);
+      const draining = runner.shutdown();
+      let closed = false;
+      const closing = draining.then(() => {
+        closed = true;
+      });
+      try {
+        await new Promise<void>((resolve) => setImmediate(resolve));
+        expect(runner.lifecycle).toBe("draining");
+        expect(closed).toBe(false);
+        expect(releases).toBe(0);
+      } finally {
+        resume.resolve();
+        await closing;
+      }
+      expect(await admission).toEqual({ status: "refused", reason: "shutting-down" });
+      expect(releases).toBe(1);
+      expect(run).not.toHaveBeenCalled();
+      expect(await other.run(sql("SELECT owner FROM clockify_job_leases"))).toEqual([]);
+      expect(await other.run(sql("SELECT status FROM clockify_job_receipts"))).toEqual(
+        creating ? [{ status: "interrupted" }] : [],
+      );
       expect(
-        commands.mock.calls.some(([s]) => s.sql.startsWith("DELETE FROM clockify_job_leases")),
-      ).toBe(true);
-      await stopping;
-      expect(await runner.store.leaseHolder("task")).toBeUndefined();
-      expect(await other.run(sql("SELECT status FROM clockify_job_receipts"))).toEqual([
-        { status: "interrupted" },
-      ]);
-    } finally {
-      delayed.resolve();
-      await admission;
-    }
-    expect(await admission).toEqual({ status: "refused", reason: "shutting-down" });
-    expect(run).not.toHaveBeenCalled();
-  });
+        await other.run(sql("SELECT state, running_owner FROM clockify_job_subjects")),
+      ).toEqual([{ state: creating ? "interrupted" : "idle", running_owner: null }]);
+    },
+  );
 
   it("deletes all job records with the installation and fences the next row before claim", async () => {
     const runner = createJobRunner(db, { now, autoRenew: false });

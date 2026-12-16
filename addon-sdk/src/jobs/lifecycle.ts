@@ -11,10 +11,19 @@ type Lifecycle =
   | { status: "draining"; done: Promise<void> }
   | { status: "stopped"; done: Promise<void> };
 
+/** Shutdown timed out during admission. Wait for settled before closing caller-owned storage. */
+export class JobAdmissionTimeoutError extends Error {
+  override readonly name = "JobAdmissionTimeoutError";
+  constructor(readonly settled: Promise<void>) {
+    super("A job admission was still using storage at the shutdown deadline.");
+  }
+}
+
 const MAX_FINALIZATION_MS = 1_000;
 
 export function jobLifecycle(maxJobs: number, waitMs: number) {
   const slots = new Map<string, Slot>();
+  const lookups = new Set<Promise<unknown>>();
   let lifecycle: Lifecycle = { status: "accepting" };
 
   function reserve(id: string, cancel: () => Promise<void>) {
@@ -29,11 +38,31 @@ export function jobLifecycle(maxJobs: number, waitMs: number) {
     slots.delete(id);
   }
 
+  function trackLookup<T>(task: Promise<T>) {
+    lookups.add(task);
+    const clear = () => lookups.delete(task);
+    void task.then(clear, clear);
+    return task;
+  }
+
   function shutdown() {
     if (lifecycle.status !== "accepting") return lifecycle.done;
     let resolve!: () => void;
-    const done = new Promise<void>((complete) => {
+    let reject!: (error: Error) => void;
+    const done = new Promise<void>((complete, fail) => {
       resolve = complete;
+      reject = fail;
+    });
+    lifecycle = { status: "draining", done };
+    const admissions = [...lookups];
+    const running = [];
+    for (const slot of slots.values()) {
+      if (slot.status === "starting") admissions.push(slot.cancel());
+      else running.push(slot.completion);
+    }
+    let admitting = admissions.length > 0;
+    const settled = Promise.allSettled(admissions).then(() => {
+      admitting = false;
     });
     let grace: ReturnType<typeof setTimeout> | undefined;
     const deadline = setTimeout(() => {
@@ -46,18 +75,15 @@ export function jobLifecycle(maxJobs: number, waitMs: number) {
       clearTimeout(grace);
       slots.clear();
       lifecycle = { status: "stopped", done };
-      resolve();
+      if (admitting) reject(new JobAdmissionTimeoutError(settled));
+      else resolve();
     }
     function interrupt() {
       for (const slot of slots.values()) if (slot.status === "running") slot.interrupt();
     }
-    lifecycle = { status: "draining", done };
-    if (!slots.size) finish();
+    if (!admitting && !running.length) finish();
     else {
-      const pending = Array.from(slots.values(), (slot) =>
-        slot.status === "starting" ? slot.cancel() : slot.completion,
-      );
-      void Promise.allSettled(pending).then(finish);
+      void Promise.allSettled([settled, ...running]).then(finish);
       const graceMs = waitMs - Math.min(MAX_FINALIZATION_MS, Math.ceil(waitMs / 3));
       if (graceMs) grace = setTimeout(interrupt, graceMs);
       else interrupt();
@@ -71,6 +97,7 @@ export function jobLifecycle(maxJobs: number, waitMs: number) {
     },
     accepting: () => lifecycle.status === "accepting",
     reserve,
+    trackLookup,
     release,
     shutdown,
     running(id: string, slot: Extract<Slot, { status: "running" }>) {

@@ -174,6 +174,89 @@ describe("Node runtime", { timeout: 20000 }, () => {
     expect(process.listeners(signal)).toEqual(previous);
   });
 
+  it.each(["lookup", "lease", "begin", "timeout"] as const)(
+    "keeps owned SQLite open through a stalled %s admission",
+    async (phase) => {
+      const paused = latch(),
+        resume = latch();
+      const run = vi.fn();
+      const running = await serve(
+        defineAddon({
+          ...definition,
+          jobs: { sync: job({ run }) },
+        }),
+        {
+          env: local,
+          listener: false,
+          jobOptions: { shutdownWaitMs: phase === "timeout" ? 20 : 1000 },
+        },
+      );
+      const { stores, jobs } = running.addon;
+      const db = stores.db!;
+      const ids = { workspaceId: "W", addonId: "A" };
+      await stores.installations.save({ ...buildInstalledPayload(ids), installedAt: 1 });
+      const service = jobs.forInstallation(ids, async () => {
+        throw Error("unexpected admission");
+      });
+      if (phase === "lease")
+        await db.run(
+          sql(
+            `INSERT INTO clockify_job_subjects
+          (id,workspace_id,addon_id,kind,state,revision,data_json,created_at,updated_at,generation,creation)
+          VALUES (?,'W','A',?,'idle',0,'{}',1,1,?,'store')`,
+            [
+              JSON.stringify(["W", "A", "task"]),
+              JSON.stringify(["sync", "run"]),
+              crypto.randomUUID(),
+            ],
+          ),
+        );
+      const execute = db.run,
+        atomic = db.atomic;
+      const close = vi.spyOn(db, "close");
+      vi.spyOn(db, "run").mockImplementation(async (statement) => {
+        const rows = await execute(statement);
+        if (
+          (phase === "lease" && statement.sql.startsWith("INSERT INTO clockify_job_leases")) ||
+          (phase === "lookup" && statement.sql.startsWith("SELECT kind, generation"))
+        ) {
+          paused.release();
+          await resume.ready;
+        }
+        return rows;
+      });
+      vi.spyOn(db, "atomic").mockImplementation(async (queries) => {
+        if (queries.some((q) => q.sql.includes("INSERT INTO clockify_job_receipts"))) {
+          paused.release();
+          await resume.ready;
+        }
+        return atomic(queries);
+      });
+      const start = service.start("sync", { subjectId: "task" });
+      await Promise.race([start, paused.ready]);
+      const closing = running.close();
+      try {
+        if (phase === "timeout") {
+          await expect(closing).rejects.toMatchObject({
+            name: "JobAdmissionTimeoutError",
+            settled: expect.any(Promise),
+          });
+        } else {
+          await new Promise<void>((resolve) => setImmediate(resolve));
+        }
+        expect(close).not.toHaveBeenCalled();
+        expect(await execute(sql("SELECT 1 AS ok"))).toEqual([{ ok: 1 }]);
+      } finally {
+        resume.release();
+        await closing.catch(() => {});
+      }
+      expect(await start).toMatchObject({ status: "refused", reason: "shutting-down" });
+      expect(run).not.toHaveBeenCalled();
+      await vi.waitFor(() => expect(close).toHaveBeenCalledOnce());
+      await expect(execute(sql("SELECT 1"))).rejects.toThrow(/not open/);
+    },
+  );
+
   it("closes active HTTP connections at the shared shutdown deadline", async () => {
     const entered = latch(),
       resume = latch();

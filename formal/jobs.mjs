@@ -617,63 +617,110 @@ async function draining(r, { dialect, first, second, clock }) {
     }
   }
 
-  const pause = deferred(),
-    resume = deferred();
-  let calls = 0,
-    cancellations = 0;
-  const runner = createJobRunner(
-    {
-      ...first.db,
-      run(query) {
-        if (query.sql.startsWith("DELETE FROM clockify_job_leases"))
-          cancellations++;
-        return first.db.run(query);
-      },
-      async atomic(queries) {
-        const results = await first.db.atomic(queries);
-        if (
-          queries.some((query) =>
-            query.sql.includes("INSERT INTO clockify_job_receipts"),
+  for (const phase of ["lease", "before batch", "after batch", "timeout"]) {
+    const pause = deferred(),
+      resume = deferred();
+    const stall = async () => {
+      pause.resolve();
+      await resume.promise;
+    };
+    let calls = 0,
+      releases = 0;
+    const id = "admitting-" + phase;
+    const runner = createJobRunner(
+      {
+        ...first.db,
+        async run(query) {
+          if (query.sql.startsWith("DELETE FROM clockify_job_leases"))
+            releases++;
+          const rows = await first.db.run(query);
+          if (
+            phase === "lease" &&
+            query.sql.startsWith("INSERT INTO clockify_job_leases")
           )
-        ) {
-          pause.resolve();
-          await resume.promise;
-        }
-        return results;
+            await stall();
+          return rows;
+        },
+        async atomic(queries) {
+          if (
+            !queries.some((query) =>
+              query.sql.includes("INSERT INTO clockify_job_receipts"),
+            )
+          )
+            return first.db.atomic(queries);
+          if (phase === "before batch" || phase === "timeout") await stall();
+          const results = await first.db.atomic(queries);
+          if (phase === "after batch") await stall();
+          return results;
+        },
       },
-    },
-    { ...options(clock), shutdownWaitMs: 240 },
-  );
-  const id = "admitting";
-  await create(runner.store, id);
-  const starting = runner.start(makeJob(id, () => ++calls));
-  await Promise.race([pause.promise, starting]);
-  try {
-    const stopping = runner.shutdown();
-    r.equal(
-      "shutdown cancels unstarted work without a grace period",
-      [dialect, "committed admission", "shutdown"],
-      cancellations,
-      1,
+      { ...options(clock), shutdownWaitMs: phase === "timeout" ? 10 : 1000 },
     );
-    await stopping;
-  } finally {
-    resume.resolve();
+    const createNew = phase !== "lease";
+    if (!createNew) await create(runner.store, id);
+    const starting = runner.start({
+      ...makeJob(id, () => ++calls),
+      create: createNew ? ids : undefined,
+    });
+    await Promise.race([pause.promise, starting]);
+    const stopping = runner.shutdown();
+    const steps = [dialect, phase, "request shutdown", "resume admission"];
+    let expired;
+    try {
+      if (phase === "timeout") {
+        expired = await stopping.catch((error) => error);
+        r.equal(
+          "admission deadline never signals safe closure",
+          steps,
+          [expired?.name, expired?.settled instanceof Promise, releases],
+          ["JobAdmissionTimeoutError", true, 0],
+        );
+      } else {
+        await new Promise((resolve) => setImmediate(resolve));
+        r.equal(
+          "shutdown cancels immediately without racing a pending admission",
+          steps,
+          [runner.lifecycle, releases, calls],
+          ["draining", 0, 0],
+        );
+      }
+    } finally {
+      resume.resolve();
+    }
+    await (expired ? expired.settled : stopping);
+    const subject = await readSubject(peer, id);
+    const receipts = await second.db.run(
+      sql("SELECT status FROM clockify_job_receipts WHERE subject_id = ?", [
+        id,
+      ]),
+    );
+    const result = await starting;
+    r.equal(
+      "shutdown during admission leaves no live work",
+      steps,
+      [
+        result.status,
+        result.reason,
+        calls,
+        releases,
+        subject.state,
+        subject.status,
+        receipts.map((r) => r.status),
+        await peer.leaseHolder(id),
+      ],
+      [
+        "refused",
+        "shutting-down",
+        0,
+        1,
+        createNew ? "interrupted" : "idle",
+        "unowned",
+        createNew ? ["interrupted"] : [],
+        undefined,
+      ],
+    );
+    r.count("shutdown schedules");
   }
-  const result = await starting;
-  r.equal(
-    "shutdown during admission leaves no live work",
-    [dialect, "persist start", "shutdown", "resume admission"],
-    [
-      result.status,
-      result.reason,
-      calls,
-      (await readSubject(peer, id)).state,
-      await peer.leaseHolder(id),
-    ],
-    ["refused", "shutting-down", 0, "interrupted", undefined],
-  );
-  r.count("shutdown schedules");
 }
 
 async function generations(r, { dialect, first, second, clock }) {

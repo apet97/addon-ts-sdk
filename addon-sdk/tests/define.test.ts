@@ -216,9 +216,39 @@ describe("declarations", () => {
     expect(await manifest(handle)).toBe(right.publicOrigin);
     expect(addon.ready(left)).toBe(a);
     const config = { parentOrigin, publicOrigin: "https://bad.example/not-an-origin" };
-    await expect(addon.ready(config)).rejects.toThrow();
+    const failed = addon.ready(config);
+    await expect(failed).rejects.toThrow();
+    expect(await manifest(handle)).toBe(left.publicOrigin);
+    expect(addon.ready()).toBe(a);
     config.publicOrigin = base.baseUrl;
     expect((await addon.ready(config)).manifest.baseUrl).toBe(base.baseUrl);
+  });
+
+  it("keeps the last successful selection through slow startup and a shared jobs drain", async () => {
+    const addon = defineAddon(base);
+    const first = await addon.ready({ parentOrigin });
+    const db = sqlite();
+    const entered = latch(),
+      resume = latch();
+    const execute = db.withMigrationLock!;
+    vi.spyOn(db, "withMigrationLock").mockImplementation(async (...args) => {
+      entered.release();
+      await resume.ready;
+      return execute(...args);
+    });
+    const pending = addon.ready({ db, parentOrigin });
+    await entered.ready;
+    expect(await addon.ready()).toBe(first);
+    const latest = await addon.ready({ parentOrigin, publicOrigin: "https://latest.example" });
+    resume.release();
+    await (await pending).shutdown();
+    expect(await addon.ready()).toBe(latest);
+    const stop = latest.jobs.shutdown();
+    expect(latest.shutdown()).toBe(stop);
+    const request = (path: string) => addon.fetchHandler(new Request(base.baseUrl + path));
+    for (const path of ["/healthz", "/manifest"]) expect((await request(path)).status).toBe(503);
+    await stop;
+    await first.shutdown();
   });
 
   it("requires a parent for all signed lifecycle routes before any migration", async () => {

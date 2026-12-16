@@ -24,7 +24,6 @@ export class AddonInstance extends ClockifyAddon<AddonPlan["manifest"]> {
   declare readonly manifest: AddonPlan["manifest"];
   readonly stores: AddonStores;
   readonly jobs: JobService;
-  private draining?: Promise<void>;
   private readonly adapter: Parameters<typeof handleFetchRequest>[2];
 
   constructor(runtime: Services, jobs: JobService) {
@@ -35,7 +34,7 @@ export class AddonInstance extends ClockifyAddon<AddonPlan["manifest"]> {
     this.adapter = { maxBodyBytes: env.maxBodyBytes, onError };
     this.use(createClockifyRequestIdMiddleware({ trustIncoming: env.trustIncomingRequestId }));
     this.use(async (request, next) => {
-      if (this.draining) return { status: 503 };
+      if (!jobs.accepting) return { status: 503 };
       try {
         return await next(request);
       } catch (error) {
@@ -46,7 +45,7 @@ export class AddonInstance extends ClockifyAddon<AddonPlan["manifest"]> {
     });
     this.registerHealthEndpoint("/healthz", async () => {
       await stores.db?.run(sql("SELECT 1 FROM clockify_installations LIMIT 0"));
-      return !this.draining && jobs.accepting;
+      return jobs.accepting;
     });
     registerLifecycle(this, runtime);
     registerPages(this, runtime);
@@ -62,7 +61,7 @@ export class AddonInstance extends ClockifyAddon<AddonPlan["manifest"]> {
   };
 
   shutdown(): Promise<void> {
-    return (this.draining ??= this.jobs.shutdown());
+    return this.jobs.shutdown();
   }
 }
 

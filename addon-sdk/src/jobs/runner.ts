@@ -246,15 +246,15 @@ export function runnerWithLifecycle<T extends JobStateTableSpec>(
   async function start<R>(job: StartJob<T, R>): Promise<JobStart<R>> {
     const { subjectId, kind, expectedRevision, expectedGeneration, create } = job;
     const owner = crypto.randomUUID();
-    let target: { id: string; generation: string } | undefined;
-    async function cancel() {
-      if (!target) return;
-      const released = await store.leaseRelease(target, owner);
-      if (released.ok) await loadSubject(store, target.id, target.generation);
-    }
-    const reservation = local.reserve(subjectId, cancel);
+    let settle!: () => void;
+    const settled = new Promise<void>((resolve) => {
+      settle = resolve;
+    });
+    const stopping = { status: "refused", reason: "shutting-down" } as const;
+    const reservation = local.reserve(subjectId, () => settled);
     if (reservation !== "reserved") return { status: "refused", reason: reservation };
-    let phase: "reserved" | "leased" | "running" = "reserved";
+    let leased: { id: string; generation: string } | undefined;
+    let launched = false;
     try {
       if (!Object.hasOwn(store.states.kinds, kind))
         return { status: "refused", reason: "invalid-kind" };
@@ -275,19 +275,19 @@ export function runnerWithLifecycle<T extends JobStateTableSpec>(
           generation: crypto.randomUUID(),
           leaseMs: options.leaseMs ?? DEFAULT_JOB_LEASE_MS,
         };
-        target = fresh;
         run = await beginRun(store, fresh, kind, owner);
         if (!run) {
+          if (!local.accepting()) return stopping;
           const conflict = await creationFailure(db, subjectId, create.workspaceId, create.addonId);
           return {
             status: "refused",
             reason: conflict.reason === "subject-exists" ? "conflict" : conflict.reason,
           };
         }
-        phase = "leased";
+        leased = run.subject;
       } else {
         const subject = await loadSubject(store, subjectId, expectedGeneration);
-        if (!local.accepting()) return { status: "refused", reason: "shutting-down" };
+        if (!local.accepting()) return stopping;
         if (!subject)
           return {
             status: "refused",
@@ -301,27 +301,34 @@ export function runnerWithLifecycle<T extends JobStateTableSpec>(
           return { status: "refused", reason: "conflict" };
         if (!rule.from.includes(subject.state))
           return { status: "refused", reason: "invalid-state" };
-        target = subject;
         const lease = await store.leaseAcquire(subject, owner);
-        if (!lease.ok) return await refusedStart(subject, owner, "acquire");
-        phase = "leased";
-        if (!local.accepting()) return { status: "refused", reason: "shutting-down" };
+        if (!lease.ok)
+          return !local.accepting() ? stopping : await refusedStart(subject, owner, "acquire");
+        leased = subject;
+        if (!local.accepting()) return stopping;
         run = await beginRun(store, subject, kind, owner);
-        if (!run) return await refusedStart(subject, owner, "begin");
+        if (!run)
+          return !local.accepting() ? stopping : await refusedStart(subject, owner, "begin");
       }
       if (!local.accepting()) {
         await finishRun(store, run, interrupted);
-        return { status: "refused", reason: "shutting-down" };
+        return stopping;
       }
       const result = launch(job, run);
-      phase = "running";
+      launched = true;
       return result;
     } catch (error) {
       if (isOpenConflict(error)) return { status: "refused", reason: "open-subject-exists" };
       throw error;
     } finally {
-      if (phase === "leased" && target) await release(target, owner);
-      if (phase === "reserved") local.release(subjectId);
+      try {
+        if (!launched) {
+          if (leased) await release(leased, owner);
+          else local.release(subjectId);
+        }
+      } finally {
+        settle();
+      }
     }
   }
   async function executeOnce<R>(job: StartJob<T, R>): Promise<JobCompletion<R> | JobRefusal> {

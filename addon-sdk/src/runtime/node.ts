@@ -4,6 +4,7 @@ import { createClockifyRequestIdMiddleware } from "../clockify/clockify-observab
 import { createNodeHttpAddonServer } from "../adapters/node-http";
 import { AddonDefinitionError, type CompiledAddon, type AddonInstance } from "../define";
 import { errorReporter } from "../define/context";
+import { JobAdmissionTimeoutError } from "../jobs/lifecycle";
 import { DEFAULT_JOB_SHUTDOWN_WAIT_MS } from "../jobs/options";
 import { Addon, reportAddonError } from "../shared/addon";
 import type { AddonRequest } from "../shared/request";
@@ -108,23 +109,27 @@ export async function serve(
     const waitMs = instance
       ? (options.jobOptions?.shutdownWaitMs ?? DEFAULT_JOB_SHUTDOWN_WAIT_MS)
       : 0;
-    let closingDatabase: Promise<void> | undefined;
-    const closeOwned = () => (closingDatabase ??= Promise.resolve().then(() => owned?.close?.()));
-    const drained = Promise.all([closeServer(server), instance?.shutdown()])
-      .then(() => undefined)
-      .finally(closeOwned);
+    const http = closeServer(server);
+    const jobs = instance?.shutdown();
     let timer!: ReturnType<typeof setTimeout>;
     const deadline = new Promise<void>((resolve) => {
       timer = setTimeout(() => {
         server.closeAllConnections();
-        void closeOwned().catch((error) =>
-          reportAddonError(onError, error, { source: "node-http-adapter" }),
-        );
         resolve();
       }, waitMs);
     });
     try {
-      await Promise.race([drained, deadline]);
+      const [drain, listener] = await Promise.allSettled([jobs, Promise.race([http, deadline])]);
+      const closeOwned = () => owned?.close?.();
+      if (drain.status === "rejected" && drain.reason instanceof JobAdmissionTimeoutError) {
+        void drain.reason.settled
+          .then(closeOwned)
+          .catch((error) => reportAddonError(onError, error, { source: "node-http-adapter" }));
+        throw drain.reason;
+      }
+      await Promise.race([closeOwned(), deadline]);
+      if (drain.status === "rejected") throw drain.reason;
+      if (listener.status === "rejected") throw listener.reason;
     } finally {
       clearTimeout(timer);
     }

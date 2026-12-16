@@ -229,7 +229,9 @@ export async function startRunners(
         const key = storedKind(name, kind);
         if (runner.lifecycle !== "accepting")
           return { status: "refused", subjectId, reason: "shutting-down" };
-        const existing = input.subjectId === undefined ? undefined : await lookup(subjectId);
+        const existing =
+          input.subjectId === undefined ? undefined : await local.trackLookup(lookup(subjectId));
+        if (!local.accepting()) return { status: "refused", subjectId, reason: "shutting-down" };
         if (
           existing === null ||
           (existing && existing.machine !== machine) ||

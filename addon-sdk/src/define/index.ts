@@ -97,7 +97,10 @@ export function defineAddon<
     return Promise.resolve().then(() => buildPlan(definition, options));
   }
   const instances = new WeakMap<RuntimeEnv, Promise<AddonInstance>>();
-  let current: RuntimeEnv = {};
+  let current: Promise<AddonInstance> | undefined;
+  let initial: Promise<AddonInstance> | undefined;
+  let requested = 0;
+  let selected = 0;
   function getInstance(env: RuntimeEnv) {
     let pending = instances.get(env);
     if (!pending) {
@@ -109,15 +112,32 @@ export function defineAddon<
     }
     return pending;
   }
-  function ready(env = current) {
-    current = env;
-    return getInstance(env);
+  function ready(env?: RuntimeEnv) {
+    const active = current ?? initial;
+    if (!env && active) return active;
+    const pending = getInstance(env ?? {});
+    const order = ++requested;
+    if (!current) initial = pending;
+    void pending.then(
+      () => {
+        if (order > selected) {
+          selected = order;
+          current = pending;
+          initial = undefined;
+        }
+      },
+      () => {
+        if (initial === pending) initial = undefined;
+      },
+    );
+    return pending;
   }
   function fetchHandler(request: Request): Promise<Response>;
   function fetchHandler(options?: RuntimeEnv): (request: Request) => Promise<Response>;
   function fetchHandler(input?: Request | RuntimeEnv) {
     if (input instanceof Request) return ready().then((app) => app.fetchHandler(input));
-    return async (request: Request) => (await getInstance(input ?? current)).fetchHandler(request);
+    return async (request: Request) =>
+      (await (input ? getInstance(input) : ready())).fetchHandler(request);
   }
   return Object.freeze({
     definition,

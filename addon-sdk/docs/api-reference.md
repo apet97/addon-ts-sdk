@@ -240,12 +240,16 @@ The fence checks the active installation, subject generation, running owner and 
 each external write. At expiry the owner loses the fence and cannot renew. Another worker can
 repair or acquire immediately. The check and the external write cannot commit atomically.
 
-Concurrent shutdown calls share a promise. The runner cancels pending admissions immediately.
-Only running jobs get time to finish. `shutdownWaitMs` (default 30 seconds) covers draining and
+`app.jobs.shutdown()` and `app.shutdown()` start the same drain and stop request dispatch.
+Concurrent calls share a promise. Cancellation immediately blocks pending jobs from starting
+their handlers. Shutdown waits for their database operations, interruptions and lease releases.
+Only running jobs get a grace period to finish. `shutdownWaitMs` (default 30 seconds) covers draining and
 finalization, including the HTTP listener on Node. The runner reserves up to the last third
 of the interval, capped at one second, to interrupt remaining work. At the deadline it stops
-renewals and Node closes active connections. A stalled database can leave an unconfirmed
-receipt. After lease expiry, the next startup or read repairs it. Check persisted rows before
+renewals and Node closes active connections. If an admission is still pending, shutdown rejects
+with `JobAdmissionTimeoutError`. Await the error's `settled` promise before closing caller-owned
+storage. Node defers closing its own database until those admissions settle.
+A stalled finalization of an already running job can leave an unconfirmed receipt. After lease expiry, the next startup or read repairs it. Check persisted rows before
 resuming an interrupted job.
 
 ## Core Runtime
