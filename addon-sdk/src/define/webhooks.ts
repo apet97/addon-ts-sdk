@@ -50,18 +50,14 @@ export async function reconcile(
         if (failure) report(failure.error);
         throw error;
       });
-    if (next === "again") {
-      if (failure) report(failure.error);
-      else if (result.status === 429 || (result.status ?? 200) >= 500)
-        report(new Error(`Reconciliation pass returned HTTP ${result.status}.`));
-      continue;
+    if (next === "idle") {
+      if (failure) throw failure.error;
+      return result;
     }
-    if (next === "lost") {
-      if (failure) report(failure.error);
-      return { status: 503 };
-    }
-    if (failure) throw failure.error;
-    return result;
+    if (failure) report(failure.error);
+    else if (result.status === 429 || (result.status ?? 200) >= 500)
+      report(new Error(`Reconciliation pass returned HTTP ${result.status}.`));
+    if (next === "lost") return { status: 503 };
   }
   return { status: 503 };
 }

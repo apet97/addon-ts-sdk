@@ -64,9 +64,14 @@ The manifest allows one sidebar and up to
 Each pass must read the latest entity state. The SDK uses the first payload for up to three passes.
 If work is still pending, it releases the lease and returns 503. A delivery that overlaps a live
 owner gets 202. In both modes, a SQL claim that returns at or after the running lease’s deadline
-throws `WebhookLeaseExpiredError`. The route returns 503 for redelivery. A reconciliation pass
-that finishes too late also returns 503. If the last pass fails while work is still pending, the
-SDK reports the failure to `onError` and returns 503.
+throws `WebhookLeaseExpiredError`. The route returns 503 for redelivery.
+
+SQL reconciliation uses the last confirmed deadline until the owner publishes a new one and
+clears the dirty flag in the same write. A delivery that receives 202 after that write marks
+the key dirty again, even if the owner is still waiting for the database reply. A lost lease
+returns 503. If a pass throws or returns 429 or 5xx, the SDK reports that failure to `onError`
+when it runs another pass or loses the lease.
+
 For reconciliation, choose either `coalesceKey` or `key`, or omit both to use the entity key.
 Use `once` with a stable `key` to retain successful completion for the configured interval.
 A `once` webhook rejects `coalesceKey`.

@@ -935,7 +935,7 @@ async function delayedAcquisition(r, { first, clock, dialect }) {
   }
 }
 
-async function retryPasses(r, { dialect, first, second }) {
+async function retryPasses(r, { dialect, first, second, clock }) {
   const { reconcile, MAX_RECONCILE_PASSES } = source("define/webhooks");
   const lease = { ...ids, owner: "A", leaseMs: 5, key: "trailing" };
   r.equal(
@@ -980,6 +980,40 @@ async function retryPasses(r, { dialect, first, second }) {
     );
     await first.reconcileLeases.finishReconcile(lease);
     r.count("retry schedules");
+  }
+  for (const outcome of ["again", "lost"]) {
+    for (const status of [429, 499, 500]) {
+      let passes = 0;
+      const reported = [];
+      const result = await reconcile(
+        first.reconcileLeases,
+        lease,
+        async () => {
+          if (++passes > 1) return { status: 204 };
+          if (outcome === "lost") clock.time += lease.leaseMs;
+          else
+            await second.reconcileLeases.startReconcile({
+              ...lease,
+              owner: "B",
+            });
+          return { status };
+        },
+        (error) => reported.push(error.message),
+      );
+      r.equal(
+        "a superseded or lost pass reports each retryable HTTP failure once",
+        [dialect, outcome, "HTTP " + status],
+        [result.status, passes, reported],
+        [
+          outcome === "lost" ? 503 : 204,
+          outcome === "lost" ? 1 : 2,
+          status === 499
+            ? []
+            : [`Reconciliation pass returned HTTP ${status}.`],
+        ],
+      );
+      r.count("HTTP reporting cases");
+    }
   }
   for (const store of [
     first.webhookLeases,

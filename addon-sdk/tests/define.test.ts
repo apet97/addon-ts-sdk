@@ -1466,6 +1466,30 @@ it("asks for a retry when a once-only duplicate waits past the incumbent deadlin
 });
 
 describe.each(["memory", "sqlite"] as const)("%s webhook delivery", (store) => {
+  it.each([429, 500])("reports HTTP %i once when the pass loses its lease", async (status) => {
+    let time = 0;
+    const { app, emulator, ids } = await emulate(defineAddon({ ...base, store }), {
+      db: store === "sqlite" ? sqlite() : undefined,
+      now: () => time,
+    });
+    await emulator.sendLifecycle("INSTALLED");
+    const lease = { ...ids, key: "expired", owner: "A", leaseMs: 10 };
+    const report = vi.fn();
+    const result = await reconcile(
+      app.stores.reconcileLeases,
+      lease,
+      async () => {
+        time = 10;
+        return { status };
+      },
+      report,
+    );
+    expect(result.status).toBe(503);
+    expect(report).toHaveBeenCalledExactlyOnceWith(
+      new Error(`Reconciliation pass returned HTTP ${status}.`),
+    );
+  });
+
   it("keeps a successful trailing pass, reports the first failure, and releases a busy key at the bound", async () => {
     const { app, emulator, ids } = await emulate(defineAddon({ ...base, store }), {
       db: store === "sqlite" ? sqlite() : undefined,
