@@ -32,6 +32,7 @@ import {
   CLOCKIFY_JOBS_NAMESPACE,
   STANDARD_JOB_STATES,
 } from "../src/jobs";
+import { jobLeases } from "../src/jobs/leases";
 import { migrate, sql, type SqlDatabase } from "../src/stores/sql";
 
 describe("job states", () => {
@@ -601,13 +602,17 @@ describe.each([
         pending.resolve();
         await resume.promise;
       };
+      const releaseStep =
+        stage === "receipt"
+          ? "SELECT subject_id, generation, token, confirmed_until"
+          : "DELETE FROM clockify_job_leases";
       let renewals = 0;
       const runner = createJobRunner(
         {
           ...db,
           async run(query) {
             if (query.sql.startsWith("UPDATE clockify_job_leases SET token")) renewals++;
-            if (query.sql.startsWith("DELETE FROM clockify_job_leases")) {
+            if (query.sql.startsWith(releaseStep)) {
               if (stage === "release") await stall();
               try {
                 return await db.run(query);
@@ -920,6 +925,36 @@ describe.each([
     },
   );
 
+  it("keeps the original deadline renewable when stopped after token rotation", async () => {
+    const peer = createJobStore(other, { now });
+    await peer.createSubject(input);
+    await peer.leaseAcquire(input.id, "A", 10);
+    const deadline = time + 10;
+    time += 9;
+    let accepting = true;
+    const slow = jobLeases(
+      {
+        ...db,
+        async run(query) {
+          const rows = await db.run(query);
+          if (query.sql.startsWith("UPDATE clockify_job_leases SET token")) accepting = false;
+          return rows;
+        },
+      },
+      now,
+      10,
+      () => accepting,
+    );
+    expect(await slow.leaseRenew(input.id, "A")).toEqual({ ok: false, reason: "lost-lease" });
+    const [row] = await other.run(
+      sql("SELECT expires_at, confirmed_until FROM clockify_job_leases"),
+    );
+    expect([Number(row.expires_at), Number(row.confirmed_until)]).toEqual([deadline, deadline]);
+    expect(await peer.leaseRenew(input.id, "A", 10)).toEqual({ ok: true });
+    time = deadline;
+    expect(await peer.leaseHolder(input.id)).toBe("A");
+  });
+
   it.each(["SELECT", "UPDATE"])(
     "refuses a shorter proposal that expires during the %s reply",
     async (stage) => {
@@ -938,7 +973,50 @@ describe.each([
         { now },
       );
       expect(await slow.leaseRenew(input.id, "A", 1)).toEqual({ ok: false, reason: "lost-lease" });
-      expect(await peer.leaseHolder(input.id)).toBe(stage === "SELECT" ? "A" : undefined);
+      expect(await peer.leaseHolder(input.id)).toBe("A");
+      expect(await peer.leaseRenew(input.id, "A", 10)).toEqual({ ok: true });
+    },
+  );
+
+  it("confirms a shorter renewal without shortening the existing lease", async () => {
+    const peer = createJobStore(other, { now });
+    await peer.createSubject(input);
+    await peer.leaseAcquire(input.id, "A", 10);
+    time++;
+    expect(await peer.leaseRenew(input.id, "A", 2)).toEqual({ ok: true });
+    time += 8;
+    expect(await peer.leaseHolder(input.id)).toBe("A");
+    time++;
+    expect(await peer.leaseHolder(input.id)).toBeUndefined();
+  });
+
+  it.each(["read", "delete"] as const)(
+    "preserves a same-owner reacquisition when release stalls at the %s",
+    async (stage) => {
+      const peer = createJobStore(other, { now });
+      const created = await peer.createSubject(input);
+      if (!created.ok) throw Error(created.reason);
+      const ref = stage === "read" ? created.subject : input.id;
+      await peer.leaseAcquire(ref, "A", 10);
+      time += 9;
+      const replace = async () => {
+        time++;
+        expect(await peer.leaseAcquire(ref, "A", 10)).toEqual({ ok: true });
+      };
+      const slow = createJobStore(
+        {
+          ...db,
+          async run(query) {
+            if (stage === "delete" && query.sql.startsWith("DELETE")) await replace();
+            const rows = await db.run(query);
+            if (stage === "read" && query.sql.startsWith("SELECT")) await replace();
+            return rows;
+          },
+        },
+        { now },
+      );
+      expect(await slow.leaseRelease(ref, "A")).toEqual({ ok: false, reason: "lost-lease" });
+      expect(await peer.leaseHolder(ref)).toBe("A");
     },
   );
 
@@ -950,7 +1028,7 @@ describe.each([
       {
         ...db,
         async run(query) {
-          if (query.sql.startsWith("UPDATE clockify_job_leases SET confirmed_until")) {
+          if (query.sql.startsWith("UPDATE clockify_job_leases SET expires_at")) {
             expect(await peer.leaseRelease(input.id, "A")).toEqual({ ok: true });
             expect(await peer.leaseAcquire(input.id, "A", 5)).toEqual({ ok: true });
           }
@@ -1075,7 +1153,7 @@ describe.each([
           ...db,
           async run(query) {
             const rows = await db.run(query);
-            if (query.sql.startsWith("UPDATE clockify_job_leases SET confirmed_until")) {
+            if (query.sql.startsWith("UPDATE clockify_job_leases SET expires_at")) {
               time += operation === "expire" ? 10 : 2;
               if (operation === "expire") {
                 expect(await peer.leaseAcquire(input.id, "B", 10)).toEqual({ ok: true });

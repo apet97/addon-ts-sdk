@@ -298,6 +298,51 @@ describe("Node runtime", { timeout: 20000 }, () => {
     },
   );
 
+  it.each([1, 2])("stops before user code when shutdown follows fence %i", async (target) => {
+    let fences = 0;
+    let stopAfterCheck = false;
+    const run = vi.fn();
+    const runtime = await serve(defineAddon({ ...definition, jobs: { task: job({ run }) } }), {
+      env: local,
+      listener: false,
+      jobOptions: {
+        autoRenew: false,
+        now() {
+          if (stopAfterCheck) {
+            stopAfterCheck = false;
+            queueMicrotask(() => void runtime.addon.jobs.shutdown());
+          }
+          return 1;
+        },
+      },
+    });
+    try {
+      const { jobs, stores } = runtime.addon;
+      const db = stores.db!;
+      const ids = { workspaceId: "W", addonId: "A" };
+      await stores.installations.save({ ...buildInstalledPayload(ids), installedAt: 1 });
+      const execute = db.run;
+      vi.spyOn(db, "run").mockImplementation(async (statement) => {
+        const rows = await execute(statement);
+        if (statement.sql.startsWith("SELECT l.owner, l.confirmed_until") && ++fences === target)
+          stopAfterCheck = true;
+        return rows;
+      });
+      const bind = vi.fn().mockResolvedValue({ clockify: {}, settings: {} });
+      const started = await jobs.forInstallation(ids, bind).start("task");
+      if (started.status !== "started") throw Error(started.reason);
+      expect(await started.completion).toMatchObject({
+        status: "interrupted",
+        reason: "shutting-down",
+      });
+      expect(fences).toBe(target);
+      expect(bind).toHaveBeenCalledTimes(target - 1);
+      expect(run).not.toHaveBeenCalled();
+    } finally {
+      await runtime.close();
+    }
+  });
+
   it.each(["shutdown", "takeover"])(
     "rechecks the job fence after binding stalls across %s",
     async (cause) => {

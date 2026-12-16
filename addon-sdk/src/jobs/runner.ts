@@ -159,6 +159,7 @@ export function runnerWithLifecycle<T extends JobStateTableSpec>(
     const fence = jobFence(store, run, local.accepting);
     try {
       await fence();
+      if (!local.accepting()) throw new JobFenceError("shutting-down");
       const result = await job.run({
         owner,
         receiptId,

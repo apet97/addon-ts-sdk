@@ -158,6 +158,45 @@ async function delayedRenewals(r, { dialect, first, second, clock }) {
   }
 }
 
+async function delayedReleases(r, { dialect, first, second, clock }) {
+  const peer = createJobStore(second.db, options(clock));
+  for (const stage of ["read", "delete"]) {
+    const ref = await create(peer, "release-" + stage);
+    await peer.leaseAcquire(ref, "A", 2);
+    clock.time++;
+    let replaced = false;
+    const reacquire = async () => {
+      clock.time++;
+      replaced = (await peer.leaseAcquire(ref, "A", 2)).ok;
+    };
+    const slow = createJobStore(
+      {
+        ...first.db,
+        async run(statement) {
+          if (stage === "delete" && statement.sql.startsWith("DELETE"))
+            await reacquire();
+          const rows = await first.db.run(statement);
+          if (stage === "read" && statement.sql.startsWith("SELECT"))
+            await reacquire();
+          return rows;
+        },
+      },
+      options(clock),
+    );
+    const released = await slow.leaseRelease(
+      stage === "read" ? ref : ref.id,
+      "A",
+    );
+    r.equal(
+      "a queued release cannot delete a new lease with the same owner",
+      [dialect, "release at 1", "stall " + stage, "reacquire at 2"],
+      [replaced, released.reason, await peer.leaseHolder(ref)],
+      [true, "lost-lease", "A"],
+    );
+    r.count("delayed releases");
+  }
+}
+
 async function renewalInterleavings(r, { dialect, first, second, clock }) {
   const { jobFence } = source("jobs/fence");
   const peer = createJobStore(second.db, { ...options(clock), leaseMs: 10 });
@@ -198,13 +237,7 @@ async function renewalInterleavings(r, { dialect, first, second, clock }) {
                   await fence().catch((error) => error.reason),
                   (await peer.leaseAcquire(id, owner, 8)).ok,
                 ],
-                [
-                  phase === "read" ? deadline : deadline + 9,
-                  deadline,
-                  undefined,
-                  "lost-lease",
-                  true,
-                ],
+                [deadline, deadline, undefined, "lost-lease", true],
               );
             }
             return result;
@@ -234,9 +267,7 @@ async function renewalInterleavings(r, { dialect, first, second, clock }) {
       async run(statement) {
         const result = await first.db.run(statement);
         if (
-          statement.sql.startsWith(
-            "UPDATE clockify_job_leases SET confirmed_until",
-          )
+          statement.sql.startsWith("UPDATE clockify_job_leases SET expires_at")
         ) {
           clock.time += 2;
           visible = await peer.leaseHolder(granted);
@@ -575,6 +606,7 @@ export async function run(r) {
       for (const check of [
         leaseSchedules,
         delayedRenewals,
+        delayedReleases,
         renewalInterleavings,
         generations,
         moveSchedules,
@@ -1305,6 +1337,14 @@ async function stoppedRenewals(r, { dialect, first, second, clock }) {
           statements,
           phase === "read" ? ["SELECT"] : ["SELECT", "UPDATE"],
         );
+        const holder = await peer.leaseHolder(ref);
+        const renewed = await peer.leaseRenew(ref, "A", 2);
+        r.equal(
+          "a stopped renewal leaves the incumbent renewable until its original deadline",
+          [dialect, "stop after " + phase, "elapsed " + elapsed, "retry"],
+          [holder, renewed.ok],
+          elapsed === 0 ? ["A", true] : [undefined, false],
+        );
         r.count("stopped renewals");
       } finally {
         stop();
@@ -1319,6 +1359,10 @@ async function blockedShutdown(r, { dialect, first, second, clock }) {
       stalled = deferred(),
       resume = deferred(),
       released = deferred();
+    const releaseStep =
+      stage === "receipt"
+        ? "SELECT subject_id, generation, token, confirmed_until"
+        : "DELETE FROM clockify_job_leases";
     let ticks = 0;
     const runner = createJobRunner(
       {
@@ -1344,7 +1388,7 @@ async function blockedShutdown(r, { dialect, first, second, clock }) {
             if (rows.length) renewed.resolve();
             return rows;
           }
-          if (statement.sql.startsWith("DELETE FROM clockify_job_leases")) {
+          if (statement.sql.startsWith(releaseStep)) {
             if (stage === "release") {
               stalled.resolve();
               await resume.promise;

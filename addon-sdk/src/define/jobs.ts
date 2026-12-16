@@ -2,6 +2,7 @@ import {
   type JobConcurrency,
   type SubjectRef,
   type JobStore,
+  JobFenceError,
   migrateJobs,
   type JobContext,
   type JobRunner,
@@ -276,6 +277,7 @@ export async function startRunners(
             const visible = publicJobContext(context, machine, subjectId, scoped);
             const bound = await bind(machine.spec, context.writeFence);
             await context.fence();
+            if (!local.accepting()) throw new JobFenceError("shutting-down");
             return run({
               ...visible,
               ...bound,

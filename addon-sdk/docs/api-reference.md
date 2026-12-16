@@ -313,11 +313,13 @@ settlement wait and a complete follow-up search, for example with the peer's
 
 The fence checks the active installation, subject generation, running owner and live lease before
 each external write. The conditional token rotation must return before both the original and
-proposed deadlines. Until then, peers and write fences use the earlier deadline. A late rotation
-returns `lost-lease` and can discard only its own token. A timely rotation lets the SDK publish
-the confirmed extension if the token still matches. Once published, the new deadline governs
-ownership, even if the publication reply is delayed. At expiry another worker can repair or
-acquire immediately. The check and the external write cannot commit atomically.
+proposed deadlines. Rotation leaves the original deadline in effect. If renewal stops there,
+the owner can retry while its lease remains live. A shorter proposal never shortens the
+original lease. A timely rotation lets the SDK publish the extension if the token still matches.
+Once published, the new deadline governs ownership, even if the publication reply is delayed.
+Release checks the token it read, so a delayed delete cannot remove a later acquisition by
+the same owner. At expiry another worker can repair or acquire immediately. The check and the
+external write cannot commit atomically.
 
 `app.jobs.shutdown()` and `app.shutdown()` start the same drain and stop request dispatch.
 Concurrent calls share a promise. Cancellation immediately blocks pending jobs from starting
