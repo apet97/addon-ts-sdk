@@ -1,11 +1,14 @@
 import { execFileSync } from "node:child_process";
 import {
   cpSync,
+  existsSync,
   globSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  realpathSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { createRequire } from "node:module";
@@ -38,6 +41,7 @@ function packTarball(workspace) {
 
 function prepareConsumer(workspace, name, type, tarball) {
   const dir = join(workspace, name);
+  mkdirSync(dir);
   writeFileSync(
     join(dir, "package.json"),
     JSON.stringify({ private: true, type, dependencies: {} }, null, 2),
@@ -47,6 +51,10 @@ function prepareConsumer(workspace, name, type, tarball) {
     cwd: dir,
     stdio: "inherit",
   });
+  for (const peer of ["@apet97/clockify115-sdk", "pg"]) {
+    if (existsSync(join(dir, "node_modules", peer)))
+      throw new Error(`Standalone install unexpectedly includes ${peer}`);
+  }
   const notices = readFileSync(
     join(dir, "node_modules", "@apet97", "clockify-addon-sdk", "THIRD_PARTY_NOTICES.md"),
     "utf8",
@@ -101,6 +109,43 @@ export async function verifyInstalledDocs(packageDir) {
   if (errors.length) throw new Error(errors.join("\n"));
 }
 
+function standaloneProbe(commonJs = false) {
+  const imports = Object.entries({
+    "stores/sql": "sql",
+    "stores/sqlite": "createSqliteDatabase",
+    "stores/postgres": "createPostgresDatabase",
+    "stores/d1": "createD1Database",
+    jobs: "migrateJobs, createJobRunner",
+    "ui/component": "renderComponentDocument",
+  }).map(([subpath, names]) => {
+    const specifier = JSON.stringify("@apet97/clockify-addon-sdk/" + subpath);
+    return commonJs
+      ? `const { ${names} } = require(${specifier});`
+      : `import { ${names} } from ${specifier};`;
+  });
+  return `${imports.join("\n")}
+async function exerciseSubpaths() {
+  const db = createSqliteDatabase(":memory:");
+  try {
+    await migrateJobs(db);
+    const runner = createJobRunner(db);
+    await runner.repairInterrupted();
+    await runner.shutdown();
+    const rows = await db.run(sql("SELECT ? AS value", [42]));
+    if (rows[0].value !== 42) throw new Error("SQLite query failed");
+  } finally {
+    db.close();
+  }
+  const unused = () => { throw new Error("Unexpected database access"); };
+  const postgres = createPostgresDatabase({ connect: unused });
+  const d1 = createD1Database({ prepare: unused, batch: unused });
+  if (postgres.dialect !== "postgres" || d1.dialect !== "d1") throw new Error("Wrong dialect");
+  const page = renderComponentDocument({ parentOrigin: "https://app.clockify.me", title: "Test" });
+  if (page.status !== 200) throw new Error("Component render failed");
+}
+`;
+}
+
 function runEsmConsumer(dir, jsExports) {
   const script = join(dir, "smoke.mjs");
   writeFileSync(
@@ -113,8 +158,10 @@ import { generateTestKeys } from "@apet97/clockify-addon-sdk/testing";
 import schema151 from "@apet97/clockify-addon-sdk/schemas/clockify-manifests/1.5.1.json" with { type: "json" };
 import schema15 from "@apet97/clockify-addon-sdk/schemas/clockify-manifests/1.5.json" with { type: "json" };
 import schemaProvenance from "@apet97/clockify-addon-sdk/schemas/clockify-manifests/provenance.json" with { type: "json" };
+${standaloneProbe()}
 
 for (const specifier of ${JSON.stringify(jsExports)}) await import(specifier);
+await exerciseSubpaths();
 assert.equal(ClockifyManifest.v1_5_1Builder().key("schema-probe").name("Schema probe").baseUrl("https://example.com").requireBasicPlan().build().schemaVersion, "1.5.1");
 assert.equal(schema151.version, "1.5.1");
 assert.equal(typeof ClockifyAddon, "function");
@@ -181,9 +228,11 @@ const testing = require("@apet97/clockify-addon-sdk/testing");
 const schema151 = require("@apet97/clockify-addon-sdk/schemas/clockify-manifests/1.5.1.json");
 const schema15 = require("@apet97/clockify-addon-sdk/schemas/clockify-manifests/1.5.json");
 const schemaProvenance = require("@apet97/clockify-addon-sdk/schemas/clockify-manifests/provenance.json");
+${standaloneProbe(true)}
 
 (async () => {
   for (const specifier of ${JSON.stringify(jsExports)}) require(specifier);
+  await exerciseSubpaths();
   assert.equal(sdk.ClockifyManifest.v1_5_1Builder().key("schema-probe").name("Schema probe").baseUrl("https://example.com").requireBasicPlan().build().schemaVersion, "1.5.1");
   assert.equal(schema151.version, "1.5.1");
   assert.equal(typeof sdk.ClockifyAddon, "function");
@@ -302,6 +351,7 @@ void schemaProvenance.supportedVersions;
 void fixedWebhookOptions;
 void lookupWebhookOptions;
 void ambiguousWebhookOptions;
+${standaloneProbe()}
 `,
     "utf8",
   );
@@ -348,6 +398,7 @@ void sdk.generated.v1_5.ClockifyManifestBuilder;
 void clockify.verifyClockifyLifecycleRequest;
 void adapters.createNodeHttpAddonServer;
 void testing.generateTestKeys;
+${standaloneProbe()}
 `,
     "utf8",
   );
@@ -355,6 +406,89 @@ void testing.generateTestKeys;
     cwd: dir,
     stdio: "inherit",
   });
+}
+
+function localPeer() {
+  const repo = dirname(packageRoot);
+  const candidates = [
+    join(packageRoot, "node_modules/@apet97/clockify115-sdk"),
+    join(repo, "node_modules/@apet97/clockify115-sdk"),
+    resolve(repo, "../clockify-ts-sdk/wrapper"),
+    resolve(repo, "../../.end-state/clockify-ts-sdk/wrapper"),
+    resolve(repo, "../../clockify-ts-sdk/wrapper"),
+    resolve(repo, "../../../clockify-ts-sdk/wrapper"),
+  ];
+  return candidates.find((dir) => existsSync(join(dir, "package.json")));
+}
+
+function runPeerConsumer(workspace, tarball, typesRoot, tscBin, peer) {
+  const dir = prepareConsumer(workspace, "peer-consumer", "module", tarball);
+  symlinkSync(realpathSync(peer), join(dir, "node_modules/@apet97/clockify115-sdk"), "junction");
+  const probe = `import assert from "node:assert/strict";
+import { ClockifySignatureParser } from "@apet97/clockify-addon-sdk/clockify";
+import { createClockifyBridgeClient } from "@apet97/clockify-addon-sdk/clockify115";
+import { defineAddon, component } from "@apet97/clockify-addon-sdk/define";
+import { serve } from "@apet97/clockify-addon-sdk/runtime/node";
+import { worker } from "@apet97/clockify-addon-sdk/runtime/worker";
+import { generateTestKeys, signTestToken } from "@apet97/clockify-addon-sdk/testing";
+
+async function smoke() {
+  const key = "peer-probe";
+  const publicOrigin = "https://addon.example";
+  const parentOrigin = "https://app.clockify.me";
+  const workspaceId = "a12345678901234567890123";
+  const keys = await generateTestKeys();
+  const componentToken = await signTestToken(keys.privateKey, key, {
+    workspaceId, addonId: "addon", user: "viewer",
+    backendUrl: "https://api.clockify.me/api", reportsUrl: "https://reports.api.clockify.me",
+  });
+  const bridge = await createClockifyBridgeClient({
+    parser: new ClockifySignatureParser(key, keys.publicKey),
+    tokenSource: { kind: "viewer", componentToken },
+    parentOrigin, scopes: ["WORKSPACE_READ"], allowedOperations: ["workspaces.get"],
+    fetch: async () => Response.json({ id: workspaceId }),
+  });
+  assert.equal((await bridge.workspace.workspaces.get()).id, workspaceId);
+  const addon = defineAddon({
+    key, name: "Peer probe", store: "memory",
+    components: { page: component.sidebar({
+      uses: ["workspaces.get"], handler: ctx => ctx.clockify.workspaces.get(),
+    }) },
+  });
+  const options = { publicOrigin, parentOrigin };
+  const node = await serve(addon, { ...options, listener: false, env: {} });
+  try {
+    assert.deepEqual(node.addon.manifest.scopes, ["WORKSPACE_READ"]);
+    const response = await worker(addon, options).fetch(new Request(publicOrigin + "/manifest"));
+    assert.equal(response.status, 200);
+    assert.deepEqual(await response.json(), JSON.parse(JSON.stringify(node.addon.manifest)));
+  } finally {
+    await node.close();
+  }
+}
+smoke().catch(error => { console.error(error); process.exitCode = 1; });
+`;
+  writeFileSync(
+    join(dir, "tsconfig.json"),
+    JSON.stringify({
+      compilerOptions: {
+        target: "ES2022",
+        module: "NodeNext",
+        moduleResolution: "NodeNext",
+        strict: true,
+        skipLibCheck: false,
+        typeRoots: [typesRoot],
+        types: ["node"],
+      },
+      include: ["smoke.mts", "smoke.cts"],
+    }),
+  );
+  for (const ext of ["mts", "cts"]) writeFileSync(join(dir, "smoke." + ext), probe);
+  for (const args of [[tscBin, "-p", "tsconfig.json"], ["smoke.mjs"], ["smoke.cjs"]])
+    run(process.execPath, args, { cwd: dir, stdio: "inherit" });
+  console.log(
+    "Peer-linked ESM and CommonJS consumers passed strict TypeScript and runtime checks.",
+  );
 }
 
 async function main() {
@@ -371,10 +505,6 @@ async function main() {
     cpSync(nodeTypesPackage, join(typesRoot, "node"), { recursive: true });
     cpSync(undiciTypesPackage, join(tempNodeModules, "undici-types"), { recursive: true });
     const tarball = packTarball(workspace);
-    mkdirSync(join(workspace, "esm-consumer"), { recursive: true });
-    mkdirSync(join(workspace, "cjs-consumer"), { recursive: true });
-    mkdirSync(join(workspace, "ts-consumer"), { recursive: true });
-    mkdirSync(join(workspace, "cts-consumer"), { recursive: true });
     const esmConsumer = prepareConsumer(workspace, "esm-consumer", "module", tarball);
     const packageDir = join(esmConsumer, "node_modules", "@apet97", "clockify-addon-sdk");
     await verifyInstalledDocs(packageDir);
@@ -391,6 +521,9 @@ async function main() {
       tscBin,
     );
     runEsmConsumer(esmConsumer, jsExports);
+    const peer = localPeer();
+    if (peer) runPeerConsumer(workspace, tarball, typesRoot, tscBin, peer);
+    else console.log("No local Clockify client found. Verified standalone consumers only.");
     console.log(
       "verify:package-consumer OK - packed tarball ships third-party notices, imports in ESM and CJS consumers, signs/verifies test tokens, and type-checks in ESM and CJS TypeScript consumers.",
     );

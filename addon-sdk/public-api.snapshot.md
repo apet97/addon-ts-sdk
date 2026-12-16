@@ -132,6 +132,7 @@ export * from "./clockify-models.js";
 export * from "./clockify-settings.js";
 export * from "./clockify-manifest-validation.js";
 export * from "./clockify-security.js";
+export * from "./clockify-observability.js";
 export * from "./clockify-public-origin.js";
 export * from "./clockify-installation-store.js";
 export * from "./clockify-webhook-idempotency.js";
@@ -801,6 +802,10 @@ import type { AddonResponse } from "../shared/response.js";
 export interface ClockifySecurityHeaderOptions {
     readonly frameAncestors?: readonly string[];
     readonly contentSecurityPolicy?: Readonly<Record<string, readonly string[]>>;
+    /** Exact WebSocket origins for connect-src. Use "none" to omit sockets. */
+    readonly socketPolicy?: "none" | readonly string[];
+    /** Exact HTTP origins for connect-src. The policy always includes 'self'. */
+    readonly connectPolicy?: readonly string[];
 }
 export declare function buildClockifySecurityHeaders(options?: ClockifySecurityHeaderOptions): Record<string, string>;
 export declare function createClockifyHtmlResponse(body: string, options?: ClockifySecurityHeaderOptions & {
@@ -814,6 +819,26 @@ export declare function createClockifyComponentHtmlResponse(html: string, option
     readonly status?: number;
 }): AddonResponse;
 export declare function escapeClockifyHtmlText(value: string): string;
+```
+
+### clockify/clockify-observability.d.ts
+
+```ts
+import type { AddonMiddleware } from "../shared/handler.js";
+import type { AddonRequest } from "../shared/request.js";
+export interface ClockifyRequestIdOptions {
+    /** Accept a single valid Request-Id from a trusted upstream proxy. */
+    readonly trustIncoming?: boolean;
+}
+/** Assign one request ID to the downstream request and its response. */
+export declare function createClockifyRequestIdMiddleware({ trustIncoming, }?: ClockifyRequestIdOptions): AddonMiddleware;
+export interface RedactedClockifyError extends Error {
+    readonly cause?: RedactedClockifyError;
+    readonly errors?: readonly RedactedClockifyError[];
+    readonly request?: Pick<AddonRequest, "method" | "path">;
+}
+/** Copy bounded error chains without provider text, headers, payloads, or original stacks. */
+export declare function redactClockifyError(error: unknown): RedactedClockifyError;
 ```
 
 ### clockify/clockify-public-origin.d.ts
@@ -4098,6 +4123,7 @@ export * from "./clockify-models.js";
 export * from "./clockify-settings.js";
 export * from "./clockify-manifest-validation.js";
 export * from "./clockify-security.js";
+export * from "./clockify-observability.js";
 export * from "./clockify-public-origin.js";
 export * from "./clockify-installation-store.js";
 export * from "./clockify-webhook-idempotency.js";
@@ -4767,6 +4793,10 @@ import type { AddonResponse } from "../shared/response.js";
 export interface ClockifySecurityHeaderOptions {
     readonly frameAncestors?: readonly string[];
     readonly contentSecurityPolicy?: Readonly<Record<string, readonly string[]>>;
+    /** Exact WebSocket origins for connect-src. Use "none" to omit sockets. */
+    readonly socketPolicy?: "none" | readonly string[];
+    /** Exact HTTP origins for connect-src. The policy always includes 'self'. */
+    readonly connectPolicy?: readonly string[];
 }
 export declare function buildClockifySecurityHeaders(options?: ClockifySecurityHeaderOptions): Record<string, string>;
 export declare function createClockifyHtmlResponse(body: string, options?: ClockifySecurityHeaderOptions & {
@@ -4780,6 +4810,26 @@ export declare function createClockifyComponentHtmlResponse(html: string, option
     readonly status?: number;
 }): AddonResponse;
 export declare function escapeClockifyHtmlText(value: string): string;
+```
+
+### clockify/clockify-observability.d.ts
+
+```ts
+import type { AddonMiddleware } from "../shared/handler.js";
+import type { AddonRequest } from "../shared/request.js";
+export interface ClockifyRequestIdOptions {
+    /** Accept a single valid Request-Id from a trusted upstream proxy. */
+    readonly trustIncoming?: boolean;
+}
+/** Assign one request ID to the downstream request and its response. */
+export declare function createClockifyRequestIdMiddleware({ trustIncoming, }?: ClockifyRequestIdOptions): AddonMiddleware;
+export interface RedactedClockifyError extends Error {
+    readonly cause?: RedactedClockifyError;
+    readonly errors?: readonly RedactedClockifyError[];
+    readonly request?: Pick<AddonRequest, "method" | "path">;
+}
+/** Copy bounded error chains without provider text, headers, payloads, or original stacks. */
+export declare function redactClockifyError(error: unknown): RedactedClockifyError;
 ```
 
 ### clockify/clockify-public-origin.d.ts
@@ -8281,4 +8331,2139 @@ export declare function signTestToken(privateKey: ClockifyPrivateKeyInput, addon
 }, options?: boolean | {
     readonly includeExpiration?: boolean;
 }): Promise<string>;
+```
+
+## clockify115
+
+### clockify115/index.d.ts
+
+```ts
+import type { AddonScopeOperationName } from "@apet97/clockify115-sdk/addon-scopes";
+import type { ClockifyClient } from "@apet97/clockify115-sdk/create-client" with {
+    "resolution-mode": "import"
+};
+import type { ClockifyInstallationContext } from "../clockify/clockify-installation-store.js";
+import { ClockifySignatureParser } from "../clockify/clockify-signature-parser.js";
+import { type ClockifyFailure } from "./failures.js";
+import { type BridgeGuardOptions, type ManifestScopeGuard, type ManifestScopeOptions } from "./guard.js";
+import { type ServiceOriginOptions, type ServiceOrigins } from "./origins.js";
+export { classifyClockifyFailure, type ClockifyFailure } from "./failures.js";
+export { BridgeGuardError, compileManifestScopeGuard, createBridgeGuard, type BridgeGuardOptions, type ManifestScopeGuard, type ManifestScopeOptions, } from "./guard.js";
+export { serviceOrigins, type ServiceOriginInput, type ServiceOriginOptions, type ServiceOrigins, } from "./origins.js";
+export type TokenSource = {
+    readonly kind: "installation";
+    readonly record: ClockifyInstallationContext;
+} | {
+    readonly kind: "viewer";
+    readonly componentToken: string;
+};
+type Workspace = ReturnType<ClockifyClient["workspace"]>;
+export type BridgeWorkspace<Name extends AddonScopeOperationName = AddonScopeOperationName> = Pick<Workspace, "workspaceId"> & {
+    readonly [Resource in keyof Workspace & string as Extract<Name, `${Resource}.${string}`> extends never ? never : Resource]: {
+        readonly [Method in keyof Workspace[Resource] & string as `${Resource}.${Method}` extends Name ? Method : never]: Workspace[Resource][Method];
+    };
+};
+export type ClockifyBridgeOptions<Name extends AddonScopeOperationName = AddonScopeOperationName> = ServiceOriginOptions & Pick<BridgeGuardOptions, "fetch" | "writeFence"> & {
+    readonly parser: ClockifySignatureParser;
+    readonly tokenSource: TokenSource;
+    readonly parentOrigin: string;
+    readonly expectedWorkspaceId?: string;
+    readonly expectedAddonId?: string;
+} & ((ManifestScopeOptions & {
+    readonly allowedOperations?: readonly Name[];
+    readonly scopeGuard?: never;
+}) | {
+    readonly scopeGuard: ManifestScopeGuard;
+    readonly scopes?: never;
+    readonly allowedOperations?: never;
+});
+export interface ClockifyBridgeClient<Name extends AddonScopeOperationName = AddonScopeOperationName> {
+    readonly client: ClockifyClient;
+    readonly workspace: BridgeWorkspace<Name>;
+    readonly origins: ServiceOrigins;
+    readonly workspaceId: string;
+    readonly addonId: string;
+    readonly userId: string;
+    readonly allowedOperations: readonly AddonScopeOperationName[];
+    /** Return the callback value on success or a sanitized failure on error. */
+    run<T>(fn: (workspace: BridgeWorkspace<Name>) => T | PromiseLike<T>): Promise<T | ClockifyFailure>;
+}
+/** Build a workspace client from a verified credential and a manifest or precompiled policy. */
+export declare function createClockifyBridgeClient<const Name extends AddonScopeOperationName = AddonScopeOperationName>(options: ClockifyBridgeOptions<Name>): Promise<ClockifyBridgeClient<Name>>;
+```
+
+### clockify115/failures.d.ts
+
+```ts
+import type { AddonTokenRestrictionError } from "@apet97/clockify115-sdk/errors";
+export type ClockifyFailure = {
+    readonly kind: "expired";
+} | {
+    readonly kind: "forbidden";
+} | {
+    readonly kind: "restricted";
+    readonly error: AddonTokenRestrictionError;
+} | {
+    readonly kind: "rate-limited";
+    readonly retryAfterMs?: number;
+} | {
+    readonly kind: "incomplete";
+} | {
+    readonly kind: "unavailable";
+};
+/** Classify failures without retaining the original message, response, or credentials. */
+export declare function classifyClockifyFailure(error: unknown): Promise<ClockifyFailure>;
+```
+
+### clockify115/guard.d.ts
+
+```ts
+import type { AddonScopeName, AddonScopeOperation, AddonScopeOperationName } from "@apet97/clockify115-sdk/addon-scopes";
+import type { ServiceOrigins } from "./origins.js";
+export declare class BridgeGuardError extends Error {
+    readonly name = "BridgeGuardError";
+}
+export interface ManifestScopeOptions {
+    readonly scopes: readonly AddonScopeName[];
+    /** Supply the peer's operation table for synchronous compilation. */
+    readonly operations?: readonly AddonScopeOperation[];
+    readonly allowedOperations?: readonly AddonScopeOperationName[];
+    /** Only explicitly named handler operations can opt in. */
+    readonly acceptUnverifiedOperations?: boolean | readonly AddonScopeOperationName[];
+}
+interface Route {
+    readonly operation: AddonScopeOperationName;
+    readonly write: boolean;
+}
+export interface ManifestScopeGuard {
+    readonly allowedOperations: readonly AddonScopeOperationName[];
+    allows(operation: string): boolean;
+    /** Match a service-relative path within the verified workspace. */
+    match(service: "regular" | "reports", method: string, path: string, workspaceId: string): Route;
+}
+/** Compile a reusable manifest and handler policy. Inject the operation table for a synchronous result. */
+export declare function compileManifestScopeGuard(options: ManifestScopeOptions & {
+    readonly operations: readonly AddonScopeOperation[];
+}): ManifestScopeGuard;
+export declare function compileManifestScopeGuard(options: ManifestScopeOptions & {
+    readonly operations?: undefined;
+}): Promise<ManifestScopeGuard>;
+export declare function compileManifestScopeGuard(options: ManifestScopeOptions): ManifestScopeGuard | Promise<ManifestScopeGuard>;
+export interface BridgeGuardOptions {
+    readonly workspaceId: string;
+    readonly origins: ServiceOrigins;
+    readonly scopeGuard: ManifestScopeGuard;
+    readonly fetch?: typeof fetch;
+    readonly writeFence?: () => Promise<void> | void;
+}
+/** Bind the compiled policy to one workspace. A refused request throws before dispatch. */
+export declare function createBridgeGuard({ workspaceId, origins: { api, reports }, scopeGuard, fetch: dispatch, writeFence, }: BridgeGuardOptions): typeof fetch;
+export {};
+```
+
+### clockify115/origins.d.ts
+
+```ts
+declare const REGIONS: readonly ["euc1", "use2", "euw2", "apse2"];
+export interface ServiceOriginOptions {
+    readonly developer?: boolean;
+    readonly developerWorkspaceId?: string;
+    /** Exact HTTP origin of a local emulator. Requires developer mode. */
+    readonly localEmulatorOrigin?: string;
+}
+export interface ServiceOriginInput extends ServiceOriginOptions {
+    readonly backendUrl: string;
+    readonly reportsUrl: string;
+    readonly ptoUrl?: string;
+    readonly parentOrigin: string;
+    readonly workspaceId: string;
+}
+interface Services {
+    readonly api: string;
+    readonly reports: string;
+    readonly pto?: string;
+    readonly parent: string;
+}
+export type ServiceOrigins = Services & ({
+    readonly kind: "global";
+} | {
+    readonly kind: "regional";
+    readonly region: (typeof REGIONS)[number];
+} | {
+    readonly kind: "developer";
+});
+/** Validate signed service URLs against the configured parent and deployment. */
+export declare function serviceOrigins(input: ServiceOriginInput, options?: ServiceOriginOptions): ServiceOrigins;
+export {};
+```
+
+## stores/sql
+
+### stores/sql.d.ts
+
+```ts
+export type SqlDialect = "sqlite" | "postgres" | "d1";
+export type SqlValue = string | number | null;
+export type SqlRow = Readonly<Record<string, SqlValue | bigint | boolean>>;
+export interface SqlStatement {
+    readonly sql: string;
+    readonly params: readonly SqlValue[];
+}
+export interface SqlMigration {
+    readonly version: number;
+    readonly description?: string;
+    readonly statements: readonly (string | SqlStatement)[];
+}
+export interface MigrateOptions {
+    readonly namespace: string;
+    readonly migrations: readonly SqlMigration[];
+    readonly now?: () => number;
+}
+export interface SqlDatabase {
+    readonly dialect: SqlDialect;
+    run(statement: SqlStatement): Promise<readonly SqlRow[]>;
+    atomic(statements: readonly SqlStatement[]): Promise<readonly (readonly SqlRow[])[]>;
+    withMigrationLock?(namespace: string, fn: (lockedDb: SqlDatabase) => Promise<void>): Promise<void>;
+    close?(): Promise<void> | void;
+}
+export declare const CLOCKIFY_SDK_NAMESPACE = "clockify-sdk";
+export declare const CLOCKIFY_JOBS_NAMESPACE = "clockify-sdk-jobs";
+export declare const CLOCKIFY_MIGRATIONS_TABLE_SQL = "CREATE TABLE IF NOT EXISTS clockify_migrations (\n  namespace TEXT NOT NULL,\n  version INTEGER NOT NULL,\n  applied_at BIGINT NOT NULL,\n  PRIMARY KEY (namespace, version)\n)";
+export declare const CLOCKIFY_INSTALLATIONS_TABLE_SQL = "CREATE TABLE IF NOT EXISTS clockify_installations (\n  workspace_id TEXT NOT NULL,\n  addon_id TEXT NOT NULL,\n  addon_user_id TEXT NOT NULL,\n  as_user TEXT NOT NULL,\n  api_url TEXT NOT NULL,\n  backend_url TEXT,\n  auth_token TEXT NOT NULL,\n  webhooks_json TEXT,\n  status TEXT NOT NULL DEFAULT 'ACTIVE' CHECK (status IN ('ACTIVE', 'INACTIVE')),\n  installed_at BIGINT NOT NULL,\n  updated_at BIGINT NOT NULL,\n  PRIMARY KEY (workspace_id, addon_id)\n)";
+export declare function sql(text: string, params?: readonly SqlValue[]): SqlStatement;
+export declare function sqlText(value: unknown, field: string): string;
+export declare function sqlOptionalText(value: unknown, field: string): string | undefined;
+export declare function sqlInt(value: unknown, field: string): number;
+export declare function sqlOptionalInt(value: unknown, field: string): number | undefined;
+export declare function translatePostgresPlaceholders(query: string): string;
+export declare function migrate(db: SqlDatabase, options: MigrateOptions): Promise<readonly number[]>;
+```
+
+## stores/sqlite
+
+### stores/sqlite.d.ts
+
+```ts
+import { type ClockifyStoreOptions, type ClockifyStores } from "./schema.js";
+import type { SqlDatabase } from "./sql.js";
+export * from "./schema.js";
+export type SqliteDatabaseOptions = string | {
+    readonly filename: string;
+};
+/** Open one SQLite connection. Close it after all store calls have settled. */
+export declare function createSqliteDatabase(filenameOrOptions: SqliteDatabaseOptions): SqlDatabase & {
+    close(): void;
+};
+export declare function createSqliteClockifyStores(filenameOrOptions: SqliteDatabaseOptions, options?: ClockifyStoreOptions): Promise<ClockifyStores & {
+    close(): void;
+}>;
+```
+
+### stores/schema.d.ts
+
+```ts
+import type { ClockifyInstallationContext, ClockifyInstallationStore } from "../clockify/clockify-installation-store.js";
+import { type ClockifyLifecycleStatus } from "../clockify/clockify-lifecycle.js";
+import type { ClockifyIdempotencyLeaseStore, ClockifyIdempotencyLeaseStoreOptions, ClockifyLeaseClaimState } from "../clockify/clockify-webhook-idempotency.js";
+import { type SqlDatabase, type SqlMigration } from "./sql.js";
+export { CLOCKIFY_SDK_NAMESPACE, migrate, sql } from "./sql.js";
+export type { SqlDatabase, SqlMigration, SqlRow, SqlStatement, SqlValue } from "./sql.js";
+/** Use trusted migration SQL for the column and constraint definitions. The key accepts a list of column names or a full PRIMARY KEY clause. */
+export declare function defineInstallationTable(options: {
+    name: string;
+    columnsSql: string;
+    primaryKeySql: string;
+    extraConstraintsSql?: string;
+}): string;
+export declare const CLOCKIFY_SDK_MIGRATIONS: readonly SqlMigration[];
+export interface ClockifyStoreOptions extends ClockifyIdempotencyLeaseStoreOptions {
+    readonly now?: () => number;
+}
+export interface SqlInstallationStore extends ClockifyInstallationStore {
+    getStatus(workspaceId: string, addonId: string): Promise<ClockifyLifecycleStatus | null>;
+    setStatus(workspaceId: string, addonId: string, status: ClockifyLifecycleStatus): Promise<boolean>;
+}
+type InstallationId = Pick<ClockifyInstallationContext, "workspaceId" | "addonId">;
+type SettingsValues = Readonly<Record<string, unknown>>;
+export type ClockifySettingsSaveResult = {
+    readonly ok: true;
+    readonly revision: number;
+} | {
+    readonly ok: false;
+    readonly reason: "missing-installation" | "revision-conflict";
+};
+export interface SqlWebhookLeaseStore extends ClockifyIdempotencyLeaseStore {
+    claimState(key: string, owner: string, leaseMs: number): Promise<ClockifyLeaseClaimState>;
+    size(): Promise<number>;
+}
+export interface ReconcileLeaseInput extends InstallationId {
+    readonly key: string;
+    readonly owner: string;
+    readonly leaseMs: number;
+}
+/**
+ * Connect stores to a database on which the SDK migrations have already run.
+ * Wrap `installations` with `wrapClockifyInstallationStoreWithEncryption` before saving credentials.
+ * Save settings with revision zero for the first write. Use the returned revision for each update.
+ * `maxCompletedEntries` limits the FIFO of standalone webhook completions.
+ * Bind once-only event keys with `reconcileLeases.once(workspaceId, addonId)`.
+ * For reconciliation, only the caller that receives `acquired` runs the work. A `dirty` caller
+ * can return immediately. The owner runs one more pass when `finishReconcile` returns `again`.
+ */
+export declare function createClockifyStores(db: SqlDatabase, options?: ClockifyStoreOptions): {
+    db: SqlDatabase;
+    installations: SqlInstallationStore;
+    settings: {
+        load(workspaceId: string, addonId: string): Promise<{
+            revision: number;
+            values: SettingsValues;
+        } | null>;
+        save({ workspaceId, addonId, expectedRevision, values, }: InstallationId & {
+            readonly expectedRevision: number;
+            readonly values: SettingsValues;
+        }): Promise<ClockifySettingsSaveResult>;
+    };
+    webhookLeases: SqlWebhookLeaseStore;
+    reconcileLeases: {
+        once: (workspaceId: string, addonId: string) => Omit<SqlWebhookLeaseStore, "size">;
+        startReconcile({ workspaceId, addonId, key, owner, leaseMs, }: ReconcileLeaseInput): Promise<"acquired" | "dirty" | "missing-installation">;
+        finishReconcile({ workspaceId, addonId, key, owner, leaseMs, }: ReconcileLeaseInput): Promise<"again" | "idle" | "lost">;
+        clearForInstallation(workspaceId: string, addonId: string): Promise<void>;
+    };
+};
+export type ClockifyStores = ReturnType<typeof createClockifyStores>;
+export declare function initializeClockifyStores(db: SqlDatabase, options?: ClockifyStoreOptions): Promise<ClockifyStores>;
+```
+
+### stores/sql.d.ts
+
+```ts
+export type SqlDialect = "sqlite" | "postgres" | "d1";
+export type SqlValue = string | number | null;
+export type SqlRow = Readonly<Record<string, SqlValue | bigint | boolean>>;
+export interface SqlStatement {
+    readonly sql: string;
+    readonly params: readonly SqlValue[];
+}
+export interface SqlMigration {
+    readonly version: number;
+    readonly description?: string;
+    readonly statements: readonly (string | SqlStatement)[];
+}
+export interface MigrateOptions {
+    readonly namespace: string;
+    readonly migrations: readonly SqlMigration[];
+    readonly now?: () => number;
+}
+export interface SqlDatabase {
+    readonly dialect: SqlDialect;
+    run(statement: SqlStatement): Promise<readonly SqlRow[]>;
+    atomic(statements: readonly SqlStatement[]): Promise<readonly (readonly SqlRow[])[]>;
+    withMigrationLock?(namespace: string, fn: (lockedDb: SqlDatabase) => Promise<void>): Promise<void>;
+    close?(): Promise<void> | void;
+}
+export declare const CLOCKIFY_SDK_NAMESPACE = "clockify-sdk";
+export declare const CLOCKIFY_JOBS_NAMESPACE = "clockify-sdk-jobs";
+export declare const CLOCKIFY_MIGRATIONS_TABLE_SQL = "CREATE TABLE IF NOT EXISTS clockify_migrations (\n  namespace TEXT NOT NULL,\n  version INTEGER NOT NULL,\n  applied_at BIGINT NOT NULL,\n  PRIMARY KEY (namespace, version)\n)";
+export declare const CLOCKIFY_INSTALLATIONS_TABLE_SQL = "CREATE TABLE IF NOT EXISTS clockify_installations (\n  workspace_id TEXT NOT NULL,\n  addon_id TEXT NOT NULL,\n  addon_user_id TEXT NOT NULL,\n  as_user TEXT NOT NULL,\n  api_url TEXT NOT NULL,\n  backend_url TEXT,\n  auth_token TEXT NOT NULL,\n  webhooks_json TEXT,\n  status TEXT NOT NULL DEFAULT 'ACTIVE' CHECK (status IN ('ACTIVE', 'INACTIVE')),\n  installed_at BIGINT NOT NULL,\n  updated_at BIGINT NOT NULL,\n  PRIMARY KEY (workspace_id, addon_id)\n)";
+export declare function sql(text: string, params?: readonly SqlValue[]): SqlStatement;
+export declare function sqlText(value: unknown, field: string): string;
+export declare function sqlOptionalText(value: unknown, field: string): string | undefined;
+export declare function sqlInt(value: unknown, field: string): number;
+export declare function sqlOptionalInt(value: unknown, field: string): number | undefined;
+export declare function translatePostgresPlaceholders(query: string): string;
+export declare function migrate(db: SqlDatabase, options: MigrateOptions): Promise<readonly number[]>;
+```
+
+## stores/postgres
+
+### stores/postgres.d.ts
+
+```ts
+import { type ClockifyStoreOptions, type ClockifyStores } from "./schema.js";
+import { type SqlDatabase, type SqlRow } from "./sql.js";
+export * from "./schema.js";
+export interface PgClientLike {
+    query(text: string, values?: unknown[]): Promise<{
+        rows: readonly SqlRow[];
+    }>;
+    release(discard?: boolean): void;
+}
+/** The application owns the pool and closes it after the last request. */
+export interface PgPoolLike {
+    connect(): Promise<PgClientLike>;
+}
+export interface PostgresDatabaseOptions {
+    readonly schema?: string;
+}
+export declare function createPostgresDatabase(pool: PgPoolLike, { schema }?: PostgresDatabaseOptions): SqlDatabase;
+export declare function createPostgresClockifyStores(pool: PgPoolLike, options?: ClockifyStoreOptions & PostgresDatabaseOptions): Promise<ClockifyStores>;
+```
+
+### stores/schema.d.ts
+
+```ts
+import type { ClockifyInstallationContext, ClockifyInstallationStore } from "../clockify/clockify-installation-store.js";
+import { type ClockifyLifecycleStatus } from "../clockify/clockify-lifecycle.js";
+import type { ClockifyIdempotencyLeaseStore, ClockifyIdempotencyLeaseStoreOptions, ClockifyLeaseClaimState } from "../clockify/clockify-webhook-idempotency.js";
+import { type SqlDatabase, type SqlMigration } from "./sql.js";
+export { CLOCKIFY_SDK_NAMESPACE, migrate, sql } from "./sql.js";
+export type { SqlDatabase, SqlMigration, SqlRow, SqlStatement, SqlValue } from "./sql.js";
+/** Use trusted migration SQL for the column and constraint definitions. The key accepts a list of column names or a full PRIMARY KEY clause. */
+export declare function defineInstallationTable(options: {
+    name: string;
+    columnsSql: string;
+    primaryKeySql: string;
+    extraConstraintsSql?: string;
+}): string;
+export declare const CLOCKIFY_SDK_MIGRATIONS: readonly SqlMigration[];
+export interface ClockifyStoreOptions extends ClockifyIdempotencyLeaseStoreOptions {
+    readonly now?: () => number;
+}
+export interface SqlInstallationStore extends ClockifyInstallationStore {
+    getStatus(workspaceId: string, addonId: string): Promise<ClockifyLifecycleStatus | null>;
+    setStatus(workspaceId: string, addonId: string, status: ClockifyLifecycleStatus): Promise<boolean>;
+}
+type InstallationId = Pick<ClockifyInstallationContext, "workspaceId" | "addonId">;
+type SettingsValues = Readonly<Record<string, unknown>>;
+export type ClockifySettingsSaveResult = {
+    readonly ok: true;
+    readonly revision: number;
+} | {
+    readonly ok: false;
+    readonly reason: "missing-installation" | "revision-conflict";
+};
+export interface SqlWebhookLeaseStore extends ClockifyIdempotencyLeaseStore {
+    claimState(key: string, owner: string, leaseMs: number): Promise<ClockifyLeaseClaimState>;
+    size(): Promise<number>;
+}
+export interface ReconcileLeaseInput extends InstallationId {
+    readonly key: string;
+    readonly owner: string;
+    readonly leaseMs: number;
+}
+/**
+ * Connect stores to a database on which the SDK migrations have already run.
+ * Wrap `installations` with `wrapClockifyInstallationStoreWithEncryption` before saving credentials.
+ * Save settings with revision zero for the first write. Use the returned revision for each update.
+ * `maxCompletedEntries` limits the FIFO of standalone webhook completions.
+ * Bind once-only event keys with `reconcileLeases.once(workspaceId, addonId)`.
+ * For reconciliation, only the caller that receives `acquired` runs the work. A `dirty` caller
+ * can return immediately. The owner runs one more pass when `finishReconcile` returns `again`.
+ */
+export declare function createClockifyStores(db: SqlDatabase, options?: ClockifyStoreOptions): {
+    db: SqlDatabase;
+    installations: SqlInstallationStore;
+    settings: {
+        load(workspaceId: string, addonId: string): Promise<{
+            revision: number;
+            values: SettingsValues;
+        } | null>;
+        save({ workspaceId, addonId, expectedRevision, values, }: InstallationId & {
+            readonly expectedRevision: number;
+            readonly values: SettingsValues;
+        }): Promise<ClockifySettingsSaveResult>;
+    };
+    webhookLeases: SqlWebhookLeaseStore;
+    reconcileLeases: {
+        once: (workspaceId: string, addonId: string) => Omit<SqlWebhookLeaseStore, "size">;
+        startReconcile({ workspaceId, addonId, key, owner, leaseMs, }: ReconcileLeaseInput): Promise<"acquired" | "dirty" | "missing-installation">;
+        finishReconcile({ workspaceId, addonId, key, owner, leaseMs, }: ReconcileLeaseInput): Promise<"again" | "idle" | "lost">;
+        clearForInstallation(workspaceId: string, addonId: string): Promise<void>;
+    };
+};
+export type ClockifyStores = ReturnType<typeof createClockifyStores>;
+export declare function initializeClockifyStores(db: SqlDatabase, options?: ClockifyStoreOptions): Promise<ClockifyStores>;
+```
+
+### stores/sql.d.ts
+
+```ts
+export type SqlDialect = "sqlite" | "postgres" | "d1";
+export type SqlValue = string | number | null;
+export type SqlRow = Readonly<Record<string, SqlValue | bigint | boolean>>;
+export interface SqlStatement {
+    readonly sql: string;
+    readonly params: readonly SqlValue[];
+}
+export interface SqlMigration {
+    readonly version: number;
+    readonly description?: string;
+    readonly statements: readonly (string | SqlStatement)[];
+}
+export interface MigrateOptions {
+    readonly namespace: string;
+    readonly migrations: readonly SqlMigration[];
+    readonly now?: () => number;
+}
+export interface SqlDatabase {
+    readonly dialect: SqlDialect;
+    run(statement: SqlStatement): Promise<readonly SqlRow[]>;
+    atomic(statements: readonly SqlStatement[]): Promise<readonly (readonly SqlRow[])[]>;
+    withMigrationLock?(namespace: string, fn: (lockedDb: SqlDatabase) => Promise<void>): Promise<void>;
+    close?(): Promise<void> | void;
+}
+export declare const CLOCKIFY_SDK_NAMESPACE = "clockify-sdk";
+export declare const CLOCKIFY_JOBS_NAMESPACE = "clockify-sdk-jobs";
+export declare const CLOCKIFY_MIGRATIONS_TABLE_SQL = "CREATE TABLE IF NOT EXISTS clockify_migrations (\n  namespace TEXT NOT NULL,\n  version INTEGER NOT NULL,\n  applied_at BIGINT NOT NULL,\n  PRIMARY KEY (namespace, version)\n)";
+export declare const CLOCKIFY_INSTALLATIONS_TABLE_SQL = "CREATE TABLE IF NOT EXISTS clockify_installations (\n  workspace_id TEXT NOT NULL,\n  addon_id TEXT NOT NULL,\n  addon_user_id TEXT NOT NULL,\n  as_user TEXT NOT NULL,\n  api_url TEXT NOT NULL,\n  backend_url TEXT,\n  auth_token TEXT NOT NULL,\n  webhooks_json TEXT,\n  status TEXT NOT NULL DEFAULT 'ACTIVE' CHECK (status IN ('ACTIVE', 'INACTIVE')),\n  installed_at BIGINT NOT NULL,\n  updated_at BIGINT NOT NULL,\n  PRIMARY KEY (workspace_id, addon_id)\n)";
+export declare function sql(text: string, params?: readonly SqlValue[]): SqlStatement;
+export declare function sqlText(value: unknown, field: string): string;
+export declare function sqlOptionalText(value: unknown, field: string): string | undefined;
+export declare function sqlInt(value: unknown, field: string): number;
+export declare function sqlOptionalInt(value: unknown, field: string): number | undefined;
+export declare function translatePostgresPlaceholders(query: string): string;
+export declare function migrate(db: SqlDatabase, options: MigrateOptions): Promise<readonly number[]>;
+```
+
+## stores/d1
+
+### stores/d1.d.ts
+
+```ts
+import { type ClockifyStoreOptions, type ClockifyStores } from "./schema.js";
+import { type SqlDatabase, type SqlRow, type SqlValue } from "./sql.js";
+export * from "./schema.js";
+export interface D1ResultLike {
+    readonly results?: readonly SqlRow[];
+}
+export interface D1PreparedStatementLike {
+    bind(...params: SqlValue[]): D1PreparedStatementLike;
+    all(): Promise<D1ResultLike>;
+}
+export interface D1DatabaseLike {
+    prepare(query: string): D1PreparedStatementLike;
+    batch(statements: D1PreparedStatementLike[]): Promise<readonly D1ResultLike[]>;
+}
+/**
+ * Version zero reserves a migration namespace for 30 seconds. Each migration batch
+ * renews its own reservation. A missing owner makes the required timestamp null,
+ * so D1 aborts the batch before it runs any migration statements.
+ */
+export declare function createD1Database(d1: D1DatabaseLike): SqlDatabase;
+export declare function createD1ClockifyStores(d1: D1DatabaseLike, options?: ClockifyStoreOptions): Promise<ClockifyStores>;
+```
+
+### stores/schema.d.ts
+
+```ts
+import type { ClockifyInstallationContext, ClockifyInstallationStore } from "../clockify/clockify-installation-store.js";
+import { type ClockifyLifecycleStatus } from "../clockify/clockify-lifecycle.js";
+import type { ClockifyIdempotencyLeaseStore, ClockifyIdempotencyLeaseStoreOptions, ClockifyLeaseClaimState } from "../clockify/clockify-webhook-idempotency.js";
+import { type SqlDatabase, type SqlMigration } from "./sql.js";
+export { CLOCKIFY_SDK_NAMESPACE, migrate, sql } from "./sql.js";
+export type { SqlDatabase, SqlMigration, SqlRow, SqlStatement, SqlValue } from "./sql.js";
+/** Use trusted migration SQL for the column and constraint definitions. The key accepts a list of column names or a full PRIMARY KEY clause. */
+export declare function defineInstallationTable(options: {
+    name: string;
+    columnsSql: string;
+    primaryKeySql: string;
+    extraConstraintsSql?: string;
+}): string;
+export declare const CLOCKIFY_SDK_MIGRATIONS: readonly SqlMigration[];
+export interface ClockifyStoreOptions extends ClockifyIdempotencyLeaseStoreOptions {
+    readonly now?: () => number;
+}
+export interface SqlInstallationStore extends ClockifyInstallationStore {
+    getStatus(workspaceId: string, addonId: string): Promise<ClockifyLifecycleStatus | null>;
+    setStatus(workspaceId: string, addonId: string, status: ClockifyLifecycleStatus): Promise<boolean>;
+}
+type InstallationId = Pick<ClockifyInstallationContext, "workspaceId" | "addonId">;
+type SettingsValues = Readonly<Record<string, unknown>>;
+export type ClockifySettingsSaveResult = {
+    readonly ok: true;
+    readonly revision: number;
+} | {
+    readonly ok: false;
+    readonly reason: "missing-installation" | "revision-conflict";
+};
+export interface SqlWebhookLeaseStore extends ClockifyIdempotencyLeaseStore {
+    claimState(key: string, owner: string, leaseMs: number): Promise<ClockifyLeaseClaimState>;
+    size(): Promise<number>;
+}
+export interface ReconcileLeaseInput extends InstallationId {
+    readonly key: string;
+    readonly owner: string;
+    readonly leaseMs: number;
+}
+/**
+ * Connect stores to a database on which the SDK migrations have already run.
+ * Wrap `installations` with `wrapClockifyInstallationStoreWithEncryption` before saving credentials.
+ * Save settings with revision zero for the first write. Use the returned revision for each update.
+ * `maxCompletedEntries` limits the FIFO of standalone webhook completions.
+ * Bind once-only event keys with `reconcileLeases.once(workspaceId, addonId)`.
+ * For reconciliation, only the caller that receives `acquired` runs the work. A `dirty` caller
+ * can return immediately. The owner runs one more pass when `finishReconcile` returns `again`.
+ */
+export declare function createClockifyStores(db: SqlDatabase, options?: ClockifyStoreOptions): {
+    db: SqlDatabase;
+    installations: SqlInstallationStore;
+    settings: {
+        load(workspaceId: string, addonId: string): Promise<{
+            revision: number;
+            values: SettingsValues;
+        } | null>;
+        save({ workspaceId, addonId, expectedRevision, values, }: InstallationId & {
+            readonly expectedRevision: number;
+            readonly values: SettingsValues;
+        }): Promise<ClockifySettingsSaveResult>;
+    };
+    webhookLeases: SqlWebhookLeaseStore;
+    reconcileLeases: {
+        once: (workspaceId: string, addonId: string) => Omit<SqlWebhookLeaseStore, "size">;
+        startReconcile({ workspaceId, addonId, key, owner, leaseMs, }: ReconcileLeaseInput): Promise<"acquired" | "dirty" | "missing-installation">;
+        finishReconcile({ workspaceId, addonId, key, owner, leaseMs, }: ReconcileLeaseInput): Promise<"again" | "idle" | "lost">;
+        clearForInstallation(workspaceId: string, addonId: string): Promise<void>;
+    };
+};
+export type ClockifyStores = ReturnType<typeof createClockifyStores>;
+export declare function initializeClockifyStores(db: SqlDatabase, options?: ClockifyStoreOptions): Promise<ClockifyStores>;
+```
+
+### stores/sql.d.ts
+
+```ts
+export type SqlDialect = "sqlite" | "postgres" | "d1";
+export type SqlValue = string | number | null;
+export type SqlRow = Readonly<Record<string, SqlValue | bigint | boolean>>;
+export interface SqlStatement {
+    readonly sql: string;
+    readonly params: readonly SqlValue[];
+}
+export interface SqlMigration {
+    readonly version: number;
+    readonly description?: string;
+    readonly statements: readonly (string | SqlStatement)[];
+}
+export interface MigrateOptions {
+    readonly namespace: string;
+    readonly migrations: readonly SqlMigration[];
+    readonly now?: () => number;
+}
+export interface SqlDatabase {
+    readonly dialect: SqlDialect;
+    run(statement: SqlStatement): Promise<readonly SqlRow[]>;
+    atomic(statements: readonly SqlStatement[]): Promise<readonly (readonly SqlRow[])[]>;
+    withMigrationLock?(namespace: string, fn: (lockedDb: SqlDatabase) => Promise<void>): Promise<void>;
+    close?(): Promise<void> | void;
+}
+export declare const CLOCKIFY_SDK_NAMESPACE = "clockify-sdk";
+export declare const CLOCKIFY_JOBS_NAMESPACE = "clockify-sdk-jobs";
+export declare const CLOCKIFY_MIGRATIONS_TABLE_SQL = "CREATE TABLE IF NOT EXISTS clockify_migrations (\n  namespace TEXT NOT NULL,\n  version INTEGER NOT NULL,\n  applied_at BIGINT NOT NULL,\n  PRIMARY KEY (namespace, version)\n)";
+export declare const CLOCKIFY_INSTALLATIONS_TABLE_SQL = "CREATE TABLE IF NOT EXISTS clockify_installations (\n  workspace_id TEXT NOT NULL,\n  addon_id TEXT NOT NULL,\n  addon_user_id TEXT NOT NULL,\n  as_user TEXT NOT NULL,\n  api_url TEXT NOT NULL,\n  backend_url TEXT,\n  auth_token TEXT NOT NULL,\n  webhooks_json TEXT,\n  status TEXT NOT NULL DEFAULT 'ACTIVE' CHECK (status IN ('ACTIVE', 'INACTIVE')),\n  installed_at BIGINT NOT NULL,\n  updated_at BIGINT NOT NULL,\n  PRIMARY KEY (workspace_id, addon_id)\n)";
+export declare function sql(text: string, params?: readonly SqlValue[]): SqlStatement;
+export declare function sqlText(value: unknown, field: string): string;
+export declare function sqlOptionalText(value: unknown, field: string): string | undefined;
+export declare function sqlInt(value: unknown, field: string): number;
+export declare function sqlOptionalInt(value: unknown, field: string): number | undefined;
+export declare function translatePostgresPlaceholders(query: string): string;
+export declare function migrate(db: SqlDatabase, options: MigrateOptions): Promise<readonly number[]>;
+```
+
+## jobs
+
+### jobs/index.d.ts
+
+```ts
+export { defineJobStates, STANDARD_JOB_STATES, type JobStateTableSpec } from "./states.js";
+export { CLOCKIFY_JOBS_NAMESPACE } from "../stores/sql.js";
+export { CLOCKIFY_JOB_MIGRATIONS, migrateJobs } from "./schema.js";
+export { createJobStore, type JobStore, type JobStoreOptions } from "./store.js";
+export type { JobMove } from "./moves.js";
+export type { JobSubject, NewSubject, SubjectResult } from "./subjects.js";
+export { DEFAULT_JOB_LEASE_MS, DEFAULT_JOB_RENEW_INTERVAL_MS, DEFAULT_JOB_SHUTDOWN_WAIT_MS, DEFAULT_MAX_CONCURRENT_JOBS, INTERRUPTED_JOB_MESSAGE, } from "./options.js";
+export type { JobLeases } from "./leases.js";
+export type { JobReceipt } from "./receipts.js";
+export { createJobRunner, type JobContext, type StartJob, type JobStart, type JobCompletion, type JobRefusal, type JobRunner, type JobRunnerOptions, } from "./runner.js";
+export { JobFenceError, type JobFence, type JobFenceReason } from "./fence.js";
+export type { JobRow, ProcessedRow } from "./ledger.js";
+export type { WriteOutcome, ReadbackOutcome, ProcessRow, RowResult } from "./outcomes.js";
+export type { JobLifecycle } from "./lifecycle.js";
+export { job, type JobSpec } from "./preset.js";
+```
+
+### jobs/states.d.ts
+
+```ts
+interface JobKindSpec<S extends string> {
+    readonly from: readonly S[];
+    readonly running: S;
+    readonly succeeded: S;
+    readonly failed: S;
+    readonly interrupted: S;
+    readonly busyStaleRepair?: boolean;
+}
+export interface JobStateTableSpec<S extends string = string, K extends string = string> {
+    readonly states: readonly S[];
+    readonly initial: S;
+    readonly open: readonly S[];
+    readonly oneOpenPerWorkspace?: boolean | readonly K[];
+    readonly moves: Readonly<Record<S, readonly S[]>>;
+    readonly kinds: Readonly<Record<K, JobKindSpec<S>>>;
+}
+export type State<T extends JobStateTableSpec> = T["states"][number];
+export type Kind<T extends JobStateTableSpec> = keyof T["kinds"] & string;
+/** Checks each move and takes a fixed copy of the declaration. */
+export declare function defineJobStates<const T extends JobStateTableSpec>(spec: T): T;
+export declare const STANDARD_JOB_STATES: {
+    readonly states: readonly ["idle", "running", "succeeded", "failed", "interrupted"];
+    readonly initial: "idle";
+    readonly open: readonly ["idle", "running"];
+    readonly moves: {
+        readonly idle: readonly ["running"];
+        readonly running: readonly ["succeeded", "failed", "interrupted"];
+        readonly succeeded: readonly ["running"];
+        readonly failed: readonly ["running"];
+        readonly interrupted: readonly ["running"];
+    };
+    readonly kinds: {
+        readonly run: {
+            readonly from: readonly ["idle", "succeeded", "failed", "interrupted"];
+            readonly running: "running";
+            readonly succeeded: "succeeded";
+            readonly failed: "failed";
+            readonly interrupted: "interrupted";
+        };
+    };
+};
+export {};
+```
+
+### stores/sql.d.ts
+
+```ts
+export type SqlDialect = "sqlite" | "postgres" | "d1";
+export type SqlValue = string | number | null;
+export type SqlRow = Readonly<Record<string, SqlValue | bigint | boolean>>;
+export interface SqlStatement {
+    readonly sql: string;
+    readonly params: readonly SqlValue[];
+}
+export interface SqlMigration {
+    readonly version: number;
+    readonly description?: string;
+    readonly statements: readonly (string | SqlStatement)[];
+}
+export interface MigrateOptions {
+    readonly namespace: string;
+    readonly migrations: readonly SqlMigration[];
+    readonly now?: () => number;
+}
+export interface SqlDatabase {
+    readonly dialect: SqlDialect;
+    run(statement: SqlStatement): Promise<readonly SqlRow[]>;
+    atomic(statements: readonly SqlStatement[]): Promise<readonly (readonly SqlRow[])[]>;
+    withMigrationLock?(namespace: string, fn: (lockedDb: SqlDatabase) => Promise<void>): Promise<void>;
+    close?(): Promise<void> | void;
+}
+export declare const CLOCKIFY_SDK_NAMESPACE = "clockify-sdk";
+export declare const CLOCKIFY_JOBS_NAMESPACE = "clockify-sdk-jobs";
+export declare const CLOCKIFY_MIGRATIONS_TABLE_SQL = "CREATE TABLE IF NOT EXISTS clockify_migrations (\n  namespace TEXT NOT NULL,\n  version INTEGER NOT NULL,\n  applied_at BIGINT NOT NULL,\n  PRIMARY KEY (namespace, version)\n)";
+export declare const CLOCKIFY_INSTALLATIONS_TABLE_SQL = "CREATE TABLE IF NOT EXISTS clockify_installations (\n  workspace_id TEXT NOT NULL,\n  addon_id TEXT NOT NULL,\n  addon_user_id TEXT NOT NULL,\n  as_user TEXT NOT NULL,\n  api_url TEXT NOT NULL,\n  backend_url TEXT,\n  auth_token TEXT NOT NULL,\n  webhooks_json TEXT,\n  status TEXT NOT NULL DEFAULT 'ACTIVE' CHECK (status IN ('ACTIVE', 'INACTIVE')),\n  installed_at BIGINT NOT NULL,\n  updated_at BIGINT NOT NULL,\n  PRIMARY KEY (workspace_id, addon_id)\n)";
+export declare function sql(text: string, params?: readonly SqlValue[]): SqlStatement;
+export declare function sqlText(value: unknown, field: string): string;
+export declare function sqlOptionalText(value: unknown, field: string): string | undefined;
+export declare function sqlInt(value: unknown, field: string): number;
+export declare function sqlOptionalInt(value: unknown, field: string): number | undefined;
+export declare function translatePostgresPlaceholders(query: string): string;
+export declare function migrate(db: SqlDatabase, options: MigrateOptions): Promise<readonly number[]>;
+```
+
+### jobs/schema.d.ts
+
+```ts
+import { type SqlDatabase, type SqlMigration } from "../stores/sql.js";
+export declare const CLOCKIFY_JOB_MIGRATIONS: readonly SqlMigration[];
+export declare function migrateJobs(db: SqlDatabase, options?: {
+    now?: () => number;
+}): Promise<readonly number[]>;
+```
+
+### jobs/store.d.ts
+
+```ts
+import { type JobRow } from "./ledger.js";
+import { type JobReceipt } from "./receipts.js";
+import { type JobLeases } from "./leases.js";
+import type { SqlDatabase } from "../stores/sql.js";
+import { STANDARD_JOB_STATES, type JobStateTableSpec } from "./states.js";
+import { type JobMove } from "./moves.js";
+import { type NewSubject, type JobSubject, type Storage, type SubjectResult } from "./subjects.js";
+export interface JobStoreOptions<T extends JobStateTableSpec = typeof STANDARD_JOB_STATES> {
+    readonly states?: T;
+    readonly leaseMs?: number;
+    readonly interruptedJobMessage?: string;
+    readonly now?: () => number;
+}
+export interface JobStore<T extends JobStateTableSpec = typeof STANDARD_JOB_STATES> extends Storage<T>, JobLeases {
+    createSubject(input: NewSubject<T>): Promise<SubjectResult<T>>;
+    moveSubject(move: JobMove<T>): Promise<SubjectResult<T>>;
+    getSubject(subjectId: string): Promise<JobSubject<T> | undefined>;
+    getRow(subjectId: string, rowKey: string): Promise<JobRow | undefined>;
+    getReceipt(id: string): Promise<JobReceipt | undefined>;
+    /** Returns the number of receipts interrupted by this sweep. */
+    repairInterrupted(): Promise<number>;
+}
+/** Apply migrateJobs once before the first store operation. */
+export declare function createJobStore<const T extends JobStateTableSpec = typeof STANDARD_JOB_STATES>(db: SqlDatabase, options?: JobStoreOptions<T>): JobStore<T>;
+```
+
+### jobs/moves.d.ts
+
+```ts
+import type { JobStateTableSpec, State } from "./states.js";
+import { type Storage, type SubjectResult } from "./subjects.js";
+/** A move away from the running state interrupts the matching job. */
+export type JobMove<T extends JobStateTableSpec> = {
+    readonly subjectId: string;
+    readonly expectedRevision: number;
+    readonly expectedOwner?: string;
+    readonly data?: unknown;
+} & {
+    [From in State<T>]: {
+        readonly from: From;
+        readonly to: T["moves"][From][number];
+    };
+}[State<T>];
+export declare function moveSubject<T extends JobStateTableSpec>(store: Storage<T>, move: JobMove<T>): Promise<SubjectResult<T>>;
+```
+
+### jobs/subjects.d.ts
+
+```ts
+import { type SqlDatabase, type SqlStatement, type SqlRow } from "../stores/sql.js";
+import type { JobStateTableSpec, Kind, State } from "./states.js";
+export interface Storage<T extends JobStateTableSpec = JobStateTableSpec> {
+    readonly db: SqlDatabase;
+    readonly now: () => number;
+    readonly states: T;
+    readonly interruptedJobMessage: string;
+}
+export interface NewSubject<T extends JobStateTableSpec> {
+    readonly id?: string;
+    readonly workspaceId: string;
+    readonly addonId: string;
+    readonly kind: Kind<T>;
+    readonly data?: unknown;
+}
+export type JobSubject<T extends JobStateTableSpec = JobStateTableSpec> = {
+    readonly id: string;
+    readonly workspaceId: string;
+    readonly addonId: string;
+    readonly kind: Kind<T>;
+    readonly state: State<T>;
+    readonly revision: number;
+    readonly data: unknown;
+    readonly createdAt: number;
+    readonly updatedAt: number;
+} & ({
+    readonly status: "unowned";
+} | {
+    readonly status: "running";
+    readonly runningOwner: string;
+});
+export type SubjectResult<T extends JobStateTableSpec> = {
+    readonly ok: true;
+    readonly subject: JobSubject<T>;
+} | {
+    readonly ok: false;
+    readonly reason: "subject-exists" | "open-subject-exists" | "installation-removed" | "invalid-kind" | "invalid-transition" | "conflict";
+};
+export declare function openKey(table: JobStateTableSpec, input: {
+    workspaceId: string;
+    addonId: string;
+    kind: string;
+}, state: string): string | null;
+export declare function subjectFrom<T extends JobStateTableSpec>(row: SqlRow, table: T): JobSubject<T>;
+export declare function createSubject<T extends JobStateTableSpec>({ db, states, now }: Storage<T>, input: NewSubject<T>): Promise<SubjectResult<T>>;
+export declare function readSubject<T extends JobStateTableSpec>({ db, states }: Storage<T>, id: string): Promise<JobSubject<T> | undefined>;
+export declare function changeSubject<T extends JobStateTableSpec>(states: T, subject: JobSubject<T>, to: string, owner: string | null, time: number, guard: SqlStatement, data?: unknown): SqlStatement;
+export declare function isOpenConflict(error: unknown): boolean;
+```
+
+### jobs/options.d.ts
+
+```ts
+export declare const DEFAULT_JOB_LEASE_MS = 120000;
+export declare const DEFAULT_JOB_RENEW_INTERVAL_MS = 30000;
+export declare const DEFAULT_JOB_SHUTDOWN_WAIT_MS = 30000;
+export declare const DEFAULT_MAX_CONCURRENT_JOBS = 4;
+export declare const INTERRUPTED_JOB_MESSAGE = "The process running this job stopped.";
+export declare const MAX_TIMER_MS = 2147483647;
+export declare function bounded(value: number, name: string, min?: number, max?: number): number;
+```
+
+### jobs/leases.d.ts
+
+```ts
+import { type SqlDatabase, type SqlStatement } from "../stores/sql.js";
+type LeaseResult<R extends string> = {
+    readonly ok: true;
+} | {
+    readonly ok: false;
+    readonly reason: R;
+};
+export interface JobLeases {
+    leaseAcquire(subjectId: string, owner: string, leaseMs?: number): Promise<LeaseResult<"already-running">>;
+    leaseRenew(subjectId: string, owner: string, leaseMs?: number): Promise<LeaseResult<"lost-lease">>;
+    leaseRelease(subjectId: string, owner: string): Promise<LeaseResult<"lost-lease">>;
+    leaseHolder(subjectId: string): Promise<string | undefined>;
+}
+export declare function jobLeases(db: SqlDatabase, now: () => number, ttl: number): JobLeases;
+export declare function leaseGuard(db: SqlDatabase, id: string, owner: string, at: number | "owner-only"): SqlStatement;
+export {};
+```
+
+### jobs/receipts.d.ts
+
+```ts
+import { type SqlDatabase } from "../stores/sql.js";
+import type { JobStateTableSpec, Kind } from "./states.js";
+import { type JobSubject, type Storage } from "./subjects.js";
+type Outcome<R> = {
+    readonly status: "succeeded";
+    readonly result: R;
+} | {
+    readonly status: "failed";
+    readonly error: string;
+} | {
+    readonly status: "interrupted";
+    readonly error: string;
+};
+export type JobReceipt = {
+    readonly id: string;
+    readonly subjectId: string;
+    readonly kind: string;
+    readonly owner: string;
+    readonly startedAt: number;
+} & ({
+    readonly status: "running";
+} | ({
+    readonly finishedAt: number;
+} & Outcome<unknown>));
+export declare function readReceipt(db: SqlDatabase, id: string): Promise<JobReceipt | undefined>;
+export interface JobRun<T extends JobStateTableSpec> {
+    readonly subject: JobSubject<T>;
+    readonly kind: Kind<T>;
+    readonly owner: string;
+    readonly receiptId: string;
+}
+export declare function beginRun<T extends JobStateTableSpec>({ db, states, now }: Storage<T>, subject: JobSubject<T>, kind: Kind<T>, owner: string): Promise<JobRun<T> | undefined>;
+export declare function interruption(store: Storage): {
+    readonly status: "interrupted";
+    readonly error: string;
+};
+export declare function finishRun<T extends JobStateTableSpec>(store: Storage<T>, run: JobRun<T>, outcome: {
+    status: "succeeded";
+    resultJson: string;
+} | {
+    status: "failed" | "interrupted";
+    error: string;
+}, holder?: string): Promise<boolean>;
+export {};
+```
+
+### jobs/runner.d.ts
+
+```ts
+import { type JobLifecycle } from "./lifecycle.js";
+import { type ProcessedRow } from "./ledger.js";
+import type { ProcessRow } from "./outcomes.js";
+import { type JobFence, type JobFenceReason } from "./fence.js";
+import { type SqlDatabase } from "../stores/sql.js";
+import type { JobStateTableSpec, Kind, STANDARD_JOB_STATES } from "./states.js";
+import { type JobStore, type JobStoreOptions } from "./store.js";
+export interface JobRunnerOptions<T extends JobStateTableSpec = typeof STANDARD_JOB_STATES> extends JobStoreOptions<T> {
+    readonly maxConcurrentJobs?: number;
+    readonly autoRenew?: boolean;
+    readonly renewIntervalMs?: number;
+    readonly shutdownWaitMs?: number;
+}
+interface Identity {
+    readonly owner: string;
+    readonly receiptId: string;
+}
+export interface JobContext<T extends JobStateTableSpec = typeof STANDARD_JOB_STATES> extends Identity {
+    /** Check ownership at this instant. The check and an external write cannot be atomic. */
+    readonly fence: JobFence;
+    /** Pass this hook to the Clockify bridge to check each transport write. */
+    readonly writeFence: () => Promise<void>;
+    /** Send at most once for each row key. Use the stored marker for read-back. */
+    processRow<V>(input: ProcessRow<V>): Promise<ProcessedRow>;
+    readonly db: SqlDatabase;
+    readonly store: JobStore<T>;
+}
+export interface StartJob<T extends JobStateTableSpec, R> {
+    readonly subjectId: string;
+    readonly kind: Kind<T>;
+    readonly expectedRevision?: number;
+    /** The receipt stores the result as JSON. Keep credentials out of the result. */
+    readonly run: (context: JobContext<T>) => R | Promise<R>;
+}
+export type JobRefusal = {
+    readonly status: "refused";
+    readonly reason: "shutting-down" | "already-running" | "too-many-jobs" | "invalid-kind" | "invalid-state" | "conflict" | "open-subject-exists" | "installation-removed" | "lost-lease";
+};
+type Unsuccessful = {
+    readonly status: "failed";
+    readonly error: string;
+} | {
+    readonly status: "interrupted";
+    readonly reason: JobFenceReason;
+    readonly error: string;
+};
+type Success<R> = {
+    readonly status: "succeeded";
+    readonly result: R;
+};
+export type JobCompletion<R> = Identity & (Success<R> | Unsuccessful);
+export type JobStart<R> = JobRefusal | (Identity & {
+    readonly status: "started";
+    readonly completion: Promise<JobCompletion<R>>;
+});
+export interface JobRunner<T extends JobStateTableSpec = typeof STANDARD_JOB_STATES> {
+    readonly store: JobStore<T>;
+    readonly lifecycle: JobLifecycle;
+    /** Wait for admission. The started result contains the completion promise. */
+    start<R>(job: StartJob<T, R>): Promise<JobStart<R>>;
+    /** Wait for the result in this invocation. D1 uses no renewal timer by default. */
+    executeOnce<R>(job: StartJob<T, R>): Promise<JobCompletion<R> | JobRefusal>;
+    repairInterrupted(): Promise<number>;
+    shutdown(): Promise<void>;
+}
+/** Share one runner across requests to enforce the local concurrency limit. */
+export declare function createJobRunner<const T extends JobStateTableSpec = typeof STANDARD_JOB_STATES>(db: SqlDatabase, options?: JobRunnerOptions<T>): JobRunner<T>;
+export {};
+```
+
+### jobs/fence.d.ts
+
+```ts
+import type { JobRun } from "./receipts.js";
+import type { JobStateTableSpec } from "./states.js";
+import { type Storage } from "./subjects.js";
+export type JobFenceReason = "shutting-down" | "lost-lease" | "installation-removed";
+export declare class JobFenceError extends Error {
+    readonly reason: JobFenceReason;
+    readonly name = "JobFenceError";
+    constructor(reason: JobFenceReason);
+}
+export type JobFence = () => Promise<{
+    readonly ok: true;
+}>;
+export declare function jobFence<T extends JobStateTableSpec>({ db, now }: Storage<T>, { subject, owner }: JobRun<T>, accepting: () => boolean): JobFence;
+```
+
+### jobs/ledger.d.ts
+
+```ts
+import { type SqlDatabase } from "../stores/sql.js";
+import { type JobFence } from "./fence.js";
+import { type ProcessRow, type RowResult } from "./outcomes.js";
+import type { JobRun } from "./receipts.js";
+import type { JobStateTableSpec } from "./states.js";
+import { type Storage } from "./subjects.js";
+interface RowIdentity {
+    readonly subjectId: string;
+    readonly rowKey: string;
+    readonly marker: string;
+    readonly owner: string | null;
+    readonly updatedAt: number;
+}
+export type JobRow = RowIdentity & (RowResult | {
+    readonly status: "pending";
+    readonly attempt: "unsent" | "sent";
+});
+export type ProcessedRow = RowIdentity & RowResult;
+export declare function readRow(db: SqlDatabase, subjectId: string, rowKey: string): Promise<JobRow | undefined>;
+export declare function rowProcessor<T extends JobStateTableSpec>({ db, now }: Storage<T>, { subject, owner }: JobRun<T>, fence: JobFence): <V>(input: ProcessRow<V>) => Promise<ProcessedRow>;
+export {};
+```
+
+### jobs/outcomes.d.ts
+
+```ts
+export type WriteOutcome<T = unknown> = {
+    readonly status: "created";
+    readonly value: T;
+} | {
+    readonly status: "created";
+    readonly targetId: string;
+} | {
+    readonly status: "refused";
+    readonly reason: string | {
+        readonly kind: string;
+    };
+} | {
+    readonly status: "possibly-committed";
+    readonly cause: string;
+};
+export type ReadbackOutcome<T = unknown> = {
+    readonly status: "found";
+    readonly value: T;
+} | {
+    readonly status: "absent";
+} | {
+    readonly status: "unreadable";
+    readonly reason: string;
+};
+type Awaitable<T> = T | Promise<T>;
+export interface ProcessRow<T = unknown> {
+    readonly rowKey: string;
+    readonly marker: string;
+    readonly send: (marker: string) => Awaitable<WriteOutcome<T>>;
+    /** Search for the stored marker. Return absent only after a complete search. */
+    readonly readBack?: (marker: string) => Awaitable<ReadbackOutcome<T> | WriteOutcome<T>>;
+    readonly extractId?: (value: T) => string | null | undefined;
+}
+export type RowResult = {
+    readonly status: "created";
+    readonly targetId: string;
+} | {
+    readonly status: "refused";
+    readonly reason: string;
+} | {
+    readonly status: "possibly-committed";
+    readonly reason: string;
+};
+export declare function rowResult<T>(answer: WriteOutcome<T> | ReadbackOutcome<T>, extractId: ProcessRow<T>["extractId"]): RowResult;
+export {};
+```
+
+### jobs/lifecycle.d.ts
+
+```ts
+import type { JobLeases } from "./leases.js";
+export type JobLifecycle = "accepting" | "draining" | "stopped";
+export declare function jobLifecycle(maxJobs: number, waitMs: number, cancelStart: (id: string, owner: string) => Promise<void>): {
+    readonly state: JobLifecycle;
+    accepting: () => boolean;
+    reserve: (id: string, owner: string) => "already-running" | "shutting-down" | "too-many-jobs" | "reserved";
+    release: (id: string) => void;
+    shutdown: () => Promise<void>;
+    running(id: string, interrupt: () => void, completion: Promise<unknown>): void;
+};
+export declare function renewLease(store: JobLeases, subjectId: string, owner: string, intervalMs: number): () => void;
+```
+
+### jobs/preset.d.ts
+
+```ts
+import type { JobContext } from "./runner.js";
+import { STANDARD_JOB_STATES } from "./states.js";
+type PresetStates = typeof STANDARD_JOB_STATES & {
+    readonly oneOpenPerWorkspace: boolean;
+};
+export interface JobSpec<R, Uses extends readonly string[] = readonly string[]> {
+    readonly id: string;
+    readonly concurrency?: "one-per-workspace" | "parallel";
+    readonly uses?: Uses;
+    readonly run: (context: JobContext<PresetStates>) => R | Promise<R>;
+}
+/** Pass the preset to createJobRunner and add the subjectId to start a run. */
+export declare function job<R, const Uses extends readonly string[] = readonly []>(spec: JobSpec<R, Uses>): Readonly<{
+    id: string;
+    concurrency: "one-per-workspace" | "parallel";
+    uses: readonly (Uses | readonly [])[number][];
+    states: PresetStates;
+    kind: "run";
+    run: (context: JobContext<PresetStates>) => R | Promise<R>;
+}>;
+export {};
+```
+
+## define
+
+### define/index.d.ts
+
+```ts
+import type { AddonScopeOperation } from "@apet97/clockify115-sdk/addon-scopes";
+import { type AddonPlan, type CompileOptions } from "./compile.js";
+import type { RuntimeEnv } from "./context.js";
+import { type AddonDefinition, type AuthorInput, type Definition } from "./definition.js";
+import { type AddonInstance } from "./instance.js";
+import type { Allowed, UnverifiedOperation } from "./policy.js";
+export { AddonDefinitionError } from "./common.js";
+export type { AddonPlan, CompileOptions } from "./compile.js";
+export type { RuntimeEnv } from "./context.js";
+export type { AddonDefinition, DeletedContext, LifecycleContext, Store } from "./definition.js";
+export { component, webhook, action, view, hostedSettings, type ComponentContext, type HandlerContext, type HandlerResult, type WebhookContext, } from "./handlers.js";
+export type { AddonInstance } from "./instance.js";
+export { job, type AddonJobContext, type AddonJobs, type StartOptions } from "./jobs.js";
+export type { Uses, UnverifiedOperation } from "./policy.js";
+export { managedSettings, checkbox, dropdown, dropdownMultiple, text, number, link, userDropdown, userDropdownMultiple, tab, group, header, type ManagedSettings, type SettingsValues, } from "./settings.js";
+export type { AddonStores } from "./storage.js";
+type SyncOptions = CompileOptions & {
+    readonly operations: readonly AddonScopeOperation[];
+};
+type LazyOptions = CompileOptions & {
+    readonly operations?: undefined;
+};
+export interface CompiledAddon {
+    readonly definition: Definition;
+    /** Supplying the operation catalog makes compilation synchronous. No database is opened. */
+    compile(options: SyncOptions): AddonPlan;
+    compile(options?: LazyOptions): Promise<AddonPlan>;
+    compile(options: CompileOptions): AddonPlan | Promise<AddonPlan>;
+    /** Create a fresh router and initialize storage, migrations and job recovery. */
+    instantiate(env?: RuntimeEnv): Promise<AddonInstance>;
+    /** Reuse startup for the same options object and select it for calls without options. */
+    ready(options?: RuntimeEnv): Promise<AddonInstance>;
+    /** Dispatch on the selected instance or bind a handler to an explicit environment. */
+    fetchHandler(request: Request): Promise<Response>;
+    fetchHandler(options?: RuntimeEnv): (request: Request) => Promise<Response>;
+}
+/**
+ * Compile one immutable definition for either runtime. Maps supply route IDs.
+ * Use a builder callback such as `components: component => ({ ... })` to infer managed
+ * settings in nested handlers. Lifecycle callbacks infer settings directly.
+ */
+export declare function defineAddon<const T extends AddonDefinition["settings"] = undefined, const A extends UnverifiedOperation = never, const I extends Allowed<NoInfer<A>> = never, const C extends Allowed<NoInfer<A>> = never, const M extends Allowed<NoInfer<A>> = never>(input: AuthorInput<T, A, I, C, M>): CompiledAddon;
+```
+
+### define/common.d.ts
+
+```ts
+export declare class AddonDefinitionError extends Error {
+    readonly name = "AddonDefinitionError";
+}
+export type Collection<T> = readonly T[] | Readonly<Record<string, T>>;
+export declare function entries<T extends {
+    readonly id?: string;
+}>(items: Collection<T> | undefined): [string, T][];
+export declare function snapshot<T>(value: T): T;
+export declare function slug(name: string): string;
+```
+
+### define/compile.d.ts
+
+```ts
+import type { AddonScopeOperation } from "@apet97/clockify115-sdk/addon-scopes";
+import type { WebhookEventName } from "@apet97/clockify115-sdk/webhook-events";
+import type { ClockifySettings, ClockifyWebhook } from "../clockify/generated/v1_6.js";
+import { type Definition } from "./definition.js";
+import { type Route, type Webhook } from "./handlers.js";
+import { type Policy, type Uses } from "./policy.js";
+import { type Values } from "./settings.js";
+export interface CompileOptions {
+    readonly publicOrigin?: string;
+    readonly baseUrl?: string;
+    readonly operations?: readonly AddonScopeOperation[];
+}
+type Page = Route<Uses, Values>;
+export interface BrowserRoute {
+    readonly method: "GET" | "POST";
+    readonly path: string;
+    readonly spec: Page;
+    readonly admin: boolean;
+    readonly subroute: boolean;
+}
+export interface Subscription extends ClockifyWebhook {
+    readonly spec: Webhook<WebhookEventName, Uses, Values>;
+}
+export declare function buildPlan(def: Definition, options: CompileOptions): {
+    manifest: import("../index.js").ClockifyManifest<import("../index.js").ClockifyManifestSchemaVersion>;
+    policy: Policy;
+    pages: BrowserRoute[];
+    subscriptions: Subscription[];
+    machines: import("./job-machines.js").Machine[];
+    managed: ClockifySettings | undefined;
+} | Promise<{
+    manifest: import("../index.js").ClockifyManifest<import("../index.js").ClockifyManifestSchemaVersion>;
+    policy: Policy;
+    pages: BrowserRoute[];
+    subscriptions: Subscription[];
+    machines: import("./job-machines.js").Machine[];
+    managed: ClockifySettings | undefined;
+}>;
+export type AddonPlan = Awaited<ReturnType<typeof buildPlan>>;
+export {};
+```
+
+### define/context.d.ts
+
+```ts
+import type { decodeWebhookPayload } from "@apet97/clockify115-sdk/webhook-codecs";
+import type { WebhookEventName } from "@apet97/clockify115-sdk/webhook-events";
+import type { BodyLimitOptions } from "../adapters/body-limit.js";
+import type { ClockifyPublicKeyInput } from "../clockify/clockify-crypto-key.js";
+import type { ClockifyLifecycleMatchedClaims } from "../clockify/clockify-lifecycle.js";
+import type { ClockifyAddonClaims, ClockifySignatureParser } from "../clockify/clockify-signature-parser.js";
+import { type ServiceOriginOptions } from "../clockify115/index.js";
+import type { AddonErrorReporter } from "../shared/addon.js";
+import type { AddonRequest } from "../shared/request.js";
+import type { AddonResponse } from "../shared/response.js";
+import type { AddonPlan, CompileOptions } from "./compile.js";
+import type { Definition } from "./definition.js";
+import type { HandlerContext, Result } from "./handlers.js";
+import type { JobOptionsOverride, JobService } from "./jobs.js";
+import type { OperationList, Uses } from "./policy.js";
+import type { AddonStores, StorageOptions } from "./storage.js";
+export interface RuntimeEnv extends StorageOptions, CompileOptions, BodyLimitOptions, ServiceOriginOptions {
+    /** Exact Clockify iframe parent. Required to verify the signed service origins. */
+    readonly parentOrigin?: string;
+    readonly parser?: ClockifySignatureParser;
+    readonly publicKey?: ClockifyPublicKeyInput;
+    readonly expectedWorkspaceId?: string;
+    readonly expectedAddonId?: string;
+    readonly fetch?: typeof fetch;
+    readonly decodeWebhookPayload?: typeof decodeWebhookPayload<WebhookEventName>;
+    readonly jobOptions?: JobOptionsOverride;
+    readonly webhookLeaseMs?: number;
+    readonly onError?: AddonErrorReporter;
+    readonly trustIncomingRequestId?: boolean;
+    /** Resolve a verified application session to a transient signed component token. */
+    readonly verifySession?: (request: AddonRequest) => string | undefined | Promise<string | undefined>;
+}
+export declare class InstallationRemoved extends Error {
+}
+export type WaitUntil = (task: Promise<unknown>) => void;
+export declare const continuation: unique symbol;
+type ContextRequest = AddonRequest & {
+    readonly [continuation]?: WaitUntil;
+};
+export declare function errorReporter(onError?: AddonErrorReporter): AddonErrorReporter;
+export declare function response(result: Result): Promise<AddonResponse>;
+export declare function services(definition: Definition, plan: AddonPlan, stores: AddonStores, jobs: JobService, env: RuntimeEnv): {
+    plan: {
+        manifest: import("../index.js").ClockifyManifest<import("../index.js").ClockifyManifestSchemaVersion>;
+        policy: import("./policy.js").Policy;
+        pages: import("./compile.js").BrowserRoute[];
+        subscriptions: import("./compile.js").Subscription[];
+        machines: import("./job-machines.js").Machine[];
+        managed: import("../clockify/generated/v1_6.js").ClockifySettings | undefined;
+    };
+    definition: Definition;
+    env: RuntimeEnv;
+    stores: AddonStores;
+    context: (request: ContextRequest, claims: ClockifyLifecycleMatchedClaims, handler: OperationList, viewer?: string) => Promise<HandlerContext<Uses>>;
+    verification: {
+        parser: ClockifySignatureParser;
+        expectedAddonId: string | undefined;
+        expectedWorkspaceId: string | undefined;
+    };
+    verifyOrigins: (claims: ClockifyAddonClaims) => import("../clockify115/index.js").ServiceOrigins | undefined;
+    publicOrigin: string;
+    onError: AddonErrorReporter;
+};
+export type Services = ReturnType<typeof services>;
+export {};
+```
+
+### define/definition.d.ts
+
+```ts
+import type { WebhookEventName } from "@apet97/clockify115-sdk/webhook-events";
+import type { ClockifySchemaVersion } from "../clockify/clockify-manifest.js";
+import type { ClockifyMinimalSubscriptionPlan } from "../clockify/generated/v1_6.js";
+import type { ClockifyDeletedLifecyclePayload, ClockifyInstalledLifecyclePayload, ClockifyLifecycleMatchedClaims, ClockifySettingsUpdatedLifecyclePayload, ClockifyStatusChangedLifecyclePayload } from "../clockify/clockify-lifecycle.js";
+import type { SqlDatabase, SqlDialect, SqlMigration } from "../stores/sql.js";
+import { type Collection } from "./common.js";
+import { action, component, view, webhook, type Component, type HandlerContext, type HostedSettings, type Result, type Route, type Webhook } from "./handlers.js";
+import type { job as preset } from "../jobs/index.js";
+import { job, type JobDefinition } from "./jobs.js";
+import type { Allowed, OperationList, PolicyInput, UnverifiedOperation, Uses } from "./policy.js";
+import type { ManagedSettings, SettingsValues, Values } from "./settings.js";
+export type Store = "memory" | SqlDialect;
+export declare function checkTarget(runtime?: "node" | "worker", store?: Store): void;
+export interface DeletedContext {
+    readonly workspaceId: string;
+    readonly addonId: string;
+    readonly claims: ClockifyLifecycleMatchedClaims;
+    readonly payload: ClockifyDeletedLifecyclePayload;
+    readonly db: SqlDatabase | undefined;
+}
+export type LifecycleContext<P, U extends Uses = never, S = Values> = HandlerContext<U, S> & {
+    readonly payload: P;
+};
+type Hook<P, U extends Uses, S> = ((ctx: LifecycleContext<P, U, S>) => Result) | (OperationList<U> & {
+    handler(ctx: LifecycleContext<P, U, S>): Result;
+});
+type Built<T, F> = T | ((builder: F) => T);
+type Settings<U extends Uses> = ManagedSettings | HostedSettings<U, Values>;
+type Routes<U extends Uses, S> = Collection<Route<U, S>>;
+interface Metadata extends PolicyInput {
+    readonly key: string;
+    readonly name: string;
+    readonly schemaVersion?: ClockifySchemaVersion;
+    readonly minimalSubscriptionPlan?: ClockifyMinimalSubscriptionPlan;
+    readonly description?: string;
+    readonly iconPath?: string;
+    readonly baseUrl?: string;
+    readonly store?: Store;
+    readonly runtime?: "node" | "worker";
+    readonly migrations?: readonly SqlMigration[];
+    onDeleted?(ctx: DeletedContext): Result;
+}
+export interface AddonDefinition<U extends Uses = Uses, S = Values, I extends U = U, C extends U = U, M extends U = U> extends Metadata {
+    readonly settings?: Settings<U>;
+    readonly components?: Built<Collection<Component<U, S>>, typeof component>;
+    readonly webhooks?: Built<Collection<Webhook<WebhookEventName, U, S, never>>, typeof webhook>;
+    readonly actions?: Built<Routes<U, S>, typeof action>;
+    readonly views?: Built<Routes<U, S>, typeof view>;
+    readonly jobs?: Built<Readonly<Record<string, JobDefinition<U, S> | ReturnType<typeof preset<unknown, readonly U[]>>>>, typeof job>;
+    readonly onInstalled?: Hook<ClockifyInstalledLifecyclePayload, I, S>;
+    readonly onStatusChanged?: Hook<ClockifyStatusChangedLifecyclePayload, C, S>;
+    readonly onSettingsUpdated?: Hook<ClockifySettingsUpdatedLifecyclePayload, M, S>;
+}
+export type AuthorInput<T extends Settings<Uses> | undefined, A extends UnverifiedOperation, I extends Allowed<A>, C extends Allowed<A>, M extends Allowed<A>> = AddonDefinition<Allowed<NoInfer<A>>, SettingsValues<NoInfer<T>>, I, C, M> & {
+    readonly settings?: T;
+    readonly acceptUnverifiedOperations?: readonly A[];
+};
+export type Definition = {
+    [K in keyof AddonDefinition]: K extends "jobs" ? Readonly<Record<string, JobDefinition<Uses, Values>>> : K extends "webhooks" ? Collection<Webhook<WebhookEventName, Uses, Values>> : K extends "components" | "actions" | "views" ? Exclude<AddonDefinition[K], (...args: never[]) => unknown> : AddonDefinition[K];
+};
+export declare function resolveDefinition(input: AddonDefinition): Definition;
+export {};
+```
+
+### define/handlers.d.ts
+
+```ts
+import type { WebhookEventName, WebhookEventOf } from "@apet97/clockify115-sdk/webhook-events";
+import type { ClockifyComponent } from "../clockify/generated/v1_6.js";
+import type { ClockifyLifecycleMatchedClaims } from "../clockify/clockify-lifecycle.js";
+import type { BridgeWorkspace } from "../clockify115/index.js";
+import type { AddonRequest } from "../shared/request.js";
+import type { AddonResponse } from "../shared/response.js";
+import type { SqlDatabase } from "../stores/sql.js";
+import { type Collection } from "./common.js";
+import type { AddonJobs } from "./jobs.js";
+import type { OperationList, Uses } from "./policy.js";
+import type { Values } from "./settings.js";
+export type HandlerResult = AddonResponse | Response | object | string | number | boolean | null | void;
+export type Result = HandlerResult | Promise<HandlerResult>;
+export interface HandlerContext<U extends Uses = never, S = Values> {
+    readonly workspaceId: string;
+    readonly addonId: string;
+    readonly publicOrigin: string;
+    readonly parentOrigin: string;
+    readonly claims: ClockifyLifecycleMatchedClaims;
+    readonly request: AddonRequest;
+    readonly clockify: BridgeWorkspace<U>;
+    readonly settings: S;
+    readonly jobs: AddonJobs;
+    readonly db: SqlDatabase | undefined;
+}
+export type ComponentContext<U extends Uses = never, S = Values> = HandlerContext<U, S> & {
+    readonly userId: string;
+    readonly body: unknown;
+};
+export type Route<U extends Uses, S> = OperationList<U> & {
+    readonly id?: string;
+    readonly path?: string;
+    readonly accessLevel?: ClockifyComponent["accessLevel"];
+    handler(ctx: ComponentContext<U, S>): Result;
+};
+interface Subroutes<U extends Uses, S> {
+    readonly actions?: Collection<Route<U, S>>;
+    readonly views?: Collection<Route<U, S>>;
+}
+export interface HostedSettings<U extends Uses, S, N extends Uses = U> extends Route<U, S>, Subroutes<N, S> {
+    readonly kind: "hosted";
+}
+type ComponentType = ClockifyComponent["type"];
+type Dimensions<T extends ComponentType> = T extends "widget" ? {
+    readonly width?: number;
+    readonly height?: number;
+} : {
+    readonly width?: never;
+    readonly height?: never;
+};
+type ComponentOptions<T extends ComponentType, U extends Uses, S, N extends Uses> = Route<U, S> & Subroutes<N, S> & Dimensions<T> & {
+    readonly label?: string;
+    readonly iconPath?: string;
+    readonly options?: Record<string, unknown>;
+};
+export type Component<U extends Uses, S, T extends ComponentType = ComponentType, N extends Uses = U> = T extends ComponentType ? ComponentOptions<T, U, S, N> & {
+    readonly type: T;
+} : never;
+export declare function checkDimensions(type: ComponentType, spec: {
+    width?: number;
+    height?: number;
+}): void;
+export declare const component: {
+    sidebar: <const U extends Uses = never, S = Readonly<Record<string, string | number | boolean | string[]>>, const N extends Uses = never>(spec: ComponentOptions<"sidebar", U, S, N>) => OperationList<NoInfer<U>> & {
+        readonly id?: string;
+        readonly path?: string;
+        readonly accessLevel?: ClockifyComponent["accessLevel"];
+        handler(ctx: ComponentContext<NoInfer<U>, S>): Result;
+    } & Subroutes<NoInfer<N>, S> & {
+        readonly width?: never;
+        readonly height?: never;
+    } & {
+        readonly label?: string;
+        readonly iconPath?: string;
+        readonly options?: Record<string, unknown>;
+    } & {
+        readonly type: "sidebar";
+    };
+    widget: <const U extends Uses = never, S = Readonly<Record<string, string | number | boolean | string[]>>, const N extends Uses = never>(spec: ComponentOptions<"widget", U, S, N>) => OperationList<NoInfer<U>> & {
+        readonly id?: string;
+        readonly path?: string;
+        readonly accessLevel?: ClockifyComponent["accessLevel"];
+        handler(ctx: ComponentContext<NoInfer<U>, S>): Result;
+    } & Subroutes<NoInfer<N>, S> & {
+        readonly width?: number;
+        readonly height?: number;
+    } & {
+        readonly label?: string;
+        readonly iconPath?: string;
+        readonly options?: Record<string, unknown>;
+    } & {
+        readonly type: "widget";
+    };
+    timeoffTab: <const U extends Uses = never, S = Readonly<Record<string, string | number | boolean | string[]>>, const N extends Uses = never>(spec: ComponentOptions<"timeoff.tab", U, S, N>) => OperationList<NoInfer<U>> & {
+        readonly id?: string;
+        readonly path?: string;
+        readonly accessLevel?: ClockifyComponent["accessLevel"];
+        handler(ctx: ComponentContext<NoInfer<U>, S>): Result;
+    } & Subroutes<NoInfer<N>, S> & {
+        readonly width?: never;
+        readonly height?: never;
+    } & {
+        readonly label?: string;
+        readonly iconPath?: string;
+        readonly options?: Record<string, unknown>;
+    } & {
+        readonly type: "timeoff.tab";
+    };
+    scheduleTab: <const U extends Uses = never, S = Readonly<Record<string, string | number | boolean | string[]>>, const N extends Uses = never>(spec: ComponentOptions<"schedule.tab", U, S, N>) => OperationList<NoInfer<U>> & {
+        readonly id?: string;
+        readonly path?: string;
+        readonly accessLevel?: ClockifyComponent["accessLevel"];
+        handler(ctx: ComponentContext<NoInfer<U>, S>): Result;
+    } & Subroutes<NoInfer<N>, S> & {
+        readonly width?: never;
+        readonly height?: never;
+    } & {
+        readonly label?: string;
+        readonly iconPath?: string;
+        readonly options?: Record<string, unknown>;
+    } & {
+        readonly type: "schedule.tab";
+    };
+    approvalsTab: <const U extends Uses = never, S = Readonly<Record<string, string | number | boolean | string[]>>, const N extends Uses = never>(spec: ComponentOptions<"approvals.tab", U, S, N>) => OperationList<NoInfer<U>> & {
+        readonly id?: string;
+        readonly path?: string;
+        readonly accessLevel?: ClockifyComponent["accessLevel"];
+        handler(ctx: ComponentContext<NoInfer<U>, S>): Result;
+    } & Subroutes<NoInfer<N>, S> & {
+        readonly width?: never;
+        readonly height?: never;
+    } & {
+        readonly label?: string;
+        readonly iconPath?: string;
+        readonly options?: Record<string, unknown>;
+    } & {
+        readonly type: "approvals.tab";
+    };
+    reportsTab: <const U extends Uses = never, S = Readonly<Record<string, string | number | boolean | string[]>>, const N extends Uses = never>(spec: ComponentOptions<"reports.tab", U, S, N>) => OperationList<NoInfer<U>> & {
+        readonly id?: string;
+        readonly path?: string;
+        readonly accessLevel?: ClockifyComponent["accessLevel"];
+        handler(ctx: ComponentContext<NoInfer<U>, S>): Result;
+    } & Subroutes<NoInfer<N>, S> & {
+        readonly width?: never;
+        readonly height?: never;
+    } & {
+        readonly label?: string;
+        readonly iconPath?: string;
+        readonly options?: Record<string, unknown>;
+    } & {
+        readonly type: "reports.tab";
+    };
+    activityTab: <const U extends Uses = never, S = Readonly<Record<string, string | number | boolean | string[]>>, const N extends Uses = never>(spec: ComponentOptions<"activity.tab", U, S, N>) => OperationList<NoInfer<U>> & {
+        readonly id?: string;
+        readonly path?: string;
+        readonly accessLevel?: ClockifyComponent["accessLevel"];
+        handler(ctx: ComponentContext<NoInfer<U>, S>): Result;
+    } & Subroutes<NoInfer<N>, S> & {
+        readonly width?: never;
+        readonly height?: never;
+    } & {
+        readonly label?: string;
+        readonly iconPath?: string;
+        readonly options?: Record<string, unknown>;
+    } & {
+        readonly type: "activity.tab";
+    };
+    teamTab: <const U extends Uses = never, S = Readonly<Record<string, string | number | boolean | string[]>>, const N extends Uses = never>(spec: ComponentOptions<"team.tab", U, S, N>) => OperationList<NoInfer<U>> & {
+        readonly id?: string;
+        readonly path?: string;
+        readonly accessLevel?: ClockifyComponent["accessLevel"];
+        handler(ctx: ComponentContext<NoInfer<U>, S>): Result;
+    } & Subroutes<NoInfer<N>, S> & {
+        readonly width?: never;
+        readonly height?: never;
+    } & {
+        readonly label?: string;
+        readonly iconPath?: string;
+        readonly options?: Record<string, unknown>;
+    } & {
+        readonly type: "team.tab";
+    };
+    projectsTab: <const U extends Uses = never, S = Readonly<Record<string, string | number | boolean | string[]>>, const N extends Uses = never>(spec: ComponentOptions<"projects.tab", U, S, N>) => OperationList<NoInfer<U>> & {
+        readonly id?: string;
+        readonly path?: string;
+        readonly accessLevel?: ClockifyComponent["accessLevel"];
+        handler(ctx: ComponentContext<NoInfer<U>, S>): Result;
+    } & Subroutes<NoInfer<N>, S> & {
+        readonly width?: never;
+        readonly height?: never;
+    } & {
+        readonly label?: string;
+        readonly iconPath?: string;
+        readonly options?: Record<string, unknown>;
+    } & {
+        readonly type: "projects.tab";
+    };
+    invoicesAction: <const U extends Uses = never, S = Readonly<Record<string, string | number | boolean | string[]>>, const N extends Uses = never>(spec: ComponentOptions<"invoices.action", U, S, N>) => OperationList<NoInfer<U>> & {
+        readonly id?: string;
+        readonly path?: string;
+        readonly accessLevel?: ClockifyComponent["accessLevel"];
+        handler(ctx: ComponentContext<NoInfer<U>, S>): Result;
+    } & Subroutes<NoInfer<N>, S> & {
+        readonly width?: never;
+        readonly height?: never;
+    } & {
+        readonly label?: string;
+        readonly iconPath?: string;
+        readonly options?: Record<string, unknown>;
+    } & {
+        readonly type: "invoices.action";
+    };
+    timeentriesAction: <const U extends Uses = never, S = Readonly<Record<string, string | number | boolean | string[]>>, const N extends Uses = never>(spec: ComponentOptions<"timeentries.action.uiblocks", U, S, N>) => OperationList<NoInfer<U>> & {
+        readonly id?: string;
+        readonly path?: string;
+        readonly accessLevel?: ClockifyComponent["accessLevel"];
+        handler(ctx: ComponentContext<NoInfer<U>, S>): Result;
+    } & Subroutes<NoInfer<N>, S> & {
+        readonly width?: never;
+        readonly height?: never;
+    } & {
+        readonly label?: string;
+        readonly iconPath?: string;
+        readonly options?: Record<string, unknown>;
+    } & {
+        readonly type: "timeentries.action.uiblocks";
+    };
+};
+/** A signed, admin-only settings page. */
+export declare function hostedSettings<const U extends Uses = never, S = Values, const N extends Uses = never>(spec: Omit<HostedSettings<U, S, N>, "kind">): HostedSettings<NoInfer<U>, S, NoInfer<N>>;
+/** A same-origin POST handler authenticated with the component credential. */
+export declare function action<const U extends Uses = never, S = Values>(spec: Route<U, S>): Route<NoInfer<U>, S>;
+/** A same-origin GET handler authenticated with the component credential. */
+export declare function view<const U extends Uses = never, S = Values>(spec: Route<U, S>): Route<NoInfer<U>, S>;
+export type WebhookContext<E extends WebhookEventName, U extends Uses = never, S = Values> = HandlerContext<U, S> & {
+    readonly payload: WebhookEventOf<E>;
+    readonly event: E;
+};
+type Key<E extends WebhookEventName> = {
+    key(payload: WebhookEventOf<E>, claims: ClockifyLifecycleMatchedClaims): string;
+}["key"];
+export type Webhook<E extends WebhookEventName, U extends Uses, S, D extends WebhookEventName = E> = OperationList<U> & {
+    readonly id?: string;
+    readonly events: E | readonly E[];
+    readonly path?: string;
+    readonly coalesceKey?: Key<E>;
+    handler(ctx: WebhookContext<D, U, S>): Result;
+} & ({
+    readonly mode: "once";
+    readonly key: Key<E>;
+} | {
+    readonly mode?: "reconcile";
+    readonly key?: Key<E>;
+});
+/** Reconcile entity notifications by default. Once-only work needs a stable business key. */
+export declare function webhook<const E extends WebhookEventName, const U extends Uses = never, S = Values>(spec: Webhook<E, U, S>): Webhook<NoInfer<E>, NoInfer<U>, S>;
+export {};
+```
+
+### define/instance.d.ts
+
+```ts
+import { ClockifyAddon } from "../clockify/clockify-addon.js";
+import { type AddonPlan } from "./compile.js";
+import { type RuntimeEnv, type Services, type WaitUntil } from "./context.js";
+import type { Definition } from "./definition.js";
+import { type JobService } from "./jobs.js";
+import { type AddonStores } from "./storage.js";
+export declare class AddonInstance extends ClockifyAddon<AddonPlan["manifest"]> {
+    readonly manifest: AddonPlan["manifest"];
+    readonly stores: AddonStores;
+    readonly jobs: JobService;
+    private draining?;
+    private readonly adapter;
+    constructor(runtime: Services, jobs: JobService);
+    /** Attach the continuation to this request only. A cached Worker can handle concurrent requests. */
+    readonly fetchHandler: (request: Request, waitUntil?: WaitUntil) => Promise<Response>;
+    shutdown(): Promise<void>;
+}
+export declare function instantiate(definition: Definition, env: RuntimeEnv): Promise<AddonInstance>;
+```
+
+### define/jobs.d.ts
+
+```ts
+import { type JobContext, type JobRunnerOptions, type JobStart, type JobStateTableSpec, type JobSubject } from "../jobs/index.js";
+import { type SqlDatabase } from "../stores/sql.js";
+import { type Machine } from "./job-machines.js";
+import type { HandlerContext } from "./handlers.js";
+import type { OperationList, Uses } from "./policy.js";
+import type { Values } from "./settings.js";
+export type AddonJobContext<U extends Uses = never, S = Values> = JobContext<JobStateTableSpec> & Pick<HandlerContext<U, S>, "addonId" | "workspaceId" | "settings" | "clockify" | "jobs"> & {
+    readonly subjectId: string;
+    readonly kind: string;
+    readonly data: unknown;
+};
+interface JobOptions<U extends Uses, S> extends OperationList<U> {
+    readonly id?: string;
+    readonly kind?: string;
+    readonly concurrency?: "one-per-workspace" | "parallel";
+    run(ctx: AddonJobContext<U, S>): unknown;
+}
+export type JobDefinition<U extends Uses, S> = (JobOptions<U, S> & {
+    readonly states?: JobStateTableSpec;
+}) | (JobStateTableSpec & Partial<JobOptions<U, S>>);
+export interface StartOptions {
+    readonly subjectId?: string;
+    readonly data?: unknown;
+    readonly kind?: string;
+    readonly expectedRevision?: number;
+    /** Supply the implementation at admission when using a bare state table. */
+    run?(ctx: AddonJobContext): unknown;
+}
+export interface AddonJobs {
+    start(name: string, options?: StartOptions): Promise<JobStart<unknown> & {
+        readonly subjectId: string;
+    }>;
+    status(subjectId: string): Promise<JobSubject | undefined>;
+}
+/** A job with a workspace client restricted to its own operations. */
+export declare function job<const U extends Uses = never, S = Values>(spec: JobOptions<U, S> & {
+    readonly states?: JobStateTableSpec;
+}): JobDefinition<NoInfer<U>, S>;
+type Identity = {
+    readonly workspaceId: string;
+    readonly addonId: string;
+};
+type Bind = (spec: OperationList, fence: JobContext["writeFence"]) => Promise<Pick<AddonJobContext<Uses>, "settings" | "clockify">>;
+export type JobOptionsOverride = Omit<JobRunnerOptions<JobStateTableSpec>, "states">;
+export type JobService = Awaited<ReturnType<typeof startRunners>>;
+export declare function startRunners(db: SqlDatabase | undefined, machines: readonly Machine[], options?: JobOptionsOverride): Promise<{
+    forInstallation: ({ workspaceId, addonId }: Identity, bind: Bind, waitUntil?: (task: Promise<unknown>) => void) => AddonJobs;
+    repairInterrupted: () => Promise<void>;
+    shutdown(): Promise<void>;
+    readonly accepting: boolean;
+}>;
+export {};
+```
+
+### define/policy.d.ts
+
+```ts
+import type { AddonScopeName, AddonScopeOperation, AddonScopeOperationName, OperationPolicy } from "@apet97/clockify115-sdk/addon-scopes";
+import { type ManifestScopeGuard } from "../clockify115/index.js";
+type OperationsWith<Status extends string> = {
+    [K in AddonScopeOperationName]: OperationPolicy[K]["status"] extends Status ? K : never;
+}[AddonScopeOperationName];
+export type UnverifiedOperation = OperationsWith<"unverified">;
+export type Uses = Exclude<AddonScopeOperationName, OperationsWith<"unreachable">>;
+export type Allowed<A extends UnverifiedOperation> = Exclude<Uses, UnverifiedOperation> | A;
+export interface OperationList<U extends Uses = Uses> {
+    readonly uses?: readonly U[];
+}
+export interface PolicyInput {
+    readonly scopes?: readonly AddonScopeName[];
+    readonly acceptUnverifiedOperations?: readonly UnverifiedOperation[];
+}
+export interface Policy {
+    readonly scopes: AddonScopeName[];
+    guard(handler: OperationList): ManifestScopeGuard;
+}
+export declare function compilePolicies(input: PolicyInput, handlers: readonly OperationList[], operations?: readonly AddonScopeOperation[]): Policy | Promise<Policy>;
+export {};
+```
+
+### define/settings.d.ts
+
+```ts
+import type { ClockifySetting, ClockifySettings, ClockifySettingsGroup, ClockifySettingsHeader, ClockifySettingsTab } from "../clockify/generated/v1_6.js";
+import { type Collection } from "./common.js";
+type ValueFor<T extends ClockifySetting["type"]> = T extends "CHECKBOX" ? boolean : T extends "NUMBER" ? number : T extends "DROPDOWN_MULTIPLE" | "USER_DROPDOWN_MULTIPLE" ? string[] : string;
+type SettingValue = ValueFor<ClockifySetting["type"]>;
+type Field = Omit<ClockifySetting, "id" | "value"> & {
+    readonly id?: string;
+    readonly value: SettingValue;
+};
+type Banner = ClockifySettingsHeader | string;
+type Group = Pick<ClockifySettingsGroup, "title" | "description"> & {
+    readonly id?: string;
+    readonly header?: Banner;
+    readonly settings: Collection<Field>;
+};
+type Tab = Pick<ClockifySettingsTab, "name"> & {
+    readonly id?: string;
+    readonly header?: Banner;
+    readonly settings?: Collection<Field>;
+    readonly groups?: Collection<Group>;
+};
+export interface ManagedSettings<T extends Collection<Tab> = Collection<Tab>> {
+    readonly kind: "managed";
+    readonly tabs: T;
+}
+type Items<C> = C extends readonly (infer T)[] ? T : C extends object ? C[keyof C] : never;
+type Fields<T> = T extends {
+    readonly settings: infer C;
+} ? C extends readonly (infer F)[] ? F : {
+    [K in keyof C]: Omit<C[K], "id"> & {
+        id: K;
+    };
+}[keyof C] : never;
+type AllFields<T> = Fields<T> | (T extends {
+    readonly groups: infer G;
+} ? Fields<Items<G>> : never);
+type SettingMap<F> = {
+    [P in Extract<F, Field> as P["id"] & string]: ValueFor<P["type"]>;
+};
+/** The settings available to handlers, keyed by the declared field IDs. */
+export type SettingsValues<S> = S extends ManagedSettings<infer T> ? SettingMap<AllFields<Items<T>>> : Record<never, never>;
+export declare const text: <const Id extends string = string>(input: Omit<import("../index.js").ClockifyTextSettingOptions, "accessLevel" | "id"> & {
+    readonly id?: Id | undefined;
+    readonly accessLevel?: "ADMINS" | "EVERYONE" | undefined;
+}) => {
+    readonly accessLevel: "ADMINS" | "EVERYONE";
+    readonly id: string;
+    readonly name: string;
+    readonly required?: boolean | undefined;
+    readonly key?: string | undefined;
+    readonly description?: string | undefined;
+    readonly placeholder?: string | undefined;
+    readonly copyable?: boolean | undefined;
+    readonly readOnly?: boolean | undefined;
+} & {
+    readonly type: "TXT";
+    readonly value: string;
+} & {
+    readonly id: Id;
+};
+export declare const number: <const Id extends string = string>(input: Omit<import("../index.js").ClockifyNumberSettingOptions, "accessLevel" | "id"> & {
+    readonly id?: Id | undefined;
+    readonly accessLevel?: "ADMINS" | "EVERYONE" | undefined;
+}) => {
+    readonly accessLevel: "ADMINS" | "EVERYONE";
+    readonly id: string;
+    readonly name: string;
+    readonly required?: boolean | undefined;
+    readonly key?: string | undefined;
+    readonly description?: string | undefined;
+    readonly placeholder?: string | undefined;
+    readonly copyable?: boolean | undefined;
+    readonly readOnly?: boolean | undefined;
+} & {
+    readonly type: "NUMBER";
+    readonly value: number;
+} & {
+    readonly id: Id;
+};
+export declare const checkbox: <const Id extends string = string>(input: Omit<import("../index.js").ClockifyCheckboxSettingOptions, "accessLevel" | "id"> & {
+    readonly id?: Id | undefined;
+    readonly accessLevel?: "ADMINS" | "EVERYONE" | undefined;
+}) => {
+    readonly accessLevel: "ADMINS" | "EVERYONE";
+    readonly id: string;
+    readonly name: string;
+    readonly required?: boolean | undefined;
+    readonly key?: string | undefined;
+    readonly description?: string | undefined;
+    readonly placeholder?: string | undefined;
+    readonly copyable?: boolean | undefined;
+    readonly readOnly?: boolean | undefined;
+} & {
+    readonly type: "CHECKBOX";
+    readonly value: boolean;
+} & {
+    readonly id: Id;
+};
+export declare const link: <const Id extends string = string>(input: Omit<import("../index.js").ClockifyLinkSettingOptions, "accessLevel" | "id"> & {
+    readonly id?: Id | undefined;
+    readonly accessLevel?: "ADMINS" | "EVERYONE" | undefined;
+}) => {
+    readonly accessLevel: "ADMINS" | "EVERYONE";
+    readonly id: string;
+    readonly name: string;
+    readonly required?: boolean | undefined;
+    readonly key?: string | undefined;
+    readonly description?: string | undefined;
+    readonly placeholder?: string | undefined;
+    readonly copyable?: boolean | undefined;
+    readonly readOnly?: boolean | undefined;
+} & {
+    readonly type: "LINK";
+    readonly value: string;
+} & {
+    readonly id: Id;
+};
+export declare const dropdown: <const Id extends string = string>(input: Omit<import("../index.js").ClockifyDropdownSingleSettingOptions, "accessLevel" | "id"> & {
+    readonly id?: Id | undefined;
+    readonly accessLevel?: "ADMINS" | "EVERYONE" | undefined;
+}) => {
+    readonly accessLevel: "ADMINS" | "EVERYONE";
+    readonly id: string;
+    readonly name: string;
+    readonly required?: boolean | undefined;
+    readonly key?: string | undefined;
+    readonly description?: string | undefined;
+    readonly placeholder?: string | undefined;
+    readonly copyable?: boolean | undefined;
+    readonly readOnly?: boolean | undefined;
+} & {
+    readonly type: "DROPDOWN_SINGLE";
+    readonly value: string;
+} & {
+    readonly allowedValues: string[];
+} & {
+    readonly id: Id;
+};
+export declare const dropdownMultiple: <const Id extends string = string>(input: Omit<import("../index.js").ClockifyDropdownMultipleSettingOptions, "accessLevel" | "id"> & {
+    readonly id?: Id | undefined;
+    readonly accessLevel?: "ADMINS" | "EVERYONE" | undefined;
+}) => {
+    readonly accessLevel: "ADMINS" | "EVERYONE";
+    readonly id: string;
+    readonly name: string;
+    readonly required?: boolean | undefined;
+    readonly key?: string | undefined;
+    readonly description?: string | undefined;
+    readonly placeholder?: string | undefined;
+    readonly copyable?: boolean | undefined;
+    readonly readOnly?: boolean | undefined;
+} & {
+    readonly type: "DROPDOWN_MULTIPLE";
+    readonly value: string[];
+} & {
+    readonly allowedValues: string[];
+} & {
+    readonly id: Id;
+};
+export declare const userDropdown: <const Id extends string = string>(input: Omit<import("../index.js").ClockifyUserDropdownSingleSettingOptions, "accessLevel" | "id"> & {
+    readonly id?: Id | undefined;
+    readonly accessLevel?: "ADMINS" | "EVERYONE" | undefined;
+}) => {
+    readonly accessLevel: "ADMINS" | "EVERYONE";
+    readonly id: string;
+    readonly name: string;
+    readonly required?: boolean | undefined;
+    readonly key?: string | undefined;
+    readonly description?: string | undefined;
+    readonly placeholder?: string | undefined;
+    readonly copyable?: boolean | undefined;
+    readonly readOnly?: boolean | undefined;
+} & {
+    readonly type: "USER_DROPDOWN_SINGLE";
+    readonly value: string;
+} & {
+    readonly id: Id;
+};
+export declare const userDropdownMultiple: <const Id extends string = string>(input: Omit<import("../index.js").ClockifyUserDropdownMultipleSettingOptions, "accessLevel" | "id"> & {
+    readonly id?: Id | undefined;
+    readonly accessLevel?: "ADMINS" | "EVERYONE" | undefined;
+}) => {
+    readonly accessLevel: "ADMINS" | "EVERYONE";
+    readonly id: string;
+    readonly name: string;
+    readonly required?: boolean | undefined;
+    readonly key?: string | undefined;
+    readonly description?: string | undefined;
+    readonly placeholder?: string | undefined;
+    readonly copyable?: boolean | undefined;
+    readonly readOnly?: boolean | undefined;
+} & {
+    readonly type: "USER_DROPDOWN_MULTIPLE";
+    readonly value: string[];
+} & {
+    readonly id: Id;
+};
+export declare function header(value: Banner): ClockifySettingsHeader;
+export declare function group<const G extends Group>(options: G): G;
+export declare function tab<const T extends Tab>(options: T): T;
+/** Use a map to supply IDs, or pass arrays of descriptors with explicit IDs. */
+export declare function managedSettings<const T extends Collection<Tab>>(input: {
+    readonly tabs: T;
+}): ManagedSettings<T>;
+export declare function settingsManifest(spec: ManagedSettings): ClockifySettings;
+export type Values = Readonly<Record<string, SettingValue>>;
+export declare function settingValues(spec: ClockifySettings | undefined, ...sources: readonly Readonly<Record<string, unknown>>[]): Values | undefined;
+export {};
+```
+
+### define/storage.d.ts
+
+```ts
+import { type ClockifyTokenCodec } from "../clockify/clockify-installation-store.js";
+import { type ClockifyIdempotencyLeaseStore } from "../clockify/clockify-webhook-idempotency.js";
+import { type ClockifyStores } from "../stores/schema.js";
+import { type SqlDatabase } from "../stores/sql.js";
+import { type Definition, type Store } from "./definition.js";
+type Reconcile = ClockifyStores["reconcileLeases"];
+export interface AddonStores extends Pick<ClockifyStores, "installations" | "settings"> {
+    readonly db?: SqlDatabase;
+    readonly reconcileLeases: Omit<Reconcile, "once"> & {
+        once(workspaceId: string, addonId: string): ClockifyIdempotencyLeaseStore;
+    };
+}
+export interface StorageOptions {
+    readonly store?: Store;
+    readonly db?: SqlDatabase;
+    readonly stores?: ClockifyStores;
+    /** Encrypt installation and webhook credentials with an application-owned token codec. */
+    readonly codec?: ClockifyTokenCodec;
+    readonly now?: () => number;
+}
+export declare function openStores(def: Definition, options: StorageOptions): Promise<AddonStores>;
+export declare function migrateApplication(def: Definition, db: SqlDatabase | undefined, now?: () => number): Promise<void>;
+export {};
+```
+
+## runtime/node
+
+### runtime/node.d.ts
+
+```ts
+import type { Server } from "node:http";
+import { type CompiledAddon, type AddonInstance } from "../define/index.js";
+import { type PgPoolLike } from "../stores/postgres.js";
+import { type Bindings, type RuntimeOptions } from "./shared.js";
+export interface ServeOptions extends RuntimeOptions {
+    readonly env?: Bindings;
+    readonly port?: number;
+    readonly host?: string;
+    readonly listener?: boolean;
+    readonly databasePath?: string;
+    readonly databaseUrl?: string;
+    readonly pool?: PgPoolLike;
+}
+export interface RunningAddon {
+    readonly server: Server;
+    readonly port: number;
+    readonly url: string;
+    readonly addon: AddonInstance;
+    close(): Promise<void>;
+}
+/** Start a Node listener. The caller retains ownership of injected pools and databases. */
+export declare function serve(compiled: CompiledAddon, options?: ServeOptions): Promise<RunningAddon>;
+```
+
+## runtime/worker
+
+### runtime/worker.d.ts
+
+```ts
+import { type CompiledAddon } from "../define/index.js";
+import { type RuntimeOptions } from "./shared.js";
+export interface WorkerOptions extends RuntimeOptions {
+    readonly d1Binding?: string;
+}
+export interface WorkerContext {
+    waitUntil(task: Promise<unknown>): void;
+}
+/** A single isolate can serve different bindings and origins. Failed startup must remain retryable. */
+export declare function worker(compiled: CompiledAddon, options?: WorkerOptions): {
+    fetch(request: Request, env?: object, ctx?: WorkerContext): Promise<Response>;
+};
+```
+
+## ui/component
+
+### ui/component.d.ts
+
+```ts
+import { CLOCKIFY_WINDOW_EVENTS, type ClockifyBrowserWindow, type ClockifyDocumentRoot, type CreateClockifyBridgeOptions } from "./index.js";
+import { type ClockifySecurityHeaderOptions } from "../clockify/clockify-security.js";
+import type { AddonResponse } from "../shared/response.js";
+export interface ComponentDocument extends Pick<ClockifySecurityHeaderOptions, "socketPolicy" | "connectPolicy"> {
+    readonly parentOrigin: string;
+    readonly title: string;
+    readonly heading?: string;
+    readonly body?: string | readonly string[];
+    readonly theme?: string;
+    readonly language?: string;
+    /** Same-origin ES module which calls mountClockifyComponent. */
+    readonly scriptPath?: string;
+    readonly stylePath?: string;
+}
+/** Serve the returned JavaScript as an external ES module under the component's origin. */
+export declare function buildComponentBootstrap(modulePath: string): string;
+/** Render text as escaped paragraphs. Only explicitly configured external scripts and styles can load. */
+export declare function renderComponentDocument(options: ComponentDocument): AddonResponse;
+interface RenderContext {
+    readonly parentOrigin: string;
+    readonly claims: {
+        readonly theme?: string;
+        readonly language?: string;
+    };
+}
+type DocumentInput = Omit<ComponentDocument, "parentOrigin">;
+/** Use as a component or hosted settings handler. The runtime supplies the trusted parent origin. */
+export declare function defineComponent<C extends RenderContext = RenderContext>(spec: DocumentInput | ((ctx: C) => DocumentInput)): (ctx: C) => AddonResponse;
+export interface ComponentWindow extends ClockifyBrowserWindow {
+    readonly location: {
+        readonly href: string;
+    };
+    readonly history: {
+        readonly state?: unknown;
+        replaceState(state: unknown, unused: string, url: string): void;
+    };
+    readonly document?: {
+        readonly documentElement: ClockifyDocumentRoot;
+    };
+}
+type EventName = keyof typeof CLOCKIFY_WINDOW_EVENTS;
+type Listeners = {
+    readonly [E in EventName]?: (body: E extends "URL_CHANGED" ? string : unknown) => void;
+};
+export interface MountOptions extends Pick<CreateClockifyBridgeOptions, "onError" | "onInvalidMessage"> {
+    readonly window?: ComponentWindow;
+    readonly root?: ClockifyDocumentRoot;
+    readonly parentOrigin?: string;
+    readonly theme?: string;
+    readonly language?: string;
+    readonly events?: Listeners;
+    readonly fetch?: typeof fetch;
+}
+/** Send the transient component token to a local action and decode its JSON response. */
+export declare function callAction<T = unknown, Body = unknown>(actionPath: string, body: Body, token: string, dispatch?: typeof fetch): Promise<T | undefined>;
+/** Remove the credential from browser history and keep it in this mount's closure. */
+export declare function mountClockifyComponent(options?: MountOptions): {
+    bridge: import("./index.js").ClockifyBridge;
+    events: {
+        readonly URL_CHANGED: "URL_CHANGED";
+        readonly TIME_ENTRY_STARTED: "TIME_ENTRY_STARTED";
+        readonly TIME_ENTRY_CREATED: "TIME_ENTRY_CREATED";
+        readonly TIME_ENTRY_STOPPED: "TIME_ENTRY_STOPPED";
+        readonly TIME_ENTRY_DELETED: "TIME_ENTRY_DELETED";
+        readonly TIME_ENTRY_UPDATED: "TIME_ENTRY_UPDATED";
+        readonly TIME_TRACKING_SETTINGS_UPDATED: "TIME_TRACKING_SETTINGS_UPDATED";
+        readonly WORKSPACE_SETTINGS_UPDATED: "WORKSPACE_SETTINGS_UPDATED";
+        readonly PROFILE_UPDATED: "PROFILE_UPDATED";
+        readonly USER_SETTINGS_UPDATED: "USER_SETTINGS_UPDATED";
+    };
+    dates: Intl.DateTimeFormat;
+    callAction: <T = unknown, Body = unknown>(path: string, body: Body, credential?: string) => Promise<T | undefined>;
+    dispose(): void;
+    subscribe(title: "URL_CHANGED", handler: (body: string) => void): () => void;
+    subscribe(title: string, handler: (body: unknown) => void): () => void;
+    dispatch(...args: [action: "refreshAddonToken" | "preview"] | [action: "navigate", payload: {
+        type: "tracker";
+    }] | [action: "toastrPop", payload: {
+        type: "info" | "warning" | "success" | "error";
+        message: string;
+    }]): void;
+    refreshAddonToken(): void;
+    preview(): void;
+    navigate(type: "tracker"): void;
+    showToast(type: "info" | "warning" | "success" | "error", message: string): void;
+};
+export {};
 ```

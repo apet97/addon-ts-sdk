@@ -22,6 +22,61 @@ highlights the stable boundaries and commonly used symbols; the generated
 | `@apet97/clockify-addon-sdk/client`           | Add-on token exchange, settings, and authenticated transport              |
 | `@apet97/clockify-addon-sdk/ui`               | Exact-origin browser bridge and preference helpers                        |
 | `@apet97/clockify-addon-sdk/testing`          | RS256 test-key and token-signing helpers                                  |
+| `@apet97/clockify-addon-sdk/clockify115`      | Workspace client, verified service origins, and operation guards          |
+| `@apet97/clockify-addon-sdk/stores/sql`       | SQL statements, database contract, and versioned migrations               |
+| `@apet97/clockify-addon-sdk/stores/sqlite`    | Node SQLite database and Clockify stores                                  |
+| `@apet97/clockify-addon-sdk/stores/postgres`  | PostgreSQL pool adapter and Clockify stores                               |
+| `@apet97/clockify-addon-sdk/stores/d1`        | Cloudflare D1 binding adapter and Clockify stores                         |
+| `@apet97/clockify-addon-sdk/jobs`             | Job state machines, leases, row receipts, and recovery                    |
+| `@apet97/clockify-addon-sdk/define`           | Add-on definitions, typed handlers, and manifest compilation              |
+| `@apet97/clockify-addon-sdk/runtime/node`     | Node startup and graceful shutdown                                        |
+| `@apet97/clockify-addon-sdk/runtime/worker`   | Worker fetch handler with D1 support                                      |
+| `@apet97/clockify-addon-sdk/ui/component`     | Component documents, browser mounting, and action calls                   |
+
+## Defining and running an add-on
+
+Install the [Clockify client peer](dependency-strategy.md#optional-peers) to use typed operations.
+Declare each handler's operations in `uses`. You can inspect the resulting manifest without starting
+a server or opening a database.
+
+```typescript
+import { component, defineAddon } from "@apet97/clockify-addon-sdk/define";
+
+const addon = defineAddon({
+  key: "workspace-summary",
+  name: "Workspace summary",
+  components: {
+    summary: component.sidebar({
+      uses: ["workspaces.get"],
+      handler: async (ctx) => ({ name: (await ctx.clockify.workspaces.get()).name }),
+    }),
+  },
+});
+
+const plan = await addon.compile({ publicOrigin: "https://addon.example" });
+console.log(plan.manifest.scopes);
+```
+
+This handler requires `WORKSPACE_READ`. Explicit `scopes` must match the derived set exactly.
+The manifest allows one sidebar and up to
+20 webhook subscriptions. Only widgets accept `width` and `height`. Choose managed fields or
+`hostedSettings` for an admin page at `/settings`. A `reconcile` webhook coalesces overlapping work.
+Use `once` with a stable delivery key to retain successful completion for the configured interval.
+
+Pass the definition to `serve` on Node or `worker` on Workers. Configure `PUBLIC_BASE_URL` and the
+exact `CLOCKIFY_PARENT_ORIGIN`. Provide an application-owned token `codec` to encrypt installation
+and webhook credentials at rest. Keep the viewer token request-scoped. The bridge rejects redirects
+even when the host only supports manual redirect handling. The `onDeleted` context omits `clockify`.
+
+On Node, choose a persistent SQLite `DATABASE_PATH`, a PostgreSQL `DATABASE_URL`, or an injected
+pool. Call `close()` to drain the server and jobs. Workers use the `DB` binding by default.
+Reserve memory storage for local development. SQL stores check settings revisions and cascade
+installation deletion to dependent records.
+
+Jobs require SQL storage. The runner checks lease ownership and installation status before external
+writes. Keep the row marker stable across attempts. A sent row with an uncertain outcome requires
+`readBack` to resolve it. Return `absent` only after a complete search. This records a refusal and
+does not automatically send the row again.
 
 ## Core Runtime
 
@@ -31,6 +86,11 @@ highlights the stable boundaries and commonly used symbols; the generated
 - `ValidationException` and `IllegalArgumentException` mirror the Java SDK's registration errors.
 - `AddonErrorReporter` and `AddonOptions` let host apps observe handled router/adapter errors without
   changing the SDK's quiet default response policy.
+- `createClockifyRequestIdMiddleware()` assigns a request ID and returns it as `Request-Id`.
+  Enable `trustIncoming` only behind a trusted proxy. Use `redactClockifyError()` for a bounded
+  error copy without raw provider responses or original stacks.
+- `buildClockifySecurityHeaders()` can manage `connect-src` with exact `connectPolicy` and
+  `socketPolicy` origins. Use `socketPolicy: "none"` to omit additional socket origins.
 - `encodeAddonResponseBody(response, method?)` is the encoder shared by Node, Express, and Fetch.
   It suppresses the body for HEAD and bodyless HTTP statuses.
 - `isJsonBody()` accepts plain objects, including null-prototype objects, arrays, and `Date`.

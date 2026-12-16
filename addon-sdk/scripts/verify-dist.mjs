@@ -23,6 +23,13 @@ function assertNoNodeImportsInPortableGraph() {
   const stack = [
     "index.js",
     "clockify/index.js",
+    "clockify115/index.js",
+    "stores/sql.js",
+    "stores/d1.js",
+    "jobs/index.js",
+    "define/index.js",
+    "runtime/worker.js",
+    "ui/component.js",
     "client/index.js",
     "testing/index.js",
     "ui/index.js",
@@ -44,6 +51,87 @@ function assertNoNodeImportsInPortableGraph() {
   }
 }
 assertNoNodeImportsInPortableGraph();
+
+const storeFunctions = [
+  "createClockifyStores",
+  "initializeClockifyStores",
+  "defineInstallationTable",
+  "migrate",
+  "sql",
+];
+const subpaths = {
+  clockify: ["createClockifyRequestIdMiddleware", "redactClockifyError"],
+  clockify115: [
+    "BridgeGuardError",
+    "classifyClockifyFailure",
+    "compileManifestScopeGuard",
+    "createBridgeGuard",
+    "createClockifyBridgeClient",
+    "serviceOrigins",
+  ],
+  "stores/sql": [
+    "sql",
+    "sqlText",
+    "sqlOptionalText",
+    "sqlInt",
+    "sqlOptionalInt",
+    "translatePostgresPlaceholders",
+    "migrate",
+  ],
+  "stores/sqlite": [...storeFunctions, "createSqliteDatabase", "createSqliteClockifyStores"],
+  "stores/postgres": [...storeFunctions, "createPostgresDatabase", "createPostgresClockifyStores"],
+  "stores/d1": [...storeFunctions, "createD1Database", "createD1ClockifyStores"],
+  jobs: [
+    "createJobStore",
+    "createJobRunner",
+    "defineJobStates",
+    "job",
+    "JobFenceError",
+    "migrateJobs",
+  ],
+  define: [
+    "AddonDefinitionError",
+    "defineAddon",
+    "webhook",
+    "action",
+    "view",
+    "job",
+    "hostedSettings",
+    "managedSettings",
+    "checkbox",
+    "dropdown",
+    "dropdownMultiple",
+    "text",
+    "number",
+    "link",
+    "userDropdown",
+    "userDropdownMultiple",
+    "tab",
+    "group",
+    "header",
+  ],
+  "runtime/node": ["serve"],
+  "runtime/worker": ["worker"],
+  "ui/component": [
+    "buildComponentBootstrap",
+    "renderComponentDocument",
+    "defineComponent",
+    "mountClockifyComponent",
+    "callAction",
+  ],
+};
+for (const [subpath, functions] of Object.entries(subpaths)) {
+  const specifier = "@apet97/clockify-addon-sdk/" + subpath;
+  const modules = { esm: await import(specifier), cjs: require(specifier) };
+  for (const [format, entry] of Object.entries(modules)) {
+    const label = format + " /" + subpath;
+    for (const name of functions) expectFn(label + " " + name, entry[name]);
+    if (subpath === "define") {
+      expectObj(label + " component", entry.component);
+      expectFn(label + " component.sidebar", entry.component.sidebar);
+    }
+  }
+}
 
 const esm = await import(path.join(dist, "esm", "index.js")).catch((e) =>
   fail("ESM import threw: " + e.message),

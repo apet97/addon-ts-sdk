@@ -47,6 +47,10 @@ Import host integrations from the granular subpath for the runtime you use:
 | `@apet97/clockify-addon-sdk/adapters/fetch`   | Standard Fetch adapter                   |
 | `@apet97/clockify-addon-sdk/testing`          | Test keys and signed-token helpers       |
 
+The [API reference](docs/api-reference.md#defining-and-running-an-add-on) shows how to declare
+handlers, derive scopes, and run a definition with SQL storage on Node or Workers. See the
+[optional peers](docs/dependency-strategy.md#optional-peers) for client and database requirements.
+
 ### Contributing or testing unreleased changes
 
 Use the repository checkout when contributing or testing a change that has not been released:

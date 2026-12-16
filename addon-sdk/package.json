@@ -130,6 +130,106 @@
         "default": "./dist/cjs/testing/index.js"
       }
     },
+    "./clockify115": {
+      "import": {
+        "types": "./dist/esm/clockify115/index.d.ts",
+        "default": "./dist/esm/clockify115/index.js"
+      },
+      "require": {
+        "types": "./dist/cjs/clockify115/index.d.cts",
+        "default": "./dist/cjs/clockify115/index.js"
+      }
+    },
+    "./stores/sql": {
+      "import": {
+        "types": "./dist/esm/stores/sql.d.ts",
+        "default": "./dist/esm/stores/sql.js"
+      },
+      "require": {
+        "types": "./dist/cjs/stores/sql.d.cts",
+        "default": "./dist/cjs/stores/sql.js"
+      }
+    },
+    "./stores/sqlite": {
+      "import": {
+        "types": "./dist/esm/stores/sqlite.d.ts",
+        "default": "./dist/esm/stores/sqlite.js"
+      },
+      "require": {
+        "types": "./dist/cjs/stores/sqlite.d.cts",
+        "default": "./dist/cjs/stores/sqlite.js"
+      }
+    },
+    "./stores/postgres": {
+      "import": {
+        "types": "./dist/esm/stores/postgres.d.ts",
+        "default": "./dist/esm/stores/postgres.js"
+      },
+      "require": {
+        "types": "./dist/cjs/stores/postgres.d.cts",
+        "default": "./dist/cjs/stores/postgres.js"
+      }
+    },
+    "./stores/d1": {
+      "import": {
+        "types": "./dist/esm/stores/d1.d.ts",
+        "default": "./dist/esm/stores/d1.js"
+      },
+      "require": {
+        "types": "./dist/cjs/stores/d1.d.cts",
+        "default": "./dist/cjs/stores/d1.js"
+      }
+    },
+    "./jobs": {
+      "import": {
+        "types": "./dist/esm/jobs/index.d.ts",
+        "default": "./dist/esm/jobs/index.js"
+      },
+      "require": {
+        "types": "./dist/cjs/jobs/index.d.cts",
+        "default": "./dist/cjs/jobs/index.js"
+      }
+    },
+    "./define": {
+      "import": {
+        "types": "./dist/esm/define/index.d.ts",
+        "default": "./dist/esm/define/index.js"
+      },
+      "require": {
+        "types": "./dist/cjs/define/index.d.cts",
+        "default": "./dist/cjs/define/index.js"
+      }
+    },
+    "./runtime/node": {
+      "import": {
+        "types": "./dist/esm/runtime/node.d.ts",
+        "default": "./dist/esm/runtime/node.js"
+      },
+      "require": {
+        "types": "./dist/cjs/runtime/node.d.cts",
+        "default": "./dist/cjs/runtime/node.js"
+      }
+    },
+    "./runtime/worker": {
+      "import": {
+        "types": "./dist/esm/runtime/worker.d.ts",
+        "default": "./dist/esm/runtime/worker.js"
+      },
+      "require": {
+        "types": "./dist/cjs/runtime/worker.d.cts",
+        "default": "./dist/cjs/runtime/worker.js"
+      }
+    },
+    "./ui/component": {
+      "import": {
+        "types": "./dist/esm/ui/component.d.ts",
+        "default": "./dist/esm/ui/component.js"
+      },
+      "require": {
+        "types": "./dist/cjs/ui/component.d.cts",
+        "default": "./dist/cjs/ui/component.js"
+      }
+    },
     "./schemas/clockify-manifests/provenance.json": "./schemas/clockify-manifests/provenance.json",
     "./schemas/clockify-manifests/*.json": "./schemas/clockify-manifests/*.json"
   },
@@ -154,10 +254,18 @@
     "prepack": "npm run type-check && npm run verify:generated && npm run test && npm run lint && npm run format:check && npm run build && npm run verify:public-api && npm run verify:dist"
   },
   "peerDependencies": {
-    "express": "^4.17.0 || ^5.0.0"
+    "@apet97/clockify115-sdk": ">=0.15.0 <2.0.0",
+    "express": "^4.17.0 || ^5.0.0",
+    "pg": "^8.11.0"
   },
   "peerDependenciesMeta": {
+    "@apet97/clockify115-sdk": {
+      "optional": true
+    },
     "express": {
+      "optional": true
+    },
+    "pg": {
       "optional": true
     }
   },

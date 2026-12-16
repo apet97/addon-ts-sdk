@@ -13,6 +13,16 @@ const sectionOrder = [
   "client",
   "ui",
   "testing",
+  "clockify115",
+  "stores/sql",
+  "stores/sqlite",
+  "stores/postgres",
+  "stores/d1",
+  "jobs",
+  "define",
+  "runtime/node",
+  "runtime/worker",
+  "ui/component",
 ];
 
 function argValue(name) {

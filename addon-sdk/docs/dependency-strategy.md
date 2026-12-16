@@ -6,9 +6,9 @@ guarantees.
 
 ## Published dependency boundary
 
-The published package declares `jose` as its one direct dependency. Express is a separate optional
-peer. `ajv` and `ajv-draft-04` are `devDependencies`: repository code generation uses them to produce
-the committed schema 1.2-1.6 validators, but consumers never install them.
+The SDK declares `jose` as its one direct runtime dependency. Repository code generation uses
+`ajv` and `ajv-draft-04` as development dependencies to produce the committed schema 1.2-1.6
+validators.
 
 - Signing and verification paths dynamically import ESM-only `jose@6`.
 - Repository code generation uses AJV Draft-04 and AJV standalone output to create the committed
@@ -56,7 +56,17 @@ contract:
   reviewed deliberately. Dependabot groups routine tooling updates as minor/patch changes and
   ignores those two unsupported majors.
 
-## Express
+## Optional peers
+
+- Install `@apet97/clockify115-sdk` in the range `>=0.15.0 <2.0.0` for the entity client, operation
+  catalog, and webhook codecs. Strict TypeScript consumers of `/clockify115`, `/define`,
+  `/runtime/node`, and `/runtime/worker` also use its declarations.
+- Install `pg` in the range `^8.11.0` when the Node runtime constructs a pool from a database URL.
+  The `/stores/postgres` adapter accepts an injected pool through a structural interface.
+- The SQL store, jobs, and component UI entry points can be used without either peer. Importing a
+  runtime entry point alone does not load the Clockify client or PostgreSQL driver.
+
+### Express
 
 The Express adapter is intentionally thin. Express stays an optional peer dependency and the SDK test
 fixture runs against Express 5 so the peer range can include both `^4.17.0` and `^5.0.0`.

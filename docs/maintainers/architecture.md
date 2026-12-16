@@ -29,8 +29,8 @@ builds the manifest and registers routes; runtime-specific `src/index.ts` starts
 
 - The root entrypoint aggregates shared routing contracts plus the `/clockify` and `/client`
   surfaces for consumers that prefer one import.
-- `/clockify` exports Clockify add-on modules only: manifests, verification, security, lifecycle,
-  and storage primitives.
+- `/clockify` exports Clockify add-on modules only. These cover manifests, verification,
+  security, lifecycle, storage primitives, request IDs, and error redaction.
 - `/adapters/node`, `/adapters/express`, and `/adapters/fetch` isolate host integration. The legacy
   `/adapters` aggregate remains available for package consumers but is Node-oriented.
 - `/client` exports the Fetch-based `ClockifyAddonClient` for Marketplace-specific token exchange,
@@ -38,6 +38,14 @@ builds the manifest and registers routes; runtime-specific `src/index.ts` starts
   separate `clockify-ts-sdk` project.
 - `/ui` is browser-only and fails closed unless the exact Clockify parent origin is supplied.
 - `/testing` generates local RS256 keys, signs test tokens, and builds request and installation fixtures.
+- `/clockify115` binds the optional entity client to verified service origins, one workspace,
+  and the operations allowed for a handler. It guards writes immediately before dispatch.
+- `/stores/sql` defines portable statements and migrations. `/stores/sqlite`, `/stores/postgres`,
+  and `/stores/d1` implement the database and provide installation, settings, and lease stores.
+  `/jobs` uses the SQL contract for ownership, state transitions, and row recovery.
+- `/define` compiles handlers, subscriptions, and settings into a manifest and routing plan.
+  `/runtime/node` and `/runtime/worker` own host startup. `/ui/component` renders component
+  documents and provides browser mounting and action helpers.
 
 The root entrypoint must continue to bundle for browser/Worker targets without `node:*` imports.
 Persistent implementations may adapt the store and lease interfaces, but distributed claims must be
