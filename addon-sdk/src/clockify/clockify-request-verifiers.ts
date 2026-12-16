@@ -128,16 +128,16 @@ async function verifyEnvelope(
   return eventType === undefined ? { ok: true, claims } : { ok: true, claims, eventType };
 }
 
+function hasExpectedEvent(options?: ClockifyVerifiedWebhookRequestOptions) {
+  return typeof options?.expectedEventType === "string" && options.expectedEventType.trim() !== "";
+}
+
 export async function verifyClockifyWebhookRequest(
   parser: ClockifySignatureParser,
   request: AddonRequest,
   options: ClockifyVerifiedWebhookRequestOptions,
 ): Promise<ClockifyWebhookVerificationResult> {
-  if (
-    options == null ||
-    typeof options.expectedEventType !== "string" ||
-    options.expectedEventType.trim() === ""
-  ) {
+  if (!hasExpectedEvent(options)) {
     return { ok: false, reason: "missing-expected-event-type" };
   }
   const fixed = options.expectedWebhookAuthToken;

@@ -162,7 +162,7 @@ export function startSecureServerExample(): void {
 }
 
 function isSecureServerExampleEntrypoint(): boolean {
-  const entrypoint = process.argv[1];
+  const entrypoint = process.argv.at(1);
   return (
     entrypoint !== undefined &&
     path.basename(path.dirname(entrypoint)) === "secure-server" &&

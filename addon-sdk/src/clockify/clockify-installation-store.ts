@@ -121,7 +121,8 @@ export function createClockifyAesGcmTokenCodec(
   return {
     async encode(token, context) {
       assertNonEmpty(token, "auth token");
-      if (!globalThis.crypto?.getRandomValues)
+      const platform: { crypto?: Crypto } = globalThis;
+      if (typeof platform.crypto?.getRandomValues !== "function")
         throw new Error("Web Crypto is required for token encryption.");
       const iv = crypto.getRandomValues(new Uint8Array(12));
       const version2 = context !== undefined || keyId !== undefined;
@@ -199,7 +200,8 @@ function assertInstallationContext(context: ClockifyInstallationContext): void {
   if (context.backendUrl !== undefined) assertServiceUrl(context.backendUrl, "backendUrl");
   for (const webhook of context.webhooks ?? []) {
     assertNonEmpty(webhook.path, "webhook path");
-    if (webhook.webhookType !== "ADDON") {
+    const webhookType: unknown = webhook.webhookType;
+    if (webhookType !== "ADDON") {
       throw new Error("Clockify webhook type must be ADDON.");
     }
     assertNonEmpty(webhook.authToken, "webhook auth token");

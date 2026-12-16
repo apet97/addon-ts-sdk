@@ -1,3 +1,4 @@
+import { parseRequestBody } from "./request-body";
 import { Buffer } from "node:buffer";
 import { createServer, IncomingMessage, ServerResponse } from "node:http";
 import { Addon, AddonErrorReporter, reportAddonError } from "../shared/addon";
@@ -74,28 +75,21 @@ export async function fromNodeRequest(
     throw new PayloadTooLargeError(maxBodyBytes);
   }
   const rawBody = await readBody(req, maxBodyBytes);
-  let body: unknown = undefined;
-  if (rawBody.length > 0) {
-    const text = rawBody.toString();
-    try {
-      body = JSON.parse(text);
-    } catch {
-      body = text;
-    }
-  }
-
   return {
     method: req.method || "GET",
     path: url.pathname,
     headers: req.headers as Record<string, string | string[] | undefined>,
     query: url.searchParams,
-    body,
+    body: rawBody.length ? parseRequestBody(rawBody.toString()) : undefined,
     rawBody,
   };
 }
 
 export function writeNodeResponse(res: ServerResponse, addonResponse: AddonResponse): void {
-  const encoded = encodeAddonResponseBody(addonResponse, res.req?.method);
+  const encoded = encodeAddonResponseBody(
+    addonResponse,
+    (res as Partial<ServerResponse>).req?.method,
+  );
   res.statusCode = addonResponse.status || 200;
   if (addonResponse.headers) {
     for (const [key, value] of Object.entries(addonResponse.headers)) {

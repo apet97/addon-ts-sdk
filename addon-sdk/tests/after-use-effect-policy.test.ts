@@ -8,10 +8,51 @@ import { scaffoldClockifyAddon } from "../../create-clockify-addon/src/index.mjs
 
 const root = resolve(import.meta.dirname, "../..");
 const rule = "repo/no-after-use-effect";
-const lint = new ESLint({ cwd: root });
-const probe = join(root, "addon-sdk/tests/policy-probe.tsx");
+const lint = new ESLint({
+  cwd: root,
+  overrideConfig: {
+    files: ["**/tests/policy-probe.{ts,tsx}"],
+    languageOptions: {
+      parserOptions: {
+        project: false,
+        projectService: {
+          allowDefaultProject: ["tests/policy-probe.tsx", "tests/policy-probe.ts"],
+        },
+      },
+    },
+  },
+});
+const typescript = join(root, "addon-sdk/tests/policy-probe.ts");
+const probe = typescript + "x";
 
-describe("afterUseEffect policy", () => {
+const projectTimeout = 20_000;
+
+describe("type-aware lint rules", { timeout: projectTimeout }, () => {
+  it("reports missing switch cases and impossible conditions", async () => {
+    const [result] = await lint.lintText(
+      `export function choose(value: "one" | "two") {
+        if (value === undefined) return 0;
+        switch (value) { case "one": return 1; }
+      }`,
+      { filePath: typescript },
+    );
+    expect(result.fatalErrorCount).toBe(0);
+    expect(result.messages).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          ruleId: "@typescript-eslint/switch-exhaustiveness-check",
+          severity: 2,
+        }),
+        expect.objectContaining({
+          ruleId: "@typescript-eslint/no-unnecessary-condition",
+          severity: 2,
+        }),
+      ]),
+    );
+  });
+});
+
+describe("afterUseEffect policy", { timeout: projectTimeout }, () => {
   it.each([
     "addon-sdk/src/index.ts",
     "create-clockify-addon/src/index.mjs",
@@ -73,7 +114,7 @@ describe("afterUseEffect policy", () => {
         const filePath = join(root, "addon-sdk", file);
         expect((await lint.calculateConfigForFile(filePath))?.rules[rule][0], file).toBe(2);
         const [result] = await lint.lintText(await readFile(join(directory, file), "utf8"), {
-          filePath,
+          filePath: file.endsWith(".tsx") ? probe : typescript,
         });
         expect(result.fatalErrorCount, file).toBe(0);
         expect(

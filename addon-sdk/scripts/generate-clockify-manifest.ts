@@ -224,9 +224,12 @@ function resolveRef(ref: string): string {
   return ref.substring(ref.lastIndexOf("/") + 1);
 }
 
-function getEnumValues(node: SchemaNode, definitions: Record<string, SchemaNode>): string[] {
+function getEnumValues(
+  node: SchemaNode,
+  definitions: Partial<Record<string, SchemaNode>>,
+): string[] {
   const resolved = node.$ref ? definitions[resolveRef(node.$ref)] : node;
-  return resolved && resolved.enum ? resolved.enum : [];
+  return resolved?.enum ?? [];
 }
 
 function getTSType(node: SchemaNode, definitions: Record<string, SchemaNode>): string {

@@ -63,6 +63,16 @@ export default tseslint.config(
     },
   },
   {
+    files: ["**/*.{ts,tsx,cts,mts}"],
+    languageOptions: {
+      parserOptions: { project: "./tsconfig.eslint.json", tsconfigRootDir: import.meta.dirname },
+    },
+    rules: {
+      "@typescript-eslint/switch-exhaustiveness-check": "error",
+      "@typescript-eslint/no-unnecessary-condition": "error",
+    },
+  },
+  {
     files: ["scripts/**/*.cjs", "scripts/**/*.js"],
     languageOptions: {
       sourceType: "commonjs",

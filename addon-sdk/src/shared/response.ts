@@ -33,8 +33,8 @@ export function encodeAddonResponseBody(
   if (typeof body === "string" || body instanceof Uint8Array) return { body, json: false };
   if (body instanceof ArrayBuffer) return { body: new Uint8Array(body), json: false };
   if (isJsonBody(body)) {
-    const encoded = JSON.stringify(body);
-    if (encoded !== undefined) return { body: encoded, json: true };
+    const encoded: unknown = JSON.stringify(body);
+    if (typeof encoded === "string") return { body: encoded, json: true };
   }
   throw new TypeError("Unsupported add-on response body.");
 }

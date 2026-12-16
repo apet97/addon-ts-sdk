@@ -29,6 +29,15 @@ describe("type-check gate integrity", () => {
     expect(probes.length).toBeGreaterThanOrEqual(2);
   });
 
+  it("compiles every runtime test containing type assertions", () => {
+    for (const pathName of fs.readdirSync(path.join(pkgRoot, "tests"))) {
+      if (!pathName.endsWith(".test.ts")) continue;
+      const source = fs.readFileSync(path.join(pkgRoot, "tests", pathName), "utf8");
+      if (/^\s*\/\/\s*@ts-expect-error|\bexpectTypeOf[<(]/m.test(source))
+        expect(files).toContain(`tests/${pathName}`);
+    }
+  });
+
   for (const probe of probes) {
     it(`actually compiles ${probe}`, () => {
       expect(files).toContain(`tests/types/${probe}`);

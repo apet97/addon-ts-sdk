@@ -94,6 +94,10 @@ export type ClockifyWebhookEndpointOptions = ClockifyVerifiedEndpointOptions &
       }
   );
 
+function validWebhookStore(store?: Pick<ClockifyInstallationStore, "load">) {
+  return typeof store?.load === "function";
+}
+
 type Descriptor = { readonly path: string };
 type Field = "webhooks" | "lifecycle" | "components" | "settings";
 type LifecyclePayload = {
@@ -282,12 +286,11 @@ export class ClockifyAddon<
     handler: ClockifyVerifiedWebhookRequestHandler,
   ): void {
     const policy = { ...options, expectedEventType: webhook.event };
+    const hasTokenSource =
+      policy.expectedWebhookAuthToken !== undefined ||
+      policy.getExpectedWebhookAuthToken !== undefined;
     if (policy.installationStore !== undefined) {
-      if (
-        policy.expectedWebhookAuthToken !== undefined ||
-        policy.getExpectedWebhookAuthToken !== undefined ||
-        typeof policy.installationStore?.load !== "function"
-      ) {
+      if (hasTokenSource || !validWebhookStore(policy.installationStore)) {
         throw new Error("Verified webhooks require exactly one valid token source.");
       }
       const lookup = createClockifyInstallationWebhookTokenLookup(

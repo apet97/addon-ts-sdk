@@ -59,7 +59,7 @@ class LeaseExpirations {
     let parent = index;
     while (2 * parent + 1 < this.heap.length) {
       let child = 2 * parent + 1;
-      const right = this.heap[child + 1];
+      const right = this.heap.at(child + 1);
       if (right && right.expiresAt < this.heap[child].expiresAt) child++;
       if (last.expiresAt <= this.heap[child].expiresAt) break;
       this.place(parent, this.heap[child]);

@@ -84,7 +84,7 @@ export function redactAddonRequest(request: AddonRequest): AddonRequest {
 
   const method = dataValue(request, "method");
   const path = dataValue(request, "path");
-  const headers = project(dataValue(request, "headers"), 0) as AddonRequest["headers"];
+  const headers = project(dataValue(request, "headers"), 0) as AddonRequest["headers"] | undefined;
   const body = dataValue(request, "body");
   const query = dataValue(request, "query");
   const redactedQuery = query instanceof URLSearchParams ? new URLSearchParams() : undefined;

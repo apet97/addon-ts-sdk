@@ -158,8 +158,7 @@ describe("Clockify settings helpers", () => {
         id: "description",
         name: "Description",
         accessLevel: "ADMINS",
-        // @ts-expect-error — exercising the runtime guard for non-TS-checked callers
-        value: 42,
+        value: 42 as never,
       }),
     ).toThrow(ValidationException);
   });

@@ -1,3 +1,4 @@
+import { assertNever } from "../shared/assert-never";
 import type { ClockifyManifest, ClockifyManifestSchemaVersion } from "./clockify-manifest";
 import type { ClockifySetting } from "./clockify-models";
 import {
@@ -133,16 +134,19 @@ export function validateClockifyManifest(value: unknown): ClockifyManifestValida
   }
 }
 
+function checkManifestRecord(manifest: unknown) {
+  if (manifest === null || typeof manifest !== "object" || Array.isArray(manifest))
+    throw new TypeError("Expected a manifest object");
+  const prototype = Object.getPrototypeOf(manifest);
+  if (prototype !== null && prototype !== Object.prototype)
+    throw new TypeError("Expected a manifest record");
+}
+
 export function normalizeClockifyManifestSchemaVersion<T extends Record<string, unknown>>(
   manifest: T,
   schemaVersion: ClockifyManifestSchemaVersion,
 ): T & { schemaVersion: ClockifyManifestSchemaVersion } {
-  if (manifest === null || typeof manifest !== "object" || Array.isArray(manifest)) {
-    throw new TypeError("Expected a manifest object");
-  }
-  const prototype = Object.getPrototypeOf(manifest);
-  if (prototype !== null && prototype !== Object.prototype)
-    throw new TypeError("Expected a manifest record");
+  checkManifestRecord(manifest);
   if (!isSchemaVersion(schemaVersion)) throw new TypeError("Unsupported manifest schema version");
   if ("schemaVersion" in manifest && manifest.schemaVersion !== schemaVersion) {
     throw new TypeError("Conflicting manifest schemaVersion");
@@ -156,10 +160,12 @@ function nonBlank(value: unknown): value is string {
   return typeof value === "string" && value.trim().length > 0;
 }
 
+type SettingInput = Omit<ClockifySetting, "value"> & { readonly value?: unknown };
+
 function checkChoices(
   choices: unknown,
   labeled: boolean,
-  setting: ClockifySetting,
+  setting: SettingInput,
   path: string,
   report: ReportIssue,
 ) {
@@ -188,12 +194,7 @@ function checkChoices(
   }
 }
 
-function checkSetting(
-  setting: ClockifySetting,
-  path: string,
-  ids: Set<string>,
-  report: ReportIssue,
-) {
+function checkSetting(setting: SettingInput, path: string, ids: Set<string>, report: ReportIssue) {
   if (ids.has(setting.id))
     report(path + "/id", "unique", "Setting IDs must be unique across tabs and groups");
   ids.add(setting.id);
@@ -217,8 +218,14 @@ function checkSetting(
     case "DROPDOWN_MULTIPLE":
       valid = Array.isArray(value) && value.every((item) => typeof item === "string");
       break;
-    default:
+    case "DROPDOWN_SINGLE":
+    case "USER_DROPDOWN_SINGLE":
+    case "LINK":
+    case "TXT":
       valid = typeof value === "string";
+      break;
+    default:
+      return assertNever(type);
   }
   if (!valid) report(path + "/value", "type", `Default value is incompatible with ${type}`);
 }

@@ -1,3 +1,4 @@
+import { parseRequestBody } from "./request-body";
 import { InvalidRequestTargetError, parseHttpRequestTarget } from "./request-target";
 import { Addon, AddonErrorReporter, reportAddonError } from "../shared/addon";
 import { requestId, requestIdIssuer } from "../shared/request-id";
@@ -10,18 +11,19 @@ import {
   resolveMaxBodyBytes,
 } from "./body-limit";
 
-async function readFetchBody(request: Request, maxBodyBytes: number): Promise<Uint8Array> {
-  if (!request.body) return new Uint8Array();
-
-  const reader = request.body.getReader();
+async function readFetchBody(
+  stream: ReadableStream<Uint8Array>,
+  maxBodyBytes: number,
+): Promise<Uint8Array> {
+  const reader = stream.getReader();
   const chunks: Uint8Array[] = [];
   let total = 0;
 
   try {
-    while (true) {
+    while (total <= maxBodyBytes) {
       const { done, value } = await reader.read();
       if (done) break;
-      if (!value?.byteLength) continue;
+      if (!value.byteLength) continue;
       total += value.byteLength;
       if (total > maxBodyBytes) {
         const cancel = async () => reader.cancel();
@@ -41,10 +43,6 @@ async function readFetchBody(request: Request, maxBodyBytes: number): Promise<Ui
     offset += chunk.byteLength;
   }
   return body;
-}
-
-function isHeaderValueArray(value: string | readonly string[]): value is readonly string[] {
-  return Array.isArray(value);
 }
 
 export async function handleFetchRequest(
@@ -78,15 +76,8 @@ export async function handleFetchRequest(
       }
 
       if (request.body && request.method !== "GET" && request.method !== "HEAD") {
-        rawBody = await readFetchBody(request, maxBodyBytes);
-        if (rawBody.length > 0) {
-          const text = new TextDecoder().decode(rawBody);
-          try {
-            body = JSON.parse(text);
-          } catch {
-            body = text;
-          }
-        }
+        rawBody = await readFetchBody(request.body, maxBodyBytes);
+        if (rawBody.length) body = parseRequestBody(new TextDecoder().decode(rawBody));
       }
     } catch (e) {
       if (e instanceof PayloadTooLargeError) {
@@ -115,13 +106,8 @@ export async function handleFetchRequest(
     const responseHeaders = new Headers();
     if (response.headers) {
       for (const [key, value] of Object.entries(response.headers)) {
-        if (isHeaderValueArray(value)) {
-          for (const item of value) {
-            responseHeaders.append(key, item);
-          }
-        } else {
-          responseHeaders.set(key, value);
-        }
+        if (typeof value === "string") responseHeaders.set(key, value);
+        else for (const item of value) responseHeaders.append(key, item);
       }
     }
 

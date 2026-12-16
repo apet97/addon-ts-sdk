@@ -1,0 +1,13 @@
+{
+  "extends": "./tsconfig.typecheck.json",
+  "include": [
+    "src/**/*",
+    "scripts/**/*",
+    "snippets/**/*",
+    "tests/**/*",
+    "vitest.config.mts",
+    "../scripts/**/*.ts",
+    "../create-clockify-addon/src/**/*.ts",
+    "../workers-compat/*.ts"
+  ]
+}

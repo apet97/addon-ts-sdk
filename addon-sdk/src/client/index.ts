@@ -177,10 +177,10 @@ async function readText(
     const decoder = new TextDecoder();
     let text = "";
     let remaining = limit;
-    while (true) {
+    while (remaining >= 0) {
       const { value, done } = await reader.read();
       signal.throwIfAborted();
-      if (done) return text + decoder.decode();
+      if (done) break;
       if (value.byteLength > remaining) {
         cancel();
         return text + decoder.decode(value.subarray(0, remaining)) + "… [truncated]";
@@ -188,6 +188,7 @@ async function readText(
       text += decoder.decode(value, { stream: true });
       remaining -= value.byteLength;
     }
+    return text + decoder.decode();
   } finally {
     signal.removeEventListener("abort", cancel);
     reader.releaseLock();
@@ -239,7 +240,8 @@ export class ClockifyAddonClient {
         "Installation is missing backendUrl. Save the verified signed backendUrl from INSTALLED before creating the Marketplace client.",
       );
     for (const field of ["authToken", "workspaceId", "addonId"] as const) {
-      if (!record[field]?.trim()) throw new Error(`Installation is missing ${field}.`);
+      if (typeof record[field] !== "string" || !record[field].trim())
+        throw new Error(`Installation is missing ${field}.`);
     }
     return new ClockifyAddonClient({
       ...options,

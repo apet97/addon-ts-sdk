@@ -122,8 +122,7 @@ describe("installation stores", () => {
 
   it("round-trips the AES-GCM codec without a global Buffer (browser/workerd shape)", async () => {
     const originalBuffer = globalThis.Buffer;
-    // @ts-expect-error simulating a runtime with no Node Buffer global
-    delete globalThis.Buffer;
+    Reflect.deleteProperty(globalThis, "Buffer");
     try {
       const key = await crypto.subtle.generateKey({ name: "AES-GCM", length: 256 }, false, [
         "encrypt",
