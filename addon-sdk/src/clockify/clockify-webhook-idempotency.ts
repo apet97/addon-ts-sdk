@@ -200,13 +200,13 @@ export type ClockifyIdempotentWebhookResult<T> =
   | { readonly status: "duplicate"; readonly duplicateReason?: "in_progress" | "completed" }
   | { readonly status: "completed"; readonly value: T; readonly released?: boolean };
 
-function isServerError(value: unknown): boolean {
+function isRetryableResponse(value: unknown): boolean {
   return (
     typeof value === "object" &&
     value !== null &&
     "status" in value &&
-    typeof (value as { readonly status?: unknown }).status === "number" &&
-    (value as { readonly status: number }).status >= 500
+    typeof value.status === "number" &&
+    (value.status === 429 || value.status >= 500)
   );
 }
 
@@ -233,7 +233,7 @@ export async function runClockifyIdempotentWebhook<T>(
   let releaseAttempted = false;
   try {
     const value = await work();
-    if (isServerError(value)) {
+    if (isRetryableResponse(value)) {
       releaseAttempted = true;
       return { status: "completed", value, released: await store.release(key, owner) };
     }

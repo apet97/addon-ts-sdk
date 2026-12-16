@@ -3,7 +3,6 @@ import {
   migrate,
   sql,
   sqlInt,
-  sqlOptionalInt,
   sqlOptionalText,
   sqlText,
   translatePostgresPlaceholders,
@@ -22,16 +21,25 @@ it("accepts finite SQL parameters and rejects non-finite numbers before dispatch
 it("distinguishes missing columns from malformed values and preserves empty strings and zero", () => {
   for (const missing of [null, undefined]) {
     expect(sqlOptionalText(missing, "label")).toBeUndefined();
-    expect(sqlOptionalInt(missing, "revision")).toBeUndefined();
     expect(() => sqlText(missing, "label")).toThrow(/label/);
     expect(() => sqlInt(missing, "revision")).toThrow(/revision/);
   }
   expect(sqlOptionalText("", "label")).toBe("");
-  expect(sqlOptionalInt(0, "revision")).toBe(0);
-  expect(sqlOptionalInt("-17", "revision")).toBe(-17);
+  expect(sqlInt(0, "revision")).toBe(0);
+  expect(sqlInt("-17", "revision")).toBe(-17);
   expect(sqlInt(String(Number.MAX_SAFE_INTEGER), "revision")).toBe(Number.MAX_SAFE_INTEGER);
-  for (const invalid of ["1.5", 1.5, " 1", "01", "1e3", "9007199254740992", true]) {
-    expect(() => sqlOptionalInt(invalid, "revision")).toThrow(/revision/);
+  expect(sqlInt(-17n, "revision")).toBe(-17);
+  for (const invalid of [
+    9007199254740992n,
+    "1.5",
+    1.5,
+    " 1",
+    "01",
+    "1e3",
+    "9007199254740992",
+    true,
+  ]) {
+    expect(() => sqlInt(invalid, "revision")).toThrow(/revision/);
   }
   expect(() => sqlOptionalText(1, "label")).toThrow(/label/);
 });
@@ -87,4 +95,51 @@ it("applies mixed SQL migrations in version order on adapters without a migratio
     { version: 1, applied_at: 42 },
     { version: 2, applied_at: 42 },
   ]);
+});
+
+it("rejects a second SQL statement before executing or recording any part of a migration", async () => {
+  const db = createSqliteDatabase(":memory:");
+  onTestFinished(db.close);
+  const create = "CREATE TABLE sample (x INT)";
+  const index = "CREATE INDEX idx ON sample(x)";
+  const namespace = "application";
+  const combined = { sql: create + "; /* ; */ -- ?\n" + index, params: [] };
+  for (const statements of [[combined.sql], [combined]]) {
+    await expect(
+      migrate(db, { namespace, migrations: [{ version: 1, statements }] }),
+    ).rejects.toThrow(/one SQL statement/);
+  }
+  await expect(db.run(combined)).rejects.toThrow(/one SQL statement/);
+  await expect(
+    db.atomic([sql(create), { sql: "INSERT INTO sample VALUES (1); SELECT 1", params: [] }]),
+  ).rejects.toThrow(/one SQL statement/);
+  expect(await db.run(sql("SELECT name FROM sqlite_master"))).toEqual([]);
+  expect(
+    await migrate(db, { namespace, migrations: [{ version: 1, statements: [create, index] }] }),
+  ).toEqual([1]);
+  expect(
+    await db.run(sql("SELECT name FROM sqlite_master WHERE tbl_name = 'sample' ORDER BY name")),
+  ).toEqual([{ name: "idx" }, { name: "sample" }]);
+});
+
+it("ignores separators in quoted SQL and comments and accepts a trailing semicolon", async () => {
+  const db = createSqliteDatabase(":memory:");
+  onTestFinished(db.close);
+  const select = "SELECT 'a'';b' AS [a;b], 1 AS \"c;d\", 2 AS \x60e;f\x60 /* ; */; -- ;\n";
+  expect(await db.run(sql(select))).toEqual([{ "a;b": "a';b", "c;d": 1, "e;f": 2 }]);
+  for (const text of [
+    select + "SELECT 2",
+    "SELECT 1; /* tail */ SELECT 2",
+    "SELECT 1; 'x'",
+    "SELECT 1;\0SELECT 2",
+    "-- nothing\n;",
+  ]) {
+    expect(() => sql(text)).toThrow();
+  }
+  const pg = "SELECT $tag$?;?$tag$, $$;$$, E'\\';?', ? /* outer /* inner */ ? */; -- ;";
+  expect(translatePostgresPlaceholders(pg)).toBe(pg.replace(", ? /*", ", $1 /*"));
+  expect(() => translatePostgresPlaceholders(pg + "\rSELECT 1")).toThrow(/one SQL statement/);
+  expect(() => translatePostgresPlaceholders("SELECT $$missing;")).toThrow(/dollar quote/);
+  expect(() => sql("SELECT 'unclosed;")).toThrow(/quote/);
+  expect(translatePostgresPlaceholders("SELECT $1, ?")).toBe("SELECT $1, $1");
 });

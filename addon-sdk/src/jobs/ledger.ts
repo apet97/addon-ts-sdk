@@ -1,6 +1,5 @@
-import { firstRow, integer } from "./database";
 import { assertNever } from "../shared/assert-never";
-import { sql, sqlText, type SqlDatabase, type SqlRow } from "../stores/sql";
+import { firstRow, sqlInt, sql, sqlText, type SqlDatabase, type SqlRow } from "../stores/sql";
 import { JobFenceError, type JobFence } from "./fence";
 import { rowResult, type ProcessRow, type RowResult } from "./outcomes";
 import { leaseGuard } from "./leases";
@@ -26,7 +25,7 @@ function rowFrom(row: SqlRow): JobRow {
     rowKey: sqlText(row.row_key, "row_key"),
     marker: sqlText(row.marker, "marker"),
     owner: row.owner === null ? null : sqlText(row.owner, "owner"),
-    updatedAt: integer(row, "updated_at"),
+    updatedAt: sqlInt(row.updated_at, "updated_at"),
   };
   const status = sqlText(row.status, "status") as JobRow["status"];
   switch (status) {

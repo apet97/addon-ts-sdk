@@ -46,10 +46,17 @@ a base ending in `/apps/time` strips that prefix from `/apps/time/webhooks/expen
 `//webhooks/time-entry` equal to the registered `/webhooks/time-entry` path.
 
 `runClockifyIdempotentWebhook()` claims an owner-specific lease, returns `duplicate` without running
-work when the claim fails, completes work whose result is not a response-like 5xx, and calls
-`release` after a throw or a returned response-like value whose numeric status is 500 or greater.
-If both `work` and cleanup fail, the helper preserves the `work` error. A release error after a
-returned 5xx propagates without a second release attempt.
+work when the key is busy or complete, and calls `release` after a throw, HTTP 429, or a status
+of 500 or greater. Other results complete the key. If both `work` and cleanup fail, the helper
+preserves the `work` error. A failed release after a retryable response propagates once.
+
+With `defineAddon`, use `once` for a stable business event and `reconcile` for changes to the
+same entity. The modes have separate keys even if the application supplies the same string.
+A reconciliation pass uses the original event to identify the entity. Read its current state on
+each pass. Overlapping deliveries return 202 and request another pass. An earlier exception goes
+to `onError`. A successful later pass can complete the request. If a third pass also overlaps,
+the SDK releases the key and returns 503 so the sender can retry. SQL acquisitions that expire
+while waiting for the database fail before the handler runs.
 
 ## What your application must do
 
@@ -121,7 +128,7 @@ A boolean-only store yields no duplicate reason, so the example also retries tha
   host's configured limit.
 - A failed lease claim returns `duplicate` without invoking work. Your application chooses the
   response policy for that state.
-- Successful work completes the lease. A throw or returned 5xx releases it so a later delivery may
+- Successful work completes the lease. A throw, 429, or 5xx releases it so a later delivery may
   reclaim the key. If ownership is lost before completion, the helper throws rather than claiming
   success.
 
@@ -134,7 +141,7 @@ npm test -w @apet97/clockify-addon-sdk -- tests/request-verification.test.ts tes
 ```
 
 In an integration test, deliver the same event key concurrently, confirm only one callback owns the
-lease, then prove that a thrown callback and a 5xx result can be reclaimed while a completed result
+lease, then prove that a thrown callback, 429, and 5xx results can be reclaimed while a completed result
 cannot. Repeat against the production store implementation, not only the in-memory test store.
 
 ## Reference

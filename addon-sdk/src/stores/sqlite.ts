@@ -1,3 +1,4 @@
+import { singleStatement } from "./statement";
 import { realpathSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { initializeClockifyStores, type ClockifyStoreOptions, type ClockifyStores } from "./schema";
@@ -54,7 +55,7 @@ export function createSqliteDatabase(
   }
 
   function execute(statement: SqlStatement): readonly SqlRow[] {
-    const prepared = db.prepare(statement.sql);
+    const prepared = db.prepare(singleStatement(statement.sql, "sqlite"));
     const methods = prepared as { columns?(): readonly unknown[]; close?(): void };
     try {
       if (methods.columns?.().length === 0) {

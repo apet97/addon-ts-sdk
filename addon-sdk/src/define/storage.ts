@@ -39,6 +39,13 @@ function memoryStores(now: () => number): AddonStores {
   const state = new Map<string, LocalInstallation>();
   const id = (workspaceId: string, addonId: string) => JSON.stringify([workspaceId, addonId]);
   const get = (w: string, a: string) => state.get(id(w, a));
+  function newLeaseStore(key: string) {
+    const lease = new InMemoryClockifyIdempotencyLeaseStore(() => {
+      if (state.get(key)?.once !== lease) throw new Error("Missing Clockify installation.");
+      return now();
+    });
+    return lease;
+  }
   return {
     installations: {
       load: (w, a) => records.load(w, a),
@@ -51,7 +58,7 @@ function memoryStores(now: () => number): AddonStores {
             installedAt: record.installedAt,
             status: "ACTIVE",
             settings: current?.settings ?? null,
-            once: current?.once ?? new InMemoryClockifyIdempotencyLeaseStore(now),
+            once: current?.once ?? newLeaseStore(key),
             running: current?.running ?? new Map(),
           });
       },
@@ -102,23 +109,23 @@ function memoryStores(now: () => number): AddonStores {
         running.set(key, { owner, until: time + leaseMs, dirty: false });
         return "acquired";
       },
-      async finishReconcile({ workspaceId, addonId, key, owner, leaseMs }) {
+      async finishReconcile({ workspaceId, addonId, key, owner, leaseMs }, finalPass = false) {
         const running = get(workspaceId, addonId)?.running;
         const lease = running?.get(key);
         const time = now();
         if (!running || !lease || lease.owner !== owner || lease.until <= time) return "lost";
-        if (lease.dirty) {
+        if (lease.dirty && !finalPass) {
           running.set(key, { owner, until: time + leaseMs, dirty: false });
           return "again";
         }
         running.delete(key);
-        return "idle";
+        return lease.dirty ? "lost" : "idle";
       },
       async clearForInstallation(w, a) {
         const current = get(w, a);
         if (current) {
           current.running.clear();
-          current.once = new InMemoryClockifyIdempotencyLeaseStore(now);
+          current.once = newLeaseStore(id(w, a));
         }
       },
     },

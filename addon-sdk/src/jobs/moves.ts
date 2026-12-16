@@ -1,5 +1,4 @@
-import { sql, type SqlRow } from "../stores/sql";
-import { firstRow } from "./database";
+import { firstRow, sql, type SqlRow } from "../stores/sql";
 import { leaseGuard } from "./leases";
 import type { JobStateTableSpec, State } from "./states";
 import {

@@ -158,11 +158,15 @@ it("checks the migration ledger on a second binding and rolls back a failed migr
   ).toEqual([]);
   expect(
     await db.run(
-      sql("SELECT version, applied_at FROM clockify_migrations WHERE namespace = ?", [
-        CLOCKIFY_SDK_NAMESPACE,
-      ]),
+      sql(
+        "SELECT version, applied_at FROM clockify_migrations WHERE namespace = ? ORDER BY version",
+        [CLOCKIFY_SDK_NAMESPACE],
+      ),
     ),
-  ).toEqual([{ version: 1, applied_at: epoch }]);
+  ).toEqual([
+    { version: 1, applied_at: epoch },
+    { version: 2, applied_at: epoch },
+  ]);
   const namespace = "app";
   const create = "CREATE TABLE counts (id INTEGER PRIMARY KEY)";
   const insert = "INSERT INTO counts VALUES (1)";

@@ -1,7 +1,6 @@
 import { leaseGuard } from "./leases";
-import { firstRow, integer } from "./database";
 import { assertNever } from "../shared/assert-never";
-import { sql, sqlText, type SqlDatabase } from "../stores/sql";
+import { firstRow, sqlInt, sql, sqlText, type SqlDatabase } from "../stores/sql";
 import type { JobStateTableSpec, Kind } from "./states";
 import { changeSubject, readSubject, subjectFrom, type JobSubject, type Storage } from "./subjects";
 
@@ -26,7 +25,7 @@ export async function readReceipt(db: SqlDatabase, id: string): Promise<JobRecei
     subjectId: sqlText(row.subject_id, "subject_id"),
     kind: sqlText(row.kind, "kind"),
     owner: sqlText(row.owner, "owner"),
-    startedAt: integer(row, "started_at"),
+    startedAt: sqlInt(row.started_at, "started_at"),
   };
   const status = sqlText(row.status, "status") as JobReceipt["status"];
   switch (status) {
@@ -36,7 +35,7 @@ export async function readReceipt(db: SqlDatabase, id: string): Promise<JobRecei
       return {
         ...base,
         status,
-        finishedAt: integer(row, "finished_at"),
+        finishedAt: sqlInt(row.finished_at, "finished_at"),
         result: JSON.parse(sqlText(row.result_json, "result_json")),
       };
     case "failed":
@@ -44,7 +43,7 @@ export async function readReceipt(db: SqlDatabase, id: string): Promise<JobRecei
       return {
         ...base,
         status,
-        finishedAt: integer(row, "finished_at"),
+        finishedAt: sqlInt(row.finished_at, "finished_at"),
         error: sqlText(row.error, "error"),
       };
     default:

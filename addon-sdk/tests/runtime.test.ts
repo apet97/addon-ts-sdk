@@ -95,7 +95,7 @@ describe("Node runtime", { timeout: 20000 }, () => {
     const db = running.addon.stores.db!;
     expect(db.dialect).toBe("sqlite");
     expect(
-      await db.run(sql("SELECT namespace FROM clockify_migrations ORDER BY namespace")),
+      await db.run(sql("SELECT DISTINCT namespace FROM clockify_migrations ORDER BY namespace")),
     ).toEqual([{ namespace: "clockify-sdk" }, { namespace: "clockify-sdk-jobs" }]);
     expect((await emulator.sendLifecycle("INSTALLED")).status).toBe(204);
     if (admission.status !== "started") throw new Error(admission.reason);
@@ -425,8 +425,11 @@ describe("Worker runtime", { timeout: 20000 }, () => {
     }
     expect(addon.instantiate).toHaveBeenCalledOnce();
     expect(
-      (await db.prepare("SELECT namespace FROM clockify_migrations ORDER BY namespace").all())
-        .results,
+      (
+        await db
+          .prepare("SELECT DISTINCT namespace FROM clockify_migrations ORDER BY namespace")
+          .all()
+      ).results,
     ).toEqual([{ namespace: "addon:demo" }, { namespace: "clockify-sdk" }]);
     for (const override of [
       { PUBLIC_BASE_URL: "https://other.example" },

@@ -61,7 +61,10 @@ This handler requires `WORKSPACE_READ`. Explicit `scopes` must match the derived
 The manifest allows one sidebar and up to
 20 webhook subscriptions. Only widgets accept `width` and `height`. Choose managed fields or
 `hostedSettings` for an admin page at `/settings`. A `reconcile` webhook coalesces overlapping work.
+Each pass must read the latest entity state. The SDK uses the first payload for up to three passes.
+If work is still pending, it releases the lease and returns 503.
 Use `once` with a stable delivery key to retain successful completion for the configured interval.
+Throws, 429 and 5xx responses release that lease. See the [delivery guide](../../docs/guides/webhooks-and-idempotency.md).
 
 Pass the definition to `serve` on Node or `worker` on Workers. Configure `PUBLIC_BASE_URL` and the
 exact `CLOCKIFY_PARENT_ORIGIN`. Provide an application-owned token `codec` to encrypt installation
@@ -71,7 +74,11 @@ even when the host only supports manual redirect handling. The `onDeleted` conte
 On Node, choose a persistent SQLite `DATABASE_PATH`, a PostgreSQL `DATABASE_URL`, or an injected
 pool. Call `close()` to drain the server and jobs. Workers use the `DB` binding by default.
 Reserve memory storage for local development. SQL stores check settings revisions and cascade
-installation deletion to dependent records.
+installation deletion to dependent records. Each migration element must contain one SQL statement.
+Put a table and its index in separate elements of the same migration. A trailing semicolon is valid.
+The second SDK migration preserves completed once-only keys and separates reconciliation by mode.
+Drain old workers before an upgrade. A running legacy lease with no dirty flag is retained as `once`
+until its deadline.
 
 Jobs require SQL storage. The runner checks lease ownership and installation status before external
 writes. Keep the row marker stable across attempts. A sent row with an uncertain outcome requires

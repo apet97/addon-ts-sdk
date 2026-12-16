@@ -130,7 +130,7 @@ return result.value;
 ```
 
 Production `claim`, `complete`, and `release` operations must be durable, atomic, and conditional
-on the current owner. Throws and response-like 5xx results release the lease so a later delivery can
+on the current owner. Exceptions, 429 and 5xx results release the lease so a later delivery can
 retry; completed work stays claimed.
 
 ## Call Marketplace endpoints

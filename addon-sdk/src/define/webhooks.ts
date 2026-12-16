@@ -3,6 +3,7 @@ import { createClockifyInstallationWebhookTokenLookup } from "../clockify/clocki
 import { verifyClockifyWebhookRequest } from "../clockify/clockify-request-verifiers";
 import { ClockifyHeaders, getClockifyHeaderValues } from "../clockify/clockify-request-wire";
 import { runClockifyIdempotentWebhook } from "../clockify/clockify-webhook-idempotency";
+import { reportAddonError } from "../shared/addon";
 import type { AddonResponse } from "../shared/response";
 import type { ReconcileLeaseInput } from "../stores/schema";
 import type { Subscription } from "./compile";
@@ -18,26 +19,40 @@ function entity(payload: ClockifyWebhookEvent) {
   return "userId" in payload ? payload.userId : payload.event;
 }
 
-async function reconcile(
+export const MAX_RECONCILE_PASSES = 3;
+
+export async function reconcile(
   leases: AddonStores["reconcileLeases"],
   lease: ReconcileLeaseInput,
   work: () => Promise<AddonResponse>,
+  report: (error: unknown) => void,
 ): Promise<AddonResponse> {
   const state = await leases.startReconcile(lease);
   if (state !== "acquired") return { status: state === "dirty" ? 202 : 401 };
-  let failure: { error: unknown } | undefined;
-  let result: AddonResponse = {};
-  for (;;) {
+  for (let pass = 1; pass <= MAX_RECONCILE_PASSES; pass++) {
+    let failure: { error: unknown } | undefined;
+    let result: AddonResponse = {};
     try {
       result = await work();
     } catch (error) {
       failure = { error };
     }
-    const next = await leases.finishReconcile(lease);
-    if (next === "again") continue;
+    const next = await leases
+      .finishReconcile(lease, pass === MAX_RECONCILE_PASSES)
+      .catch((error: unknown) => {
+        if (failure) report(failure.error);
+        throw error;
+      });
+    if (next === "again") {
+      if (failure) report(failure.error);
+      else if (result.status === 429 || (result.status ?? 200) >= 500)
+        report(new Error(`Reconciliation pass returned HTTP ${result.status}.`));
+      continue;
+    }
     if (failure) throw failure.error;
     return next === "idle" ? result : { status: 503 };
   }
+  return { status: 503 };
 }
 
 export function registerWebhooks(router: Router, services: Services) {
@@ -106,6 +121,7 @@ export function registerWebhooks(router: Router, services: Services) {
         reconcileLeases,
         { workspaceId, addonId, key, owner: crypto.randomUUID(), leaseMs },
         work,
+        (error) => reportAddonError(onError, error, { source: "router", request }),
       );
     });
   }

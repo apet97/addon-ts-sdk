@@ -1,5 +1,4 @@
-import { firstRow, integer } from "./database";
-import { sql, sqlText, type SqlRow } from "../stores/sql";
+import { firstRow, sqlInt, sql, sqlText, type SqlRow } from "../stores/sql";
 import type { JobLeases } from "./leases";
 import { finishRun, interruption } from "./receipts";
 import type { JobStateTableSpec, Kind } from "./states";
@@ -60,7 +59,7 @@ export async function repairInterrupted<T extends JobStateTableSpec>(store: Repa
   const [count] = await store.db.run(
     sql("SELECT count(*) AS total FROM clockify_job_receipts WHERE status = 'running'"),
   );
-  const maxPages = Math.ceil(integer(count, "total") / REPAIR_PAGE_SIZE);
+  const maxPages = Math.ceil(sqlInt(count.total, "total") / REPAIR_PAGE_SIZE);
   let repaired = 0;
   let cursor = "";
   const time = store.now();

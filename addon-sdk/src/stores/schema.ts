@@ -15,6 +15,7 @@ import { isCanonicalLoopbackUrlString, isHttpsOrLoopbackHttp } from "../shared/l
 import {
   CLOCKIFY_INSTALLATIONS_TABLE_SQL,
   CLOCKIFY_SDK_NAMESPACE,
+  firstRow,
   migrate,
   sql,
   sqlInt,
@@ -23,7 +24,6 @@ import {
   type SqlDatabase,
   type SqlMigration,
   type SqlRow,
-  type SqlStatement,
 } from "./sql";
 
 export { CLOCKIFY_SDK_NAMESPACE, migrate, sql } from "./sql";
@@ -75,6 +75,26 @@ export function defineInstallationTable(options: {
   )`;
 }
 
+const scopedTable = "clockify_installation_webhook_leases";
+const leaseColumns =
+  "workspace_id, addon_id, lease_key, owner, expires_at, status, dirty, updated_at";
+const expiryIndex = `CREATE INDEX IF NOT EXISTS clockify_installation_completions_expiry
+       ON clockify_installation_webhook_leases(${installationKey}, expires_at)
+       WHERE status = 'completed' AND expires_at <> -1`;
+
+function leaseTable(name: string, namespaced: boolean) {
+  return defineInstallationTable({
+    name,
+    columnsSql: `lease_key TEXT NOT NULL,
+          owner TEXT,
+          expires_at BIGINT NOT NULL,
+          status TEXT NOT NULL CHECK (status IN ('running', 'completed', 'idle')),
+          dirty INTEGER NOT NULL DEFAULT 0 CHECK (dirty IN (0, 1)),
+          updated_at BIGINT NOT NULL${namespaced ? ", mode TEXT NOT NULL CHECK (mode IN ('once', 'reconcile'))" : ""}`,
+    primaryKeySql: namespaced ? scopedKey + ", mode" : scopedKey,
+  });
+}
+
 export const CLOCKIFY_SDK_MIGRATIONS: readonly SqlMigration[] = [
   {
     version: 1,
@@ -96,19 +116,21 @@ export const CLOCKIFY_SDK_MIGRATIONS: readonly SqlMigration[] = [
       )`,
       "CREATE INDEX IF NOT EXISTS clockify_leases_expiry ON clockify_webhook_leases(expires_at) WHERE expires_at <> -1",
       "CREATE INDEX IF NOT EXISTS clockify_leases_fifo ON clockify_webhook_leases(completed_order) WHERE completed = 1",
-      defineInstallationTable({
-        name: "clockify_installation_webhook_leases",
-        columnsSql: `lease_key TEXT NOT NULL,
-          owner TEXT,
-          expires_at BIGINT NOT NULL,
-          status TEXT NOT NULL CHECK (status IN ('running', 'completed', 'idle')),
-          dirty INTEGER NOT NULL DEFAULT 0 CHECK (dirty IN (0, 1)),
-          updated_at BIGINT NOT NULL`,
-        primaryKeySql: scopedKey,
-      }),
-      `CREATE INDEX IF NOT EXISTS clockify_installation_completions_expiry
-       ON clockify_installation_webhook_leases(${installationKey}, expires_at)
-       WHERE status = 'completed' AND expires_at <> -1`,
+      leaseTable("clockify_installation_webhook_leases", false),
+      expiryIndex,
+    ],
+  },
+  {
+    version: 2,
+    description: "Keep reconciliation separate from completed once-only deliveries.",
+    statements: [
+      leaseTable("clockify_webhook_modes", true),
+      `INSERT INTO clockify_webhook_modes (${leaseColumns}, mode)
+       SELECT ${leaseColumns}, CASE WHEN status = 'idle' OR dirty = 1 THEN 'reconcile' ELSE 'once' END
+       FROM ${scopedTable}`,
+      `DROP TABLE ${scopedTable}`,
+      `ALTER TABLE clockify_webhook_modes RENAME TO ${scopedTable}`,
+      expiryIndex,
     ],
   },
 ];
@@ -124,10 +146,6 @@ export interface SqlInstallationStore extends ClockifyInstallationStore {
     addonId: string,
     status: ClockifyLifecycleStatus,
   ): Promise<boolean>;
-}
-
-async function first(db: SqlDatabase, statement: SqlStatement): Promise<SqlRow | undefined> {
-  return (await db.run(statement)).at(0);
 }
 
 function checkServiceUrl(value: string, field: "apiUrl" | "backendUrl"): void {
@@ -166,7 +184,7 @@ function decodeInstallation(row: SqlRow): ClockifyInstallationContext {
 function installationStore(db: SqlDatabase, now: () => number): SqlInstallationStore {
   return {
     async load(workspaceId, addonId) {
-      const row = await first(
+      const row = await firstRow(
         db,
         sql(`SELECT * FROM clockify_installations WHERE ${installationWhere}`, [
           workspaceId,
@@ -227,7 +245,7 @@ function installationStore(db: SqlDatabase, now: () => number): SqlInstallationS
       return stale.length ? "stale" : "missing";
     },
     async getStatus(workspaceId, addonId) {
-      const row = await first(
+      const row = await firstRow(
         db,
         sql(`SELECT status FROM clockify_installations WHERE ${installationWhere}`, [
           workspaceId,
@@ -264,7 +282,7 @@ function installationSource(db: SqlDatabase): string {
 function settingsStore(db: SqlDatabase, now: () => number) {
   return {
     async load(workspaceId: string, addonId: string) {
-      const row = await first(
+      const row = await firstRow(
         db,
         sql(`SELECT revision, data_json FROM clockify_settings WHERE ${installationWhere}`, [
           workspaceId,
@@ -333,6 +351,11 @@ function leaseDeadline(key: string, owner: string, leaseMs: number, time: number
   return sqlInt(time + leaseMs, "lease deadline");
 }
 
+function acquired(now: () => number, expires: number): "acquired" {
+  if (now() < expires) return "acquired";
+  throw new Error("The Clockify webhook lease expired during acquisition.");
+}
+
 function completedDeadline(time: number, ttl?: number): number {
   if (ttl === undefined) return -1;
   assertDuration(ttl, "completedTtlMs");
@@ -375,7 +398,7 @@ function webhookLeaseStore(
       ),
       sql("SELECT completed FROM clockify_webhook_leases WHERE lease_key = ?", [key]),
     ]);
-    if (claimed.length) return "acquired";
+    if (claimed.length) return acquired(now, expires);
     return sqlInt(current.completed, "completed") === 1 ? "completed" : "in_progress";
   }
 
@@ -446,14 +469,15 @@ export interface ReconcileLeaseInput extends InstallationId {
   readonly leaseMs: number;
 }
 
-const scopedTable = "clockify_installation_webhook_leases";
 const running = `${scopedTable}.status = 'running' AND ${scopedTable}.expires_at > excluded.updated_at`;
 const owned = `${scopedWhere} AND status = 'running' AND owner = ? AND expires_at > ?`;
 
 function scopedLeaseStore(db: SqlDatabase, now: () => number, completedTtlMs?: number) {
-  const insert = `INSERT INTO ${scopedTable} (${scopedKey}, owner, expires_at, status, dirty, updated_at)
-    SELECT ${installationKey}, ?, ?, ?, 'running', 0, ? ${installationSource(db)}
-    ON CONFLICT (${scopedKey}) DO UPDATE SET status = 'running', updated_at = excluded.updated_at`;
+  const insert = (
+    mode: "once" | "reconcile",
+  ) => `INSERT INTO ${scopedTable} (${scopedKey}, mode, owner, expires_at, status, dirty, updated_at)
+    SELECT ${installationKey}, ?, '${mode}', ?, ?, 'running', 0, ? ${installationSource(db)}
+    ON CONFLICT (${scopedKey}, mode) DO UPDATE SET status = 'running', updated_at = excluded.updated_at`;
 
   function once(workspaceId: string, addonId: string): Omit<SqlWebhookLeaseStore, "size"> {
     const ids = [workspaceId, addonId];
@@ -466,15 +490,18 @@ function scopedLeaseStore(db: SqlDatabase, now: () => number, completedTtlMs?: n
       const expires = leaseDeadline(key, owner, leaseMs, time);
       const [claimed, existing] = await db.atomic([
         sql(
-          `${insert}, owner = excluded.owner, expires_at = excluded.expires_at, dirty = 0
+          `${insert("once")}, owner = excluded.owner, expires_at = excluded.expires_at, dirty = 0
              WHERE ${scopedTable}.status = 'idle' OR
                (${scopedTable}.expires_at <> -1 AND ${scopedTable}.expires_at <= excluded.updated_at)
              RETURNING lease_key`,
           [key, owner, expires, time, ...ids],
         ),
-        sql(`SELECT status FROM ${scopedTable} WHERE ${scopedWhere}`, [...ids, key]),
+        sql(`SELECT status FROM ${scopedTable} WHERE ${scopedWhere} AND mode = 'once'`, [
+          ...ids,
+          key,
+        ]),
       ]);
-      if (claimed.length) return "acquired";
+      if (claimed.length) return acquired(now, expires);
       if (!existing.length) throw new Error("Missing Clockify installation.");
       return existing[0].status === "completed" ? "completed" : "in_progress";
     }
@@ -488,7 +515,7 @@ function scopedLeaseStore(db: SqlDatabase, now: () => number, completedTtlMs?: n
         const [rows] = await db.atomic([
           sql(
             `UPDATE ${scopedTable} SET status = 'completed', owner = NULL, dirty = 0,
-            expires_at = ?, updated_at = ? WHERE ${owned} RETURNING lease_key`,
+            expires_at = ?, updated_at = ? WHERE ${owned} AND mode = 'once' RETURNING lease_key`,
             [completedDeadline(time, ttl), time, ...ids, key, owner, time],
           ),
           sql(
@@ -501,7 +528,7 @@ function scopedLeaseStore(db: SqlDatabase, now: () => number, completedTtlMs?: n
       },
       async release(key, owner) {
         const rows = await db.run(
-          sql(`DELETE FROM ${scopedTable} WHERE ${owned} RETURNING lease_key`, [
+          sql(`DELETE FROM ${scopedTable} WHERE ${owned} AND mode = 'once' RETURNING lease_key`, [
             ...ids,
             key,
             owner,
@@ -524,10 +551,10 @@ function scopedLeaseStore(db: SqlDatabase, now: () => number, completedTtlMs?: n
     }: ReconcileLeaseInput): Promise<"acquired" | "dirty" | "missing-installation"> {
       const time = now();
       const expires = leaseDeadline(key, owner, leaseMs, time);
-      const row = await first(
+      const row = await firstRow(
         db,
         sql(
-          `${insert},
+          `${insert("reconcile")},
           owner = CASE WHEN ${running} THEN ${scopedTable}.owner ELSE excluded.owner END,
           expires_at = CASE WHEN ${running} THEN ${scopedTable}.expires_at ELSE excluded.expires_at END,
           dirty = CASE WHEN ${running} THEN 1 ELSE 0 END
@@ -536,18 +563,28 @@ function scopedLeaseStore(db: SqlDatabase, now: () => number, completedTtlMs?: n
         ),
       );
       if (!row) return "missing-installation";
-      return sqlInt(row.dirty, "dirty") === 1 ? "dirty" : "acquired";
+      return sqlInt(row.dirty, "dirty") === 1 ? "dirty" : acquired(now, expires);
     },
-    async finishReconcile({
-      workspaceId,
-      addonId,
-      key,
-      owner,
-      leaseMs,
-    }: ReconcileLeaseInput): Promise<"again" | "idle" | "lost"> {
+    async finishReconcile(
+      { workspaceId, addonId, key, owner, leaseMs }: ReconcileLeaseInput,
+      finalPass = false,
+    ): Promise<"again" | "idle" | "lost"> {
       const time = now();
       const expires = leaseDeadline(key, owner, leaseMs, time);
-      const row = await first(
+      if (finalPass) {
+        const row = await firstRow(
+          db,
+          sql(`DELETE FROM ${scopedTable} WHERE ${owned} AND mode = 'reconcile' RETURNING dirty`, [
+            workspaceId,
+            addonId,
+            key,
+            owner,
+            time,
+          ]),
+        );
+        return row && sqlInt(row.dirty, "dirty") === 0 ? "idle" : "lost";
+      }
+      const row = await firstRow(
         db,
         sql(
           `UPDATE ${scopedTable} SET
@@ -555,12 +592,12 @@ function scopedLeaseStore(db: SqlDatabase, now: () => number, completedTtlMs?: n
            owner = CASE WHEN dirty = 1 THEN owner ELSE NULL END,
            expires_at = CASE WHEN dirty = 1 THEN CAST(? AS BIGINT) ELSE 0 END,
            dirty = 0, updated_at = ?
-         WHERE ${owned} RETURNING status`,
+         WHERE ${owned} AND mode = 'reconcile' RETURNING status`,
           [expires, time, workspaceId, addonId, key, owner, time],
         ),
       );
       if (!row) return "lost";
-      return row.status === "running" ? "again" : "idle";
+      return row.status === "running" ? (now() < expires ? "again" : "lost") : "idle";
     },
     async clearForInstallation(workspaceId: string, addonId: string): Promise<void> {
       await db.run(

@@ -1,5 +1,4 @@
-import { firstRow } from "./database";
-import { sql, sqlText, type SqlDatabase, type SqlStatement } from "../stores/sql";
+import { firstRow, sql, sqlText, type SqlDatabase, type SqlStatement } from "../stores/sql";
 import { bounded } from "./options";
 
 type LeaseResult<R extends string> =

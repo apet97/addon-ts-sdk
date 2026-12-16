@@ -193,6 +193,7 @@ export async function run(r) {
   await forEachStore(r, async (pair) => {
     await installationOrders(r, pair, current);
     await settingsRaces(r, pair);
+    if (pair.first.db) await migrationBoundaries(r, pair);
   });
   const attempts = [];
   const observe = (codec, name) => ({
@@ -470,4 +471,63 @@ async function settingsRaces(r, { dialect, first, second }) {
     await settings.save(input),
     { ok: true, revision: 1 },
   );
+}
+
+async function migrationBoundaries(r, { dialect, first: { db }, second }) {
+  const { sql, migrate, sqlInt } = source("stores/sql");
+  const namespace = "single_statement";
+  const bad = {
+    sql: "CREATE TABLE checks (k TEXT); /* ; */ CREATE INDEX checks_k ON checks(k)",
+    params: [],
+  };
+  const plan = (statement) => ({
+    namespace,
+    migrations: [{ version: 1, statements: [statement] }],
+  });
+  for (const op of [
+    () => migrate(db, plan(bad.sql)),
+    () => migrate(db, plan(bad)),
+    () => db.run(bad),
+    () => db.atomic([bad]),
+  ]) {
+    const result = await op().then(
+      () => "accepted",
+      (error) =>
+        /one SQL statement/.test(error.message) ? "refused" : error.message,
+    );
+    r.equal(
+      "one statement per SQL element",
+      [dialect, "reject trailing DDL"],
+      result,
+      "refused",
+    );
+    r.count("multi-statement refusals");
+  }
+  const versions = await migrate(
+    second.db,
+    plan("CREATE TABLE checks (k TEXT DEFAULT 'a;''b' /* ; */);"),
+  );
+  const rows = await db.run(
+    sql("INSERT INTO checks DEFAULT VALUES RETURNING k"),
+  );
+  r.equal(
+    "rejected SQL cannot mark a migration applied",
+    [dialect, "retry valid version"],
+    [versions, rows[0]?.k],
+    [[1], "a;'b"],
+  );
+  for (const n of [-1n, 0n, 9007199254740991n, 9007199254740992n]) {
+    let actual;
+    try {
+      actual = sqlInt(n, "n");
+    } catch {
+      actual = "refused";
+    }
+    r.equal(
+      "database integers stay in the safe range",
+      [dialect, String(n)],
+      actual,
+      n > 9007199254740991n ? "refused" : Number(n),
+    );
+  }
 }

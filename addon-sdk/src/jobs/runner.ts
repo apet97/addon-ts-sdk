@@ -3,8 +3,7 @@ import { rowProcessor, type ProcessedRow } from "./ledger";
 import type { ProcessRow } from "./outcomes";
 import { loadSubject } from "./repair";
 import { jobFence, JobFenceError, type JobFence, type JobFenceReason } from "./fence";
-import { sql, type SqlDatabase } from "../stores/sql";
-import { firstRow } from "./database";
+import { firstRow, sql, type SqlDatabase } from "../stores/sql";
 import {
   bounded,
   DEFAULT_MAX_CONCURRENT_JOBS,

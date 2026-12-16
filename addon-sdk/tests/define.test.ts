@@ -35,6 +35,7 @@ import {
   type RuntimeEnv,
   type SettingsValues,
 } from "../src/define";
+import { MAX_RECONCILE_PASSES, reconcile } from "../src/define/webhooks";
 import { defineJobStates, job as preset, STANDARD_JOB_STATES } from "../src/jobs";
 import {
   createClockifyStores,
@@ -950,6 +951,62 @@ function latch() {
 }
 
 describe.each(["memory", "sqlite"] as const)("%s webhook delivery", (store) => {
+  it("keeps a successful trailing pass, reports the first failure, and releases a busy key at the bound", async () => {
+    const { app, emulator, ids } = await emulate(defineAddon({ ...base, store }), {
+      db: store === "sqlite" ? sqlite() : undefined,
+    });
+    await emulator.sendLifecycle("INSTALLED");
+    const leases = app.stores.reconcileLeases;
+    const lease = { ...ids, key: "busy", owner: "A", leaseMs: 10000 };
+    const report = vi.fn();
+    const failure = new Error("first");
+    const dirty = async () =>
+      expect(await leases.startReconcile({ ...lease, owner: "B" })).toBe("dirty");
+    let calls = 0;
+    const work = async () => {
+      if (++calls === 1) {
+        await dirty();
+        throw failure;
+      }
+      return { status: 201 };
+    };
+    expect(await reconcile(leases, lease, work, report)).toEqual({ status: 201 });
+    expect(report).toHaveBeenCalledExactlyOnceWith(failure);
+    expect(calls).toBe(2);
+    calls = 0;
+    expect(
+      await reconcile(
+        leases,
+        lease,
+        async () => {
+          calls++;
+          await dirty();
+          return { status: 200 };
+        },
+        report,
+      ),
+    ).toEqual({ status: 503 });
+    expect(calls).toBe(MAX_RECONCILE_PASSES);
+    expect(await reconcile(leases, lease, work, report)).toEqual({ status: 201 });
+    const finishing = new Error("finalizer");
+    await expect(
+      reconcile(
+        {
+          ...leases,
+          finishReconcile: async () => {
+            throw finishing;
+          },
+        },
+        lease,
+        async () => {
+          throw failure;
+        },
+        report,
+      ),
+    ).rejects.toBe(finishing);
+    expect(report).toHaveBeenCalledTimes(2);
+  });
+
   it("decodes the signed event, coalesces only overlapping work, and releases failed attempts", async () => {
     const entered = latch(),
       finish = latch();
@@ -1075,16 +1132,31 @@ describe.each(["memory", "sqlite"] as const)("%s webhook delivery", (store) => {
     ]);
     const lease = { ...ids, key: "pending", owner: "owner", leaseMs: 100 };
     expect(await app.stores.reconcileLeases.startReconcile(lease)).toBe("acquired");
+    const once = app.stores.reconcileLeases.once(workspaceId, addonId);
+    expect(await once.claim("pending", "owner", 100)).toBe(true);
+    expect(await once.complete("pending", "owner")).toBe(true);
+    expect(await app.stores.reconcileLeases.finishReconcile(lease)).toBe("idle");
+    expect(await once.claimState!("pending", "second", 100)).toBe("completed");
     await app.stores.reconcileLeases.clearForInstallation(workspaceId, addonId);
+    if (store === "memory") await expect(once.claim("new", "next", 100)).rejects.toThrow(/Missing/);
+    const retained = app.stores.reconcileLeases.once(workspaceId, addonId);
     expect(await app.stores.reconcileLeases.finishReconcile(lease)).toBe("lost");
     await emulator.sendLifecycle("DELETED");
     expect(await app.stores.reconcileLeases.startReconcile(lease)).toBe("missing-installation");
+    await expect(retained.claim("new", "next", 100)).rejects.toThrow(/Missing/);
+    if (store === "memory") {
+      await emulator.sendLifecycle("INSTALLED");
+      await expect(retained.claim("new", "next", 100)).rejects.toThrow(/Missing/);
+      await expect(retained.complete("new", "next")).rejects.toThrow(/Missing/);
+      await expect(retained.release("new", "next")).rejects.toThrow(/Missing/);
+      await emulator.sendLifecycle("DELETED");
+    }
     expect(
       await app.stores.settings.save({ ...ids, expectedRevision: 0, values: {} }),
     ).toMatchObject({ ok: false, reason: "missing-installation" });
   });
 
-  it("shares an explicit event path, releases 5xx responses and scopes once-only work to an installation", async () => {
+  it("shares an explicit event path, releases 429 and 5xx responses and scopes once-only work to an installation", async () => {
     let attempts = 0;
     const entered = latch(),
       release = latch();
@@ -1103,7 +1175,8 @@ describe.each(["memory", "sqlite"] as const)("%s webhook delivery", (store) => {
             >();
             attempts++;
             if (attempts === 1) return { status: 503 };
-            if (attempts === 2) {
+            if (attempts === 2) return { status: 429 };
+            if (attempts === 3) {
               entered.release();
               await release.ready;
             }
@@ -1120,20 +1193,21 @@ describe.each(["memory", "sqlite"] as const)("%s webhook delivery", (store) => {
       emulator.sendWebhook(name, { ...entry(ids.workspaceId), id });
     expect((await send("")).status).toBe(400);
     expect((await send()).status).toBe(503);
+    expect((await send()).status).toBe(429);
     const accepted = send();
     await entered.ready;
     expect((await send()).status).toBe(202);
     release.release();
     expect((await accepted).status).toBe(200);
     expect((await send()).status).toBe(204);
-    expect(attempts).toBe(2);
+    expect(attempts).toBe(3);
     expect((await send("same", "TIMER_STOPPED")).status).toBe(200);
     expect((await send("new")).status).toBe(200);
-    expect(attempts).toBe(4);
+    expect(attempts).toBe(5);
     expect((await emulator.sendLifecycle("DELETED")).status).toBe(204);
     await emulator.sendLifecycle("INSTALLED");
     expect((await send()).status).toBe(200);
-    expect(attempts).toBe(5);
+    expect(attempts).toBe(6);
   });
 
   it("persists settings changes while preserving defaults and honors lifecycle status", async () => {

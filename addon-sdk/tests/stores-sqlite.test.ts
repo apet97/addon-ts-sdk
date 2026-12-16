@@ -10,6 +10,8 @@ import {
 } from "../src/clockify/clockify-installation-store";
 import { runClockifyIdempotentWebhook } from "../src/clockify/clockify-webhook-idempotency";
 import {
+  CLOCKIFY_SDK_MIGRATIONS,
+  CLOCKIFY_SDK_NAMESPACE,
   createClockifyStores,
   createSqliteClockifyStores,
   createSqliteDatabase,
@@ -150,7 +152,7 @@ it("races independent SQLite connections in two threads on migration, claim and 
     const results = await Promise.all(
       workers.map(async (worker) => (await once(worker, "message"))[0]),
     );
-    expect(results.flatMap((r) => r.versions)).toEqual([1]);
+    expect(results.flatMap((r) => r.versions)).toEqual([1, 2]);
     expect(results.map((r) => r.claim).sort()).toEqual(["acquired", "in_progress"]);
     for (const [index, field] of ["first", "next"].entries()) {
       expect(results.map((r) => r[field])).toEqual(
@@ -421,7 +423,7 @@ it("uses strict lease and TTL boundaries, including takeover, wrong owners and l
 it("observes one clock reading when completing with zero retention", async () => {
   let time = epoch;
   const { webhookLeases: leases } = await memory({ now: () => time++, maxCompletedEntries: 0 });
-  expect(await leases.claim("k", "a", 2)).toBe(true);
+  expect(await leases.claim("k", "a", 3)).toBe(true);
   expect(await leases.complete("k", "a")).toBe(true);
   expect(await leases.size()).toBe(0);
 });
@@ -496,4 +498,76 @@ it("keeps once deliveries isolated and coalesces a burst into one renewed traili
   expect(await leases.finishReconcile(input)).toBe("lost");
   expect(await onceStore.claim("event", "a", 5)).toBe(true);
   expect(await leases.once("V", "A").claim("event", "a", 5)).toBe(false);
+});
+
+it.each([0, 1])(
+  "refuses webhook claims that wait until expiry plus %i ms for a database lock",
+  async (delay) => {
+    let time = epoch;
+    const { db, installations, webhookLeases, reconcileLeases } = await memory({ now: () => time });
+    await installations.save(record);
+    const once = reconcileLeases.once("W", "A");
+    const lease = { ...ids, key: "entry", owner: "A", leaseMs: 10 };
+    const work = vi.fn(async () => ({ status: 200 }));
+    let unlock!: () => void;
+    const held = db.withMigrationLock!(
+      "blocked",
+      () =>
+        new Promise<void>((resolve) => {
+          unlock = resolve;
+        }),
+    );
+    const requests = [
+      runClockifyIdempotentWebhook(webhookLeases, lease, work),
+      runClockifyIdempotentWebhook(once, { ...lease, distinguishInProgress: true }, work),
+      reconcileLeases.startReconcile(lease),
+    ];
+    time += lease.leaseMs + delay;
+    unlock();
+    await held;
+    await Promise.all(
+      requests.map((request) => expect(request).rejects.toThrow(/expired during acquisition/)),
+    );
+    expect(work).not.toHaveBeenCalled();
+    expect(await webhookLeases.claim(lease.key, "B", 10)).toBe(true);
+    expect(await once.claim(lease.key, "B", 10)).toBe(true);
+    const fresh = { ...lease, owner: "B" };
+    expect(await reconcileLeases.startReconcile(fresh)).toBe("acquired");
+    expect(await reconcileLeases.startReconcile(lease)).toBe("dirty");
+    const lock = db.withMigrationLock!(
+      "blocked",
+      () =>
+        new Promise<void>((resolve) => {
+          unlock = resolve;
+        }),
+    );
+    const finish = reconcileLeases.finishReconcile(fresh);
+    time += lease.leaseMs;
+    unlock();
+    await lock;
+    expect(await finish).toBe("lost");
+  },
+);
+
+it("retains existing once completions when the migration separates lease modes", async () => {
+  const db = createSqliteDatabase(":memory:");
+  onTestFinished(db.close);
+  const plan = { namespace: CLOCKIFY_SDK_NAMESPACE, migrations: CLOCKIFY_SDK_MIGRATIONS };
+  await migrate(db, { ...plan, migrations: plan.migrations.slice(0, 1) });
+  const stores = createClockifyStores(db);
+  await stores.installations.save(record);
+  await db.run(
+    sql(
+      "INSERT INTO clockify_installation_webhook_leases VALUES ('W','A','same',NULL,-1,'completed',0,1)",
+    ),
+  );
+  expect(await migrate(db, plan)).toEqual([2]);
+  const lease = { ...ids, key: "same", owner: "A", leaseMs: 10000 };
+  const { reconcileLeases: leases } = stores;
+  expect(await leases.startReconcile(lease)).toBe("acquired");
+  const once = leases.once("W", "A");
+  expect(await once.release("same", "A")).toBe(false);
+  expect(await once.complete("same", "A")).toBe(false);
+  expect(await leases.finishReconcile(lease)).toBe("idle");
+  expect(await once.claimState("same", "A", 10000)).toBe("completed");
 });

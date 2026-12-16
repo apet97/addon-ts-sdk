@@ -138,7 +138,10 @@ async function wrapperHistory(r, order, outcomes, distinguishInProgress) {
       steps.push(worker + " work " + outcome);
       if (outcome !== "suspended" && entered[worker]) {
         if (outcome === "throw") gates[worker].reject(Error("work threw"));
-        else gates[worker].resolve({ status: outcome === "ok" ? 200 : 503 });
+        else
+          gates[worker].resolve({
+            status: outcome === "ok" ? 200 : Number(outcome),
+          });
         const owns = owner === worker && !retained;
         if (outcome === "ok") {
           expected[worker] = owns
@@ -149,7 +152,11 @@ async function wrapperHistory(r, order, outcomes, distinguishInProgress) {
           expected[worker] =
             outcome === "throw"
               ? "work threw"
-              : { status: "completed", value: { status: 503 }, released: owns };
+              : {
+                  status: "completed",
+                  value: { status: Number(outcome) },
+                  released: owns,
+                };
           if (owns) owner = null;
         }
       }
@@ -199,7 +206,7 @@ export async function run(r) {
       r.count("FIFO cases");
     }
   }
-  const outcomes = ["ok", "503", "throw", "suspended"];
+  const outcomes = ["ok", "429", "503", "throw", "suspended"];
   for (const order of schedules(
     ["claim A", "finish A"],
     ["claim B", "finish B"],
@@ -211,7 +218,7 @@ export async function run(r) {
           await wrapperHistory(r, order, { A, B }, detailed);
   }
 
-  for (const outcome of ["ok", "503", "throw"]) {
+  for (const outcome of ["ok", "429", "503", "throw"]) {
     const store = new Store(() => 0);
     const finalizations = [];
     const observed = { claim: store.claim.bind(store) };
@@ -234,7 +241,7 @@ export async function run(r) {
     );
     await turn();
     if (outcome === "throw") a.reject(Error("work threw"));
-    else a.resolve({ status: outcome === "ok" ? 200 : 503 });
+    else a.resolve({ status: outcome === "ok" ? 200 : Number(outcome) });
     await finishA;
     const steps = [
       "A claims first",
@@ -548,8 +555,28 @@ async function checkDialectLeases(r, pair) {
   const once = first.reconcileLeases.once("W", "X");
   await once.claim("event", "A", 2);
   await once.complete("event", "A");
+  const same = { ...lease, key: "event" };
+  r.equal(
+    "completed once and reconcile use independent namespaces",
+    [dialect, "complete", "reconcile", "complete", "redeliver"],
+    [
+      await second.reconcileLeases.startReconcile(same),
+      await once.release("event", "A"),
+      await second.reconcileLeases.finishReconcile(same),
+      await once.claimState("event", "B", 2),
+    ],
+    ["acquired", false, "idle", "completed"],
+  );
+  await retryPasses(r, pair);
+  if (first.db) await delayedAcquisition(r, pair);
   await first.reconcileLeases.startReconcile(lease);
   await second.installations.delete(ids);
+  r.equal(
+    "deleted installation disallows cached claims",
+    [dialect, "retain handle", "delete"],
+    await once.claim("after", "A", 2).catch(() => false),
+    false,
+  );
   r.equal(
     "deletion invalidates scoped leases",
     [dialect, "delete", "finish", "claim"],
@@ -560,6 +587,18 @@ async function checkDialectLeases(r, pair) {
     ["lost", "missing-installation"],
   );
   await second.installations.save(installation("next", 2));
+  if (dialect === "memory") {
+    const live = first.reconcileLeases.once("W", "X");
+    await first.reconcileLeases.clearForInstallation("W", "X");
+    for (const cached of [once, live]) {
+      r.equal(
+        "invalidated memory handles stay invalid",
+        [dialect, "delete or clear", "reclaim"],
+        await cached.claim("after", "A", 2).catch(() => false),
+        false,
+      );
+    }
+  }
   r.equal(
     "fresh installation can reuse both keys",
     [dialect, "reinstall", "claim"],
@@ -569,4 +608,114 @@ async function checkDialectLeases(r, pair) {
     ],
     ["acquired", "acquired"],
   );
+}
+
+async function delayedAcquisition(r, { first, clock, dialect }) {
+  const { createClockifyStores } = source("stores/schema");
+  const { db } = first;
+  for (const delay of [2, 3]) {
+    const after = async (p) => {
+      const value = await p;
+      clock.time += delay;
+      return value;
+    };
+    const slow = createClockifyStores(
+      {
+        ...db,
+        run: (s) => after(db.run(s)),
+        atomic: (ss) => after(db.atomic(ss)),
+      },
+      clock,
+    );
+    const key = "waiting" + delay;
+    const lease = { ...ids, owner: "A", leaseMs: 2, key };
+    for (const store of [
+      slow.webhookLeases,
+      slow.reconcileLeases.once("W", "X"),
+    ]) {
+      let calls = 0;
+      const result = await execute(store, lease, async () => {
+        calls++;
+      }).then(
+        () => "accepted",
+        (error) => error.message,
+      );
+      r.equal(
+        "expired database claims never enter work",
+        [dialect, "stall claim " + delay],
+        [calls, result],
+        [0, "The Clockify webhook lease expired during acquisition."],
+      );
+      r.count("delayed claims");
+    }
+    const result = await slow.reconcileLeases
+      .startReconcile(lease)
+      .catch(() => "expired");
+    r.equal(
+      "reconciliation checks the post-commit clock",
+      [dialect, "stall reconciliation " + delay],
+      result,
+      "expired",
+    );
+    const next = { ...lease, owner: "B" };
+    await first.reconcileLeases.startReconcile(next);
+    await first.reconcileLeases.startReconcile(lease);
+    r.equal(
+      "expired renewal cannot start a trailing pass",
+      [dialect, "delay dirty finish"],
+      await slow.reconcileLeases.finishReconcile(next),
+      "lost",
+    );
+    r.count("delayed claims");
+  }
+}
+
+async function retryPasses(r, { dialect, first, second }) {
+  const { reconcile, MAX_RECONCILE_PASSES } = source("define/webhooks");
+  const lease = { ...ids, owner: "A", leaseMs: 5, key: "trailing" };
+  for (const dirtyCount of [1, MAX_RECONCILE_PASSES]) {
+    let passes = 0;
+    const reported = [];
+    const result = await reconcile(
+      first.reconcileLeases,
+      lease,
+      async () => {
+        if (++passes <= dirtyCount)
+          await second.reconcileLeases.startReconcile({ ...lease, owner: "B" });
+        if (passes === 1) throw Error("first pass");
+        return { status: 201 };
+      },
+      (error) => reported.push(error.message),
+    );
+    r.equal(
+      "bounded reconciliation forgets earlier errors and releases the lease",
+      [dialect, dirtyCount + " overlaps"],
+      [
+        passes,
+        result.status,
+        reported,
+        await first.reconcileLeases.startReconcile(lease),
+      ],
+      [
+        Math.min(dirtyCount + 1, MAX_RECONCILE_PASSES),
+        dirtyCount === 1 ? 201 : 503,
+        ["first pass"],
+        "acquired",
+      ],
+    );
+    await first.reconcileLeases.finishReconcile(lease);
+    r.count("retry schedules");
+  }
+  for (const store of [
+    first.webhookLeases,
+    first.reconcileLeases.once("W", "X"),
+  ]) {
+    const attempt = await execute(store, lease, async () => ({ status: 429 }));
+    r.equal(
+      "429 permits immediate retry",
+      [dialect, "429", "retry"],
+      [attempt.released, await store.claim(lease.key, "B", 5)],
+      [true, true],
+    );
+  }
 }

@@ -44,7 +44,7 @@ describe("PostgreSQL with independent sessions", () => {
     created = true;
     const options = { namespace: CLOCKIFY_SDK_NAMESPACE, migrations: CLOCKIFY_SDK_MIGRATIONS };
     expect((await Promise.all([migrate(db, options), migrate(other, options)])).flat()).toEqual([
-      1,
+      1, 2,
     ]);
   });
   beforeEach(async () => {

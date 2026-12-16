@@ -1,5 +1,4 @@
-import { firstRow, integer } from "./database";
-import { sql } from "../stores/sql";
+import { firstRow, sqlInt, sql } from "../stores/sql";
 import type { JobRun } from "./receipts";
 import type { JobStateTableSpec } from "./states";
 import { type Storage } from "./subjects";
@@ -38,7 +37,7 @@ export function jobFence<T extends JobStateTableSpec>(
     );
     checkLifecycle();
     if (!row) throw new JobFenceError("installation-removed");
-    if (row.owner !== owner || integer(row, "expires_at") <= now())
+    if (row.owner !== owner || sqlInt(row.expires_at, "expires_at") <= now())
       throw new JobFenceError("lost-lease");
     return { ok: true };
   };

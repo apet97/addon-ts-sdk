@@ -1,5 +1,12 @@
-import { firstRow, integer } from "./database";
-import { sql, sqlText, type SqlDatabase, type SqlStatement, type SqlRow } from "../stores/sql";
+import {
+  firstRow,
+  sqlInt,
+  sql,
+  sqlText,
+  type SqlDatabase,
+  type SqlStatement,
+  type SqlRow,
+} from "../stores/sql";
 import type { JobStateTableSpec, Kind, State } from "./states";
 
 export interface Storage<T extends JobStateTableSpec = JobStateTableSpec> {
@@ -68,10 +75,10 @@ export function subjectFrom<T extends JobStateTableSpec>(row: SqlRow, table: T):
     addonId: sqlText(row.addon_id, "addon_id"),
     kind: kind as Kind<T>,
     state,
-    revision: integer(row, "revision"),
+    revision: sqlInt(row.revision, "revision"),
     data: JSON.parse(sqlText(row.data_json, "data_json")),
-    createdAt: integer(row, "created_at"),
-    updatedAt: integer(row, "updated_at"),
+    createdAt: sqlInt(row.created_at, "created_at"),
+    updatedAt: sqlInt(row.updated_at, "updated_at"),
     ...(row.running_owner === null
       ? { status: "unowned" }
       : { status: "running", runningOwner: sqlText(row.running_owner, "running_owner") }),
@@ -118,7 +125,7 @@ export async function createSubject<T extends JobStateTableSpec>(
   if (!conflict) return { ok: false, reason: "installation-removed" };
   return {
     ok: false,
-    reason: integer(conflict, "duplicate") ? "subject-exists" : "open-subject-exists",
+    reason: sqlInt(conflict.duplicate, "duplicate") ? "subject-exists" : "open-subject-exists",
   };
 }
 

@@ -1,3 +1,4 @@
+import { singleStatement } from "./statement";
 import { initializeClockifyStores, type ClockifyStoreOptions, type ClockifyStores } from "./schema";
 import {
   CLOCKIFY_MIGRATIONS_TABLE_SQL,
@@ -63,7 +64,8 @@ export function createD1Database(d1: D1DatabaseLike): SqlDatabase {
         throw error;
       }));
   }
-  const prepare = ({ sql, params }: SqlStatement) => d1.prepare(sql).bind(...params);
+  const prepare = ({ sql, params }: SqlStatement) =>
+    d1.prepare(singleStatement(sql, "d1")).bind(...params);
   const db: SqlDatabase = {
     dialect: "d1",
     async run(statement) {

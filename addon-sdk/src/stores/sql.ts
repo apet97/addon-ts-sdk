@@ -1,3 +1,5 @@
+import { singleStatement } from "./statement";
+
 export type SqlDialect = "sqlite" | "postgres" | "d1";
 
 export type SqlValue = string | number | null;
@@ -63,7 +65,7 @@ export function sql(text: string, params: readonly SqlValue[] = []): SqlStatemen
       throw new RangeError("SQL numeric parameters must be finite.");
     }
   }
-  return { sql: text, params };
+  return { sql: singleStatement(text), params };
 }
 
 export function sqlText(value: unknown, field: string): string {
@@ -77,6 +79,7 @@ export function sqlOptionalText(value: unknown, field: string): string | undefin
 }
 
 export function sqlInt(value: unknown, field: string): number {
+  if (typeof value === "bigint") value = Number(value);
   if (typeof value === "number" && Number.isSafeInteger(value)) return value;
   if (typeof value === "string" && /^-?(?:0|[1-9]\d*)$/.test(value)) {
     const parsed = Number(value);
@@ -85,69 +88,19 @@ export function sqlInt(value: unknown, field: string): number {
   throw new TypeError(`Expected safe integer SQL value for ${field}.`);
 }
 
-export function sqlOptionalInt(value: unknown, field: string): number | undefined {
-  if (value === null || value === undefined) return undefined;
-  return sqlInt(value, field);
+export async function firstRow(
+  db: SqlDatabase,
+  statement: SqlStatement,
+): Promise<SqlRow | undefined> {
+  return (await db.run(statement)).at(0);
 }
 
 export function translatePostgresPlaceholders(query: string): string {
-  let out = "";
-  let index = 0;
-  let paramIndex = 0;
-  while (index < query.length) {
-    const ch = query[index]!;
-    if (ch === "'" || ch === '"') {
-      const quote = ch;
-      out += ch;
-      index += 1;
-      while (index < query.length) {
-        const current = query[index]!;
-        out += current;
-        index += 1;
-        if (current === quote) {
-          if (query[index] === quote) {
-            out += query[index]!;
-            index += 1;
-            continue;
-          }
-          break;
-        }
-      }
-      continue;
-    }
-    if (ch === "-" && query[index + 1] === "-") {
-      const end = query.indexOf("\n", index + 2);
-      if (end === -1) {
-        out += query.slice(index);
-        break;
-      }
-      out += query.slice(index, end + 1);
-      index = end + 1;
-      continue;
-    }
-    if (ch === "/" && query[index + 1] === "*") {
-      const end = query.indexOf("*/", index + 2);
-      if (end === -1) {
-        out += query.slice(index);
-        break;
-      }
-      out += query.slice(index, end + 2);
-      index = end + 2;
-      continue;
-    }
-    if (ch === "?") {
-      paramIndex += 1;
-      out += `$${paramIndex}`;
-      index += 1;
-      continue;
-    }
-    out += ch;
-    index += 1;
-  }
-  return out;
+  return singleStatement(query, "postgres");
 }
 
 function validateMigrations(
+  dialect: SqlDialect,
   namespace: string,
   migrations: readonly SqlMigration[],
 ): SqlMigration[] {
@@ -166,6 +119,9 @@ function validateMigrations(
     if (!entry.statements.length) {
       throw new Error(`Migration ${entry.version} for ${namespace} must define statements.`);
     }
+    for (const statement of entry.statements) {
+      singleStatement(typeof statement === "string" ? statement : statement.sql, dialect);
+    }
   }
   return sorted;
 }
@@ -178,7 +134,7 @@ export async function migrate(
   db: SqlDatabase,
   options: MigrateOptions,
 ): Promise<readonly number[]> {
-  const migrations = validateMigrations(options.namespace, options.migrations);
+  const migrations = validateMigrations(db.dialect, options.namespace, options.migrations);
   const now = options.now ?? Date.now;
   if (!migrations.length) return [];
 
