@@ -584,6 +584,7 @@ export async function run(r) {
         ledger,
         rowBounds,
         draining,
+        stoppedRenewals,
         blockedShutdown,
       ]) {
         await pair.first.installations.save(installation());
@@ -1271,6 +1272,47 @@ async function boundedWait(task, label) {
   }
 }
 
+async function stoppedRenewals(r, { dialect, first, second, clock }) {
+  const { renewLease } = source("jobs/lifecycle");
+  const peer = createJobStore(second.db, options(clock));
+  for (const phase of ["read", "rotation"]) {
+    for (const elapsed of [0, 1]) {
+      const ref = await create(peer, "stop-" + phase + elapsed);
+      await peer.leaseAcquire(ref, "A", 2);
+      clock.time++;
+      const stopped = deferred();
+      const statements = [];
+      const db = {
+        ...first.db,
+        async run(statement) {
+          statements.push(statement.sql.split(" ")[0]);
+          const result = await first.db.run(statement);
+          if (statements.length === (phase === "read" ? 1 : 2)) {
+            clock.time += elapsed;
+            stop();
+            stopped.resolve();
+          }
+          return result;
+        },
+      };
+      const stop = renewLease({ db, now: clock.now }, ref, "A", 5, 2);
+      try {
+        await boundedWait(stopped.promise, "suspended renewal");
+        await new Promise((resolve) => setImmediate(resolve));
+        r.equal(
+          "a stopped renewal dispatches no further SQL",
+          [dialect, "stop after " + phase, "elapsed " + elapsed],
+          statements,
+          phase === "read" ? ["SELECT"] : ["SELECT", "UPDATE"],
+        );
+        r.count("stopped renewals");
+      } finally {
+        stop();
+      }
+    }
+  }
+}
+
 async function blockedShutdown(r, { dialect, first, second, clock }) {
   for (const stage of ["receipt", "release"]) {
     const renewed = deferred(),
@@ -1297,8 +1339,8 @@ async function blockedShutdown(r, { dialect, first, second, clock }) {
           if (
             statement.sql.startsWith("UPDATE clockify_job_leases SET token")
           ) {
-            const rows = await first.db.run(statement);
             ticks++;
+            const rows = await first.db.run(statement);
             if (rows.length) renewed.resolve();
             return rows;
           }

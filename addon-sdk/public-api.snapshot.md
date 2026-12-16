@@ -9281,7 +9281,7 @@ export interface JobLeases {
 }
 export declare function acquireLease(subject: SubjectRef, owner: string, time: number, expires: number): SqlStatement;
 export declare function leaseExpiry(time: number, leaseMs: number): number;
-export declare function jobLeases(db: SqlDatabase, now: () => number, ttl: number): JobLeases;
+export declare function jobLeases(db: SqlDatabase, now: () => number, ttl: number, canRenew?: () => boolean): JobLeases;
 export declare function leaseGuard(db: SqlDatabase, subject: Exclude<SubjectRef, string>, owner: string, at: number): SqlStatement;
 export {};
 ```
@@ -9556,7 +9556,8 @@ export {};
 ### jobs/lifecycle.d.ts
 
 ```ts
-import type { JobLeases, SubjectRef } from "./leases.js";
+import { type SubjectRef } from "./leases.js";
+import type { Storage } from "./subjects.js";
 export type JobLifecycle = "accepting" | "draining" | "stopped";
 type Slot = {
     status: "starting";
@@ -9584,7 +9585,7 @@ export declare function jobLifecycle(maxJobs: number, waitMs: number): {
         status: "running";
     }>): void;
 };
-export declare function renewLease(store: JobLeases, subject: SubjectRef, owner: string, intervalMs: number): () => void;
+export declare function renewLease({ db, now }: Pick<Storage, "db" | "now">, subject: SubjectRef, owner: string, intervalMs: number, leaseMs: number): () => void;
 export {};
 ```
 

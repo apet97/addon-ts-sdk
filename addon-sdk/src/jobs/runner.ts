@@ -130,6 +130,7 @@ export function runnerWithLifecycle<T extends JobStateTableSpec>(
   local: ReturnType<typeof jobLifecycle>,
 ): JobRunner<T> {
   const store = createJobStore(db, options);
+  const leaseMs = options.leaseMs ?? DEFAULT_JOB_LEASE_MS;
   const interrupted = interruption(store);
   const rowLimit = bounded(
     options.maxConcurrentRows ?? DEFAULT_MAX_CONCURRENT_ROWS,
@@ -182,7 +183,7 @@ export function runnerWithLifecycle<T extends JobStateTableSpec>(
 
   function launch<R>(job: StartJob<T, R>, run: JobRun<T>): JobStart<R> {
     const { owner, receiptId, subject } = run;
-    const stop = autoRenew ? renewLease(store, subject, owner, renewMs) : () => {};
+    const stop = autoRenew ? renewLease(store, subject, owner, renewMs, leaseMs) : () => {};
     const aborted = { ...interrupted, reason: "shutting-down" } as const;
     let interrupt!: () => void;
     const timeout = new Promise<typeof aborted>((resolve) => {
@@ -273,7 +274,7 @@ export function runnerWithLifecycle<T extends JobStateTableSpec>(
           id: subjectId,
           kind,
           generation: crypto.randomUUID(),
-          leaseMs: options.leaseMs ?? DEFAULT_JOB_LEASE_MS,
+          leaseMs,
         };
         run = await beginRun(store, fresh, kind, owner);
         if (!run) {

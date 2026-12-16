@@ -1,5 +1,6 @@
 import { brandClass } from "../shared/brand";
-import type { JobLeases, SubjectRef } from "./leases";
+import { jobLeases, type SubjectRef } from "./leases";
+import type { Storage } from "./subjects";
 
 export type JobLifecycle = "accepting" | "draining" | "stopped";
 
@@ -112,25 +113,30 @@ export function jobLifecycle(maxJobs: number, waitMs: number) {
 }
 
 export function renewLease(
-  store: JobLeases,
+  { db, now }: Pick<Storage, "db" | "now">,
   subject: SubjectRef,
   owner: string,
   intervalMs: number,
+  leaseMs: number,
 ) {
-  let phase: "waiting" | "renewing" = "waiting";
+  let phase: "waiting" | "renewing" | "stopped" = "waiting";
+  const { leaseRenew } = jobLeases(db, now, leaseMs, () => phase !== "stopped");
   const timer = setInterval(() => {
-    if (phase === "renewing") return;
+    if (phase !== "waiting") return;
     phase = "renewing";
-    void store
-      .leaseRenew(subject, owner)
+    void leaseRenew(subject, owner)
       .then((result) => {
-        if (!result.ok) clearInterval(timer);
+        if (!result.ok) stop();
       })
       .catch(() => {})
       .finally(() => {
-        phase = "waiting";
+        if (phase !== "stopped") phase = "waiting";
       });
   }, intervalMs);
   (timer as unknown as { unref?: () => void }).unref?.();
-  return () => clearInterval(timer);
+  function stop() {
+    phase = "stopped";
+    clearInterval(timer);
+  }
+  return stop;
 }

@@ -47,7 +47,12 @@ export function leaseExpiry(time: number, leaseMs: number) {
   return bounded(time + bounded(leaseMs, "leaseMs"), "expiresAt", Number.MIN_SAFE_INTEGER);
 }
 
-export function jobLeases(db: SqlDatabase, now: () => number, ttl: number): JobLeases {
+export function jobLeases(
+  db: SqlDatabase,
+  now: () => number,
+  ttl: number,
+  canRenew = () => true,
+): JobLeases {
   async function write<R extends string>(
     statement: SqlStatement,
     reason: R,
@@ -76,7 +81,7 @@ export function jobLeases(db: SqlDatabase, now: () => number, ttl: number): JobL
           [...match.params, owner],
         ),
       );
-      if (!row) return lost;
+      if (!row || !canRenew()) return lost;
       const previous = sqlInt(row.expires_at, "expires_at");
       const key = "subject_id = ? AND generation = ? AND owner = ? AND token = ?";
       const ids = [
@@ -106,7 +111,7 @@ export function jobLeases(db: SqlDatabase, now: () => number, ttl: number): JobL
           [token, expires, Math.min(previous, expires), ...incumbent, previous, checked],
         ),
       );
-      if (!promoted) return lost;
+      if (!promoted || !canRenew()) return lost;
       const proposal = [...ids, token];
       const confirmedAt = now();
       if (confirmedAt >= previous) {

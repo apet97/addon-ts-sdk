@@ -538,6 +538,57 @@ describe.each([
     });
   });
 
+  it.each(["read", "rotation"] as const)(
+    "stops an automatic renewal suspended after its %s at shutdown",
+    async (stage) => {
+      const paused = barrier(),
+        resume = barrier(),
+        resumed = barrier();
+      const pauseAt =
+        stage === "read"
+          ? "SELECT subject_id, generation, expires_at, token"
+          : "UPDATE clockify_job_leases SET token";
+      let stopped = false;
+      const late: string[] = [];
+      const runner = createJobRunner(
+        {
+          ...db,
+          async run(query) {
+            if (stopped) late.push(query.sql);
+            const rows = await db.run(query);
+            if (query.sql.startsWith(pauseAt)) {
+              paused.resolve();
+              await resume.promise;
+              resumed.resolve();
+            }
+            return rows;
+          },
+        },
+        {
+          now: () => time++,
+          autoRenew: true,
+          renewIntervalMs: 5,
+          shutdownWaitMs: 60,
+          leaseMs: 100,
+        },
+      );
+      await runner.store.createSubject(input);
+      const job = await holdJob(runner, "run");
+      try {
+        await Promise.race([paused.promise, job.completion]);
+        await runner.shutdown();
+        stopped = true;
+        expect(await job.completion).toMatchObject({ status: "interrupted" });
+      } finally {
+        resume.resolve();
+        await job.finish();
+      }
+      await resumed.promise;
+      await new Promise((resolve) => setImmediate(resolve));
+      expect(late).toEqual([]);
+    },
+  );
+
   it.each(["receipt", "release"] as const)(
     "stops renewal and settles both shutdown calls with stalled %s persistence",
     async (stage) => {
