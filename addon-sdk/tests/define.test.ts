@@ -1124,14 +1124,18 @@ describe("verified browser and application routes", () => {
       defineAddon({
         ...base,
         components: { home: component.sidebar({ handler }) },
-        settings: hostedSettings({ handler }),
+        settings: hostedSettings({
+          handler: () => ({ status: 204, headers: { "x-page": ["settings", "hosted"] } }),
+        }),
         actions: { empty: action({ handler }), ok: action({ handler: ok }) },
         views: { empty: view({ handler }), ok: view({ handler: ok }) },
       }),
     );
     await signed.emulator.sendLifecycle("INSTALLED");
     expect((await signed.emulator.sendComponent()).status).toBe(204);
-    expect((await signed.emulator.sendComponent("/settings")).status).toBe(204);
+    const page = await signed.emulator.sendComponent("/settings");
+    expect(page.status).toBe(204);
+    expect(page.headers.get("x-page")).toContain("hosted");
     for (const [group, method] of [
       ["actions", "POST"],
       ["views", "GET"],
@@ -2058,27 +2062,43 @@ describe("durable jobs", () => {
       }
     }
     const atomic = db.atomic;
-    let changed = false;
-    const updates = vi.spyOn(db, "atomic").mockImplementation(async (batch) => {
-      if (
-        !changed &&
-        batch.some(
-          (q) => q.sql.includes("UPDATE clockify_job_subjects") && q.params.includes(id("129")),
-        )
-      ) {
-        changed = true;
-        await db.run(
-          sql("UPDATE clockify_job_subjects SET revision = revision + 1 WHERE id = ?", [id("129")]),
-        );
+    for (const target of ["parallel", "one-per-job"] as const) {
+      let changed = false;
+      const updates = vi.spyOn(db, "atomic").mockImplementation(async (batch) => {
+        if (
+          !changed &&
+          batch.some(
+            (q) => q.sql.includes("UPDATE clockify_job_subjects") && q.params.includes(id("129")),
+          )
+        ) {
+          changed = true;
+          const field =
+            target === "parallel" ? "revision = revision + 1" : "open_key = 'concurrent'";
+          await db.run(sql(`UPDATE clockify_job_subjects SET ${field} WHERE id = ?`, [id("129")]));
+        }
+        return atomic(batch);
+      });
+      try {
+        await expect(build(target)).rejects.toThrow(/changed.*slot/i);
+        expect(changed).toBe(true);
+      } finally {
+        updates.mockRestore();
       }
-      return atomic(batch);
-    });
-    try {
-      await expect(build("parallel")).rejects.toThrow(/changed.*slot/i);
-      expect(changed).toBe(true);
-    } finally {
-      updates.mockRestore();
+      if (target === "one-per-job")
+        expect(
+          await db.run(sql("SELECT open_key FROM clockify_job_subjects WHERE id = ?", [id("129")])),
+        ).toEqual([{ open_key: "concurrent" }]);
+      await (await build(target)).shutdown();
+      await check(target);
     }
+    await (await build("parallel")).shutdown();
+    await db.run(
+      sql("UPDATE clockify_job_subjects SET state = 'retired' WHERE id = ?", [id("130")]),
+    );
+    await expect(build("one-per-job")).rejects.toThrow(/unknown stage or state/);
+    await db.run(
+      sql("UPDATE clockify_job_subjects SET state = 'succeeded' WHERE id = ?", [id("130")]),
+    );
     await (await build("parallel")).shutdown();
     await check("parallel");
     await db.run(
@@ -2139,6 +2159,10 @@ describe("durable jobs", () => {
     });
     const { emulator, ids } = await emulate(addon, { db });
     await emulator.sendLifecycle("INSTALLED");
+    expect(await jobs.start("sync", { subjectId: "one", kind: "save" })).toMatchObject({
+      reason: "invalid-state",
+    });
+    expect(await jobs.status("one")).toBeUndefined();
     for (const subjectId of ["one", "two"]) {
       const first = await jobs.start("sync", { subjectId, kind: "fetch" });
       if (first.status !== "started") throw Error(first.reason);
@@ -2154,6 +2178,18 @@ describe("durable jobs", () => {
       await db.run(
         sql("UPDATE clockify_job_subjects SET kind = ?, open_key = NULL WHERE running_owner = ?", [
           JSON.stringify(["sync", "fetch"]),
+          active.owner,
+        ]),
+      );
+      await db.run(
+        sql("UPDATE clockify_job_receipts SET kind = 'retired' WHERE owner = ?", [active.owner]),
+      );
+      await expect(addon.instantiate({ db, parentOrigin })).rejects.toThrow(
+        /unknown stage or state/,
+      );
+      await db.run(
+        sql("UPDATE clockify_job_receipts SET kind = ? WHERE owner = ?", [
+          JSON.stringify(["sync", "save"]),
           active.owner,
         ]),
       );
@@ -2204,6 +2240,13 @@ describe("durable jobs", () => {
     const peer = createJobStore(db, { now });
     const key = JSON.stringify([ids.workspaceId, ids.addonId, subjectId]);
     try {
+      const unavailable = Error("database unavailable");
+      const failure = vi.spyOn(db, "run").mockRejectedValueOnce(unavailable);
+      try {
+        await expect(jobs.start("sync", { subjectId })).rejects.toBe(unavailable);
+      } finally {
+        failure.mockRestore();
+      }
       time += 10;
       expect(await peer.leaseAcquire(key, "replacement")).toEqual({ ok: true });
       await expect(jobs.status(subjectId)).rejects.toBeInstanceOf(JobRepairPendingError);
