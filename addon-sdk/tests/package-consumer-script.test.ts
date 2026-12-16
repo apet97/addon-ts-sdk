@@ -1,7 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { installedJsExports, verifyInstalledDocs } from "../scripts/verify-package-consumer.mjs";
+import {
+  installedJsExports,
+  verifyInstalledDocs,
+  verifyStandalonePeers,
+} from "../scripts/verify-package-consumer.mjs";
 import { resolve } from "node:path";
 
 describe("package consumer verification script", () => {
@@ -32,6 +36,27 @@ describe("package consumer verification script", () => {
       await expect(verifyInstalledDocs(dir)).rejects.toThrow(/missing link target/);
       writeFileSync(resolve(dir, "docs/guide.md"), "# Guide");
       await expect(verifyInstalledDocs(dir)).resolves.toBeUndefined();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("requires standalone installs to exclude every optional peer", () => {
+    const dir = mkdtempSync(resolve(".consumer-peers-"));
+    try {
+      const { peerDependenciesMeta } = JSON.parse(
+        readFileSync(resolve(packageRoot, "package.json"), "utf8"),
+      );
+      expect(() => verifyStandalonePeers(dir)).not.toThrow();
+      for (const peer of Object.keys(peerDependenciesMeta)) {
+        if (!peerDependenciesMeta[peer].optional) continue;
+        for (const base of [dir, resolve(dir, "node_modules/@apet97/clockify-addon-sdk")]) {
+          const dependency = resolve(base, "node_modules", peer);
+          mkdirSync(dependency, { recursive: true });
+          expect(() => verifyStandalonePeers(dir)).toThrow(peer);
+          rmSync(dependency, { recursive: true });
+        }
+      }
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

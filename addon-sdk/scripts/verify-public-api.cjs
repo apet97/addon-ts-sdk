@@ -90,7 +90,36 @@ function resolveDeclaration(fromFile, specifier) {
   );
 }
 
-function collectExportedDeclarations(file, distDir, seen = new Set()) {
+function importedBases(source) {
+  const names = new Set();
+  function visit(node) {
+    if (ts.isIdentifier(node)) names.add(node.text);
+    else ts.forEachChild(node, visit);
+  }
+  for (const declaration of source.statements) {
+    for (const clause of declaration.heritageClauses ?? [])
+      if (clause.token === ts.SyntaxKind.ExtendsKeyword) visit(clause);
+  }
+  const bases = new Set();
+  for (const statement of source.statements) {
+    if (!ts.isImportDeclaration(statement)) continue;
+    const specifier = statement.moduleSpecifier.text;
+    if (!specifier.startsWith(".")) continue;
+    const clause = statement.importClause;
+    const bindings = clause?.namedBindings;
+    if (
+      names.has(clause?.name?.text) ||
+      (bindings &&
+        (ts.isNamespaceImport(bindings)
+          ? names.has(bindings.name.text)
+          : bindings.elements.some((item) => names.has(item.name.text))))
+    )
+      bases.add(specifier);
+  }
+  return bases;
+}
+
+function collectExportedDeclarations(file, distDir, bases, seen) {
   const absoluteFile = path.resolve(file);
   if (seen.has(absoluteFile)) return [];
   seen.add(absoluteFile);
@@ -103,13 +132,18 @@ function collectExportedDeclarations(file, distDir, seen = new Set()) {
   const relativePath = normalizePath(path.relative(distDir, absoluteFile));
   const records = [{ path: relativePath, content }];
   const source = ts.createSourceFile(absoluteFile, content, ts.ScriptTarget.Latest);
+  for (const specifier of importedBases(source)) {
+    const resolved = resolveDeclaration(absoluteFile, specifier);
+    if (!resolved) fail(`Unresolved declaration base ${specifier} in ${absoluteFile}`);
+    bases.add(resolved);
+  }
   for (const statement of source.statements) {
     if (!ts.isExportDeclaration(statement)) continue;
     const specifier = statement.moduleSpecifier?.text;
     if (!specifier?.startsWith(".")) continue;
     const resolved = resolveDeclaration(absoluteFile, specifier);
     if (!resolved) fail(`Unresolved declaration re-export ${specifier} in ${absoluteFile}`);
-    records.push(...collectExportedDeclarations(resolved, distDir, seen));
+    records.push(...collectExportedDeclarations(resolved, distDir, bases, seen));
   }
 
   return records;
@@ -124,12 +158,24 @@ function renderSnapshot(entrypoints, distDir) {
     "",
   ];
 
+  const bases = new Set();
+  const covered = new Set();
+  function append(records) {
+    for (const record of records)
+      sections.push(`### ${record.path}`, "", "```ts", record.content, "```", "");
+  }
   for (const entry of entrypoints) {
     sections.push(`## ${entry.label}`, "");
-
-    for (const record of collectExportedDeclarations(entry.file, distDir)) {
-      sections.push(`### ${record.path}`, "", "```ts", record.content, "```", "");
-    }
+    const seen = new Set();
+    append(collectExportedDeclarations(entry.file, distDir, bases, seen));
+    for (const file of seen) covered.add(file);
+  }
+  const inherited = [];
+  for (const file of bases)
+    inherited.push(...collectExportedDeclarations(file, distDir, bases, covered));
+  if (inherited.length) {
+    sections.push("## Inherited declarations", "");
+    append(inherited);
   }
 
   return `${sections.join("\n").trimEnd()}\n`;

@@ -8544,6 +8544,13 @@ export declare const CLOCKIFY_SDK_NAMESPACE = "clockify-sdk";
 export declare const CLOCKIFY_JOBS_NAMESPACE = "clockify-sdk-jobs";
 export declare const CLOCKIFY_MIGRATIONS_TABLE_SQL = "CREATE TABLE IF NOT EXISTS clockify_migrations (\n  namespace TEXT NOT NULL,\n  version INTEGER NOT NULL,\n  applied_at BIGINT NOT NULL,\n  PRIMARY KEY (namespace, version)\n)";
 export declare const CLOCKIFY_INSTALLATIONS_TABLE_SQL = "CREATE TABLE IF NOT EXISTS clockify_installations (\n  workspace_id TEXT NOT NULL,\n  addon_id TEXT NOT NULL,\n  addon_user_id TEXT NOT NULL,\n  as_user TEXT NOT NULL,\n  api_url TEXT NOT NULL,\n  backend_url TEXT,\n  auth_token TEXT NOT NULL,\n  webhooks_json TEXT,\n  status TEXT NOT NULL DEFAULT 'ACTIVE' CHECK (status IN ('ACTIVE', 'INACTIVE')),\n  installed_at BIGINT NOT NULL,\n  updated_at BIGINT NOT NULL,\n  PRIMARY KEY (workspace_id, addon_id)\n)";
+/** Use trusted migration SQL for the column and constraint definitions. The key accepts a list of column names or a full PRIMARY KEY clause. */
+export declare function defineInstallationTable(options: {
+    name: string;
+    columnsSql: string;
+    primaryKeySql: string;
+    extraConstraintsSql?: string;
+}): string;
 export declare function sql(text: string, params?: readonly SqlValue[]): SqlStatement;
 export declare function sqlText(value: unknown, field: string): string;
 export declare function sqlOptionalText(value: unknown, field: string): string | undefined;
@@ -8580,21 +8587,14 @@ import type { ClockifyInstallationContext, ClockifyInstallationStore } from "../
 import { type ClockifyLifecycleStatus } from "../clockify/clockify-lifecycle.js";
 import type { ClockifyIdempotencyLeaseStore, ClockifyIdempotencyLeaseStoreOptions, ClockifyLeaseClaimState } from "../clockify/clockify-webhook-idempotency.js";
 import { type SqlDatabase, type SqlMigration } from "./sql.js";
-export { CLOCKIFY_SDK_NAMESPACE, migrate, sql } from "./sql.js";
+export { CLOCKIFY_SDK_NAMESPACE, defineInstallationTable, migrate, sql } from "./sql.js";
 export type { SqlDatabase, SqlMigration, SqlRow, SqlStatement, SqlValue } from "./sql.js";
-/** Use trusted migration SQL for the column and constraint definitions. The key accepts a list of column names or a full PRIMARY KEY clause. */
-export declare function defineInstallationTable(options: {
-    name: string;
-    columnsSql: string;
-    primaryKeySql: string;
-    extraConstraintsSql?: string;
-}): string;
 export declare const CLOCKIFY_SDK_MIGRATIONS: readonly SqlMigration[];
 export interface ClockifyStoreOptions extends ClockifyIdempotencyLeaseStoreOptions {
     readonly now?: () => number;
 }
 export interface SqlInstallationStore extends ClockifyInstallationStore {
-    getStatus(workspaceId: string, addonId: string): Promise<ClockifyLifecycleStatus | null>;
+    getStatus(workspaceId: string, addonId: string, expectedGeneration?: string): Promise<ClockifyLifecycleStatus | null>;
     setStatus(workspaceId: string, addonId: string, status: ClockifyLifecycleStatus): Promise<boolean>;
 }
 type InstallationId = Pick<ClockifyInstallationContext, "workspaceId" | "addonId">;
@@ -8606,6 +8606,9 @@ export type ClockifySettingsSaveResult = {
     readonly ok: false;
     readonly reason: "missing-installation" | "revision-conflict";
 };
+export declare class WebhookLeaseExpiredError extends Error {
+    readonly name = "WebhookLeaseExpiredError";
+}
 export interface SqlWebhookLeaseStore extends ClockifyIdempotencyLeaseStore {
     claimState(key: string, owner: string, leaseMs: number): Promise<ClockifyLeaseClaimState>;
     size(): Promise<number>;
@@ -8618,7 +8621,7 @@ export interface ReconcileLeaseInput extends InstallationId {
 /**
  * Connect stores to a database on which the SDK migrations have already run.
  * Wrap `installations` with `wrapClockifyInstallationStoreWithEncryption` before saving credentials.
- * Save settings with revision zero for the first write. Use the returned revision for each update.
+ * Load settings first. Supply the returned generation and revision for each conditional save.
  * `maxCompletedEntries` limits the FIFO of standalone webhook completions.
  * Bind once-only event keys with `reconcileLeases.once(workspaceId, addonId)`.
  * For reconciliation, only the caller that receives `acquired` runs the work. A `dirty` caller
@@ -8629,10 +8632,12 @@ export declare function createClockifyStores(db: SqlDatabase, options?: Clockify
     installations: SqlInstallationStore;
     settings: {
         load(workspaceId: string, addonId: string): Promise<{
-            revision: number;
-            values: SettingsValues;
+            readonly generation: string;
+            readonly revision: number;
+            readonly values: SettingsValues;
         } | null>;
-        save({ workspaceId, addonId, expectedRevision, values, }: InstallationId & {
+        save({ workspaceId, addonId, expectedGeneration, expectedRevision, values, }: InstallationId & {
+            readonly expectedGeneration: string;
             readonly expectedRevision: number;
             readonly values: SettingsValues;
         }): Promise<ClockifySettingsSaveResult>;
@@ -8680,6 +8685,13 @@ export declare const CLOCKIFY_SDK_NAMESPACE = "clockify-sdk";
 export declare const CLOCKIFY_JOBS_NAMESPACE = "clockify-sdk-jobs";
 export declare const CLOCKIFY_MIGRATIONS_TABLE_SQL = "CREATE TABLE IF NOT EXISTS clockify_migrations (\n  namespace TEXT NOT NULL,\n  version INTEGER NOT NULL,\n  applied_at BIGINT NOT NULL,\n  PRIMARY KEY (namespace, version)\n)";
 export declare const CLOCKIFY_INSTALLATIONS_TABLE_SQL = "CREATE TABLE IF NOT EXISTS clockify_installations (\n  workspace_id TEXT NOT NULL,\n  addon_id TEXT NOT NULL,\n  addon_user_id TEXT NOT NULL,\n  as_user TEXT NOT NULL,\n  api_url TEXT NOT NULL,\n  backend_url TEXT,\n  auth_token TEXT NOT NULL,\n  webhooks_json TEXT,\n  status TEXT NOT NULL DEFAULT 'ACTIVE' CHECK (status IN ('ACTIVE', 'INACTIVE')),\n  installed_at BIGINT NOT NULL,\n  updated_at BIGINT NOT NULL,\n  PRIMARY KEY (workspace_id, addon_id)\n)";
+/** Use trusted migration SQL for the column and constraint definitions. The key accepts a list of column names or a full PRIMARY KEY clause. */
+export declare function defineInstallationTable(options: {
+    name: string;
+    columnsSql: string;
+    primaryKeySql: string;
+    extraConstraintsSql?: string;
+}): string;
 export declare function sql(text: string, params?: readonly SqlValue[]): SqlStatement;
 export declare function sqlText(value: unknown, field: string): string;
 export declare function sqlOptionalText(value: unknown, field: string): string | undefined;
@@ -8721,21 +8733,14 @@ import type { ClockifyInstallationContext, ClockifyInstallationStore } from "../
 import { type ClockifyLifecycleStatus } from "../clockify/clockify-lifecycle.js";
 import type { ClockifyIdempotencyLeaseStore, ClockifyIdempotencyLeaseStoreOptions, ClockifyLeaseClaimState } from "../clockify/clockify-webhook-idempotency.js";
 import { type SqlDatabase, type SqlMigration } from "./sql.js";
-export { CLOCKIFY_SDK_NAMESPACE, migrate, sql } from "./sql.js";
+export { CLOCKIFY_SDK_NAMESPACE, defineInstallationTable, migrate, sql } from "./sql.js";
 export type { SqlDatabase, SqlMigration, SqlRow, SqlStatement, SqlValue } from "./sql.js";
-/** Use trusted migration SQL for the column and constraint definitions. The key accepts a list of column names or a full PRIMARY KEY clause. */
-export declare function defineInstallationTable(options: {
-    name: string;
-    columnsSql: string;
-    primaryKeySql: string;
-    extraConstraintsSql?: string;
-}): string;
 export declare const CLOCKIFY_SDK_MIGRATIONS: readonly SqlMigration[];
 export interface ClockifyStoreOptions extends ClockifyIdempotencyLeaseStoreOptions {
     readonly now?: () => number;
 }
 export interface SqlInstallationStore extends ClockifyInstallationStore {
-    getStatus(workspaceId: string, addonId: string): Promise<ClockifyLifecycleStatus | null>;
+    getStatus(workspaceId: string, addonId: string, expectedGeneration?: string): Promise<ClockifyLifecycleStatus | null>;
     setStatus(workspaceId: string, addonId: string, status: ClockifyLifecycleStatus): Promise<boolean>;
 }
 type InstallationId = Pick<ClockifyInstallationContext, "workspaceId" | "addonId">;
@@ -8747,6 +8752,9 @@ export type ClockifySettingsSaveResult = {
     readonly ok: false;
     readonly reason: "missing-installation" | "revision-conflict";
 };
+export declare class WebhookLeaseExpiredError extends Error {
+    readonly name = "WebhookLeaseExpiredError";
+}
 export interface SqlWebhookLeaseStore extends ClockifyIdempotencyLeaseStore {
     claimState(key: string, owner: string, leaseMs: number): Promise<ClockifyLeaseClaimState>;
     size(): Promise<number>;
@@ -8759,7 +8767,7 @@ export interface ReconcileLeaseInput extends InstallationId {
 /**
  * Connect stores to a database on which the SDK migrations have already run.
  * Wrap `installations` with `wrapClockifyInstallationStoreWithEncryption` before saving credentials.
- * Save settings with revision zero for the first write. Use the returned revision for each update.
+ * Load settings first. Supply the returned generation and revision for each conditional save.
  * `maxCompletedEntries` limits the FIFO of standalone webhook completions.
  * Bind once-only event keys with `reconcileLeases.once(workspaceId, addonId)`.
  * For reconciliation, only the caller that receives `acquired` runs the work. A `dirty` caller
@@ -8770,10 +8778,12 @@ export declare function createClockifyStores(db: SqlDatabase, options?: Clockify
     installations: SqlInstallationStore;
     settings: {
         load(workspaceId: string, addonId: string): Promise<{
-            revision: number;
-            values: SettingsValues;
+            readonly generation: string;
+            readonly revision: number;
+            readonly values: SettingsValues;
         } | null>;
-        save({ workspaceId, addonId, expectedRevision, values, }: InstallationId & {
+        save({ workspaceId, addonId, expectedGeneration, expectedRevision, values, }: InstallationId & {
+            readonly expectedGeneration: string;
             readonly expectedRevision: number;
             readonly values: SettingsValues;
         }): Promise<ClockifySettingsSaveResult>;
@@ -8821,6 +8831,13 @@ export declare const CLOCKIFY_SDK_NAMESPACE = "clockify-sdk";
 export declare const CLOCKIFY_JOBS_NAMESPACE = "clockify-sdk-jobs";
 export declare const CLOCKIFY_MIGRATIONS_TABLE_SQL = "CREATE TABLE IF NOT EXISTS clockify_migrations (\n  namespace TEXT NOT NULL,\n  version INTEGER NOT NULL,\n  applied_at BIGINT NOT NULL,\n  PRIMARY KEY (namespace, version)\n)";
 export declare const CLOCKIFY_INSTALLATIONS_TABLE_SQL = "CREATE TABLE IF NOT EXISTS clockify_installations (\n  workspace_id TEXT NOT NULL,\n  addon_id TEXT NOT NULL,\n  addon_user_id TEXT NOT NULL,\n  as_user TEXT NOT NULL,\n  api_url TEXT NOT NULL,\n  backend_url TEXT,\n  auth_token TEXT NOT NULL,\n  webhooks_json TEXT,\n  status TEXT NOT NULL DEFAULT 'ACTIVE' CHECK (status IN ('ACTIVE', 'INACTIVE')),\n  installed_at BIGINT NOT NULL,\n  updated_at BIGINT NOT NULL,\n  PRIMARY KEY (workspace_id, addon_id)\n)";
+/** Use trusted migration SQL for the column and constraint definitions. The key accepts a list of column names or a full PRIMARY KEY clause. */
+export declare function defineInstallationTable(options: {
+    name: string;
+    columnsSql: string;
+    primaryKeySql: string;
+    extraConstraintsSql?: string;
+}): string;
 export declare function sql(text: string, params?: readonly SqlValue[]): SqlStatement;
 export declare function sqlText(value: unknown, field: string): string;
 export declare function sqlOptionalText(value: unknown, field: string): string | undefined;
@@ -8865,21 +8882,14 @@ import type { ClockifyInstallationContext, ClockifyInstallationStore } from "../
 import { type ClockifyLifecycleStatus } from "../clockify/clockify-lifecycle.js";
 import type { ClockifyIdempotencyLeaseStore, ClockifyIdempotencyLeaseStoreOptions, ClockifyLeaseClaimState } from "../clockify/clockify-webhook-idempotency.js";
 import { type SqlDatabase, type SqlMigration } from "./sql.js";
-export { CLOCKIFY_SDK_NAMESPACE, migrate, sql } from "./sql.js";
+export { CLOCKIFY_SDK_NAMESPACE, defineInstallationTable, migrate, sql } from "./sql.js";
 export type { SqlDatabase, SqlMigration, SqlRow, SqlStatement, SqlValue } from "./sql.js";
-/** Use trusted migration SQL for the column and constraint definitions. The key accepts a list of column names or a full PRIMARY KEY clause. */
-export declare function defineInstallationTable(options: {
-    name: string;
-    columnsSql: string;
-    primaryKeySql: string;
-    extraConstraintsSql?: string;
-}): string;
 export declare const CLOCKIFY_SDK_MIGRATIONS: readonly SqlMigration[];
 export interface ClockifyStoreOptions extends ClockifyIdempotencyLeaseStoreOptions {
     readonly now?: () => number;
 }
 export interface SqlInstallationStore extends ClockifyInstallationStore {
-    getStatus(workspaceId: string, addonId: string): Promise<ClockifyLifecycleStatus | null>;
+    getStatus(workspaceId: string, addonId: string, expectedGeneration?: string): Promise<ClockifyLifecycleStatus | null>;
     setStatus(workspaceId: string, addonId: string, status: ClockifyLifecycleStatus): Promise<boolean>;
 }
 type InstallationId = Pick<ClockifyInstallationContext, "workspaceId" | "addonId">;
@@ -8891,6 +8901,9 @@ export type ClockifySettingsSaveResult = {
     readonly ok: false;
     readonly reason: "missing-installation" | "revision-conflict";
 };
+export declare class WebhookLeaseExpiredError extends Error {
+    readonly name = "WebhookLeaseExpiredError";
+}
 export interface SqlWebhookLeaseStore extends ClockifyIdempotencyLeaseStore {
     claimState(key: string, owner: string, leaseMs: number): Promise<ClockifyLeaseClaimState>;
     size(): Promise<number>;
@@ -8903,7 +8916,7 @@ export interface ReconcileLeaseInput extends InstallationId {
 /**
  * Connect stores to a database on which the SDK migrations have already run.
  * Wrap `installations` with `wrapClockifyInstallationStoreWithEncryption` before saving credentials.
- * Save settings with revision zero for the first write. Use the returned revision for each update.
+ * Load settings first. Supply the returned generation and revision for each conditional save.
  * `maxCompletedEntries` limits the FIFO of standalone webhook completions.
  * Bind once-only event keys with `reconcileLeases.once(workspaceId, addonId)`.
  * For reconciliation, only the caller that receives `acquired` runs the work. A `dirty` caller
@@ -8914,10 +8927,12 @@ export declare function createClockifyStores(db: SqlDatabase, options?: Clockify
     installations: SqlInstallationStore;
     settings: {
         load(workspaceId: string, addonId: string): Promise<{
-            revision: number;
-            values: SettingsValues;
+            readonly generation: string;
+            readonly revision: number;
+            readonly values: SettingsValues;
         } | null>;
-        save({ workspaceId, addonId, expectedRevision, values, }: InstallationId & {
+        save({ workspaceId, addonId, expectedGeneration, expectedRevision, values, }: InstallationId & {
+            readonly expectedGeneration: string;
             readonly expectedRevision: number;
             readonly values: SettingsValues;
         }): Promise<ClockifySettingsSaveResult>;
@@ -8965,6 +8980,13 @@ export declare const CLOCKIFY_SDK_NAMESPACE = "clockify-sdk";
 export declare const CLOCKIFY_JOBS_NAMESPACE = "clockify-sdk-jobs";
 export declare const CLOCKIFY_MIGRATIONS_TABLE_SQL = "CREATE TABLE IF NOT EXISTS clockify_migrations (\n  namespace TEXT NOT NULL,\n  version INTEGER NOT NULL,\n  applied_at BIGINT NOT NULL,\n  PRIMARY KEY (namespace, version)\n)";
 export declare const CLOCKIFY_INSTALLATIONS_TABLE_SQL = "CREATE TABLE IF NOT EXISTS clockify_installations (\n  workspace_id TEXT NOT NULL,\n  addon_id TEXT NOT NULL,\n  addon_user_id TEXT NOT NULL,\n  as_user TEXT NOT NULL,\n  api_url TEXT NOT NULL,\n  backend_url TEXT,\n  auth_token TEXT NOT NULL,\n  webhooks_json TEXT,\n  status TEXT NOT NULL DEFAULT 'ACTIVE' CHECK (status IN ('ACTIVE', 'INACTIVE')),\n  installed_at BIGINT NOT NULL,\n  updated_at BIGINT NOT NULL,\n  PRIMARY KEY (workspace_id, addon_id)\n)";
+/** Use trusted migration SQL for the column and constraint definitions. The key accepts a list of column names or a full PRIMARY KEY clause. */
+export declare function defineInstallationTable(options: {
+    name: string;
+    columnsSql: string;
+    primaryKeySql: string;
+    extraConstraintsSql?: string;
+}): string;
 export declare function sql(text: string, params?: readonly SqlValue[]): SqlStatement;
 export declare function sqlText(value: unknown, field: string): string;
 export declare function sqlOptionalText(value: unknown, field: string): string | undefined;
@@ -8992,7 +9014,8 @@ export { createJobRunner, type JobContext, type StartJob, type JobStart, type Jo
 export { JobFenceError, type JobFence, type JobFenceReason } from "./fence.js";
 export type { JobRow, ProcessedRow } from "./ledger.js";
 export type { WriteOutcome, ReadbackOutcome, ProcessRow, RowResult } from "./outcomes.js";
-export type { JobLifecycle } from "./lifecycle.js";
+export { JobRepairPendingError } from "./repair.js";
+export { JobAdmissionTimeoutError, type JobLifecycle } from "./lifecycle.js";
 export { job, type JobSpec } from "./preset.js";
 ```
 
@@ -9077,6 +9100,13 @@ export declare const CLOCKIFY_SDK_NAMESPACE = "clockify-sdk";
 export declare const CLOCKIFY_JOBS_NAMESPACE = "clockify-sdk-jobs";
 export declare const CLOCKIFY_MIGRATIONS_TABLE_SQL = "CREATE TABLE IF NOT EXISTS clockify_migrations (\n  namespace TEXT NOT NULL,\n  version INTEGER NOT NULL,\n  applied_at BIGINT NOT NULL,\n  PRIMARY KEY (namespace, version)\n)";
 export declare const CLOCKIFY_INSTALLATIONS_TABLE_SQL = "CREATE TABLE IF NOT EXISTS clockify_installations (\n  workspace_id TEXT NOT NULL,\n  addon_id TEXT NOT NULL,\n  addon_user_id TEXT NOT NULL,\n  as_user TEXT NOT NULL,\n  api_url TEXT NOT NULL,\n  backend_url TEXT,\n  auth_token TEXT NOT NULL,\n  webhooks_json TEXT,\n  status TEXT NOT NULL DEFAULT 'ACTIVE' CHECK (status IN ('ACTIVE', 'INACTIVE')),\n  installed_at BIGINT NOT NULL,\n  updated_at BIGINT NOT NULL,\n  PRIMARY KEY (workspace_id, addon_id)\n)";
+/** Use trusted migration SQL for the column and constraint definitions. The key accepts a list of column names or a full PRIMARY KEY clause. */
+export declare function defineInstallationTable(options: {
+    name: string;
+    columnsSql: string;
+    primaryKeySql: string;
+    extraConstraintsSql?: string;
+}): string;
 export declare function sql(text: string, params?: readonly SqlValue[]): SqlStatement;
 export declare function sqlText(value: unknown, field: string): string;
 export declare function sqlOptionalText(value: unknown, field: string): string | undefined;
@@ -9207,7 +9237,10 @@ export declare function creationFailure(db: SqlDatabase, id: string, workspaceId
     reason: "installation-removed" | "subject-exists" | "open-subject-exists";
 }>;
 export declare function readSubject<T extends JobStateTableSpec>({ db, states }: Storage<T>, id: string, generation?: string): Promise<JobSubject<T> | undefined>;
-export declare function changeSubject<T extends JobStateTableSpec>(states: T, subject: JobSubject<T>, to: string, owner: string | null, time: number, guard: SqlStatement, data?: unknown): SqlStatement;
+export declare function changeSubject<T extends JobStateTableSpec>(states: T, subject: JobSubject<T>, to: string, owner: string | null, time: number, guard: SqlStatement, { kind, data }?: {
+    kind?: Kind<T>;
+    data?: unknown;
+}): SqlStatement;
 export declare function isOpenConflict(error: unknown): boolean;
 ```
 
@@ -9382,6 +9415,7 @@ export declare function runnerLifecycle(options?: Pick<JobRunnerOptions, "maxCon
     readonly state: JobLifecycle;
     accepting: () => boolean;
     reserve: (id: string, cancel: () => Promise<void>) => "already-running" | "shutting-down" | "too-many-jobs" | "reserved";
+    trackLookup: <T>(task: Promise<T>) => Promise<T>;
     release: (id: string) => void;
     shutdown: () => Promise<void>;
     running(id: string, slot: Extract<{
@@ -9501,6 +9535,24 @@ export declare function rowResult<T>(answer: WriteOutcome<T> | ReadbackOutcome<T
 export {};
 ```
 
+### jobs/repair.d.ts
+
+```ts
+import type { JobLeases } from "./leases.js";
+import type { JobStateTableSpec } from "./states.js";
+import { type Storage } from "./subjects.js";
+/** A replacement holds the lease while the prior run is still recorded. Retry the read. */
+export declare class JobRepairPendingError extends Error {
+    readonly name = "JobRepairPendingError";
+    constructor();
+}
+export declare function pendingRepair(error: unknown): "already-running";
+type RepairStore<T extends JobStateTableSpec> = Storage<T> & JobLeases;
+export declare function loadSubject<T extends JobStateTableSpec>(store: RepairStore<T>, id: string, generation?: string, receiptId?: string): Promise<import("./subjects.js").JobSubject<T> | undefined>;
+export declare function repairInterrupted<T extends JobStateTableSpec>(store: RepairStore<T>): Promise<number>;
+export {};
+```
+
 ### jobs/lifecycle.d.ts
 
 ```ts
@@ -9515,10 +9567,17 @@ type Slot = {
     force(): void;
     completion: Promise<unknown>;
 };
+/** Shutdown timed out during admission. Wait for settled before closing caller-owned storage. */
+export declare class JobAdmissionTimeoutError extends Error {
+    readonly settled: Promise<void>;
+    readonly name = "JobAdmissionTimeoutError";
+    constructor(settled: Promise<void>);
+}
 export declare function jobLifecycle(maxJobs: number, waitMs: number): {
     readonly state: JobLifecycle;
     accepting: () => boolean;
     reserve: (id: string, cancel: () => Promise<void>) => "already-running" | "shutting-down" | "too-many-jobs" | "reserved";
+    trackLookup: <T>(task: Promise<T>) => Promise<T>;
     release: (id: string) => void;
     shutdown: () => Promise<void>;
     running(id: string, slot: Extract<Slot, {
@@ -9534,26 +9593,41 @@ export {};
 ```ts
 import type { JobContext } from "./runner.js";
 import { STANDARD_JOB_STATES, type JobConcurrency } from "./states.js";
-type PresetStates = typeof STANDARD_JOB_STATES & {
-    readonly oneOpenPerWorkspace: boolean | {
-        readonly job: string;
+export type JobLimits<Id extends string = string> = {
+    parallel: false;
+    "one-per-workspace": true;
+    "one-per-job": {
+        readonly job: Id;
     };
 };
-export interface JobSpec<R, Uses extends readonly string[] = readonly string[]> {
+type PresetStates<C extends JobConcurrency = JobConcurrency> = typeof STANDARD_JOB_STATES & {
+    readonly oneOpenPerWorkspace: JobLimits[C];
+};
+export interface JobSpec<R, Uses extends readonly string[] = readonly string[], C extends JobConcurrency = JobConcurrency> {
     readonly id: string;
-    readonly concurrency?: JobConcurrency;
+    readonly concurrency?: C;
     readonly uses?: Uses;
-    readonly run: (context: JobContext<PresetStates>) => R | Promise<R>;
+    readonly run: (context: JobContext<PresetStates<C>>) => R | Promise<R>;
 }
+type Preset<R, Uses extends readonly string[], C extends JobConcurrency> = {
+    [Mode in C]: Readonly<{
+        id: string;
+        concurrency: Mode;
+        uses: readonly Uses[number][];
+        states: PresetStates<Mode>;
+        kind: "run";
+        run: JobSpec<R, Uses, Mode>["run"];
+    }>;
+}[C];
 /** Pass the preset to createJobRunner and add the subjectId to start a run. */
-export declare function job<R, const Uses extends readonly string[] = readonly []>(spec: JobSpec<R, Uses>): Readonly<{
-    id: string;
-    concurrency: JobConcurrency;
-    uses: readonly (Uses | readonly [])[number][];
-    states: PresetStates;
-    kind: "run";
-    run: (context: JobContext<PresetStates>) => R | Promise<R>;
-}>;
+export declare function job<R, const Uses extends readonly string[] = readonly []>(spec: JobSpec<R, Uses, "parallel"> & {
+    readonly concurrency?: never;
+}): Preset<R, Uses, "parallel">;
+export declare function job<R, const Uses extends readonly string[] = readonly [], C extends JobConcurrency = JobConcurrency>(spec: JobSpec<R, Uses, C> & {
+    readonly concurrency: C;
+}): Preset<R, Uses, C>;
+export declare function job<R, const Uses extends readonly string[] = readonly []>(spec: JobSpec<R, Uses>): Preset<R, Uses, JobConcurrency>;
+export declare function jobLimit<C extends JobConcurrency>(id: string, concurrency: C): JobLimits[C];
 export {};
 ```
 
@@ -9885,7 +9959,6 @@ import type { Result } from "./responses.js";
 import type { SqlDatabase } from "../stores/sql.js";
 import { type Collection, type JsonValue } from "./common.js";
 import type { AddonJobs, JobDefinition, JobOptions } from "./jobs.js";
-import type { JobStateTableSpec } from "../jobs/index.js";
 import type { OperationList, Uses } from "./policy.js";
 import type { ManagedSettings, SettingsValues, Values } from "./settings.js";
 export type { HandlerResult, Result } from "./responses.js";
@@ -9905,12 +9978,14 @@ export type ComponentContext<U extends Uses = never, S = Values, Body = unknown>
     readonly userId: string;
     readonly body: Body;
 };
-export type Route<U extends Uses, S, Body = unknown, Reply extends Result = Result> = OperationList<U> & {
+export type Route<U extends Uses, S, Body = unknown, Reply extends Result = Result, Wire = unknown> = OperationList<U> & {
     readonly id?: string;
     readonly path?: string;
     readonly accessLevel?: ClockifyComponent["accessLevel"];
     /** Validate input before dispatch. Throw to reject a malformed request with HTTP 400. */
-    readonly parseBody?: (input: unknown) => Body;
+    readonly parseBody?: {
+        parse(input: Wire): Body;
+    }["parse"];
     handler(ctx: ComponentContext<U, S, Body>): Reply;
 };
 interface Subroutes<U extends Uses, S> {
@@ -9960,14 +10035,19 @@ export type Webhook<E extends WebhookEventName, U extends Uses, S, D extends Web
     readonly id?: string;
     readonly events: E | readonly E[];
     readonly path?: string;
-    readonly coalesceKey?: Key<E>;
     handler(ctx: WebhookContext<D, U, S>): Result;
 } & ({
     readonly mode: "once";
     readonly key: Key<E>;
+    readonly coalesceKey?: never;
 } | {
     readonly mode?: "reconcile";
     readonly key?: Key<E>;
+    readonly coalesceKey?: never;
+} | {
+    readonly mode?: "reconcile";
+    readonly key?: never;
+    readonly coalesceKey: Key<E>;
 });
 /** A signed, admin-only settings page. */
 export declare function hostedSettings<const U extends Uses = never, S = Record<never, never>, const N extends object = object>(spec: Route<U, S> & Nested<N, Uses, S>): HostedSettings<NoInfer<U>, S, ComponentChildren<N, S>>;
@@ -9987,12 +10067,10 @@ export declare function handlersFor<const M extends ManagedSettings | undefined 
         invoicesAction: <const U extends Uses = never, S = SettingsValues<M>, const N extends object = object>(spec: ComponentOptions<"invoices.action", U, S, Nested<N, Uses, S>>) => ComponentDescriptor<"invoices.action", NoInfer<U>, S, ComponentChildren<N, S>>;
         timeentriesAction: <const U extends Uses = never, S = SettingsValues<M>, const N extends object = object>(spec: ComponentOptions<"timeentries.action.uiblocks", U, S, Nested<N, Uses, S>>) => ComponentDescriptor<"timeentries.action.uiblocks", NoInfer<U>, S, ComponentChildren<N, S>>;
     };
-    action: <const U extends Uses = never, S = SettingsValues<M>, Body = unknown, Reply extends Result = Result>(spec: Route<U, S, Body, Reply>) => Route<NoInfer<U>, S, Body, Reply>;
-    view: <const U extends Uses = never, S = SettingsValues<M>, Body = unknown, Reply extends Result = Result>(spec: Route<U, S, Body, Reply>) => Route<NoInfer<U>, S, Body, Reply>;
+    action: <const U extends Uses = never, S = SettingsValues<M>, Body = unknown, Reply extends Result = Result, Wire = unknown>(spec: Route<U, S, Body, Reply, Wire>) => Route<NoInfer<U>, S, Body, Reply, Wire>;
+    view: <const U extends Uses = never, S = SettingsValues<M>, Body = unknown, Reply extends Result = Result, Wire = unknown>(spec: Route<U, S, Body, Reply, Wire>) => Route<NoInfer<U>, S, Body, Reply, Wire>;
     webhook: <const E extends WebhookEventName, const U extends Uses = never, S = SettingsValues<M>>(spec: Webhook<E, U, S>) => Webhook<NoInfer<E>, NoInfer<U>, S>;
-    job: <const U extends Uses = never, S = SettingsValues<M>>(spec: JobOptions<U, S> & {
-        readonly states?: JobStateTableSpec;
-    }) => JobDefinition<NoInfer<U>, S>;
+    job: <const U extends Uses = never, S = SettingsValues<M>, const Id extends string = string>(spec: JobOptions<U, S, Id>) => JobDefinition<NoInfer<U>, S>;
 };
 export declare const component: {
     sidebar: <const U extends Uses = never, S = Record<never, never>, const N extends object = object>(spec: ComponentOptions<"sidebar", U, S, Nested<N, Uses, S>>) => ComponentDescriptor<"sidebar", NoInfer<U>, S, ComponentChildren<N, S>>;
@@ -10008,15 +10086,13 @@ export declare const component: {
     timeentriesAction: <const U extends Uses = never, S = Record<never, never>, const N extends object = object>(spec: ComponentOptions<"timeentries.action.uiblocks", U, S, Nested<N, Uses, S>>) => ComponentDescriptor<"timeentries.action.uiblocks", NoInfer<U>, S, ComponentChildren<N, S>>;
 };
 /** A same-origin POST handler authenticated with the component credential. */
-export declare const action: <const U extends Uses = never, S = Record<never, never>, Body = unknown, Reply extends Result = Result>(spec: Route<U, S, Body, Reply>) => Route<NoInfer<U>, S, Body, Reply>;
+export declare const action: <const U extends Uses = never, S = Record<never, never>, Body = unknown, Reply extends Result = Result, Wire = unknown>(spec: Route<U, S, Body, Reply, Wire>) => Route<NoInfer<U>, S, Body, Reply, Wire>;
 /** A same-origin GET handler authenticated with the component credential. */
-export declare const view: <const U extends Uses = never, S = Record<never, never>, Body = unknown, Reply extends Result = Result>(spec: Route<U, S, Body, Reply>) => Route<NoInfer<U>, S, Body, Reply>;
+export declare const view: <const U extends Uses = never, S = Record<never, never>, Body = unknown, Reply extends Result = Result, Wire = unknown>(spec: Route<U, S, Body, Reply, Wire>) => Route<NoInfer<U>, S, Body, Reply, Wire>;
 /** Reconcile entity notifications by default. Once-only work needs a stable business key. */
 export declare const webhook: <const E extends WebhookEventName, const U extends Uses = never, S = Record<never, never>>(spec: Webhook<E, U, S, E>) => Webhook<NoInfer<E>, NoInfer<U>, S, NoInfer<E>>;
 /** A job with a workspace client restricted to its own operations. */
-export declare const job: <const U extends Uses = never, S = Record<never, never>>(spec: JobOptions<U, S> & {
-    readonly states?: JobStateTableSpec;
-}) => JobDefinition<NoInfer<U>, S>;
+export declare const job: <const U extends Uses = never, S = Record<never, never>, const Id extends string = string>(spec: JobOptions<U, S, Id>) => JobDefinition<NoInfer<U>, S>;
 ```
 
 ### define/instance.d.ts
@@ -10032,7 +10108,6 @@ export declare class AddonInstance extends ClockifyAddon<AddonPlan["manifest"]> 
     readonly manifest: AddonPlan["manifest"];
     readonly stores: AddonStores;
     readonly jobs: JobService;
-    private draining?;
     private readonly adapter;
     constructor(runtime: Services, jobs: JobService);
     /** Attach the continuation to this request only. A cached Worker can handle concurrent requests. */
@@ -10046,6 +10121,7 @@ export declare function instantiate(definition: Definition, env: RuntimeEnv): Pr
 
 ```ts
 import { type JobConcurrency, type JobContext, type JobRunnerOptions, type JobStart, type JobStateTableSpec, type JobSubject } from "../jobs/index.js";
+import type { JobLimits } from "../jobs/preset.js";
 import { type SqlDatabase } from "../stores/sql.js";
 import { type Machine } from "./job-machines.js";
 import type { HandlerContext } from "./handlers.js";
@@ -10056,15 +10132,28 @@ export type AddonJobContext<U extends Uses = never, S = Values> = JobContext<Job
     readonly kind: string;
     readonly data: unknown;
 };
-export interface JobOptions<U extends Uses, S> extends OperationList<U> {
-    readonly id?: string;
+interface JobHandler<U extends Uses, S, Id extends string = string> extends OperationList<U> {
+    readonly id?: Id;
     readonly kind?: string;
-    readonly concurrency?: JobConcurrency;
     run(ctx: AddonJobContext<U, S>): unknown;
 }
-export type JobDefinition<U extends Uses, S> = (JobOptions<U, S> & {
-    readonly states?: JobStateTableSpec;
-}) | (JobStateTableSpec & Partial<JobOptions<U, S>>);
+type LimitedStates<L> = JobStateTableSpec & {
+    readonly oneOpenPerWorkspace?: L;
+};
+type StateOptions<Bare extends boolean, L> = Bare extends true ? LimitedStates<L> : {
+    readonly states?: LimitedStates<L>;
+};
+type JobPolicy<Bare extends boolean, Id extends string> = ({
+    readonly concurrency?: never;
+} & StateOptions<Bare, unknown>) | ({
+    readonly concurrency: JobConcurrency;
+} & StateOptions<Bare, never>) | {
+    [C in JobConcurrency]: {
+        readonly concurrency: C;
+    } & StateOptions<Bare, JobLimits<Id>[C]>;
+}[JobConcurrency];
+export type JobOptions<U extends Uses, S, Id extends string = string> = JobHandler<U, S, Id> & JobPolicy<false, NoInfer<Id>>;
+export type JobDefinition<U extends Uses, S> = JobOptions<U, S> | (Partial<JobHandler<U, S>> & JobPolicy<true, string>);
 export interface StartOptions {
     readonly subjectId?: string;
     readonly data?: unknown;
@@ -10469,16 +10558,24 @@ export interface MountOptions extends Pick<CreateClockifyBridgeOptions, "onError
     readonly events?: Listeners;
     readonly fetch?: typeof fetch;
 }
-type Input<T, Body> = T extends {
+type HandlerBody<T, Body> = T extends {
     handler(ctx: infer Context): unknown;
 } ? Context extends {
     readonly body: infer Parsed;
 } ? Parsed : Body : Body;
-type Data<T> = T extends JsonResult<infer Value> ? Value : T extends HttpResult | Response ? unknown : T extends void ? undefined : T extends AddonResponse ? keyof T extends keyof AddonResponse ? T["body"] : T : T;
+type Input<T, Body> = T extends {
+    parseBody?(input: infer Wire): unknown;
+} ? unknown extends Wire ? HandlerBody<T, Body> : Wire : HandlerBody<T, Body>;
+type JsonData<T> = T extends {
+    toJSON(): infer Value;
+} ? Value : T extends object ? {
+    [K in keyof T]: JsonData<T[K]>;
+} : T;
+type Data<T> = T extends JsonResult<infer Value> ? JsonData<Value> : T extends HttpResult | Response ? unknown : T extends void ? undefined : JsonData<T>;
 type Reply<T> = T extends {
     handler(ctx: never): infer Output;
 } ? Data<Awaited<Output>> : T;
-/** Supply typeof the action to infer the validated request body and the handler result. */
+/** Supply typeof the action to infer the wire request body and the handler result. */
 export declare function callAction<T = unknown, Body = unknown>(actionPath: string, body: Input<T, Body>, token: string, dispatch?: typeof fetch): Promise<Reply<T> | undefined>;
 /** Fetch a same-origin view. Supply typeof the view or its JSON result type. */
 export declare function callView<T = unknown>(viewPath: string, token: string, dispatch?: typeof fetch): Promise<Reply<T> | undefined>;
@@ -10515,4 +10612,26 @@ export declare function mountClockifyComponent(options?: MountOptions): {
     showToast(type: "info" | "warning" | "success" | "error", message: string): void;
 };
 export {};
+```
+
+## Inherited declarations
+
+### runtime/shared.d.ts
+
+```ts
+import type { CompiledAddon, RuntimeEnv, Store } from "../define/index.js";
+export interface RuntimeOptions extends RuntimeEnv {
+    readonly publicBaseUrl?: string;
+    readonly allowLocalRequestOrigin?: boolean;
+    readonly allowEphemeralStorage?: boolean;
+}
+export type Bindings = Readonly<Record<string, unknown>>;
+export declare function variable(env: Bindings, name: string): string | undefined;
+export declare function enabled(env: Bindings, name: string): boolean;
+export declare function configuration(addon: CompiledAddon, options: RuntimeOptions, env: Bindings, requestUrl: string): {
+    publicOrigin: string;
+    parentOrigin: string;
+    developer: boolean;
+};
+export declare function configuredStore(addon: CompiledAddon, options: RuntimeOptions, runtime: "node" | "worker"): Store | undefined;
 ```

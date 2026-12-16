@@ -50,7 +50,8 @@ consumer, audit, or live-schema checks.
 9. **`npm run build`** — emits the ESM and CJS outputs with type declarations.
 10. **`npm run verify:public-api`** — compares the built ESM declarations for all 19
     [JavaScript entry points](../../addon-sdk/docs/api-reference.md#entry-points) against
-    `addon-sdk/public-api.snapshot.md`. Intentional public API changes must run
+    `addon-sdk/public-api.snapshot.md`. The snapshot follows relative re-exports and imported
+    base interfaces, including inherited runtime options. Intentional public API changes must run
     `npm run build` and then
     `npm run verify:public-api -w @apet97/clockify-addon-sdk -- --update` from the repository root and
     include the snapshot diff.

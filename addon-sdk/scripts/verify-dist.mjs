@@ -55,6 +55,7 @@ assertNoNodeImportsInPortableGraph();
 const storeFunctions = [
   "createClockifyStores",
   "initializeClockifyStores",
+  "WebhookLeaseExpiredError",
   "defineInstallationTable",
   "migrate",
   "sql",
@@ -70,6 +71,7 @@ const subpaths = {
     "serviceOrigins",
   ],
   "stores/sql": [
+    "defineInstallationTable",
     "sql",
     "sqlText",
     "sqlOptionalText",
@@ -87,6 +89,8 @@ const subpaths = {
     "defineJobStates",
     "job",
     "JobFenceError",
+    "JobAdmissionTimeoutError",
+    "JobRepairPendingError",
     "migrateJobs",
   ],
   define: [

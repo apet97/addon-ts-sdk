@@ -39,6 +39,14 @@ function packTarball(workspace) {
   return join(workspace, parsed[0].filename);
 }
 
+export function verifyStandalonePeers(dir) {
+  const sdk = join(dir, "node_modules", "@apet97", "clockify-addon-sdk");
+  for (const peer of ["@apet97/clockify115-sdk", "pg", "express"]) {
+    if ([dir, sdk].some((base) => existsSync(join(base, "node_modules", peer))))
+      throw new Error(`Standalone install unexpectedly includes ${peer}`);
+  }
+}
+
 function prepareConsumer(workspace, name, type, tarball) {
   const dir = join(workspace, name);
   mkdirSync(dir);
@@ -51,10 +59,7 @@ function prepareConsumer(workspace, name, type, tarball) {
     cwd: dir,
     stdio: "inherit",
   });
-  for (const peer of ["@apet97/clockify115-sdk", "pg"]) {
-    if (existsSync(join(dir, "node_modules", peer)))
-      throw new Error(`Standalone install unexpectedly includes ${peer}`);
-  }
+  verifyStandalonePeers(dir);
   const notices = readFileSync(
     join(dir, "node_modules", "@apet97", "clockify-addon-sdk", "THIRD_PARTY_NOTICES.md"),
     "utf8",
@@ -111,7 +116,7 @@ export async function verifyInstalledDocs(packageDir) {
 
 function standaloneProbe(commonJs = false) {
   const imports = Object.entries({
-    "stores/sql": "sql",
+    "stores/sql": "sql, defineInstallationTable",
     "stores/sqlite": "createSqliteDatabase",
     "stores/postgres": "createPostgresDatabase",
     "stores/d1": "createD1Database",
@@ -128,6 +133,11 @@ async function exerciseSubpaths() {
   const db = createSqliteDatabase(":memory:");
   try {
     await migrateJobs(db);
+    await db.run(sql(defineInstallationTable({
+      name: "consumer_items",
+      columnsSql: "item_id TEXT NOT NULL",
+      primaryKeySql: "workspace_id, addon_id, item_id",
+    })));
     const runner = createJobRunner(db);
     await runner.repairInterrupted();
     await runner.shutdown();
@@ -431,6 +441,7 @@ function runPeerConsumer(workspace, tarball, typesRoot, tscBin, peer) {
 import { ClockifySignatureParser } from "@apet97/clockify-addon-sdk/clockify";
 import { createClockifyBridgeClient } from "@apet97/clockify-addon-sdk/clockify115";
 import { defineAddon, handlersFor, managedSettings, number } from "@apet97/clockify-addon-sdk/define";
+import { callAction } from "@apet97/clockify-addon-sdk/ui/component";
 import { serve } from "@apet97/clockify-addon-sdk/runtime/node";
 import { worker } from "@apet97/clockify-addon-sdk/runtime/worker";
 import { generateTestKeys, signTestToken } from "@apet97/clockify-addon-sdk/testing";
@@ -455,9 +466,23 @@ async function smoke() {
   const settings = managedSettings({
     tabs: { general: { name: "General", settings: { days: number({ name: "Days", value: 7 }) } } },
   });
-  const { component } = handlersFor(settings);
+  const { component, action } = handlersFor(settings);
+  const convert = action({
+    parseBody(input: { countText: string }) {
+      if (typeof input.countText !== "string") throw new TypeError();
+      return { count: Number(input.countText) };
+    },
+    handler: ({ body }) => ({ status: body.count }),
+  });
+  const convertPath = "/actions/convert";
+  const reply = await callAction<typeof convert>(convertPath, { countText: "204" }, "fixture", async () => Response.json({ status: 204 }));
+  assert.equal(reply?.status, 204);
+  // @ts-expect-error The caller sends the parser input.
+  const parsed: Parameters<typeof callAction<typeof convert>>[1] = { count: 204 };
+  void parsed;
   const addon = defineAddon({
     key, name: "Peer probe", store: "memory", settings,
+    actions: { convert },
     views: { days: { handler: ctx => ctx.settings.days.toFixed() } },
     components: { page: component.sidebar({
       uses: ["workspaces.get"], handler: async ctx => ({

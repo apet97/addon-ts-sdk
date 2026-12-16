@@ -273,6 +273,52 @@ describe("public API verification", () => {
     }
   });
 
+  it("tracks inherited options through aliased imports and nested base interfaces", () => {
+    const dir = mkdtempSync(resolve(".api-bases-"));
+    try {
+      const dist = join(dir, "dist/esm");
+      writeFixtureDist(
+        dir,
+        `
+        import type { Options as PublicOptions } from "./options.js";
+        import type { Internal } from "./internal.js";
+        export interface Widget extends PublicOptions { readonly id: string }
+      `,
+      );
+      writeFileSync(
+        join(dist, "options.d.ts"),
+        `
+        import type * as storage from "./storage.js";
+        export interface Options extends storage.Settings { readonly ttl: number }
+      `,
+      );
+      writeFileSync(join(dist, "internal.d.ts"), "export interface Internal {}");
+      const storage = join(dist, "storage.d.ts");
+      writeFileSync(storage, "export interface Settings { readonly active: boolean }");
+      const snapshot = join(dir, "snapshot.md");
+      execFileSync(node, [
+        scriptPath,
+        "--package-json",
+        join(dir, "package.json"),
+        "--snapshot",
+        snapshot,
+        "--update",
+      ]);
+      const actual = readFileSync(snapshot, "utf8");
+      expect(actual).toContain("readonly ttl: number");
+      expect(actual).toContain("readonly active: boolean");
+      expect(actual).not.toContain("interface Internal");
+      writeFileSync(storage, "export interface Settings { readonly active: string }");
+      expect(() => runVerifier(dir, snapshot, dist)).toThrow(/out of date/);
+      rmSync(storage);
+      expect(() => runVerifier(dir, snapshot, dist)).toThrow(
+        /Unresolved declaration base.*storage/,
+      );
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it("discovers new typed subpaths and rejects unresolved relative re-exports", () => {
     const dir = mkdtempSync(join(tmpdir(), "clockify-extra-export-"));
     try {
