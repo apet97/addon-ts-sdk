@@ -362,6 +362,7 @@ async function settingsPages(r, signed) {
     r.equal("managed install", ["install"], await signed.install(managed), 204);
     const initial = await managed.stores.settings.load("W", "X");
     r.equal("managed defaults", ["install", "load"], initial, {
+      generation: initial.generation,
       revision: 1,
       values: defaults,
     });
@@ -780,6 +781,87 @@ function controlledWebhook(event) {
   return { state, spec };
 }
 
+async function settingsReinstall(r, signed, { dialect, first, second, clock }) {
+  const callbacks = [];
+  const addon = defineAddon({
+    ...base,
+    settings,
+    onSettingsUpdated: (ctx) => {
+      callbacks.push(ctx.settings.days);
+    },
+  });
+  const app = await addon.instantiate({
+    ...signed.env,
+    db: first.db,
+    now: clock.now,
+  });
+  const peer = first.db
+    ? await addon.instantiate({ ...signed.env, db: second.db, now: clock.now })
+    : app;
+  const remove = () => signed.event(peer, "DELETED", { asUser: "owner" });
+  const write = app.stores.settings.save;
+  try {
+    for (const side of ["before", "after"]) {
+      await signed.install(peer);
+      const previous = await peer.stores.settings.load("W", "X");
+      const paused = deferred(),
+        resume = deferred();
+      const change = () =>
+        signed.event(app, "SETTINGS_UPDATED", {
+          settings: [{ id: "days", name: "days", value: 24 }],
+        });
+      app.stores.settings.save = async (input) => {
+        const result = side === "after" ? await write(input) : undefined;
+        paused.resolve();
+        await resume.promise;
+        return result ?? write(input);
+      };
+      const old = change();
+      await Promise.race([paused.promise, old]);
+      app.stores.settings.save = write;
+      try {
+        await remove();
+        await signed.install(peer);
+      } finally {
+        resume.resolve();
+      }
+      const rejected = await old;
+      const replacement = await peer.stores.settings.load("W", "X");
+      const steps = [
+        dialect,
+        "stall " + side + " save",
+        "delete",
+        "reinstall at same time",
+        "resume",
+      ];
+      r.equal(
+        "stale managed settings cannot mutate or notify a replacement",
+        steps,
+        [
+          rejected,
+          callbacks.slice(),
+          previous.generation !== replacement.generation,
+          replacement.revision,
+          replacement.values,
+        ],
+        [409, [], true, 1, defaults],
+      );
+      r.equal(
+        "the replacement accepts its own update",
+        steps,
+        [await change(), callbacks.slice()],
+        [204, [24]],
+      );
+      callbacks.length = 0;
+      await remove();
+      r.count("settings reinstalls");
+    }
+  } finally {
+    app.stores.settings.save = write;
+    await Promise.all([peer.shutdown(), app.shutdown()]);
+  }
+}
+
 async function lifecycle(r, signed, { dialect, first, second, clock }) {
   const { db } = first;
   const reconcile = controlledWebhook("NEW_TAG"),
@@ -898,17 +980,23 @@ async function lifecycle(r, signed, { dialect, first, second, clock }) {
       [await page(), await update(), await status("ACTIVE")],
       [403, 401, 401],
     );
+    const installed = await signed.install(app);
+    const initial = await app.stores.settings.load("W", "X");
     r.equal(
       "active installation",
       [dialect],
-      [await signed.install(app), await page(), await update()],
+      [installed, await page(), await update()],
       [204, 200, 204],
     );
     r.equal(
       "managed update preserves defaults",
       [dialect],
       await app.stores.settings.load("W", "X"),
-      { revision: 2, values: { ...defaults, days: 9 } },
+      {
+        generation: initial.generation,
+        revision: 2,
+        values: { ...defaults, days: 9 },
+      },
     );
     const managed = app.stores.settings;
     const { load, save } = managed;
@@ -1573,6 +1661,7 @@ export async function run(r) {
   await settingsPages(r, signed);
   await subscriptions(r, signed);
   await forEachStore(r, async (pair) => {
+    await settingsReinstall(r, signed, pair);
     await lifecycle(r, signed, pair);
     if (pair.first.db) {
       await jobScopes(r, signed, pair);

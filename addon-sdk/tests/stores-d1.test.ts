@@ -173,6 +173,7 @@ it("checks the migration ledger on a second binding and rolls back a failed migr
   ).toEqual([
     { version: 1, applied_at: epoch },
     { version: 2, applied_at: epoch },
+    { version: 3, applied_at: epoch },
   ]);
   const namespace = "app";
   const create = "CREATE TABLE counts (id INTEGER PRIMARY KEY)";
@@ -195,15 +196,22 @@ it("checks the migration ledger on a second binding and rolls back a failed migr
 
 it("keeps the winning CAS value and rejects writes after uninstall", async () => {
   const { installations, settings } = stores;
-  const write = { ...ids, expectedRevision: 0, values: { ids: ["first"] } };
+  const write = {
+    ...ids,
+    expectedGeneration: String(crypto.randomUUID()),
+    expectedRevision: 0,
+    values: { ids: ["first"] },
+  };
   const missing = { ok: false, reason: "missing-installation" };
   expect(await settings.save(write)).toEqual(missing);
   await installations.save(record);
+  write.expectedGeneration = (await settings.load("W", "A"))!.generation;
   expect(await settings.save(write)).toEqual({ ok: true, revision: 1 });
   const contest = await Promise.all(
     ["one", "two"].map((value) =>
       settings.save({
         ...ids,
+        expectedGeneration: write.expectedGeneration,
         expectedRevision: 1,
         values: { value },
       }),
@@ -216,6 +224,7 @@ it("keeps the winning CAS value and rejects writes after uninstall", async () =>
     ]),
   );
   expect(await settings.load("W", "A")).toEqual({
+    generation: write.expectedGeneration,
     revision: 2,
     values: { value: contest[0].ok ? "one" : "two" },
   });
@@ -263,7 +272,12 @@ it("stores v2 ciphertext, rejects changed metadata and cascades every installati
   );
   const insert = sql("INSERT INTO items VALUES ('W','A','item')");
   await db.run(insert);
-  await settings.save({ ...ids, expectedRevision: 0, values: { enabled: true } });
+  await settings.save({
+    ...ids,
+    expectedGeneration: (await settings.load("W", "A"))!.generation,
+    expectedRevision: 0,
+    values: { enabled: true },
+  });
   const lease = { ...ids, key: "entry", owner: "a", leaseMs: 5 };
   expect(await reconcileLeases.startReconcile(lease)).toBe("acquired");
   const once = reconcileLeases.once("W", "A");

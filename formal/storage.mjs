@@ -401,7 +401,12 @@ async function settingsRaces(r, { dialect, first, second }) {
   const { installations, settings } = first;
   const other = second.installations;
   const read = () => second.settings.load("W", "X");
-  const input = { ...ids, expectedRevision: 0, values: { items: ["A"] } };
+  const input = {
+    ...ids,
+    expectedGeneration: crypto.randomUUID(),
+    expectedRevision: 0,
+    values: { items: ["A"] },
+  };
   const missing = { ok: false, reason: "missing-installation" };
   const conflict = { ok: false, reason: "revision-conflict" };
   r.equal(
@@ -411,6 +416,20 @@ async function settingsRaces(r, { dialect, first, second }) {
     missing,
   );
   await installations.save(row("A", 2));
+  const initial = await read();
+  input.expectedGeneration = initial.generation;
+  r.equal(
+    "an installed workspace has a generation before its first save",
+    [dialect, "install"],
+    [
+      initial.revision,
+      initial.values,
+      /^[\da-f]{8}-[\da-f]{4}-4[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}$/.test(
+        initial.generation,
+      ),
+    ],
+    [0, {}, true],
+  );
   await other.setStatus("W", "X", "INACTIVE");
   for (const generation of [1, 2, 3]) {
     await installations.save(row("B", generation));
@@ -428,7 +447,12 @@ async function settingsRaces(r, { dialect, first, second }) {
     }));
     const results = await Promise.all(
       attempts.map(({ settings, values }) =>
-        settings.save({ ...ids, expectedRevision, values }),
+        settings.save({
+          ...ids,
+          expectedGeneration: initial.generation,
+          expectedRevision,
+          values,
+        }),
       ),
     );
     const winners = results.flatMap((result, i) => (result.ok ? [i] : []));
@@ -446,6 +470,7 @@ async function settingsRaces(r, { dialect, first, second }) {
     const copy = await read();
     if (copy) copy.values.items[0] = -2;
     r.equal("settings CAS stores an isolated snapshot", steps, await read(), {
+      generation: initial.generation,
       revision,
       values: { items: [winner, expectedRevision] },
     });
@@ -464,12 +489,36 @@ async function settingsRaces(r, { dialect, first, second }) {
     [await read(), await settings.save({ ...input, expectedRevision: 3 })],
     [null, missing],
   );
-  await installations.save(row("new", 4));
+  await installations.save(row("new", 3));
+  const next = await read();
+  const write = { ...input, expectedGeneration: next.generation };
   r.equal(
-    "reinstall starts revision one",
-    [dialect, "reinstall"],
-    await settings.save(input),
-    { ok: true, revision: 1 },
+    "reinstall rejects stale first writes and stale matching revisions",
+    [
+      dialect,
+      "reinstall at same timestamp",
+      "old initial save",
+      "new initial save",
+      "old revision one",
+    ],
+    [
+      next.generation !== initial.generation,
+      await settings.save(input),
+      await settings.save(write),
+      await second.settings.save({
+        ...input,
+        expectedRevision: 1,
+        values: { items: ["old"] },
+      }),
+      await read(),
+    ],
+    [
+      true,
+      conflict,
+      { ok: true, revision: 1 },
+      conflict,
+      { generation: next.generation, revision: 1, values: input.values },
+    ],
   );
 }
 

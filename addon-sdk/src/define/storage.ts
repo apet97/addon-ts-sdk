@@ -27,9 +27,10 @@ export interface AddonStores extends Pick<ClockifyStores, "installations" | "set
 }
 
 interface LocalInstallation {
+  readonly generation: string;
   installedAt: number;
   status: ClockifyLifecycleStatus;
-  settings: Awaited<ReturnType<AddonStores["settings"]["load"]>>;
+  settings: { revision: number; values: Readonly<Record<string, unknown>> };
   once: InMemoryClockifyIdempotencyLeaseStore;
   running: Map<string, { owner: string; until: number; dirty: boolean }>;
 }
@@ -55,9 +56,10 @@ function memoryStores(now: () => number): AddonStores {
         const current = state.get(key);
         if (!current || current.installedAt < record.installedAt)
           state.set(key, {
+            generation: current?.generation ?? crypto.randomUUID(),
             installedAt: record.installedAt,
             status: "ACTIVE",
-            settings: current?.settings ?? null,
+            settings: current?.settings ?? { revision: 0, values: {} },
             once: current?.once ?? newLeaseStore(key),
             running: current?.running ?? new Map(),
           });
@@ -67,8 +69,14 @@ function memoryStores(now: () => number): AddonStores {
         if (result === "deleted") state.delete(id(input.workspaceId, input.addonId));
         return result;
       },
-      async getStatus(w, a) {
-        return get(w, a)?.status ?? null;
+      async getStatus(w, a, expectedGeneration) {
+        const current = get(w, a);
+        if (
+          !current ||
+          (expectedGeneration !== undefined && expectedGeneration !== current.generation)
+        )
+          return null;
+        return current.status;
       },
       async setStatus(w, a, status) {
         const current = get(w, a);
@@ -79,12 +87,19 @@ function memoryStores(now: () => number): AddonStores {
     },
     settings: {
       async load(w, a) {
-        return structuredClone(get(w, a)?.settings ?? null);
+        const current = get(w, a);
+        return current
+          ? { generation: current.generation, ...structuredClone(current.settings) }
+          : null;
       },
-      async save({ workspaceId, addonId, values, expectedRevision }) {
+      async save({ workspaceId, addonId, values, expectedGeneration, expectedRevision }) {
         const current = get(workspaceId, addonId);
         if (!current) return { ok: false, reason: "missing-installation" };
-        if ((current.settings?.revision ?? 0) !== expectedRevision)
+        if (
+          current.generation !== expectedGeneration ||
+          current.settings.revision !== expectedRevision ||
+          expectedRevision === Number.MAX_SAFE_INTEGER
+        )
           return { ok: false, reason: "revision-conflict" };
         const revision = expectedRevision + 1;
         current.settings = { values: structuredClone(values), revision };
@@ -169,7 +184,7 @@ export async function openStores(def: Definition, options: StorageOptions): Prom
     ...result,
     installations: {
       ...encrypted,
-      getStatus: (w, a) => result.installations.getStatus(w, a),
+      getStatus: (...args) => result.installations.getStatus(...args),
       setStatus: (w, a, status) => result.installations.setStatus(w, a, status),
     },
   };

@@ -1,3 +1,4 @@
+import { withUuid } from "../stores/uuid";
 import {
   CLOCKIFY_INSTALLATIONS_TABLE_SQL,
   CLOCKIFY_JOBS_NAMESPACE,
@@ -89,9 +90,6 @@ function tables(version: 1 | 2) {
 const names = ["subjects", "leases", "receipts", "rows"];
 const copySubjects = (uuid: string) =>
   `INSERT INTO clockify_job_subjects SELECT s.*, ${uuid}, 'legacy' FROM clockify_job_subjects_v1 s`;
-const sqliteCopy = copySubjects(`lower(hex(randomblob(4)) || '-' || hex(randomblob(2)) ||
-  '-4' || substr(hex(randomblob(2)), 2) || '-' || substr('89ab', 1 + abs(random() % 4), 1) ||
-  substr(hex(randomblob(2)), 2) || '-' || hex(randomblob(6)))`);
 
 export const CLOCKIFY_JOB_MIGRATIONS: readonly SqlMigration[] = [
   {
@@ -105,7 +103,7 @@ export const CLOCKIFY_JOB_MIGRATIONS: readonly SqlMigration[] = [
     statements: [
       ...names.map((name) => `ALTER TABLE clockify_job_${name} RENAME TO clockify_job_${name}_v1`),
       ...tables(2),
-      { sqlite: sqliteCopy, d1: sqliteCopy, postgres: copySubjects("gen_random_uuid()::text") },
+      withUuid(copySubjects),
       ...names.slice(1).map(
         (name) => `INSERT INTO clockify_job_${name}
         SELECT child.*, s.generation FROM clockify_job_${name}_v1 child

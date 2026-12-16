@@ -59,6 +59,48 @@ export const CLOCKIFY_INSTALLATIONS_TABLE_SQL = `CREATE TABLE IF NOT EXISTS cloc
   PRIMARY KEY (workspace_id, addon_id)
 )`;
 
+const identifier = /^[a-z][a-z0-9_]*$/;
+
+function checkFragment(fragment: string, columns = false): void {
+  const text = fragment.replace(/'(?:''|[^'])*'/g, "0");
+  if (!text.trim() || /;|--|\/\*|\0|'/.test(text)) throw new Error("Invalid SQL fragment.");
+  let depth = 0;
+  let expectColumn = columns;
+  for (const [token] of text.matchAll(/[(),]|[^\s(),]+/g)) {
+    if (expectColumn && !identifier.test(token)) throw new Error("Invalid SQL column identifier.");
+    if (token === "(") depth++;
+    if (token === ")") depth--;
+    if (depth < 0) throw new Error("Invalid SQL fragment.");
+    expectColumn = columns && depth === 0 && token === ",";
+  }
+  if (depth !== 0 || expectColumn) throw new Error("Invalid SQL fragment.");
+}
+
+/** Use trusted migration SQL for the column and constraint definitions. The key accepts a list of column names or a full PRIMARY KEY clause. */
+export function defineInstallationTable(options: {
+  name: string;
+  columnsSql: string;
+  primaryKeySql: string;
+  extraConstraintsSql?: string;
+}): string {
+  const { name, columnsSql, primaryKeySql, extraConstraintsSql } = options;
+  const key = /^PRIMARY\s+KEY\s*\((.*)\)$/is.exec(primaryKeySql.trim())?.[1] ?? primaryKeySql;
+  const names = key.split(",").map((column) => column.trim());
+  if (![name, ...names].every((value) => identifier.test(value))) {
+    throw new Error("Invalid SQL identifier.");
+  }
+  checkFragment(columnsSql, true);
+  if (extraConstraintsSql !== undefined) checkFragment(extraConstraintsSql);
+  return `CREATE TABLE IF NOT EXISTS ${name} (
+    workspace_id TEXT NOT NULL,
+    addon_id TEXT NOT NULL,
+    ${columnsSql},
+    PRIMARY KEY (${names.join(", ")}),
+    ${extraConstraintsSql ? extraConstraintsSql + "," : ""}
+    FOREIGN KEY (workspace_id, addon_id) REFERENCES clockify_installations(workspace_id, addon_id) ON DELETE CASCADE
+  )`;
+}
+
 export function sql(text: string, params: readonly SqlValue[] = []): SqlStatement {
   for (const param of params) {
     if (typeof param === "number" && !Number.isFinite(param)) {

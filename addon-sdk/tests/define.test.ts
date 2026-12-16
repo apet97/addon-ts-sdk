@@ -721,6 +721,7 @@ describe("signed lifecycle", { timeout: 20000 }, () => {
     expect((await update({ id: "days", value: 5 }, { id: "show", value: true })).status).toBe(204);
     const changed = { ...defaults, days: 5, show: true };
     expect(await app.stores.settings.load(ids.workspaceId, ids.addonId)).toEqual({
+      generation: row.generation,
       revision: 2,
       values: changed,
     });
@@ -1450,7 +1451,12 @@ describe.each(["memory", "sqlite"] as const)("%s webhook delivery", (store) => {
       await emulator.sendLifecycle("DELETED");
     }
     expect(
-      await app.stores.settings.save({ ...ids, expectedRevision: 0, values: {} }),
+      await app.stores.settings.save({
+        ...ids,
+        expectedGeneration: crypto.randomUUID(),
+        expectedRevision: 0,
+        values: {},
+      }),
     ).toMatchObject({ ok: false, reason: "missing-installation" });
   });
 
@@ -1508,6 +1514,57 @@ describe.each(["memory", "sqlite"] as const)("%s webhook delivery", (store) => {
     expect(attempts).toBe(6);
   });
 
+  it.each(["before", "after"] as const)(
+    "rejects a settings update paused %s saving across reinstall",
+    async (side) => {
+      const callback = vi.fn(handler);
+      const { app, emulator, ids } = await emulate(
+        defineAddon({ ...base, store, settings, onSettingsUpdated: callback }),
+        {
+          db: store === "sqlite" ? sqlite() : undefined,
+          now: () => 1000,
+        },
+      );
+      const saved = app.stores.settings;
+      const read = () => saved.load(ids.workspaceId, ids.addonId);
+      expect((await emulator.sendLifecycle("INSTALLED")).status).toBe(204);
+      const first = await read();
+      const paused = latch(),
+        resume = latch();
+      const write = saved.save;
+      vi.spyOn(saved, "save").mockImplementationOnce(async (input) => {
+        const accepted = side === "after" ? await write(input) : undefined;
+        paused.release();
+        await resume.ready;
+        return accepted ?? write(input);
+      });
+      const change = () =>
+        emulator.sendLifecycle("SETTINGS_UPDATED", {
+          settings: [{ id: "days", name: "Days", value: 24 }],
+        });
+      const pending = change();
+      try {
+        await Promise.race([paused.ready, pending]);
+        expect((await emulator.sendLifecycle("DELETED")).status).toBe(204);
+        expect((await emulator.sendLifecycle("INSTALLED")).status).toBe(204);
+      } finally {
+        resume.release();
+      }
+      expect((await pending).status).toBe(409);
+      expect(callback).not.toHaveBeenCalled();
+      const current = await read();
+      expect(current).toMatchObject({ revision: 1, values: defaults });
+      expect(current?.generation).not.toBe(first?.generation);
+      expect((await change()).status).toBe(204);
+      expect(callback).toHaveBeenCalledOnce();
+      expect(await read()).toEqual({
+        generation: current?.generation,
+        revision: 2,
+        values: { ...defaults, days: 24 },
+      });
+    },
+  );
+
   it("persists settings changes while preserving defaults and honors lifecycle status", async () => {
     const values: Values[] = [];
     const addon = defineAddon({
@@ -1540,9 +1597,17 @@ describe.each(["memory", "sqlite"] as const)("%s webhook delivery", (store) => {
     expect((await emulator.sendLifecycle("STATUS_CHANGED", { status: "ACTIVE" })).status).toBe(401);
     await emulator.sendLifecycle("INSTALLED");
     expect((await update()).status).toBe(204);
-    expect((await app.stores.settings.save({ ...ids, expectedRevision: 1, values: {} })).ok).toBe(
-      false,
-    );
+    const current = await app.stores.settings.load(ids.workspaceId, ids.addonId);
+    expect(
+      (
+        await app.stores.settings.save({
+          ...ids,
+          expectedGeneration: current!.generation,
+          expectedRevision: 1,
+          values: {},
+        })
+      ).ok,
+    ).toBe(false);
     expect(values).toEqual([defaults, { ...defaults, title: "Changed" }]);
     expect(
       (

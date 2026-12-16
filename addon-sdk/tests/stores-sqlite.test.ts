@@ -129,7 +129,8 @@ it("races independent SQLite connections in two threads on migration, claim and 
         await stores.installations.save(record);
         meet(2);
         const claim = await stores.webhookLeases.claimState("key", owner, 50);
-        const save = expectedRevision => stores.settings.save({ ...record, expectedRevision, values: {owner} });
+        const { generation: expectedGeneration } = await stores.settings.load(record.workspaceId, record.addonId);
+        const save = expectedRevision => stores.settings.save({ ...record, expectedGeneration, expectedRevision, values: {owner} });
         meet(3);
         const first = await save(0);
         meet(4);
@@ -159,7 +160,7 @@ it("races independent SQLite connections in two threads on migration, claim and 
     const results = await Promise.all(
       workers.map(async (worker) => (await once(worker, "message"))[0]),
     );
-    expect(results.flatMap((r) => r.versions)).toEqual([1, 2]);
+    expect(results.flatMap((r) => r.versions)).toEqual([1, 2, 3]);
     expect(results.map((r) => r.claim).sort()).toEqual(["acquired", "in_progress"]);
     for (const [index, field] of ["first", "next"].entries()) {
       expect(results.map((r) => r[field])).toEqual(
@@ -172,6 +173,7 @@ it("races independent SQLite connections in two threads on migration, claim and 
     const stores = await createSqliteClockifyStores({ filename }, { now: () => epoch });
     try {
       expect(await stores.settings.load("W", "A")).toEqual({
+        generation: expect.any(String),
         revision: 2,
         values: { owner: results.find((r) => r.next.ok).owner },
       });
@@ -255,7 +257,13 @@ it("keeps the newest encrypted generation and cascades exactly one installation 
   await encrypted.save({ ...record, addonId: "B" });
   for (const addonId of ["A", "B"]) {
     expect(
-      await settings.save({ ...ids, addonId, expectedRevision: 0, values: { enabled: true } }),
+      await settings.save({
+        ...ids,
+        addonId,
+        expectedGeneration: (await settings.load("W", addonId))!.generation,
+        expectedRevision: 0,
+        values: { enabled: true },
+      }),
     ).toEqual({ ok: true, revision: 1 });
     expect(
       await reconcileLeases.startReconcile({
@@ -269,7 +277,11 @@ it("keeps the newest encrypted generation and cascades exactly one installation 
     expect(await reconcileLeases.once("W", addonId).claim("event", "x", 100)).toBe(true);
   }
   expect(await encrypted.delete(record)).toBe("stale");
-  expect(await settings.load("W", "A")).toEqual({ revision: 1, values: { enabled: true } });
+  expect(await settings.load("W", "A")).toEqual({
+    generation: expect.any(String),
+    revision: 1,
+    values: { enabled: true },
+  });
   const children = ["app_rows", "clockify_settings", "clockify_installation_webhook_leases"].map(
     (table) => sql(`SELECT addon_id FROM ${table} ORDER BY addon_id`),
   );
@@ -338,10 +350,16 @@ it("rejects unsafe table definitions and enforces application constraints", asyn
 
 it("reports missing installations, conflicts and the safe revision limit without replacing settings", async () => {
   const { db, settings, installations } = await memory();
-  const write = { ...ids, expectedRevision: 0, values: { ids: ["one"], enabled: false } };
+  const write = {
+    ...ids,
+    expectedGeneration: String(crypto.randomUUID()),
+    expectedRevision: 0,
+    values: { ids: ["one"], enabled: false },
+  };
   expect(await settings.save(write)).toEqual({ ok: false, reason: "missing-installation" });
   expect(await settings.load("W", "A")).toBeNull();
   await installations.save(record);
+  write.expectedGeneration = (await settings.load("W", "A"))!.generation;
   const conflict = { ok: false, reason: "revision-conflict" };
   const max = Number.MAX_SAFE_INTEGER;
   expect(await settings.save({ ...write, expectedRevision: 1 })).toEqual(conflict);
@@ -352,6 +370,7 @@ it("reports missing installations, conflicts and the safe revision limit without
   write.values.ids.push("two");
   expect(await settings.save(write)).toEqual(conflict);
   expect(await settings.load("W", "A")).toEqual({
+    generation: write.expectedGeneration,
     revision: 1,
     values: { ids: ["one"], enabled: false },
   });
@@ -364,7 +383,11 @@ it("reports missing installations, conflicts and the safe revision limit without
   await expect(db.run(sql("UPDATE clockify_settings SET revision = revision + 1"))).rejects.toThrow(
     /CHECK/,
   );
-  expect(await settings.load("W", "A")).toEqual({ revision: max, values: write.values });
+  expect(await settings.load("W", "A")).toEqual({
+    generation: write.expectedGeneration,
+    revision: max,
+    values: write.values,
+  });
 });
 
 it("checks ranges and nested credentials before writing, and rejects malformed SQL records", async () => {
@@ -386,11 +409,20 @@ it("checks ranges and nested credentials before writing, and rejects malformed S
   );
   await installations.save(record);
   await expect(
-    settings.save({ ...ids, expectedRevision: 0, values: { toJSON: () => [] } }),
+    settings.save({
+      ...ids,
+      expectedGeneration: (await settings.load("W", "A"))!.generation,
+      expectedRevision: 0,
+      values: { toJSON: () => [] },
+    }),
   ).rejects.toThrow(/settings/);
   await db.run(sql("UPDATE clockify_installations SET webhooks_json = '{}'"));
   await expect(installations.load("W", "A")).rejects.toThrow(/installation/);
-  await db.run(sql("INSERT INTO clockify_settings VALUES ('W','A',1,'[]',0)"));
+  await db.run(
+    sql(
+      "INSERT INTO clockify_settings SELECT workspace_id, addon_id, generation, 1, '[]', 0 FROM clockify_installations",
+    ),
+  );
   await expect(settings.load("W", "A")).rejects.toThrow(/settings/);
   await db.run(sql("PRAGMA ignore_check_constraints = ON"));
   await db.run(sql("UPDATE clockify_installations SET status = 'UNKNOWN'"));
@@ -556,19 +588,74 @@ it.each([0, 1])(
   },
 );
 
+it("keeps a populated v2 installation usable on another connection and rejects stale saves", async () => {
+  const file = temporaryFile();
+  const first = createSqliteDatabase(file),
+    other = createSqliteDatabase(file);
+  onTestFinished(() => {
+    first.close();
+    other.close();
+  });
+  const plan = { namespace: CLOCKIFY_SDK_NAMESPACE, migrations: CLOCKIFY_SDK_MIGRATIONS };
+  await migrate(first, { ...plan, migrations: plan.migrations.slice(0, 2) });
+  await first.atomic([
+    sql(`INSERT INTO clockify_installations
+      (workspace_id,addon_id,addon_user_id,as_user,api_url,auth_token,installed_at,updated_at)
+      VALUES ('W','A','u','u','https://example.invalid','fixture',1,1)`),
+    sql(`INSERT INTO clockify_settings VALUES ('W','A',9,'{"prior":true}',3)`),
+    sql(defineInstallationTable(appTable)),
+    sql("INSERT INTO app_rows VALUES ('W','A','old',3)"),
+  ]);
+  expect(await migrate(other, plan)).toEqual([3]);
+  const { installations, settings } = createClockifyStores(first);
+  const before = await settings.load("W", "A");
+  expect(before).toEqual({
+    generation: expect.stringMatching(/^[a-f0-9-]{36}$/),
+    revision: 9,
+    values: { prior: true },
+  });
+  expect(await first.run(sql("SELECT entry_id FROM app_rows"))).toEqual([{ entry_id: "old" }]);
+  const write = {
+    ...ids,
+    expectedGeneration: before!.generation,
+    expectedRevision: 9,
+    values: { refreshed: true },
+  };
+  await installations.save(record);
+  expect(await settings.save(write)).toEqual({ ok: true, revision: 10 });
+  await expect(settings.save({ ...write, expectedGeneration: "" })).rejects.toThrow(
+    "expectedGeneration",
+  );
+  await installations.delete(ids);
+  await installations.save(record);
+  const current = await settings.load("W", "A");
+  expect(current).toMatchObject({ revision: 0, values: {} });
+  expect(current?.generation).not.toBe(write.expectedGeneration);
+  expect(await settings.save({ ...write, expectedRevision: 0 })).toEqual({
+    ok: false,
+    reason: "revision-conflict",
+  });
+  expect(await settings.load("W", "A")).toEqual(current);
+  expect(await first.run(sql("SELECT * FROM app_rows"))).toEqual([]);
+});
+
 it("retains existing once completions when the migration separates lease modes", async () => {
   const db = createSqliteDatabase(":memory:");
   onTestFinished(db.close);
   const plan = { namespace: CLOCKIFY_SDK_NAMESPACE, migrations: CLOCKIFY_SDK_MIGRATIONS };
   await migrate(db, { ...plan, migrations: plan.migrations.slice(0, 1) });
-  const stores = createClockifyStores(db);
-  await stores.installations.save(record);
+  await db.run(
+    sql(`INSERT INTO clockify_installations
+    (workspace_id,addon_id,addon_user_id,as_user,api_url,auth_token,installed_at,updated_at)
+    VALUES ('W','A','user','owner','test','fixture',1,1)`),
+  );
   await db.run(
     sql(
       "INSERT INTO clockify_installation_webhook_leases VALUES ('W','A','same',NULL,-1,'completed',0,1)",
     ),
   );
-  expect(await migrate(db, plan)).toEqual([2]);
+  expect(await migrate(db, plan)).toEqual([2, 3]);
+  const stores = createClockifyStores(db);
   const lease = { ...ids, key: "same", owner: "A", leaseMs: 10000 };
   const { reconcileLeases: leases } = stores;
   expect(await leases.startReconcile(lease)).toBe("acquired");

@@ -187,6 +187,13 @@ export async function verifyDialect(r, dialect) {
       );
       r.count("rollback cases");
     }
+    const next = await migrate(other, {
+      namespace: migration.namespace,
+      migrations: [
+        ...migration.migrations,
+        { version: 3, statements: ["INSERT INTO probe VALUES (3)"] },
+      ],
+    });
     const versions = await other.run(
       sql(
         "SELECT version FROM clockify_migrations WHERE namespace = ? ORDER BY version",
@@ -195,9 +202,84 @@ export async function verifyDialect(r, dialect) {
     );
     r.equal(
       "migration lock released",
-      [dialect, "inspect ledger"],
-      versions.map((row) => row.version),
-      [1, 2],
+      [dialect, "migrate from the second handle", "inspect ledger"],
+      [next, versions.map((row) => row.version)],
+      [[3], [1, 2, 3]],
     );
+    await settingsUpgrade(r, dialect, db, other);
   });
+}
+
+async function settingsUpgrade(r, dialect, db, other) {
+  const {
+    CLOCKIFY_SDK_MIGRATIONS,
+    CLOCKIFY_SDK_NAMESPACE,
+    createClockifyStores,
+  } = source("stores/schema");
+  const plan = {
+    namespace: CLOCKIFY_SDK_NAMESPACE,
+    migrations: CLOCKIFY_SDK_MIGRATIONS,
+  };
+  await migrate(db, { ...plan, migrations: plan.migrations.slice(0, 2) });
+  await db.atomic([
+    sql(`INSERT INTO clockify_installations
+         (workspace_id, addon_id, addon_user_id, as_user, api_url, auth_token, installed_at, updated_at)
+       VALUES ('W','X','user','user','https://example.invalid','fixture',1,1),
+              ('V','X','user','user','https://example.invalid','fixture',1,1)`),
+    sql(`INSERT INTO clockify_settings VALUES ('W','X',8,'{"saved":true}',2)`),
+  ]);
+  const migrated = await migrate(other, plan);
+  const { settings, installations } = createClockifyStores(db);
+  const { generation } = await settings.load("W", "X");
+  const control = await settings.load("V", "X");
+  const uuid =
+    /^[\da-f]{8}-[\da-f]{4}-4[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}$/;
+  await installations.save(installation("refreshed", 2));
+  r.equal(
+    "settings upgrade preserves values and assigns stable distinct UUIDs",
+    [dialect, "populate v2", "upgrade", "refresh"],
+    [
+      migrated,
+      uuid.test(generation),
+      uuid.test(control.generation),
+      generation !== control.generation,
+      await settings.load("W", "X"),
+      control.revision,
+      await migrate(db, plan),
+    ],
+    [
+      [3],
+      true,
+      true,
+      true,
+      { generation, revision: 8, values: { saved: true } },
+      0,
+      [],
+    ],
+  );
+  const invalid = await other
+    .run(
+      sql(
+        "UPDATE clockify_settings SET generation = ? WHERE workspace_id = 'W'",
+        [control.generation],
+      ),
+    )
+    .then(
+      () => false,
+      (error) => error.code === "23503" || /FOREIGN KEY/i.test(error.message),
+    );
+  r.equal(
+    "settings foreign key rejects another installation generation",
+    [dialect, "swap generations"],
+    [
+      invalid,
+      await settings.save({
+        ...ids,
+        expectedGeneration: generation,
+        expectedRevision: 8,
+        values: { saved: false },
+      }),
+    ],
+    [true, { ok: true, revision: 9 }],
+  );
 }

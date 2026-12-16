@@ -99,7 +99,8 @@ const addon = defineAddon({
 Separate webhook declarations can share the same POST path if each event occurs once on that path.
 Component options must contain only JSON values. Convert dates to text and large integers to
 strings before compilation. Each `onSettingsUpdated` callback gets the values from its own
-successful save, even when a later revision finishes first.
+successful save, even when a later revision finishes first. A concurrent deletion and reinstall
+invalidates the earlier generation and suppresses the stale callback.
 
 Pass the definition to `serve` on Node or `worker` on Workers. Configure `PUBLIC_BASE_URL` and the
 exact `CLOCKIFY_PARENT_ORIGIN`. Every definition includes signed lifecycle routes. For direct
@@ -131,6 +132,30 @@ Put a table and its index in separate elements of the same migration. A trailing
 The second SDK migration preserves completed once-only keys and separates reconciliation by mode.
 Drain old workers before an upgrade. A running legacy lease with no dirty flag is retained as `once`
 until its deadline.
+
+The third SDK migration gives each installation a generation UUID and retains existing settings.
+`settings.load(workspaceId, addonId)` returns `null` for a missing installation. Before the first
+save, an installed workspace returns its generation, revision zero and empty values. Pass **both**
+`expectedGeneration` and `expectedRevision` from the same read to every `settings.save` call.
+A generation mismatch returns `revision-conflict`. Re-read settings before applying a new change.
+A credential refresh preserves the generation. Deleting and reinstalling creates a new one.
+
+```typescript
+const current = await stores.settings.load(workspaceId, addonId);
+if (current) {
+  const saved = await stores.settings.save({
+    workspaceId,
+    addonId,
+    expectedGeneration: current.generation,
+    expectedRevision: current.revision,
+    values: { ...current.values, days: 7 },
+  });
+  if (!saved.ok) throw new Error(saved.reason);
+}
+```
+
+Use `defineInstallationTable` from `@apet97/clockify-addon-sdk/stores/sql` or a database adapter
+to define application tables with installation-scoped cascading deletion.
 
 ### Component modules, actions and views
 

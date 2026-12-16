@@ -45,7 +45,7 @@ describe("PostgreSQL with independent sessions", () => {
     created = true;
     const options = { namespace: CLOCKIFY_SDK_NAMESPACE, migrations: CLOCKIFY_SDK_MIGRATIONS };
     expect((await Promise.all([migrate(db, options), migrate(other, options)])).flat()).toEqual([
-      1, 2,
+      1, 2, 3,
     ]);
   });
   beforeEach(async () => {
@@ -180,17 +180,23 @@ describe("PostgreSQL with independent sessions", () => {
   it("guards the first settings write and each subsequent revision across two clients", async () => {
     const a = await createPostgresClockifyStores(pool, { schema });
     const b = createClockifyStores(other);
-    const write = { ...ids, expectedRevision: 0, values: { source: "a" } };
+    const write = {
+      ...ids,
+      expectedGeneration: crypto.randomUUID(),
+      expectedRevision: 0,
+      values: { source: "a" },
+    };
     expect(await a.settings.save(write)).toEqual({ ok: false, reason: "missing-installation" });
     await Promise.all([
       a.installations.save(record),
       b.installations.save({ ...record, installedAt: epoch - 1 }),
     ]);
     expect(await b.installations.load("W", "A")).toEqual(record);
+    const expectedGeneration = (await b.settings.load("W", "A"))!.generation;
     for (const expectedRevision of [0, 1, 2]) {
       const results = await Promise.all(
         [a, b].map(({ settings }, source) =>
-          settings.save({ ...ids, expectedRevision, values: { source } }),
+          settings.save({ ...ids, expectedGeneration, expectedRevision, values: { source } }),
         ),
       );
       const revision = expectedRevision + 1;
@@ -201,6 +207,7 @@ describe("PostgreSQL with independent sessions", () => {
         ]),
       );
       expect(await a.settings.load("W", "A")).toEqual({
+        generation: expectedGeneration,
         revision,
         values: { source: results.findIndex((r) => r.ok) },
       });
@@ -263,7 +270,12 @@ describe("PostgreSQL with independent sessions", () => {
     );
     const insert = sql("INSERT INTO notes VALUES (?, ?, ?)", ["W", "A", "note"]);
     await db.run(insert);
-    await settings.save({ ...ids, expectedRevision: 0, values: { enabled: true } });
+    await settings.save({
+      ...ids,
+      expectedGeneration: (await settings.load("W", "A"))!.generation,
+      expectedRevision: 0,
+      values: { enabled: true },
+    });
     expect(await reconcileLeases.once("W", "A").claim("event", "a", 100)).toBe(true);
     const children = ["notes", "clockify_settings", "clockify_installation_webhook_leases"].map(
       (table) => sql(`SELECT workspace_id FROM ${table}`),
@@ -284,13 +296,19 @@ describe("PostgreSQL with independent sessions", () => {
   it("serializes installation-scoped inserts against a concurrent uninstall", async () => {
     const a = createClockifyStores(db, { now: () => epoch });
     const b = createClockifyStores(other, { now: () => epoch });
-    const write = { ...ids, expectedRevision: 0, values: { enabled: true } };
+    const write = {
+      ...ids,
+      expectedGeneration: "",
+      expectedRevision: 0,
+      values: { enabled: true },
+    };
     const webhook = { ...ids, owner: "a", key: "entry", leaseMs: 100 };
     for (const start of [
       () => a.settings.save(write),
       () => a.reconcileLeases.startReconcile(webhook),
     ]) {
       await a.installations.save(record);
+      write.expectedGeneration = (await a.settings.load("W", "A"))!.generation;
       const [, removed] = await Promise.all([start(), b.installations.delete(record)]);
       expect(removed).toBe("deleted");
       expect(await a.settings.load("W", "A")).toBeNull();

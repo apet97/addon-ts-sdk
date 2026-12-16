@@ -12,8 +12,10 @@ import type {
   ClockifyLeaseClaimState,
 } from "../clockify/clockify-webhook-idempotency";
 import { isCanonicalLoopbackUrlString, isHttpsOrLoopbackHttp } from "../shared/loopback";
+import { withUuid } from "./uuid";
 import {
   CLOCKIFY_INSTALLATIONS_TABLE_SQL,
+  defineInstallationTable,
   CLOCKIFY_SDK_NAMESPACE,
   firstRow,
   migrate,
@@ -26,54 +28,13 @@ import {
   type SqlRow,
 } from "./sql";
 
-export { CLOCKIFY_SDK_NAMESPACE, migrate, sql } from "./sql";
+export { CLOCKIFY_SDK_NAMESPACE, defineInstallationTable, migrate, sql } from "./sql";
 export type { SqlDatabase, SqlMigration, SqlRow, SqlStatement, SqlValue } from "./sql";
 
-const identifier = /^[a-z][a-z0-9_]*$/;
 const installationKey = "workspace_id, addon_id";
 const installationWhere = "workspace_id = ? AND addon_id = ?";
 const scopedKey = `${installationKey}, lease_key`;
 const scopedWhere = `${installationWhere} AND lease_key = ?`;
-
-function checkFragment(fragment: string, columns = false): void {
-  const text = fragment.replace(/'(?:''|[^'])*'/g, "0");
-  if (!text.trim() || /;|--|\/\*|\0|'/.test(text)) throw new Error("Invalid SQL fragment.");
-  let depth = 0;
-  let expectColumn = columns;
-  for (const [token] of text.matchAll(/[(),]|[^\s(),]+/g)) {
-    if (expectColumn && !identifier.test(token)) throw new Error("Invalid SQL column identifier.");
-    if (token === "(") depth++;
-    if (token === ")") depth--;
-    if (depth < 0) throw new Error("Invalid SQL fragment.");
-    expectColumn = columns && depth === 0 && token === ",";
-  }
-  if (depth !== 0 || expectColumn) throw new Error("Invalid SQL fragment.");
-}
-
-/** Use trusted migration SQL for the column and constraint definitions. The key accepts a list of column names or a full PRIMARY KEY clause. */
-export function defineInstallationTable(options: {
-  name: string;
-  columnsSql: string;
-  primaryKeySql: string;
-  extraConstraintsSql?: string;
-}): string {
-  const { name, columnsSql, primaryKeySql, extraConstraintsSql } = options;
-  const key = /^PRIMARY\s+KEY\s*\((.*)\)$/is.exec(primaryKeySql.trim())?.[1] ?? primaryKeySql;
-  const names = key.split(",").map((column) => column.trim());
-  if (![name, ...names].every((value) => identifier.test(value))) {
-    throw new Error("Invalid SQL identifier.");
-  }
-  checkFragment(columnsSql, true);
-  if (extraConstraintsSql !== undefined) checkFragment(extraConstraintsSql);
-  return `CREATE TABLE IF NOT EXISTS ${name} (
-    workspace_id TEXT NOT NULL,
-    addon_id TEXT NOT NULL,
-    ${columnsSql},
-    PRIMARY KEY (${names.join(", ")}),
-    ${extraConstraintsSql ? extraConstraintsSql + "," : ""}
-    FOREIGN KEY (${installationKey}) REFERENCES clockify_installations(${installationKey}) ON DELETE CASCADE
-  )`;
-}
 
 const scopedTable = "clockify_installation_webhook_leases";
 const leaseColumns =
@@ -95,6 +56,10 @@ function leaseTable(name: string, namespaced: boolean) {
   });
 }
 
+const settingsColumns = `revision BIGINT NOT NULL CHECK (revision >= 0 AND revision <= 9007199254740991),
+          data_json TEXT NOT NULL,
+          updated_at BIGINT NOT NULL`;
+
 export const CLOCKIFY_SDK_MIGRATIONS: readonly SqlMigration[] = [
   {
     version: 1,
@@ -102,9 +67,7 @@ export const CLOCKIFY_SDK_MIGRATIONS: readonly SqlMigration[] = [
       CLOCKIFY_INSTALLATIONS_TABLE_SQL,
       defineInstallationTable({
         name: "clockify_settings",
-        columnsSql: `revision BIGINT NOT NULL CHECK (revision >= 0 AND revision <= 9007199254740991),
-          data_json TEXT NOT NULL,
-          updated_at BIGINT NOT NULL`,
+        columnsSql: settingsColumns,
         primaryKeySql: installationKey,
       }),
       `CREATE TABLE IF NOT EXISTS clockify_webhook_leases (
@@ -133,6 +96,28 @@ export const CLOCKIFY_SDK_MIGRATIONS: readonly SqlMigration[] = [
       expiryIndex,
     ],
   },
+  {
+    version: 3,
+    description: "Bind settings to one installation generation across deletion and reinstallation.",
+    statements: [
+      "ALTER TABLE clockify_installations ADD COLUMN generation TEXT CHECK (length(generation) = 36)",
+      withUuid((uuid) => `UPDATE clockify_installations SET generation = ${uuid}`),
+      `CREATE UNIQUE INDEX clockify_installations_generation_idx
+         ON clockify_installations(${installationKey}, generation)`,
+      `CREATE TABLE clockify_settings_v3 (
+        workspace_id TEXT NOT NULL, addon_id TEXT NOT NULL, generation TEXT NOT NULL,
+        ${settingsColumns},
+        PRIMARY KEY (${installationKey}),
+        FOREIGN KEY (${installationKey}, generation)
+          REFERENCES clockify_installations(${installationKey}, generation) ON DELETE CASCADE
+      )`,
+      `INSERT INTO clockify_settings_v3
+        SELECT s.workspace_id, s.addon_id, i.generation, s.revision, s.data_json, s.updated_at
+        FROM clockify_settings s JOIN clockify_installations i USING (${installationKey})`,
+      "DROP TABLE clockify_settings",
+      "ALTER TABLE clockify_settings_v3 RENAME TO clockify_settings",
+    ],
+  },
 ];
 
 export interface ClockifyStoreOptions extends ClockifyIdempotencyLeaseStoreOptions {
@@ -140,7 +125,11 @@ export interface ClockifyStoreOptions extends ClockifyIdempotencyLeaseStoreOptio
 }
 
 export interface SqlInstallationStore extends ClockifyInstallationStore {
-  getStatus(workspaceId: string, addonId: string): Promise<ClockifyLifecycleStatus | null>;
+  getStatus(
+    workspaceId: string,
+    addonId: string,
+    expectedGeneration?: string,
+  ): Promise<ClockifyLifecycleStatus | null>;
   setStatus(
     workspaceId: string,
     addonId: string,
@@ -201,8 +190,8 @@ function installationStore(db: SqlDatabase, now: () => number): SqlInstallationS
       await db.run(
         sql(
           `INSERT INTO clockify_installations
-          (${installationKey}, addon_user_id, as_user, api_url, backend_url, auth_token, webhooks_json, installed_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          (${installationKey}, addon_user_id, as_user, api_url, backend_url, auth_token, webhooks_json, installed_at, updated_at, generation)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT (${installationKey}) DO UPDATE SET
            addon_user_id = excluded.addon_user_id, as_user = excluded.as_user,
            api_url = excluded.api_url, backend_url = excluded.backend_url,
@@ -222,6 +211,7 @@ function installationStore(db: SqlDatabase, now: () => number): SqlInstallationS
             record.webhooks === undefined ? null : JSON.stringify(record.webhooks),
             sqlInt(record.installedAt, "installedAt"),
             now(),
+            crypto.randomUUID(),
           ],
         ),
       );
@@ -244,13 +234,15 @@ function installationStore(db: SqlDatabase, now: () => number): SqlInstallationS
       if (removed.length) return "deleted";
       return stale.length ? "stale" : "missing";
     },
-    async getStatus(workspaceId, addonId) {
+    async getStatus(workspaceId, addonId, expectedGeneration) {
       const row = await firstRow(
         db,
-        sql(`SELECT status FROM clockify_installations WHERE ${installationWhere}`, [
-          workspaceId,
-          addonId,
-        ]),
+        sql(
+          `SELECT status FROM clockify_installations WHERE ${installationWhere}${
+            expectedGeneration === undefined ? "" : " AND generation = ?"
+          }`,
+          [workspaceId, addonId, ...(expectedGeneration === undefined ? [] : [expectedGeneration])],
+        ),
       );
       if (!row) return null;
       if (row.status === "ACTIVE" || row.status === "INACTIVE") return row.status;
@@ -275,8 +267,8 @@ export type ClockifySettingsSaveResult =
   | { readonly ok: true; readonly revision: number }
   | { readonly ok: false; readonly reason: "missing-installation" | "revision-conflict" };
 
-function installationSource(db: SqlDatabase): string {
-  return `FROM clockify_installations WHERE ${installationWhere}${db.dialect === "postgres" ? " FOR KEY SHARE" : ""}`;
+function installationSource(db: SqlDatabase, guard = ""): string {
+  return `FROM clockify_installations WHERE ${installationWhere}${guard}${db.dialect === "postgres" ? " FOR KEY SHARE" : ""}`;
 }
 
 function settingsStore(db: SqlDatabase, now: () => number) {
@@ -284,45 +276,56 @@ function settingsStore(db: SqlDatabase, now: () => number) {
     async load(workspaceId: string, addonId: string) {
       const row = await firstRow(
         db,
-        sql(`SELECT revision, data_json FROM clockify_settings WHERE ${installationWhere}`, [
-          workspaceId,
-          addonId,
-        ]),
+        sql(
+          `SELECT i.generation, COALESCE(s.revision, 0) AS revision, COALESCE(s.data_json, '{}') AS data_json
+           FROM clockify_installations i LEFT JOIN clockify_settings s
+             ON s.workspace_id = i.workspace_id AND s.addon_id = i.addon_id AND s.generation = i.generation
+           WHERE i.workspace_id = ? AND i.addon_id = ?`,
+          [workspaceId, addonId],
+        ),
       );
       if (!row) return null;
       const values: unknown = JSON.parse(sqlText(row.data_json, "data_json"));
       if (!values || typeof values !== "object" || Array.isArray(values)) {
         throw new Error("Invalid stored settings.");
       }
-      return { revision: sqlInt(row.revision, "revision"), values: values as SettingsValues };
+      return {
+        generation: sqlText(row.generation, "generation"),
+        revision: sqlInt(row.revision, "revision"),
+        values: values as SettingsValues,
+      } as const;
     },
     async save({
       workspaceId,
       addonId,
+      expectedGeneration,
       expectedRevision,
       values,
     }: InstallationId & {
+      readonly expectedGeneration: string;
       readonly expectedRevision: number;
       readonly values: SettingsValues;
     }): Promise<ClockifySettingsSaveResult> {
       if (!Number.isSafeInteger(expectedRevision) || expectedRevision < 0) {
         throw new RangeError("expectedRevision must be a nonnegative safe integer.");
       }
+      if (typeof expectedGeneration !== "string" || !expectedGeneration)
+        throw new TypeError("Pass the generation returned by settings.load as expectedGeneration.");
       const ids = [workspaceId, addonId];
       const data = JSON.stringify(values);
       if (!data || !data.startsWith("{")) throw new TypeError("Expected a settings object.");
-      const params = [data, now(), ...ids];
+      const params = [data, now(), ...ids, expectedGeneration];
       const write =
         expectedRevision === 0
           ? sql(
-              `INSERT INTO clockify_settings (${installationKey}, revision, data_json, updated_at)
-               SELECT ${installationKey}, 1, ?, ? ${installationSource(db)}
+              `INSERT INTO clockify_settings (${installationKey}, generation, revision, data_json, updated_at)
+               SELECT ${installationKey}, generation, 1, ?, ? ${installationSource(db, " AND generation = ?")}
                ON CONFLICT (${installationKey}) DO NOTHING RETURNING revision`,
               params,
             )
           : sql(
               `UPDATE clockify_settings SET data_json = ?, updated_at = ?, revision = revision + 1
-               WHERE ${installationWhere} AND revision = ? AND revision < 9007199254740991
+               WHERE ${installationWhere} AND generation = ? AND revision = ? AND revision < 9007199254740991
                RETURNING revision`,
               [...params, expectedRevision],
             );
@@ -615,7 +618,7 @@ function scopedLeaseStore(db: SqlDatabase, now: () => number, completedTtlMs?: n
 /**
  * Connect stores to a database on which the SDK migrations have already run.
  * Wrap `installations` with `wrapClockifyInstallationStoreWithEncryption` before saving credentials.
- * Save settings with revision zero for the first write. Use the returned revision for each update.
+ * Load settings first. Supply the returned generation and revision for each conditional save.
  * `maxCompletedEntries` limits the FIFO of standalone webhook completions.
  * Bind once-only event keys with `reconcileLeases.once(workspaceId, addonId)`.
  * For reconciliation, only the caller that receives `acquired` runs the work. A `dirty` caller

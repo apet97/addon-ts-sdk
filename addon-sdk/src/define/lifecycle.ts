@@ -27,13 +27,18 @@ export function registerLifecycle(router: Router, services: Services) {
     request: AddonRequest,
     claims: ClockifyLifecycleMatchedClaims,
     payload: P,
-    acceptedSettings?: Values,
+    accepted?: { values: Values; generation: string },
   ) {
     if (!hook) return { status: 204 };
     const handler = typeof hook === "function" ? hook : hook.handler;
     const ctx = await context(request, claims, typeof hook === "function" ? {} : hook, {
-      acceptedSettings,
+      acceptedSettings: accepted?.values,
     });
+    if (
+      accepted &&
+      !(await installations.getStatus(claims.workspaceId, claims.addonId, accepted.generation))
+    )
+      return { status: 409 };
     return response(handler({ ...ctx, payload }));
   }
 
@@ -70,13 +75,19 @@ export function registerLifecycle(router: Router, services: Services) {
               installedAt: now(),
               ...(webhooks && { webhooks }),
             });
-            if (managed && !(await settings.load(workspaceId, addonId))) {
-              await settings.save({
-                workspaceId,
-                addonId,
-                expectedRevision: 0,
-                values: settingValues(managed)!,
-              });
+            if (managed) {
+              const current = await settings.load(workspaceId, addonId);
+              if (!current) return { status: 401 };
+              if (current.revision === 0) {
+                const saved = await settings.save({
+                  workspaceId,
+                  addonId,
+                  expectedGeneration: current.generation,
+                  expectedRevision: 0,
+                  values: settingValues(managed)!,
+                });
+                if (!saved.ok && saved.reason === "missing-installation") return { status: 401 };
+              }
             }
             return invoke(definition.onInstalled, request, claims, payload);
           },
@@ -115,13 +126,13 @@ export function registerLifecycle(router: Router, services: Services) {
           async (request, payload, claims) => {
             if (claims.sub !== definition.key) return { status: 401 };
             const { workspaceId, addonId } = claims;
-            if (!(await installations.getStatus(workspaceId, addonId))) return { status: 401 };
             if (managed) {
               const patch = Object.fromEntries(
                 payload.settings.map(({ id, value }) => [id, value]),
               );
               const current = await settings.load(workspaceId, addonId);
-              const values = settingValues(managed, current?.values ?? {}, patch);
+              if (!current) return { status: 401 };
+              const values = settingValues(managed, current.values, patch);
               if (
                 !values ||
                 payload.settings.length !== Object.keys(patch).length ||
@@ -132,11 +143,16 @@ export function registerLifecycle(router: Router, services: Services) {
                 workspaceId,
                 addonId,
                 values,
-                expectedRevision: current?.revision ?? 0,
+                expectedGeneration: current.generation,
+                expectedRevision: current.revision,
               });
               if (!result.ok) return { status: result.reason === "revision-conflict" ? 409 : 401 };
-              return invoke(definition.onSettingsUpdated, request, claims, payload, values);
+              return invoke(definition.onSettingsUpdated, request, claims, payload, {
+                values,
+                generation: current.generation,
+              });
             }
+            if (!(await installations.getStatus(workspaceId, addonId))) return { status: 401 };
             return invoke(definition.onSettingsUpdated, request, claims, payload);
           },
         );
