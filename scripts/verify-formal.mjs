@@ -13,6 +13,7 @@ const groups = [
   "bridge",
   "jobs",
   "define",
+  "generator",
   "tla",
 ];
 async function check(name) {

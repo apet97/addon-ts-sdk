@@ -1,0 +1,408 @@
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { randomBytes } from "node:crypto";
+import {
+  cpSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  realpathSync,
+  writeFileSync,
+} from "node:fs";
+import { createRequire } from "node:module";
+import { join } from "node:path";
+import { format } from "prettier";
+import schema from "../addon.spec.schema.json" with { type: "json" };
+import { WRANGLER_COMPATIBILITY_DATE } from "../src/wrangler-date.mjs";
+
+const pairs = [
+  ["node", "memory"],
+  ["node", "sqlite"],
+  ["node", "postgres"],
+  ["worker", "memory"],
+  ["worker", "d1"],
+];
+const read = (path) => readFileSync(path, "utf8");
+const install = [
+  "install",
+  "--ignore-scripts",
+  "--no-audit",
+  "--no-fund",
+  "--prefer-offline",
+];
+
+function packPeer(sibling, temp, folder) {
+  const source = join(sibling, folder);
+  const stage = join(temp, folder);
+  const pkg = JSON.parse(read(join(source, "package.json")));
+  mkdirSync(stage);
+  for (const name of ["package.json", ...pkg.files])
+    cpSync(join(source, name), join(stage, name), { recursive: true });
+  const [{ filename }] = JSON.parse(
+    execFileSync(
+      "npm",
+      ["pack", "--ignore-scripts", "--json", "--pack-destination", temp],
+      { cwd: stage, encoding: "utf8" },
+    ),
+  );
+  return join(temp, filename);
+}
+
+const managed = {
+  tabs: [
+    {
+      id: "general",
+      name: "General",
+      header: { title: "Settings" },
+      groups: [
+        {
+          id: "fields",
+          title: "Fields",
+          header: "Configure the audit",
+          settings: Object.entries({
+            TXT: "Text",
+            NUMBER: 1,
+            DROPDOWN_SINGLE: "a",
+            DROPDOWN_MULTIPLE: ["a"],
+            CHECKBOX: true,
+            LINK: "https://example.invalid",
+            USER_DROPDOWN_SINGLE: "user",
+            USER_DROPDOWN_MULTIPLE: ["user"],
+          }).map(([type, value]) => ({
+            id: type,
+            name: type,
+            type,
+            value,
+            ...(type.startsWith("DROPDOWN") && { allowedValues: ["a", "b"] }),
+          })),
+        },
+      ],
+    },
+  ],
+};
+
+function fixture(runtime, store, events) {
+  const durable = store !== "memory";
+  const allComponents = runtime === "node" && !durable;
+  return {
+    specVersion: 2,
+    runtime,
+    store,
+    key: `spec-${runtime}-${store}`,
+    name: "Entry audit",
+    components: {
+      ...(allComponents &&
+        Object.fromEntries(
+          schema.definitions.component.properties.type.enum
+            .filter((type) => !["sidebar", "widget"].includes(type))
+            .map((type) => [type.split(".")[0], { type }]),
+        )),
+      audit: {
+        type: "sidebar",
+        accessLevel: "ADMINS",
+        uses: ["workspaces.get"],
+        views: { rows: { uses: ["users.list"] } },
+      },
+      summary: {
+        type: "widget",
+        width: 40,
+        height: 30,
+        options: { extension: { enabled: true } },
+      },
+    },
+    actions: { refresh: { uses: ["timeEntries.listForUser"] } },
+    ...(allComponents && {
+      views: { shared: { uses: ["sharedReports.view"] } },
+      acceptUnverifiedOperations: ["sharedReports.view"],
+    }),
+    webhooks: {
+      count: {
+        events: ["NEW_TIME_ENTRY", "TIME_ENTRY_UPDATED"],
+        uses: ["timeEntries.get"],
+      },
+      notice: { events: "NEW_TAG", mode: "once" },
+      other: { events, path: "/webhooks/other" },
+    },
+    lifecycle: {
+      installed: { uses: ["workspaces.get"] },
+      deleted: {},
+      settingsUpdated: {},
+      statusChanged: {},
+    },
+    settings:
+      store === "sqlite"
+        ? {
+            kind: "hosted",
+            actions: { start: { start: "backfill", uses: ["users.list"] } },
+          }
+        : managed,
+    ...(durable && {
+      migrations: [
+        {
+          version: 1,
+          statements: ["CREATE TABLE audit (id TEXT PRIMARY KEY)"],
+        },
+      ],
+      jobs: {
+        backfill: {
+          concurrency: "one-per-workspace",
+          uses: ["workspaces.get"],
+        },
+        custom: {
+          concurrency: "one-per-job",
+          initial: "idle",
+          open: ["running"],
+          moves: { idle: ["running"], running: ["idle"] },
+          kinds: {
+            sync: {
+              from: ["idle"],
+              running: "running",
+              succeeded: "idle",
+              failed: "idle",
+              interrupted: "idle",
+            },
+          },
+        },
+      },
+    }),
+  };
+}
+
+async function exerciseHandlers(at, spec) {
+  const durable = spec.store !== "memory";
+  const typed = (source) => format(source, { parser: "typescript" });
+  const handler =
+    await typed(`import type {ComponentHandler} from "../generated/handlers.js";
+    const handler: ComponentHandler<"components.audit"> = async ctx=>{
+      if ((await ctx.clockify.workspaces.get()).id!==ctx.workspaceId) throw Error("Unexpected workspace.");
+      ${
+        durable
+          ? `if (!ctx.db) throw Error("Missing database.");
+      await ctx.db.run({sql:"SELECT id FROM audit",params:[]});
+      const run=await ctx.jobs.start("backfill");
+      if (run.status!=="started" || (await run.completion).status!=="succeeded") throw Error("Backfill failed.");`
+          : ""
+      }
+      return {status:200};
+    };
+    export default handler;`);
+  writeFileSync(at("src/handlers/components.audit.ts"), handler);
+  writeFileSync(
+    at("src/handlers/webhooks.notice.ts"),
+    await typed(`let handled=false;
+      export default function notice(){
+        if(handled) throw Error("Duplicate once delivery.");
+        handled=true;
+        return {status:200};
+      }`),
+  );
+  const probe =
+    await typed(`import type {AddonSpec, AddonSpecOptions} from "create-clockify-addon";
+    import {ADDON_SCOPE_OPERATIONS} from "@apet97/clockify115-sdk/addon-scopes";
+    import type {ComponentHandler, ActionHandler, WebhookHandler, LifecycleHandler${durable ? ",JobHandler" : ""}} from "../src/generated/handlers.js";
+    export const spec = ${JSON.stringify(spec)} as const satisfies AddonSpec;
+    export const options:AddonSpecOptions={spec,operations:ADDON_SCOPE_OPERATIONS};
+    export const page:ComponentHandler<"components.audit">=ctx=>{
+      void ctx.clockify.workspaces.get();
+      // @ts-expect-error The workspace is already bound.
+      void ctx.clockify.workspaces.get({workspaceId:"another"});
+      // @ts-expect-error Only the nested view can list users.
+      void ctx.clockify.users.list({});
+      // @ts-expect-error This setting is not declared.
+      void ctx.settings.absent;
+      ${spec.store !== "sqlite" ? "return ctx.settings.NUMBER.toFixed();" : ""}
+    };
+    export const action:ActionHandler<"actions.refresh">=ctx=>{
+      // @ts-expect-error This operation belongs to the webhook.
+      void ctx.clockify.timeEntries.get;
+    };
+    export const hook:WebhookHandler<"webhooks.count">=ctx=>{
+      // @ts-expect-error Neither time entry event has an assignment ID.
+      void ctx.payload.assignmentId;
+      return ctx.payload.timeInterval.start;
+    };
+    export const deleted:LifecycleHandler<"lifecycle.deleted">=ctx=>{
+      // @ts-expect-error DELETED has no Clockify client.
+      void ctx.clockify;
+    };
+    ${
+      durable
+        ? `export const job:JobHandler<"jobs.backfill">=ctx=>{
+      // @ts-expect-error This operation belongs to the view.
+      void ctx.clockify.users;
+      return ctx.clockify.workspaces.get();
+    };`
+        : ""
+    }`);
+  writeFileSync(at("tests/handlers.probe.ts"), probe);
+  return handler;
+}
+
+async function postgresCheck(url) {
+  const { Pool } = await import("pg");
+  const pool = new Pool({
+    connectionString: url,
+    connectionTimeoutMillis: 5000,
+  });
+  try {
+    const {
+      rows: [{ server_version_num: version }],
+    } = await pool.query("SHOW server_version_num");
+    assert.equal(
+      Math.floor(Number(version) / 10000),
+      16,
+      "Use a PostgreSQL 16 test database.",
+    );
+    return (
+      await pool.query(
+        "SELECT nspname FROM pg_namespace WHERE nspname ~ '^addon_[a-f0-9]{32}$' ORDER BY 1",
+      )
+    ).rows;
+  } finally {
+    await pool.end();
+  }
+}
+
+async function bundledWorker(bundle, spec) {
+  const { Miniflare, convertV4MiniflareOptions } = await import("miniflare");
+  const mf = new Miniflare(
+    convertV4MiniflareOptions({
+      compatibilityDate: WRANGLER_COMPATIBILITY_DATE,
+      modules: true,
+      script: read(join(bundle, "index.js")),
+      bindings: {
+        PUBLIC_BASE_URL: "https://probe.example",
+        CLOCKIFY_PARENT_ORIGIN: "https://app.clockify.me",
+        ADDON_KEY: randomBytes(32).toString("base64"),
+      },
+      ...(spec.store === "d1" && { d1Databases: ["DB"] }),
+    }),
+  );
+  try {
+    const result = await mf.dispatchFetch("https://probe.example/manifest");
+    assert.equal(result.status, 200);
+    assert.equal((await result.json()).key, spec.key);
+    assert.equal(
+      (await mf.dispatchFetch("https://probe.example/healthz")).status,
+      200,
+    );
+  } finally {
+    await mf.dispose();
+  }
+}
+
+export async function verifySpecScaffolds({
+  root,
+  temp,
+  tarball,
+  creatorTarball,
+  verifyWrangler,
+}) {
+  const sibling = join(root, "../clockify-ts-sdk");
+  if (!existsSync(sibling)) {
+    console.log(
+      "Spec scaffolds skipped. No sibling clockify-ts-sdk checkout. Only legacy variants were verified.",
+    );
+    return;
+  }
+  const client = packPeer(sibling, temp, "wrapper");
+  const testkit = packPeer(sibling, temp, "testkit");
+  const runner = join(temp, "creator-runner");
+  execFileSync("npm", [...install, tarball, client], {
+    cwd: runner,
+    stdio: "inherit",
+  });
+  const generate = join(runner, "generate.mjs");
+  writeFileSync(
+    generate,
+    `import {generateFromSpec} from "create-clockify-addon";
+    await generateFromSpec(JSON.parse(process.argv[2]));`,
+  );
+  const tool = join(root, "../../tools/check-comments.mjs");
+  const load = createRequire(generate);
+  const { CLOCKIFY_WEBHOOK_EVENT_NAMES } = load(
+    "@apet97/clockify115-sdk/webhook-events",
+  );
+  const events = CLOCKIFY_WEBHOOK_EVENT_NAMES.filter(
+    (name) =>
+      !["NEW_TIME_ENTRY", "TIME_ENTRY_UPDATED", "NEW_TAG"].includes(name),
+  );
+  assert.equal(events.length, 48);
+  const url =
+    process.env.CLOCKIFY_TEST_POSTGRES_URL ??
+    "postgres://15x@localhost:5432/end_state_test";
+  for (const [runtime, store] of pairs) {
+    const spec = fixture(runtime, store, events.splice(0, 10));
+    const directory = join(temp, spec.key);
+    const at = (file) => join(directory, file);
+    const run = (cmd, args) =>
+      execFileSync(cmd, args, {
+        cwd: directory,
+        stdio: "inherit",
+        env: { ...process.env, CLOCKIFY_TEST_POSTGRES_URL: url },
+      });
+    execFileSync(
+      process.execPath,
+      [
+        generate,
+        JSON.stringify({
+          directory,
+          spec,
+          sdkSpec: "file:" + tarball,
+          clientSpec: "file:" + client,
+          testkitSpec: "file:" + testkit,
+          creatorSpec: "file:" + creatorTarball,
+        }),
+      ],
+      { stdio: "inherit" },
+    );
+    run("npm", install);
+    const installed = createRequire(at("package.json"));
+    const specFile = JSON.parse(read(at("addon.spec.json")));
+    assert.equal(
+      installed.resolve("create-clockify-addon/addon.spec.schema.json"),
+      realpathSync(at(specFile.$schema)),
+    );
+    for (const name of read(at("llms.txt")).trim().split("\n"))
+      assert.ok(installed.resolve(name));
+    const handler = await exerciseHandlers(at, spec);
+    const generated = at("src/generated/addon.ts");
+    const original = read(generated);
+    writeFileSync(generated, "drift");
+    const cli = (...args) =>
+      run(process.execPath, [
+        at("node_modules/create-clockify-addon/bin/create-clockify-addon.mjs"),
+        ...args,
+      ]);
+    cli("--spec", "addon.spec.json");
+    cli("--regenerate");
+    assert.equal(read(generated), original);
+    assert.equal(read(at("src/handlers/components.audit.ts")), handler);
+    for (const file of readdirSync(at("src/generated")))
+      assert.match(
+        read(at("src/generated/" + file)),
+        /^\/\/ Generated by create-clockify-addon --spec\. Do not edit\.\n/,
+      );
+    cli("--check");
+    cli("--doctor");
+    if (existsSync(tool)) {
+      run("git", ["init", "--quiet"]);
+      run("git", ["add", "src", "tests", "eslint.config.mjs"]);
+      run(process.execPath, [tool, ".", "--all"]);
+    }
+    const before = store === "postgres" && (await postgresCheck(url));
+    run("npm", ["run", "verify"]);
+    if (store === "postgres") {
+      assert.deepEqual(await postgresCheck(url), before);
+      console.log("PostgreSQL 16 temporary schema removed.");
+    }
+    if (runtime === "worker")
+      await bundledWorker(verifyWrangler(directory, { name: spec.key }), spec);
+    console.log(`PASS ${runtime}+${store} from four packed packages.`);
+  }
+  assert.equal(events.length, 0);
+  console.log(
+    "Signed requests exercised all 11 component types and 51 webhook events.",
+  );
+}

@@ -16,6 +16,7 @@ import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { verifySpecScaffolds } from "./verify-spec-scaffolds.mjs";
 import { inspectRuntimeJavaScript } from "../../scripts/javascript-runtime-inspection.mjs";
 import {
   createChildClosePromise,
@@ -302,6 +303,37 @@ function verifyWorkerBundle(bundleDirectory, variant) {
   );
 }
 
+function verifyWrangler(directory, variant) {
+  const wranglerToml = readFileSync(join(directory, "wrangler.toml"), "utf8");
+  assert.match(wranglerToml, /^main = "src\/index\.ts"$/m);
+  assert.equal(
+    /^compatibility_date = "([^"]+)"$/m.exec(wranglerToml)?.[1],
+    WRANGLER_COMPATIBILITY_DATE,
+  );
+  if (variant.directory === "team_tools")
+    assert.match(wranglerToml, /^name = "team-tools"$/m);
+  const bundleDirectory = join(directory, ".wrangler-verify-bundle");
+  execFileSync(
+    "npm",
+    [
+      "exec",
+      "--",
+      "wrangler",
+      "deploy",
+      "--outdir",
+      bundleDirectory,
+      "--dry-run",
+    ],
+    {
+      cwd: directory,
+      env: { ...process.env, WRANGLER_SEND_METRICS: "false" },
+      stdio: "inherit",
+    },
+  );
+  verifyWorkerBundle(bundleDirectory, variant);
+  return bundleDirectory;
+}
+
 try {
   const tarball = packWorkspace("@apet97/clockify-addon-sdk");
   const creatorTarball = packWorkspace("create-clockify-addon");
@@ -328,38 +360,7 @@ try {
       cwd: directory,
       stdio: "inherit",
     });
-    if (variant.runtime === "worker") {
-      const wranglerToml = readFileSync(
-        join(directory, "wrangler.toml"),
-        "utf8",
-      );
-      assert.match(wranglerToml, /^main = "src\/index\.ts"$/m);
-      assert.equal(
-        /^compatibility_date = "([^"]+)"$/m.exec(wranglerToml)?.[1],
-        WRANGLER_COMPATIBILITY_DATE,
-      );
-      if (variant.directory === "team_tools")
-        assert.match(wranglerToml, /^name = "team-tools"$/m);
-      const bundleDirectory = join(directory, ".wrangler-verify-bundle");
-      execFileSync(
-        "npm",
-        [
-          "exec",
-          "--",
-          "wrangler",
-          "deploy",
-          "--outdir",
-          bundleDirectory,
-          "--dry-run",
-        ],
-        {
-          cwd: directory,
-          env: { ...process.env, WRANGLER_SEND_METRICS: "false" },
-          stdio: "inherit",
-        },
-      );
-      verifyWorkerBundle(bundleDirectory, variant);
-    }
+    if (variant.runtime === "worker") verifyWrangler(directory, variant);
     const probe = join(directory, "verify-runtime.mjs");
     writeFileSync(probe, runtimeProbeSource(variant));
     execFileSync(process.execPath, ["--import", tsxLoader, probe], {
@@ -369,6 +370,13 @@ try {
     await verifyRunningScaffold(directory, variant);
   }
 
+  await verifySpecScaffolds({
+    root,
+    temp,
+    tarball,
+    creatorTarball,
+    verifyWrangler,
+  });
   console.log(
     "verify:scaffolds OK - packed creator and SDK execute Node/Worker minimal/all projects with valid manifests, real workerd routes, Worker dry-runs, and fail-closed routes.",
   );
