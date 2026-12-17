@@ -1,0 +1,138 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { describe, expect, it } from "vitest";
+import {
+  pinnedClockifyRef,
+  quickStartFlows,
+  releaseLine,
+  releaseLineReport,
+} from "../../scripts/verify-registry-consumer.mjs";
+
+const repoRoot = resolve(import.meta.dirname, "../..");
+const read = (name: string) => readFileSync(resolve(repoRoot, name), "utf8");
+const fence = "```";
+const changelog = (unreleased: string, candidate = "") => `# Changelog
+
+## [Unreleased]
+
+${unreleased}
+
+## [0.15.0] — Local candidate
+
+${candidate}
+
+## [0.14.0] — 2026-12-14
+
+### Breaking changes
+
+- An old change.
+`;
+const breaking = "### Breaking changes\n\n- `description` can be null.\n- `start` is required.";
+
+describe("packed quick starts", () => {
+  it("reads marked blocks in document order and leaves unmarked blocks out", () => {
+    const flows = quickStartFlows({
+      "a.md": `${fence}bash quick-start=one\nnpm create x@latest app\ncd app\n# configure\n\nnpm start\n${fence}\n\n${fence}bash\ncurl $PUBLIC_BASE_URL/manifest\n${fence}\n\n${fence}json quick-start=two:spec.json\n{ "a": 1 }\n${fence}\n\n${fence}bash quick-start=one\ncurl http://localhost:8080/manifest\n${fence}\n`,
+      "b.md": `${fence}bash quick-start=one\nnpm install x\n${fence}\n`,
+    });
+    expect([...flows]).toEqual([
+      [
+        "a.md one",
+        [
+          { command: "npm create x@latest app" },
+          { command: "cd app" },
+          { command: "npm start" },
+          { command: "curl http://localhost:8080/manifest" },
+        ],
+      ],
+      ["a.md two", [{ file: "spec.json", body: '{ "a": 1 }\n' }]],
+      ["b.md one", [{ command: "npm install x" }]],
+    ]);
+  });
+
+  it("runs the documented spec quick start with both peers of the creator", () => {
+    const flows = quickStartFlows({
+      "create-clockify-addon/README.md": read("create-clockify-addon/README.md"),
+    });
+    const spec = flows.get("create-clockify-addon/README.md spec");
+    expect(spec?.[0]).toMatchObject({ file: "addon.spec.json" });
+    expect(spec?.[1]).toEqual({
+      command:
+        "npx -p create-clockify-addon -p @apet97/clockify-addon-sdk -p @apet97/clockify115-sdk create-clockify-addon ./entry-audit --spec ./addon.spec.json",
+    });
+    for (const document of ["README.md", "addon-sdk/README.md", "docs/getting-started.md"])
+      expect(quickStartFlows({ [document]: read(document) }).size).toBeGreaterThan(0);
+  });
+
+  it("needs one clockify-ts-sdk commit in every workflow", () => {
+    const ref = "35814968fa168d56fb5f2db79494b6b8e1fa1ee3";
+    const workflow = (value: string) => `env:\n  CLOCKIFY_TS_SDK_REF: ${value}\n`;
+    expect(pinnedClockifyRef([workflow(ref), workflow(ref)])).toBe(ref);
+    expect(() => pinnedClockifyRef([workflow(ref), workflow("0".repeat(40))])).toThrow(
+      /Pin one clockify-ts-sdk commit/,
+    );
+    expect(() => pinnedClockifyRef([workflow(ref), "env: {}\n"])).toThrow(
+      /Pin one clockify-ts-sdk commit/,
+    );
+    expect(
+      pinnedClockifyRef(
+        [".github/workflows/ci.yml", ".github/workflows/workers-compat.yml"].map(read),
+      ),
+    ).toMatch(/^[0-9a-f]{40}$/);
+  });
+
+  it("puts breaking changes on a new release line under the 0.x minor rule", () => {
+    expect(["0.15.0", "0.15.3", "1.4.0", "2.0.0"].map(releaseLine)).toEqual([
+      "0.15",
+      "0.15",
+      "1",
+      "2",
+    ]);
+    const client = { name: "@apet97/clockify115-sdk", version: "0.15.0" };
+    expect(
+      releaseLineReport({
+        ...client,
+        published: ["0.13.0", "0.14.0"],
+        changelog: changelog(breaking),
+      }),
+    ).toBe(
+      "@apet97/clockify115-sdk 0.15.0 (local candidate, line 0.15): 2 breaking changes; npm has 0.14.0 on line 0.14.",
+    );
+    expect(
+      releaseLineReport({ ...client, published: [], changelog: changelog("", breaking) }),
+    ).toBe(
+      "@apet97/clockify115-sdk 0.15.0 (local candidate, line 0.15): 2 breaking changes; no earlier version on npm.",
+    );
+    expect(() =>
+      releaseLineReport({
+        ...client,
+        published: ["0.14.0", "0.15.0"],
+        changelog: changelog(breaking),
+      }),
+    ).toThrow("0.15.0 has 2 breaking changes. Release them on a new line after 0.15.0.");
+    expect(() =>
+      releaseLineReport({
+        ...client,
+        version: "0.14.1",
+        published: ["0.14.0"],
+        changelog: changelog(breaking).replace("[0.15.0]", "[0.14.1]"),
+      }),
+    ).toThrow("0.14.1 has 2 breaking changes");
+    expect(() =>
+      releaseLineReport({
+        name: "@apet97/clockify-addon-sdk",
+        version: "1.4.0",
+        published: ["1.3.1"],
+        changelog: changelog(breaking),
+      }),
+    ).toThrow("1.4.0 has 2 breaking changes");
+  });
+
+  it("runs the packed quick starts in the root gate", () => {
+    const scripts = JSON.parse(read("package.json")).scripts as Record<string, string>;
+    expect(scripts["verify:quick-start"]).toBe(
+      "node scripts/verify-registry-consumer.mjs --packed",
+    );
+    expect(scripts["ci:verify"].split(" && ")).toContain("npm run verify:quick-start");
+  });
+});

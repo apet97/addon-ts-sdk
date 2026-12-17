@@ -33,7 +33,8 @@ const install = [
   "--prefer-offline",
 ];
 
-function packPeer(sibling, temp, folder) {
+/** Pack a built package of the clockify-ts-sdk checkout from a disposable copy into temp. */
+export function packPeer(sibling, temp, folder) {
   const source = join(sibling, folder);
   const stage = join(temp, folder);
   const pkg = JSON.parse(read(join(source, "package.json")));

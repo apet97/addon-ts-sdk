@@ -74,7 +74,7 @@ The SDK root stays runtime-neutral. Host integrations are explicit:
 
 For an existing project, install the SDK directly:
 
-```bash
+```bash quick-start=install
 npm install @apet97/clockify-addon-sdk
 ```
 

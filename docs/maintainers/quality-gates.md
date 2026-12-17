@@ -94,7 +94,22 @@ consumer, audit, or live-schema checks.
     succeeds. In the SQLite project it also replaces the generated job start with a plain reply
     and requires the generated test to fail.
 
-16. **`npm audit --omit=dev --json` and `npm audit --json`** — production and full dependency audit;
+16. **`npm run verify:quick-start`** — packs the SDK and the creator, and packs the built
+    `wrapper` and `testkit` of the sibling `../clockify-ts-sdk` from disposable copies. The
+    checkout must be at `CLOCKIFY_TS_SDK_REF`, and both workflows must pin the same commit. A
+    local registry serves each tarball as the latest version of its package, beside the versions
+    on npm, so npm resolves every documented range as it will after publication. In a temporary
+    folder, the gate runs each fenced block marked `quick-start=<flow>` in the README files, the
+    getting-started guide and the creator README, in document order. It sets `PORT=0`,
+    `PUBLIC_BASE_URL` and `CLOCKIFY_PARENT_ORIGIN`, follows `cd`, starts `npm start` and
+    `npm run studio -- --port 0`, sends `curl` to the printed port and requires JSON. After each
+    `npm install` it requires the packed version of each installed package. Then it runs the
+    `verify:registry` consumer checks against the same registry. It reports the release line of
+    `@apet97/clockify115-sdk` and fails when a breaking change in its changelog stays on the
+    line of an earlier npm version: under 1.0.0 a breaking change needs a new minor version. The
+    `curl $PUBLIC_BASE_URL/manifest` step needs a public HTTPS URL, so the gate leaves it out.
+
+17. **`npm audit --omit=dev --json` and `npm audit --json`** — production and full dependency audit;
     both should report 0 vulnerabilities.
 
 ### Independent checks

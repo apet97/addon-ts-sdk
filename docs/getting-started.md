@@ -14,7 +14,7 @@ installing the add-on in Clockify.
 
 Create the default Node project with component, lifecycle, and webhook routes:
 
-```bash
+```bash quick-start=node
 npm create clockify-addon@latest my-addon
 cd my-addon
 ```
@@ -22,7 +22,7 @@ cd my-addon
 The creator accepts both separated and equals forms for its options. Pass options after npm's `--`
 separator:
 
-```bash
+```bash quick-start=worker
 npm create clockify-addon@latest my-addon -- --runtime worker --features minimal
 ```
 
@@ -49,7 +49,7 @@ subscription with `--plan`. See the [creator options](../create-clockify-addon/R
 
 For local Node development, make one copy before editing your configuration:
 
-```bash
+```bash quick-start=node
 cp .env.example .env
 ```
 
@@ -78,7 +78,7 @@ keeps local environment files, dependencies, and Wrangler state out of version c
 
 For the Node project:
 
-```bash
+```bash quick-start=node
 npm install
 npm start
 ```
@@ -88,7 +88,7 @@ Set `PORT=0` for an OS-assigned ephemeral port and use the port printed at start
 
 In a second terminal, probe the running server:
 
-```bash
+```bash quick-start=node
 curl http://localhost:8080/manifest
 ```
 

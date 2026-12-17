@@ -7,7 +7,7 @@ Scaffold a fail-closed Node or Fetch/Worker Clockify add-on project using
 
 Create the default Node project with a component, lifecycle routes, and a webhook route:
 
-```bash
+```bash quick-start=default
 npm create clockify-addon@latest ./my-addon
 cd ./my-addon
 npm install
@@ -37,7 +37,7 @@ the keys that the last generation wrote.
 
 Save this as `addon.spec.json`.
 
-```json
+```json quick-start=spec:addon.spec.json
 {
   "specVersion": 2,
   "key": "entry-audit",
@@ -63,8 +63,8 @@ Save this as `addon.spec.json`.
 }
 ```
 
-```bash
-npx create-clockify-addon ./entry-audit --spec ./addon.spec.json
+```bash quick-start=spec
+npx -p create-clockify-addon -p @apet97/clockify-addon-sdk -p @apet97/clockify115-sdk create-clockify-addon ./entry-audit --spec ./addon.spec.json
 cd entry-audit
 npm install
 npm run verify
@@ -317,13 +317,13 @@ replaces the current one on regeneration.
 
 Pass creator options after npm's `--` separator. Separated values work:
 
-```bash
+```bash quick-start=separated
 npm create clockify-addon@latest ./my-addon -- --runtime node --features all
 ```
 
 Equals forms work too:
 
-```bash
+```bash quick-start=equals
 npm create clockify-addon@latest ./my-addon -- --runtime=worker --features=minimal
 ```
 
@@ -399,7 +399,7 @@ Node also serves `GET /healthz` and drains active connections for up to ten seco
 
 The ESM-only package also exposes a typed programmatic API for tooling:
 
-```bash
+```bash quick-start=programmatic
 npm install create-clockify-addon
 ```
 

@@ -1,15 +1,40 @@
-import { execFileSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { execFileSync, spawn } from "node:child_process";
+import { once } from "node:events";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
+import { packPeer } from "../create-clockify-addon/scripts/verify-spec-scaffolds.mjs";
+import { startLocalRegistry } from "./local-registry.mjs";
 import {
+  configuredRegistry,
   readReleasePackages,
   waitForVersionsPublished,
 } from "./release-preflight.mjs";
 
 const repoRoot = fileURLToPath(new URL("..", import.meta.url));
+const clockifyRoot = resolve(repoRoot, "../clockify-ts-sdk");
+const quickStartDocs = [
+  "README.md",
+  "addon-sdk/README.md",
+  "docs/getting-started.md",
+  "create-clockify-addon/README.md",
+];
+const quickStartEnv = {
+  PORT: "0",
+  PUBLIC_BASE_URL: "https://quick-start.example",
+  CLOCKIFY_PARENT_ORIGIN: "https://app.clockify.me",
+};
+const COMMAND_TIMEOUT_MS = 900_000;
+const SERVER_START_TIMEOUT_MS = 180_000;
 
 function run(command, args, options = {}) {
   return execFileSync(command, args, {
@@ -216,17 +241,297 @@ function verifyGeneratedProject(workspace, sdkPackage) {
   run("npm", ["exec", "--", "tsx", "verify-runtime.mjs"], { cwd: generated });
 }
 
+/** Read CLOCKIFY_TS_SDK_REF from each workflow. All of them must pin one commit. */
+export function pinnedClockifyRef(workflows) {
+  const refs = workflows.map(
+    (text) => /^ {2}CLOCKIFY_TS_SDK_REF: ([0-9a-f]{40})$/m.exec(text)?.[1],
+  );
+  if (refs.some((ref) => !ref) || new Set(refs).size !== 1)
+    throw new Error(
+      `Pin one clockify-ts-sdk commit in every workflow, not ${refs.join(", ")}.`,
+    );
+  return refs[0];
+}
+
+/** Read the fenced blocks marked quick-start=<flow> or quick-start=<flow>:<file>, in document order. */
+export function quickStartFlows(documents) {
+  const flows = new Map();
+  for (const [document, text] of Object.entries(documents))
+    for (const [, flow, file, body] of text.matchAll(
+      /^```\w+ quick-start=([\w-]+)(?::(\S+))?\n([\s\S]*?)^```$/gm,
+    )) {
+      const steps = file
+        ? [{ file, body }]
+        : body
+            .split("\n")
+            .filter((line) => line.trim() && !line.startsWith("#"))
+            .map((command) => ({ command }));
+      const name = `${document} ${flow}`;
+      flows.set(name, [...(flows.get(name) ?? []), ...steps]);
+    }
+  return flows;
+}
+
+const versionParts = (version) =>
+  version.split(/[.+-]/).slice(0, 3).map(Number);
+const compareVersions = (left, right) =>
+  versionParts(left)
+    .map((part, index) => part - versionParts(right)[index])
+    .find((difference) => difference !== 0) ?? 0;
+
+/** The release line of a version: 0.<minor> before 1.0.0, else its major. */
+export function releaseLine(version) {
+  const [major, minor] = versionParts(version);
+  return major === 0 ? `0.${minor}` : `${major}`;
+}
+
+/**
+ * Describe a version against the versions on npm and the breaking changes in its changelog
+ * sections [Unreleased] and [version]. Under the 0.x minor rule a breaking change needs a new
+ * release line, so it refuses a breaking version on the line of an earlier published version.
+ */
+export function releaseLineReport({ name, version, published, changelog }) {
+  const breaking = changelog
+    .split(/^## /m)
+    .filter(
+      (section) =>
+        section.startsWith("[Unreleased]") ||
+        section.startsWith(`[${version}]`),
+    )
+    .flatMap((section) => section.split(/^### /m))
+    .filter((part) => part.startsWith("Breaking changes"))
+    .flatMap((part) =>
+      part.split("\n").filter((line) => line.startsWith("- ")),
+    );
+  const earlier = published
+    .filter((other) => compareVersions(other, version) < 0)
+    .sort(compareVersions)
+    .at(-1);
+  const line = releaseLine(version);
+  const state = published.includes(version) ? "published" : "local candidate";
+  if (
+    breaking.length &&
+    (state === "published" || (earlier && releaseLine(earlier) === line))
+  )
+    throw new Error(
+      `${name} ${version} has ${breaking.length} breaking changes. Release them on a new line after ${state === "published" ? version : earlier}.`,
+    );
+  return `${name} ${version} (${state}, line ${line}): ${breaking.length} breaking changes; ${earlier ? `npm has ${earlier} on line ${releaseLine(earlier)}` : "no earlier version on npm"}.`;
+}
+
+function packedPackages(temp) {
+  const output = run(
+    "npm",
+    [
+      "pack",
+      "--ignore-scripts",
+      "--json",
+      "--pack-destination",
+      temp,
+      "-w",
+      "@apet97/clockify-addon-sdk",
+      "-w",
+      "create-clockify-addon",
+    ],
+    { cwd: repoRoot, stdio: ["ignore", "pipe", "inherit"] },
+  );
+  return [
+    ...JSON.parse(output).map(({ filename }) => join(temp, filename)),
+    packPeer(clockifyRoot, temp, "wrapper"),
+    packPeer(clockifyRoot, temp, "testkit"),
+  ].map((file) => ({
+    file,
+    manifest: JSON.parse(
+      run("tar", ["-xzOf", file, "package/package.json"], { stdio: "pipe" }),
+    ),
+  }));
+}
+
+function checkInstalled(directory, packages) {
+  for (const { manifest } of packages) {
+    const installed = join(
+      directory,
+      "node_modules",
+      manifest.name,
+      "package.json",
+    );
+    if (existsSync(installed))
+      assertInstalledVersion(directory, {
+        name: manifest.name,
+        version: manifest.version,
+      });
+  }
+}
+
+function shell(command, cwd) {
+  const child = spawn("sh", ["-c", command], {
+    cwd,
+    detached: true,
+    env: { ...process.env, ...quickStartEnv },
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  const output = { stdout: "", stderr: "" };
+  for (const stream of ["stdout", "stderr"])
+    child[stream].on("data", (chunk) => {
+      output[stream] += chunk;
+      process[stream].write(chunk);
+    });
+  return { child, output };
+}
+
+async function runCommand(command, cwd) {
+  const { child, output } = shell(command, cwd);
+  const timer = setTimeout(() => process.kill(-child.pid), COMMAND_TIMEOUT_MS);
+  const [code] = await once(child, "close");
+  clearTimeout(timer);
+  if (code !== 0) throw new Error(`${command} exited with ${code} in ${cwd}.`);
+  return output.stdout;
+}
+
+async function startServer(command, cwd) {
+  const server = shell(command, cwd);
+  const deadline = Date.now() + SERVER_START_TIMEOUT_MS;
+  while (Date.now() < deadline && server.child.exitCode === null) {
+    const url = /https?:\/\/(?:localhost|127\.0\.0\.1):\d+\S*/.exec(
+      server.output.stdout + server.output.stderr,
+    )?.[0];
+    if (url) return { ...server, url };
+    await new Promise((done) => setTimeout(done, 200));
+  }
+  process.kill(-server.child.pid);
+  throw new Error(`${command} printed no local URL in ${cwd}.`);
+}
+
+async function runQuickStart(name, steps, temp, packages) {
+  console.log(`\nQuick start: ${name}`);
+  let cwd = mkdtempSync(join(temp, "flow-"));
+  const servers = [];
+  try {
+    for (const step of steps) {
+      if (step.file) {
+        writeFileSync(join(cwd, step.file), step.body);
+        continue;
+      }
+      const target = /^cd (\S+)$/.exec(step.command)?.[1];
+      if (target) {
+        cwd = resolve(cwd, target);
+        continue;
+      }
+      const port = servers.at(-1) && new URL(servers.at(-1).url).port;
+      const command = port
+        ? step.command.replaceAll("localhost:8080", `localhost:${port}`)
+        : step.command;
+      console.log(`$ ${command}`);
+      if (command === "npm start") {
+        servers.push(await startServer(command, cwd));
+        continue;
+      }
+      if (command === "npm run studio") {
+        const studio = await startServer(`${command} -- --port 0`, cwd);
+        servers.push(studio);
+        const page = await fetch(studio.url);
+        if (!page.ok) throw new Error(`${studio.url} answered ${page.status}.`);
+        continue;
+      }
+      const output = await runCommand(command, cwd);
+      if (command.startsWith("curl ")) JSON.parse(output);
+      if (command.startsWith("npm install")) checkInstalled(cwd, packages);
+    }
+  } finally {
+    for (const { child } of servers)
+      if (child.exitCode === null) process.kill(-child.pid);
+  }
+}
+
+async function verifyPacked() {
+  const workflows = ["ci.yml", "workers-compat.yml"].map((name) =>
+    readFileSync(join(repoRoot, ".github/workflows", name), "utf8"),
+  );
+  const ref = pinnedClockifyRef(workflows);
+  const head = run("git", ["-C", clockifyRoot, "rev-parse", "HEAD"], {
+    stdio: "pipe",
+  }).trim();
+  if (head !== ref)
+    throw new Error(
+      `${clockifyRoot} is at ${head}. Check out ${ref}, the commit that the workflows pin.`,
+    );
+  const temp = mkdtempSync(join(tmpdir(), "clockify-addon-quick-start-"));
+  const upstream = configuredRegistry();
+  let registry;
+  try {
+    const packages = packedPackages(temp);
+    registry = await startLocalRegistry(packages, upstream);
+    Object.assign(process.env, {
+      npm_config_registry: registry.url,
+      npm_config_cache: join(temp, "npm-cache"),
+      npm_config_audit: "false",
+      npm_config_fund: "false",
+      npm_config_update_notifier: "false",
+      npm_config_yes: "true",
+    });
+    const documents = Object.fromEntries(
+      quickStartDocs.map((name) => [
+        name,
+        readFileSync(join(repoRoot, name), "utf8"),
+      ]),
+    );
+    for (const [name, steps] of quickStartFlows(documents))
+      await runQuickStart(name, steps, temp, packages);
+    const consumer = join(temp, "consumer");
+    mkdirSync(consumer);
+    verifyConsumer(readReleasePackages(repoRoot), consumer);
+    const client = packages.find(
+      ({ manifest }) => manifest.name === "@apet97/clockify115-sdk",
+    ).manifest;
+    console.log(
+      `\nQuick starts and consumers OK with packed packages from ${upstream} and clockify-ts-sdk ${ref}:\n${[
+        ...packages
+          .filter(({ manifest }) => manifest !== client)
+          .map(
+            ({ manifest }) =>
+              `${manifest.name} ${manifest.version}; npm has ${registry.published[manifest.name].at(-1) ?? "no version"}.`,
+          ),
+        releaseLineReport({
+          name: client.name,
+          version: client.version,
+          published: registry.published[client.name],
+          changelog: readFileSync(
+            join(clockifyRoot, "wrapper/CHANGELOG.md"),
+            "utf8",
+          ),
+        }),
+      ]
+        .map((line) => `- ${line}`)
+        .join("\n")}`,
+    );
+  } finally {
+    await registry?.close();
+    rmSync(temp, { recursive: true, force: true });
+  }
+}
+
 function printHelp() {
   console.log(`Usage: npm run verify:registry
+       npm run verify:quick-start
 
 Install the exact SDK and creator workspace versions from the configured npm
 registry, exercise ESM/CommonJS/TypeScript consumers, and execute a generated
-Node minimal add-on. This command performs registry network requests.`);
+Node minimal add-on. This command performs registry network requests.
+
+With --packed (npm run verify:quick-start), pack the SDK, the creator and the
+built client and testkit of ../clockify-ts-sdk at the commit that the workflows
+pin. Serve them from a local registry as the latest versions, run each
+documented quick start and the consumer checks in a temporary folder, and
+report the release line of the client.`);
 }
 
 async function main(args) {
   if (args.length === 1 && (args[0] === "--help" || args[0] === "-h")) {
     printHelp();
+    return;
+  }
+  if (args.length === 1 && args[0] === "--packed") {
+    await verifyPacked();
     return;
   }
   if (args.length > 0) {
@@ -243,6 +548,17 @@ async function main(args) {
       );
     },
   });
+  const workspace = mkdtempSync(
+    join(tmpdir(), "clockify-addon-registry-consumer-"),
+  );
+  try {
+    verifyConsumer(packages, workspace);
+  } finally {
+    rmSync(workspace, { recursive: true, force: true });
+  }
+}
+
+function verifyConsumer(packages, workspace) {
   const sdkPackage = packages.find(
     ({ directory }) => directory === "addon-sdk",
   );
@@ -264,47 +580,40 @@ async function main(args) {
     );
   }
 
-  const workspace = mkdtempSync(
-    join(tmpdir(), "clockify-addon-registry-consumer-"),
-  );
-  try {
-    writeJson(join(workspace, "package.json"), {
-      private: true,
-      type: "module",
-      dependencies: Object.fromEntries(
-        packages.map((releasePackage) => [
-          releasePackage.name,
-          releasePackage.version,
-        ]),
-      ),
-      devDependencies: {
-        "@types/node": nodeTypesVersion,
-        typescript: typescriptVersion,
-      },
-    });
-    run("npm", ["install", "--ignore-scripts", "--no-audit", "--no-fund"], {
-      cwd: workspace,
-    });
-    for (const releasePackage of packages) {
-      assertInstalledVersion(workspace, releasePackage);
-    }
-
-    verifyConsumerImports(workspace);
-    verifyTypeScriptConsumer(workspace);
-    verifyCreatorCli(workspace, creatorPackage);
-    verifyGeneratedProject(workspace, sdkPackage);
-
-    console.log(
-      `Registry verification OK:\n${packages
-        .map(
-          (releasePackage) =>
-            `- ${releasePackage.name}@${releasePackage.version}`,
-        )
-        .join("\n")}`,
-    );
-  } finally {
-    rmSync(workspace, { recursive: true, force: true });
+  writeJson(join(workspace, "package.json"), {
+    private: true,
+    type: "module",
+    dependencies: Object.fromEntries(
+      packages.map((releasePackage) => [
+        releasePackage.name,
+        releasePackage.version,
+      ]),
+    ),
+    devDependencies: {
+      "@types/node": nodeTypesVersion,
+      typescript: typescriptVersion,
+    },
+  });
+  run("npm", ["install", "--ignore-scripts", "--no-audit", "--no-fund"], {
+    cwd: workspace,
+  });
+  for (const releasePackage of packages) {
+    assertInstalledVersion(workspace, releasePackage);
   }
+
+  verifyConsumerImports(workspace);
+  verifyTypeScriptConsumer(workspace);
+  verifyCreatorCli(workspace, creatorPackage);
+  verifyGeneratedProject(workspace, sdkPackage);
+
+  console.log(
+    `Registry verification OK:\n${packages
+      .map(
+        (releasePackage) =>
+          `- ${releasePackage.name}@${releasePackage.version}`,
+      )
+      .join("\n")}`,
+  );
 }
 
 const isDirectExecution =

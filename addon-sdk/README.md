@@ -15,7 +15,7 @@ settings, and authenticated transport; the package is not a general Clockify ent
 
 Install the public package from npm:
 
-```bash
+```bash quick-start=install
 npm install @apet97/clockify-addon-sdk
 ```
 

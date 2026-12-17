@@ -34,6 +34,7 @@ Run commands from the repository root unless noted otherwise.
 | `npm run docs:agents`                                            | Regenerate the build-clockify-addon skill, its recipes and copies, and the examples. `verify:docs` fails when they are stale.          |
 | `npm run verify:generated`                                       | Check schema provenance and compare fresh temporary generation with committed output.                                                  |
 | `npm run verify:scaffolds`                                       | Exercise four templates and, with the built client and testkit checkout, the five spec targets including PostgreSQL and D1.            |
+| `npm run verify:quick-start`                                     | Run each marked quick start and the consumer checks with packed packages from a local registry.                                        |
 | `npm run ci:verify`                                              | Run the full local/CI gate, including docs, coverage, package, scaffold, and audit checks.                                             |
 | `npm run verify:schema-live`                                     | Manually compare vendored schemas with Clockify's live schema endpoint; this is intentionally outside the root CI gate.                |
 | `npm run release:preflight`                                      | Confirm proposed workspace versions are absent from npm immediately before an authorized publish.                                      |
