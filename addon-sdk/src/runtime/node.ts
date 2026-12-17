@@ -6,6 +6,7 @@ import { AddonDefinitionError, type CompiledAddon, type AddonInstance } from "..
 import { errorReporter } from "../define/context";
 import { JobAdmissionTimeoutError } from "../jobs/lifecycle";
 import { DEFAULT_JOB_SHUTDOWN_WAIT_MS } from "../jobs/options";
+import { SCHEDULE_TICK_MS } from "../define/schedules";
 import { Addon, reportAddonError } from "../shared/addon";
 import type { AddonRequest } from "../shared/request";
 import { createPostgresDatabase, type PgPoolLike } from "../stores/postgres";
@@ -27,6 +28,8 @@ export interface ServeOptions extends RuntimeOptions {
   readonly databasePath?: string;
   readonly databaseUrl?: string;
   readonly pool?: PgPoolLike;
+  /** Start due scheduled jobs on a timer, or only when the application calls addon.runSchedules(). Default: timer. */
+  readonly schedule?: "timer" | "manual";
 }
 
 export interface RunningAddon {
@@ -98,12 +101,14 @@ export async function serve(
   const server = createNodeHttpAddonServer(router, { maxBodyBytes: options.maxBodyBytes, onError });
   let owned: SqlDatabase | undefined;
   let closing: Promise<void> | undefined;
+  let ticker: ReturnType<typeof setInterval> | undefined;
   function signal() {
     void close().catch((error) =>
       reportAddonError(onError, error, { source: "node-http-adapter" }),
     );
   }
   async function drain() {
+    clearInterval(ticker);
     process.off("SIGINT", signal);
     process.off("SIGTERM", signal);
     const waitMs = instance
@@ -150,7 +155,25 @@ export async function serve(
       process.once("SIGINT", signal);
       process.once("SIGTERM", signal);
     }
-    return { server, port, url, addon: instance, close };
+    const app = instance;
+    if ((options.schedule ?? "timer") === "timer" && app.schedules.length) {
+      let pending: Promise<void> | undefined;
+      const tick = () => {
+        pending ??= app
+          .runSchedules()
+          .then(
+            () => undefined,
+            (error: unknown) => reportAddonError(onError, error, { source: "node-http-adapter" }),
+          )
+          .finally(() => {
+            pending = undefined;
+          });
+      };
+      ticker = setInterval(tick, SCHEDULE_TICK_MS);
+      ticker.unref();
+      tick();
+    }
+    return { server, port, url, addon: app, close };
   } catch (error) {
     await close();
     throw error;

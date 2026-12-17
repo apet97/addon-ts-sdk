@@ -151,10 +151,12 @@ function fixture(runtime, store, events) {
       jobs: {
         backfill: {
           concurrency: "one-per-workspace",
+          every: "hour",
           uses: ["workspaces.get"],
         },
         custom: {
           concurrency: "one-per-job",
+          every: "day",
           initial: "idle",
           open: ["running"],
           moves: { idle: ["running"], running: ["idle"] },

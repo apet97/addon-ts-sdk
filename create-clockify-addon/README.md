@@ -135,6 +135,13 @@ named job and returns `{ status: "started", subjectId }` or the refusal.
 Declare the operations on the job. The signed test checks that the job
 starts and, on Node SQL stores, that it succeeds.
 
+Set `every` to `hour` or `day` to start a job once per period for each active
+installation, with the installation's token. A scheduled run uses the job name
+as its subject ID and is skipped while the previous run is still running. Node
+checks for due jobs every five minutes. Workers use the cron trigger in the
+generated `wrangler.toml`. The signed test runs each scheduled job and checks
+that it succeeds.
+
 Set `icon` to an SVG file in the project. The add-on serves it at `iconPath`,
 by default `/icon.svg`. Each component without its own `iconPath` uses the
 add-on icon. Serve other `iconPath` values from your host.

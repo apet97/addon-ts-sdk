@@ -31,7 +31,7 @@ export function configuration(
   addon: CompiledAddon,
   options: RuntimeOptions,
   env: Bindings,
-  requestUrl: string,
+  requestUrl?: string,
 ) {
   const publicBaseUrl =
     options.publicOrigin ??

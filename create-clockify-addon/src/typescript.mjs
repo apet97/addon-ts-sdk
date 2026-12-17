@@ -246,7 +246,8 @@ export function sources(plan) {
     "operations.ts": `export const metadata = ${literal(metadata)} as const;
       export const operations = ${literal(operations)} as const;`,
     "fixtures.ts": `export const webhookExamples: readonly {event:string; path:string; payload:object; once:boolean}[] = ${literal(examples)};
-      export const routes: readonly {path:string; method:"GET"|"POST"; admin:boolean; start?:{job:string; succeeded:string}}[] = ${literal(routes)};`,
+      export const routes: readonly {path:string; method:"GET"|"POST"; admin:boolean; start?:{job:string; succeeded:string}}[] = ${literal(routes)};
+      export const schedules: readonly string[] = ${literal(plan.schedules)};`,
     "handlers.ts": handlers(handled, managed, handled.length < slots.length),
     "pages.ts": pagesSource(plan),
     ...(handled.length && { "context.ts": contexts(handled, managed) }),

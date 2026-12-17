@@ -124,11 +124,12 @@ function jobOptions(id, job, { defineJobStates, STANDARD_JOB_STATES: preset }) {
   const {
     uses,
     concurrency,
+    every,
     kind,
     oneOpenPerWorkspace: limit,
     ...custom
   } = job;
-  const options = { id, uses, concurrency, kind };
+  const options = { id, uses, concurrency, every, kind };
   if (!custom.moves && (!kind || kind === "run")) return options;
   const fail = (reason) => refuse("E_JOB_STATES", "jobs." + id, reason);
   const slot = limit && typeof limit === "object" && "job" in limit;
@@ -472,6 +473,7 @@ export function compileSpec(input, { directory = ".", operations } = {}) {
     metadata,
     bindings,
     slots,
+    schedules: Object.keys(spec.jobs ?? {}).filter((id) => spec.jobs[id].every),
     deliveries,
     ...(paged && { actions }),
     ...(icon && { icon }),

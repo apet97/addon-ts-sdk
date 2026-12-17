@@ -4,6 +4,7 @@ import { AddonDefinitionError } from "./common";
 import type { JobDefinition } from "./jobs";
 import type { Uses } from "./policy";
 import type { Values } from "./settings";
+import { checkSchedule } from "./schedules";
 
 type Declaration = JobDefinition<Uses, Values>;
 export interface Machine {
@@ -68,6 +69,7 @@ export function jobMachines(jobs: Readonly<Record<string, Declaration>> = {}): M
     const kinds = Object.keys(source.kinds);
     const kind = spec.kind ?? kinds[0];
     if (!kinds.includes(kind)) throw new AddonDefinitionError(`Unknown job kind ${kind}.`);
+    checkSchedule({ name, spec, kind, kinds, source });
     const limit = source.oneOpenPerWorkspace;
     const table = validateStates(name, {
       ...source,

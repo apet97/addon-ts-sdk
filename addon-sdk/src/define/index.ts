@@ -36,6 +36,7 @@ export {
   type WebhookContext,
 } from "./handlers";
 export type { AddonInstance } from "./instance";
+export type { JobPeriod, ScheduleOutcome } from "./schedules";
 export { type AddonJobContext, type AddonJobs, type StartOptions } from "./jobs";
 export type { Uses, UnverifiedOperation } from "./policy";
 export {

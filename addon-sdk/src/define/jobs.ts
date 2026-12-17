@@ -20,6 +20,7 @@ import { AddonDefinitionError } from "./common";
 import { storedKind, type Machine } from "./job-machines";
 import type { HandlerContext } from "./handlers";
 import type { OperationList, Uses } from "./policy";
+import type { JobPeriod } from "./schedules";
 import type { Values } from "./settings";
 
 export type AddonJobContext<U extends Uses = never, S = Values> = JobContext<JobStateTableSpec> &
@@ -32,6 +33,8 @@ export type AddonJobContext<U extends Uses = never, S = Values> = JobContext<Job
 interface JobHandler<U extends Uses, S, Id extends string = string> extends OperationList<U> {
   readonly id?: Id;
   readonly kind?: string;
+  /** Start the job once per period for each active installation. See AddonInstance.runSchedules. */
+  readonly every?: JobPeriod;
   run(ctx: AddonJobContext<U, S>): unknown;
 }
 

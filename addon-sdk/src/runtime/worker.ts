@@ -37,8 +37,8 @@ export function worker(compiled: CompiledAddon, options: WorkerOptions = {}) {
   const cache = new WeakMap<object, Map<string, Promise<AddonInstance>>>();
   const memory = {};
 
-  function start(request: Request, env: Bindings) {
-    const config = configuration(compiled, options, env, request.url);
+  function start(requestUrl: string | undefined, env: Bindings) {
+    const config = configuration(compiled, options, env, requestUrl);
     const injected = options.db ?? options.stores?.db;
     const binding = injected || store === "memory" ? undefined : env[d1Binding];
     if (binding !== undefined && !isD1(binding))
@@ -77,11 +77,20 @@ export function worker(compiled: CompiledAddon, options: WorkerOptions = {}) {
   return {
     async fetch(request: Request, env: object = {}, ctx?: WorkerContext): Promise<Response> {
       try {
-        const instance = await start(request, env as Bindings);
+        const instance = await start(request.url, env as Bindings);
         return await instance.fetchHandler(request, ctx && ((task) => ctx.waitUntil(task)));
       } catch (error) {
         reportAddonError(onError, error, { source: "fetch-adapter" });
         return new Response(null, { status: 503 });
+      }
+    },
+    /** Start due scheduled jobs from a cron trigger. The add-on origin comes from PUBLIC_BASE_URL. */
+    async scheduled(_event: unknown, env: object = {}, ctx?: WorkerContext): Promise<void> {
+      try {
+        const instance = await start(undefined, env as Bindings);
+        await instance.runSchedules({ waitUntil: ctx && ((task) => ctx.waitUntil(task)) });
+      } catch (error) {
+        reportAddonError(onError, error, { source: "fetch-adapter" });
       }
     },
   };

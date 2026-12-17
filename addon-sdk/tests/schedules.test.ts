@@ -1,0 +1,261 @@
+import { emulateAddon } from "@apet97/clockify115-testkit/addon";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
+import { defineAddon, job, type CompiledAddon, type RuntimeEnv } from "../src/define";
+import { JOB_PERIOD_MS, SCHEDULE_TICK_MS, type ScheduleOutcome } from "../src/define/schedules";
+import { serve } from "../src/runtime/node";
+import { worker } from "../src/runtime/worker";
+import { DatabaseSync } from "node:sqlite";
+import {
+  createD1Database,
+  type D1DatabaseLike,
+  type D1PreparedStatementLike,
+} from "../src/stores/d1";
+import type { SqlRow, SqlValue } from "../src/stores/sql";
+import { createSqliteDatabase } from "../src/stores/sqlite";
+
+const base = { key: "weekly-summary", name: "Weekly summary", baseUrl: "https://summary.example" };
+const parentOrigin = "https://app.clockify.me";
+const env = { CLOCKIFY_PARENT_ORIGIN: parentOrigin, PUBLIC_BASE_URL: base.baseUrl };
+const start = Date.parse("2026-12-16T12:00:00Z");
+
+function sqlite() {
+  const db = createSqliteDatabase(":memory:");
+  onTestFinished(() => db.close());
+  return db;
+}
+
+function d1(): D1DatabaseLike {
+  const db = new DatabaseSync(":memory:");
+  onTestFinished(() => db.close());
+  const statement = (query: string, params: SqlValue[] = []): D1PreparedStatementLike => ({
+    bind: (...next) => statement(query, next),
+    all: async () => ({ results: db.prepare(query).all(...params) as SqlRow[] }),
+  });
+  return {
+    prepare: (query) => statement(query),
+    async batch(statements) {
+      db.exec("BEGIN");
+      try {
+        const results = [];
+        for (const item of statements) results.push(await item.all());
+        db.exec("COMMIT");
+        return results;
+      } catch (error) {
+        db.exec("ROLLBACK");
+        throw error;
+      }
+    },
+  };
+}
+
+function summaryAddon(run: () => unknown = () => "done", store: "sqlite" | "d1" = "sqlite") {
+  const reads: string[] = [];
+  const addon = defineAddon({
+    ...base,
+    store,
+    jobs: {
+      report: job({
+        every: "hour",
+        concurrency: "one-per-job",
+        uses: ["workspaces.get"],
+        async run(ctx) {
+          reads.push((await ctx.clockify.workspaces.get()).id);
+          return run();
+        },
+      }),
+      manual: job({ run: () => "manual" }),
+    },
+  });
+  return { addon, reads };
+}
+
+async function installed(addon: CompiledAddon, options: RuntimeEnv = {}) {
+  const { manifest } = await addon.compile();
+  const emulator = emulateAddon({ manifest, handler: (request) => addon.fetchHandler(request) });
+  const app = await addon.ready({
+    parentOrigin,
+    publicKey: emulator.publicKeyPem,
+    fetch: emulator.fetch,
+    db: sqlite(),
+    ...options,
+  });
+  onTestFinished(async () => {
+    await app.shutdown();
+    await emulator.close();
+  });
+  expect((await emulator.sendLifecycle("INSTALLED")).status).toBe(204);
+  return { app, emulator };
+}
+
+function summary(outcomes: readonly ScheduleOutcome[]) {
+  return outcomes.map((outcome) => [
+    outcome.job,
+    outcome.status,
+    outcome.status === "started" ? "" : outcome.reason,
+  ]);
+}
+
+async function settle(outcomes: readonly ScheduleOutcome[]) {
+  return Promise.all(
+    outcomes.flatMap((outcome) => (outcome.status === "started" ? [outcome.completion] : [])),
+  );
+}
+
+describe("scheduled jobs", () => {
+  it("refuses a period, a missing run method and a state table that cannot start again", () => {
+    const run = () => undefined;
+    const define = (spec: object) => () =>
+      defineAddon({ ...base, store: "sqlite", jobs: { report: spec as never } }).compile({
+        operations: [],
+      });
+    expect(define({ every: "week", run })).toThrow("Job report: use hour or day for every.");
+    expect(
+      define({
+        every: "day",
+        run,
+        states: {
+          states: ["open", "busy", "done", "bad", "stopped"],
+          initial: "open",
+          open: ["open", "busy"],
+          moves: {
+            open: ["busy"],
+            busy: ["done", "bad", "stopped"],
+            done: [],
+            bad: [],
+            stopped: [],
+          },
+          kinds: {
+            once: {
+              from: ["open"],
+              running: "busy",
+              succeeded: "done",
+              failed: "bad",
+              interrupted: "stopped",
+            },
+          },
+        },
+      }),
+    ).toThrow(
+      "Job report: kind once must also start from done, bad, stopped to run on a schedule.",
+    );
+    expect(define({ every: "hour", states: undefined })).toThrow(
+      "Missing run method for job report.",
+    );
+  });
+
+  it("starts a due job once per period for each active installation, with the installation token", async () => {
+    const { addon, reads } = summaryAddon();
+    const { app, emulator } = await installed(addon);
+    expect(app.schedules).toEqual([{ job: "report", every: "hour" }]);
+    const first = await app.runSchedules({ now: start });
+    expect(summary(first)).toEqual([["report", "started", ""]]);
+    expect(first[0]).toMatchObject({
+      workspaceId: emulator.workspaceId,
+      addonId: emulator.addonId,
+    });
+    expect(await settle(first)).toMatchObject([{ status: "succeeded", result: "done" }]);
+    expect(reads).toEqual([emulator.workspaceId]);
+    const jobs = app.jobs.forInstallation(
+      { workspaceId: emulator.workspaceId, addonId: emulator.addonId },
+      () => Promise.reject(new Error("A status read needs no client.")),
+    );
+    const { updatedAt } = (await jobs.status("report"))!;
+    expect(summary(await app.runSchedules({ now: updatedAt + JOB_PERIOD_MS.hour - 1 }))).toEqual([
+      ["report", "skipped", "not-due"],
+    ]);
+    const again = await app.runSchedules({ now: updatedAt + JOB_PERIOD_MS.hour });
+    expect(summary(again)).toEqual([["report", "started", ""]]);
+    await settle(again);
+    expect(reads).toHaveLength(2);
+  });
+
+  it("skips a running job and inactive or removed installations", async () => {
+    let release!: () => void;
+    const blocked = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const { addon } = summaryAddon(() => blocked);
+    let clock = start;
+    const { app, emulator } = await installed(addon, {
+      now: () => clock,
+      jobOptions: { leaseMs: 2 * JOB_PERIOD_MS.day },
+    });
+    const first = await app.runSchedules();
+    expect(summary(first)).toEqual([["report", "started", ""]]);
+    clock += JOB_PERIOD_MS.day;
+    expect(summary(await app.runSchedules())).toEqual([["report", "skipped", "running"]]);
+    release();
+    await settle(first);
+    clock += JOB_PERIOD_MS.day;
+    expect((await emulator.sendLifecycle("STATUS_CHANGED", { status: "INACTIVE" })).status).toBe(
+      204,
+    );
+    expect(await app.runSchedules()).toEqual([]);
+    expect((await emulator.sendLifecycle("STATUS_CHANGED", { status: "ACTIVE" })).status).toBe(204);
+    const resumed = await app.runSchedules();
+    expect(summary(resumed)).toEqual([["report", "started", ""]]);
+    await settle(resumed);
+    expect((await emulator.sendLifecycle("DELETED")).status).toBe(204);
+    clock += JOB_PERIOD_MS.day;
+    expect(await app.runSchedules()).toEqual([]);
+  });
+
+  it("runs on the Node timer unless the application selects manual scheduling", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
+    const local = { ...env, PORT: "0", DATABASE_PATH: ":memory:", ALLOW_EPHEMERAL_STORAGE: "true" };
+    for (const schedule of ["timer", "manual"] as const) {
+      const { addon, reads } = summaryAddon();
+      const { manifest } = await addon.compile();
+      let url = "";
+      const emulator = emulateAddon({
+        manifest,
+        handler: (request) => fetch(url + new URL(request.url).pathname, request),
+      });
+      const running = await serve(addon, {
+        env: local,
+        publicKey: emulator.publicKeyPem,
+        fetch: emulator.fetch,
+        schedule,
+      });
+      url = running.url;
+      onTestFinished(async () => {
+        await running.close();
+        await emulator.close();
+      });
+      expect((await emulator.sendLifecycle("INSTALLED")).status).toBe(204);
+      const spy = vi.spyOn(running.addon, "runSchedules");
+      await vi.advanceTimersByTimeAsync(SCHEDULE_TICK_MS);
+      expect(spy).toHaveBeenCalledTimes(schedule === "timer" ? 1 : 0);
+      if (schedule === "timer") {
+        await settle(await spy.mock.results[0]!.value);
+        expect(reads).toEqual([emulator.workspaceId]);
+      }
+      await running.close();
+      await vi.advanceTimersByTimeAsync(SCHEDULE_TICK_MS);
+      expect(spy).toHaveBeenCalledTimes(schedule === "timer" ? 1 : 0);
+    }
+  });
+
+  it("runs from a Worker cron trigger and keeps each started job alive with waitUntil", async () => {
+    const { addon, reads } = summaryAddon(undefined, "d1");
+    const db = createD1Database(d1());
+    const { manifest } = await addon.compile();
+    const emulator = emulateAddon({ manifest, handler: (request) => app.fetch(request, env) });
+    onTestFinished(() => emulator.close());
+    const app = worker(addon, { db, publicKey: emulator.publicKeyPem, fetch: emulator.fetch });
+    expect((await emulator.sendLifecycle("INSTALLED")).status).toBe(204);
+    const tasks: Promise<unknown>[] = [];
+    await app.scheduled({}, env, { waitUntil: (task) => tasks.push(task) });
+    expect(await Promise.all(tasks)).toMatchObject([{ status: "succeeded", result: "done" }]);
+    expect(reads).toEqual([emulator.workspaceId]);
+    const onError = vi.fn();
+    await worker(addon, { db, onError }).scheduled(
+      {},
+      { CLOCKIFY_PARENT_ORIGIN: "https://developer.clockify.me" },
+    );
+    expect(onError).toHaveBeenCalledOnce();
+  });
+});

@@ -9661,6 +9661,7 @@ export type { RuntimeEnv } from "./context.js";
 export type { AddonDefinition, ComponentAsset, DeletedContext, LifecycleContext, Store, } from "./definition.js";
 export { component, webhook, action, view, hostedSettings, handlersFor, job, type ComponentContext, type HandlerContext, type HandlerResult, type WebhookContext, } from "./handlers.js";
 export type { AddonInstance } from "./instance.js";
+export type { JobPeriod, ScheduleOutcome } from "./schedules.js";
 export { type AddonJobContext, type AddonJobs, type StartOptions } from "./jobs.js";
 export type { Uses, UnverifiedOperation } from "./policy.js";
 export { managedSettings, checkbox, dropdown, dropdownMultiple, text, number, link, userDropdown, userDropdownMultiple, tab, group, header, type ManagedSettings, type SettingsValues, } from "./settings.js";
@@ -9846,6 +9847,10 @@ export declare function services(definition: Definition, plan: AddonPlan, stores
         acceptedSettings?: Values;
         writeFence?: () => Promise<void>;
     }) => Promise<HandlerContext<Uses>>;
+    installationJobs: (identity: {
+        readonly workspaceId: string;
+        readonly addonId: string;
+    }, waitUntil?: WaitUntil) => import("./jobs.js").AddonJobs;
     verification: {
         parser: ClockifySignatureParser;
         expectedAddonId: string | undefined;
@@ -10146,17 +10151,66 @@ import { type RuntimeEnv, type Services, type WaitUntil } from "./context.js";
 import type { Definition } from "./definition.js";
 import { type JobService } from "./jobs.js";
 import { type AddonStores } from "./storage.js";
+import { type JobPeriod, type ScheduleOutcome } from "./schedules.js";
 export declare class AddonInstance extends ClockifyAddon<AddonPlan["manifest"]> {
     readonly manifest: AddonPlan["manifest"];
     readonly stores: AddonStores;
     readonly jobs: JobService;
+    /** Jobs that start once per period for each active installation. */
+    readonly schedules: readonly {
+        readonly job: string;
+        readonly every: JobPeriod;
+    }[];
     private readonly adapter;
+    private readonly scheduler;
     constructor(runtime: Services, jobs: JobService);
     /** Attach the continuation to this request only. A cached Worker can handle concurrent requests. */
     readonly fetchHandler: (request: Request, waitUntil?: WaitUntil) => Promise<Response>;
+    /** Start each due scheduled job. The Node runtime calls this on a timer and a Worker from its cron trigger. */
+    runSchedules(options?: {
+        readonly now?: number;
+        readonly waitUntil?: WaitUntil;
+    }): Promise<ScheduleOutcome[]>;
     shutdown(): Promise<void>;
 }
 export declare function instantiate(definition: Definition, env: RuntimeEnv): Promise<AddonInstance>;
+```
+
+### define/schedules.d.ts
+
+```ts
+import type { JobCompletion, JobRefusal } from "../jobs/runner.js";
+import { type SqlDatabase } from "../stores/sql.js";
+import type { Machine } from "./job-machines.js";
+import type { AddonJobs } from "./jobs.js";
+/** How often a scheduled job starts for each active installation. */
+export type JobPeriod = "hour" | "day";
+/** The length of each job period. */
+export declare const JOB_PERIOD_MS: Readonly<Record<JobPeriod, number>>;
+/** How often the Node runtime checks for due scheduled jobs. A Worker uses its cron trigger. */
+export declare const SCHEDULE_TICK_MS = 300000;
+type Identity = {
+    readonly workspaceId: string;
+    readonly addonId: string;
+};
+/** The result of one scheduled job for one installation. */
+export type ScheduleOutcome = Identity & {
+    readonly job: string;
+} & ({
+    readonly status: "started";
+    readonly completion: Promise<JobCompletion<unknown>>;
+} | {
+    readonly status: "skipped";
+    readonly reason: "not-due" | "running";
+} | {
+    readonly status: "refused";
+    readonly reason: JobRefusal["reason"];
+});
+/** A scheduled job runs again after it ends, so its start kind must leave each final state. */
+export declare function checkSchedule(machine: Omit<Machine, "table">): void;
+/** Start each due scheduled job once. A scheduled run uses the job name as its subject ID. */
+export declare function runSchedules(db: SqlDatabase | undefined, machines: readonly Machine[], jobsFor: (identity: Identity) => AddonJobs, now: number): Promise<ScheduleOutcome[]>;
+export {};
 ```
 
 ### define/jobs.d.ts
@@ -10168,6 +10222,7 @@ import { type SqlDatabase } from "../stores/sql.js";
 import { type Machine } from "./job-machines.js";
 import type { HandlerContext } from "./handlers.js";
 import type { OperationList, Uses } from "./policy.js";
+import type { JobPeriod } from "./schedules.js";
 import type { Values } from "./settings.js";
 export type AddonJobContext<U extends Uses = never, S = Values> = JobContext<JobStateTableSpec> & Pick<HandlerContext<U, S>, "addonId" | "workspaceId" | "settings" | "clockify" | "jobs"> & {
     readonly subjectId: string;
@@ -10177,6 +10232,8 @@ export type AddonJobContext<U extends Uses = never, S = Values> = JobContext<Job
 interface JobHandler<U extends Uses, S, Id extends string = string> extends OperationList<U> {
     readonly id?: Id;
     readonly kind?: string;
+    /** Start the job once per period for each active installation. See AddonInstance.runSchedules. */
+    readonly every?: JobPeriod;
     run(ctx: AddonJobContext<U, S>): unknown;
 }
 type LimitedStates<L> = Omit<JobStateTableSpec, "oneOpenPerWorkspace"> & {
@@ -10510,6 +10567,8 @@ export interface ServeOptions extends RuntimeOptions {
     readonly databasePath?: string;
     readonly databaseUrl?: string;
     readonly pool?: PgPoolLike;
+    /** Start due scheduled jobs on a timer, or only when the application calls addon.runSchedules(). Default: timer. */
+    readonly schedule?: "timer" | "manual";
 }
 export interface RunningAddon {
     readonly server: Server;
@@ -10538,6 +10597,8 @@ export interface WorkerContext {
 /** A single isolate can serve different bindings and origins. Failed startup must remain retryable. */
 export declare function worker(compiled: CompiledAddon, options?: WorkerOptions): {
     fetch(request: Request, env?: object, ctx?: WorkerContext): Promise<Response>;
+    /** Start due scheduled jobs from a cron trigger. The add-on origin comes from PUBLIC_BASE_URL. */
+    scheduled(_event: unknown, env?: object, ctx?: WorkerContext): Promise<void>;
 };
 ```
 
@@ -10676,7 +10737,7 @@ export interface RuntimeOptions extends RuntimeEnv {
 export type Bindings = Readonly<Record<string, unknown>>;
 export declare function variable(env: Bindings, name: string): string | undefined;
 export declare function enabled(env: Bindings, name: string): boolean;
-export declare function configuration(addon: CompiledAddon, options: RuntimeOptions, env: Bindings, requestUrl: string): {
+export declare function configuration(addon: CompiledAddon, options: RuntimeOptions, env: Bindings, requestUrl?: string): {
     publicOrigin: string;
     parentOrigin: string;
     developer: boolean;

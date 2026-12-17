@@ -42,20 +42,27 @@ function node(postgres, memory) {
       const server = await serve(addon, {
         env:{}, port:0, publicOrigin:manifest.baseUrl, parentOrigin, publicKey:clock.publicKeyPem, fetch:clock.fetch,
         ${postgres ? "db," : memory ? "" : 'databasePath:":memory:",allowEphemeralStorage:true,'}
-        ${memory ? "" : "codec:tokenCodec(secret),"}
+        ${memory ? "" : 'codec:tokenCodec(secret),schedule:"manual",'}
       });
       ${postgres ? "cleanup.defer" : "t.after"}(()=>server.close());
       function dispatch(request:Request): Promise<Response> {return fetch(server.url+request.url.slice(manifest.baseUrl.length),request);}
       ${observe}`,
     constants: memory ? "" : "const jobPolls = 500; const pollMs = 10;",
     finished: !memory,
+    scheduled: memory
+      ? ""
+      : `const started = await server.addon.runSchedules();
+      assert.deepEqual(started.map(({job,status})=>[job,status]),schedules.map(job=>[job,"started"]));
+      for (const outcome of started)
+        if (outcome.status==="started") assert.equal((await outcome.completion).status,"succeeded",outcome.job);`,
   };
 }
 
 function worker(d1) {
   return {
     imports: `import {build} from "esbuild";
-      import {Miniflare, convertV4MiniflareOptions, Response as WorkerResponse} from "miniflare";`,
+      import {Miniflare, convertV4MiniflareOptions, Response as WorkerResponse} from "miniflare";
+      ${d1 ? 'import {setTimeout as delay} from "node:timers/promises";' : ""}`,
     setup: `const bundle = await build({
       bundle:true, format:"esm", write:false, target:"es2022",external:["cloudflare:workers"],
       stdin: { resolveDir:process.cwd(), contents:[
@@ -69,7 +76,7 @@ function worker(d1) {
     const runtime = new Miniflare(convertV4MiniflareOptions({
       modules:true,script:bundle.outputFiles[0].text,compatibilityDate:"${WRANGLER_COMPATIBILITY_DATE}",
       bindings:{PUBLIC_BASE_URL:manifest.baseUrl,CLOCKIFY_PARENT_ORIGIN:parentOrigin,PUBLIC_KEY:clock.publicKeyPem,${d1 ? "ADDON_KEY:secret" : ""}},
-      ${d1 ? 'd1Databases:["DB"],' : ""}
+      ${d1 ? 'd1Databases:["DB"],unsafeTriggerHandlers:true,' : ""}
       async outboundService(request) {
         const response=await clock.fetch(request.url,{
           method:request.method, headers:Object.fromEntries(request.headers),
@@ -90,8 +97,22 @@ function worker(d1) {
         status:response.status,headers:Object.fromEntries(response.headers)
       });
     };`,
-    constants: "",
+    constants: d1 ? "const jobPolls = 500; const pollMs = 10;" : "",
     finished: false,
+    scheduled: d1
+      ? `assert.equal((await runtime.dispatchFetch("http://localhost/cdn-cgi/local/scheduled")).status,200);
+      const db = await runtime.getD1Database("DB");
+      for (const job of schedules) {
+        const subject = JSON.stringify([clock.workspaceId,clock.addonId,job]);
+        let status: string | undefined;
+        for (let poll=0; poll<jobPolls && (status===undefined || status==="running"); poll++) {
+          await delay(pollMs);
+          const receipt = await db.prepare("SELECT status FROM clockify_job_receipts WHERE subject_id = ?").bind(subject).first<{status:string}>();
+          status = receipt?.status;
+        }
+        assert.equal(status,"succeeded",job);
+      }`
+      : "",
   };
 }
 
@@ -105,7 +126,7 @@ export function e2e({ runtime, store }) {
     import {test} from "node:test";
     import {validateClockifyManifest} from "@apet97/clockify-addon-sdk";
     import {emulateAddon} from "@apet97/clockify115-testkit/addon";
-    import {routes, webhookExamples} from "../src/generated/fixtures.js";
+    import {routes, ${memory ? "" : "schedules, "}webhookExamples} from "../src/generated/fixtures.js";
     import {assets} from "../src/generated/pages.js";
     import expected from "../manifest.json" with {type:"json"};
     ${local.imports}
@@ -153,6 +174,7 @@ export function e2e({ runtime, store }) {
         }
         if (admin) assert.equal((await clock.sendFromComponent(path,{method,role:"member"})).status,403,path);
       }
+      ${local.scheduled}
       for (const {type} of manifest.lifecycle ?? []) {
         if (type==="STATUS_CHANGED") assert.ok((await clock.sendLifecycle(type,{status:"ACTIVE"})).ok,type);
         if (type==="SETTINGS_UPDATED") assert.ok((await clock.sendLifecycle(type,{settings:[]})).ok,type);

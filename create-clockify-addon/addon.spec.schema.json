@@ -417,6 +417,7 @@
         "concurrency": {
           "enum": ["parallel", "one-per-workspace", "one-per-job"]
         },
+        "every": { "enum": ["hour", "day"] },
         "kind": { "$ref": "#/definitions/name" },
         "uses": { "$ref": "#/definitions/names" },
         "states": {

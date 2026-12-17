@@ -118,6 +118,8 @@ Edit addon.spec.json. Run npm run regenerate. Implement the new files in src/han
 
 Pages return HTML. Spread page(id) from src/generated/pages.js into defineComponent for the title and one button per page action. An action with start runs generated code and has no handler file. Serve iconPath files from your host.
 
+A job with every starts once per hour or day for each active installation${runtime === "worker" ? " from the cron trigger in wrangler.toml" : ""}.
+
 Run npm install if package.json changed, then npm run verify. Use npm run dev to repeat the signed offline test on changes. No Clockify account is needed. For a new operation, add it to the handler's uses list. Omit scopes to derive the exact list. Use reconcile for entity changes. The once mode treats identical payloads as one business event.
 
 For npm start set PUBLIC_BASE_URL and CLOCKIFY_PARENT_ORIGIN in ${runtime === "node" ? ".env" : ".dev.vars"} or the host environment. Use exact HTTPS origins. Add DEVELOPER_MODE=true for the parent origin https://developer.clockify.me. ${config[store]} ${store === "memory" ? "" : "Keep ADDON_KEY stable in the host secret store. Use 32 random bytes encoded as base64."}
@@ -207,6 +209,9 @@ ${
 binding = "DB"
 database_name = "${name}"
 database_id = "00000000-0000-0000-0000-000000000000"
+
+[triggers]
+crons = ["*/5 * * * *"]
 `
     : ""
 }`,

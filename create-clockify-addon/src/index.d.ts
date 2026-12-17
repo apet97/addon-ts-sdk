@@ -171,6 +171,8 @@ type Table = {
 
 type SpecJob = Hook & {
   readonly concurrency?: "parallel" | "one-per-job" | "one-per-workspace";
+  /** Start the job once per period for each active installation. */
+  readonly every?: "hour" | "day";
   readonly kind?: string;
 } & (Table | Without<keyof Table>);
 

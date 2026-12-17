@@ -978,6 +978,40 @@ describe("spec project ownership", () => {
     await checkGeneratedAddon({ directory });
   });
 
+  it("passes job periods to the SDK, lists them as fixtures and refuses a job that cannot run again", async () => {
+    const { directory, at } = await fixture();
+    const spec = {
+      ...project,
+      jobs: { ...project.jobs, digest: { ...custom, every: "day" }, backfill: { every: "hour" } },
+    } as const;
+    await generateFromSpec({ directory, spec });
+    expect(await readFile(at("src/generated/addon.ts"), "utf8")).toMatch(
+      /backfill: handlers\.job\(\{\s*id: "backfill",\s*every: "hour",/,
+    );
+    expect(await readFile(at("src/generated/fixtures.ts"), "utf8")).toContain(
+      'export const schedules: readonly string[] = ["backfill", "digest"];',
+    );
+    expect(() =>
+      compileSpec({ ...baseSpec, jobs: { digest: { ...custom, every: "week" } } }),
+    ).toThrow("E_SPEC_SCHEMA $.jobs.digest.every — Expected one of hour, day.");
+    const once = {
+      ...custom,
+      moves: { idle: ["running"], running: ["done"], done: [] },
+      kinds: {
+        sync: {
+          from: ["idle"],
+          running: "running",
+          succeeded: "done",
+          failed: "done",
+          interrupted: "done",
+        },
+      },
+    };
+    expect(() => compileSpec({ ...baseSpec, jobs: { digest: { ...once, every: "day" } } })).toThrow(
+      "Job digest: kind sync must also start from done to run on a schedule.",
+    );
+  });
+
   it("names missing bootstrap files, unexpected folders and case-only renames", async () => {
     const { directory, at } = await fixture();
     await generateFromSpec({ directory, spec: project });

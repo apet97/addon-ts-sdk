@@ -119,21 +119,7 @@ export function services(
     return values;
   }
 
-  async function context(
-    request: ContextRequest,
-    claims: ClockifyLifecycleMatchedClaims,
-    handler: OperationList,
-    {
-      viewer,
-      acceptedSettings,
-      writeFence: handlerFence,
-    }: {
-      viewer?: string;
-      acceptedSettings?: Values;
-      writeFence?: () => Promise<void>;
-    } = {},
-  ): Promise<HandlerContext<Uses>> {
-    const { workspaceId, addonId } = claims;
+  function binding(workspaceId: string, addonId: string, viewer?: string) {
     async function client(
       spec: OperationList,
       componentToken?: string,
@@ -157,13 +143,46 @@ export function services(
       });
       return bridge.workspace;
     }
-    async function bind(spec: OperationList, writeFence?: () => Promise<void>, saved?: Values) {
+    return async function bind(
+      spec: OperationList,
+      writeFence?: () => Promise<void>,
+      saved?: Values,
+    ) {
       const [clockify, values] = await Promise.all([
         client(spec, writeFence ? undefined : viewer, writeFence),
         saved ?? settings(workspaceId, addonId),
       ]);
       return { clockify, settings: values };
-    }
+    };
+  }
+
+  function installationJobs(
+    identity: { readonly workspaceId: string; readonly addonId: string },
+    waitUntil?: WaitUntil,
+  ) {
+    return jobs.forInstallation(
+      identity,
+      binding(identity.workspaceId, identity.addonId),
+      waitUntil,
+    );
+  }
+
+  async function context(
+    request: ContextRequest,
+    claims: ClockifyLifecycleMatchedClaims,
+    handler: OperationList,
+    {
+      viewer,
+      acceptedSettings,
+      writeFence: handlerFence,
+    }: {
+      viewer?: string;
+      acceptedSettings?: Values;
+      writeFence?: () => Promise<void>;
+    } = {},
+  ): Promise<HandlerContext<Uses>> {
+    const { workspaceId, addonId } = claims;
+    const bind = binding(workspaceId, addonId, viewer);
     return {
       workspaceId,
       addonId,
@@ -182,6 +201,7 @@ export function services(
     env,
     stores,
     context,
+    installationJobs,
     verification,
     verifyOrigins,
     publicOrigin,

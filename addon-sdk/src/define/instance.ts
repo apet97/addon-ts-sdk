@@ -19,12 +19,16 @@ import { startRunners, type JobService } from "./jobs";
 import { registerLifecycle, type Router } from "./lifecycle";
 import { migrateApplication, openStores, type AddonStores } from "./storage";
 import { registerWebhooks } from "./webhooks";
+import { runSchedules, type JobPeriod, type ScheduleOutcome } from "./schedules";
 
 export class AddonInstance extends ClockifyAddon<AddonPlan["manifest"]> {
   declare readonly manifest: AddonPlan["manifest"];
   readonly stores: AddonStores;
   readonly jobs: JobService;
+  /** Jobs that start once per period for each active installation. */
+  readonly schedules: readonly { readonly job: string; readonly every: JobPeriod }[];
   private readonly adapter: Parameters<typeof handleFetchRequest>[2];
+  private readonly scheduler: (now?: number, waitUntil?: WaitUntil) => Promise<ScheduleOutcome[]>;
 
   constructor(runtime: Services, jobs: JobService) {
     const { plan, stores, onError, env } = runtime;
@@ -32,6 +36,16 @@ export class AddonInstance extends ClockifyAddon<AddonPlan["manifest"]> {
     this.stores = stores;
     this.jobs = jobs;
     this.adapter = { maxBodyBytes: env.maxBodyBytes, onError };
+    this.schedules = plan.machines.flatMap(({ name, spec }) =>
+      spec.every ? [{ job: name, every: spec.every }] : [],
+    );
+    this.scheduler = (now = (env.now ?? Date.now)(), waitUntil) =>
+      runSchedules(
+        stores.db,
+        plan.machines,
+        (identity) => runtime.installationJobs(identity, waitUntil),
+        now,
+      );
     this.use(createClockifyRequestIdMiddleware({ trustIncoming: env.trustIncomingRequestId }));
     this.use(async (request, next) => {
       if (!jobs.accepting) return { status: 503 };
@@ -63,6 +77,13 @@ export class AddonInstance extends ClockifyAddon<AddonPlan["manifest"]> {
     scoped.handle = (req) => this.handle(Object.assign(req, { [continuation]: waitUntil }));
     return handleFetchRequest(scoped, request, this.adapter);
   };
+
+  /** Start each due scheduled job. The Node runtime calls this on a timer and a Worker from its cron trigger. */
+  runSchedules(
+    options: { readonly now?: number; readonly waitUntil?: WaitUntil } = {},
+  ): Promise<ScheduleOutcome[]> {
+    return this.scheduler(options.now, options.waitUntil);
+  }
 
   shutdown(): Promise<void> {
     return this.jobs.shutdown();
