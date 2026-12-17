@@ -173,12 +173,13 @@ function listing(manifest) {
   );
 }
 
-function run(command, args, cwd, timeout) {
+function run(command, args, cwd, timeout, signal) {
   return new Promise((done) => {
     const started = Date.now();
     const child = spawn(command, args, {
       cwd,
       timeout,
+      signal,
       env: { ...process.env, NO_COLOR: "1" },
       stdio: ["ignore", "pipe", "pipe"],
     });
@@ -186,9 +187,10 @@ function run(command, args, cwd, timeout) {
     let stderr = "";
     child.stdout.on("data", (chunk) => (stdout += chunk));
     child.stderr.on("data", (chunk) => (stderr += chunk));
-    child.on("error", (error) =>
-      done({ status: "did not start", stdout, stderr: error.message }),
-    );
+    child.on("error", (error) => {
+      if (child.pid === undefined)
+        done({ status: "did not start", stdout, stderr: error.message });
+    });
     child.on("close", (code, signal) =>
       done({
         status:
@@ -256,7 +258,7 @@ async function stopped({ status, stderr }, directory) {
   return `The add-on process ${status} before the runtime checks finished. Run npm install, then npm run verify. ${shown.length ? `Its stderr: ${shown.join(" ")}` : "It wrote nothing to stderr."}`;
 }
 
-async function runtime(directory, store) {
+async function runtime(directory, store, signal) {
   const reason = await blocked(directory, store);
   if (reason) return [{ id: "runtime", status: "fail", message: reason }];
   const scratch = await mkdtemp(join(tmpdir(), "clockify-ready-"));
@@ -268,6 +270,7 @@ async function runtime(directory, store) {
       ["--import", "tsx", "-e", bootstrap, probe, output],
       directory,
       probeTimeoutMs,
+      signal,
     );
     const checks = await readFile(output, "utf8").catch(() => undefined);
     if (checks) return JSON.parse(checks);
@@ -291,12 +294,13 @@ function parsed(text) {
   }
 }
 
-async function audit(directory) {
+async function audit(directory, signal) {
   const { stdout } = await run(
     "npm",
     ["audit", "--omit=dev", "--json"],
     directory,
     auditTimeoutMs,
+    signal,
   );
   const counts = parsed(stdout)?.metadata?.vulnerabilities;
   if (!counts)
@@ -369,8 +373,10 @@ export async function checkAddonReadiness(options = {}) {
     listing(JSON.parse(manifest)),
   );
   if (checks[0].status === "pass")
-    checks.push(...(await runtime(directory, target.store)));
-  if (options.audit !== false) checks.push(await audit(directory));
+    checks.push(...(await runtime(directory, target.store, options.signal)));
+  if (options.audit !== false)
+    checks.push(await audit(directory, options.signal));
+  options.signal?.throwIfAborted();
   return {
     directory,
     ready: checks.every((check) => check.status !== "fail"),

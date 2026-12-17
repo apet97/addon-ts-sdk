@@ -1,6 +1,11 @@
 import { readFile, writeFile } from "node:fs/promises";
-import { expect, it } from "vitest";
-import { project, ready, readinessTimeoutMs } from "./readiness-projects";
+import pg from "pg";
+import { expect, it, onTestFinished, vi } from "vitest";
+import { checkAddonReadiness } from "../../create-clockify-addon/src/index.mjs";
+import { generated, project, ready, readinessTimeoutMs } from "./readiness-projects";
+
+const pollMs = 20;
+const postgres = process.env.CLOCKIFY_TEST_POSTGRES_URL;
 
 it(
   "runs a Node add-on on the built SDK in the emulator and passes every runtime check",
@@ -62,6 +67,43 @@ it(
       status: "fail",
       message: `The add-on process exited with code 3 ${intro} Missing ADDON_KEY.`,
     });
+  },
+  readinessTimeoutMs,
+);
+
+it.runIf(postgres)(
+  "stops the runtime checks when the signal aborts and drops the schema they made",
+  async () => {
+    const pool = new pg.Pool({ connectionString: postgres });
+    onTestFinished(() => pool.end());
+    const schemas = async () =>
+      (
+        await pool.query<{ name: string }>(
+          "SELECT schema_name AS name FROM information_schema.schemata WHERE schema_name LIKE 'ready\\_%'",
+        )
+      ).rows.map(({ name }) => name);
+    const before = await schemas();
+    const { directory } = await generated({ ...project, store: "postgres" });
+    const controller = new AbortController();
+    const outcome = checkAddonReadiness({
+      directory,
+      audit: false,
+      signal: controller.signal,
+    }).then(
+      () => undefined,
+      (error: Error) => error,
+    );
+    let made: string | undefined;
+    await vi.waitFor(
+      async () => {
+        made = (await schemas()).find((name) => !before.includes(name));
+        expect(made).toBeDefined();
+      },
+      { timeout: readinessTimeoutMs, interval: pollMs },
+    );
+    controller.abort();
+    expect(await outcome).toMatchObject({ name: "AbortError" });
+    expect(await schemas()).not.toContain(made);
   },
   readinessTimeoutMs,
 );

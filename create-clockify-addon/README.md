@@ -232,6 +232,11 @@ that a tool can read. The checks are:
 - `dependencies`: `npm audit` finds no high or critical vulnerability in
   production dependencies. Without network access this check is a warning.
 
+`checkAddonReadiness` takes a `signal`. When it aborts, the add-on process
+drops its PostgreSQL schema and stops, and the call rejects with the abort
+reason. The process also drops the schema when it receives `SIGINT`, `SIGTERM`
+or `SIGHUP`.
+
 The Developer Portal also asks for descriptions, a privacy policy, screenshots
 and pricing. Enter them yourself. The checker never contacts the Marketplace.
 

@@ -8,6 +8,8 @@ const minHstsSeconds = 31_536_000;
 const keyBytes = 32;
 const refused = new Set([401, 403]);
 const jwt = /eyJ[\w-]{10,}\.[\w-]{10,}\.[\w-]{10,}/g;
+/** Signals after which a local add-on process closes its store before it ends. */
+export const stopSignals = ["SIGINT", "SIGTERM", "SIGHUP"];
 
 /** Collect console and stdout/stderr output, keeping the last max lines, until restore is called. */
 export function capture(max = Infinity) {
@@ -116,6 +118,12 @@ export async function main(load, output) {
     );
     return;
   }
+  for (const signal of stopSignals)
+    process.once(signal, () =>
+      Promise.resolve()
+        .then(() => storage.close?.())
+        .finally(() => process.kill(process.pid, signal)),
+    );
   const [{ emulateAddon }, { addon }, fixtures] = await Promise.all([
     load("@apet97/clockify115-testkit/addon"),
     import(file("src/generated/addon.ts")),

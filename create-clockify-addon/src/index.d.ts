@@ -321,6 +321,8 @@ export interface ReadinessOptions {
   readonly directory?: string;
   /** Run npm audit on production dependencies. Defaults to true. */
   readonly audit?: boolean;
+  /** Stop the checks and their processes. The call then rejects with the abort reason. */
+  readonly signal?: AbortSignal;
 }
 
 export interface ReadinessCheck {
