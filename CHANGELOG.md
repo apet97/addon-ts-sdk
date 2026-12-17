@@ -30,6 +30,8 @@ All notable changes to this SDK are recorded here.
 - The first generation from a spec with `icon` copies the icon from beside the spec.
 - The spec quick start in the creator README installs both peers with `npx -p`.
 - A signed link reads the clock at each check. Fake timers now expire a link without the `now` option.
+- The page script leaves read-only fields out of the form body. `parseForm` keeps their declared values, so a
+  copyable link no longer goes into a request body.
 
 ## 1.4.0 - 2026-11-30
 

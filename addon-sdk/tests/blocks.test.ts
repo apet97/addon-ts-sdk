@@ -130,6 +130,9 @@ class FakeElement {
   get id() {
     return this.attributes.get("id");
   }
+  get name() {
+    return this.attributes.get("name") ?? "";
+  }
   get type() {
     return this.attributes.get("type") ?? "";
   }
@@ -271,7 +274,7 @@ class FakePage {
 }
 
 class FakeFormData {
-  readonly entries: [string, string][];
+  entries: [string, string][];
   constructor(form: FakeElement) {
     this.entries = form
       .querySelectorAll("input, select, textarea")
@@ -285,6 +288,9 @@ class FakeFormData {
         node.getAttribute("name")!,
         node.tagName === "TEXTAREA" ? node.value.replace(/\r\n|\r|\n/g, "\r\n") : node.value,
       ]);
+  }
+  delete(name: string) {
+    this.entries = this.entries.filter(([key]) => key !== name);
   }
   [Symbol.iterator]() {
     return this.entries[Symbol.iterator]();
@@ -735,7 +741,6 @@ describe("UI block requests", () => {
       note: [""],
       hours: ["many"],
       decision: ["Approve"],
-      share: [base + "/share"],
     });
     expect([output.textContent, output.dataset.outcome]).toEqual([
       "Correct the marked fields and try again.",

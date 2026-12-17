@@ -376,7 +376,9 @@ function enhance(scope) {
       if (form.hasAttribute("aria-busy")) return;
       form.setAttribute("aria-busy", "true");
       const body = Object.create(null);
-      for (const [name, value] of new FormData(form)) (body[name] ??= []).push(value);
+      const data = new FormData(form);
+      for (const field of form.querySelectorAll("[readonly]")) data.delete(field.name);
+      for (const [name, value] of data) (body[name] ??= []).push(value);
       mark(form, (await post(form.getAttribute("action"), body, status)) ?? {});
       form.removeAttribute("aria-busy");
     });
