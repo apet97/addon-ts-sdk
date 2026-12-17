@@ -43,6 +43,8 @@ function studioLine(event) {
       return `The add-on did not start:\n${event.message}`;
     case "stopped":
       return `The add-on process stopped: ${event.message}`;
+    case "unwatched":
+      return `The Studio stopped watching for changes: ${event.message} Restart it to pick up changes.`;
     case "readiness": {
       const failed = event.report.checks.filter(
         ({ status }) => status === "fail",

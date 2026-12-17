@@ -347,6 +347,7 @@ export type StudioEvent =
   | { readonly type: "restarting"; readonly file: string }
   | { readonly type: "failed"; readonly message: string }
   | { readonly type: "stopped"; readonly message: string }
+  | { readonly type: "unwatched"; readonly message: string }
   | { readonly type: "readiness"; readonly report: ReadinessReport };
 
 export interface StudioOptions {
@@ -354,7 +355,7 @@ export interface StudioOptions {
   readonly directory?: string;
   /** Loopback port. Defaults to 4747. Zero picks a free port. */
   readonly port?: number;
-  /** Called after each restart, failure and readiness report. */
+  /** Called after each restart, failure, readiness report and watch error. */
   readonly onEvent?: (event: StudioEvent) => void;
 }
 

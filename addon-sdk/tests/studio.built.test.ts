@@ -1,5 +1,7 @@
-import { writeFile } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { readFile, writeFile } from "node:fs/promises";
 import { request } from "node:http";
+import pg from "pg";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { startAddonStudio } from "../../create-clockify-addon/src/index.mjs";
 import { generated, project, readinessTimeoutMs } from "./readiness-projects";
@@ -8,6 +10,11 @@ const fakeToken =
   "eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJzdHVkaW8tdGVzdC10b2tlbiJ9.c2lnbmF0dXJlLXZhbHVlLWZvci10ZXN0";
 const restartMs = 60_000;
 const pollMs = 200;
+const requestMs = 5_000;
+const quietHandler = `import type { WebhookHandler } from "../generated/handlers.js";\n\nconst handler: WebhookHandler<"webhooks.count"> = () => undefined;\nexport default handler;\n`;
+const stuckHandler = "await new Promise(() => undefined);\nexport default () => undefined;\n";
+const hangingHandler = `import { writeFileSync } from "node:fs";\nimport type { WebhookHandler } from "../generated/handlers.js";\n\nconst handler: WebhookHandler<"webhooks.count"> = async ({ payload }) => {\n  if (payload.description !== "hang") return;\n  writeFileSync("hanging", "");\n  await new Promise(() => undefined);\n};\nexport default handler;\n`;
+const postgres = process.env.CLOCKIFY_TEST_POSTGRES_URL;
 
 function statusFor(origin: string, host: string) {
   return new Promise<number | undefined>((done, fail) =>
@@ -33,7 +40,20 @@ describe("add-on studio", () => {
       });
       onTestFinished(() => studio.close());
       const origin = new URL(studio.url).origin;
-      const state = async () => (await fetch(`${origin}/__studio/state`)).json();
+      const state = async () =>
+        (
+          await fetch(`${origin}/__studio/state`, { signal: AbortSignal.timeout(requestMs) })
+        ).json();
+      const stuck = async () => {
+        const restarting = events.filter(({ type }) => type === "restarting").length;
+        await writeFile(at("src/handlers/webhooks.count.ts"), stuckHandler);
+        await vi.waitFor(
+          () =>
+            expect(events.filter(({ type }) => type === "restarting")).toHaveLength(restarting + 1),
+          { timeout: restartMs, interval: pollMs },
+        );
+        await expect(state()).rejects.toThrow();
+      };
       const act = async (body: object, from = origin) => {
         const response = await fetch(`${origin}/__studio/action`, {
           method: "POST",
@@ -198,8 +218,60 @@ describe("add-on studio", () => {
       expect(events).toContainEqual(expect.objectContaining({ type: "failed" }));
       expect((await fetch(`${origin}/manifest`)).status).toBe(503);
 
+      await stuck();
+      await writeFile(at("src/handlers/webhooks.count.ts"), quietHandler);
+      await settled((current) => {
+        expect(current.failure).toBeUndefined();
+        expect(current.session).toEqual({ role: "owner", plan: "TRIAL" });
+      });
+
+      const recovered = (await state()).boot;
+      await writeFile(at(".gitignore"), `${await readFile(at(".gitignore"), "utf8")}studio\n`);
+      await settled((current) => expect(current.boot).not.toBe(recovered));
+      expect(events).toContainEqual({ type: "restarting", file: ".gitignore" });
+
+      await stuck();
       await studio.close();
       await expect(fetch(`${origin}/__studio/state`)).rejects.toThrow();
+    },
+    readinessTimeoutMs,
+  );
+
+  it.runIf(postgres)(
+    "drops its PostgreSQL schemas when it closes while a webhook handler hangs",
+    async () => {
+      const pool = new pg.Pool({ connectionString: postgres });
+      onTestFinished(() => pool.end());
+      const schemas = async () =>
+        (
+          await pool.query<{ name: string }>(
+            "SELECT schema_name AS name FROM information_schema.schemata WHERE schema_name LIKE 'ready\\_%'",
+          )
+        ).rows.map(({ name }) => name);
+      const before = await schemas();
+      const { directory, at } = await generated({ ...project, store: "postgres" });
+      await writeFile(at("src/handlers/webhooks.count.ts"), hangingHandler);
+      const studio = await startAddonStudio({ directory, port: 0 });
+      onTestFinished(() => studio.close());
+      const origin = new URL(studio.url).origin;
+      const { webhooks } = await (await fetch(`${origin}/__studio/state`)).json();
+      const [example] = webhooks;
+      void fetch(`${origin}/__studio/action`, {
+        method: "POST",
+        headers: { origin, "content-type": "application/json" },
+        body: JSON.stringify({
+          kind: "webhook",
+          event: example.event,
+          path: example.path,
+          payload: { ...example.payload, description: "hang" },
+        }),
+      }).catch(() => undefined);
+      await vi.waitFor(() => expect(existsSync(at("hanging"))).toBe(true), {
+        timeout: restartMs,
+        interval: pollMs,
+      });
+      await studio.close();
+      expect(await schemas()).toEqual(before);
     },
     readinessTimeoutMs,
   );

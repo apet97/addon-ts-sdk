@@ -268,13 +268,16 @@ from other sites. The page:
 - shows the readiness checks, without `npm audit`.
 
 The Studio restarts the add-on and reruns the checks after each change in
-`src/`, `addon.spec.json`, `manifest.json` or `package.json`. Its store is
+`src/`, `addon.spec.json`, `manifest.json`, `package.json`, `wrangler.toml` or
+`.gitignore`. A change stops the checks still running for the previous version,
+and an add-on that does not start within 60 seconds is stopped. Its store is
 temporary, so each restart begins with a new installation. A PostgreSQL project
 needs `CLOCKIFY_TEST_POSTGRES_URL` and gets a schema that the Studio drops when
-it stops. A D1 project needs Node 22.19 or later.
+it stops, after waiting at most 3 seconds for a running action and 3 seconds
+for running jobs. A D1 project needs Node 22.19 or later.
 
 Tools can start it from code. `onEvent` receives each restart, start failure,
-unexpected stop and readiness report:
+unexpected stop, readiness report and watch error:
 
 ```ts
 import { startAddonStudio } from "create-clockify-addon";

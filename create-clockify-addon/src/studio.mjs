@@ -6,11 +6,14 @@ import { blocked, checkAddonReadiness, excerpt } from "./ready.mjs";
 
 const defaultPort = 4747;
 const settleMs = 300;
+const startTimeoutMs = 60_000;
 const stopTimeoutMs = 10_000;
 const projectFiles = new Set([
   "addon.spec.json",
   "manifest.json",
   "package.json",
+  "wrangler.toml",
+  ".gitignore",
 ]);
 const bootstrap =
   "const [entry, port] = process.argv.slice(1); import(entry).then(({ main }) => main((name) => import(name), port));";
@@ -43,21 +46,32 @@ export async function startAddonStudio(options = {}) {
   if (reason) throw new Error(reason);
   let port = options.port ?? defaultPort;
   let child;
-  let checks = 0;
+  let checking;
+  let checked = Promise.resolve();
   let timer;
+  let changes = 0;
   let closed = false;
   let restarts = Promise.resolve();
   const retired = new WeakSet();
 
   async function verify(current) {
-    const run = ++checks;
-    const report = await checkAddonReadiness({ directory, audit: false }).catch(
-      (error) => ({
+    checking?.abort();
+    const run = (checking = new AbortController());
+    const previous = checked;
+    checked = (async () => {
+      await previous;
+      if (run.signal.aborted) return;
+      return checkAddonReadiness({
+        directory,
+        audit: false,
+        signal: run.signal,
+      }).catch((error) => ({
         ready: false,
         checks: [{ id: "readiness", status: "fail", message: error.message }],
-      }),
-    );
-    if (run !== checks || current !== child || !current.connected) return;
+      }));
+    })();
+    const report = await checked;
+    if (run.signal.aborted || current !== child || !current.connected) return;
     current.send({ type: "readiness", report });
     onEvent({ type: "readiness", report });
   }
@@ -76,29 +90,40 @@ export async function startAddonStudio(options = {}) {
       );
       let stderr = "";
       let serving = false;
+      let stalled = false;
+      const starting = setTimeout(() => {
+        stalled = true;
+        stop(current);
+      }, startTimeoutMs);
       child = current;
       current.stderr.on("data", (chunk) => (stderr += chunk));
       current.on("message", (message) => {
         if (message?.type === "verify") verify(current);
         if (message?.type !== "listening") return;
+        clearTimeout(starting);
         serving = true;
-        port = Number(new URL(message.origin).port);
+        port = message.port;
         if (message.failure)
           onEvent({ type: "failed", message: message.failure });
         done(message.origin);
         verify(current);
       });
-      current.once("exit", async (code, signal) => {
+      const ended = async (status) => {
+        clearTimeout(starting);
         const detail = (await excerpt(stderr, directory)).join("\n");
-        if (!serving)
+        if (retired.has(current)) done(undefined);
+        else if (!serving)
           fail(
             new Error(
-              `The Studio stopped before it served (${code ?? signal}).\n${detail}`,
+              `The Studio stopped before it served (${stalled ? `no answer in ${startTimeoutMs / 1000} seconds` : status}).\n${detail}`,
             ),
           );
-        else if (!retired.has(current))
-          onEvent({ type: "stopped", message: `${code ?? signal}\n${detail}` });
+        else onEvent({ type: "stopped", message: `${status}\n${detail}` });
+      };
+      current.on("error", (error) => {
+        if (current.pid === undefined) ended(error.message);
       });
+      current.once("exit", (code, signal) => ended(code ?? signal));
     });
   }
 
@@ -107,10 +132,11 @@ export async function startAddonStudio(options = {}) {
     return stop(current);
   }
 
-  async function restart(file) {
-    if (closed) return;
+  async function restart(file, change) {
+    if (closed || change !== changes) return;
     onEvent({ type: "restarting", file });
     await retire(child);
+    if (closed || change !== changes) return;
     await launch().catch((error) =>
       onEvent({ type: "failed", message: error.message }),
     );
@@ -119,27 +145,42 @@ export async function startAddonStudio(options = {}) {
   function changed(file) {
     clearTimeout(timer);
     timer = setTimeout(() => {
-      restarts = restarts.then(() => restart(file));
+      const change = ++changes;
+      checking?.abort();
+      retire(child);
+      restarts = restarts.then(() => restart(file, change));
     }, settleMs);
   }
 
   const origin = await launch();
-  const watchers = [
-    watch(join(directory, "src"), { recursive: true }, (_, name) =>
-      changed(join("src", String(name))),
-    ),
-    watch(directory, (_, name) => {
-      if (projectFiles.has(String(name))) changed(String(name));
-    }),
-  ];
+  let watchers;
+  try {
+    watchers = [
+      watch(join(directory, "src"), { recursive: true }, (_, name) =>
+        changed(join("src", String(name))),
+      ),
+      watch(directory, (_, name) => {
+        if (projectFiles.has(String(name))) changed(String(name));
+      }),
+    ];
+  } catch (error) {
+    await retire(child);
+    throw error;
+  }
+  for (const watcher of watchers)
+    watcher.on("error", (error) =>
+      onEvent({ type: "unwatched", message: error.message }),
+    );
   return {
     url: origin + "/__studio",
     async close() {
       closed = true;
       clearTimeout(timer);
       for (const watcher of watchers) watcher.close();
-      await restarts;
+      checking?.abort();
       await retire(child);
+      await restarts;
+      await checked;
     },
   };
 }

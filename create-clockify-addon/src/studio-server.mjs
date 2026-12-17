@@ -3,9 +3,10 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
+import { setTimeout as delay } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
 import { inspect } from "node:util";
-import { capture, database } from "./probe.mjs";
+import { capture, database, stopSignals } from "./probe.mjs";
 import { uses } from "./ready.mjs";
 
 const studioPath = "/__studio";
@@ -16,6 +17,8 @@ const keptLines = 200;
 const keptEntries = 50;
 const shownErrorLines = 6;
 const periodAheadMs = 86_400_000;
+const drainMs = 3_000;
+const jobShutdownMs = 3_000;
 const jwt = /eyJ[\w-]{10,}\.[\w-]{10,}\.[\w-]{10,}/g;
 const secretField = /token|secret|password|authorization/i;
 const sameSite = new Set([undefined, "same-origin", "none"]);
@@ -115,7 +118,7 @@ export async function main(load, port) {
   await new Promise((done, fail) =>
     server.once("error", fail).listen(Number(port), "127.0.0.1", done),
   );
-  const origin = "http://127.0.0.1:" + server.address().port;
+  const origin = new URL("http://127.0.0.1:" + server.address().port).origin;
   const host = new URL(origin).host;
   const logs = capture(keptLines);
 
@@ -152,16 +155,46 @@ export async function main(load, port) {
     ).toString("base64");
     let app;
     let claim;
-    const emulator = emulateAddon({
-      manifest: { ...manifest, baseUrl: origin },
-      serviceOrigin: origin,
-      role,
-      plan,
-      handler: (request) =>
-        claim && new URL(request.url).searchParams.has("auth_token")
-          ? claim(request)
-          : app.fetchHandler(request),
-    });
+    let emulator;
+    async function close() {
+      try {
+        await app?.shutdown();
+      } finally {
+        try {
+          await emulator?.close();
+        } finally {
+          await storage.close?.();
+        }
+      }
+    }
+    try {
+      emulator = emulateAddon({
+        manifest: { ...manifest, baseUrl: origin },
+        serviceOrigin: origin,
+        role,
+        plan,
+        handler: (request) =>
+          claim && new URL(request.url).searchParams.has("auth_token")
+            ? claim(request)
+            : app.fetchHandler(request),
+      });
+      app = await addon.instantiate({
+        parentOrigin: origin,
+        developer: true,
+        localEmulatorOrigin: origin,
+        publicOrigin: origin,
+        publicKey: emulator.publicKeyPem,
+        fetch: emulator.fetch,
+        db: storage.db,
+        codec:
+          storage.db &&
+          (await import(file("src/generated/codec.ts"))).tokenCodec(secret),
+        jobOptions: { shutdownWaitMs: jobShutdownMs },
+      });
+    } catch (error) {
+      await close();
+      throw error;
+    }
     const caller = role.includes("+") ? { roles: role.split("+") } : { role };
     const capabilities = operations.map((operation) => {
       const { status, evidence, reason, requiredPlan } = canPerform(operation, {
@@ -177,24 +210,6 @@ export async function main(load, port) {
         reason: requiredPlan ? `needs ${requiredPlan}` : (reason ?? ""),
       };
     });
-    try {
-      app = await addon.instantiate({
-        parentOrigin: origin,
-        developer: true,
-        localEmulatorOrigin: origin,
-        publicOrigin: origin,
-        publicKey: emulator.publicKeyPem,
-        fetch: emulator.fetch,
-        db: storage.db,
-        codec:
-          storage.db &&
-          (await import(file("src/generated/codec.ts"))).tokenCodec(secret),
-      });
-    } catch (error) {
-      await emulator.close();
-      await storage.close?.();
-      throw error;
-    }
     return {
       role,
       plan,
@@ -218,11 +233,7 @@ export async function main(load, port) {
         if (!url) throw new Error(`The emulator did not open ${path}.`);
         return url;
       },
-      async close() {
-        await app.shutdown();
-        await emulator.close();
-        await storage.close?.();
-      },
+      close,
     };
   }
 
@@ -290,8 +301,9 @@ export async function main(load, port) {
     if (input?.kind === "session") {
       if (!roles.includes(input.role) || !plans.includes(input.plan))
         return reply({ message: "Choose a listed role and plan." }, 400);
-      await session?.close();
+      const previous = session;
       session = undefined;
+      await previous?.close();
       await start({ role: input.role, plan: input.plan });
       return note(
         `Session: ${input.role} on ${input.plan}`,
@@ -454,7 +466,7 @@ export async function main(load, port) {
     (stopping ??= (async () => {
       server.closeAllConnections();
       server.close();
-      await Promise.allSettled([queue]);
+      await Promise.race([Promise.allSettled([queue]), delay(drainMs)]);
       try {
         await session?.close();
       } finally {
@@ -462,12 +474,18 @@ export async function main(load, port) {
         process.exit(0);
       }
     })());
-  process.once("SIGTERM", stop).once("SIGINT", stop).once("disconnect", stop);
+  for (const signal of stopSignals) process.once(signal, stop);
+  process.once("disconnect", stop);
   process.on("message", (message) => {
     if (message?.type === "readiness")
       readiness = { status: "done", ...message.report };
   });
   await serial(() => start({ role: roles[0], plan: plans[0] }));
   opened.resolve();
-  process.send?.({ type: "listening", origin, failure });
+  process.send?.({
+    type: "listening",
+    origin,
+    port: server.address().port,
+    failure,
+  });
 }
