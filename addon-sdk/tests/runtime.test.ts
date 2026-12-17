@@ -607,10 +607,12 @@ describe("Node runtime", { timeout: 20000 }, () => {
     ).rejects.toThrow(/pool/);
     await expect(
       serve(defineAddon({ ...definition, store: "d1" }), { env, listener: false }),
-    ).rejects.toThrow(/Incompatible/);
-    expect(() => worker(defineAddon({ ...definition, store: "sqlite" }))).toThrow(/Incompatible/);
+    ).rejects.toThrow("The node runtime cannot use the d1 store. Use memory, sqlite, postgres.");
+    expect(() => worker(defineAddon({ ...definition, store: "sqlite" }))).toThrow(
+      "The worker runtime cannot use the sqlite store. Use memory, d1.",
+    );
     expect(() => worker(defineAddon({ ...definition, runtime: "node", store: "memory" }))).toThrow(
-      /Incompatible/,
+      "The add-on declares the node runtime but starts on worker. Start it from runtime/node, or change runtime in the definition.",
     );
     await expect(
       serve(defineAddon({ ...definition, store: "sqlite" }), {
@@ -618,6 +620,14 @@ describe("Node runtime", { timeout: 20000 }, () => {
         store: "memory",
         listener: false,
       }),
-    ).rejects.toThrow(/Incompatible/);
+    ).rejects.toThrow(
+      "The add-on declares the sqlite store, but the runtime options select memory. Remove one of them.",
+    );
+    await expect(
+      serve(defineAddon({ ...definition, store: "mysql" as never }), { env, listener: false }),
+    ).rejects.toThrow('Set store to "memory", "sqlite", "postgres" or "d1", not mysql.');
+    await expect(
+      serve(defineAddon({ ...definition, runtime: "deno" as never }), { env, listener: false }),
+    ).rejects.toThrow('Set runtime to "node" or "worker", not deno.');
   });
 });

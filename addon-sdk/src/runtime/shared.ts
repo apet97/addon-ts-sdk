@@ -67,11 +67,15 @@ export function configuredStore(
   const { definition } = addon;
   const store =
     options.store ?? definition.store ?? options.stores?.db.dialect ?? options.db?.dialect;
+  checkTarget(definition.runtime, definition.store);
+  if (definition.runtime && definition.runtime !== runtime)
+    throw new AddonDefinitionError(
+      `The add-on declares the ${definition.runtime} runtime but starts on ${runtime}. Start it from runtime/${definition.runtime}, or change runtime in the definition.`,
+    );
+  if (options.store && definition.store && definition.store !== options.store)
+    throw new AddonDefinitionError(
+      `The add-on declares the ${definition.store} store, but the runtime options select ${options.store}. Remove one of them.`,
+    );
   checkTarget(runtime, store);
-  if (
-    (definition.runtime && definition.runtime !== runtime) ||
-    (options.store && definition.store && definition.store !== options.store)
-  )
-    throw new AddonDefinitionError(`Incompatible ${runtime} runtime and store.`);
   return store;
 }

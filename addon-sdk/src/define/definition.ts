@@ -36,14 +36,23 @@ import type { ManagedSettings, SettingsValues, Values } from "./settings";
 
 export type Store = "memory" | SqlDialect;
 
+const targets = {
+  node: ["memory", "sqlite", "postgres"],
+  worker: ["memory", "d1"],
+} as const satisfies Record<string, readonly Store[]>;
+
 export function checkTarget(runtime?: unknown, store?: Store) {
-  if (
-    (runtime !== undefined && runtime !== "node" && runtime !== "worker") ||
-    (store !== undefined && !["memory", "sqlite", "postgres", "d1"].includes(store)) ||
-    (runtime === "node" && store === "d1") ||
-    (runtime === "worker" && (store === "sqlite" || store === "postgres"))
-  )
-    throw new AddonDefinitionError(`Incompatible ${runtime} runtime and store.`);
+  if (runtime !== undefined && runtime !== "node" && runtime !== "worker")
+    throw new AddonDefinitionError(`Set runtime to "node" or "worker", not ${String(runtime)}.`);
+  if (store !== undefined && !["memory", "sqlite", "postgres", "d1"].includes(store))
+    throw new AddonDefinitionError(
+      `Set store to "memory", "sqlite", "postgres" or "d1", not ${String(store)}.`,
+    );
+  const stores: readonly Store[] | undefined = runtime && targets[runtime];
+  if (stores && store && !stores.includes(store))
+    throw new AddonDefinitionError(
+      `The ${runtime} runtime cannot use the ${store} store. Use ${stores.join(", ")}.`,
+    );
 }
 
 export interface DeletedContext {
