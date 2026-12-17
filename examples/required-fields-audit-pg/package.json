@@ -6,7 +6,44 @@
     "runtime": "node",
     "store": "postgres",
     "once": true,
-    "name": "required-fields-audit"
+    "name": "required-fields-audit",
+    "generated": {
+      "engines": [
+        "node"
+      ],
+      "scripts": [
+        "dev",
+        "start",
+        "typecheck",
+        "spec:check",
+        "doctor",
+        "ready",
+        "studio",
+        "regenerate",
+        "lint",
+        "format:check",
+        "test",
+        "verify:fast",
+        "verify"
+      ],
+      "dependencies": [
+        "@apet97/clockify-addon-sdk",
+        "@apet97/clockify115-sdk",
+        "pg",
+        "@noble/hashes"
+      ],
+      "devDependencies": [
+        "create-clockify-addon",
+        "@apet97/clockify115-testkit",
+        "@types/node",
+        "eslint",
+        "prettier",
+        "tsx",
+        "typescript",
+        "typescript-eslint",
+        "@types/pg"
+      ]
+    }
   },
   "engines": {
     "node": ">=24.15.0"

@@ -887,6 +887,40 @@ describe("spec project ownership", () => {
     await checkGeneratedAddon({ directory });
   });
 
+  it("keeps generated keys out of package.json after the user removes them", async () => {
+    const { directory, at } = await fixture();
+    await generateFromSpec({ directory, spec: project });
+    const pkg = at("package.json");
+    const read = async () => JSON.parse(await readFile(pkg, "utf8"));
+    const client = "@apet97/clockify115-sdk";
+    const kit = "@apet97/clockify115-testkit";
+    const edited = await read();
+    edited.peerDependencies = {
+      [client]: edited.dependencies[client],
+      [kit]: edited.devDependencies[kit],
+    };
+    delete edited.dependencies[client];
+    delete edited.devDependencies[kit];
+    delete edited.scripts.studio;
+    const regenerated = async (record: unknown) => {
+      await writeFile(pkg, JSON.stringify({ ...edited, clockifyAddon: record }));
+      await generateFromSpec({ directory });
+      const result = await read();
+      expect(result.dependencies).not.toHaveProperty(client);
+      expect(result.devDependencies).not.toHaveProperty(kit);
+      expect(result.peerDependencies).toEqual(edited.peerDependencies);
+      return result;
+    };
+    expect((await regenerated(edited.clockifyAddon)).scripts).not.toHaveProperty("studio");
+    const { generated, ...unrecorded } = edited.clockifyAddon;
+    expect((await regenerated(unrecorded)).scripts).not.toHaveProperty("studio");
+    const scripts = generated.scripts.filter((name: string) => name !== "studio");
+    const added = await regenerated({ ...unrecorded, generated: { ...generated, scripts } });
+    expect(added.scripts.studio).toBe("create-clockify-addon --studio");
+    expect(added.clockifyAddon.generated).toEqual(generated);
+    await checkGeneratedAddon({ directory });
+  });
+
   it("refuses invalid inputs and foreign targets before changing any files", async () => {
     const { directory, at } = await fixture();
     const external = at("spec.json");

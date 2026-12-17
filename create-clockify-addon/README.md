@@ -31,7 +31,9 @@ them from source. Run `npm pack` for `create-clockify-addon`,
 `@apet97/clockify-addon-sdk`, `@apet97/clockify115-sdk` and
 `@apet97/clockify115-testkit`. Install the tarballs, generate, then run
 `npm install <tarball>` in the project for each package. Regeneration keeps
-dependency specs that you changed.
+dependency specs that you changed. It does not add back a generated dependency
+or script that you removed. `clockifyAddon.generated` in `package.json` records
+the keys that the last generation wrote.
 
 Save this as `addon.spec.json`.
 

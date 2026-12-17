@@ -56,11 +56,7 @@ const tsconfig = {
 };
 
 function packageJson({ name, worker, postgres, once, store }, options) {
-  return {
-    name,
-    private: true,
-    type: "module",
-    clockifyAddon: { runtime: worker ? "worker" : "node", store, once, name },
+  const fields = {
     ...(!worker && { engines: { node: ">=24.15.0" } }),
     scripts: {
       dev: "tsx --watch --test tests/addon.e2e.test.ts",
@@ -103,6 +99,25 @@ function packageJson({ name, worker, postgres, once, store }, options) {
         "@cloudflare/workers-types": "^5.20261210.1",
       }),
     },
+  };
+  const generated = Object.fromEntries(
+    Object.entries(fields).map(([field, values]) => [
+      field,
+      Object.keys(values),
+    ]),
+  );
+  return {
+    name,
+    private: true,
+    type: "module",
+    clockifyAddon: {
+      runtime: worker ? "worker" : "node",
+      store,
+      once,
+      name,
+      generated,
+    },
+    ...fields,
   };
 }
 

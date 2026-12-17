@@ -187,12 +187,21 @@ async function write(path, content, replace) {
 
 function marker(value) {
   if (value === undefined) return;
-  const { runtime, store, once, name, ...rest } = value ?? {};
+  const { runtime, store, once, name, generated, ...rest } = value ?? {};
   if (
     !Object.hasOwn(targets, runtime) ||
     !targets[runtime].includes(store) ||
     typeof once !== "boolean" ||
     typeof name !== "string" ||
+    (generated !== undefined &&
+      !(
+        typeof generated === "object" &&
+        generated !== null &&
+        Object.values(generated).every(
+          (keys) =>
+            Array.isArray(keys) && keys.every((key) => typeof key === "string"),
+        )
+      )) ||
     Object.keys(rest).length
   )
     refuse(
@@ -206,6 +215,7 @@ function marker(value) {
 function mergePackage(current, next, previous, forced) {
   const result = { ...current, clockifyAddon: next.clockifyAddon };
   if (current.name === previous.name) result.name = next.name;
+  const { generated } = current.clockifyAddon;
   for (const field of [
     "scripts",
     "dependencies",
@@ -213,13 +223,17 @@ function mergePackage(current, next, previous, forced) {
     "engines",
   ]) {
     const values = { ...current[field] };
+    const written = new Set(
+      generated ? generated[field] : Object.keys(previous[field] ?? {}),
+    );
     for (const [key, value] of Object.entries(previous[field] ?? {}))
       if (values[key] === value && !next[field]?.[key]) delete values[key];
     for (const [key, value] of Object.entries(next[field] ?? {}))
       if (
-        values[key] === undefined ||
-        values[key] === previous[field]?.[key] ||
-        forced.has(key)
+        forced.has(key) ||
+        (values[key] === undefined
+          ? !written.has(key)
+          : values[key] === previous[field]?.[key])
       )
         values[key] = value;
     if (Object.keys(values).length) result[field] = values;
