@@ -188,8 +188,6 @@ export async function main(load, port) {
         codec:
           storage.db &&
           (await import(file("src/generated/codec.ts"))).tokenCodec(secret),
-        onError: (error, context) =>
-          logs.add(`onError ${context.source}: ${inspect(error)}`),
       });
     } catch (error) {
       await emulator.close();

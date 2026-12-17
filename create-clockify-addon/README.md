@@ -245,7 +245,8 @@ page:
 - starts due scheduled jobs, or starts them as if a period had passed;
 - shows each page's answer, the Clockify API calls the add-on made and whether
   the emulator answered each from a recording, the stored installation and
-  settings, the activity and the add-on's logs, with tokens and keys masked;
+  settings, the activity and the add-on's logs, including the SDK's one-line
+  report of each failure, with tokens and keys masked;
 - lists each operation in a `uses` list with the SDK's evidence for the chosen
   role and plan. The emulator answers from recordings made on a trial
   workspace, so a recorded response keeps its trial plan;

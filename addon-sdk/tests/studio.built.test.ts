@@ -148,14 +148,17 @@ describe("add-on studio", () => {
       const { boot } = await state();
       await writeFile(
         at("src/handlers/webhooks.count.ts"),
-        `import type { WebhookHandler } from "../generated/handlers.js";\n\nconst handler: WebhookHandler<"webhooks.count"> = () => {\n  console.log("delivered with ${fakeToken}");\n};\nexport default handler;\n`,
+        `import type { WebhookHandler } from "../generated/handlers.js";\n\nconst handler: WebhookHandler<"webhooks.count"> = () => {\n  console.log("delivered with ${fakeToken}");\n  throw new Error("refused ${fakeToken}");\n};\nexport default handler;\n`,
       );
       await settled((current) => expect(current.boot).not.toBe(boot));
       expect(events).toContainEqual(expect.objectContaining({ type: "restarting" }));
       expect(events).not.toContainEqual(expect.objectContaining({ type: "stopped" }));
-      await act(delivery);
+      expect(await act(delivery)).toMatchObject({ body: { status: "500" } });
       const logged = await state();
       expect(logged.logs).toContain("delivered with [token]");
+      expect(logged.logs).toContainEqual(
+        expect.stringMatching(/^\[clockify-addon\] router POST \/webhooks\/new-time-entry: /),
+      );
       expect(JSON.stringify(logged)).not.toContain(fakeToken);
 
       const working = logged.boot;
