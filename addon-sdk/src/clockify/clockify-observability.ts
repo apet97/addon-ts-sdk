@@ -119,7 +119,7 @@ export function redactClockifyError(error: unknown): RedactedClockifyError {
     const provider =
       belowProvider ||
       status !== undefined ||
-      (typeof name === "string" && /Clockify|Harvest|AddonToken/.test(name)) ||
+      (typeof name === "string" && /Clockify|AddonToken/.test(name)) ||
       ["rawResponse", "body", "headers", "token", "claims"].some((key) =>
         Object.hasOwn(value, key),
       );
