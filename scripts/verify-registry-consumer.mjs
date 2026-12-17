@@ -1,14 +1,19 @@
 import { execFileSync, spawn } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import { once } from "node:events";
 import {
+  existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
+import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { packPeer } from "../create-clockify-addon/scripts/verify-spec-scaffolds.mjs";
@@ -28,12 +33,16 @@ const quickStartDocs = [
   "create-clockify-addon/README.md",
 ];
 const quickStartEnv = {
-  PORT: "0",
   PUBLIC_BASE_URL: "https://quick-start.example",
   CLOCKIFY_PARENT_ORIGIN: "https://app.clockify.me",
+  ALLOW_EPHEMERAL_STORAGE: "true",
+  ADDON_KEY: randomBytes(32).toString("base64"),
 };
 const COMMAND_TIMEOUT_MS = 900_000;
 const SERVER_START_TIMEOUT_MS = 180_000;
+const SERVER_STOP_TIMEOUT_MS = 10_000;
+const PROBE_TIMEOUT_MS = 10_000;
+const PROBE_INTERVAL_MS = 500;
 
 function run(command, args, options = {}) {
   return execFileSync(command, args, {
@@ -318,6 +327,39 @@ export function releaseLineReport({ name, version, published, changelog }) {
   return `${name} ${version} (${state}, line ${line}): ${breaking.length} breaking changes; ${earlier ? `npm has ${earlier} on line ${releaseLine(earlier)}` : "no earlier version on npm"}.`;
 }
 
+/** List how a served manifest differs from the public base URL and, for a spec project, from the key fields of its spec. */
+export function manifestMismatches(manifest, baseUrl, spec) {
+  const listed = (values) => [...values].sort().join(", ") || "none";
+  const fields = [["baseUrl is", manifest.baseUrl, baseUrl]];
+  if (spec)
+    fields.push(
+      ["key is", manifest.key, spec.key],
+      ["name is", manifest.name, spec.name],
+      [
+        "component types are",
+        listed((manifest.components ?? []).map(({ type }) => type)),
+        listed(Object.values(spec.components ?? {}).map(({ type }) => type)),
+      ],
+      [
+        "webhook events are",
+        listed(new Set((manifest.webhooks ?? []).map(({ event }) => event))),
+        listed(
+          new Set(
+            Object.values(spec.webhooks ?? {}).flatMap(({ events }) => events),
+          ),
+        ),
+      ],
+      [
+        "settings are",
+        manifest.settings === undefined ? "none" : "declared",
+        spec.settings ? "declared" : "none",
+      ],
+    );
+  return fields
+    .filter(([, actual, expected]) => actual !== expected)
+    .map(([label, actual, expected]) => `${label} ${actual}, not ${expected}.`);
+}
+
 function packedPackages(temp) {
   const output = run(
     "npm",
@@ -358,11 +400,11 @@ function checkInstalled(directory, packages, ranges) {
   }
 }
 
-function shell(command, cwd) {
+function shell(command, cwd, env = {}) {
   const child = spawn("sh", ["-c", command], {
     cwd,
     detached: true,
-    env: { ...process.env, ...quickStartEnv },
+    env: { ...process.env, ...quickStartEnv, ...env },
     stdio: ["ignore", "pipe", "pipe"],
   });
   const output = { stdout: "", stderr: "" };
@@ -383,7 +425,7 @@ async function runCommand(command, cwd) {
   return output.stdout;
 }
 
-async function startServer(command, cwd) {
+async function startStudio(command, cwd) {
   const server = shell(command, cwd);
   const deadline = Date.now() + SERVER_START_TIMEOUT_MS;
   while (Date.now() < deadline && server.child.exitCode === null) {
@@ -391,16 +433,98 @@ async function startServer(command, cwd) {
       server.output.stdout + server.output.stderr,
     )?.[0];
     if (url) return { ...server, url };
-    await new Promise((done) => setTimeout(done, 200));
+    await sleep(PROBE_INTERVAL_MS);
   }
-  process.kill(-server.child.pid);
+  await stop(server);
   throw new Error(`${command} printed no local URL in ${cwd}.`);
 }
 
-async function runQuickStart(name, steps, temp, packages, ranges) {
+async function stop({ child }) {
+  for (const signal of ["SIGTERM", "SIGKILL"]) {
+    if (child.exitCode !== null || child.signalCode !== null) return;
+    process.kill(-child.pid, signal);
+    await Promise.race([once(child, "exit"), sleep(SERVER_STOP_TIMEOUT_MS)]);
+  }
+}
+
+async function freePort() {
+  const server = createServer().listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const { port } = server.address();
+  server.close();
+  await once(server, "close");
+  return port;
+}
+
+const probe = (url) =>
+  fetch(url, { signal: AbortSignal.timeout(PROBE_TIMEOUT_MS) });
+
+async function startProject(project, servers, served) {
+  const port = await freePort();
+  const worker = existsSync(join(project, "wrangler.toml"));
+  if (worker)
+    writeFileSync(
+      join(project, ".dev.vars"),
+      Object.entries(quickStartEnv)
+        .map(([name, value]) => `${name}=${value}\n`)
+        .join(""),
+    );
+  const command = worker
+    ? `npm start -- --ip 127.0.0.1 --port ${port} --inspector-port ${await freePort()}`
+    : "npm start";
+  console.log(`$ ${command}`);
+  const url = `http://127.0.0.1:${port}`;
+  const server = {
+    ...shell(command, project, {
+      PORT: String(port),
+      WRANGLER_SEND_METRICS: "false",
+    }),
+    url,
+  };
+  servers.push(server);
+  const deadline = Date.now() + SERVER_START_TIMEOUT_MS;
+  let manifest;
+  while (!manifest) {
+    if (server.child.exitCode !== null || Date.now() >= deadline)
+      throw new Error(
+        `${command} served no ${url}/manifest within ${SERVER_START_TIMEOUT_MS} ms in ${project}.`,
+      );
+    manifest = await probe(`${url}/manifest`).then(
+      (response) => {
+        if (!response.ok)
+          throw new Error(
+            `${url}/manifest answered ${response.status} in ${project}.`,
+          );
+        return response.json();
+      },
+      () => sleep(PROBE_INTERVAL_MS),
+    );
+  }
+  const spec = join(project, "addon.spec.json");
+  const problems = manifestMismatches(
+    manifest,
+    quickStartEnv.PUBLIC_BASE_URL,
+    existsSync(spec) ? readJson(spec) : undefined,
+  );
+  if (problems.length)
+    throw new Error(`${url}/manifest in ${project}: ${problems.join(" ")}`);
+  const health = await probe(`${url}/healthz`);
+  if (
+    health.status !== 404 &&
+    !(health.ok && (await health.json()).status === "ok")
+  )
+    throw new Error(`${url}/healthz answered ${health.status} in ${project}.`);
+  served.push(
+    `${manifest.key} on ${worker ? "Wrangler" : "Node"}: /manifest${health.status === 404 ? "" : " and /healthz"}`,
+  );
+}
+
+async function runQuickStart(name, steps, temp, packages, report) {
   console.log(`\nQuick start: ${name}`);
-  let cwd = mkdtempSync(join(temp, "flow-"));
+  const root = mkdtempSync(join(temp, "flow-"));
+  let cwd = root;
   const servers = [];
+  const started = new Set();
   try {
     for (const step of steps) {
       if (step.file) {
@@ -416,26 +540,43 @@ async function runQuickStart(name, steps, temp, packages, ranges) {
       const command = port
         ? step.command.replaceAll("localhost:8080", `localhost:${port}`)
         : step.command;
-      console.log(`$ ${command}`);
       if (command === "npm start") {
-        servers.push(await startServer(command, cwd));
+        await startProject(cwd, servers, report.served);
+        started.add(cwd);
         continue;
       }
+      console.log(`$ ${command}`);
       if (command === "npm run studio") {
-        const studio = await startServer(`${command} -- --port 0`, cwd);
+        const studio = await startStudio(`${command} -- --port 0`, cwd);
         servers.push(studio);
-        const page = await fetch(studio.url);
+        const page = await probe(studio.url);
         if (!page.ok) throw new Error(`${studio.url} answered ${page.status}.`);
         continue;
       }
       const output = await runCommand(command, cwd);
       if (command.startsWith("curl ")) JSON.parse(output);
       if (command.startsWith("npm install"))
-        checkInstalled(cwd, packages, ranges);
+        checkInstalled(cwd, packages, report.ranges);
+    }
+    for (const entry of readdirSync(root, { withFileTypes: true })) {
+      const project = join(root, entry.name);
+      const manifest = join(project, "package.json");
+      if (
+        !entry.isDirectory() ||
+        started.has(project) ||
+        !existsSync(manifest) ||
+        !readJson(manifest).scripts?.start
+      )
+        continue;
+      if (!existsSync(join(project, "node_modules"))) {
+        console.log("$ npm install");
+        await runCommand("npm install", project);
+        checkInstalled(project, packages, report.ranges);
+      }
+      await startProject(project, servers, report.served);
     }
   } finally {
-    for (const { child } of servers)
-      if (child.exitCode === null) process.kill(-child.pid);
+    for (const server of servers) await stop(server);
   }
 }
 
@@ -471,9 +612,9 @@ async function verifyPacked() {
         readFileSync(join(repoRoot, name), "utf8"),
       ]),
     );
-    const ranges = new Set();
+    const report = { ranges: new Set(), served: [] };
     for (const [name, steps] of quickStartFlows(documents))
-      await runQuickStart(name, steps, temp, packages, ranges);
+      await runQuickStart(name, steps, temp, packages, report);
     const consumer = join(temp, "consumer");
     mkdirSync(consumer);
     verifyConsumer(readReleasePackages(repoRoot), consumer);
@@ -497,7 +638,8 @@ async function verifyPacked() {
             "utf8",
           ),
         }),
-        `The quick starts resolved these ranges to the packed versions: ${[...ranges].join(", ")}.`,
+        `The quick starts resolved these ranges to the packed versions: ${[...report.ranges].join(", ")}.`,
+        `The quick-start projects served ${report.served.join("; ")}.`,
         ...packages
           .filter(({ manifest }) => manifest.peerDependencies)
           .map(

@@ -100,11 +100,18 @@ consumer, audit, or live-schema checks.
     local registry serves each tarball as the latest version of its package, beside the versions
     on npm, so npm resolves every documented range as it will after publication. In a temporary
     folder, the gate runs each fenced block marked `quick-start=<flow>` in the README files, the
-    getting-started guide and the creator README, in document order. It sets `PORT=0`,
-    `PUBLIC_BASE_URL` and `CLOCKIFY_PARENT_ORIGIN`, follows `cd`, starts `npm start` and
-    `npm run studio -- --port 0`, sends `curl` to the printed port and requires JSON. After each
-    `npm install` it requires the packed version of each installed package. Then it runs the
-    `verify:registry` consumer checks against the same registry. It reports the release line of
+    getting-started guide and the creator README, in document order. It sets `PUBLIC_BASE_URL`,
+    `CLOCKIFY_PARENT_ORIGIN`, `ALLOW_EPHEMERAL_STORAGE=true` and a random `ADDON_KEY`, follows
+    `cd`, starts `npm run studio -- --port 0` and requires its page, sends `curl` to the port of the
+    started project and requires JSON. After each `npm install` it requires the packed version of
+    each installed package. It starts each project that a flow generates, after `npm install` when
+    the flow does not install it: a Node project with `npm start` and `PORT` set to a free port, a
+    Worker project with `npm start -- --ip 127.0.0.1 --port <port>` (`wrangler dev`) and a
+    `.dev.vars` file. Within `SERVER_START_TIMEOUT_MS` the project must serve `GET /manifest` on
+    127.0.0.1. Its `baseUrl` must be `PUBLIC_BASE_URL`. For a spec project, the key, name,
+    component types, webhook events and settings must match `addon.spec.json`. When the project
+    has `/healthz`, it must answer `{"status":"ok"}`. Then the gate stops the project. Then it runs
+    the `verify:registry` consumer checks against the same registry. It reports the release line of
     `@apet97/clockify115-sdk` and fails when a breaking change in its changelog stays on the
     line of an earlier npm version: under 1.0.0 a breaking change needs a new minor version. The
     `curl $PUBLIC_BASE_URL/manifest` step needs a public HTTPS URL, so the gate leaves it out.

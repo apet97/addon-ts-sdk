@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
+  manifestMismatches,
   pinnedClockifyRef,
   quickStartFlows,
   releaseLine,
@@ -126,6 +127,54 @@ describe("packed quick starts", () => {
         changelog: changelog(breaking),
       }),
     ).toThrow("1.4.0 has 2 breaking changes");
+  });
+
+  it("compares a served manifest with the base URL and the key fields of the spec", () => {
+    const spec = {
+      key: "entry-audit",
+      name: "Entry audit",
+      components: { audit: { type: "sidebar" }, chart: { type: "widget" } },
+      webhooks: {
+        count: { events: ["NEW_TIME_ENTRY", "TIME_ENTRY_UPDATED"] },
+        stop: { events: "TIME_ENTRY_UPDATED" },
+      },
+      settings: { kind: "hosted" },
+    };
+    const manifest = {
+      key: "entry-audit",
+      name: "Entry audit",
+      baseUrl: "https://quick-start.example",
+      components: [{ type: "widget" }, { type: "sidebar" }],
+      webhooks: [{ event: "TIME_ENTRY_UPDATED" }, { event: "NEW_TIME_ENTRY" }],
+      settings: "/settings",
+    };
+    expect(manifestMismatches(manifest, "https://quick-start.example", spec)).toEqual([]);
+    expect(
+      manifestMismatches(
+        {
+          ...manifest,
+          key: "other",
+          baseUrl: "https://addon.invalid",
+          components: [{ type: "sidebar" }],
+          webhooks: [{ event: "NEW_TIME_ENTRY" }],
+          settings: undefined,
+        },
+        "https://quick-start.example",
+        spec,
+      ),
+    ).toEqual([
+      "baseUrl is https://addon.invalid, not https://quick-start.example.",
+      "key is other, not entry-audit.",
+      "component types are sidebar, not sidebar, widget.",
+      "webhook events are NEW_TIME_ENTRY, not NEW_TIME_ENTRY, TIME_ENTRY_UPDATED.",
+      "settings are none, not declared.",
+    ]);
+    expect(
+      manifestMismatches(
+        { key: "any", baseUrl: "https://addon.invalid" },
+        "https://quick-start.example",
+      ),
+    ).toEqual(["baseUrl is https://addon.invalid, not https://quick-start.example."]);
   });
 
   it("runs the packed quick starts in the root gate", () => {
