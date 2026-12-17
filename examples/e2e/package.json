@@ -1,0 +1,40 @@
+{
+  "name": "examples-e2e",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24.15.0"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint src tests --max-warnings=0",
+    "format:check": "prettier --check .",
+    "test": "tsx --test --test-concurrency=1 tests/*.test.ts",
+    "verify": "npm run typecheck && npm run lint && npm run format:check && npm test"
+  },
+  "dependencies": {
+    "@apet97/clockify-addon-sdk": "^1.4.0",
+    "pg": "^8.23.1"
+  },
+  "peerDependencies": {
+    "@apet97/clockify115-sdk": ">=0.15.0 <2.0.0",
+    "@apet97/clockify115-testkit": ">=0.5.0 <1.0.0"
+  },
+  "peerDependenciesMeta": {
+    "@apet97/clockify115-sdk": {
+      "optional": true
+    },
+    "@apet97/clockify115-testkit": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "@types/pg": "^8.23.1",
+    "eslint": "^10.8.1",
+    "prettier": "3.10.1",
+    "tsx": "^4.23.12",
+    "typescript": "^6.0.3",
+    "typescript-eslint": "^8.67.0"
+  }
+}

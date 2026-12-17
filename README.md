@@ -89,6 +89,15 @@ npm install @apet97/clockify-addon-sdk
 - [API reference](addon-sdk/docs/api-reference.md)
 - [Changelog](CHANGELOG.md)
 
+## Examples
+
+[`examples/required-fields-audit`](examples/required-fields-audit/addon.spec.json) and its PostgreSQL twin
+[`examples/required-fields-audit-pg`](examples/required-fields-audit-pg/addon.spec.json) are complete add-ons that
+`create-clockify-addon` built from `addon.spec.json`: a sidebar component, a settings page, webhooks,
+a backfill job and an SVG icon. [`examples/e2e`](examples/e2e/src/harness.ts) runs both against the Clockify
+emulator. `npm run verify:examples` checks them against their specs and runs their tests;
+`npm run bench` measures the SDK hot paths.
+
 ## Verification and trust
 
 The repository verifies what users install, not only workspace source:

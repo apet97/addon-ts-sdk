@@ -1,0 +1,32 @@
+{
+  "key": "required-fields-audit",
+  "name": "Required fields audit",
+  "schemaVersion": "1.6",
+  "minimalSubscriptionPlan": "FREE",
+  "baseUrl": "https://addon.invalid",
+  "scopes": ["TIME_ENTRY_READ", "USER_READ", "WORKSPACE_READ"],
+  "lifecycle": [
+    { "type": "INSTALLED", "path": "/lifecycle/installed" },
+    { "type": "DELETED", "path": "/lifecycle/deleted" },
+    { "type": "STATUS_CHANGED", "path": "/lifecycle/status-changed" },
+    { "type": "SETTINGS_UPDATED", "path": "/lifecycle/settings-updated" }
+  ],
+  "components": [
+    {
+      "type": "sidebar",
+      "label": "Required fields audit",
+      "path": "/components/audit",
+      "accessLevel": "EVERYONE",
+      "iconPath": "/icon.svg"
+    }
+  ],
+  "webhooks": [
+    { "event": "NEW_TIME_ENTRY", "path": "/webhooks/new-time-entry" },
+    { "event": "TIME_ENTRY_UPDATED", "path": "/webhooks/time-entry-updated" },
+    { "event": "TIME_ENTRY_DELETED", "path": "/webhooks/time-entry-deleted" },
+    { "event": "TIME_ENTRY_RESTORED", "path": "/webhooks/time-entry-restored" }
+  ],
+  "settings": "/settings",
+  "description": "Lists time entries that miss a field the workspace requires.",
+  "iconPath": "/icon.svg"
+}

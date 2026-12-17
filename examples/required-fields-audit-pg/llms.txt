@@ -1,0 +1,10 @@
+@apet97/clockify-addon-sdk/define
+@apet97/clockify-addon-sdk/runtime/node
+@apet97/clockify-addon-sdk/clockify115
+@apet97/clockify-addon-sdk/ui/component
+@apet97/clockify-addon-sdk/stores/postgres
+@apet97/clockify-addon-sdk/jobs
+@apet97/clockify115-sdk/addon-scopes
+@apet97/clockify115-sdk/webhook-events
+@apet97/clockify115-sdk/webhook-codecs
+@apet97/clockify115-testkit/addon

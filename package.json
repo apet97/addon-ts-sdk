@@ -6,7 +6,9 @@
   },
   "workspaces": [
     "addon-sdk",
-    "create-clockify-addon"
+    "create-clockify-addon",
+    "examples/*",
+    "bench"
   ],
   "scripts": {
     "type-check": "npm run type-check -w @apet97/clockify-addon-sdk",
@@ -22,6 +24,8 @@
     "verify:package-consumer": "npm run verify:package-consumer -w @apet97/clockify-addon-sdk",
     "verify:registry": "node scripts/verify-registry-consumer.mjs",
     "verify:scaffolds": "node create-clockify-addon/scripts/verify-scaffolds.mjs",
+    "verify:examples": "npm run verify -w required-fields-audit -w required-fields-audit-pg -w examples-e2e",
+    "bench": "npm run bench -w addon-sdk-bench",
     "dev:clockify-local": "npm run dev:clockify-local -w @apet97/clockify-addon-sdk --",
     "test:replay": "npm run test:replay -w @apet97/clockify-addon-sdk",
     "verify:fast": "npm run verify:fast -w @apet97/clockify-addon-sdk",
@@ -38,7 +42,7 @@
     "verify:deps": "npm ls --workspaces --depth=0",
     "audit:prod": "npm audit --omit=dev --json",
     "audit:all": "npm audit --json",
-    "ci:verify": "npm run verify:deps && npm run type-check && npm run verify:generated && npm run verify:marketplace-docs && npm run verify:docs && npm run test:coverage && npm run lint && npm run format:check && npm run build && npm run verify:public-api && npm run verify:dist && npm run pack:dry-run && npm run verify:package-lint && npm run verify:package-consumer && npm run verify:scaffolds && npm run audit:prod && npm run audit:all"
+    "ci:verify": "npm run verify:deps && npm run type-check && npm run verify:generated && npm run verify:marketplace-docs && npm run verify:docs && npm run test:coverage && npm run lint && npm run format:check && npm run build && npm run verify:public-api && npm run verify:dist && npm run pack:dry-run && npm run verify:package-lint && npm run verify:package-consumer && npm run verify:scaffolds && npm run verify:examples && npm run audit:prod && npm run audit:all"
   },
   "devDependencies": {
     "acorn": "^8.17.0"

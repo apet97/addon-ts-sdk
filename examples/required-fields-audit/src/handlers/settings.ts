@@ -1,0 +1,28 @@
+import { sql, sqlInt, sqlText } from "@apet97/clockify-addon-sdk/stores/sql";
+import { defineComponent } from "@apet97/clockify-addon-sdk/ui/component";
+import type { ComponentHandler } from "../generated/handlers.js";
+import { page } from "../generated/pages.js";
+import { database } from "../lib/entries.js";
+
+const handler: ComponentHandler<"settings"> = async (ctx) => {
+  const rows = await database(ctx.db).run(
+    sql(
+      "SELECT user_id, CAST(COUNT(*) AS INTEGER) AS missing FROM audited_entries WHERE workspace_id = ? AND lacks <> '' GROUP BY user_id ORDER BY user_id",
+      [ctx.workspaceId],
+    ),
+  );
+  const counts = rows.map((row) => ({
+    userId: sqlText(row.user_id, "user_id"),
+    missing: sqlInt(row.missing, "missing"),
+  }));
+  const total = counts.reduce((sum, { missing }) => sum + missing, 0);
+  return defineComponent({
+    ...page("settings"),
+    body: [
+      "Run backfill to check the last 30 days of entries for every user. Webhooks keep the result current.",
+      `${total} entries miss a required field.`,
+      ...counts.map(({ userId, missing }) => `User ${userId}: ${missing}`),
+    ],
+  })(ctx);
+};
+export default handler;
