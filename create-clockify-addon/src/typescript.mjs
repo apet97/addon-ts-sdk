@@ -1,4 +1,4 @@
-import { actionsScript } from "./compile.mjs";
+import { actionsScript, pageStyle } from "./compile.mjs";
 import { webhookExample } from "./webhook-example.mjs";
 
 const define = "@apet97/clockify-addon-sdk/define";
@@ -118,19 +118,69 @@ function stub({ id, type }) {
     export default handler;`;
 }
 
+const style = `:root{color-scheme:light;font:14px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;color:light-dark(#333,#e4e4e4)}
+:root[data-clockify-theme="dark"]{color-scheme:dark;background:#1e2226}
+body{margin:0}
+main{padding:16px}
+h1{margin:0 0 12px;font-size:18px;font-weight:500}
+p{margin:0 0 8px}
+button,input,select,textarea{font:inherit}
+button{margin:8px 8px 0 0;padding:5px 15px;border:1px solid transparent;border-radius:2px;color:#fff;background:#0277bd;cursor:pointer}
+button:hover{background:#01579b}
+button:focus-visible{outline:2px solid #0277bd;outline-offset:2px}
+button:disabled{opacity:.6;cursor:default}
+output{display:block;margin-top:8px}
+output[data-outcome="failed"]{color:light-dark(#c62828,#ef9a9a)}
+`;
+
 const browserScript = (actions) => `const pages = ${JSON.stringify(actions)};
+const refusals = {
+  "shutting-down": "The add-on is stopping. Try again in one minute.",
+  "already-running": "This job is already running.",
+  "too-many-jobs": "Too many jobs are running. Try again later.",
+  "invalid-kind": "The add-on cannot run this job. Tell the add-on developer.",
+  "invalid-state": "The job cannot start in its current state.",
+  conflict: "Another change occurred at the same time. Try again.",
+  "open-subject-exists": "A job of this type is already open in this workspace. Wait until it ends.",
+  "installation-removed": "The add-on is not installed in this workspace.",
+  "lost-lease": "Another worker took the job. Try again.",
+};
+const failures = {
+  401: "Your session expired. Open the page again.",
+  403: "You do not have access to this action.",
+  429: "Too many requests. Try again in one minute.",
+};
 const url = new URL(location.href);
 const token = url.searchParams.get("auth_token") ?? "";
 url.searchParams.delete("auth_token");
 history.replaceState(history.state, "", url.href);
 const root = document.getElementById("app") ?? document.body;
 const output = document.createElement("output");
+function show(outcome, text) {
+  output.dataset.outcome = outcome;
+  output.textContent = text;
+}
+function result(text) {
+  if (!text) return ["done", "Done."];
+  let reply;
+  try {
+    reply = JSON.parse(text);
+  } catch {
+    return ["done", text];
+  }
+  if (typeof reply === "string") return ["done", reply];
+  if (reply?.status === "started") return ["done", "Started. The job runs in the background."];
+  if (reply?.status === "refused")
+    return ["failed", "Not started. " + (refusals[reply.reason] ?? "Reason: " + reply.reason + ".")];
+  return ["done", typeof reply?.message === "string" ? reply.message : "Done."];
+}
 for (const [label, path] of pages[location.pathname] ?? []) {
   const button = document.createElement("button");
   button.type = "button";
   button.textContent = label;
   button.addEventListener("click", async () => {
     button.disabled = true;
+    show("pending", "Working…");
     try {
       const reply = await fetch(path, {
         method: "POST",
@@ -142,9 +192,10 @@ for (const [label, path] of pages[location.pathname] ?? []) {
         headers: { "content-type": "application/json", "x-addon-token": token },
         body: "{}",
       });
-      output.textContent = reply.ok ? await reply.text() : "HTTP " + reply.status;
-    } catch (error) {
-      output.textContent = String(error);
+      if (reply.ok) show(...result(await reply.text()));
+      else show("failed", failures[reply.status] ?? "The action failed with HTTP " + reply.status + ". Try again later.");
+    } catch {
+      show("failed", "The add-on did not answer. Check the connection and try again.");
     } finally {
       button.disabled = false;
     }
@@ -162,15 +213,16 @@ function pagesSource({ actions, icon, slots, spec }) {
   return `import type {ComponentAsset} from "${define}";
     export const assets: Readonly<Record<string, ComponentAsset>> = {${[
       actions &&
-        `${quote(actionsScript)}: {type:"module", body:${quote(browserScript(actions))}}`,
+        `${quote(actionsScript)}: {type:"module", body:${quote(browserScript(actions))}},
+        ${quote(pageStyle)}: {type:"style", body:${quote(style)}}`,
       icon && `${quote(icon.path)}: {type:"svg", body:${quote(icon.body)}}`,
     ]
       .filter(Boolean)
       .join(",")}};
     const titles = ${literal(titles)} as const;
-    /** Default document options for a page. The script adds one button for each declared page action. */
+    /** Default document options for a page: its title, the default style, and the script that adds one button for each declared page action. */
     export function page(id: keyof typeof titles) {
-      return { title: titles[id], scriptPath: ${quote(actionsScript)} } as const;
+      return { title: titles[id], scriptPath: ${quote(actionsScript)}, stylePath: ${quote(pageStyle)} } as const;
     }`;
 }
 

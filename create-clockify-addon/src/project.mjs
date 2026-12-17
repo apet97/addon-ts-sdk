@@ -116,7 +116,7 @@ function instructions({ runtime, store }) {
 
 Edit addon.spec.json. Run npm run regenerate. Implement the new files in src/handlers. Run npm run doctor and review each unused file. Keep shared code in src/lib. Keep user code out of src/generated and manifest.json. The generator owns both.
 
-Pages return HTML. Spread page(id) from src/generated/pages.js into defineComponent for the title and one button per page action. An action with start runs generated code and has no handler file. Serve iconPath files from your host.
+Pages return HTML. Spread page(id) from src/generated/pages.js into defineComponent for the title, the default style and one button per page action. A button shows a readable result. To show your own text, return { message } from the action handler. An action with start runs generated code and has no handler file. Set icon to serve an SVG from the add-on at iconPath, by default /icon.svg. Without icon, serve iconPath files from your host.
 
 A job with every starts once per hour or day for each active installation${runtime === "worker" ? " from the cron trigger in wrangler.toml" : ""}.
 

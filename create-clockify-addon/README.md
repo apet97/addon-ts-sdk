@@ -124,11 +124,14 @@ new handler file and delete the old file.
 ### Pages, actions and jobs
 
 `page(id)` from `src/generated/pages.js` gives each component and hosted
-settings page its title and the generated `/assets/actions.js` script. The
-script adds one button for each action that the page declares. A button posts
-to its action with the viewer's token and shows the reply. Nested actions and
-views use the global paths `/actions/<id>` and `/views/<id>`. Set `path` when
-two pages declare the same ID.
+settings page its title, the default style `/assets/page.css` and the generated
+`/assets/actions.js` script. The style follows the Clockify light and dark
+themes, and the page CSP still allows only same-origin styles. The script adds
+one button for each action that the page declares. A button posts to its action
+with the viewer's token and shows a readable result: the job start or its
+refusal reason, a returned string or `message` field, or the HTTP error. Nested
+actions and views use the global paths `/actions/<id>` and `/views/<id>`. Set
+`path` when two pages declare the same ID.
 
 An action with `start` has no handler file. The generated handler starts the
 named job and returns `{ status: "started", subjectId }` or the refusal.

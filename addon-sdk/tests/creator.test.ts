@@ -1096,7 +1096,7 @@ describe("spec project ownership", () => {
       );
   });
 
-  it("generates a page script that adds one button per page action and posts with the page token", async () => {
+  it("styles every generated page and shows a readable result for each action reply", async () => {
     const { directory, at } = await fixture();
     await generateFromSpec({ directory, spec: project });
     expect(await readFile(at("src/handlers/settings.ts"), "utf8")).toContain(
@@ -1109,10 +1109,15 @@ describe("spec project ownership", () => {
     expect(pages.page("components.audit")).toEqual({
       title: project.name,
       scriptPath: "/assets/actions.js",
+      stylePath: "/assets/page.css",
     });
+    expect(pages.assets["/assets/page.css"].type).toBe("style");
+    expect(pages.assets["/assets/page.css"].body).toMatch(/font:[^;]*sans-serif/);
+    expect(pages.assets["/assets/page.css"].body).not.toMatch(/@import|url\(/);
     type Node = {
       tag: string;
       children: Node[];
+      dataset: Record<string, string>;
       textContent?: string;
       disabled?: boolean;
       click?: () => Promise<void>;
@@ -1120,6 +1125,7 @@ describe("spec project ownership", () => {
     const element = (tag: string): Node & Record<string, unknown> => ({
       tag,
       children: [],
+      dataset: {},
       append(...nodes: Node[]) {
         this.children.push(...nodes);
       },
@@ -1127,7 +1133,7 @@ describe("spec project ownership", () => {
         this.click = listener;
       },
     });
-    const run = (pathname: string) => {
+    const run = (pathname: string, replies: (Response | Error)[] = []) => {
       const app = element("main");
       const replaced: string[] = [];
       const sent: [string, RequestInit][] = [];
@@ -1135,7 +1141,6 @@ describe("spec project ownership", () => {
         pages.assets["/assets/actions.js"].body,
         createContext({
           URL,
-          String,
           location: { href: `https://addon.example${pathname}?auth_token=viewer`, pathname },
           history: {
             state: null,
@@ -1144,29 +1149,85 @@ describe("spec project ownership", () => {
           document: { getElementById: () => app, body: element("body"), createElement: element },
           fetch: (path: string, init: RequestInit) => {
             sent.push([path, init]);
-            return Promise.resolve(new Response('{"status":"started"}'));
+            const reply = replies.shift()!;
+            return reply instanceof Error ? Promise.reject(reply) : Promise.resolve(reply);
           },
         }),
       );
       return { app, replaced, sent };
     };
-    const { app, replaced, sent } = run("/settings");
-    const [button, output] = app.children;
-    expect([button.tag, button.textContent, output.tag]).toEqual(["button", "start", "output"]);
-    await button.click!();
-    expect(sent).toEqual([
+    const json = (body: unknown) =>
+      new Response(JSON.stringify(body), { headers: { "content-type": "application/json" } });
+    const refused = (reason: string) => json({ status: "refused", subjectId: "s", reason });
+    const cases: [Response | Error, string, "done" | "failed"][] = [
       [
-        "/actions/start",
-        expect.objectContaining({
-          method: "POST",
-          mode: "same-origin",
-          credentials: "omit",
-          headers: { "content-type": "application/json", "x-addon-token": "viewer" },
-          body: "{}",
-        }),
+        json({ status: "started", subjectId: "s" }),
+        "Started. The job runs in the background.",
+        "done",
       ],
+      [
+        refused("open-subject-exists"),
+        "Not started. A job of this type is already open in this workspace. Wait until it ends.",
+        "failed",
+      ],
+      [refused("new-reason"), "Not started. Reason: new-reason.", "failed"],
+      [json({ ok: true }), "Done.", "done"],
+      [json({ message: "Checked 3 users." }), "Checked 3 users.", "done"],
+      [json("Queued."), "Queued.", "done"],
+      [new Response(null, { status: 204 }), "Done.", "done"],
+      [new Response(null, { status: 401 }), "Your session expired. Open the page again.", "failed"],
+      [
+        new Response(null, { status: 503 }),
+        "The action failed with HTTP 503. Try again later.",
+        "failed",
+      ],
+      [
+        new TypeError("Failed to fetch"),
+        "The add-on did not answer. Check the connection and try again.",
+        "failed",
+      ],
+    ];
+    const { app, replaced, sent } = run(
+      "/settings",
+      cases.map(([reply]) => reply),
+    );
+    const [button, output] = app.children;
+    expect([button.tag, button.textContent, output.tag]).toEqual(["button", "Start", "output"]);
+    for (const [, text, outcome] of cases) {
+      await button.click!();
+      expect([output.textContent, output.dataset.outcome, button.disabled]).toEqual([
+        text,
+        outcome,
+        false,
+      ]);
+    }
+    expect(sent[0]).toEqual([
+      "/actions/start",
+      expect.objectContaining({
+        method: "POST",
+        mode: "same-origin",
+        credentials: "omit",
+        headers: { "content-type": "application/json", "x-addon-token": "viewer" },
+        body: "{}",
+      }),
     ]);
-    expect([output.textContent, button.disabled]).toEqual(['{"status":"started"}', false]);
+    const reasons = [
+      "shutting-down",
+      "already-running",
+      "too-many-jobs",
+      "invalid-kind",
+      "invalid-state",
+      "conflict",
+      "open-subject-exists",
+      "installation-removed",
+      "lost-lease",
+    ];
+    const each = run("/settings", reasons.map(refused)).app.children;
+    for (const reason of reasons) {
+      await each[0].click!();
+      expect(each[1].textContent).toMatch(/^Not started\. [A-Z]/);
+      expect(each[1].textContent).not.toContain(reason);
+    }
     expect(replaced).toEqual(["https://addon.example/settings"]);
     expect(run("/components/audit").app.children).toEqual([]);
   });

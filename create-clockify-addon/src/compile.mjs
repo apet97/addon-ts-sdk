@@ -6,6 +6,7 @@ import { refuse, validateSpec } from "./schema.mjs";
 const sdk = "@apet97/clockify-addon-sdk";
 const client = "@apet97/clockify115-sdk";
 export const actionsScript = "/assets/actions.js";
+export const pageStyle = "/assets/page.css";
 const iconAsset = "/icon.svg";
 export const targets = {
   node: ["memory", "sqlite", "postgres"],
@@ -432,7 +433,10 @@ export function compileSpec(input, { directory = ".", operations } = {}) {
     Object.keys(spec.components ?? {}).length > 0 ||
     spec.settings?.kind === "hosted";
   const assets = {
-    ...(paged && { [actionsScript]: { type: "module", body: "export {};" } }),
+    ...(paged && {
+      [actionsScript]: { type: "module", body: "export {};" },
+      [pageStyle]: { type: "style", body: "" },
+    }),
     ...(icon && { [icon.path]: { type: "svg", body: icon.body } }),
   };
   let plan;
@@ -458,7 +462,10 @@ export function compileSpec(input, { directory = ".", operations } = {}) {
   for (const { id, route } of slots) {
     const [, owner, label] = /^(.+)\.actions\.([^.]+)$/.exec(id) ?? [];
     if (owners.has(owner))
-      (actions[owners.get(owner)] ??= []).push([label, route.path]);
+      (actions[owners.get(owner)] ??= []).push([
+        label[0].toUpperCase() + label.slice(1).replace(/[-_]+/g, " "),
+        route.path,
+      ]);
   }
   const deliveries = subscriptions.map(({ event, path, spec: hook }) => ({
     event,
