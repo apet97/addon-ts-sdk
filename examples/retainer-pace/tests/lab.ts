@@ -137,7 +137,7 @@ export async function lab(
     () => Promise.reject(new Error("A status read needs no Clockify client.")),
   );
 
-  async function settled(subjectId: string) {
+  async function settled(subjectId: string, state = "succeeded") {
     let subject = await jobs.status(subjectId);
     for (
       let poll = 0;
@@ -147,7 +147,7 @@ export async function lab(
       await delay(POLL_MS);
       subject = await jobs.status(subjectId);
     }
-    assert.equal(subject?.state, "succeeded", subjectId);
+    assert.equal(subject?.state, state, subjectId);
   }
 
   async function action(path: string, body: unknown) {
@@ -185,10 +185,11 @@ export async function lab(
       await settled(started.subjectId);
       return saved.body;
     },
-    async reconcile() {
+    /** Start a reconciliation and wait until it ends in `state`. */
+    async reconcile(state = "succeeded") {
       const started = await action("/actions/reconcile", {});
       assert.equal(started.body.status, "started");
-      await settled(String(started.body.subjectId));
+      await settled(String(started.body.subjectId), state);
     },
     async deliver(event: string, payload: ReturnType<typeof entry>) {
       const { timeInterval, ...rest } = payload;

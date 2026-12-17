@@ -16,6 +16,7 @@ import {
 } from "@apet97/clockify115-sdk/reports";
 import { roundMinorUnits } from "@apet97/clockify115-sdk/domain";
 import type { JobHandler } from "../generated/handlers.js";
+import { patient } from "../lib/clockify.js";
 import {
   calendarOf,
   MAX_PERIOD_DAYS,
@@ -91,7 +92,11 @@ async function report(ctx: Context, retainer: Saved, period: Window) {
           ({ amountShown: HIDE_AMOUNT } as const)),
         detailedFilter: detailedFilter({ page, pageSize: PAGE_SIZE }),
       },
-      (sent) => ctx.clockify.reports.detailed(sent),
+      (sent) =>
+        patient(
+          () => ctx.clockify.reports.detailed(sent),
+          () => ctx.fence(),
+        ),
     );
     amount ??= reported(run.amountsHidden, reportTotals(run.data));
     const entries = detailedEntries(run.data);
@@ -210,13 +215,14 @@ const handler: JobHandler<"jobs.reconcile"> = async (ctx) => {
   const db = database(ctx.db);
   const now = Date.now();
   const { clockify, workspaceId } = ctx;
+  const fence = () => ctx.fence();
   const calendar = calendarOf(
-    (await clockify.workspaces.get()).workspaceSettings,
+    (await patient(() => clockify.workspaces.get(), fence)).workspaceSettings,
   );
   const running: Entry[] = [];
   for await (const page of iterPages(
     (request: Parameters<typeof clockify.timeEntries.listInProgress>[0]) =>
-      clockify.timeEntries.listInProgress(request),
+      patient(() => clockify.timeEntries.listInProgress(request), fence),
     {},
     complete,
   ))

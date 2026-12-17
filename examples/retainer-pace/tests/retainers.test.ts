@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { sql } from "@apet97/clockify-addon-sdk/stores/sql";
 import { WEBHOOK_PRECEDENCE_MS } from "../src/handlers/jobs.reconcile.js";
+import { RATE_LIMIT_WAITS } from "../src/lib/clockify.js";
 import { amountText, type Summary } from "../src/lib/retainers.js";
 import { APP, CLIENT, entry, HOUR, lab, OTHER, SITE, stores } from "./lab.js";
 
@@ -267,3 +268,30 @@ for (const store of stores) {
       );
   });
 }
+
+test("reconciliation waits out a rate limit on each read and fails after the last wait", async (t) => {
+  const it = await lab(t, "sqlite");
+  await it.save({ target: "project", id: SITE });
+  for (const operation of ["workspaces.get", "timeEntries.listInProgress"])
+    it.clock.inject({
+      kind: "clockify-429",
+      retryAfter: 0,
+      remaining: 1,
+      operation,
+    });
+  await it.reconcile();
+  const statuses = (action: string) =>
+    it.clock.requests
+      .filter((request) => request.action === action)
+      .map(({ status }) => status)
+      .slice(-2);
+  assert.deepEqual(statuses("workspaces.get"), [429, 200]);
+  assert.deepEqual(statuses("timeEntries.listInProgress"), [429, 200]);
+  it.clock.inject({
+    kind: "clockify-429",
+    retryAfter: 0,
+    remaining: RATE_LIMIT_WAITS + 1,
+    operation: "workspaces.get",
+  });
+  await it.reconcile("failed");
+});
