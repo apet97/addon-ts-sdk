@@ -1,4 +1,4 @@
-import { reconcilePublication, reconcileStalls } from "./reconcile-stalls";
+import { reconcilePublication, stalledReconciliationTests } from "./reconcile-stalls";
 import { convertV4MiniflareOptions, Miniflare } from "miniflare";
 import { afterAll, beforeAll, beforeEach, expect, it } from "vitest";
 import {
@@ -61,10 +61,9 @@ it("preserves peer work across a delayed reconciliation publication", async () =
   await reconcilePublication(stores.db);
 });
 
-it("checks once and reconciliation deadlines across delayed SQL and replies", async () => {
-  const { db, installations } = stores;
-  await installations.save(record);
-  await reconcileStalls(db);
+stalledReconciliationTests(async () => {
+  await stores.installations.save(record);
+  return stores.db;
 });
 
 it("retries foreign key setup after a failed first request and shares it between callers", async () => {

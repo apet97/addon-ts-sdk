@@ -1,4 +1,4 @@
-import { reconcilePublication, reconcileStalls } from "./reconcile-stalls";
+import { reconcilePublication, stalledReconciliationTests } from "./reconcile-stalls";
 import { createJobStore, migrateJobs } from "../src/jobs";
 import pg from "pg";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -69,10 +69,9 @@ describe("PostgreSQL with independent sessions", () => {
     await reconcilePublication(db);
   });
 
-  it("checks once and reconciliation deadlines across delayed SQL and replies", async () => {
-    const { installations } = createClockifyStores(db);
-    await installations.save(record);
-    await reconcileStalls(db);
+  stalledReconciliationTests(async () => {
+    await createClockifyStores(db).installations.save(record);
+    return db;
   });
 
   it("leaves a same-owner insert after an empty READ COMMITTED renewal read intact", async () => {

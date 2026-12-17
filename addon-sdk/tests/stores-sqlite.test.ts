@@ -1,4 +1,4 @@
-import { reconcilePublication, reconcileStalls } from "./reconcile-stalls";
+import { reconcilePublication, stalledReconciliationTests } from "./reconcile-stalls";
 import { once } from "node:events";
 import { mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
@@ -70,10 +70,10 @@ it("preserves peer work across a delayed reconciliation publication", async () =
   await reconcilePublication(db);
 });
 
-it("checks once and reconciliation deadlines across delayed SQL and replies", async () => {
+stalledReconciliationTests(async () => {
   const { db, installations } = await memory();
   await installations.save(record);
-  await reconcileStalls(db);
+  return db;
 });
 
 it("retries a busy WAL setup and closes the connection after a permanent setup error", async () => {
