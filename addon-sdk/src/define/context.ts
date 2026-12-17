@@ -18,7 +18,7 @@ import {
   type ServiceOriginOptions,
   type TokenSource,
 } from "../clockify115";
-import type { AddonErrorReporter } from "../shared/addon";
+import { reportAddonError, type AddonErrorReporter } from "../shared/addon";
 import type { AddonRequest } from "../shared/request";
 import type { AddonPlan, CompileOptions } from "./compile";
 import type { Definition } from "./definition";
@@ -95,6 +95,7 @@ export function services(
   };
   const publicOrigin = plan.manifest.baseUrl;
   const origins = { parentOrigin, developer, developerWorkspaceId, localEmulatorOrigin };
+  const onError = errorReporter(env.onError);
   const credentials = linkCredentials(
     plan.links,
     env.codec,
@@ -102,7 +103,7 @@ export function services(
     env.now ?? Date.now,
   );
 
-  function verifyOrigins(claims: ClockifyAddonClaims) {
+  function verifyOrigins(claims: ClockifyAddonClaims, request: AddonRequest) {
     const { workspaceId, addonId, backendUrl, reportsUrl, ptoUrl } = claims;
     if (
       claims.sub !== key ||
@@ -114,7 +115,13 @@ export function services(
       return;
     try {
       return serviceOrigins({ ...origins, workspaceId, backendUrl, reportsUrl, ptoUrl });
-    } catch {
+    } catch (error) {
+      const mode = developer ? " in developer mode" : "";
+      const message = `The request was signed for ${backendUrl}, outside parent origin ${parentOrigin}${mode}. Match the parent origin and developer mode to the Clockify environment.`;
+      reportAddonError(onError, new Error(message, { cause: error }), {
+        source: "router",
+        request,
+      });
       return;
     }
   }
@@ -257,7 +264,7 @@ export function services(
     verification,
     verifyOrigins,
     publicOrigin,
-    onError: errorReporter(env.onError),
+    onError,
   };
 }
 

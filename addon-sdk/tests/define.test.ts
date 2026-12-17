@@ -336,6 +336,31 @@ describe("declarations", () => {
     expect(atomic).not.toHaveBeenCalled();
   });
 
+  it("reports an installation signed for services outside the parent origin", async () => {
+    const onError = vi.fn();
+    const { emulator } = await emulate(defineAddon(base), {
+      parentOrigin: "https://developer.clockify.me",
+      developer: true,
+      onError,
+    });
+    expect((await emulator.sendLifecycle("INSTALLED")).status).toBe(401);
+    expect(onError.mock.calls).toEqual([
+      [
+        expect.objectContaining({
+          message:
+            "The request was signed for https://api.clockify.me/api/v1, outside parent origin https://developer.clockify.me in developer mode. Match the parent origin and developer mode to the Clockify environment.",
+          cause: expect.objectContaining({
+            message: "Check the Clockify developer workspace and origins.",
+          }),
+        }),
+        {
+          source: "router",
+          request: { method: "POST", path: "/lifecycle/installed", headers: {} },
+        },
+      ],
+    ]);
+  });
+
   it("rejects non-JSON values and cycles before a manifest can be served", async () => {
     const cycle: Record<string, unknown> = {};
     cycle.self = cycle;

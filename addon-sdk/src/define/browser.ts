@@ -63,7 +63,7 @@ export function registerPages(router: Router, services: Services) {
         ...verification,
         requireExpiration: true,
       });
-      if (!result.ok || !verifyOrigins(result.claims)) return { status: 401 };
+      if (!result.ok || !verifyOrigins(result.claims, request)) return { status: 401 };
       const { workspaceId, addonId, user, workspaceRole } = result.claims;
       if (!workspaceId || !addonId || !user?.trim() || !workspaceRole?.trim())
         return { status: 401 };

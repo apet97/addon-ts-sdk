@@ -9822,7 +9822,7 @@ import type { ClockifyPublicKeyInput } from "../clockify/clockify-crypto-key.js"
 import type { ClockifyLifecycleMatchedClaims } from "../clockify/clockify-lifecycle.js";
 import type { ClockifyAddonClaims, ClockifySignatureParser } from "../clockify/clockify-signature-parser.js";
 import { type ServiceOriginOptions } from "../clockify115/index.js";
-import type { AddonErrorReporter } from "../shared/addon.js";
+import { type AddonErrorReporter } from "../shared/addon.js";
 import type { AddonRequest } from "../shared/request.js";
 import type { AddonPlan, CompileOptions } from "./compile.js";
 import type { Definition } from "./definition.js";
@@ -9889,7 +9889,7 @@ export declare function services(definition: Definition, plan: AddonPlan, stores
         expectedAddonId: string | undefined;
         expectedWorkspaceId: string | undefined;
     };
-    verifyOrigins: (claims: ClockifyAddonClaims) => import("../clockify115/index.js").ServiceOrigins | undefined;
+    verifyOrigins: (claims: ClockifyAddonClaims, request: AddonRequest) => import("../clockify115/index.js").ServiceOrigins | undefined;
     publicOrigin: string;
     onError: AddonErrorReporter;
 };

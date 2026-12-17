@@ -128,6 +128,8 @@ other effects that require it.
 Pass the definition to `serve` on Node or `worker` on Workers. Configure `PUBLIC_BASE_URL` and the
 exact `CLOCKIFY_PARENT_ORIGIN`. Every definition includes signed lifecycle routes. For direct
 `instantiate` or `ready` calls, pass `parentOrigin`. Startup fails before migrations if it is missing.
+A signed lifecycle or page request whose Clockify service addresses do not fit the parent origin and
+developer mode gets HTTP 401, and `onError` receives the mismatch.
 During cold startup, `ready()` shares the latest pending request if a later environment fails.
 Once a startup succeeds, unbound requests use the most recently requested successful instance.
 Manifest-only `compile()` needs no parent origin. Provide an application-owned token `codec` to encrypt installation

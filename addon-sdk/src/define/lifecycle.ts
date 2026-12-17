@@ -68,7 +68,7 @@ export function registerLifecycle(router: Router, services: Services) {
               (credential.claims.user !== undefined && credential.claims.user !== addonUserId)
             )
               return { status: 401 };
-            const origins = verifyOrigins(credential.claims);
+            const origins = verifyOrigins(credential.claims, request);
             if (!origins || resolveClockifyApiBaseUrl({ apiUrl }) !== origins.api)
               return { status: 401 };
             await installations.save({
