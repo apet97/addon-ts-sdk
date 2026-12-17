@@ -994,16 +994,14 @@ describe("spec project ownership", () => {
   });
 
   it(
-    "checks readiness with the add-on running in the emulator and names each failure",
+    "checks readiness without a build and names each failure and why the runtime checks cannot start",
     async () => {
-      const modules = resolve(import.meta.dirname, "../../node_modules");
       const ready = async (
         spec: object,
         change?: (at: (name: string) => string) => Promise<void>,
       ) => {
         const { directory, at } = await fixture();
         await generateFromSpec({ directory, spec });
-        await symlink(modules, at("node_modules"), "dir");
         await change?.(at);
         const report = await checkAddonReadiness({ directory, audit: false });
         const found = (id: string) => report.checks.find((check) => check.id === id);
@@ -1013,54 +1011,6 @@ describe("spec project ownership", () => {
           status: Object.fromEntries(report.checks.map((c) => [c.id, c.status])),
         };
       };
-      const hourly = { backfill: { concurrency: "one-per-workspace", every: "hour" } };
-      const node = await ready({ ...project, jobs: hourly });
-      expect(node.status).toEqual({
-        spec: "pass",
-        "source.hosts": "pass",
-        "source.secrets": "pass",
-        "source.logging": "pass",
-        "source.ids": "pass",
-        plan: "pass",
-        storage: "pass",
-        deployment: "pass",
-        listing: "warn",
-        manifest: "pass",
-        hsts: "pass",
-        "auth.unsigned": "pass",
-        "lifecycle.installed": "pass",
-        "auth.foreign": "pass",
-        "components.render": "pass",
-        "components.headers": "pass",
-        "components.access": "pass",
-        webhooks: "pass",
-        "jobs.schedules": "pass",
-        "lifecycle.deleted": "pass",
-        "logs.redacted": "pass",
-        errors: "pass",
-      });
-      expect(node.report.ready).toBe(true);
-      const worker = { ...project, runtime: "worker", store: "d1", jobs: hourly };
-      const placeholder = await ready(worker);
-      expect(placeholder.found("deployment")?.message).toBe(
-        "Before deployment, replace the D1 database ID in wrangler.toml.",
-      );
-      expect(placeholder.report.checks.filter((c) => c.status !== "pass").map((c) => c.id)).toEqual(
-        ["deployment", "listing"],
-      );
-      expect(placeholder.found("jobs.schedules")?.status).toBe("pass");
-      const cronless = await ready(worker, async (at) => {
-        const config = await readFile(at("wrangler.toml"), "utf8");
-        await writeFile(
-          at("wrangler.toml"),
-          config
-            .replace(/0{8}-0{4}-0{4}-0{4}-0{12}/, crypto.randomUUID())
-            .replace(/^crons = .*$/m, ""),
-        );
-      });
-      expect(cronless.found("deployment")?.message).toBe(
-        "Before deployment, add the cron trigger to wrangler.toml.",
-      );
       const memory = await ready(
         {
           ...baseSpec,
@@ -1081,11 +1031,50 @@ describe("spec project ownership", () => {
         storage: "fail",
         plan: "fail",
         "source.hosts": "fail",
+        runtime: "fail",
       });
       expect(memory.found("plan")?.message).toBe(
         "Raise minimalSubscriptionPlan in addon.spec.json or remove the operation: invoices.list needs STANDARD.",
       );
       expect(memory.found("source.hosts")?.message).toContain("src/lib/api.ts:1.");
+      expect(memory.found("runtime")?.message).toBe(
+        "@apet97/clockify-addon-sdk does not load from this project. Run npm install, or npm run build in a linked SDK checkout.",
+      );
+      const worker = {
+        ...project,
+        runtime: "worker",
+        store: "d1",
+        jobs: { backfill: { concurrency: "one-per-workspace", every: "hour" } },
+      };
+      const newerMiniflare = async (at: (name: string) => string) => {
+        await mkdir(at("node_modules/miniflare"), { recursive: true });
+        await writeFile(
+          at("node_modules/miniflare/package.json"),
+          JSON.stringify({ name: "miniflare", engines: { node: ">=99.0.0" } }),
+        );
+      };
+      const placeholder = await ready(worker, newerMiniflare);
+      expect(placeholder.found("deployment")?.message).toBe(
+        "Before deployment, replace the D1 database ID in wrangler.toml.",
+      );
+      expect(placeholder.found("runtime")).toEqual({
+        id: "runtime",
+        status: "fail",
+        message: `The D1 checks run miniflare, which needs Node 99.0.0 or later. This is Node ${process.versions.node}.`,
+      });
+      const cronless = await ready(worker, async (at) => {
+        await newerMiniflare(at);
+        const config = await readFile(at("wrangler.toml"), "utf8");
+        await writeFile(
+          at("wrangler.toml"),
+          config
+            .replace(/0{8}-0{4}-0{4}-0{4}-0{12}/, crypto.randomUUID())
+            .replace(/^crons = .*$/m, ""),
+        );
+      });
+      expect(cronless.found("deployment")?.message).toBe(
+        "Before deployment, add the cron trigger to wrangler.toml.",
+      );
       const drifted = await ready(project, (at) =>
         writeFile(at("src/generated/fixtures.ts"), "export {};\n"),
       );

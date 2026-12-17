@@ -36,7 +36,9 @@ consumer, audit, or live-schema checks.
    notes remain outside the active-doc set.
 6. **`npm run test:coverage`** — the full SDK Vitest suite with V8 coverage for SDK source,
    excluding generated files, declarations and `src/testing/`. The aggregate floors are
-   97% statements, 92% branches, 98% functions, and 98% lines.
+   97% statements, 92% branches, 98% functions, and 98% lines. The Vitest project `built`,
+   `addon-sdk/tests/*.built.test.ts`, runs generated projects against the built SDK, so
+   `ci:verify` runs `npm run build` before this step. `npm run test:node` leaves it out.
    - **`npm run test:replay`** — focused local Clockify replay coverage for component auth-token,
      installed lifecycle, stored-token webhook verification, and negative token/workspace cases.
 7. **`npm run lint`** — checks SDK, repository scripts, creator, and Workers source using ESLint.

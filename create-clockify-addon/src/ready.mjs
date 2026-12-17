@@ -1,16 +1,23 @@
 import { spawn } from "node:child_process";
-import { mkdtemp, readFile, readdir, rm } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { mkdtemp, readFile, readdir, realpath, rm } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
 import { AddonSpecError } from "./schema.mjs";
 import { checkGeneratedAddon } from "./spec.mjs";
 
+const sdkPackage = "@apet97/clockify-addon-sdk";
 const probeTimeoutMs = 120_000;
 const auditTimeoutMs = 60_000;
 const placeholderDatabase = "00000000-0000-0000-0000-000000000000";
 const sourceFile = /\.(?:[cm]?[jt]s|html|css)$/;
 const jwt = /eyJ[\w-]{10,}\.[\w-]{10,}\.[\w-]{10,}/g;
+const nodeWarning = /^\(node:\d+\) \w*Warning:|^\(Use `node --trace-/;
+const internalFrame = /\(node:|^at node:/;
+const minimumNode = /^>=\s*(\d+)\.(\d+)\.(\d+)$/;
+const shownLines = 2;
 const projectFailures = new Set([
   "E_GENERATED_DRIFT",
   "E_MISSING_HANDLER",
@@ -167,6 +174,7 @@ function listing(manifest) {
 
 function run(command, args, cwd, timeout) {
   return new Promise((done) => {
+    const started = Date.now();
     const child = spawn(command, args, {
       cwd,
       timeout,
@@ -178,18 +186,80 @@ function run(command, args, cwd, timeout) {
     child.stdout.on("data", (chunk) => (stdout += chunk));
     child.stderr.on("data", (chunk) => (stderr += chunk));
     child.on("error", (error) =>
-      done({ code: null, stdout, stderr: error.message }),
+      done({ status: "did not start", stdout, stderr: error.message }),
     );
-    child.on("close", (code) => done({ code, stdout, stderr }));
+    child.on("close", (code, signal) =>
+      done({
+        status:
+          signal === null
+            ? `exited with code ${code}`
+            : Date.now() - started >= timeout
+              ? `ran longer than ${timeout / 1000} seconds`
+              : `was stopped by ${signal}`,
+        stdout,
+        stderr,
+      }),
+    );
   });
 }
 
-async function runtime(directory) {
+async function blocked(directory, store) {
+  const project = createRequire(join(directory, "package.json"));
+  const file =
+    store === "d1" &&
+    project.resolve
+      .paths("miniflare")
+      ?.map((folder) => join(folder, "miniflare", "package.json"))
+      .find((path) => existsSync(path));
+  const range = file && parsed(await readFile(file, "utf8"))?.engines?.node;
+  const floor = minimumNode
+    .exec(range || "")
+    ?.slice(1)
+    .map(Number);
+  const node = process.versions.node.split(".").map(Number);
+  const at = floor?.findIndex((part, index) => part !== node[index]) ?? -1;
+  if (at >= 0 && node[at] < floor[at])
+    return `The D1 checks run miniflare, which needs Node ${floor.join(".")} or later. This is Node ${process.versions.node}.`;
+  try {
+    project.resolve(sdkPackage);
+  } catch (error) {
+    if (error.code !== "MODULE_NOT_FOUND") throw error;
+    return `${sdkPackage} does not load from this project. Run npm install, or npm run build in a linked SDK checkout.`;
+  }
+}
+
+async function stopped({ status, stderr }, directory) {
+  let text = stderr.replace(jwt, "[token]");
+  const roots = [directory, await realpath(directory)];
+  for (const root of roots.sort((a, b) => b.length - a.length))
+    text = text.replaceAll(pathToFileURL(root).href, ".").replaceAll(root, ".");
+  const lines = text
+    .split("\n")
+    .map((line) => line.trim())
+    .filter((line) => line && !nodeWarning.test(line));
+  const error = lines.findIndex((line) => /^\w*Error\b/.test(line));
+  const shown =
+    error < 0
+      ? lines.slice(0, shownLines)
+      : [
+          lines[error],
+          lines
+            .slice(error)
+            .find(
+              (line) => line.startsWith("at ") && !internalFrame.test(line),
+            ),
+        ].filter(Boolean);
+  return `The add-on process ${status} before the runtime checks finished. Run npm install, then npm run verify. ${shown.length ? `Its stderr: ${shown.join(" ")}` : "It wrote nothing to stderr."}`;
+}
+
+async function runtime(directory, store) {
+  const reason = await blocked(directory, store);
+  if (reason) return [{ id: "runtime", status: "fail", message: reason }];
   const scratch = await mkdtemp(join(tmpdir(), "clockify-ready-"));
   const output = join(scratch, "checks.json");
   try {
     const probe = new URL("./probe.mjs", import.meta.url).href;
-    const { code, stderr } = await run(
+    const child = await run(
       process.execPath,
       ["--import", "tsx", "-e", bootstrap, probe, output],
       directory,
@@ -197,17 +267,11 @@ async function runtime(directory) {
     );
     const checks = await readFile(output, "utf8").catch(() => undefined);
     if (checks) return JSON.parse(checks);
-    const reason =
-      stderr
-        .replace(jwt, "[token]")
-        .split("\n")
-        .map((line) => line.trim())
-        .find((line) => /^\w*Error\b/.test(line)) ?? `exit ${code}`;
     return [
       {
         id: "runtime",
         status: "fail",
-        message: `The runtime checks stopped. Run npm install, then npm run verify. ${reason}`,
+        message: await stopped(child, directory),
       },
     ];
   } finally {
@@ -300,7 +364,8 @@ export async function checkAddonReadiness(options = {}) {
     ...deployment(target, { wrangler, ignore }, schedules),
     listing(JSON.parse(manifest)),
   );
-  if (checks[0].status === "pass") checks.push(...(await runtime(directory)));
+  if (checks[0].status === "pass")
+    checks.push(...(await runtime(directory, target.store)));
   if (options.audit !== false) checks.push(await audit(directory));
   return {
     directory,

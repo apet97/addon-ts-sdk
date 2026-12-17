@@ -1,6 +1,7 @@
 import { configDefaults, defineConfig } from "vitest/config";
 
 const workerd = "tests/**/*.workerd.test.ts";
+const built = "tests/**/*.built.test.ts";
 
 export default defineConfig({
   test: {
@@ -11,10 +12,11 @@ export default defineConfig({
         test: {
           name: "node",
           include: ["tests/**/*.test.ts"],
-          exclude: [...configDefaults.exclude, workerd],
+          exclude: [...configDefaults.exclude, workerd, built],
         },
       },
       { extends: true, test: { name: "workerd", include: [workerd] } },
+      { extends: true, test: { name: "built", include: [built] } },
     ],
     coverage: {
       provider: "v8",

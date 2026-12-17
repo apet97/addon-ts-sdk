@@ -213,7 +213,10 @@ that a tool can read. The checks are:
   signing key, render each page with the Clockify frame policy, follow page
   access levels, accept the example deliveries, run scheduled jobs, and delete
   the installation on removal. A PostgreSQL project needs
-  `CLOCKIFY_TEST_POSTGRES_URL` for these checks.
+  `CLOCKIFY_TEST_POSTGRES_URL` for these checks. A D1 project runs them in
+  `miniflare`, which needs Node 22.19 or later. When they cannot start, or the
+  add-on process stops first, the `runtime` check fails with the reason: a Node
+  version, an SDK that does not load, or the exit code and first error lines.
 - `logs.redacted` and `errors`: no token or key appears in the output or in an
   error report during the run.
 - `dependencies`: `npm audit` finds no high or critical vulnerability in
