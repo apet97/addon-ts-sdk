@@ -1,0 +1,52 @@
+import { form, html, table } from "@apet97/clockify-addon-sdk/ui/blocks";
+import type { LinkHandler } from "../generated/handlers.js";
+import { hours, moment, period } from "../lib/format.js";
+import { decisionFields, gone, opened } from "../lib/link.js";
+import { view } from "../lib/reviews.js";
+
+const handler: LinkHandler<"links.review"> = async (ctx) => {
+  const found = await opened(ctx);
+  if (!found) return gone();
+  const { db, review, entries, seen } = found;
+  await view(db, ctx.workspaceId, review, seen);
+  const day = new Intl.DateTimeFormat("en-US", {
+    timeZone: review.timeZone,
+    weekday: "short",
+    month: "short",
+    day: "numeric",
+  });
+  const total = entries.reduce((sum, entry) => sum + entry.seconds, 0);
+  return html`<p>
+      ${review.approver}, check the time that ${review.ownerName} tracked for
+      ${review.clientName} in ${period(review)}. Then approve or reject it. The
+      link works once, until ${moment(review.expiresAt, review.timeZone)}.
+    </p>
+    ${table({
+      caption: `Time for ${review.clientName}`,
+      columns: [
+        {
+          label: "Day",
+          value: (entry) => day.format(entry.start),
+          rowHeader: true,
+        },
+        { label: "Project", value: (entry) => entry.project },
+        {
+          label: "Description",
+          value: (entry) => entry.description || "(no description)",
+        },
+        { label: "Time", value: (entry) => hours(entry.seconds) },
+      ],
+      rows: entries,
+      key: (entry) => entry.id,
+      order: (a, b) => a.start - b.start,
+      empty: "No time was tracked for this client in this period.",
+    })}
+    <p>Total: ${hours(total)}</p>
+    ${form({
+      id: "decision",
+      action: ctx.request.path,
+      fields: decisionFields,
+      submit: "Send the decision",
+    })}`;
+};
+export default handler;

@@ -1,0 +1,38 @@
+{
+  "key": "client-approval",
+  "name": "Client approval",
+  "schemaVersion": "1.6",
+  "minimalSubscriptionPlan": "FREE",
+  "baseUrl": "https://addon.invalid",
+  "scopes": ["APPROVAL_READ", "CLIENT_READ"],
+  "lifecycle": [
+    { "type": "INSTALLED", "path": "/lifecycle/installed" },
+    { "type": "DELETED", "path": "/lifecycle/deleted" },
+    { "type": "STATUS_CHANGED", "path": "/lifecycle/status-changed" },
+    { "type": "SETTINGS_UPDATED", "path": "/lifecycle/settings-updated" }
+  ],
+  "components": [
+    {
+      "type": "approvals.tab",
+      "label": "Client approval",
+      "path": "/components/reviews",
+      "accessLevel": "ADMINS"
+    }
+  ],
+  "webhooks": [
+    {
+      "event": "NEW_APPROVAL_REQUEST",
+      "path": "/webhooks/new-approval-request"
+    },
+    {
+      "event": "APPROVAL_REQUEST_STATUS_UPDATED",
+      "path": "/webhooks/approval-request-status-updated"
+    },
+    { "event": "NEW_TIME_ENTRY", "path": "/webhooks/new-time-entry" },
+    { "event": "TIME_ENTRY_UPDATED", "path": "/webhooks/time-entry-updated" },
+    { "event": "TIME_ENTRY_DELETED", "path": "/webhooks/time-entry-deleted" },
+    { "event": "TIME_ENTRY_RESTORED", "path": "/webhooks/time-entry-restored" }
+  ],
+  "settings": "/settings",
+  "description": "Asks an approver at each client to approve or reject a submitted timesheet through a link that works once."
+}

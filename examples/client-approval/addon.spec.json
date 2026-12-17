@@ -1,0 +1,57 @@
+{
+  "specVersion": 2,
+  "key": "client-approval",
+  "name": "Client approval",
+  "description": "Asks an approver at each client to approve or reject a submitted timesheet through a link that works once.",
+  "runtime": "node",
+  "store": "sqlite",
+  "components": {
+    "reviews": {
+      "type": "approvals.tab",
+      "label": "Client approval",
+      "accessLevel": "ADMINS"
+    }
+  },
+  "settings": { "kind": "hosted", "uses": ["clients.list"] },
+  "actions": {
+    "save": { "accessLevel": "ADMINS", "uses": ["clients.list"] },
+    "renew": { "accessLevel": "ADMINS" }
+  },
+  "webhooks": {
+    "approvals": {
+      "events": ["NEW_APPROVAL_REQUEST", "APPROVAL_REQUEST_STATUS_UPDATED"],
+      "uses": ["approvals.list"]
+    },
+    "entries": {
+      "events": [
+        "NEW_TIME_ENTRY",
+        "TIME_ENTRY_UPDATED",
+        "TIME_ENTRY_DELETED",
+        "TIME_ENTRY_RESTORED"
+      ],
+      "mode": "once",
+      "uses": ["approvals.list"]
+    }
+  },
+  "links": {
+    "review": {
+      "title": "Timesheet approval",
+      "uses": ["approvals.list"],
+      "submit": true
+    }
+  },
+  "lifecycle": { "deleted": {} },
+  "migrations": [
+    {
+      "version": 1,
+      "statements": [
+        "CREATE TABLE approvers (workspace_id TEXT NOT NULL, client_id TEXT NOT NULL, approver TEXT NOT NULL, updated_at BIGINT NOT NULL, PRIMARY KEY (workspace_id, client_id))",
+        "CREATE TABLE reviews (workspace_id TEXT NOT NULL, review_id TEXT NOT NULL, request_id TEXT NOT NULL, submitted_at BIGINT NOT NULL, owner_id TEXT NOT NULL, owner_name TEXT NOT NULL, time_zone TEXT NOT NULL, period_start BIGINT NOT NULL, period_end BIGINT NOT NULL, client_id TEXT NOT NULL, client_name TEXT NOT NULL, approver TEXT NOT NULL, phase TEXT NOT NULL CHECK (phase IN ('open', 'decided', 'changed', 'closed', 'superseded')), subject TEXT NOT NULL UNIQUE, expires_at BIGINT NOT NULL, viewed TEXT, decision TEXT CHECK (decision IN ('approved', 'rejected')), note TEXT NOT NULL, digest TEXT, decided_at BIGINT, state TEXT, op TEXT NOT NULL, PRIMARY KEY (workspace_id, review_id), UNIQUE (workspace_id, request_id, submitted_at, client_id), CHECK (phase NOT IN ('decided', 'changed') OR (decision IS NOT NULL AND digest IS NOT NULL AND decided_at IS NOT NULL)), CHECK ((phase = 'closed') = (state IS NOT NULL)))",
+        "CREATE INDEX reviews_by_owner ON reviews (workspace_id, owner_id, period_start)",
+        "CREATE TABLE audit (workspace_id TEXT NOT NULL, audit_id TEXT NOT NULL, at BIGINT NOT NULL, review_id TEXT NOT NULL, event TEXT NOT NULL, detail TEXT NOT NULL, PRIMARY KEY (workspace_id, audit_id))",
+        "CREATE INDEX audit_by_time ON audit (workspace_id, at)"
+      ]
+    }
+  ],
+  "$schema": "./node_modules/create-clockify-addon/addon.spec.schema.json"
+}

@@ -1,0 +1,268 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { MAX_APPROVER_LENGTH } from "../src/lib/approvers.js";
+import { MAX_NOTE_LENGTH } from "../src/lib/link.js";
+import { sql, sqlText } from "@apet97/clockify-addon-sdk/stores/sql";
+import { LINK_SECONDS, bySubject, decide } from "../src/lib/reviews.js";
+import { ACME, BETA, lab, stores } from "./lab.js";
+
+const KICK_OFF = "00000000000000000000e001";
+
+async function only(links: Promise<ReadonlyMap<string, string>>) {
+  const values = [...(await links).values()];
+  assert.equal(values.length, 1);
+  return values[0] ?? "";
+}
+
+for (const store of stores) {
+  test(`${store}: the approver sees the week of one client and approves it once`, async (t) => {
+    const it = await lab(t, store);
+    await it.deliver();
+    assert.deepEqual(await it.phases(), [`${ACME}:open`]);
+    const links = await it.links();
+    assert.deepEqual([...links.keys()], ["Acme: Jane Doe"]);
+    const link = links.get("Acme: Jane Doe") ?? "";
+    const shell = await fetch(it.server.url + "/links/review");
+    assert.equal(shell.status, 200);
+    assert.match(await shell.text(), /data-addon-link/);
+    const viewed = await it.view(link);
+    assert.equal(viewed.status, 200);
+    assert.equal(viewed.headers.get("cache-control"), "no-store");
+    const content = await viewed.text();
+    assert.match(content, /Kick-off &lt;b&gt;call&lt;\/b&gt;/);
+    assert.match(content, /Acme &lt;site&gt;/);
+    assert.match(content, /\(no description\)/);
+    assert.match(content, /Total: 5:00/);
+    assert.doesNotMatch(content, /Beta work|Internal work|<b>call/);
+    const decisions = await Promise.all([
+      it.decide(link, { decision: "Approve", note: "Looks right." }),
+      it.decide(link, { decision: "Approve", note: "" }),
+    ]);
+    assert.deepEqual(decisions.map(({ status }) => status).sort(), [200, 401]);
+    assert.equal(
+      (await it.decide(link, { decision: "Reject", note: "No." })).status,
+      401,
+    );
+    assert.equal((await it.view(link)).status, 401);
+    assert.deepEqual(await it.phases(), [`${ACME}:decided`]);
+    assert.equal((await it.links()).size, 0);
+    assert.match(
+      await it.page("/components/reviews"),
+      /Approved by Jane Doe on /,
+    );
+    assert.deepEqual(await it.trail(), { prepared: 1, viewed: 1, approved: 1 });
+  });
+
+  test(`${store}: two decisions that pass the page checks at the same time record one`, async (t) => {
+    const it = await lab(t, store);
+    await it.deliver();
+    assert.equal((await it.view(await only(it.links()))).status, 200);
+    const row = (await it.db.run(sql("SELECT subject FROM reviews"))).at(0);
+    const review = await bySubject(
+      it.db,
+      it.clock.workspaceId,
+      sqlText(row?.subject, "subject"),
+    );
+    assert.ok(review?.phase === "open" && review.viewed);
+    const digest = review.viewed;
+    const recorded = await Promise.all([
+      decide(it.db, it.clock.workspaceId, review, {
+        decision: "approved",
+        note: "",
+        digest,
+      }),
+      decide(it.db, it.clock.workspaceId, review, {
+        decision: "rejected",
+        note: "No.",
+        digest,
+      }),
+    ]);
+    assert.deepEqual([...recorded].sort(), [false, true]);
+    const { viewed, approved = 0, rejected = 0 } = await it.trail();
+    assert.deepEqual(
+      { viewed, decisions: approved + rejected },
+      { viewed: 1, decisions: 1 },
+    );
+  });
+
+  test(`${store}: a rejection needs a note, and a decision covers the entries that the approver saw`, async (t) => {
+    const it = await lab(t, store);
+    await it.deliver();
+    const link = await only(it.links());
+    assert.equal((await it.view(link)).status, 200);
+    for (const [body, errors] of [
+      [{ note: "" }, { decision: "Select one option." }],
+      [
+        { decision: "Reject", note: "  " },
+        { note: "Enter the reason for the rejection." },
+      ],
+      [
+        { decision: "Reject", note: "x".repeat(MAX_NOTE_LENGTH + 1) },
+        { note: `Enter at most ${MAX_NOTE_LENGTH} characters.` },
+      ],
+    ] as const) {
+      const refused = await it.decide(link, body);
+      assert.equal(refused.status, 400);
+      assert.deepEqual(await refused.json(), { errors });
+    }
+    const kickOff = it.state.entries.find(({ id }) => id === KICK_OFF);
+    assert.ok(kickOff);
+    kickOff.description = "Kick-off call and notes";
+    const stale = await it.decide(link, {
+      decision: "Reject",
+      note: "Too many hours.",
+    });
+    assert.equal(stale.status, 400);
+    assert.deepEqual(await stale.json(), {
+      errors: {
+        decision:
+          "The entries changed after you opened this page. Reload the page and check them again.",
+      },
+    });
+    assert.match(await (await it.view(link)).text(), /Kick-off call and notes/);
+    const rejected = await it.decide(link, {
+      decision: "Reject",
+      note: "Too many hours.",
+    });
+    assert.equal(rejected.status, 200);
+    assert.deepEqual(await rejected.json(), {
+      message: "You rejected the timesheet. You can close this page.",
+    });
+    assert.match(
+      await it.page("/components/reviews"),
+      /Rejected by Jane Doe on [^<]+: Too many hours\./,
+    );
+    assert.deepEqual(await it.trail(), { prepared: 1, viewed: 2, rejected: 1 });
+  });
+
+  test(`${store}: a link stops working after expiry, renewal, a newer submission, an end in Clockify and removal`, async (t) => {
+    const it = await lab(t, store);
+    await it.deliver();
+    const first = await only(it.links());
+    t.mock.timers.enable({
+      apis: ["Date"],
+      now: Date.now() + (LINK_SECONDS + 60) * 1000,
+    });
+    assert.equal((await it.view(first)).status, 401);
+    assert.match(await it.page("/components/reviews"), /The link expired on /);
+    const renewed = await it.action("/actions/renew");
+    assert.deepEqual(renewed.body, {
+      message: "Made 1 new link. Reload the page to copy it.",
+    });
+    t.mock.timers.reset();
+    const second = await only(it.links());
+    assert.equal((await it.view(first)).status, 401);
+    assert.equal((await it.view(second)).status, 200);
+    it.request.status.updatedAt = "2026-12-17T10:00:00Z";
+    await it.deliver("APPROVAL_REQUEST_STATUS_UPDATED");
+    assert.equal((await it.view(second)).status, 401);
+    assert.deepEqual(await it.phases(), [`${ACME}:superseded`, `${ACME}:open`]);
+    const third = await only(it.links());
+    it.request.status.state = "APPROVED";
+    assert.equal((await it.view(third)).status, 401);
+    assert.deepEqual(await it.phases(), [
+      `${ACME}:superseded`,
+      `${ACME}:closed`,
+    ]);
+    assert.match(
+      await it.page("/components/reviews"),
+      /no longer pending in Clockify/,
+    );
+    it.request.status.state = "PENDING";
+    it.request.status.updatedAt = "2026-12-18T10:00:00Z";
+    await it.deliver("APPROVAL_REQUEST_STATUS_UPDATED");
+    const fourth = await only(it.links());
+    assert.ok((await it.clock.sendLifecycle("DELETED")).ok);
+    assert.equal((await it.view(fourth)).status, 401);
+    for (const table of ["approvers", "reviews", "audit"] as const)
+      assert.equal(await it.count(table), 0, table);
+  });
+
+  test(`${store}: duplicate, repeated and late deliveries change nothing twice`, async (t) => {
+    const it = await lab(t, store);
+    await it.deliver("NEW_APPROVAL_REQUEST", "first");
+    await it.deliver("NEW_APPROVAL_REQUEST", "first");
+    await it.deliver("APPROVAL_REQUEST_STATUS_UPDATED");
+    assert.deepEqual(await it.phases(), [`${ACME}:open`]);
+    it.request.status.state = "WITHDRAWN_SUBMISSION";
+    await it.deliver("APPROVAL_REQUEST_STATUS_UPDATED");
+    await it.deliver("NEW_APPROVAL_REQUEST", "late", { state: "PENDING" });
+    assert.deepEqual(await it.phases(), [`${ACME}:closed`]);
+    assert.deepEqual(await it.trail(), { prepared: 1, closed: 1 });
+    assert.match(
+      await it.page("/components/reviews"),
+      /The request is withdrawn by its owner in Clockify\./,
+    );
+  });
+
+  test(`${store}: a change to decided entries asks the approver again`, async (t) => {
+    const it = await lab(t, store);
+    await it.deliver();
+    const link = await only(it.links());
+    assert.equal((await it.view(link)).status, 200);
+    assert.equal(
+      (await it.decide(link, { decision: "Approve", note: "" })).status,
+      200,
+    );
+    assert.ok((await it.touch("TIME_ENTRY_UPDATED", KICK_OFF)).ok);
+    assert.deepEqual(await it.phases(), [`${ACME}:decided`]);
+    const kickOff = it.state.entries.find(({ id }) => id === KICK_OFF);
+    assert.ok(kickOff);
+    kickOff.description = null;
+    assert.ok((await it.touch("TIME_ENTRY_UPDATED", KICK_OFF)).ok);
+    assert.ok((await it.touch("TIME_ENTRY_UPDATED", KICK_OFF)).ok);
+    assert.deepEqual(await it.phases(), [`${ACME}:changed`]);
+    assert.match(
+      await it.page("/components/reviews"),
+      /the entries changed after that/,
+    );
+    assert.equal((await it.action("/actions/renew")).status, 200);
+    const again = await only(it.links());
+    assert.notEqual(again, link);
+    assert.equal((await it.view(again)).status, 200);
+    assert.equal(
+      (await it.decide(again, { decision: "Approve", note: "" })).status,
+      200,
+    );
+    assert.deepEqual(await it.trail(), {
+      prepared: 1,
+      viewed: 2,
+      approved: 2,
+      changed: 1,
+      renewed: 1,
+    });
+  });
+
+  test(`${store}: the settings page names one approver for each client`, async (t) => {
+    const it = await lab(t, store);
+    const html = await it.page("/settings");
+    assert.match(
+      html,
+      new RegExp(`<label for="approvers-client-${ACME}">Acme</label>`),
+    );
+    assert.match(
+      html,
+      new RegExp(`id="approvers-client-${ACME}"[^>]* value="Jane Doe"`),
+    );
+    assert.match(
+      html,
+      new RegExp(`id="approvers-client-${BETA}"[^>]* value=""`),
+    );
+    const long = await it.action("/actions/save", {
+      [`client-${ACME}`]: "x".repeat(MAX_APPROVER_LENGTH + 1),
+    });
+    assert.equal(long.status, 400);
+    assert.deepEqual(long.body, {
+      errors: {
+        [`client-${ACME}`]: `Enter at most ${MAX_APPROVER_LENGTH} characters.`,
+      },
+    });
+    const cleared = await it.action("/actions/save", {
+      [`client-${ACME}`]: "",
+      [`client-${BETA}`]: "Ben Roe",
+    });
+    assert.deepEqual(cleared.body, { message: "Saved 1 approver." });
+    await it.deliver();
+    assert.deepEqual(await it.phases(), [`${BETA}:open`]);
+  });
+}

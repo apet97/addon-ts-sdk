@@ -97,7 +97,9 @@ npm install @apet97/clockify-addon-sdk
 a backfill job and an SVG icon. [`examples/e2e`](examples/e2e/src/harness.ts) runs both against the Clockify
 emulator. [`examples/retainer-pace`](examples/retainer-pace/addon.spec.json) keeps the hours of each client or
 project retainer from time-entry webhooks, shows the pace in a sidebar and a Projects tab, and corrects the totals
-from the detailed report every hour. `npm run verify:examples` checks them against their specs and runs their tests;
+from the detailed report every hour. [`examples/client-approval`](examples/client-approval/README.md) gives a person
+at a client a one-time link to approve or reject a submitted timesheet, and keeps the decision and an audit trail
+for the managers. `npm run verify:examples` checks them against their specs and runs their tests;
 `npm run bench` measures the SDK hot paths.
 
 ## Verification and trust
