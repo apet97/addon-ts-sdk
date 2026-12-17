@@ -22,6 +22,9 @@ const define = "addon-sdk/src/define/index.ts";
 const links = "addon-sdk/src/define/links.ts";
 const schedules = "addon-sdk/src/define/schedules.ts";
 const nodeRuntime = "addon-sdk/src/runtime/node.ts";
+const observability = "addon-sdk/src/clockify/clockify-observability.ts";
+const storageErrors = "addon-sdk/src/shared/errors.ts";
+const installations = "addon-sdk/src/clockify/clockify-installation-store.ts";
 const runtimes = {
   "addon-sdk/src/runtime/shared.ts": ["Node", "Worker"],
   [nodeRuntime]: ["Node"],
@@ -188,9 +191,15 @@ export function loadTypes(projects) {
       : getSourceFile(file, version, ...rest);
   const program = ts.createProgram(
     [
-      ...[define, links, schedules, ...Object.keys(runtimes)].map((file) =>
-        join(repository, file),
-      ),
+      ...[
+        define,
+        links,
+        schedules,
+        observability,
+        storageErrors,
+        installations,
+        ...Object.keys(runtimes),
+      ].map((file) => join(repository, file)),
       ...["index.d.mts", "emulator.d.mts"].map((file) =>
         join(repository, testkit, file),
       ),
@@ -247,6 +256,8 @@ export function loadTypes(projects) {
       checker
         .getPropertiesOfType(type(file, name))
         .map((symbol) => ({ name: symbol.name, doc: doc(symbol) })),
+    doc: (file, name) => doc(exported(file, name)),
+    name: (file, name) => exported(file, name).name,
     constant: (file, name) => {
       const symbol = exported(file, name);
       return {
@@ -428,6 +439,12 @@ function references(types, scripts, projects) {
   for (const name of new Set([...Object.keys(read), ...Object.keys(variables)]))
     if (!read[name] || !variables[name])
       fail(`Describe ${name} in scripts/agent-docs.mjs, or remove it there.`);
+  for (const [file, type] of [
+    [nodeRuntime, "ServeOptions"],
+    ["addon-sdk/src/runtime/worker.ts", "WorkerOptions"],
+  ])
+    if (!types.members(file, type).some((row) => row.name === "onError"))
+      fail(`Describe failure reports without onError in ${type}.`);
   const emulator = types.members(testkit + "index.d.mts", "AddonEmulator");
   const faults = types.kinds(testkit + "emulator.d.mts", "EmulatorFault");
   return {
@@ -508,6 +525,13 @@ function references(types, scripts, projects) {
         "| `ADDON_KEY` | Node, Worker | 32 random bytes in base64. It encrypts the stored tokens of SQL stores. Keep it stable, in a secret store. |",
       ].join("\n"),
       "A Worker project uses `wrangler deploy`. Replace the placeholder D1 database ID in `wrangler.toml`, keep the cron trigger for scheduled jobs and put `ADDON_KEY` in a Worker secret, not in `wrangler.toml`.",
+      `Failure reports:\n${members(
+        [
+          [observability, "logAddonError"],
+          [storageErrors, "AddonStorageError"],
+        ].map(([file, name]) => ({ name, doc: types.doc(file, name) })),
+      )}`,
+      `Pass \`onError\` to \`serve\` or \`worker\` to send failures elsewhere. To change \`ADDON_KEY\`, pass \`${types.name(installations, "createRotatingClockifyTokenCodec")}(newCodec, oldCodec)\` as the codec. It writes with the new key and reads with either key.`,
       "To install, open the Developer Portal and add `${PUBLIC_BASE_URL}/manifest`. Clockify reads the manifest over public HTTPS, so expose a local server with a tunnel. In a developer workspace, set `CLOCKIFY_PARENT_ORIGIN=https://developer.clockify.me` and `DEVELOPER_MODE=true`.",
     ]),
   };

@@ -16,4 +16,11 @@ On Node, `npm start` runs `node --env-file-if-exists=.env --import tsx src/index
 
 A Worker project uses `wrangler deploy`. Replace the placeholder D1 database ID in `wrangler.toml`, keep the cron trigger for scheduled jobs and put `ADDON_KEY` in a Worker secret, not in `wrangler.toml`.
 
+Failure reports:
+
+- `logAddonError`: Write an add-on failure to stderr as one redacted line. The runtime uses it when the application passes no onError.
+- `AddonStorageError`: A storage failure the SDK describes itself, such as stored credentials that the configured codec cannot read.
+
+Pass `onError` to `serve` or `worker` to send failures elsewhere. To change `ADDON_KEY`, pass `createRotatingClockifyTokenCodec(newCodec, oldCodec)` as the codec. It writes with the new key and reads with either key.
+
 To install, open the Developer Portal and add `${PUBLIC_BASE_URL}/manifest`. Clockify reads the manifest over public HTTPS, so expose a local server with a tunnel. In a developer workspace, set `CLOCKIFY_PARENT_ORIGIN=https://developer.clockify.me` and `DEVELOPER_MODE=true`.
