@@ -174,7 +174,22 @@ describe("add-on studio", () => {
       );
       expect(JSON.stringify(logged)).not.toContain(fakeToken);
 
-      const crashing = logged.boot;
+      await writeFile(
+        at("src/handlers/webhooks.count.ts"),
+        `import type { WebhookHandler } from "../generated/handlers.js";\n\nconst handler: WebhookHandler<"webhooks.count"> = () => {\n  setTimeout(() => {\n    throw new Error("crashed with ${fakeToken}");\n  });\n};\nexport default handler;\n`,
+      );
+      await settled((current) => expect(current.boot).not.toBe(logged.boot));
+      const crashing = (await state()).boot;
+      await act(delivery);
+      await vi.waitFor(
+        () => expect(events).toContainEqual(expect.objectContaining({ type: "stopped" })),
+        { timeout: restartMs, interval: pollMs },
+      );
+      const crash = events.find(({ type }) => type === "stopped")!.message!;
+      expect(crash).toContain("crashed with [token]");
+      expect(crash).not.toContain(fakeToken);
+      expect(crash).not.toContain(directory);
+
       await writeFile(at("src/handlers/webhooks.count.ts"), "export default (;\n");
       await settled((current) => {
         expect(current.boot).not.toBe(crashing);

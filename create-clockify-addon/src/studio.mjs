@@ -2,12 +2,11 @@ import { spawn } from "node:child_process";
 import { watch } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
-import { blocked, checkAddonReadiness } from "./ready.mjs";
+import { blocked, checkAddonReadiness, excerpt } from "./ready.mjs";
 
 const defaultPort = 4747;
 const settleMs = 300;
 const stopTimeoutMs = 10_000;
-const shownLines = 4;
 const projectFiles = new Set([
   "addon.spec.json",
   "manifest.json",
@@ -89,12 +88,8 @@ export async function startAddonStudio(options = {}) {
         done(message.origin);
         verify(current);
       });
-      current.once("exit", (code, signal) => {
-        const detail = stderr
-          .trim()
-          .split("\n")
-          .slice(0, shownLines)
-          .join("\n");
+      current.once("exit", async (code, signal) => {
+        const detail = (await excerpt(stderr, directory)).join("\n");
         if (!serving)
           fail(
             new Error(

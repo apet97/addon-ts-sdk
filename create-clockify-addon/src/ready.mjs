@@ -230,7 +230,8 @@ export async function blocked(directory, store) {
   }
 }
 
-async function stopped({ status, stderr }, directory) {
+/** Mask tokens and project paths in a child's stderr, and keep its first error line and project frame. */
+export async function excerpt(stderr, directory) {
   let text = stderr.replace(jwt, "[token]");
   const roots = [directory, await realpath(directory)];
   for (const root of roots.sort((a, b) => b.length - a.length))
@@ -240,17 +241,18 @@ async function stopped({ status, stderr }, directory) {
     .map((line) => line.trim())
     .filter((line) => line && !nodeWarning.test(line));
   const error = lines.findIndex((line) => /^\w*Error\b/.test(line));
-  const shown =
-    error < 0
-      ? lines.slice(0, shownLines)
-      : [
-          lines[error],
-          lines
-            .slice(error)
-            .find(
-              (line) => line.startsWith("at ") && !internalFrame.test(line),
-            ),
-        ].filter(Boolean);
+  return error < 0
+    ? lines.slice(0, shownLines)
+    : [
+        lines[error],
+        lines
+          .slice(error)
+          .find((line) => line.startsWith("at ") && !internalFrame.test(line)),
+      ].filter(Boolean);
+}
+
+async function stopped({ status, stderr }, directory) {
+  const shown = await excerpt(stderr, directory);
   return `The add-on process ${status} before the runtime checks finished. Run npm install, then npm run verify. ${shown.length ? `Its stderr: ${shown.join(" ")}` : "It wrote nothing to stderr."}`;
 }
 
