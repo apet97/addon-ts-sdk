@@ -1,9 +1,21 @@
-import { defineConfig } from "vitest/config";
+import { configDefaults, defineConfig } from "vitest/config";
+
+const workerd = "tests/**/*.workerd.test.ts";
 
 export default defineConfig({
   test: {
     environment: "node",
-    include: ["tests/**/*.test.ts"],
+    projects: [
+      {
+        extends: true,
+        test: {
+          name: "node",
+          include: ["tests/**/*.test.ts"],
+          exclude: [...configDefaults.exclude, workerd],
+        },
+      },
+      { extends: true, test: { name: "workerd", include: [workerd] } },
+    ],
     coverage: {
       provider: "v8",
       reporter: ["text", "json-summary"],

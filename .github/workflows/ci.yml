@@ -94,7 +94,7 @@ jobs:
 
       - name: Verify the SDK on its minimum Node
         if: matrix.gate == 'minimum'
-        run: npm run type-check && npm test
+        run: npm run type-check && npm run test:node
 
       - name: Verify SDK, creator and examples
         if: matrix.gate == 'full'

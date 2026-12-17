@@ -248,6 +248,7 @@
     "test:replay": "vitest run tests/clockify-local-replay.test.ts",
     "verify:fast": "npm run type-check && npm run verify:generated && npm run test:replay && npm run build && npm run verify:dist",
     "test": "vitest run",
+    "test:node": "vitest run --project node",
     "test:coverage": "vitest run --coverage",
     "lint": "eslint .",
     "format:check": "prettier . --check",

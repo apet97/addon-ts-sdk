@@ -86,8 +86,10 @@ describe("tooling configuration", () => {
       vite: "^8.2.2",
       vitest: "^4.1.10",
     });
-    expect(workflow).toContain("          - 22.13.0");
-    expect(workflow).toContain("          - 24.x");
+    const minimum = rootPackageJson.engines.node.replace(">=", "").replaceAll(".", "\\.");
+    expect(workflow).toMatch(new RegExp(`- node-version: ${minimum}\\s+gate: minimum`));
+    expect(workflow).toMatch(/- node-version: 24\.x\s+gate: full/);
+    expect(workflow).toContain("run: npm run type-check && npm run test:node");
     expect(dependabot).toContain('        update-types:\n          - "minor"\n          - "patch"');
     expect(dependabot).toMatch(
       /dependency-name: "@types\/node"[\s\S]*?update-types:[\s\S]*?"version-update:semver-major"/,

@@ -27,10 +27,11 @@ Run commands from the repository root unless noted otherwise.
 | ---------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
 | `npm ci`                                                         | Install the locked workspace dependencies.                                                                                             |
 | `npm test -w @apet97/clockify-addon-sdk -- tests/<file>.test.ts` | Run a focused Vitest file while developing.                                                                                            |
+| `npm run test:node`                                              | Run the tests that do not start workerd. Use it on Node 22.13 to 22.18 ([DECISIONS.md](DECISIONS.md)).                                 |
 | `npm run verify:fast`                                            | Type-check, check generated drift, replay local Clockify fixtures, build, and verify built imports.                                    |
 | `npm run verify:docs`                                            | Check active documentation links, anchors, required navigation, the canonical agent-instructions pointer, and configured stale claims. |
 | `npm run verify:generated`                                       | Check schema provenance and compare fresh temporary generation with committed output.                                                  |
-| `npm run verify:scaffolds`                                       | Exercise four templates and, with the built client and testkit checkout, the five spec targets including PostgreSQL and D1.           |
+| `npm run verify:scaffolds`                                       | Exercise four templates and, with the built client and testkit checkout, the five spec targets including PostgreSQL and D1.            |
 | `npm run ci:verify`                                              | Run the full local/CI gate, including docs, coverage, package, scaffold, and audit checks.                                             |
 | `npm run verify:schema-live`                                     | Manually compare vendored schemas with Clockify's live schema endpoint; this is intentionally outside the root CI gate.                |
 | `npm run release:preflight`                                      | Confirm proposed workspace versions are absent from npm immediately before an authorized publish.                                      |
@@ -69,6 +70,7 @@ diff. Intentional schema/model changes start from the vendored schema or generat
   authored builder documentation.
 - `addon-sdk/src/clockify/generated/**` and `addon-sdk/public-api.snapshot.md` are generated evidence.
   Change their owning inputs or explicit update command, never their contents by hand.
+- `DECISIONS.md` records each constraint whose cause is outside this repository.
 - `docs/archive/**` is historical evidence. Ignored local files such as `.superpowers/**`,
   `GOAL.md`, and `verification_report.md` are execution notes, not repository documentation.
 

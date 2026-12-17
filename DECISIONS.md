@@ -1,0 +1,7 @@
+# Decisions
+
+Each row records a constraint whose cause is outside this repository. Remove the row when the cause goes away.
+
+| Decision                                                                                                                                                                                                            | Cause                                                                                                                                                 | Revisit when                                                           |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------- |
+| Tests that start workerd live in `addon-sdk/tests/*.workerd.test.ts`, the Vitest project `workerd`. The Node 22.13 CI leg runs `npm run test:node`. The Node 24 leg runs every project through `npm run ci:verify`. | `miniflare` 5 and its `undici` 8 need Node 22.19 or later. `undici` calls `zlib.createZstdDecompress` when it loads, and Node 22.13 does not have it. | The SDK needs Node 22.19 or later, or `miniflare` supports Node 22.13. |
