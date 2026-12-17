@@ -1,0 +1,59 @@
+{
+  "specVersion": 2,
+  "key": "budget-alerts",
+  "name": "Budget alerts",
+  "description": "Raises one alert each time a project reaches a share of its time or money budget, lists it, and posts it signed to a webhook URL.",
+  "icon": "icon.svg",
+  "runtime": "node",
+  "store": "sqlite",
+  "components": { "alerts": { "type": "sidebar", "accessLevel": "ADMINS" } },
+  "settings": {
+    "kind": "hosted",
+    "actions": { "recompute": { "start": "recompute" } }
+  },
+  "actions": {
+    "configure": { "accessLevel": "ADMINS" },
+    "acknowledge": { "accessLevel": "ADMINS" }
+  },
+  "webhooks": {
+    "entries": {
+      "events": [
+        "NEW_TIME_ENTRY",
+        "NEW_TIMER_STARTED",
+        "TIMER_STOPPED",
+        "TIME_ENTRY_UPDATED",
+        "TIME_ENTRY_DELETED",
+        "TIME_ENTRY_RESTORED"
+      ],
+      "mode": "once"
+    }
+  },
+  "jobs": {
+    "recompute": {
+      "concurrency": "one-per-workspace",
+      "every": "hour",
+      "uses": [
+        "workspaces.get",
+        "projects.list",
+        "reports.detailed",
+        "timeEntries.listInProgress"
+      ]
+    },
+    "deliver": { "concurrency": "one-per-job" }
+  },
+  "lifecycle": { "deleted": {} },
+  "migrations": [
+    {
+      "version": 1,
+      "statements": [
+        "CREATE TABLE config (workspace_id TEXT NOT NULL PRIMARY KEY, thresholds TEXT NOT NULL, destination TEXT, secret TEXT, time_zone TEXT NOT NULL, evaluated_at BIGINT NOT NULL, CHECK ((destination IS NULL) = (secret IS NULL)))",
+        "CREATE TABLE budgets (workspace_id TEXT NOT NULL, project_id TEXT NOT NULL, unit TEXT NOT NULL CHECK (unit IN ('time', 'money')), project_name TEXT NOT NULL, amount BIGINT NOT NULL CHECK (amount > 0), billable_only INTEGER NOT NULL, expenses INTEGER NOT NULL, reset TEXT NOT NULL CHECK (reset IN ('none', 'week', 'month', 'year')), reset_month INTEGER NOT NULL, reset_day INTEGER NOT NULL, reset_hour INTEGER NOT NULL, period_start BIGINT, used BIGINT, amounts TEXT CHECK (amounts IN ('known', 'hidden', 'mixed')), currency TEXT, PRIMARY KEY (workspace_id, project_id, unit))",
+        "CREATE TABLE entries (workspace_id TEXT NOT NULL, entry_id TEXT NOT NULL, project_id TEXT, billable INTEGER NOT NULL, state TEXT NOT NULL CHECK (state IN ('finished', 'running', 'deleted')), started_at BIGINT NOT NULL, seconds BIGINT NOT NULL, version TEXT NOT NULL, source TEXT NOT NULL CHECK (source IN ('webhook', 'report')), observed_at BIGINT NOT NULL, PRIMARY KEY (workspace_id, entry_id))",
+        "CREATE INDEX entries_by_project ON entries (workspace_id, project_id, started_at)",
+        "CREATE TABLE thresholds (workspace_id TEXT NOT NULL, project_id TEXT NOT NULL, unit TEXT NOT NULL, percent INTEGER NOT NULL, period_start BIGINT NOT NULL, state TEXT NOT NULL CHECK (state IN ('armed', 'crossed')), crossings INTEGER NOT NULL, PRIMARY KEY (workspace_id, project_id, unit, percent))",
+        "CREATE TABLE alerts (workspace_id TEXT NOT NULL, alert_id TEXT NOT NULL, number INTEGER NOT NULL, project_id TEXT NOT NULL, project_name TEXT NOT NULL, unit TEXT NOT NULL, percent INTEGER NOT NULL, period_start BIGINT NOT NULL, crossing INTEGER NOT NULL, used BIGINT NOT NULL, budget BIGINT NOT NULL, currency TEXT, raised_at BIGINT NOT NULL, delivery TEXT NOT NULL CHECK (delivery IN ('pending', 'delivered', 'refused', 'uncertain', 'unsent')), reason TEXT, acknowledged_at BIGINT, PRIMARY KEY (workspace_id, alert_id), UNIQUE (workspace_id, number), UNIQUE (workspace_id, project_id, unit, period_start, percent, crossing))"
+      ]
+    }
+  ],
+  "$schema": "./node_modules/create-clockify-addon/addon.spec.schema.json"
+}

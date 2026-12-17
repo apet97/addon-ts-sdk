@@ -1,0 +1,39 @@
+{
+  "key": "budget-alerts",
+  "name": "Budget alerts",
+  "schemaVersion": "1.6",
+  "minimalSubscriptionPlan": "FREE",
+  "baseUrl": "https://addon.invalid",
+  "scopes": [
+    "PROJECT_READ",
+    "REPORTS_READ",
+    "TIME_ENTRY_READ",
+    "WORKSPACE_READ"
+  ],
+  "lifecycle": [
+    { "type": "INSTALLED", "path": "/lifecycle/installed" },
+    { "type": "DELETED", "path": "/lifecycle/deleted" },
+    { "type": "STATUS_CHANGED", "path": "/lifecycle/status-changed" },
+    { "type": "SETTINGS_UPDATED", "path": "/lifecycle/settings-updated" }
+  ],
+  "components": [
+    {
+      "type": "sidebar",
+      "label": "Budget alerts",
+      "path": "/components/alerts",
+      "accessLevel": "ADMINS",
+      "iconPath": "/icon.svg"
+    }
+  ],
+  "webhooks": [
+    { "event": "NEW_TIME_ENTRY", "path": "/webhooks/new-time-entry" },
+    { "event": "NEW_TIMER_STARTED", "path": "/webhooks/new-timer-started" },
+    { "event": "TIMER_STOPPED", "path": "/webhooks/timer-stopped" },
+    { "event": "TIME_ENTRY_UPDATED", "path": "/webhooks/time-entry-updated" },
+    { "event": "TIME_ENTRY_DELETED", "path": "/webhooks/time-entry-deleted" },
+    { "event": "TIME_ENTRY_RESTORED", "path": "/webhooks/time-entry-restored" }
+  ],
+  "settings": "/settings",
+  "description": "Raises one alert each time a project reaches a share of its time or money budget, lists it, and posts it signed to a webhook URL.",
+  "iconPath": "/icon.svg"
+}

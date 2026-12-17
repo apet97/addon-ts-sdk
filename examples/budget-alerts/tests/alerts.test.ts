@@ -1,0 +1,500 @@
+import assert from "node:assert/strict";
+import { createHmac } from "node:crypto";
+import { test } from "node:test";
+import { sql } from "@apet97/clockify-addon-sdk/stores/sql";
+import { WEBHOOK_PRECEDENCE_MS } from "../src/handlers/jobs.recompute.js";
+import { alerts, configOf, evaluate, type Budget } from "../src/lib/budgets.js";
+import { RATE_LIMIT_WAITS } from "../src/lib/clockify.js";
+import { ID_HEADER, SIGNATURE_HEADER } from "../src/lib/delivery.js";
+import { alertLabel } from "../src/lib/views.js";
+import {
+  APP,
+  DOCS,
+  entry,
+  HOUR,
+  lab,
+  OTHER,
+  running,
+  SECRET,
+  SITE,
+  stores,
+} from "./lab.js";
+
+const DAY = 24 * HOUR;
+const MINUTE = 60_000;
+const id = (n: number) => (0xe00 + n).toString(16).padStart(24, "0");
+const summary = (
+  list: readonly { percent: number; crossing: number; unit: string }[],
+) =>
+  list.map(({ percent, crossing, unit }) => `${unit} ${percent}/${crossing}`);
+
+for (const store of stores) {
+  test(`${store}: each crossing raises one alert, whatever Clockify repeats`, async (t) => {
+    const it = await lab(t, store);
+    await it.configure();
+    const now = Date.now();
+    const first = entry(id(1), SITE, now - 2 * DAY, 6);
+    await it.deliver("NEW_TIME_ENTRY", first);
+    await it.deliver("NEW_TIME_ENTRY", first);
+    await it.deliver("TIME_ENTRY_UPDATED", first);
+    await it.recompute();
+    assert.deepEqual(summary(await it.alerts()), ["time 50/1"]);
+    await it.deliver("NEW_TIME_ENTRY", entry(id(2), SITE, now - DAY, 3));
+    await it.deliver("NEW_TIME_ENTRY", entry(id(3), OTHER, now - DAY, 9));
+    await it.recompute();
+    const raised = await it.alerts();
+    assert.deepEqual(summary(raised), ["time 50/1", "time 80/1"]);
+    assert.deepEqual(
+      raised.map(({ number, delivery, used, budget }) => [
+        number,
+        delivery,
+        used,
+        budget,
+      ]),
+      [
+        [1, "delivered", 6 * 3600, 10 * 3600],
+        [2, "delivered", 9 * 3600, 10 * 3600],
+      ],
+    );
+    assert.equal(it.inbox.received.length, 2, "Each alert is posted once.");
+    for (const { headers, body } of it.inbox.received) {
+      const alert = raised.find(({ id }) => id === headers[ID_HEADER]);
+      assert.ok(alert, "The ID header names the alert.");
+      const [stamp, mac] = String(headers[SIGNATURE_HEADER]).split(",");
+      const timestamp = stamp.replace(/^t=/, "");
+      assert.ok(Math.abs(Number(timestamp) - Date.now() / 1000) < 60);
+      assert.equal(
+        mac,
+        "v1=" +
+          createHmac("sha256", SECRET)
+            .update(`${timestamp}.${body}`)
+            .digest("hex"),
+      );
+      assert.deepEqual(JSON.parse(body), {
+        id: alert.id,
+        workspaceId: it.clock.workspaceId,
+        project: { id: SITE, name: "Site" },
+        budget: "time",
+        threshold: alert.percent,
+        used: alert.used,
+        limit: 10 * 3600,
+        currency: null,
+        periodStart: "2000-01-01T00:00:00.000Z",
+        crossing: 1,
+        raisedAt: new Date(alert.raisedAt).toISOString(),
+      });
+    }
+  });
+
+  test(`${store}: a threshold arms again when use falls below it, and a new crossing raises a new alert`, async (t) => {
+    const it = await lab(t, store);
+    await it.configure();
+    const start = Date.now() - 2 * DAY;
+    await it.deliver("NEW_TIME_ENTRY", entry(id(1), SITE, start, 6));
+    await it.deliver("TIME_ENTRY_UPDATED", entry(id(1), SITE, start, 4));
+    await it.deliver("TIME_ENTRY_UPDATED", entry(id(1), SITE, start, 5));
+    await it.deliver("TIME_ENTRY_DELETED", entry(id(1), SITE, start, 5));
+    await it.deliver("NEW_TIME_ENTRY", entry(id(1), SITE, start, 8));
+    assert.deepEqual(
+      summary(await it.alerts()),
+      ["time 50/1", "time 50/2"],
+      "A late delivery of the deleted entry does not count it again.",
+    );
+    await it.deliver("TIME_ENTRY_RESTORED", entry(id(1), SITE, start, 8));
+    assert.deepEqual(summary(await it.alerts()), [
+      "time 50/1",
+      "time 50/2",
+      "time 50/3",
+      "time 80/1",
+    ]);
+    await it.recompute();
+    assert.equal((await it.alerts()).length, 4);
+  });
+
+  test(`${store}: a new budget period arms every threshold again`, async (t) => {
+    const it = await lab(t, store);
+    await it.configure();
+    const ws = it.clock.workspaceId;
+    const config = await configOf(it.db, ws);
+    const [site] = (await it.budgets()).filter(({ unit }) => unit === "time");
+    assert.ok(site);
+    const budget: Budget = { ...site, reset: "week", resetDay: 1 };
+    const week = (firstDay: string) => ({
+      firstDay,
+      hour: 0,
+      start: Date.parse(`${firstDay}T00:00:00Z`),
+    });
+    const ledger = (n: number, startedAt: string, hours: number) =>
+      sql(
+        "INSERT INTO entries (workspace_id, entry_id, project_id, billable, state, started_at, seconds, version, source, observed_at) VALUES (?, ?, ?, 1, 'finished', ?, ?, ?, 'webhook', ?)",
+        [
+          ws,
+          id(n),
+          SITE,
+          Date.parse(startedAt),
+          hours * 3600,
+          String(n),
+          Date.now(),
+        ],
+      );
+    await it.db.atomic([ledger(1, "2026-12-08T09:00:00Z", 6)]);
+    const first = week("2026-12-07");
+    const at = Date.parse("2026-12-10T12:00:00Z");
+    await evaluate(it.db, ws, budget, config, first, at);
+    await evaluate(it.db, ws, budget, config, first, at + HOUR);
+    await it.db.atomic([ledger(2, "2026-12-15T09:00:00Z", 5)]);
+    const second = week("2026-12-14");
+    await evaluate(it.db, ws, budget, config, second, at + 7 * DAY);
+    const raised = (await alerts(it.db, ws)).reverse();
+    assert.deepEqual(summary(raised), ["time 50/1", "time 50/1"]);
+    assert.deepEqual(
+      raised.map(({ periodStart, used }) => [periodStart, used]),
+      [
+        [first.start, 6 * 3600],
+        [second.start, 5 * 3600],
+      ],
+      "The second week counts only its own entry.",
+    );
+  });
+
+  test(`${store}: parallel deliveries raise each threshold once, numbered without gaps`, async (t) => {
+    const it = await lab(t, store);
+    await it.configure();
+    const start = Date.now() - 3 * DAY;
+    await Promise.all(
+      Array.from({ length: 5 }, (_, n) => [
+        it.deliver(
+          "NEW_TIME_ENTRY",
+          entry(id(n + 1), SITE, start + n * 3 * HOUR, 2.5),
+        ),
+        it.deliver(
+          "NEW_TIME_ENTRY",
+          entry(id(n + 11), DOCS, start + n * 3 * HOUR + HOUR, 1),
+        ),
+      ]).flat(),
+    );
+    const raised = await it.alerts();
+    for (const project of [SITE, DOCS])
+      assert.deepEqual(
+        raised
+          .filter(({ projectId }) => projectId === project)
+          .map(({ percent, crossing }) => `${percent}/${crossing}`),
+        ["50/1", "80/1", "100/1"],
+      );
+    assert.deepEqual(
+      raised.map(({ number }) => number),
+      [1, 2, 3, 4, 5, 6],
+    );
+    assert.equal(it.inbox.received.length, 6);
+  });
+
+  test(`${store}: recompute brings the ledger to the detailed report and keeps fresh webhook changes`, async (t) => {
+    const now = Date.now();
+    const missed = entry(id(1), SITE, now - 3 * DAY, 3);
+    const it = await lab(t, store, { entries: [missed] });
+    await it.configure();
+    const site = () =>
+      it.budgets().then((list) => list.find(({ unit }) => unit === "time"));
+    assert.equal((await site())?.used, 3 * 3600, "A missed entry counts.");
+    await it.deliver("NEW_TIME_ENTRY", entry(id(2), SITE, now - 2 * DAY, 2));
+    await it.deliver("NEW_TIMER_STARTED", running(id(3), SITE, now - HOUR));
+    await it.recompute();
+    const live = ((await site())?.used ?? 0) - 5 * 3600;
+    assert.ok(
+      live >= 3600 && live < 3600 + MINUTE,
+      `A running timer counts until now: ${live}`,
+    );
+    assert.deepEqual(summary(await it.alerts()), ["time 50/1"]);
+    const state = it.clock.state as unknown as { entries: { id: unknown }[] };
+    state.entries.splice(
+      state.entries.findIndex((row) => row.id === id(2)),
+      1,
+    );
+    await it.recompute();
+    assert.ok(
+      ((await site())?.used ?? 0) >= 6 * 3600,
+      "A fresh webhook change outweighs a report that lags.",
+    );
+    await it.db.run(
+      sql("UPDATE entries SET observed_at = observed_at - ?", [
+        WEBHOOK_PRECEDENCE_MS + MINUTE,
+      ]),
+    );
+    await it.recompute();
+    assert.equal(
+      (await site())?.used,
+      3 * 3600,
+      "The report removes the deleted entry and the timer it does not list.",
+    );
+    await it.deliver("NEW_TIME_ENTRY", entry(id(4), SITE, now - DAY, 2));
+    assert.deepEqual(summary(await it.alerts()), ["time 50/1", "time 50/2"]);
+    await it.deliver("NEW_TIME_ENTRY", entry(id(5), SITE, now + 2 * DAY, 9));
+    await it.recompute();
+    assert.equal(
+      (await site())?.used,
+      5 * 3600,
+      "An entry counts once it has started.",
+    );
+    assert.equal((await it.alerts()).length, 2);
+  });
+
+  test(`${store}: a money budget reads the billable amount from the report totals`, async (t) => {
+    const now = Date.now();
+    const it = await lab(t, store, {
+      entries: [
+        entry(id(1), APP, now - 3 * DAY, 5, 10_000),
+        entry(id(2), APP, now - 2 * DAY, 0.5, 9_999),
+      ],
+    });
+    await it.configure();
+    const app = (await it.budgets()).find(({ unit }) => unit === "money");
+    assert.deepEqual(app?.spent, {
+      kind: "known",
+      minor: 55_000,
+      currency: "USD",
+    });
+    const raised = await it.alerts();
+    assert.deepEqual(summary(raised), ["money 50/1"]);
+    assert.equal(raised[0]?.currency, "USD");
+    const page = await it.clock.sendComponent("/components/alerts");
+    const html = await page.text();
+    assert.match(
+      html,
+      /<th scope="row">App<\/th><td>\$1,000\.00<\/td><td>\$550\.00 \(55 %\)<\/td>/,
+    );
+    assert.match(html, /\$550\.00 of \$1,000\.00/);
+  });
+
+  test(`${store}: a money budget without entries or with hidden rates raises nothing`, async (t) => {
+    const empty = await lab(t, store);
+    await empty.configure();
+    assert.deepEqual(
+      (await empty.budgets()).find(({ unit }) => unit === "money")?.spent,
+      { kind: "known", minor: 0, currency: null },
+    );
+    const hidden = await lab(t, store, {
+      entries: [entry(id(1), APP, Date.now() - 3 * DAY, 9, 20_000)],
+      amountsForbidden: true,
+    });
+    await hidden.configure();
+    const app = (await hidden.budgets()).find(({ unit }) => unit === "money");
+    assert.deepEqual(app?.spent, { kind: "hidden" });
+    assert.equal(app.used, null);
+    assert.deepEqual(await hidden.alerts(), []);
+    assert.match(
+      await (await hidden.clock.sendComponent("/components/alerts")).text(),
+      /Clockify hides rates from this add-on\./,
+    );
+  });
+
+  test(`${store}: an alert that the receiver refuses or may have taken is not sent again`, async (t) => {
+    const it = await lab(t, store);
+    await it.configure();
+    const start = Date.now() - 2 * DAY;
+    it.inbox.state.status = 410;
+    await it.deliver("NEW_TIME_ENTRY", entry(id(1), SITE, start, 5));
+    await it.alerts();
+    it.inbox.state.status = 503;
+    await it.deliver("NEW_TIME_ENTRY", entry(id(2), SITE, start + DAY, 3));
+    await it.recompute();
+    assert.deepEqual(
+      (await it.alerts()).map(({ delivery, reason }) => [delivery, reason]),
+      [
+        ["refused", "HTTP 410"],
+        ["uncertain", "HTTP 503"],
+      ],
+    );
+    assert.equal(it.inbox.received.length, 2);
+    await it.configure({ destination: "" });
+    await it.deliver("NEW_TIME_ENTRY", entry(id(3), SITE, start + HOUR, 2));
+    assert.deepEqual(
+      (await it.alerts()).map(({ delivery }) => delivery),
+      ["refused", "uncertain", "unsent"],
+    );
+    assert.equal(it.inbox.received.length, 2);
+  });
+
+  test(`${store}: a delivery run that starts again does not send an alert twice`, async (t) => {
+    const it = await lab(t, store);
+    await it.configure();
+    await it.deliver(
+      "NEW_TIME_ENTRY",
+      entry(id(1), SITE, Date.now() - 2 * DAY, 5),
+    );
+    assert.deepEqual(
+      (await it.alerts()).map(({ delivery }) => delivery),
+      ["delivered"],
+    );
+    await it.db.run(
+      sql("UPDATE alerts SET delivery = 'pending' WHERE workspace_id = ?", [
+        it.clock.workspaceId,
+      ]),
+    );
+    await it.recompute();
+    assert.deepEqual(
+      (await it.alerts()).map(({ delivery }) => delivery),
+      ["delivered"],
+      "The run reads the recorded answer instead of posting again.",
+    );
+    assert.equal(it.inbox.received.length, 1);
+  });
+
+  test(`${store}: admins acknowledge alerts on the page, and uninstalling deletes every row`, async (t) => {
+    const it = await lab(t, store);
+    await it.configure();
+    await it.deliver(
+      "NEW_TIME_ENTRY",
+      entry(id(1), SITE, Date.now() - 2 * DAY, 9),
+    );
+    const raised = await it.alerts();
+    assert.equal(raised.length, 2);
+    const [half, most] = raised;
+    const page = await (
+      await it.clock.sendComponent("/components/alerts")
+    ).text();
+    assert.match(page, /<th scope="row">Site<\/th><td>10\.0 h<\/td>/);
+    assert.match(page, /<th scope="row">2<\/th><td>Site<\/td>/);
+    assert.ok(page.includes(alertLabel(half)), "The form offers each alert.");
+    const acknowledge = (alerts: readonly string[]) =>
+      it.action("/actions/acknowledge", { alerts });
+    assert.deepEqual((await acknowledge([alertLabel(half)])).body, {
+      message: "Acknowledged 1 alert. Reload the page to see them.",
+      acknowledged: 1,
+    });
+    assert.equal(
+      (await acknowledge([alertLabel(half), alertLabel(most)])).body
+        .acknowledged,
+      1,
+    );
+    const unknown = await acknowledge(["Alert 9: Site"]);
+    assert.equal(unknown.status, 400);
+    assert.deepEqual(unknown.body, {
+      errors: { alerts: "Select only the listed options." },
+    });
+    assert.ok(
+      (await it.alerts()).every(({ acknowledgedAt }) => acknowledgedAt),
+    );
+    assert.equal(
+      (
+        await it.clock.sendFromComponent("/actions/acknowledge", {
+          method: "POST",
+          body: { alerts: [alertLabel(half)] },
+          role: "member",
+        })
+      ).status,
+      403,
+    );
+    assert.ok((await it.clock.sendLifecycle("DELETED")).ok);
+    assert.deepEqual(await it.tables(), {
+      config: 0,
+      budgets: 0,
+      entries: 0,
+      thresholds: 0,
+      alerts: 0,
+    });
+  });
+
+  test(`${store}: settings check each field and keep the saved secret`, async (t) => {
+    const it = await lab(t, store);
+    const valid = {
+      thresholds: "50, 80, 100",
+      destination: it.inbox.origin + "/alerts",
+      secret: SECRET,
+      timeZone: "Europe/Berlin",
+    };
+    for (const [change, errors] of [
+      [
+        { thresholds: "0, 50" },
+        {
+          thresholds:
+            "Enter up to 10 whole percentages from 1 to 1000, separated by commas.",
+        },
+      ],
+      [
+        { destination: "https://localhost/alerts" },
+        { destination: /^Enter an https address on a public host \(.+\)\.$/ },
+      ],
+      [
+        { destination: "http://example.com/alerts" },
+        { destination: /^Enter an https address on a public host \(.+\)\.$/ },
+      ],
+      [
+        { secret: "" },
+        { secret: "Enter a signing secret of at least 32 characters." },
+      ],
+      [{ secret: "short" }, { secret: "Use at least 32 characters." }],
+      [{ timeZone: "Mars/Olympus" }, { timeZone: "Choose a valid time zone." }],
+    ] as const) {
+      const refused = await it.action("/actions/configure", {
+        ...valid,
+        ...change,
+      });
+      assert.equal(refused.status, 400, JSON.stringify(change));
+      const shown = refused.body.errors as Record<string, string>;
+      assert.deepEqual(Object.keys(shown), Object.keys(errors));
+      for (const [field, expected] of Object.entries(errors))
+        if (typeof expected === "string") assert.equal(shown[field], expected);
+        else assert.match(shown[field] ?? "", expected);
+    }
+    assert.equal(
+      (
+        await it.clock.sendFromComponent("/actions/configure", {
+          method: "POST",
+          body: valid,
+          role: "member",
+        })
+      ).status,
+      403,
+    );
+    await it.configure(valid);
+    await it.configure({ ...valid, thresholds: "90,60", secret: "" });
+    assert.deepEqual(await configOf(it.db, it.clock.workspaceId), {
+      thresholds: [60, 90],
+      destination: valid.destination,
+      secret: SECRET,
+      timeZone: "Europe/Berlin",
+    });
+    const settings = await (await it.clock.sendComponent("/settings")).text();
+    assert.ok(settings.includes("A signing secret is saved."));
+    assert.ok(!settings.includes(SECRET), "The page never shows the secret.");
+    await it.configure({ ...valid, destination: "", secret: "" });
+    assert.equal((await configOf(it.db, it.clock.workspaceId)).secret, null);
+  });
+}
+
+test("recompute waits out a rate limit on each read and fails after the last wait", async (t) => {
+  const it = await lab(t, "sqlite");
+  await it.configure();
+  for (const operation of [
+    "workspaces.get",
+    "projects.list",
+    "timeEntries.listInProgress",
+  ])
+    it.clock.inject({
+      kind: "clockify-429",
+      retryAfter: 0,
+      remaining: 1,
+      operation,
+    });
+  await it.recompute();
+  for (const operation of [
+    "workspaces.get",
+    "projects.list",
+    "timeEntries.listInProgress",
+  ])
+    assert.deepEqual(
+      it.clock.requests
+        .filter(({ action }) => action === operation)
+        .map(({ status }) => status)
+        .slice(-2),
+      [429, 200],
+      operation,
+    );
+  it.clock.inject({
+    kind: "clockify-429",
+    retryAfter: 0,
+    remaining: RATE_LIMIT_WAITS + 1,
+    operation: "projects.list",
+  });
+  await it.recompute("failed");
+});
