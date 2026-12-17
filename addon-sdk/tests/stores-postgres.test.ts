@@ -1,4 +1,4 @@
-import { reconcilePublication, stalledReconciliationTests } from "./reconcile-stalls";
+import { stalledReconciliationTests } from "./reconcile-stalls";
 import { createJobStore, migrateJobs } from "../src/jobs";
 import pg from "pg";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -62,11 +62,6 @@ describe("PostgreSQL with independent sessions", () => {
     } finally {
       await Promise.all([pool.end(), peer.end()]);
     }
-  });
-
-  it("preserves peer work across a delayed reconciliation publication", async () => {
-    await createClockifyStores(db).installations.save(record);
-    await reconcilePublication(db);
   });
 
   stalledReconciliationTests(async () => {

@@ -1,4 +1,4 @@
-import { reconcilePublication, stalledReconciliationTests } from "./reconcile-stalls";
+import { stalledReconciliationTests } from "./reconcile-stalls";
 import { once } from "node:events";
 import { mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
@@ -63,12 +63,6 @@ async function encryptedStore(stores: Awaited<ReturnType<typeof memory>>) {
     createClockifyAesGcmTokenCodec(key, { keyId: "current" }),
   );
 }
-
-it("preserves peer work across a delayed reconciliation publication", async () => {
-  const { db, installations } = await memory();
-  await installations.save(record);
-  await reconcilePublication(db);
-});
 
 stalledReconciliationTests(async () => {
   const { db, installations } = await memory();

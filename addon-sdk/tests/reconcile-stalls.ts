@@ -6,62 +6,64 @@ import {
   WebhookLeaseExpiredError,
 } from "../src/stores/schema";
 
-export async function reconcilePublication(db: SqlDatabase) {
+const publications = [
+  ["check", 1, "lost", [["C", 0, 21, 21]]],
+  ["replace", 2, "lost", [["C", 0, 21, 21]]],
+  ["publish", 2, "again", [["A", 1, 19, 19]]],
+  ["expire-dirty", 2, "lost", [["A", 1, 19, 19]]],
+  ["expire-clean", 2, "lost", []],
+] as const;
+
+async function delayedPublication(
+  db: SqlDatabase,
+  [phase, step, outcome, expected]: (typeof publications)[number],
+) {
   let time = 0;
   const options = { now: () => time };
   const peer = createClockifyStores(db, options).reconcileLeases;
-  for (const [phase, step, outcome, expected] of [
-    ["check", 1, "lost", [["C", 0, 21, 21]]],
-    ["replace", 2, "lost", [["C", 0, 21, 21]]],
-    ["publish", 2, "again", [["A", 1, 19, 19]]],
-    ["expire-dirty", 2, "lost", [["A", 1, 19, 19]]],
-    ["expire-clean", 2, "lost", []],
-  ] as const) {
-    time = 0;
-    const lease = { workspaceId: "W", addonId: "A", key: phase, owner: "A", leaseMs: 10 };
-    expect(await peer.startReconcile(lease)).toBe("acquired");
-    expect(await peer.startReconcile({ ...lease, owner: "B" })).toBe("dirty");
-    time = 9;
-    let updates = 0;
-    const slow = createClockifyStores(
-      {
-        ...db,
-        async run(query) {
-          if (!query.sql.startsWith("UPDATE") || ++updates !== step) return db.run(query);
-          const rows = phase === "replace" ? undefined : await db.run(query);
-          time = 11;
-          if (phase !== "expire-clean") {
-            expect(await peer.startReconcile({ ...lease, owner: "C" })).toBe(
-              phase === "check" || phase === "replace" ? "acquired" : "dirty",
-            );
-          }
-          if (phase.startsWith("expire")) time = 19;
-          return rows ?? db.run(query);
-        },
+  const lease = { workspaceId: "W", addonId: "A", key: phase, owner: "A", leaseMs: 10 };
+  expect(await peer.startReconcile(lease)).toBe("acquired");
+  expect(await peer.startReconcile({ ...lease, owner: "B" })).toBe("dirty");
+  time = 9;
+  let updates = 0;
+  const slow = createClockifyStores(
+    {
+      ...db,
+      async run(query) {
+        if (!query.sql.startsWith("UPDATE") || ++updates !== step) return db.run(query);
+        const rows = phase === "replace" ? undefined : await db.run(query);
+        time = 11;
+        if (phase !== "expire-clean") {
+          expect(await peer.startReconcile({ ...lease, owner: "C" })).toBe(
+            phase === "check" || phase === "replace" ? "acquired" : "dirty",
+          );
+        }
+        if (phase.startsWith("expire")) time = 19;
+        return rows ?? db.run(query);
       },
-      options,
-    );
-    const result = await slow.reconcileLeases.finishReconcile(lease);
-    expect(result, phase).toBe(outcome);
-    expect(updates).toBe(step);
-    const rows = await db.run(
-      sql(
-        "SELECT owner, dirty, expires_at, confirmed_until FROM clockify_installation_webhook_leases WHERE lease_key = ?",
-        [phase],
-      ),
-    );
-    expect(
-      rows.map((row) => [
-        row.owner,
-        Number(row.dirty),
-        Number(row.expires_at),
-        Number(row.confirmed_until),
-      ]),
-    ).toEqual(expected);
-    if (phase === "publish") {
-      expect(await peer.finishReconcile(lease)).toBe("again");
-      expect(await peer.finishReconcile(lease)).toBe("idle");
-    }
+    },
+    options,
+  );
+  const result = await slow.reconcileLeases.finishReconcile(lease);
+  expect(result).toBe(outcome);
+  expect(updates).toBe(step);
+  const rows = await db.run(
+    sql(
+      "SELECT owner, dirty, expires_at, confirmed_until FROM clockify_installation_webhook_leases WHERE lease_key = ?",
+      [phase],
+    ),
+  );
+  expect(
+    rows.map((row) => [
+      row.owner,
+      Number(row.dirty),
+      Number(row.expires_at),
+      Number(row.confirmed_until),
+    ]),
+  ).toEqual(expected);
+  if (phase === "publish") {
+    expect(await peer.finishReconcile(lease)).toBe("again");
+    expect(await peer.finishReconcile(lease)).toBe("idle");
   }
 }
 
@@ -184,6 +186,9 @@ async function stalledOnce(db: SqlDatabase, side: (typeof sides)[number]) {
 }
 
 export function stalledReconciliationTests(installed: () => Promise<SqlDatabase>) {
+  for (const publication of publications)
+    it(`preserves peer work when a reconciliation publication stalls at its ${publication[0]} step`, async () =>
+      delayedPublication(await installed(), publication));
   for (const finish of finishes) {
     const { side, stage, finalPass, dirty } = finish;
     it(`loses a finishing reconciliation when time passes ${side} its ${stage} (final pass ${finalPass}, dirty ${dirty})`, async () =>

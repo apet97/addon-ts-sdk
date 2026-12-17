@@ -421,6 +421,10 @@ export function jobDatabaseTests(connect: () => Connections | Promise<Connection
   it.each(["receipt", "release"] as const)(
     "stops renewal and settles both shutdown calls with stalled %s persistence",
     async (stage) => {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"] });
+      onTestFinished(() => {
+        vi.useRealTimers();
+      });
       const pending = barrier(),
         resume = barrier(),
         finished = barrier();
@@ -433,11 +437,13 @@ export function jobDatabaseTests(connect: () => Connections | Promise<Connection
           ? "SELECT subject_id, generation, acquisition, confirmed_until"
           : "DELETE FROM clockify_job_leases";
       let renewals = 0;
+      const busy = new Set<Promise<unknown>>();
       const runner = createJobRunner(
         {
           ...db,
           async run(query) {
-            if (query.sql.startsWith("UPDATE clockify_job_leases SET token")) renewals++;
+            if (query.sql.startsWith("SELECT subject_id, generation, expires_at, token"))
+              renewals++;
             if (query.sql.startsWith(releaseStep)) {
               if (stage === "release") await stall();
               try {
@@ -446,7 +452,9 @@ export function jobDatabaseTests(connect: () => Connections | Promise<Connection
                 finished.resolve();
               }
             }
-            return db.run(query);
+            const task = db.run(query);
+            busy.add(task);
+            return task.finally(() => busy.delete(task));
           },
           async atomic(queries) {
             if (
@@ -463,23 +471,24 @@ export function jobDatabaseTests(connect: () => Connections | Promise<Connection
       const start = await runner.start({ subjectId: "task", kind: "run", run: () => "result" });
       if (start.status !== "started") throw new Error(start.reason);
       await Promise.race([pending.promise, start.completion]);
-      let alarm: ReturnType<typeof setTimeout> | undefined;
       try {
         const stop = runner.shutdown();
         expect(runner.shutdown()).toBe(stop);
-        await Promise.race([
-          stop,
-          new Promise((_, reject) => {
-            alarm = setTimeout(() => reject(Error("Shutdown exceeded its hard deadline")), 500);
-          }),
-        ]);
+        await vi.advanceTimersByTimeAsync(44);
+        expect(runner.lifecycle).toBe("draining");
+        await vi.advanceTimersByTimeAsync(1);
         expect(runner.lifecycle).toBe("stopped");
+        await stop;
         expect(runner.shutdown()).toBe(stop);
         expect(await start.completion).toMatchObject({
           status: stage === "receipt" ? "interrupted" : "succeeded",
         });
+        while (busy.size) {
+          await Promise.allSettled(busy);
+          await new Promise((resolve) => setImmediate(resolve));
+        }
         const count = renewals;
-        await new Promise((resolve) => setTimeout(resolve, 25));
+        await vi.advanceTimersByTimeAsync(25);
         expect(renewals).toBe(count);
         time += 100;
         const peer = createJobStore(other, { now });
@@ -488,7 +497,6 @@ export function jobDatabaseTests(connect: () => Connections | Promise<Connection
           status: stage === "receipt" ? "interrupted" : "succeeded",
         });
       } finally {
-        clearTimeout(alarm);
         resume.resolve();
         await finished.promise;
       }
