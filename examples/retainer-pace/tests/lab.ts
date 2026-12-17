@@ -1,0 +1,228 @@
+import assert from "node:assert/strict";
+import type { TestContext } from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
+import { validateClockifyManifest } from "@apet97/clockify-addon-sdk";
+import { defineAddon } from "@apet97/clockify-addon-sdk/define";
+import { serve } from "@apet97/clockify-addon-sdk/runtime/node";
+import { createPostgresDatabase } from "@apet97/clockify-addon-sdk/stores/postgres";
+import { createSqliteDatabase } from "@apet97/clockify-addon-sdk/stores/sqlite";
+import type { SqlDatabase } from "@apet97/clockify-addon-sdk/stores/sql";
+import {
+  emulateAddon,
+  type EmulateAddonOptions,
+} from "@apet97/clockify115-testkit/addon";
+import { emulatorSettings } from "@apet97/clockify115-testkit/emulator";
+import { Pool } from "pg";
+import expected from "../manifest.json" with { type: "json" };
+import { addon } from "../src/generated/addon.js";
+import { tokenCodec } from "../src/generated/codec.js";
+import { calendarOf, localDay } from "../src/lib/periods.js";
+import { summaries } from "../src/lib/retainers.js";
+import { detailedReportStandIn } from "./detailed-report-stand-in.js";
+
+export const stores = ["sqlite", "postgres"] as const;
+export const CLIENT = "00000000000000000000c001";
+export const SITE = "00000000000000000000a001";
+export const APP = "00000000000000000000a002";
+export const OTHER = "00000000000000000000a003";
+export const HOUR = 3_600_000;
+const DAY = 24 * HOUR;
+const JOB_POLLS = 500;
+const POLL_MS = 10;
+
+const validated = validateClockifyManifest(expected);
+assert.ok(validated.ok);
+const manifest = validated.value;
+const project = (id: string, name: string, clientId: string) => ({
+  id,
+  name,
+  clientId,
+  billable: true,
+  public: true,
+  archived: false,
+  color: "#03a9f4",
+  template: false,
+});
+
+/** A finished or running entry as Clockify records it. Rates are in cents per hour. */
+export function entry(
+  id: string,
+  projectId: string | null,
+  start: number,
+  end: number | null,
+  rate = 0,
+) {
+  return {
+    id,
+    projectId,
+    billable: true,
+    hourlyRate: { amount: rate, currency: "USD" },
+    timeInterval: {
+      start: new Date(start).toISOString(),
+      end: end === null ? null : new Date(end).toISOString(),
+    },
+  };
+}
+
+async function open(
+  t: TestContext,
+  store: (typeof stores)[number],
+): Promise<SqlDatabase> {
+  if (store === "sqlite") return createSqliteDatabase(":memory:");
+  const url = process.env.CLOCKIFY_TEST_POSTGRES_URL;
+  assert.ok(url, "Set CLOCKIFY_TEST_POSTGRES_URL to a test database.");
+  const pool = new Pool({ connectionString: url });
+  const schema = "retainer_pace_" + crypto.randomUUID().replaceAll("-", "");
+  await pool.query("CREATE SCHEMA " + schema);
+  t.after(async () => {
+    await pool.query("DROP SCHEMA " + schema + " CASCADE");
+    await pool.end();
+  });
+  return createPostgresDatabase(pool, { schema });
+}
+
+/** Run the add-on in one store against an emulated workspace that has client Acme with two projects. */
+export async function lab(
+  t: TestContext,
+  store: (typeof stores)[number],
+  options: Pick<EmulateAddonOptions, "settings"> & {
+    readonly entries?: readonly ReturnType<typeof entry>[];
+    readonly amountsForbidden?: boolean;
+  } = {},
+) {
+  const db = await open(t, store);
+  const clock = emulateAddon({
+    manifest,
+    role: "owner",
+    now: new Date().toISOString(),
+    settings: options.settings ?? emulatorSettings(),
+    seed: {
+      clients: [{ id: CLIENT, name: "Acme" }],
+      projects: [
+        project(SITE, "Acme site", CLIENT),
+        project(APP, "Acme app", CLIENT),
+        project(OTHER, "Internal", ""),
+      ],
+      entries: options.entries ?? [],
+    },
+    handler: (request) =>
+      fetch(server.url + request.url.slice(manifest.baseUrl.length), request),
+  });
+  t.after(() => clock.close());
+  const server = await serve(
+    store === "sqlite"
+      ? addon
+      : // @ts-expect-error The spec fixes the store type to SQLite. The test runs the same handlers on PostgreSQL.
+        defineAddon({ ...addon.definition, store }),
+    {
+      env: {},
+      port: 0,
+      publicOrigin: manifest.baseUrl,
+      parentOrigin: "https://app.clockify.me",
+      publicKey: clock.publicKeyPem,
+      fetch: detailedReportStandIn(clock, options),
+      db,
+      codec: tokenCodec(
+        Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString(
+          "base64",
+        ),
+      ),
+      schedule: "manual",
+    },
+  );
+  t.after(() => server.close());
+  assert.ok((await clock.sendLifecycle("INSTALLED")).ok);
+  const jobs = server.addon.jobs.forInstallation(
+    { workspaceId: clock.workspaceId, addonId: clock.addonId },
+    () => Promise.reject(new Error("A status read needs no Clockify client.")),
+  );
+
+  async function settled(subjectId: string) {
+    let subject = await jobs.status(subjectId);
+    for (
+      let poll = 0;
+      poll < JOB_POLLS && subject?.status !== "unowned";
+      poll++
+    ) {
+      await delay(POLL_MS);
+      subject = await jobs.status(subjectId);
+    }
+    assert.equal(subject?.state, "succeeded", subjectId);
+  }
+
+  async function action(path: string, body: unknown) {
+    const response = await clock.sendFromComponent(path, {
+      method: "POST",
+      body,
+    });
+    return {
+      status: response.status,
+      body: (await response.json()) as Record<string, unknown>,
+    };
+  }
+
+  return {
+    clock,
+    db,
+    action,
+    /** Save a retainer and wait for the reconciliation that the save starts. */
+    async save(body: Readonly<Record<string, unknown>>) {
+      const saved = await action("/actions/save", {
+        hours: 40,
+        period: "days",
+        days: 30,
+        startDay: localDay(Date.now() - 10 * DAY, "UTC"),
+        timeZone: "UTC",
+        rollover: "none",
+        ...body,
+      });
+      assert.equal(saved.status, 200, JSON.stringify(saved.body));
+      const started = saved.body.reconcile as {
+        status: string;
+        subjectId: string;
+      };
+      assert.equal(started.status, "started");
+      await settled(started.subjectId);
+      return saved.body;
+    },
+    async reconcile() {
+      const started = await action("/actions/reconcile", {});
+      assert.equal(started.body.status, "started");
+      await settled(String(started.body.subjectId));
+    },
+    async deliver(event: string, payload: ReturnType<typeof entry>) {
+      const { timeInterval, ...rest } = payload;
+      const end = timeInterval.end;
+      const delivery = await clock.sendWebhook(event, {
+        ...rest,
+        description: "",
+        userId: clock.userId,
+        workspaceId: clock.workspaceId,
+        isLocked: false,
+        hourlyRate: null,
+        costRate: null,
+        customFieldValues: [],
+        project: {
+          id: payload.projectId,
+          clientId: payload.projectId === OTHER ? "" : CLIENT,
+        },
+        timeInterval: {
+          ...timeInterval,
+          duration:
+            end === null
+              ? null
+              : `PT${(Date.parse(end) - Date.parse(timeInterval.start)) / 1000}S`,
+        },
+      });
+      assert.equal(delivery.status, 204, event);
+    },
+    async totals() {
+      return summaries(
+        db,
+        clock.workspaceId,
+        calendarOf(clock.settings),
+        Date.now(),
+      );
+    },
+  };
+}

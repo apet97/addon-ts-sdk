@@ -1,0 +1,67 @@
+{
+  "specVersion": 2,
+  "key": "retainer-pace",
+  "name": "Retainer pace",
+  "description": "Shows how fast each client or project retainer uses its hours.",
+  "icon": "icon.svg",
+  "runtime": "node",
+  "store": "sqlite",
+  "components": {
+    "overview": { "type": "sidebar", "uses": ["workspaces.get"] },
+    "retainers": {
+      "type": "projects.tab",
+      "label": "Retainers",
+      "accessLevel": "ADMINS",
+      "uses": ["workspaces.get"]
+    }
+  },
+  "webhooks": {
+    "entries": {
+      "events": [
+        "NEW_TIME_ENTRY",
+        "NEW_TIMER_STARTED",
+        "TIMER_STOPPED",
+        "TIME_ENTRY_UPDATED",
+        "TIME_ENTRY_DELETED",
+        "TIME_ENTRY_RESTORED"
+      ],
+      "mode": "once"
+    }
+  },
+  "settings": {
+    "kind": "hosted",
+    "actions": { "reconcile": { "start": "reconcile" } }
+  },
+  "actions": {
+    "save": {
+      "accessLevel": "ADMINS",
+      "uses": ["projects.get", "clients.get"]
+    },
+    "remove": { "accessLevel": "ADMINS" }
+  },
+  "jobs": {
+    "reconcile": {
+      "concurrency": "one-per-workspace",
+      "every": "hour",
+      "uses": [
+        "workspaces.get",
+        "reports.detailed",
+        "timeEntries.listInProgress"
+      ]
+    }
+  },
+  "lifecycle": { "deleted": {} },
+  "migrations": [
+    {
+      "version": 1,
+      "statements": [
+        "CREATE TABLE retainers (workspace_id TEXT NOT NULL, target_kind TEXT NOT NULL CHECK (target_kind IN ('project', 'client')), target_id TEXT NOT NULL, target_name TEXT NOT NULL, budget_seconds BIGINT NOT NULL CHECK (budget_seconds > 0), amount_minor BIGINT CHECK (amount_minor > 0), currency TEXT, period_kind TEXT NOT NULL CHECK (period_kind IN ('month', 'week', 'days')), period_days INTEGER NOT NULL, start_day TEXT NOT NULL, time_zone TEXT NOT NULL, rollover TEXT NOT NULL CHECK (rollover IN ('none', 'carry')), updated_at BIGINT NOT NULL, PRIMARY KEY (workspace_id, target_kind, target_id), CHECK ((amount_minor IS NULL) = (currency IS NULL)), CHECK ((period_kind = 'days') = (period_days > 0)))",
+        "CREATE TABLE entries (workspace_id TEXT NOT NULL, entry_id TEXT NOT NULL, project_id TEXT, state TEXT NOT NULL CHECK (state IN ('finished', 'running', 'deleted')), started_at BIGINT NOT NULL, seconds BIGINT NOT NULL, version TEXT NOT NULL, source TEXT NOT NULL CHECK (source IN ('webhook', 'report')), observed_at BIGINT NOT NULL, PRIMARY KEY (workspace_id, entry_id))",
+        "CREATE INDEX entries_by_project ON entries (workspace_id, project_id, started_at)",
+        "CREATE TABLE project_clients (workspace_id TEXT NOT NULL, project_id TEXT NOT NULL, client_id TEXT NOT NULL, PRIMARY KEY (workspace_id, project_id))",
+        "CREATE TABLE reconciliations (workspace_id TEXT NOT NULL, target_kind TEXT NOT NULL, target_id TEXT NOT NULL, reconciled_at BIGINT NOT NULL, corrected INTEGER NOT NULL, amounts TEXT NOT NULL CHECK (amounts IN ('known', 'hidden', 'mixed')), amount_minor BIGINT, currency TEXT, PRIMARY KEY (workspace_id, target_kind, target_id), CHECK ((amounts = 'known') = (amount_minor IS NOT NULL AND currency IS NOT NULL)))"
+      ]
+    }
+  ],
+  "$schema": "./node_modules/create-clockify-addon/addon.spec.schema.json"
+}

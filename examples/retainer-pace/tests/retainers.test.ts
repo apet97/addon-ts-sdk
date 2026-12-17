@@ -1,0 +1,285 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { sql } from "@apet97/clockify-addon-sdk/stores/sql";
+import { WEBHOOK_PRECEDENCE_MS } from "../src/handlers/jobs.reconcile.js";
+import { describe, type Summary } from "../src/lib/retainers.js";
+import { APP, CLIENT, entry, HOUR, lab, OTHER, SITE, stores } from "./lab.js";
+
+const DAY = 24 * HOUR;
+const MINUTE = 60_000;
+const id = (n: number) => (0xe00 + n).toString(16).padStart(24, "0");
+
+function active(summary: Summary | undefined) {
+  assert.equal(summary?.kind, "active");
+  return summary;
+}
+
+for (const store of stores) {
+  test(`${store}: webhooks count each entry once per version, in any order`, async (t) => {
+    const it = await lab(t, store);
+    await it.save({ target: "project", id: SITE });
+    const now = Date.now();
+    const used = async () => active((await it.totals())[0]).used;
+    const first = entry(id(1), SITE, now - 3 * HOUR, now - HOUR);
+    await it.deliver("NEW_TIME_ENTRY", first);
+    await it.deliver("NEW_TIME_ENTRY", first);
+    await it.deliver("TIME_ENTRY_UPDATED", first);
+    assert.equal(
+      await used(),
+      2 * 3600,
+      "Two deliveries of one version count once.",
+    );
+    await it.deliver(
+      "TIME_ENTRY_UPDATED",
+      entry(id(1), SITE, now - 3 * HOUR, now),
+    );
+    assert.equal(await used(), 3 * 3600, "A new version replaces the old one.");
+    const deleted = entry(id(2), SITE, now - 5 * HOUR, now - 4 * HOUR);
+    await it.deliver("TIME_ENTRY_DELETED", deleted);
+    await it.deliver("NEW_TIME_ENTRY", deleted);
+    assert.equal(
+      await used(),
+      3 * 3600,
+      "A late creation does not undo a deletion.",
+    );
+    await it.deliver(
+      "TIMER_STOPPED",
+      entry(id(3), SITE, now - 2 * HOUR, now - HOUR),
+    );
+    await it.deliver(
+      "NEW_TIMER_STARTED",
+      entry(id(3), SITE, now - 2 * HOUR, null),
+    );
+    assert.equal(
+      await used(),
+      4 * 3600,
+      "A late start does not reopen a stopped timer.",
+    );
+    await it.deliver(
+      "NEW_TIMER_STARTED",
+      entry(id(4), SITE, now - HOUR / 2, null),
+    );
+    const running = (await used()) - 4 * 3600;
+    assert.ok(
+      running >= 1800 && running < 1800 + 60,
+      `A running timer counts until now: ${running}`,
+    );
+    await it.deliver("TIMER_STOPPED", entry(id(4), SITE, now - HOUR / 2, now));
+    await it.deliver(
+      "TIME_ENTRY_UPDATED",
+      entry(id(1), OTHER, now - 3 * HOUR, now),
+    );
+    await it.deliver("TIME_ENTRY_RESTORED", deleted);
+    assert.equal(
+      await used(),
+      2.5 * 3600,
+      "A move out of the project and a restore change the total.",
+    );
+  });
+
+  test(`${store}: reconciliation corrects missed, changed and removed entries from the detailed report`, async (t) => {
+    const now = Date.now();
+    const it = await lab(t, store, {
+      entries: [
+        entry(id(1), SITE, now - 2 * DAY, now - 2 * DAY + 2 * HOUR),
+        entry(id(2), SITE, now - DAY, now - DAY + HOUR),
+        entry(id(3), SITE, now - HOUR, null),
+        entry(id(4), OTHER, now - DAY, now - DAY + HOUR),
+        entry(id(7), SITE, now - 3 * DAY, now - 3 * DAY + HOUR),
+      ],
+    });
+    await it.save({ target: "project", id: SITE });
+    const before = active((await it.totals())[0]);
+    assert.deepEqual(
+      before.retainer.reconciliation.kind === "done" &&
+        before.retainer.reconciliation.corrected,
+      4,
+    );
+    await it.deliver(
+      "TIME_ENTRY_UPDATED",
+      entry(id(2), SITE, now - DAY, now - DAY + 1.5 * HOUR),
+    );
+    await it.deliver(
+      "NEW_TIME_ENTRY",
+      entry(id(5), SITE, now - 3 * HOUR, now - 2 * HOUR),
+    );
+    await it.deliver(
+      "NEW_TIME_ENTRY",
+      entry(id(6), SITE, now - 2 * HOUR, now - HOUR),
+    );
+    await it.deliver(
+      "TIME_ENTRY_UPDATED",
+      entry(id(7), OTHER, now - 3 * DAY, now - 3 * DAY + HOUR),
+    );
+    await it.db.run(
+      sql(
+        "UPDATE entries SET observed_at = observed_at - ? WHERE entry_id IN (?, ?, ?)",
+        [WEBHOOK_PRECEDENCE_MS + MINUTE, id(2), id(5), id(7)],
+      ),
+    );
+    await it.reconcile();
+    const after = active((await it.totals())[0]);
+    assert.equal(
+      after.retainer.reconciliation.kind === "done" &&
+        after.retainer.reconciliation.corrected,
+      3,
+      "The report corrects a changed entry, removes a deleted one and brings back a moved one.",
+    );
+    const live = after.used - (2 + 1 + 1 + 1) * 3600;
+    assert.ok(
+      live >= 3600 && live < 3600 + 60,
+      `Missed, corrected, fresh and running entries count: ${live}`,
+    );
+  });
+
+  test(`${store}: a client retainer counts the client's projects and takes amounts from the report`, async (t) => {
+    const now = Date.now();
+    const entries = [
+      entry(id(1), SITE, now - DAY, now - DAY + 2 * HOUR, 10_000),
+      entry(id(2), APP, now - DAY, now - DAY + HOUR, 5_000),
+      entry(id(3), OTHER, now - DAY, now - DAY + HOUR, 10_000),
+    ];
+    const it = await lab(t, store, { entries });
+    await it.save({
+      target: "client",
+      id: CLIENT,
+      amount: "1000",
+      currency: "USD",
+    });
+    const summary = active((await it.totals())[0]);
+    assert.equal(summary.used, 3 * 3600);
+    assert.ok(
+      describe(summary, true).includes("Amount: $250.00 of $1,000.00."),
+    );
+    const page = await it.clock.sendComponent("/components/overview", {
+      role: "member",
+    });
+    assert.match(await page.text(), /Acme \(client\): 3\.0 h of 40\.0 h/);
+
+    const hidden = await lab(t, store, { entries, amountsForbidden: true });
+    await hidden.save({
+      target: "client",
+      id: CLIENT,
+      amount: "1000",
+      currency: "USD",
+    });
+    const withoutRates = active((await hidden.totals())[0]);
+    assert.equal(
+      withoutRates.used,
+      3 * 3600,
+      "Time totals stay when amounts are hidden.",
+    );
+    assert.ok(
+      describe(withoutRates, true).includes(
+        "Amount: $1,000.00 budget. Clockify hides rates from this add-on.",
+      ),
+    );
+  });
+
+  test(`${store}: carry adds the hours the previous period left unused`, async (t) => {
+    const now = Date.now();
+    const it = await lab(t, store, {
+      entries: [entry(id(1), SITE, now - 20 * DAY, now - 20 * DAY + 6 * HOUR)],
+    });
+    await it.save({
+      target: "project",
+      id: SITE,
+      hours: 10,
+      startDay: new Date(now - 40 * DAY).toISOString().slice(0, 10),
+      rollover: "carry",
+    });
+    const summary = active((await it.totals())[0]);
+    assert.equal(summary.carried, 4 * 3600);
+    assert.equal(summary.budget, 14 * 3600);
+    assert.equal(summary.used, 0);
+  });
+
+  test(`${store}: settings check each retainer, members cannot change them, and removal deletes the data`, async (t) => {
+    const it = await lab(t, store);
+    for (const [body, error] of [
+      [{ target: "team", id: SITE }, "Choose a project or a client."],
+      [
+        { target: "project", id: SITE, hours: 0 },
+        "Enter hours from more than 0 to 10000.",
+      ],
+      [
+        { target: "project", id: SITE, hours: 1, period: "days", days: 93 },
+        "Enter a period from 1 to 92 days.",
+      ],
+      [
+        {
+          target: "project",
+          id: SITE,
+          hours: 1,
+          period: "month",
+          startDay: "2026-02-30x",
+        },
+        "Enter the start day as YYYY-MM-DD.",
+      ],
+      [
+        {
+          target: "project",
+          id: SITE,
+          hours: 1,
+          period: "month",
+          startDay: "2026-01-01",
+          timeZone: "Mars/Base",
+          rollover: "none",
+        },
+        "Choose a valid time zone and start day.",
+      ],
+      [
+        {
+          target: "project",
+          id: SITE,
+          hours: 1,
+          period: "month",
+          startDay: "2026-01-01",
+          timeZone: "UTC",
+          rollover: "none",
+          amount: "10",
+        },
+        "Enter an amount and its currency together.",
+      ],
+    ] as const) {
+      const refused = await it.action("/actions/save", body);
+      assert.deepEqual(
+        [refused.status, refused.body.error],
+        [400, error],
+        JSON.stringify(body),
+      );
+    }
+    const member = await it.clock.sendFromComponent("/actions/save", {
+      method: "POST",
+      role: "member",
+      body: { target: "project", id: SITE },
+    });
+    assert.equal(member.status, 403);
+    await it.save({ target: "project", id: SITE });
+    const now = Date.now();
+    await it.deliver(
+      "NEW_TIME_ENTRY",
+      entry(id(1), SITE, now - 2 * HOUR, now - HOUR),
+    );
+    assert.deepEqual(
+      (await it.action("/actions/remove", { target: "project", id: SITE }))
+        .body,
+      {
+        removed: 1,
+      },
+    );
+    assert.deepEqual(await it.totals(), []);
+    assert.ok((await it.clock.sendLifecycle("DELETED")).ok);
+    for (const table of [
+      "retainers",
+      "entries",
+      "project_clients",
+      "reconciliations",
+    ])
+      assert.deepEqual(
+        await it.db.run(sql(`SELECT * FROM ${table}`)),
+        [],
+        table,
+      );
+  });
+}

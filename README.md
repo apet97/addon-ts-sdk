@@ -95,7 +95,9 @@ npm install @apet97/clockify-addon-sdk
 [`examples/required-fields-audit-pg`](examples/required-fields-audit-pg/addon.spec.json) are complete add-ons that
 `create-clockify-addon` built from `addon.spec.json`: a sidebar component, a settings page, webhooks,
 a backfill job and an SVG icon. [`examples/e2e`](examples/e2e/src/harness.ts) runs both against the Clockify
-emulator. `npm run verify:examples` checks them against their specs and runs their tests;
+emulator. [`examples/retainer-pace`](examples/retainer-pace/addon.spec.json) keeps the hours of each client or
+project retainer from time-entry webhooks, shows the pace in a sidebar and a Projects tab, and corrects the totals
+from the detailed report every hour. `npm run verify:examples` checks them against their specs and runs their tests;
 `npm run bench` measures the SDK hot paths.
 
 ## Verification and trust

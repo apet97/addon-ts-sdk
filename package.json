@@ -24,7 +24,7 @@
     "verify:package-consumer": "npm run verify:package-consumer -w @apet97/clockify-addon-sdk",
     "verify:registry": "node scripts/verify-registry-consumer.mjs",
     "verify:scaffolds": "node create-clockify-addon/scripts/verify-scaffolds.mjs",
-    "verify:examples": "npm run verify -w required-fields-audit -w required-fields-audit-pg -w examples-e2e",
+    "verify:examples": "npm run verify -w required-fields-audit -w required-fields-audit-pg -w retainer-pace -w examples-e2e",
     "bench": "npm run bench -w addon-sdk-bench",
     "dev:clockify-local": "npm run dev:clockify-local -w @apet97/clockify-addon-sdk --",
     "test:replay": "npm run test:replay -w @apet97/clockify-addon-sdk",
