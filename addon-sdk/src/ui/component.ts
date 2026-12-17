@@ -16,7 +16,7 @@ import {
 } from "../clockify/clockify-security";
 import { ClockifyHeaders, ClockifyQueryParams } from "../clockify/clockify-request-wire";
 import { isCanonicalRequestPath } from "../shared/path";
-import type { JsonResult, HttpResult } from "../define/responses";
+import { isHtml, type Html, type JsonResult, type HttpResult } from "../define/responses";
 import type { AddonResponse } from "../shared/response";
 
 export interface ComponentDocument extends Pick<
@@ -26,7 +26,8 @@ export interface ComponentDocument extends Pick<
   readonly parentOrigin: string;
   readonly title: string;
   readonly heading?: string;
-  readonly body?: string | readonly string[];
+  /** Text becomes escaped paragraphs. Html from the UI blocks is used as it is. */
+  readonly body?: string | Html | readonly (string | Html)[];
   readonly theme?: string;
   readonly language?: string;
   /** Same-origin ES module which calls mountClockifyComponent. */
@@ -54,7 +55,6 @@ function documentMarkup(
     stylePath,
   }: Omit<ComponentDocument, "parentOrigin">,
 ) {
-  const paragraphs = typeof body === "string" ? [body] : body;
   return [
     "<!doctype html>",
     `<html ${attributes}>`,
@@ -63,7 +63,7 @@ function documentMarkup(
     stylePath && `<link rel="stylesheet" href="${escape(path(stylePath))}">`,
     scriptPath && `<script type="module" src="${escape(path(scriptPath))}"></script>`,
     `</head><body><main id="app"><h1>${escape(heading)}</h1>`,
-    ...paragraphs.map((text) => `<p>${escape(text)}</p>`),
+    ...[body].flat().map((item) => (isHtml(item) ? item.value : `<p>${escape(item)}</p>`)),
     "</main></body></html>",
   ]
     .filter(Boolean)
@@ -189,8 +189,9 @@ type JsonData<T, Depth extends unknown[] = []> = Depth["length"] extends 12
   ? unknown
   : JsonFields<JsonOutput<T>, [...Depth, unknown]>;
 
-type Data<T> =
-  T extends JsonResult<infer Value>
+type Data<T> = T extends Html
+  ? string
+  : T extends JsonResult<infer Value>
     ? JsonData<Value>
     : T extends HttpResult | Response
       ? unknown

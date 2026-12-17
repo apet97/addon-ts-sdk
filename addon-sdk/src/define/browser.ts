@@ -5,6 +5,7 @@ import {
   isClockifyAdminRole,
 } from "../clockify/clockify-request-wire";
 import type { AddonRequest } from "../shared/request";
+import { rejected } from "../ui/forms";
 import { assetTypes } from "./compile";
 import type { Services } from "./context";
 import { response } from "./responses";
@@ -76,8 +77,8 @@ export function registerPages(router: Router, services: Services) {
       if (spec.parseBody) {
         try {
           body = spec.parseBody(body);
-        } catch {
-          return { status: 400 };
+        } catch (error) {
+          return response(rejected(error));
         }
       }
       return response(spec.handler({ ...ctx, userId: user, body }), subroute ? "json" : "default");

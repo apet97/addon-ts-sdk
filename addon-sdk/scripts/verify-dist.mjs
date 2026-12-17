@@ -30,6 +30,7 @@ function assertNoNodeImportsInPortableGraph() {
     "define/index.js",
     "runtime/worker.js",
     "ui/component.js",
+    "ui/blocks.js",
     "client/index.js",
     "testing/index.js",
     "ui/index.js",
@@ -126,6 +127,16 @@ const subpaths = {
     "mountClockifyComponent",
     "callAction",
     "callView",
+  ],
+  "ui/blocks": [
+    "html",
+    "unsafeHtml",
+    "table",
+    "list",
+    "form",
+    "parseForm",
+    "FormError",
+    "pageScript",
   ],
 };
 for (const [subpath, functions] of Object.entries(subpaths)) {

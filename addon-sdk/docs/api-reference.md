@@ -32,6 +32,7 @@ highlights the stable boundaries and commonly used symbols; the generated
 | `@apet97/clockify-addon-sdk/runtime/node`     | Node startup and graceful shutdown                                        |
 | `@apet97/clockify-addon-sdk/runtime/worker`   | Worker fetch handler with D1 support                                      |
 | `@apet97/clockify-addon-sdk/ui/component`     | Component documents, browser mounting, actions and views                  |
+| `@apet97/clockify-addon-sdk/ui/blocks`        | Escaped HTML, tables, lists, forms, the page script and the page style    |
 
 ## Defining and running an add-on
 
@@ -275,6 +276,44 @@ The inferred client type falls back to `unknown` at twelve levels of nesting. Us
 `Response` for a custom response. Components and hosted settings pages still accept legacy
 `AddonResponse` objects. Client helpers read JSON and text, return `undefined` for an empty
 response and throw on a failed HTTP status.
+
+### UI blocks
+
+`/ui/blocks` renders HTML on the server. Each block is a pure function of its data.
+
+- `` html`...` `` escapes each value. Only `unsafeHtml(markup)` uses markup as it is. A handler can
+  return the result as a `text/html` response with a restrictive CSP.
+- `table()` and `list()` sort by `order`, then by the unique `key`. They show `empty` when there
+  are no rows. `pageSize` is `DEFAULT_PAGE_SIZE` (25) to `MAX_PAGE_SIZE` (100), and they accept at
+  most `MAX_ROWS` (1,000) rows. A table has a caption, `scope` on its header cells and a scroll
+  region that the keyboard can reach.
+- `form()` shows fields from `text`, `number`, `checkbox`, `link`, `dropdown` and
+  `dropdownMultiple`. Labels are bound to inputs. Hints and errors use `aria-describedby`, and
+  each error starts with "Error:". Each form has an `aria-live` output for the result.
+- `parseForm(fields, input)` returns typed values or throws `FormError` with one message for each
+  field. As the `parseBody` of an action or a link page, a `FormError` becomes
+  `400 { errors }`.
+- Serve `pageScript(actions)` as a module and `pageStyle` as a style. The script sends forms as
+  JSON with the page credential, shows field errors and results, moves focus to the first invalid
+  field, pages tables and lists, and copies read-only values. On a link page it reads the
+  credential from the fragment and loads the content.
+
+```typescript
+const fields = [
+  text({ id: "note", name: "Note", value: "", required: true }),
+  dropdown({ id: "decision", name: "Decision", value: "", allowedValues: ["Approve", "Reject"] }),
+];
+export const decide = action({
+  parseBody: (input: unknown) => parseForm(fields, input),
+  handler: (ctx) => ({ message: `Saved: ${ctx.body.decision}.` }),
+});
+export const panel = defineComponent({
+  title: "Review",
+  scriptPath: "/assets/page.js",
+  stylePath: "/assets/page.css",
+  body: form({ id: "review", action: "/actions/decide", fields, submit: "Save" }),
+});
+```
 
 ### Durable jobs
 

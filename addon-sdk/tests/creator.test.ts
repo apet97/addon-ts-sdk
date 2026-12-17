@@ -754,6 +754,17 @@ describe("spec project ownership", () => {
     onTestFinished(() => rm(directory, { recursive: true, force: true }));
     return { directory, at: (name: string) => join(directory, name) };
   }
+  async function generatedPages(at: (name: string) => string) {
+    await symlink(
+      resolve(import.meta.dirname, "../../node_modules"),
+      at("node_modules"),
+      "junction",
+    );
+    return (await import(at("src/generated/pages.ts"))) as {
+      assets: Record<string, { type: string; body: string }>;
+      page(id: string): unknown;
+    };
+  }
   const project = {
     ...baseSpec,
     components: { audit: { type: "sidebar", uses: ["workspaces.get"] } },
@@ -1245,9 +1256,7 @@ describe("spec project ownership", () => {
       "/icon.svg",
       "/icon.svg",
     ]);
-    const pages = (await import(at("src/generated/pages.ts"))) as {
-      assets: Record<string, { type: string; body: string }>;
-    };
+    const pages = await generatedPages(at);
     expect(pages.assets["/icon.svg"]).toEqual({ type: "svg", body: svg });
     for (const [icon, reason] of [
       ["../icon.svg", "Keep the icon file inside the project."],
@@ -1286,10 +1295,7 @@ describe("spec project ownership", () => {
     expect(await readFile(at("src/handlers/settings.ts"), "utf8")).toContain(
       'defineComponent(page("settings"))',
     );
-    const pages = (await import(at("src/generated/pages.ts"))) as {
-      assets: Record<string, { type: string; body: string }>;
-      page(id: string): unknown;
-    };
+    const pages = await generatedPages(at);
     expect(pages.page("components.audit")).toEqual({
       title: project.name,
       scriptPath: "/assets/actions.js",
@@ -1316,6 +1322,8 @@ describe("spec project ownership", () => {
       addEventListener(_type: string, listener: () => Promise<void>) {
         this.click = listener;
       },
+      setAttribute() {},
+      querySelectorAll: () => [],
     });
     const run = (pathname: string, replies: (Response | Error)[] = []) => {
       const app = element("main");
@@ -1330,7 +1338,12 @@ describe("spec project ownership", () => {
             state: null,
             replaceState: (_: unknown, __: string, href: string) => replaced.push(href),
           },
-          document: { getElementById: () => app, body: element("body"), createElement: element },
+          document: {
+            documentElement: { hasAttribute: () => false },
+            getElementById: () => app,
+            body: element("body"),
+            createElement: element,
+          },
           fetch: (path: string, init: RequestInit) => {
             sent.push([path, init]);
             const reply = replies.shift()!;
@@ -1362,7 +1375,7 @@ describe("spec project ownership", () => {
       [new Response(null, { status: 401 }), "Your session expired. Open the page again.", "failed"],
       [
         new Response(null, { status: 503 }),
-        "The action failed with HTTP 503. Try again later.",
+        "The request failed with HTTP 503. Try again later.",
         "failed",
       ],
       [

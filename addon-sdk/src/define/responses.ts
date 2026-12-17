@@ -1,4 +1,8 @@
-import { createClockifyJsonResponse } from "../clockify/clockify-security";
+import {
+  createClockifyHtmlResponse,
+  createClockifyJsonResponse,
+} from "../clockify/clockify-security";
+import { assertNever } from "../shared/assert-never";
 import type { AddonResponse } from "../shared/response";
 
 export type HandlerResult =
@@ -16,6 +20,23 @@ export interface JsonResult<T> {
 export interface HttpResult {
   readonly [responseKind]: "http";
   readonly value: AddonResponse;
+}
+
+/** Markup from the html template of the UI blocks. A handler can return it as an HTML response. */
+export interface Html {
+  readonly [responseKind]: "html";
+  readonly value: string;
+}
+
+/** The one escape hatch: use trusted markup as it is, without escaping. Never pass user data. */
+export function unsafeHtml(markup: string): Html {
+  return { [responseKind]: "html", value: markup };
+}
+
+export function isHtml(value: unknown): value is Html {
+  return (
+    typeof value === "object" && value !== null && (value as Partial<Html>)[responseKind] === "html"
+  );
 }
 
 /** Return a JSON value even if the object contains only HTTP response fields. */
@@ -76,8 +97,17 @@ export async function response(
     };
   if (value !== null && typeof value === "object") {
     if (responseKind in value) {
-      const tagged = value as JsonResult<unknown> | HttpResult;
-      return tagged[responseKind] === "http" ? tagged.value : jsonBody(tagged.value, tagged.status);
+      const tagged = value as JsonResult<unknown> | HttpResult | Html;
+      switch (tagged[responseKind]) {
+        case "http":
+          return tagged.value;
+        case "json":
+          return jsonBody(tagged.value, tagged.status);
+        case "html":
+          return createClockifyHtmlResponse(tagged.value);
+        default:
+          return assertNever(tagged);
+      }
     }
     if (format === "default" && legacyResponse(value)) return value;
   }

@@ -9748,6 +9748,14 @@ export interface HttpResult {
     readonly [responseKind]: "http";
     readonly value: AddonResponse;
 }
+/** Markup from the html template of the UI blocks. A handler can return it as an HTML response. */
+export interface Html {
+    readonly [responseKind]: "html";
+    readonly value: string;
+}
+/** The one escape hatch: use trusted markup as it is, without escaping. Never pass user data. */
+export declare function unsafeHtml(markup: string): Html;
+export declare function isHtml(value: unknown): value is Html;
 /** Return a JSON value even if the object contains only HTTP response fields. */
 export declare function json<T>(value: T, status?: number): JsonResult<T>;
 /** Return custom HTTP headers, status or a raw body. */
@@ -10440,7 +10448,7 @@ export {};
 ```ts
 import type { ClockifySetting, ClockifySettings, ClockifySettingsGroup, ClockifySettingsHeader, ClockifySettingsTab } from "../clockify/generated/v1_6.js";
 import { type Collection } from "./common.js";
-type ValueFor<T extends ClockifySetting["type"]> = T extends "CHECKBOX" ? boolean : T extends "NUMBER" ? number : T extends "DROPDOWN_MULTIPLE" | "USER_DROPDOWN_MULTIPLE" ? string[] : string;
+export type ValueFor<T extends ClockifySetting["type"]> = T extends "CHECKBOX" ? boolean : T extends "NUMBER" ? number : T extends "DROPDOWN_MULTIPLE" | "USER_DROPDOWN_MULTIPLE" ? string[] : string;
 type SettingValue = ValueFor<ClockifySetting["type"]>;
 type Field = Omit<ClockifySetting, "id" | "value"> & {
     readonly id?: string;
@@ -10735,13 +10743,14 @@ export declare function worker(compiled: CompiledAddon, options?: WorkerOptions)
 ```ts
 import { CLOCKIFY_WINDOW_EVENTS, type ClockifyBrowserWindow, type ClockifyDocumentRoot, type CreateClockifyBridgeOptions } from "./index.js";
 import { type ClockifySecurityHeaderOptions } from "../clockify/clockify-security.js";
-import type { JsonResult, HttpResult } from "../define/responses.js";
+import { type Html, type JsonResult, type HttpResult } from "../define/responses.js";
 import type { AddonResponse } from "../shared/response.js";
 export interface ComponentDocument extends Pick<ClockifySecurityHeaderOptions, "socketPolicy" | "connectPolicy"> {
     readonly parentOrigin: string;
     readonly title: string;
     readonly heading?: string;
-    readonly body?: string | readonly string[];
+    /** Text becomes escaped paragraphs. Html from the UI blocks is used as it is. */
+    readonly body?: string | Html | readonly (string | Html)[];
     readonly theme?: string;
     readonly language?: string;
     /** Same-origin ES module which calls mountClockifyComponent. */
@@ -10808,7 +10817,7 @@ type JsonFields<T, Depth extends unknown[]> = T extends readonly unknown[] ? {
     [K in keyof T as K extends symbol ? never : JsonOutput<T[K]> extends OmittedValue ? never : K]: JsonData<T[K], Depth>;
 } : T;
 type JsonData<T, Depth extends unknown[] = []> = Depth["length"] extends 12 ? unknown : JsonFields<JsonOutput<T>, [...Depth, unknown]>;
-type Data<T> = T extends JsonResult<infer Value> ? JsonData<Value> : T extends HttpResult | Response ? unknown : T extends void ? undefined : JsonData<T>;
+type Data<T> = T extends Html ? string : T extends JsonResult<infer Value> ? JsonData<Value> : T extends HttpResult | Response ? unknown : T extends void ? undefined : JsonData<T>;
 type Reply<T> = T extends {
     handler(ctx: never): infer Output;
 } ? Data<Awaited<Output>> : T;
@@ -10849,6 +10858,145 @@ export declare function mountClockifyComponent(options?: MountOptions): {
     showToast(type: "info" | "warning" | "success" | "error", message: string): void;
 };
 export {};
+```
+
+## ui/blocks
+
+### ui/blocks.d.ts
+
+```ts
+import { type Html } from "../define/responses.js";
+import type { FormField, FormValues } from "./forms.js";
+export { unsafeHtml, type Html } from "../define/responses.js";
+export { FormError, parseForm, type FormField, type FormValues } from "./forms.js";
+/** Tables and lists show this many rows on each page when pageSize is not set. */
+export declare const DEFAULT_PAGE_SIZE = 25;
+/** The largest page size of a table or list. */
+export declare const MAX_PAGE_SIZE = 100;
+/** A table or list shows at most this many rows. Filter or page the data before you render it. */
+export declare const MAX_ROWS = 1000;
+/** A template value. Text and numbers are escaped, Html is used as it is, false, null and undefined show nothing. */
+export type Content = Html | string | number | false | null | undefined | readonly Content[];
+/** Build markup from a template literal. Each value is escaped unless it is Html. */
+export declare function html(strings: TemplateStringsArray, ...values: readonly Content[]): Html;
+/** How a table or list sorts and pages its rows. */
+export interface RowOptions<Row> {
+    /** A unique key for each row. Rows with the same order sort by key. */
+    readonly key: (row: Row) => string;
+    /** Compare two rows. Without it, rows sort by key. */
+    readonly order?: (a: Row, b: Row) => number;
+    /** The text to show when there are no rows. */
+    readonly empty: string;
+    /** Rows on each page, from 1 to MAX_PAGE_SIZE. */
+    readonly pageSize?: number;
+}
+/** One table column. */
+export interface Column<Row> {
+    readonly label: string;
+    readonly value: (row: Row) => Content;
+    /** Show the cells of this column as row headers. */
+    readonly rowHeader?: boolean;
+}
+export interface TableOptions<Row> extends RowOptions<Row> {
+    readonly caption: string;
+    readonly columns: readonly Column<Row>[];
+    readonly rows: readonly Row[];
+}
+/** A captioned table with scoped headers in a scrollable region, an empty state and pages. */
+export declare function table<Row>(options: TableOptions<Row>): Html;
+export interface ListOptions<Item> extends RowOptions<Item> {
+    /** The accessible name of the list. */
+    readonly label: string;
+    readonly items: readonly Item[];
+    readonly value: (item: Item) => Content;
+}
+/** A labelled list with an empty state and pages. */
+export declare function list<Item>(options: ListOptions<Item>): Html;
+export interface FormOptions<F extends FormField> {
+    /** Unique on the page. The IDs of the field elements start with it. */
+    readonly id: string;
+    /** The same-origin path of the action or link page that gets the submission. */
+    readonly action: string;
+    /** Fields from the settings constructors: text, number, checkbox, link, dropdown, dropdownMultiple. */
+    readonly fields: readonly F[];
+    /** The text of the submit button. */
+    readonly submit: string;
+    /** Values to show in place of the field defaults. */
+    readonly values?: Partial<FormValues<F>>;
+    /** A message to show next to each invalid field, keyed by field ID. */
+    readonly errors?: Readonly<Partial<Record<F["id"], string>>>;
+}
+/** A form whose labels, hints and errors are bound to its fields. pageScript sends it as JSON. */
+export declare function form<const F extends FormField>(options: FormOptions<F>): Html;
+/** For each page path, the label and action path of each button that pageScript adds. */
+export type PageActions = Readonly<Record<string, readonly (readonly [label: string, path: string])[]>>;
+/**
+ * The browser module for component, settings and link pages. Serve it as a module asset.
+ * It sends forms with the page credential, shows field errors and results in live regions,
+ * pages tables and lists, copies read-only values, loads link page content and adds the page actions.
+ */
+export declare function pageScript(actions?: PageActions): string;
+/** The stylesheet for pages that use the blocks. Serve it as a style asset. */
+export declare const pageStyle: string;
+```
+
+### define/responses.d.ts
+
+```ts
+import type { AddonResponse } from "../shared/response.js";
+export type HandlerResult = AddonResponse | Response | object | string | number | boolean | null | void;
+export type Result = HandlerResult | Promise<HandlerResult>;
+declare const responseKind: unique symbol;
+export interface JsonResult<T> {
+    readonly [responseKind]: "json";
+    readonly value: T;
+    readonly status: number;
+}
+export interface HttpResult {
+    readonly [responseKind]: "http";
+    readonly value: AddonResponse;
+}
+/** Markup from the html template of the UI blocks. A handler can return it as an HTML response. */
+export interface Html {
+    readonly [responseKind]: "html";
+    readonly value: string;
+}
+/** The one escape hatch: use trusted markup as it is, without escaping. Never pass user data. */
+export declare function unsafeHtml(markup: string): Html;
+export declare function isHtml(value: unknown): value is Html;
+/** Return a JSON value even if the object contains only HTTP response fields. */
+export declare function json<T>(value: T, status?: number): JsonResult<T>;
+/** Return custom HTTP headers, status or a raw body. */
+export declare function httpResponse(value: AddonResponse): HttpResult;
+export declare function response(result: Result, format?: "default" | "json"): Promise<AddonResponse>;
+export {};
+```
+
+### ui/forms.d.ts
+
+```ts
+import type { ClockifyDropdownSetting, ClockifyTypedSetting } from "../clockify/clockify-settings.js";
+import { type Result } from "../define/responses.js";
+import type { ValueFor } from "../define/settings.js";
+/** A settings field that a form can show. Make it with text, number, checkbox, link, dropdown or dropdownMultiple. */
+export type FormField = ClockifyTypedSetting<"TXT" | "LINK", string> | ClockifyTypedSetting<"NUMBER", number> | ClockifyTypedSetting<"CHECKBOX", boolean> | ClockifyDropdownSetting<"DROPDOWN_SINGLE", string> | ClockifyDropdownSetting<"DROPDOWN_MULTIPLE", string[]>;
+/** The checked values of a form submission, keyed by field ID. */
+export type FormValues<F extends FormField> = {
+    -readonly [P in F as P["id"]]: ValueFor<P["type"]>;
+};
+/** Throw from parseBody to reject fields. The action or link route answers HTTP 400 with { errors }. */
+export declare class FormError extends Error {
+    readonly errors: Readonly<Record<string, string>>;
+    readonly name = "FormError";
+    constructor(errors: Readonly<Record<string, string>>);
+}
+/**
+ * Check a form submission against its fields and return the typed values.
+ * Each field accepts a value or a one-item array. Read-only fields keep their declared value.
+ * Throws FormError with one message for each invalid field.
+ */
+export declare function parseForm<const F extends FormField>(fields: readonly F[], input: unknown): FormValues<F>;
+export declare function rejected(error: unknown): Result;
 ```
 
 ## Inherited declarations

@@ -5,6 +5,7 @@ import {
 import type { AddonResponse } from "../shared/response";
 import type { AddonRequest } from "../shared/request";
 import { renderLinkDocument } from "../ui/component";
+import { rejected } from "../ui/forms";
 import { AddonDefinitionError } from "./common";
 import type { HandlerContext, Result } from "./handlers";
 import type { OperationList, Uses } from "./policy";
@@ -233,8 +234,8 @@ export function registerLinks(router: Router, services: Services) {
       if (spec.parseBody) {
         try {
           body = spec.parseBody(body);
-        } catch {
-          return { status: 400, headers: PRIVATE };
+        } catch (error) {
+          return reply(rejected(error), "json");
         }
       }
       return reply(submit({ ...ctx, body }), "json");

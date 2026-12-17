@@ -1,0 +1,844 @@
+import { emulateAddon } from "@apet97/clockify115-testkit/addon";
+import { createContext, runInContext } from "node:vm";
+import { describe, expect, expectTypeOf, it, onTestFinished, vi } from "vitest";
+import { createClockifyAesGcmTokenCodec } from "../src/clockify/clockify-installation-store";
+import {
+  action,
+  checkbox,
+  component,
+  defineAddon,
+  dropdown,
+  dropdownMultiple,
+  link,
+  linkPage,
+  number,
+  text,
+  userDropdown,
+} from "../src/define";
+import { createSqliteDatabase } from "../src/stores/sqlite";
+import {
+  DEFAULT_PAGE_SIZE,
+  FormError,
+  MAX_PAGE_SIZE,
+  MAX_ROWS,
+  form,
+  html,
+  list,
+  pageScript,
+  pageStyle,
+  parseForm,
+  table,
+  unsafeHtml,
+} from "../src/ui/blocks";
+import { defineComponent, renderComponentDocument } from "../src/ui/component";
+
+const base = "https://blocks.example";
+const parentOrigin = "https://app.clockify.me";
+const scriptPath = "/assets/page.js";
+const stylePath = "/assets/page.css";
+
+const fields = [
+  text({
+    id: "note",
+    name: "Note",
+    value: "",
+    required: true,
+    description: "Tell the manager why.",
+  }),
+  number({ id: "hours", name: "Hours", value: 8 }),
+  dropdown({
+    id: "decision",
+    name: "Decision",
+    value: "Approve",
+    allowedValues: ["Approve", "Reject"],
+  }),
+  dropdownMultiple({
+    id: "days",
+    name: "Days",
+    value: [],
+    allowedValues: ["Mon", "Tue"],
+    required: true,
+  }),
+  checkbox({ id: "final", name: "Final", value: false }),
+  link({ id: "share", name: "Share link", value: "", readOnly: true, copyable: true }),
+];
+
+type Row = { readonly id: string; readonly user: string; readonly hours: number };
+const hours = {
+  caption: "Hours & users",
+  rows: [
+    { id: "b", user: "Bo <3", hours: 2 },
+    { id: "a", user: "Al", hours: 2 },
+    { id: "c", user: "Cy", hours: 1 },
+  ] as readonly Row[],
+  key: (row: Row) => row.id,
+  order: (a: Row, b: Row) => a.hours - b.hours,
+  empty: "No hours.",
+  columns: [
+    { label: "User", value: (row: Row) => row.user, rowHeader: true },
+    { label: "Hours", value: (row: Row) => row.hours },
+  ],
+};
+
+type Listener = (event: object) => unknown;
+const voidTags = new Set(["INPUT", "META", "LINK"]);
+const decode = (value: string) =>
+  value
+    .replaceAll("&lt;", "<")
+    .replaceAll("&gt;", ">")
+    .replaceAll("&quot;", '"')
+    .replaceAll("&#39;", "'")
+    .replaceAll("&amp;", "&");
+
+function matcher(selector: string) {
+  const [, tag, names] = /^\s*([a-z]*)((?:\[[a-z-]+\])*)\s*$/.exec(selector)!;
+  const attributes = names!.match(/[a-z-]+/g) ?? [];
+  return (node: FakeElement) =>
+    (!tag || node.tagName === tag.toUpperCase()) &&
+    attributes.every((name) => node.hasAttribute(name));
+}
+
+class FakeElement {
+  readonly attributes = new Map<string, string>();
+  readonly nodes: (FakeElement | string)[] = [];
+  readonly listeners = new Map<string, Listener[]>();
+  readonly dataset: Record<string, string | undefined>;
+  parent: FakeElement | undefined;
+  value = "";
+  checked = false;
+  constructor(
+    readonly tagName: string,
+    readonly page: FakePage,
+  ) {
+    const name = (key: string | symbol) =>
+      "data-" + String(key).replace(/[A-Z]/g, (letter) => "-" + letter.toLowerCase());
+    this.dataset = new Proxy(
+      {},
+      {
+        get: (_, key) => this.attributes.get(name(key)),
+        set: (_, key, value) => Boolean(this.attributes.set(name(key), String(value))),
+      },
+    );
+  }
+  get children() {
+    return this.nodes.filter((node) => node instanceof FakeElement);
+  }
+  get lastElementChild() {
+    return this.children.at(-1);
+  }
+  get id() {
+    return this.attributes.get("id");
+  }
+  get type() {
+    return this.attributes.get("type") ?? "";
+  }
+  set type(value: string) {
+    this.attributes.set("type", value);
+  }
+  get hidden() {
+    return this.attributes.has("hidden");
+  }
+  set hidden(value: boolean) {
+    this.toggle("hidden", value);
+  }
+  get disabled() {
+    return this.attributes.has("disabled");
+  }
+  set disabled(value: boolean) {
+    this.toggle("disabled", value);
+  }
+  get form(): FakeElement | undefined {
+    return this.parent?.tagName === "FORM" ? this.parent : this.parent?.form;
+  }
+  get textContent(): string {
+    return this.nodes.map((node) => (typeof node === "string" ? node : node.textContent)).join("");
+  }
+  set textContent(value: string) {
+    this.nodes.splice(0, this.nodes.length, value);
+  }
+  set innerHTML(markup: string) {
+    this.nodes.length = 0;
+    parse(markup, this);
+  }
+  toggle(name: string, on: boolean) {
+    if (on) this.attributes.set(name, "");
+    else this.attributes.delete(name);
+  }
+  getAttribute(name: string) {
+    return this.attributes.get(name) ?? null;
+  }
+  hasAttribute(name: string) {
+    return this.attributes.has(name);
+  }
+  setAttribute(name: string, value: string) {
+    this.attributes.set(name, value);
+  }
+  removeAttribute(name: string) {
+    this.attributes.delete(name);
+  }
+  append(...nodes: FakeElement[]) {
+    for (const node of nodes) {
+      node.remove();
+      node.parent = this;
+      this.nodes.push(node);
+    }
+  }
+  before(node: FakeElement) {
+    const parent = this.parent!;
+    node.remove();
+    node.parent = parent;
+    parent.nodes.splice(parent.nodes.indexOf(this), 0, node);
+  }
+  remove() {
+    this.parent?.nodes.splice(this.parent.nodes.indexOf(this), 1);
+    this.parent = undefined;
+  }
+  descendants(): FakeElement[] {
+    return this.children.flatMap((child) => [child, ...child.descendants()]);
+  }
+  querySelectorAll(selector: string) {
+    const tests = selector.split(",").map(matcher);
+    return this.descendants().filter((node) => tests.some((test) => test(node)));
+  }
+  querySelector(selector: string) {
+    return this.querySelectorAll(selector).at(0) ?? null;
+  }
+  addEventListener(type: string, listener: Listener) {
+    this.listeners.set(type, [...(this.listeners.get(type) ?? []), listener]);
+  }
+  async dispatch(type: string) {
+    const event = { preventDefault() {} };
+    await Promise.all((this.listeners.get(type) ?? []).map((listener) => listener(event)));
+  }
+  focus() {
+    this.page.focused = this;
+  }
+  select() {
+    this.page.selected = this;
+  }
+}
+
+function parse(markup: string, root: FakeElement) {
+  let parent = root;
+  for (const match of markup.matchAll(/<(\/?)([a-z0-9]+)([^>]*)>|([^<]+)/g)) {
+    const [, closing, tag, attributes, text] = match as unknown as [
+      string,
+      string?,
+      string?,
+      string?,
+      string?,
+    ];
+    if (text !== undefined) parent.nodes.push(decode(text));
+    else if (closing) parent = parent.parent ?? root;
+    else {
+      const element = new FakeElement(tag!.toUpperCase(), root.page);
+      for (const [, name, value = ""] of attributes!.matchAll(/([a-z-]+)(?:="([^"]*)")?/g))
+        element.attributes.set(name!, decode(value));
+      element.value = element.attributes.get("value") ?? "";
+      element.checked = element.attributes.has("checked");
+      parent.append(element);
+      if (!voidTags.has(element.tagName)) parent = element;
+    }
+  }
+}
+
+class FakePage {
+  focused: FakeElement | undefined;
+  selected: FakeElement | undefined;
+  copies = true;
+  readonly root: FakeElement = new FakeElement("#ROOT", this);
+  constructor(markup: string) {
+    parse(markup, this.root);
+  }
+  get documentElement() {
+    return this.root.querySelector("html")!;
+  }
+  get body() {
+    return this.root.querySelector("body")!;
+  }
+  getElementById(id: string) {
+    return this.root.descendants().find((node) => node.id === id) ?? null;
+  }
+  createElement(tag: string) {
+    return new FakeElement(tag.toUpperCase(), this);
+  }
+  execCommand() {
+    return this.copies;
+  }
+}
+
+class FakeFormData {
+  readonly entries: [string, string][];
+  constructor(form: FakeElement) {
+    this.entries = form
+      .querySelectorAll("input, select, textarea")
+      .filter(
+        (node) =>
+          node.hasAttribute("name") &&
+          !node.disabled &&
+          (!["checkbox", "radio"].includes(node.type) || node.checked),
+      )
+      .map((node) => [node.getAttribute("name")!, node.value]);
+  }
+  [Symbol.iterator]() {
+    return this.entries[Symbol.iterator]();
+  }
+}
+
+type Send = (path: string, init: RequestInit) => Promise<Response>;
+
+function browse(markup: string, href: string, send: Send, writeText = async (_: string) => {}) {
+  const page = new FakePage(markup);
+  const sent: [string, RequestInit][] = [];
+  const replaced: string[] = [];
+  runInContext(
+    pageScript(),
+    createContext({
+      URL,
+      URLSearchParams,
+      location: new URL(href),
+      history: {
+        state: null,
+        replaceState: (_: unknown, __: string, url: string) => replaced.push(url),
+      },
+      document: page,
+      FormData: FakeFormData,
+      navigator: { clipboard: { writeText } },
+      fetch: (path: string, init: RequestInit) => {
+        sent.push([path, init]);
+        return send(path, init);
+      },
+    }),
+  );
+  const field = (id: string) => page.getElementById(id)!;
+  return { page, sent, replaced, field };
+}
+
+async function installed() {
+  const saved: unknown[] = [];
+  const decisions: unknown[] = [];
+  const decision = dropdown({
+    id: "decision",
+    name: "Decision",
+    value: "",
+    allowedValues: ["Approve", "Reject"],
+    required: true,
+  });
+  const remark = text({ id: "remark", name: "Remark", value: "" });
+  const addon = defineAddon({
+    key: "blocks-demo",
+    name: "Blocks demo",
+    baseUrl: base,
+    store: "sqlite",
+    assets: {
+      [scriptPath]: { type: "module", body: pageScript() },
+      [stylePath]: { type: "style", body: pageStyle },
+    },
+    components: {
+      review: component.sidebar({
+        handler: defineComponent({
+          title: "Review",
+          scriptPath,
+          stylePath,
+          body: [
+            form({
+              id: "review",
+              action: "/actions/save",
+              fields,
+              submit: "Save",
+              values: { share: base + "/share" },
+            }),
+            table({ ...hours, pageSize: 2 }),
+          ],
+        }),
+      }),
+    },
+    actions: {
+      save: action({
+        parseBody: (input: unknown) => parseForm(fields, input),
+        handler(ctx) {
+          saved.push(ctx.body);
+          return { message: `Saved ${ctx.body.decision}.` };
+        },
+      }),
+      preview: action({ handler: () => html`<p>${"<b>"}</p>` }),
+    },
+    links: {
+      decide: linkPage({
+        title: "Decide",
+        scriptPath,
+        stylePath,
+        handler: (ctx) =>
+          html`<p>Week ${ctx.subject}</p>
+            ${form({
+              id: "decide",
+              action: "/links/decide",
+              fields: [decision, remark],
+              submit: "Send",
+            })}`,
+        parseBody: (input: unknown) => parseForm([decision, remark], input),
+        submit(ctx) {
+          decisions.push(ctx.body);
+          return { message: "Decision saved." };
+        },
+      }),
+    },
+  });
+  const { manifest } = await addon.compile();
+  const emulator = emulateAddon({ manifest, handler: (request) => app.fetchHandler(request) });
+  const db = createSqliteDatabase(":memory:");
+  const key = await crypto.subtle.generateKey({ name: "AES-GCM", length: 256 }, false, [
+    "encrypt",
+    "decrypt",
+  ]);
+  const app = await addon.ready({
+    parentOrigin,
+    publicKey: emulator.publicKeyPem,
+    fetch: emulator.fetch,
+    db,
+    codec: createClockifyAesGcmTokenCodec(key),
+  });
+  onTestFinished(async () => {
+    await app.shutdown();
+    await emulator.close();
+    await db.close();
+  });
+  expect((await emulator.sendLifecycle("INSTALLED")).status).toBe(204);
+  const ids = { workspaceId: emulator.workspaceId, addonId: emulator.addonId };
+  const fromPage: Send = (path, init) =>
+    app.fetchHandler(
+      new Request(base + path, {
+        method: init.method,
+        body: init.body,
+        headers: {
+          ...(init.headers as Record<string, string>),
+          "sec-fetch-site": "same-origin",
+          ...(init.method === "POST" && { origin: base }),
+        },
+      }),
+    );
+  return { app, emulator, ids, saved, decisions, fromPage };
+}
+
+describe("UI blocks", () => {
+  it("escapes every value and inserts raw markup only through unsafeHtml", () => {
+    const name = `<img src=x onerror="alert('x')">&`;
+    const escaped = "&lt;img src=x onerror=&quot;alert(&#39;x&#39;)&quot;&gt;&amp;";
+    const nested = html`<b>${"<i>"}</b>`;
+    expect(
+      html`<p title="${name}">${name}${7}${false}${null}${undefined}${["a", nested]}</p>`.value,
+    ).toBe(`<p title="${escaped}">${escaped}7a<b>&lt;i&gt;</b></p>`);
+    expect(html`${{ value: "<script>" } as never}`.value).toBe("[object Object]");
+    expect(html`${unsafeHtml("<hr>")}`.value).toBe("<hr>");
+    const page = renderComponentDocument({ title: "T", parentOrigin, body: ["<b>", nested] }).body;
+    expect(page).toContain("<p>&lt;b&gt;</p>\n<b>&lt;i&gt;</b>\n</main>");
+  });
+
+  it("renders tables with a caption, scoped headers, a stable order and bounded pages", () => {
+    const region = '<div role="region" aria-label="Hours &amp; users" tabindex="0">';
+    const head = '<caption>Hours &amp; users</caption><thead><tr><th scope="col">User</th>';
+    const markup = table(hours).value;
+    expect(markup).toBe(
+      region +
+        "<table>" +
+        head +
+        '<th scope="col">Hours</th></tr></thead><tbody>' +
+        '<tr><th scope="row">Cy</th><td>1</td></tr>' +
+        '<tr><th scope="row">Al</th><td>2</td></tr>' +
+        '<tr><th scope="row">Bo &lt;3</th><td>2</td></tr></tbody></table></div>',
+    );
+    expect(table({ ...hours, rows: [...hours.rows].reverse() }).value).toBe(markup);
+    const byKey = table({ ...hours, order: undefined }).value;
+    expect(["Al", "Bo", "Cy"].map((user) => byKey.indexOf(user))).toEqual(
+      ["Al", "Bo", "Cy"].map((user) => byKey.indexOf(user)).sort((a, b) => a - b),
+    );
+    expect(table({ ...hours, rows: [] }).value).toBe("<p>No hours.</p>");
+    expect(() => table({ ...hours, rows: [hours.rows[0]!, hours.rows[0]!] })).toThrow(TypeError);
+    const paged = table({ ...hours, pageSize: 2 }).value;
+    expect(paged.startsWith('<div data-pages="2">' + region)).toBe(true);
+    expect(paged).toContain('<tr hidden><th scope="row">Bo &lt;3</th>');
+    expect(paged.match(/<tr hidden>/g)).toHaveLength(1);
+    expect(paged).toContain(
+      '<nav aria-label="Pages of Hours &amp; users">' +
+        '<button type="button" aria-disabled="true">Previous page</button>' +
+        '<output aria-live="polite">Page 1 of 2</output>' +
+        '<button type="button" aria-disabled="false">Next page</button></nav></div>',
+    );
+    for (const pageSize of [0, 1.5, MAX_PAGE_SIZE + 1])
+      expect(() => table({ ...hours, pageSize })).toThrow(RangeError);
+    const many = Array.from({ length: MAX_ROWS + 1 }, (_, index) => ({
+      id: String(index),
+      user: "U",
+      hours: 1,
+    }));
+    expect(() => table({ ...hours, rows: many })).toThrow(RangeError);
+    expect(table({ ...hours, rows: many.slice(0, DEFAULT_PAGE_SIZE + 1) }).value).toContain(
+      `data-pages="${DEFAULT_PAGE_SIZE}"`,
+    );
+  });
+
+  it("renders lists with a label, a stable order and bounded pages", () => {
+    const notes = {
+      label: "Notes <new>",
+      items: ["b", "a", "<c>"],
+      key: (item: string) => item,
+      value: (item: string) => html`<strong>${item}</strong>`,
+      empty: "No notes.",
+    };
+    expect(list(notes).value).toBe(
+      '<ul aria-label="Notes &lt;new&gt;"><li><strong>&lt;c&gt;</strong></li>' +
+        "<li><strong>a</strong></li><li><strong>b</strong></li></ul>",
+    );
+    expect(list({ ...notes, items: [] }).value).toBe("<p>No notes.</p>");
+    const paged = list({ ...notes, pageSize: 1 }).value;
+    expect(paged).toContain('<div data-pages="1"><ul aria-label="Notes &lt;new&gt;">');
+    expect(paged).toContain("<li hidden><strong>b</strong></li></ul>");
+    expect(paged).toContain(
+      '<nav aria-label="Pages of Notes &lt;new&gt;"><button type="button" aria-disabled="true">',
+    );
+    expect(paged).toContain('<output aria-live="polite">Page 1 of 3</output>');
+  });
+
+  it("binds labels, hints and errors to each form field", () => {
+    const markup = form({
+      id: "review",
+      action: "/actions/save",
+      fields,
+      submit: "Save <now>",
+      values: { hours: 7.5, days: ["Tue"], final: true, share: 'https://x.example/?a="b"' },
+      errors: { note: "Enter a value.", days: "Select one or more options." },
+    }).value;
+    expect(markup.startsWith('<form id="review" action="/actions/save" method="post"')).toBe(true);
+    expect(markup).toContain(" novalidate data-addon-form>");
+    expect(markup).toContain(
+      '<div data-field="note"><label for="review-note">Note (required)</label>' +
+        '<p id="review-note-hint">Tell the manager why.</p>' +
+        '<p id="review-note-error" data-error>Error: Enter a value.</p>' +
+        '<input id="review-note" name="note" type="text" value="" required aria-invalid="true"' +
+        ' aria-describedby="review-note-hint review-note-error"></div>',
+    );
+    expect(markup).toContain(
+      '<input id="review-hours" name="hours" type="number" step="any" value="7.5" aria-invalid="false">',
+    );
+    expect(markup).toContain('<p id="review-hours-error" data-error></p>');
+    expect(markup).toContain(
+      '<fieldset data-field="decision"><legend>Decision</legend>' +
+        '<p id="review-decision-error" data-error></p>' +
+        '<div><input id="review-decision-0" name="decision" type="radio" value="Approve" checked' +
+        ' aria-invalid="false"><label for="review-decision-0">Approve</label></div>',
+    );
+    expect(markup).toContain(
+      '<fieldset data-field="days" aria-describedby="review-days-error">' +
+        "<legend>Days (required)</legend>",
+    );
+    expect(markup).toContain(
+      '<input id="review-days-1" name="days" type="checkbox" value="Tue" checked aria-invalid="true">',
+    );
+    expect(markup).toContain(
+      '<div data-field="final"><input id="review-final" name="final" type="checkbox" value="true"' +
+        ' checked aria-invalid="false"><label for="review-final">Final</label>',
+    );
+    expect(markup).toContain(
+      '<input id="review-share" name="share" type="url" value="https://x.example/?a=&quot;b&quot;"' +
+        ' readonly aria-invalid="false"><button type="button" data-copy="review-share">Copy</button>',
+    );
+    expect(
+      markup.endsWith(
+        '<button type="submit">Save &lt;now&gt;</button><output aria-live="polite"></output></form>',
+      ),
+    ).toBe(true);
+    const plain = form({ id: "plain", action: "/links/decide", fields: [fields[0]], submit: "Go" });
+    expect(plain.value).toContain('aria-invalid="false" aria-describedby="plain-note-hint">');
+    for (const options of [
+      { id: "plain", action: "javascript:alert(1)" },
+      { id: "plain", action: "https://elsewhere.example/actions/save" },
+      { id: "two words", action: "/actions/save" },
+    ])
+      expect(() => form({ ...options, fields, submit: "Go" })).toThrow(TypeError);
+    expect(() =>
+      form({ id: "twice", action: "/actions/save", fields: [fields[0], fields[0]], submit: "Go" }),
+    ).toThrow(TypeError);
+    const people = userDropdown({ id: "owner", name: "Owner", value: "" });
+    expect(() =>
+      // @ts-expect-error A form has no user list for user dropdowns.
+      form({ id: "people", action: "/actions/save", fields: [people], submit: "Go" }),
+    ).toThrow("Unexpected variant");
+  });
+
+  it("parses form submissions into typed values and reports each invalid field", () => {
+    const valid = parseForm(fields, {
+      note: ["Fine"],
+      hours: "7.5",
+      decision: "Reject",
+      days: ["Tue", "Mon", "Tue"],
+      final: ["true"],
+      share: "https://changed.example",
+    });
+    expect(valid).toEqual({
+      note: "Fine",
+      hours: 7.5,
+      decision: "Reject",
+      days: ["Mon", "Tue"],
+      final: true,
+      share: "",
+    });
+    expectTypeOf(valid).toEqualTypeOf<{
+      note: string;
+      hours: number;
+      decision: string;
+      days: string[];
+      final: boolean;
+      share: string;
+    }>();
+    expect(parseForm(fields, { note: "x", hours: 3, days: "Mon" })).toMatchObject({
+      hours: 3,
+      decision: "",
+      days: ["Mon"],
+      final: false,
+    });
+    const errors = (input: unknown) => {
+      try {
+        parseForm(fields, input);
+      } catch (error) {
+        if (error instanceof FormError) return error.errors;
+        throw error;
+      }
+      throw new Error("Expected a form error.");
+    };
+    expect(
+      errors({ note: " ", hours: "", decision: "Maybe", days: ["Wed"], final: "yes" }),
+    ).toEqual({
+      note: "Enter a value.",
+      hours: "Enter a number.",
+      decision: "Select one option.",
+      days: "Select only the listed options.",
+      final: "Select or clear this box.",
+    });
+    expect(errors({ note: ["a", "b"], hours: "1e400", days: [] })).toEqual({
+      note: "Enter a value.",
+      hours: "Enter a number.",
+      days: "Select one or more options.",
+    });
+    const required = checkbox({ id: "agree", name: "Agree", value: false, required: true });
+    const site = link({ id: "site", name: "Site", value: "" });
+    for (const [input, message] of [
+      [{ agree: false, site: "javascript:alert(1)" }, "Select this box."],
+      [{ agree: "true", site: "ftp://files.example" }, undefined],
+    ] as const)
+      try {
+        parseForm([required, site], input);
+        throw new Error("Expected a form error.");
+      } catch (error) {
+        expect(error).toBeInstanceOf(FormError);
+        expect((error as FormError).errors).toEqual({
+          ...(message && { agree: message }),
+          site: "Enter a web address that starts with https:// or http://.",
+        });
+        expect((error as FormError).message).toMatch(/^Correct these form fields: /);
+      }
+    expect(parseForm([site], { site: "http://ok.example/path" })).toEqual({
+      site: "http://ok.example/path",
+    });
+    for (const input of [null, [], "note"])
+      expect(() => parseForm(fields, input)).toThrow(TypeError);
+  });
+});
+
+describe("UI block requests", () => {
+  it("submits a component form through the action path and marks the fields it rejects", async () => {
+    const { emulator, saved } = await installed();
+    const page = await emulator.sendComponent("/components/review");
+    expect(page.status).toBe(200);
+    const markup = await page.text();
+    expect(markup).toContain('<form id="review" action="/actions/save"');
+    const {
+      page: dom,
+      sent,
+      replaced,
+      field,
+    } = browse(markup, base + "/components/review?auth_token=viewer", (path, init) =>
+      emulator.sendFromComponent(path, {
+        method: "POST",
+        body: JSON.parse(String(init.body)),
+      }),
+    );
+    expect(replaced).toEqual([base + "/components/review"]);
+    const form = dom.root.querySelector("form")!;
+    const output = form.querySelector("output")!;
+    field("review-hours").value = "many";
+    await form.dispatch("submit");
+    expect(sent[0]![0]).toBe("/actions/save");
+    expect(sent[0]![1]).toMatchObject({
+      method: "POST",
+      mode: "same-origin",
+      credentials: "omit",
+      headers: { "x-addon-token": "viewer", "content-type": "application/json" },
+    });
+    expect(JSON.parse(String(sent[0]![1].body))).toEqual({
+      note: [""],
+      hours: ["many"],
+      decision: ["Approve"],
+      share: [base + "/share"],
+    });
+    expect([output.textContent, output.dataset.outcome]).toEqual([
+      "Correct the marked fields and try again.",
+      "failed",
+    ]);
+    expect(field("review-note-error").textContent).toBe("Error: Enter a value.");
+    expect(field("review-note").getAttribute("aria-invalid")).toBe("true");
+    expect(field("review-note").getAttribute("aria-describedby")).toBe(
+      "review-note-hint review-note-error",
+    );
+    expect(field("review-hours-error").textContent).toBe("Error: Enter a number.");
+    expect(field("review-days-0").getAttribute("aria-invalid")).toBe("true");
+    expect(dom.root.querySelector("fieldset")!.getAttribute("aria-describedby")).toBeNull();
+    expect(form.querySelectorAll("fieldset")[1]!.getAttribute("aria-describedby")).toBe(
+      "review-days-error",
+    );
+    expect(dom.focused).toBe(field("review-note"));
+    expect(saved).toEqual([]);
+    field("review-note").value = "Checked";
+    field("review-hours").value = "7.5";
+    field("review-decision-0").checked = false;
+    field("review-decision-1").checked = true;
+    field("review-days-1").checked = true;
+    await form.dispatch("submit");
+    expect([output.textContent, output.dataset.outcome]).toEqual(["Saved Reject.", "done"]);
+    expect(saved).toEqual([
+      { note: "Checked", hours: 7.5, decision: "Reject", days: ["Tue"], final: false, share: "" },
+    ]);
+    expect(field("review-note-error").textContent).toBe("");
+    expect(field("review-note").getAttribute("aria-invalid")).toBe("false");
+    expect(field("review-note").getAttribute("aria-describedby")).toBe("review-note-hint");
+    expect(field("review-hours").getAttribute("aria-describedby")).toBeNull();
+    expect(form.hasAttribute("aria-busy")).toBe(false);
+  });
+
+  it("pages tables and copies read-only values in the browser", async () => {
+    const { emulator } = await installed();
+    const markup = await (await emulator.sendComponent("/components/review")).text();
+    const copied: string[] = [];
+    let denied = false;
+    const { page, field } = browse(
+      markup,
+      base + "/components/review?auth_token=viewer",
+      () => Promise.reject(new TypeError("offline")),
+      async (value) => {
+        if (denied) throw new Error("denied");
+        copied.push(value);
+      },
+    );
+    const rows = page.root.querySelector("tbody")!.children;
+    const [previous, label, next] = page.root.querySelector("nav")!.children;
+    expect(rows.map((row) => row.hidden)).toEqual([false, false, true]);
+    await next.dispatch("click");
+    expect(rows.map((row) => row.hidden)).toEqual([true, true, false]);
+    expect(label.textContent).toBe("Page 2 of 2");
+    expect([previous.getAttribute("aria-disabled"), next.getAttribute("aria-disabled")]).toEqual([
+      "false",
+      "true",
+    ]);
+    await next.dispatch("click");
+    expect(label.textContent).toBe("Page 2 of 2");
+    await previous.dispatch("click");
+    expect(rows.map((row) => row.hidden)).toEqual([false, false, true]);
+    const copy = page.root.querySelector("button[data-copy]")!;
+    const output = copy.form!.querySelector("output")!;
+    await copy.dispatch("click");
+    expect([copied, output.textContent]).toEqual([[base + "/share"], "Copied."]);
+    denied = true;
+    await copy.dispatch("click");
+    expect([page.selected, output.textContent]).toEqual([field("review-share"), "Copied."]);
+    page.copies = false;
+    await copy.dispatch("click");
+    expect([output.textContent, output.dataset.outcome]).toEqual([
+      "Copy failed. Select the text and copy it.",
+      "failed",
+    ]);
+    await copy.form!.dispatch("submit");
+    expect(output.textContent).toBe(
+      "The add-on did not answer. Check the connection and try again.",
+    );
+  });
+
+  it("loads link content with the fragment credential and submits through the link path", async () => {
+    const { app, ids, decisions, fromPage } = await installed();
+    const url = await app.links(ids).url("decide", { subject: "2026-W51" });
+    const shell = await app.fetchHandler(new Request(base + "/links/decide"));
+    const markup = await shell.text();
+    expect(markup).toContain('data-addon-link=""');
+    const { page, sent, replaced, field } = browse(markup, url, fromPage);
+    await vi.waitFor(() => expect(page.root.querySelector("form")).not.toBeNull());
+    expect(replaced).toEqual([]);
+    const credential = decodeURIComponent(new URL(url).hash.slice("#link=".length));
+    expect(sent[0]).toEqual([
+      "/links/decide",
+      expect.objectContaining({ method: "GET", headers: { "x-addon-link": credential } }),
+    ]);
+    const main = page.getElementById("app")!;
+    expect(main.textContent).toContain("Week 2026-W51");
+    const form = page.root.querySelector("form")!;
+    const output = form.querySelector("output")!;
+    await form.dispatch("submit");
+    expect(field("decide-decision-error").textContent).toBe("Error: Select one option.");
+    expect(page.focused).toBe(field("decide-decision-0"));
+    field("decide-decision-0").checked = true;
+    field("decide-remark").value = "Thanks";
+    await form.dispatch("submit");
+    expect(sent.at(-1)![1].headers).toEqual({
+      "x-addon-link": credential,
+      "content-type": "application/json",
+    });
+    expect(output.textContent).toBe("Decision saved.");
+    expect(decisions).toEqual([{ decision: "Approve", remark: "Thanks" }]);
+    const stale = browse(markup, base + "/links/decide#link=stale", fromPage);
+    await vi.waitFor(() =>
+      expect(stale.page.root.querySelector("output")!.textContent).toBe(
+        "This link no longer works. Ask the sender for a new link.",
+      ),
+    );
+    const offline = browse(markup, url, () => Promise.reject(new TypeError("offline")));
+    await vi.waitFor(() =>
+      expect(offline.page.root.querySelector("output")!.dataset.outcome).toBe("failed"),
+    );
+    const plain = browse(markup, url, async () => new Response("Plain <b>text</b>"));
+    await vi.waitFor(() =>
+      expect(plain.page.getElementById("app")!.textContent).toContain("Plain <b>text</b>"),
+    );
+  });
+
+  it("serves html results as HTML and rejected bodies as JSON field errors", async () => {
+    const { app, ids, emulator, fromPage } = await installed();
+    const preview = await emulator.sendFromComponent("/actions/preview", { method: "POST" });
+    expect(preview.headers.get("content-type")).toBe("text/html; charset=utf-8");
+    expect(preview.headers.get("content-security-policy")).toContain("default-src 'none'");
+    expect(await preview.text()).toBe("<p>&lt;b&gt;</p>");
+    const rejected = await emulator.sendFromComponent("/actions/save", {
+      method: "POST",
+      body: { note: "", hours: "1" },
+    });
+    expect(rejected.status).toBe(400);
+    expect(await rejected.json()).toEqual({
+      errors: { note: "Enter a value.", days: "Select one or more options." },
+    });
+    const malformed = await emulator.sendFromComponent("/actions/save", {
+      method: "POST",
+      body: ["note"],
+    });
+    expect([malformed.status, await malformed.text()]).toEqual([400, ""]);
+    const url = await app.links(ids).url("decide", { subject: "2026-W51" });
+    const credential = decodeURIComponent(new URL(url).hash.slice("#link=".length));
+    const headers = { "x-addon-link": credential, "content-type": "application/json" };
+    const content = await fromPage("/links/decide", { method: "GET", headers });
+    expect(content.headers.get("content-type")).toBe("text/html; charset=utf-8");
+    expect(content.headers.get("vary")).toBe("x-addon-link");
+    const refused = await fromPage("/links/decide", {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ decision: "Later" }),
+    });
+    expect(refused.status).toBe(400);
+    expect(refused.headers.get("cache-control")).toBe("no-store");
+    expect(await refused.json()).toEqual({ errors: { decision: "Select one option." } });
+  });
+});

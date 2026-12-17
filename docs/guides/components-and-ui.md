@@ -91,6 +91,24 @@ Create the browser bridge with that same exact parent origin, subscribe only to 
 understands, and call `dispose()` when the component is torn down. Apply theme and language from the
 verified, non-secret context supplied by your server.
 
+## Pages with UI blocks
+
+`@apet97/clockify-addon-sdk/ui/blocks` renders the common parts of a page on the server, inside the
+Clockify iframe and on [signed link pages](../how-an-addon-works.md#routes-and-credentials):
+
+- `` html`...` `` escapes every value. `unsafeHtml(markup)` is the only way to use markup as it is.
+- `table()` has a caption and `scope` on each header cell. `table()` and `list()` sort by `order`,
+  then by `key`, show `empty` when there are no rows, and show `pageSize` rows on each page.
+- `form()` binds each label to its field and links hints and errors with `aria-describedby`. An
+  error starts with "Error:", so color is not the only signal. Results go to an `aria-live` output.
+- `parseForm()` checks a submission against the same fields and throws `FormError`. The action or
+  link route then answers `400 { errors }`, and the page shows each message next to its field.
+
+Serve `pageScript()` as a module asset and `pageStyle` as a style asset. The script submits forms
+with the page credential through the action or link route, so the same-origin and credential checks
+apply. Projects from `create-clockify-addon` serve them as `/assets/actions.js` and
+`/assets/page.css`. See the [API reference](../../addon-sdk/docs/api-reference.md#ui-blocks).
+
 ## Failure behavior
 
 - `401 Unauthorized` means component verification failed; the handler did not run. Check the
@@ -123,3 +141,4 @@ different origin/source are ignored, and no request URL or credential appears in
 - [Browser response security](../../addon-sdk/src/clockify/clockify-security.ts)
 - [Component request wrapper](../../addon-sdk/src/clockify/clockify-request-handlers.ts)
 - [UI bridge and preference helpers](../../addon-sdk/src/ui/index.ts)
+- [UI blocks and page script](../../addon-sdk/src/ui/blocks.ts)

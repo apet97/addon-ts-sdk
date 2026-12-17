@@ -129,7 +129,9 @@ new handler file and delete the old file.
 
 `page(id)` from `src/generated/pages.js` gives each component and hosted
 settings page its title, the default style `/assets/page.css` and the generated
-`/assets/actions.js` script. The style follows the Clockify light and dark
+`/assets/actions.js` script. Both come from `pageStyle` and `pageScript` in
+`@apet97/clockify-addon-sdk/ui/blocks`, so the page can also use the tables,
+lists and forms of that entry. The style follows the Clockify light and dark
 themes, and the page CSP still allows only same-origin styles. The script adds
 one button for each action that the page declares. A button posts to its action
 with the viewer's token and shows a readable result: the job start or its

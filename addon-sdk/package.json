@@ -230,6 +230,16 @@
         "default": "./dist/cjs/ui/component.js"
       }
     },
+    "./ui/blocks": {
+      "import": {
+        "types": "./dist/esm/ui/blocks.d.ts",
+        "default": "./dist/esm/ui/blocks.js"
+      },
+      "require": {
+        "types": "./dist/cjs/ui/blocks.d.cts",
+        "default": "./dist/cjs/ui/blocks.js"
+      }
+    },
     "./schemas/clockify-manifests/provenance.json": "./schemas/clockify-manifests/provenance.json",
     "./schemas/clockify-manifests/*.json": "./schemas/clockify-manifests/*.json"
   },

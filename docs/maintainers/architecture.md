@@ -45,7 +45,8 @@ builds the manifest and registers routes; runtime-specific `src/index.ts` starts
   `/jobs` uses the SQL contract for ownership, state transitions, and row recovery.
 - `/define` compiles handlers, subscriptions, and settings into a manifest and routing plan.
   `/runtime/node` and `/runtime/worker` own host startup. `/ui/component` renders component
-  documents and provides browser mounting and action helpers.
+  documents and provides browser mounting and action helpers. `/ui/blocks` renders escaped tables,
+  lists and forms and owns the page script and style that run them.
 
 The root entrypoint must continue to bundle for browser/Worker targets without `node:*` imports.
 Persistent implementations may adapt the store and lease interfaces, but distributed claims must be

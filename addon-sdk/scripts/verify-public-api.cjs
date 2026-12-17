@@ -23,6 +23,7 @@ const sectionOrder = [
   "runtime/node",
   "runtime/worker",
   "ui/component",
+  "ui/blocks",
 ];
 
 function argValue(name) {

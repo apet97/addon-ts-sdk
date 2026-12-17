@@ -10,6 +10,7 @@
     "scripts/**/*",
     "snippets/**/*",
     "tests/types/*.probe.ts",
+    "tests/blocks.test.ts",
     "tests/define.test.ts",
     "tests/jobs.test.ts",
     "tests/links.test.ts",

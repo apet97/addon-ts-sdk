@@ -18,7 +18,7 @@ import {
 } from "../clockify/clockify-settings";
 import { entries, type Collection } from "./common";
 
-type ValueFor<T extends ClockifySetting["type"]> = T extends "CHECKBOX"
+export type ValueFor<T extends ClockifySetting["type"]> = T extends "CHECKBOX"
   ? boolean
   : T extends "NUMBER"
     ? number
