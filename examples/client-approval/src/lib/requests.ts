@@ -1,9 +1,14 @@
+import {
+  classifyClockifyError,
+  classifyWriteOutcome,
+} from "@apet97/clockify115-sdk/errors";
 import { sha256 } from "@noble/hashes/sha2.js";
 import { bytesToHex } from "@noble/hashes/utils.js";
 import type { Context } from "../generated/context.js";
 
-type Clockify = Context["links.review"]["clockify"];
-type Listed = Awaited<ReturnType<Clockify["approvals"]["list"]>>[number];
+type Reader = Pick<Context["webhooks.approvals"]["clockify"], "approvals">;
+type Writer = Pick<Context["links.review"]["clockify"], "approvals">;
+type Listed = Awaited<ReturnType<Reader["approvals"]["list"]>>[number];
 
 /** Approval requests on each page of a list read. */
 export const PAGE_SIZE = 50;
@@ -31,13 +36,30 @@ export interface Submission {
   readonly periodStart: number;
   readonly periodEnd: number;
   readonly entries: readonly Entry[];
+  /** The client of the project of each entry in the timesheet, null for an entry without one. */
+  readonly clients: ReadonlySet<string | null>;
 }
 
-/** What Clockify says about one approval request now. */
-export type LookUp =
-  | { readonly kind: "pending"; readonly submission: Submission }
-  | { readonly kind: "not-pending" }
+/** What one list of approval requests says about one request now. unknown: the bounded walk did not end. */
+export type Found =
+  | { readonly kind: "listed"; readonly item: Listed }
+  | { readonly kind: "unlisted" }
   | { readonly kind: "unknown" };
+
+/**
+ * Why a recorded decision is not applied in Clockify. partial: the timesheet has time that this decision does not
+ * cover. unconfirmed: Clockify gave no answer, or none yet.
+ */
+export const OUTCOMES = [
+  "partial",
+  "unconfirmed",
+  "forbidden",
+  "gone",
+  "not-pending",
+  "refused",
+] as const;
+/** Why a recorded decision is not applied in Clockify. */
+export type Outcome = (typeof OUTCOMES)[number];
 
 function known<T>(value: T | null | undefined, field: string): T {
   if (value === null || value === undefined)
@@ -52,10 +74,12 @@ function instant(value: string | null | undefined, field: string) {
   return time;
 }
 
-function submission(item: Listed): Submission {
+/** The pending submission in a listed approval request. */
+export function submission(item: Listed): Submission {
   const request = known(item.approvalRequest, "approvalRequest");
   const owner = known(request.owner, "owner");
   const range = known(request.dateRange, "dateRange");
+  const all = known(item.entries, "entries");
   return {
     requestId: known(request.id, "id"),
     submittedAt: instant(
@@ -67,7 +91,8 @@ function submission(item: Listed): Submission {
     timeZone: known(owner.timeZone, "owner.timeZone"),
     periodStart: instant(range.start, "dateRange.start"),
     periodEnd: instant(range.end, "dateRange.end"),
-    entries: known(item.entries, "entries").flatMap(({ project, ...entry }) => {
+    clients: new Set(all.map(({ project }) => project?.clientId || null)),
+    entries: all.flatMap(({ project, ...entry }) => {
       if (!project?.clientId) return [];
       const interval = known(entry.timeInterval, "timeInterval");
       const start = instant(interval.start, "timeInterval.start");
@@ -88,14 +113,15 @@ function submission(item: Listed): Submission {
   };
 }
 
-/** Find a pending approval request with a bounded walk over the list of pending requests. */
-export async function lookUp(
-  clockify: Pick<Clockify, "approvals">,
+/** Find an approval request with a bounded walk over the list of one status. */
+export async function find(
+  clockify: Reader,
   requestId: string,
-): Promise<LookUp> {
+  status: "PENDING" | "APPROVED",
+): Promise<Found> {
   for (let page = 1; page <= MAX_PAGES; page++) {
     const items = await clockify.approvals.list({
-      status: "PENDING",
+      status,
       "sort-column": "ID",
       "sort-order": "ASCENDING",
       page,
@@ -104,10 +130,53 @@ export async function lookUp(
     const item = items.find(
       ({ approvalRequest }) => approvalRequest?.id === requestId,
     );
-    if (item) return { kind: "pending", submission: submission(item) };
-    if (items.length < PAGE_SIZE) return { kind: "not-pending" };
+    if (item) return { kind: "listed", item };
+    if (items.length < PAGE_SIZE) return { kind: "unlisted" };
   }
   return { kind: "unknown" };
+}
+
+async function recheck(
+  clockify: Reader,
+  requestId: string,
+  state: "APPROVED" | "REJECTED",
+): Promise<Outcome | "applied"> {
+  const pending = await find(clockify, requestId, "PENDING");
+  if (pending.kind === "listed") return "refused";
+  if (pending.kind === "unknown") return "unconfirmed";
+  if (state === "REJECTED") return "not-pending";
+  const approved = await find(clockify, requestId, "APPROVED");
+  if (approved.kind === "listed") return "applied";
+  return approved.kind === "unknown" ? "unconfirmed" : "not-pending";
+}
+
+/**
+ * Change an approval request to the decision. Returns applied, also when the request already has that state,
+ * or why the decision is not applied. Clockify does not list rejected requests, so only an approval can match.
+ */
+export async function apply(
+  clockify: Writer,
+  requestId: string,
+  state: "APPROVED" | "REJECTED",
+  note: string,
+): Promise<Outcome | "applied"> {
+  try {
+    await clockify.approvals.updateStatus({
+      approvalRequestId: requestId,
+      state,
+      note,
+    });
+    return "applied";
+  } catch (error) {
+    const status = classifyClockifyError(error)?.statusCode;
+    if (status === 401 || status === 403) return "forbidden";
+    if (status === 404) return "gone";
+    if (classifyWriteOutcome(error) !== "definitely-failed")
+      return "unconfirmed";
+    return recheck(clockify, requestId, state).catch(
+      () => "unconfirmed" as const,
+    );
+  }
 }
 
 /** The entries of one client, oldest first. */

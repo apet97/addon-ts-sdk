@@ -1,7 +1,7 @@
 # Client approval
 
-This add-on lets a person at a client check a submitted timesheet before a manager approves it in Clockify.
-`create-clockify-addon` generated it from [`addon.spec.json`](addon.spec.json).
+This add-on lets a person at a client approve or reject a submitted timesheet. That person needs no Clockify
+account. `create-clockify-addon` generated it from [`addon.spec.json`](addon.spec.json).
 
 ## Flow
 
@@ -12,16 +12,27 @@ This add-on lets a person at a client check a submitted timesheet before a manag
    messages.
 4. The approver opens the link. The page shows the entries of that period for the projects of that client only.
    The approver approves or rejects, with a note.
-5. The tab shows the decision. A manager approves or rejects the request in Clockify.
+5. The add-on approves or rejects the request in Clockify, or shows on the tab why it did not.
 6. The audit trail on the tab records each step.
 
-The add-on reads clients and approval requests. It writes nothing to Clockify. Only workspace admins see the tab
-and the settings.
+The add-on reads clients and approval requests, and changes the status of approval requests. Only workspace admins
+see the tab and the settings.
 
-## Limitation
+## Decisions in Clockify
 
-An add-on token cannot change the status of an approval request. The add-on keeps the decision of the approver and
-shows it to the managers. A manager applies it in Clockify.
+The add-on applies a decision with `approvals.updateStatus` and the `APPROVAL_WRITE` scope. It applies a decision
+only when the decision covers the whole timesheet, that is, all entries are on projects of the approver's client.
+When the request already has the decided state, the decision counts as applied. Clockify does not list rejected
+requests, so only an approval can match.
+
+The tab shows each decision that the add-on did not apply as "Decision recorded, not applied", with the reason:
+
+- the timesheet has time for other clients or for no client
+- the add-on has no permission to change approval requests (HTTP 401 or 403)
+- the request no longer exists (HTTP 404)
+- the request is no longer pending, after a newer submission or another decision
+- Clockify refused it
+- Clockify did not confirm it
 
 ## When a link stops working
 
@@ -74,6 +85,7 @@ Thus a duplicate, repeated or late delivery changes nothing twice. The time-entr
 CLOCKIFY_TEST_POSTGRES_URL=postgres://localhost:5432/test npm run verify -w client-approval
 ```
 
-The tests run each case on SQLite and on PostgreSQL. The Clockify emulator does not answer approval request lists
-for add-on tokens, so [`tests/approvals-stand-in.ts`](tests/approvals-stand-in.ts) answers them from the emulator
-state.
+The tests run each case on SQLite and on PostgreSQL. The Clockify emulator does not answer the approval request
+list or the status change for add-on tokens. [`tests/approvals-stand-in.ts`](tests/approvals-stand-in.ts) sends
+each of these requests to the emulator first, for its token and scope checks, and then answers from the emulator
+state. A check against live Clockify is pending.

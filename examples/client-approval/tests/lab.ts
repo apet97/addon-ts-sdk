@@ -98,12 +98,23 @@ async function open(
 
 /**
  * Run the add-on in one store against an emulated workspace. Other User submitted the week of 7 December with
- * time for Acme, for Beta and for an internal project, and Acme's approver is Jane Doe.
+ * time for Acme, for Beta and for an internal project, and Acme's approver is Jane Doe. acmeOnly leaves only the
+ * time for Acme. withoutScope installs the add-on without one scope of its manifest.
  */
-export async function lab(t: TestContext, store: (typeof stores)[number]) {
+export async function lab(
+  t: TestContext,
+  store: (typeof stores)[number],
+  {
+    acmeOnly,
+    withoutScope,
+  }: { readonly acmeOnly?: boolean; readonly withoutScope?: string } = {},
+) {
   const db = await open(t, store);
   const clock = emulateAddon({
-    manifest,
+    manifest: {
+      ...manifest,
+      scopes: manifest.scopes?.filter((scope) => scope !== withoutScope),
+    },
     role: "owner",
     now: new Date().toISOString(),
     seed: {
@@ -119,15 +130,26 @@ export async function lab(t: TestContext, store: (typeof stores)[number]) {
       entries: [
         entry("00000000000000000000e001", SITE, 0, 2, "Kick-off <b>call</b>"),
         entry("00000000000000000000e002", SITE, 1, 3, null),
-        entry("00000000000000000000e003", APP, 2, 1, "Beta work"),
-        entry("00000000000000000000e004", INTERNAL, 3, 4, "Internal work"),
         entry("00000000000000000000e005", SITE, 4, null, "Site review"),
+        ...(acmeOnly
+          ? []
+          : [
+              entry("00000000000000000000e003", APP, 2, 1, "Beta work"),
+              entry(
+                "00000000000000000000e004",
+                INTERNAL,
+                3,
+                4,
+                "Internal work",
+              ),
+            ]),
       ],
     },
     handler: (request) =>
       fetch(server.url + request.url.slice(manifest.baseUrl.length), request),
   });
   t.after(() => clock.close());
+  const standIn = approvalsStandIn(clock);
   const server = await serve(
     store === "sqlite"
       ? addon
@@ -139,7 +161,7 @@ export async function lab(t: TestContext, store: (typeof stores)[number]) {
       publicOrigin: manifest.baseUrl,
       parentOrigin: "https://app.clockify.me",
       publicKey: clock.publicKeyPem,
-      fetch: approvalsStandIn(clock),
+      fetch: standIn.fetch,
       db,
       codec: tokenCodec(
         Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString(
@@ -193,6 +215,7 @@ export async function lab(t: TestContext, store: (typeof stores)[number]) {
     clock,
     server,
     db,
+    standIn,
     state,
     request,
     action,

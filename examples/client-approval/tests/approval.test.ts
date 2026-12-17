@@ -4,6 +4,8 @@ import { MAX_APPROVER_LENGTH } from "../src/lib/approvers.js";
 import { MAX_NOTE_LENGTH } from "../src/lib/link.js";
 import { sql, sqlText } from "@apet97/clockify-addon-sdk/stores/sql";
 import { LINK_SECONDS, bySubject, decide } from "../src/lib/reviews.js";
+import manifest from "../manifest.json" with { type: "json" };
+import type { ApprovalsStandIn } from "./approvals-stand-in.js";
 import { ACME, BETA, lab, stores } from "./lab.js";
 
 const KICK_OFF = "00000000000000000000e001";
@@ -37,7 +39,7 @@ for (const store of stores) {
     assert.doesNotMatch(content, /Beta work|Internal work|<b>call/);
     const decisions = await Promise.all([
       it.decide(link, { decision: "Approve", note: "Looks right." }),
-      it.decide(link, { decision: "Approve", note: "" }),
+      it.decide(link, { decision: "Approve", note: "Looks right." }),
     ]);
     assert.deepEqual(decisions.map(({ status }) => status).sort(), [200, 401]);
     assert.equal(
@@ -45,13 +47,20 @@ for (const store of stores) {
       401,
     );
     assert.equal((await it.view(link)).status, 401);
+    assert.deepEqual(it.standIn.patches, []);
+    assert.equal(it.request.status.state, "PENDING");
     assert.deepEqual(await it.phases(), [`${ACME}:decided`]);
     assert.equal((await it.links()).size, 0);
     assert.match(
       await it.page("/components/reviews"),
-      /Approved by Jane Doe on /,
+      /Approved by Jane Doe on [^<]+\. Decision recorded, not applied: the timesheet also has time for other clients or for no client\. Approve or reject the request in Clockify\. Note: Looks right\./,
     );
-    assert.deepEqual(await it.trail(), { prepared: 1, viewed: 1, approved: 1 });
+    assert.deepEqual(await it.trail(), {
+      prepared: 1,
+      viewed: 1,
+      approved: 1,
+      "not-applied": 1,
+    });
   });
 
   test(`${store}: two decisions that pass the page checks at the same time record one`, async (t) => {
@@ -87,7 +96,7 @@ for (const store of stores) {
   });
 
   test(`${store}: a rejection needs a note, and a decision covers the entries that the approver saw`, async (t) => {
-    const it = await lab(t, store);
+    const it = await lab(t, store, { acmeOnly: true });
     await it.deliver();
     const link = await only(it.links());
     assert.equal((await it.view(link)).status, 200);
@@ -129,11 +138,27 @@ for (const store of stores) {
     assert.deepEqual(await rejected.json(), {
       message: "You rejected the timesheet. You can close this page.",
     });
-    assert.match(
-      await it.page("/components/reviews"),
-      /Rejected by Jane Doe on [^<]+: Too many hours\./,
+    assert.ok(manifest.scopes.includes("APPROVAL_WRITE"));
+    assert.deepEqual(it.standIn.patches, [
+      {
+        path: `${new URL(it.clock.backendUrl).pathname}/workspaces/${it.clock.workspaceId}/approval-requests/${it.request.id}`,
+        body: { state: "REJECTED", note: "Too many hours." },
+      },
+    ]);
+    assert.deepEqual(await it.phases(), [`${ACME}:closed`]);
+    assert.deepEqual(
+      { state: it.request.status.state, note: it.request.status.note },
+      { state: "REJECTED", note: "Too many hours." },
     );
-    assert.deepEqual(await it.trail(), { prepared: 1, viewed: 2, rejected: 1 });
+    const page = await it.page("/components/reviews");
+    assert.match(page, /Jane Doe rejected: Too many hours\./);
+    assert.match(page, /the decision is applied in Clockify\./);
+    assert.deepEqual(await it.trail(), {
+      prepared: 1,
+      viewed: 2,
+      rejected: 1,
+      applied: 1,
+    });
   });
 
   test(`${store}: a link stops working after expiry, renewal, a newer submission, an end in Clockify and removal`, async (t) => {
@@ -225,13 +250,99 @@ for (const store of stores) {
       (await it.decide(again, { decision: "Approve", note: "" })).status,
       200,
     );
+    assert.deepEqual(await it.phases(), [`${ACME}:decided`]);
     assert.deepEqual(await it.trail(), {
       prepared: 1,
       viewed: 2,
       approved: 2,
+      "not-applied": 2,
       changed: 1,
       renewed: 1,
     });
+  });
+
+  test(`${store}: a decision that Clockify does not take stays recorded with the reason`, async (t) => {
+    const cases: readonly [
+      string,
+      { readonly withoutScope?: string },
+      ApprovalsStandIn["interrupt"],
+      string,
+      RegExp,
+    ][] = [
+      [
+        "applied",
+        {},
+        undefined,
+        "closed",
+        /the decision is applied in Clockify\./,
+      ],
+      [
+        "no scope",
+        { withoutScope: "APPROVAL_WRITE" },
+        undefined,
+        "decided",
+        /Decision recorded, not applied: the add-on has no permission to change approval requests\./,
+      ],
+      [
+        "no role",
+        {},
+        () => 403,
+        "decided",
+        /Decision recorded, not applied: the add-on has no permission/,
+      ],
+      [
+        "gone",
+        {},
+        () => 404,
+        "decided",
+        /Decision recorded, not applied: the request no longer exists in Clockify\./,
+      ],
+      [
+        "withdrawn meanwhile",
+        {},
+        (approval) => {
+          approval.status.state = "WITHDRAWN_SUBMISSION";
+          return undefined;
+        },
+        "decided",
+        /Decision recorded, not applied: the request is no longer pending in Clockify/,
+      ],
+      [
+        "refused",
+        {},
+        () => 409,
+        "decided",
+        /Decision recorded, not applied: Clockify refused it\./,
+      ],
+      [
+        "no answer",
+        {},
+        () => 503,
+        "decided",
+        /Decision recorded, not applied: Clockify did not confirm it\./,
+      ],
+      [
+        "approved meanwhile",
+        {},
+        (approval) => {
+          approval.status.state = "APPROVED";
+          return undefined;
+        },
+        "closed",
+        /the decision is applied in Clockify\./,
+      ],
+    ];
+    for (const [name, options, interrupt, phase, shown] of cases) {
+      const it = await lab(t, store, { acmeOnly: true, ...options });
+      await it.deliver();
+      const link = await only(it.links());
+      assert.equal((await it.view(link)).status, 200, name);
+      it.standIn.interrupt = interrupt;
+      const decided = await it.decide(link, { decision: "Approve", note: "" });
+      assert.equal(decided.status, 200, name);
+      assert.deepEqual(await it.phases(), [`${ACME}:${phase}`], name);
+      assert.match(await it.page("/components/reviews"), shown, name);
+    }
   });
 
   test(`${store}: the settings page names one approver for each client`, async (t) => {

@@ -49,5 +49,7 @@ export async function opened(ctx: Context["links.review"]) {
   const review = await bySubject(db, ctx.workspaceId, ctx.subject);
   if (review?.phase !== "open") return undefined;
   const entries = entriesOf(submission, review.clientId);
-  return { db, review, entries, seen: digest(entries) };
+  const { clients } = submission;
+  const whole = clients.size === 1 && clients.has(review.clientId);
+  return { db, review, entries, seen: digest(entries), whole };
 }

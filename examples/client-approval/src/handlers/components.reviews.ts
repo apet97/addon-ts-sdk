@@ -9,6 +9,7 @@ import {
   current,
   database,
   expired,
+  NOT_APPLIED,
   trail,
   type Audited,
   type Current,
@@ -25,6 +26,10 @@ function describe({ event, detail, review }: Audited) {
       return `${about}: ${review.approver} approved${detail ? `: ${detail}` : "."}`;
     case "rejected":
       return `${about}: ${review.approver} rejected: ${detail}`;
+    case "applied":
+      return `${about}: the decision is applied in Clockify.`;
+    case "not-applied":
+      return `${about}: the decision is not applied: ${detail}`;
     case "changed":
       return `${about}: the entries changed after the decision.`;
     case "renewed":
@@ -57,9 +62,10 @@ const handler: ComponentHandler<"components.reviews"> = async (ctx) => {
       case "decided":
       case "changed": {
         const verdict = `${review.decision === "approved" ? "Approved" : "Rejected"} by ${review.approver} on ${when(review.decidedAt)}`;
+        const note = review.note ? ` Note: ${review.note}` : "";
         return review.phase === "decided"
-          ? verdict + (review.note ? `: ${review.note}` : "")
-          : `${verdict}, but the entries changed after that. Renew the link to ask again.`;
+          ? `${verdict}. Decision recorded, not applied: ${NOT_APPLIED[review.outcome]}${note}`
+          : `${verdict}, but the entries changed after that. Renew the link to ask again.${note}`;
       }
       default:
         return assertNever(review);
@@ -85,7 +91,7 @@ const handler: ComponentHandler<"components.reviews"> = async (ctx) => {
   return defineComponent({
     ...page("components.reviews"),
     body: [
-      "Copy each link and send it to its approver yourself. The add-on sends no messages. A link works once. After the approver decides, approve or reject the request in Clockify.",
+      "Copy each link and send it to its approver yourself. The add-on sends no messages. A link works once. The add-on approves or rejects the request in Clockify as the approver decides.",
       table({
         caption: "Client reviews",
         columns: [

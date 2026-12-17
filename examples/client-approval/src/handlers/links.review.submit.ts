@@ -1,7 +1,8 @@
 import { FormError, parseForm } from "@apet97/clockify-addon-sdk/ui/blocks";
 import type { LinkSubmitHandler } from "../generated/handlers.js";
 import { decisionFields, gone, MAX_NOTE_LENGTH, opened } from "../lib/link.js";
-import { decide } from "../lib/reviews.js";
+import { apply } from "../lib/requests.js";
+import { decide, settle } from "../lib/reviews.js";
 
 const handler: LinkSubmitHandler<"links.review.submit"> = async (ctx) => {
   const values = parseForm(decisionFields, ctx.body);
@@ -26,6 +27,16 @@ const handler: LinkSubmitHandler<"links.review.submit"> = async (ctx) => {
     digest: found.seen,
   });
   if (!recorded) return gone();
+  const state = decision === "approved" ? "APPROVED" : "REJECTED";
+  await settle(
+    found.db,
+    ctx.workspaceId,
+    found.review,
+    state,
+    found.whole
+      ? await apply(ctx.clockify, found.review.requestId, state, note)
+      : "partial",
+  );
   return { message: `You ${decision} the timesheet. You can close this page.` };
 };
 export default handler;

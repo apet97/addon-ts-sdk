@@ -39,7 +39,7 @@ test("signed Clockify installation, pages, actions, deliveries and removal", asy
     publicOrigin: manifest.baseUrl,
     parentOrigin,
     publicKey: clock.publicKeyPem,
-    fetch: approvalsStandIn(clock),
+    fetch: approvalsStandIn(clock).fetch,
     databasePath: ":memory:",
     allowEphemeralStorage: true,
     codec: tokenCodec(secret),

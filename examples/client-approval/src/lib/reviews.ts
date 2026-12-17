@@ -11,10 +11,13 @@ import type { Context } from "../generated/context.js";
 import { approvers } from "./approvers.js";
 import {
   MAX_PAGES,
+  OUTCOMES,
   PAGE_SIZE,
   digest,
   entriesOf,
-  lookUp,
+  find,
+  submission as pending,
+  type Outcome,
   type Submission,
 } from "./requests.js";
 
@@ -46,12 +49,26 @@ const ENDINGS: Readonly<Record<EndState, string>> = {
   unlisted: "no longer pending in Clockify",
 };
 
-/** A decision and the digest of the entries that it covers. */
+/** What the manager page and the audit trail say about a decision that is not applied. */
+export const NOT_APPLIED: Readonly<Record<Outcome, string>> = {
+  partial:
+    "the timesheet also has time for other clients or for no client. Approve or reject the request in Clockify.",
+  unconfirmed: "Clockify did not confirm it. Check the request in Clockify.",
+  forbidden:
+    "the add-on has no permission to change approval requests. Approve or reject the request in Clockify.",
+  gone: "the request no longer exists in Clockify.",
+  "not-pending":
+    "the request is no longer pending in Clockify, after a newer submission or another decision.",
+  refused: "Clockify refused it. Approve or reject the request in Clockify.",
+};
+
+/** A decision, the digest of the entries that it covers and why it is not applied in Clockify yet. */
 export interface Verdict {
   readonly decision: Decision;
   readonly note: string;
   readonly decidedAt: number;
   readonly digest: string;
+  readonly outcome: Outcome;
 }
 
 interface Base {
@@ -89,6 +106,8 @@ export type AuditEvent =
   | "viewed"
   | "approved"
   | "rejected"
+  | "applied"
+  | "not-applied"
   | "changed"
   | "renewed"
   | "closed"
@@ -119,6 +138,8 @@ const EVENTS: readonly AuditEvent[] = [
   "viewed",
   "approved",
   "rejected",
+  "applied",
+  "not-applied",
   "changed",
   "renewed",
   "closed",
@@ -153,6 +174,8 @@ function review(row: SqlRow): Review {
   const decision = sqlText(row.decision, "decision");
   if (decision !== "approved" && decision !== "rejected")
     throw new TypeError(`Unknown decision ${decision}.`);
+  const outcome = OUTCOMES.find((item) => item === row.outcome);
+  if (!outcome) throw new TypeError(`Unknown outcome ${String(row.outcome)}.`);
   return {
     ...base(row),
     phase,
@@ -160,6 +183,7 @@ function review(row: SqlRow): Review {
     note: sqlText(row.note, "note"),
     decidedAt: sqlInt(row.decided_at, "decided_at"),
     digest: sqlText(row.digest, "digest"),
+    outcome,
   };
 }
 
@@ -326,17 +350,19 @@ async function prepare(
  * Otherwise close the reviews. Returns the pending submission, if any.
  */
 export async function sync(
-  ctx: Pick<Context["links.review"], "db" | "workspaceId" | "clockify">,
+  ctx: Pick<Context["webhooks.approvals"], "db" | "workspaceId" | "clockify">,
   requestId: string,
   ended: EndState,
 ): Promise<Submission | undefined> {
   const db = database(ctx.db);
-  const found = await lookUp(ctx.clockify, requestId);
+  const found = await find(ctx.clockify, requestId, "PENDING");
   switch (found.kind) {
-    case "pending":
-      await prepare(db, ctx.workspaceId, found.submission);
-      return found.submission;
-    case "not-pending":
+    case "listed": {
+      const submission = pending(found.item);
+      await prepare(db, ctx.workspaceId, submission);
+      return submission;
+    }
+    case "unlisted":
       await audited(db, ctx.workspaceId, "closed", ENDINGS[ended], (op) => [
         sql(
           "UPDATE reviews SET phase = 'closed', state = ?, op = ? WHERE workspace_id = ? AND request_id = ? AND phase IN ('open', 'decided', 'changed')",
@@ -388,7 +414,7 @@ export async function decide(
   db: SqlDatabase,
   workspaceId: string,
   review: Review,
-  verdict: Omit<Verdict, "decidedAt">,
+  verdict: Omit<Verdict, "decidedAt" | "outcome">,
 ) {
   const changed = await audited(
     db,
@@ -397,7 +423,7 @@ export async function decide(
     verdict.note,
     (op) => [
       sql(
-        "UPDATE reviews SET phase = 'decided', decision = ?, note = ?, digest = ?, decided_at = ?, op = ? WHERE workspace_id = ? AND review_id = ? AND subject = ? AND phase = 'open' AND viewed = ?",
+        "UPDATE reviews SET phase = 'decided', decision = ?, note = ?, digest = ?, decided_at = ?, outcome = 'unconfirmed', op = ? WHERE workspace_id = ? AND review_id = ? AND subject = ? AND phase = 'open' AND viewed = ?",
         [
           verdict.decision,
           verdict.note,
@@ -415,6 +441,34 @@ export async function decide(
   return changed.length === 1;
 }
 
+/** Record how applying a decision in Clockify ended. An applied decision closes the review. */
+export async function settle(
+  db: SqlDatabase,
+  workspaceId: string,
+  review: Review,
+  state: "APPROVED" | "REJECTED",
+  result: Outcome | "applied",
+) {
+  const where =
+    "WHERE workspace_id = ? AND review_id = ? AND subject = ? AND phase IN ('decided', 'changed') AND outcome = 'unconfirmed'";
+  const target = [workspaceId, review.reviewId, review.subject];
+  await (result === "applied"
+    ? audited(db, workspaceId, "applied", state, (op) => [
+        sql(`UPDATE reviews SET phase = 'closed', state = ?, op = ? ${where}`, [
+          state,
+          op,
+          ...target,
+        ]),
+      ])
+    : audited(db, workspaceId, "not-applied", NOT_APPLIED[result], (op) => [
+        sql(`UPDATE reviews SET outcome = ?, op = ? ${where}`, [
+          result,
+          op,
+          ...target,
+        ]),
+      ]));
+}
+
 /** Give each expired link and each changed decision a new link. Returns how many reviews got one. */
 export async function renew(
   db: SqlDatabase,
@@ -429,7 +483,7 @@ export async function renew(
   const renewed = await audited(db, workspaceId, "renewed", userId, (op) =>
     due.map((item) =>
       sql(
-        "UPDATE reviews SET phase = 'open', subject = ?, expires_at = ?, viewed = NULL, op = ? WHERE workspace_id = ? AND review_id = ? AND subject = ? AND phase = ?",
+        "UPDATE reviews SET phase = 'open', subject = ?, expires_at = ?, viewed = NULL, outcome = NULL, op = ? WHERE workspace_id = ? AND review_id = ? AND subject = ? AND phase = ?",
         [
           crypto.randomUUID(),
           now + LINK_SECONDS * 1000,
