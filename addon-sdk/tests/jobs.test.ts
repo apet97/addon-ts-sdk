@@ -108,6 +108,17 @@ describe("job states", () => {
     [run({ from: ["start"] }), /start/],
     [run({ running: "unknown" }), /unknown/],
     [run({ succeeded: "running" }), /running/],
+    [
+      {
+        states: [...STANDARD_JOB_STATES.states, "syncing"],
+        moves: { ...moves, syncing: ["succeeded"] },
+        kinds: {
+          run: { ...kinds.run, succeeded: "syncing" },
+          sync: { ...kinds.run, running: "syncing" },
+        },
+      },
+      "Job run cannot use the running state syncing as its succeeded state. Pick a state that no job kind runs in.",
+    ],
     [run({ failed: "missing" }), /missing/],
     [run({ interrupted: "missing" }), /missing/],
   ] as const)("rejects an inconsistent declaration %j", (fields, error) => {

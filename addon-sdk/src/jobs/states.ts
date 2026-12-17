@@ -75,7 +75,9 @@ export function defineJobStates<const T extends JobStateTableSpec>(spec: T): T {
       for (const outcome of ["succeeded", "failed", "interrupted"] as const) {
         names([kind[outcome]], `${name}.${outcome}`, states);
         if (runningStates.has(kind[outcome]))
-          throw new Error(`Job ${name} cannot end in ${kind.running}.`);
+          throw new Error(
+            `Job ${name} cannot use the running state ${kind[outcome]} as its ${outcome} state. Pick a state that no job kind runs in.`,
+          );
         if (
           limit &&
           (!Array.isArray(limit) || limit.length) &&
