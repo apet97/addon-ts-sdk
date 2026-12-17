@@ -9,6 +9,7 @@ import { createSqliteDatabase } from "@apet97/clockify-addon-sdk/stores/sqlite";
 import type { SqlDatabase } from "@apet97/clockify-addon-sdk/stores/sql";
 import {
   emulateAddon,
+  type AddonEmulator,
   type EmulateAddonOptions,
 } from "@apet97/clockify115-testkit/addon";
 import { emulatorSettings } from "@apet97/clockify115-testkit/emulator";
@@ -18,7 +19,6 @@ import { addon } from "../src/generated/addon.js";
 import { tokenCodec } from "../src/generated/codec.js";
 import { calendarOf, localDay } from "../src/lib/periods.js";
 import { summaries } from "../src/lib/retainers.js";
-import { detailedReportStandIn } from "./detailed-report-stand-in.js";
 
 export const stores = ["sqlite", "postgres"] as const;
 export const CLIENT = "00000000000000000000c001";
@@ -44,7 +44,10 @@ const project = (id: string, name: string, clientId: string) => ({
   template: false,
 });
 
-/** A finished or running entry as Clockify records it. Rates are in cents per hour. */
+const second = (instant: number) =>
+  new Date(Math.floor(instant / 1000) * 1000).toISOString();
+
+/** A finished or running entry as Clockify records it, in whole seconds. Rates are in cents per hour. */
 export function entry(
   id: string,
   projectId: string | null,
@@ -56,11 +59,32 @@ export function entry(
     id,
     projectId,
     billable: true,
+    type: "REGULAR",
+    isLocked: false,
     hourlyRate: { amount: rate, currency: "USD" },
+    costRate: { amount: 0, currency: "USD" },
     timeInterval: {
-      start: new Date(start).toISOString(),
-      end: end === null ? null : new Date(end).toISOString(),
+      start: second(start),
+      end: end === null ? null : second(end),
     },
+  };
+}
+
+function withoutRates(clock: AddonEmulator): typeof fetch {
+  const report = `${clock.reportsUrl}/workspaces/${clock.workspaceId}/reports/detailed`;
+  return async (input, init) => {
+    const request = new Request(input, init);
+    if (request.method === "POST" && request.url === report) {
+      const { amountShown } = (await request.clone().json()) as {
+        amountShown?: unknown;
+      };
+      if (amountShown !== "HIDE_AMOUNT")
+        return Response.json(
+          { code: 403, message: "Forbidden" },
+          { status: 403 },
+        );
+    }
+    return clock.fetch(request);
   };
 }
 
@@ -87,6 +111,10 @@ export async function lab(
   store: (typeof stores)[number],
   options: Pick<EmulateAddonOptions, "settings"> & {
     readonly entries?: readonly ReturnType<typeof entry>[];
+    /**
+     * Answer 403 to a detailed report with amounts, as Clockify does for a role that may not see rates. The emulator
+     * records that answer only for its one-minute control report.
+     */
     readonly amountsForbidden?: boolean;
   } = {},
 ) {
@@ -120,7 +148,7 @@ export async function lab(
       publicOrigin: manifest.baseUrl,
       parentOrigin: "https://app.clockify.me",
       publicKey: clock.publicKeyPem,
-      fetch: detailedReportStandIn(clock, options),
+      fetch: options.amountsForbidden ? withoutRates(clock) : clock.fetch,
       db,
       codec: tokenCodec(
         Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString(

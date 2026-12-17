@@ -71,7 +71,7 @@ async function report(ctx: Context, retainer: Saved, period: Window) {
     .toISOString()
     .slice(0, 10);
   const filter = { ids: [retainer.target.id], contains: "CONTAINS" as const };
-  const request = {
+  const request = (page: number, pageSize: number, hidden: boolean) => ({
     dateRangeStart: `${period.firstDay}T00:00:00.000Z`,
     dateRangeEnd: `${lastDay}T23:59:59.999Z`,
     timeZone: period.timeZone,
@@ -79,28 +79,23 @@ async function report(ctx: Context, retainer: Saved, period: Window) {
     ...(retainer.target.kind === "project"
       ? { projects: filter }
       : { clients: filter }),
+    ...(hidden && ({ amountShown: HIDE_AMOUNT } as const)),
+    detailedFilter: detailedFilter({ page, pageSize }),
+  });
+  const read = async (sent: ReturnType<typeof request>) => {
+    await ctx.fence();
+    return runTimeReport(sent, (attempt) =>
+      patient(
+        () => ctx.clockify.reports.detailed(attempt),
+        () => ctx.fence(),
+      ),
+    );
   };
   const rows: Entry[] = [];
   const clients: [string, string][] = [];
-  let amount: ReportedAmount | undefined;
   for (let page = 1; page <= MAX_PAGES; page++) {
-    await ctx.fence();
-    const run = await runTimeReport(
-      {
-        ...request,
-        ...(amount?.kind === "hidden" &&
-          ({ amountShown: HIDE_AMOUNT } as const)),
-        detailedFilter: detailedFilter({ page, pageSize: PAGE_SIZE }),
-      },
-      (sent) =>
-        patient(
-          () => ctx.clockify.reports.detailed(sent),
-          () => ctx.fence(),
-        ),
-    );
-    amount ??= reported(run.amountsHidden, reportTotals(run.data));
-    const entries = detailedEntries(run.data);
-    for (const row of entries) {
+    const { data } = await read(request(page, PAGE_SIZE, true));
+    for (const row of detailedEntries(data)) {
       const id = row.id ?? row._id;
       const start = row.timeInterval?.start;
       if (typeof id !== "string" || !row.projectId || !start)
@@ -114,7 +109,15 @@ async function report(ctx: Context, retainer: Saved, period: Window) {
         seconds: row.timeInterval?.end ? (row.timeInterval.duration ?? 0) : 0,
       });
     }
-    if (entries.length < PAGE_SIZE) return { rows, clients, amount };
+    const count = reportTotals(data).at(0)?.entriesCount ?? 0;
+    if (page * PAGE_SIZE < count) continue;
+    if (!count) return { rows, clients, amount: reported(false, []) };
+    const priced = await read(request(1, 1, false));
+    return {
+      rows,
+      clients,
+      amount: reported(priced.amountsHidden, reportTotals(priced.data)),
+    };
   }
   throw new Error(`A report has more than ${MAX_PAGES} pages.`);
 }

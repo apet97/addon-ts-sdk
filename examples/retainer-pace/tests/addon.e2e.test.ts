@@ -13,7 +13,6 @@ import { serve } from "@apet97/clockify-addon-sdk/runtime/node";
 import { addon } from "../src/generated/addon.js";
 import { tokenCodec } from "../src/generated/codec.js";
 import { setTimeout as delay } from "node:timers/promises";
-import { detailedReportStandIn } from "./detailed-report-stand-in.js";
 
 const jobPolls = 500;
 const pollMs = 10;
@@ -52,7 +51,7 @@ test("signed Clockify installation, pages, actions, deliveries and removal", asy
     publicOrigin: manifest.baseUrl,
     parentOrigin,
     publicKey: clock.publicKeyPem,
-    fetch: detailedReportStandIn(clock),
+    fetch: clock.fetch,
     databasePath: ":memory:",
     allowEphemeralStorage: true,
     codec: tokenCodec(secret),

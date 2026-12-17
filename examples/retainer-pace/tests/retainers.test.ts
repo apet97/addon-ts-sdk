@@ -84,7 +84,6 @@ for (const store of stores) {
       entries: [
         entry(id(1), SITE, now - 2 * DAY, now - 2 * DAY + 2 * HOUR),
         entry(id(2), SITE, now - DAY, now - DAY + HOUR),
-        entry(id(3), SITE, now - HOUR, null),
         entry(id(4), OTHER, now - DAY, now - DAY + HOUR),
         entry(id(7), SITE, now - 3 * DAY, now - 3 * DAY + HOUR),
       ],
@@ -94,8 +93,9 @@ for (const store of stores) {
     assert.deepEqual(
       before.retainer.reconciliation.kind === "done" &&
         before.retainer.reconciliation.corrected,
-      4,
+      3,
     );
+    await it.deliver("NEW_TIMER_STARTED", entry(id(3), SITE, now - HOUR, null));
     await it.deliver(
       "TIME_ENTRY_UPDATED",
       entry(id(2), SITE, now - DAY, now - DAY + 1.5 * HOUR),
@@ -137,8 +137,8 @@ for (const store of stores) {
     const now = Date.now();
     const entries = [
       entry(id(1), SITE, now - DAY, now - DAY + 2 * HOUR, 10_000),
-      entry(id(2), APP, now - DAY, now - DAY + HOUR, 5_000),
-      entry(id(3), OTHER, now - DAY, now - DAY + HOUR, 10_000),
+      entry(id(2), APP, now - 2 * DAY, now - 2 * DAY + HOUR, 5_000),
+      entry(id(3), OTHER, now - 3 * DAY, now - 3 * DAY + HOUR, 10_000),
     ];
     const it = await lab(t, store, { entries });
     await it.save({
