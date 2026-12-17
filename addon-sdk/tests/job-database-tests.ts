@@ -2306,6 +2306,7 @@ export function jobDatabaseTests(connect: () => Connections | Promise<Connection
     const live = await holdJob(second, "run");
     await second.shutdown();
     expect(await live.completion).toMatchObject(expected);
+    time += 11;
     expect(await first.store.getReceipt(live.receiptId)).toMatchObject(expected);
     expect(await killed.finish()).toMatchObject(expected);
   });

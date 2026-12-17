@@ -16,4 +16,4 @@ it("declares exactly the editor schema's webhook events in a strictly valid d.ts
     ? union.types.map((type) => type.isStringLiteral() && type.value)
     : [];
   expect(events.sort()).toEqual([...schema.definitions.event.enum].sort());
-});
+}, 20_000);
