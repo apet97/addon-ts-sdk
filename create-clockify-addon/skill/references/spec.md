@@ -4,29 +4,30 @@
 
 ## Spec
 
-| Field                        | Type                                                       | Meaning                                                                                                                                     |
-| ---------------------------- | ---------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
-| `$schema`                    | text                                                       | The path to this schema. Editors use it for completion.                                                                                     |
-| `specVersion`                | `2`                                                        | The version of the spec format. Required.                                                                                                   |
-| `key`                        | text                                                       | The manifest key of the add-on. Use the key of the add-on in the Developer Portal. Required. 2 to 50 characters.                            |
-| `name`                       | text                                                       | The add-on name in the manifest. Required. 1 to 50 characters.                                                                              |
-| `description`                | text                                                       | The manifest description. The readiness check requires one.                                                                                 |
-| `iconPath`                   | URL path                                                   | The URL path of the add-on icon. With icon, the default is /icon.svg.                                                                       |
-| `icon`                       | text                                                       | An SVG file in the project. The add-on serves it at iconPath.                                                                               |
-| `schemaVersion`              | `1.2`, `1.3`, `1.4`, `1.5`, `1.5.1`, `1.6`                 | The manifest schema version. Default: `1.6`.                                                                                                |
-| `minimalSubscriptionPlan`    | `FREE`, `BASIC`, `STANDARD`, `PRO`, `ENTERPRISE`           | The lowest workspace plan that can install the add-on. The readiness check compares each operation in a uses list with it. Default: `FREE`. |
-| `runtime`                    | `node`, `worker`                                           | node serves HTTP from a Node process. worker exports a Cloudflare Worker. Required.                                                         |
-| `store`                      | `memory`, `sqlite`, `postgres`, `d1`                       | Where the add-on keeps installations, jobs and your tables. memory keeps data only until the process stops. Required.                       |
-| `scopes`                     | list of text                                               | The manifest scopes. Leave it out to derive the exact set from the uses lists.                                                              |
-| `acceptUnverifiedOperations` | list of text                                               | Operations in uses lists that have no evidence of add-on token access. List each one to accept it.                                          |
-| `components`                 | map of ID to [component](#component)                       | Pages that Clockify shows in a frame, by ID. Each ID gets src/handlers/components.<id>.ts.                                                  |
-| `webhooks`                   | map of ID to [webhook](#webhook)                           | Event subscriptions, by ID. Each ID gets src/handlers/webhooks.<id>.ts. At most 20 entries.                                                 |
-| `settings`                   | [managed](#managed-settings) or [hosted](#hosted-settings) | A settings form that Clockify shows from the manifest (managed), or a settings page that the add-on serves (hosted).                        |
-| `actions`                    | [actions](#action-or-view)                                 | POST routes that pages call, by ID. Each ID without start gets src/handlers/actions.<id>.ts.                                                |
-| `views`                      | [views](#action-or-view)                                   | GET routes that send data to pages, by ID. Each ID gets src/handlers/views.<id>.ts.                                                         |
-| `lifecycle`                  | [object](#lifecycle)                                       | Handlers that run after the SDK has processed a lifecycle event.                                                                            |
-| `jobs`                       | map of ID to [job](#job)                                   | Background jobs, by ID. Each ID gets src/handlers/jobs.<id>.ts. Jobs need a SQL store.                                                      |
-| `migrations`                 | list of [migration](#migration)                            | SQL migrations for your tables. The SDK applies each version once, in order.                                                                |
+| Field                        | Type                                                       | Meaning                                                                                                                                                                         |
+| ---------------------------- | ---------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `$schema`                    | text                                                       | The path to this schema. Editors use it for completion.                                                                                                                         |
+| `specVersion`                | `2`                                                        | The version of the spec format. Required.                                                                                                                                       |
+| `key`                        | text                                                       | The manifest key of the add-on. Use the key of the add-on in the Developer Portal. Required. 2 to 50 characters.                                                                |
+| `name`                       | text                                                       | The add-on name in the manifest. Required. 1 to 50 characters.                                                                                                                  |
+| `description`                | text                                                       | The manifest description. The readiness check requires one.                                                                                                                     |
+| `iconPath`                   | URL path                                                   | The URL path of the add-on icon. With icon, the default is /icon.svg.                                                                                                           |
+| `icon`                       | text                                                       | An SVG file in the project. The add-on serves it at iconPath.                                                                                                                   |
+| `schemaVersion`              | `1.2`, `1.3`, `1.4`, `1.5`, `1.5.1`, `1.6`                 | The manifest schema version. Default: `1.6`.                                                                                                                                    |
+| `minimalSubscriptionPlan`    | `FREE`, `BASIC`, `STANDARD`, `PRO`, `ENTERPRISE`           | The lowest workspace plan that can install the add-on. The readiness check compares each operation in a uses list with it. Default: `FREE`.                                     |
+| `runtime`                    | `node`, `worker`                                           | node serves HTTP from a Node process. worker exports a Cloudflare Worker. Required.                                                                                             |
+| `store`                      | `memory`, `sqlite`, `postgres`, `d1`                       | Where the add-on keeps installations, jobs and your tables. memory keeps data only until the process stops. Required.                                                           |
+| `scopes`                     | list of text                                               | The manifest scopes. Leave it out to derive the exact set from the uses lists.                                                                                                  |
+| `acceptUnverifiedOperations` | list of text                                               | Operations in uses lists that have no evidence of add-on token access. List each one to accept it.                                                                              |
+| `components`                 | map of ID to [component](#component)                       | Pages that Clockify shows in a frame, by ID. Each ID gets src/handlers/components.<id>.ts.                                                                                      |
+| `webhooks`                   | map of ID to [webhook](#webhook)                           | Event subscriptions, by ID. Each ID gets src/handlers/webhooks.<id>.ts. At most 20 entries.                                                                                     |
+| `settings`                   | [managed](#managed-settings) or [hosted](#hosted-settings) | A settings form that Clockify shows from the manifest (managed), or a settings page that the add-on serves (hosted).                                                            |
+| `actions`                    | [actions](#action-or-view)                                 | POST routes that pages call, by ID. Each ID without start gets src/handlers/actions.<id>.ts.                                                                                    |
+| `views`                      | [views](#action-or-view)                                   | GET routes that send data to pages, by ID. Each ID gets src/handlers/views.<id>.ts.                                                                                             |
+| `links`                      | [links](#link-page)                                        | Public pages that only a signed link opens, for people without a Clockify account, by ID. Each ID gets src/handlers/links.<id>.ts. A handler makes a link with ctx.links.url(). |
+| `lifecycle`                  | [object](#lifecycle)                                       | Handlers that run after the SDK has processed a lifecycle event.                                                                                                                |
+| `jobs`                       | map of ID to [job](#job)                                   | Background jobs, by ID. Each ID gets src/handlers/jobs.<id>.ts. Jobs need a SQL store.                                                                                          |
+| `migrations`                 | list of [migration](#migration)                            | SQL migrations for your tables. The SDK applies each version once, in order.                                                                                                    |
 
 ## Component
 
@@ -61,6 +62,15 @@
 | `uses`        | list of text         | The Clockify operations that the handler calls.                    |
 | `accessLevel` | `ADMINS`, `EVERYONE` | Who can call the action.                                           |
 | `start`       | text                 | A job that the action starts. The action then has no handler file. |
+
+## Link page
+
+| Field    | Type         | Meaning                                                                                        |
+| -------- | ------------ | ---------------------------------------------------------------------------------------------- |
+| `title`  | text         | The page title. The default is the add-on name.                                                |
+| `path`   | URL path     | The URL path. The default is /links/<id>.                                                      |
+| `uses`   | list of text | The Clockify operations that the page and submit handlers call.                                |
+| `submit` | boolean      | Accept a same-origin POST from the page. The generator adds src/handlers/links.<id>.submit.ts. |
 
 ## Hosted settings
 

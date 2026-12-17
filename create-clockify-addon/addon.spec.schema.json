@@ -97,6 +97,10 @@
       "$ref": "#/definitions/views",
       "description": "GET routes that send data to pages, by ID. Each ID gets src/handlers/views.<id>.ts."
     },
+    "links": {
+      "$ref": "#/definitions/links",
+      "description": "Public pages that only a signed link opens, for people without a Clockify account, by ID. Each ID gets src/handlers/links.<id>.ts. A handler makes a link with ctx.links.url()."
+    },
     "lifecycle": {
       "type": "object",
       "additionalProperties": false,
@@ -216,6 +220,34 @@
             "accessLevel": {
               "$ref": "#/definitions/access",
               "description": "Who can call the view."
+            }
+          }
+        }
+      }
+    },
+    "links": {
+      "type": "object",
+      "additionalProperties": false,
+      "patternProperties": {
+        "^[A-Za-z][A-Za-z0-9_-]{0,63}$": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "title": {
+              "$ref": "#/definitions/name",
+              "description": "The page title. The default is the add-on name."
+            },
+            "path": {
+              "$ref": "#/definitions/path",
+              "description": "The URL path. The default is /links/<id>."
+            },
+            "uses": {
+              "$ref": "#/definitions/names",
+              "description": "The Clockify operations that the page and submit handlers call."
+            },
+            "submit": {
+              "type": "boolean",
+              "description": "Accept a same-origin POST from the page. The generator adds src/handlers/links.<id>.submit.ts."
             }
           }
         }

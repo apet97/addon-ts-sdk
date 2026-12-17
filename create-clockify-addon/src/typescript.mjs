@@ -48,6 +48,9 @@ function context({ id, type, descriptor }) {
     const payload = `Clockify${name[0].toUpperCase() + name.slice(1)}LifecyclePayload`;
     return `SDK.LifecycleContext<import("@apet97/clockify-addon-sdk").${payload}, ${args}>`;
   }
+  if (type === "Link") return `SDK.LinkContext<${args}>`;
+  if (type === "LinkSubmit")
+    return `SDK.LinkContext<${args}> & { readonly body: unknown }`;
   if (type === "Webhook")
     return `SDK.WebhookContext<${[descriptor.events]
       .flat()
@@ -112,7 +115,11 @@ function stub({ id, type }) {
     extra = `import {defineComponent} from "@apet97/clockify-addon-sdk/ui/component";
       import {page} from "../generated/pages.js";`;
     body = `defineComponent(page(${quote(id)}))`;
-  } else if (type === "Action" || type === "View") body = "() => ({ok:true})";
+  } else if (type === "Link") {
+    extra = `import {html} from "@apet97/clockify-addon-sdk/ui/blocks";`;
+    body = "(ctx) => html`<p>${ctx.subject}</p>`";
+  } else if (["Action", "View", "LinkSubmit"].includes(type))
+    body = "() => ({ok:true})";
   return `import type {${signature}} from "../generated/handlers.js";
     ${extra}
     const handler: ${signature}<${quote(id)}> = ${body};
@@ -152,7 +159,7 @@ function addonSource({ bindings, spec, slots }, managed) {
     if (managed && value === bindings.settings) return "settings";
     if (!slot) return literal(value, render);
     const { id, type, start } = slot;
-    if (id === "lifecycle.deleted") return local(id);
+    if (value === slot.handler) return local(id);
     const {
       type: kind,
       handler: _handler,
@@ -181,7 +188,11 @@ function addonSource({ bindings, spec, slots }, managed) {
     if (type === "Lifecycle") return fields;
     if (id === "settings") return "hostedSettings(" + fields + ")";
     helpers.add("handlers");
-    const build = kind ? "component." + component[kind] : type.toLowerCase();
+    const build = kind
+      ? "component." + component[kind]
+      : type === "Link"
+        ? "linkPage"
+        : type.toLowerCase();
     return `handlers.${build}(${fields})`;
   }
   const fields = members(bindings, render);

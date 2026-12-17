@@ -247,7 +247,7 @@ function declarations(spec, directory) {
       );
     const handler = () => {};
     const descriptor =
-      id === "lifecycle.deleted"
+      id === "lifecycle.deleted" || type === "LinkSubmit"
         ? handler
         : {
             ...options,
@@ -309,6 +309,16 @@ function declarations(spec, directory) {
         : managed(spec.settings)),
     jobs: map(spec.jobs, (id, item) =>
       slot("Job", "jobs." + id, jobOptions(id, item, jobs)),
+    ),
+    links: map(spec.links, (id, { submit, ...item }) =>
+      slot("Link", "links." + id, {
+        ...item,
+        scriptPath: actionsScript,
+        stylePath: pageStyle,
+        ...(submit && {
+          submit: slot("LinkSubmit", `links.${id}.submit`, { uses: item.uses }),
+        }),
+      }),
     ),
   };
   for (const item of slots)
@@ -439,7 +449,7 @@ export function compileSpec(
   };
   const { defineAddon } = peer(sdk + "/define", directory);
   const paged =
-    Object.keys(spec.components ?? {}).length > 0 ||
+    Object.keys({ ...spec.components, ...spec.links }).length > 0 ||
     spec.settings?.kind === "hosted";
   const assets = {
     ...(paged && {

@@ -2,20 +2,43 @@
 
 A link page is a public page for a person without a Clockify account. Only a signed link opens it. The link is for one subject of one installation and it expires.
 
-The spec has no `links` field yet, so a generated project cannot declare a link page. An add-on written with `defineAddon` from `@apet97/clockify-addon-sdk/define` declares link pages in `links`, with `linkPage()`.
+Declare it in `links`. The generator adds `src/handlers/links.<id>.ts`, which renders the page content. With `submit`, it also adds `src/handlers/links.<id>.submit.ts`, which handles a same-origin POST from the page. The page loads the generated script and style, so the forms, tables and lists of `@apet97/clockify-addon-sdk/ui/blocks` work on it. See the [link page fields](spec.md#link-page).
 
-A handler makes a link with `ctx.links.url(id, { subject, expiresIn })`. A link without `expiresIn` is valid for 7 days. No link is valid for more than 30 days.
+```json
+{
+  "links": {
+    "decide": {
+      "title": "Decision",
+      "uses": ["workspaces.get"],
+      "submit": true
+    }
+  }
+}
+```
+
+A handler makes a link with `ctx.links.url(id, { subject, expiresIn })`. A link without `expiresIn` is valid for 7 days. No link is valid for more than 30 days. A link stops working when the installation is removed. The SDK does not count how often a link is used. To make a link work once, keep the state of its subject in the database.
 
 - `url`: A URL that opens the link page for one subject. The credential is in the fragment.
 
-`linkPage()` takes `uses`, `path`, `title`, `scriptPath`, `stylePath`.
-
-- `handler`: Render the page content. Runs only for a valid, unexpired link to an active installation.
-- `parseBody`: Validate a submission. Throw to reject it with HTTP 400.
-- `submit`: Handle a same-origin POST from the link page.
+The handler types are `LinkHandler<"links.<id>">` and `LinkSubmitHandler<"links.<id>.submit">`. The submit handler also gets `body`. A `FormError` from `parseForm` becomes HTTP 400 with the field errors.
 
 The page handler gets `ctx` with `settings`, `workspaceId`, `addonId`, `clockify`, `request`, `db`, `jobs`, `publicOrigin`.
 
 - `links`: Signed links to this installation's public link pages.
 - `subject`: The one subject that the link acts on.
 - `expiresAt`: When the link stops working, in milliseconds since the epoch.
+
+```ts
+import type { LinkHandler } from "../generated/handlers.js";
+import { html } from "@apet97/clockify-addon-sdk/ui/blocks";
+const handler: LinkHandler<"links.decide"> = (ctx) =>
+  html`<p>${ctx.subject}</p>`;
+export default handler;
+```
+
+```ts
+import type { LinkSubmitHandler } from "../generated/handlers.js";
+
+const handler: LinkSubmitHandler<"links.decide.submit"> = () => ({ ok: true });
+export default handler;
+```

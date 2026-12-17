@@ -71,6 +71,11 @@ const specs = {
     settings: { kind: "hosted", actions: { backfill: { start: "backfill" } } },
     jobs: { backfill: { concurrency: "one-per-workspace" } },
   },
+  link: {
+    links: {
+      decide: { title: "Decision", uses: ["workspaces.get"], submit: true },
+    },
+  },
   page: {
     components: {
       panel: {
@@ -280,6 +285,7 @@ const sections = [
     "Action or view",
     Object.values(schema.definitions.actions.patternProperties)[0],
   ],
+  ["Link page", Object.values(schema.definitions.links.patternProperties)[0]],
   ["Hosted settings", schema.definitions.hosted],
   ["Managed settings", schema.definitions.managed],
   ["Tab", schema.definitions.tab],
@@ -296,6 +302,7 @@ const linked = {
   webhook: "Webhook",
   actions: "Action or view",
   views: "Action or view",
+  links: "Link page",
   hosted: "Hosted settings",
   managed: "Managed settings",
   tab: "Tab",
@@ -451,11 +458,13 @@ function references(types, scripts, projects) {
     ]),
     "link-page.md": recipe("Add a link page", [
       "A link page is a public page for a person without a Clockify account. Only a signed link opens it. The link is for one subject of one installation and it expires.",
-      "The spec has no `links` field yet, so a generated project cannot declare a link page. An add-on written with `defineAddon` from `@apet97/clockify-addon-sdk/define` declares link pages in `links`, with `linkPage()`.",
-      `A handler makes a link with \`ctx.links.url(id, { subject, expiresIn })\`. A link without \`expiresIn\` is valid for ${days(expiry.value)} days. No link is valid for more than ${days(longest.value)} days.`,
+      "Declare it in `links`. The generator adds `src/handlers/links.<id>.ts`, which renders the page content. With `submit`, it also adds `src/handlers/links.<id>.submit.ts`, which handles a same-origin POST from the page. The page loads the generated script and style, so the forms, tables and lists of `@apet97/clockify-addon-sdk/ui/blocks` work on it. See the [link page fields](spec.md#link-page).",
+      json("link"),
+      `A handler makes a link with \`ctx.links.url(id, { subject, expiresIn })\`. A link without \`expiresIn\` is valid for ${days(expiry.value)} days. No link is valid for more than ${days(longest.value)} days. A link stops working when the installation is removed. The SDK does not count how often a link is used. To make a link work once, keep the state of its subject in the database.`,
       members(types.members(links, "AddonLinks"), "`ctx.links` has"),
-      members(types.members(links, "Link"), "`linkPage()` takes"),
-      `${members(context("LinkContext"), "The page handler gets `ctx` with")}`,
+      `The handler types are \`LinkHandler<"links.<id>">\` and \`LinkSubmitHandler<"links.<id>.submit">\`. The submit handler also gets \`body\`. A \`FormError\` from \`parseForm\` becomes HTTP 400 with the field errors.\n\n${members(context("LinkContext"), "The page handler gets `ctx` with")}`,
+      stub("link", "links.decide"),
+      stub("link", "links.decide.submit"),
     ]),
     "ui-block.md": recipe("Add a page or UI block", [
       "A component is a page that Clockify shows in a frame: the sidebar, a widget, a tab, an invoice action or a block in the time entry actions. Declare it in `components`. The generator adds `src/handlers/components.<id>.ts` and a file for each action and view of the page. See the [component fields](spec.md#component).",

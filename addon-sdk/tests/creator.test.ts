@@ -840,6 +840,76 @@ describe("spec project ownership", () => {
     );
   }, 15000);
 
+  it("generates typed link page and submit handlers that build and survive regeneration", async () => {
+    const { directory, at } = await fixture();
+    const links = {
+      decide: { title: "Decide", uses: ["workspaces.get"], submit: true },
+      receipt: { path: "/links/receipt" },
+    } as const;
+    await generateFromSpec({ directory, spec: { ...project, links } });
+    await symlink(
+      resolve(import.meta.dirname, "../../node_modules"),
+      at("node_modules"),
+      "junction",
+    );
+    const tsc = resolve(import.meta.dirname, "../../node_modules/typescript/bin/tsc");
+    const build = spawnSync(process.execPath, [tsc, "-p", directory], { encoding: "utf8" });
+    expect(build.status, build.stdout).toBe(0);
+    const { addon } = (await import(at("src/generated/addon.ts"))) as {
+      addon: {
+        compile(): Promise<{
+          links: readonly {
+            id: string;
+            path: string;
+            spec: { title?: string; scriptPath?: string; stylePath?: string; submit?: unknown };
+          }[];
+        }>;
+      };
+    };
+    const plan = await addon.compile();
+    expect(
+      plan.links.map(({ id, path, spec }) => [
+        id,
+        path,
+        spec.title,
+        spec.scriptPath,
+        spec.stylePath,
+        typeof spec.submit,
+      ]),
+    ).toEqual([
+      ["decide", "/links/decide", "Decide", "/assets/actions.js", "/assets/page.css", "function"],
+      [
+        "receipt",
+        "/links/receipt",
+        undefined,
+        "/assets/actions.js",
+        "/assets/page.css",
+        "undefined",
+      ],
+    ]);
+    const page = at("src/handlers/links.decide.ts");
+    const receipt = at("src/handlers/links.receipt.ts");
+    const edited = "export default () => 7;\n";
+    await writeFile(page, edited);
+    const saved = await readFile(receipt, "utf8");
+    await generateFromSpec({ directory });
+    expect(await readFile(page, "utf8")).toBe(edited);
+    await generateFromSpec({ directory, spec: { ...project, links: { decide: links.decide } } });
+    expect([await readFile(page, "utf8"), await readFile(receipt, "utf8")]).toEqual([
+      edited,
+      saved,
+    ]);
+    expect(await readFile(at("src/generated/addon.ts"), "utf8")).not.toContain("receipt");
+    await expect(checkGeneratedAddon({ directory })).rejects.toMatchObject({
+      code: "E_UNUSED_HANDLER",
+      item: "src/handlers/links.receipt.ts",
+    });
+    for (const link of [{ expiresIn: 60 }, { submit: "yes" }, { oneTime: true }])
+      expect(() => compileSpec({ ...project, links: { decide: link } }, { directory })).toThrow(
+        expect.objectContaining({ code: "E_SPEC_SCHEMA" }),
+      );
+  }, 60_000);
+
   it("uses an injected catalog and checks both orphan and missing handler files", async () => {
     const { directory, at } = await fixture();
     const operations = [
