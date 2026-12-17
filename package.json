@@ -31,6 +31,7 @@
     "verify:fast": "npm run verify:fast -w @apet97/clockify-addon-sdk",
     "test": "npm run test -w @apet97/clockify-addon-sdk",
     "test:node": "npm run test:node -w @apet97/clockify-addon-sdk",
+    "test:minimum": "npm run build && npm run test:minimum -w @apet97/clockify-addon-sdk",
     "test:coverage": "npm run test:coverage -w @apet97/clockify-addon-sdk",
     "lint:release-tools": "npm exec -- eslint --config eslint.config.mjs scripts create-clockify-addon workers-compat",
     "lint": "npm run lint -w @apet97/clockify-addon-sdk && npm run lint:release-tools",

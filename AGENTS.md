@@ -27,7 +27,8 @@ Run commands from the repository root unless noted otherwise.
 | ---------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
 | `npm ci`                                                         | Install the locked workspace dependencies.                                                                                             |
 | `npm test -w @apet97/clockify-addon-sdk -- tests/<file>.test.ts` | Run a focused Vitest file while developing.                                                                                            |
-| `npm run test:node`                                              | Run the tests that do not start workerd. Use it on Node 22.13 to 22.18 ([DECISIONS.md](DECISIONS.md)).                                 |
+| `npm run test:node`                                              | Run the tests that need neither workerd nor a build. Use it on Node 22.13 to 22.18 ([DECISIONS.md](DECISIONS.md)).                     |
+| `npm run test:minimum`                                           | Build, then run the `node` and `built` test projects. The Node 22.13 CI leg runs it.                                                   |
 | `npm run verify:fast`                                            | Type-check, check generated drift, replay local Clockify fixtures, build, and verify built imports.                                    |
 | `npm run verify:docs`                                            | Check active documentation links, anchors, required navigation, the canonical agent-instructions pointer, and configured stale claims. |
 | `npm run verify:generated`                                       | Check schema provenance and compare fresh temporary generation with committed output.                                                  |

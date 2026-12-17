@@ -95,7 +95,13 @@ describe("tooling configuration", () => {
     const minimum = rootPackageJson.engines.node.replace(">=", "").replaceAll(".", "\\.");
     expect(workflow).toMatch(new RegExp(`- node-version: ${minimum}\\s+gate: minimum`));
     expect(workflow).toMatch(/- node-version: 24\.x\s+gate: full/);
-    expect(workflow).toContain("run: npm run type-check && npm run test:node");
+    expect(workflow).toContain("run: npm run type-check && npm run test:minimum");
+    expect(rootPackageJson.scripts["test:minimum"]).toBe(
+      "npm run build && npm run test:minimum -w @apet97/clockify-addon-sdk",
+    );
+    expect(sdkPackageJson.scripts["test:minimum"]).toBe(
+      "vitest run --project node --project built",
+    );
     expect(dependabot).toContain('        update-types:\n          - "minor"\n          - "patch"');
     expect(dependabot).toMatch(
       /dependency-name: "@types\/node"[\s\S]*?update-types:[\s\S]*?"version-update:semver-major"/,

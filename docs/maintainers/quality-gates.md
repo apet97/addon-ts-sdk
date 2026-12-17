@@ -38,7 +38,8 @@ consumer, audit, or live-schema checks.
    excluding generated files, declarations and `src/testing/`. The aggregate floors are
    97% statements, 92% branches, 98% functions, and 98% lines. The Vitest project `built`,
    `addon-sdk/tests/*.built.test.ts`, runs generated projects against the built SDK, so
-   `ci:verify` runs `npm run build` before this step. `npm run test:node` leaves it out.
+   `ci:verify` runs `npm run build` before this step. `npm run test:node` leaves it out, and
+   `npm run test:minimum` builds before it runs the `node` and `built` projects.
    - **`npm run test:replay`** — focused local Clockify replay coverage for component auth-token,
      installed lifecycle, stored-token webhook verification, and negative token/workspace cases.
 7. **`npm run lint`** — checks SDK, repository scripts, creator, and Workers source using ESLint.
@@ -176,8 +177,8 @@ Makefile shortcuts:
   `verify-fast` respectively. Run the Java parity tests directly with
   `npm test -w @apet97/clockify-addon-sdk -- tests/parity`.
 
-GitHub Actions runs the same root gate on Node 22.13.0 and 24.x for pushes to `main` and `codex/**`, pull requests,
-and manual dispatches. Source development and both published packages require Node 22.13.0 or
+GitHub Actions runs `npm run ci:verify` on Node 24.x, and `npm run type-check` with `npm run test:minimum` on
+Node 22.13.0, for pushes to `main` and `codex/**`, pull requests, and manual dispatches. Source development and both published packages require Node 22.13.0 or
 newer. The source-build toolchain remains TypeScript 6, Vitest 4, and Vite 8.
 
 The package `prepack` chain includes type-check, generated drift, tests, lint, format check, build,
