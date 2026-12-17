@@ -1,5 +1,5 @@
 import type { ClockifyDropdownSetting, ClockifyTypedSetting } from "../clockify/clockify-settings";
-import { httpResponse, json, type Result } from "../define/responses";
+import { httpResponse, json, type HandlerResult, type Result } from "../define/responses";
 import type { ValueFor } from "../define/settings";
 import { assertNever } from "../shared/assert-never";
 import { brandClass } from "../shared/brand";
@@ -112,4 +112,13 @@ export function rejected(error: unknown): Result {
   return error instanceof FormError
     ? json({ errors: error.errors }, 400)
     : httpResponse({ status: 400 });
+}
+
+export async function checked(run: () => Result): Promise<HandlerResult> {
+  try {
+    return await run();
+  } catch (error) {
+    if (error instanceof FormError) return rejected(error);
+    throw error;
+  }
 }

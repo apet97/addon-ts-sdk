@@ -5,7 +5,7 @@ import {
 import type { AddonResponse } from "../shared/response";
 import type { AddonRequest } from "../shared/request";
 import { renderLinkDocument } from "../ui/component";
-import { rejected } from "../ui/forms";
+import { checked, rejected } from "../ui/forms";
 import { AddonDefinitionError } from "./common";
 import type { HandlerContext, Result } from "./handlers";
 import type { OperationList, Uses } from "./policy";
@@ -238,7 +238,10 @@ export function registerLinks(router: Router, services: Services) {
           return reply(rejected(error), "json");
         }
       }
-      return reply(submit({ ...ctx, body }), "json");
+      return reply(
+        checked(() => submit({ ...ctx, body })),
+        "json",
+      );
     });
   }
 }

@@ -5,7 +5,7 @@ import {
   isClockifyAdminRole,
 } from "../clockify/clockify-request-wire";
 import type { AddonRequest } from "../shared/request";
-import { rejected } from "../ui/forms";
+import { checked, rejected } from "../ui/forms";
 import { assetTypes } from "./compile";
 import type { Services } from "./context";
 import { response } from "./responses";
@@ -81,7 +81,10 @@ export function registerPages(router: Router, services: Services) {
           return response(rejected(error));
         }
       }
-      return response(spec.handler({ ...ctx, userId: user, body }), subroute ? "json" : "default");
+      return response(
+        checked(() => spec.handler({ ...ctx, userId: user, body })),
+        subroute ? "json" : "default",
+      );
     });
   }
 }

@@ -368,6 +368,14 @@ async function installed() {
         },
       }),
       preview: action({ handler: () => html`<p>${"<b>"}</p>` }),
+      check: action({
+        handler: (ctx) => ({ message: `Checked ${parseForm([fields[0]], ctx.body).note}.` }),
+      }),
+      crash: action({
+        handler: () => {
+          throw new Error("Unexpected failure.");
+        },
+      }),
     },
     links: {
       decide: linkPage({
@@ -387,6 +395,10 @@ async function installed() {
           decisions.push(ctx.body);
           return { message: "Decision saved." };
         },
+      }),
+      quick: linkPage({
+        handler: () => "Quick",
+        submit: (ctx) => ({ message: parseForm([remark], ctx.body).remark }),
       }),
     },
   });
@@ -889,5 +901,34 @@ describe("UI block requests", () => {
     expect(refused.status).toBe(400);
     expect(refused.headers.get("cache-control")).toBe("no-store");
     expect(await refused.json()).toEqual({ errors: { decision: "Select one option." } });
+    const checked = await emulator.sendFromComponent("/actions/check", {
+      method: "POST",
+      body: { note: " " },
+    });
+    expect([checked.status, await checked.json()]).toEqual([
+      400,
+      { errors: { note: "Enter a value." } },
+    ]);
+    const fine = await emulator.sendFromComponent("/actions/check", {
+      method: "POST",
+      body: { note: "ok" },
+    });
+    expect(await fine.json()).toEqual({ message: "Checked ok." });
+    const crash = await emulator.sendFromComponent("/actions/crash", { method: "POST" });
+    expect(crash.status).toBe(500);
+    const quick = await app.links(ids).url("quick", { subject: "2026-W51" });
+    const long = await fromPage("/links/quick", {
+      method: "POST",
+      headers: {
+        ...headers,
+        "x-addon-link": decodeURIComponent(new URL(quick).hash.slice("#link=".length)),
+      },
+      body: JSON.stringify({ remark: ["x".repeat(MAX_TEXT_LENGTH + 1)] }),
+    });
+    expect([long.status, long.headers.get("cache-control"), await long.json()]).toEqual([
+      400,
+      "no-store",
+      { errors: { remark: "Enter at most 100,000 characters." } },
+    ]);
   });
 });

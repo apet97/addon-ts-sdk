@@ -10976,7 +10976,7 @@ export {};
 
 ```ts
 import type { ClockifyDropdownSetting, ClockifyTypedSetting } from "../clockify/clockify-settings.js";
-import { type Result } from "../define/responses.js";
+import { type HandlerResult, type Result } from "../define/responses.js";
 import type { ValueFor } from "../define/settings.js";
 /** The maximum number of characters in a text value, after each \r\n becomes \n. */
 export declare const MAX_TEXT_LENGTH = 100000;
@@ -11002,6 +11002,7 @@ export declare class FormError extends Error {
  */
 export declare function parseForm<const F extends FormField>(fields: readonly F[], input: unknown): FormValues<F>;
 export declare function rejected(error: unknown): Result;
+export declare function checked(run: () => Result): Promise<HandlerResult>;
 ```
 
 ## Inherited declarations
