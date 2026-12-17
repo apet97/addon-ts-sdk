@@ -9550,6 +9550,8 @@ export declare class JobRepairPendingError extends Error {
 export declare function pendingRepair(error: unknown): "already-running";
 type RepairStore<T extends JobStateTableSpec> = Storage<T> & JobLeases;
 export declare function loadSubject<T extends JobStateTableSpec>(store: RepairStore<T>, id: string, generation?: string, receiptId?: string): Promise<import("./subjects.js").JobSubject<T> | undefined>;
+/** Repair the stale runs that hold open slots of one installation. True when a run was repaired. */
+export declare function repairOpenSlots<T extends JobStateTableSpec>(store: RepairStore<T>, workspaceId: string, addonId: string): Promise<boolean>;
 export declare function repairInterrupted<T extends JobStateTableSpec>(store: RepairStore<T>): Promise<number>;
 export {};
 ```
