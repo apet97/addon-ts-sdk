@@ -79,21 +79,27 @@ function project(
   };
 }
 
-async function open(
-  t: TestContext,
-  store: (typeof stores)[number],
-): Promise<SqlDatabase> {
-  if (store === "sqlite") return createSqliteDatabase(":memory:");
+async function open(store: (typeof stores)[number]): Promise<{
+  readonly db: SqlDatabase;
+  readonly close: () => Promise<void>;
+}> {
+  if (store === "sqlite")
+    return {
+      db: createSqliteDatabase(":memory:"),
+      close: () => Promise.resolve(),
+    };
   const url = process.env.CLOCKIFY_TEST_POSTGRES_URL;
   assert.ok(url, "Set CLOCKIFY_TEST_POSTGRES_URL to a test database.");
   const pool = new Pool({ connectionString: url });
   const schema = "client_approval_" + crypto.randomUUID().replaceAll("-", "");
   await pool.query("CREATE SCHEMA " + schema);
-  t.after(async () => {
-    await pool.query("DROP SCHEMA " + schema + " CASCADE");
-    await pool.end();
-  });
-  return createPostgresDatabase(pool, { schema });
+  return {
+    db: createPostgresDatabase(pool, { schema }),
+    close: async () => {
+      await pool.query("DROP SCHEMA " + schema + " CASCADE");
+      await pool.end();
+    },
+  };
 }
 
 /**
@@ -109,7 +115,7 @@ export async function lab(
     withoutScope,
   }: { readonly acmeOnly?: boolean; readonly withoutScope?: string } = {},
 ) {
-  const db = await open(t, store);
+  const { db, close } = await open(store);
   const clock = emulateAddon({
     manifest: {
       ...manifest,
@@ -173,6 +179,7 @@ export async function lab(
     },
   );
   t.after(() => server.close());
+  t.after(close);
   assert.ok((await clock.sendLifecycle("INSTALLED")).ok);
   const state = clock.state as unknown as {
     approvals: Approval[];
