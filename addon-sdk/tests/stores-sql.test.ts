@@ -1,4 +1,5 @@
-import { expect, it, onTestFinished } from "vitest";
+import { expect, it, onTestFinished, vi } from "vitest";
+import { createClockifyStores } from "../src/stores/schema";
 import {
   migrate,
   sql,
@@ -142,4 +143,20 @@ it("ignores separators in quoted SQL and comments and accepts a trailing semicol
   expect(() => translatePostgresPlaceholders("SELECT $$missing;")).toThrow(/dollar quote/);
   expect(() => sql("SELECT 'unclosed;")).toThrow(/quote/);
   expect(translatePostgresPlaceholders("SELECT $1, ?")).toBe("SELECT $1, $1");
+});
+
+it("repeats an uninstall that PostgreSQL ends for a deadlock or serialization failure at most three times", async () => {
+  for (const [code, attempts] of [
+    ["40P01", 3],
+    ["40001", 3],
+    ["23503", 1],
+  ] as const) {
+    const failure = Object.assign(new Error("Transaction failed."), { code });
+    const atomic = vi.fn<SqlDatabase["atomic"]>().mockRejectedValue(failure);
+    const db: SqlDatabase = { dialect: "postgres", run: async () => [{ present: false }], atomic };
+    await expect(
+      createClockifyStores(db).installations.delete({ workspaceId: "W", addonId: "A" }),
+    ).rejects.toBe(failure);
+    expect(atomic).toHaveBeenCalledTimes(attempts);
+  }
 });

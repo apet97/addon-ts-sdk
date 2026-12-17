@@ -121,6 +121,10 @@ For deletion, inspect the store result:
   without logging ciphertext or credentials.
 - A delete with `installedAt` is generation-qualified. A delete without it is unconditional for
   the matching workspace/add-on record.
+- On PostgreSQL, a delete first locks the installation's job leases and then its job subjects, the
+  order in which job writes lock them. It waits for a job write in progress instead of deadlocking
+  with it. When PostgreSQL still ends the delete to break a deadlock or a serialization conflict,
+  the store runs it again, at most 3 times in all.
 
 The final point is a real platform limitation: because Clockify's `DELETED` payload is unqualified,
 passing only its fields cannot distinguish a delayed uninstall from a newer reinstall. Do not invent

@@ -1,5 +1,7 @@
 import { stalledReconciliationTests } from "./reconcile-stalls";
 import { createJobStore, migrateJobs } from "../src/jobs";
+import { leaseGuard } from "../src/jobs/leases";
+import { translatePostgresPlaceholders } from "../src/stores/sql";
 import pg from "pg";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import {
@@ -109,6 +111,134 @@ describe("PostgreSQL with independent sessions", () => {
     expect(await other.run(sql("SELECT expires_at FROM clockify_job_leases"))).toEqual([
       { expires_at: "105" },
     ]);
+  });
+
+  it("makes an uninstall wait for an in-flight row claim instead of deadlocking with it", async () => {
+    await createClockifyStores(db).installations.save(record);
+    await migrateJobs(db);
+    const jobs = createJobStore(db, { now: () => epoch });
+    const created = await jobs.createSubject({ ...ids, id: "claimed", kind: "run" });
+    if (!created.ok) throw new Error(created.reason);
+    const { subject } = created;
+    expect(await jobs.leaseAcquire(subject, "owner")).toEqual({ ok: true });
+    const codes: unknown[] = [];
+    const uninstalling = createPostgresDatabase(
+      {
+        async connect() {
+          const client = await pool.connect();
+          return {
+            query: (text, values) =>
+              client.query(text, values).catch((error: { code?: unknown }) => {
+                codes.push(error.code);
+                throw error;
+              }),
+            release: (discard) => client.release(discard),
+          };
+        },
+      },
+      { schema },
+    );
+    const claim = new pg.Client({ connectionString });
+    await claim.connect();
+    try {
+      await claim.query(`SET search_path TO ${schema}`);
+      await claim.query("BEGIN");
+      const lease = leaseGuard(db, subject, "owner", epoch);
+      await claim.query(translatePostgresPlaceholders(`SELECT ${lease.sql}`), [...lease.params]);
+      const [{ pid }] = (await claim.query("SELECT pg_backend_pid() AS pid")).rows;
+      const removal = createClockifyStores(uninstalling).installations.delete(ids);
+      removal.catch(() => {});
+      await vi.waitFor(
+        async () => {
+          const { rows } = await peer.query(
+            "SELECT count(*)::int AS waiting FROM pg_stat_activity WHERE $1 = ANY(pg_blocking_pids(pid))",
+            [pid],
+          );
+          expect(rows).toEqual([{ waiting: 1 }]);
+        },
+        { timeout: 5000 },
+      );
+      await claim.query(
+        `INSERT INTO clockify_job_rows
+          (subject_id, generation, row_key, workspace_id, addon_id, marker, status, attempt, owner, updated_at)
+          VALUES ($1, $2, 'row', $3, $4, 'marker', 'pending', 'unsent', 'owner', $5)`,
+        [subject.id, subject.generation, ids.workspaceId, ids.addonId, epoch],
+      );
+      await claim.query("COMMIT");
+      await expect(removal).resolves.toBe("deleted");
+    } finally {
+      await claim.end();
+    }
+    expect(codes).toEqual([]);
+    for (const table of ["installations", "job_subjects", "job_leases", "job_receipts", "job_rows"])
+      expect(await db.run(sql(`SELECT 1 FROM clockify_${table}`))).toEqual([]);
+  });
+
+  it("repeats an uninstall that PostgreSQL ends to break a deadlock with a lease taken during it", async () => {
+    await createClockifyStores(db).installations.save(record);
+    await migrateJobs(db);
+    const jobs = createJobStore(other, { now: () => epoch });
+    const created = await jobs.createSubject({ ...ids, id: "late", kind: "run" });
+    if (!created.ok) throw new Error(created.reason);
+    const { subject } = created;
+    const { promise: reached, resolve: pause } = Promise.withResolvers<void>();
+    const { promise: gate, resolve: open } = Promise.withResolvers<void>();
+    const codes: unknown[] = [];
+    const uninstalling = createPostgresDatabase(
+      {
+        async connect() {
+          const client = await pool.connect();
+          return {
+            async query(text, values) {
+              if (!codes.length && /^SELECT 1 FROM clockify_job_subjects/.test(text)) {
+                pause();
+                await gate;
+              }
+              return client.query(text, values).catch((error: { code?: unknown }) => {
+                codes.push(error.code);
+                throw error;
+              });
+            },
+            release: (discard) => client.release(discard),
+          };
+        },
+      },
+      { schema },
+    );
+    const removal = createClockifyStores(uninstalling).installations.delete(ids);
+    removal.catch(() => {});
+    await reached;
+    expect(await jobs.leaseAcquire(subject, "owner")).toEqual({ ok: true });
+    const start = new pg.Client({ connectionString });
+    await start.connect();
+    try {
+      await start.query(`SET search_path TO ${schema}`);
+      await start.query("BEGIN");
+      const lease = leaseGuard(db, subject, "owner", epoch);
+      await start.query(translatePostgresPlaceholders(`SELECT ${lease.sql}`), [...lease.params]);
+      const [{ pid }] = (await start.query("SELECT pg_backend_pid() AS pid")).rows;
+      open();
+      await vi.waitFor(
+        async () => {
+          const { rows } = await peer.query(
+            "SELECT count(*)::int AS waiting FROM pg_stat_activity WHERE $1 = ANY(pg_blocking_pids(pid))",
+            [pid],
+          );
+          expect(rows).toEqual([{ waiting: 1 }]);
+        },
+        { timeout: 5000 },
+      );
+      await start.query("UPDATE clockify_job_subjects SET revision = revision + 1 WHERE id = $1", [
+        subject.id,
+      ]);
+      await start.query("COMMIT");
+    } finally {
+      await start.end();
+    }
+    await expect(removal).resolves.toBe("deleted");
+    expect(codes).toEqual(["40P01"]);
+    for (const table of ["installations", "job_subjects", "job_leases"])
+      expect(await db.run(sql(`SELECT 1 FROM clockify_${table}`))).toEqual([]);
   });
 
   it("uses distinct server connections, translates parameters, and keeps the search path local", async () => {

@@ -1,6 +1,8 @@
 import { brandClass } from "../shared/brand";
 import type {
   ClockifyInstallationContext,
+  ClockifyInstallationDeleteInput,
+  ClockifyInstallationDeleteResult,
   ClockifyInstallationStore,
 } from "../clockify/clockify-installation-store";
 import {
@@ -27,6 +29,7 @@ import {
   type SqlDatabase,
   type SqlMigration,
   type SqlRow,
+  type SqlStatement,
 } from "./sql";
 
 export { CLOCKIFY_SDK_NAMESPACE, defineInstallationTable, migrate, sql } from "./sql";
@@ -185,6 +188,63 @@ function decodeInstallation(row: SqlRow): ClockifyInstallationContext {
   return record;
 }
 
+async function jobLocks(db: SqlDatabase, ids: readonly string[]): Promise<SqlStatement[]> {
+  if (db.dialect !== "postgres") return [];
+  const [{ present }] = await db.run(
+    sql("SELECT to_regclass('clockify_job_leases') IS NOT NULL AS present"),
+  );
+  if (!present) return [];
+  return [
+    sql(
+      `SELECT 1 FROM clockify_job_leases WHERE ${installationWhere} ORDER BY subject_id FOR UPDATE`,
+      ids,
+    ),
+    sql(
+      `SELECT 1 FROM clockify_job_subjects WHERE ${installationWhere} ORDER BY id FOR UPDATE`,
+      ids,
+    ),
+  ];
+}
+
+const UNINSTALL_ATTEMPTS = 3;
+
+function isTransactionConflict(error: unknown): boolean {
+  return (
+    typeof error === "object" &&
+    error !== null &&
+    "code" in error &&
+    (error.code === "40P01" || error.code === "40001")
+  );
+}
+
+async function removeInstallation(
+  db: SqlDatabase,
+  { workspaceId, addonId, installedAt }: ClockifyInstallationDeleteInput,
+): Promise<ClockifyInstallationDeleteResult> {
+  const ids = [workspaceId, addonId];
+  const locks = await jobLocks(db, ids);
+  const remove = `DELETE FROM clockify_installations WHERE ${installationWhere}`;
+  if (installedAt === undefined) {
+    const [rows] = (
+      await db.atomic([...locks, sql(`${remove} RETURNING installed_at`, ids)])
+    ).slice(locks.length);
+    return rows.length ? "deleted" : "missing";
+  }
+  const params = [...ids, sqlInt(installedAt, "installedAt")];
+  const [removed, stale] = (
+    await db.atomic([
+      ...locks,
+      sql(`${remove} AND installed_at = ? RETURNING installed_at`, params),
+      sql(
+        `SELECT 1 FROM clockify_installations WHERE ${installationWhere} AND installed_at <> ?`,
+        params,
+      ),
+    ])
+  ).slice(locks.length);
+  if (removed.length) return "deleted";
+  return stale.length ? "stale" : "missing";
+}
+
 function installationStore(db: SqlDatabase, now: () => number): SqlInstallationStore {
   return {
     async load(workspaceId, addonId) {
@@ -231,23 +291,14 @@ function installationStore(db: SqlDatabase, now: () => number): SqlInstallationS
         ),
       );
     },
-    async delete({ workspaceId, addonId, installedAt }) {
-      const ids = [workspaceId, addonId];
-      const remove = `DELETE FROM clockify_installations WHERE ${installationWhere}`;
-      if (installedAt === undefined) {
-        const rows = await db.run(sql(`${remove} RETURNING installed_at`, ids));
-        return rows.length ? "deleted" : "missing";
+    async delete(input) {
+      for (let attempt = 1; ; attempt++) {
+        try {
+          return await removeInstallation(db, input);
+        } catch (error) {
+          if (attempt === UNINSTALL_ATTEMPTS || !isTransactionConflict(error)) throw error;
+        }
       }
-      const params = [...ids, sqlInt(installedAt, "installedAt")];
-      const [removed, stale] = await db.atomic([
-        sql(`${remove} AND installed_at = ? RETURNING installed_at`, params),
-        sql(
-          `SELECT 1 FROM clockify_installations WHERE ${installationWhere} AND installed_at <> ?`,
-          params,
-        ),
-      ]);
-      if (removed.length) return "deleted";
-      return stale.length ? "stale" : "missing";
     },
     async getStatus(workspaceId, addonId, expectedGeneration) {
       const row = await firstRow(
