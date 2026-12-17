@@ -32,7 +32,7 @@ export * as testing from "./testing/index.js";
 import { AddonRequest } from "./request.js";
 import { AddonResponse } from "./response.js";
 import { RequestHandler, AddonMiddleware } from "./handler.js";
-export type AddonErrorSource = "router" | "job" | "storage" | "express-adapter" | "fetch-adapter" | "node-http-adapter";
+export type AddonErrorSource = "router" | "job" | "storage" | "health" | "express-adapter" | "fetch-adapter" | "node-http-adapter";
 export interface AddonErrorContext {
     readonly source: AddonErrorSource;
     readonly request?: AddonRequest;
@@ -50,7 +50,7 @@ export declare abstract class Addon<M> {
     static readonly HTTP_GET = "GET";
     static readonly HTTP_POST = "POST";
     protected readonly manifest: M;
-    private readonly options;
+    protected readonly options: AddonOptions;
     private readonly requestHandlers;
     private readonly middlewares;
     private readonly allowedMethodsByPath;

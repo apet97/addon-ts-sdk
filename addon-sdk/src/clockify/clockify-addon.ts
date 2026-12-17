@@ -1,4 +1,9 @@
-import { Addon, type AddonOptions, type AddonErrorReporter } from "../shared/addon";
+import {
+  Addon,
+  reportAddonError,
+  type AddonOptions,
+  type AddonErrorReporter,
+} from "../shared/addon";
 import { RequestHandler } from "../shared/handler";
 import { IllegalArgumentException } from "../shared/errors";
 import { ClockifyManifest, ClockifySchemaVersion } from "./clockify-manifest";
@@ -318,11 +323,12 @@ export class ClockifyAddon<
     path = "/healthz",
     check: () => HealthResult | Promise<HealthResult> = () => true,
   ): void {
-    this.registerHandler(path, Addon.HTTP_GET, async () => {
+    this.registerHandler(path, Addon.HTTP_GET, async (request) => {
       let result: HealthResult;
       try {
         result = await check();
-      } catch {
+      } catch (error) {
+        reportAddonError(this.options.onError, error, { source: "health", request });
         result = false;
       }
       const ok = typeof result === "boolean" ? result : result.ok;

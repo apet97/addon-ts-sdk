@@ -125,10 +125,11 @@ const addon = new ClockifyAddon(manifest, undefined, {
 const server = createNodeHttpAddonServer(addon, { onError: addonErrorReporter });
 ```
 
-`context.source` identifies `router`, `job`, `storage`, `express-adapter`, `fetch-adapter`, or
-`node-http-adapter`. `job` reports the error a defined job threw. The job's receipt stores
+`context.source` identifies `router`, `job`, `storage`, `health`, `express-adapter`, `fetch-adapter`,
+or `node-http-adapter`. `job` reports the error a defined job threw. The job's receipt stores
 `The job failed.` in its place. `storage` reports stored credentials that the configured token codec
-cannot read, and names `createRotatingClockifyTokenCodec` for a changed key. A defined add-on without
+cannot read, and names `createRotatingClockifyTokenCodec` for a changed key. `health` reports the
+error a health check threw while the endpoint answered 503. A defined add-on without
 `onError` writes each failure to stderr as one redacted line through `logAddonError`.
 When the router supplies a normalized request, the SDK redacts known credential headers, the
 component query token, and lifecycle or webhook tokens in the parsed body. It replaces

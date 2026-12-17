@@ -2201,7 +2201,7 @@ describe("durable jobs", () => {
     },
   );
 
-  it("writes each handler and job failure once to stderr, redacted, without onError", async () => {
+  it("writes each handler, job and health failure once to stderr, redacted, without onError", async () => {
     const secret = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJhZGRvbiJ9.c2lnbmF0dXJl";
     let jobs!: AddonJobs;
     const addon = defineAddon({
@@ -2224,7 +2224,8 @@ describe("durable jobs", () => {
         }),
       }),
     });
-    const { emulator } = await emulate(addon, { db: sqlite() });
+    const db = sqlite();
+    const { emulator } = await emulate(addon, { db });
     await emulator.sendLifecycle("INSTALLED");
     const stderr = vi.spyOn(console, "error").mockImplementation(() => {});
     onTestFinished(() => stderr.mockRestore());
@@ -2232,9 +2233,12 @@ describe("durable jobs", () => {
     const start = await jobs.start("publish");
     if (start.status !== "started") throw Error(start.reason);
     expect(await start.completion).toMatchObject({ status: "failed" });
+    vi.spyOn(db, "run").mockRejectedValueOnce(new Error("database unavailable"));
+    expect((await addon.fetchHandler(new Request(base.baseUrl + "/healthz"))).status).toBe(503);
     expect(stderr.mock.calls).toEqual([
       [expect.stringMatching(/^\[clockify-addon\] router GET \/\S+: \[redacted\]$/)],
       ["[clockify-addon] job: [redacted]"],
+      ["[clockify-addon] health GET /healthz: database unavailable"],
     ]);
   });
 

@@ -13,7 +13,13 @@ function trimTrailingSlash(path: string): string {
 }
 
 export type AddonErrorSource =
-  "router" | "job" | "storage" | "express-adapter" | "fetch-adapter" | "node-http-adapter";
+  | "router"
+  | "job"
+  | "storage"
+  | "health"
+  | "express-adapter"
+  | "fetch-adapter"
+  | "node-http-adapter";
 
 export interface AddonErrorContext {
   readonly source: AddonErrorSource;
@@ -126,7 +132,7 @@ export abstract class Addon<M> {
   static readonly HTTP_POST = "POST";
 
   protected readonly manifest: M;
-  private readonly options: AddonOptions;
+  protected readonly options: AddonOptions;
   private readonly requestHandlers = new Map<string, RequestHandler>();
   private readonly middlewares: AddonMiddleware[] = [];
   private readonly allowedMethodsByPath = new Map<string, { methods: string[]; allow: string }>();

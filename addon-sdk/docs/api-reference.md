@@ -511,7 +511,8 @@ Pass `options.parser` to override the parser built from the manifest key.
 `addon.registerHealthEndpoint(path?, check?)` binds a GET route, defaulting to `/healthz`.
 The default check succeeds. A synchronous or async check can return a boolean or
 `{ ok, details? }`. A successful check returns HTTP 200 with JSON status `ok`.
-A false or throwing check returns 503 with status `unavailable`. Keep details safe for public readers.
+A false or throwing check returns 503 with status `unavailable`. A throwing check also reports its
+error to `onError` with `context.source` set to `health`. Keep details safe for public readers.
 
 The registration option types are `ClockifyVerifiedEndpointOptions`,
 `ClockifyVerifiedComponentRequestOptions`, and `ClockifyWebhookEndpointOptions`.

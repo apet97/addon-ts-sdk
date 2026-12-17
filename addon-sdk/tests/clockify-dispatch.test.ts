@@ -193,11 +193,13 @@ describe("verified endpoint registration", () => {
     expect(addon.getRegisteredRequests().some((req) => req.path === "/invalid")).toBe(false);
   });
   it("reports readiness, details and failed checks with no-store responses", async () => {
-    const addon = new ClockifyAddon({ ...base });
+    const onError = vi.fn();
+    const addon = new ClockifyAddon({ ...base }, undefined, { onError });
+    const failure = new Error("internal");
     addon.registerHealthEndpoint();
     addon.registerHealthEndpoint("/ready", async () => ({ ok: false, details: { db: "offline" } }));
     addon.registerHealthEndpoint("/failed", () => {
-      throw new Error("internal");
+      throw failure;
     });
     for (const [path, status, body] of [
       ["/healthz", 200, { status: "ok" }],
@@ -210,5 +212,8 @@ describe("verified endpoint registration", () => {
         headers: { "cache-control": "no-store" },
       });
     }
+    expect(onError.mock.calls).toEqual([
+      [failure, { source: "health", request: expect.objectContaining({ path: "/failed" }) }],
+    ]);
   });
 });
