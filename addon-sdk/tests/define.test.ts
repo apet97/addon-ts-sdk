@@ -2166,6 +2166,84 @@ describe("durable jobs", () => {
     ]);
   });
 
+  it.each(["onError", "stderr"] as const)(
+    "reports stored credentials that the token codec cannot read through %s",
+    async (reporter) => {
+      const db = sqlite();
+      const codec = async () =>
+        createClockifyAesGcmTokenCodec(
+          await crypto.subtle.generateKey({ name: "AES-GCM", length: 256 }, false, [
+            "encrypt",
+            "decrypt",
+          ]),
+        );
+      const saved = await emulate(defineAddon({ ...base, store: "sqlite" }), {
+        db,
+        codec: await codec(),
+      });
+      await saved.emulator.sendLifecycle("INSTALLED");
+      await saved.app.shutdown();
+      const stderr = vi.spyOn(console, "error").mockImplementation(() => {});
+      onTestFinished(() => stderr.mockRestore());
+      const onError = vi.fn();
+      const { app } = await emulate(defineAddon({ ...base, store: "sqlite" }), {
+        db,
+        codec: await codec(),
+        ...(reporter === "onError" && { onError }),
+      });
+      const { workspaceId, addonId } = saved.ids;
+      expect(await app.stores.installations.load(workspaceId, addonId)).toBeNull();
+      const message = `Cannot read the stored credentials of workspace ${workspaceId} with the configured token codec. If its key changed, use the key that saved them, or read them with createRotatingClockifyTokenCodec(newCodec, oldCodec).`;
+      if (reporter === "onError") {
+        expect(onError.mock.calls).toEqual([
+          [expect.objectContaining({ name: "AddonStorageError", message }), { source: "storage" }],
+        ]);
+        expect(stderr).not.toHaveBeenCalled();
+      } else
+        expect(stderr.mock.calls).toEqual([
+          [expect.stringMatching(/^\[clockify-addon\] storage: (.+) Caused by: .+$/)],
+        ]);
+      if (reporter === "stderr") expect(stderr.mock.calls[0][0]).toContain(message);
+    },
+  );
+
+  it("writes each handler and job failure once to stderr, redacted, without onError", async () => {
+    const secret = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJhZGRvbiJ9.c2lnbmF0dXJl";
+    let jobs!: AddonJobs;
+    const addon = defineAddon({
+      ...base,
+      onInstalled(ctx) {
+        jobs = ctx.jobs;
+      },
+      jobs: {
+        publish: job({
+          run() {
+            throw new Error(`Job failed with ${secret}`);
+          },
+        }),
+      },
+      components: (component) => ({
+        summary: component.sidebar({
+          handler() {
+            throw new Error(`Handler failed with ${secret}`);
+          },
+        }),
+      }),
+    });
+    const { emulator } = await emulate(addon, { db: sqlite() });
+    await emulator.sendLifecycle("INSTALLED");
+    const stderr = vi.spyOn(console, "error").mockImplementation(() => {});
+    onTestFinished(() => stderr.mockRestore());
+    expect((await emulator.sendComponent()).status).toBe(500);
+    const start = await jobs.start("publish");
+    if (start.status !== "started") throw Error(start.reason);
+    expect(await start.completion).toMatchObject({ status: "failed" });
+    expect(stderr.mock.calls).toEqual([
+      [expect.stringMatching(/^\[clockify-addon\] router GET \/\S+: \[redacted\]$/)],
+      ["[clockify-addon] job: [redacted]"],
+    ]);
+  });
+
   it("uses public subject and stage names throughout a job context and its row read-back", async () => {
     let jobs!: AddonJobs;
     const addon = defineAddon({

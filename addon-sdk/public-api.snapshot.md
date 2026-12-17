@@ -32,7 +32,7 @@ export * as testing from "./testing/index.js";
 import { AddonRequest } from "./request.js";
 import { AddonResponse } from "./response.js";
 import { RequestHandler, AddonMiddleware } from "./handler.js";
-export type AddonErrorSource = "router" | "job" | "express-adapter" | "fetch-adapter" | "node-http-adapter";
+export type AddonErrorSource = "router" | "job" | "storage" | "express-adapter" | "fetch-adapter" | "node-http-adapter";
 export interface AddonErrorContext {
     readonly source: AddonErrorSource;
     readonly request?: AddonRequest;
@@ -110,6 +110,10 @@ export type AddonMiddleware = (request: AddonRequest, next: (req: AddonRequest) 
 ### shared/errors.d.ts
 
 ```ts
+/** A storage failure the SDK describes itself, such as stored credentials that the configured codec cannot read. */
+export declare class AddonStorageError extends Error {
+    constructor(message: string, options?: ErrorOptions);
+}
 export declare class ValidationException extends Error {
     constructor(message: string);
 }
@@ -826,6 +830,7 @@ export declare function escapeClockifyHtmlText(value: string): string;
 ### clockify/clockify-observability.d.ts
 
 ```ts
+import { type AddonErrorContext } from "../shared/addon.js";
 import type { AddonMiddleware } from "../shared/handler.js";
 import type { AddonRequest } from "../shared/request.js";
 export interface ClockifyRequestIdOptions {
@@ -841,6 +846,10 @@ export interface RedactedClockifyError extends Error {
 }
 /** Copy bounded error chains without provider text, headers, payloads, or original stacks. */
 export declare function redactClockifyError(error: unknown): RedactedClockifyError;
+/** Format an add-on failure as one redacted line: its source, the request method and path, and each message in its cause chain. */
+export declare function formatAddonError(error: unknown, { source, request }: AddonErrorContext): string;
+/** Write an add-on failure to stderr as one redacted line. The runtime uses it when the application passes no onError. */
+export declare function logAddonError(error: unknown, context: AddonErrorContext): void;
 ```
 
 ### clockify/clockify-public-origin.d.ts
@@ -4817,6 +4826,7 @@ export declare function escapeClockifyHtmlText(value: string): string;
 ### clockify/clockify-observability.d.ts
 
 ```ts
+import { type AddonErrorContext } from "../shared/addon.js";
 import type { AddonMiddleware } from "../shared/handler.js";
 import type { AddonRequest } from "../shared/request.js";
 export interface ClockifyRequestIdOptions {
@@ -4832,6 +4842,10 @@ export interface RedactedClockifyError extends Error {
 }
 /** Copy bounded error chains without provider text, headers, payloads, or original stacks. */
 export declare function redactClockifyError(error: unknown): RedactedClockifyError;
+/** Format an add-on failure as one redacted line: its source, the request method and path, and each message in its cause chain. */
+export declare function formatAddonError(error: unknown, { source, request }: AddonErrorContext): string;
+/** Write an add-on failure to stderr as one redacted line. The runtime uses it when the application passes no onError. */
+export declare function logAddonError(error: unknown, context: AddonErrorContext): void;
 ```
 
 ### clockify/clockify-public-origin.d.ts
@@ -10636,6 +10650,7 @@ import { type ClockifyTokenCodec } from "../clockify/clockify-installation-store
 import { type ClockifyIdempotencyLeaseStore } from "../clockify/clockify-webhook-idempotency.js";
 import { type ClockifyStores } from "../stores/schema.js";
 import { type SqlDatabase } from "../stores/sql.js";
+import type { AddonErrorReporter } from "../shared/addon.js";
 import { type Definition, type Store } from "./definition.js";
 type Reconcile = ClockifyStores["reconcileLeases"];
 export interface AddonStores extends Pick<ClockifyStores, "installations" | "settings"> {
@@ -10652,7 +10667,7 @@ export interface StorageOptions {
     readonly codec?: ClockifyTokenCodec;
     readonly now?: () => number;
 }
-export declare function openStores(def: Definition, options: StorageOptions): Promise<AddonStores>;
+export declare function openStores(def: Definition, options: StorageOptions, report: AddonErrorReporter): Promise<AddonStores>;
 export declare function migrateApplication(def: Definition, db: SqlDatabase | undefined, now?: () => number): Promise<void>;
 export {};
 ```

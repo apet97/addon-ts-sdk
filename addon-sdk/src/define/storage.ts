@@ -15,6 +15,8 @@ import {
   type ClockifyStores,
 } from "../stores/schema";
 import { migrate, type SqlDatabase } from "../stores/sql";
+import type { AddonErrorReporter } from "../shared/addon";
+import { AddonStorageError } from "../shared/errors";
 import { AddonDefinitionError } from "./common";
 import { checkTarget, type Definition, type Store } from "./definition";
 
@@ -156,7 +158,11 @@ export interface StorageOptions {
   readonly now?: () => number;
 }
 
-export async function openStores(def: Definition, options: StorageOptions): Promise<AddonStores> {
+export async function openStores(
+  def: Definition,
+  options: StorageOptions,
+  report: AddonErrorReporter,
+): Promise<AddonStores> {
   const { stores, now = Date.now, codec } = options;
   const db = stores?.db ?? options.db;
   const kind = options.store ?? def.store ?? db?.dialect ?? "memory";
@@ -179,7 +185,18 @@ export async function openStores(def: Definition, options: StorageOptions): Prom
     });
   const result = stores ?? (db ? createClockifyStores(db, { now }) : memoryStores(now));
   if (!codec) return result;
-  const encrypted = wrapClockifyInstallationStoreWithEncryption(result.installations, codec);
+  const encrypted = wrapClockifyInstallationStoreWithEncryption(
+    result.installations,
+    codec,
+    (error, workspaceId) =>
+      report(
+        new AddonStorageError(
+          `Cannot read the stored credentials of workspace ${workspaceId} with the configured token codec. If its key changed, use the key that saved them, or read them with createRotatingClockifyTokenCodec(newCodec, oldCodec).`,
+          { cause: error },
+        ),
+        { source: "storage" },
+      ),
+  );
   return {
     ...result,
     installations: {

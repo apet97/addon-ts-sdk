@@ -31,6 +31,8 @@ already produced it, so set one with `app.use(express.json({ limit: "1mb" }))` (
 before the add-on handler.
 
 The SDK contains router and adapter failures as stable responses and offers `onError` hooks.
+Without `onError`, a defined add-on writes each failure to stderr as one redacted line through
+`logAddonError`.
 The application supplies its logger, database, queue and monitoring service.
 
 ## What your application must do

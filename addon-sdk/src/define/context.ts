@@ -9,7 +9,7 @@ import type {
   ClockifyAddonClaims,
   ClockifySignatureParser,
 } from "../clockify/clockify-signature-parser";
-import { redactClockifyError } from "../clockify/clockify-observability";
+import { logAddonError, redactClockifyError } from "../clockify/clockify-observability";
 import {
   BridgeGuardError,
   createClockifyBridgeClient,
@@ -59,9 +59,9 @@ export type WaitUntil = (task: Promise<unknown>) => void;
 export const continuation = Symbol("waitUntil");
 type ContextRequest = AddonRequest & { readonly [continuation]?: WaitUntil };
 
-export function errorReporter(onError?: AddonErrorReporter): AddonErrorReporter {
+export function errorReporter(onError: AddonErrorReporter = logAddonError): AddonErrorReporter {
   return (error, { source, request }) => {
-    onError?.(redactClockifyError(error), {
+    onError(redactClockifyError(error), {
       source,
       ...(request && { request: { method: request.method, path: request.path, headers: {} } }),
     });

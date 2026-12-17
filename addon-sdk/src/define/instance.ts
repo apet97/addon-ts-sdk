@@ -125,12 +125,13 @@ export async function instantiate(definition: Definition, env: RuntimeEnv) {
   const lease = options.webhookLeaseMs;
   if (lease !== undefined && (!Number.isSafeInteger(lease) || lease < 1))
     throw new AddonDefinitionError("webhookLeaseMs must be a positive integer.");
-  const stores = await openStores(definition, options);
+  const report = errorReporter(options.onError);
+  const stores = await openStores(definition, options, report);
   const jobs = await startRunners(
     stores.db,
     plan.machines,
     { now: options.now, ...options.jobOptions },
-    errorReporter(options.onError),
+    report,
   );
   await migrateApplication(definition, stores.db, options.now);
   await jobs.repairInterrupted();

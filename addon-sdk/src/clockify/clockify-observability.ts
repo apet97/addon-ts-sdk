@@ -1,4 +1,5 @@
-import { redactAddonRequest } from "../shared/addon";
+import { redactAddonRequest, type AddonErrorContext } from "../shared/addon";
+import { AddonStorageError } from "../shared/errors";
 import type { AddonMiddleware } from "../shared/handler";
 import { requestId } from "../shared/request-id";
 import { hasAsciiControl } from "../shared/path";
@@ -98,8 +99,9 @@ function logError(
   cause?: RedactedClockifyError,
   errors?: RedactedClockifyError[],
   request?: RedactedClockifyError["request"],
+  type: new (message: string) => Error = Error,
 ): RedactedClockifyError {
-  const result = errors ? new AggregateError(errors, message) : new Error(message);
+  const result = errors ? new AggregateError(errors, message) : new type(message);
   delete result.stack;
   return Object.assign(result, { cause, request });
 }
@@ -123,11 +125,14 @@ export function redactClockifyError(error: unknown): RedactedClockifyError {
       ["rawResponse", "body", "headers", "token", "claims"].some((key) =>
         Object.hasOwn(value, key),
       );
+    const described = !provider && value instanceof AddonStorageError;
     const message = provider
       ? typeof status === "number" && Number.isInteger(status) && status >= 100 && status < 600
         ? "Clockify request failed (HTTP " + status + ")."
         : "Clockify request failed."
-      : safeText(data(value, "message"));
+      : described
+        ? value.message
+        : safeText(data(value, "message"));
     const cause = data(value, "cause");
     const parent =
       cause !== undefined && remaining > 0 ? copy(cause, depth + 1, provider) : undefined;
@@ -140,7 +145,7 @@ export function redactClockifyError(error: unknown): RedactedClockifyError {
       }
       return logError(message, parent, children, request);
     }
-    return logError(message, parent, undefined, request);
+    return logError(message, parent, undefined, request, described ? AddonStorageError : Error);
   }
 
   try {
@@ -148,4 +153,18 @@ export function redactClockifyError(error: unknown): RedactedClockifyError {
   } catch {
     return logError(REDACTED);
   }
+}
+
+/** Format an add-on failure as one redacted line: its source, the request method and path, and each message in its cause chain. */
+export function formatAddonError(error: unknown, { source, request }: AddonErrorContext): string {
+  const messages: string[] = [];
+  let current: RedactedClockifyError | undefined = redactClockifyError(error);
+  for (; current; current = current.cause) messages.push(current.message);
+  const where = request ? ` ${request.method} ${request.path}` : "";
+  return `[clockify-addon] ${source}${where}: ${messages.join(" Caused by: ")}`;
+}
+
+/** Write an add-on failure to stderr as one redacted line. The runtime uses it when the application passes no onError. */
+export function logAddonError(error: unknown, context: AddonErrorContext): void {
+  console.error(formatAddonError(error, context));
 }

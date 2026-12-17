@@ -13,7 +13,7 @@ function trimTrailingSlash(path: string): string {
 }
 
 export type AddonErrorSource =
-  "router" | "job" | "express-adapter" | "fetch-adapter" | "node-http-adapter";
+  "router" | "job" | "storage" | "express-adapter" | "fetch-adapter" | "node-http-adapter";
 
 export interface AddonErrorContext {
   readonly source: AddonErrorSource;

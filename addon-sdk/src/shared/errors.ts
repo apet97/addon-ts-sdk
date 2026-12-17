@@ -1,5 +1,17 @@
 import { brandClass } from "./brand";
 
+/** A storage failure the SDK describes itself, such as stored credentials that the configured codec cannot read. */
+export class AddonStorageError extends Error {
+  static {
+    brandClass(this, "AddonStorageError");
+  }
+
+  constructor(message: string, options?: ErrorOptions) {
+    super(message, options);
+    this.name = "AddonStorageError";
+  }
+}
+
 export class ValidationException extends Error {
   static {
     brandClass(this, "ValidationException");
