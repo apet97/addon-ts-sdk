@@ -458,7 +458,9 @@ function webhookLeaseStore(
       const statements = [prune(time)];
       if (cap !== undefined && db.dialect === "postgres") {
         statements.unshift(
-          sql("SELECT pg_advisory_xact_lock(hashtext('clockify_webhook_leases:fifo'))"),
+          sql(
+            "SELECT pg_advisory_xact_lock(hashtext('clockify_webhook_leases:fifo'), 'clockify_webhook_leases'::regclass::oid::int)",
+          ),
         );
       }
       const resultIndex = statements.length;

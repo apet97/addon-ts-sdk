@@ -230,6 +230,43 @@ describe("PostgreSQL with independent sessions", () => {
     expect(await a.claimState("live", "b", 5)).toBe("completed");
   });
 
+  it("keeps the FIFO cap lock of one schema from blocking another schema's completions", async () => {
+    const fresh = "test_" + crypto.randomUUID().replaceAll("-", "");
+    const timed = new pg.Pool({ ...config, options: "-c lock_timeout=1s" });
+    await pool.query(`CREATE SCHEMA ${fresh}`);
+    const holder = await peer.connect();
+    let blocked: Promise<boolean> | undefined;
+    try {
+      const options = { now: () => epoch, maxCompletedEntries: 1 };
+      const here = createClockifyStores(db, options).webhookLeases;
+      const there = (await createPostgresClockifyStores(timed, { ...options, schema: fresh }))
+        .webhookLeases;
+      expect(await here.claim("one", "a", 10)).toBe(true);
+      expect(await there.claim("two", "a", 10)).toBe(true);
+      const [{ pid }] = (await pool.query("SELECT pg_backend_pid() AS pid")).rows;
+      await holder.query("BEGIN");
+      await holder.query(
+        `SELECT 1 FROM ${schema}.clockify_webhook_leases WHERE lease_key = 'one' FOR UPDATE`,
+      );
+      blocked = here.complete("one", "a");
+      const blockers = sql("SELECT cardinality(pg_blocking_pids(?)) AS count", [pid]);
+      await expect
+        .poll(async () => (await createPostgresDatabase(timed).run(blockers))[0].count, {
+          timeout: 3000,
+        })
+        .toBe(1);
+      expect(await there.complete("two", "a")).toBe(true);
+      await holder.query("COMMIT");
+      expect(await blocked).toBe(true);
+    } finally {
+      await holder.query("ROLLBACK");
+      holder.release();
+      await blocked?.catch(() => false);
+      await pool.query(`DROP SCHEMA ${fresh} CASCADE`);
+      await timed.end();
+    }
+  });
+
   it("guards the first settings write and each subsequent revision across two clients", async () => {
     const a = await createPostgresClockifyStores(pool, { schema });
     const b = createClockifyStores(other);
