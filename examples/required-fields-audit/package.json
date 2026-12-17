@@ -17,6 +17,7 @@
     "typecheck": "tsc --noEmit",
     "spec:check": "create-clockify-addon --check",
     "doctor": "create-clockify-addon --doctor",
+    "ready": "create-clockify-addon --ready",
     "regenerate": "create-clockify-addon --regenerate",
     "lint": "eslint src tests --max-warnings=0",
     "format:check": "prettier --check .",

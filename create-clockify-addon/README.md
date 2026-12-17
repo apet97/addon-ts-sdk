@@ -116,6 +116,7 @@ files, review the files that `npm run doctor` reports as unused, run
 | `npm run verify:fast` | Type-checks the project and checks generated files. The Claude Stop hook runs it until it passes.            |
 | `npm run verify`      | Adds ESLint, Prettier and the signed end-to-end test.                                                        |
 | `npm run dev`         | Reruns the offline test on changes using the local Clockify emulator.                                        |
+| `npm run ready`       | Checks Marketplace readiness. See [Readiness](#readiness).                                                   |
 
 The generator owns `src/generated/` and `manifest.json`. Keep business logic in
 handlers and shared code in `src/lib/`. After a rename, move your edits to the
@@ -191,10 +192,41 @@ derive the exact sorted set from all handlers. If supplied, it must match.
 | `E_SPEC_PEER`                                      | Install compatible builds of both SDK peers.                                                                                          |
 | `E_SPEC_TARGET`                                    | Choose an empty directory or an existing spec project. The message names the file or folder to move.                                  |
 
+### Readiness
+
+`npm run ready` runs `create-clockify-addon --ready`. It prints one line for
+each check and exits with code 1 if a check fails. Add `--json` for a report
+that a tool can read. The checks are:
+
+- `spec`: the spec, handlers and generated files agree, as in `spec:check`.
+- `source.*`: files in `src/`, except `src/generated/`, have no fixed Clockify
+  hosts, tokens, private keys, fixed IDs or log calls that name a token.
+- `plan`: each operation in a `uses` list is available on
+  `minimalSubscriptionPlan`, from the recorded plan evidence in
+  `@apet97/clockify115-sdk`.
+- `storage` and `deployment`: the store keeps installations, `.gitignore`
+  excludes `.env` and `.dev.vars`, and a D1 project has a real database ID, a
+  cron trigger for scheduled jobs and no `ADDON_KEY` in `wrangler.toml`.
+- `listing`: the manifest has a description and an icon.
+- Runtime checks: the add-on runs in the local emulator. It must serve its
+  manifest, send HSTS, refuse unsigned requests and requests from another
+  signing key, render each page with the Clockify frame policy, follow page
+  access levels, accept the example deliveries, run scheduled jobs, and delete
+  the installation on removal. A PostgreSQL project needs
+  `CLOCKIFY_TEST_POSTGRES_URL` for these checks.
+- `logs.redacted` and `errors`: no token or key appears in the output or in an
+  error report during the run.
+- `dependencies`: `npm audit` finds no high or critical vulnerability in
+  production dependencies. Without network access this check is a warning.
+
+The Developer Portal also asks for descriptions, a privacy policy, screenshots
+and pricing. Enter them yourself. The checker never contacts the Marketplace.
+
 ### Generate programmatically
 
 ```ts
 import {
+  checkAddonReadiness,
   generateFromSpec,
   checkGeneratedAddon,
   doctorAddonSpec,
@@ -204,6 +236,10 @@ const directory = "./entry-audit";
 await generateFromSpec({ directory, spec: "./addon.spec.json" });
 await doctorAddonSpec({ directory });
 const { manifest, handlers, scopes } = await checkGeneratedAddon({ directory });
+const { ready, checks } = await checkAddonReadiness({
+  directory,
+  audit: false,
+});
 ```
 
 Pass an `AddonSpec` object or file path as `spec`. Calling `doctorAddonSpec({ spec })`

@@ -25,6 +25,7 @@ import {
   generateFromSpec,
   doctorAddonSpec,
   checkGeneratedAddon,
+  checkAddonReadiness,
 } from "../../create-clockify-addon/src/index.mjs";
 
 vi.mock("node:fs/promises", async (importOriginal) => {
@@ -36,6 +37,8 @@ const creatorBin = resolve(
   import.meta.dirname,
   "../../create-clockify-addon/bin/create-clockify-addon.mjs",
 );
+
+const readinessTimeoutMs = 120_000;
 
 function runCreator(args: readonly string[]): Promise<{
   readonly exitCode: number | null;
@@ -989,6 +992,111 @@ describe("spec project ownership", () => {
     expect(await readFile(stub, "utf8")).toContain("ok: true");
     await checkGeneratedAddon({ directory });
   });
+
+  it(
+    "checks readiness with the add-on running in the emulator and names each failure",
+    async () => {
+      const modules = resolve(import.meta.dirname, "../../node_modules");
+      const ready = async (
+        spec: object,
+        change?: (at: (name: string) => string) => Promise<void>,
+      ) => {
+        const { directory, at } = await fixture();
+        await generateFromSpec({ directory, spec });
+        await symlink(modules, at("node_modules"), "dir");
+        await change?.(at);
+        const report = await checkAddonReadiness({ directory, audit: false });
+        const found = (id: string) => report.checks.find((check) => check.id === id);
+        return {
+          report,
+          found,
+          status: Object.fromEntries(report.checks.map((c) => [c.id, c.status])),
+        };
+      };
+      const hourly = { backfill: { concurrency: "one-per-workspace", every: "hour" } };
+      const node = await ready({ ...project, jobs: hourly });
+      expect(node.status).toEqual({
+        spec: "pass",
+        "source.hosts": "pass",
+        "source.secrets": "pass",
+        "source.logging": "pass",
+        "source.ids": "pass",
+        plan: "pass",
+        storage: "pass",
+        deployment: "pass",
+        listing: "warn",
+        manifest: "pass",
+        hsts: "pass",
+        "auth.unsigned": "pass",
+        "lifecycle.installed": "pass",
+        "auth.foreign": "pass",
+        "components.render": "pass",
+        "components.headers": "pass",
+        "components.access": "pass",
+        webhooks: "pass",
+        "jobs.schedules": "pass",
+        "lifecycle.deleted": "pass",
+        "logs.redacted": "pass",
+        errors: "pass",
+      });
+      expect(node.report.ready).toBe(true);
+      const worker = { ...project, runtime: "worker", store: "d1", jobs: hourly };
+      const placeholder = await ready(worker);
+      expect(placeholder.found("deployment")?.message).toBe(
+        "Before deployment, replace the D1 database ID in wrangler.toml.",
+      );
+      expect(placeholder.report.checks.filter((c) => c.status !== "pass").map((c) => c.id)).toEqual(
+        ["deployment", "listing"],
+      );
+      expect(placeholder.found("jobs.schedules")?.status).toBe("pass");
+      const cronless = await ready(worker, async (at) => {
+        const config = await readFile(at("wrangler.toml"), "utf8");
+        await writeFile(
+          at("wrangler.toml"),
+          config
+            .replace(/0{8}-0{4}-0{4}-0{4}-0{12}/, crypto.randomUUID())
+            .replace(/^crons = .*$/m, ""),
+        );
+      });
+      expect(cronless.found("deployment")?.message).toBe(
+        "Before deployment, add the cron trigger to wrangler.toml.",
+      );
+      const memory = await ready(
+        {
+          ...baseSpec,
+          store: "memory",
+          minimalSubscriptionPlan: "BASIC",
+          components: { invoices: { type: "sidebar", uses: ["invoices.list"] } },
+        },
+        async (at) => {
+          await mkdir(at("src/lib"));
+          await writeFile(
+            at("src/lib/api.ts"),
+            'export const api = "https://api.clockify.me/api";\n',
+          );
+        },
+      );
+      expect(memory.report.ready).toBe(false);
+      expect(memory.status).toMatchObject({
+        storage: "fail",
+        plan: "fail",
+        "source.hosts": "fail",
+      });
+      expect(memory.found("plan")?.message).toBe(
+        "Raise minimalSubscriptionPlan in addon.spec.json or remove the operation: invoices.list needs STANDARD.",
+      );
+      expect(memory.found("source.hosts")?.message).toContain("src/lib/api.ts:1.");
+      const drifted = await ready(project, (at) =>
+        writeFile(at("src/generated/fixtures.ts"), "export {};\n"),
+      );
+      expect(drifted.status).toMatchObject({ spec: "fail" });
+      expect(drifted.found("manifest")).toBeUndefined();
+      const refused = await runCreator(["--ready", "--check"]);
+      expect(refused.exitCode).toBe(1);
+      expect(refused.stderr).toContain("Use --ready with at most one directory and --json.");
+    },
+    readinessTimeoutMs,
+  );
 
   it("passes job periods to the SDK, lists them as fixtures and refuses a job that cannot run again", async () => {
     const { directory, at } = await fixture();

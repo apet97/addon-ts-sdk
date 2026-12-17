@@ -8,6 +8,7 @@ export {
   checkGeneratedAddon,
   doctorAddonSpec,
 } from "./spec.mjs";
+export { checkAddonReadiness } from "./ready.mjs";
 
 const builders = new Map([
   ["1.5", "v1_5Builder"],

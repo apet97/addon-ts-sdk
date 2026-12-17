@@ -315,3 +315,28 @@ export function checkGeneratedAddon(
 export function doctorAddonSpec(
   options?: DoctorOptions,
 ): Promise<AddonSpecReport>;
+
+export interface ReadinessOptions {
+  /** The project directory. Defaults to the current directory. */
+  readonly directory?: string;
+  /** Run npm audit on production dependencies. Defaults to true. */
+  readonly audit?: boolean;
+}
+
+export interface ReadinessCheck {
+  readonly id: string;
+  readonly status: "pass" | "warn" | "fail" | "skip";
+  readonly message: string;
+}
+
+export interface ReadinessReport {
+  readonly directory: string;
+  /** True when no check failed. */
+  readonly ready: boolean;
+  readonly checks: readonly ReadinessCheck[];
+}
+
+/** Check the spec, source, plan, deployment files, runtime behavior in the emulator and dependencies. */
+export function checkAddonReadiness(
+  options?: ReadinessOptions,
+): Promise<ReadinessReport>;

@@ -1,0 +1,344 @@
+import { readFile, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
+import { inspect, isDeepStrictEqual } from "node:util";
+
+const parentOrigin = "https://app.clockify.me";
+const minHstsSeconds = 31_536_000;
+const keyBytes = 32;
+const refused = new Set([401, 403]);
+const jwt = /eyJ[\w-]{10,}\.[\w-]{10,}\.[\w-]{10,}/g;
+
+function capture() {
+  const lines = [];
+  const restore = [];
+  for (const name of ["log", "info", "warn", "error", "debug"]) {
+    const original = console[name];
+    console[name] = (...args) =>
+      lines.push(
+        args
+          .map((arg) =>
+            typeof arg === "string" ? arg : inspect(arg, { depth: 8 }),
+          )
+          .join(" "),
+      );
+    restore.push(() => (console[name] = original));
+  }
+  for (const stream of [process.stdout, process.stderr]) {
+    const write = stream.write;
+    stream.write = (chunk) => lines.push(String(chunk)) > 0;
+    restore.push(() => (stream.write = write));
+  }
+  return { lines, restore: () => restore.forEach((undo) => undo()) };
+}
+
+async function database(store, load) {
+  if (store === "memory") return {};
+  if (store === "d1") {
+    const [{ Miniflare, convertV4MiniflareOptions }, { createD1Database }] =
+      await Promise.all([
+        load("miniflare"),
+        load("@apet97/clockify-addon-sdk/stores/d1"),
+      ]);
+    const worker = new Miniflare(
+      convertV4MiniflareOptions({
+        modules: true,
+        script: "export default {}",
+        d1Databases: ["DB"],
+      }),
+    );
+    return {
+      db: createD1Database(await worker.getD1Database("DB")),
+      close: () => worker.dispose(),
+    };
+  }
+  if (store === "sqlite") {
+    const { createSqliteDatabase } = await load(
+      "@apet97/clockify-addon-sdk/stores/sqlite",
+    );
+    const db = createSqliteDatabase(":memory:");
+    return { db, close: () => db.close() };
+  }
+  const connectionString = process.env.CLOCKIFY_TEST_POSTGRES_URL;
+  if (!connectionString)
+    return {
+      skip: "Set CLOCKIFY_TEST_POSTGRES_URL to run the runtime checks.",
+    };
+  const [{ default: pg }, { createPostgresDatabase }] = await Promise.all([
+    load("pg"),
+    load("@apet97/clockify-addon-sdk/stores/postgres"),
+  ]);
+  const pool = new pg.Pool({ connectionString });
+  const schema = "ready_" + crypto.randomUUID().replaceAll("-", "");
+  await pool.query("CREATE SCHEMA " + schema);
+  return {
+    db: createPostgresDatabase(pool, { schema }),
+    async close() {
+      await pool.query("DROP SCHEMA " + schema + " CASCADE");
+      await pool.end();
+    },
+  };
+}
+
+/** Run the project's add-on in the emulator and record each runtime check. Load resolves packages from the project. */
+export async function main(load, output) {
+  const directory = process.cwd();
+  const file = (name) => pathToFileURL(join(directory, name)).href;
+  const json = async (name) =>
+    JSON.parse(await readFile(join(directory, name), "utf8"));
+  const [{ clockifyAddon: target }, manifest] = await Promise.all([
+    json("package.json"),
+    json("manifest.json"),
+  ]);
+  const checks = [];
+  const check = (id, failures, passed, failed, count = 1) =>
+    checks.push(
+      failures.length
+        ? { id, status: "fail", message: `${failed} ${failures.join(", ")}.` }
+        : count
+          ? { id, status: "pass", message: passed }
+          : { id, status: "skip", message: "Nothing to check." },
+    );
+  const storage = await database(target.store, load);
+  if (storage.skip) {
+    await writeFile(
+      output,
+      JSON.stringify([
+        { id: "runtime", status: "skip", message: storage.skip },
+      ]),
+    );
+    return;
+  }
+  const [{ emulateAddon }, { addon }, fixtures] = await Promise.all([
+    load("@apet97/clockify115-testkit/addon"),
+    import(file("src/generated/addon.ts")),
+    import(file("src/generated/fixtures.ts")),
+  ]);
+  const secret = Buffer.from(
+    crypto.getRandomValues(new Uint8Array(keyBytes)),
+  ).toString("base64");
+  const codec =
+    storage.db &&
+    (await import(file("src/generated/codec.ts"))).tokenCodec(secret);
+  const errors = [];
+  let app;
+  const handler = (request) => app.fetchHandler(request);
+  const clock = emulateAddon({ manifest, role: "owner", handler });
+  const stranger = emulateAddon({ manifest, role: "owner", handler });
+  const logs = capture();
+  try {
+    app = await addon.instantiate({
+      parentOrigin,
+      publicKey: clock.publicKeyPem,
+      fetch: clock.fetch,
+      db: storage.db,
+      codec,
+      onError: (error, context) =>
+        errors.push({
+          text: inspect({ error, context }, { depth: 8 }),
+          summary: `${context.source}: ${error instanceof Error ? error.message : String(error)}`,
+        }),
+    });
+    const send = (method, path) =>
+      app.fetchHandler(
+        new Request(manifest.baseUrl + path, {
+          method,
+          ...(method === "POST" && {
+            body: "{}",
+            headers: { "content-type": "application/json" },
+          }),
+        }),
+      );
+    const served = await send("GET", "/manifest");
+    check(
+      "manifest",
+      served.status === 200 && isDeepStrictEqual(await served.json(), manifest)
+        ? []
+        : [`GET /manifest (${served.status})`],
+      "The add-on serves manifest.json at /manifest.",
+      "The served manifest differs from manifest.json:",
+    );
+    const hsts = /max-age=(\d+)/.exec(
+      served.headers.get("strict-transport-security") ?? "",
+    );
+    check(
+      "hsts",
+      hsts && Number(hsts[1]) >= minHstsSeconds ? [] : ["GET /manifest"],
+      "HTTPS responses send HSTS for at least one year.",
+      "Send strict-transport-security with max-age of at least 31536000 on",
+    );
+    const pages = [
+      ...(manifest.components ?? []),
+      ...(typeof manifest.settings === "string"
+        ? [{ path: manifest.settings, accessLevel: "ADMINS" }]
+        : []),
+    ];
+    const routes = [
+      ...(manifest.lifecycle ?? []).map(({ path }) => ["POST", path]),
+      ...(manifest.webhooks ?? []).map(({ path }) => ["POST", path]),
+      ...pages.map(({ path }) => ["GET", path]),
+      ...fixtures.routes.map(({ method, path }) => [method, path]),
+    ];
+    const open = [];
+    for (const [method, path] of routes) {
+      const { status } = await send(method, path);
+      if (!refused.has(status)) open.push(`${method} ${path} (${status})`);
+    }
+    check(
+      "auth.unsigned",
+      open,
+      "Every route refuses requests without a Clockify signature.",
+      "These routes answer unsigned requests:",
+    );
+    const installed = await clock.sendLifecycle("INSTALLED");
+    check(
+      "lifecycle.installed",
+      installed.ok ? [] : [`INSTALLED (${installed.status})`],
+      "The add-on accepts a signed installation.",
+      "The installation failed:",
+    );
+    const foreign = [];
+    if (!refused.has((await stranger.sendLifecycle("INSTALLED")).status))
+      foreign.push("INSTALLED");
+    for (const { path } of pages)
+      if (!refused.has((await stranger.sendComponent(path)).status))
+        foreign.push(path);
+    for (const { event, path, payload } of fixtures.webhookExamples)
+      if (
+        !refused.has(
+          (
+            await stranger.sendWebhook(
+              event,
+              { ...payload, workspaceId: stranger.workspaceId },
+              { path },
+            )
+          ).status,
+        )
+      )
+        foreign.push(path);
+    check(
+      "auth.foreign",
+      foreign,
+      "Requests signed by another key are refused.",
+      "These routes accept another signing key:",
+    );
+    const rendered = [];
+    const headers = [];
+    const access = [];
+    for (const { path, accessLevel } of pages) {
+      const page = await clock.sendComponent(path);
+      const policy = page.headers.get("content-security-policy") ?? "";
+      if (
+        page.status !== 200 ||
+        !page.headers.get("content-type")?.startsWith("text/html")
+      )
+        rendered.push(`${path} (${page.status})`);
+      else if (
+        !policy.includes("frame-ancestors " + parentOrigin) ||
+        page.headers.get("x-content-type-options") !== "nosniff"
+      )
+        headers.push(path);
+      const member = await clock.sendComponent(path, { role: "member" });
+      if (member.status !== (accessLevel === "ADMINS" ? 403 : 200))
+        access.push(`${path} (${member.status})`);
+    }
+    check(
+      "components.render",
+      rendered,
+      "Every page renders HTML for the owner.",
+      "These pages do not render:",
+      pages.length,
+    );
+    check(
+      "components.headers",
+      headers,
+      "Pages send the Clockify frame policy and nosniff.",
+      "These pages lack the frame policy or nosniff:",
+      pages.length,
+    );
+    check(
+      "components.access",
+      access,
+      "Pages follow their access level for members.",
+      "These pages ignore their access level:",
+      pages.length,
+    );
+    const deliveries = [];
+    for (const { event, path, payload } of fixtures.webhookExamples) {
+      const delivery = await clock.sendWebhook(
+        event,
+        { ...payload, workspaceId: clock.workspaceId },
+        { path },
+      );
+      if (!delivery.ok) deliveries.push(`${event} (${delivery.status})`);
+    }
+    check(
+      "webhooks",
+      deliveries,
+      "Signed example deliveries succeed.",
+      "These deliveries fail:",
+      fixtures.webhookExamples.length,
+    );
+    const scheduled = [];
+    for (const outcome of fixtures.schedules?.length
+      ? await app.runSchedules()
+      : []) {
+      if (outcome.status !== "started")
+        scheduled.push(`${outcome.job} (${outcome.reason})`);
+      else if ((await outcome.completion).status !== "succeeded")
+        scheduled.push(outcome.job);
+    }
+    check(
+      "jobs.schedules",
+      scheduled,
+      "Scheduled jobs start and succeed.",
+      "These scheduled jobs did not succeed:",
+      fixtures.schedules?.length ?? 0,
+    );
+    const deleted = await clock.sendLifecycle("DELETED");
+    const removed = [];
+    if (!deleted.ok) removed.push(`DELETED (${deleted.status})`);
+    if (await app.stores.installations.load(clock.workspaceId, clock.addonId))
+      removed.push("stored installation");
+    for (const { path } of pages)
+      if ((await clock.sendComponent(path)).status === 200) removed.push(path);
+    check(
+      "lifecycle.deleted",
+      removed,
+      "Removal deletes the installation and closes its pages.",
+      "Removal left these in place:",
+    );
+  } finally {
+    logs.restore();
+    await app?.shutdown();
+    await clock.close();
+    await stranger.close();
+    await storage.close?.();
+  }
+  const text = [...logs.lines, ...errors.map((report) => report.text)].join(
+    "\n",
+  );
+  const leaked =
+    [clock.authToken, secret].some((value) => text.includes(value)) ||
+    jwt.test(text);
+  check(
+    "logs.redacted",
+    leaked ? ["log output"] : [],
+    "Logs and error reports hold no tokens or keys.",
+    "A token or key appears in",
+  );
+  checks.push(
+    errors.length
+      ? {
+          id: "errors",
+          status: "warn",
+          message: `The add-on reported ${errors.length} errors. First: ${errors[0].summary.replace(jwt, "[token]")}`,
+        }
+      : {
+          id: "errors",
+          status: "pass",
+          message: "The add-on reported no errors.",
+        },
+  );
+  await writeFile(output, JSON.stringify(checks));
+}

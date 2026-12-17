@@ -70,6 +70,7 @@ function packageJson({ name, worker, postgres, once, store }, options) {
       typecheck: "tsc --noEmit",
       "spec:check": "create-clockify-addon --check",
       doctor: "create-clockify-addon --doctor",
+      ready: "create-clockify-addon --ready",
       regenerate: "create-clockify-addon --regenerate",
       lint: "eslint src tests --max-warnings=0",
       "format:check": "prettier --check .",
@@ -125,6 +126,8 @@ Run npm install if package.json changed, then npm run verify. Use npm run dev to
 For npm start set PUBLIC_BASE_URL and CLOCKIFY_PARENT_ORIGIN in ${runtime === "node" ? ".env" : ".dev.vars"} or the host environment. Use exact HTTPS origins. Add DEVELOPER_MODE=true for the parent origin https://developer.clockify.me. ${config[store]} ${store === "memory" ? "" : "Keep ADDON_KEY stable in the host secret store. Use 32 random bytes encoded as base64."}
 
 Keep credentials and tokens out of logs and browser responses. DELETED runs after the SDK removes the installation. This hook cannot call Clockify.
+
+Before you submit a version for review, run npm run ready. It runs the add-on in the emulator and checks the Marketplace rules that local code can show. Fix each fail line.
 `;
 }
 
@@ -204,7 +207,7 @@ name: verify-addon
 description: Verify the Clockify add-on after a spec or handler change.
 ---
 
-After a spec change, run npm run regenerate and implement the new files in src/handlers. Run npm run doctor and review each unused file against addon.spec.json. Run npm install if package.json changed. Run npm run verify from the project root. Check the signed lifecycle, page, action and webhook results.
+After a spec change, run npm run regenerate and implement the new files in src/handlers. Run npm run doctor and review each unused file against addon.spec.json. Run npm install if package.json changed. Run npm run verify from the project root. Check the signed lifecycle, page, action and webhook results. Before a release, run npm run ready and fix each fail line.
 `,
     ".claude/settings.json": JSON.stringify(agent),
     ...(worker && {

@@ -4,6 +4,7 @@ import { dirname } from "node:path";
 
 import {
   AddonSpecError,
+  checkAddonReadiness,
   checkGeneratedAddon,
   doctorAddonSpec,
   generateFromSpec,
@@ -13,12 +14,15 @@ import {
 const HELP = `Usage: create-clockify-addon <directory> [options]
        create-clockify-addon [directory] --spec <file> [--regenerate | --check | --doctor]
        create-clockify-addon [directory] --regenerate | --check | --doctor
+       create-clockify-addon [directory] --ready [--json]
 
 Options:
   --spec <file>                Generate from a v2 spec. Defaults to the spec directory.
   --regenerate                 Rebuild generated files and add missing handlers.
   --check                      Check the spec, handlers and generated files without writing.
   --doctor                     Check the spec and handler list without writing.
+  --ready                      Check Marketplace readiness, with the add-on running in the emulator.
+  --json                       Print the readiness report as JSON.
   --runtime <node|worker>       Runtime bootstrap to generate. Default: node.
   --features <all|minimal>     Include lifecycle and webhook routes. Default: all.
   --schema-version <1.5|1.5.1|1.6>  Manifest schema. Default: 1.5.
@@ -40,6 +44,8 @@ try {
       spec: { type: "string", multiple: true },
       check: { type: "boolean" },
       doctor: { type: "boolean" },
+      ready: { type: "boolean" },
+      json: { type: "boolean" },
       regenerate: { type: "boolean" },
       runtime: { type: "string" },
       features: { type: "string" },
@@ -54,6 +60,24 @@ try {
 
   if (values.help) {
     console.log(HELP);
+  } else if (values.ready) {
+    if (
+      positionals.length > 1 ||
+      Object.keys(values).some((key) => !["ready", "json"].includes(key))
+    )
+      throw new Error("Use --ready with at most one directory and --json.");
+    const report = await checkAddonReadiness({ directory: positionals[0] });
+    if (values.json) console.log(JSON.stringify(report, null, 2));
+    else {
+      for (const { status, id, message } of report.checks)
+        console.log(`${status.padEnd(4)}  ${id.padEnd(19)} ${message}`);
+      console.log(
+        report.ready
+          ? "\nNo check failed. In the Developer Portal, add the descriptions, privacy policy, screenshots and pricing yourself."
+          : "\nFix each fail line, then run --ready again.",
+      );
+    }
+    if (!report.ready) process.exitCode = 1;
   } else if (
     values.spec !== undefined ||
     values.check ||

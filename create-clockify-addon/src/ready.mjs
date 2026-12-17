@@ -1,0 +1,310 @@
+import { spawn } from "node:child_process";
+import { mkdtemp, readFile, readdir, rm } from "node:fs/promises";
+import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { AddonSpecError } from "./schema.mjs";
+import { checkGeneratedAddon } from "./spec.mjs";
+
+const probeTimeoutMs = 120_000;
+const auditTimeoutMs = 60_000;
+const placeholderDatabase = "00000000-0000-0000-0000-000000000000";
+const sourceFile = /\.(?:[cm]?[jt]s|html|css)$/;
+const jwt = /eyJ[\w-]{10,}\.[\w-]{10,}\.[\w-]{10,}/g;
+const projectFailures = new Set([
+  "E_GENERATED_DRIFT",
+  "E_MISSING_HANDLER",
+  "E_UNUSED_HANDLER",
+]);
+const bootstrap =
+  "const [probe, output] = process.argv.slice(1); import(probe).then(({ main }) => main((name) => import(name), output));";
+const rules = [
+  {
+    id: "source.hosts",
+    status: "fail",
+    pattern: /https?:\/\/[\w.-]*clockify\.me\b/,
+    passed: "No fixed Clockify hosts in src.",
+    failed: "Use the API URLs from the token claims. Fixed Clockify hosts in",
+  },
+  {
+    id: "source.secrets",
+    status: "fail",
+    pattern:
+      /eyJ[\w-]{10,}\.[\w-]{10,}\.[\w-]{10,}|-----BEGIN [A-Z ]*PRIVATE KEY-----/,
+    passed: "No tokens or private keys in src.",
+    failed: "Move tokens and keys to the host secret store. Found in",
+  },
+  {
+    id: "source.logging",
+    status: "fail",
+    pattern:
+      /console\.\w+\([^)]*(?:token|authorization|secret|password|api.?key)/i,
+    passed: "No log call names a token or credential.",
+    failed: "Do not log tokens or credentials. Check",
+  },
+  {
+    id: "source.ids",
+    status: "warn",
+    pattern: /["'`][0-9a-f]{24}["'`]/,
+    passed: "No fixed Clockify IDs in src.",
+    failed:
+      "Read workspace, user and entity IDs from the request. Fixed IDs in",
+  },
+];
+
+const result = (id, failures, passed, failed, status = "fail") =>
+  failures.length
+    ? { id, status, message: `${failed} ${failures.join(", ")}.` }
+    : { id, status: "pass", message: passed };
+
+async function sources(directory, prefix = "src/") {
+  const entries = await readdir(join(directory, prefix), {
+    withFileTypes: true,
+  }).catch(() => []);
+  const found = [];
+  for (const entry of entries) {
+    const name = prefix + entry.name;
+    if (entry.isDirectory()) {
+      if (name !== "src/generated")
+        found.push(...(await sources(directory, name + "/")));
+    } else if (sourceFile.test(name))
+      found.push([name, await readFile(join(directory, name), "utf8")]);
+  }
+  return found;
+}
+
+function uses(value) {
+  if (Array.isArray(value)) return value.flatMap(uses);
+  if (value === null || typeof value !== "object") return [];
+  return Object.entries(value).flatMap(([key, item]) =>
+    key === "uses" && Array.isArray(item) ? item : uses(item),
+  );
+}
+
+function capabilities(directory) {
+  for (const base of [join(directory, "package.json"), import.meta.url]) {
+    try {
+      return createRequire(base)("@apet97/clockify115-sdk/capabilities");
+    } catch (error) {
+      if (error.code !== "MODULE_NOT_FOUND") throw error;
+    }
+  }
+}
+
+function plan(directory, manifest, spec) {
+  const sdk = capabilities(directory);
+  if (!sdk)
+    return {
+      id: "plan",
+      status: "skip",
+      message: "Run npm install to check plan requirements.",
+    };
+  const gaps = [];
+  for (const operation of new Set(uses(spec))) {
+    const capability = sdk.canPerform(operation, {
+      plan: manifest.minimalSubscriptionPlan,
+      tokenType: "addonToken",
+    });
+    if (capability.reason === "plan_feature_unavailable")
+      gaps.push(`${operation} needs ${capability.requiredPlan}`);
+  }
+  return result(
+    "plan",
+    gaps,
+    `Every operation is available on the ${manifest.minimalSubscriptionPlan} plan.`,
+    "Raise minimalSubscriptionPlan in addon.spec.json or remove the operation:",
+  );
+}
+
+function deployment(target, files, schedules) {
+  const { wrangler = "", ignore = "" } = files;
+  const config = [];
+  if (target.store === "d1") {
+    if (wrangler.includes(placeholderDatabase))
+      config.push("replace the D1 database ID in wrangler.toml");
+    if (schedules.length && !/^crons\s*=/m.test(wrangler))
+      config.push("add the cron trigger to wrangler.toml");
+    if (/^ADDON_KEY\s*=/m.test(wrangler))
+      config.push("store ADDON_KEY with wrangler secret put");
+  }
+  for (const name of [".env", ".dev.vars"])
+    if (!ignore.split("\n").some((line) => line.startsWith(name)))
+      config.push(`ignore ${name} files in .gitignore`);
+  return [
+    target.store === "memory"
+      ? {
+          id: "storage",
+          status: "fail",
+          message:
+            "Memory storage loses installations on restart. Choose sqlite, postgres or d1 in addon.spec.json.",
+        }
+      : {
+          id: "storage",
+          status: "pass",
+          message: `Installations persist in ${target.store}.`,
+        },
+    result(
+      "deployment",
+      config,
+      "The deployment files keep secrets out of the repository.",
+      "Before deployment,",
+    ),
+  ];
+}
+
+function listing(manifest) {
+  const missing = ["description", "iconPath"].filter(
+    (field) => !manifest[field],
+  );
+  return result(
+    "listing",
+    missing,
+    "The manifest has a description and an icon.",
+    "Add to addon.spec.json:",
+    "warn",
+  );
+}
+
+function run(command, args, cwd, timeout) {
+  return new Promise((done) => {
+    const child = spawn(command, args, {
+      cwd,
+      timeout,
+      env: { ...process.env, NO_COLOR: "1" },
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    let stdout = "";
+    let stderr = "";
+    child.stdout.on("data", (chunk) => (stdout += chunk));
+    child.stderr.on("data", (chunk) => (stderr += chunk));
+    child.on("error", (error) =>
+      done({ code: null, stdout, stderr: error.message }),
+    );
+    child.on("close", (code) => done({ code, stdout, stderr }));
+  });
+}
+
+async function runtime(directory) {
+  const scratch = await mkdtemp(join(tmpdir(), "clockify-ready-"));
+  const output = join(scratch, "checks.json");
+  try {
+    const probe = new URL("./probe.mjs", import.meta.url).href;
+    const { code, stderr } = await run(
+      process.execPath,
+      ["--import", "tsx", "-e", bootstrap, probe, output],
+      directory,
+      probeTimeoutMs,
+    );
+    const checks = await readFile(output, "utf8").catch(() => undefined);
+    if (checks) return JSON.parse(checks);
+    const reason =
+      stderr
+        .replace(jwt, "[token]")
+        .split("\n")
+        .map((line) => line.trim())
+        .find((line) => /^\w*Error\b/.test(line)) ?? `exit ${code}`;
+    return [
+      {
+        id: "runtime",
+        status: "fail",
+        message: `The runtime checks stopped. Run npm install, then npm run verify. ${reason}`,
+      },
+    ];
+  } finally {
+    await rm(scratch, { recursive: true, force: true });
+  }
+}
+
+function parsed(text) {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return undefined;
+  }
+}
+
+async function audit(directory) {
+  const { stdout } = await run(
+    "npm",
+    ["audit", "--omit=dev", "--json"],
+    directory,
+    auditTimeoutMs,
+  );
+  const counts = parsed(stdout)?.metadata?.vulnerabilities;
+  if (!counts)
+    return {
+      id: "dependencies",
+      status: "warn",
+      message: "npm audit did not finish. Run it again with network access.",
+    };
+  const serious = counts.high + counts.critical;
+  return serious
+    ? {
+        id: "dependencies",
+        status: "fail",
+        message: `npm audit found ${counts.critical} critical and ${counts.high} high vulnerabilities in production dependencies.`,
+      }
+    : {
+        id: "dependencies",
+        status: "pass",
+        message:
+          "No high or critical vulnerabilities in production dependencies.",
+      };
+}
+
+/** Check a spec project against the Marketplace review rules that local code can show. */
+export async function checkAddonReadiness(options = {}) {
+  const directory = resolve(options.directory ?? ".");
+  const checks = [];
+  try {
+    await checkGeneratedAddon({ directory });
+    checks.push({
+      id: "spec",
+      status: "pass",
+      message: "The spec, handlers and generated files agree.",
+    });
+  } catch (error) {
+    if (!(error instanceof AddonSpecError) || !projectFailures.has(error.code))
+      throw error;
+    checks.push({ id: "spec", status: "fail", message: error.message });
+  }
+  const read = (name) =>
+    readFile(join(directory, name), "utf8").catch(() => "");
+  const [spec, manifest, pkg, wrangler, ignore] = await Promise.all(
+    [
+      "addon.spec.json",
+      "manifest.json",
+      "package.json",
+      "wrangler.toml",
+      ".gitignore",
+    ].map(read),
+  );
+  const parsed = JSON.parse(spec);
+  const schedules = Object.keys(parsed.jobs ?? {}).filter(
+    (id) => parsed.jobs[id].every,
+  );
+  const files = await sources(directory);
+  for (const { id, status, pattern, passed, failed } of rules) {
+    const found = files.flatMap(([name, text]) =>
+      text
+        .split("\n")
+        .flatMap((line, index) =>
+          pattern.test(line) ? [`${name}:${index + 1}`] : [],
+        ),
+    );
+    checks.push(result(id, found, passed, failed, status));
+  }
+  const target = JSON.parse(pkg).clockifyAddon;
+  checks.push(
+    plan(directory, JSON.parse(manifest), parsed),
+    ...deployment(target, { wrangler, ignore }, schedules),
+    listing(JSON.parse(manifest)),
+  );
+  if (checks[0].status === "pass") checks.push(...(await runtime(directory)));
+  if (options.audit !== false) checks.push(await audit(directory));
+  return {
+    directory,
+    ready: checks.every((check) => check.status !== "fail"),
+    checks,
+  };
+}
