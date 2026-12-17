@@ -15,7 +15,7 @@ import {
   STANDARD_JOB_STATES,
 } from "../src/jobs";
 import { jobLeases } from "../src/jobs/leases";
-import { migrate, sql, type SqlDatabase } from "../src/stores/sql";
+import { migrate, sql, type SqlDatabase, type SqlStatement } from "../src/stores/sql";
 
 export function barrier() {
   let resolve!: () => void;
@@ -1299,14 +1299,23 @@ export function jobDatabaseTests(connect: () => Connections | Promise<Connection
   });
 
   it("drains with renewal, fences new writes and interrupts blocked work at the deadline", async () => {
-    const run = vi.fn(db.run);
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"] });
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
+    const renewed = barrier();
+    const run = vi.fn(async (query: SqlStatement) => {
+      const rows = await db.run(query);
+      if (query.sql.startsWith("UPDATE clockify_job_leases SET expires_at")) renewed.resolve();
+      return rows;
+    });
     const runner = createJobRunner(
       { ...db, run },
       {
         now,
         autoRenew: true,
         leaseMs: 100,
-        renewIntervalMs: 10,
+        renewIntervalMs: 20,
         shutdownWaitMs: 50,
         maxConcurrentJobs: 1,
       },
@@ -1325,10 +1334,15 @@ export function jobDatabaseTests(connect: () => Connections | Promise<Connection
     run.mockClear();
     await expect(started.ctx.fence()).rejects.toMatchObject({ reason: "shutting-down" });
     expect(run).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(20);
+    expect(run).toHaveBeenCalled();
+    await renewed.promise;
+    const [lease] = await db.run(sql("SELECT confirmed_until FROM clockify_job_leases"));
+    expect(Number(lease.confirmed_until)).toBe(time + 100);
+    await vi.advanceTimersByTimeAsync(12);
+    expect(runner.lifecycle).toBe("draining");
+    await vi.advanceTimersByTimeAsync(1);
     await draining;
-    expect(
-      run.mock.calls.some(([query]) => query.sql.startsWith("UPDATE clockify_job_leases")),
-    ).toBe(true);
     expect(runner.lifecycle).toBe("stopped");
     expect(await started.completion).toMatchObject({
       status: "interrupted",
