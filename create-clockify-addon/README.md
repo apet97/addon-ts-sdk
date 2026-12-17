@@ -151,7 +151,8 @@ that it succeeds.
 
 Set `icon` to an SVG file in the project. The add-on serves it at `iconPath`,
 by default `/icon.svg`. Each component without its own `iconPath` uses the
-add-on icon. Serve other `iconPath` values from your host.
+add-on icon. Serve other `iconPath` values from your host. If the project does
+not have the file yet, the generator copies it from beside the spec.
 
 ### Choose a runtime and store
 

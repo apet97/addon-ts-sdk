@@ -1259,6 +1259,27 @@ describe("spec project ownership", () => {
       );
   });
 
+  it("generates a project from a spec with an icon on the first try", async () => {
+    const { at } = await fixture();
+    const svg = '<svg xmlns="http://www.w3.org/2000/svg"/>';
+    const spec = JSON.stringify({ ...project, icon: "icon.svg" });
+    await writeFile(at("addon.spec.json"), spec);
+    await writeFile(at("icon.svg"), svg);
+    await mkdir(at("filled"));
+    await writeFile(at("filled/icon.svg"), svg);
+    await mkdir(at("inside"));
+    await writeFile(at("inside/addon.spec.json"), spec);
+    await writeFile(at("inside/icon.svg"), svg);
+    const beside = await runCreator([at("beside"), "--spec", at("addon.spec.json")]);
+    expect(beside.exitCode, beside.stderr).toBe(0);
+    await generateFromSpec({ directory: at("filled"), spec: at("addon.spec.json") });
+    await generateFromSpec({ spec: at("inside/addon.spec.json") });
+    for (const directory of [at("beside"), at("filled"), at("inside")]) {
+      expect(await readFile(join(directory, "icon.svg"), "utf8")).toBe(svg);
+      await checkGeneratedAddon({ directory });
+    }
+  });
+
   it("styles every generated page and shows a readable result for each action reply", async () => {
     const { directory, at } = await fixture();
     await generateFromSpec({ directory, spec: project });

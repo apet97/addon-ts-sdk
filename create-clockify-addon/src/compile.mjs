@@ -1,6 +1,6 @@
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, statSync } from "node:fs";
 import { createRequire } from "node:module";
-import { resolve, sep } from "node:path";
+import { relative, resolve, sep } from "node:path";
 import { refuse, validateSpec } from "./schema.mjs";
 
 const sdk = "@apet97/clockify-addon-sdk";
@@ -326,23 +326,32 @@ function declarations(spec, directory) {
   return { bindings, slots };
 }
 
-function readIcon(directory, file) {
-  const root = resolve(directory);
-  const path = resolve(root, file);
-  if (!path.startsWith(root + sep))
-    refuse("E_SPEC_SCHEMA", "icon", "Keep the icon file inside the project.");
-  let body;
-  try {
-    body = readFileSync(path, "utf8");
-  } catch {
-    refuse("E_SPEC_SCHEMA", "icon", `Add ${file} to the project.`);
-  }
+function readIcon(directory, file, source = directory) {
+  const [path, beside] = [directory, source].map((base) => {
+    const root = resolve(base);
+    const candidate = resolve(root, file);
+    if (!candidate.startsWith(root + sep))
+      refuse("E_SPEC_SCHEMA", "icon", "Keep the icon file inside the project.");
+    return candidate;
+  });
+  const found = [path, beside].find((candidate) =>
+    statSync(candidate, { throwIfNoEntry: false })?.isFile(),
+  );
+  if (!found) refuse("E_SPEC_SCHEMA", "icon", `Add ${file} to the project.`);
+  const body = readFileSync(found, "utf8");
   if (!/<svg[\s>]/.test(body))
     refuse("E_SPEC_SCHEMA", "icon", `Use an SVG image in ${file}.`);
-  return body;
+  return {
+    file: relative(resolve(directory), path).split(sep).join("/"),
+    body,
+  };
 }
 
-export function compileSpec(input, { directory = ".", operations } = {}) {
+/** source is the folder of the spec file. A first generation copies the icon from there. */
+export function compileSpec(
+  input,
+  { directory = ".", operations, source } = {},
+) {
   let spec;
   try {
     spec = JSON.parse(JSON.stringify(input));
@@ -364,7 +373,7 @@ export function compileSpec(input, { directory = ".", operations } = {}) {
   const iconPath = spec.iconPath ?? (spec.icon && iconAsset);
   const icon = spec.icon && {
     path: iconPath,
-    body: readIcon(directory, spec.icon),
+    ...readIcon(directory, spec.icon, source),
   };
   if (!targets[runtime].includes(store))
     refuse(

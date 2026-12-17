@@ -39,6 +39,7 @@ async function load({ spec, directory, operations }) {
   const plan = compileSpec(file ? await readJson(file) : spec, {
     directory: target,
     operations,
+    source: file && dirname(file),
   });
   const result = {
     directory: target,

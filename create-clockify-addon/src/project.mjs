@@ -251,6 +251,7 @@ crons = ["*/5 * * * *"]
       ${worker ? "export default" : "await"} ${start}(addon${memory ? "" : `, {codec:tokenCodec(${d1 ? 'Reflect.get(env,"ADDON_KEY")' : "process.env.ADDON_KEY"})}`});`,
     ...(!memory && { "src/generated/codec.ts": header + codec }),
     "tests/addon.e2e.test.ts": e2e(spec),
+    ...(plan.icon && { [plan.icon.file]: plan.icon.body }),
     ...sources(plan),
   };
 }
