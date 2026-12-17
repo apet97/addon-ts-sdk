@@ -210,6 +210,21 @@ describe("signed links", () => {
     expect((await open(renewed)).status).toBe(200);
   });
 
+  it("reads the clock at each check, so fake timers expire a link without a now option", async () => {
+    const { addon } = reviewAddon();
+    const { app, ids, credential, open } = await installed(addon);
+    vi.useFakeTimers({ toFake: ["Date"], now: Date.now() });
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
+    const token = credential(
+      await app.links(ids).url("review", { subject: "request-1", expiresIn: 60 }),
+    );
+    expect((await open(token)).status).toBe(200);
+    vi.setSystemTime(Date.now() + 60_000);
+    expect((await open(token)).status).toBe(401);
+  });
+
   it("accepts a validated same-origin submission and refuses others", async () => {
     const { addon, decisions } = reviewAddon();
     const { app, ids, credential, post } = await installed(addon);

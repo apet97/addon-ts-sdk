@@ -107,7 +107,7 @@ export function services(
     plan.links,
     env.codec,
     stores.db !== undefined,
-    env.now ?? Date.now,
+    env.now ?? (() => Date.now()),
   );
 
   function verifyOrigins(claims: ClockifyAddonClaims, request: AddonRequest) {
