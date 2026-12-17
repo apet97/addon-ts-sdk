@@ -62,17 +62,21 @@ export function assertManifestJson(value: unknown, ancestors = new Set<object>()
 }
 
 export function requireParentOrigin(value: unknown): string {
-  if (
-    typeof value !== "string" ||
-    !value.trim() ||
-    value.includes("*") ||
-    !URL.canParse(value) ||
-    parseVerifiedHttpUrl(value).origin !== value
-  )
-    throw new AddonDefinitionError(
-      "Set parentOrigin or CLOCKIFY_PARENT_ORIGIN to an exact Clockify parent origin.",
-    );
-  return value;
+  let origin: string | undefined;
+  let reason = "";
+  if (typeof value === "string" && !value.includes("*") && URL.canParse(value)) {
+    try {
+      origin = parseVerifiedHttpUrl(value).origin;
+    } catch (error) {
+      if (error instanceof Error) reason = " " + error.message;
+    }
+  }
+  if (typeof origin === "string" && origin === value) return origin;
+  throw new AddonDefinitionError(
+    "Set parentOrigin or CLOCKIFY_PARENT_ORIGIN to an exact Clockify parent origin such as https://app.clockify.me." +
+      reason +
+      (origin ? ` Did you mean ${origin}?` : ""),
+  );
 }
 
 export function slug(name: string): string {
