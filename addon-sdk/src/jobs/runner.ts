@@ -1,7 +1,7 @@
 import { jobLifecycle, renewLease, type JobLifecycle } from "./lifecycle";
 import { rowProcessor, type ProcessedRow } from "./ledger";
 import type { ProcessRow } from "./outcomes";
-import { loadSubject, pendingRepair } from "./repair";
+import { loadSubject, pendingRepair, repairOpenSlots } from "./repair";
 import { jobFence, JobFenceError, type JobFence, type JobFenceReason } from "./fence";
 import { firstRow, sql, type SqlDatabase } from "../stores/sql";
 import {
@@ -278,6 +278,8 @@ export function runnerWithLifecycle<T extends JobStateTableSpec>(
           leaseMs,
         };
         run = await beginRun(store, fresh, kind, owner);
+        if (!run && (await repairOpenSlots(store, create.workspaceId, create.addonId)))
+          run = await beginRun(store, fresh, kind, owner);
         if (!run) {
           if (!local.accepting()) return stopping;
           const conflict = await creationFailure(db, subjectId, create.workspaceId, create.addonId);
@@ -311,7 +313,14 @@ export function runnerWithLifecycle<T extends JobStateTableSpec>(
           return !local.accepting() ? stopping : await refusedStart(subject, owner, "acquire");
         leased = subject;
         if (!local.accepting()) return stopping;
-        run = await beginRun(store, subject, kind, owner);
+        run = await beginRun(store, subject, kind, owner).catch(async (error: unknown) => {
+          if (
+            !isOpenConflict(error) ||
+            !(await repairOpenSlots(store, subject.workspaceId, subject.addonId))
+          )
+            throw error;
+          return beginRun(store, subject, kind, owner);
+        });
         if (!run)
           return !local.accepting() ? stopping : await refusedStart(subject, owner, "begin");
       }

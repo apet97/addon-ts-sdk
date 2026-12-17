@@ -119,6 +119,25 @@ export async function loadSubject<T extends JobStateTableSpec>(
   return current;
 }
 
+/** Repair the stale runs that hold open slots of one installation. True when a run was repaired. */
+export async function repairOpenSlots<T extends JobStateTableSpec>(
+  store: RepairStore<T>,
+  workspaceId: string,
+  addonId: string,
+): Promise<boolean> {
+  const rows = await store.db.run(
+    sql(
+      `SELECT ${candidate} FROM clockify_job_subjects s
+     JOIN clockify_job_receipts r ON ${stale} AND r.owner = s.running_owner
+     WHERE s.workspace_id = ? AND s.addon_id = ? AND s.open_key IS NOT NULL LIMIT ?`,
+      [store.now(), workspaceId, addonId, REPAIR_PAGE_SIZE],
+    ),
+  );
+  let repaired = false;
+  for (const row of rows) if (await repair(store, row)) repaired = true;
+  return repaired;
+}
+
 export async function repairInterrupted<T extends JobStateTableSpec>(store: RepairStore<T>) {
   const [count] = await store.db.run(
     sql("SELECT count(*) AS total FROM clockify_job_receipts WHERE status = 'running'"),

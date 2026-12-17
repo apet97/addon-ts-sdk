@@ -841,6 +841,58 @@ describe.each([
     expect(await runner.store.getRow("task", "6")).toBeUndefined();
   });
 
+  it.each(["start", "creation", "move"] as const)(
+    "repairs a crashed run that holds the open slot before a %s",
+    async (step) => {
+      const states = defineJobStates({
+        ...STANDARD_JOB_STATES,
+        oneOpenPerWorkspace: true,
+        moves: { ...STANDARD_JOB_STATES.moves, succeeded: ["running", "idle"] },
+      });
+      const options = { states, now, autoRenew: false, leaseMs: 10 };
+      const crashed = createJobRunner(db, options);
+      const peer = createJobRunner(other, options);
+      const create = { workspaceId: "ws", addonId: "addon" };
+      const finished = await peer.start({ subjectId: "done", kind: "run", create, run: () => 1 });
+      if (finished.status !== "started") throw new Error(finished.reason);
+      await finished.completion;
+      const done = await peer.store.getSubject("done");
+      if (!done) throw new Error("The first run did not finish.");
+      const stuck = await crashed.start({
+        subjectId: "stuck",
+        kind: "run",
+        create,
+        run: () => new Promise<never>(() => undefined),
+      });
+      if (stuck.status !== "started") throw new Error(stuck.reason);
+      const attempt = {
+        start: async () => {
+          const result = await peer.start({ subjectId: "next", kind: "run", create, run: () => 2 });
+          return result.status === "started" ? (await result.completion).status : result.reason;
+        },
+        creation: async () => {
+          const result = await peer.store.createSubject({ ...input, id: "next" });
+          return result.ok ? result.subject.state : result.reason;
+        },
+        move: async () => {
+          const result = await peer.store.moveSubject({
+            subjectId: "done",
+            from: "succeeded",
+            to: "idle",
+            expectedRevision: done.revision,
+          });
+          return result.ok ? result.subject.state : result.reason;
+        },
+      }[step];
+      expect(await attempt()).toBe("open-subject-exists");
+      time += 10;
+      expect(await attempt()).toBe(step === "start" ? "succeeded" : "idle");
+      expect(await peer.store.getReceipt(stuck.receiptId)).toMatchObject({
+        status: "interrupted",
+      });
+    },
+  );
+
   it("creates only one open subject and reads the same data from a second connection", async () => {
     const states = defineJobStates({ ...STANDARD_JOB_STATES, oneOpenPerWorkspace: true });
     const first = createJobStore(db, { states, now });

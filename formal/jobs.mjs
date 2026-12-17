@@ -619,6 +619,7 @@ export async function run(r) {
         fences,
         repairs,
         orphans,
+        openSlots,
         ledger,
         rowBounds,
         draining,
@@ -1159,6 +1160,81 @@ async function orphans(r, { dialect, first, second, clock }) {
       false,
     );
   }
+}
+
+async function openSlots(r, { dialect, first, second, clock }) {
+  const states = defineJobStates({
+    ...STANDARD_JOB_STATES,
+    oneOpenPerWorkspace: true,
+    moves: { ...STANDARD_JOB_STATES.moves, succeeded: ["running", "idle"] },
+  });
+  const settings = { ...options(clock), states, leaseMs: 2 };
+  const crashed = createJobStore(first.db, settings);
+  const peer = createJobRunner(second.db, settings);
+  const finish = async (subjectId) => {
+    const started = await peer.start({
+      subjectId,
+      kind: "run",
+      create: ids,
+      run: () => 1,
+    });
+    return started.status === "started"
+      ? (await started.completion).status
+      : started.reason;
+  };
+  const attempts = {
+    start: () => finish("slot-next"),
+    creation: async () => {
+      const made = await peer.store.createSubject({
+        ...ids,
+        id: "slot-next",
+        kind: "run",
+      });
+      return made.ok ? made.subject.state : made.reason;
+    },
+    move: async (done) => {
+      const moved = await peer.store.moveSubject({
+        subjectId: "slot-done",
+        from: "succeeded",
+        to: "idle",
+        expectedRevision: done.revision,
+      });
+      return moved.ok ? moved.subject.state : moved.reason;
+    },
+  };
+  for (const [entry, attempt] of Object.entries(attempts)) {
+    for (let elapsed = 0; elapsed <= settings.leaseMs + 1; elapsed++) {
+      if (entry === "move") await finish("slot-done");
+      const done = await peer.store.getSubject("slot-done");
+      const { receiptId } = await running(crashed, "slot-stuck");
+      clock.time += elapsed;
+      const expired = elapsed >= settings.leaseMs;
+      r.equal(
+        "a crashed run holds an open slot only while its lease is confirmed",
+        [dialect, entry, elapsed],
+        [await attempt(done), (await readReceipt(first.db, receiptId)).status],
+        [
+          expired
+            ? entry === "start"
+              ? "succeeded"
+              : "idle"
+            : "open-subject-exists",
+          expired ? "interrupted" : "running",
+        ],
+      );
+      r.count("open slot schedules");
+      await second.db.atomic(
+        ["clockify_job_leases", "clockify_job_receipts"]
+          .map((table) =>
+            sql(`DELETE FROM ${table} WHERE subject_id LIKE 'slot-%'`),
+          )
+          .concat(
+            sql("DELETE FROM clockify_job_subjects WHERE id LIKE 'slot-%'"),
+          ),
+      );
+    }
+  }
+  await peer.shutdown();
 }
 
 async function rowBounds(r, { dialect, first, second, clock }) {

@@ -1,5 +1,5 @@
 import { readRow, type JobRow } from "./ledger";
-import { loadSubject, repairInterrupted } from "./repair";
+import { loadSubject, repairInterrupted, repairOpenSlots } from "./repair";
 import { readReceipt, type JobReceipt } from "./receipts";
 import { jobLeases, type JobLeases } from "./leases";
 import { bounded, DEFAULT_JOB_LEASE_MS, INTERRUPTED_JOB_MESSAGE } from "./options";
@@ -8,6 +8,7 @@ import { defineJobStates, STANDARD_JOB_STATES, type JobStateTableSpec } from "./
 import { moveSubject, type JobMove } from "./moves";
 import {
   createSubject,
+  readSubject,
   type NewSubject,
   type JobSubject,
   type Storage,
@@ -48,6 +49,17 @@ export function createJobStore<const T extends JobStateTableSpec = typeof STANDA
     interruptedJobMessage: options.interruptedJobMessage ?? INTERRUPTED_JOB_MESSAGE,
     ...jobLeases(db, now, bounded(options.leaseMs ?? DEFAULT_JOB_LEASE_MS, "leaseMs")),
   };
+  async function reopened(
+    identity: () => Promise<{ workspaceId: string; addonId: string } | undefined>,
+    attempt: () => Promise<SubjectResult<T>>,
+  ): Promise<SubjectResult<T>> {
+    const result = await attempt();
+    if (result.ok || result.reason !== "open-subject-exists") return result;
+    const owner = await identity();
+    return owner && (await repairOpenSlots(storage, owner.workspaceId, owner.addonId))
+      ? attempt()
+      : result;
+  }
   return Object.freeze<JobStore<T>>({
     ...storage,
     getRow: (id: string, rowKey: string) => readRow(db, id, rowKey),
@@ -58,8 +70,16 @@ export function createJobStore<const T extends JobStateTableSpec = typeof STANDA
       if (subject?.status === "running" && subject.runningOwner === receipt.owner) return receipt;
       return readReceipt(db, id);
     },
-    createSubject: (input: NewSubject<T>) => createSubject(storage, input),
-    moveSubject: (move: JobMove<T>) => moveSubject(storage, move),
+    createSubject: (input: NewSubject<T>) =>
+      reopened(
+        async () => input,
+        () => createSubject(storage, input),
+      ),
+    moveSubject: (move: JobMove<T>) =>
+      reopened(
+        () => readSubject(storage, move.subjectId),
+        () => moveSubject(storage, move),
+      ),
     getSubject: (subjectId: string) => loadSubject(storage, subjectId),
     repairInterrupted: () => repairInterrupted(storage),
   });
