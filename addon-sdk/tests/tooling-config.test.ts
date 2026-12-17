@@ -15,6 +15,12 @@ describe("tooling configuration", () => {
     expect(rootPackageJson.scripts["test:coverage"]).toBe(
       "npm run test:coverage -w @apet97/clockify-addon-sdk",
     );
+    const ciVerifySteps = rootPackageJson.scripts["ci:verify"].split(" && ");
+    expect(ciVerifySteps).toContain("npm run test:coverage");
+    expect(
+      ciVerifySteps.slice(0, ciVerifySteps.indexOf("npm run test:coverage")),
+      "Build the SDK before coverage. Without dist the creator loads the SDK source a second time through tsx, and V8 coverage mis-maps both copies.",
+    ).toContain("npm run build");
     expect(packageJson.devDependencies["@vitest/coverage-v8"]).toMatch(/^\^4\./);
     expect(config).toContain('provider: "v8"');
     expect(config).toContain('reporter: ["text", "json-summary"]');
