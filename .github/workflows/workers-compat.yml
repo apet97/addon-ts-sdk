@@ -9,32 +9,61 @@ on:
 permissions:
   contents: read
 
+env:
+  CLOCKIFY_TS_SDK_REF: 7cc1c872fee1207132a55833f29a2d6dc750ae17
+
 jobs:
   workerd:
     runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: addon-ts-sdk
     steps:
       - uses: actions/checkout@v7
+        with:
+          path: addon-ts-sdk
+
+      - name: Checkout clockify-ts-sdk
+        uses: actions/checkout@v7
+        with:
+          repository: apet97/clockify-ts-sdk
+          ref: ${{ env.CLOCKIFY_TS_SDK_REF }}
+          path: clockify-ts-sdk
+          persist-credentials: false
+
       - uses: actions/setup-node@v6
         with:
-          node-version: 22.13.0
+          node-version: 24.x
           cache: npm
           cache-dependency-path: |
-            package-lock.json
-            workers-compat/package-lock.json
+            addon-ts-sdk/package-lock.json
+            addon-ts-sdk/workers-compat/package-lock.json
+            clockify-ts-sdk/package-lock.json
+
+      - name: Build the Clockify SDK
+        working-directory: clockify-ts-sdk
+        run: |
+          npm ci
+          make sdk-wrapper-build
+
       - name: Build SDK
         run: |
           npm ci
+          ln -sfn ../../../clockify-ts-sdk/wrapper node_modules/@apet97/clockify115-sdk
           npm run build
+
       - name: Run workerd tests
-        working-directory: workers-compat
+        working-directory: addon-ts-sdk/workers-compat
         run: |
           npm ci
           npm test
+
       - name: Verify Worker bundling
-        working-directory: workers-compat
+        working-directory: addon-ts-sdk/workers-compat
         run: npm run bundle
+
       - name: Audit Workers dependencies
-        working-directory: workers-compat
+        working-directory: addon-ts-sdk/workers-compat
         run: |
           npm audit --omit=dev --json
           npm audit --json
