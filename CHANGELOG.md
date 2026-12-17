@@ -13,6 +13,18 @@ All notable changes to this SDK are recorded here.
   `multiline: true` shows a text area in `form()`.
 - Generated pages serve `pageScript()` and `pageStyle` as `/assets/actions.js` and
   `/assets/page.css`. Run `--regenerate` to update `src/generated/pages.ts`.
+- Spec projects get the `build-clockify-addon` skill for Claude Code in `.claude/skills` and for
+  Codex in `.agents/skills`. Its task recipes are in `create-clockify-addon/skill/references`. Run
+  `--regenerate` to add it, then delete `.claude/skills/verify-addon`, which the creator no longer
+  writes.
+- Each field of `addon.spec.schema.json` has a description for editor completion.
+
+### Fixed
+
+- `--regenerate` does not add back a generated dependency or script that you removed.
+  `clockifyAddon.generated` in `package.json` records the keys that the last generation wrote.
+- The first generation from a spec with `icon` copies the icon from beside the spec.
+- The spec quick start in the creator README installs both peers with `npx -p`.
 
 ## 1.4.0 - 2026-11-30
 
