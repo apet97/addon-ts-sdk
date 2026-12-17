@@ -39,6 +39,12 @@ export type JobSubject<T extends JobStateTableSpec = JobStateTableSpec> = {
   { readonly status: "unowned" } | { readonly status: "running"; readonly runningOwner: string }
 );
 
+/** A subject that a replacement runner is recovering from an interrupted run. Its fields are the last committed ones. Read it again after the recovery. */
+export type RepairingJobSubject<T extends JobStateTableSpec = JobStateTableSpec> = Omit<
+  JobSubject<T>,
+  "status"
+> & { readonly status: "repairing" };
+
 export type SubjectResult<T extends JobStateTableSpec> =
   | { readonly ok: true; readonly subject: JobSubject<T> }
   | {

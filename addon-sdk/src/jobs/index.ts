@@ -8,7 +8,7 @@ export { CLOCKIFY_JOBS_NAMESPACE } from "../stores/sql";
 export { CLOCKIFY_JOB_MIGRATIONS, migrateJobs } from "./schema";
 export { createJobStore, type JobStore, type JobStoreOptions } from "./store";
 export type { JobMove } from "./moves";
-export type { JobSubject, NewSubject, SubjectResult } from "./subjects";
+export type { JobSubject, NewSubject, RepairingJobSubject, SubjectResult } from "./subjects";
 export {
   DEFAULT_JOB_LEASE_MS,
   DEFAULT_JOB_RENEW_INTERVAL_MS,

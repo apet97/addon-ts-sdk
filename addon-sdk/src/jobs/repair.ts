@@ -3,7 +3,13 @@ import { firstRow, sqlInt, sql, sqlText, type SqlRow } from "../stores/sql";
 import type { JobLeases } from "./leases";
 import { finishRun, interruption } from "./receipts";
 import type { JobStateTableSpec, Kind } from "./states";
-import { readSubject, subjectFrom, type Storage } from "./subjects";
+import {
+  readSubject,
+  subjectFrom,
+  type JobSubject,
+  type RepairingJobSubject,
+  type Storage,
+} from "./subjects";
 
 /** A replacement holds the lease while the prior run is still recorded. Retry the read. */
 export class JobRepairPendingError extends Error {
@@ -15,11 +21,6 @@ export class JobRepairPendingError extends Error {
   constructor() {
     super("Job recovery is in progress. Retry the read.");
   }
-}
-
-export function pendingRepair(error: unknown) {
-  if (error instanceof JobRepairPendingError) return "already-running" as const;
-  throw error;
 }
 
 type RepairStore<T extends JobStateTableSpec> = Storage<T> & JobLeases;
@@ -91,6 +92,17 @@ export async function loadSubject<T extends JobStateTableSpec>(
   generation?: string,
   receiptId?: string,
 ) {
+  const subject = await recoverSubject(store, id, generation, receiptId);
+  if (subject?.status === "repairing") throw new JobRepairPendingError();
+  return subject;
+}
+
+export async function recoverSubject<T extends JobStateTableSpec>(
+  store: RepairStore<T>,
+  id: string,
+  generation?: string,
+  receiptId?: string,
+): Promise<JobSubject<T> | RepairingJobSubject<T> | undefined> {
   const row = await firstRow(
     store.db,
     sql(
@@ -114,8 +126,10 @@ export async function loadSubject<T extends JobStateTableSpec>(
     current?.status === "running" &&
     current.runningOwner === row.receipt_owner &&
     (await store.leaseHolder(current)) !== current.runningOwner
-  )
-    throw new JobRepairPendingError();
+  ) {
+    const { runningOwner: _owner, ...committed } = current;
+    return { ...committed, status: "repairing" };
+  }
   return current;
 }
 

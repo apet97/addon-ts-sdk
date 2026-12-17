@@ -38,13 +38,7 @@ import {
   type SettingsValues,
 } from "../src/define";
 import { MAX_RECONCILE_PASSES, reconcile } from "../src/define/webhooks";
-import {
-  createJobStore,
-  defineJobStates,
-  JobRepairPendingError,
-  job as preset,
-  STANDARD_JOB_STATES,
-} from "../src/jobs";
+import { createJobStore, defineJobStates, job as preset, STANDARD_JOB_STATES } from "../src/jobs";
 import { CLOCKIFY_JOB_MIGRATIONS } from "../src/jobs/schema";
 import { CLOCKIFY_JOBS_NAMESPACE, migrate } from "../src/stores/sql";
 import {
@@ -2640,7 +2634,9 @@ describe("durable jobs", () => {
       }
       time += 10;
       expect(await peer.leaseAcquire(key, "replacement")).toEqual({ ok: true });
-      await expect(jobs.status(subjectId)).rejects.toBeInstanceOf(JobRepairPendingError);
+      const repairing = await jobs.status(subjectId);
+      expect(repairing).toMatchObject({ id: subjectId, state: "running", status: "repairing" });
+      expect(repairing).not.toHaveProperty("runningOwner");
       expect(await jobs.start("sync", { subjectId })).toEqual({
         status: "refused",
         reason: "already-running",

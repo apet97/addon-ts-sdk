@@ -10,10 +10,11 @@ import {
   type JobStart,
   type JobStateTableSpec,
   type JobSubject,
+  type RepairingJobSubject,
 } from "../jobs";
 import type { JobLimits, WrappedJobFields } from "../jobs/preset";
 import { runnerLifecycle, runnerWithLifecycle } from "../jobs/runner";
-import { loadSubject, pendingRepair } from "../jobs/repair";
+import { loadSubject, recoverSubject } from "../jobs/repair";
 import { isOpenConflict, openKey } from "../jobs/subjects";
 import { reportAddonError, type AddonErrorReporter } from "../shared/addon";
 import { firstRow, sql, sqlInt, sqlOptionalText, sqlText, type SqlDatabase } from "../stores/sql";
@@ -84,7 +85,7 @@ export interface AddonJobs {
     name: string,
     options?: StartOptions,
   ): Promise<JobStart<unknown> & { readonly subjectId: string }>;
-  status(subjectId: string): Promise<JobSubject | undefined>;
+  status(subjectId: string): Promise<JobSubject | RepairingJobSubject | undefined>;
 }
 
 type Identity = { readonly workspaceId: string; readonly addonId: string };
@@ -236,7 +237,7 @@ export async function startRunners(
       const found = byKind.get(sqlText(row.kind, "kind"));
       if (!found) return null;
       const store = runners.get(found.machine.table)!.store;
-      const subject = await loadSubject(store, id, sqlText(row.generation, "generation"));
+      const subject = await recoverSubject(store, id, sqlText(row.generation, "generation"));
       if (!subject) return null;
       const active = byKind.get(subject.kind);
       if (active?.machine !== found.machine) return null;
@@ -262,12 +263,10 @@ export async function startRunners(
         if (runner.lifecycle !== "accepting")
           return { status: "refused", subjectId, reason: "shutting-down" };
         const existing =
-          input.subjectId === undefined
-            ? undefined
-            : await local.trackLookup(lookup(subjectId)).catch(pendingRepair);
+          input.subjectId === undefined ? undefined : await local.trackLookup(lookup(subjectId));
         if (!local.accepting()) return { status: "refused", subjectId, reason: "shutting-down" };
-        if (existing === "already-running")
-          return { status: "refused", subjectId, reason: existing };
+        if (existing?.subject.status === "repairing")
+          return { status: "refused", subjectId, reason: "already-running" };
         if (
           existing === null ||
           (existing && existing.machine !== machine) ||

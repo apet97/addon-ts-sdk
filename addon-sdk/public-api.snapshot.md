@@ -9021,7 +9021,7 @@ export { CLOCKIFY_JOBS_NAMESPACE } from "../stores/sql.js";
 export { CLOCKIFY_JOB_MIGRATIONS, migrateJobs } from "./schema.js";
 export { createJobStore, type JobStore, type JobStoreOptions } from "./store.js";
 export type { JobMove } from "./moves.js";
-export type { JobSubject, NewSubject, SubjectResult } from "./subjects.js";
+export type { JobSubject, NewSubject, RepairingJobSubject, SubjectResult } from "./subjects.js";
 export { DEFAULT_JOB_LEASE_MS, DEFAULT_JOB_RENEW_INTERVAL_MS, DEFAULT_JOB_SHUTDOWN_WAIT_MS, DEFAULT_MAX_CONCURRENT_JOBS, DEFAULT_MAX_CONCURRENT_ROWS, DEFAULT_MAX_QUEUED_ROWS, MAX_CONCURRENT_ROWS, INTERRUPTED_JOB_MESSAGE, } from "./options.js";
 export type { JobLeases, SubjectRef } from "./leases.js";
 export type { JobReceipt } from "./receipts.js";
@@ -9229,6 +9229,10 @@ export type JobSubject<T extends JobStateTableSpec = JobStateTableSpec> = {
     readonly status: "running";
     readonly runningOwner: string;
 });
+/** A subject that a replacement runner is recovering from an interrupted run. Its fields are the last committed ones. Read it again after the recovery. */
+export type RepairingJobSubject<T extends JobStateTableSpec = JobStateTableSpec> = Omit<JobSubject<T>, "status"> & {
+    readonly status: "repairing";
+};
 export type SubjectResult<T extends JobStateTableSpec> = {
     readonly ok: true;
     readonly subject: JobSubject<T>;
@@ -9556,15 +9560,15 @@ export {};
 ```ts
 import type { JobLeases } from "./leases.js";
 import type { JobStateTableSpec } from "./states.js";
-import { type Storage } from "./subjects.js";
+import { type JobSubject, type RepairingJobSubject, type Storage } from "./subjects.js";
 /** A replacement holds the lease while the prior run is still recorded. Retry the read. */
 export declare class JobRepairPendingError extends Error {
     readonly name = "JobRepairPendingError";
     constructor();
 }
-export declare function pendingRepair(error: unknown): "already-running";
 type RepairStore<T extends JobStateTableSpec> = Storage<T> & JobLeases;
-export declare function loadSubject<T extends JobStateTableSpec>(store: RepairStore<T>, id: string, generation?: string, receiptId?: string): Promise<import("./subjects.js").JobSubject<T> | undefined>;
+export declare function loadSubject<T extends JobStateTableSpec>(store: RepairStore<T>, id: string, generation?: string, receiptId?: string): Promise<JobSubject<T> | undefined>;
+export declare function recoverSubject<T extends JobStateTableSpec>(store: RepairStore<T>, id: string, generation?: string, receiptId?: string): Promise<JobSubject<T> | RepairingJobSubject<T> | undefined>;
 /** Repair the stale runs that hold open slots of one installation. True when a run was repaired. */
 export declare function repairOpenSlots<T extends JobStateTableSpec>(store: RepairStore<T>, workspaceId: string, addonId: string): Promise<boolean>;
 export declare function repairInterrupted<T extends JobStateTableSpec>(store: RepairStore<T>): Promise<number>;
@@ -10336,7 +10340,7 @@ export {};
 ### define/jobs.d.ts
 
 ```ts
-import { type JobConcurrency, type JobContext, type JobRunnerOptions, type JobStart, type JobStateTableSpec, type JobSubject } from "../jobs/index.js";
+import { type JobConcurrency, type JobContext, type JobRunnerOptions, type JobStart, type JobStateTableSpec, type JobSubject, type RepairingJobSubject } from "../jobs/index.js";
 import type { JobLimits, WrappedJobFields } from "../jobs/preset.js";
 import { type AddonErrorReporter } from "../shared/addon.js";
 import { type SqlDatabase } from "../stores/sql.js";
@@ -10387,7 +10391,7 @@ export interface AddonJobs {
     start(name: string, options?: StartOptions): Promise<JobStart<unknown> & {
         readonly subjectId: string;
     }>;
-    status(subjectId: string): Promise<JobSubject | undefined>;
+    status(subjectId: string): Promise<JobSubject | RepairingJobSubject | undefined>;
 }
 type Identity = {
     readonly workspaceId: string;

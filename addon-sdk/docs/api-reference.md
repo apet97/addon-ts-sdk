@@ -287,7 +287,8 @@ Pass the subject itself to lease methods to pin its generation. A string ID sele
 subject. Pass `expectedGeneration` and `expectedRevision` when you act on a previous read.
 Only runner admission can enter a running state. Reading a stale subject or its running receipt
 repairs it. If a replacement already holds the lease and the previous owner still appears on
-the subject, reads throw `JobRepairPendingError` from `/jobs`. Retry the read after recovery.
+the subject, reads throw `JobRepairPendingError` from `/jobs`. Retry the read after recovery. In
+`defineAddon`, `jobs.status` returns that subject with status `repairing` instead.
 Starts during this interval return `already-running`. Startup also closes orphaned receipts
 without changing a newer subject. A start, a creation or a move that needs an open slot held by
 a run whose lease expired repairs that run first, so a crash followed by a fast restart does not

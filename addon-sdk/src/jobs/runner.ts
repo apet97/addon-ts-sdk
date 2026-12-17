@@ -1,7 +1,8 @@
 import { jobLifecycle, renewLease, type JobLifecycle } from "./lifecycle";
 import { rowProcessor, type ProcessedRow } from "./ledger";
 import type { ProcessRow } from "./outcomes";
-import { loadSubject, pendingRepair, repairOpenSlots } from "./repair";
+import { recoverSubject, repairOpenSlots } from "./repair";
+import { assertNever } from "../shared/assert-never";
 import { jobFence, JobFenceError, type JobFence, type JobFenceReason } from "./fence";
 import { firstRow, sql, type SqlDatabase } from "../stores/sql";
 import {
@@ -290,17 +291,22 @@ export function runnerWithLifecycle<T extends JobStateTableSpec>(
         }
         leased = run.subject;
       } else {
-        const subject = await loadSubject(store, subjectId, expectedGeneration).catch(
-          pendingRepair,
-        );
+        const subject = await recoverSubject(store, subjectId, expectedGeneration);
         if (!local.accepting()) return stopping;
         if (!subject)
           return {
             status: "refused",
             reason: expectedGeneration === undefined ? "installation-removed" : "conflict",
           };
-        if (subject === "already-running" || subject.status === "running")
-          return { status: "refused", reason: "already-running" };
+        switch (subject.status) {
+          case "running":
+          case "repairing":
+            return { status: "refused", reason: "already-running" };
+          case "unowned":
+            break;
+          default:
+            return assertNever(subject);
+        }
         if (
           subject.revision >= Number.MAX_SAFE_INTEGER - 1 ||
           (expectedRevision !== undefined && expectedRevision !== subject.revision)
