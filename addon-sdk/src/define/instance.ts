@@ -4,6 +4,7 @@ import { createClockifyRequestIdMiddleware } from "../clockify/clockify-observab
 import { reportAddonError } from "../shared/addon";
 import { sql } from "../stores/sql";
 import { registerPages } from "./browser";
+import { registerLinks, type AddonLinks } from "./links";
 import { AddonDefinitionError, requireParentOrigin } from "./common";
 import { buildPlan, type AddonPlan } from "./compile";
 import {
@@ -29,6 +30,7 @@ export class AddonInstance extends ClockifyAddon<AddonPlan["manifest"]> {
   readonly schedules: readonly { readonly job: string; readonly every: JobPeriod }[];
   private readonly adapter: Parameters<typeof handleFetchRequest>[2];
   private readonly scheduler: (now?: number, waitUntil?: WaitUntil) => Promise<ScheduleOutcome[]>;
+  private readonly linksFor: (workspaceId: string, addonId: string) => AddonLinks;
 
   constructor(runtime: Services, jobs: JobService) {
     const { plan, stores, onError, env } = runtime;
@@ -67,7 +69,9 @@ export class AddonInstance extends ClockifyAddon<AddonPlan["manifest"]> {
     });
     registerLifecycle(this, runtime);
     registerPages(this, runtime);
+    registerLinks(this, runtime);
     registerWebhooks(this, runtime);
+    this.linksFor = runtime.links;
   }
 
   /** Attach the continuation to this request only. A cached Worker can handle concurrent requests. */
@@ -83,6 +87,11 @@ export class AddonInstance extends ClockifyAddon<AddonPlan["manifest"]> {
     options: { readonly now?: number; readonly waitUntil?: WaitUntil } = {},
   ): Promise<ScheduleOutcome[]> {
     return this.scheduler(options.now, options.waitUntil);
+  }
+
+  /** Signed links for one installation, for tools and tests outside a handler. */
+  links(identity: { readonly workspaceId: string; readonly addonId: string }): AddonLinks {
+    return this.linksFor(identity.workspaceId, identity.addonId);
   }
 
   shutdown(): Promise<void> {

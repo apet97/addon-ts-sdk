@@ -7,6 +7,7 @@ import type { Result } from "./responses";
 import type { SqlDatabase } from "../stores/sql";
 import { AddonDefinitionError, type Collection, type JsonValue } from "./common";
 import type { AddonJobs, JobOptions } from "./jobs";
+import type { AddonLinks, Link } from "./links";
 import type { OperationList, Uses } from "./policy";
 import type { ManagedSettings, SettingsValues, Values } from "./settings";
 
@@ -22,6 +23,8 @@ export interface HandlerContext<U extends Uses = never, S = Values> {
   readonly clockify: BridgeWorkspace<U>;
   readonly settings: S;
   readonly jobs: AddonJobs;
+  /** Signed links to this installation's public link pages. */
+  readonly links: AddonLinks;
   readonly db: SqlDatabase | undefined;
 }
 
@@ -233,8 +236,13 @@ export function handlersFor<const M extends ManagedSettings | undefined = undefi
   >(spec: JobOptions<U, S, Id, Slot>): JobOptions<NoInfer<U>, S, Id, Slot> {
     return spec as JobOptions<NoInfer<U>, S, Id, Slot>;
   }
+  function linkPage<const U extends Uses = never, S = Defaults, Body = unknown>(
+    spec: Link<U, NoInfer<S>, Body>,
+  ): Link<NoInfer<U>, S, Body> {
+    return spec as Link<NoInfer<U>, S, Body>;
+  }
 
-  return { component, action, view, webhook, job };
+  return { component, action, view, webhook, job, linkPage };
 }
 
 const defaults = handlersFor();
@@ -247,3 +255,5 @@ export const view = defaults.view;
 export const webhook = defaults.webhook;
 /** A job with a workspace client restricted to its own operations. */
 export const job = defaults.job;
+/** A public page opened through a signed link that names one subject. */
+export const linkPage = defaults.linkPage;

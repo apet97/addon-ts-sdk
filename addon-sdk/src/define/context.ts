@@ -24,6 +24,7 @@ import type { AddonPlan, CompileOptions } from "./compile";
 import type { Definition } from "./definition";
 import type { HandlerContext } from "./handlers";
 import type { JobOptionsOverride, JobService } from "./jobs";
+import { linkCredentials, type AddonLinks, type LinkContext, type LinkRoute } from "./links";
 import type { OperationList, Uses } from "./policy";
 import { settingValues, type Values } from "./settings";
 import type { AddonStores, StorageOptions } from "./storage";
@@ -94,6 +95,12 @@ export function services(
   };
   const publicOrigin = plan.manifest.baseUrl;
   const origins = { parentOrigin, developer, developerWorkspaceId, localEmulatorOrigin };
+  const credentials = linkCredentials(
+    plan.links,
+    env.codec,
+    stores.db !== undefined,
+    env.now ?? Date.now,
+  );
 
   function verifyOrigins(claims: ClockifyAddonClaims) {
     const { workspaceId, addonId, backendUrl, reportsUrl, ptoUrl } = claims;
@@ -152,7 +159,50 @@ export function services(
         client(spec, writeFence ? undefined : viewer, writeFence),
         saved ?? settings(workspaceId, addonId),
       ]);
-      return { clockify, settings: values };
+      return { clockify, settings: values, links: links(workspaceId, addonId) };
+    };
+  }
+
+  function links(workspaceId: string, addonId: string): AddonLinks {
+    return {
+      async url(id, { subject, expiresIn }) {
+        const current = await stores.settings.load(workspaceId, addonId);
+        if (!current) throw new InstallationRemoved("The installation is no longer available.");
+        const { generation } = current;
+        const path = await credentials.seal({
+          id,
+          workspaceId,
+          addonId,
+          generation,
+          subject,
+          expiresIn,
+        });
+        return publicOrigin + path;
+      },
+    };
+  }
+
+  async function linkContext(
+    request: ContextRequest,
+    route: LinkRoute,
+    credential: string,
+  ): Promise<LinkContext<Uses> | undefined> {
+    const claims = await credentials.open(credential, route.id);
+    if (!claims) return;
+    const { workspaceId, addonId, generation, subject, expiresAt } = claims;
+    if ((await stores.installations.getStatus(workspaceId, addonId, generation)) !== "ACTIVE")
+      return;
+    const bind = binding(workspaceId, addonId);
+    return {
+      workspaceId,
+      addonId,
+      subject,
+      expiresAt,
+      request,
+      publicOrigin,
+      db: stores.db,
+      ...(await bind(route.spec)),
+      jobs: jobs.forInstallation({ workspaceId, addonId }, bind, request[continuation]),
     };
   }
 
@@ -202,6 +252,8 @@ export function services(
     stores,
     context,
     installationJobs,
+    links,
+    linkContext,
     verification,
     verifyOrigins,
     publicOrigin,

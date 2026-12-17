@@ -10,6 +10,7 @@ import {
 } from "./index";
 import {
   createClockifyComponentHtmlResponse,
+  createClockifyHtmlResponse,
   escapeClockifyHtmlText as escape,
   type ClockifySecurityHeaderOptions,
 } from "../clockify/clockify-security";
@@ -43,27 +44,20 @@ export function buildComponentBootstrap(modulePath: string): string {
   return `import { mountClockifyComponent } from ${JSON.stringify(path(modulePath))};\nexport default mountClockifyComponent();\n`;
 }
 
-/** Render text as escaped paragraphs. Only explicitly configured external scripts and styles can load. */
-export function renderComponentDocument(options: ComponentDocument): AddonResponse {
-  const {
-    parentOrigin,
+function documentMarkup(
+  attributes: string,
+  {
     title,
     heading = title,
     body = [],
-    language,
-    theme,
-    socketPolicy = "none",
-    connectPolicy,
     scriptPath,
     stylePath,
-  } = options;
-  const root: ClockifyDocumentRoot = { lang: "", dataset: {} };
-  applyClockifyTheme(theme, root);
-  applyClockifyLanguage(language, root);
+  }: Omit<ComponentDocument, "parentOrigin">,
+) {
   const paragraphs = typeof body === "string" ? [body] : body;
-  const html = [
+  return [
     "<!doctype html>",
-    `<html lang="${escape(root.lang)}" data-clockify-theme="${escape(root.dataset.clockifyTheme!)}" data-clockify-parent-origin="${escape(parentOrigin)}">`,
+    `<html ${attributes}>`,
     '<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">',
     `<title>${escape(title)}</title>`,
     stylePath && `<link rel="stylesheet" href="${escape(path(stylePath))}">`,
@@ -74,14 +68,43 @@ export function renderComponentDocument(options: ComponentDocument): AddonRespon
   ]
     .filter(Boolean)
     .join("\n");
+}
+
+function assetPolicy({
+  scriptPath,
+  stylePath,
+}: Pick<ComponentDocument, "scriptPath" | "stylePath">) {
+  return {
+    ...(scriptPath && { "script-src": ["'self'"] }),
+    ...(stylePath && { "style-src": ["'self'"] }),
+  };
+}
+
+/** Render text as escaped paragraphs. Only explicitly configured external scripts and styles can load. */
+export function renderComponentDocument(options: ComponentDocument): AddonResponse {
+  const { parentOrigin, language, theme, socketPolicy = "none", connectPolicy } = options;
+  const root: ClockifyDocumentRoot = { lang: "", dataset: {} };
+  applyClockifyTheme(theme, root);
+  applyClockifyLanguage(language, root);
+  const html = documentMarkup(
+    `lang="${escape(root.lang)}" data-clockify-theme="${escape(root.dataset.clockifyTheme!)}" data-clockify-parent-origin="${escape(parentOrigin)}"`,
+    options,
+  );
   return createClockifyComponentHtmlResponse(html, {
     parentOrigin,
     socketPolicy,
     connectPolicy,
-    contentSecurityPolicy: {
-      ...(scriptPath && { "script-src": ["'self'"] }),
-      ...(stylePath && { "style-src": ["'self'"] }),
-    },
+    contentSecurityPolicy: assetPolicy(options),
+  });
+}
+
+/** The static page of a signed link. Its script reads the credential from the fragment and loads the content. */
+export function renderLinkDocument(
+  options: Pick<ComponentDocument, "title" | "scriptPath" | "stylePath">,
+): AddonResponse {
+  return createClockifyHtmlResponse(documentMarkup('lang="en" data-addon-link=""', options), {
+    socketPolicy: "none",
+    contentSecurityPolicy: assetPolicy(options),
   });
 }
 

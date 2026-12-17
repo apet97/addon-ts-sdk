@@ -24,7 +24,10 @@ import type { JobPeriod } from "./schedules";
 import type { Values } from "./settings";
 
 export type AddonJobContext<U extends Uses = never, S = Values> = JobContext<JobStateTableSpec> &
-  Pick<HandlerContext<U, S>, "addonId" | "workspaceId" | "settings" | "clockify" | "jobs"> & {
+  Pick<
+    HandlerContext<U, S>,
+    "addonId" | "workspaceId" | "settings" | "clockify" | "jobs" | "links"
+  > & {
     readonly subjectId: string;
     readonly kind: string;
     readonly data: unknown;
@@ -87,7 +90,7 @@ type Identity = { readonly workspaceId: string; readonly addonId: string };
 type Bind = (
   spec: OperationList,
   fence: JobContext["writeFence"],
-) => Promise<Pick<AddonJobContext<Uses>, "settings" | "clockify">>;
+) => Promise<Pick<AddonJobContext<Uses>, "settings" | "clockify" | "links">>;
 
 export type JobOptionsOverride = Omit<JobRunnerOptions<JobStateTableSpec>, "states">;
 export type JobService = Awaited<ReturnType<typeof startRunners>>;

@@ -30,12 +30,21 @@ export {
   hostedSettings,
   handlersFor,
   job,
+  linkPage,
   type ComponentContext,
   type HandlerContext,
   type HandlerResult,
   type WebhookContext,
 } from "./handlers";
 export type { AddonInstance } from "./instance";
+export {
+  DEFAULT_LINK_EXPIRY_SECONDS,
+  LINK_HEADER,
+  MAX_LINK_EXPIRY_SECONDS,
+  type AddonLinks,
+  type Link,
+  type LinkContext,
+} from "./links";
 export type { JobPeriod, ScheduleOutcome } from "./schedules";
 export { type AddonJobContext, type AddonJobs, type StartOptions } from "./jobs";
 export type { Uses, UnverifiedOperation } from "./policy";

@@ -59,7 +59,7 @@ function summaryAddon(run: () => unknown = () => "done", store: "sqlite" | "d1" 
         concurrency: "one-per-job",
         uses: ["workspaces.get"],
         async run(ctx) {
-          reads.push((await ctx.clockify.workspaces.get()).id);
+          reads.push(String((await ctx.clockify.workspaces.get()).id));
           return run();
         },
       }),

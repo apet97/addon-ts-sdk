@@ -20,6 +20,7 @@ import {
 import { checkTarget, type ComponentAsset, type Definition } from "./definition";
 import { checkDimensions, type Route, type Webhook } from "./handlers";
 import { jobMachines } from "./job-machines";
+import { linkRoutes } from "./links";
 import { compilePolicies, type OperationList, type Policy, type Uses } from "./policy";
 import { settingsManifest, type Values } from "./settings";
 
@@ -173,6 +174,11 @@ function routes(def: Definition) {
     settings = settingsManifest(def.settings);
   }
   subroutes(def);
+  const links = linkRoutes(def.links);
+  for (const { path, spec } of links) {
+    reserve("GET", path);
+    if (spec.submit) reserve("POST", path);
+  }
   const webhookPaths = new Map<string, Set<string>>();
   for (const [, spec] of entries(def.webhooks)) {
     const events = typeof spec.events === "string" ? [spec.events] : spec.events;
@@ -200,7 +206,7 @@ function routes(def: Definition) {
       subscriptions.push({ event, path, spec });
     }
   }
-  return { pages, subscriptions, components, settings };
+  return { pages, subscriptions, components, settings, links };
 }
 
 export function buildPlan(def: Definition, options: CompileOptions) {
@@ -216,12 +222,13 @@ export function buildPlan(def: Definition, options: CompileOptions) {
   const baseUrl = options.publicOrigin ?? options.baseUrl ?? def.baseUrl ?? "https://addon.invalid";
   if (parseVerifiedHttpUrl(baseUrl).origin !== baseUrl)
     throw new AddonDefinitionError("Use a bare public origin as the add-on base URL.");
-  const { pages, subscriptions, components, settings } = routes(def);
+  const { pages, subscriptions, components, settings, links } = routes(def);
   const machines = jobMachines(def.jobs);
   if (def.store === "memory" && machines.length)
     throw new AddonDefinitionError("Jobs require SQL storage");
   const handlers: OperationList[] = [
     ...pages.map((route) => route.spec),
+    ...links.map((route) => route.spec),
     ...subscriptions.map((hook) => hook.spec),
     ...machines.map((machine) => machine.spec),
   ];
@@ -257,6 +264,7 @@ export function buildPlan(def: Definition, options: CompileOptions) {
       manifest: snapshot(validated.value),
       policy,
       pages,
+      links,
       subscriptions,
       machines,
       managed: typeof settings === "object" ? settings : undefined,

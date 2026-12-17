@@ -13,6 +13,7 @@ import { AddonDefinitionError, snapshot, type Collection } from "./common";
 import {
   action,
   job,
+  linkPage,
   component,
   type ComponentType,
   type DeclaredRoute,
@@ -29,6 +30,7 @@ import {
 } from "./handlers";
 import type { Preset } from "../jobs/preset";
 import { type JobDefinition } from "./jobs";
+import type { Link } from "./links";
 import type { Allowed, OperationList, PolicyInput, UnverifiedOperation, Uses } from "./policy";
 import type { ManagedSettings, SettingsValues, Values } from "./settings";
 
@@ -101,6 +103,8 @@ export interface AddonDefinition<
   readonly actions?: Built<Routes<U, S>, typeof action>;
   readonly views?: Built<Collection<View<U, S>>, typeof view>;
   readonly jobs?: Built<Readonly<Record<string, Job<U, S>>>, typeof job>;
+  /** Public pages opened through signed links. Each link acts on one subject of one installation. */
+  readonly links?: Built<Readonly<Record<string, Link<U, S>>>, typeof linkPage>;
   readonly onInstalled?: Hook<ClockifyInstalledLifecyclePayload, I, S>;
   readonly onStatusChanged?: Hook<ClockifyStatusChangedLifecyclePayload, C, S>;
   readonly onSettingsUpdated?: Hook<ClockifySettingsUpdatedLifecyclePayload, M, S>;
@@ -112,6 +116,7 @@ type Builders = {
   views: typeof view;
   jobs: typeof job;
   webhooks: typeof webhook;
+  links: typeof linkPage;
 };
 
 type Group = keyof Builders;
@@ -140,7 +145,9 @@ type Declaration<
       ? string extends Id
         ? Job<U, S> & MatchingSlot<H, Name>
         : Job<U, S, Name>
-      : DeclaredRoute<H, U, S, K>;
+      : K extends "links"
+        ? Link<U, S>
+        : DeclaredRoute<H, U, S, K>;
 
 type InferredFields = "id" | "states" | "oneOpenPerWorkspace" | "parseBody";
 type Selection<H, U extends Uses, S> = {
@@ -173,7 +180,8 @@ type Declarations<K extends Group, H, U extends Uses, S> = {
 
 type Authored<G, U extends Uses, S> = {
   readonly [K in keyof G & Group]?: Built<
-    Declarations<K, G[K], U, S> & (K extends "jobs" ? Readonly<Record<string, unknown>> : unknown),
+    Declarations<K, G[K], U, S> &
+      (K extends "jobs" | "links" ? Readonly<Record<string, unknown>> : unknown),
     Builders[K]
   >;
 };
@@ -204,15 +212,17 @@ export type AuthorInput<
 export type Definition = {
   [K in keyof AddonDefinition]: K extends "jobs"
     ? Readonly<Record<string, JobDefinition<Uses, Values>>>
-    : K extends "webhooks"
-      ? Collection<Webhook<WebhookEventName, Uses, Values>>
-      : K extends "components" | "actions" | "views"
-        ? Exclude<AddonDefinition[K], (...args: never[]) => unknown>
-        : AddonDefinition[K];
+    : K extends "links"
+      ? Readonly<Record<string, Link<Uses, Values>>>
+      : K extends "webhooks"
+        ? Collection<Webhook<WebhookEventName, Uses, Values>>
+        : K extends "components" | "actions" | "views"
+          ? Exclude<AddonDefinition[K], (...args: never[]) => unknown>
+          : AddonDefinition[K];
 };
 
 export function resolveDefinition(input: AddonDefinition): Definition {
-  const { components, webhooks, actions, views, jobs } = input;
+  const { components, webhooks, actions, views, jobs, links } = input;
   return snapshot({
     ...input,
     components: typeof components === "function" ? components(component) : components,
@@ -220,5 +230,6 @@ export function resolveDefinition(input: AddonDefinition): Definition {
     actions: typeof actions === "function" ? actions(action) : actions,
     views: typeof views === "function" ? views(view) : views,
     jobs: typeof jobs === "function" ? jobs(job) : jobs,
+    links: typeof links === "function" ? links(linkPage) : links,
   }) as Definition;
 }

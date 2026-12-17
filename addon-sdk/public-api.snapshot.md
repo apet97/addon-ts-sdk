@@ -9659,8 +9659,9 @@ export { json, httpResponse, type JsonResult, type HttpResult } from "./response
 export type { AddonPlan, CompileOptions } from "./compile.js";
 export type { RuntimeEnv } from "./context.js";
 export type { AddonDefinition, ComponentAsset, DeletedContext, LifecycleContext, Store, } from "./definition.js";
-export { component, webhook, action, view, hostedSettings, handlersFor, job, type ComponentContext, type HandlerContext, type HandlerResult, type WebhookContext, } from "./handlers.js";
+export { component, webhook, action, view, hostedSettings, handlersFor, job, linkPage, type ComponentContext, type HandlerContext, type HandlerResult, type WebhookContext, } from "./handlers.js";
 export type { AddonInstance } from "./instance.js";
+export { DEFAULT_LINK_EXPIRY_SECONDS, LINK_HEADER, MAX_LINK_EXPIRY_SECONDS, type AddonLinks, type Link, type LinkContext, } from "./links.js";
 export type { JobPeriod, ScheduleOutcome } from "./schedules.js";
 export { type AddonJobContext, type AddonJobs, type StartOptions } from "./jobs.js";
 export type { Uses, UnverifiedOperation } from "./policy.js";
@@ -9768,6 +9769,7 @@ export declare function buildPlan(def: Definition, options: CompileOptions): {
     manifest: import("../index.js").ClockifyManifest<import("../index.js").ClockifyManifestSchemaVersion>;
     policy: Policy;
     pages: BrowserRoute[];
+    links: import("./links.js").LinkRoute[];
     subscriptions: Subscription[];
     machines: import("./job-machines.js").Machine[];
     managed: ClockifySettings | undefined;
@@ -9775,6 +9777,7 @@ export declare function buildPlan(def: Definition, options: CompileOptions): {
     manifest: import("../index.js").ClockifyManifest<import("../index.js").ClockifyManifestSchemaVersion>;
     policy: Policy;
     pages: BrowserRoute[];
+    links: import("./links.js").LinkRoute[];
     subscriptions: Subscription[];
     machines: import("./job-machines.js").Machine[];
     managed: ClockifySettings | undefined;
@@ -9799,6 +9802,7 @@ import type { AddonPlan, CompileOptions } from "./compile.js";
 import type { Definition } from "./definition.js";
 import type { HandlerContext } from "./handlers.js";
 import type { JobOptionsOverride, JobService } from "./jobs.js";
+import { type AddonLinks, type LinkContext, type LinkRoute } from "./links.js";
 import type { OperationList, Uses } from "./policy.js";
 import { type Values } from "./settings.js";
 import type { AddonStores, StorageOptions } from "./storage.js";
@@ -9833,6 +9837,7 @@ export declare function services(definition: Definition, plan: AddonPlan, stores
         manifest: import("../index.js").ClockifyManifest<import("../index.js").ClockifyManifestSchemaVersion>;
         policy: import("./policy.js").Policy;
         pages: import("./compile.js").BrowserRoute[];
+        links: LinkRoute[];
         subscriptions: import("./compile.js").Subscription[];
         machines: import("./job-machines.js").Machine[];
         managed: import("../clockify/generated/v1_6.js").ClockifySettings | undefined;
@@ -9851,6 +9856,8 @@ export declare function services(definition: Definition, plan: AddonPlan, stores
         readonly workspaceId: string;
         readonly addonId: string;
     }, waitUntil?: WaitUntil) => import("./jobs.js").AddonJobs;
+    links: (workspaceId: string, addonId: string) => AddonLinks;
+    linkContext: (request: ContextRequest, route: LinkRoute, credential: string) => Promise<LinkContext<Uses> | undefined>;
     verification: {
         parser: ClockifySignatureParser;
         expectedAddonId: string | undefined;
@@ -9873,9 +9880,10 @@ import type { ClockifyMinimalSubscriptionPlan } from "../clockify/generated/v1_6
 import type { ClockifyDeletedLifecyclePayload, ClockifyInstalledLifecyclePayload, ClockifyLifecycleMatchedClaims, ClockifySettingsUpdatedLifecyclePayload, ClockifyStatusChangedLifecyclePayload } from "../clockify/clockify-lifecycle.js";
 import type { SqlDatabase, SqlDialect, SqlMigration } from "../stores/sql.js";
 import { type Collection } from "./common.js";
-import { action, job, component, type ComponentType, type DeclaredRoute, type RouteList, view, webhook, type Component, type HandlerContext, type HostedSettings, type Result, type Route, type View, type Webhook } from "./handlers.js";
+import { action, job, linkPage, component, type ComponentType, type DeclaredRoute, type RouteList, view, webhook, type Component, type HandlerContext, type HostedSettings, type Result, type Route, type View, type Webhook } from "./handlers.js";
 import type { Preset } from "../jobs/preset.js";
 import { type JobDefinition } from "./jobs.js";
+import type { Link } from "./links.js";
 import type { Allowed, OperationList, PolicyInput, UnverifiedOperation, Uses } from "./policy.js";
 import type { ManagedSettings, SettingsValues, Values } from "./settings.js";
 export type Store = "memory" | SqlDialect;
@@ -9924,6 +9932,8 @@ export interface AddonDefinition<U extends Uses = Uses, S = Values, I extends U 
     readonly actions?: Built<Routes<U, S>, typeof action>;
     readonly views?: Built<Collection<View<U, S>>, typeof view>;
     readonly jobs?: Built<Readonly<Record<string, Job<U, S>>>, typeof job>;
+    /** Public pages opened through signed links. Each link acts on one subject of one installation. */
+    readonly links?: Built<Readonly<Record<string, Link<U, S>>>, typeof linkPage>;
     readonly onInstalled?: Hook<ClockifyInstalledLifecyclePayload, I, S>;
     readonly onStatusChanged?: Hook<ClockifyStatusChangedLifecyclePayload, C, S>;
     readonly onSettingsUpdated?: Hook<ClockifySettingsUpdatedLifecyclePayload, M, S>;
@@ -9934,6 +9944,7 @@ type Builders = {
     views: typeof view;
     jobs: typeof job;
     webhooks: typeof webhook;
+    links: typeof linkPage;
 };
 type Group = keyof Builders;
 type SlotOf<T> = T extends {
@@ -9942,7 +9953,7 @@ type SlotOf<T> = T extends {
     readonly job: string;
 }>["job"] : never;
 type MatchingSlot<H, Name, Slot = SlotOf<H> | SlotOf<H["states" & keyof H]>> = string extends Slot ? unknown : [Slot] extends [Name] ? unknown : never;
-type Declaration<K extends Group, U extends Uses, S, E extends WebhookEventName, Name extends string, H, Id extends string = Extract<H["id" & keyof H], string>> = K extends "components" ? Component<U, S, ComponentType, unknown> : K extends "webhooks" ? Webhook<E, U, S> : K extends "jobs" ? string extends Id ? Job<U, S> & MatchingSlot<H, Name> : Job<U, S, Name> : DeclaredRoute<H, U, S, K>;
+type Declaration<K extends Group, U extends Uses, S, E extends WebhookEventName, Name extends string, H, Id extends string = Extract<H["id" & keyof H], string>> = K extends "components" ? Component<U, S, ComponentType, unknown> : K extends "webhooks" ? Webhook<E, U, S> : K extends "jobs" ? string extends Id ? Job<U, S> & MatchingSlot<H, Name> : Job<U, S, Name> : K extends "links" ? Link<U, S> : DeclaredRoute<H, U, S, K>;
 type InferredFields = "id" | "states" | "oneOpenPerWorkspace" | "parseBody";
 type Selection<H, U extends Uses, S> = {
     readonly [P in keyof H & ("uses" | "events" | "actions" | "views" | InferredFields)]?: P extends "events" ? H[P] | readonly H[P][] : P extends "uses" ? readonly H[P][] : P extends InferredFields ? H[P] : RouteList<H[P], U, S, P>;
@@ -9957,7 +9968,7 @@ type Declarations<K extends Group, H, U extends Uses, S> = {
     readonly [P in keyof H]: Selection<H[P], U, S> & Reserved<K> & Declaration<K, Extract<H[P]["uses" & keyof H[P]], U>, S, Extract<H[P]["events" & keyof H[P]], WebhookEventName>, Extract<P, string>, H[P]>;
 };
 type Authored<G, U extends Uses, S> = {
-    readonly [K in keyof G & Group]?: Built<Declarations<K, G[K], U, S> & (K extends "jobs" ? Readonly<Record<string, unknown>> : unknown), Builders[K]>;
+    readonly [K in keyof G & Group]?: Built<Declarations<K, G[K], U, S> & (K extends "jobs" | "links" ? Readonly<Record<string, unknown>> : unknown), Builders[K]>;
 };
 type NoSettings = SettingsValues<undefined>;
 type HostedInput<H, U extends Uses> = Selection<H, U, NoSettings> & HostedSettings<Extract<H["uses" & keyof H], U>, NoSettings, unknown> & {
@@ -9968,7 +9979,7 @@ export type AuthorInput<T extends ManagedSettings | undefined, A extends Unverif
     readonly acceptUnverifiedOperations?: readonly A[];
 };
 export type Definition = {
-    [K in keyof AddonDefinition]: K extends "jobs" ? Readonly<Record<string, JobDefinition<Uses, Values>>> : K extends "webhooks" ? Collection<Webhook<WebhookEventName, Uses, Values>> : K extends "components" | "actions" | "views" ? Exclude<AddonDefinition[K], (...args: never[]) => unknown> : AddonDefinition[K];
+    [K in keyof AddonDefinition]: K extends "jobs" ? Readonly<Record<string, JobDefinition<Uses, Values>>> : K extends "links" ? Readonly<Record<string, Link<Uses, Values>>> : K extends "webhooks" ? Collection<Webhook<WebhookEventName, Uses, Values>> : K extends "components" | "actions" | "views" ? Exclude<AddonDefinition[K], (...args: never[]) => unknown> : AddonDefinition[K];
 };
 export declare function resolveDefinition(input: AddonDefinition): Definition;
 export {};
@@ -9986,6 +9997,7 @@ import type { Result } from "./responses.js";
 import type { SqlDatabase } from "../stores/sql.js";
 import { type Collection, type JsonValue } from "./common.js";
 import type { AddonJobs, JobOptions } from "./jobs.js";
+import type { AddonLinks, Link } from "./links.js";
 import type { OperationList, Uses } from "./policy.js";
 import type { ManagedSettings, SettingsValues, Values } from "./settings.js";
 export type { HandlerResult, Result } from "./responses.js";
@@ -9999,6 +10011,8 @@ export interface HandlerContext<U extends Uses = never, S = Values> {
     readonly clockify: BridgeWorkspace<U>;
     readonly settings: S;
     readonly jobs: AddonJobs;
+    /** Signed links to this installation's public link pages. */
+    readonly links: AddonLinks;
     readonly db: SqlDatabase | undefined;
 }
 export type ComponentContext<U extends Uses = never, S = Values, Body = unknown> = HandlerContext<U, S> & {
@@ -10118,6 +10132,7 @@ export declare function handlersFor<const M extends ManagedSettings | undefined 
     view: <const U extends Uses = never, S = SettingsValues<M>, Body = unknown, Reply extends Result = Result>(spec: View<U, NoInfer<S>, Body, Reply>) => View<NoInfer<U>, S, Body, Reply>;
     webhook: <const E extends WebhookEventName, const U extends Uses = never, S = SettingsValues<M>>(spec: Webhook<E, U, S>) => Webhook<NoInfer<E>, NoInfer<U>, S>;
     job: <const U extends Uses = never, S = SettingsValues<M>, const Id extends string = string, const Slot extends NoInfer<Id> = Id>(spec: JobOptions<U, S, Id, Slot>) => JobOptions<NoInfer<U>, S, Id, Slot>;
+    linkPage: <const U extends Uses = never, S = SettingsValues<M>, Body = unknown>(spec: Link<U, NoInfer<S>, Body>) => Link<NoInfer<U>, S, Body>;
 };
 export declare const component: {
     sidebar: <const U extends Uses = never, S = Record<never, never>, const N extends object = object>(spec: ComponentOptions<"sidebar", U, NoInfer<S>, Nested<N, Uses, NoInfer<S>>>) => ComponentDescriptor<"sidebar", NoInfer<U>, S, ComponentChildren<N, S>>;
@@ -10140,12 +10155,15 @@ export declare const view: <const U extends Uses = never, S = Record<never, neve
 export declare const webhook: <const E extends WebhookEventName, const U extends Uses = never, S = Record<never, never>>(spec: Webhook<E, U, S, E>) => Webhook<NoInfer<E>, NoInfer<U>, S, NoInfer<E>>;
 /** A job with a workspace client restricted to its own operations. */
 export declare const job: <const U extends Uses = never, S = Record<never, never>, const Id extends string = string, const Slot extends NoInfer<Id> = Id>(spec: JobOptions<U, S, Id, Slot>) => JobOptions<NoInfer<U>, S, Id, Slot>;
+/** A public page opened through a signed link that names one subject. */
+export declare const linkPage: <const U extends Uses = never, S = Record<never, never>, Body = unknown>(spec: Link<U, NoInfer<S>, Body>) => Link<NoInfer<U>, S, Body>;
 ```
 
 ### define/instance.d.ts
 
 ```ts
 import { ClockifyAddon } from "../clockify/clockify-addon.js";
+import { type AddonLinks } from "./links.js";
 import { type AddonPlan } from "./compile.js";
 import { type RuntimeEnv, type Services, type WaitUntil } from "./context.js";
 import type { Definition } from "./definition.js";
@@ -10163,6 +10181,7 @@ export declare class AddonInstance extends ClockifyAddon<AddonPlan["manifest"]> 
     }[];
     private readonly adapter;
     private readonly scheduler;
+    private readonly linksFor;
     constructor(runtime: Services, jobs: JobService);
     /** Attach the continuation to this request only. A cached Worker can handle concurrent requests. */
     readonly fetchHandler: (request: Request, waitUntil?: WaitUntil) => Promise<Response>;
@@ -10171,9 +10190,88 @@ export declare class AddonInstance extends ClockifyAddon<AddonPlan["manifest"]> 
         readonly now?: number;
         readonly waitUntil?: WaitUntil;
     }): Promise<ScheduleOutcome[]>;
+    /** Signed links for one installation, for tools and tests outside a handler. */
+    links(identity: {
+        readonly workspaceId: string;
+        readonly addonId: string;
+    }): AddonLinks;
     shutdown(): Promise<void>;
 }
 export declare function instantiate(definition: Definition, env: RuntimeEnv): Promise<AddonInstance>;
+```
+
+### define/links.d.ts
+
+```ts
+import { type ClockifyTokenCodec } from "../clockify/clockify-installation-store.js";
+import type { HandlerContext, Result } from "./handlers.js";
+import type { OperationList, Uses } from "./policy.js";
+import type { Services } from "./context.js";
+import type { Router } from "./lifecycle.js";
+import type { Values } from "./settings.js";
+/** The request header that carries a link credential from the link page to the add-on. */
+export declare const LINK_HEADER = "x-addon-link";
+/** A link that omits expiresIn stays valid for seven days. */
+export declare const DEFAULT_LINK_EXPIRY_SECONDS = 604800;
+/** No link stays valid for longer than 30 days. */
+export declare const MAX_LINK_EXPIRY_SECONDS = 2592000;
+/** Create signed links to the add-on's public pages. */
+export interface AddonLinks {
+    /** A URL that opens the link page for one subject. The credential is in the fragment. */
+    url(id: string, options: {
+        readonly subject: string;
+        readonly expiresIn?: number;
+    }): Promise<string>;
+}
+/** What a link page handler can use. The Clockify client uses the installation token. */
+export type LinkContext<U extends Uses = never, S = Values> = Pick<HandlerContext<U, S>, "workspaceId" | "addonId" | "publicOrigin" | "request" | "clockify" | "settings" | "jobs" | "links" | "db"> & {
+    /** The one subject that the link acts on. */
+    readonly subject: string;
+    /** When the link stops working, in milliseconds since the epoch. */
+    readonly expiresAt: number;
+};
+/** A public page for people without a Clockify account, opened only through a signed link. */
+export type Link<U extends Uses = never, S = Values, Body = unknown> = OperationList<U> & {
+    readonly path?: string;
+    readonly title?: string;
+    readonly scriptPath?: string;
+    readonly stylePath?: string;
+    /** Render the page content. Runs only for a valid, unexpired link to an active installation. */
+    handler(ctx: LinkContext<U, S>): Result;
+    /** Validate a submission. Throw to reject it with HTTP 400. */
+    readonly parseBody?: (input: unknown) => Body;
+    /** Handle a same-origin POST from the link page. */
+    submit?(ctx: LinkContext<U, S> & {
+        readonly body: Body;
+    }): Result;
+};
+export interface LinkRoute {
+    readonly id: string;
+    readonly path: string;
+    readonly spec: Link<Uses, Values>;
+}
+type Claims = {
+    readonly id: string;
+    readonly workspaceId: string;
+    readonly addonId: string;
+    readonly generation: string;
+    readonly subject: string;
+    readonly expiresAt: number;
+};
+export declare function linkRoutes(links?: Readonly<Record<string, Link<Uses, Values>>>): LinkRoute[];
+/**
+ * Seal and open link credentials with the add-on's token codec, or a process key for memory storage.
+ * AES-GCM authenticates every field. Web Crypto compares the authentication tag in constant time.
+ */
+export declare function linkCredentials(routes: readonly LinkRoute[], codec: ClockifyTokenCodec | undefined, durable: boolean, now: () => number): {
+    seal(input: Omit<Claims, "expiresAt"> & {
+        readonly expiresIn?: number;
+    }): Promise<string>;
+    open(credential: string, id: string): Promise<Claims | undefined>;
+};
+/** Serve each link page: a static document without a credential, the content with one. */
+export declare function registerLinks(router: Router, services: Services): void;
+export {};
 ```
 
 ### define/schedules.d.ts
@@ -10227,7 +10325,7 @@ import type { HandlerContext } from "./handlers.js";
 import type { OperationList, Uses } from "./policy.js";
 import type { JobPeriod } from "./schedules.js";
 import type { Values } from "./settings.js";
-export type AddonJobContext<U extends Uses = never, S = Values> = JobContext<JobStateTableSpec> & Pick<HandlerContext<U, S>, "addonId" | "workspaceId" | "settings" | "clockify" | "jobs"> & {
+export type AddonJobContext<U extends Uses = never, S = Values> = JobContext<JobStateTableSpec> & Pick<HandlerContext<U, S>, "addonId" | "workspaceId" | "settings" | "clockify" | "jobs" | "links"> & {
     readonly subjectId: string;
     readonly kind: string;
     readonly data: unknown;
@@ -10275,7 +10373,7 @@ type Identity = {
     readonly workspaceId: string;
     readonly addonId: string;
 };
-type Bind = (spec: OperationList, fence: JobContext["writeFence"]) => Promise<Pick<AddonJobContext<Uses>, "settings" | "clockify">>;
+type Bind = (spec: OperationList, fence: JobContext["writeFence"]) => Promise<Pick<AddonJobContext<Uses>, "settings" | "clockify" | "links">>;
 export type JobOptionsOverride = Omit<JobRunnerOptions<JobStateTableSpec>, "states">;
 export type JobService = Awaited<ReturnType<typeof startRunners>>;
 export declare function startRunners(db: SqlDatabase | undefined, machines: readonly Machine[], options?: JobOptionsOverride): Promise<{
@@ -10629,6 +10727,8 @@ export interface ComponentDocument extends Pick<ClockifySecurityHeaderOptions, "
 export declare function buildComponentBootstrap(modulePath: string): string;
 /** Render text as escaped paragraphs. Only explicitly configured external scripts and styles can load. */
 export declare function renderComponentDocument(options: ComponentDocument): AddonResponse;
+/** The static page of a signed link. Its script reads the credential from the fragment and loads the content. */
+export declare function renderLinkDocument(options: Pick<ComponentDocument, "title" | "scriptPath" | "stylePath">): AddonResponse;
 interface RenderContext {
     readonly parentOrigin: string;
     readonly claims: {
