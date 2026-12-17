@@ -149,10 +149,7 @@ and must be safe integers. Other entity IDs use 24 hexadecimal characters.
 
 `bridge.run` returns `incomplete` for HTTP 206. A plan or permission refusal returns `forbidden`
 with the corresponding `reason`. A restriction on add-on tokens returns `restricted`. An ordinary
-401 returns `expired`. The bridge propagates guard refusals and application exceptions. It repeats a
-`GET` that Clockify refuses with HTTP 429 up to twice, after the wait Clockify asks for (at most
-30 s). It never repeats a write. When the limit outlasts both repeats, `bridge.run` returns
-`rate-limited`.
+401 returns `expired`. The bridge propagates guard refusals and application exceptions.
 
 On Node, choose a persistent SQLite `DATABASE_PATH`, a PostgreSQL `DATABASE_URL`, or an injected
 pool. Call `close()` to drain the server and jobs. Workers use the `DB` binding by default.

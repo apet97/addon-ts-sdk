@@ -1,4 +1,4 @@
-import { beforeAll, describe, expect, it, onTestFinished, vi } from "vitest";
+import { beforeAll, describe, expect, it, vi } from "vitest";
 import {
   ADDON_SCOPE_OPERATIONS as operations,
   operationsForScopes,
@@ -844,6 +844,7 @@ describe("sanitized SDK failures", () => {
       [401, "expired"],
       [402, "forbidden"],
       [403, "forbidden"],
+      [429, "rate-limited"],
       [500, "unavailable"],
     ] as const) {
       fetch.mockResolvedValueOnce(Response.json({ message: "private" }, { status }));
@@ -858,37 +859,6 @@ describe("sanitized SDK failures", () => {
       error: expect.any(AddonTokenRestrictionError),
     });
     expect(JSON.stringify(restricted)).not.toContain("private");
-    expect(fetch).toHaveBeenCalledTimes(5);
-  });
-
-  it("repeats a rate-limited read after the wait Clockify asks for, then reports the limit", async () => {
-    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-    onTestFinished(() => {
-      vi.useRealTimers();
-    });
-    const limited = async () =>
-      Response.json({ message: "private" }, { status: 429, headers: { "Retry-After": "2" } });
-    const fetch = vi
-      .fn<typeof globalThis.fetch>(limited)
-      .mockImplementationOnce(limited)
-      .mockImplementationOnce(async () => Response.json({ id: workspaceId }));
-    const bridge = await createClockifyBridgeClient({ ...options(), fetch });
-    const read = bridge.run((workspace) => workspace.workspaces.get());
-    await vi.advanceTimersByTimeAsync(1999);
-    expect(fetch).toHaveBeenCalledOnce();
-    await vi.advanceTimersByTimeAsync(1);
-    expect(await read).toEqual({ id: workspaceId });
-    const exhausted = bridge.run((workspace) => workspace.workspaces.get());
-    await vi.advanceTimersByTimeAsync(4000);
-    expect(await exhausted).toEqual({ kind: "rate-limited", retryAfterMs: 2000 });
-    expect(fetch).toHaveBeenCalledTimes(5);
-    const controller = new AbortController();
-    const scopeGuard = compileManifestScopeGuard({ scopes, operations });
-    const guarded = createBridgeGuard({ workspaceId, origins, scopeGuard, fetch });
-    const waiting = guarded(workspaceApi, { signal: controller.signal });
-    await vi.advanceTimersByTimeAsync(1000);
-    controller.abort();
-    await expect(waiting).rejects.toMatchObject({ name: "AbortError" });
     expect(fetch).toHaveBeenCalledTimes(6);
   });
 

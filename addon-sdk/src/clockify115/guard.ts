@@ -7,7 +7,6 @@ import type {
   OperationPolicy,
 } from "@apet97/clockify115-sdk/addon-scopes";
 import { assertNever } from "../shared/assert-never";
-import { retryDelay, sleepOrAbort } from "../shared/retry";
 import type { ServiceOrigins } from "./origins";
 
 export class IncompleteResponseError extends Error {
@@ -246,7 +245,6 @@ function redirectMode(): "error" | "manual" {
   }
 }
 
-const RATE_LIMITED_READ_ATTEMPTS = 3;
 const TRANSPORT = Object.freeze({
   credentials: "omit",
   cache: "no-store",
@@ -286,7 +284,7 @@ export function createBridgeGuard({
       path,
       workspaceId,
     );
-    const send = async (attempt = 1): Promise<Response> => {
+    const send = async () => {
       if (request.signal.aborted) throw request.signal.reason;
       const res = await dispatch(request, TRANSPORT);
       if (res.status === 206) {
@@ -297,20 +295,11 @@ export function createBridgeGuard({
         res.body?.cancel().catch(() => {});
         throw new BridgeGuardError("The Clockify request must not follow redirects.");
       }
-      if (
-        res.status === 429 &&
-        (request.method === "GET" || request.method === "HEAD") &&
-        attempt < RATE_LIMITED_READ_ATTEMPTS
-      ) {
-        res.body?.cancel().catch(() => {});
-        await sleepOrAbort(retryDelay(res, attempt), [request.signal]);
-        return send(attempt + 1);
-      }
       return res;
     };
     if (route.write && writeFence && !request.signal.aborted) {
       const pending = writeFence();
-      if (pending) return pending.then(() => send());
+      if (pending) return pending.then(send);
     }
     return send();
   };
