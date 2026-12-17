@@ -11,33 +11,95 @@ on:
 permissions:
   contents: read
 
+env:
+  CLOCKIFY_TS_SDK_REF: 7cc1c872fee1207132a55833f29a2d6dc750ae17
+  TLA2TOOLS_URL: https://github.com/tlaplus/tlaplus/releases/download/v1.7.4/tla2tools.jar
+  TLA2TOOLS_SHA256: 936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88
+  CLOCKIFY_TEST_POSTGRES_URL: postgres://postgres@localhost:5432/end_state_test
+
 jobs:
   verify:
-    name: Node ${{ matrix.node-version }}
+    name: Node ${{ matrix.node-version }} (${{ matrix.gate }})
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        node-version:
-          - 22.13.0
-          - 24.x
+        include:
+          - node-version: 22.13.0
+            gate: minimum
+          - node-version: 24.x
+            gate: full
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_DB: end_state_test
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    defaults:
+      run:
+        working-directory: addon-ts-sdk
 
     steps:
       - name: Checkout
         uses: actions/checkout@v7
+        with:
+          path: addon-ts-sdk
+
+      - name: Checkout clockify-ts-sdk
+        uses: actions/checkout@v7
+        with:
+          repository: apet97/clockify-ts-sdk
+          ref: ${{ env.CLOCKIFY_TS_SDK_REF }}
+          path: clockify-ts-sdk
+          persist-credentials: false
 
       - name: Setup Node
         uses: actions/setup-node@v6
         with:
           node-version: ${{ matrix.node-version }}
           cache: npm
-          cache-dependency-path: package-lock.json
+          cache-dependency-path: |
+            addon-ts-sdk/package-lock.json
+            clockify-ts-sdk/package-lock.json
+
+      - name: Build the Clockify SDK and testkit
+        working-directory: clockify-ts-sdk
+        run: |
+          npm ci
+          make sdk-wrapper-build
+          npm run build -w @apet97/clockify115-testkit
 
       - name: Install dependencies
-        run: npm ci
+        run: |
+          npm ci
+          ln -sfn ../../../clockify-ts-sdk/wrapper node_modules/@apet97/clockify115-sdk
+          ln -sfn ../../../clockify-ts-sdk/testkit node_modules/@apet97/clockify115-testkit
 
-      - name: Verify SDK
+      - name: Install pinned TLC
+        if: matrix.gate == 'full'
+        run: |
+          jar="$HOME/.cache/tla2tools/v1.7.4/tla2tools.jar"
+          mkdir -p "$(dirname "$jar")"
+          curl -fsSL -o "$jar" "$TLA2TOOLS_URL"
+          echo "$TLA2TOOLS_SHA256  $jar" | sha256sum -c -
+          [ -x /usr/bin/java ] || sudo ln -s "$JAVA_HOME/bin/java" /usr/bin/java
+          /usr/bin/java -version
+
+      - name: Verify the SDK on its minimum Node
+        if: matrix.gate == 'minimum'
+        run: npm run type-check && npm test
+
+      - name: Verify SDK, creator and examples
+        if: matrix.gate == 'full'
         run: npm run ci:verify
 
       - name: Verify formal invariants
+        if: matrix.gate == 'full'
         run: npm run verify:formal
