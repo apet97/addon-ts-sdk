@@ -25,12 +25,9 @@ const WALK_RUNS = 50;
 const GUARD_LOOKUPS_PER_RUN = 1_000;
 const PAGES = 200;
 const ROWS = 200;
-/** The full walk may not hold more heap than this walk plus one page of rows. */
 const SHORT_WALK_PAGES = 20;
-/** Pages kept to measure the heap of one page. */
-const KEPT_PAGES = 10;
-/** END-STATE §5: a fence check does at most one store read. */
-const MAX_FENCE_TRIPS = 1;
+const PAGE_SIZE_SAMPLES = 10;
+const MAX_STORE_READS_PER_FENCE_CHECK = 1;
 
 const KEY = "addon-sdk-bench";
 const WORKSPACE = "a12345678901234567890123";
@@ -189,7 +186,7 @@ async function peakHeap(pages: number) {
   return peak;
 }
 const beforePages = liveHeap();
-const keptPages = Array.from({ length: KEPT_PAGES }, (_, index) =>
+const keptPages = Array.from({ length: PAGE_SIZE_SAMPLES }, (_, index) =>
   page(index + 1),
 );
 const pageBytes = Math.round((liveHeap() - beforePages) / keptPages.length);
@@ -199,7 +196,7 @@ const shortPeak = await peakHeap(SHORT_WALK_PAGES);
 const fullPeak = await peakHeap(PAGES);
 assert.ok(
   fullPeak - shortPeak < pageBytes,
-  `A walk of ${PAGES} pages holds ${fullPeak - shortPeak} bytes more than a walk of ${SHORT_WALK_PAGES} pages. One page is ${pageBytes} bytes.`,
+  `A walk of ${PAGES} pages holds ${fullPeak - shortPeak} bytes more than a walk of ${SHORT_WALK_PAGES} pages. The limit is one page of ${pageBytes} bytes.`,
 );
 
 {
@@ -285,8 +282,8 @@ for (const store of STORES) {
   assert.equal((await started.completion).status, "succeeded");
   await runner.shutdown();
   assert.ok(
-    (fenceTrips[store] ?? Infinity) <= MAX_FENCE_TRIPS,
-    `A ${store} fence check made ${fenceTrips[store]} store round trips.`,
+    (fenceTrips[store] ?? Infinity) <= MAX_STORE_READS_PER_FENCE_CHECK,
+    `A ${store} fence check made ${fenceTrips[store]} store round trips. The limit is ${MAX_STORE_READS_PER_FENCE_CHECK}.`,
   );
 }
 
