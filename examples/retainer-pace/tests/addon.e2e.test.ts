@@ -23,6 +23,7 @@ const bodies: Readonly<Record<string, object>> = {
     ...client,
     hours: 40,
     period: "month",
+    days: 30,
     startDay: "2026-01-01",
     timeZone: "UTC",
     rollover: "none",

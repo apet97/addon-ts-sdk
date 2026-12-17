@@ -3,94 +3,58 @@ import { sql } from "@apet97/clockify-addon-sdk/stores/sql";
 import { startOfDayIn } from "@apet97/clockify115-sdk/dates";
 import { majorToMinor, parseMajorUnits } from "@apet97/clockify115-sdk/domain";
 import { startJob, type ActionHandler } from "../generated/handlers.js";
+import {
+  retainerFields,
+  submitted,
+  type RetainerValues,
+} from "../lib/forms.js";
 import { MAX_PERIOD_DAYS } from "../lib/periods.js";
 import { database } from "../lib/retainers.js";
 
 const MAX_HOURS = 10_000;
-const DAY = /^\d{4}-\d{2}-\d{2}$/;
 const CURRENCY = /^[A-Z]{3}$/;
 
-type Body = Readonly<Record<string, unknown>>;
-
-function retainerOf(body: Body, timeZone: unknown) {
-  const {
-    target,
-    id,
-    hours,
-    amount,
-    currency,
-    period,
-    days,
-    startDay,
-    rollover,
-  } = body;
-  const zone = body.timeZone ?? timeZone;
-  if (target !== "project" && target !== "client")
-    return "Choose a project or a client.";
-  if (typeof id !== "string" || !id) return "Choose the project or client.";
-  if (typeof hours !== "number" || !(hours > 0 && hours <= MAX_HOURS))
-    return `Enter hours from more than 0 to ${MAX_HOURS}.`;
-  if (period !== "month" && period !== "week" && period !== "days")
-    return "Choose month, week or a number of days.";
-  const length = period === "days" ? days : 0;
+function checked(values: RetainerValues) {
+  const { hours, period, days, startDay, timeZone, amount, currency } = values;
+  const errors: Partial<Record<keyof RetainerValues, string>> = {};
+  if (!(hours > 0 && hours <= MAX_HOURS))
+    errors.hours = `Enter hours from more than 0 to ${MAX_HOURS}.`;
   if (
     period === "days" &&
-    (typeof length !== "number" ||
-      !Number.isInteger(length) ||
-      length < 1 ||
-      length > MAX_PERIOD_DAYS)
+    (!Number.isInteger(days) || days < 1 || days > MAX_PERIOD_DAYS)
   )
-    return `Enter a period from 1 to ${MAX_PERIOD_DAYS} days.`;
-  if (
-    typeof startDay !== "string" ||
-    !DAY.test(startDay) ||
-    Number.isNaN(Date.parse(startDay))
-  )
-    return "Enter the start day as YYYY-MM-DD.";
-  if (typeof zone !== "string") return "Choose a time zone.";
-  try {
-    startOfDayIn(startDay, zone);
-  } catch {
-    return "Choose a valid time zone and start day.";
-  }
-  if (rollover !== "none" && rollover !== "carry")
-    return "Choose no rollover or carry.";
-  if ((amount === undefined) !== (currency === undefined))
-    return "Enter an amount and its currency together.";
-  if (
-    currency !== undefined &&
-    (typeof currency !== "string" || !CURRENCY.test(currency))
-  )
-    return "Enter a three-letter currency code.";
+    errors.days = `Enter a period from 1 to ${MAX_PERIOD_DAYS} days.`;
+  for (const [field, day, zone, message] of [
+    ["startDay", startDay, "UTC", "Enter the start day as YYYY-MM-DD."],
+    ["timeZone", "2000-01-01", timeZone, "Choose a valid time zone."],
+  ] as const)
+    try {
+      startOfDayIn(day, zone);
+    } catch {
+      errors[field] = message;
+    }
   let minor: number | null = null;
-  if (amount !== undefined) {
+  if (currency && !CURRENCY.test(currency))
+    errors.currency = "Enter a three-letter currency code.";
+  else if (Boolean(amount) !== Boolean(currency))
+    errors[amount ? "currency" : "amount"] =
+      "Enter an amount and its currency together.";
+  else if (amount)
     try {
       minor = majorToMinor(parseMajorUnits(amount));
+      if (minor <= 0) errors.amount = "Enter an amount above zero.";
     } catch {
-      return "Enter the amount as a decimal number.";
+      errors.amount = "Enter the amount as a decimal number.";
     }
-    if (minor <= 0) return "Enter an amount above zero.";
-  }
-  return {
-    target,
-    id,
-    seconds: Math.round(hours * 3600),
-    minor,
-    currency: minor === null ? null : String(currency),
-    period,
-    days: Number(length),
-    startDay,
-    zone,
-    rollover,
-  };
+  return { errors, minor };
 }
 
 const handler: ActionHandler<"actions.save"> = async (ctx) => {
-  const retainer = retainerOf(
-    typeof ctx.body === "object" && ctx.body !== null ? (ctx.body as Body) : {},
-    ctx.claims.timezone,
-  );
-  if (typeof retainer === "string") return json({ error: retainer }, 400);
+  const form = submitted(retainerFields, ctx.body);
+  if (!form.ok) return form.answer;
+  const retainer = form.values;
+  const { errors, minor } = checked(retainer);
+  if (Object.keys(errors).length) return json({ errors }, 400);
   const { name = retainer.id } =
     retainer.target === "project"
       ? await ctx.clockify.projects.get({ projectId: retainer.id })
@@ -103,18 +67,22 @@ const handler: ActionHandler<"actions.save"> = async (ctx) => {
         retainer.target,
         retainer.id,
         name,
-        retainer.seconds,
-        retainer.minor,
-        retainer.currency,
+        Math.round(retainer.hours * 3600),
+        minor,
+        minor === null ? null : retainer.currency,
         retainer.period,
-        retainer.days,
+        retainer.period === "days" ? retainer.days : 0,
         retainer.startDay,
-        retainer.zone,
+        retainer.timeZone,
         retainer.rollover,
         Date.now(),
       ],
     ),
   );
-  return { saved: name, reconcile: await startJob("reconcile")(ctx) };
+  return {
+    message: `Saved the retainer of ${name}. Reload the page to see it.`,
+    saved: name,
+    reconcile: await startJob("reconcile")(ctx),
+  };
 };
 export default handler;

@@ -8,6 +8,7 @@ import {
   type SqlValue,
 } from "@apet97/clockify-addon-sdk/stores/sql";
 import { minorToMajor, minorUnits } from "@apet97/clockify115-sdk/domain";
+import type { Column } from "@apet97/clockify-addon-sdk/ui/blocks";
 import {
   counted,
   pace,
@@ -244,47 +245,97 @@ const money = ({ minor, currency }: Money) =>
     minorToMajor(minorUnits(minor)),
   );
 
-function amountLine(retainer: Saved): string | undefined {
+/** The used amount of a retainer against its amount, or why the add-on cannot show it. Empty without an amount. */
+export function amountText(retainer: Saved): string {
   const { amount, reconciliation } = retainer;
-  if (!amount) return undefined;
+  if (!amount) return "";
   if (reconciliation.kind === "never")
-    return `Amount: ${money(amount)} budget. Used amount after the first reconciliation.`;
+    return `${money(amount)} budget. Used amount after the first reconciliation.`;
   const reported = reconciliation.amount;
   if (reported.kind === "hidden")
-    return `Amount: ${money(amount)} budget. Clockify hides rates from this add-on.`;
+    return `${money(amount)} budget. Clockify hides rates from this add-on.`;
   if (
     reported.kind === "mixed" ||
     (reported.currency !== amount.currency && reported.minor !== 0)
   )
-    return `Amount: ${money(amount)} budget. The report has amounts in another currency.`;
-  return `Amount: ${money({ ...amount, minor: reported.minor })} of ${money(amount)}.`;
+    return `${money(amount)} budget. The report has amounts in another currency.`;
+  return `${money({ ...amount, minor: reported.minor })} of ${money(amount)}`;
 }
 
-/** Describe a retainer's period in short lines for a page. `detailed` adds the period, carry, amount and reconciliation. */
-export function describe(summary: Summary, detailed: boolean): string[] {
-  const { retainer } = summary;
-  const name = `${retainer.target.name} (${retainer.target.kind})`;
-  if (summary.kind === "upcoming")
-    return [`${name}: starts on ${retainer.startDay}.`];
-  const { budget, used: spent, pace: rate, period: current } = summary;
-  const overrun =
-    rate.overrun.kind === "reached"
-      ? "Budget reached."
-      : rate.overrun.kind === "projected"
-        ? `Projected to reach the budget on ${rate.overrun.day}.`
-        : "Within budget at this pace.";
-  const lines = [
-    `${name}: ${hours(spent)} of ${hours(budget)}. Expected by now: ${hours(rate.expected)}. Projected: ${hours(rate.projected)}. ${overrun}`,
+const nameOf = ({ retainer }: Summary) =>
+  `${retainer.target.name} (${retainer.target.kind})`;
+const active =
+  (show: (summary: Extract<Summary, { kind: "active" }>) => string) =>
+  (summary: Summary) => (summary.kind === "active" ? show(summary) : "");
+
+/** Table columns for the current period of each retainer. `detailed` adds the period, carry, amount and reconciliation. */
+export function summaryColumns(detailed: boolean): Column<Summary>[] {
+  const columns: Column<Summary>[] = [
+    { label: "Retainer", value: nameOf, rowHeader: true },
+    {
+      label: "Used",
+      value: (summary) =>
+        summary.kind === "active"
+          ? `${hours(summary.used)} of ${hours(summary.budget)}`
+          : `Starts on ${summary.retainer.startDay}`,
+    },
+    {
+      label: "Expected by now",
+      value: active(({ pace }) => hours(pace.expected)),
+    },
+    { label: "Projected", value: active(({ pace }) => hours(pace.projected)) },
+    {
+      label: "Status",
+      value: active(({ pace: { overrun } }) =>
+        overrun.kind === "reached"
+          ? "Budget reached."
+          : overrun.kind === "projected"
+            ? `Projected to reach the budget on ${overrun.day}.`
+            : "Within budget at this pace.",
+      ),
+    },
   ];
-  if (!detailed) return lines;
-  const { reconciliation } = retainer;
-  const amount = amountLine(retainer);
+  if (!detailed) return columns;
   return [
-    ...lines,
-    `Period: ${current.firstDay} to ${current.endDay} (${current.timeZone}).${summary.carried ? ` Carried over: ${hours(summary.carried)}.` : ""}`,
-    ...(amount ? [amount] : []),
-    reconciliation.kind === "done"
-      ? `Reconciled ${new Date(reconciliation.at).toISOString()}: ${reconciliation.corrected} corrected.`
-      : "Not reconciled yet.",
+    ...columns,
+    {
+      label: "Period",
+      value: active(
+        ({ period }) =>
+          `${period.firstDay} to ${period.endDay} (${period.timeZone})`,
+      ),
+    },
+    {
+      label: "Carried over",
+      value: active(({ carried }) => (carried ? hours(carried) : "")),
+    },
+    { label: "Amount", value: ({ retainer }) => amountText(retainer) },
+    {
+      label: "Reconciled",
+      value: ({ retainer: { reconciliation } }) =>
+        reconciliation.kind === "done"
+          ? `${new Date(reconciliation.at).toISOString()}: ${reconciliation.corrected} corrected`
+          : "Not yet",
+    },
   ];
 }
+
+/** Table columns for the saved settings of each retainer. */
+export const retainerColumns: readonly Column<Saved>[] = [
+  {
+    label: "Retainer",
+    value: ({ target }) => `${target.name} (${target.kind})`,
+    rowHeader: true,
+  },
+  { label: "ID", value: ({ target }) => target.id },
+  { label: "Hours", value: ({ budgetSeconds }) => hours(budgetSeconds) },
+  {
+    label: "Period",
+    value: ({ period }) =>
+      period.kind === "days" ? `${period.days} days` : period.kind,
+  },
+  { label: "Start day", value: ({ startDay }) => startDay },
+  { label: "Time zone", value: ({ timeZone }) => timeZone },
+  { label: "Unused hours", value: ({ rollover }) => rollover },
+  { label: "Amount", value: ({ amount }) => (amount ? money(amount) : "") },
+];

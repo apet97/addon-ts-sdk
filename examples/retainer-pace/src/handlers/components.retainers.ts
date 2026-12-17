@@ -1,13 +1,14 @@
+import { html, table } from "@apet97/clockify-addon-sdk/ui/blocks";
 import { defineComponent } from "@apet97/clockify-addon-sdk/ui/component";
 import type { ComponentHandler } from "../generated/handlers.js";
 import { page } from "../generated/pages.js";
 import { calendarOf } from "../lib/periods.js";
-import { database, describe, summaries } from "../lib/retainers.js";
+import { database, summaries, summaryColumns } from "../lib/retainers.js";
 
 const handler: ComponentHandler<"components.retainers"> = async (ctx) => {
   const { workspaceSettings } = await ctx.clockify.workspaces.get();
   const calendar = calendarOf(workspaceSettings);
-  const list = await summaries(
+  const rows = await summaries(
     database(ctx.db),
     ctx.workspaceId,
     calendar,
@@ -18,12 +19,21 @@ const handler: ComponentHandler<"components.retainers"> = async (ctx) => {
     body: [
       ...(calendar.rounding.kind === "unknown"
         ? [
-            `Unknown rounding setting "${calendar.rounding.setting}": entries count unrounded.`,
+            html`<p>
+              Unknown rounding setting "${calendar.rounding.setting}": entries
+              count unrounded.
+            </p>`,
           ]
         : []),
-      ...(list.length
-        ? list.flatMap((summary) => describe(summary, true))
-        : ["No retainers yet. Add them in the add-on settings."]),
+      table({
+        caption: "Retainers in their current period",
+        columns: summaryColumns(true),
+        rows,
+        key: ({ retainer: { target } }) => `${target.kind}:${target.id}`,
+        order: (a, b) =>
+          a.retainer.target.name.localeCompare(b.retainer.target.name),
+        empty: "No retainers yet. Add them in the add-on settings.",
+      }),
     ],
   })(ctx);
 };

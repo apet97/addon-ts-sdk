@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { sql } from "@apet97/clockify-addon-sdk/stores/sql";
 import { WEBHOOK_PRECEDENCE_MS } from "../src/handlers/jobs.reconcile.js";
-import { describe, type Summary } from "../src/lib/retainers.js";
+import { amountText, type Summary } from "../src/lib/retainers.js";
 import { APP, CLIENT, entry, HOUR, lab, OTHER, SITE, stores } from "./lab.js";
 
 const DAY = 24 * HOUR;
@@ -148,13 +148,14 @@ for (const store of stores) {
     });
     const summary = active((await it.totals())[0]);
     assert.equal(summary.used, 3 * 3600);
-    assert.ok(
-      describe(summary, true).includes("Amount: $250.00 of $1,000.00."),
-    );
+    assert.equal(amountText(summary.retainer), "$250.00 of $1,000.00");
     const page = await it.clock.sendComponent("/components/overview", {
       role: "member",
     });
-    assert.match(await page.text(), /Acme \(client\): 3\.0 h of 40\.0 h/);
+    assert.match(
+      await page.text(),
+      /<th scope="row">Acme \(client\)<\/th><td>3\.0 h of 40\.0 h<\/td>/,
+    );
 
     const hidden = await lab(t, store, { entries, amountsForbidden: true });
     await hidden.save({
@@ -169,10 +170,9 @@ for (const store of stores) {
       3 * 3600,
       "Time totals stay when amounts are hidden.",
     );
-    assert.ok(
-      describe(withoutRates, true).includes(
-        "Amount: $1,000.00 budget. Clockify hides rates from this add-on.",
-      ),
+    assert.equal(
+      amountText(withoutRates.retainer),
+      "$1,000.00 budget. Clockify hides rates from this add-on.",
     );
   });
 
@@ -196,57 +196,43 @@ for (const store of stores) {
 
   test(`${store}: settings check each retainer, members cannot change them, and removal deletes the data`, async (t) => {
     const it = await lab(t, store);
-    for (const [body, error] of [
-      [{ target: "team", id: SITE }, "Choose a project or a client."],
+    const valid = {
+      target: "project",
+      id: SITE,
+      hours: 1,
+      period: "month",
+      days: 30,
+      startDay: "2026-01-01",
+      timeZone: "UTC",
+      rollover: "none",
+    };
+    for (const [change, errors] of [
+      [{ target: "team" }, { target: "Select one option." }],
+      [{ hours: "x" }, { hours: "Enter a number." }],
+      [{ hours: 0 }, { hours: "Enter hours from more than 0 to 10000." }],
       [
-        { target: "project", id: SITE, hours: 0 },
-        "Enter hours from more than 0 to 10000.",
+        { period: "days", days: 93 },
+        { days: "Enter a period from 1 to 92 days." },
       ],
       [
-        { target: "project", id: SITE, hours: 1, period: "days", days: 93 },
-        "Enter a period from 1 to 92 days.",
+        { startDay: "2026-02-30" },
+        { startDay: "Enter the start day as YYYY-MM-DD." },
+      ],
+      [{ timeZone: "Mars/Base" }, { timeZone: "Choose a valid time zone." }],
+      [
+        { amount: "10" },
+        { currency: "Enter an amount and its currency together." },
       ],
       [
-        {
-          target: "project",
-          id: SITE,
-          hours: 1,
-          period: "month",
-          startDay: "2026-02-30x",
-        },
-        "Enter the start day as YYYY-MM-DD.",
-      ],
-      [
-        {
-          target: "project",
-          id: SITE,
-          hours: 1,
-          period: "month",
-          startDay: "2026-01-01",
-          timeZone: "Mars/Base",
-          rollover: "none",
-        },
-        "Choose a valid time zone and start day.",
-      ],
-      [
-        {
-          target: "project",
-          id: SITE,
-          hours: 1,
-          period: "month",
-          startDay: "2026-01-01",
-          timeZone: "UTC",
-          rollover: "none",
-          amount: "10",
-        },
-        "Enter an amount and its currency together.",
+        { amount: "-5", currency: "USD" },
+        { amount: "Enter an amount above zero." },
       ],
     ] as const) {
-      const refused = await it.action("/actions/save", body);
+      const refused = await it.action("/actions/save", { ...valid, ...change });
       assert.deepEqual(
-        [refused.status, refused.body.error],
-        [400, error],
-        JSON.stringify(body),
+        [refused.status, refused.body.errors],
+        [400, errors],
+        JSON.stringify(change),
       );
     }
     const member = await it.clock.sendFromComponent("/actions/save", {
@@ -261,12 +247,10 @@ for (const store of stores) {
       "NEW_TIME_ENTRY",
       entry(id(1), SITE, now - 2 * HOUR, now - HOUR),
     );
-    assert.deepEqual(
-      (await it.action("/actions/remove", { target: "project", id: SITE }))
-        .body,
-      {
-        removed: 1,
-      },
+    assert.equal(
+      (await it.action("/actions/remove", { target: "project", id: SITE })).body
+        .removed,
+      1,
     );
     assert.deepEqual(await it.totals(), []);
     assert.ok((await it.clock.sendLifecycle("DELETED")).ok);
