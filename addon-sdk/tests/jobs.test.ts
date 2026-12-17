@@ -245,8 +245,9 @@ function sqlite(): Connections {
 
 async function postgres(): Promise<Connections> {
   const schema = "jobs_" + crypto.randomUUID().replaceAll("-", "");
-  const connectionString =
-    process.env.CLOCKIFY_TEST_POSTGRES_URL ?? "postgres://15x@localhost:5432/end_state_test";
+  const connectionString = process.env.CLOCKIFY_TEST_POSTGRES_URL;
+  if (!connectionString)
+    throw new Error("Set CLOCKIFY_TEST_POSTGRES_URL to an isolated PostgreSQL 16 test database.");
   const config = {
     connectionString,
     max: 1,

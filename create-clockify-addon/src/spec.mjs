@@ -7,16 +7,17 @@ import {
   unlink,
   writeFile,
 } from "node:fs/promises";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join, relative, resolve } from "node:path";
 import { format } from "prettier";
-import { compileSpec } from "./compile.mjs";
-import { project } from "./project.mjs";
+import { compileSpec, targets } from "./compile.mjs";
+import { dependencyOptions, project } from "./project.mjs";
 import { refuse } from "./schema.mjs";
 
 const specName = "addon.spec.json";
 const generated = "src/generated/";
 const handlers = "src/handlers/";
 const owned = (name) => name.startsWith(generated) || name === "manifest.json";
+const kept = new Set([".git", ".gitignore", "node_modules"]);
 
 async function readJson(path) {
   try {
@@ -30,46 +31,67 @@ async function readJson(path) {
   }
 }
 
-async function load(options) {
-  const input =
-    typeof options.spec === "string" ? options.spec : options.specFile;
-  const directory = resolve(
-    options.directory ?? (input ? dirname(input) : "."),
-  );
-  const file = input ? resolve(input) : join(directory, specName);
-  const spec =
-    input || options.spec === undefined ? await readJson(file) : options.spec;
-  const plan = compileSpec(spec, { directory, operations: options.operations });
+async function load({ spec, directory, operations }) {
+  const input = typeof spec === "string" ? resolve(spec) : undefined;
+  const target = resolve(directory ?? (input ? dirname(input) : "."));
+  const file =
+    input ?? (spec === undefined ? join(target, specName) : undefined);
+  const plan = compileSpec(file ? await readJson(file) : spec, {
+    directory: target,
+    operations,
+  });
   const result = {
-    directory,
+    directory: target,
     manifest: plan.manifest,
     scopes: plan.metadata.scopes,
-    handlers: plan.slots.map(({ id }) => handlers + id + ".ts"),
+    handlers: plan.slots
+      .filter((slot) => !slot.start)
+      .map(({ id }) => handlers + id + ".ts"),
   };
-  return { directory, file, plan, result };
+  return { directory: target, file, plan, result };
 }
 
 async function files(path) {
   try {
-    return await readdir(path);
+    return await readdir(path, { withFileTypes: true });
   } catch (error) {
     if (error.code === "ENOENT") return [];
     throw error;
   }
 }
 
+async function handlerFiles(directory, expected) {
+  const entries = await files(join(directory, handlers));
+  for (const name of expected) {
+    const base = name.slice(handlers.length);
+    const match = entries.find(
+      (entry) =>
+        entry.name !== base && entry.name.toLowerCase() === base.toLowerCase(),
+    );
+    if (match)
+      refuse(
+        "E_SPEC_TARGET",
+        handlers + match.name,
+        `The spec renames this handler to ${base} by letter case only. Rename the file through a temporary name, update its handler ID, then regenerate.`,
+      );
+  }
+  return entries;
+}
+
 async function inspect({ directory, result }) {
   for (const name of ["src", handlers, generated])
     await exists(resolve(directory, name), true);
   const expected = new Set(result.handlers);
-  const found = new Set(
-    (await files(join(directory, handlers)))
-      .filter((f) => f.endsWith(".ts"))
-      .map((f) => handlers + f),
-  );
-  for (const name of found) await exists(join(directory, name));
+  const found = new Set();
+  const unused = [];
+  for (const entry of await handlerFiles(directory, expected)) {
+    const name = handlers + entry.name;
+    if (entry.isDirectory()) unused.push(name + "/");
+    else if (expected.has(name)) found.add(name);
+    else if (name.endsWith(".ts")) unused.push(name);
+    await exists(join(directory, name), entry.isDirectory());
+  }
   const missing = [...expected].filter((name) => !found.has(name));
-  const unused = [...found].filter((name) => !expected.has(name));
   if (missing.length)
     refuse(
       "E_MISSING_HANDLER",
@@ -80,7 +102,7 @@ async function inspect({ directory, result }) {
     refuse(
       "E_UNUSED_HANDLER",
       unused.join(", "),
-      "No slot uses these handlers. Review them before removing them.",
+      "No slot uses these files. Move shared code to src/lib, or delete the file.",
     );
 }
 
@@ -90,31 +112,40 @@ async function formatted(name, source) {
 }
 
 async function drift(directory, expected) {
-  const names = (await files(join(directory, generated))).map(
-    (f) => generated + f,
-  );
-  return names.filter((name) => !Object.hasOwn(expected, name));
+  const stale = [];
+  for (const entry of await files(join(directory, generated))) {
+    const name = generated + entry.name;
+    if (entry.isDirectory())
+      refuse(
+        "E_SPEC_TARGET",
+        name,
+        "The generator owns src/generated. Move this folder to src/lib.",
+      );
+    if (!Object.hasOwn(expected, name)) stale.push(name);
+  }
+  return stale;
 }
 
 export async function doctorAddonSpec(options = {}) {
   const target = await load(options);
-  if (options.directory || !options.spec || typeof options.spec === "string")
+  if (options.directory || typeof options.spec !== "object")
     await inspect(target);
   return target.result;
 }
 
 export async function checkGeneratedAddon(options = {}) {
-  const target = await load(options);
+  const target = await load({ ...options, operations: undefined });
   const { directory, plan, result } = target;
   await inspect(target);
-  const expected = project(plan, options);
+  const expected = project(plan, {});
   const changed = await drift(directory, expected);
   for (const [name, source] of Object.entries(expected)) {
-    if (!owned(name)) continue;
+    if (name.startsWith(handlers)) continue;
     const file = join(directory, name);
     if (
       !(await exists(file)) ||
-      (await readFile(file, "utf8")) !== (await formatted(name, source))
+      (owned(name) &&
+        (await readFile(file, "utf8")) !== (await formatted(name, source)))
     )
       changed.push(name);
   }
@@ -154,8 +185,27 @@ async function write(path, content, replace) {
   }
 }
 
-function mergePackage(current, next, previous) {
+function marker(value) {
+  if (value === undefined) return;
+  const { runtime, store, once, name, ...rest } = value ?? {};
+  if (
+    !Object.hasOwn(targets, runtime) ||
+    !targets[runtime].includes(store) ||
+    typeof once !== "boolean" ||
+    typeof name !== "string" ||
+    Object.keys(rest).length
+  )
+    refuse(
+      "E_SPEC_TARGET",
+      "package.json",
+      "The clockifyAddon field is not a generator marker. Choose an empty directory.",
+    );
+  return value;
+}
+
+function mergePackage(current, next, previous, forced) {
   const result = { ...current, clockifyAddon: next.clockifyAddon };
+  if (current.name === previous.name) result.name = next.name;
   for (const field of [
     "scripts",
     "dependencies",
@@ -166,7 +216,11 @@ function mergePackage(current, next, previous) {
     for (const [key, value] of Object.entries(previous[field] ?? {}))
       if (values[key] === value && !next[field]?.[key]) delete values[key];
     for (const [key, value] of Object.entries(next[field] ?? {}))
-      if (values[key] === undefined || values[key] === previous[field]?.[key])
+      if (
+        values[key] === undefined ||
+        values[key] === previous[field]?.[key] ||
+        forced.has(key)
+      )
         values[key] = value;
     if (Object.keys(values).length) result[field] = values;
     else delete result[field];
@@ -174,9 +228,46 @@ function mergePackage(current, next, previous) {
   return JSON.stringify(result);
 }
 
+async function foreign(directory, output, file, prefix = "") {
+  const found = [];
+  for (const entry of await files(join(directory, prefix))) {
+    const name = prefix + entry.name;
+    if (!prefix && kept.has(name)) continue;
+    if (entry.isDirectory())
+      found.push(...(await foreign(directory, output, file, name + "/")));
+    else if (
+      join(directory, name) !== file &&
+      (!Object.hasOwn(output, name) ||
+        (await readFile(join(directory, name), "utf8")) !==
+          (await formatted(name, output[name])))
+    )
+      found.push(name);
+  }
+  return found;
+}
+
 export async function generateFromSpec(options = {}) {
-  const { directory, file, plan, result } = await load(options);
+  for (const option of Object.keys(dependencyOptions))
+    if (
+      options[option] !== undefined &&
+      (typeof options[option] !== "string" || !options[option].trim())
+    )
+      refuse("E_SPEC_SCHEMA", option, "Supply a nonempty dependency spec.");
+  const { directory, file, plan, result } = await load({
+    ...options,
+    operations: undefined,
+  });
   const at = (name) => join(directory, name);
+  if (
+    file &&
+    file !== at(specName) &&
+    !relative(directory, file).startsWith("..")
+  )
+    refuse(
+      "E_SPEC_TARGET",
+      file,
+      "Name the spec addon.spec.json or keep it outside the project.",
+    );
   const output = project(plan, options);
   const directories = new Set([directory]);
   for (const name of Object.keys(output)) {
@@ -184,34 +275,34 @@ export async function generateFromSpec(options = {}) {
       directories.add(path);
   }
   for (const path of [...directories].sort()) await exists(path, true);
+  await handlerFiles(directory, result.handlers);
   const current =
     (await exists(at("package.json"))) && (await readJson(at("package.json")));
-  const before = current?.clockifyAddon;
-  if (!before) {
-    const foreign = (await files(directory)).filter(
-      (entry) =>
-        ![".git", ".gitignore", "node_modules"].includes(entry) &&
-        at(entry) !== file,
+  const before = marker(current ? current.clockifyAddon : undefined);
+  if (before && !(await exists(at(specName))))
+    refuse(
+      "E_SPEC_TARGET",
+      at(specName),
+      "The project has no addon.spec.json. Restore it, then regenerate.",
     );
-    if (foreign.length)
-      refuse(
-        "E_SPEC_TARGET",
-        directory,
-        "Choose an empty directory or an existing spec project.",
-      );
-  }
+  if (!before && (await foreign(directory, output, file)).length)
+    refuse(
+      "E_SPEC_TARGET",
+      directory,
+      "Choose an empty directory or an existing spec project.",
+    );
   const remove = await drift(directory, output);
-  const previous = before && project(plan, options, before);
-  const changedTarget =
+  const previous = before && project(plan, {}, before);
+  const switched =
     before &&
     (before.runtime !== plan.spec.runtime || before.store !== plan.spec.store);
-  if (
-    changedTarget &&
-    previous["wrangler.toml"] &&
-    !output["wrangler.toml"] &&
-    (await exists(at("wrangler.toml")))
-  )
+  if (switched && previous["wrangler.toml"] && !output["wrangler.toml"])
     remove.push("wrangler.toml");
+  const forced = new Set(
+    Object.entries(dependencyOptions)
+      .filter(([option]) => options[option] !== undefined)
+      .map(([, name]) => name),
+  );
   const pending = [];
   for (const [name, source] of Object.entries(output)) {
     const present = await exists(at(name));
@@ -221,34 +312,33 @@ export async function generateFromSpec(options = {}) {
         current,
         JSON.parse(source),
         JSON.parse(previous[name]),
+        forced,
       );
-      if (JSON.stringify(current) === next) continue;
-    } else if (present && !owned(name) && name !== specName) {
-      if (
-        !changedTarget ||
-        name.startsWith(handlers) ||
-        previous[name] === source
-      )
-        continue;
-      if (
-        !previous[name] ||
-        (await readFile(at(name), "utf8")) !==
-          (await formatted(name, previous[name]))
-      )
+    } else if (
+      present &&
+      !owned(name) &&
+      name !== specName &&
+      (name.startsWith(handlers) || !previous || previous[name] === source)
+    )
+      continue;
+    const content = await formatted(name, next);
+    const text = present && (await readFile(at(name), "utf8"));
+    if (text === content) continue;
+    if (present && !owned(name) && name !== specName && name !== "package.json")
+      if (!previous[name] || text !== (await formatted(name, previous[name]))) {
+        if (!switched) continue;
         refuse(
           "E_SPEC_TARGET",
           name,
           "This file has local changes. Keep a copy before switching targets.",
         );
-    }
-    const content = await formatted(name, next);
-    if (!present || (await readFile(at(name), "utf8")) !== content)
-      pending.push({ name, content, present });
+      }
+    pending.push({ name, content, present });
   }
-  for (const name of remove) {
-    await exists(at(name));
+  for (const name of remove)
     if (
       name === "wrangler.toml" &&
+      (await exists(at(name))) &&
       (await readFile(at(name), "utf8")) !== previous[name]
     )
       refuse(
@@ -256,9 +346,17 @@ export async function generateFromSpec(options = {}) {
         name,
         "Keep your Worker configuration before switching targets.",
       );
-  }
-  for (const { name, content, present } of pending)
-    await write(at(name), content, present);
-  for (const name of remove) await unlink(at(name));
+  const ordered = [
+    ...pending.filter(({ name }) => name !== "package.json"),
+    ...remove,
+    ...pending.filter(({ name }) => name === "package.json"),
+  ];
+  for (const item of ordered)
+    if (typeof item !== "string")
+      await write(at(item.name), item.content, item.present);
+    else
+      await unlink(at(item)).catch((error) => {
+        if (error.code !== "ENOENT") throw error;
+      });
   return result;
 }

@@ -31,8 +31,9 @@ const record = {
 };
 
 describe("PostgreSQL with independent sessions", () => {
-  const connectionString =
-    process.env.CLOCKIFY_TEST_POSTGRES_URL ?? "postgres://15x@localhost:5432/end_state_test";
+  const connectionString = process.env.CLOCKIFY_TEST_POSTGRES_URL;
+  if (!connectionString)
+    throw new Error("Set CLOCKIFY_TEST_POSTGRES_URL to an isolated PostgreSQL 16 test database.");
   const config = { connectionString, max: 1, connectionTimeoutMillis: 3000 };
   const pool = new pg.Pool(config);
   const peer = new pg.Pool(config);
@@ -184,6 +185,11 @@ describe("PostgreSQL with independent sessions", () => {
         migrations: [{ version: 2, statements: ["INSERT INTO applied VALUES (2)"] }],
       }),
     ).toEqual([2]);
+    const largest = { version: 2147483647, statements: ["SELECT 1"] };
+    expect(await migrate(db, { namespace, migrations: [largest] })).toEqual([2147483647]);
+    await expect(
+      migrate(db, { namespace, migrations: [{ ...largest, version: 2147483648 }] }),
+    ).rejects.toThrow(/integer from 1 to 2147483647/);
   });
 
   it("allows one claimant through a race and fences the old owner at exact expiry", async () => {

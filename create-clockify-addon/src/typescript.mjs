@@ -1,3 +1,4 @@
+import { actionsScript } from "./compile.mjs";
 import { webhookExample } from "./webhook-example.mjs";
 
 const define = "@apet97/clockify-addon-sdk/define";
@@ -69,10 +70,10 @@ function contexts(slots, managed) {
   }`;
 }
 
-function handlers(slots, managed) {
+function handlers(slots, managed, starts) {
   const groups = Object.entries(Object.groupBy(slots, (slot) => slot.type));
   const once = slots.some((s) => s.descriptor.mode === "once");
-  return `import {handlersFor${slots.some((s) => s.type !== "Job") ? ", type HandlerResult" : ""}} from "${define}";
+  return `import {handlersFor${slots.some((s) => s.type !== "Job") ? ", type HandlerResult" : ""}${starts ? ", type AddonJobs" : ""}} from "${define}";
   ${slots.length ? 'import type { Context } from "./context.js";' : ""}
   ${managed ? 'import { settings } from "./settings.js";' : ""}
   ${
@@ -88,29 +89,87 @@ function handlers(slots, managed) {
     }`
       : ""
   }
+  ${
+    starts
+      ? `export function startJob(job: string) {
+      return async ({ jobs }: { readonly jobs: AddonJobs }) => {
+        const started = await jobs.start(job);
+        return started.status === "started" ? { status: started.status, subjectId: started.subjectId } : started;
+      };
+    }`
+      : ""
+  }
   export const handlers = handlersFor(${managed ? "settings" : ""});
   ${groups.map(([type, items]) => `export type ${type}Handler<K extends ${items.map((s) => quote(s.id)).join("|")}> = (ctx:Context[K]) => ${type === "Job" ? "unknown" : "HandlerResult | Promise<HandlerResult>"};`).join("\n")}`;
 }
 
-function stub({ id, type, start, descriptor }, name) {
+function stub({ id, type }) {
   const signature = type + "Handler";
   let extra = "";
   let body = "() => undefined";
   if (type === "Component") {
-    extra =
-      'import {defineComponent} from "@apet97/clockify-addon-sdk/ui/component";';
-    body = `defineComponent({ title:${quote(descriptor.label ?? name)} })`;
-  } else if (start) {
-    extra = 'import { starts } from "../generated/operations.js";';
-    body = `async ctx => {
-      const {status,subjectId} = await ctx.jobs.start(starts[${quote(id)}]);
-      return {status,subjectId};
-    }`;
+    extra = `import {defineComponent} from "@apet97/clockify-addon-sdk/ui/component";
+      import {page} from "../generated/pages.js";`;
+    body = `defineComponent(page(${quote(id)}))`;
   } else if (type === "Action" || type === "View") body = "() => ({ok:true})";
   return `import type {${signature}} from "../generated/handlers.js";
     ${extra}
     const handler: ${signature}<${quote(id)}> = ${body};
     export default handler;`;
+}
+
+const browserScript = (actions) => `const pages = ${JSON.stringify(actions)};
+const url = new URL(location.href);
+const token = url.searchParams.get("auth_token") ?? "";
+url.searchParams.delete("auth_token");
+history.replaceState(history.state, "", url.href);
+const root = document.getElementById("app") ?? document.body;
+const output = document.createElement("output");
+for (const [label, path] of pages[location.pathname] ?? []) {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.textContent = label;
+  button.addEventListener("click", async () => {
+    button.disabled = true;
+    try {
+      const reply = await fetch(path, {
+        method: "POST",
+        mode: "same-origin",
+        credentials: "omit",
+        redirect: "error",
+        cache: "no-store",
+        referrerPolicy: "no-referrer",
+        headers: { "content-type": "application/json", "x-addon-token": token },
+        body: "{}",
+      });
+      output.textContent = reply.ok ? await reply.text() : "HTTP " + reply.status;
+    } catch (error) {
+      output.textContent = String(error);
+    } finally {
+      button.disabled = false;
+    }
+  });
+  root.append(button, output);
+}
+`;
+
+function pagesSource({ actions, slots, spec }) {
+  const titles = Object.fromEntries(
+    slots
+      .filter(({ type }) => type === "Component")
+      .map(({ id, descriptor }) => [id, descriptor.label ?? spec.name]),
+  );
+  return `import type {ComponentAsset} from "${define}";
+    export const assets: Readonly<Record<string, ComponentAsset>> = ${
+      actions
+        ? `{${quote(actionsScript)}: {type:"module", body:${quote(browserScript(actions))}}}`
+        : "{}"
+    };
+    const titles = ${literal(titles)} as const;
+    /** Default document options for a page. The script adds one button for each declared page action. */
+    export function page(id: keyof typeof titles) {
+      return { title: titles[id], scriptPath: ${quote(actionsScript)} } as const;
+    }`;
 }
 
 function addonSource({ bindings, spec, slots }, managed) {
@@ -122,7 +181,7 @@ function addonSource({ bindings, spec, slots }, managed) {
     const slot = byDescriptor.get(value);
     if (managed && value === bindings.settings) return "settings";
     if (!slot) return literal(value, render);
-    const { id, type } = slot;
+    const { id, type, start } = slot;
     if (id === "lifecycle.deleted") return local(id);
     const {
       type: kind,
@@ -142,7 +201,12 @@ function addonSource({ bindings, spec, slots }, managed) {
       helpers.add("deliveryKey");
       args.push("key:deliveryKey");
     }
-    args.push((type === "Job" ? "run" : "handler") + ":" + local(id));
+    if (start) helpers.add("startJob");
+    args.push(
+      start
+        ? `handler:startJob(${quote(start.job)})`
+        : (type === "Job" ? "run" : "handler") + ":" + local(id),
+    );
     const fields = "{" + args.join(",") + "}";
     if (type === "Lifecycle") return fields;
     if (id === "settings") return "hostedSettings(" + fields + ")";
@@ -155,29 +219,35 @@ function addonSource({ bindings, spec, slots }, managed) {
     import {${imports.join(",")}} from "./operations.js";
     ${helpers.size ? `import {${[...helpers].join(",")}} from "./handlers.js";` : ""}
     ${managed ? 'import {settings} from "./settings.js";' : ""}
-    ${slots.map(({ id }) => `import ${local(id)} from "../handlers/${id}.js";`).join("\n")}
-    export const addon = defineAddon({ ...metadata, ${spec.migrations ? `migrations:${literal(spec.migrations)},` : ""} ${fields} });`;
+    import {assets} from "./pages.js";
+    ${slots
+      .filter((s) => !s.start)
+      .map(({ id }) => `import ${local(id)} from "../handlers/${id}.js";`)
+      .join("\n")}
+    export const addon = defineAddon({ ...metadata, assets, ${spec.migrations ? `migrations:${literal(spec.migrations)},` : ""} ${fields} });`;
 }
 
 export function sources(plan) {
-  const { bindings, slots, metadata, spec } = plan;
+  const { bindings, slots, metadata } = plan;
   const managed = bindings.settings?.kind === "managed";
-  const operations = Object.fromEntries(slots.map((s) => [s.id, s.uses]));
+  const handled = slots.filter((s) => !s.start);
+  const operations = Object.fromEntries(handled.map((s) => [s.id, s.uses]));
   const examples = plan.deliveries.map((delivery) => ({
     ...delivery,
     payload: webhookExample(delivery.event),
   }));
-  const starts = Object.fromEntries(
-    slots.filter((s) => s.start).map((s) => [s.id, s.start]),
-  );
+  const routes = slots
+    .filter((s) => s.route)
+    .map(({ route, start }) => ({ ...route, ...(start && { start }) }));
   const files = {
     "addon.ts": addonSource(plan, managed),
     "operations.ts": `export const metadata = ${literal(metadata)} as const;
-      export const operations = ${literal(operations)} as const;
-      export const webhookExamples: readonly {event:string; path:string; payload:object; once:boolean}[] = ${literal(examples)};
-      ${Object.keys(starts).length ? `export const starts = ${literal(starts)} as const;` : ""}`,
-    "handlers.ts": handlers(slots, managed),
-    ...(slots.length && { "context.ts": contexts(slots, managed) }),
+      export const operations = ${literal(operations)} as const;`,
+    "fixtures.ts": `export const webhookExamples: readonly {event:string; path:string; payload:object; once:boolean}[] = ${literal(examples)};
+      export const routes: readonly {path:string; method:"GET"|"POST"; admin:boolean; start?:{job:string; succeeded:string}}[] = ${literal(routes)};`,
+    "handlers.ts": handlers(handled, managed, handled.length < slots.length),
+    "pages.ts": pagesSource(plan),
+    ...(handled.length && { "context.ts": contexts(handled, managed) }),
     ...(managed && {
       "settings.ts": `import {managedSettings} from "${define}";
       export const settings = managedSettings(${literal({ tabs: bindings.settings.tabs })});`,
@@ -191,10 +261,7 @@ export function sources(plan) {
       ]),
     ),
     ...Object.fromEntries(
-      slots.map((slot) => [
-        "src/handlers/" + slot.id + ".ts",
-        stub(slot, spec.name),
-      ]),
+      handled.map((slot) => ["src/handlers/" + slot.id + ".ts", stub(slot)]),
     ),
   };
 }

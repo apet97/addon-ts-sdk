@@ -5,6 +5,11 @@ import { refuse, validateSpec } from "./schema.mjs";
 
 const sdk = "@apet97/clockify-addon-sdk";
 const client = "@apet97/clockify115-sdk";
+export const actionsScript = "/assets/actions.js";
+export const targets = {
+  node: ["memory", "sqlite", "postgres"],
+  worker: ["memory", "d1"],
+};
 
 function peer(name, directory) {
   for (const base of [
@@ -123,8 +128,7 @@ function jobOptions(id, job, { defineJobStates, STANDARD_JOB_STATES: preset }) {
     ...custom
   } = job;
   const options = { id, uses, concurrency, kind };
-  if (!custom.moves && limit === undefined && (!kind || kind === "run"))
-    return options;
+  if (!custom.moves && (!kind || kind === "run")) return options;
   const fail = (reason) => refuse("E_JOB_STATES", "jobs." + id, reason);
   const slot = limit && typeof limit === "object" && "job" in limit;
   if (
@@ -153,6 +157,12 @@ function jobOptions(id, job, { defineJobStates, STANDARD_JOB_STATES: preset }) {
   } catch (error) {
     fail(error.message);
   }
+  if (concurrency && concurrency !== "parallel")
+    for (const [name, { running }] of Object.entries(options.states.kinds))
+      if (!options.states.open.includes(running))
+        fail(
+          `${concurrency} limits only open states. Add ${running} of kind ${name} to open.`,
+        );
   return options;
 }
 
@@ -181,11 +191,27 @@ function managed(settings) {
   };
 }
 
+function startKind(id, job, table) {
+  const names = Object.keys(table.kinds);
+  const name = job.kind ?? names[0];
+  const kind = table.kinds[name];
+  if (!kind.from.includes(table.initial)) {
+    const eligible = names.find((item) =>
+      table.kinds[item].from.includes(table.initial),
+    );
+    refuse(
+      "E_JOB_STATES",
+      id,
+      `A started job begins in ${table.initial}. Kind ${name} cannot start there.` +
+        (eligible ? ` Set jobs.${job.id}.kind to ${eligible}.` : ""),
+    );
+  }
+  return kind;
+}
+
 function declarations(spec, directory) {
   const slots = [];
-  const deliveries = [];
   const filenames = new Set();
-  const paths = new Map();
   const jobs = spec.jobs && peer(sdk + "/jobs", directory);
   const events =
     spec.webhooks &&
@@ -200,10 +226,22 @@ function declarations(spec, directory) {
         id,
         "Handler file names must be distinct even on case-insensitive systems.",
       );
+    if (filename.endsWith(".d"))
+      refuse(
+        "E_SPEC_SCHEMA",
+        id,
+        "TypeScript reads a file named *.d.ts as a declaration. Choose another ID.",
+      );
     filenames.add(filename);
     const { start, ...options } = input;
-    if (start && !Object.hasOwn(spec.jobs ?? {}, start))
+    if (start !== undefined && !Object.hasOwn(spec.jobs ?? {}, start))
       refuse("E_JOB_STATES", id, `Unknown job ${start}.`);
+    if (start !== undefined && options.uses)
+      refuse(
+        "E_SPEC_SCHEMA",
+        id + ".uses",
+        "An action with start runs generated code only. Declare uses on the job.",
+      );
     const handler = () => {};
     const descriptor =
       id === "lifecycle.deleted"
@@ -213,7 +251,14 @@ function declarations(spec, directory) {
             [type === "Job" ? "run" : "handler"]: handler,
             ...(input.mode === "once" && { key: handler }),
           };
-    slots.push({ type, id, uses: input.uses ?? [], start, descriptor });
+    slots.push({
+      type,
+      id,
+      uses: input.uses ?? [],
+      start,
+      handler,
+      descriptor,
+    });
     return descriptor;
   }
   function routes(parent, prefix = "") {
@@ -242,24 +287,13 @@ function declarations(spec, directory) {
       }),
     ),
     webhooks: map(spec.webhooks, (id, item) => {
-      for (const event of [item.events].flat()) {
+      for (const event of [item.events].flat())
         if (!events.has(event))
           refuse(
             "E_WEBHOOK_EVENT_UNKNOWN",
             event,
             `webhooks.${id} needs an event from the installed catalog.`,
           );
-        const path =
-          item.path ?? "/webhooks/" + event.toLowerCase().replaceAll("_", "-");
-        if (paths.has(path) && paths.get(path) !== id)
-          refuse(
-            "E_SPEC_SCHEMA",
-            "POST " + path,
-            `webhooks.${id} conflicts with webhooks.${paths.get(path)}.`,
-          );
-        paths.set(path, id);
-        deliveries.push({ event, path, once: item.mode === "once" });
-      }
       return slot("Webhook", "webhooks." + id, item);
     }),
     settings:
@@ -274,10 +308,28 @@ function declarations(spec, directory) {
       slot("Job", "jobs." + id, jobOptions(id, item, jobs)),
     ),
   };
-  return { bindings, slots, deliveries };
+  for (const item of slots)
+    if (item.start !== undefined) {
+      const job = bindings.jobs[item.start];
+      item.start = {
+        job: item.start,
+        succeeded: startKind(
+          item.id,
+          job,
+          job.states ?? jobs.STANDARD_JOB_STATES,
+        ).succeeded,
+      };
+    }
+  return { bindings, slots };
 }
 
-export function compileSpec(spec, { directory = ".", operations } = {}) {
+export function compileSpec(input, { directory = ".", operations } = {}) {
+  let spec;
+  try {
+    spec = JSON.parse(JSON.stringify(input));
+  } catch {
+    refuse("E_SPEC_SCHEMA", "$", "Supply the spec as JSON data.");
+  }
   validateSpec(spec);
   const {
     runtime,
@@ -291,11 +343,7 @@ export function compileSpec(spec, { directory = ".", operations } = {}) {
     acceptUnverifiedOperations,
     migrations,
   } = spec;
-  if (
-    !(
-      runtime === "node" ? ["memory", "sqlite", "postgres"] : ["memory", "d1"]
-    ).includes(store)
-  )
+  if (!targets[runtime].includes(store))
     refuse(
       "E_STORE_RUNTIME",
       `${runtime} + ${store}`,
@@ -340,7 +388,7 @@ export function compileSpec(spec, { directory = ".", operations } = {}) {
       }
     }
   }
-  const { bindings, slots, deliveries } = declarations(spec, directory);
+  const { bindings, slots } = declarations(spec, directory);
   const catalog =
     operations ??
     peer(client + "/addon-scopes", directory).ADDON_SCOPE_OPERATIONS;
@@ -358,16 +406,51 @@ export function compileSpec(spec, { directory = ".", operations } = {}) {
     acceptUnverifiedOperations,
   };
   const { defineAddon } = peer(sdk + "/define", directory);
+  const paged =
+    Object.keys(spec.components ?? {}).length > 0 ||
+    spec.settings?.kind === "hosted";
+  const assets = paged
+    ? { [actionsScript]: { type: "module", body: "export {};" } }
+    : undefined;
+  let plan;
   try {
-    const { manifest } = defineAddon({
+    plan = defineAddon({
       ...metadata,
       ...bindings,
       migrations,
+      assets,
     }).compile({ operations: catalog });
-    metadata.schemaVersion = manifest.schemaVersion;
-    metadata.minimalSubscriptionPlan = manifest.minimalSubscriptionPlan;
-    return { spec, manifest, metadata, bindings, slots, deliveries };
   } catch (error) {
     refuse("E_SPEC_SCHEMA", key, error.message);
   }
+  const { manifest, pages, subscriptions } = plan;
+  const byHandler = new Map(slots.map((item) => [item.handler, item]));
+  const owners = new Map();
+  for (const { spec: page, path, method, admin, subroute } of pages) {
+    const item = byHandler.get(page.handler);
+    if (subroute) item.route = { path, method, admin };
+    else owners.set(item.id, path);
+  }
+  const actions = {};
+  for (const { id, route } of slots) {
+    const [, owner, label] = /^(.+)\.actions\.([^.]+)$/.exec(id) ?? [];
+    if (owners.has(owner))
+      (actions[owners.get(owner)] ??= []).push([label, route.path]);
+  }
+  const deliveries = subscriptions.map(({ event, path, spec: hook }) => ({
+    event,
+    path,
+    once: hook.mode === "once",
+  }));
+  metadata.schemaVersion = manifest.schemaVersion;
+  metadata.minimalSubscriptionPlan = manifest.minimalSubscriptionPlan;
+  return {
+    spec,
+    manifest,
+    metadata,
+    bindings,
+    slots,
+    deliveries,
+    ...(paged && { actions }),
+  };
 }

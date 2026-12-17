@@ -61,6 +61,8 @@ type CatalogEntry = {
 };
 
 type Named<T> = Readonly<Record<string, T>>;
+type List<T> = readonly [T, ...T[]];
+type Without<K extends string> = { readonly [P in K]?: never };
 type Hook = { readonly uses?: readonly string[] };
 type Route = Hook & {
   readonly path?: string;
@@ -98,16 +100,67 @@ type Component = Route &
       }
   );
 
-type SpecJob = Hook & {
-  readonly concurrency?: "parallel" | "one-per-job" | "one-per-workspace";
-  readonly kind?: string;
+type WebhookEvent =
+  | "APPROVAL_REQUEST_STATUS_UPDATED"
+  | "ASSIGNMENT_CREATED"
+  | "ASSIGNMENT_DELETED"
+  | "ASSIGNMENT_PUBLISHED"
+  | "ASSIGNMENT_UPDATED"
+  | "BALANCE_UPDATED"
+  | "BILLABLE_RATE_UPDATED"
+  | "CLIENT_DELETED"
+  | "CLIENT_UPDATED"
+  | "COST_RATE_UPDATED"
+  | "EXPENSE_CREATED"
+  | "EXPENSE_DELETED"
+  | "EXPENSE_RESTORED"
+  | "EXPENSE_UPDATED"
+  | "INVOICE_UPDATED"
+  | "LIMITED_USERS_ADDED_TO_WORKSPACE"
+  | "NEW_APPROVAL_REQUEST"
+  | "NEW_CLIENT"
+  | "NEW_INVOICE"
+  | "NEW_PROJECT"
+  | "NEW_TAG"
+  | "NEW_TASK"
+  | "NEW_TIME_ENTRY"
+  | "NEW_TIMER_STARTED"
+  | "PROJECT_DELETED"
+  | "PROJECT_UPDATED"
+  | "TAG_DELETED"
+  | "TAG_UPDATED"
+  | "TASK_DELETED"
+  | "TASK_UPDATED"
+  | "TIME_ENTRY_DELETED"
+  | "TIME_ENTRY_RESTORED"
+  | "TIME_ENTRY_SPLIT"
+  | "TIME_ENTRY_UPDATED"
+  | "TIME_OFF_REQUEST_APPROVED"
+  | "TIME_OFF_REQUEST_REJECTED"
+  | "TIME_OFF_REQUEST_STARTED"
+  | "TIME_OFF_REQUEST_UPDATED"
+  | "TIME_OFF_REQUEST_WITHDRAWN"
+  | "TIME_OFF_REQUESTED"
+  | "TIMER_STOPPED"
+  | "USER_ACTIVATED_ON_WORKSPACE"
+  | "USER_DEACTIVATED_ON_WORKSPACE"
+  | "USER_DELETED_FROM_WORKSPACE"
+  | "USER_EMAIL_CHANGED"
+  | "USER_GROUP_CREATED"
+  | "USER_GROUP_DELETED"
+  | "USER_GROUP_UPDATED"
+  | "USER_JOINED_WORKSPACE"
+  | "USER_UPDATED"
+  | "USERS_INVITED_TO_WORKSPACE";
+
+type Table = {
   readonly oneOpenPerWorkspace?:
     boolean | readonly string[] | { readonly job: string };
-  readonly initial?: string;
+  readonly initial: string;
   readonly states?: readonly string[];
-  readonly open?: readonly string[];
-  readonly moves?: Named<readonly string[]>;
-  readonly kinds?: Named<{
+  readonly open: readonly string[];
+  readonly moves: Named<readonly string[]>;
+  readonly kinds: Named<{
     readonly from: readonly string[];
     readonly running: string;
     readonly succeeded: string;
@@ -115,6 +168,11 @@ type SpecJob = Hook & {
     readonly interrupted: string;
   }>;
 };
+
+type SpecJob = Hook & {
+  readonly concurrency?: "parallel" | "one-per-job" | "one-per-workspace";
+  readonly kind?: string;
+} & (Table | Without<keyof Table>);
 
 type Setting = Readonly<
   {
@@ -131,16 +189,12 @@ type Setting = Readonly<
     | { type: "NUMBER"; value: number }
     | { type: "CHECKBOX"; value: boolean }
     | { type: "TXT" | "LINK" | "USER_DROPDOWN_SINGLE"; value: string }
-    | { type: "USER_DROPDOWN_MULTIPLE"; value: readonly string[] }
-    | {
-        type: "DROPDOWN_SINGLE";
-        value: string;
-        allowedValues: readonly string[];
-      }
+    | { type: "USER_DROPDOWN_MULTIPLE"; value: List<string> }
+    | { type: "DROPDOWN_SINGLE"; value: string; allowedValues: List<string> }
     | {
         type: "DROPDOWN_MULTIPLE";
-        value: readonly string[];
-        allowedValues: readonly string[];
+        value: List<string>;
+        allowedValues: List<string>;
       }
   )
 >;
@@ -155,17 +209,15 @@ type Tab = Section & {
   readonly groups?: readonly (Section & {
     readonly title: string;
     readonly description?: string;
-    readonly settings: readonly Setting[];
+    readonly settings: List<Setting>;
   })[];
 };
 
-export interface AddonSpec extends Pages {
+interface Spec extends Pages {
   readonly $schema?: string;
   readonly specVersion: 2;
   readonly key: string;
   readonly name: string;
-  readonly runtime: ClockifyAddonRuntime;
-  readonly store: "memory" | "sqlite" | "postgres" | "d1";
   readonly schemaVersion?: "1.2" | "1.3" | "1.4" | "1.5" | "1.5.1" | "1.6";
   readonly minimalSubscriptionPlan?: CreateClockifyAddonOptions["plan"];
   readonly description?: string;
@@ -175,43 +227,64 @@ export interface AddonSpec extends Pages {
   readonly components?: Named<Component>;
   readonly webhooks?: Named<
     Hook & {
-      readonly events: string | readonly string[];
+      readonly events: WebhookEvent | List<WebhookEvent>;
       readonly path?: string;
       readonly mode?: "reconcile" | "once";
     }
   >;
   readonly settings?:
     | (Hook & Pages & { readonly kind: "hosted"; readonly path?: string })
-    | { readonly kind?: "managed"; readonly tabs: readonly Tab[] };
+    | (Without<"path" | "uses" | "actions" | "views"> & {
+        readonly kind?: "managed";
+        readonly tabs: List<Tab>;
+      });
   readonly lifecycle?: {
     readonly installed?: Hook;
     readonly deleted?: Named<never>;
     readonly statusChanged?: Hook;
     readonly settingsUpdated?: Hook;
   };
-  readonly jobs?: Named<SpecJob>;
-  readonly migrations?: readonly {
-    readonly version: number;
-    readonly description?: string;
-    readonly statements: readonly (
-      | string
-      | {
-          readonly sql: string;
-          readonly params: readonly (string | number | null)[];
-        }
-      | Readonly<Record<"d1" | "postgres" | "sqlite", string>>
-    )[];
-  }[];
 }
+
+type Migration = {
+  readonly version: number;
+  readonly description?: string;
+  readonly statements: List<
+    | string
+    | {
+        readonly sql: string;
+        readonly params: readonly (string | number | null)[];
+      }
+    | Readonly<Record<"d1" | "postgres" | "sqlite", string>>
+  >;
+};
+
+type Target<R, S, J = SpecJob, M = Migration> = {
+  readonly runtime: R;
+  readonly store: S;
+  readonly jobs?: Named<J>;
+  readonly migrations?: readonly M[];
+};
+
+export type AddonSpec = Spec &
+  (
+    | Target<ClockifyAddonRuntime, "memory", never, never>
+    | Target<"node", "sqlite" | "postgres">
+    | Target<"worker", "d1">
+  );
 
 export interface AddonSpecOptions {
   readonly directory?: string;
   /** A spec object or a path. By default, read addon.spec.json in the project directory. */
   readonly spec?: AddonSpec | string;
-  readonly specFile?: string;
+}
+
+export interface DoctorOptions extends AddonSpecOptions {
+  /** Preview against this catalog instead of the one in the installed @apet97/clockify115-sdk. */
   readonly operations?: readonly CatalogEntry[];
 }
 
+/** An explicit dependency spec replaces that dependency on regeneration. A blank string is refused. */
 export interface GenerateFromSpecOptions extends AddonSpecOptions {
   readonly sdkSpec?: string;
   readonly clientSpec?: string;
@@ -238,5 +311,5 @@ export function checkGeneratedAddon(
   options?: AddonSpecOptions,
 ): Promise<AddonSpecReport>;
 export function doctorAddonSpec(
-  options?: AddonSpecOptions,
+  options?: DoctorOptions,
 ): Promise<AddonSpecReport>;

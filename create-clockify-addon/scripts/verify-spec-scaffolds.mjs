@@ -8,6 +8,7 @@ import {
   readFileSync,
   readdirSync,
   realpathSync,
+  rmSync,
   writeFileSync,
 } from "node:fs";
 import { createRequire } from "node:module";
@@ -111,7 +112,10 @@ function fixture(runtime, store, events) {
         options: { extension: { enabled: true } },
       },
     },
-    actions: { refresh: { uses: ["timeEntries.listForUser"] } },
+    actions: {
+      refresh: { uses: ["timeEntries.listForUser"] },
+      ...(durable && { sync: { start: "custom" } }),
+    },
     ...(allComponents && {
       views: { shared: { uses: ["sharedReports.view"] } },
       acceptUnverifiedOperations: ["sharedReports.view"],
@@ -134,7 +138,7 @@ function fixture(runtime, store, events) {
       store === "sqlite"
         ? {
             kind: "hosted",
-            actions: { start: { start: "backfill", uses: ["users.list"] } },
+            actions: { start: { start: "backfill" } },
           }
         : managed,
     ...(durable && {
@@ -173,9 +177,12 @@ async function exerciseHandlers(at, spec) {
   const durable = spec.store !== "memory";
   const typed = (source) => format(source, { parser: "typescript" });
   const handler =
-    await typed(`import type {ComponentHandler} from "../generated/handlers.js";
+    await typed(`import {defineComponent} from "@apet97/clockify-addon-sdk/ui/component";
+    import type {ComponentHandler} from "../generated/handlers.js";
+    import {page} from "../generated/pages.js";
     const handler: ComponentHandler<"components.audit"> = async ctx=>{
-      if ((await ctx.clockify.workspaces.get()).id!==ctx.workspaceId) throw Error("Unexpected workspace.");
+      const workspace = await ctx.clockify.workspaces.get();
+      if (workspace.id!==ctx.workspaceId) throw Error("Unexpected workspace.");
       ${
         durable
           ? `if (!ctx.db) throw Error("Missing database.");
@@ -184,7 +191,7 @@ async function exerciseHandlers(at, spec) {
       if (run.status!=="started" || (await run.completion).status!=="succeeded") throw Error("Backfill failed.");`
           : ""
       }
-      return {status:200};
+      return defineComponent({...page("components.audit"), body: workspace.name})(ctx);
     };
     export default handler;`);
   writeFileSync(at("src/handlers/components.audit.ts"), handler);
@@ -198,11 +205,11 @@ async function exerciseHandlers(at, spec) {
       }`),
   );
   const probe =
-    await typed(`import type {AddonSpec, AddonSpecOptions} from "create-clockify-addon";
+    await typed(`import type {AddonSpec, DoctorOptions} from "create-clockify-addon";
     import {ADDON_SCOPE_OPERATIONS} from "@apet97/clockify115-sdk/addon-scopes";
     import type {ComponentHandler, ActionHandler, WebhookHandler, LifecycleHandler${durable ? ",JobHandler" : ""}} from "../src/generated/handlers.js";
     export const spec = ${JSON.stringify(spec)} as const satisfies AddonSpec;
-    export const options:AddonSpecOptions={spec,operations:ADDON_SCOPE_OPERATIONS};
+    export const options:DoctorOptions={spec,operations:ADDON_SCOPE_OPERATIONS};
     export const page:ComponentHandler<"components.audit">=ctx=>{
       void ctx.clockify.workspaces.get();
       // @ts-expect-error The workspace is already bound.
@@ -300,12 +307,15 @@ export async function verifySpecScaffolds({
   verifyWrangler,
 }) {
   const sibling = join(root, "../clockify-ts-sdk");
-  if (!existsSync(sibling)) {
-    console.log(
-      "Spec scaffolds skipped. No sibling clockify-ts-sdk checkout. Only legacy variants were verified.",
-    );
-    return;
-  }
+  assert.ok(
+    existsSync(sibling),
+    "Spec scaffolds need a sibling clockify-ts-sdk checkout with built wrapper and testkit.",
+  );
+  const url = process.env.CLOCKIFY_TEST_POSTGRES_URL;
+  assert.ok(
+    url,
+    "Set CLOCKIFY_TEST_POSTGRES_URL to an isolated PostgreSQL 16 test database.",
+  );
   const client = packPeer(sibling, temp, "wrapper");
   const testkit = packPeer(sibling, temp, "testkit");
   const runner = join(temp, "creator-runner");
@@ -329,9 +339,6 @@ export async function verifySpecScaffolds({
       !["NEW_TIME_ENTRY", "TIME_ENTRY_UPDATED", "NEW_TAG"].includes(name),
   );
   assert.equal(events.length, 48);
-  const url =
-    process.env.CLOCKIFY_TEST_POSTGRES_URL ??
-    "postgres://15x@localhost:5432/end_state_test";
   for (const [runtime, store] of pairs) {
     const spec = fixture(runtime, store, events.splice(0, 10));
     const directory = join(temp, spec.key);
@@ -387,15 +394,37 @@ export async function verifySpecScaffolds({
     cli("--check");
     cli("--doctor");
     if (existsSync(tool)) {
+      cpSync(at("src/generated"), at("owned"), { recursive: true });
       run("git", ["init", "--quiet"]);
-      run("git", ["add", "src", "tests", "eslint.config.mjs"]);
+      run("git", ["add", "src", "tests", "eslint.config.mjs", "owned"]);
       run(process.execPath, [tool, ".", "--all"]);
+      rmSync(at("owned"), { recursive: true });
     }
     const before = store === "postgres" && (await postgresCheck(url));
     run("npm", ["run", "verify"]);
     if (store === "postgres") {
       assert.deepEqual(await postgresCheck(url), before);
       console.log("PostgreSQL 16 temporary schema removed.");
+    }
+    if (spec.settings.actions) {
+      const source = read(generated);
+      const dispatch = 'startJob("backfill")';
+      assert.ok(source.includes(dispatch));
+      writeFileSync(
+        generated,
+        source.replace(dispatch, "() => ({ ok: true })"),
+      );
+      assert.throws(
+        () =>
+          execFileSync("npm", ["test"], {
+            cwd: directory,
+            stdio: "pipe",
+            env: { ...process.env, CLOCKIFY_TEST_POSTGRES_URL: url },
+          }),
+        "The generated test must fail when the settings action does not start its job.",
+      );
+      cli("--regenerate");
+      assert.equal(read(generated), source);
     }
     if (runtime === "worker")
       await bundledWorker(verifyWrangler(directory, { name: spec.key }), spec);

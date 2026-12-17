@@ -37,6 +37,8 @@ export interface SqlDatabase {
 export const CLOCKIFY_SDK_NAMESPACE = "clockify-sdk";
 export const CLOCKIFY_JOBS_NAMESPACE = "clockify-sdk-jobs";
 
+const MAX_MIGRATION_VERSION = 2147483647;
+
 export const CLOCKIFY_MIGRATIONS_TABLE_SQL = `CREATE TABLE IF NOT EXISTS clockify_migrations (
   namespace TEXT NOT NULL,
   version INTEGER NOT NULL,
@@ -152,8 +154,14 @@ function validateMigrations(
   const sorted = [...migrations].sort((a, b) => a.version - b.version);
   for (let i = 0; i < sorted.length; i += 1) {
     const entry = sorted[i]!;
-    if (!Number.isSafeInteger(entry.version) || entry.version < 1) {
-      throw new Error(`Migration version must be a positive integer: ${String(entry.version)}.`);
+    if (
+      !Number.isInteger(entry.version) ||
+      entry.version < 1 ||
+      entry.version > MAX_MIGRATION_VERSION
+    ) {
+      throw new Error(
+        `Migration version must be an integer from 1 to ${MAX_MIGRATION_VERSION}: ${String(entry.version)}.`,
+      );
     }
     if (i > 0 && sorted[i - 1]!.version === entry.version) {
       throw new Error(`Duplicate migration version ${entry.version} for ${namespace}.`);

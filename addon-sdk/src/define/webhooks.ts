@@ -112,7 +112,9 @@ export function registerWebhooks(router: Router, services: Services) {
         if (trailing && !(await active())) return { status: 403 };
         trailing = true;
         const ctx = await context(request, claims, spec);
-        return response(spec.handler({ ...ctx, event, payload }));
+        return response(
+          spec.handler({ ...ctx, event, payload } as Parameters<typeof spec.handler>[0]),
+        );
       }
       if (mode === "once") {
         const delivery = await runClockifyIdempotentWebhook(

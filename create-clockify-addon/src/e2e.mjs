@@ -1,6 +1,20 @@
 import { WRANGLER_COMPATIBILITY_DATE } from "./wrangler-date.mjs";
 
 function node(postgres, memory) {
+  const observe = memory
+    ? ""
+    : `const jobs = server.addon.jobs.forInstallation(
+        {workspaceId:clock.workspaceId,addonId:clock.addonId},
+        ()=>Promise.reject(new Error("A status read needs no Clockify client.")),
+      );
+      async function finished(subjectId:string,succeeded:string) {
+        let subject = await jobs.status(subjectId);
+        for (let poll=0; poll<jobPolls && subject?.status!=="unowned"; poll++) {
+          await delay(pollMs);
+          subject = await jobs.status(subjectId);
+        }
+        assert.equal(subject?.state,succeeded,subjectId);
+      }`;
   const setup = postgres
     ? `
     const connectionString = process.env.CLOCKIFY_TEST_POSTGRES_URL;
@@ -21,6 +35,8 @@ function node(postgres, memory) {
     : "";
   return {
     imports: `import {serve} from "@apet97/clockify-addon-sdk/runtime/node";
+      import {addon} from "../src/generated/addon.js";
+      ${memory ? "" : 'import {tokenCodec} from "../src/generated/codec.js"; import {setTimeout as delay} from "node:timers/promises";'}
       ${postgres ? 'import {Pool} from "pg"; import {createPostgresDatabase,sql} from "@apet97/clockify-addon-sdk/stores/postgres";' : ""}`,
     setup: `${setup}
       const server = await serve(addon, {
@@ -29,7 +45,10 @@ function node(postgres, memory) {
         ${memory ? "" : "codec:tokenCodec(secret),"}
       });
       ${postgres ? "cleanup.defer" : "t.after"}(()=>server.close());
-      function dispatch(request:Request): Promise<Response> {return fetch(server.url+request.url.slice(manifest.baseUrl.length),request);}`,
+      function dispatch(request:Request): Promise<Response> {return fetch(server.url+request.url.slice(manifest.baseUrl.length),request);}
+      ${observe}`,
+    constants: memory ? "" : "const jobPolls = 500; const pollMs = 10;",
+    finished: !memory,
   };
 }
 
@@ -71,6 +90,8 @@ function worker(d1) {
         status:response.status,headers:Object.fromEntries(response.headers)
       });
     };`,
+    constants: "",
+    finished: false,
   };
 }
 
@@ -82,15 +103,18 @@ export function e2e({ runtime, store }) {
       : node(store === "postgres", memory);
   return `import assert from "node:assert/strict";
     import {test} from "node:test";
+    import {validateClockifyManifest} from "@apet97/clockify-addon-sdk";
     import {emulateAddon} from "@apet97/clockify115-testkit/addon";
-    import {addon} from "../src/generated/addon.js";
-    import {webhookExamples} from "../src/generated/operations.js";
+    import {routes, webhookExamples} from "../src/generated/fixtures.js";
+    import {assets} from "../src/generated/pages.js";
     import expected from "../manifest.json" with {type:"json"};
-    ${!memory && runtime === "node" ? 'import {tokenCodec} from "../src/generated/codec.js";' : ""}
     ${local.imports}
+    ${local.constants}
 
-    test("signed Clockify installation, delivery and removal",async t=>{
-      const { manifest } = await addon.compile();
+    test("signed Clockify installation, pages, actions, deliveries and removal",async t=>{
+      const validated = validateClockifyManifest(expected);
+      assert.ok(validated.ok);
+      const manifest = validated.value;
       const parentOrigin="https://app.clockify.me";
       const clock = emulateAddon({manifest,role:"owner",handler:req=>dispatch(req)});
       t.after(()=>clock.close());
@@ -103,11 +127,36 @@ export function e2e({ runtime, store }) {
       assert.deepEqual(await served.json(),expected);
       assert.equal((await get("/healthz")).status,200);
       assert.ok((await clock.sendLifecycle("INSTALLED")).ok);
-      for (const {path} of manifest.components ?? []) {
-        assert.equal((await get(path)).status,401);
-        assert.ok((await clock.sendComponent(path)).ok,path);
+      const pages = [
+        ...(manifest.components ?? []),
+        ...(typeof manifest.settings==="string" ? [{path:manifest.settings,accessLevel:"ADMINS"}] : []),
+      ];
+      for (const {path,accessLevel} of pages) {
+        assert.equal((await get(path)).status,401,path);
+        const page = await clock.sendComponent(path);
+        assert.equal(page.status,200,path);
+        assert.ok(page.headers.get("content-type")?.startsWith("text/html"),path);
+        assert.equal((await clock.sendComponent(path,{role:"member"})).status,accessLevel==="ADMINS" ? 403 : 200,path);
       }
-      if (typeof manifest.settings==="string") assert.ok((await clock.sendComponent(manifest.settings)).ok);
+      for (const [path,{type}] of Object.entries(assets)) {
+        const asset = await get(path);
+        assert.equal(asset.status,200,path);
+        assert.match(asset.headers.get("content-type") ?? "",type==="module" ? /javascript/ : /css/,path);
+      }
+      for (const {path,method,admin,start} of routes) {
+        const response = await clock.sendFromComponent(path,{method});
+        assert.equal(response.status,200,path);
+        const reply = await response.json() as {status?:unknown;subjectId?:unknown};
+        if (start) {
+          assert.equal(reply.status,"started",path);
+          ${local.finished ? "await finished(String(reply.subjectId),start.succeeded);" : ""}
+        }
+        if (admin) assert.equal((await clock.sendFromComponent(path,{method,role:"member"})).status,403,path);
+      }
+      for (const {type} of manifest.lifecycle ?? []) {
+        if (type==="STATUS_CHANGED") assert.ok((await clock.sendLifecycle(type,{status:"ACTIVE"})).ok,type);
+        if (type==="SETTINGS_UPDATED") assert.ok((await clock.sendLifecycle(type,{settings:[]})).ok,type);
+      }
       for (const {event,path,payload,once} of webhookExamples) {
         const send=()=>clock.sendWebhook(event,{...payload,workspaceId:clock.workspaceId},{path});
         const delivery = await send();

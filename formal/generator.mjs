@@ -256,6 +256,40 @@ function targets(r) {
       "sync",
     );
   }
+  for (const concurrency of ["parallel", "one-per-workspace", "one-per-job"])
+    r.equal(
+      "limited concurrency counts the running state as open",
+      [concurrency],
+      observed(() =>
+        compile({ jobs: { sync: { ...idle, open: [], concurrency } } }),
+      ),
+      concurrency === "parallel" ? "accepted" : "E_JOB_STATES",
+    );
+  const done = { running: "busy", succeeded: "done", failed: "done" };
+  const twice = {
+    initial: "idle",
+    open: ["busy"],
+    moves: { idle: ["busy"], busy: ["done"], done: ["busy"] },
+    kinds: {
+      repeat: { ...done, from: ["done"], interrupted: "done" },
+      begin: { ...done, from: ["idle"], interrupted: "done" },
+    },
+  };
+  for (const [kind, expected] of [
+    [undefined, "E_JOB_STATES"],
+    ["begin", "accepted"],
+  ])
+    r.equal(
+      "a started kind can leave the initial state",
+      [String(kind)],
+      observed(() =>
+        compile({
+          actions: { run: { start: "sync" } },
+          jobs: { sync: { ...twice, kind } },
+        }),
+      ),
+      expected,
+    );
   for (const change of [
     { initial: "missing" },
     { initial: "busy" },
@@ -517,6 +551,26 @@ async function regeneration(r) {
     await generateFromSpec({ directory, spec: base });
     for (const check of [doctorAddonSpec, checkGeneratedAddon])
       await diagnostic(check, "E_UNUSED_HANDLER");
+    await unlink(file);
+    await generateFromSpec({
+      directory,
+      spec: {
+        ...base,
+        jobs: { backfill: {} },
+        actions: { start: { start: "backfill" } },
+      },
+    });
+    r.equal(
+      "a start action binds the generated job start",
+      ["start"],
+      [
+        (await read(generated)).includes('handler: startJob("backfill")'),
+        (await doctorAddonSpec({ directory })).handlers.includes(
+          "src/handlers/actions.start.ts",
+        ),
+      ],
+      [true, false],
+    );
   } finally {
     await rm(directory, { recursive: true, force: true });
   }

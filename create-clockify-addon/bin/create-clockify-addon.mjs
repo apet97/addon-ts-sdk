@@ -37,7 +37,7 @@ try {
     args: process.argv.slice(2),
     allowPositionals: true,
     options: {
-      spec: { type: "string" },
+      spec: { type: "string", multiple: true },
       check: { type: "boolean" },
       doctor: { type: "boolean" },
       regenerate: { type: "boolean" },
@@ -60,9 +60,11 @@ try {
     values.doctor ||
     values.regenerate
   ) {
+    const [spec, ...extra] = values.spec ?? [];
     if (
       positionals.length > 1 ||
-      values.spec === "" ||
+      extra.length ||
+      spec === "" ||
       [values.check, values.doctor, values.regenerate].filter(Boolean).length >
         1 ||
       Object.keys(values).some(
@@ -70,17 +72,16 @@ try {
       )
     ) {
       throw new Error(
-        "Use one spec command and at most one directory. Set runtime and features in the spec.",
+        "Use one spec file, one spec command and at most one directory. Set runtime and features in the spec.",
       );
     }
-    const directory =
-      positionals[0] ?? (values.spec ? dirname(values.spec) : ".");
+    const directory = positionals[0] ?? (spec ? dirname(spec) : ".");
     const run = values.check
       ? checkGeneratedAddon
       : values.doctor
         ? doctorAddonSpec
         : generateFromSpec;
-    const result = await run({ directory, specFile: values.spec });
+    const result = await run({ directory, spec });
     console.log(
       `${values.check || values.doctor ? "Checked" : "Generated"} ${result.directory} (${result.handlers.length} handlers, ${result.scopes.length} scopes)`,
     );

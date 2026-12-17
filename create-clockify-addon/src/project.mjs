@@ -6,6 +6,12 @@ import { WRANGLER_COMPATIBILITY_DATE } from "./wrangler-date.mjs";
 const sdk = "@apet97/clockify-addon-sdk";
 const client = "@apet97/clockify115-sdk";
 const kit = "@apet97/clockify115-testkit";
+export const dependencyOptions = {
+  sdkSpec: sdk,
+  clientSpec: client,
+  testkitSpec: kit,
+  creatorSpec: pkg.name,
+};
 
 const codec = `import {createClockifyAesGcmTokenCodec, type ClockifyTokenCodec} from "${sdk}";
 
@@ -49,12 +55,12 @@ const tsconfig = {
   include: ["src/**/*.ts", "tests/**/*.ts"],
 };
 
-function packageJson({ name, worker, postgres, d1, once, store }, options) {
+function packageJson({ name, worker, postgres, once, store }, options) {
   return {
     name,
     private: true,
     type: "module",
-    clockifyAddon: { runtime: worker ? "worker" : "node", store, once },
+    clockifyAddon: { runtime: worker ? "worker" : "node", store, once, name },
     ...(!worker && { engines: { node: ">=24.15.0" } }),
     scripts: {
       dev: "tsx --watch --test tests/addon.e2e.test.ts",
@@ -92,8 +98,8 @@ function packageJson({ name, worker, postgres, d1, once, store }, options) {
         wrangler: "^4.0.0",
         miniflare: "^5.20261210.0",
         esbuild: "^0.28.2",
+        "@cloudflare/workers-types": "^5.20261210.1",
       }),
-      ...(d1 && { "@cloudflare/workers-types": "^5.20261210.1" }),
     },
   };
 }
@@ -108,9 +114,11 @@ function instructions({ runtime, store }) {
   };
   return `# Clockify add-on
 
-Edit addon.spec.json. Run npm run regenerate. Implement the matching files in src/handlers. Keep user code out of src/generated and manifest.json. The generator owns both. Review unused files with npm run doctor.
+Edit addon.spec.json. Run npm run regenerate. Implement the new files in src/handlers. Run npm run doctor and review each unused file. Keep shared code in src/lib. Keep user code out of src/generated and manifest.json. The generator owns both.
 
-Run npm install and npm run verify. Use npm run dev to repeat the signed offline test on changes. No Clockify account is needed. For a new operation, add it to the handler's uses list. Omit scopes to derive the exact list. Use reconcile for entity changes. The once mode treats identical payloads as one business event.
+Pages return HTML. Spread page(id) from src/generated/pages.js into defineComponent for the title and one button per page action. An action with start runs generated code and has no handler file. Serve iconPath files from your host.
+
+Run npm install if package.json changed, then npm run verify. Use npm run dev to repeat the signed offline test on changes. No Clockify account is needed. For a new operation, add it to the handler's uses list. Omit scopes to derive the exact list. Use reconcile for entity changes. The once mode treats identical payloads as one business event.
 
 For npm start set PUBLIC_BASE_URL and CLOCKIFY_PARENT_ORIGIN in ${runtime === "node" ? ".env" : ".dev.vars"} or the host environment. Use exact HTTPS origins. ${config[store]} ${store === "memory" ? "" : "Keep ADDON_KEY stable in the host secret store. Use 32 random bytes encoded as base64."}
 
@@ -120,7 +128,9 @@ Keep credentials and tokens out of logs and browser responses. DELETED runs afte
 
 export function project(plan, options, previous) {
   const { manifest, slots } = plan;
-  const spec = previous ? { ...plan.spec, ...previous } : plan.spec;
+  const spec = previous
+    ? { ...plan.spec, runtime: previous.runtime, store: previous.store }
+    : plan.spec;
   const worker = spec.runtime === "worker";
   const d1 = spec.store === "d1";
   const memory = spec.store === "memory";
@@ -128,10 +138,12 @@ export function project(plan, options, previous) {
   const once =
     previous?.once ?? slots.some((s) => s.descriptor.mode === "once");
   const name =
-    spec.key
+    previous?.name ??
+    (spec.key
       .toLowerCase()
       .replace(/[^a-z0-9]+/g, "-")
-      .replace(/^-|-$/g, "") || "clockify-addon";
+      .replace(/^-|-$/g, "") ||
+      "clockify-addon");
   const start = worker ? "worker" : "serve";
   const modules = [
     sdk + "/define",
@@ -156,13 +168,10 @@ export function project(plan, options, previous) {
     }),
     "manifest.json": JSON.stringify(manifest),
     "package.json": JSON.stringify(
-      packageJson(
-        { name, worker, d1, postgres, once, store: spec.store },
-        options,
-      ),
+      packageJson({ name, worker, postgres, once, store: spec.store }, options),
     ),
     "tsconfig.json": JSON.stringify(
-      d1
+      worker
         ? {
             ...tsconfig,
             compilerOptions: {
@@ -184,7 +193,7 @@ name: verify-addon
 description: Verify the Clockify add-on after a spec or handler change.
 ---
 
-Run npm run doctor. Check every reported handler against addon.spec.json. Run npm run verify from the project root. Check the signed lifecycle, component and webhook results. Use npm run regenerate to rebuild generated files. Keep handler edits.
+After a spec change, run npm run regenerate and implement the new files in src/handlers. Run npm run doctor and review each unused file against addon.spec.json. Run npm install if package.json changed. Run npm run verify from the project root. Check the signed lifecycle, page, action and webhook results.
 `,
     ".claude/settings.json": JSON.stringify(agent),
     ...(worker && {

@@ -125,11 +125,17 @@ export function checkDimensions(type: ComponentType, spec: { width?: number; hei
   }
 }
 
+type Delivery<E extends WebhookEventName> = {
+  readonly payload: WebhookEventOf<E>;
+  readonly event: E;
+};
+
 export type WebhookContext<
   E extends WebhookEventName,
   U extends Uses = never,
   S = Values,
-> = HandlerContext<U, S> & { readonly payload: WebhookEventOf<E>; readonly event: E };
+> = HandlerContext<U, S> &
+  ([E] extends [never] ? Delivery<E> : E extends WebhookEventName ? Delivery<E> : never);
 
 type Key<E extends WebhookEventName> = {
   key(payload: WebhookEventOf<E>, claims: ClockifyLifecycleMatchedClaims): string;

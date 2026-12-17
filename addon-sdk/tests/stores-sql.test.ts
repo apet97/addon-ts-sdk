@@ -61,10 +61,10 @@ it("validates the entire migration plan before calling a database", async () => 
   const namespace = "application";
   await expect(migrate(db, { namespace, migrations: [] })).resolves.toEqual([]);
   await expect(migrate(db, { namespace: "  ", migrations: [first] })).rejects.toThrow(/namespace/);
-  for (const version of [0, -1, 1.5, Number.MAX_SAFE_INTEGER + 1]) {
+  for (const version of [0, -1, 1.5, 2147483648]) {
     await expect(
       migrate(db, { namespace, migrations: [first, { ...first, version }] }),
-    ).rejects.toThrow(/positive integer/);
+    ).rejects.toThrow(/integer from 1 to 2147483647/);
   }
   await expect(migrate(db, { namespace, migrations: [first, first] })).rejects.toThrow(/Duplicate/);
   await expect(

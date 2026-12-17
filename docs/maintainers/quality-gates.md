@@ -13,8 +13,8 @@ For this checkout, make the built `@apet97/clockify115-sdk` and its
 `@apet97/clockify115-testkit` available to the workspace after installing dependencies. The
 source build uses the peer's declarations and integration tests use its fixtures. Set
 `CLOCKIFY_TEST_POSTGRES_URL` to an isolated PostgreSQL 16 test database with permission to create
-and drop schemas. The local fallback is `postgres://15x@localhost:5432/end_state_test`.
-SQLite and Miniflare D1 use disposable local databases.
+and drop schemas. Tests that need it fail without it. SQLite and Miniflare D1 use disposable local
+databases.
 
 For day-to-day SDK hacking, use **`npm run verify:fast`** from the repo root. It runs type-check,
 generated drift, the local Clockify replay tests, build, and `verify:dist` without pack, package
@@ -86,9 +86,11 @@ consumer, audit, or live-schema checks.
     edits, checks handlers, resolves installed exports and runs each project's `npm run verify`.
     Signed tests exercise all component types and webhook events across the projects.
     Both Worker bundles pass a Wrangler dry-run, AST inspection and a real `workerd` startup.
-    PostgreSQL requires version 16 and a clean temporary schema. Without the sibling checkout,
-    the gate explicitly reports that only the four template variants ran. A full spec
-    verification requires all five `PASS` lines.
+    PostgreSQL requires version 16 and a clean temporary schema. The gate fails without the
+    sibling checkout or `CLOCKIFY_TEST_POSTGRES_URL`, and prints five `PASS` lines when it
+    succeeds. In the SQLite project it also replaces the generated job start with a plain reply
+    and requires the generated test to fail.
+
 16. **`npm audit --omit=dev --json` and `npm audit --json`** — production and full dependency audit;
     both should report 0 vulnerabilities.
 

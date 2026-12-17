@@ -20,11 +20,18 @@ The default is `--runtime node --features all`.
 ## Generate from a spec
 
 Use a v2 spec to keep routes, settings, storage and the operations allowed in each
-handler together. Start with compatible builds of `create-clockify-addon`,
-`@apet97/clockify-addon-sdk` and `@apet97/clockify115-sdk` installed in the
-project or the directory running the CLI. The two SDK peers are optional for
-the original templates. The spec compiler needs the add-on definition API and
-the client’s operation and event catalogs.
+handler together. The compiler reads the add-on definition API from
+`@apet97/clockify-addon-sdk` and the operation and event catalogs from
+`@apet97/clockify115-sdk`. Install compatible builds of both beside
+`create-clockify-addon`, in the project or in the directory that runs the CLI.
+The original templates do not need them.
+
+Until the versions that the generator writes to `package.json` are on npm, build
+them from source. Run `npm pack` for `create-clockify-addon`,
+`@apet97/clockify-addon-sdk`, `@apet97/clockify115-sdk` and
+`@apet97/clockify115-testkit`. Install the tarballs, generate, then run
+`npm install <tarball>` in the project for each package. Regeneration keeps
+dependency specs that you changed.
 
 Save this as `addon.spec.json`.
 
@@ -62,7 +69,8 @@ npm run verify
 npm run dev
 ```
 
-With no directory argument, `--spec` generates beside the input file. The project
+With no directory argument, `--spec` generates beside the input file. A spec
+inside the target directory must be named `addon.spec.json`. The project
 copy of `addon.spec.json` points to the installed
 `create-clockify-addon/addon.spec.schema.json` for editor completion. Edit that
 copy from then on. The manifest defaults to schema `1.6` and plan `FREE`.
@@ -72,14 +80,19 @@ The running service uses your configured public origin.
 ### Implement handlers and regenerate
 
 Each declaration creates a matching TypeScript file under `src/handlers/`.
-For example, `src/handlers/components.audit.ts` can read the current workspace.
+For example, `src/handlers/components.audit.ts` can show the current workspace.
+Pages return HTML.
 
 ```ts
+import { defineComponent } from "@apet97/clockify-addon-sdk/ui/component";
 import type { ComponentHandler } from "../generated/handlers.js";
+import { page } from "../generated/pages.js";
 
 const audit: ComponentHandler<"components.audit"> = async (ctx) => {
   const workspace = await ctx.clockify.workspaces.get();
-  return { name: workspace.name };
+  return defineComponent({ ...page("components.audit"), body: workspace.name })(
+    ctx,
+  );
 };
 export default audit;
 ```
@@ -91,18 +104,39 @@ Managed settings infer `ctx.settings` from fields in tabs and groups. Pick
 The SDK persists installations and removes them on deletion. Lifecycle
 handlers run after those steps. The deletion hook has no Clockify client.
 
-| Command               | Behavior                                                                                                                                       |
-| --------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
-| `npm run regenerate`  | Runs `--regenerate`. Repeating `--spec addon.spec.json` also rebuilds `src/generated/` and `manifest.json`. Only missing handlers are created. |
-| `npm run doctor`      | Runs `--doctor` to validate the spec and identify missing or orphaned handler files.                                                           |
-| `npm run spec:check`  | Runs `--check` to include missing, extra or edited generated files. Both checks are read-only.                                                 |
-| `npm run verify:fast` | Type-checks the project and checks generated files. The Claude Stop hook runs this command.                                                    |
-| `npm run verify`      | Adds ESLint, Prettier and signed end-to-end tests.                                                                                             |
-| `npm run dev`         | Reruns the offline test on changes using the local Clockify emulator.                                                                          |
+After you change the spec, run `npm run regenerate`, implement the new handler
+files, review the files that `npm run doctor` reports as unused, run
+`npm install` if `package.json` changed, then run `npm run verify`.
 
-The generator owns `src/generated/`. Keep business logic in handlers. After a
-rename, move edits to the new handler and remove the old file when ready. Run
-`npm install` after a runtime, store or webhook mode change that updates dependencies.
+| Command               | Behavior                                                                                                     |
+| --------------------- | ------------------------------------------------------------------------------------------------------------ |
+| `npm run regenerate`  | Rebuilds `src/generated/` and `manifest.json` and creates missing handler files. It keeps existing handlers. |
+| `npm run doctor`      | Validates the spec and reports missing or unused handler files.                                              |
+| `npm run spec:check`  | Also reports missing, extra or edited generated files. Both checks are read-only.                            |
+| `npm run verify:fast` | Type-checks the project and checks generated files. The Claude Stop hook runs this command.                  |
+| `npm run verify`      | Adds ESLint, Prettier and the signed end-to-end test.                                                        |
+| `npm run dev`         | Reruns the offline test on changes using the local Clockify emulator.                                        |
+
+The generator owns `src/generated/` and `manifest.json`. Keep business logic in
+handlers and shared code in `src/lib/`. After a rename, move your edits to the
+new handler file and delete the old file.
+
+### Pages, actions and jobs
+
+`page(id)` from `src/generated/pages.js` gives each component and hosted
+settings page its title and the generated `/assets/actions.js` script. The
+script adds one button for each action that the page declares. A button posts
+to its action with the viewer's token and shows the reply. Nested actions and
+views use the global paths `/actions/<id>` and `/views/<id>`. Set `path` when
+two pages declare the same ID.
+
+An action with `start` has no handler file. The generated handler starts the
+named job and returns `{ status: "started", subjectId }` or the refusal.
+Declare the operations on the job. The signed test checks that the job
+starts and, on Node SQL stores, that it succeeds.
+
+The manifest lists `iconPath` values, but the add-on does not serve them. Serve
+the icons from your host at those paths.
 
 ### Choose a runtime and store
 
@@ -130,16 +164,19 @@ or supply `initial`, `open`, `moves` and `kinds` for validation by `defineJobSta
 Errors include a code, the affected item and a reason. Leave `scopes` out to
 derive the exact sorted set from all handlers. If supplied, it must match.
 
-| Code                                                         | What to check                                                                                                                         |
-| ------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------- |
-| `E_SPEC_SCHEMA`, `E_WEBHOOK_EVENT_UNKNOWN`                   | Check names, paths, route collisions and events. Only widgets take dimensions. The limits are one sidebar and 20 event subscriptions. |
-| `E_STORE_RUNTIME`, `E_JOBS_MEMORY`, `E_JOB_STATES`           | Check the store, state table, job name and concurrency policy.                                                                        |
-| `E_OPERATION_UNKNOWN`, `E_OPERATION_UNREACHABLE`             | Choose an operation supported by the installed client and available to add-ons.                                                       |
-| `E_OPERATION_UNVERIFIED`, `E_OPTIN_INVALID`                  | Only unverified operations qualify for `acceptUnverifiedOperations`.                                                                  |
-| `E_AUDIT_BRIDGE`, `E_HANDLER_DELETE_CLOCKIFY`                | Audit operations and Clockify calls from `lifecycle.deleted` are unavailable even with opt-in.                                        |
-| `E_SCOPE_MISSING`, `E_SCOPE_UNUSED`                          | Add the scope required by the named operation or remove the unused scope.                                                             |
-| `E_MISSING_HANDLER`, `E_UNUSED_HANDLER`, `E_GENERATED_DRIFT` | Regenerate and review orphaned handlers.                                                                                              |
-| `E_SPEC_PEER`, `E_SPEC_TARGET`                               | Check installed SDK exports and choose an empty directory or an existing spec project.                                                |
+| Code                                               | What to check                                                                                                                         |
+| -------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| `E_SPEC_SCHEMA`, `E_WEBHOOK_EVENT_UNKNOWN`         | Check names, paths, route collisions and events. Only widgets take dimensions. The limits are one sidebar and 20 event subscriptions. |
+| `E_STORE_RUNTIME`, `E_JOBS_MEMORY`, `E_JOB_STATES` | Check the store, state table, job name and concurrency policy.                                                                        |
+| `E_OPERATION_UNKNOWN`, `E_OPERATION_UNREACHABLE`   | Choose an operation supported by the installed client and available to add-ons.                                                       |
+| `E_OPERATION_UNVERIFIED`, `E_OPTIN_INVALID`        | Only unverified operations qualify for `acceptUnverifiedOperations`.                                                                  |
+| `E_AUDIT_BRIDGE`, `E_HANDLER_DELETE_CLOCKIFY`      | Audit operations and Clockify calls from `lifecycle.deleted` are unavailable even with opt-in.                                        |
+| `E_SCOPE_MISSING`, `E_SCOPE_UNUSED`                | Add the scope required by the named operation or remove the unused scope.                                                             |
+| `E_MISSING_HANDLER`                                | Run `npm run regenerate` to create the handler files.                                                                                 |
+| `E_UNUSED_HANDLER`                                 | No slot uses the file. Move shared code to `src/lib/` or delete the file. Regeneration keeps it.                                      |
+| `E_GENERATED_DRIFT`                                | Run `npm run regenerate` to restore the generated files.                                                                              |
+| `E_SPEC_PEER`                                      | Install compatible builds of both SDK peers.                                                                                          |
+| `E_SPEC_TARGET`                                    | Choose an empty directory or an existing spec project. The message names the file or folder to move.                                  |
 
 ### Generate programmatically
 
@@ -158,11 +195,12 @@ const { manifest, handlers, scopes } = await checkGeneratedAddon({ directory });
 
 Pass an `AddonSpec` object or file path as `spec`. Calling `doctorAddonSpec({ spec })`
 with an object and no directory validates the input before generation.
-The three functions accept an injected `operations` catalog and return an
-`AddonSpecReport`. Catch `AddonSpecError` to read `code`, `item` and `reason`.
-For local builds, pass `file:` tarball references as `sdkSpec`, `clientSpec`,
-`testkitSpec` and `creatorSpec` to `generateFromSpec`. Install the two SDK
-peers beside the creator first so the compiler can read their exports.
+`doctorAddonSpec` also accepts an `operations` catalog to validate against
+another client build. The three functions return an `AddonSpecReport`. Catch
+`AddonSpecError` to read `code`, `item` and `reason`. Pass `sdkSpec`,
+`clientSpec`, `testkitSpec` or `creatorSpec` to `generateFromSpec` to write
+that dependency spec, for example a `file:` tarball. An explicit value
+replaces the current one on regeneration.
 
 ## CLI options
 
