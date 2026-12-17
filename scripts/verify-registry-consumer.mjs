@@ -1,7 +1,6 @@
 import { execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
 import {
-  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -347,19 +346,15 @@ function packedPackages(temp) {
   }));
 }
 
-function checkInstalled(directory, packages) {
+function checkInstalled(directory, packages, ranges) {
+  const project = readJson(join(directory, "package.json"));
   for (const { manifest } of packages) {
-    const installed = join(
-      directory,
-      "node_modules",
-      manifest.name,
-      "package.json",
-    );
-    if (existsSync(installed))
-      assertInstalledVersion(directory, {
-        name: manifest.name,
-        version: manifest.version,
-      });
+    const range =
+      project.dependencies?.[manifest.name] ??
+      project.devDependencies?.[manifest.name];
+    if (!range) continue;
+    assertInstalledVersion(directory, manifest);
+    ranges.add(`${manifest.name} ${range}`);
   }
 }
 
@@ -402,7 +397,7 @@ async function startServer(command, cwd) {
   throw new Error(`${command} printed no local URL in ${cwd}.`);
 }
 
-async function runQuickStart(name, steps, temp, packages) {
+async function runQuickStart(name, steps, temp, packages, ranges) {
   console.log(`\nQuick start: ${name}`);
   let cwd = mkdtempSync(join(temp, "flow-"));
   const servers = [];
@@ -435,7 +430,8 @@ async function runQuickStart(name, steps, temp, packages) {
       }
       const output = await runCommand(command, cwd);
       if (command.startsWith("curl ")) JSON.parse(output);
-      if (command.startsWith("npm install")) checkInstalled(cwd, packages);
+      if (command.startsWith("npm install"))
+        checkInstalled(cwd, packages, ranges);
     }
   } finally {
     for (const { child } of servers)
@@ -475,8 +471,9 @@ async function verifyPacked() {
         readFileSync(join(repoRoot, name), "utf8"),
       ]),
     );
+    const ranges = new Set();
     for (const [name, steps] of quickStartFlows(documents))
-      await runQuickStart(name, steps, temp, packages);
+      await runQuickStart(name, steps, temp, packages, ranges);
     const consumer = join(temp, "consumer");
     mkdirSync(consumer);
     verifyConsumer(readReleasePackages(repoRoot), consumer);
@@ -489,7 +486,7 @@ async function verifyPacked() {
           .filter(({ manifest }) => manifest !== client)
           .map(
             ({ manifest }) =>
-              `${manifest.name} ${manifest.version}; npm has ${registry.published[manifest.name].at(-1) ?? "no version"}.`,
+              `${manifest.name} ${manifest.version}; npm has ${registry.published[manifest.name].sort(compareVersions).at(-1) ?? "no version"}.`,
           ),
         releaseLineReport({
           name: client.name,
@@ -500,6 +497,17 @@ async function verifyPacked() {
             "utf8",
           ),
         }),
+        `The quick starts resolved these ranges to the packed versions: ${[...ranges].join(", ")}.`,
+        ...packages
+          .filter(({ manifest }) => manifest.peerDependencies)
+          .map(
+            ({ manifest }) =>
+              `${manifest.name} accepts the peers ${Object.entries(
+                manifest.peerDependencies,
+              )
+                .map(([peer, range]) => `${peer} ${range}`)
+                .join(", ")}.`,
+          ),
       ]
         .map((line) => `- ${line}`)
         .join("\n")}`,
