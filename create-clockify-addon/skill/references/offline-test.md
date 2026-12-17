@@ -1,0 +1,22 @@
+# Write an offline test
+
+The generator writes `tests/addon.e2e.test.ts`. It starts the add-on, connects it to the Clockify emulator from `@apet97/clockify115-testkit/addon` and sends signed lifecycle, page, action and webhook requests. No Clockify account is needed. Put more tests beside it; `npm test` runs `tests/*.test.ts`.
+
+`emulateAddon({ manifest, role, handler })` returns the emulator.
+
+It has `addonId`, `publicKeyPem`, `authToken`, `url`, `backendUrl`, `reportsUrl`, `ptoUrl`, `sendLifecycle`, `sendComponent`, `sendWebhook`, `settings`, `workspaceId`, `close`, `fetch`, `scope`, `workspace`, `userId`, `state`, `events`, `role`, `server`, `requests`, `fixtures`, `rateLimit`.
+
+- `jwksUrl`: Use with the emulator fetch, or with HTTP after listen().
+- `listen`: Bind 127.0.0.1 and issue credentials with local service URLs.
+- `sendFromComponent`: Send a view GET or action POST as the component's script does: same-origin metadata, a fresh x-addon-token, and Origin on POST only.
+- `asUser`: Bind a local roster member using the settings visible to that caller.
+- `expenses`: Role mode: the expenses recorded in the workspace.
+- `tasks`: Role mode: the tasks of the workspace, and the workspace record that GET /workspaces/{id} returns.
+- `now`: Epoch milliseconds on the local deterministic clock.
+- `recordedSettings`: Forward with settings when replaying a built-in lock fixture in a predictor.
+- `inject`: Queue a fault on the shared workspace without changing any record.
+- `advance`: Advance the virtual clock and run all due local deliveries in order.
+
+`inject({ kind, remaining })` queues a fault for a bounded number of matching requests. The kinds: `clockify-429`, `proxy-429`, `before-write`, `after-write`, `disconnect-after-write`, `repeat-page`, `skip-page`, `not-visible`, `stale-rates`.
+
+The emulator answers from responses recorded on a trial workspace. It answers an operation without a recording with HTTP 501 and the header `X-Clockify-Emulator: unknown`. Its rate limit, retry timing and 429 bodies are local choices. A successful simulation does not prove a permission on a real account.

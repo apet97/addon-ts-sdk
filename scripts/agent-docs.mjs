@@ -1,0 +1,609 @@
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { dirname, join, relative, resolve } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { format } from "prettier";
+import ts from "typescript";
+import schema from "../create-clockify-addon/addon.spec.schema.json" with { type: "json" };
+import { compileSpec } from "../create-clockify-addon/src/compile.mjs";
+import { project, skillFiles } from "../create-clockify-addon/src/project.mjs";
+import { generateFromSpec } from "../create-clockify-addon/src/spec.mjs";
+
+const repository = fileURLToPath(new URL("..", import.meta.url));
+const skill = "create-clockify-addon/skill";
+const recipesPath = "node_modules/create-clockify-addon/skill/references/";
+const define = "addon-sdk/src/define/index.ts";
+const links = "addon-sdk/src/define/links.ts";
+const schedules = "addon-sdk/src/define/schedules.ts";
+const nodeRuntime = "addon-sdk/src/runtime/node.ts";
+const runtimes = {
+  "addon-sdk/src/runtime/shared.ts": ["Node", "Worker"],
+  [nodeRuntime]: ["Node"],
+  "addon-sdk/src/runtime/worker.ts": ["Worker"],
+};
+const testkit = "node_modules/@apet97/clockify115-testkit/dist/";
+const example = "examples/required-fields-audit/";
+const exampleFiles = [
+  "src/handlers/webhooks.changes.ts",
+  "src/handlers/settings.ts",
+  "src/handlers/components.audit.ts",
+  "src/handlers/jobs.backfill.ts",
+  "src/lib/clockify.ts",
+];
+const base = {
+  specVersion: 2,
+  key: "recipe",
+  name: "Recipe",
+  runtime: "node",
+  store: "sqlite",
+};
+const specs = {
+  webhook: {
+    webhooks: {
+      entries: {
+        events: ["NEW_TIME_ENTRY", "TIME_ENTRY_UPDATED"],
+        uses: ["timeEntries.get"],
+      },
+    },
+  },
+  daily: { jobs: { digest: { every: "day", uses: ["users.list"] } } },
+  managed: {
+    settings: {
+      kind: "managed",
+      tabs: [
+        {
+          id: "general",
+          name: "General",
+          settings: [
+            { id: "limit", name: "Daily hours", type: "NUMBER", value: 8 },
+          ],
+        },
+      ],
+    },
+  },
+  hosted: {
+    settings: { kind: "hosted", actions: { backfill: { start: "backfill" } } },
+    jobs: { backfill: { concurrency: "one-per-workspace" } },
+  },
+  page: {
+    components: {
+      panel: {
+        type: "timeentries.action.uiblocks",
+        uses: ["workspaces.get"],
+        actions: { refresh: {} },
+      },
+    },
+  },
+  background: {
+    jobs: {
+      backfill: {
+        concurrency: "one-per-workspace",
+        uses: ["workspaces.get", "users.list", "timeEntries.listForUser"],
+      },
+    },
+    actions: { backfill: { start: "backfill" } },
+  },
+  worker: {
+    runtime: "worker",
+    store: "d1",
+    jobs: { digest: { every: "day" } },
+  },
+};
+
+const commands = {
+  dev: "Rerun the signed offline test on each change.",
+  start: "Start the add-on. It needs the variables in `deploy.md`.",
+  typecheck: "Type-check the project.",
+  "spec:check":
+    "Check that the spec, handlers and generated files agree. Read-only.",
+  doctor: "Check the spec and list missing or unused handler files. Read-only.",
+  ready:
+    "Check Marketplace readiness, with the add-on running in the emulator.",
+  studio:
+    "Serve the add-on, its pages and the emulator at a local URL, with state, logs and checks.",
+  regenerate:
+    "Rebuild `src/generated/`, `manifest.json` and the skill, and add missing handler files.",
+  lint: "Run ESLint.",
+  "format:check": "Run Prettier in check mode.",
+  test: "Run the tests in `tests/`.",
+  "verify:fast":
+    "Type-check and check the generated files. The Claude Stop hook runs it.",
+  verify: "Run all checks and the signed offline test.",
+};
+
+const variables = {
+  PUBLIC_BASE_URL:
+    "The public HTTPS origin of the add-on, as in the manifest URL.",
+  ALLOW_LOCAL_REQUEST_ORIGIN:
+    "`true` lets a local Worker take its origin from a loopback request. Local development only.",
+  CLOCKIFY_PARENT_ORIGIN:
+    "The exact Clockify origin that frames the pages: `https://app.clockify.me`, or `https://developer.clockify.me` for a developer workspace.",
+  DEVELOPER_MODE:
+    "`true` only with the parent origin `https://developer.clockify.me`. Startup refuses any other pair.",
+  PORT: "The listen port. The default is 8080. `0` takes a free port.",
+  DATABASE_URL: "The PostgreSQL connection URL.",
+  DATABASE_PATH: "The SQLite file.",
+  ALLOW_EPHEMERAL_STORAGE:
+    "`true` keeps data in memory when no database is set. The data is lost when the process stops. Local development only.",
+};
+
+const fail = (message) => {
+  throw new Error(message);
+};
+const code = (value) => "`" + value + "`";
+const list = (values) => values.map(code).join(", ");
+
+/** Type-check the handler files of the recipe projects and the example snippets, then read the SDK types. */
+export function loadTypes(projects) {
+  const virtual = new Map(
+    Object.entries(projects).flatMap(([name, files]) =>
+      Object.entries(files).map(([file, text]) => [
+        join(repository, ".recipes", name, file),
+        text,
+      ]),
+    ),
+  );
+  const snippets = [
+    ...[...virtual.keys()].filter((file) => file.includes("/src/handlers/")),
+    ...exampleFiles.map((file) => join(repository, example, file)),
+  ];
+  const options = {
+    target: ts.ScriptTarget.ES2022,
+    module: ts.ModuleKind.ESNext,
+    moduleResolution: ts.ModuleResolutionKind.Bundler,
+    lib: ["lib.es2022.d.ts", "lib.dom.d.ts", "lib.dom.iterable.d.ts"],
+    types: ["node"],
+    strict: true,
+    skipLibCheck: true,
+    resolveJsonModule: true,
+    noEmit: true,
+    paths: {
+      "@apet97/clockify-addon-sdk": [
+        join(repository, "addon-sdk/src/index.ts"),
+      ],
+      "@apet97/clockify-addon-sdk/*": [join(repository, "addon-sdk/src/*")],
+    },
+  };
+  const host = ts.createCompilerHost(options);
+  const { directoryExists, fileExists, getSourceFile, readFile } = host;
+  host.fileExists = (file) => virtual.has(file) || fileExists(file);
+  host.readFile = (file) => virtual.get(file) ?? readFile(file);
+  host.directoryExists = (path) =>
+    [...virtual.keys()].some((file) => file.startsWith(path + "/")) ||
+    directoryExists(path);
+  host.getSourceFile = (file, version, ...rest) =>
+    virtual.has(file)
+      ? ts.createSourceFile(file, virtual.get(file), version)
+      : getSourceFile(file, version, ...rest);
+  const program = ts.createProgram(
+    [
+      ...[define, links, schedules, ...Object.keys(runtimes)].map((file) =>
+        join(repository, file),
+      ),
+      ...["index.d.mts", "emulator.d.mts"].map((file) =>
+        join(repository, testkit, file),
+      ),
+      ...snippets,
+    ],
+    options,
+    host,
+  );
+  const errors = ts
+    .getPreEmitDiagnostics(program)
+    .filter((error) => snippets.includes(error.file?.fileName))
+    .map(
+      (error) =>
+        `${relative(repository, error.file.fileName)}: ${ts.flattenDiagnosticMessageText(error.messageText, " ")}`,
+    );
+  if (errors.length)
+    fail(`A recipe snippet does not type-check:\n${errors.join("\n")}`);
+  const checker = program.getTypeChecker();
+  const source = (file) =>
+    program.getSourceFile(join(repository, file)) ?? fail(`Missing ${file}.`);
+  const exported = (file, name) => {
+    const symbol =
+      checker
+        .getExportsOfModule(checker.getSymbolAtLocation(source(file)))
+        .find((item) => item.name === name) ?? fail(`${file} lacks ${name}.`);
+    return symbol.flags & ts.SymbolFlags.Alias
+      ? checker.getAliasedSymbol(symbol)
+      : symbol;
+  };
+  const doc = (symbol) =>
+    ts
+      .displayPartsToString(symbol.getDocumentationComment(checker))
+      .replace(/\s+/g, " ")
+      .trim();
+  const type = (file, name) =>
+    checker.getDeclaredTypeOfSymbol(exported(file, name));
+  const variablesRead = {};
+  for (const [file, runtime] of Object.entries(runtimes))
+    source(file).forEachChild(function visit(node) {
+      if (
+        ts.isCallExpression(node) &&
+        ["variable", "enabled"].includes(node.expression.getText()) &&
+        ts.isStringLiteral(node.arguments[1])
+      ) {
+        const name = node.arguments[1].text;
+        variablesRead[name] = [
+          ...new Set([...(variablesRead[name] ?? []), ...runtime]),
+        ];
+      }
+      node.forEachChild(visit);
+    });
+  return {
+    members: (file, name) =>
+      checker
+        .getPropertiesOfType(type(file, name))
+        .map((symbol) => ({ name: symbol.name, doc: doc(symbol) })),
+    constant: (file, name) => {
+      const symbol = exported(file, name);
+      return {
+        value: Number(
+          symbol.valueDeclaration.initializer.getText().replaceAll("_", ""),
+        ),
+        doc: doc(symbol),
+      };
+    },
+    kinds: (file, name) =>
+      checker
+        .getTypeOfSymbol(
+          checker.getPropertyOfType(type(file, name), "kind") ??
+            fail(`${name} has no kind.`),
+        )
+        .types.map((item) => item.value),
+    variablesRead,
+  };
+}
+
+function members(rows, intro = "`ctx` has") {
+  const plain = rows.filter((row) => !row.doc).map((row) => row.name);
+  return [
+    plain.length ? `${intro} ${list(plain)}.` : "",
+    ...rows
+      .filter((row) => row.doc)
+      .map((row) => `- ${code(row.name)}: ${row.doc}`),
+  ].join("\n");
+}
+
+const sections = [
+  ["Spec", schema],
+  ["Component", schema.definitions.component],
+  ["Webhook", schema.definitions.webhook],
+  [
+    "Action or view",
+    Object.values(schema.definitions.actions.patternProperties)[0],
+  ],
+  ["Hosted settings", schema.definitions.hosted],
+  ["Managed settings", schema.definitions.managed],
+  ["Tab", schema.definitions.tab],
+  ["Group", schema.definitions.group],
+  ["Setting", schema.definitions.setting],
+  ["Job", schema.definitions.job],
+  ["Job kind", schema.definitions.kind],
+  ["Lifecycle", schema.properties.lifecycle],
+  ["Migration", schema.definitions.migration],
+];
+const anchor = (title) => title.toLowerCase().replaceAll(" ", "-");
+const linked = {
+  component: "Component",
+  webhook: "Webhook",
+  actions: "Action or view",
+  views: "Action or view",
+  hosted: "Hosted settings",
+  managed: "Managed settings",
+  tab: "Tab",
+  group: "Group",
+  setting: "Setting",
+  job: "Job",
+  kind: "Job kind",
+  migration: "Migration",
+};
+const named = {
+  name: "text",
+  names: "list of text",
+  path: "URL path",
+  event: "event name",
+  header: "text or { title }",
+};
+
+function typeOf(node) {
+  if (node.$ref) {
+    const name = node.$ref.split("/").at(-1);
+    if (linked[name]) return `[${name}](#${anchor(linked[name])})`;
+    return named[name] ?? typeOf(schema.definitions[name]);
+  }
+  if (node.const !== undefined) return code(node.const);
+  if (node.enum) return node.enum.map(code).join(", ");
+  if (node.anyOf) return node.anyOf.map(typeOf).join(" or ");
+  if (node.type === "array") return "list of " + typeOf(node.items);
+  if (node.patternProperties)
+    return "map of ID to " + typeOf(Object.values(node.patternProperties)[0]);
+  if (node.type === "object") {
+    const section = sections.find(([, value]) => value === node);
+    if (section) return `[object](#${anchor(section[0])})`;
+    return node.properties
+      ? `{ ${Object.keys(node.properties).join(", ")} }`
+      : "object";
+  }
+  if (node.type === "string") return "text";
+  return node.type ?? "JSON value";
+}
+
+function limits(node) {
+  if (node.maxLength)
+    return `${node.minLength ?? 1} to ${node.maxLength} characters.`;
+  if (node.maxItems) return `At most ${node.maxItems} items.`;
+  if (node.maxProperties) return `At most ${node.maxProperties} entries.`;
+  if (node.maximum !== undefined) return `${node.minimum} to ${node.maximum}.`;
+  return "";
+}
+
+function fieldTable(node, path) {
+  const required = new Set(node.required);
+  const rows = Object.entries(node.properties).map(([field, value]) => {
+    if (!value.description)
+      fail(
+        `Describe ${path}.${field} in create-clockify-addon/addon.spec.schema.json.`,
+      );
+    const notes = [
+      value.description,
+      required.has(field) ? "Required." : "",
+      value.default !== undefined ? `Default: ${code(value.default)}.` : "",
+      limits(value),
+    ].filter(Boolean);
+    return `| ${code(field)} | ${typeOf(value)} | ${notes.join(" ")} |`;
+  });
+  return ["| Field | Type | Meaning |", "| --- | --- | --- |", ...rows].join(
+    "\n",
+  );
+}
+
+function specReference() {
+  const events = schema.definitions.event.enum;
+  return `# Spec fields
+
+\`addon.spec.json\` has these fields. The schema \`node_modules/create-clockify-addon/addon.spec.schema.json\` holds the same text for editor completion. IDs start with a letter and have up to 64 letters, digits, \`_\` or \`-\`.
+
+${sections.map(([title, node]) => `## ${title}\n\n${fieldTable(node, title)}`).join("\n\n")}
+
+## Webhook events
+
+${list(events)}.
+`;
+}
+
+function compile(spec) {
+  const plan = compileSpec({ ...base, ...spec }, { directory: repository });
+  return project(plan, {});
+}
+
+function block(language, text) {
+  return "```" + language + "\n" + text.trim() + "\n```";
+}
+
+function exampleFile(file) {
+  if (!exampleFiles.includes(file)) fail(`Type-check ${file} as a snippet.`);
+  return `From the required-fields-audit example, \`${file}\`:\n\n${block("ts", readFileSync(join(repository, example, file), "utf8"))}`;
+}
+
+function recipe(title, lines) {
+  return `# ${title}\n\n${lines.filter(Boolean).join("\n\n")}\n`;
+}
+
+function references(types, scripts, projects) {
+  const context = (name) => types.members(define, name);
+  const tick = types.constant(schedules, "SCHEDULE_TICK_MS");
+  const minutes = tick.value / 60_000;
+  const expiry = types.constant(links, "DEFAULT_LINK_EXPIRY_SECONDS");
+  const longest = types.constant(links, "MAX_LINK_EXPIRY_SECONDS");
+  const days = (seconds) => seconds / 86_400;
+  const schedule = types
+    .members(nodeRuntime, "ServeOptions")
+    .find((row) => row.name === "schedule");
+  const json = (name) => block("json", JSON.stringify(specs[name], null, 2));
+  const stub = (name, slot) =>
+    block(
+      "ts",
+      projects[name][`src/handlers/${slot}.ts`] ??
+        fail(`The generator wrote no handler for ${slot}.`),
+    );
+  const cron =
+    projects.worker["wrangler.toml"].match(/crons = .*/)?.[0] ??
+    fail("No cron in wrangler.toml.");
+  const read = types.variablesRead;
+  for (const name of new Set([...Object.keys(read), ...Object.keys(variables)]))
+    if (!read[name] || !variables[name])
+      fail(`Describe ${name} in scripts/agent-docs.mjs, or remove it there.`);
+  const emulator = types.members(testkit + "index.d.mts", "AddonEmulator");
+  const faults = types.kinds(testkit + "emulator.d.mts", "EmulatorFault");
+  return {
+    "spec.md": specReference(),
+    "webhook-handler.md": recipe("Add a webhook handler", [
+      "Declare the subscription in `webhooks`. The generator adds `src/handlers/webhooks.<id>.ts`. The SDK checks the signature and the stored webhook token, decodes the payload of each declared event and calls the handler. See the [webhook fields](spec.md#webhook).",
+      json("webhook"),
+      "Pick the mode. With `reconcile`, the default, the handler reads the current state of the entity, because a delivery can arrive late, twice or out of order. With `once`, identical payloads are one business event and the handler runs once for them.",
+      `The handler type is \`WebhookHandler<"webhooks.<id>">\`. Each operation in \`uses\` is on \`ctx.clockify\`, bound to the workspace.\n\n${members(context("WebhookContext"))}`,
+      exampleFile("src/handlers/webhooks.changes.ts"),
+      "Run `npm run regenerate`, write the handler, then `npm run verify`. The signed test sends each event example and expects success. `npm run studio` sends an example again with the same idempotency key, to show how the add-on handles a repeated delivery.",
+    ]),
+    "scheduled-job.md": recipe("Add a scheduled job", [
+      "Add a job with `every` set to `hour` or `day`. Each period the SDK starts it once for each active installation, with the installation token. A run uses the job ID as its subject ID and does not start while the previous run is open. Jobs need a SQL store. See the [job fields](spec.md#job).",
+      json("daily"),
+      `On Node, \`serve\` checks for due jobs every ${minutes} minutes. ${code("schedule")}: ${schedule.doc} On Workers, the cron trigger in \`wrangler.toml\` starts due jobs: \`${cron}\`.`,
+      `The handler type is \`JobHandler<"jobs.<id>">\`. Return a JSON value; the SDK stores it as the result.\n\n${members(context("AddonJobContext"))}`,
+      stub("daily", "jobs.digest"),
+      "The signed test runs each scheduled job and checks that it succeeds. `npm run studio` starts due jobs, or starts them as if a period had passed. For a long job, read `background-job.md`.",
+    ]),
+    "setting.md": recipe("Add a setting", [
+      "Pick the kind. With `managed`, Clockify shows a form from the manifest. Each setting ID is a key of `ctx.settings` in every handler, with a type from the setting type. See the [setting fields](spec.md#setting).",
+      json("managed"),
+      "`lifecycle.settingsUpdated` runs after an admin saves the form. `npm run studio` saves managed settings from a form built from the manifest.",
+      "With `hosted`, the add-on serves its own settings page. The generator adds `src/handlers/settings.ts`, a page handler, and a file for each action and view of the page. An action with `start` starts a job and has no handler file.",
+      json("hosted"),
+      exampleFile("src/handlers/settings.ts"),
+    ]),
+    "link-page.md": recipe("Add a link page", [
+      "A link page is a public page for a person without a Clockify account. Only a signed link opens it. The link is for one subject of one installation and it expires.",
+      "The spec has no `links` field yet, so a generated project cannot declare a link page. An add-on written with `defineAddon` from `@apet97/clockify-addon-sdk/define` declares link pages in `links`, with `linkPage()`.",
+      `A handler makes a link with \`ctx.links.url(id, { subject, expiresIn })\`. A link without \`expiresIn\` is valid for ${days(expiry.value)} days. No link is valid for more than ${days(longest.value)} days.`,
+      members(types.members(links, "AddonLinks"), "`ctx.links` has"),
+      members(types.members(links, "Link"), "`linkPage()` takes"),
+      `${members(context("LinkContext"), "The page handler gets `ctx` with")}`,
+    ]),
+    "ui-block.md": recipe("Add a page or UI block", [
+      "A component is a page that Clockify shows in a frame: the sidebar, a widget, a tab, an invoice action or a block in the time entry actions. Declare it in `components`. The generator adds `src/handlers/components.<id>.ts` and a file for each action and view of the page. See the [component fields](spec.md#component).",
+      json("page"),
+      "`page(id)` from `src/generated/pages.js` gives the title, the default style and one button for each action of the page. `defineComponent` from `@apet97/clockify-addon-sdk/ui/component` returns the HTML with the frame policy. An action returns `{ message }` to show text below its button.",
+      `The handler type is \`ComponentHandler<"components.<id>">\`. An action handler has the type \`ActionHandler<"components.<id>.actions.<action>">\` and gets the same context. It returns \`{ ok: true }\` or \`{ message }\`.\n\n${members(context("ComponentContext"))}`,
+      stub("page", "components.panel"),
+      stub("page", "components.panel.actions.refresh"),
+      exampleFile("src/handlers/components.audit.ts"),
+      "The signed test renders each page with the Clockify frame policy and checks its access level. `npm run studio` previews each page for a role and theme, with synthetic workspace data.",
+    ]),
+    "background-job.md": recipe("Add a background job with recovery", [
+      "Declare the job in `jobs`. Start it from an action with `start`, from `ctx.jobs.start(id)`, or with `every`. The SDK keeps a lease on each run. If the process stops during a run, the SDK marks the run as interrupted when the add-on starts again, and the job can start again. Jobs need a SQL store. See the [job fields](spec.md#job).",
+      json("background"),
+      "Make each run safe to repeat. Call `ctx.fence()` before each write outside the database, write the rows of a page in one transaction, and give every loop, page walk and retry a named bound.",
+      `The handler type is \`JobHandler<"jobs.<id>">\`.\n\n${members(context("AddonJobContext"))}`,
+      exampleFile("src/handlers/jobs.backfill.ts"),
+      exampleFile("src/lib/clockify.ts"),
+      "The signed test starts each job and, on Node SQL stores, waits until it succeeds. The SDK repository's `examples/e2e` tests stop a job during a run and check the repair.",
+    ]),
+    "offline-test.md": recipe("Write an offline test", [
+      "The generator writes `tests/addon.e2e.test.ts`. It starts the add-on, connects it to the Clockify emulator from `@apet97/clockify115-testkit/addon` and sends signed lifecycle, page, action and webhook requests. No Clockify account is needed. Put more tests beside it; `npm test` runs `tests/*.test.ts`.",
+      `\`emulateAddon({ manifest, role, handler })\` returns the emulator.\n\n${members(emulator, "It has")}`,
+      `\`inject({ kind, remaining })\` queues a fault for a bounded number of matching requests. The kinds: ${list(faults)}.`,
+      "The emulator answers from responses recorded on a trial workspace. It answers an operation without a recording with HTTP 501 and the header `X-Clockify-Emulator: unknown`. Its rate limit, retry timing and 429 bodies are local choices. A successful simulation does not prove a permission on a real account.",
+    ]),
+    "readiness.md": recipe("Run the readiness check", [
+      "Run `npm run ready` before you submit a version. It checks the spec and generated files, the source for fixed hosts, secrets, IDs and token logs, the plan of each operation, storage and deployment settings, the listing fields, and then runs the add-on in the emulator. It exits with code 1 if a check fails. Add `--json` for a report that a tool can read. Fix each `fail` line, then run it again.",
+      "The list of checks is in the Readiness section of `node_modules/create-clockify-addon/README.md`. `npm run studio` shows the same checks after each change.",
+      "The checker never contacts the Marketplace. Enter the descriptions, privacy policy, screenshots and pricing in the Developer Portal yourself.",
+    ]),
+    "deploy.md": recipe("Deploy", [
+      `On Node, \`npm start\` runs \`${scripts.start}\`. Set the variables in the host environment, or in \`.env\` on Node and \`.dev.vars\` on Workers.`,
+      [
+        "| Variable | Runtime | Meaning |",
+        "| --- | --- | --- |",
+        ...Object.entries(variables).map(
+          ([name, meaning]) =>
+            `| ${code(name)} | ${read[name].join(", ")} | ${meaning} |`,
+        ),
+        "| `ADDON_KEY` | Node, Worker | 32 random bytes in base64. It encrypts the stored tokens of SQL stores. Keep it stable, in a secret store. |",
+      ].join("\n"),
+      "A Worker project uses `wrangler deploy`. Replace the placeholder D1 database ID in `wrangler.toml`, keep the cron trigger for scheduled jobs and put `ADDON_KEY` in a Worker secret, not in `wrangler.toml`.",
+      "To install, open the Developer Portal and add `${PUBLIC_BASE_URL}/manifest`. Clockify reads the manifest over public HTTPS, so expose a local server with a tunnel. In a developer workspace, set `CLOCKIFY_PARENT_ORIGIN=https://developer.clockify.me` and `DEVELOPER_MODE=true`.",
+    ]),
+  };
+}
+
+function skillEntry(scripts) {
+  for (const name of new Set([
+    ...Object.keys(scripts),
+    ...Object.keys(commands),
+  ]))
+    if (!scripts[name] || !commands[name])
+      fail(
+        `Describe npm run ${name} in scripts/agent-docs.mjs, or remove it there.`,
+      );
+  return `---
+name: build-clockify-addon
+description: Build a Clockify Marketplace add-on with create-clockify-addon and @apet97/clockify-addon-sdk. Use it to turn an add-on idea into addon.spec.json, generate the project, write handlers, jobs, pages and settings, test offline in the Clockify emulator, check Marketplace readiness and deploy to Node or Cloudflare Workers.
+---
+
+# Build a Clockify add-on
+
+\`addon.spec.json\` declares the add-on. \`create-clockify-addon\` compiles it into the manifest, the exact scopes, typed handler signatures and a signed offline test. Write the handlers in \`src/handlers/\` and shared code in \`src/lib/\`. The generator owns \`src/generated/\`, \`manifest.json\` and the copies of this skill, so do not edit them.
+
+The recipes are in the installed creator package, in \`${recipesPath}\`. Read only the recipe for the current task.
+
+## Workflow
+
+1. Describe the add-on: who uses it, where Clockify shows it, which events change its data, what it stores and what runs in the background. Pick \`runtime\` and \`store\` from \`deploy.md\`.
+2. Write \`addon.spec.json\`. \`spec.md\` lists each field. Add to the \`uses\` list of a handler each Clockify operation that it calls, by its name in \`@apet97/clockify115-sdk\`.
+3. Generate. For a new project, run \`npx -p create-clockify-addon -p @apet97/clockify-addon-sdk -p @apet97/clockify115-sdk create-clockify-addon ./my-addon --spec ./addon.spec.json\`, then \`npm install\` in \`my-addon\`. In a project, run \`npm run regenerate\`, then \`npm run doctor\`, and \`npm install\` if \`package.json\` changed.
+4. Write each new handler file. Recipes: \`webhook-handler.md\`, \`scheduled-job.md\`, \`setting.md\`, \`link-page.md\`, \`ui-block.md\`, \`background-job.md\`.
+5. Test offline with \`npm run verify\`, \`npm run dev\` and \`npm run studio\`. Recipe: \`offline-test.md\`.
+6. Check readiness with \`npm run ready\`. Recipe: \`readiness.md\`.
+7. Deploy to Node or Workers. Recipe: \`deploy.md\`.
+
+## Commands
+
+| Command | Purpose |
+| --- | --- |
+${Object.keys(scripts)
+  .map((name) => `| \`npm run ${name}\` | ${commands[name]} |`)
+  .join("\n")}
+
+Every command and refusal code is in \`node_modules/create-clockify-addon/README.md\`.
+
+## Limits
+
+- Offline checks run against the emulator. It answers from responses recorded on a trial workspace and answers other requests with HTTP 501. It cannot prove a permission, a plan limit or a rate limit on a real account.
+- Only a live developer workspace shows the installation from the public manifest URL, the pages in the real Clockify frame, real webhook deliveries and retries, and the Developer Portal fields.
+- A handler gets only the operations in its \`uses\` list. An operation without evidence of add-on token access needs \`acceptUnverifiedOperations\`.
+- \`lifecycle.deleted\` runs after the SDK removes the installation, so it cannot call Clockify.
+`;
+}
+
+/** Render the skill, its references and the repository copies of the skill. */
+export async function renderAgentDocs() {
+  const projects = Object.fromEntries(
+    Object.entries(specs).map(([name, spec]) => [name, compile(spec)]),
+  );
+  const types = loadTypes(projects);
+  const scripts = JSON.parse(compile({})["package.json"]).scripts;
+  const files = {
+    [`${skill}/SKILL.md`]: skillEntry(scripts),
+    ...Object.fromEntries(
+      Object.entries(references(types, scripts, projects)).map(
+        ([name, text]) => [`${skill}/references/${name}`, text],
+      ),
+    ),
+  };
+  for (const copy of skillFiles) files[copy] = files[`${skill}/SKILL.md`];
+  for (const [name, text] of Object.entries(files))
+    files[name] = await format(text, { filepath: name });
+  return files;
+}
+
+/** List the rendered agent docs that differ under root, and stray recipe files. */
+export function staleAgentDocs(files, root = repository) {
+  const at = (name) => join(root, name);
+  const stray = readdirSync(at(`${skill}/references`))
+    .map((name) => `${skill}/references/${name}`)
+    .filter((name) => !Object.hasOwn(files, name));
+  return [
+    ...Object.keys(files).filter(
+      (name) =>
+        !existsSync(at(name)) || readFileSync(at(name), "utf8") !== files[name],
+    ),
+    ...stray,
+  ];
+}
+
+if (
+  process.argv[1] &&
+  pathToFileURL(resolve(process.argv[1])).href === import.meta.url
+) {
+  const files = await renderAgentDocs();
+  rmSync(join(repository, skill), { recursive: true, force: true });
+  for (const [name, text] of Object.entries(files)) {
+    mkdirSync(dirname(join(repository, name)), { recursive: true });
+    writeFileSync(join(repository, name), text);
+  }
+  const examples = readdirSync(join(repository, "examples"))
+    .map((name) => join(repository, "examples", name))
+    .filter((directory) => existsSync(join(directory, "addon.spec.json")));
+  for (const directory of examples) await generateFromSpec({ directory });
+  console.log(
+    `Wrote ${Object.keys(files).length} agent docs. Regenerated ${examples.length} examples.`,
+  );
+}

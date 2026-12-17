@@ -31,6 +31,7 @@ Run commands from the repository root unless noted otherwise.
 | `npm run test:minimum`                                           | Build, then run the `node` and `built` test projects. The Node 22.13 CI leg runs it.                                                   |
 | `npm run verify:fast`                                            | Type-check, check generated drift, replay local Clockify fixtures, build, and verify built imports.                                    |
 | `npm run verify:docs`                                            | Check active documentation links, anchors, required navigation, the canonical agent-instructions pointer, and configured stale claims. |
+| `npm run docs:agents`                                            | Regenerate the build-clockify-addon skill, its recipes and copies, and the examples. `verify:docs` fails when they are stale.          |
 | `npm run verify:generated`                                       | Check schema provenance and compare fresh temporary generation with committed output.                                                  |
 | `npm run verify:scaffolds`                                       | Exercise four templates and, with the built client and testkit checkout, the five spec targets including PostgreSQL and D1.            |
 | `npm run ci:verify`                                              | Run the full local/CI gate, including docs, coverage, package, scaffold, and audit checks.                                             |
@@ -71,6 +72,9 @@ diff. Intentional schema/model changes start from the vendored schema or generat
   authored builder documentation.
 - `addon-sdk/src/clockify/generated/**` and `addon-sdk/public-api.snapshot.md` are generated evidence.
   Change their owning inputs or explicit update command, never their contents by hand.
+- `scripts/agent-docs.mjs` generates the [build-clockify-addon skill](.claude/skills/build-clockify-addon/SKILL.md),
+  its copy in `.agents/skills` and its recipes in `create-clockify-addon/skill` from the spec schema, the
+  SDK types and the example handlers. Change those inputs, then run `npm run docs:agents`.
 - `DECISIONS.md` records each constraint whose cause is outside this repository.
 - `docs/archive/**` is historical evidence. Ignored local files such as `.superpowers/**`,
   `GOAL.md`, and `verification_report.md` are execution notes, not repository documentation.

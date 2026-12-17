@@ -1,0 +1,80 @@
+# Add a setting
+
+Pick the kind. With `managed`, Clockify shows a form from the manifest. Each setting ID is a key of `ctx.settings` in every handler, with a type from the setting type. See the [setting fields](spec.md#setting).
+
+```json
+{
+  "settings": {
+    "kind": "managed",
+    "tabs": [
+      {
+        "id": "general",
+        "name": "General",
+        "settings": [
+          {
+            "id": "limit",
+            "name": "Daily hours",
+            "type": "NUMBER",
+            "value": 8
+          }
+        ]
+      }
+    ]
+  }
+}
+```
+
+`lifecycle.settingsUpdated` runs after an admin saves the form. `npm run studio` saves managed settings from a form built from the manifest.
+
+With `hosted`, the add-on serves its own settings page. The generator adds `src/handlers/settings.ts`, a page handler, and a file for each action and view of the page. An action with `start` starts a job and has no handler file.
+
+```json
+{
+  "settings": {
+    "kind": "hosted",
+    "actions": {
+      "backfill": {
+        "start": "backfill"
+      }
+    }
+  },
+  "jobs": {
+    "backfill": {
+      "concurrency": "one-per-workspace"
+    }
+  }
+}
+```
+
+From the required-fields-audit example, `src/handlers/settings.ts`:
+
+```ts
+import { sql, sqlInt, sqlText } from "@apet97/clockify-addon-sdk/stores/sql";
+import { defineComponent } from "@apet97/clockify-addon-sdk/ui/component";
+import type { ComponentHandler } from "../generated/handlers.js";
+import { page } from "../generated/pages.js";
+import { database } from "../lib/entries.js";
+
+const handler: ComponentHandler<"settings"> = async (ctx) => {
+  const rows = await database(ctx.db).run(
+    sql(
+      "SELECT user_id, CAST(COUNT(*) AS INTEGER) AS missing FROM audited_entries WHERE workspace_id = ? AND lacks <> '' GROUP BY user_id ORDER BY user_id",
+      [ctx.workspaceId],
+    ),
+  );
+  const counts = rows.map((row) => ({
+    userId: sqlText(row.user_id, "user_id"),
+    missing: sqlInt(row.missing, "missing"),
+  }));
+  const total = counts.reduce((sum, { missing }) => sum + missing, 0);
+  return defineComponent({
+    ...page("settings"),
+    body: [
+      "Run backfill to check the last 30 days of entries for every user. Webhooks keep the result current.",
+      `${total} entries miss a required field.`,
+      ...counts.map(({ userId, missing }) => `User ${userId}: ${missing}`),
+    ],
+  })(ctx);
+};
+export default handler;
+```

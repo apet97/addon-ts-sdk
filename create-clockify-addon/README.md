@@ -121,7 +121,11 @@ files, review the files that `npm run doctor` reports as unused, run
 | `npm run ready`       | Checks Marketplace readiness. See [Readiness](#readiness).                                                   |
 | `npm run studio`      | Serves the add-on with page previews, events, state and checks at a local URL. See [Studio](#studio).        |
 
-The generator owns `src/generated/` and `manifest.json`. Keep business logic in
+The generator owns `src/generated/`, `manifest.json` and the
+`build-clockify-addon` skill in `.claude/skills` and `.agents/skills`. The skill
+takes Claude Code and Codex from an add-on idea through the spec, handlers,
+offline tests and readiness to deployment. Its task recipes are in
+`node_modules/create-clockify-addon/skill/references`. Keep business logic in
 handlers and shared code in `src/lib/`. After a rename, move your edits to the
 new handler file and delete the old file.
 

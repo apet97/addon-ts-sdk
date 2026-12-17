@@ -820,9 +820,21 @@ describe("spec project ownership", () => {
       stderr: expect.stringContaining("TS2322 in src/index.ts"),
     });
     expect((await stop("true")).status).toBe(0);
-    expect(await readFile(at(".claude/skills/verify-addon/SKILL.md"), "utf8")).toContain(
-      "npm run verify",
+    const skill = await readFile(
+      resolve(import.meta.dirname, "../../create-clockify-addon/skill/SKILL.md"),
+      "utf8",
     );
+    const copies = [
+      ".claude/skills/build-clockify-addon/SKILL.md",
+      ".agents/skills/build-clockify-addon/SKILL.md",
+    ];
+    for (const copy of copies) expect(await readFile(at(copy), "utf8")).toBe(skill);
+    expect(await readFile(at("AGENTS.md"), "utf8")).toContain(copies[0]);
+    await writeFile(at(copies[1]), "edited");
+    const stale = await runCreator(["--check", "--spec", file]);
+    expect(stale.stderr).toContain(`E_GENERATED_DRIFT ${copies[1]}`);
+    expect((await runCreator([directory, "--regenerate"])).exitCode).toBe(0);
+    expect(await readFile(at(copies[1]), "utf8")).toBe(skill);
     expect(JSON.parse(await readFile(file, "utf8")).$schema).toBe(
       "./node_modules/create-clockify-addon/addon.spec.schema.json",
     );

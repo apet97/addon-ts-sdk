@@ -10,13 +10,16 @@ import {
 import { dirname, join, relative, resolve } from "node:path";
 import { format } from "prettier";
 import { compileSpec, targets } from "./compile.mjs";
-import { dependencyOptions, project } from "./project.mjs";
+import { dependencyOptions, project, skillFiles } from "./project.mjs";
 import { refuse } from "./schema.mjs";
 
 const specName = "addon.spec.json";
 const generated = "src/generated/";
 const handlers = "src/handlers/";
-const owned = (name) => name.startsWith(generated) || name === "manifest.json";
+const owned = (name) =>
+  name.startsWith(generated) ||
+  name === "manifest.json" ||
+  skillFiles.includes(name);
 const kept = new Set([".git", ".gitignore", "node_modules"]);
 
 async function readJson(path) {

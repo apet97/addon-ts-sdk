@@ -1,0 +1,19 @@
+# Deploy
+
+On Node, `npm start` runs `node --env-file-if-exists=.env --import tsx src/index.ts`. Set the variables in the host environment, or in `.env` on Node and `.dev.vars` on Workers.
+
+| Variable                     | Runtime      | Meaning                                                                                                                                   |
+| ---------------------------- | ------------ | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| `PUBLIC_BASE_URL`            | Node, Worker | The public HTTPS origin of the add-on, as in the manifest URL.                                                                            |
+| `ALLOW_LOCAL_REQUEST_ORIGIN` | Node, Worker | `true` lets a local Worker take its origin from a loopback request. Local development only.                                               |
+| `CLOCKIFY_PARENT_ORIGIN`     | Node, Worker | The exact Clockify origin that frames the pages: `https://app.clockify.me`, or `https://developer.clockify.me` for a developer workspace. |
+| `DEVELOPER_MODE`             | Node, Worker | `true` only with the parent origin `https://developer.clockify.me`. Startup refuses any other pair.                                       |
+| `PORT`                       | Node         | The listen port. The default is 8080. `0` takes a free port.                                                                              |
+| `DATABASE_URL`               | Node         | The PostgreSQL connection URL.                                                                                                            |
+| `DATABASE_PATH`              | Node         | The SQLite file.                                                                                                                          |
+| `ALLOW_EPHEMERAL_STORAGE`    | Node, Worker | `true` keeps data in memory when no database is set. The data is lost when the process stops. Local development only.                     |
+| `ADDON_KEY`                  | Node, Worker | 32 random bytes in base64. It encrypts the stored tokens of SQL stores. Keep it stable, in a secret store.                                |
+
+A Worker project uses `wrangler deploy`. Replace the placeholder D1 database ID in `wrangler.toml`, keep the cron trigger for scheduled jobs and put `ADDON_KEY` in a Worker secret, not in `wrangler.toml`.
+
+To install, open the Developer Portal and add `${PUBLIC_BASE_URL}/manifest`. Clockify reads the manifest over public HTTPS, so expose a local server with a tunnel. In a developer workspace, set `CLOCKIFY_PARENT_ORIGIN=https://developer.clockify.me` and `DEVELOPER_MODE=true`.

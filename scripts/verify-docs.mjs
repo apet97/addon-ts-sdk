@@ -1,6 +1,7 @@
 import { readFile, readdir, realpath, stat } from "node:fs/promises";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
+import { renderAgentDocs, staleAgentDocs } from "./agent-docs.mjs";
 
 export const BUILDER_DOCS = Object.freeze([
   "docs/getting-started.md",
@@ -803,11 +804,16 @@ export async function collectDocumentationErrors(
 async function main() {
   const root = process.cwd();
   const documents = await discoverActiveMarkdown(root);
-  const errors = await collectDocumentationErrors(root, {
-    documents,
-    repositoryContracts: true,
-    staleClaims: STALE_CLAIMS,
-  });
+  const errors = [
+    ...(await collectDocumentationErrors(root, {
+      documents,
+      repositoryContracts: true,
+      staleClaims: STALE_CLAIMS,
+    })),
+    ...staleAgentDocs(await renderAgentDocs()).map(
+      (name) => `${name}: stale agent doc. Run npm run docs:agents.`,
+    ),
+  ];
   if (errors.length > 0) {
     console.error("Documentation verification failed:");
     for (const error of errors) console.error(`- ${error}`);
