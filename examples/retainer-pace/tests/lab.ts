@@ -88,21 +88,27 @@ function withoutRates(clock: AddonEmulator): typeof fetch {
   };
 }
 
-async function open(
-  t: TestContext,
-  store: (typeof stores)[number],
-): Promise<SqlDatabase> {
-  if (store === "sqlite") return createSqliteDatabase(":memory:");
+async function open(store: (typeof stores)[number]): Promise<{
+  readonly db: SqlDatabase;
+  readonly close: () => Promise<void>;
+}> {
+  if (store === "sqlite")
+    return {
+      db: createSqliteDatabase(":memory:"),
+      close: () => Promise.resolve(),
+    };
   const url = process.env.CLOCKIFY_TEST_POSTGRES_URL;
   assert.ok(url, "Set CLOCKIFY_TEST_POSTGRES_URL to a test database.");
   const pool = new Pool({ connectionString: url });
   const schema = "retainer_pace_" + crypto.randomUUID().replaceAll("-", "");
   await pool.query("CREATE SCHEMA " + schema);
-  t.after(async () => {
-    await pool.query("DROP SCHEMA " + schema + " CASCADE");
-    await pool.end();
-  });
-  return createPostgresDatabase(pool, { schema });
+  return {
+    db: createPostgresDatabase(pool, { schema }),
+    close: async () => {
+      await pool.query("DROP SCHEMA " + schema + " CASCADE");
+      await pool.end();
+    },
+  };
 }
 
 /** Run the add-on in one store against an emulated workspace that has client Acme with two projects. */
@@ -118,7 +124,7 @@ export async function lab(
     readonly amountsForbidden?: boolean;
   } = {},
 ) {
-  const db = await open(t, store);
+  const { db, close } = await open(store);
   const clock = emulateAddon({
     manifest,
     role: "owner",
@@ -159,6 +165,7 @@ export async function lab(
     },
   );
   t.after(() => server.close());
+  t.after(close);
   assert.ok((await clock.sendLifecycle("INSTALLED")).ok);
   const jobs = server.addon.jobs.forInstallation(
     { workspaceId: clock.workspaceId, addonId: clock.addonId },
