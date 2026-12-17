@@ -5,36 +5,73 @@
   "additionalProperties": false,
   "required": ["specVersion", "key", "name", "runtime", "store"],
   "properties": {
-    "$schema": { "$ref": "#/definitions/name" },
-    "specVersion": { "const": 2 },
+    "$schema": {
+      "$ref": "#/definitions/name",
+      "description": "The path to this schema. Editors use it for completion."
+    },
+    "specVersion": {
+      "const": 2,
+      "description": "The version of the spec format."
+    },
     "key": {
       "type": "string",
       "minLength": 2,
       "maxLength": 50,
-      "pattern": "\\S"
+      "pattern": "\\S",
+      "description": "The manifest key of the add-on. Use the key of the add-on in the Developer Portal."
     },
-    "name": { "type": "string", "maxLength": 50, "pattern": "\\S" },
-    "description": { "type": "string" },
-    "iconPath": { "$ref": "#/definitions/path" },
-    "icon": { "type": "string", "pattern": "\\.svg$" },
+    "name": {
+      "type": "string",
+      "maxLength": 50,
+      "pattern": "\\S",
+      "description": "The add-on name in the manifest."
+    },
+    "description": {
+      "type": "string",
+      "description": "The manifest description. The readiness check requires one."
+    },
+    "iconPath": {
+      "$ref": "#/definitions/path",
+      "description": "The URL path of the add-on icon. With icon, the default is /icon.svg."
+    },
+    "icon": {
+      "type": "string",
+      "pattern": "\\.svg$",
+      "description": "An SVG file in the project. The add-on serves it at iconPath."
+    },
     "schemaVersion": {
       "enum": ["1.2", "1.3", "1.4", "1.5", "1.5.1", "1.6"],
-      "default": "1.6"
+      "default": "1.6",
+      "description": "The manifest schema version."
     },
     "minimalSubscriptionPlan": {
       "enum": ["FREE", "BASIC", "STANDARD", "PRO", "ENTERPRISE"],
-      "default": "FREE"
+      "default": "FREE",
+      "description": "The lowest workspace plan that can install the add-on. The readiness check compares each operation in a uses list with it."
     },
-    "runtime": { "enum": ["node", "worker"] },
-    "store": { "enum": ["memory", "sqlite", "postgres", "d1"] },
-    "scopes": { "$ref": "#/definitions/names" },
-    "acceptUnverifiedOperations": { "$ref": "#/definitions/names" },
+    "runtime": {
+      "enum": ["node", "worker"],
+      "description": "node serves HTTP from a Node process. worker exports a Cloudflare Worker."
+    },
+    "store": {
+      "enum": ["memory", "sqlite", "postgres", "d1"],
+      "description": "Where the add-on keeps installations, jobs and your tables. memory keeps data only until the process stops."
+    },
+    "scopes": {
+      "$ref": "#/definitions/names",
+      "description": "The manifest scopes. Leave it out to derive the exact set from the uses lists."
+    },
+    "acceptUnverifiedOperations": {
+      "$ref": "#/definitions/names",
+      "description": "Operations in uses lists that have no evidence of add-on token access. List each one to accept it."
+    },
     "components": {
       "type": "object",
       "additionalProperties": false,
       "patternProperties": {
         "^[A-Za-z][A-Za-z0-9_-]{0,63}$": { "$ref": "#/definitions/component" }
-      }
+      },
+      "description": "Pages that Clockify shows in a frame, by ID. Each ID gets src/handlers/components.<id>.ts."
     },
     "webhooks": {
       "type": "object",
@@ -42,16 +79,24 @@
       "patternProperties": {
         "^[A-Za-z][A-Za-z0-9_-]{0,63}$": { "$ref": "#/definitions/webhook" }
       },
-      "maxProperties": 20
+      "maxProperties": 20,
+      "description": "Event subscriptions, by ID. Each ID gets src/handlers/webhooks.<id>.ts."
     },
     "settings": {
       "anyOf": [
         { "$ref": "#/definitions/managed" },
         { "$ref": "#/definitions/hosted" }
-      ]
+      ],
+      "description": "A settings form that Clockify shows from the manifest (managed), or a settings page that the add-on serves (hosted)."
     },
-    "actions": { "$ref": "#/definitions/actions" },
-    "views": { "$ref": "#/definitions/views" },
+    "actions": {
+      "$ref": "#/definitions/actions",
+      "description": "POST routes that pages call, by ID. Each ID without start gets src/handlers/actions.<id>.ts."
+    },
+    "views": {
+      "$ref": "#/definitions/views",
+      "description": "GET routes that send data to pages, by ID. Each ID gets src/handlers/views.<id>.ts."
+    },
     "lifecycle": {
       "type": "object",
       "additionalProperties": false,
@@ -59,35 +104,57 @@
         "installed": {
           "type": "object",
           "additionalProperties": false,
-          "properties": { "uses": { "$ref": "#/definitions/names" } }
+          "properties": {
+            "uses": {
+              "$ref": "#/definitions/names",
+              "description": "The Clockify operations that the handler calls."
+            }
+          },
+          "description": "Runs after the SDK stores a new installation."
         },
         "deleted": {
           "type": "object",
           "additionalProperties": false,
-          "properties": {}
+          "properties": {},
+          "description": "Runs after the SDK removes the installation. It has no Clockify client."
         },
         "statusChanged": {
           "type": "object",
           "additionalProperties": false,
-          "properties": { "uses": { "$ref": "#/definitions/names" } }
+          "properties": {
+            "uses": {
+              "$ref": "#/definitions/names",
+              "description": "The Clockify operations that the handler calls."
+            }
+          },
+          "description": "Runs after a workspace activates or deactivates the add-on."
         },
         "settingsUpdated": {
           "type": "object",
           "additionalProperties": false,
-          "properties": { "uses": { "$ref": "#/definitions/names" } }
+          "properties": {
+            "uses": {
+              "$ref": "#/definitions/names",
+              "description": "The Clockify operations that the handler calls."
+            }
+          },
+          "description": "Runs after an admin saves the managed settings."
         }
-      }
+      },
+      "description": "Handlers that run after the SDK has processed a lifecycle event."
     },
     "jobs": {
       "type": "object",
       "additionalProperties": false,
       "patternProperties": {
         "^[A-Za-z][A-Za-z0-9_-]{0,63}$": { "$ref": "#/definitions/job" }
-      }
+      },
+      "description": "Background jobs, by ID. Each ID gets src/handlers/jobs.<id>.ts. Jobs need a SQL store."
     },
     "migrations": {
       "type": "array",
-      "items": { "$ref": "#/definitions/migration" }
+      "items": { "$ref": "#/definitions/migration" },
+      "description": "SQL migrations for your tables. The SDK applies each version once, in order."
     }
   },
   "definitions": {
@@ -110,10 +177,22 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
-            "path": { "$ref": "#/definitions/path" },
-            "uses": { "$ref": "#/definitions/names" },
-            "accessLevel": { "$ref": "#/definitions/access" },
-            "start": { "$ref": "#/definitions/name" }
+            "path": {
+              "$ref": "#/definitions/path",
+              "description": "The URL path. The default is /actions/<id>."
+            },
+            "uses": {
+              "$ref": "#/definitions/names",
+              "description": "The Clockify operations that the handler calls."
+            },
+            "accessLevel": {
+              "$ref": "#/definitions/access",
+              "description": "Who can call the action."
+            },
+            "start": {
+              "$ref": "#/definitions/name",
+              "description": "A job that the action starts. The action then has no handler file."
+            }
           }
         }
       }
@@ -126,9 +205,18 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
-            "path": { "$ref": "#/definitions/path" },
-            "uses": { "$ref": "#/definitions/names" },
-            "accessLevel": { "$ref": "#/definitions/access" }
+            "path": {
+              "$ref": "#/definitions/path",
+              "description": "The URL path. The default is /views/<id>."
+            },
+            "uses": {
+              "$ref": "#/definitions/names",
+              "description": "The Clockify operations that the handler calls."
+            },
+            "accessLevel": {
+              "$ref": "#/definitions/access",
+              "description": "Who can call the view."
+            }
           }
         }
       }
@@ -151,18 +239,50 @@
             "projects.tab",
             "invoices.action",
             "timeentries.action.uiblocks"
-          ]
+          ],
+          "description": "Where Clockify shows the page."
         },
-        "label": { "$ref": "#/definitions/name" },
-        "iconPath": { "$ref": "#/definitions/path" },
-        "options": { "type": "object", "additionalProperties": true },
-        "width": { "type": "integer" },
-        "height": { "type": "integer" },
-        "path": { "$ref": "#/definitions/path" },
-        "uses": { "$ref": "#/definitions/names" },
-        "accessLevel": { "$ref": "#/definitions/access" },
-        "actions": { "$ref": "#/definitions/actions" },
-        "views": { "$ref": "#/definitions/views" }
+        "label": {
+          "$ref": "#/definitions/name",
+          "description": "The name of the component in Clockify."
+        },
+        "iconPath": {
+          "$ref": "#/definitions/path",
+          "description": "The URL path of the component icon. The default is the add-on icon."
+        },
+        "options": {
+          "type": "object",
+          "additionalProperties": true,
+          "description": "Other manifest options of the component type."
+        },
+        "width": {
+          "type": "integer",
+          "description": "The widget width. Only widgets take a size."
+        },
+        "height": {
+          "type": "integer",
+          "description": "The widget height. Only widgets take a size."
+        },
+        "path": {
+          "$ref": "#/definitions/path",
+          "description": "The URL path of the page."
+        },
+        "uses": {
+          "$ref": "#/definitions/names",
+          "description": "The Clockify operations that the handler calls."
+        },
+        "accessLevel": {
+          "$ref": "#/definitions/access",
+          "description": "Who can open the page."
+        },
+        "actions": {
+          "$ref": "#/definitions/actions",
+          "description": "POST routes that the page calls."
+        },
+        "views": {
+          "$ref": "#/definitions/views",
+          "description": "GET routes that the page calls."
+        }
       },
       "if": { "properties": { "type": { "const": "widget" } } },
       "else": { "properties": { "width": false, "height": false } }
@@ -238,11 +358,22 @@
               "maxItems": 20,
               "uniqueItems": true
             }
-          ]
+          ],
+          "description": "One event, or a list of up to 20 events, from the event catalog of the installed client."
         },
-        "mode": { "enum": ["reconcile", "once"], "default": "reconcile" },
-        "uses": { "$ref": "#/definitions/names" },
-        "path": { "$ref": "#/definitions/path" }
+        "mode": {
+          "enum": ["reconcile", "once"],
+          "default": "reconcile",
+          "description": "reconcile handles changes to one entity and reads its current state. once handles identical payloads once."
+        },
+        "uses": {
+          "$ref": "#/definitions/names",
+          "description": "The Clockify operations that the handler calls."
+        },
+        "path": {
+          "$ref": "#/definitions/path",
+          "description": "The URL path that receives the deliveries."
+        }
       }
     },
     "hosted": {
@@ -250,11 +381,26 @@
       "additionalProperties": false,
       "required": ["kind"],
       "properties": {
-        "kind": { "const": "hosted" },
-        "path": { "$ref": "#/definitions/path" },
-        "uses": { "$ref": "#/definitions/names" },
-        "actions": { "$ref": "#/definitions/actions" },
-        "views": { "$ref": "#/definitions/views" }
+        "kind": {
+          "const": "hosted",
+          "description": "The add-on serves the settings page."
+        },
+        "path": {
+          "$ref": "#/definitions/path",
+          "description": "The URL path of the page."
+        },
+        "uses": {
+          "$ref": "#/definitions/names",
+          "description": "The Clockify operations that the handler calls."
+        },
+        "actions": {
+          "$ref": "#/definitions/actions",
+          "description": "POST routes that the page calls."
+        },
+        "views": {
+          "$ref": "#/definitions/views",
+          "description": "GET routes that the page calls."
+        }
       }
     },
     "managed": {
@@ -262,11 +408,15 @@
       "additionalProperties": false,
       "required": ["tabs"],
       "properties": {
-        "kind": { "const": "managed" },
+        "kind": {
+          "const": "managed",
+          "description": "Clockify shows a settings form from the manifest."
+        },
         "tabs": {
           "type": "array",
           "items": { "$ref": "#/definitions/tab" },
-          "minItems": 1
+          "minItems": 1,
+          "description": "The tabs of the settings form."
         }
       }
     },
@@ -275,16 +425,24 @@
       "additionalProperties": false,
       "required": ["id", "name"],
       "properties": {
-        "id": { "$ref": "#/definitions/name" },
-        "name": { "$ref": "#/definitions/name" },
-        "header": { "$ref": "#/definitions/header" },
+        "id": { "$ref": "#/definitions/name", "description": "The tab ID." },
+        "name": {
+          "$ref": "#/definitions/name",
+          "description": "The tab name."
+        },
+        "header": {
+          "$ref": "#/definitions/header",
+          "description": "A title above the tab."
+        },
         "settings": {
           "type": "array",
-          "items": { "$ref": "#/definitions/setting" }
+          "items": { "$ref": "#/definitions/setting" },
+          "description": "The settings in the tab."
         },
         "groups": {
           "type": "array",
-          "items": { "$ref": "#/definitions/group" }
+          "items": { "$ref": "#/definitions/group" },
+          "description": "Groups of settings in the tab."
         }
       }
     },
@@ -293,14 +451,24 @@
       "additionalProperties": false,
       "required": ["id", "title", "settings"],
       "properties": {
-        "id": { "$ref": "#/definitions/name" },
-        "title": { "$ref": "#/definitions/name" },
-        "description": { "type": "string" },
-        "header": { "$ref": "#/definitions/header" },
+        "id": { "$ref": "#/definitions/name", "description": "The group ID." },
+        "title": {
+          "$ref": "#/definitions/name",
+          "description": "The group title."
+        },
+        "description": {
+          "type": "string",
+          "description": "Text below the group title."
+        },
+        "header": {
+          "$ref": "#/definitions/header",
+          "description": "A title above the group."
+        },
         "settings": {
           "type": "array",
           "items": { "$ref": "#/definitions/setting" },
-          "minItems": 1
+          "minItems": 1,
+          "description": "The settings in the group."
         }
       }
     },
@@ -311,7 +479,12 @@
           "type": "object",
           "additionalProperties": false,
           "required": ["title"],
-          "properties": { "title": { "$ref": "#/definitions/name" } }
+          "properties": {
+            "title": {
+              "$ref": "#/definitions/name",
+              "description": "The title text."
+            }
+          }
         }
       ]
     },
@@ -320,8 +493,14 @@
       "additionalProperties": false,
       "required": ["id", "name", "type", "value"],
       "properties": {
-        "id": { "$ref": "#/definitions/name" },
-        "name": { "$ref": "#/definitions/name" },
+        "id": {
+          "$ref": "#/definitions/name",
+          "description": "The setting ID. It is also its key in ctx.settings."
+        },
+        "name": {
+          "$ref": "#/definitions/name",
+          "description": "The label of the field."
+        },
         "type": {
           "enum": [
             "TXT",
@@ -332,17 +511,39 @@
             "LINK",
             "USER_DROPDOWN_SINGLE",
             "USER_DROPDOWN_MULTIPLE"
-          ]
+          ],
+          "description": "The field type. It sets the type of value."
         },
-        "accessLevel": { "$ref": "#/definitions/access" },
-        "description": { "type": "string" },
-        "placeholder": { "type": "string" },
-        "key": { "type": "string" },
-        "required": { "type": "boolean" },
-        "copyable": { "type": "boolean" },
-        "readOnly": { "type": "boolean" },
-        "value": {},
-        "allowedValues": {}
+        "accessLevel": {
+          "$ref": "#/definitions/access",
+          "description": "Who can change the value. The default is ADMINS."
+        },
+        "description": {
+          "type": "string",
+          "description": "Help text for the field."
+        },
+        "placeholder": {
+          "type": "string",
+          "description": "Text in the empty field."
+        },
+        "key": {
+          "type": "string",
+          "description": "The key of a key-value setting, for example the page that a link value is for."
+        },
+        "required": {
+          "type": "boolean",
+          "description": "The field must have a value."
+        },
+        "copyable": {
+          "type": "boolean",
+          "description": "Show a copy button next to the value."
+        },
+        "readOnly": {
+          "type": "boolean",
+          "description": "Show the value without an editor."
+        },
+        "value": { "description": "The default value." },
+        "allowedValues": { "description": "The choices of a dropdown." }
       },
       "allOf": [
         {
@@ -415,17 +616,35 @@
       "additionalProperties": false,
       "properties": {
         "concurrency": {
-          "enum": ["parallel", "one-per-workspace", "one-per-job"]
+          "enum": ["parallel", "one-per-workspace", "one-per-job"],
+          "description": "parallel sets no limit. one-per-job allows one open run of this job in each workspace. one-per-workspace allows one open run of all such jobs in each workspace."
         },
-        "every": { "enum": ["hour", "day"] },
-        "kind": { "$ref": "#/definitions/name" },
-        "uses": { "$ref": "#/definitions/names" },
+        "every": {
+          "enum": ["hour", "day"],
+          "description": "Start the job once per hour or day for each active installation."
+        },
+        "kind": {
+          "$ref": "#/definitions/name",
+          "description": "The kind of a started run. The default is the first kind."
+        },
+        "uses": {
+          "$ref": "#/definitions/names",
+          "description": "The Clockify operations that the handler calls."
+        },
         "states": {
           "type": "array",
-          "items": { "$ref": "#/definitions/name" }
+          "items": { "$ref": "#/definitions/name" },
+          "description": "All states of a custom state table."
         },
-        "initial": { "$ref": "#/definitions/name" },
-        "open": { "type": "array", "items": { "$ref": "#/definitions/name" } },
+        "initial": {
+          "$ref": "#/definitions/name",
+          "description": "The state of a new subject."
+        },
+        "open": {
+          "type": "array",
+          "items": { "$ref": "#/definitions/name" },
+          "description": "The states that count as open for the limit."
+        },
         "oneOpenPerWorkspace": {
           "anyOf": [
             { "type": "boolean" },
@@ -436,7 +655,8 @@
               "required": ["job"],
               "properties": { "job": { "$ref": "#/definitions/name" } }
             }
-          ]
+          ],
+          "description": "The open-run limit of a custom state table: true, a list of kinds, or { \"job\": <id> }."
         },
         "moves": {
           "type": "object",
@@ -446,12 +666,14 @@
               "type": "array",
               "items": { "$ref": "#/definitions/name" }
             }
-          }
+          },
+          "description": "The allowed moves, from each state to a list of states."
         },
         "kinds": {
           "type": "object",
           "additionalProperties": false,
-          "patternProperties": { "^\\S.*$": { "$ref": "#/definitions/kind" } }
+          "patternProperties": { "^\\S.*$": { "$ref": "#/definitions/kind" } },
+          "description": "The kinds of run and their states."
         }
       },
       "dependencies": {
@@ -468,11 +690,27 @@
       "additionalProperties": false,
       "required": ["from", "running", "succeeded", "failed", "interrupted"],
       "properties": {
-        "from": { "type": "array", "items": { "$ref": "#/definitions/name" } },
-        "running": { "$ref": "#/definitions/name" },
-        "succeeded": { "$ref": "#/definitions/name" },
-        "failed": { "$ref": "#/definitions/name" },
-        "interrupted": { "$ref": "#/definitions/name" }
+        "from": {
+          "type": "array",
+          "items": { "$ref": "#/definitions/name" },
+          "description": "The states from which a run of this kind can start."
+        },
+        "running": {
+          "$ref": "#/definitions/name",
+          "description": "The state while the run works."
+        },
+        "succeeded": {
+          "$ref": "#/definitions/name",
+          "description": "The state after the run succeeds."
+        },
+        "failed": {
+          "$ref": "#/definitions/name",
+          "description": "The state after the run fails."
+        },
+        "interrupted": {
+          "$ref": "#/definitions/name",
+          "description": "The state after the process stops during the run."
+        }
       }
     },
     "migration": {
@@ -483,9 +721,13 @@
         "version": {
           "type": "integer",
           "minimum": 1,
-          "maximum": 2147483647
+          "maximum": 2147483647,
+          "description": "A unique version. The SDK applies the versions once, in increasing order."
         },
-        "description": { "type": "string" },
+        "description": {
+          "type": "string",
+          "description": "What the migration changes."
+        },
         "statements": {
           "type": "array",
           "items": {
@@ -521,7 +763,8 @@
               }
             ]
           },
-          "minItems": 1
+          "minItems": 1,
+          "description": "SQL statements: SQL text, SQL with params, or one statement for each store."
         }
       }
     }
