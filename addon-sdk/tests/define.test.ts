@@ -307,6 +307,22 @@ describe("declarations", () => {
     await first.shutdown();
   });
 
+  it("sends HSTS for one year on every response from an HTTPS origin only", async () => {
+    const secure = await defineAddon(base).instantiate({ parentOrigin });
+    const local = await defineAddon(base).instantiate({
+      parentOrigin,
+      publicOrigin: "http://127.0.0.1:8080",
+    });
+    for (const path of ["/manifest", "/missing", "/lifecycle/installed"]) {
+      const response = await secure.fetchHandler(new Request(base.baseUrl + path));
+      expect(response.headers.get("strict-transport-security")).toBe("max-age=31536000");
+      const plain = await local.fetchHandler(new Request("http://127.0.0.1:8080" + path));
+      expect(plain.headers.has("strict-transport-security")).toBe(false);
+    }
+    await secure.shutdown();
+    await local.shutdown();
+  });
+
   it("requires a parent for all signed lifecycle routes before any migration", async () => {
     const db = sqlite();
     const atomic = vi.spyOn(db, "atomic");

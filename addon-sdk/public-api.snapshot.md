@@ -10163,6 +10163,8 @@ export declare const linkPage: <const U extends Uses = never, S = Record<never, 
 
 ```ts
 import { ClockifyAddon } from "../clockify/clockify-addon.js";
+import type { AddonRequest } from "../shared/request.js";
+import type { AddonResponse } from "../shared/response.js";
 import { type AddonLinks } from "./links.js";
 import { type AddonPlan } from "./compile.js";
 import { type RuntimeEnv, type Services, type WaitUntil } from "./context.js";
@@ -10182,7 +10184,10 @@ export declare class AddonInstance extends ClockifyAddon<AddonPlan["manifest"]> 
     private readonly adapter;
     private readonly scheduler;
     private readonly linksFor;
+    private readonly secure;
     constructor(runtime: Services, jobs: JobService);
+    /** Send HSTS for one year, the Marketplace minimum, on every response when the public origin uses HTTPS. */
+    handle(request: AddonRequest): Promise<AddonResponse>;
     /** Attach the continuation to this request only. A cached Worker can handle concurrent requests. */
     readonly fetchHandler: (request: Request, waitUntil?: WaitUntil) => Promise<Response>;
     /** Start each due scheduled job. The Node runtime calls this on a timer and a Worker from its cron trigger. */
