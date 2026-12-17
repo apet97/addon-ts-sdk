@@ -15,7 +15,10 @@ const handler: LinkHandler<"links.review"> = async (ctx) => {
     month: "short",
     day: "numeric",
   });
-  const total = entries.reduce((sum, entry) => sum + entry.seconds, 0);
+  const total = entries.reduce(
+    (sum, { seconds }) => (seconds === null ? sum : sum + seconds),
+    0,
+  );
   return html`<p>
       ${review.approver}, check the time that ${review.ownerName} tracked for
       ${review.clientName} in ${period(review)}. Then approve or reject it. The
@@ -34,7 +37,11 @@ const handler: LinkHandler<"links.review"> = async (ctx) => {
           label: "Description",
           value: (entry) => entry.description || "(no description)",
         },
-        { label: "Time", value: (entry) => hours(entry.seconds) },
+        {
+          label: "Time",
+          value: ({ seconds }) =>
+            seconds === null ? "Running" : hours(seconds),
+        },
       ],
       rows: entries,
       key: (entry) => entry.id,

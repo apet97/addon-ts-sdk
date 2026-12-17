@@ -10,19 +10,18 @@ export const PAGE_SIZE = 50;
 /** Pages of pending approval requests that one look-up reads before it stops. */
 export const MAX_PAGES = 20;
 
-/** One time entry of a submitted timesheet. */
+/** One time entry of a submitted timesheet on a project of a client. seconds is null while the timer runs. */
 export interface Entry {
   readonly id: string;
   readonly start: number;
-  readonly seconds: number;
+  readonly seconds: number | null;
   readonly project: string;
-  readonly task: string | null;
   readonly description: string | null;
-  readonly clientId: string | null;
+  readonly clientId: string;
   readonly clientName: string;
 }
 
-/** A pending approval request and its time entries. */
+/** A pending approval request and its time entries for clients. */
 export interface Submission {
   readonly requestId: string;
   readonly submittedAt: number;
@@ -68,21 +67,23 @@ function submission(item: Listed): Submission {
     timeZone: known(owner.timeZone, "owner.timeZone"),
     periodStart: instant(range.start, "dateRange.start"),
     periodEnd: instant(range.end, "dateRange.end"),
-    entries: (item.entries ?? []).map((entry) => {
+    entries: known(item.entries, "entries").flatMap(({ project, ...entry }) => {
+      if (!project?.clientId) return [];
       const interval = known(entry.timeInterval, "timeInterval");
       const start = instant(interval.start, "timeInterval.start");
-      return {
-        id: known(entry.id, "entry id"),
-        start,
-        seconds: interval.end
-          ? (instant(interval.end, "timeInterval.end") - start) / 1000
-          : 0,
-        project: entry.project?.name ?? "(no project)",
-        task: entry.task?.name ?? null,
-        description: entry.description ?? null,
-        clientId: entry.project?.clientId || null,
-        clientName: entry.project?.clientName ?? "",
-      };
+      return [
+        {
+          id: known(entry.id, "entry id"),
+          start,
+          seconds: interval.end
+            ? (instant(interval.end, "timeInterval.end") - start) / 1000
+            : null,
+          project: known(project.name, "project.name"),
+          description: entry.description ?? null,
+          clientId: project.clientId,
+          clientName: known(project.clientName, "project.clientName"),
+        },
+      ];
     }),
   };
 }

@@ -44,7 +44,7 @@ function entry(
   id: string,
   projectId: string,
   day: number,
-  hours: number,
+  hours: number | null,
   description: string | null,
 ) {
   const start = MONDAY + day * 24 * HOUR + 9 * HOUR;
@@ -56,8 +56,8 @@ function entry(
     billable: true,
     timeInterval: {
       start: new Date(start).toISOString(),
-      end: new Date(start + hours * HOUR).toISOString(),
-      duration: `PT${hours}H`,
+      end: hours === null ? null : new Date(start + hours * HOUR).toISOString(),
+      duration: hours === null ? null : `PT${hours}H`,
     },
   };
 }
@@ -121,6 +121,7 @@ export async function lab(t: TestContext, store: (typeof stores)[number]) {
         entry("00000000000000000000e002", SITE, 1, 3, null),
         entry("00000000000000000000e003", APP, 2, 1, "Beta work"),
         entry("00000000000000000000e004", INTERNAL, 3, 4, "Internal work"),
+        entry("00000000000000000000e005", SITE, 4, null, "Site review"),
       ],
     },
     handler: (request) =>

@@ -268,10 +268,8 @@ async function prepare(
   const named = await approvers(db, workspaceId);
   const clients = new Map(
     submission.entries.flatMap(({ clientId, clientName }) => {
-      const approver = clientId && named.get(clientId);
-      return clientId && approver
-        ? [[clientId, { clientName, approver }] as const]
-        : [];
+      const approver = named.get(clientId);
+      return approver ? [[clientId, { clientName, approver }] as const] : [];
     }),
   );
   const expiresAt = Date.now() + LINK_SECONDS * 1000;
