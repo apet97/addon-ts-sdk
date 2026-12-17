@@ -111,3 +111,4 @@ export const routes: readonly {
     start: { job: "backfill", succeeded: "succeeded" },
   },
 ];
+export const schedules: readonly string[] = [];
