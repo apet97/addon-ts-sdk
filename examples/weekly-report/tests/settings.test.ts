@@ -1,0 +1,145 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { MAX_PROJECTS } from "../src/lib/settings.js";
+import type { Summary } from "../src/lib/summary.js";
+import { lab, PROJECTS, secretOf, stores, TOKYO } from "./lab.js";
+
+const TWIN = {
+  id: "000000000000000000000a04",
+  name: "Public Project",
+  color: "#03A9F4",
+  billable: false,
+  public: true,
+  archived: false,
+  memberships: [],
+};
+
+for (const store of stores) {
+  test(`${store}: refuses settings that the add-on cannot use, with one message for each field`, async () => {
+    await using run = await lab({ store });
+    for (const [body, errors] of [
+      [
+        {
+          ...TOKYO,
+          destination: "http://example.com/reports",
+          hour: 24,
+          timeZone: "Mars/Olympus",
+        },
+        ["destination", "hour", "timeZone"],
+      ],
+      [{ ...TOKYO, destination: "https://127.0.0.1/reports" }, ["destination"]],
+      [{ ...TOKYO, destination: "", hour: 9.5 }, ["hour"]],
+      [{ ...TOKYO, destination: "", day: "Someday" }, ["day"]],
+      [
+        {
+          ...TOKYO,
+          destination: "",
+          projects: Array.from(
+            { length: MAX_PROJECTS + 1 },
+            (_, index) => `Project ${index}`,
+          ).join("\n"),
+        },
+        ["projects"],
+      ],
+    ] as const) {
+      const reply = await run.save(body);
+      assert.equal(reply.code, 400, JSON.stringify(body));
+      assert.deepEqual(
+        Object.keys((reply.body as { errors: object }).errors).sort(),
+        errors,
+      );
+    }
+    assert.deepEqual(
+      await run.save({
+        ...TOKYO,
+        destination: "",
+        projects: "No Such Project",
+      }),
+      {
+        code: 400,
+        body: {
+          errors: {
+            projects:
+              "No Such Project is not the name of an active project or the ID of a project.",
+          },
+        },
+      },
+    );
+    assert.deepEqual(await run.weeks(), []);
+    assert.match(await run.page(), /Open the settings of the add-on/);
+  });
+
+  test(`${store}: saves the settings, keeps the secret and reports only the chosen projects`, async () => {
+    await using run = await lab({ store, projects: [TWIN] });
+    const blank = await run.page("/settings", "Asia/Tokyo");
+    assert.match(blank, /<input[^>]* name="timeZone"[^>]* value="Asia\/Tokyo"/);
+    assert.match(blank, /Save the settings to start\./);
+    assert.doesNotMatch(blank, /name="secret"/);
+    assert.deepEqual(
+      await run.save({ ...TOKYO, destination: "", projects: "Public Project" }),
+      {
+        code: 400,
+        body: {
+          errors: {
+            projects:
+              "2 projects have the name Public Project. Enter the project ID.",
+          },
+        },
+      },
+    );
+    assert.deepEqual(
+      await run.save({
+        ...TOKYO,
+        destination: "",
+        projects: `Joined Project\n${PROJECTS.public}\n\nJoined Project`,
+      }),
+      {
+        code: 200,
+        body: {
+          message: "The settings are saved. Each report includes 2 projects.",
+        },
+      },
+    );
+    const saved = await run.page("/settings");
+    const secret = secretOf(saved);
+    assert.match(saved, /data-copy="save-secret"/);
+    assert.match(
+      saved,
+      /<textarea[^>]* name="projects"[^>]*>\nJoined Project\nPublic Project<\/textarea>/,
+    );
+    assert.equal(
+      (
+        await run.save({
+          ...TOKYO,
+          hour: 8,
+          destination: "",
+          projects: "Joined Project\nPublic Project",
+          secret: "chosen by the browser",
+        })
+      ).code,
+      200,
+    );
+    const again = await run.page("/settings");
+    assert.equal(secretOf(again), secret);
+    assert.match(again, /<input[^>]* name="hour"[^>]* value="8"/);
+    await run.run();
+    const week = (await run.weeks()).at(0);
+    assert.ok(week);
+    const summary = JSON.parse(String(week.summary)) as Summary;
+    assert.deepEqual(summary.totals, {
+      seconds: 21_600,
+      billableSeconds: 18_000,
+      billableAmount: {
+        kind: "known",
+        byCurrency: [{ currency: "USD", minor: 35_000 }],
+      },
+    });
+    assert.deepEqual(
+      summary.projects.map(({ subject }) => subject),
+      [
+        { kind: "named", id: PROJECTS.joined, name: "Joined Project" },
+        { kind: "named", id: PROJECTS.public, name: "Public Project" },
+      ],
+    );
+  });
+}

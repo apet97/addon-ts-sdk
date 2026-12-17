@@ -1,0 +1,27 @@
+{
+  "key": "weekly-report",
+  "name": "Weekly report",
+  "schemaVersion": "1.6",
+  "minimalSubscriptionPlan": "FREE",
+  "baseUrl": "https://addon.invalid",
+  "scopes": ["PROJECT_READ", "REPORTS_READ", "USER_READ", "WORKSPACE_READ"],
+  "lifecycle": [
+    { "type": "INSTALLED", "path": "/lifecycle/installed" },
+    { "type": "DELETED", "path": "/lifecycle/deleted" },
+    { "type": "STATUS_CHANGED", "path": "/lifecycle/status-changed" },
+    { "type": "SETTINGS_UPDATED", "path": "/lifecycle/settings-updated" }
+  ],
+  "components": [
+    {
+      "type": "sidebar",
+      "label": "Weekly reports",
+      "path": "/components/reports",
+      "accessLevel": "ADMINS",
+      "iconPath": "/icon.svg"
+    }
+  ],
+  "webhooks": [],
+  "settings": "/settings",
+  "description": "Builds a summary of the time and billable amounts of each week, keeps it on a page and sends it signed to a webhook URL.",
+  "iconPath": "/icon.svg"
+}

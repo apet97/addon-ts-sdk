@@ -1,0 +1,163 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { validateClockifyManifest } from "@apet97/clockify-addon-sdk";
+import { emulateAddon } from "@apet97/clockify115-testkit/addon";
+import {
+  routes,
+  schedules,
+  webhookExamples,
+} from "../src/generated/fixtures.js";
+import { assets } from "../src/generated/pages.js";
+import expected from "../manifest.json" with { type: "json" };
+import { serve } from "@apet97/clockify-addon-sdk/runtime/node";
+import { addon } from "../src/generated/addon.js";
+import { tokenCodec } from "../src/generated/codec.js";
+import { setTimeout as delay } from "node:timers/promises";
+
+const jobPolls = 500;
+const pollMs = 10;
+const bodies: Readonly<Record<string, object>> = {
+  "/actions/save": {
+    destination: "",
+    day: "Monday",
+    hour: 9,
+    timeZone: "UTC",
+    projects: "",
+  },
+};
+
+test("signed Clockify installation, pages, actions, deliveries and removal", async (t) => {
+  const validated = validateClockifyManifest(expected);
+  assert.ok(validated.ok);
+  const manifest = validated.value;
+  const parentOrigin = "https://app.clockify.me";
+  const clock = emulateAddon({
+    manifest,
+    role: "owner",
+    handler: (req) => dispatch(req),
+  });
+  t.after(() => clock.close());
+  const secret = Buffer.from(
+    crypto.getRandomValues(new Uint8Array(32)),
+  ).toString("base64");
+
+  const server = await serve(addon, {
+    env: {},
+    port: 0,
+    publicOrigin: manifest.baseUrl,
+    parentOrigin,
+    publicKey: clock.publicKeyPem,
+    fetch: clock.fetch,
+    databasePath: ":memory:",
+    allowEphemeralStorage: true,
+    codec: tokenCodec(secret),
+    schedule: "manual",
+  });
+  t.after(() => server.close());
+  function dispatch(request: Request): Promise<Response> {
+    return fetch(
+      server.url + request.url.slice(manifest.baseUrl.length),
+      request,
+    );
+  }
+  const jobs = server.addon.jobs.forInstallation(
+    { workspaceId: clock.workspaceId, addonId: clock.addonId },
+    () => Promise.reject(new Error("A status read needs no Clockify client.")),
+  );
+  async function finished(subjectId: string, succeeded: string) {
+    let subject = await jobs.status(subjectId);
+    for (
+      let poll = 0;
+      poll < jobPolls && subject?.status !== "unowned";
+      poll++
+    ) {
+      await delay(pollMs);
+      subject = await jobs.status(subjectId);
+    }
+    assert.equal(subject?.state, succeeded, subjectId);
+  }
+
+  const get = (path: string) => dispatch(new Request(manifest.baseUrl + path));
+  const served = await get("/manifest");
+  assert.equal(served.status, 200);
+  assert.deepEqual(await served.json(), expected);
+  assert.equal((await get("/healthz")).status, 200);
+  assert.ok((await clock.sendLifecycle("INSTALLED")).ok);
+  const pages = [
+    ...(manifest.components ?? []),
+    ...(typeof manifest.settings === "string"
+      ? [{ path: manifest.settings, accessLevel: "ADMINS" }]
+      : []),
+  ];
+  for (const { path, accessLevel } of pages) {
+    assert.equal((await get(path)).status, 401, path);
+    const page = await clock.sendComponent(path);
+    assert.equal(page.status, 200, path);
+    assert.ok(page.headers.get("content-type")?.startsWith("text/html"), path);
+    assert.equal(
+      (await clock.sendComponent(path, { role: "member" })).status,
+      accessLevel === "ADMINS" ? 403 : 200,
+      path,
+    );
+  }
+  for (const [path, { body }] of Object.entries(assets)) {
+    const asset = await get(path);
+    assert.equal(asset.status, 200, path);
+    assert.equal(await asset.text(), body, path);
+  }
+  for (const { path, method, admin, start } of routes) {
+    const response = await clock.sendFromComponent(path, {
+      method,
+      body: bodies[path],
+    });
+    assert.equal(response.status, 200, path);
+    const reply = (await response.json()) as {
+      status?: unknown;
+      subjectId?: unknown;
+    };
+    if (start) {
+      assert.equal(reply.status, "started", path);
+      await finished(String(reply.subjectId), start.succeeded);
+    }
+    if (admin)
+      assert.equal(
+        (await clock.sendFromComponent(path, { method, role: "member" }))
+          .status,
+        403,
+        path,
+      );
+  }
+  const started = await server.addon.runSchedules();
+  assert.deepEqual(
+    started.map(({ job, status }) => [job, status]),
+    schedules.map((job) => [job, "started"]),
+  );
+  for (const outcome of started)
+    if (outcome.status === "started")
+      assert.equal((await outcome.completion).status, "succeeded", outcome.job);
+  for (const { type } of manifest.lifecycle ?? []) {
+    if (type === "STATUS_CHANGED")
+      assert.ok(
+        (await clock.sendLifecycle(type, { status: "ACTIVE" })).ok,
+        type,
+      );
+    if (type === "SETTINGS_UPDATED")
+      assert.ok((await clock.sendLifecycle(type, { settings: [] })).ok, type);
+  }
+  for (const { event, path, payload, once } of webhookExamples) {
+    const send = () =>
+      clock.sendWebhook(
+        event,
+        { ...payload, workspaceId: clock.workspaceId },
+        { path },
+      );
+    const delivery = await send();
+    assert.ok(delivery.ok, event + " returned " + delivery.status);
+    if (once) assert.equal((await send()).status, 204, event);
+  }
+  assert.ok((await clock.sendLifecycle("DELETED")).ok);
+  assert.equal(
+    (await clock.sendLifecycle("STATUS_CHANGED", { status: "ACTIVE" })).status,
+    401,
+  );
+});
