@@ -1,13 +1,9 @@
-import { json } from "@apet97/clockify-addon-sdk/define";
 import { sql } from "@apet97/clockify-addon-sdk/stores/sql";
+import { FormError, parseForm } from "@apet97/clockify-addon-sdk/ui/blocks";
 import { startOfDayIn } from "@apet97/clockify115-sdk/dates";
 import { majorToMinor, parseMajorUnits } from "@apet97/clockify115-sdk/domain";
 import { startJob, type ActionHandler } from "../generated/handlers.js";
-import {
-  retainerFields,
-  submitted,
-  type RetainerValues,
-} from "../lib/forms.js";
+import { retainerFields, type RetainerValues } from "../lib/forms.js";
 import { MAX_PERIOD_DAYS } from "../lib/periods.js";
 import { database } from "../lib/retainers.js";
 
@@ -50,11 +46,9 @@ function checked(values: RetainerValues) {
 }
 
 const handler: ActionHandler<"actions.save"> = async (ctx) => {
-  const form = submitted(retainerFields, ctx.body);
-  if (!form.ok) return form.answer;
-  const retainer = form.values;
+  const retainer = parseForm(retainerFields, ctx.body);
   const { errors, minor } = checked(retainer);
-  if (Object.keys(errors).length) return json({ errors }, 400);
+  if (Object.keys(errors).length) throw new FormError(errors);
   const { name = retainer.id } =
     retainer.target === "project"
       ? await ctx.clockify.projects.get({ projectId: retainer.id })

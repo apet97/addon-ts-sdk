@@ -1,15 +1,5 @@
-import {
-  dropdown,
-  json,
-  number,
-  text,
-} from "@apet97/clockify-addon-sdk/define";
-import {
-  FormError,
-  parseForm,
-  type FormField,
-  type FormValues,
-} from "@apet97/clockify-addon-sdk/ui/blocks";
+import { dropdown, number, text } from "@apet97/clockify-addon-sdk/define";
+import type { FormValues } from "@apet97/clockify-addon-sdk/ui/blocks";
 import { MAX_PERIOD_DAYS } from "./periods.js";
 
 /** The fields that choose one retainer. */
@@ -89,24 +79,6 @@ export const retainerFields = [
     placeholder: "USD",
   }),
 ];
-
-/** The typed values of a form submission, or the HTTP 400 answer that names each invalid field. */
-export function submitted<const F extends FormField>(
-  fields: readonly F[],
-  body: unknown,
-) {
-  try {
-    return { ok: true, values: parseForm(fields, body) } as const;
-  } catch (error) {
-    return {
-      ok: false,
-      answer: json(
-        { errors: error instanceof FormError ? error.errors : {} },
-        400,
-      ),
-    } as const;
-  }
-}
 
 /** The checked values of the retainer form. */
 export type RetainerValues = FormValues<(typeof retainerFields)[number]>;
