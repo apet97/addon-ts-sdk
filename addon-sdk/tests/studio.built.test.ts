@@ -89,6 +89,19 @@ describe("add-on studio", () => {
         status: 200,
         kind: "observed",
       });
+      const calls = (await state()).requests.length;
+      const forged = await fetch(`${workspace}/time-entries`, {
+        method: "POST",
+        headers: { "content-type": "text/plain" },
+        body: JSON.stringify({ start: "2026-01-01T00:00:00Z", description: "forged" }),
+      });
+      expect(forged.status).toBe(403);
+      const crossSite = await fetch(
+        `${origin}/__studio/preview?path=${encodeURIComponent("/components/audit")}`,
+        { redirect: "manual", headers: { "sec-fetch-site": "cross-site" } },
+      );
+      expect(crossSite.status).toBe(403);
+      expect((await state()).requests).toHaveLength(calls);
 
       expect(await act({ kind: "session", role: "member", plan: "TRIAL" })).toMatchObject({
         status: 200,
@@ -161,10 +174,10 @@ describe("add-on studio", () => {
       );
       expect(JSON.stringify(logged)).not.toContain(fakeToken);
 
-      const working = logged.boot;
+      const crashing = logged.boot;
       await writeFile(at("src/handlers/webhooks.count.ts"), "export default (;\n");
       await settled((current) => {
-        expect(current.boot).not.toBe(working);
+        expect(current.boot).not.toBe(crashing);
         expect(current.failure).toContain("webhooks.count.ts");
       });
       expect(events).toContainEqual(expect.objectContaining({ type: "failed" }));

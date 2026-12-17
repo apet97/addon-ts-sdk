@@ -18,6 +18,7 @@ const shownErrorLines = 6;
 const periodAheadMs = 86_400_000;
 const jwt = /eyJ[\w-]{10,}\.[\w-]{10,}\.[\w-]{10,}/g;
 const secretField = /token|secret|password|authorization/i;
+const sameSite = new Set([undefined, "same-origin", "none"]);
 const roles = [
   "owner",
   "admin",
@@ -389,6 +390,8 @@ export async function main(load, port) {
       return new Response(`Open the Studio at ${origin}${studioPath}.`, {
         status: 421,
       });
+    if (!sameSite.has(incoming.headers["sec-fetch-site"]))
+      return reply({ message: "Open the Studio from its own page." }, 403);
     await opened.promise;
     const url = new URL(incoming.url, origin);
     const asset = assets[url.pathname];
@@ -436,7 +439,10 @@ export async function main(load, port) {
     if (!session)
       return reply({ message: failure ?? "The add-on is not running." }, 503);
     const request = toRequest(incoming, origin);
-    if (servicePath.test(url.pathname)) return session.emulator.fetch(request);
+    if (servicePath.test(url.pathname))
+      return incoming.headers["x-addon-token"]
+        ? session.emulator.fetch(request)
+        : reply({ message: "Send the add-on token in X-Addon-Token." }, 403);
     const response = await session.app.fetchHandler(request);
     if (pages.some(({ path }) => path === url.pathname))
       note(`Page ${url.pathname}`, response.status);
