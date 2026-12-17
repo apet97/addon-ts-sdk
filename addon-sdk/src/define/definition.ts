@@ -55,15 +55,22 @@ export function checkTarget(runtime?: unknown, store?: Store) {
     );
 }
 
+/** What onDeleted gets. The SDK deletes the stored installation first, so there is no Clockify client. */
 export interface DeletedContext {
+  /** The workspace ID from the verified Clockify token. */
   readonly workspaceId: string;
+  /** The add-on ID from the verified Clockify token. */
   readonly addonId: string;
+  /** The claims of the verified Clockify token. */
   readonly claims: ClockifyLifecycleMatchedClaims;
+  /** The verified DELETED lifecycle payload. */
   readonly payload: ClockifyDeletedLifecyclePayload;
+  /** The add-on's SQL database, or `undefined` with the memory store. */
   readonly db: SqlDatabase | undefined;
 }
 
 export type LifecycleContext<P, U extends Uses = never, S = Values> = HandlerContext<U, S> & {
+  /** The verified lifecycle payload. */
   readonly payload: P;
 };
 

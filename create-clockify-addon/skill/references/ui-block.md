@@ -20,9 +20,19 @@ A component is a page that Clockify shows in a frame: the sidebar, a widget, a t
 
 The handler type is `ComponentHandler<"components.<id>">`. An action handler has the type `ActionHandler<"components.<id>.actions.<action>">` and gets the same context. It returns `{ ok: true }` or `{ message }`.
 
-`ctx` has `workspaceId`, `addonId`, `publicOrigin`, `parentOrigin`, `claims`, `request`, `clockify`, `settings`, `jobs`, `db`, `userId`, `body`.
-
+- `workspaceId`: The workspace ID from the verified Clockify token.
+- `addonId`: The add-on ID from the verified Clockify token.
+- `publicOrigin`: The add-on's public base URL, which the manifest gives as `baseUrl`.
+- `parentOrigin`: The exact Clockify origin that frames the add-on pages.
+- `claims`: The claims of the verified Clockify token.
+- `request`: The request: method, path, headers, query and body.
+- `clockify`: The Clockify operations in `uses`, for this workspace. A component calls with the viewer's token, other handlers with the installation token. Another operation throws `BridgeGuardError`.
+- `settings`: The managed setting values. A field without a saved value has its declared value.
+- `jobs`: Start this installation's declared jobs and read their subjects.
 - `links`: Signed links to this installation's public link pages.
+- `db`: The add-on's SQL database, or `undefined` with the memory store.
+- `userId`: The Clockify user who opened the page, from the verified token.
+- `body`: The request body, after `parseBody` when the route declares it. A throw from `parseBody` answers HTTP 400.
 
 ```ts
 import type { ComponentHandler } from "../generated/handlers.js";

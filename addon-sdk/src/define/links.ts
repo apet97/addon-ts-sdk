@@ -27,7 +27,7 @@ const LINK_CONTEXT = "clockify-addon-link:v1";
 
 /** Create signed links to the add-on's public pages. */
 export interface AddonLinks {
-  /** A URL that opens the link page for one subject. The credential is in the fragment. */
+  /** A URL that opens the link page for one subject. The credential is in the fragment. Use whole seconds from 60 to `MAX_LINK_EXPIRY_SECONDS` for `expiresIn` and 1 to 256 characters for `subject`, or it throws. */
   url(
     id: string,
     options: { readonly subject: string; readonly expiresIn?: number },

@@ -20,11 +20,36 @@ Pick the kind. With `managed`, Clockify shows a form from the manifest. Each set
         ]
       }
     ]
+  },
+  "lifecycle": {
+    "settingsUpdated": {}
   }
 }
 ```
 
 `lifecycle.settingsUpdated` runs after an admin saves the form. `npm run studio` saves managed settings from a form built from the manifest.
+
+The handler type is `LifecycleHandler<"lifecycle.settingsUpdated">`.
+
+- `workspaceId`: The workspace ID from the verified Clockify token.
+- `addonId`: The add-on ID from the verified Clockify token.
+- `publicOrigin`: The add-on's public base URL, which the manifest gives as `baseUrl`.
+- `parentOrigin`: The exact Clockify origin that frames the add-on pages.
+- `claims`: The claims of the verified Clockify token.
+- `request`: The request: method, path, headers, query and body.
+- `clockify`: The Clockify operations in `uses`, for this workspace. A component calls with the viewer's token, other handlers with the installation token. Another operation throws `BridgeGuardError`.
+- `settings`: The managed setting values. A field without a saved value has its declared value.
+- `jobs`: Start this installation's declared jobs and read their subjects.
+- `links`: Signed links to this installation's public link pages.
+- `db`: The add-on's SQL database, or `undefined` with the memory store.
+- `payload`: The verified lifecycle payload.
+
+```ts
+import type { LifecycleHandler } from "../generated/handlers.js";
+
+const handler: LifecycleHandler<"lifecycle.settingsUpdated"> = () => undefined;
+export default handler;
+```
 
 With `hosted`, the add-on serves its own settings page. The generator adds `src/handlers/settings.ts`, a page handler, and a file for each action and view of the page. An action with `start` starts a job and has no handler file.
 

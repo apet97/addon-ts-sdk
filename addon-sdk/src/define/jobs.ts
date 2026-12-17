@@ -30,8 +30,11 @@ export type AddonJobContext<U extends Uses = never, S = Values> = JobContext<Job
     HandlerContext<U, S>,
     "addonId" | "workspaceId" | "settings" | "clockify" | "jobs" | "links"
   > & {
+    /** The subject ID given to `start`, a random UUID when it gave none, or the job name for a scheduled run. */
     readonly subjectId: string;
+    /** The kind given to `start`, else the job's own kind. */
     readonly kind: string;
+    /** The data that `start` stored when it created the subject. */
     readonly data: unknown;
   };
 
@@ -81,10 +84,12 @@ export interface StartOptions {
 }
 
 export interface AddonJobs {
+  /** Start the declared job `name` for one subject of this installation. A refusal such as `already-running`, `conflict` or `shutting-down` is returned, not thrown. */
   start(
     name: string,
     options?: StartOptions,
   ): Promise<JobStart<unknown> & { readonly subjectId: string }>;
+  /** The subject of this installation with this ID, or `undefined`. */
   status(subjectId: string): Promise<JobSubject | RepairingJobSubject | undefined>;
 }
 

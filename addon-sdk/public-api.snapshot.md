@@ -9379,18 +9379,23 @@ export interface JobRunnerOptions<T extends JobStateTableSpec = typeof STANDARD_
     readonly shutdownWaitMs?: number;
 }
 interface Identity {
+    /** The lease owner ID of this run. */
     readonly owner: string;
+    /** The ID of the receipt that stores this run's outcome. */
     readonly receiptId: string;
 }
 export interface JobContext<T extends JobStateTableSpec = typeof STANDARD_JOB_STATES> extends Identity {
-    /** Check ownership at this instant. The check and an external write cannot be atomic. */
+    /** Check ownership at this instant. The check and an external write cannot be atomic. Throws `JobFenceError` with the reason `lost-lease`, `installation-removed` or `shutting-down`. */
     readonly fence: JobFence;
-    /** Pass this hook to the Clockify bridge to check each transport write. */
+    /** Pass this hook to the Clockify bridge to check each transport write. It throws as `fence` does. */
     readonly writeFence: () => Promise<void>;
-    /** Send at most once for each row key. Use the stored marker for read-back. */
+    /** Send at most once for each row key. Use the stored marker for read-back. Rows past `maxConcurrentRows` wait in a queue of `maxQueuedRows`; a full queue rejects with `RangeError`. */
     processRow<V>(input: ProcessRow<V>): Promise<ProcessedRow>;
+    /** The subject as this run started: its state, revision, generation and data. */
     readonly subject: JobSubject<T>;
+    /** The SQL database that holds the job tables. */
     readonly db: SqlDatabase;
+    /** Create, read and move subjects, and read their rows and receipts. */
     readonly store: JobStore<T>;
 }
 export interface StartJob<T extends JobStateTableSpec, R> {
@@ -9914,14 +9919,21 @@ import type { Allowed, OperationList, PolicyInput, UnverifiedOperation, Uses } f
 import type { ManagedSettings, SettingsValues, Values } from "./settings.js";
 export type Store = "memory" | SqlDialect;
 export declare function checkTarget(runtime?: unknown, store?: Store): void;
+/** What onDeleted gets. The SDK deletes the stored installation first, so there is no Clockify client. */
 export interface DeletedContext {
+    /** The workspace ID from the verified Clockify token. */
     readonly workspaceId: string;
+    /** The add-on ID from the verified Clockify token. */
     readonly addonId: string;
+    /** The claims of the verified Clockify token. */
     readonly claims: ClockifyLifecycleMatchedClaims;
+    /** The verified DELETED lifecycle payload. */
     readonly payload: ClockifyDeletedLifecyclePayload;
+    /** The add-on's SQL database, or `undefined` with the memory store. */
     readonly db: SqlDatabase | undefined;
 }
 export type LifecycleContext<P, U extends Uses = never, S = Values> = HandlerContext<U, S> & {
+    /** The verified lifecycle payload. */
     readonly payload: P;
 };
 type Hook<P, U extends Uses, S> = ((ctx: LifecycleContext<P, U, S>) => Result) | (OperationList<U> & {
@@ -10028,21 +10040,33 @@ import type { OperationList, Uses } from "./policy.js";
 import type { ManagedSettings, SettingsValues, Values } from "./settings.js";
 export type { HandlerResult, Result } from "./responses.js";
 export interface HandlerContext<U extends Uses = never, S = Values> {
+    /** The workspace ID from the verified Clockify token. */
     readonly workspaceId: string;
+    /** The add-on ID from the verified Clockify token. */
     readonly addonId: string;
+    /** The add-on's public base URL, which the manifest gives as `baseUrl`. */
     readonly publicOrigin: string;
+    /** The exact Clockify origin that frames the add-on pages. */
     readonly parentOrigin: string;
+    /** The claims of the verified Clockify token. */
     readonly claims: ClockifyLifecycleMatchedClaims;
+    /** The request: method, path, headers, query and body. */
     readonly request: AddonRequest;
+    /** The Clockify operations in `uses`, for this workspace. A component calls with the viewer's token, other handlers with the installation token. Another operation throws `BridgeGuardError`. */
     readonly clockify: BridgeWorkspace<U>;
+    /** The managed setting values. A field without a saved value has its declared value. */
     readonly settings: S;
+    /** Start this installation's declared jobs and read their subjects. */
     readonly jobs: AddonJobs;
     /** Signed links to this installation's public link pages. */
     readonly links: AddonLinks;
+    /** The add-on's SQL database, or `undefined` with the memory store. */
     readonly db: SqlDatabase | undefined;
 }
 export type ComponentContext<U extends Uses = never, S = Values, Body = unknown> = HandlerContext<U, S> & {
+    /** The Clockify user who opened the page, from the verified token. */
     readonly userId: string;
+    /** The request body, after `parseBody` when the route declares it. A throw from `parseBody` answers HTTP 400. */
     readonly body: Body;
 };
 type RouteOptions<U extends Uses> = OperationList<U> & {
@@ -10111,7 +10135,9 @@ export declare function checkDimensions(type: ComponentType, spec: {
     height?: number;
 }): void;
 type Delivery<E extends WebhookEventName> = {
+    /** The delivery body, decoded for this event. A body that does not decode gets HTTP 400 before the handler runs. */
     readonly payload: WebhookEventOf<E>;
+    /** The event from the verified `clockify-webhook-event-type` header. */
     readonly event: E;
 };
 export type WebhookContext<E extends WebhookEventName, U extends Uses = never, S = Values> = HandlerContext<U, S> & ([E] extends [never] ? Delivery<E> : E extends WebhookEventName ? Delivery<E> : never);
@@ -10248,7 +10274,7 @@ export declare const DEFAULT_LINK_EXPIRY_SECONDS = 604800;
 export declare const MAX_LINK_EXPIRY_SECONDS = 2592000;
 /** Create signed links to the add-on's public pages. */
 export interface AddonLinks {
-    /** A URL that opens the link page for one subject. The credential is in the fragment. */
+    /** A URL that opens the link page for one subject. The credential is in the fragment. Use whole seconds from 60 to `MAX_LINK_EXPIRY_SECONDS` for `expiresIn` and 1 to 256 characters for `subject`, or it throws. */
     url(id: string, options: {
         readonly subject: string;
         readonly expiresIn?: number;
@@ -10358,8 +10384,11 @@ import type { OperationList, Uses } from "./policy.js";
 import type { JobPeriod } from "./schedules.js";
 import type { Values } from "./settings.js";
 export type AddonJobContext<U extends Uses = never, S = Values> = JobContext<JobStateTableSpec> & Pick<HandlerContext<U, S>, "addonId" | "workspaceId" | "settings" | "clockify" | "jobs" | "links"> & {
+    /** The subject ID given to `start`, a random UUID when it gave none, or the job name for a scheduled run. */
     readonly subjectId: string;
+    /** The kind given to `start`, else the job's own kind. */
     readonly kind: string;
+    /** The data that `start` stored when it created the subject. */
     readonly data: unknown;
 };
 interface JobHandler<U extends Uses, S, Id extends string = string> extends OperationList<U> {
@@ -10396,9 +10425,11 @@ export interface StartOptions {
     run?(ctx: AddonJobContext): unknown;
 }
 export interface AddonJobs {
+    /** Start the declared job `name` for one subject of this installation. A refusal such as `already-running`, `conflict` or `shutting-down` is returned, not thrown. */
     start(name: string, options?: StartOptions): Promise<JobStart<unknown> & {
         readonly subjectId: string;
     }>;
+    /** The subject of this installation with this ID, or `undefined`. */
     status(subjectId: string): Promise<JobSubject | RepairingJobSubject | undefined>;
 }
 type Identity = {

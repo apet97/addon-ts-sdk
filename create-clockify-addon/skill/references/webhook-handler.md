@@ -17,9 +17,19 @@ Pick the mode. With `reconcile`, the default, the handler reads the current stat
 
 The handler type is `WebhookHandler<"webhooks.<id>">`. Each operation in `uses` is on `ctx.clockify`, bound to the workspace.
 
-`ctx` has `workspaceId`, `addonId`, `publicOrigin`, `parentOrigin`, `claims`, `request`, `clockify`, `settings`, `jobs`, `db`, `payload`, `event`.
-
+- `workspaceId`: The workspace ID from the verified Clockify token.
+- `addonId`: The add-on ID from the verified Clockify token.
+- `publicOrigin`: The add-on's public base URL, which the manifest gives as `baseUrl`.
+- `parentOrigin`: The exact Clockify origin that frames the add-on pages.
+- `claims`: The claims of the verified Clockify token.
+- `request`: The request: method, path, headers, query and body.
+- `clockify`: The Clockify operations in `uses`, for this workspace. A component calls with the viewer's token, other handlers with the installation token. Another operation throws `BridgeGuardError`.
+- `settings`: The managed setting values. A field without a saved value has its declared value.
+- `jobs`: Start this installation's declared jobs and read their subjects.
 - `links`: Signed links to this installation's public link pages.
+- `db`: The add-on's SQL database, or `undefined` with the memory store.
+- `payload`: The delivery body, decoded for this event. A body that does not decode gets HTTP 400 before the handler runs.
+- `event`: The event from the verified `clockify-webhook-event-type` header.
 
 From the required-fields-audit example, `src/handlers/webhooks.changes.ts`:
 

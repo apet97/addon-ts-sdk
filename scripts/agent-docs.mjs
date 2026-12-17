@@ -69,6 +69,7 @@ const specs = {
         },
       ],
     },
+    lifecycle: { settingsUpdated: {} },
   },
   hosted: {
     settings: { kind: "hosted", actions: { backfill: { start: "backfill" } } },
@@ -278,7 +279,7 @@ export function loadTypes(projects) {
   };
 }
 
-function members(rows, intro = "`ctx` has") {
+function members(rows, intro) {
   const plain = rows.filter((row) => !row.doc).map((row) => row.name);
   return [
     plain.length ? `${intro} ${list(plain)}.` : "",
@@ -416,7 +417,12 @@ function recipe(title, lines) {
 }
 
 function references(types, scripts, projects) {
-  const context = (name) => types.members(define, name);
+  const context = (name) =>
+    types
+      .members(define, name)
+      .map((row) =>
+        row.doc ? row : fail(`Describe ${name} ${row.name} with JSDoc.`),
+      );
   const tick = types.constant(schedules, "SCHEDULE_TICK_MS");
   const minutes = tick.value / 60_000;
   const expiry = types.constant(links, "DEFAULT_LINK_EXPIRY_SECONDS");
@@ -469,6 +475,8 @@ function references(types, scripts, projects) {
       "Pick the kind. With `managed`, Clockify shows a form from the manifest. Each setting ID is a key of `ctx.settings` in every handler, with a type from the setting type. See the [setting fields](spec.md#setting).",
       json("managed"),
       "`lifecycle.settingsUpdated` runs after an admin saves the form. `npm run studio` saves managed settings from a form built from the manifest.",
+      `The handler type is \`LifecycleHandler<"lifecycle.settingsUpdated">\`.\n\n${members(context("LifecycleContext"))}`,
+      stub("managed", "lifecycle.settingsUpdated"),
       "With `hosted`, the add-on serves its own settings page. The generator adds `src/handlers/settings.ts`, a page handler, and a file for each action and view of the page. An action with `start` starts a job and has no handler file.",
       json("hosted"),
       exampleFile("src/handlers/settings.ts"),
@@ -479,7 +487,7 @@ function references(types, scripts, projects) {
       json("link"),
       `A handler makes a link with \`ctx.links.url(id, { subject, expiresIn })\`. A link without \`expiresIn\` is valid for ${days(expiry.value)} days. No link is valid for more than ${days(longest.value)} days. A link stops working when the installation is removed. The SDK does not count how often a link is used. To make a link work once, keep the state of its subject in the database.`,
       members(types.members(links, "AddonLinks"), "`ctx.links` has"),
-      `The handler types are \`LinkHandler<"links.<id>">\` and \`LinkSubmitHandler<"links.<id>.submit">\`. The submit handler also gets \`body\`. A \`FormError\` from \`parseForm\` becomes HTTP 400 with the field errors.\n\n${members(context("LinkContext"), "The page handler gets `ctx` with")}`,
+      `The handler types are \`LinkHandler<"links.<id>">\` and \`LinkSubmitHandler<"links.<id>.submit">\`. The submit handler also gets \`body\`. A \`FormError\` from \`parseForm\` becomes HTTP 400 with the field errors.\n\n${members(context("LinkContext"))}`,
       stub("link", "links.decide"),
       stub("link", "links.decide.submit"),
     ]),

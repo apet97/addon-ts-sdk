@@ -33,21 +33,26 @@ export interface JobRunnerOptions<
 }
 
 interface Identity {
+  /** The lease owner ID of this run. */
   readonly owner: string;
+  /** The ID of the receipt that stores this run's outcome. */
   readonly receiptId: string;
 }
 
 export interface JobContext<
   T extends JobStateTableSpec = typeof STANDARD_JOB_STATES,
 > extends Identity {
-  /** Check ownership at this instant. The check and an external write cannot be atomic. */
+  /** Check ownership at this instant. The check and an external write cannot be atomic. Throws `JobFenceError` with the reason `lost-lease`, `installation-removed` or `shutting-down`. */
   readonly fence: JobFence;
-  /** Pass this hook to the Clockify bridge to check each transport write. */
+  /** Pass this hook to the Clockify bridge to check each transport write. It throws as `fence` does. */
   readonly writeFence: () => Promise<void>;
-  /** Send at most once for each row key. Use the stored marker for read-back. */
+  /** Send at most once for each row key. Use the stored marker for read-back. Rows past `maxConcurrentRows` wait in a queue of `maxQueuedRows`; a full queue rejects with `RangeError`. */
   processRow<V>(input: ProcessRow<V>): Promise<ProcessedRow>;
+  /** The subject as this run started: its state, revision, generation and data. */
   readonly subject: JobSubject<T>;
+  /** The SQL database that holds the job tables. */
   readonly db: SqlDatabase;
+  /** Create, read and move subjects, and read their rows and receipts. */
   readonly store: JobStore<T>;
 }
 

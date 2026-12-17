@@ -22,12 +22,23 @@ Make each run safe to repeat. Call `ctx.fence()` before each write outside the d
 
 The handler type is `JobHandler<"jobs.<id>">`.
 
-`ctx` has `subject`, `db`, `store`, `owner`, `receiptId`, `settings`, `workspaceId`, `addonId`, `clockify`, `jobs`, `subjectId`, `kind`, `data`.
-
-- `fence`: Check ownership at this instant. The check and an external write cannot be atomic.
-- `writeFence`: Pass this hook to the Clockify bridge to check each transport write.
-- `processRow`: Send at most once for each row key. Use the stored marker for read-back.
+- `fence`: Check ownership at this instant. The check and an external write cannot be atomic. Throws `JobFenceError` with the reason `lost-lease`, `installation-removed` or `shutting-down`.
+- `writeFence`: Pass this hook to the Clockify bridge to check each transport write. It throws as `fence` does.
+- `processRow`: Send at most once for each row key. Use the stored marker for read-back. Rows past `maxConcurrentRows` wait in a queue of `maxQueuedRows`; a full queue rejects with `RangeError`.
+- `subject`: The subject as this run started: its state, revision, generation and data.
+- `db`: The SQL database that holds the job tables.
+- `store`: Create, read and move subjects, and read their rows and receipts.
+- `owner`: The lease owner ID of this run.
+- `receiptId`: The ID of the receipt that stores this run's outcome.
+- `settings`: The managed setting values. A field without a saved value has its declared value.
+- `workspaceId`: The workspace ID from the verified Clockify token.
+- `addonId`: The add-on ID from the verified Clockify token.
+- `clockify`: The Clockify operations in `uses`, for this workspace. A component calls with the viewer's token, other handlers with the installation token. Another operation throws `BridgeGuardError`.
+- `jobs`: Start this installation's declared jobs and read their subjects.
 - `links`: Signed links to this installation's public link pages.
+- `subjectId`: The subject ID given to `start`, a random UUID when it gave none, or the job name for a scheduled run.
+- `kind`: The kind given to `start`, else the job's own kind.
+- `data`: The data that `start` stored when it created the subject.
 
 From the required-fields-audit example, `src/handlers/jobs.backfill.ts`:
 

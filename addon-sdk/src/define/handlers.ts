@@ -14,17 +14,27 @@ import type { ManagedSettings, SettingsValues, Values } from "./settings";
 export type { HandlerResult, Result } from "./responses";
 
 export interface HandlerContext<U extends Uses = never, S = Values> {
+  /** The workspace ID from the verified Clockify token. */
   readonly workspaceId: string;
+  /** The add-on ID from the verified Clockify token. */
   readonly addonId: string;
+  /** The add-on's public base URL, which the manifest gives as `baseUrl`. */
   readonly publicOrigin: string;
+  /** The exact Clockify origin that frames the add-on pages. */
   readonly parentOrigin: string;
+  /** The claims of the verified Clockify token. */
   readonly claims: ClockifyLifecycleMatchedClaims;
+  /** The request: method, path, headers, query and body. */
   readonly request: AddonRequest;
+  /** The Clockify operations in `uses`, for this workspace. A component calls with the viewer's token, other handlers with the installation token. Another operation throws `BridgeGuardError`. */
   readonly clockify: BridgeWorkspace<U>;
+  /** The managed setting values. A field without a saved value has its declared value. */
   readonly settings: S;
+  /** Start this installation's declared jobs and read their subjects. */
   readonly jobs: AddonJobs;
   /** Signed links to this installation's public link pages. */
   readonly links: AddonLinks;
+  /** The add-on's SQL database, or `undefined` with the memory store. */
   readonly db: SqlDatabase | undefined;
 }
 
@@ -32,7 +42,9 @@ export type ComponentContext<U extends Uses = never, S = Values, Body = unknown>
   U,
   S
 > & {
+  /** The Clockify user who opened the page, from the verified token. */
   readonly userId: string;
+  /** The request body, after `parseBody` when the route declares it. A throw from `parseBody` answers HTTP 400. */
   readonly body: Body;
 };
 
@@ -129,7 +141,9 @@ export function checkDimensions(type: ComponentType, spec: { width?: number; hei
 }
 
 type Delivery<E extends WebhookEventName> = {
+  /** The delivery body, decoded for this event. A body that does not decode gets HTTP 400 before the handler runs. */
   readonly payload: WebhookEventOf<E>;
+  /** The event from the verified `clockify-webhook-event-type` header. */
   readonly event: E;
 };
 
