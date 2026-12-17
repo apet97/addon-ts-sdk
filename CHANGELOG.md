@@ -18,6 +18,8 @@ All notable changes to this SDK are recorded here.
   `--regenerate` to add it, then delete `.claude/skills/verify-addon`, which the creator no longer
   writes.
 - Each field of `addon.spec.schema.json` has a description for editor completion.
+- Each member of the handler contexts has a JSDoc description that says what it is and what it can
+  throw. The skill recipes list the members with these descriptions.
 - The creator spec has `links`. Each link page gets `src/handlers/links.<id>.ts`, and with
   `submit: true` also `src/handlers/links.<id>.submit.ts`.
 
