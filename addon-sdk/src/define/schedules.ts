@@ -23,7 +23,7 @@ type Identity = { readonly workspaceId: string; readonly addonId: string };
 /** The result of one scheduled job for one installation. */
 export type ScheduleOutcome = Identity & { readonly job: string } & (
     | { readonly status: "started"; readonly completion: Promise<JobCompletion<unknown>> }
-    | { readonly status: "skipped"; readonly reason: "not-due" | "running" }
+    | { readonly status: "skipped"; readonly reason: "not-due" | "running" | "started-elsewhere" }
     | { readonly status: "refused"; readonly reason: JobRefusal["reason"] }
   );
 
@@ -69,7 +69,10 @@ async function* activeInstallations(db: SqlDatabase): AsyncGenerator<Identity> {
   }
 }
 
-/** Start each due scheduled job once. A scheduled run uses the job name as its subject ID. */
+/**
+ * Start each due scheduled job once. A scheduled run uses the job name as its subject ID and
+ * expects the revision it judged due, so processes that share a store start it once per period.
+ */
 export async function runSchedules(
   db: SqlDatabase | undefined,
   machines: readonly Machine[],
@@ -94,12 +97,15 @@ export async function runSchedules(
         outcomes.push({ ...at, status: "skipped", reason: "not-due" });
         continue;
       }
-      const started = await jobs.start(name, { subjectId: name });
-      outcomes.push(
-        started.status === "started"
-          ? { ...at, status: "started", completion: started.completion }
-          : { ...at, status: "refused", reason: started.reason },
-      );
+      const started = await jobs.start(name, {
+        subjectId: name,
+        expectedRevision: subject?.revision ?? 0,
+      });
+      if (started.status === "started")
+        outcomes.push({ ...at, status: "started", completion: started.completion });
+      else if (started.reason === "conflict" || started.reason === "already-running")
+        outcomes.push({ ...at, status: "skipped", reason: "started-elsewhere" });
+      else outcomes.push({ ...at, status: "refused", reason: started.reason });
     }
   }
   return outcomes;

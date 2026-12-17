@@ -10201,14 +10201,17 @@ export type ScheduleOutcome = Identity & {
     readonly completion: Promise<JobCompletion<unknown>>;
 } | {
     readonly status: "skipped";
-    readonly reason: "not-due" | "running";
+    readonly reason: "not-due" | "running" | "started-elsewhere";
 } | {
     readonly status: "refused";
     readonly reason: JobRefusal["reason"];
 });
 /** A scheduled job runs again after it ends, so its start kind must leave each final state. */
 export declare function checkSchedule(machine: Omit<Machine, "table">): void;
-/** Start each due scheduled job once. A scheduled run uses the job name as its subject ID. */
+/**
+ * Start each due scheduled job once. A scheduled run uses the job name as its subject ID and
+ * expects the revision it judged due, so processes that share a store start it once per period.
+ */
 export declare function runSchedules(db: SqlDatabase | undefined, machines: readonly Machine[], jobsFor: (identity: Identity) => AddonJobs, now: number): Promise<ScheduleOutcome[]>;
 export {};
 ```

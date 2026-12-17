@@ -10,7 +10,7 @@ import {
   type D1DatabaseLike,
   type D1PreparedStatementLike,
 } from "../src/stores/d1";
-import type { SqlRow, SqlValue } from "../src/stores/sql";
+import type { SqlDatabase, SqlRow, SqlValue } from "../src/stores/sql";
 import { createSqliteDatabase } from "../src/stores/sqlite";
 
 const base = { key: "weekly-summary", name: "Weekly summary", baseUrl: "https://summary.example" };
@@ -85,6 +85,14 @@ async function installed(addon: CompiledAddon, options: RuntimeEnv = {}) {
   });
   expect((await emulator.sendLifecycle("INSTALLED")).status).toBe(204);
   return { app, emulator };
+}
+
+function latch() {
+  let release!: () => void;
+  const ready = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  return { ready, release };
 }
 
 function summary(outcomes: readonly ScheduleOutcome[]) {
@@ -199,6 +207,62 @@ describe("scheduled jobs", () => {
     clock += JOB_PERIOD_MS.day;
     expect(await app.runSchedules()).toEqual([]);
   });
+
+  it.each(["before", "after"] as const)(
+    "runs a job once per period when two processes share a store and one pauses %s its start lookup",
+    async (when) => {
+      let runs = 0;
+      const addon = defineAddon({
+        ...base,
+        store: "sqlite",
+        jobs: { report: job({ every: "hour", run: () => (runs += 1) }) },
+      });
+      const shared = sqlite();
+      let clock = start;
+      const { app: first, emulator } = await installed(addon, { db: shared, now: () => clock });
+      let pause = { lookups: 0, reached: latch(), resume: latch() };
+      async function hold() {
+        pause.reached.release();
+        await pause.resume.ready;
+      }
+      const paused: SqlDatabase = {
+        ...shared,
+        async run(statement) {
+          const lookup =
+            statement.sql.startsWith("SELECT kind, generation FROM clockify_job_subjects") &&
+            ++pause.lookups === 2;
+          if (lookup && when === "before") await hold();
+          const rows = await shared.run(statement);
+          if (lookup && when === "after") await hold();
+          return rows;
+        },
+      };
+      const second = await addon.instantiate({
+        parentOrigin,
+        publicKey: emulator.publicKeyPem,
+        fetch: emulator.fetch,
+        db: paused,
+        now: () => clock,
+      });
+      onTestFinished(() => second.shutdown());
+      for (const period of [0, 1]) {
+        clock = start + period * JOB_PERIOD_MS.hour;
+        pause = { lookups: 0, reached: latch(), resume: latch() };
+        const late = second.runSchedules();
+        await pause.reached.ready;
+        const early = await first.runSchedules();
+        await settle(early);
+        pause.resume.release();
+        const outcomes = await late;
+        await settle(outcomes);
+        expect([summary(early), summary(outcomes)]).toEqual([
+          [["report", "started", ""]],
+          [["report", "skipped", "started-elsewhere"]],
+        ]);
+        expect(runs).toBe(period + 1);
+      }
+    },
+  );
 
   it("runs on the Node timer unless the application selects manual scheduling", async () => {
     vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
