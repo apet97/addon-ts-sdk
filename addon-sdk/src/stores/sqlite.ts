@@ -88,7 +88,11 @@ export function createSqliteDatabase(
         db.exec("COMMIT");
         return result;
       } catch (error) {
-        if ((db as { isTransaction?: boolean }).isTransaction !== false) db.exec("ROLLBACK");
+        try {
+          db.exec("ROLLBACK");
+        } catch {
+          throw error;
+        }
         throw error;
       }
     });
