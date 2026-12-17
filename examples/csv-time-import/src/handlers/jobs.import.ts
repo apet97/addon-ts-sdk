@@ -81,7 +81,6 @@ async function attempt(
       const found = await findEntry(
         (request) => ctx.clockify.timeEntries.listForUser(request),
         row.entry,
-        ctx.fence,
       );
       if (found) return { status: "found", value: found };
       const age = ctx.store.now() - sent.updatedAt;

@@ -20,6 +20,8 @@ Declare the job in `jobs`. Start it from an action with `start`, from `ctx.jobs.
 
 Make each run safe to repeat. Call `ctx.fence()` before each write outside the database, write the rows of a page in one transaction, and give every loop, page walk and retry a named bound.
 
+`ctx.clockify` in a job waits out a rate-limited GET read. It waits as long as Clockify asks, at most 30 seconds, checks the fence and sends the read again, at most `JOB_RATE_LIMIT_WAITS` times from `@apet97/clockify-addon-sdk/define`. It never repeats a write or a report read, which is a POST request. Webhook, action, view and link handlers send each request once.
+
 The handler type is `JobHandler<"jobs.<id>">`.
 
 - `fence`: Check ownership at this instant. The check and an external write cannot be atomic. Throws `JobFenceError` with the reason `lost-lease`, `installation-removed` or `shutting-down`.
@@ -47,7 +49,6 @@ import { entryListBounds } from "@apet97/clockify115-sdk/dates";
 import { iterPages, type IterOptions } from "@apet97/clockify115-sdk/iter";
 import { requiredEntryFields } from "@apet97/clockify115-sdk/timer";
 import type { JobHandler } from "../generated/handlers.js";
-import { patient } from "../lib/clockify.js";
 import { database, recordEntry } from "../lib/entries.js";
 
 const BACKFILL_DAYS = 30;
@@ -69,12 +70,8 @@ const complete: IterOptions = {
 const handler: JobHandler<"jobs.backfill"> = async (ctx) => {
   const startedAt = Date.now();
   const db = database(ctx.db);
-  const fence = () => ctx.fence();
   const { clockify } = ctx;
-  const { workspaceSettings } = await patient(
-    () => clockify.workspaces.get(),
-    fence,
-  );
+  const { workspaceSettings } = await clockify.workspaces.get();
   const required = requiredEntryFields(workspaceSettings);
   const window = entryListBounds({
     start: new Date(startedAt - BACKFILL_DAYS * DAY_MS).toISOString(),
@@ -82,10 +79,9 @@ const handler: JobHandler<"jobs.backfill"> = async (ctx) => {
   });
   type Users = Parameters<typeof clockify.users.list>[0];
   type Entries = Parameters<typeof clockify.timeEntries.listForUser>[0];
-  const listUsers = (request: Users) =>
-    patient(() => clockify.users.list(request), fence);
+  const listUsers = (request: Users) => clockify.users.list(request);
   const listEntries = (request: Entries) =>
-    patient(() => clockify.timeEntries.listForUser(request), fence);
+    clockify.timeEntries.listForUser(request);
   let users = 0;
   let entries = 0;
   for await (const userPage of iterPages(
@@ -101,7 +97,7 @@ const handler: JobHandler<"jobs.backfill"> = async (ctx) => {
         complete,
       )) {
         if (!entryPage.items.length) continue;
-        await fence();
+        await ctx.fence();
         await db.atomic(
           entryPage.items.map((entry) =>
             recordEntry(
@@ -119,41 +115,6 @@ const handler: JobHandler<"jobs.backfill"> = async (ctx) => {
   return { users, entries };
 };
 export default handler;
-```
-
-From the required-fields-audit example, `src/lib/clockify.ts`:
-
-```ts
-import { setTimeout as delay } from "node:timers/promises";
-import { classifyClockifyFailure } from "@apet97/clockify-addon-sdk/clockify115";
-
-/** The most waits for one read before a rate limit ends the job. */
-export const RATE_LIMIT_WAITS = 5;
-const DEFAULT_RATE_LIMIT_WAIT_MS = 1_000;
-const MAX_RATE_LIMIT_WAIT_MS = 30_000;
-
-/** Repeat a read that Clockify rate limited after the wait it asks for. The bridge itself never repeats a request. */
-export async function patient<T>(
-  read: () => PromiseLike<T>,
-  fence: () => Promise<unknown>,
-): Promise<T> {
-  for (let waits = 0; ; waits++) {
-    try {
-      return await read();
-    } catch (error) {
-      const failure = await classifyClockifyFailure(error);
-      if (failure.kind !== "rate-limited" || waits === RATE_LIMIT_WAITS)
-        throw error;
-      await delay(
-        Math.min(
-          failure.retryAfterMs ?? DEFAULT_RATE_LIMIT_WAIT_MS,
-          MAX_RATE_LIMIT_WAIT_MS,
-        ),
-      );
-      await fence();
-    }
-  }
-}
 ```
 
 The signed test starts each job and, on Node SQL stores, waits until it succeeds. The SDK repository's `examples/e2e` tests stop a job during a run and check the repair.

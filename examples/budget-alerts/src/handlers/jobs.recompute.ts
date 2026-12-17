@@ -212,16 +212,12 @@ const handler: JobHandler<"jobs.recompute"> = async (ctx) => {
   const db = database(ctx.db);
   const now = Date.now();
   const { clockify, workspaceId } = ctx;
-  const fence = () => ctx.fence();
   const config = await configOf(db, workspaceId);
-  const { workspaceSettings } = await patient(
-    () => clockify.workspaces.get(),
-    fence,
-  );
+  const { workspaceSettings } = await clockify.workspaces.get();
   const projects = [];
   for await (const page of iterPages(
     (sent: Parameters<typeof clockify.projects.list>[0]) =>
-      patient(() => clockify.projects.list(sent), fence),
+      clockify.projects.list(sent),
     { archived: false },
     complete,
   ))
@@ -231,7 +227,7 @@ const handler: JobHandler<"jobs.recompute"> = async (ctx) => {
   const running: Observed[] = [];
   for await (const page of iterPages(
     (sent: Parameters<typeof clockify.timeEntries.listInProgress>[0]) =>
-      patient(() => clockify.timeEntries.listInProgress(sent), fence),
+      clockify.timeEntries.listInProgress(sent),
     {},
     complete,
   ))

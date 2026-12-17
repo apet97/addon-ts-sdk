@@ -50,10 +50,7 @@ export function rateLimitWait(retryAfterMs: number | undefined): number {
   );
 }
 
-async function patient<T>(
-  read: () => PromiseLike<T>,
-  fence?: () => Promise<unknown>,
-): Promise<T> {
+async function patient<T>(read: () => PromiseLike<T>): Promise<T> {
   for (let waits = 0; ; waits++) {
     try {
       return await read();
@@ -62,7 +59,6 @@ async function patient<T>(
       if (failure.kind !== "rate-limited" || waits === RATE_LIMIT_WAITS)
         throw error;
       await delay(rateLimitWait(failure.retryAfterMs));
-      await fence?.();
     }
   }
 }
@@ -180,15 +176,13 @@ export function listedKey(userId: string, entry: ListedEntry): string {
   });
 }
 
-/** Every entry of a user that starts in the window. The list bounds are wider, as entryListBounds explains. */
-export async function* entriesIn(
+async function* listed(
   list: (request: EntriesRequest) => PromiseLike<readonly ListedEntry[]>,
   userId: string,
   window: { readonly start: string; readonly end: string },
-  fence?: () => Promise<unknown>,
 ): AsyncGenerator<ListedEntry> {
   for await (const page of iterPages(
-    (request: EntriesRequest) => patient(() => list(request), fence),
+    list,
     { userId, ...entryListBounds(window) },
     complete(
       `A user has more than ${MAX_LISTED} time entries near the times of the file. Split the file by period.`,
@@ -198,18 +192,26 @@ export async function* entriesIn(
       if (entryStartsIn(entry, window)) yield entry;
 }
 
+/** Every entry of a user that starts in the window, after a wait for each rate limit. The list bounds are wider, as entryListBounds explains. */
+export function entriesIn(
+  list: (request: EntriesRequest) => PromiseLike<readonly ListedEntry[]>,
+  userId: string,
+  window: { readonly start: string; readonly end: string },
+): AsyncGenerator<ListedEntry> {
+  return listed((request) => patient(() => list(request)), userId, window);
+}
+
 /** One complete search for the entry of an import row. */
 export async function findEntry(
   list: (request: EntriesRequest) => PromiseLike<readonly ListedEntry[]>,
   entry: Entry,
-  fence: () => Promise<unknown>,
 ): Promise<ListedEntry | undefined> {
   const key = entryKey(entry);
   const window = {
     start: entry.start,
     end: new Date(Date.parse(entry.start) + 1_000).toISOString(),
   };
-  for await (const found of entriesIn(list, entry.userId, window, fence))
+  for await (const found of listed(list, entry.userId, window))
     if (listedKey(entry.userId, found) === key) return found;
   return undefined;
 }

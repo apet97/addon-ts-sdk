@@ -9687,6 +9687,7 @@ export type { AddonInstance } from "./instance.js";
 export { DEFAULT_LINK_EXPIRY_SECONDS, LINK_HEADER, MAX_LINK_EXPIRY_SECONDS, type AddonLinks, type Link, type LinkContext, } from "./links.js";
 export type { JobPeriod, ScheduleOutcome } from "./schedules.js";
 export { type AddonJobContext, type AddonJobs, type StartOptions } from "./jobs.js";
+export { JOB_RATE_LIMIT_WAITS } from "./rate-limits.js";
 export type { Uses, UnverifiedOperation } from "./policy.js";
 export { managedSettings, checkbox, dropdown, dropdownMultiple, text, number, link, userDropdown, userDropdownMultiple, tab, group, header, type ManagedSettings, type SettingsValues, } from "./settings.js";
 export type { AddonStores } from "./storage.js";
@@ -9856,6 +9857,11 @@ export interface RuntimeEnv extends StorageOptions, CompileOptions, BodyLimitOpt
 export declare class InstallationRemoved extends Error {
 }
 export type WaitUntil = (task: Promise<unknown>) => void;
+/** A request's client checks the fence before each write. A job's client also waits out a rate-limited GET or HEAD read and checks the fence before it sends the read again. */
+export interface Fence {
+    readonly kind: "request" | "job";
+    readonly check: () => Promise<void>;
+}
 export declare const continuation: unique symbol;
 type ContextRequest = AddonRequest & {
     readonly [continuation]?: WaitUntil;
@@ -10378,6 +10384,7 @@ import { type JobConcurrency, type JobContext, type JobRunnerOptions, type JobSt
 import type { JobLimits, WrappedJobFields } from "../jobs/preset.js";
 import { type AddonErrorReporter } from "../shared/addon.js";
 import { type SqlDatabase } from "../stores/sql.js";
+import type { Fence } from "./context.js";
 import { type Machine } from "./job-machines.js";
 import type { HandlerContext } from "./handlers.js";
 import type { OperationList, Uses } from "./policy.js";
@@ -10436,7 +10443,7 @@ type Identity = {
     readonly workspaceId: string;
     readonly addonId: string;
 };
-type Bind = (spec: OperationList, fence: JobContext["writeFence"]) => Promise<Pick<AddonJobContext<Uses>, "settings" | "clockify" | "links">>;
+type Bind = (spec: OperationList, fence: Fence) => Promise<Pick<AddonJobContext<Uses>, "settings" | "clockify" | "links">>;
 export type JobOptionsOverride = Omit<JobRunnerOptions<JobStateTableSpec>, "states">;
 export type JobService = Awaited<ReturnType<typeof startRunners>>;
 export declare function startRunners(db: SqlDatabase | undefined, machines: readonly Machine[], options?: JobOptionsOverride, onError?: AddonErrorReporter): Promise<{
@@ -10446,6 +10453,15 @@ export declare function startRunners(db: SqlDatabase | undefined, machines: read
     readonly accepting: boolean;
 }>;
 export {};
+```
+
+### define/rate-limits.d.ts
+
+```ts
+/** The most waits for one rate-limited GET or HEAD read in a job. After the last wait, the read fails with the 429. */
+export declare const JOB_RATE_LIMIT_WAITS = 5;
+/** Send a rate-limited GET or HEAD read again after the wait that the 429 asks for, and check the job's fence before each repeat. */
+export declare function waitOutRateLimits(dispatch: typeof fetch, fence: () => Promise<void>): typeof fetch;
 ```
 
 ### define/policy.d.ts

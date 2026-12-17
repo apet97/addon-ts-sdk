@@ -19,6 +19,7 @@ import { isOpenConflict, openKey } from "../jobs/subjects";
 import { reportAddonError, type AddonErrorReporter } from "../shared/addon";
 import { firstRow, sql, sqlInt, sqlOptionalText, sqlText, type SqlDatabase } from "../stores/sql";
 import { AddonDefinitionError } from "./common";
+import type { Fence } from "./context";
 import { storedKind, type Machine } from "./job-machines";
 import type { HandlerContext } from "./handlers";
 import type { OperationList, Uses } from "./policy";
@@ -96,7 +97,7 @@ export interface AddonJobs {
 type Identity = { readonly workspaceId: string; readonly addonId: string };
 type Bind = (
   spec: OperationList,
-  fence: JobContext["writeFence"],
+  fence: Fence,
 ) => Promise<Pick<AddonJobContext<Uses>, "settings" | "clockify" | "links">>;
 
 export type JobOptionsOverride = Omit<JobRunnerOptions<JobStateTableSpec>, "states">;
@@ -288,7 +289,7 @@ export async function startRunners(
           run: async (context) => {
             try {
               const visible = publicJobContext(context, machine, subjectId, scoped);
-              const bound = await bind(machine.spec, context.writeFence);
+              const bound = await bind(machine.spec, { kind: "job", check: context.writeFence });
               await context.fence();
               if (!local.accepting()) throw new JobFenceError("shutting-down");
               return await run({

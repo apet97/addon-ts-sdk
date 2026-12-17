@@ -2,7 +2,6 @@ import { entryListBounds } from "@apet97/clockify115-sdk/dates";
 import { iterPages, type IterOptions } from "@apet97/clockify115-sdk/iter";
 import { requiredEntryFields } from "@apet97/clockify115-sdk/timer";
 import type { JobHandler } from "../generated/handlers.js";
-import { patient } from "../lib/clockify.js";
 import { database, recordEntry } from "../lib/entries.js";
 
 const BACKFILL_DAYS = 30;
@@ -24,12 +23,8 @@ const complete: IterOptions = {
 const handler: JobHandler<"jobs.backfill"> = async (ctx) => {
   const startedAt = Date.now();
   const db = database(ctx.db);
-  const fence = () => ctx.fence();
   const { clockify } = ctx;
-  const { workspaceSettings } = await patient(
-    () => clockify.workspaces.get(),
-    fence,
-  );
+  const { workspaceSettings } = await clockify.workspaces.get();
   const required = requiredEntryFields(workspaceSettings);
   const window = entryListBounds({
     start: new Date(startedAt - BACKFILL_DAYS * DAY_MS).toISOString(),
@@ -37,10 +32,9 @@ const handler: JobHandler<"jobs.backfill"> = async (ctx) => {
   });
   type Users = Parameters<typeof clockify.users.list>[0];
   type Entries = Parameters<typeof clockify.timeEntries.listForUser>[0];
-  const listUsers = (request: Users) =>
-    patient(() => clockify.users.list(request), fence);
+  const listUsers = (request: Users) => clockify.users.list(request);
   const listEntries = (request: Entries) =>
-    patient(() => clockify.timeEntries.listForUser(request), fence);
+    clockify.timeEntries.listForUser(request);
   let users = 0;
   let entries = 0;
   for await (const userPage of iterPages(
@@ -56,7 +50,7 @@ const handler: JobHandler<"jobs.backfill"> = async (ctx) => {
         complete,
       )) {
         if (!entryPage.items.length) continue;
-        await fence();
+        await ctx.fence();
         await db.atomic(
           entryPage.items.map((entry) =>
             recordEntry(

@@ -24,6 +24,7 @@ import type { AddonPlan, CompileOptions } from "./compile";
 import type { Definition } from "./definition";
 import type { HandlerContext } from "./handlers";
 import type { JobOptionsOverride, JobService } from "./jobs";
+import { waitOutRateLimits } from "./rate-limits";
 import { linkCredentials, type AddonLinks, type LinkContext, type LinkRoute } from "./links";
 import type { OperationList, Uses } from "./policy";
 import { settingValues, type Values } from "./settings";
@@ -56,6 +57,12 @@ export class InstallationRemoved extends Error {
 }
 
 export type WaitUntil = (task: Promise<unknown>) => void;
+
+/** A request's client checks the fence before each write. A job's client also waits out a rate-limited GET or HEAD read and checks the fence before it sends the read again. */
+export interface Fence {
+  readonly kind: "request" | "job";
+  readonly check: () => Promise<void>;
+}
 export const continuation = Symbol("waitUntil");
 type ContextRequest = AddonRequest & { readonly [continuation]?: WaitUntil };
 
@@ -134,11 +141,7 @@ export function services(
   }
 
   function binding(workspaceId: string, addonId: string, viewer?: string) {
-    async function client(
-      spec: OperationList,
-      componentToken?: string,
-      writeFence?: () => Promise<void>,
-    ) {
+    async function client(spec: OperationList, componentToken?: string, fence?: Fence) {
       if (!spec.uses?.length) return emptyWorkspace(workspaceId);
       const record = !componentToken && (await stores.installations.load(workspaceId, addonId));
       let tokenSource: TokenSource;
@@ -152,18 +155,17 @@ export function services(
         expectedWorkspaceId: workspaceId,
         expectedAddonId: addonId,
         scopeGuard: plan.policy.guard(spec),
-        fetch: env.fetch,
-        writeFence,
+        fetch:
+          fence?.kind === "job"
+            ? waitOutRateLimits(env.fetch ?? globalThis.fetch, fence.check)
+            : env.fetch,
+        writeFence: fence?.check,
       });
       return bridge.workspace;
     }
-    return async function bind(
-      spec: OperationList,
-      writeFence?: () => Promise<void>,
-      saved?: Values,
-    ) {
+    return async function bind(spec: OperationList, fence?: Fence, saved?: Values) {
       const [clockify, values] = await Promise.all([
-        client(spec, writeFence ? undefined : viewer, writeFence),
+        client(spec, fence ? undefined : viewer, fence),
         saved ?? settings(workspaceId, addonId),
       ]);
       return { clockify, settings: values, links: links(workspaceId, addonId) };
@@ -248,7 +250,11 @@ export function services(
       publicOrigin,
       parentOrigin,
       db: stores.db,
-      ...(await bind(handler, handlerFence, acceptedSettings)),
+      ...(await bind(
+        handler,
+        handlerFence && { kind: "request", check: handlerFence },
+        acceptedSettings,
+      )),
       jobs: jobs.forInstallation({ workspaceId, addonId }, bind, request[continuation]),
     };
   }

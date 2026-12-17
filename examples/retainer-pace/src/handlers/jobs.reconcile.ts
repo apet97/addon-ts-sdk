@@ -218,14 +218,13 @@ const handler: JobHandler<"jobs.reconcile"> = async (ctx) => {
   const db = database(ctx.db);
   const now = Date.now();
   const { clockify, workspaceId } = ctx;
-  const fence = () => ctx.fence();
   const calendar = calendarOf(
-    (await patient(() => clockify.workspaces.get(), fence)).workspaceSettings,
+    (await clockify.workspaces.get()).workspaceSettings,
   );
   const running: Entry[] = [];
   for await (const page of iterPages(
     (request: Parameters<typeof clockify.timeEntries.listInProgress>[0]) =>
-      patient(() => clockify.timeEntries.listInProgress(request), fence),
+      clockify.timeEntries.listInProgress(request),
     {},
     complete,
   ))

@@ -21,8 +21,9 @@ import {
   header,
   hostedSettings,
   httpResponse,
-  json,
   job,
+  JOB_RATE_LIMIT_WAITS,
+  json,
   link,
   managedSettings,
   number,
@@ -907,6 +908,28 @@ describe("signed lifecycle", { timeout: 20000 }, () => {
     for (const table of tables) expect(await db.run(sql("SELECT 1 FROM " + table))).toHaveLength(0);
     expect((await emulator.sendLifecycle("DELETED")).status).toBe(204);
     expect(hooks).toEqual(["installed", "settings", "INACTIVE", "ACTIVE", "deleted", "deleted"]);
+  });
+
+  it("answers a webhook that meets a rate-limited read with 500 at once, so that Clockify redelivers it", async () => {
+    const handler = async (ctx: { clockify: { workspaces: { get(): Promise<unknown> } } }) => {
+      await ctx.clockify.workspaces.get();
+    };
+    const listener = webhook({ events: "NEW_TIME_ENTRY", uses: ["workspaces.get"], handler });
+    const addon = defineAddon({ ...base, webhooks: { listener } });
+    const { emulator, ids } = await emulate(addon, { onError: vi.fn() });
+    await emulator.sendLifecycle("INSTALLED");
+    emulator.inject({
+      kind: "clockify-429",
+      retryAfter: 0,
+      remaining: 1,
+      operation: "workspaces.get",
+    });
+    expect((await emulator.sendWebhook("NEW_TIME_ENTRY", entry(ids.workspaceId))).status).toBe(500);
+    expect(
+      emulator.requests
+        .filter(({ action }) => action === "workspaces.get")
+        .map(({ status }) => status),
+    ).toEqual([429]);
   });
 
   it("cancels a lifecycle callback when deletion wins the race to load its client", async () => {
@@ -2779,6 +2802,69 @@ describe("durable jobs", () => {
       reason: "shutting-down",
     });
     expect(await jobs.status("stopped")).toBeUndefined();
+  });
+
+  it("waits out a rate-limited read in a job, checks its fence before each repeat and fails after the last wait", async () => {
+    let jobs!: AddonJobs;
+    let dropLease = false;
+    const db = sqlite();
+    const addon = defineAddon({
+      ...base,
+      onInstalled(ctx) {
+        jobs = ctx.jobs;
+      },
+      jobs: (job) => ({
+        read: job({
+          id: "read",
+          uses: ["workspaces.get"],
+          async run(ctx) {
+            await ctx.clockify.workspaces.get();
+            return true;
+          },
+        }),
+      }),
+    });
+    const { emulator } = await emulate(addon, {
+      db,
+      onError: vi.fn(),
+      async fetch(input, init) {
+        const response = await emulator.fetch(input, init);
+        if (dropLease && response.status === 429)
+          await db.run(sql("DELETE FROM clockify_job_leases"));
+        return response;
+      },
+    });
+    await emulator.sendLifecycle("INSTALLED");
+    const run = async (subjectId: string, limited: number) => {
+      emulator.inject({
+        kind: "clockify-429",
+        retryAfter: 0,
+        remaining: limited,
+        operation: "workspaces.get",
+      });
+      const before = emulator.requests.length;
+      const started = await jobs.start("read", { subjectId });
+      if (started.status !== "started") throw new Error(started.reason);
+      const completion = await started.completion;
+      const reads = emulator.requests
+        .slice(before)
+        .filter(({ action }) => action === "workspaces.get")
+        .map(({ status }) => status);
+      return { completion, reads };
+    };
+    expect(await run("once", 1)).toMatchObject({
+      completion: { status: "succeeded", result: true },
+      reads: [429, 200],
+    });
+    expect(await run("exhausted", JOB_RATE_LIMIT_WAITS + 1)).toMatchObject({
+      completion: { status: "failed" },
+      reads: Array<number>(JOB_RATE_LIMIT_WAITS + 1).fill(429),
+    });
+    dropLease = true;
+    expect(await run("fenced", 1)).toMatchObject({
+      completion: { status: "interrupted", reason: "lost-lease" },
+      reads: [429],
+    });
   });
 
   it("binds a job's own scopes, enforces concurrency and checks its fence before each external write", async () => {

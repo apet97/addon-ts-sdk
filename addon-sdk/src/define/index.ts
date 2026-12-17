@@ -47,6 +47,7 @@ export {
 } from "./links";
 export type { JobPeriod, ScheduleOutcome } from "./schedules";
 export { type AddonJobContext, type AddonJobs, type StartOptions } from "./jobs";
+export { JOB_RATE_LIMIT_WAITS } from "./rate-limits";
 export type { Uses, UnverifiedOperation } from "./policy";
 export {
   managedSettings,
