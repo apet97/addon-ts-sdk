@@ -1,0 +1,34 @@
+{
+  "key": "csv-time-import",
+  "name": "CSV time import",
+  "schemaVersion": "1.6",
+  "minimalSubscriptionPlan": "FREE",
+  "baseUrl": "https://addon.invalid",
+  "scopes": [
+    "PROJECT_READ",
+    "TAG_READ",
+    "TASK_READ",
+    "TIME_ENTRY_READ",
+    "TIME_ENTRY_WRITE",
+    "USER_READ",
+    "WORKSPACE_READ"
+  ],
+  "lifecycle": [
+    { "type": "INSTALLED", "path": "/lifecycle/installed" },
+    { "type": "DELETED", "path": "/lifecycle/deleted" },
+    { "type": "STATUS_CHANGED", "path": "/lifecycle/status-changed" },
+    { "type": "SETTINGS_UPDATED", "path": "/lifecycle/settings-updated" }
+  ],
+  "components": [
+    {
+      "type": "sidebar",
+      "label": "CSV import",
+      "path": "/components/import",
+      "accessLevel": "ADMINS",
+      "iconPath": "/icon.svg"
+    }
+  ],
+  "webhooks": [],
+  "description": "Imports time entries from a CSV file after a preview, in a background job that resumes after a stop.",
+  "iconPath": "/icon.svg"
+}

@@ -1,0 +1,131 @@
+import { form, html, table } from "@apet97/clockify-addon-sdk/ui/blocks";
+import { defineComponent } from "@apet97/clockify-addon-sdk/ui/component";
+import type { ComponentHandler } from "../generated/handlers.js";
+import { page } from "../generated/pages.js";
+import {
+  counts,
+  database,
+  newest,
+  shownRows,
+  type ImportStatus,
+  type Outcome,
+  type ShownImport,
+  type ShownRow,
+} from "../lib/imports.js";
+import { MAX_ROWS, PREVIEW_FIELDS } from "../lib/rows.js";
+
+const IMPORTS_SHOWN = 10;
+
+const LABELS: Readonly<Record<Outcome, string>> = {
+  created: "created",
+  rejected: "refused",
+  invalid: "not valid",
+  exists: "already in Clockify",
+  uncertain: "unknown",
+  pending: "waiting",
+};
+const ORDER: readonly Outcome[] = [
+  "created",
+  "rejected",
+  "invalid",
+  "exists",
+  "uncertain",
+  "pending",
+];
+const STATUSES: Readonly<Record<ImportStatus, string>> = {
+  previewed: "The file is previewed. Press Start to import the rows that wait.",
+  importing: "The import runs.",
+  completed: "The import is complete.",
+  cancelled: "The import is cancelled.",
+  failed: "The import stopped before the end. Press Start to continue.",
+};
+const JOB_STATES = {
+  running: "",
+  repairing: "A new process takes over the import from a process that stopped.",
+  unowned:
+    "The import job does not run now. It continues within one hour, or when you press Start.",
+} as const;
+
+function day(time: number) {
+  return new Date(time).toISOString().slice(0, 16).replace("T", " ") + " UTC";
+}
+
+const rowsTable = (rows: readonly ShownRow[]) =>
+  table({
+    caption: "Rows of the newest file",
+    rows,
+    key: (row) => String(row.rowNumber),
+    order: (a, b) => a.rowNumber - b.rowNumber,
+    empty: "The file has no rows.",
+    columns: [
+      { label: "Row", value: (row) => row.rowNumber, rowHeader: true },
+      { label: "Outcome", value: (row) => LABELS[row.outcome] },
+      { label: "User", value: (row) => row.mapping?.user.name },
+      { label: "Project", value: (row) => row.mapping?.project?.name },
+      { label: "Task", value: (row) => row.mapping?.task?.name },
+      {
+        label: "Tags",
+        value: (row) => row.mapping?.tags?.map(({ name }) => name).join(", "),
+      },
+      { label: "Start", value: (row) => row.mapping?.start },
+      { label: "End", value: (row) => row.mapping?.end },
+      { label: "Problem", value: (row) => row.problem },
+    ],
+  });
+
+const importsTable = (imports: readonly ShownImport[]) =>
+  table({
+    caption: "Earlier imports",
+    rows: imports,
+    key: (item) => item.importId,
+    order: (a, b) => b.createdAt - a.createdAt,
+    empty: "There are no earlier imports.",
+    columns: [
+      {
+        label: "Previewed",
+        value: (item) => day(item.createdAt),
+        rowHeader: true,
+      },
+      { label: "Status", value: (item) => item.status },
+      { label: "Message", value: (item) => item.message },
+    ],
+  });
+
+const handler: ComponentHandler<"components.import"> = async (ctx) => {
+  const db = database(ctx.db);
+  const installation = { workspaceId: ctx.workspaceId, addonId: ctx.addonId };
+  const imports = await newest(db, installation, IMPORTS_SHOWN);
+  const latest = imports.at(0);
+  const earlier = imports.slice(1);
+  const body = [
+    html`<p>
+      Paste the text of a CSV file and press Preview. Check the rows, then press
+      Start. The import runs in the background and continues after a restart.
+    </p>`,
+    form({
+      id: "preview",
+      action: "/actions/preview",
+      fields: PREVIEW_FIELDS,
+      submit: "Preview",
+    }),
+  ];
+  if (latest) {
+    const ref = { ...installation, importId: latest.importId };
+    const total = await counts(db, ref);
+    const job = await ctx.jobs.status(latest.importId);
+    const progress =
+      latest.status === "importing" ? JOB_STATES[job?.status ?? "unowned"] : "";
+    body.push(
+      html`<h2>Import of ${day(latest.createdAt)}</h2>
+        <p>${STATUSES[latest.status]} ${progress}</p>
+        <p>
+          ${ORDER.map((outcome) => `${total[outcome]} ${LABELS[outcome]}`).join(", ")}.
+        </p>
+        ${latest.message && html`<p>${latest.message}</p>`}`,
+      rowsTable(await shownRows(db, ref, MAX_ROWS)),
+    );
+  }
+  if (earlier.length) body.push(importsTable(earlier));
+  return defineComponent({ ...page("components.import"), body })(ctx);
+};
+export default handler;

@@ -1,0 +1,215 @@
+import { setTimeout as delay } from "node:timers/promises";
+import {
+  classifyClockifyFailure,
+  type ClockifyFailure,
+} from "@apet97/clockify-addon-sdk/clockify115";
+import { entryListBounds, entryStartsIn } from "@apet97/clockify115-sdk/dates";
+import { iterPages, type IterOptions } from "@apet97/clockify115-sdk/iter";
+import { requiredEntryFields } from "@apet97/clockify115-sdk/timer";
+import type { Context } from "../generated/context.js";
+import { entryKey, type Directory, type Entry, type Named } from "./rows.js";
+
+/** Waits after a Clockify 429 before the add-on gives up one request. */
+export const RATE_LIMIT_WAITS = 5;
+const DEFAULT_RATE_LIMIT_WAIT_MS = 1_000;
+const MAX_RATE_LIMIT_WAIT_MS = 30_000;
+const LIST_PAGE_SIZE = 200;
+const MAX_LIST_PAGES = 50;
+const MAX_LISTED = LIST_PAGE_SIZE * MAX_LIST_PAGES;
+
+/** A failure that the page shows to the admin as it is. */
+export class ImportFailure extends Error {}
+
+/** What the page says when a Clockify request fails. */
+export const FAILURES: Readonly<Record<ClockifyFailure["kind"], string>> = {
+  expired:
+    "Clockify did not accept the credentials of the add-on. Open the page again.",
+  forbidden: "Clockify did not let the add-on read or change these records.",
+  restricted: "Clockify does not allow this operation for add-ons.",
+  "rate-limited":
+    "Clockify received too many requests. Try again in one minute.",
+  incomplete: "Clockify sent an incomplete list. Try again later.",
+  unavailable: "Clockify did not answer. Try again later.",
+};
+
+/** The text that the page shows for a failure, or undefined for a failure of the add-on itself. */
+export async function failureText(error: unknown): Promise<string | undefined> {
+  if (error instanceof ImportFailure) return error.message;
+  try {
+    return FAILURES[(await classifyClockifyFailure(error)).kind];
+  } catch {
+    return undefined;
+  }
+}
+
+/** The wait before the next attempt after a 429. */
+export function rateLimitWait(retryAfterMs: number | undefined): number {
+  return Math.min(
+    retryAfterMs ?? DEFAULT_RATE_LIMIT_WAIT_MS,
+    MAX_RATE_LIMIT_WAIT_MS,
+  );
+}
+
+async function patient<T>(
+  read: () => PromiseLike<T>,
+  fence?: () => Promise<unknown>,
+): Promise<T> {
+  for (let waits = 0; ; waits++) {
+    try {
+      return await read();
+    } catch (error) {
+      const failure = await classifyClockifyFailure(error);
+      if (failure.kind !== "rate-limited" || waits === RATE_LIMIT_WAITS)
+        throw error;
+      await delay(rateLimitWait(failure.retryAfterMs));
+      await fence?.();
+    }
+  }
+}
+
+function complete(tooMany: string): IterOptions {
+  return {
+    pageSize: LIST_PAGE_SIZE,
+    maxPages: MAX_LIST_PAGES,
+    onTruncated: () => {
+      throw new ImportFailure(tooMany);
+    },
+    onPartialPage: () => {
+      throw new ImportFailure(FAILURES.incomplete);
+    },
+  };
+}
+
+interface Paged {
+  readonly page?: number;
+  readonly "page-size"?: number;
+}
+
+async function all<T>(
+  list: (request: Paged) => PromiseLike<readonly T[]>,
+  tooMany: string,
+): Promise<T[]> {
+  const items: T[] = [];
+  for await (const page of iterPages(
+    (request: Paged) => patient(() => list(request)),
+    {},
+    complete(tooMany),
+  ))
+    items.push(...page.items);
+  return items;
+}
+
+/** Read the users, active projects, active tags and required fields of the workspace. Tasks load for each project on first use. */
+export async function readDirectory(
+  clockify: Context["actions.preview"]["clockify"],
+): Promise<Directory> {
+  const [workspace, users, projects, tags] = await Promise.all([
+    patient(() => clockify.workspaces.get()),
+    all(
+      (request) =>
+        clockify.users.list({
+          ...request,
+          status: "ALL",
+          "include-roles": false,
+        }),
+      `The workspace has more than ${MAX_LISTED} users.`,
+    ),
+    all(
+      (request) => clockify.projects.list({ ...request, archived: false }),
+      `The workspace has more than ${MAX_LISTED} active projects.`,
+    ),
+    all(
+      (request) => clockify.tags.list({ ...request, archived: false }),
+      `The workspace has more than ${MAX_LISTED} active tags.`,
+    ),
+  ]);
+  const tasks = new Map<string, Promise<readonly Named[]>>();
+  return {
+    users: users.map(({ id, name, email, settings }) => ({
+      id,
+      name,
+      email,
+      timeZone: settings?.timeZone ?? "UTC",
+    })),
+    projects,
+    tags,
+    required: requiredEntryFields(workspace.workspaceSettings),
+    tasks(projectId) {
+      let found = tasks.get(projectId);
+      if (!found) {
+        found = all(
+          (request) =>
+            clockify.tasks.list({ ...request, projectId, "is-active": true }),
+          `A project has more than ${MAX_LISTED} active tasks.`,
+        );
+        tasks.set(projectId, found);
+      }
+      return found;
+    },
+  };
+}
+
+/** A time entry as the Clockify list returns it. */
+export interface ListedEntry {
+  readonly id: string;
+  readonly description?: string | null;
+  readonly projectId?: string | null;
+  readonly taskId?: string | null;
+  readonly timeInterval?: {
+    readonly start?: string | null;
+    readonly end?: string | null;
+  } | null;
+}
+
+/** A request of timeEntries.listForUser. */
+export interface EntriesRequest extends Paged {
+  readonly userId: string;
+  readonly start: string;
+  readonly end: string;
+}
+
+/** The key of a listed entry, comparable with entryKey of an import row. */
+export function listedKey(userId: string, entry: ListedEntry): string {
+  return entryKey({
+    userId,
+    start: entry.timeInterval?.start ?? "",
+    end: entry.timeInterval?.end ?? "",
+    description: entry.description,
+    projectId: entry.projectId,
+    taskId: entry.taskId,
+  });
+}
+
+/** Every entry of a user that starts in the window. The list bounds are wider, as entryListBounds explains. */
+export async function* entriesIn(
+  list: (request: EntriesRequest) => PromiseLike<readonly ListedEntry[]>,
+  userId: string,
+  window: { readonly start: string; readonly end: string },
+  fence?: () => Promise<unknown>,
+): AsyncGenerator<ListedEntry> {
+  for await (const page of iterPages(
+    (request: EntriesRequest) => patient(() => list(request), fence),
+    { userId, ...entryListBounds(window) },
+    complete(
+      `A user has more than ${MAX_LISTED} time entries near the times of the file. Split the file by period.`,
+    ),
+  ))
+    for (const entry of page.items)
+      if (entryStartsIn(entry, window)) yield entry;
+}
+
+/** One complete search for the entry of an import row. */
+export async function findEntry(
+  list: (request: EntriesRequest) => PromiseLike<readonly ListedEntry[]>,
+  entry: Entry,
+  fence: () => Promise<unknown>,
+): Promise<ListedEntry | undefined> {
+  const key = entryKey(entry);
+  const window = {
+    start: entry.start,
+    end: new Date(Date.parse(entry.start) + 1_000).toISOString(),
+  };
+  for await (const found of entriesIn(list, entry.userId, window, fence))
+    if (listedKey(entry.userId, found) === key) return found;
+  return undefined;
+}

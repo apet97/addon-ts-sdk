@@ -1,0 +1,51 @@
+{
+  "specVersion": 2,
+  "key": "csv-time-import",
+  "name": "CSV time import",
+  "description": "Imports time entries from a CSV file after a preview, in a background job that resumes after a stop.",
+  "icon": "icon.svg",
+  "runtime": "node",
+  "store": "sqlite",
+  "components": {
+    "import": {
+      "type": "sidebar",
+      "label": "CSV import",
+      "accessLevel": "ADMINS",
+      "uses": [],
+      "actions": {
+        "start": { "accessLevel": "ADMINS", "uses": [] },
+        "cancel": { "accessLevel": "ADMINS", "uses": [] }
+      }
+    }
+  },
+  "actions": {
+    "preview": {
+      "accessLevel": "ADMINS",
+      "uses": [
+        "workspaces.get",
+        "users.list",
+        "projects.list",
+        "tasks.list",
+        "tags.list",
+        "timeEntries.listForUser"
+      ]
+    }
+  },
+  "jobs": {
+    "import": {
+      "concurrency": "one-per-workspace",
+      "uses": ["timeEntries.createForUser", "timeEntries.listForUser"]
+    },
+    "resume": { "every": "hour", "uses": [] }
+  },
+  "migrations": [
+    {
+      "version": 1,
+      "statements": [
+        "CREATE TABLE csv_imports (workspace_id TEXT NOT NULL, addon_id TEXT NOT NULL, import_id TEXT NOT NULL, created_at BIGINT NOT NULL, status TEXT NOT NULL CHECK (status IN ('previewed', 'importing', 'completed', 'cancelled', 'failed')), message TEXT, PRIMARY KEY (workspace_id, addon_id, import_id), FOREIGN KEY (workspace_id, addon_id) REFERENCES clockify_installations (workspace_id, addon_id) ON DELETE CASCADE)",
+        "CREATE TABLE csv_import_rows (workspace_id TEXT NOT NULL, addon_id TEXT NOT NULL, import_id TEXT NOT NULL, row_number INTEGER NOT NULL, entry TEXT, mapping TEXT, outcome TEXT NOT NULL CHECK (outcome IN ('invalid', 'exists', 'pending', 'created', 'rejected', 'uncertain')), attempt INTEGER NOT NULL, entry_id TEXT, problem TEXT, PRIMARY KEY (workspace_id, addon_id, import_id, row_number), FOREIGN KEY (workspace_id, addon_id, import_id) REFERENCES csv_imports (workspace_id, addon_id, import_id) ON DELETE CASCADE)"
+      ]
+    }
+  ],
+  "$schema": "./node_modules/create-clockify-addon/addon.spec.schema.json"
+}

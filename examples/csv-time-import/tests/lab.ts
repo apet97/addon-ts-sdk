@@ -1,0 +1,404 @@
+import assert from "node:assert/strict";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
+import { validateClockifyManifest } from "@apet97/clockify-addon-sdk";
+import { defineAddon } from "@apet97/clockify-addon-sdk/define";
+import {
+  serve,
+  type RunningAddon,
+} from "@apet97/clockify-addon-sdk/runtime/node";
+import { createPostgresDatabase } from "@apet97/clockify-addon-sdk/stores/postgres";
+import {
+  firstRow,
+  sql,
+  type SqlDatabase,
+} from "@apet97/clockify-addon-sdk/stores/sql";
+import { createSqliteDatabase } from "@apet97/clockify-addon-sdk/stores/sqlite";
+import {
+  emulateAddon,
+  type AddonEmulator,
+  type EmulateAddonOptions,
+} from "@apet97/clockify115-testkit/addon";
+import { Pool } from "pg";
+import { addon } from "../src/generated/addon.js";
+import { tokenCodec } from "../src/generated/codec.js";
+import expected from "../manifest.json" with { type: "json" };
+
+const PARENT_ORIGIN = "https://app.clockify.me";
+/** The emulator's default owner, who installs the add-on. */
+export const OWNER = {
+  id: "000000000000000000000002",
+  email: "mock@example.com",
+};
+/** The other member of the emulated workspace. */
+export const MEMBER = { id: "0000000000000000000000b2", name: "Other User" };
+const PUMP_MS = 500;
+const POLLS = 2_000;
+const POLL_MS = 10;
+/** The job lease in virtual time. Leases renew often in real time, because the status polls move the clock fast. */
+export const LEASE_MS = 120_000;
+const JOB_OPTIONS = {
+  leaseMs: LEASE_MS,
+  renewIntervalMs: 100,
+  shutdownWaitMs: 200,
+};
+
+export const manifest = (() => {
+  const validated = validateClockifyManifest(expected);
+  assert.ok(validated.ok, "The generated manifest is valid.");
+  return validated.value;
+})();
+
+export const stores = ["sqlite", "postgres"] as const;
+export type Store = (typeof stores)[number];
+
+/** The same add-on on each store. The spec selects SQLite, so the PostgreSQL copy changes only the store. */
+export const addons = {
+  sqlite: addon,
+  // @ts-expect-error The spec fixes the store type to SQLite. The test runs the same handlers on PostgreSQL.
+  postgres: defineAddon({ ...addon.definition, store: "postgres" }),
+};
+
+function postgresUrl(): string {
+  const url = process.env.CLOCKIFY_TEST_POSTGRES_URL;
+  assert.ok(
+    url,
+    "Set CLOCKIFY_TEST_POSTGRES_URL to an isolated test database.",
+  );
+  return url;
+}
+
+/** A durable location that outlives one add-on process: a SQLite file or a PostgreSQL schema. */
+export interface Storage extends AsyncDisposable {
+  readonly store: Store;
+  readonly location: string;
+}
+
+export async function storage(store: Store): Promise<Storage> {
+  switch (store) {
+    case "sqlite": {
+      const directory = mkdtempSync(join(tmpdir(), "csv-import-"));
+      return {
+        store,
+        location: join(directory, "addon.sqlite"),
+        [Symbol.asyncDispose]: async () =>
+          rmSync(directory, { recursive: true, force: true }),
+      };
+    }
+    case "postgres": {
+      const pool = new Pool({ connectionString: postgresUrl() });
+      const location = "csv_import_" + crypto.randomUUID().replaceAll("-", "");
+      await pool.query("CREATE SCHEMA " + location);
+      return {
+        store,
+        location,
+        [Symbol.asyncDispose]: async () => {
+          await pool.query("DROP SCHEMA " + location + " CASCADE");
+          await pool.end();
+        },
+      };
+    }
+  }
+}
+
+export function openDatabase(
+  store: Store,
+  location: string,
+): SqlDatabase & { close(): Promise<void> | void } {
+  switch (store) {
+    case "sqlite":
+      return createSqliteDatabase(location);
+    case "postgres": {
+      const pool = new Pool({ connectionString: postgresUrl() });
+      return {
+        ...createPostgresDatabase(pool, { schema: location }),
+        close: () => pool.end(),
+      };
+    }
+  }
+}
+
+export function secret(): string {
+  return Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString(
+    "base64",
+  );
+}
+
+export interface Mapped {
+  readonly id: string;
+  readonly name: string;
+}
+
+export interface PreviewRow {
+  readonly row: number;
+  readonly outcome: "pending" | "invalid" | "exists";
+  readonly problem?: string;
+  readonly user?: Mapped;
+  readonly project?: Mapped;
+  readonly task?: Mapped;
+  readonly tags?: readonly Mapped[];
+  readonly start?: string;
+  readonly end?: string;
+  readonly billable?: boolean;
+}
+
+export interface Preview {
+  readonly status: "previewed";
+  readonly importId: string;
+  readonly message: string;
+  readonly rows: readonly PreviewRow[];
+}
+
+/** The HTTP status and the JSON body of a preview request. */
+export interface PreviewReply {
+  readonly code: number;
+  readonly body: unknown;
+}
+
+export interface Reply {
+  readonly status: string;
+  readonly reason?: string;
+  readonly subjectId?: string;
+  readonly message?: string;
+}
+
+/** Wrap the add-on's Clockify transport. */
+export type Transport = (clock: AddonEmulator) => typeof fetch;
+
+export interface Lab extends AsyncDisposable {
+  readonly clock: AddonEmulator;
+  /** The test's own connection to the add-on's store. */
+  readonly db: SqlDatabase;
+  readonly server: RunningAddon;
+  /** Start another add-on process on the same store. Requests from Clockify go to the newest process. */
+  boot(transport?: Transport): Promise<RunningAddon>;
+  preview(csv: string): Promise<PreviewReply>;
+  action(
+    path: "/actions/start" | "/actions/cancel",
+    body?: object,
+  ): Promise<Reply>;
+  /** Wait until the import job is not running, then return the import status. */
+  settled(importId: string): Promise<string>;
+  page(): Promise<string>;
+}
+
+export interface LabOptions {
+  readonly store: Store;
+  readonly emulator?: Omit<EmulateAddonOptions, "manifest" | "handler">;
+  readonly transport?: Transport;
+}
+
+/** Run the add-on in this process against the emulator. The add-on reads the emulator's clock. */
+export async function lab(options: LabOptions): Promise<Lab> {
+  const stack = new AsyncDisposableStack();
+  const location = stack.use(await storage(options.store));
+  const open = () => {
+    const db = openDatabase(options.store, location.location);
+    stack.defer(() => db.close());
+    return db;
+  };
+  const db = open();
+  let running: RunningAddon | undefined;
+  const clock = emulateAddon({
+    manifest,
+    role: "owner",
+    ...options.emulator,
+    handler: (request) => {
+      assert.ok(running, "The add-on is running.");
+      return fetch(
+        running.url + request.url.slice(manifest.baseUrl.length),
+        request,
+      );
+    },
+  });
+  stack.defer(() => clock.close());
+  const key = secret();
+  async function boot(transport?: Transport) {
+    running = await serve(addons[options.store], {
+      env: {},
+      port: 0,
+      publicOrigin: manifest.baseUrl,
+      parentOrigin: PARENT_ORIGIN,
+      publicKey: clock.publicKeyPem,
+      fetch: transport ? transport(clock) : clock.fetch,
+      db: open(),
+      codec: tokenCodec(key),
+      schedule: "manual",
+      now: () => clock.now(),
+      jobOptions: JOB_OPTIONS,
+    });
+    const server = running;
+    stack.defer(() => server.close());
+    return server;
+  }
+  await boot(options.transport);
+  assert.ok(
+    (await clock.sendLifecycle("INSTALLED")).ok,
+    "INSTALLED is accepted.",
+  );
+  async function post(path: string, body: object) {
+    return clock.sendFromComponent(path, {
+      method: "POST",
+      body,
+      role: "admin",
+    });
+  }
+  return {
+    clock,
+    db,
+    get server() {
+      assert.ok(running);
+      return running;
+    },
+    boot,
+    async preview(csv) {
+      const response = await post("/actions/preview", { csv });
+      return { code: response.status, body: await response.json() };
+    },
+    async action(path, body = {}) {
+      const response = await post(path, body);
+      assert.equal(response.status, 200, path);
+      return (await response.json()) as Reply;
+    },
+    async settled(importId) {
+      for (let poll = 0; poll < POLLS; poll++) {
+        assert.ok(running);
+        const subject = await running.addon.jobs
+          .forInstallation(
+            { workspaceId: clock.workspaceId, addonId: clock.addonId },
+            () => Promise.reject(new Error("A status read needs no client.")),
+          )
+          .status(importId);
+        if (subject?.status === "unowned" && subject.state !== "idle") {
+          const row = await firstRow(
+            db,
+            sql("SELECT status FROM csv_imports WHERE import_id = ?", [
+              importId,
+            ]),
+          );
+          return String(row?.status);
+        }
+        await clock.advance(PUMP_MS);
+        await delay(POLL_MS);
+      }
+      assert.fail(`Import ${importId} did not settle in ${POLLS} polls.`);
+    },
+    async page() {
+      const response = await clock.sendComponent("/components/import", {
+        role: "admin",
+      });
+      assert.equal(response.status, 200);
+      return response.text();
+    },
+    [Symbol.asyncDispose]: () => stack.disposeAsync(),
+  };
+}
+
+/** Preview a file that the add-on can read. */
+export async function previewed(run: Lab, text: string): Promise<Preview> {
+  const { code, body } = await run.preview(text);
+  assert.equal(code, 200, JSON.stringify(body));
+  const reply = body as Preview;
+  assert.equal(reply.status, "previewed", JSON.stringify(body));
+  return reply;
+}
+
+/** A transport that holds one time entry write until the test releases it. */
+export interface Gate {
+  readonly transport: Transport;
+  /** Resolves when the held write arrives. */
+  readonly held: Promise<void>;
+  /** Send the held write to Clockify, or fail it as a lost connection does. */
+  release(outcome: "forward" | "drop"): void;
+}
+
+/** Hold the write with this ordinal, counting from 1. */
+export function gate(ordinal: number): Gate {
+  let arrive = () => undefined as void;
+  let release: Gate["release"] = () => undefined;
+  const held = new Promise<void>((resolve) => (arrive = resolve));
+  const released = new Promise<"forward" | "drop">(
+    (resolve) => (release = resolve),
+  );
+  let writes = 0;
+  return {
+    held,
+    release: (outcome) => release(outcome),
+    transport: (clock) => async (input, init) => {
+      const request = new Request(input, init);
+      if (isEntryWrite(request) && ++writes === ordinal) {
+        arrive();
+        if ((await released) === "drop") throw new TypeError("fetch failed");
+      }
+      return clock.fetch(request);
+    },
+  };
+}
+
+export function isEntryWrite(request: { method: string; url: string }) {
+  return (
+    request.method === "POST" &&
+    /\/user\/[^/]+\/time-entries$/.test(new URL(request.url).pathname)
+  );
+}
+
+/** The entries in the emulated workspace with this description. */
+export function entriesNamed(clock: AddonEmulator, description: string) {
+  return clock.state.entries.filter(
+    (entry) => entry.description === description,
+  );
+}
+
+export const HEADER =
+  "user,project,task,tags,description,start,end,duration,billable";
+const HOUR_MS = 3_600_000;
+const FIRST_START = Date.parse("2026-12-01T00:00:00Z");
+
+/** Valid rows in the three entry shapes that the emulator records for an owner: own time without a project, another member's time on a public project, and another member's time with project, task, tag and description. */
+export function validRows(count: number): string[] {
+  return Array.from({ length: count }, (_, index) => {
+    const start = new Date(FIRST_START + index * HOUR_MS);
+    const iso = start.toISOString().replace(".000Z", "Z");
+    const local = iso.slice(0, 16).replace("T", " ");
+    const end = new Date(start.getTime() + 45 * 60_000)
+      .toISOString()
+      .replace(".000Z", "Z");
+    const description = `Row ${index + 1}`;
+    switch (index % 3) {
+      case 0:
+        return `${OWNER.email},,,,${description},${iso},${end},,no`;
+      case 1:
+        return `${MEMBER.name},Public Project,,,${description},${iso},,0:45,`;
+      default:
+        return `other@example.com,Public Project,Public Task,Mock Tag,${description},${local},,0:45,`;
+    }
+  });
+}
+
+export function csv(rows: readonly string[]): string {
+  return [HEADER, ...rows].join("\n") + "\n";
+}
+
+/** Each row's entry exists exactly once in the workspace. */
+export function assertEachOnce(clock: AddonEmulator, count: number) {
+  for (let row = 1; row <= count; row++)
+    assert.equal(entriesNamed(clock, `Row ${row}`).length, 1, `Row ${row}`);
+}
+
+/** The outcome of each row that the add-on stored, by row number. */
+export async function outcomes(
+  db: SqlDatabase,
+  importId: string,
+): Promise<Map<number, string>> {
+  const rows = await db.run(
+    sql(
+      "SELECT row_number, outcome FROM csv_import_rows WHERE import_id = ? ORDER BY row_number",
+      [importId],
+    ),
+  );
+  return new Map(
+    rows.map((row) => [Number(row.row_number), String(row.outcome)]),
+  );
+}
