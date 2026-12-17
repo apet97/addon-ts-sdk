@@ -8,15 +8,17 @@ export interface ClockifyPublicOriginOptions {
 
 export function resolveClockifyPublicOrigin(options: ClockifyPublicOriginOptions): string {
   if (options.publicBaseUrl?.trim()) {
-    const configured = new URL(options.publicBaseUrl);
-    if (configured.username || configured.password) {
-      throw new Error("PUBLIC_BASE_URL must not contain credentials.");
-    }
-    if (configured.protocol !== "https:") throw new Error("PUBLIC_BASE_URL must use HTTPS.");
+    const configured = URL.parse(options.publicBaseUrl);
+    if (configured?.protocol !== "https:")
+      throw new Error("Use an https:// URL for PUBLIC_BASE_URL.");
+    if (configured.username || configured.password)
+      throw new Error("Remove the user name and password from PUBLIC_BASE_URL.");
     return configured.origin;
   }
   if (!options.allowLocalRequestOrigin)
-    throw new Error("PUBLIC_BASE_URL is required outside explicit local development.");
+    throw new Error(
+      "Set PUBLIC_BASE_URL to the public HTTPS origin of the add-on, or set ALLOW_LOCAL_REQUEST_ORIGIN=true for local development.",
+    );
   if (!options.requestUrl)
     throw new Error("A request URL is required for local request-origin resolution.");
   const request = new URL(options.requestUrl);

@@ -70,7 +70,7 @@ async function database(
       !(options.allowEphemeralStorage ?? enabled(env, "ALLOW_EPHEMERAL_STORAGE")))
   )
     throw new AddonDefinitionError(
-      "Set DATABASE_PATH or explicitly allow ephemeral SQLite storage.",
+      "Set DATABASE_PATH to a SQLite file, or set ALLOW_EPHEMERAL_STORAGE=true to keep data in memory until the process stops.",
     );
   const { createSqliteDatabase } = await import("../stores/sqlite.js");
   return createSqliteDatabase(filename);

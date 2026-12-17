@@ -41,8 +41,9 @@ export function worker(compiled: CompiledAddon, options: WorkerOptions = {}) {
     const config = configuration(compiled, options, env, requestUrl);
     const injected = options.db ?? options.stores?.db;
     const binding = injected || store === "memory" ? undefined : env[d1Binding];
+    const bind = `Bind a D1 database to ${d1Binding} in wrangler.toml`;
     if (binding !== undefined && !isD1(binding))
-      throw new AddonDefinitionError(`Expected a D1 binding named ${d1Binding}.`);
+      throw new AddonDefinitionError(`The ${d1Binding} binding is not a D1 database. ${bind}.`);
     if (
       !injected &&
       !binding &&
@@ -51,7 +52,9 @@ export function worker(compiled: CompiledAddon, options: WorkerOptions = {}) {
         !(options.allowEphemeralStorage ?? enabled(env, "ALLOW_EPHEMERAL_STORAGE")))
     )
       throw new AddonDefinitionError(
-        `Supply a D1 binding named ${d1Binding} or select memory storage.`,
+        store === "d1"
+          ? `${bind}.`
+          : `${bind}, or set ALLOW_EPHEMERAL_STORAGE=true to keep data in memory.`,
       );
     const owner = injected ?? binding ?? memory;
     const key = JSON.stringify(config);

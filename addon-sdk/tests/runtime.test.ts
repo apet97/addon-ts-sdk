@@ -588,6 +588,22 @@ describe("Node runtime", { timeout: 20000 }, () => {
     },
   );
 
+  it("names the D1 binding a worker needs", async () => {
+    const onError = vi.fn();
+    const request = new Request(origin + "/manifest");
+    const d1 = worker(defineAddon({ ...definition, store: "d1" }), { onError });
+    expect((await d1.fetch(request, env)).status).toBe(503);
+    expect((await d1.fetch(request, { ...env, DB: {} })).status).toBe(503);
+    expect((await worker(defineAddon(definition), { onError }).fetch(request, env)).status).toBe(
+      503,
+    );
+    expect(onError.mock.calls.map(([error]) => (error as Error).message)).toEqual([
+      "Bind a D1 database to DB in wrangler.toml.",
+      "The DB binding is not a D1 database. Bind a D1 database to DB in wrangler.toml.",
+      "Bind a D1 database to DB in wrangler.toml, or set ALLOW_EPHEMERAL_STORAGE=true to keep data in memory.",
+    ]);
+  });
+
   it("rejects invalid startup configuration and incompatible runtimes", async () => {
     const addon = defineAddon(definition);
     for (const options of [
@@ -601,6 +617,12 @@ describe("Node runtime", { timeout: 20000 }, () => {
       await expect(serve(addon, { ...options, listener: false })).rejects.toThrow();
     await expect(serve(addon, { env: { ...env, PORT: 80 }, listener: false })).rejects.toThrow(
       /string for PORT/,
+    );
+    await expect(serve(addon, { env, listener: false })).rejects.toThrow(
+      "Set DATABASE_PATH to a SQLite file, or set ALLOW_EPHEMERAL_STORAGE=true to keep data in memory until the process stops.",
+    );
+    await expect(serve(addon, { env: {}, listener: false })).rejects.toThrow(
+      "Set PUBLIC_BASE_URL to the public HTTPS origin of the add-on, or set ALLOW_LOCAL_REQUEST_ORIGIN=true for local development.",
     );
     await expect(
       serve(defineAddon({ ...definition, store: "postgres" }), { env, listener: false }),

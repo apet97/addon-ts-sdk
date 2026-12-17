@@ -97,13 +97,16 @@ describe("runtime-neutral foundations", () => {
   });
 
   it("requires an explicit HTTPS public origin outside opted-in local development", () => {
-    expect(() => resolveClockifyPublicOrigin({})).toThrow(/PUBLIC_BASE_URL/);
-    expect(() => resolveClockifyPublicOrigin({ publicBaseUrl: "http://example.com" })).toThrow(
-      /HTTPS/,
+    expect(() => resolveClockifyPublicOrigin({})).toThrow(
+      "Set PUBLIC_BASE_URL to the public HTTPS origin of the add-on, or set ALLOW_LOCAL_REQUEST_ORIGIN=true for local development.",
     );
+    for (const publicBaseUrl of ["http://example.com", "addons.example.com"])
+      expect(() => resolveClockifyPublicOrigin({ publicBaseUrl })).toThrow(
+        "Use an https:// URL for PUBLIC_BASE_URL.",
+      );
     expect(() =>
       resolveClockifyPublicOrigin({ publicBaseUrl: "https://user:secret@example.com" }),
-    ).toThrow(/credentials/i);
+    ).toThrow("Remove the user name and password from PUBLIC_BASE_URL.");
     expect(
       resolveClockifyPublicOrigin({ publicBaseUrl: "https://addons.example.com/base/path" }),
     ).toBe("https://addons.example.com");
