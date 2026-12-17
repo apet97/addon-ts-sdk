@@ -2140,6 +2140,32 @@ describe("durable jobs", () => {
     }
   });
 
+  it("reports the error of a failed job to onError and keeps it out of the receipt", async () => {
+    let jobs!: AddonJobs;
+    const onError = vi.fn();
+    const addon = defineAddon({
+      ...base,
+      onInstalled(ctx) {
+        jobs = ctx.jobs;
+      },
+      jobs: {
+        publish: job({
+          run() {
+            throw new Error("private provider text");
+          },
+        }),
+      },
+    });
+    const { emulator } = await emulate(addon, { db: sqlite(), onError });
+    await emulator.sendLifecycle("INSTALLED");
+    const start = await jobs.start("publish");
+    if (start.status !== "started") throw Error(start.reason);
+    expect(await start.completion).toMatchObject({ status: "failed", error: "The job failed." });
+    expect(onError.mock.calls).toEqual([
+      [expect.objectContaining({ message: "private provider text" }), { source: "job" }],
+    ]);
+  });
+
   it("uses public subject and stage names throughout a job context and its row read-back", async () => {
     let jobs!: AddonJobs;
     const addon = defineAddon({

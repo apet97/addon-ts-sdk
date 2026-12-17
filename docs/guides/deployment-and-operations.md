@@ -96,6 +96,8 @@ Only the Node template registers the health route.
   instances. Treat that as unsupported production configuration, not an availability strategy.
 - Unexpected handler/router/adapter errors become `500`; use redacted `onError` reporting to retain
   diagnostic context without changing the response contract.
+- A job that throws ends `failed` with `The job failed.` as its receipt error. `onError` receives
+  the thrown error with `context.source` set to `job`.
 
 ## Public key rotation
 

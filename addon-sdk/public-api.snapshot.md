@@ -32,7 +32,7 @@ export * as testing from "./testing/index.js";
 import { AddonRequest } from "./request.js";
 import { AddonResponse } from "./response.js";
 import { RequestHandler, AddonMiddleware } from "./handler.js";
-export type AddonErrorSource = "router" | "express-adapter" | "fetch-adapter" | "node-http-adapter";
+export type AddonErrorSource = "router" | "job" | "express-adapter" | "fetch-adapter" | "node-http-adapter";
 export interface AddonErrorContext {
     readonly source: AddonErrorSource;
     readonly request?: AddonRequest;
@@ -10324,6 +10324,7 @@ export {};
 ```ts
 import { type JobConcurrency, type JobContext, type JobRunnerOptions, type JobStart, type JobStateTableSpec, type JobSubject } from "../jobs/index.js";
 import type { JobLimits, WrappedJobFields } from "../jobs/preset.js";
+import { type AddonErrorReporter } from "../shared/addon.js";
 import { type SqlDatabase } from "../stores/sql.js";
 import { type Machine } from "./job-machines.js";
 import type { HandlerContext } from "./handlers.js";
@@ -10381,7 +10382,7 @@ type Identity = {
 type Bind = (spec: OperationList, fence: JobContext["writeFence"]) => Promise<Pick<AddonJobContext<Uses>, "settings" | "clockify" | "links">>;
 export type JobOptionsOverride = Omit<JobRunnerOptions<JobStateTableSpec>, "states">;
 export type JobService = Awaited<ReturnType<typeof startRunners>>;
-export declare function startRunners(db: SqlDatabase | undefined, machines: readonly Machine[], options?: JobOptionsOverride): Promise<{
+export declare function startRunners(db: SqlDatabase | undefined, machines: readonly Machine[], options?: JobOptionsOverride, onError?: AddonErrorReporter): Promise<{
     forInstallation: ({ workspaceId, addonId }: Identity, bind: Bind, waitUntil?: (task: Promise<unknown>) => void) => AddonJobs;
     repairInterrupted: () => Promise<void>;
     shutdown: () => Promise<void>;

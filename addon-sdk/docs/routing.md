@@ -125,7 +125,8 @@ const addon = new ClockifyAddon(manifest, undefined, {
 const server = createNodeHttpAddonServer(addon, { onError: addonErrorReporter });
 ```
 
-`context.source` identifies `router`, `express-adapter`, `fetch-adapter`, or `node-http-adapter`.
+`context.source` identifies `router`, `job`, `express-adapter`, `fetch-adapter`, or `node-http-adapter`.
+`job` reports the error a defined job threw. The job's receipt stores `The job failed.` in its place.
 When the router supplies a normalized request, the SDK redacts known credential headers, the
 component query token, and lifecycle or webhook tokens in the parsed body. It replaces
 unstructured string and binary bodies, and it omits `rawBody`, because these values can contain the

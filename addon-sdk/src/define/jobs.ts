@@ -15,6 +15,7 @@ import type { JobLimits, WrappedJobFields } from "../jobs/preset";
 import { runnerLifecycle, runnerWithLifecycle } from "../jobs/runner";
 import { loadSubject, pendingRepair } from "../jobs/repair";
 import { isOpenConflict, openKey } from "../jobs/subjects";
+import { reportAddonError, type AddonErrorReporter } from "../shared/addon";
 import { firstRow, sql, sqlInt, sqlOptionalText, sqlText, type SqlDatabase } from "../stores/sql";
 import { AddonDefinitionError } from "./common";
 import { storedKind, type Machine } from "./job-machines";
@@ -169,6 +170,7 @@ export async function startRunners(
   db: SqlDatabase | undefined,
   machines: readonly Machine[],
   options?: JobOptionsOverride,
+  onError?: AddonErrorReporter,
 ) {
   const local = runnerLifecycle(options);
   const runners = new Map<JobStateTableSpec, JobRunner<JobStateTableSpec>>();
@@ -280,20 +282,26 @@ export async function startRunners(
           expectedGeneration: existing?.subject.generation,
           create: existing ? undefined : { workspaceId, addonId, data },
           run: async (context) => {
-            const visible = publicJobContext(context, machine, subjectId, scoped);
-            const bound = await bind(machine.spec, context.writeFence);
-            await context.fence();
-            if (!local.accepting()) throw new JobFenceError("shutting-down");
-            return run({
-              ...visible,
-              ...bound,
-              workspaceId,
-              addonId,
-              subjectId,
-              kind,
-              data: context.subject.data,
-              jobs,
-            });
+            try {
+              const visible = publicJobContext(context, machine, subjectId, scoped);
+              const bound = await bind(machine.spec, context.writeFence);
+              await context.fence();
+              if (!local.accepting()) throw new JobFenceError("shutting-down");
+              return await run({
+                ...visible,
+                ...bound,
+                workspaceId,
+                addonId,
+                subjectId,
+                kind,
+                data: context.subject.data,
+                jobs,
+              });
+            } catch (error) {
+              if (!(error instanceof JobFenceError))
+                reportAddonError(onError, error, { source: "job" });
+              throw error;
+            }
           },
         });
         if (started.status === "started") waitUntil?.(started.completion);

@@ -11,6 +11,7 @@ import { AddonDefinitionError, requireParentOrigin } from "./common";
 import { buildPlan, type AddonPlan } from "./compile";
 import {
   continuation,
+  errorReporter,
   InstallationRemoved,
   services,
   type RuntimeEnv,
@@ -125,10 +126,12 @@ export async function instantiate(definition: Definition, env: RuntimeEnv) {
   if (lease !== undefined && (!Number.isSafeInteger(lease) || lease < 1))
     throw new AddonDefinitionError("webhookLeaseMs must be a positive integer.");
   const stores = await openStores(definition, options);
-  const jobs = await startRunners(stores.db, plan.machines, {
-    now: options.now,
-    ...options.jobOptions,
-  });
+  const jobs = await startRunners(
+    stores.db,
+    plan.machines,
+    { now: options.now, ...options.jobOptions },
+    errorReporter(options.onError),
+  );
   await migrateApplication(definition, stores.db, options.now);
   await jobs.repairInterrupted();
   return new AddonInstance(services(definition, plan, stores, jobs, options), jobs);
