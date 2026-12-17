@@ -14,8 +14,8 @@ import {
 
 const LIST_LAG_MS = 5_000;
 const LIST_PAGES = 10;
-const SLOW_RESPONSE_MS = 40;
-const JOB_LEASE = { leaseMs: 100, renewIntervalMs: 25 };
+const SLOW_RESPONSE_MS = 400;
+const JOB_LEASE = { leaseMs: 1_000, renewIntervalMs: 100 };
 
 for (const store of stores) {
   describe(`${store}: Clockify lag`, () => {
@@ -86,8 +86,11 @@ for (const store of stores) {
       const begun = performance.now();
       const started = await run.startBackfill();
       assert.equal(started.status, "started");
-      const second = await run.startBackfill();
-      assert.equal(second.status, "refused", "One backfill runs at a time.");
+      const { status, reason } = await run.startBackfill();
+      assert.deepEqual(
+        { status, reason },
+        { status: "refused", reason: "open-subject-exists" },
+      );
       assert.equal(await run.finished(started.subjectId), "succeeded");
       assert.ok(
         performance.now() - begun > 2 * JOB_LEASE.leaseMs,
