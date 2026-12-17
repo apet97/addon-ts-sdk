@@ -10868,7 +10868,7 @@ export {};
 import { type Html } from "../define/responses.js";
 import type { FormField, FormValues } from "./forms.js";
 export { unsafeHtml, type Html } from "../define/responses.js";
-export { FormError, parseForm, type FormField, type FormValues } from "./forms.js";
+export { FormError, MAX_TEXT_LENGTH, parseForm, type FormField, type FormValues } from "./forms.js";
 /** Tables and lists show this many rows on each page when pageSize is not set. */
 export declare const DEFAULT_PAGE_SIZE = 25;
 /** The largest page size of a table or list. */
@@ -10978,8 +10978,13 @@ export {};
 import type { ClockifyDropdownSetting, ClockifyTypedSetting } from "../clockify/clockify-settings.js";
 import { type Result } from "../define/responses.js";
 import type { ValueFor } from "../define/settings.js";
+/** The maximum number of characters in a text value, after each \r\n becomes \n. */
+export declare const MAX_TEXT_LENGTH = 100000;
 /** A settings field that a form can show. Make it with text, number, checkbox, link, dropdown or dropdownMultiple. */
-export type FormField = ClockifyTypedSetting<"TXT" | "LINK", string> | ClockifyTypedSetting<"NUMBER", number> | ClockifyTypedSetting<"CHECKBOX", boolean> | ClockifyDropdownSetting<"DROPDOWN_SINGLE", string> | ClockifyDropdownSetting<"DROPDOWN_MULTIPLE", string[]>;
+export type FormField = (ClockifyTypedSetting<"TXT", string> & {
+    /** Show a text area that keeps line breaks. Only forms use this option. Clockify settings do not. */
+    readonly multiline?: boolean;
+}) | ClockifyTypedSetting<"LINK", string> | ClockifyTypedSetting<"NUMBER", number> | ClockifyTypedSetting<"CHECKBOX", boolean> | ClockifyDropdownSetting<"DROPDOWN_SINGLE", string> | ClockifyDropdownSetting<"DROPDOWN_MULTIPLE", string[]>;
 /** The checked values of a form submission, keyed by field ID. */
 export type FormValues<F extends FormField> = {
     -readonly [P in F as P["id"]]: ValueFor<P["type"]>;

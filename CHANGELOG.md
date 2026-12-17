@@ -7,9 +7,10 @@ All notable changes to this SDK are recorded here.
 ### Added
 
 - `@apet97/clockify-addon-sdk/ui/blocks`: `html`, `unsafeHtml()`, `table()`, `list()`, `form()`,
-  `parseForm()`, `FormError`, `pageScript()` and `pageStyle`. A component body accepts `Html`, and
-  a handler can return `Html` as an HTML response. A `FormError` from `parseBody` becomes
-  `400 { errors }` on action and link routes.
+  `parseForm()`, `FormError`, `MAX_TEXT_LENGTH`, `pageScript()` and `pageStyle`. A component body
+  accepts `Html`, and a handler can return `Html` as an HTML response. A `FormError` from
+  `parseBody` becomes `400 { errors }` on action and link routes. A `text` field with
+  `multiline: true` shows a text area in `form()`.
 - Generated pages serve `pageScript()` and `pageStyle` as `/assets/actions.js` and
   `/assets/page.css`. Run `--regenerate` to update `src/generated/pages.ts`.
 

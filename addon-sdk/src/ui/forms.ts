@@ -4,9 +4,16 @@ import type { ValueFor } from "../define/settings";
 import { assertNever } from "../shared/assert-never";
 import { brandClass } from "../shared/brand";
 
+/** The maximum number of characters in a text value, after each \r\n becomes \n. */
+export const MAX_TEXT_LENGTH = 100_000;
+
 /** A settings field that a form can show. Make it with text, number, checkbox, link, dropdown or dropdownMultiple. */
 export type FormField =
-  | ClockifyTypedSetting<"TXT" | "LINK", string>
+  | (ClockifyTypedSetting<"TXT", string> & {
+      /** Show a text area that keeps line breaks. Only forms use this option. Clockify settings do not. */
+      readonly multiline?: boolean;
+    })
+  | ClockifyTypedSetting<"LINK", string>
   | ClockifyTypedSetting<"NUMBER", number>
   | ClockifyTypedSetting<"CHECKBOX", boolean>
   | ClockifyDropdownSetting<"DROPDOWN_SINGLE", string>
@@ -36,8 +43,11 @@ function check(field: FormField, raw: unknown): readonly [ValueFor<FormField["ty
   switch (field.type) {
     case "TXT":
     case "LINK": {
-      const value = single ?? "";
-      if (typeof value !== "string" || (field.required && !value.trim())) return "Enter a value.";
+      const raw = single ?? "";
+      if (typeof raw !== "string" || (field.required && !raw.trim())) return "Enter a value.";
+      const value = raw.replaceAll("\r\n", "\n");
+      if (value.length > MAX_TEXT_LENGTH)
+        return `Enter at most ${MAX_TEXT_LENGTH.toLocaleString("en-US")} characters.`;
       if (field.type === "LINK" && value && !/^https?:$/.test(URL.parse(value)?.protocol ?? ""))
         return "Enter a web address that starts with https:// or http://.";
       return [value];

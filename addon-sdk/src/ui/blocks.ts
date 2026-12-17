@@ -5,7 +5,7 @@ import { isCanonicalRequestPath } from "../shared/path";
 import type { FormField, FormValues } from "./forms";
 
 export { unsafeHtml, type Html } from "../define/responses";
-export { FormError, parseForm, type FormField, type FormValues } from "./forms";
+export { FormError, MAX_TEXT_LENGTH, parseForm, type FormField, type FormValues } from "./forms";
 
 /** Tables and lists show this many rows on each page when pageSize is not set. */
 export const DEFAULT_PAGE_SIZE = 25;
@@ -166,25 +166,29 @@ function control(form: string, field: FormField, value: unknown, error: string |
   switch (field.type) {
     case "TXT":
     case "LINK":
-    case "NUMBER":
+    case "NUMBER": {
+      const area = field.type === "TXT" && field.multiline;
       return (
-        `<div data-field="${field.id}"><label for="${id}">${label}</label>${notes}<input` +
+        `<div data-field="${field.id}"><label for="${id}">${label}</label>${notes}` +
+        (area ? "<textarea" : "<input") +
         attributes({
           id,
           name: field.id,
-          type: { TXT: "text", LINK: "url", NUMBER: "number" }[field.type],
+          type: area ? undefined : { TXT: "text", LINK: "url", NUMBER: "number" }[field.type],
+          rows: area && "8",
           step: field.type === "NUMBER" && "any",
-          value: String(value),
+          value: area ? undefined : String(value),
           placeholder: field.placeholder,
           required: field.required,
           readonly: field.readOnly,
           "aria-invalid": invalid,
           "aria-describedby": described,
         }) +
-        ">" +
+        (area ? `>\n${escape(String(value))}</textarea>` : ">") +
         (field.copyable ? `<button type="button" data-copy="${id}">Copy</button>` : "") +
         "</div>"
       );
+    }
     case "CHECKBOX":
       return (
         `<div data-field="${field.id}"><input` +

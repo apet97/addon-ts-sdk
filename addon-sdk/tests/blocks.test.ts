@@ -21,6 +21,7 @@ import {
   FormError,
   MAX_PAGE_SIZE,
   MAX_ROWS,
+  MAX_TEXT_LENGTH,
   form,
   html,
   list,
@@ -229,8 +230,10 @@ function parse(markup: string, root: FakeElement) {
       string?,
     ];
     if (text !== undefined) parent.nodes.push(decode(text));
-    else if (closing) parent = parent.parent ?? root;
-    else {
+    else if (closing) {
+      if (parent.tagName === "TEXTAREA") parent.value = parent.textContent.replace(/^\n/, "");
+      parent = parent.parent ?? root;
+    } else {
       const element = new FakeElement(tag!.toUpperCase(), root.page);
       for (const [, name, value = ""] of attributes!.matchAll(/([a-z-]+)(?:="([^"]*)")?/g))
         element.attributes.set(name!, decode(value));
@@ -278,7 +281,10 @@ class FakeFormData {
           !node.disabled &&
           (!["checkbox", "radio"].includes(node.type) || node.checked),
       )
-      .map((node) => [node.getAttribute("name")!, node.value]);
+      .map((node) => [
+        node.getAttribute("name")!,
+        node.tagName === "TEXTAREA" ? node.value.replace(/\r\n|\r|\n/g, "\r\n") : node.value,
+      ]);
   }
   [Symbol.iterator]() {
     return this.entries[Symbol.iterator]();
@@ -324,7 +330,7 @@ async function installed() {
     allowedValues: ["Approve", "Reject"],
     required: true,
   });
-  const remark = text({ id: "remark", name: "Remark", value: "" });
+  const remark = { ...text({ id: "remark", name: "Remark", value: "" }), multiline: true };
   const addon = defineAddon({
     key: "blocks-demo",
     name: "Blocks demo",
@@ -565,6 +571,45 @@ describe("UI blocks", () => {
     ).toThrow("Unexpected variant");
   });
 
+  it("renders a multi-line text field as a bound text area and keeps its line breaks", () => {
+    const rows = {
+      ...text({
+        id: "rows",
+        name: "Rows",
+        value: "",
+        required: true,
+        description: "One per line.",
+      }),
+      multiline: true,
+    };
+    const markup = (errors?: { rows: string }) =>
+      form({
+        id: "import",
+        action: "/actions/import",
+        fields: [rows],
+        submit: "Import",
+        values: { rows: "\na,b\n<c>" },
+        errors,
+      }).value;
+    expect(markup({ rows: "Enter a value." })).toContain(
+      '<div data-field="rows"><label for="import-rows">Rows (required)</label>' +
+        '<p id="import-rows-hint">One per line.</p>' +
+        '<p id="import-rows-error" data-error>Error: Enter a value.</p>' +
+        '<textarea id="import-rows" name="rows" rows="8" required aria-invalid="true"' +
+        ' aria-describedby="import-rows-hint import-rows-error">\n\na,b\n&lt;c&gt;</textarea></div>',
+    );
+    expect(markup()).toContain('aria-invalid="false" aria-describedby="import-rows-hint">');
+    const parsed = parseForm([rows], { rows: ["a,b\r\n\r\n  c,d \n"] });
+    expect(parsed).toEqual({ rows: "a,b\n\n  c,d \n" });
+    expectTypeOf(parsed).toEqualTypeOf<{ rows: string }>();
+    expect(parseForm([rows], { rows: "a\r\n".repeat(MAX_TEXT_LENGTH / 2) })).toEqual({
+      rows: "a\n".repeat(MAX_TEXT_LENGTH / 2),
+    });
+    expect(() => parseForm([rows], { rows: "x".repeat(MAX_TEXT_LENGTH + 1) })).toThrow(
+      expect.objectContaining({ errors: { rows: "Enter at most 100,000 characters." } }),
+    );
+  });
+
   it("parses form submissions into typed values and reports each invalid field", () => {
     const valid = parseForm(fields, {
       note: ["Fine"],
@@ -782,15 +827,19 @@ describe("UI block requests", () => {
     await form.dispatch("submit");
     expect(field("decide-decision-error").textContent).toBe("Error: Select one option.");
     expect(page.focused).toBe(field("decide-decision-0"));
+    expect(field("decide-remark").tagName).toBe("TEXTAREA");
     field("decide-decision-0").checked = true;
-    field("decide-remark").value = "Thanks";
+    field("decide-remark").value = "Thanks\nfor the week\n";
     await form.dispatch("submit");
     expect(sent.at(-1)![1].headers).toEqual({
       "x-addon-link": credential,
       "content-type": "application/json",
     });
+    expect(JSON.parse(String(sent.at(-1)![1].body))).toMatchObject({
+      remark: ["Thanks\r\nfor the week\r\n"],
+    });
     expect(output.textContent).toBe("Decision saved.");
-    expect(decisions).toEqual([{ decision: "Approve", remark: "Thanks" }]);
+    expect(decisions).toEqual([{ decision: "Approve", remark: "Thanks\nfor the week\n" }]);
     const stale = browse(markup, base + "/links/decide#link=stale", fromPage);
     await vi.waitFor(() =>
       expect(stale.page.root.querySelector("output")!.textContent).toBe(

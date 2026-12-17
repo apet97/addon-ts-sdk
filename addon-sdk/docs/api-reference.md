@@ -290,9 +290,12 @@ response and throw on a failed HTTP status.
 - `form()` shows fields from `text`, `number`, `checkbox`, `link`, `dropdown` and
   `dropdownMultiple`. Labels are bound to inputs. Hints and errors use `aria-describedby`, and
   each error starts with "Error:". Each form has an `aria-live` output for the result.
+  `{ ...text({ id: "rows", name: "Rows", value: "" }), multiline: true }` shows a text area. Only
+  forms use `multiline`.
 - `parseForm(fields, input)` returns typed values or throws `FormError` with one message for each
-  field. As the `parseBody` of an action or a link page, a `FormError` becomes
-  `400 { errors }`.
+  field. It changes each `\r\n` to `\n` and keeps all other characters. A text value has at most
+  `MAX_TEXT_LENGTH` (100,000) characters. As the `parseBody` of an action or a link page, a
+  `FormError` becomes `400 { errors }`.
 - Serve `pageScript(actions)` as a module and `pageStyle` as a style. The script sends forms as
   JSON with the page credential, shows field errors and results, moves focus to the first invalid
   field, pages tables and lists, and copies read-only values. On a link page it reads the
