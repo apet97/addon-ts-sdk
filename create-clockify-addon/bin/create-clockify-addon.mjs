@@ -9,12 +9,14 @@ import {
   doctorAddonSpec,
   generateFromSpec,
   scaffoldClockifyAddon,
+  startAddonStudio,
 } from "../src/index.mjs";
 
 const HELP = `Usage: create-clockify-addon <directory> [options]
        create-clockify-addon [directory] --spec <file> [--regenerate | --check | --doctor]
        create-clockify-addon [directory] --regenerate | --check | --doctor
        create-clockify-addon [directory] --ready [--json]
+       create-clockify-addon [directory] --studio [--port <port>]
 
 Options:
   --spec <file>                Generate from a v2 spec. Defaults to the spec directory.
@@ -23,6 +25,8 @@ Options:
   --doctor                     Check the spec and handler list without writing.
   --ready                      Check Marketplace readiness, with the add-on running in the emulator.
   --json                       Print the readiness report as JSON.
+  --studio                     Run the add-on in the emulator with page previews, events and checks.
+  --port <port>                Studio port on 127.0.0.1. Default: 4747.
   --runtime <node|worker>       Runtime bootstrap to generate. Default: node.
   --features <all|minimal>     Include lifecycle and webhook routes. Default: all.
   --schema-version <1.5|1.5.1|1.6>  Manifest schema. Default: 1.5.
@@ -30,6 +34,26 @@ Options:
   --name <name>                Add-on display name.
   --plan <plan>                FREE, BASIC, STANDARD, PRO or ENTERPRISE. Default: BASIC.
   -h, --help                   Show this help.`;
+
+function studioLine(event) {
+  switch (event.type) {
+    case "restarting":
+      return `Restarting after ${event.file} changed.`;
+    case "failed":
+      return `The add-on did not start:\n${event.message}`;
+    case "stopped":
+      return `The add-on process stopped: ${event.message}`;
+    case "readiness": {
+      const failed = event.report.checks.filter(
+        ({ status }) => status === "fail",
+      );
+      return [
+        `Readiness: ${failed.length ? `${failed.length} failed` : "no check failed"}.`,
+        ...failed.map(({ id, message }) => `  fail  ${id}: ${message}`),
+      ].join("\n");
+    }
+  }
+}
 
 function choice(name, value, allowed) {
   if (allowed.includes(value)) return value;
@@ -46,6 +70,8 @@ try {
       doctor: { type: "boolean" },
       ready: { type: "boolean" },
       json: { type: "boolean" },
+      studio: { type: "boolean" },
+      port: { type: "string" },
       regenerate: { type: "boolean" },
       runtime: { type: "string" },
       features: { type: "string" },
@@ -60,6 +86,24 @@ try {
 
   if (values.help) {
     console.log(HELP);
+  } else if (values.studio) {
+    const port = values.port === undefined ? undefined : Number(values.port);
+    if (
+      positionals.length > 1 ||
+      Object.keys(values).some((key) => !["studio", "port"].includes(key)) ||
+      (port !== undefined &&
+        !(Number.isInteger(port) && port >= 0 && port <= 65535))
+    )
+      throw new Error(
+        "Use --studio with at most one directory and a --port from 0 to 65535.",
+      );
+    const studio = await startAddonStudio({
+      directory: positionals[0],
+      port,
+      onEvent: (event) => console.log(studioLine(event)),
+    });
+    console.log(`Add-on Studio: ${studio.url}\nPress Ctrl+C to stop.`);
+    process.once("SIGINT", () => studio.close());
   } else if (values.ready) {
     if (
       positionals.length > 1 ||

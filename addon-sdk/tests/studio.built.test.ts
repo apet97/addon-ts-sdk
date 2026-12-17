@@ -1,0 +1,175 @@
+import { writeFile } from "node:fs/promises";
+import { request } from "node:http";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
+import { startAddonStudio } from "../../create-clockify-addon/src/index.mjs";
+import { generated, project, readinessTimeoutMs } from "./readiness-projects";
+
+const fakeToken =
+  "eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJzdHVkaW8tdGVzdC10b2tlbiJ9.c2lnbmF0dXJlLXZhbHVlLWZvci10ZXN0";
+const restartMs = 60_000;
+const pollMs = 200;
+
+function statusFor(origin: string, host: string) {
+  return new Promise<number | undefined>((done, fail) =>
+    request(`${origin}/__studio/state`, { headers: { host } }, (response) => {
+      response.resume();
+      done(response.statusCode);
+    })
+      .on("error", fail)
+      .end(),
+  );
+}
+
+describe("add-on studio", () => {
+  it(
+    "previews pages, sends lifecycle, webhook and job events, shows state and checks, and restarts on each change",
+    async () => {
+      const { directory, at } = await generated(project);
+      const events: { type: string; file?: string; message?: string }[] = [];
+      const studio = await startAddonStudio({
+        directory,
+        port: 0,
+        onEvent: (event: { type: string }) => events.push(event),
+      });
+      onTestFinished(() => studio.close());
+      const origin = new URL(studio.url).origin;
+      const state = async () => (await fetch(`${origin}/__studio/state`)).json();
+      const act = async (body: object, from = origin) => {
+        const response = await fetch(`${origin}/__studio/action`, {
+          method: "POST",
+          headers: { origin: from, "content-type": "application/json" },
+          body: JSON.stringify(body),
+        });
+        return { status: response.status, body: await response.json() };
+      };
+      const signed = async (path: string) => {
+        const response = await fetch(
+          `${origin}/__studio/preview?path=${encodeURIComponent(path)}`,
+          { redirect: "manual" },
+        );
+        expect(response.status).toBe(302);
+        return response.headers.get("location")!;
+      };
+      const settled = (check: (current: Awaited<ReturnType<typeof state>>) => void) =>
+        vi.waitFor(async () => check(await state()), { timeout: restartMs, interval: pollMs });
+
+      expect((await fetch(studio.url)).headers.get("content-security-policy")).toContain(
+        "frame-ancestors 'none'",
+      );
+      await settled((current) => expect(current.readiness.status).toBe("done"));
+      const first = await state();
+      expect(first.failure).toBeUndefined();
+      expect(first).toMatchObject({
+        session: { role: "owner", plan: "TRIAL" },
+        capabilities: [{ operation: "workspaces.get", status: "supported", evidence: "observed" }],
+        schedules: [{ job: "backfill", every: "hour" }],
+        readiness: { ready: true },
+        installation: { authToken: "[redacted]" },
+      });
+      expect(first.pages.map(({ path }: { path: string }) => path)).toEqual([
+        "/components/audit",
+        "/settings",
+      ]);
+      expect(first.activity).toEqual([
+        expect.objectContaining({ label: "INSTALLED", status: "204" }),
+      ]);
+      expect(JSON.stringify(first)).not.toMatch(/eyJ[\w-]{10,}\./);
+
+      const audit = await signed("/components/audit");
+      const rendered = await fetch(audit);
+      expect(rendered.status).toBe(200);
+      expect(rendered.headers.get("content-security-policy")).toContain(
+        `frame-ancestors ${origin}`,
+      );
+      const viewer = { "x-addon-token": new URL(audit).searchParams.get("auth_token")! };
+      const workspace = `${origin}/api/v1/workspaces/${first.installation.workspaceId}`;
+      expect((await fetch(workspace, { headers: viewer })).status).toBe(200);
+      expect((await state()).requests.at(-1)).toMatchObject({
+        method: "GET",
+        status: 200,
+        kind: "observed",
+      });
+
+      expect(await act({ kind: "session", role: "member", plan: "TRIAL" })).toMatchObject({
+        status: 200,
+        body: { status: "ready" },
+      });
+      expect((await fetch(await signed("/settings"))).status).toBe(403);
+      expect((await state()).activity.at(-1)).toMatchObject({
+        label: "Page /settings",
+        status: "403",
+      });
+      expect((await fetch(await signed("/components/audit"))).status).toBe(200);
+      expect(await act({ kind: "session", role: "owner", plan: "BASIC" })).toMatchObject({
+        status: 200,
+      });
+      expect((await state()).session).toEqual({ role: "owner", plan: "BASIC" });
+
+      const [example] = first.webhooks;
+      const delivery = {
+        kind: "webhook",
+        event: example.event,
+        path: example.path,
+        payload: example.payload,
+        idempotencyKey: "studio-delivery",
+      };
+      expect(await act(delivery)).toMatchObject({
+        body: { label: "NEW_TIME_ENTRY", status: "204" },
+      });
+      expect(await act({ ...delivery, again: true })).toMatchObject({
+        body: { label: "NEW_TIME_ENTRY again", status: "204" },
+      });
+      expect(await act({ kind: "schedules" })).toMatchObject({ body: { status: "1 checked" } });
+      await settled((current) =>
+        expect(
+          current.activity.map(({ label, status }: Record<string, string>) => `${label} ${status}`),
+        ).toContain("Job backfill succeeded"),
+      );
+      await act({ kind: "schedules" });
+      await act({ kind: "schedules", ahead: true });
+      const jobs = (await state()).activity.map(
+        ({ label, status }: Record<string, string>) => `${label} ${status}`,
+      );
+      expect(jobs).toContain("Job backfill skipped (not-due)");
+      expect(jobs.filter((line: string) => line === "Job backfill started")).toHaveLength(2);
+
+      expect(await act({ kind: "lifecycle", type: "DELETED" })).toMatchObject({
+        body: { status: "204" },
+      });
+      expect((await fetch(await signed("/components/audit"))).status).toBe(403);
+      expect((await state()).installation).toBeNull();
+      expect(await act({ kind: "lifecycle", type: "INSTALLED" })).toMatchObject({
+        body: { status: "204" },
+      });
+      expect(await act({ kind: "status", status: "PAUSED" })).toMatchObject({ status: 400 });
+      expect(await act({ kind: "verify" }, "https://example.com")).toMatchObject({ status: 403 });
+      expect(await statusFor(origin, "example.com")).toBe(421);
+
+      const { boot } = await state();
+      await writeFile(
+        at("src/handlers/webhooks.count.ts"),
+        `import type { WebhookHandler } from "../generated/handlers.js";\n\nconst handler: WebhookHandler<"webhooks.count"> = () => {\n  console.log("delivered with ${fakeToken}");\n};\nexport default handler;\n`,
+      );
+      await settled((current) => expect(current.boot).not.toBe(boot));
+      expect(events).toContainEqual(expect.objectContaining({ type: "restarting" }));
+      expect(events).not.toContainEqual(expect.objectContaining({ type: "stopped" }));
+      await act(delivery);
+      const logged = await state();
+      expect(logged.logs).toContain("delivered with [token]");
+      expect(JSON.stringify(logged)).not.toContain(fakeToken);
+
+      const working = logged.boot;
+      await writeFile(at("src/handlers/webhooks.count.ts"), "export default (;\n");
+      await settled((current) => {
+        expect(current.boot).not.toBe(working);
+        expect(current.failure).toContain("webhooks.count.ts");
+      });
+      expect(events).toContainEqual(expect.objectContaining({ type: "failed" }));
+      expect((await fetch(`${origin}/manifest`)).status).toBe(503);
+
+      await studio.close();
+      await expect(fetch(`${origin}/__studio/state`)).rejects.toThrow();
+    },
+    readinessTimeoutMs,
+  );
+});

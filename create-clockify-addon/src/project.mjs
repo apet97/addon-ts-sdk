@@ -71,6 +71,7 @@ function packageJson({ name, worker, postgres, once, store }, options) {
       "spec:check": "create-clockify-addon --check",
       doctor: "create-clockify-addon --doctor",
       ready: "create-clockify-addon --ready",
+      studio: "create-clockify-addon --studio",
       regenerate: "create-clockify-addon --regenerate",
       lint: "eslint src tests --max-warnings=0",
       "format:check": "prettier --check .",
@@ -121,7 +122,7 @@ Pages return HTML. Spread page(id) from src/generated/pages.js into defineCompon
 
 A job with every starts once per hour or day for each active installation${runtime === "worker" ? " from the cron trigger in wrangler.toml" : ""}.
 
-Run npm install if package.json changed, then npm run verify. Use npm run dev to repeat the signed offline test on changes. No Clockify account is needed. For a new operation, add it to the handler's uses list. Omit scopes to derive the exact list. Use reconcile for entity changes. The once mode treats identical payloads as one business event.
+Run npm install if package.json changed, then npm run verify. Use npm run dev to repeat the signed offline test on changes. Use npm run studio to preview pages and send lifecycle events, webhooks and jobs to the add-on at a local URL, with its state, logs and readiness checks; it restarts on each change. No Clockify account is needed. For a new operation, add it to the handler's uses list. Omit scopes to derive the exact list. Use reconcile for entity changes. The once mode treats identical payloads as one business event.
 
 For npm start set PUBLIC_BASE_URL and CLOCKIFY_PARENT_ORIGIN in ${runtime === "node" ? ".env" : ".dev.vars"} or the host environment. Use exact HTTPS origins. Add DEVELOPER_MODE=true for the parent origin https://developer.clockify.me. ${config[store]} ${store === "memory" ? "" : "Keep ADDON_KEY stable in the host secret store. Use 32 random bytes encoded as base64."}
 

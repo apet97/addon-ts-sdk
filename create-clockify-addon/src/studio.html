@@ -1,0 +1,222 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Add-on Studio</title>
+    <style>
+      :root {
+        color-scheme: light dark;
+        font:
+          14px/1.4 system-ui,
+          sans-serif;
+      }
+      body {
+        margin: 0;
+        display: grid;
+        grid-template: auto 1fr / minmax(0, 3fr) minmax(340px, 2fr);
+        height: 100vh;
+      }
+      header {
+        grid-column: 1 / -1;
+        display: flex;
+        flex-wrap: wrap;
+        gap: 12px;
+        align-items: center;
+        padding: 8px 12px;
+        border-bottom: 1px solid #8884;
+      }
+      main,
+      aside {
+        overflow: auto;
+        padding: 12px;
+      }
+      main {
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+      }
+      aside {
+        border-left: 1px solid #8884;
+      }
+      iframe {
+        flex: 1;
+        min-height: 480px;
+        width: 100%;
+        border: 1px solid #8884;
+        border-radius: 6px;
+      }
+      section {
+        margin-bottom: 16px;
+      }
+      h2 {
+        font-size: 12px;
+        text-transform: uppercase;
+        letter-spacing: 0.04em;
+        margin: 0 0 6px;
+        opacity: 0.7;
+      }
+      button,
+      select,
+      input,
+      textarea {
+        font: inherit;
+      }
+      textarea {
+        width: 100%;
+        box-sizing: border-box;
+        min-height: 160px;
+        font:
+          12px ui-monospace,
+          monospace;
+      }
+      pre {
+        white-space: pre-wrap;
+        word-break: break-word;
+        font-size: 12px;
+        margin: 0;
+        max-height: 240px;
+        overflow: auto;
+        padding: 6px;
+        border-radius: 4px;
+        background: #8881;
+      }
+      table {
+        border-collapse: collapse;
+        width: 100%;
+        font-size: 12px;
+      }
+      td {
+        padding: 2px 6px;
+        border-bottom: 1px solid #8882;
+        vertical-align: top;
+      }
+      label {
+        display: block;
+        margin: 4px 0;
+      }
+      header label {
+        display: inline;
+      }
+      .row {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+        align-items: center;
+      }
+      .pass {
+        color: #1a7f37;
+      }
+      .fail,
+      #failure {
+        color: #cf222e;
+      }
+      .warn {
+        color: #9a6700;
+      }
+      [aria-selected="true"] {
+        font-weight: bold;
+      }
+    </style>
+  </head>
+  <body>
+    <header>
+      <strong id="name">Add-on Studio</strong>
+      <span id="where"></span>
+      <label
+        >Role
+        <select id="role"></select
+      ></label>
+      <label
+        >Plan
+        <select id="plan"></select
+      ></label>
+      <label
+        >Theme
+        <select id="theme"></select
+      ></label>
+      <span id="status" role="status"></span>
+    </header>
+    <main>
+      <div class="row" id="pages" role="tablist"></div>
+      <pre id="failure" hidden></pre>
+      <p id="page-status" role="status"></p>
+      <iframe id="preview" title="Page preview"></iframe>
+    </main>
+    <aside>
+      <section>
+        <h2>Lifecycle</h2>
+        <div class="row">
+          <button data-action='{"kind":"lifecycle","type":"INSTALLED"}'>
+            Install
+          </button>
+          <button data-action='{"kind":"status","status":"INACTIVE"}'>
+            Deactivate
+          </button>
+          <button data-action='{"kind":"status","status":"ACTIVE"}'>
+            Activate
+          </button>
+          <button data-action='{"kind":"lifecycle","type":"DELETED"}'>
+            Delete
+          </button>
+        </div>
+      </section>
+      <section>
+        <h2>Operations for this role and plan, from API-key evidence</h2>
+        <table id="capabilities"></table>
+      </section>
+      <section id="settings-section" hidden>
+        <h2>Settings</h2>
+        <form id="settings"></form>
+      </section>
+      <section>
+        <h2>Webhooks</h2>
+        <div class="row">
+          <select id="webhook" aria-label="Webhook"></select>
+          <button id="send">Send</button>
+          <button id="again" disabled>Send again</button>
+        </div>
+        <textarea
+          id="payload"
+          spellcheck="false"
+          aria-label="Webhook payload"
+        ></textarea>
+      </section>
+      <section>
+        <h2>Jobs</h2>
+        <p id="jobs"></p>
+        <div class="row">
+          <button data-action='{"kind":"schedules"}'>Run due jobs</button>
+          <button data-action='{"kind":"schedules","ahead":true}'>
+            Run as next period
+          </button>
+        </div>
+      </section>
+      <section>
+        <h2>Readiness</h2>
+        <div class="row">
+          <button data-action='{"kind":"verify"}'>Check again</button>
+          <span id="ready"></span>
+        </div>
+        <table id="checks"></table>
+      </section>
+      <section>
+        <h2>Activity</h2>
+        <table id="activity"></table>
+      </section>
+      <section>
+        <h2>Clockify API calls</h2>
+        <table id="requests"></table>
+      </section>
+      <section>
+        <h2>Stored state</h2>
+        <pre id="stored"></pre>
+      </section>
+      <section>
+        <h2>Logs</h2>
+        <pre id="logs"></pre>
+      </section>
+    </aside>
+    <script type="module" src="/__studio/studio.js"></script>
+  </body>
+</html>

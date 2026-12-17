@@ -9,13 +9,19 @@ const keyBytes = 32;
 const refused = new Set([401, 403]);
 const jwt = /eyJ[\w-]{10,}\.[\w-]{10,}\.[\w-]{10,}/g;
 
-function capture() {
+/** Collect console and stdout/stderr output, keeping the last max lines, until restore is called. */
+export function capture(max = Infinity) {
   const lines = [];
   const restore = [];
+  const add = (text) => {
+    lines.push(text);
+    if (lines.length > max) lines.shift();
+    return true;
+  };
   for (const name of ["log", "info", "warn", "error", "debug"]) {
     const original = console[name];
     console[name] = (...args) =>
-      lines.push(
+      add(
         args
           .map((arg) =>
             typeof arg === "string" ? arg : inspect(arg, { depth: 8 }),
@@ -26,13 +32,14 @@ function capture() {
   }
   for (const stream of [process.stdout, process.stderr]) {
     const write = stream.write;
-    stream.write = (chunk) => lines.push(String(chunk)) > 0;
+    stream.write = (chunk) => add(String(chunk));
     restore.push(() => (stream.write = write));
   }
-  return { lines, restore: () => restore.forEach((undo) => undo()) };
+  return { lines, add, restore: () => restore.forEach((undo) => undo()) };
 }
 
-async function database(store, load) {
+/** Open the project's store for a local run: in memory, or a schema that close() drops. Load resolves packages from the project. */
+export async function database(store, load) {
   if (store === "memory") return {};
   if (store === "d1") {
     const [{ Miniflare, convertV4MiniflareOptions }, { createD1Database }] =

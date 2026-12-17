@@ -20,15 +20,20 @@ export const project = {
   settings: { kind: "hosted", actions: { start: { start: "backfill" } } },
 } as const;
 
-export async function ready(
-  spec: object,
-  change?: (at: (name: string) => string) => Promise<void>,
-) {
+export async function generated(spec: object) {
   const directory = await mkdtemp(join(tmpdir(), "ready-built-"));
   onTestFinished(() => rm(directory, { recursive: true, force: true }));
   const at = (name: string) => join(directory, name);
   await generateFromSpec({ directory, spec });
   await symlink(modules, at("node_modules"), "dir");
+  return { directory, at };
+}
+
+export async function ready(
+  spec: object,
+  change?: (at: (name: string) => string) => Promise<void>,
+) {
+  const { directory, at } = await generated(spec);
   await change?.(at);
   const report = await checkAddonReadiness({ directory, audit: false });
   return {

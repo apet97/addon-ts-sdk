@@ -26,6 +26,7 @@ import {
   doctorAddonSpec,
   checkGeneratedAddon,
   checkAddonReadiness,
+  startAddonStudio,
 } from "../../create-clockify-addon/src/index.mjs";
 
 vi.mock("node:fs/promises", async (importOriginal) => {
@@ -1086,6 +1087,25 @@ describe("spec project ownership", () => {
     },
     readinessTimeoutMs,
   );
+
+  it("refuses Studio options and projects it cannot run", async () => {
+    for (const args of [
+      ["--studio", "--json"],
+      ["--studio", "--port", "70000"],
+      ["--studio", "one", "two"],
+    ]) {
+      const refused = await runCreator(args);
+      expect(refused.exitCode).toBe(1);
+      expect(refused.stderr).toContain(
+        "Use --studio with at most one directory and a --port from 0 to 65535.",
+      );
+    }
+    const { directory, at } = await fixture();
+    await writeFile(at("package.json"), "{}");
+    await expect(startAddonStudio({ directory, port: 0 })).rejects.toThrow(
+      "Run the Studio in a project made by create-clockify-addon --spec.",
+    );
+  });
 
   it("passes job periods to the SDK, lists them as fixtures and refuses a job that cannot run again", async () => {
     const { directory, at } = await fixture();

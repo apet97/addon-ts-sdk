@@ -9,6 +9,7 @@ export {
   doctorAddonSpec,
 } from "./spec.mjs";
 export { checkAddonReadiness } from "./ready.mjs";
+export { startAddonStudio } from "./studio.mjs";
 
 const builders = new Map([
   ["1.5", "v1_5Builder"],

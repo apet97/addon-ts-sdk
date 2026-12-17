@@ -66,7 +66,7 @@ npx create-clockify-addon ./entry-audit --spec ./addon.spec.json
 cd entry-audit
 npm install
 npm run verify
-npm run dev
+npm run studio
 ```
 
 With no directory argument, `--spec` generates beside the input file. A spec
@@ -117,6 +117,7 @@ files, review the files that `npm run doctor` reports as unused, run
 | `npm run verify`      | Adds ESLint, Prettier and the signed end-to-end test.                                                        |
 | `npm run dev`         | Reruns the offline test on changes using the local Clockify emulator.                                        |
 | `npm run ready`       | Checks Marketplace readiness. See [Readiness](#readiness).                                                   |
+| `npm run studio`      | Serves the add-on with page previews, events, state and checks at a local URL. See [Studio](#studio).        |
 
 The generator owns `src/generated/` and `manifest.json`. Keep business logic in
 handlers and shared code in `src/lib/`. After a rename, move your edits to the
@@ -224,6 +225,48 @@ that a tool can read. The checks are:
 
 The Developer Portal also asks for descriptions, a privacy policy, screenshots
 and pricing. Enter them yourself. The checker never contacts the Marketplace.
+
+### Studio
+
+`npm run studio` runs `create-clockify-addon --studio` and prints a local URL,
+by default `http://127.0.0.1:4747/__studio`. Set another port with `--port`,
+or `--port 0` for a free one. The add-on, its pages and the Clockify emulator
+share that origin, so no account, tunnel or Marketplace listing is needed. The
+emulator answers under `/api/v1`, `/report/v1`, `/pto`, `/locations` and
+`/screenshots`, so add-on routes there cannot be reached in the Studio. The
+page:
+
+- previews each component and a hosted settings page, signed for the chosen
+  role and theme, with the emulator's synthetic workspace data;
+- installs, deactivates, activates and deletes the add-on, and saves managed
+  settings from a form built from the manifest;
+- sends each webhook example, or your edited payload, and sends it again with
+  the same idempotency key;
+- starts due scheduled jobs, or starts them as if a period had passed;
+- shows each page's answer, the Clockify API calls the add-on made and whether
+  the emulator answered each from a recording, the stored installation and
+  settings, the activity and the add-on's logs, with tokens and keys masked;
+- lists each operation in a `uses` list with the SDK's evidence for the chosen
+  role and plan. The emulator answers from recordings made on a trial
+  workspace, so a recorded response keeps its trial plan;
+- shows the readiness checks, without `npm audit`.
+
+The Studio restarts the add-on and reruns the checks after each change in
+`src/`, `addon.spec.json`, `manifest.json` or `package.json`. Its store is
+temporary, so each restart begins with a new installation. A PostgreSQL project
+needs `CLOCKIFY_TEST_POSTGRES_URL` and gets a schema that the Studio drops when
+it stops. A D1 project needs Node 22.19 or later.
+
+Tools can start it from code. `onEvent` receives each restart, start failure,
+unexpected stop and readiness report:
+
+```ts
+import { startAddonStudio } from "create-clockify-addon";
+
+const studio = await startAddonStudio({ directory: "./entry-audit", port: 0 });
+console.log(studio.url);
+await studio.close();
+```
 
 ### Generate programmatically
 

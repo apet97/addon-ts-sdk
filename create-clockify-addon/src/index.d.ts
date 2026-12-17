@@ -340,3 +340,28 @@ export interface ReadinessReport {
 export function checkAddonReadiness(
   options?: ReadinessOptions,
 ): Promise<ReadinessReport>;
+
+export type StudioEvent =
+  | { readonly type: "restarting"; readonly file: string }
+  | { readonly type: "failed"; readonly message: string }
+  | { readonly type: "stopped"; readonly message: string }
+  | { readonly type: "readiness"; readonly report: ReadinessReport };
+
+export interface StudioOptions {
+  /** The project directory. Defaults to the current directory. */
+  readonly directory?: string;
+  /** Loopback port. Defaults to 4747. Zero picks a free port. */
+  readonly port?: number;
+  /** Called after each restart, failure and readiness report. */
+  readonly onEvent?: (event: StudioEvent) => void;
+}
+
+export interface Studio {
+  /** The Studio page. The add-on and the emulator share its origin. */
+  readonly url: string;
+  /** Stop watching, stop the add-on and remove its temporary store. */
+  close(): Promise<void>;
+}
+
+/** Serve the add-on, its pages and the Clockify emulator on one loopback origin, with lifecycle, webhook, job and readiness controls. Restarts after each change in src or the project files. */
+export function startAddonStudio(options?: StudioOptions): Promise<Studio>;

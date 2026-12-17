@@ -80,7 +80,8 @@ async function sources(directory, prefix = "src/") {
   return found;
 }
 
-function uses(value) {
+/** The operations listed in each uses array of a spec. */
+export function uses(value) {
   if (Array.isArray(value)) return value.flatMap(uses);
   if (value === null || typeof value !== "object") return [];
   return Object.entries(value).flatMap(([key, item]) =>
@@ -203,7 +204,8 @@ function run(command, args, cwd, timeout) {
   });
 }
 
-async function blocked(directory, store) {
+/** Say why the add-on cannot run locally from this project, or return undefined. */
+export async function blocked(directory, store) {
   const project = createRequire(join(directory, "package.json"));
   const file =
     store === "d1" &&

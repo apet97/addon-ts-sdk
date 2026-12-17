@@ -1,0 +1,282 @@
+const pollMs = 1500;
+const $ = (id) => document.getElementById(id);
+let state;
+let shown;
+let page;
+let deliveryKey;
+
+function rows(table, items, cells) {
+  table.replaceChildren(
+    ...items.map((item) => {
+      const row = document.createElement("tr");
+      for (const [text, kind] of cells(item)) {
+        const cell = row.insertCell();
+        cell.textContent = text;
+        if (kind) cell.className = kind;
+      }
+      return row;
+    }),
+  );
+}
+
+function choose(select, values, value) {
+  if (
+    [...select.options].map((option) => option.value).join() !== values.join()
+  )
+    select.replaceChildren(...values.map((item) => new Option(item, item)));
+  if (value !== undefined) select.value = value;
+}
+
+function preview() {
+  if (page)
+    $("preview").src =
+      `/__studio/preview?path=${encodeURIComponent(page)}&theme=${$("theme").value}`;
+}
+
+async function post(body) {
+  const response = await fetch("/__studio/action", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  const result = await response.json();
+  $("status").textContent = response.ok
+    ? `${result.label}: ${result.status}`
+    : result.message;
+  await refresh();
+}
+
+function field(setting, users) {
+  if (setting.type.includes("DROPDOWN")) {
+    const select = document.createElement("select");
+    const choices = setting.type.startsWith("USER_")
+      ? users.map(({ id, name }) => [id, name])
+      : (setting.allowedValues ?? []).map((value) => [value, value]);
+    select.multiple = setting.type.endsWith("_MULTIPLE");
+    select.append(...choices.map(([value, text]) => new Option(text, value)));
+    for (const option of select.options)
+      option.selected = [setting.value].flat().includes(option.value);
+    return [
+      select,
+      () =>
+        select.multiple
+          ? [...select.selectedOptions].map((option) => option.value)
+          : select.value,
+    ];
+  }
+  const input = document.createElement("input");
+  if (setting.type === "CHECKBOX") {
+    input.type = "checkbox";
+    input.checked = setting.value === true;
+    return [input, () => input.checked];
+  }
+  input.type = setting.type === "NUMBER" ? "number" : "text";
+  input.value = setting.value ?? "";
+  return [
+    input,
+    () => (setting.type === "NUMBER" ? Number(input.value) : input.value),
+  ];
+}
+
+function settingsForm(definition, users) {
+  $("settings-section").hidden = !definition;
+  if (!definition) return;
+  const fields = definition.tabs
+    .flatMap((tab) => [
+      ...(tab.settings ?? []),
+      ...(tab.groups ?? []).flatMap((group) => group.settings),
+    ])
+    .map((setting) => {
+      const [input, read] = field(setting, users);
+      const label = document.createElement("label");
+      label.append(setting.name + " ", input);
+      return { setting, read, label };
+    });
+  const save = document.createElement("button");
+  save.textContent = "Save settings";
+  $("settings").replaceChildren(...fields.map(({ label }) => label), save);
+  $("settings").onsubmit = (event) => {
+    event.preventDefault();
+    post({
+      kind: "settings",
+      settings: fields.map(({ setting, read }) => ({
+        id: setting.id,
+        name: setting.name,
+        value: read(),
+      })),
+    });
+  };
+}
+
+function showPayload() {
+  const example = state.webhooks[Number($("webhook").value)];
+  $("payload").value = example ? JSON.stringify(example.payload, null, 2) : "";
+  deliveryKey = undefined;
+  $("again").disabled = true;
+}
+
+async function deliver(again) {
+  const example = state.webhooks[Number($("webhook").value)];
+  if (!example) return;
+  let payload;
+  try {
+    payload = JSON.parse($("payload").value);
+  } catch (error) {
+    $("status").textContent = `The payload is not JSON: ${error.message}`;
+    return;
+  }
+  if (!again) deliveryKey = crypto.randomUUID();
+  await post({
+    kind: "webhook",
+    event: example.event,
+    path: example.path,
+    payload,
+    idempotencyKey: deliveryKey,
+    again,
+  });
+  $("again").disabled = false;
+}
+
+function tabs() {
+  $("pages").replaceChildren(
+    ...state.pages.map(({ label, path, accessLevel }) => {
+      const button = document.createElement("button");
+      button.setAttribute("role", "tab");
+      button.setAttribute("aria-selected", String(path === page));
+      button.textContent = `${label} (${accessLevel === "ADMINS" ? "admins" : "everyone"})`;
+      button.onclick = () => {
+        page = path;
+        tabs();
+        preview();
+      };
+      return button;
+    }),
+  );
+}
+
+async function refresh() {
+  let text;
+  try {
+    text = await (await fetch("/__studio/state")).text();
+  } catch {
+    $("status").textContent = "Waiting for the add-on to restart.";
+    return;
+  }
+  if (text === shown) return;
+  shown = text;
+  const previous = state;
+  state = JSON.parse(text);
+  const restarted = state.boot !== previous?.boot;
+  const same = (key) =>
+    JSON.stringify(state[key]) === JSON.stringify(previous?.[key]);
+  document.title = `${state.name}: Add-on Studio`;
+  $("name").textContent = state.name;
+  $("where").textContent = `${state.runtime}, ${state.store}, ${state.origin}`;
+  choose($("role"), state.roles, state.session?.role);
+  choose($("plan"), state.plans, state.session?.plan);
+  choose($("theme"), state.themes);
+  $("failure").hidden = !state.failure;
+  $("failure").textContent = state.failure ?? "";
+  if (!same("pages")) {
+    page = state.pages.some(({ path }) => path === page)
+      ? page
+      : state.pages[0]?.path;
+    tabs();
+  }
+  if (!same("settings") || !same("users"))
+    settingsForm(state.settings, state.users);
+  if (!same("webhooks")) {
+    choose(
+      $("webhook"),
+      state.webhooks.map((_, index) => String(index)),
+    );
+    state.webhooks.forEach(
+      ({ event, path }, index) =>
+        ($("webhook").options[index].textContent = `${event} ${path}`),
+    );
+    showPayload();
+  }
+  if (restarted || !same("session")) preview();
+  const answer = state.activity.findLast(
+    ({ label }) => label === `Page ${page}`,
+  );
+  $("page-status").textContent =
+    answer && answer.status !== "200"
+      ? `This page last answered ${answer.status}.`
+      : "";
+  $("jobs").textContent =
+    state.schedules
+      .map(({ job, every }) => `${job}: every ${every}`)
+      .join(", ") || "No scheduled jobs.";
+  const { readiness } = state;
+  $("ready").textContent =
+    readiness.status === "pending"
+      ? "Checking."
+      : readiness.ready
+        ? "No check failed."
+        : "Fix each fail line.";
+  rows($("checks"), readiness.checks ?? [], ({ status, id, message }) => [
+    [status, status],
+    [id],
+    [message],
+  ]);
+  rows(
+    $("capabilities"),
+    state.capabilities,
+    ({ operation, status, evidence, reason }) => [
+      [operation],
+      [
+        status,
+        { supported: "pass", restricted: "fail", unknown: "warn" }[status],
+      ],
+      [evidence],
+      [reason],
+    ],
+  );
+  rows($("activity"), state.activity.toReversed(), ({ at, label, status }) => [
+    [at.slice(11, 19)],
+    [label],
+    [status],
+  ]);
+  rows(
+    $("requests"),
+    state.requests.toReversed(),
+    ({ method, path, status, kind }) => [
+      [method],
+      [path],
+      [String(status)],
+      [kind],
+    ],
+  );
+  $("stored").textContent = JSON.stringify(
+    {
+      installation: state.installation ?? null,
+      settings: state.savedSettings ?? null,
+    },
+    null,
+    2,
+  );
+  $("logs").textContent = state.logs.join("\n");
+}
+
+for (const button of document.querySelectorAll("[data-action]"))
+  button.onclick = async () => {
+    await post(JSON.parse(button.dataset.action));
+    preview();
+  };
+$("send").onclick = () => deliver(false);
+$("again").onclick = () => deliver(true);
+$("webhook").onchange = showPayload;
+$("theme").onchange = preview;
+$("role").onchange = $("plan").onchange = () =>
+  post({ kind: "session", role: $("role").value, plan: $("plan").value });
+window.addEventListener("message", (event) => {
+  if (
+    event.origin === location.origin &&
+    event.source === $("preview").contentWindow
+  )
+    $("status").textContent =
+      `Page message: ${String(event.data).slice(0, 200)}`;
+});
+await refresh();
+setInterval(refresh, pollMs);
