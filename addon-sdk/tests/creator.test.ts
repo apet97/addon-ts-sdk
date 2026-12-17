@@ -1,4 +1,4 @@
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import {
   mkdir,
   mkdtemp,
@@ -789,10 +789,22 @@ describe("spec project ownership", () => {
     expect((await stat(handler)).mtimeMs).toBe(before.mtimeMs);
     expect(await readFile(generated, "utf8")).toBe(original);
     expect(await readFile(at("CLAUDE.md"), "utf8")).toBe("@AGENTS.md\n");
-    expect(
-      JSON.parse(await readFile(at(".claude/settings.json"), "utf8")).hooks.Stop[0].hooks[0]
-        .command,
-    ).toBe("npm run verify:fast");
+    const { command } = JSON.parse(await readFile(at(".claude/settings.json"), "utf8")).hooks
+      .Stop[0].hooks[0];
+    const stop = async (verify: string) => {
+      const project = await mkdtemp(join(tmpdir(), "stop-hook-"));
+      onTestFinished(() => rm(project, { recursive: true, force: true }));
+      await writeFile(
+        join(project, "package.json"),
+        JSON.stringify({ scripts: { "verify:fast": verify } }),
+      );
+      return spawnSync("sh", ["-c", command], { cwd: project, encoding: "utf8" });
+    };
+    expect(await stop("echo TS2322 in src/index.ts; exit 1")).toMatchObject({
+      status: 2,
+      stderr: expect.stringContaining("TS2322 in src/index.ts"),
+    });
+    expect((await stop("true")).status).toBe(0);
     expect(await readFile(at(".claude/skills/verify-addon/SKILL.md"), "utf8")).toContain(
       "npm run verify",
     );

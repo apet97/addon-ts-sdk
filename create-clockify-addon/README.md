@@ -113,7 +113,7 @@ files, review the files that `npm run doctor` reports as unused, run
 | `npm run regenerate`  | Rebuilds `src/generated/` and `manifest.json` and creates missing handler files. It keeps existing handlers. |
 | `npm run doctor`      | Validates the spec and reports missing or unused handler files.                                              |
 | `npm run spec:check`  | Also reports missing, extra or edited generated files. Both checks are read-only.                            |
-| `npm run verify:fast` | Type-checks the project and checks generated files. The Claude Stop hook runs this command.                  |
+| `npm run verify:fast` | Type-checks the project and checks generated files. The Claude Stop hook runs it until it passes.            |
 | `npm run verify`      | Adds ESLint, Prettier and the signed end-to-end test.                                                        |
 | `npm run dev`         | Reruns the offline test on changes using the local Clockify emulator.                                        |
 

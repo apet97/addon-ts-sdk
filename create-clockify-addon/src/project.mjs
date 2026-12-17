@@ -160,7 +160,16 @@ export function project(plan, options, previous) {
   ];
   const agent = {
     hooks: {
-      Stop: [{ hooks: [{ type: "command", command: "npm run verify:fast" }] }],
+      Stop: [
+        {
+          hooks: [
+            {
+              type: "command",
+              command: "npm run --silent verify:fast 1>&2 || exit 2",
+            },
+          ],
+        },
+      ],
     },
   };
   return {
