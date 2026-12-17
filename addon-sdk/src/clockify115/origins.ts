@@ -1,7 +1,7 @@
 const GLOBAL_API = "https://api.clockify.me";
 const GLOBAL_REPORTS = "https://reports.api.clockify.me";
 const GLOBAL_PTO = "https://pto.api.clockify.me";
-const DEVELOPER = "https://developer.clockify.me";
+export const DEVELOPER = "https://developer.clockify.me";
 const REGIONS = ["euc1", "use2", "euw2", "apse2"] as const;
 
 export interface ServiceOriginOptions {

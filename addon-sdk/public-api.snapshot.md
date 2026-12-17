@@ -8478,6 +8478,7 @@ export {};
 ### clockify115/origins.d.ts
 
 ```ts
+export declare const DEVELOPER = "https://developer.clockify.me";
 declare const REGIONS: readonly ["euc1", "use2", "euw2", "apse2"];
 export interface ServiceOriginOptions {
     readonly developer?: boolean;

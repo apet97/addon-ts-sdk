@@ -120,7 +120,7 @@ Pages return HTML. Spread page(id) from src/generated/pages.js into defineCompon
 
 Run npm install if package.json changed, then npm run verify. Use npm run dev to repeat the signed offline test on changes. No Clockify account is needed. For a new operation, add it to the handler's uses list. Omit scopes to derive the exact list. Use reconcile for entity changes. The once mode treats identical payloads as one business event.
 
-For npm start set PUBLIC_BASE_URL and CLOCKIFY_PARENT_ORIGIN in ${runtime === "node" ? ".env" : ".dev.vars"} or the host environment. Use exact HTTPS origins. ${config[store]} ${store === "memory" ? "" : "Keep ADDON_KEY stable in the host secret store. Use 32 random bytes encoded as base64."}
+For npm start set PUBLIC_BASE_URL and CLOCKIFY_PARENT_ORIGIN in ${runtime === "node" ? ".env" : ".dev.vars"} or the host environment. Use exact HTTPS origins. Add DEVELOPER_MODE=true for the parent origin https://developer.clockify.me. ${config[store]} ${store === "memory" ? "" : "Keep ADDON_KEY stable in the host secret store. Use 32 random bytes encoded as base64."}
 
 Keep credentials and tokens out of logs and browser responses. DELETED runs after the SDK removes the installation. This hook cannot call Clockify.
 `;

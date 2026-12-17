@@ -1,4 +1,5 @@
 import { resolveClockifyPublicOrigin } from "../clockify/clockify-public-origin";
+import { DEVELOPER } from "../clockify115/origins";
 import type { CompiledAddon, RuntimeEnv, Store } from "../define";
 import { AddonDefinitionError } from "../define";
 import { checkTarget } from "../define/definition";
@@ -48,6 +49,13 @@ export function configuration(
     options.parentOrigin ?? variable(env, "CLOCKIFY_PARENT_ORIGIN"),
   );
   const developer = options.developer ?? enabled(env, "DEVELOPER_MODE");
+  const developerParent = options.localEmulatorOrigin ?? DEVELOPER;
+  if (developer !== (parentOrigin === developerParent))
+    throw new AddonDefinitionError(
+      developer
+        ? `Use developer mode only with the parent origin ${developerParent}.`
+        : `Set DEVELOPER_MODE=true for the parent origin ${developerParent}.`,
+    );
   return { publicOrigin, parentOrigin, developer };
 }
 

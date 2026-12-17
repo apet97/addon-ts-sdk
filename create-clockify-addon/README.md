@@ -143,7 +143,9 @@ add-on icon. Serve other `iconPath` values from your host.
 
 Node projects require Node 24.15.0 or newer. For `npm start`, set
 `PUBLIC_BASE_URL` and `CLOCKIFY_PARENT_ORIGIN` to exact HTTPS origins in
-the host environment, `.env` on Node, or `.dev.vars` on Workers. SQL stores
+the host environment, `.env` on Node, or `.dev.vars` on Workers. With the
+parent origin `https://developer.clockify.me`, also set `DEVELOPER_MODE=true`;
+startup refuses the flag with any other parent. SQL stores
 also need a stable `ADDON_KEY` containing 32 random bytes encoded as base64.
 Keep it in a secret store. Offline tests use a fresh key.
 

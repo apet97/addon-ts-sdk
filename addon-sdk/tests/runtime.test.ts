@@ -23,6 +23,7 @@ import { buildInstalledPayload, generateTestKeys, signTestToken } from "../src/t
 
 const root = resolve(__dirname, "..");
 const parentOrigin = "https://app.clockify.me";
+const developerOrigin = "https://developer.clockify.me";
 const origin = "https://demo.example";
 const definition = { key: "demo", name: "Demo" };
 const env = { CLOCKIFY_PARENT_ORIGIN: parentOrigin, PUBLIC_BASE_URL: origin };
@@ -576,6 +577,20 @@ describe("Node runtime", { timeout: 20000 }, () => {
     },
   );
 
+  it.each([
+    [{ CLOCKIFY_PARENT_ORIGIN: developerOrigin }, /DEVELOPER_MODE=true/],
+    [{ DEVELOPER_MODE: "true" }, /only with/],
+  ])("fails startup when developer mode and the parent origin disagree (%j)", async (override, message) => {
+    const vars = { ...local, ...override };
+    const addon = defineAddon({ ...definition, store: "memory" });
+    await expect(serve(addon, { env: vars, listener: false })).rejects.toThrow(message);
+    const runtime = worker(addon);
+    const health = new Request(origin + "/healthz");
+    expect((await runtime.fetch(health, vars)).status).toBe(503);
+    const developer = { ...vars, CLOCKIFY_PARENT_ORIGIN: developerOrigin, DEVELOPER_MODE: "true" };
+    expect((await runtime.fetch(health, developer)).status).toBe(200);
+  });
+
   it("rejects invalid startup configuration and incompatible runtimes", async () => {
     const addon = defineAddon(definition);
     for (const options of [
@@ -723,7 +738,7 @@ describe("Worker runtime", { timeout: 20000 }, () => {
     for (const override of [
       { PUBLIC_BASE_URL: "https://other.example" },
       { CLOCKIFY_PARENT_ORIGIN: "https://euc1.clockify.me" },
-      { DEVELOPER_MODE: "true" },
+      { DEVELOPER_MODE: "true", CLOCKIFY_PARENT_ORIGIN: developerOrigin },
       { DATA: other },
     ])
       expect((await runtime.fetch(health(), { ...vars, ...override })).status).toBe(200);
