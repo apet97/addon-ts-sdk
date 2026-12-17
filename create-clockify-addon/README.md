@@ -135,8 +135,9 @@ named job and returns `{ status: "started", subjectId }` or the refusal.
 Declare the operations on the job. The signed test checks that the job
 starts and, on Node SQL stores, that it succeeds.
 
-The manifest lists `iconPath` values, but the add-on does not serve them. Serve
-the icons from your host at those paths.
+Set `icon` to an SVG file in the project. The add-on serves it at `iconPath`,
+by default `/icon.svg`. Each component without its own `iconPath` uses the
+add-on icon. Serve other `iconPath` values from your host.
 
 ### Choose a runtime and store
 

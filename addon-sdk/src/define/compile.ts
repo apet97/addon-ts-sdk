@@ -17,7 +17,7 @@ import {
   snapshot,
   type Collection,
 } from "./common";
-import { checkTarget, type Definition } from "./definition";
+import { checkTarget, type ComponentAsset, type Definition } from "./definition";
 import { checkDimensions, type Route, type Webhook } from "./handlers";
 import { jobMachines } from "./job-machines";
 import { compilePolicies, type OperationList, type Policy, type Uses } from "./policy";
@@ -47,8 +47,18 @@ const lifecycle: ClockifyLifecycleEvent[] = (
   ["INSTALLED", "DELETED", "STATUS_CHANGED", "SETTINGS_UPDATED"] as const
 ).map((type) => ({ type, path: "/lifecycle/" + slug(type) }));
 
+export const assetTypes: Readonly<Record<ComponentAsset["type"], string>> = {
+  module: "text/javascript; charset=utf-8",
+  style: "text/css; charset=utf-8",
+  svg: "image/svg+xml",
+};
+
 function validAsset(asset?: { type?: unknown; body?: unknown }) {
-  return (asset?.type === "module" || asset?.type === "style") && typeof asset.body === "string";
+  return (
+    typeof asset?.type === "string" &&
+    Object.hasOwn(assetTypes, asset.type) &&
+    typeof asset.body === "string"
+  );
 }
 
 function validHook(hook?: { handler?: unknown }) {
@@ -125,14 +135,14 @@ function routes(def: Definition) {
   for (const [path, asset] of Object.entries(def.assets ?? {})) {
     reserve("GET", path);
     if (!validAsset(asset))
-      throw new AddonDefinitionError(`Supply a module or style with a text body for ${path}.`);
+      throw new AddonDefinitionError(`Supply a module, style or SVG with a text body for ${path}.`);
   }
 
   for (const [id, spec] of entries(def.components)) {
     const {
       type,
       options,
-      iconPath,
+      iconPath = def.iconPath,
       width,
       height,
       label = def.name,

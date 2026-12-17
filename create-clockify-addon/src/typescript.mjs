@@ -153,18 +153,20 @@ for (const [label, path] of pages[location.pathname] ?? []) {
 }
 `;
 
-function pagesSource({ actions, slots, spec }) {
+function pagesSource({ actions, icon, slots, spec }) {
   const titles = Object.fromEntries(
     slots
       .filter(({ type }) => type === "Component")
       .map(({ id, descriptor }) => [id, descriptor.label ?? spec.name]),
   );
   return `import type {ComponentAsset} from "${define}";
-    export const assets: Readonly<Record<string, ComponentAsset>> = ${
-      actions
-        ? `{${quote(actionsScript)}: {type:"module", body:${quote(browserScript(actions))}}}`
-        : "{}"
-    };
+    export const assets: Readonly<Record<string, ComponentAsset>> = {${[
+      actions &&
+        `${quote(actionsScript)}: {type:"module", body:${quote(browserScript(actions))}}`,
+      icon && `${quote(icon.path)}: {type:"svg", body:${quote(icon.body)}}`,
+    ]
+      .filter(Boolean)
+      .join(",")}};
     const titles = ${literal(titles)} as const;
     /** Default document options for a page. The script adds one button for each declared page action. */
     export function page(id: keyof typeof titles) {

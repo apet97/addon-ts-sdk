@@ -67,18 +67,19 @@ type Job<U extends Uses, S, Id extends string = string> =
   JobDefinition<U, S, Id> | Preset<unknown, readonly U[], Id>;
 
 export interface ComponentAsset {
-  readonly type: "module" | "style";
+  readonly type: "module" | "style" | "svg";
   readonly body: string;
 }
 
 interface Metadata extends PolicyInput {
-  /** Public static modules and styles keyed by same-origin path. */
+  /** Public static modules, styles and SVG images keyed by same-origin path. */
   readonly assets?: Readonly<Record<string, ComponentAsset>>;
   readonly key: string;
   readonly name: string;
   readonly schemaVersion?: ClockifySchemaVersion;
   readonly minimalSubscriptionPlan?: ClockifyMinimalSubscriptionPlan;
   readonly description?: string;
+  /** Path of the add-on icon. A component without its own icon uses it. Serve an SVG icon from assets. */
   readonly iconPath?: string;
   readonly baseUrl?: string;
   readonly store?: Store;

@@ -9741,7 +9741,7 @@ export {};
 import type { AddonScopeOperation } from "@apet97/clockify115-sdk/addon-scopes";
 import type { WebhookEventName } from "@apet97/clockify115-sdk/webhook-events";
 import type { ClockifySettings, ClockifyWebhook } from "../clockify/generated/v1_6.js";
-import { type Definition } from "./definition.js";
+import { type ComponentAsset, type Definition } from "./definition.js";
 import { type Route, type Webhook } from "./handlers.js";
 import { type Policy, type Uses } from "./policy.js";
 import { type Values } from "./settings.js";
@@ -9761,6 +9761,7 @@ export interface BrowserRoute {
 export interface Subscription extends ClockifyWebhook {
     readonly spec: Webhook<WebhookEventName, Uses, Values>;
 }
+export declare const assetTypes: Readonly<Record<ComponentAsset["type"], string>>;
 export declare function buildPlan(def: Definition, options: CompileOptions): {
     manifest: import("../index.js").ClockifyManifest<import("../index.js").ClockifyManifestSchemaVersion>;
     policy: Policy;
@@ -9891,17 +9892,18 @@ type Settings<U extends Uses> = ManagedSettings | HostedSettings<U, Values>;
 type Routes<U extends Uses, S> = Collection<Route<U, S>>;
 type Job<U extends Uses, S, Id extends string = string> = JobDefinition<U, S, Id> | Preset<unknown, readonly U[], Id>;
 export interface ComponentAsset {
-    readonly type: "module" | "style";
+    readonly type: "module" | "style" | "svg";
     readonly body: string;
 }
 interface Metadata extends PolicyInput {
-    /** Public static modules and styles keyed by same-origin path. */
+    /** Public static modules, styles and SVG images keyed by same-origin path. */
     readonly assets?: Readonly<Record<string, ComponentAsset>>;
     readonly key: string;
     readonly name: string;
     readonly schemaVersion?: ClockifySchemaVersion;
     readonly minimalSubscriptionPlan?: ClockifyMinimalSubscriptionPlan;
     readonly description?: string;
+    /** Path of the add-on icon. A component without its own icon uses it. Serve an SVG icon from assets. */
     readonly iconPath?: string;
     readonly baseUrl?: string;
     readonly store?: Store;

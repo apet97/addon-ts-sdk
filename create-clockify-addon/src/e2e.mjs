@@ -138,10 +138,10 @@ export function e2e({ runtime, store }) {
         assert.ok(page.headers.get("content-type")?.startsWith("text/html"),path);
         assert.equal((await clock.sendComponent(path,{role:"member"})).status,accessLevel==="ADMINS" ? 403 : 200,path);
       }
-      for (const [path,{type}] of Object.entries(assets)) {
+      for (const [path,{body}] of Object.entries(assets)) {
         const asset = await get(path);
         assert.equal(asset.status,200,path);
-        assert.match(asset.headers.get("content-type") ?? "",type==="module" ? /javascript/ : /css/,path);
+        assert.equal(await asset.text(),body,path);
       }
       for (const {path,method,admin,start} of routes) {
         const response = await clock.sendFromComponent(path,{method});

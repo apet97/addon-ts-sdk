@@ -1033,6 +1033,35 @@ describe("spec project ownership", () => {
     });
   });
 
+  it("serves the spec icon and uses it for each component without its own", async () => {
+    const { directory, at } = await fixture();
+    const svg = '<svg xmlns="http://www.w3.org/2000/svg"/>';
+    await generateFromSpec({ directory, spec: project });
+    await writeFile(at("icon.svg"), svg);
+    await writeFile(at("plain.svg"), "plain text");
+    await generateFromSpec({ directory, spec: { ...project, icon: "icon.svg" } });
+    const manifest = JSON.parse(await readFile(at("manifest.json"), "utf8")) as {
+      iconPath: string;
+      components: { iconPath: string }[];
+    };
+    expect([manifest.iconPath, ...manifest.components.map((row) => row.iconPath)]).toEqual([
+      "/icon.svg",
+      "/icon.svg",
+    ]);
+    const pages = (await import(at("src/generated/pages.ts"))) as {
+      assets: Record<string, { type: string; body: string }>;
+    };
+    expect(pages.assets["/icon.svg"]).toEqual({ type: "svg", body: svg });
+    for (const [icon, reason] of [
+      ["../icon.svg", "Keep the icon file inside the project."],
+      ["missing.svg", "Add missing.svg to the project."],
+      ["plain.svg", "Use an SVG image in plain.svg."],
+    ])
+      expect(() => compileSpec({ ...project, icon }, { directory })).toThrow(
+        expect.objectContaining({ code: "E_SPEC_SCHEMA", item: "icon", reason }),
+      );
+  });
+
   it("generates a page script that adds one button per page action and posts with the page token", async () => {
     const { directory, at } = await fixture();
     await generateFromSpec({ directory, spec: project });

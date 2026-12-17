@@ -5,6 +5,7 @@ import {
   isClockifyAdminRole,
 } from "../clockify/clockify-request-wire";
 import type { AddonRequest } from "../shared/request";
+import { assetTypes } from "./compile";
 import type { Services } from "./context";
 import { response } from "./responses";
 import type { Router } from "./lifecycle";
@@ -43,10 +44,12 @@ export function registerPages(router: Router, services: Services) {
       status: 200,
       body,
       headers: {
-        "content-type":
-          type === "module" ? "text/javascript; charset=utf-8" : "text/css; charset=utf-8",
+        "content-type": assetTypes[type],
         "x-content-type-options": "nosniff",
         "cache-control": "no-store",
+        ...(type === "svg" && {
+          "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; sandbox",
+        }),
       },
     }));
   }

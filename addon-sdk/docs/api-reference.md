@@ -216,9 +216,11 @@ const stylePath = "/assets/panel.css";
 export const addon = defineAddon({
   key: "viewer-panel",
   name: "Viewer panel",
+  iconPath: "/icon.svg",
   assets: {
     [scriptPath]: { type: "module", body: readFileSync("public/panel.js", "utf8") },
     [stylePath]: { type: "style", body: "main { padding: 1rem }" },
+    "/icon.svg": { type: "svg", body: readFileSync("public/icon.svg", "utf8") },
   },
   components: {
     panel: component.sidebar({
@@ -229,6 +231,9 @@ export const addon = defineAddon({
   actions: { confirm },
 });
 ```
+
+An `svg` asset serves an image. Each component without its own `iconPath` uses the add-on
+`iconPath`, so one icon shows in the integrations list and on the sidebar.
 
 Use type-only imports from the server in `client.ts`. The browser supplies the origin headers.
 The GET view accepts the exact public origin. If `Origin` is absent, it requires

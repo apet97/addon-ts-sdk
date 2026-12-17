@@ -128,7 +128,25 @@ async function emulate(
 }
 
 describe("declarations", () => {
-  it("compiles each component type, including a default widget label, from one immutable definition", async () => {
+  it("serves an SVG icon that each component without its own icon uses", async () => {
+    const svg = '<svg xmlns="http://www.w3.org/2000/svg"/>';
+    const addon = defineAddon({
+      ...base,
+      iconPath: "/icon.svg",
+      assets: { "/icon.svg": { type: "svg", body: svg } },
+      components: { audit: component.sidebar({ handler }) },
+    });
+    const { manifest } = await addon.compile();
+    expect(manifest.components?.map((row) => row.iconPath)).toEqual(["/icon.svg"]);
+    const app = await addon.instantiate({ parentOrigin });
+    const icon = await app.fetchHandler(new Request(base.baseUrl + "/icon.svg"));
+    expect(icon.headers.get("content-type")).toBe("image/svg+xml");
+    expect(icon.headers.get("x-content-type-options")).toBe("nosniff");
+    expect(icon.headers.get("content-security-policy")).toContain("sandbox");
+    expect(await icon.text()).toBe(svg);
+  });
+
+  it("compiles each component type, including a default widget label and icon, from one immutable definition", async () => {
     const options = { layout: { columns: 2 } };
     const components = {
       audit: component.sidebar({
@@ -194,7 +212,12 @@ describe("declarations", () => {
       accessLevel: "EVERYONE",
       width: 40,
       height: 30,
+      iconPath: "/logo",
     });
+    expect(manifest.components?.map((row) => row.iconPath)).toEqual([
+      "/icon",
+      ...Array<string>(10).fill("/logo"),
+    ]);
     expect(Object.isFrozen(manifest.components)).toBe(true);
     const app = await addon.instantiate({ parentOrigin });
     expect(app.getRegisteredRequests()).toHaveLength(17);
@@ -1302,6 +1325,7 @@ describe("verified browser and application routes", () => {
   it("validates asset types, reserved paths, and parsers before binding", async () => {
     for (const assets of [
       { "/a": { type: "img", body: "x" } },
+      { "/a": { type: "constructor", body: "x" } },
       { "/a": { type: "module", body: 0 } },
       { "/manifest": { type: "style", body: "css" } },
     ])

@@ -1,11 +1,12 @@
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
-import { resolve } from "node:path";
+import { resolve, sep } from "node:path";
 import { refuse, validateSpec } from "./schema.mjs";
 
 const sdk = "@apet97/clockify-addon-sdk";
 const client = "@apet97/clockify115-sdk";
 export const actionsScript = "/assets/actions.js";
+const iconAsset = "/icon.svg";
 export const targets = {
   node: ["memory", "sqlite", "postgres"],
   worker: ["memory", "d1"],
@@ -323,6 +324,22 @@ function declarations(spec, directory) {
   return { bindings, slots };
 }
 
+function readIcon(directory, file) {
+  const root = resolve(directory);
+  const path = resolve(root, file);
+  if (!path.startsWith(root + sep))
+    refuse("E_SPEC_SCHEMA", "icon", "Keep the icon file inside the project.");
+  let body;
+  try {
+    body = readFileSync(path, "utf8");
+  } catch {
+    refuse("E_SPEC_SCHEMA", "icon", `Add ${file} to the project.`);
+  }
+  if (!/<svg[\s>]/.test(body))
+    refuse("E_SPEC_SCHEMA", "icon", `Use an SVG image in ${file}.`);
+  return body;
+}
+
 export function compileSpec(input, { directory = ".", operations } = {}) {
   let spec;
   try {
@@ -338,11 +355,15 @@ export function compileSpec(input, { directory = ".", operations } = {}) {
     name,
     schemaVersion,
     minimalSubscriptionPlan,
-    iconPath,
     description,
     acceptUnverifiedOperations,
     migrations,
   } = spec;
+  const iconPath = spec.iconPath ?? (spec.icon && iconAsset);
+  const icon = spec.icon && {
+    path: iconPath,
+    body: readIcon(directory, spec.icon),
+  };
   if (!targets[runtime].includes(store))
     refuse(
       "E_STORE_RUNTIME",
@@ -409,9 +430,10 @@ export function compileSpec(input, { directory = ".", operations } = {}) {
   const paged =
     Object.keys(spec.components ?? {}).length > 0 ||
     spec.settings?.kind === "hosted";
-  const assets = paged
-    ? { [actionsScript]: { type: "module", body: "export {};" } }
-    : undefined;
+  const assets = {
+    ...(paged && { [actionsScript]: { type: "module", body: "export {};" } }),
+    ...(icon && { [icon.path]: { type: "svg", body: icon.body } }),
+  };
   let plan;
   try {
     plan = defineAddon({
@@ -452,5 +474,6 @@ export function compileSpec(input, { directory = ".", operations } = {}) {
     slots,
     deliveries,
     ...(paged && { actions }),
+    ...(icon && { icon }),
   };
 }
