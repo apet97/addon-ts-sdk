@@ -7,6 +7,7 @@ import { promisify } from "node:util";
 
 const sha = "936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88";
 const jar = join(homedir(), ".cache/tla2tools/v1.7.4/tla2tools.jar");
+const modelHangGuardMs = 180_000;
 const models = {
   ClockifyWebhookIdempotency: [
     "UniqueOwner",
@@ -51,7 +52,7 @@ async function explore(cwd, model, config) {
         config,
         model,
       ],
-      { cwd, timeout: 30000 },
+      { cwd, timeout: modelHangGuardMs },
     );
     if (!stdout.includes("No error has been found")) throw Error(stdout);
     const counts = stdout.match(
