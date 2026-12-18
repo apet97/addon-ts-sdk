@@ -10245,7 +10245,6 @@ export declare class AddonInstance extends ClockifyAddon<AddonPlan["manifest"]> 
     private readonly adapter;
     private readonly scheduler;
     private readonly linksFor;
-    private readonly secure;
     constructor(runtime: Services, jobs: JobService);
     /** Send HSTS for one year, the Marketplace minimum, on every response when the public origin uses HTTPS. */
     handle(request: AddonRequest): Promise<AddonResponse>;

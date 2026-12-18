@@ -6,6 +6,7 @@ import { reportAdapterError } from "./report";
 import { requestId, requestIdIssuer } from "../shared/request-id";
 import { AddonRequest } from "../shared/request";
 import { AddonResponse, encodeAddonResponseBody } from "../shared/response";
+import { withResponseHeaders } from "../shared/response-headers";
 import {
   BodyLimitOptions,
   InvalidContentLengthError,
@@ -104,6 +105,11 @@ export function writeNodeResponse(res: ServerResponse, addonResponse: AddonRespo
   else res.end(encoded.body);
 }
 
+function setAddonHeaders(res: ServerResponse, addon: object): void {
+  const { headers } = withResponseHeaders(addon, { status: res.statusCode });
+  for (const [key, value] of Object.entries(headers ?? {})) res.setHeader(key, value);
+}
+
 export function createNodeHttpAddonServer(
   addon: Addon<unknown>,
   options: BodyLimitOptions & { readonly onError?: AddonErrorReporter } = {},
@@ -127,11 +133,13 @@ export function createNodeHttpAddonServer(
       ) {
         res.statusCode = tooLarge ? 413 : 400;
         res.setHeader("connection", "close");
+        setAddonHeaders(res, addon);
         res.end(tooLarge ? "Payload Too Large" : "Bad Request", () => req.destroy());
         return;
       }
       reportAdapterError(options.onError, e, "node-http-adapter");
       res.statusCode = 500;
+      setAddonHeaders(res, addon);
       res.end("Internal Server Error");
     }
   });

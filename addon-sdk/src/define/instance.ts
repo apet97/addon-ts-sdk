@@ -4,6 +4,7 @@ import { createClockifyRequestIdMiddleware } from "../clockify/clockify-observab
 import { reportAddonError } from "../shared/addon";
 import type { AddonRequest } from "../shared/request";
 import type { AddonResponse } from "../shared/response";
+import { addResponseHeaders, withResponseHeaders } from "../shared/response-headers";
 import { sql } from "../stores/sql";
 import { registerPages } from "./browser";
 import { registerLinks, type AddonLinks } from "./links";
@@ -36,7 +37,6 @@ export class AddonInstance extends ClockifyAddon<AddonPlan["manifest"]> {
   private readonly adapter: Parameters<typeof handleFetchRequest>[2];
   private readonly scheduler: (now?: number, waitUntil?: WaitUntil) => Promise<ScheduleOutcome[]>;
   private readonly linksFor: (workspaceId: string, addonId: string) => AddonLinks;
-  private readonly secure: boolean;
 
   constructor(runtime: Services, jobs: JobService) {
     const { plan, stores, onError, env } = runtime;
@@ -44,7 +44,14 @@ export class AddonInstance extends ClockifyAddon<AddonPlan["manifest"]> {
     this.stores = stores;
     this.jobs = jobs;
     this.adapter = { maxBodyBytes: env.maxBodyBytes, onError };
-    this.secure = plan.manifest.baseUrl.startsWith("https:");
+    if (plan.manifest.baseUrl.startsWith("https:"))
+      addResponseHeaders(this, (response) => ({
+        ...response,
+        headers: {
+          ...response.headers,
+          "strict-transport-security": `max-age=${HSTS_MAX_AGE_SECONDS}`,
+        },
+      }));
     this.schedules = plan.machines.flatMap(({ name, spec }) =>
       spec.every ? [{ job: name, every: spec.every }] : [],
     );
@@ -83,15 +90,7 @@ export class AddonInstance extends ClockifyAddon<AddonPlan["manifest"]> {
 
   /** Send HSTS for one year, the Marketplace minimum, on every response when the public origin uses HTTPS. */
   override async handle(request: AddonRequest): Promise<AddonResponse> {
-    const response = await super.handle(request);
-    if (!this.secure) return response;
-    return {
-      ...response,
-      headers: {
-        ...response.headers,
-        "strict-transport-security": `max-age=${HSTS_MAX_AGE_SECONDS}`,
-      },
-    };
+    return withResponseHeaders(this, await super.handle(request));
   }
 
   /** Attach the continuation to this request only. A cached Worker can handle concurrent requests. */

@@ -1,4 +1,5 @@
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { connect } from "node:net";
 import { resolve } from "node:path";
 import { runMixedConsumer } from "../scripts/verify-package-consumer.mjs";
 import { build } from "esbuild";
@@ -85,6 +86,58 @@ describe("Node runtime", { timeout: 20000 }, () => {
       await app.close();
     }
   });
+
+  it.each([
+    [{ PUBLIC_BASE_URL: origin }, "max-age=31536000"],
+    [{ ALLOW_LOCAL_REQUEST_ORIGIN: "true" }, null],
+  ])(
+    "sends HSTS with %j as %s on the 413, 400 and 500 that the Node adapter makes itself",
+    async (bindings, hsts) => {
+      const onError = vi.fn();
+      const app = await serve(defineAddon({ ...definition, store: "memory" }), {
+        port: 0,
+        env: { CLOCKIFY_PARENT_ORIGIN: parentOrigin, ...bindings },
+        maxBodyBytes: 4,
+        onError,
+      });
+      onTestFinished(() => app.close());
+      const raw = (request: string) =>
+        new Promise<[number, string | null]>((resolve, reject) => {
+          const socket = connect(app.port, "127.0.0.1", () => socket.end(request));
+          let text = "";
+          socket.setEncoding("utf8");
+          socket.on("data", (chunk) => (text += chunk));
+          socket.once("error", reject);
+          socket.once("end", () =>
+            resolve([
+              Number(text.split(" ", 2)[1]),
+              /\r\nstrict-transport-security: ([^\r]*)\r\n/i.exec(text)?.[1] ?? null,
+            ]),
+          );
+        });
+      const replies: [number, string | null][] = [];
+      const oversized = await fetch(app.url + "/manifest", { method: "POST", body: "12345" });
+      replies.push([oversized.status, oversized.headers.get("strict-transport-security")]);
+      await oversized.text();
+      replies.push(
+        await raw(
+          "POST /manifest HTTP/1.1\r\nHost: localhost\r\nContent-Length: 007\r\nConnection: close\r\n\r\n1234567",
+        ),
+        await raw("GET //manifest HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n"),
+      );
+      vi.spyOn(app.addon, "handle").mockResolvedValueOnce({ body: new Map() });
+      const failed = await fetch(app.url + "/manifest");
+      replies.push([failed.status, failed.headers.get("strict-transport-security")]);
+      await failed.text();
+      expect(replies).toEqual([
+        [413, hsts],
+        [400, hsts],
+        [400, hsts],
+        [500, hsts],
+      ]);
+      expect(onError.mock.calls.map(([, { source }]) => source)).toEqual(["node-http-adapter"]);
+    },
+  );
 
   it("uses the same signed routes on a real ephemeral listener and drains interrupted work", async () => {
     const onError = vi.fn();

@@ -6,6 +6,7 @@ import {
   type WebhookEventOf,
 } from "@apet97/clockify115-sdk/webhook-events";
 import { emulateAddon } from "@apet97/clockify115-testkit/addon";
+import { createExpressAddonHandler } from "../src/adapters/express";
 import { createClockifyAesGcmTokenCodec } from "../src/clockify/clockify-installation-store";
 import { ClockifySignatureParser } from "../src/clockify/clockify-signature-parser";
 import { BridgeGuardError } from "../src/clockify115";
@@ -319,6 +320,73 @@ describe("declarations", () => {
     await secure.shutdown();
     await local.shutdown();
   });
+
+  it.each([
+    [base.baseUrl, "max-age=31536000"],
+    ["http://127.0.0.1:8080", null],
+  ])(
+    "sends HSTS from %s as %s on the 413, 400 and 500 that the Fetch adapter makes itself",
+    async (publicOrigin, hsts) => {
+      const onError = vi.fn();
+      const app = await defineAddon(base).instantiate({
+        parentOrigin,
+        publicOrigin,
+        maxBodyBytes: 4,
+        onError,
+      });
+      onTestFinished(() => app.shutdown());
+      const send = (path: string, init?: RequestInit) =>
+        app.fetchHandler(new Request(publicOrigin + path, init));
+      const replies = [
+        await send("/manifest", { method: "POST", body: "12345" }),
+        await send("/manifest", {
+          method: "POST",
+          headers: { "content-length": "invalid" },
+          body: "{}",
+        }),
+        await send("//manifest"),
+      ];
+      vi.spyOn(app, "handle").mockResolvedValueOnce({ body: new Map() });
+      replies.push(await send("/manifest"));
+      expect(replies.map(({ status }) => status)).toEqual([413, 400, 400, 500]);
+      expect(replies.map(({ headers }) => headers.get("strict-transport-security"))).toEqual([
+        hsts,
+        hsts,
+        hsts,
+        hsts,
+      ]);
+      expect(onError.mock.calls.map(([, { source }]) => source)).toEqual(["fetch-adapter"]);
+    },
+  );
+
+  it.each([
+    [base.baseUrl, "max-age=31536000"],
+    ["http://127.0.0.1:8080", undefined],
+  ])(
+    "sends HSTS from %s as %s on the 400 and 500 that the Express adapter makes itself",
+    async (publicOrigin, hsts) => {
+      const app = await defineAddon(base).instantiate({ parentOrigin, publicOrigin });
+      onTestFinished(() => app.shutdown());
+      const send = async (url: string) => {
+        const res = {
+          status: vi.fn().mockReturnThis(),
+          set: vi.fn().mockReturnThis(),
+          json: vi.fn(),
+          send: vi.fn().mockReturnThis(),
+          end: vi.fn(),
+        };
+        await createExpressAddonHandler(app)({ method: "GET", url, headers: {} }, res);
+        const headers = Object.assign({}, ...res.set.mock.calls.map(([values]) => values));
+        return [res.status.mock.calls[0][0], headers["strict-transport-security"]];
+      };
+      const invalid = await send("//manifest");
+      vi.spyOn(app, "handle").mockRejectedValueOnce(new Error("handle failed"));
+      expect([invalid, await send("/manifest")]).toEqual([
+        [400, hsts],
+        [500, hsts],
+      ]);
+    },
+  );
 
   it("requires a parent for all signed lifecycle routes before any migration", async () => {
     const db = sqlite();

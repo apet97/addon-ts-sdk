@@ -136,6 +136,10 @@ All notable changes to this SDK are recorded here.
 - When `--spec` or `generateFromSpec` refuses a directory that holds files the generator does not
   own, the `E_SPEC_TARGET` message names the first five of them, relative to the directory, and
   counts the rest. Before, it named only the directory.
+- The 413, 400 and 500 that the Fetch, Node and Express adapters answer themselves, for a body over
+  `maxBodyBytes`, a malformed length or request target, or an error in `handle()` or in sending its
+  response, carry `strict-transport-security` from an HTTPS origin, like every other answer. Before,
+  they had no HSTS header.
 
 ## 1.4.0 - 2026-11-30
 

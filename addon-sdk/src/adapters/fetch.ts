@@ -5,6 +5,7 @@ import { reportAdapterError } from "./report";
 import { requestId, requestIdIssuer } from "../shared/request-id";
 import { AddonRequest } from "../shared/request";
 import { AddonResponse, encodeAddonResponseBody } from "../shared/response";
+import { withResponseHeaders } from "../shared/response-headers";
 import {
   BodyLimitOptions,
   PayloadTooLargeError,
@@ -46,6 +47,20 @@ async function readFetchBody(
   return body;
 }
 
+function toFetchResponse(response: AddonResponse, method: string): Response {
+  const headers = new Headers();
+  for (const [key, value] of Object.entries(response.headers ?? {})) {
+    if (typeof value === "string") headers.set(key, value);
+    else for (const item of value) headers.append(key, item);
+  }
+  const encoded = encodeAddonResponseBody(response, method);
+  if (encoded.json && !headers.has("content-type")) headers.set("content-type", "application/json");
+  return new Response(encoded.body as BodyInit | null, {
+    status: response.status || 200,
+    headers,
+  });
+}
+
 export async function handleFetchRequest(
   addon: Addon<unknown>,
   request: Request,
@@ -54,10 +69,14 @@ export async function handleFetchRequest(
   const maxBodyBytes = resolveMaxBodyBytes(options);
   const id = requestIdIssuer(addon)?.(request.headers.get("request-id"));
   const failure = (status: number, message: string) =>
-    new Response(request.method === "HEAD" ? null : message, {
-      status,
-      headers: id ? { "Request-Id": id } : undefined,
-    });
+    toFetchResponse(
+      withResponseHeaders(addon, {
+        status,
+        headers: id ? { "Request-Id": id } : undefined,
+        body: message,
+      }),
+      request.method,
+    );
 
   try {
     const rawTarget = /^[a-z][a-z\d+.-]*:\/\/[^/?#\\]+([\s\S]*)$/i.exec(request.url)?.[1];
@@ -102,23 +121,7 @@ export async function handleFetchRequest(
     };
 
     if (id) Object.assign(addonRequest, { [requestId]: id });
-    const response: AddonResponse = await addon.handle(addonRequest);
-
-    const responseHeaders = new Headers();
-    if (response.headers) {
-      for (const [key, value] of Object.entries(response.headers)) {
-        if (typeof value === "string") responseHeaders.set(key, value);
-        else for (const item of value) responseHeaders.append(key, item);
-      }
-    }
-
-    const encoded = encodeAddonResponseBody(response, request.method);
-    if (encoded.json && !responseHeaders.has("content-type"))
-      responseHeaders.set("content-type", "application/json");
-    return new Response(encoded.body as BodyInit | null, {
-      status: response.status || 200,
-      headers: responseHeaders,
-    });
+    return toFetchResponse(await addon.handle(addonRequest), request.method);
   } catch (e) {
     if (e instanceof InvalidRequestTargetError) return failure(400, "Bad Request");
     reportAdapterError(options.onError, e, "fetch-adapter");

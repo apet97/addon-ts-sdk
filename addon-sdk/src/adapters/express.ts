@@ -3,6 +3,7 @@ import { Addon, AddonErrorReporter } from "../shared/addon";
 import { reportAdapterError } from "./report";
 import { AddonRequest } from "../shared/request";
 import { AddonResponse, encodeAddonResponseBody } from "../shared/response";
+import { withResponseHeaders } from "../shared/response-headers";
 import { InvalidRequestTargetError, parseHttpRequestTarget } from "./request-target";
 
 export interface ExpressLikeRequest {
@@ -39,6 +40,12 @@ function queryParamsFromExpressRequest(req: ExpressLikeRequest, requestUrl: URL)
   }
 
   return requestUrl.searchParams;
+}
+
+function answer(res: ExpressLikeResponse, addon: object, status: number, body: string): void {
+  const { headers } = withResponseHeaders(addon, { status, body });
+  if (headers) res.set(headers);
+  res.status(status).send(body);
 }
 
 export function createExpressAddonHandler(
@@ -81,7 +88,7 @@ export function createExpressAddonHandler(
       else res.send(Buffer.from(encoded.body));
     } catch (e) {
       if (e instanceof InvalidRequestTargetError) {
-        res.status(400).send("Bad Request");
+        answer(res, addon, 400, "Bad Request");
         return;
       }
 
@@ -89,7 +96,7 @@ export function createExpressAddonHandler(
       if (next) {
         next(e);
       } else {
-        res.status(500).send("Internal Server Error");
+        answer(res, addon, 500, "Internal Server Error");
       }
     }
   };

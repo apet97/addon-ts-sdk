@@ -9,6 +9,7 @@ import { DEFAULT_JOB_SHUTDOWN_WAIT_MS } from "../jobs/options";
 import { SCHEDULE_TICK_MS } from "../define/schedules";
 import { Addon, reportAddonError } from "../shared/addon";
 import type { AddonRequest } from "../shared/request";
+import { addResponseHeaders, withResponseHeaders } from "../shared/response-headers";
 import { createPostgresDatabase, type PgPoolLike } from "../stores/postgres";
 import type { SqlDatabase } from "../stores/sql";
 import {
@@ -97,6 +98,9 @@ export async function serve(
       return instance ? instance.handle(request) : { status: 503 };
     }
   })(null);
+  addResponseHeaders(router, (response) =>
+    instance ? withResponseHeaders(instance, response) : response,
+  );
   router.use(createClockifyRequestIdMiddleware({ trustIncoming: options.trustIncomingRequestId }));
   const server = createNodeHttpAddonServer(router, { maxBodyBytes: options.maxBodyBytes, onError });
   let owned: SqlDatabase | undefined;
