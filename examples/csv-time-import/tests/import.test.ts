@@ -13,6 +13,7 @@ import {
   lab,
   LEASE_MS,
   outcomes,
+  pause,
   previewed,
   stores,
   validRows,
@@ -262,24 +263,47 @@ for (const store of stores) {
     await assertRemoved(run);
   });
 
-  test(`${store}: uninstall between row claims removes the installation`, async () => {
-    await using run = await lab({ store });
-    const rows = 5 * PAGE_SIZE;
+  test(`${store}: uninstall between two pages of row claims stops the import there`, async () => {
+    const between = pause(
+      "SELECT status FROM csv_imports WHERE workspace_id",
+      2,
+    );
+    await using run = await lab({ store, pause: between });
+    const writes = () =>
+      run.clock.requests.filter(
+        ({ action }) => action === "timeEntries.createForUser",
+      ).length;
+    const rows = 2 * PAGE_SIZE;
     const preview = await previewed(run, csv(validRows(rows)));
     assert.equal((await run.action("/actions/start")).status, "started");
-    let created = 0;
-    for (let poll = 0; poll < QUIET_POLLS && created === 0; poll++) {
-      await delay(1);
-      created = count(
-        (await outcomes(run.db, preview.importId)).values(),
-        "created",
-      );
-    }
-    assert.ok(created > 0 && created < rows, `${created} rows created`);
+    await between.held;
+    assert.equal(
+      count((await outcomes(run.db, preview.importId)).values(), "created"),
+      PAGE_SIZE,
+    );
+    assert.equal(
+      (
+        await run.db.run(
+          sql("SELECT row_key FROM clockify_job_rows WHERE workspace_id = ?", [
+            run.clock.workspaceId,
+          ]),
+        )
+      ).length,
+      PAGE_SIZE,
+    );
+    assert.equal(writes(), PAGE_SIZE);
     const deleted = await run.clock.sendLifecycle("DELETED");
     assert.ok(deleted.ok, `${deleted.status} ${await deleted.text()}`);
+    between.release();
     await quiet();
     await run.server.close();
+    assert.equal(writes(), PAGE_SIZE, "No write after the uninstall.");
+    for (let row = 1; row <= rows; row++)
+      assert.equal(
+        entriesNamed(run.clock, `Row ${row}`).length,
+        row <= PAGE_SIZE ? 1 : 0,
+        `Row ${row}`,
+      );
     await assertRemoved(run);
   });
 

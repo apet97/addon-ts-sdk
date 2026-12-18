@@ -188,6 +188,7 @@ export interface LabOptions {
   readonly store: Store;
   readonly emulator?: Omit<EmulateAddonOptions, "manifest" | "handler">;
   readonly transport?: Transport;
+  readonly pause?: Pause;
 }
 
 /** Run the add-on in this process against the emulator. The add-on reads the emulator's clock. */
@@ -223,7 +224,7 @@ export async function lab(options: LabOptions): Promise<Lab> {
       parentOrigin: PARENT_ORIGIN,
       publicKey: clock.publicKeyPem,
       fetch: transport ? transport(clock) : clock.fetch,
-      db: open(),
+      db: options.pause ? options.pause.wrap(open()) : open(),
       codec: tokenCodec(key),
       schedule: "manual",
       now: () => clock.now(),
@@ -312,6 +313,41 @@ export async function previewed(run: Lab, text: string): Promise<Preview> {
   const reply = body as Preview;
   assert.equal(reply.status, "previewed", JSON.stringify(body));
   return reply;
+}
+
+/** A store that holds one statement of the add-on until the test releases it. */
+export interface Pause {
+  /** Resolves when the held statement arrives. */
+  readonly held: Promise<void>;
+  release(): void;
+  wrap(db: SqlDatabase): SqlDatabase;
+}
+
+/** Hold the statement with this ordinal among the statements that start with `text`, counting from 1. */
+export function pause(text: string, ordinal: number): Pause {
+  let arrive = () => undefined as void;
+  let release = () => undefined as void;
+  const held = new Promise<void>((resolve) => (arrive = resolve));
+  const released = new Promise<void>((resolve) => (release = resolve));
+  let seen = 0;
+  return {
+    held,
+    release: () => release(),
+    wrap: (db) => ({
+      dialect: db.dialect,
+      atomic: (statements) => db.atomic(statements),
+      run: async (statement) => {
+        if (statement.sql.startsWith(text) && ++seen === ordinal) {
+          arrive();
+          await released;
+        }
+        return db.run(statement);
+      },
+      ...(db.withMigrationLock && {
+        withMigrationLock: db.withMigrationLock.bind(db),
+      }),
+    }),
+  };
 }
 
 /** A transport that holds one time entry write until the test releases it. */
