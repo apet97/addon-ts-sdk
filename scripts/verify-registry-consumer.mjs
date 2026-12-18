@@ -522,9 +522,11 @@ async function startProject(project, servers, served) {
   );
 }
 
-async function runQuickStart(name, steps, temp, packages, report) {
+export async function runQuickStart(name, steps, temp, packages, report) {
   console.log(`\nQuick start: ${name}`);
   const root = mkdtempSync(join(temp, "flow-"));
+  // A bare npm install would otherwise use the nearest enclosing project.
+  writeJson(join(root, "package.json"), { private: true });
   let cwd = root;
   const servers = [];
   const started = new Set();

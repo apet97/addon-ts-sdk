@@ -1,4 +1,5 @@
-import { readFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
@@ -7,6 +8,7 @@ import {
   quickStartFlows,
   releaseLine,
   releaseLineReport,
+  runQuickStart,
 } from "../../scripts/verify-registry-consumer.mjs";
 
 const repoRoot = resolve(import.meta.dirname, "../..");
@@ -31,6 +33,34 @@ ${candidate}
 const breaking = "### Breaking changes\n\n- `description` can be null.\n- `start` is required.";
 
 describe("packed quick starts", () => {
+  it("keeps a README install out of an enclosing npm project", async () => {
+    const parent = mkdtempSync(resolve(tmpdir(), "quick-start-parent-"));
+    try {
+      const manifest = { name: "quick-start-fixture", version: "1.0.0" };
+      const before = JSON.stringify({ private: true, name: "parent" });
+      writeFileSync(resolve(parent, "package.json"), before);
+      mkdirSync(resolve(parent, "fixture"));
+      writeFileSync(resolve(parent, "fixture/package.json"), JSON.stringify(manifest));
+      const ranges = new Set<string>();
+      await runQuickStart(
+        "local install",
+        [{ command: "npm install --offline --ignore-scripts --no-audit --no-fund ../fixture" }],
+        parent,
+        [{ manifest }],
+        { ranges },
+      );
+      expect(ranges.size).toBe(1);
+      expect(readFileSync(resolve(parent, "package.json"), "utf8")).toBe(before);
+      expect(
+        readdirSync(parent)
+          .filter((file) => !file.startsWith("flow-"))
+          .sort(),
+      ).toEqual(["fixture", "package.json"]);
+    } finally {
+      rmSync(parent, { recursive: true, force: true });
+    }
+  });
+
   it("reads marked blocks in document order and leaves unmarked blocks out", () => {
     const flows = quickStartFlows({
       "a.md": `${fence}bash quick-start=one\nnpm create x@latest app\ncd app\n# configure\n\nnpm start\n${fence}\n\n${fence}bash\ncurl $PUBLIC_BASE_URL/manifest\n${fence}\n\n${fence}json quick-start=two:spec.json\n{ "a": 1 }\n${fence}\n\n${fence}bash quick-start=one\ncurl http://localhost:8080/manifest\n${fence}\n`,
