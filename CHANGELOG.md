@@ -15,6 +15,8 @@ Next release: 2.0.0, because `AddonErrorSource` gains values (see Breaking).
 
 ### Added
 
+- Run `npm run pair:build` and `npm run pair:check` to verify the SDK and testkit used locally against the commit pinned in both CI workflows.
+
 - List repository checks with `npm run proofs`. CI now checks that each listed command exists.
 
 - `@apet97/clockify-addon-sdk/clockify115`: `createClockifyBridgeClient` builds a workspace client

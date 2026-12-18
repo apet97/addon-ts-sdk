@@ -1,0 +1,121 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { execFileSync, spawnSync } from "node:child_process";
+import {
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  writeFileSync,
+  symlinkSync,
+  readFileSync,
+} from "node:fs";
+import { join, dirname } from "node:path";
+import { tmpdir } from "node:os";
+import { fileURLToPath } from "node:url";
+
+test("pair verification binds both builds to clean sources, CI and the actual packages", (t) => {
+  const home = mkdtempSync(join(tmpdir(), "sdk-pair-"));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const a = join(home, "addon-ts-sdk");
+  const c = join(home, "clockify-ts-sdk");
+  const write = (name, data) => {
+    mkdirSync(dirname(name), { recursive: true });
+    writeFileSync(name, data);
+  };
+  const git = (...args) =>
+    execFileSync("git", args, { cwd: c, encoding: "utf8" }).trim();
+  write(join(c, ".gitignore"), "dist/\n/wrapper/src/\n/wrapper/generated/\n");
+  write(
+    join(c, "Makefile"),
+    "sdk-wrapper-build:\n\tmkdir -p wrapper/src wrapper/generated wrapper/dist/esm\n\techo source >wrapper/src/index.ts\n\techo version >wrapper/generated/version.ts\n\techo sdk >wrapper/dist/esm/index.js\n",
+  );
+  write(
+    join(c, "package.json"),
+    JSON.stringify({ private: true, workspaces: ["testkit"] }),
+  );
+  const deps = join(a, "node_modules/@apet97");
+  mkdirSync(deps, { recursive: true });
+  for (const [pkg, dir] of [
+    ["sdk", "wrapper"],
+    ["testkit", "testkit"],
+  ]) {
+    const name = "@apet97/clockify115-" + pkg;
+    write(
+      join(c, dir, "package.json"),
+      JSON.stringify({
+        name,
+        version: "1.0.0",
+        scripts: { build: "mkdir -p dist && echo built >dist/index.mjs" },
+      }),
+    );
+    symlinkSync(join(c, dir), join(deps, "clockify115-" + pkg), "dir");
+  }
+  git("init", "-q");
+  git("add", ".");
+  git(
+    "-c",
+    "user.name=Fixture",
+    "-c",
+    "user.email=fixture@example.com",
+    "-c",
+    "commit.gpgsign=false",
+    "commit",
+    "-qm",
+    "fixture",
+  );
+  const head = git("rev-parse", "HEAD");
+  const pin = (name, sha = head) =>
+    write(
+      join(a, ".github/workflows", name + ".yml"),
+      "env:\n  CLOCKIFY_TS_SDK_REF: " +
+        sha +
+        "\n          repository: apet97/clockify-ts-sdk\n          ref: ${{ env.CLOCKIFY_TS_SDK_REF }}\n",
+    );
+  pin("ci");
+  pin("workers-compat");
+  const run = (failure, mode = "check") => {
+    const result = spawnSync(
+      process.execPath,
+      [fileURLToPath(new URL("pair.mjs", import.meta.url)), mode],
+      { cwd: a, encoding: "utf8" },
+    );
+    assert.equal(result.status, failure ? 1 : 0, result.stderr);
+    if (failure) assert.match(result.stderr, failure);
+    else assert.ok(result.stdout.includes(head));
+  };
+  run(/pair:build/);
+  run(null, "build");
+  run();
+  const receipt = join(a, "node_modules/.clockify-pair.json");
+  const proof = readFileSync(receipt, "utf8");
+  write(receipt, proof.replace(head, "0".repeat(40)));
+  run(/pair:build/);
+  write(receipt, proof);
+  for (const file of [
+    "wrapper/dist/esm/index.js",
+    "testkit/dist/index.mjs",
+    "wrapper/src/index.ts",
+  ]) {
+    const path = join(c, file);
+    const old = readFileSync(path);
+    write(path, "stale");
+    run(/pair:build/);
+    write(path, old);
+  }
+  pin("ci", "0".repeat(40));
+  run(/Pin one/);
+  pin("ci");
+  write(join(c, "local.ts"), "extra");
+  run(/clean/);
+  rmSync(join(c, "local.ts"));
+  const source = join(c, "Makefile");
+  const original = readFileSync(source);
+  write(source, "changed");
+  run(/clean/, "build");
+  write(source, original);
+  run();
+  const linked = join(deps, "clockify115-sdk");
+  rmSync(linked);
+  symlinkSync(join(c, "testkit"), linked, "dir");
+  run(/link/i);
+});

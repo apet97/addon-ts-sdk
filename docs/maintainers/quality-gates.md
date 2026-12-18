@@ -16,6 +16,28 @@ source build uses the peer's declarations and integration tests use its fixtures
 and drop schemas. Tests that need it fail without it. SQLite and Miniflare D1 use disposable local
 databases.
 
+To verify an exact pair, use sibling Git checkouts, Node 22.13 or newer and Make.
+Run `npm ci` in both. Check out the Clockify commit named by `CLOCKIFY_TS_SDK_REF`
+in both workflows. With the peer directory named `clockify-ts-sdk`, run these
+commands from the add-on repository root after a fresh install.
+
+```sh
+ln -s ../../../clockify-ts-sdk/wrapper node_modules/@apet97/clockify115-sdk
+ln -s ../../../clockify-ts-sdk/testkit node_modules/@apet97/clockify115-testkit
+npm run pair:build
+npm run pair:check
+npm run verify:fast
+npm run verify:examples
+npm run pair:check
+```
+
+`pair:build` rebuilds the client and testkit from a clean checkout. It records the
+commit and hashes of the generated sources and both distributions in
+`node_modules/.clockify-pair.json`. `pair:check` reads these files without rebuilding.
+A missing Git checkout, changed source, different pin, wrong link or stale build
+fails verification. Run `npm run pair:test` to reproduce these failures safely.
+The ordinary CI build does not by itself attest a local pairing.
+
 For day-to-day SDK hacking, use **`npm run verify:fast`** from the repo root. It runs type-check,
 generated drift, the local Clockify replay tests, build, and `verify:dist` without pack, package
 consumer, audit, or live-schema checks.

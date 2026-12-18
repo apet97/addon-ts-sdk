@@ -25,6 +25,9 @@ Run commands from the repository root unless noted otherwise.
 
 | Command                                                          | Purpose                                                                                                                                |
 | ---------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| `npm run proofs` | List the repository checks. |
+| `npm run proofs:check` | Check the registered names and purposes. |
+| `npm run pair:build` and `npm run pair:check` | Build the pinned client and testkit and verify the linked outputs. See [Quality gates](docs/maintainers/quality-gates.md). |
 | `npm ci`                                                         | Install the locked workspace dependencies.                                                                                             |
 | `npm test -w @apet97/clockify-addon-sdk -- tests/<file>.test.ts` | Run a focused Vitest file while developing.                                                                                            |
 | `npm run test:node`                                              | Run the tests that need neither workerd nor a build. Use it on Node 22.13 to 22.18 ([DECISIONS.md](DECISIONS.md)).                     |

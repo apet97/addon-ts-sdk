@@ -1,0 +1,116 @@
+import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import {
+  existsSync,
+  lstatSync,
+  readFileSync,
+  readdirSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { join, resolve } from "node:path";
+import { pinnedClockifyRef } from "./verify-registry-consumer.mjs";
+
+const client = resolve("../clockify-ts-sdk");
+const attestation = "node_modules/.clockify-pair.json";
+const packages = { sdk: "wrapper", testkit: "testkit" };
+const run = (command, args) =>
+  execFileSync(command, args, { cwd: client, stdio: "inherit" });
+const git = (...args) =>
+  execFileSync("git", args, { cwd: client, encoding: "utf8" }).trim();
+
+function source() {
+  if (
+    git("rev-parse", "--show-toplevel") !== client ||
+    git("status", "--porcelain", "--untracked-files=all")
+  )
+    throw new Error(
+      "Use a clean sibling clockify-ts-sdk checkout with Git metadata.",
+    );
+  const head = git("rev-parse", "HEAD");
+  const workflows = ["ci", "workers-compat"].map((name) =>
+    readFileSync(`.github/workflows/${name}.yml`, "utf8"),
+  );
+  const ref = pinnedClockifyRef(workflows);
+  if (
+    head !== ref ||
+    workflows.some(
+      (text) =>
+        !/repository: apet97\/clockify-ts-sdk\s+ref: \$\{\{ env\.CLOCKIFY_TS_SDK_REF \}\}/.test(
+          text,
+        ),
+    )
+  )
+    throw new Error(`Pin both workflow checkouts to clockify-ts-sdk ${head}.`);
+  for (const [pkg, dir] of Object.entries(packages)) {
+    const name = "@apet97/clockify115-" + pkg;
+    const linked = join("node_modules", name);
+    if (
+      !existsSync(linked) ||
+      realpathSync(linked) !== join(client, dir) ||
+      JSON.parse(readFileSync(join(linked, "package.json"), "utf8")).name !==
+        name
+    )
+      throw new Error(
+        `Link ${linked} to ${join(client, dir)} as in the CI workflow.`,
+      );
+  }
+  return head;
+}
+
+function digest(tree) {
+  const root = join(client, tree);
+  if (!lstatSync(root).isDirectory()) throw new Error(`Missing tree ${tree}`);
+  const hash = createHash("sha256");
+  let files = 0;
+  for (const name of readdirSync(root, { recursive: true }).sort()) {
+    const file = join(root, name);
+    const info = lstatSync(file);
+    if (info.isDirectory()) continue;
+    if (!info.isFile())
+      throw new Error(`Unexpected build entry in ${tree}: ${name}`);
+    hash.update(name + "\0" + info.size + "\0").update(readFileSync(file));
+    files++;
+  }
+  if (!files) throw new Error(`Empty build tree ${tree}`);
+  return hash.digest("hex");
+}
+
+try {
+  const build = process.argv[2] === "build";
+  const head = source();
+  if (build) {
+    rmSync(attestation, { force: true });
+    run("make", ["sdk-wrapper-build"]);
+    run("npm", ["run", "build", "-w", "@apet97/clockify115-testkit"]);
+  }
+  const trees = [
+    "wrapper/src",
+    "wrapper/generated",
+    "wrapper/dist",
+    "testkit/dist",
+  ];
+  const proof = JSON.stringify({
+    head,
+    trees: Object.fromEntries(trees.map((tree) => [tree, digest(tree)])),
+  });
+  if (source() !== head)
+    throw new Error("Clockify source changed during verification.");
+  if (build) {
+    const tmp = attestation + "." + process.pid;
+    writeFileSync(tmp, proof, { flag: "wx" });
+    renameSync(tmp, attestation);
+  } else if (readFileSync(attestation, "utf8") !== proof)
+    throw new Error(
+      "The build does not match the recorded sources and outputs.",
+    );
+  console.log(`Verified SDK and testkit at ${head}`);
+} catch (error) {
+  console.error(
+    error.message,
+    "Correct the sources and links, then run npm run pair:build.",
+  );
+  process.exitCode = 1;
+}

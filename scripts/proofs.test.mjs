@@ -22,19 +22,20 @@ test("the proof list checks the promised npm scripts in the checkout", (t) => {
   for (const [command, purpose] of Object.entries(pkg.proofs)) {
     assert.ok(listed.stdout.includes(`npm run ${command}  ${purpose}`));
   }
+  const reject = (message) => {
+    const result = run();
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, message);
+  };
   pkg.proofs["proofs:check"] = " ";
-  assert.match(run().stderr, /Missing purpose: proofs:check/);
+  reject(/Missing purpose: proofs:check/);
   pkg.proofs["proofs:check"] = "Validate the list";
   delete pkg.scripts["proofs:check"];
-  const missing = run();
-  assert.equal(missing.status, 1);
-  assert.match(missing.stderr, /Missing npm script: proofs:check/);
+  reject(/Missing npm script: proofs:check/);
   delete pkg.scripts;
-  const empty = run();
-  assert.equal(empty.status, 1);
-  assert.match(empty.stderr, /Missing npm script: proofs:check/);
+  reject(/Missing npm script: proofs:check/);
   pkg.proofs = {};
-  assert.match(run().stderr, /No proofs declared/);
+  reject(/No proofs declared/);
   delete pkg.proofs;
-  assert.match(run().stderr, /No proofs declared/);
+  reject(/No proofs declared/);
 });
