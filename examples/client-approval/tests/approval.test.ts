@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { MAX_APPROVER_LENGTH } from "../src/lib/approvers.js";
 import { MAX_NOTE_LENGTH } from "../src/lib/link.js";
+import { MAX_PAGES, PAGE_SIZE } from "../src/lib/requests.js";
 import { DEFAULT_LINK_EXPIRY_SECONDS } from "@apet97/clockify-addon-sdk/define";
 import { sql, sqlText } from "@apet97/clockify-addon-sdk/stores/sql";
 import { bySubject, decide, settle, waiting } from "../src/lib/reviews.js";
@@ -303,6 +304,39 @@ for (const store of stores) {
         `${BETA}:${acme === "approved" ? "decided" : "stopped"}`,
       ]);
     }
+  });
+
+  test(`${store}: a pending list longer than the search bound records and closes nothing`, async (t) => {
+    const it = await lab(t, store, { without: ["beta", "internal"] });
+    await it.deliver();
+    const link = await only(it.links());
+    assert.equal((await it.view(link)).status, 200);
+    it.state.approvals.unshift(
+      ...Array.from({ length: MAX_PAGES * PAGE_SIZE }, (_, index) => ({
+        ...it.request,
+        id: index.toString(16).padStart(24, "0"),
+        status: { ...it.request.status },
+      })),
+    );
+    const logged = t.mock.method(console, "error", () => {});
+    const decided = await it.decide(link, { decision: "Approve", note: "" });
+    assert.equal(decided.status, 500);
+    await assert.rejects(
+      it.deliver("APPROVAL_REQUEST_STATUS_UPDATED", undefined, {
+        state: "APPROVED",
+      }),
+      /returned 5\d\d/,
+    );
+    const unknown = `Clockify lists more than ${MAX_PAGES * PAGE_SIZE} pending approval requests.`;
+    assert.equal(
+      logged.mock.calls.filter(({ arguments: [line] }) =>
+        String(line).includes(unknown),
+      ).length,
+      2,
+    );
+    assert.deepEqual(await it.phases(), [`${ACME}:open`]);
+    assert.deepEqual(it.standIn.patches, []);
+    assert.deepEqual(await it.trail(), { prepared: 1, viewed: 1 });
   });
 
   test(`${store}: a rejection needs a note, and a decision covers the entries that the approver saw`, async (t) => {
