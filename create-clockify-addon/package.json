@@ -46,7 +46,7 @@
     "node": ">=22.13.0"
   },
   "dependencies": {
-    "prettier": "3.10.1"
+    "prettier": "3.10.3"
   },
   "peerDependencies": {
     "@apet97/clockify-addon-sdk": "^1.4.0",
