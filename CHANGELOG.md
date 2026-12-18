@@ -50,6 +50,14 @@ All notable changes to this SDK are recorded here.
   emulator calls without an add-on token.
 - Readiness has a `key` check. It fails when the manifest key is the placeholder
   `replace-with-your-unique-addon-key` and tells you to set `key` in `addon.spec.json`.
+- In a job, `ctx.clockify` waits out a rate-limited read: an operation whose effect is `read`,
+  including a POST report such as `reports.detailed`. It waits as long as Clockify asks, at most 30
+  seconds, checks the job's fence and sends the read again, at most `JOB_RATE_LIMIT_WAITS` (5) times
+  from `@apet97/clockify-addon-sdk/define`. It never repeats a write. Webhook, action, view and link
+  handlers send each request once. `createClockifyBridgeClient` takes `repeatFence` for the same
+  behavior.
+- A defined add-on without `onError` writes each failure to stderr as one redacted line. An
+  `onError` replaces this default.
 
 ### Fixed
 
@@ -65,6 +73,29 @@ All notable changes to this SDK are recorded here.
 - Generated webhook examples carry IDs of 24 hex digits. A handler that reads the entity a delivery names,
   such as `timeEntries.get` with the entry ID, now passes its generated end-to-end test and the readiness
   probe. Run `--regenerate` to update `src/generated/fixtures.ts`.
+- A job start that another process's lease refused tries once more one second after that lease
+  expires, if that process never ended its run. After a crash and a restart within the lease, a
+  scheduled resume no longer waits for the next period. A live process renews its lease and keeps
+  the job. Without lease renewal timers, as on D1, there is no second attempt.
+- On PostgreSQL, an uninstall no longer deadlocks with a running job. It locks the installation's
+  job leases before its subjects, the order that a job takes, and tries up to three times after a
+  deadlock (`40P01`) or a serialization failure (`40001`).
+- Definition errors name what to change. An invalid manifest names the field, such as
+  `/key must NOT have fewer than 2 characters`, and a webhook error names its declaration, such as
+  `webhooks[0] lists NEW_TAG twice. Remove one of them.`
+- Stored credentials that the token codec cannot read, for example after a key change, are reported
+  to `onError` with source `storage` and an `AddonStorageError`. The message names the workspace
+  and points to `createRotatingClockifyTokenCodec`.
+- `jobs.status()` returns a subject with status `repairing` while another runner takes over its
+  run, instead of throwing `JobRepairPendingError`.
+- The PostgreSQL webhook FIFO cap locks per lease table, so add-ons in different schemas of one
+  database no longer wait for each other.
+- A health check that throws is reported to `onError` with source `health`. `/healthz` still
+  answers 503.
+- A parent origin that is not exact, such as one with a trailing slash, fails with a message that
+  names `parentOrigin` and `CLOCKIFY_PARENT_ORIGIN` and asks "Did you mean" with the parsed origin.
+- A signed request for services outside the parent origin is reported to `onError` with source
+  `router`. The message names the signed API address, the parent origin and developer mode.
 
 ## 1.4.0 - 2026-11-30
 
