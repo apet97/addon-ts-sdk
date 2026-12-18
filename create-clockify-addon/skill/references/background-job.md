@@ -1,6 +1,6 @@
 # Add a background job with recovery
 
-Declare the job in `jobs`. Start it from an action with `start`, from `ctx.jobs.start(id)`, or with `every`. The SDK keeps a lease on each run. If the process stops during a run, the SDK marks the run as interrupted when the add-on starts again, and the job can start again. Jobs need a SQL store. See the [job fields](spec.md#job).
+Declare the job in `jobs`. Start it from an action with `start`, from `ctx.jobs.start(id)`, or with `every`. The SDK keeps a lease on each run. If the process stops during a run, the run is interrupted when its lease expires, and the job can start again. A start refused while that lease lasts tries once more right after it expires. Jobs need a SQL store. See the [job fields](spec.md#job).
 
 ```json
 {

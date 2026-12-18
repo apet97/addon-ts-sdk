@@ -505,7 +505,7 @@ function references(types, scripts, projects) {
       "The signed test renders each page with the Clockify frame policy and checks its access level. `npm run studio` previews each page for a role and theme, with synthetic workspace data.",
     ]),
     "background-job.md": recipe("Add a background job with recovery", [
-      "Declare the job in `jobs`. Start it from an action with `start`, from `ctx.jobs.start(id)`, or with `every`. The SDK keeps a lease on each run. If the process stops during a run, the SDK marks the run as interrupted when the add-on starts again, and the job can start again. Jobs need a SQL store. See the [job fields](spec.md#job).",
+      "Declare the job in `jobs`. Start it from an action with `start`, from `ctx.jobs.start(id)`, or with `every`. The SDK keeps a lease on each run. If the process stops during a run, the run is interrupted when its lease expires, and the job can start again. A start refused while that lease lasts tries once more right after it expires. Jobs need a SQL store. See the [job fields](spec.md#job).",
       json("background"),
       "Make each run safe to repeat. Call `ctx.fence()` before each write outside the database, write the rows of a page in one transaction, and give every loop, page walk and retry a named bound.",
       "`ctx.clockify` in a job waits out a rate-limited read, including a report, which is a POST request. It waits as long as Clockify asks, at most 30 seconds, checks the fence and sends the read again, at most `JOB_RATE_LIMIT_WAITS` times from `@apet97/clockify-addon-sdk/define`. It never repeats a write. Webhook, action, view and link handlers send each request once.",

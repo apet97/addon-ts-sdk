@@ -337,6 +337,11 @@ Starts during this interval return `already-running`. Startup also closes orphan
 without changing a newer subject. A start, a creation or a move that needs an open slot held by
 a run whose lease expired repairs that run first, so a crash followed by a fast restart does not
 block the slot. While the lease is confirmed, they return `open-subject-exists`.
+In `defineAddon`, a start without `expectedRevision` that returns `already-running` because
+another process holds the lease tries once more one second after that lease expires, if that
+process never ended the run. A job that a crash stopped resumes soon after a restart, not at its
+next scheduled run. A live process renews its lease and keeps the job. Without lease renewal
+timers, as on D1, there is no second attempt.
 
 In `defineAddon`, use the job map key as the name. An optional `id` and any named slot
 `oneOpenPerWorkspace: { job: name }` must match that key, even if you omit `concurrency`.

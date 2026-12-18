@@ -13,6 +13,7 @@ import {
   type RepairingJobSubject,
 } from "../jobs";
 import type { JobLimits, WrappedJobFields } from "../jobs/preset";
+import { MAX_TIMER_MS } from "../jobs/options";
 import { runnerLifecycle, runnerWithLifecycle } from "../jobs/runner";
 import { loadSubject, recoverSubject } from "../jobs/repair";
 import { isOpenConflict, openKey } from "../jobs/subjects";
@@ -85,7 +86,7 @@ export interface StartOptions {
 }
 
 export interface AddonJobs {
-  /** Start the declared job `name` for one subject of this installation. A refusal such as `already-running`, `conflict` or `shutting-down` is returned, not thrown. */
+  /** Start the declared job `name` for one subject of this installation. A refusal such as `already-running`, `conflict` or `shutting-down` is returned, not thrown. When another process holds the subject's lease, a start without `expectedRevision` tries once more after that lease expires, if that process never ended its run. */
   start(
     name: string,
     options?: StartOptions,
@@ -104,6 +105,9 @@ export type JobOptionsOverride = Omit<JobRunnerOptions<JobStateTableSpec>, "stat
 export type JobService = Awaited<ReturnType<typeof startRunners>>;
 
 const SLOT_PAGE_SIZE = 64;
+
+/** How long after a lease expires a start that the lease refused tries once more. */
+export const JOB_LEASE_EXPIRY_MARGIN_MS = 1_000;
 
 async function restoreOpenSlots(
   db: SqlDatabase,
@@ -180,6 +184,9 @@ export async function startRunners(
   onError?: AddonErrorReporter,
 ) {
   const local = runnerLifecycle(options);
+  const now = options?.now ?? Date.now;
+  const leaseTimers = options?.autoRenew ?? db?.dialect !== "d1";
+  const retrying = new Set<string>();
   const runners = new Map<JobStateTableSpec, JobRunner<JobStateTableSpec>>();
   const byKind = new Map<string, { machine: Machine; kind: string }>();
   if (machines.length) {
@@ -206,7 +213,7 @@ export async function startRunners(
               AND r.generation = clockify_job_subjects.generation)
            AND NOT EXISTS (SELECT 1 FROM clockify_job_rows r WHERE r.subject_id = clockify_job_subjects.id
               AND r.generation = clockify_job_subjects.generation)`,
-          [key, (options?.now ?? Date.now)()],
+          [key, now()],
         ),
       );
     }
@@ -251,6 +258,53 @@ export async function startRunners(
         machine: found.machine,
         subject: { ...subject, id: subjectId, kind: active.kind },
       };
+    }
+    async function retryAfterLease(
+      name: string,
+      input: StartOptions,
+      subject: { id: string; generation: string; revision: number; runningOwner: string },
+    ) {
+      const id = scoped(subject.id);
+      const held = [id, subject.generation, subject.runningOwner];
+      const lease = await firstRow(
+        db!,
+        sql(
+          "SELECT confirmed_until FROM clockify_job_leases WHERE subject_id = ? AND generation = ? AND owner = ?",
+          held,
+        ),
+      );
+      if (!lease || retrying.has(id)) return;
+      retrying.add(id);
+      async function attempt() {
+        const stale = await firstRow(
+          db!,
+          sql(
+            `SELECT 1 FROM clockify_job_subjects s WHERE s.id = ? AND s.generation = ? AND s.running_owner = ? AND s.revision = ?
+             AND NOT EXISTS (SELECT 1 FROM clockify_job_leases l WHERE l.subject_id = s.id
+               AND l.generation = s.generation AND l.owner = s.running_owner AND l.confirmed_until > ?)`,
+            [...held, subject.revision, now()],
+          ),
+        );
+        if (!stale) return;
+        await jobs.start(name, {
+          ...input,
+          expectedRevision: subject.revision + 1,
+          expectedGeneration: subject.generation,
+        });
+      }
+      const delay =
+        sqlInt(lease.confirmed_until, "confirmed_until") - now() + JOB_LEASE_EXPIRY_MARGIN_MS;
+      const timer = setTimeout(
+        () => {
+          retrying.delete(id);
+          if (!local.accepting()) return;
+          void local
+            .trackLookup(attempt())
+            .catch((error: unknown) => reportAddonError(onError, error, { source: "job" }));
+        },
+        Math.min(delay, MAX_TIMER_MS),
+      );
+      (timer as unknown as { unref?: () => void }).unref?.();
     }
     const jobs: AddonJobs = {
       async status(subjectId) {
@@ -310,6 +364,13 @@ export async function startRunners(
           },
         });
         if (started.status === "started") waitUntil?.(started.completion);
+        else if (
+          leaseTimers &&
+          started.reason === "already-running" &&
+          existing?.subject.status === "running" &&
+          expectedRevision === undefined
+        )
+          await retryAfterLease(name, input, existing.subject);
         return { ...started, subjectId };
       },
     };

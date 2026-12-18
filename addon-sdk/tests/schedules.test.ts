@@ -1,6 +1,7 @@
 import { emulateAddon } from "@apet97/clockify115-testkit/addon";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { defineAddon, job, type CompiledAddon, type RuntimeEnv } from "../src/define";
+import { JOB_LEASE_EXPIRY_MARGIN_MS } from "../src/define/jobs";
 import { JOB_PERIOD_MS, SCHEDULE_TICK_MS, type ScheduleOutcome } from "../src/define/schedules";
 import { serve } from "../src/runtime/node";
 import { worker } from "../src/runtime/worker";
@@ -263,6 +264,97 @@ describe("scheduled jobs", () => {
       }
     },
   );
+
+  async function restartWithinLease(
+    restart: { readonly jobOptions?: RuntimeEnv["jobOptions"]; readonly pinned?: boolean } = {},
+  ) {
+    const holder = latch();
+    const imports: Promise<unknown>[] = [];
+    let runs = 0;
+    const addon = defineAddon({
+      ...base,
+      store: "sqlite",
+      jobs: {
+        import: job({
+          async run() {
+            runs += 1;
+            if (runs === 1) await holder.ready;
+            return runs;
+          },
+        }),
+        resume: job({
+          every: "hour",
+          async run(ctx) {
+            const seen = restart.pinned ? await ctx.jobs.status("csv") : undefined;
+            const started = await ctx.jobs.start("import", {
+              subjectId: "csv",
+              expectedRevision: seen?.revision,
+            });
+            if (started.status === "started") imports.push(started.completion);
+            return started.status;
+          },
+        }),
+      },
+    });
+    const shared = sqlite();
+    let clock = start;
+    const remaining = 90_000;
+    const { app: stopped, emulator } = await installed(addon, {
+      db: shared,
+      now: () => clock,
+      jobOptions: { autoRenew: false, leaseMs: JOB_PERIOD_MS.hour + remaining },
+    });
+    await settle(await stopped.runSchedules());
+    clock += JOB_PERIOD_MS.hour;
+    const restarted = await addon.instantiate({
+      parentOrigin,
+      publicKey: emulator.publicKeyPem,
+      fetch: emulator.fetch,
+      db: shared,
+      now: () => clock,
+      jobOptions: restart.jobOptions,
+    });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    onTestFinished(async () => {
+      holder.release();
+      vi.useRealTimers();
+      await restarted.shutdown();
+    });
+    const [resume] = await settle(await restarted.runSchedules());
+    expect(resume).toMatchObject({ status: "succeeded", result: "refused" });
+    return {
+      remaining,
+      runs: () => runs,
+      async finish() {
+        holder.release();
+        await imports[0];
+      },
+      async advance(ms: number) {
+        clock += ms;
+        await vi.advanceTimersByTimeAsync(ms);
+        for (let turn = 0; turn < 10; turn++) await new Promise((next) => setImmediate(next));
+      },
+    };
+  }
+
+  it("resumes a job right after the lease of a stopped process expires, not at the next period", async () => {
+    const restart = await restartWithinLease();
+    await restart.advance(restart.remaining);
+    expect(restart.runs()).toBe(1);
+    await restart.advance(JOB_LEASE_EXPIRY_MARGIN_MS);
+    await vi.waitFor(() => expect(restart.runs()).toBe(2));
+  });
+
+  it.each([
+    ["the process that held its lease finished the run", {}, true],
+    ["the refused start names a revision", { pinned: true }, false],
+    ["the runtime renews no leases on a timer", { jobOptions: { autoRenew: false } }, false],
+  ])("does not start a job again when %s", async (_, options, finish) => {
+    const restart = await restartWithinLease(options);
+    if (finish) await restart.finish();
+    await restart.advance(restart.remaining + JOB_LEASE_EXPIRY_MARGIN_MS);
+    expect(restart.runs()).toBe(1);
+  });
 
   it("runs on the Node timer unless the application selects manual scheduling", async () => {
     vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
