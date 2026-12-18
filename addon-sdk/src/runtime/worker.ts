@@ -1,6 +1,11 @@
 import { AddonDefinitionError, type AddonInstance, type CompiledAddon } from "../define";
 import { errorReporter } from "../define/context";
 import { reportAddonError } from "../shared/addon";
+import {
+  addStrictTransportSecurity,
+  toFetchResponse,
+  withResponseHeaders,
+} from "../shared/response-headers";
 import { createD1Database, type D1DatabaseLike } from "../stores/d1";
 import {
   configuration,
@@ -37,8 +42,9 @@ export function worker(compiled: CompiledAddon, options: WorkerOptions = {}) {
   const cache = new WeakMap<object, Map<string, Promise<AddonInstance>>>();
   const memory = {};
 
-  function start(requestUrl: string | undefined, env: Bindings) {
+  function start(requestUrl: string | undefined, env: Bindings, early: object = {}) {
     const config = configuration(compiled, options, env, requestUrl);
+    addStrictTransportSecurity(early, config.publicOrigin);
     const injected = options.db ?? options.stores?.db;
     const binding = injected || store === "memory" ? undefined : env[d1Binding];
     const bind = `Bind a D1 database to ${d1Binding} in wrangler.toml`;
@@ -79,12 +85,13 @@ export function worker(compiled: CompiledAddon, options: WorkerOptions = {}) {
 
   return {
     async fetch(request: Request, env: object = {}, ctx?: WorkerContext): Promise<Response> {
+      const early = {};
       try {
-        const instance = await start(request.url, env as Bindings);
+        const instance = await start(request.url, env as Bindings, early);
         return await instance.fetchHandler(request, ctx && ((task) => ctx.waitUntil(task)));
       } catch (error) {
         reportAddonError(onError, error, { source: "fetch-adapter" });
-        return new Response(null, { status: 503 });
+        return toFetchResponse(withResponseHeaders(early, { status: 503 }), request.method);
       }
     },
     /** Start due scheduled jobs from a cron trigger. The add-on origin comes from PUBLIC_BASE_URL. */

@@ -42,10 +42,9 @@ function queryParamsFromExpressRequest(req: ExpressLikeRequest, requestUrl: URL)
   return requestUrl.searchParams;
 }
 
-function answer(res: ExpressLikeResponse, addon: object, status: number, body: string): void {
-  const { headers } = withResponseHeaders(addon, { status, body });
-  if (headers) res.set(headers);
-  res.status(status).send(body);
+function setAddonHeaders(res: ExpressLikeResponse, addon: object, status: number) {
+  const { headers } = withResponseHeaders(addon, { status });
+  return headers ? res.set(headers) : res;
 }
 
 export function createExpressAddonHandler(
@@ -88,15 +87,16 @@ export function createExpressAddonHandler(
       else res.send(Buffer.from(encoded.body));
     } catch (e) {
       if (e instanceof InvalidRequestTargetError) {
-        answer(res, addon, 400, "Bad Request");
+        setAddonHeaders(res, addon, 400).status(400).send("Bad Request");
         return;
       }
 
       reportAdapterError(options.onError, e, "express-adapter");
+      setAddonHeaders(res, addon, 500);
       if (next) {
         next(e);
       } else {
-        answer(res, addon, 500, "Internal Server Error");
+        res.status(500).send("Internal Server Error");
       }
     }
   };

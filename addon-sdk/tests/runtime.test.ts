@@ -1,4 +1,5 @@
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { Server } from "node:http";
 import { connect } from "node:net";
 import { resolve } from "node:path";
 import { runMixedConsumer } from "../scripts/verify-package-consumer.mjs";
@@ -138,6 +139,32 @@ describe("Node runtime", { timeout: 20000 }, () => {
       expect(onError.mock.calls.map(([, { source }]) => source)).toEqual(["node-http-adapter"]);
     },
   );
+
+  it.each([
+    [{ PUBLIC_BASE_URL: origin }, "max-age=31536000"],
+    [{ ALLOW_LOCAL_REQUEST_ORIGIN: "true" }, null],
+  ])("sends HSTS with %j as %s on the 503 before the add-on starts", async (bindings, hsts) => {
+    const compiled = defineAddon({ ...definition, store: "memory" });
+    const listen = vi.spyOn(Server.prototype, "listen");
+    onTestFinished(() => listen.mockRestore());
+    let early: Response | undefined;
+    const starting = {
+      ...compiled,
+      async instantiate(options: Parameters<typeof compiled.instantiate>[0]) {
+        const [server] = listen.mock.contexts;
+        const address = server instanceof Server && server.address();
+        if (!address || typeof address === "string") throw new Error("The listener has no port.");
+        early = await fetch(`http://127.0.0.1:${address.port}/manifest`);
+        return compiled.instantiate(options);
+      },
+    };
+    const app = await serve(starting, {
+      port: 0,
+      env: { CLOCKIFY_PARENT_ORIGIN: parentOrigin, ...bindings },
+    });
+    onTestFinished(() => app.close());
+    expect([early?.status, early?.headers.get("strict-transport-security")]).toEqual([503, hsts]);
+  });
 
   it("uses the same signed routes on a real ephemeral listener and drains interrupted work", async () => {
     const onError = vi.fn();
@@ -656,6 +683,24 @@ describe("Node runtime", { timeout: 20000 }, () => {
       "Bind a D1 database to DB in wrangler.toml, or set ALLOW_EPHEMERAL_STORAGE=true to keep data in memory.",
     ]);
   });
+
+  it.each([
+    [origin, env, "max-age=31536000"],
+    [
+      "http://127.0.0.1:8787",
+      { CLOCKIFY_PARENT_ORIGIN: parentOrigin, ALLOW_LOCAL_REQUEST_ORIGIN: "true" },
+      null,
+    ],
+  ])(
+    "sends HSTS from %s on the 503 of a worker that cannot start",
+    async (base, bindings, hsts) => {
+      const failed = await worker(defineAddon({ ...definition, store: "d1" })).fetch(
+        new Request(base + "/manifest"),
+        bindings,
+      );
+      expect([failed.status, failed.headers.get("strict-transport-security")]).toEqual([503, hsts]);
+    },
+  );
 
   it("rejects invalid startup configuration and incompatible runtimes", async () => {
     const addon = defineAddon(definition);

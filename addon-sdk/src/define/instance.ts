@@ -4,7 +4,7 @@ import { createClockifyRequestIdMiddleware } from "../clockify/clockify-observab
 import { reportAddonError } from "../shared/addon";
 import type { AddonRequest } from "../shared/request";
 import type { AddonResponse } from "../shared/response";
-import { addResponseHeaders, withResponseHeaders } from "../shared/response-headers";
+import { addStrictTransportSecurity, withResponseHeaders } from "../shared/response-headers";
 import { sql } from "../stores/sql";
 import { registerPages } from "./browser";
 import { registerLinks, type AddonLinks } from "./links";
@@ -26,8 +26,6 @@ import { migrateApplication, openStores, type AddonStores } from "./storage";
 import { registerWebhooks } from "./webhooks";
 import { runSchedules, type JobPeriod, type ScheduleOutcome } from "./schedules";
 
-const HSTS_MAX_AGE_SECONDS = 31_536_000;
-
 export class AddonInstance extends ClockifyAddon<AddonPlan["manifest"]> {
   declare readonly manifest: AddonPlan["manifest"];
   readonly stores: AddonStores;
@@ -44,14 +42,7 @@ export class AddonInstance extends ClockifyAddon<AddonPlan["manifest"]> {
     this.stores = stores;
     this.jobs = jobs;
     this.adapter = { maxBodyBytes: env.maxBodyBytes, onError };
-    if (plan.manifest.baseUrl.startsWith("https:"))
-      addResponseHeaders(this, (response) => ({
-        ...response,
-        headers: {
-          ...response.headers,
-          "strict-transport-security": `max-age=${HSTS_MAX_AGE_SECONDS}`,
-        },
-      }));
+    addStrictTransportSecurity(this, plan.manifest.baseUrl);
     this.schedules = plan.machines.flatMap(({ name, spec }) =>
       spec.every ? [{ job: name, every: spec.every }] : [],
     );

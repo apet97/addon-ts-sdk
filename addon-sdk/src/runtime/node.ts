@@ -9,7 +9,7 @@ import { DEFAULT_JOB_SHUTDOWN_WAIT_MS } from "../jobs/options";
 import { SCHEDULE_TICK_MS } from "../define/schedules";
 import { Addon, reportAddonError } from "../shared/addon";
 import type { AddonRequest } from "../shared/request";
-import { addResponseHeaders, withResponseHeaders } from "../shared/response-headers";
+import { addStrictTransportSecurity, withResponseHeaders } from "../shared/response-headers";
 import { createPostgresDatabase, type PgPoolLike } from "../stores/postgres";
 import type { SqlDatabase } from "../stores/sql";
 import {
@@ -95,12 +95,9 @@ export async function serve(
   let instance: AddonInstance | undefined;
   const router = new (class extends Addon<null> {
     override async handle(request: AddonRequest) {
-      return instance ? instance.handle(request) : { status: 503 };
+      return instance ? instance.handle(request) : withResponseHeaders(this, { status: 503 });
     }
   })(null);
-  addResponseHeaders(router, (response) =>
-    instance ? withResponseHeaders(instance, response) : response,
-  );
   router.use(createClockifyRequestIdMiddleware({ trustIncoming: options.trustIncomingRequestId }));
   const server = createNodeHttpAddonServer(router, { maxBodyBytes: options.maxBodyBytes, onError });
   let owned: SqlDatabase | undefined;
@@ -153,6 +150,7 @@ export async function serve(
     const port = address && typeof address === "object" ? address.port : requested;
     const url = "http://" + (host.includes(":") ? "[" + host + "]" : host) + ":" + port;
     const config = configuration(compiled, options, env, url);
+    addStrictTransportSecurity(router, config.publicOrigin);
     owned = await database(compiled, options, env);
     instance = await compiled.instantiate({ ...options, ...config, db: owned ?? options.db });
     if (listener) {

@@ -99,7 +99,9 @@ app.use(createExpressAddonHandler(addon, { onError }));
 `createExpressAddonHandler`'s optional `onError` observes an error from outside the handler chain,
 such as a failure while writing the response. The `ClockifyAddon`-level `onError` cannot see that
 failure because it observes only errors from inside `addon.handle()`. A malformed request target is
-a client error. The Express adapter returns `400` for it and does not call `onError`.
+a client error. The Express adapter returns `400` for it and does not call `onError`. Before it
+passes any other error to `next(error)`, the adapter sets `strict-transport-security` on `res` when
+the public origin uses HTTPS, so the answer of the host's error middleware carries HSTS.
 
 Prefer the granular `/adapters/node`, `/adapters/express`, and `/adapters/fetch` imports for host
 code. The legacy `/adapters` aggregate remains Node-oriented, while the package root stays

@@ -4,8 +4,7 @@ import { Addon, AddonErrorReporter } from "../shared/addon";
 import { reportAdapterError } from "./report";
 import { requestId, requestIdIssuer } from "../shared/request-id";
 import { AddonRequest } from "../shared/request";
-import { AddonResponse, encodeAddonResponseBody } from "../shared/response";
-import { withResponseHeaders } from "../shared/response-headers";
+import { toFetchResponse, withResponseHeaders } from "../shared/response-headers";
 import {
   BodyLimitOptions,
   PayloadTooLargeError,
@@ -45,20 +44,6 @@ async function readFetchBody(
     offset += chunk.byteLength;
   }
   return body;
-}
-
-function toFetchResponse(response: AddonResponse, method: string): Response {
-  const headers = new Headers();
-  for (const [key, value] of Object.entries(response.headers ?? {})) {
-    if (typeof value === "string") headers.set(key, value);
-    else for (const item of value) headers.append(key, item);
-  }
-  const encoded = encodeAddonResponseBody(response, method);
-  if (encoded.json && !headers.has("content-type")) headers.set("content-type", "application/json");
-  return new Response(encoded.body as BodyInit | null, {
-    status: response.status || 200,
-    headers,
-  });
 }
 
 export async function handleFetchRequest(

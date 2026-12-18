@@ -363,11 +363,11 @@ describe("declarations", () => {
     [base.baseUrl, "max-age=31536000"],
     ["http://127.0.0.1:8080", undefined],
   ])(
-    "sends HSTS from %s as %s on the 400 and 500 that the Express adapter makes itself",
+    "sends HSTS from %s as %s on the 400 and 500 of the Express adapter and before next(error)",
     async (publicOrigin, hsts) => {
       const app = await defineAddon(base).instantiate({ parentOrigin, publicOrigin });
       onTestFinished(() => app.shutdown());
-      const send = async (url: string) => {
+      const send = async (url: string, handOff = false) => {
         const res = {
           status: vi.fn().mockReturnThis(),
           set: vi.fn().mockReturnThis(),
@@ -375,15 +375,21 @@ describe("declarations", () => {
           send: vi.fn().mockReturnThis(),
           end: vi.fn(),
         };
-        await createExpressAddonHandler(app)({ method: "GET", url, headers: {} }, res);
+        const next = () => res.status(503).end();
+        await createExpressAddonHandler(app)(
+          { method: "GET", url, headers: {} },
+          res,
+          handOff ? next : undefined,
+        );
         const headers = Object.assign({}, ...res.set.mock.calls.map(([values]) => values));
         return [res.status.mock.calls[0][0], headers["strict-transport-security"]];
       };
       const invalid = await send("//manifest");
-      vi.spyOn(app, "handle").mockRejectedValueOnce(new Error("handle failed"));
-      expect([invalid, await send("/manifest")]).toEqual([
+      vi.spyOn(app, "handle").mockRejectedValue(new Error("handle failed"));
+      expect([invalid, await send("/manifest"), await send("/manifest", true)]).toEqual([
         [400, hsts],
         [500, hsts],
+        [503, hsts],
       ]);
     },
   );

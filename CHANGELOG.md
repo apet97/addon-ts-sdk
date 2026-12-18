@@ -152,6 +152,9 @@ Next release: 2.0.0, because `AddonErrorSource` gains values (see Breaking).
   `maxBodyBytes`, a malformed length or request target, or an error in `handle()` or in sending its
   response, carry `strict-transport-security` from an HTTPS origin, like every other answer. Before,
   they had no HSTS header.
+- The 503 that `serve()` answers before its add-on starts, the 503 of a Worker that cannot start
+  once its configuration resolves, and an Express error passed to `next(error)` carry
+  `strict-transport-security` from an HTTPS origin. Before, they had no HSTS header.
 - Readiness and the Studio leave Node's `--trace-warnings` hint out of a crash reason whatever the
   Node executable is called. Before, the hint showed when the executable was not named `node`.
 - Readiness and the Studio also leave a Node warning with a code, such as
