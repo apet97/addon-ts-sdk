@@ -148,6 +148,9 @@ Next release: 2.0.0, because `AddonErrorSource` gains values (see Breaking).
   they had no HSTS header.
 - Readiness and the Studio leave Node's `--trace-warnings` hint out of a crash reason whatever the
   Node executable is called. Before, the hint showed when the executable was not named `node`.
+- Readiness and the Studio also leave a Node warning with a code, such as
+  `(node:1) [DEP0040] DeprecationWarning: …`, out of a crash reason. Before, the warning took the
+  place of the add-on's own stderr lines.
 - `@apet97/clockify-addon-sdk/define` exports `JobOptionsOverride`, the type of
   `RuntimeEnv.jobOptions`.
 

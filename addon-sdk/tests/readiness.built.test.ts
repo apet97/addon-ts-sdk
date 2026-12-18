@@ -74,16 +74,17 @@ it(
   readinessTimeoutMs,
 );
 
-it("leaves out the hint of a Node warning whatever the Node executable is called", async () => {
+it("leaves out Node warnings, with or without a code, and their hint whatever the Node executable is called", async () => {
   const { stderr } = spawnSync(
     process.execPath,
     [
       "-e",
-      'process.emitWarning("Synthetic."); setImmediate(() => console.error("(Use `npm start` to try again.)\\nMissing ADDON_KEY."));',
+      'process.emitWarning("Synthetic."); process.emitWarning("Coded.", { code: "DEP0040", type: "DeprecationWarning" }); setImmediate(() => console.error("(Use `npm start` to try again.)\\nMissing ADDON_KEY."));',
     ],
     { argv0: "clockify-node", encoding: "utf8" },
   );
   expect(stderr).toContain("(Use `clockify-node --trace-warnings ...`");
+  expect(stderr).toMatch(/^\(node:\d+\) \[DEP0040\] DeprecationWarning: Coded\.$/m);
   expect(await excerpt(stderr, process.cwd())).toEqual([
     "(Use `npm start` to try again.)",
     "Missing ADDON_KEY.",
