@@ -57,7 +57,14 @@ test("the development add-on covers the entire 1.6 surface within the event limi
     ...a,
     webhooks: [...a.webhooks, { event: "NEW_TAG", path: "/overflow" }],
   };
-  assert.equal(validateClockifyMarketplaceRules(tooMany).ok, false);
+  const result = validateClockifyMarketplaceRules(tooMany);
+  assert.ok(!result.ok);
+  assert.ok(
+    result.issues.some(
+      (issue) =>
+        issue.instancePath === "/webhooks" && issue.keyword === "maxItems",
+    ),
+  );
 });
 
 test("the upgrade observation changes only the visible sidebar label", () => {

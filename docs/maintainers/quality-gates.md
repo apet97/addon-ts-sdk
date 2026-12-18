@@ -245,3 +245,8 @@ Run `npm run harness:test` after building the SDK. The manifest in
 hooks, a checkbox and 20 webhook events. Use it only in the dedicated developer workspace.
 Test release scopes, extra events and hosted settings on separate minimal installations.
 The second manifest differs only in its visible sidebar label for observing host refreshes.
+
+The local service keeps an AES-GCM key and SQLite database together in a private directory.
+Keep them outside the repository and web root. Protect backups of both files as credentials.
+The key encrypts installation and webhook tokens at rest. Anyone able to read both files
+can decrypt them. A missing key must be restored before an existing store can reopen.
