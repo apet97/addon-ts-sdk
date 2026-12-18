@@ -16,6 +16,7 @@ import {
   previewed,
   stores,
   validRows,
+  type Lab,
   type Transport,
 } from "./lab.js";
 
@@ -30,6 +31,25 @@ function count(values: Iterable<string>, outcome: string) {
 
 async function quiet() {
   for (let poll = 0; poll < QUIET_POLLS; poll++) await delay(POLL_MS);
+}
+
+async function assertRemoved(run: Lab) {
+  for (const table of [
+    "csv_imports",
+    "csv_import_rows",
+    "clockify_job_subjects",
+    "clockify_job_rows",
+    "clockify_job_receipts",
+  ])
+    assert.deepEqual(
+      await run.db.run(
+        sql(`SELECT * FROM ${table} WHERE workspace_id = ?`, [
+          run.clock.workspaceId,
+        ]),
+      ),
+      [],
+      table,
+    );
 }
 
 for (const store of stores) {
@@ -239,22 +259,28 @@ for (const store of stores) {
     await run.server.close();
     for (let row = PAGE_SIZE + 1; row <= rows; row++)
       assert.equal(entriesNamed(run.clock, `Row ${row}`).length, 0);
-    for (const table of [
-      "csv_imports",
-      "csv_import_rows",
-      "clockify_job_subjects",
-      "clockify_job_rows",
-      "clockify_job_receipts",
-    ])
-      assert.deepEqual(
-        await run.db.run(
-          sql(`SELECT * FROM ${table} WHERE workspace_id = ?`, [
-            run.clock.workspaceId,
-          ]),
-        ),
-        [],
-        table,
+    await assertRemoved(run);
+  });
+
+  test(`${store}: uninstall between row claims removes the installation`, async () => {
+    await using run = await lab({ store });
+    const rows = 5 * PAGE_SIZE;
+    const preview = await previewed(run, csv(validRows(rows)));
+    assert.equal((await run.action("/actions/start")).status, "started");
+    let created = 0;
+    for (let poll = 0; poll < QUIET_POLLS && created === 0; poll++) {
+      await delay(1);
+      created = count(
+        (await outcomes(run.db, preview.importId)).values(),
+        "created",
       );
+    }
+    assert.ok(created > 0 && created < rows, `${created} rows created`);
+    const deleted = await run.clock.sendLifecycle("DELETED");
+    assert.ok(deleted.ok, `${deleted.status} ${await deleted.text()}`);
+    await quiet();
+    await run.server.close();
+    await assertRemoved(run);
   });
 
   test(`${store}: a second process takes over after a lost lease`, async () => {
