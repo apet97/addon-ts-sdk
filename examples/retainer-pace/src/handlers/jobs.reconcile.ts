@@ -16,7 +16,6 @@ import {
 } from "@apet97/clockify115-sdk/reports";
 import { roundMinorUnits } from "@apet97/clockify115-sdk/domain";
 import type { JobHandler } from "../generated/handlers.js";
-import { patient } from "../lib/clockify.js";
 import {
   calendarOf,
   MAX_PERIOD_DAYS,
@@ -85,10 +84,7 @@ async function report(ctx: Context, retainer: Saved, period: Window) {
   const read = async (sent: ReturnType<typeof request>) => {
     await ctx.fence();
     return runTimeReport(sent, (attempt) =>
-      patient(
-        () => ctx.clockify.reports.detailed(attempt),
-        () => ctx.fence(),
-      ),
+      ctx.clockify.reports.detailed(attempt),
     );
   };
   const rows: Entry[] = [];

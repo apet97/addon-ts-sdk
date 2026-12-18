@@ -273,21 +273,30 @@ for (const store of stores) {
 test("reconciliation waits out a rate limit on each read and fails after the last wait", async (t) => {
   const it = await lab(t, "sqlite");
   await it.save({ target: "project", id: SITE });
-  for (const operation of ["workspaces.get", "timeEntries.listInProgress"])
+  const reads = [
+    "workspaces.get",
+    "timeEntries.listInProgress",
+    "reports.detailed",
+  ];
+  for (const operation of reads)
     it.clock.inject({
       kind: "clockify-429",
       retryAfter: 0,
       remaining: 1,
       operation,
     });
+  const before = it.clock.requests.length;
   await it.reconcile();
-  const statuses = (action: string) =>
-    it.clock.requests
-      .filter((request) => request.action === action)
-      .map(({ status }) => status)
-      .slice(-2);
-  assert.deepEqual(statuses("workspaces.get"), [429, 200]);
-  assert.deepEqual(statuses("timeEntries.listInProgress"), [429, 200]);
+  for (const operation of reads)
+    assert.deepEqual(
+      it.clock.requests
+        .slice(before)
+        .filter(({ action }) => action === operation)
+        .map(({ status }) => status)
+        .slice(0, 2),
+      [429, 200],
+      operation,
+    );
   it.clock.inject({
     kind: "clockify-429",
     retryAfter: 0,

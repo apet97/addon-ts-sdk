@@ -32,7 +32,6 @@ import {
   type Period,
   type Spent,
 } from "../lib/budgets.js";
-import { patient } from "../lib/clockify.js";
 import { deliverAlerts } from "../lib/jobs.js";
 
 const PAGE_SIZE = 200;
@@ -73,10 +72,7 @@ function request(
 async function detailed(ctx: Context, sent: Detailed) {
   await ctx.fence();
   return runTimeReport(sent, (attempt) =>
-    patient(
-      () => ctx.clockify.reports.detailed(attempt),
-      () => ctx.fence(),
-    ),
+    ctx.clockify.reports.detailed(attempt),
   );
 }
 

@@ -461,28 +461,28 @@ for (const store of stores) {
 test("recompute waits out a rate limit on each read and fails after the last wait", async (t) => {
   const it = await lab(t, "sqlite");
   await it.configure();
-  for (const operation of [
+  const reads = [
     "workspaces.get",
     "projects.list",
     "timeEntries.listInProgress",
-  ])
+    "reports.detailed",
+  ];
+  for (const operation of reads)
     it.clock.inject({
       kind: "clockify-429",
       retryAfter: 0,
       remaining: 1,
       operation,
     });
+  const before = it.clock.requests.length;
   await it.recompute();
-  for (const operation of [
-    "workspaces.get",
-    "projects.list",
-    "timeEntries.listInProgress",
-  ])
+  for (const operation of reads)
     assert.deepEqual(
       it.clock.requests
+        .slice(before)
         .filter(({ action }) => action === operation)
         .map(({ status }) => status)
-        .slice(-2),
+        .slice(0, 2),
       [429, 200],
       operation,
     );
