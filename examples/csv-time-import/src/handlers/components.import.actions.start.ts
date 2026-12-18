@@ -1,6 +1,13 @@
 import type { ActionHandler } from "../generated/handlers.js";
 import { database, newest } from "../lib/imports.js";
 
+const BUSY = {
+  previewed: "The import starts.",
+  importing: "The import runs.",
+  failed:
+    "The import job still stops after the failure. Press Start again in a few seconds.",
+} as const;
+
 const handler: ActionHandler<"components.import.actions.start"> = async (
   ctx,
 ) => {
@@ -20,8 +27,15 @@ const handler: ActionHandler<"components.import.actions.start"> = async (
   const started = await ctx.jobs.start("import", {
     subjectId: waiting.importId,
   });
-  return started.status === "started"
-    ? { status: "started", importId: waiting.importId }
-    : { status: "refused", reason: started.reason };
+  if (started.status === "started")
+    return { status: "started", importId: waiting.importId };
+  return {
+    status: "refused",
+    reason: started.reason,
+    message:
+      started.reason === "already-running"
+        ? BUSY[waiting.status]
+        : `The import did not start: ${started.reason}.`,
+  };
 };
 export default handler;

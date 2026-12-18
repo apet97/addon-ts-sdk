@@ -69,6 +69,7 @@ for (const store of stores) {
     assert.deepEqual(await run.action("/actions/start"), {
       status: "refused",
       reason: "already-running",
+      message: "The import runs.",
     });
     held.release("forward");
     assert.equal(await run.settled(preview.importId), "completed");
@@ -156,7 +157,8 @@ for (const store of stores) {
     );
     assert.match(page, /Clockify received too many requests\./);
     busy = false;
-    assert.equal((await run.action("/actions/start")).status, "started");
+    const restarted = await run.action("/actions/start");
+    assert.equal(restarted.status, "started", JSON.stringify(restarted));
     assert.equal(await run.settled(preview.importId), "completed");
     assertEachOnce(run.clock, rows);
   });

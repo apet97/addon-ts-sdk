@@ -179,7 +179,7 @@ export interface Lab extends AsyncDisposable {
     path: "/actions/start" | "/actions/cancel",
     body?: object,
   ): Promise<Reply>;
-  /** Wait until the import job is not running, then return the import status. */
+  /** Wait until the import job has ended and released its lease, then return the import status. */
   settled(importId: string): Promise<string>;
   page(): Promise<string>;
 }
@@ -271,7 +271,16 @@ export async function lab(options: LabOptions): Promise<Lab> {
             () => Promise.reject(new Error("A status read needs no client.")),
           )
           .status(importId);
-        if (subject?.status === "unowned" && subject.state !== "idle") {
+        const released =
+          subject?.status === "unowned" &&
+          subject.state !== "idle" &&
+          !(await firstRow(
+            db,
+            sql("SELECT owner FROM clockify_job_leases WHERE generation = ?", [
+              subject.generation,
+            ]),
+          ));
+        if (released) {
           const row = await firstRow(
             db,
             sql("SELECT status FROM csv_imports WHERE import_id = ?", [
