@@ -1172,6 +1172,9 @@ describe("verified browser and application routes", () => {
       }),
     );
     expect(sessionView.status).toBe(200);
+    expect((await emulator.sendLifecycle("DELETED")).status).toBe(204);
+    expect((await emulator.sendComponent()).status).toBe(403);
+    expect((await emulator.sendComponent("/settings")).status).toBe(403);
     const member = await emulate(addon, {}, "member");
     await member.emulator.sendLifecycle("INSTALLED");
     expect((await member.emulator.sendComponent("/settings")).status).toBe(403);

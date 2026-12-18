@@ -531,6 +531,10 @@ Pass `options.parser` to override the parser built from the manifest key.
 | `addon.registerVerifiedInstalledLifecycle(path, options, handler)` | Declares an `INSTALLED` event at the given path and passes the matched payload and claims to the handler.                                                                           |
 | `addon.registerVerifiedWebhook(webhook, options, handler)`         | POST with the descriptor's event. Supply exactly one of `expectedWebhookAuthToken`, `getExpectedWebhookAuthToken`, or `installationStore`. The store form uses the descriptor path. |
 
+In a `defineAddon` add-on, a component or settings page answers 403, not 401, when its signed
+token verifies but the installation store holds no `ACTIVE` record for that workspace and add-on,
+as after `DELETED` removes the installation.
+
 `addon.registerHealthEndpoint(path?, check?)` binds a GET route, defaulting to `/healthz`.
 The default check succeeds. A synchronous or async check can return a boolean or
 `{ ok, details? }`. A successful check returns HTTP 200 with JSON status `ok`.
