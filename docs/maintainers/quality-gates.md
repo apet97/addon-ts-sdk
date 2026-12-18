@@ -37,7 +37,8 @@ commit and hashes of the generated sources and both distributions in
 A missing Git checkout, changed source, different pin, wrong link or stale build
 fails verification. Run `npm run pair:test` to reproduce these failures safely.
 Check out the pinned SDK at `clockify-ts-sdk`. Reserve the pin for the workflow
-environment and the checkout references. Keep environment writes after checkout.
+environment and the checkout references. Keep writes to the environment file through
+`GITHUB_ENV` or `github.env` after checkout. Action names are case insensitive.
 The local check reads the workflow declarations and cannot predict changes made
 by external actions. Inspect a directory or link at the receipt path before rebuilding.
 For a missing generated tree, rebuild the pair. Each run publishes its local

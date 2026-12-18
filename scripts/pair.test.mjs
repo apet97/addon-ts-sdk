@@ -130,6 +130,19 @@ test("pair verification binds both builds to clean sources, CI and the actual pa
     repository +
     "\n          ref: main\n";
   for (const [label, body] of [
+    ...["$GITHUB_ENV", "${{ github.env }}"].map((file) => [
+      "environment write through " + file,
+      valid.replace(
+        step,
+        `      - run: echo "CLOCKIFY_TS""_SDK_REF=main" >> "${file}"\n` + step,
+      ),
+    ]),
+    [
+      "mixed-case checkout at same path",
+      valid +
+        step.replace("actions/checkout@", "Actions/Checkout@") +
+        "          repository: fork/other\n          path: ./clockify-ts-sdk/\n",
+    ],
     ["missing ref", valid.replace("ref:", "other:")],
     ["second checkout", stray("apet97/clockify-ts-sdk")],
     ["quoted with comment", stray("'apet97/clockify-ts-sdk' # second")],

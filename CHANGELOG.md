@@ -28,6 +28,7 @@ Next release: 2.0.0, because `AddonErrorSource` gains values (see Breaking).
   locally against the commit pinned in both CI workflows. Diagnostics separate
   stale pins from misconfigured checkout steps and missing generated files.
   Pair verification reads both workflow files as YAML and checks each SDK checkout.
+  It recognizes mixed-case checkout actions and both environment file names.
 - List repository checks with `npm run proofs`. CI checks that each listed command exists.
 
 ### Added

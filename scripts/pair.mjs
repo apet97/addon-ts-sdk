@@ -39,9 +39,9 @@ function usesPinnedSdk(workflow, head) {
       const sdk = repository.toLowerCase() === "apet97/clockify-ts-sdk";
       const checkout =
         typeof step.uses === "string" &&
-        step.uses.startsWith("actions/checkout@");
+        step.uses.toLowerCase().startsWith("actions/checkout@");
       if (!sdk && !checkout) {
-        if (/GITHUB_ENV/i.test(step.run)) environmentWrite = true;
+        if (/GITHUB_ENV|github\.env\b/i.test(step.run)) environmentWrite = true;
         continue;
       }
       if (typeof path !== "string") return false;
