@@ -3,7 +3,6 @@ import { defineComponent } from "@apet97/clockify-addon-sdk/ui/component";
 import type { ComponentHandler } from "../generated/handlers.js";
 import { page } from "../generated/pages.js";
 import {
-  counts,
   database,
   newest,
   shownRows,
@@ -24,14 +23,6 @@ const LABELS: Readonly<Record<Outcome, string>> = {
   uncertain: "unknown",
   pending: "waiting",
 };
-const ORDER: readonly Outcome[] = [
-  "created",
-  "rejected",
-  "invalid",
-  "exists",
-  "uncertain",
-  "pending",
-];
 const STATUSES: Readonly<Record<ImportStatus, string>> = {
   previewed: "The file is previewed. Press Start to import the rows that wait.",
   importing: "The import runs.",
@@ -110,8 +101,11 @@ const handler: ComponentHandler<"components.import"> = async (ctx) => {
     }),
   ];
   if (latest) {
-    const ref = { ...installation, importId: latest.importId };
-    const total = await counts(db, ref);
+    const rows = await shownRows(
+      db,
+      { ...installation, importId: latest.importId },
+      MAX_ROWS,
+    );
     const job = await ctx.jobs.status(latest.importId);
     const progress =
       latest.status === "importing" ? JOB_STATES[job?.status ?? "unowned"] : "";
@@ -119,10 +113,15 @@ const handler: ComponentHandler<"components.import"> = async (ctx) => {
       html`<h2>Import of ${day(latest.createdAt)}</h2>
         <p>${STATUSES[latest.status]} ${progress}</p>
         <p>
-          ${ORDER.map((outcome) => `${total[outcome]} ${LABELS[outcome]}`).join(", ")}.
+          ${Object.entries(LABELS)
+            .map(
+              ([outcome, label]) =>
+                `${rows.filter((row) => row.outcome === outcome).length} ${label}`,
+            )
+            .join(", ")}.
         </p>
         ${latest.message && html`<p>${latest.message}</p>`}`,
-      rowsTable(await shownRows(db, ref, MAX_ROWS)),
+      rowsTable(rows),
     );
   }
   if (earlier.length) body.push(importsTable(earlier));

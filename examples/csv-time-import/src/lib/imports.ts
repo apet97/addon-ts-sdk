@@ -7,7 +7,7 @@ import {
   type SqlDatabase,
   type SqlStatement,
 } from "@apet97/clockify-addon-sdk/stores/sql";
-import type { Entry, Mapping } from "./rows.js";
+import type { Entry, Mapping, ReadRow } from "./rows.js";
 
 const ROWS_PER_INSERT = 100;
 
@@ -24,19 +24,9 @@ export interface ImportRef {
   readonly importId: string;
 }
 
-/** A data row as a preview stores it. */
+/** A data row as a preview stores it: a read row, or a row that is already in Clockify. */
 export type StoredRow =
-  | {
-      readonly row: number;
-      readonly outcome: "invalid";
-      readonly problem: string;
-    }
-  | {
-      readonly row: number;
-      readonly outcome: "pending";
-      readonly entry: Entry;
-      readonly mapping: Mapping;
-    }
+  | ReadRow
   | {
       readonly row: number;
       readonly outcome: "exists";
@@ -249,28 +239,4 @@ export async function recordRow(
       ],
     ),
   );
-}
-
-/** The number of rows of each outcome. */
-export async function counts(
-  db: SqlDatabase,
-  ref: ImportRef,
-): Promise<Record<Outcome, number>> {
-  const rows = await db.run(
-    sql(
-      `SELECT outcome, COUNT(*) AS n FROM csv_import_rows WHERE ${OF_IMPORT} GROUP BY outcome`,
-      ids(ref),
-    ),
-  );
-  const result: Record<Outcome, number> = {
-    invalid: 0,
-    exists: 0,
-    pending: 0,
-    created: 0,
-    rejected: 0,
-    uncertain: 0,
-  };
-  for (const row of rows)
-    result[sqlText(row.outcome, "outcome") as Outcome] = sqlInt(row.n, "n");
-  return result;
 }
