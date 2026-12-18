@@ -447,7 +447,7 @@ function runPeerConsumer(workspace, tarball, typesRoot, tscBin, peer) {
   const probe = `import assert from "node:assert/strict";
 import { ClockifySignatureParser } from "@apet97/clockify-addon-sdk/clockify";
 import { createClockifyBridgeClient } from "@apet97/clockify-addon-sdk/clockify115";
-import { defineAddon, handlersFor, managedSettings, number } from "@apet97/clockify-addon-sdk/define";
+import { defineAddon, handlersFor, json, managedSettings, number } from "@apet97/clockify-addon-sdk/define";
 import { callAction, callView } from "@apet97/clockify-addon-sdk/ui/component";
 import { STANDARD_JOB_STATES, job as preset } from "@apet97/clockify-addon-sdk/jobs";
 import { serve } from "@apet97/clockify-addon-sdk/runtime/node";
@@ -537,7 +537,7 @@ async function smoke() {
     actions: { convert },
     views: { days: { handler: ctx => ctx.settings.days.toFixed() } },
     components: { page: component.sidebar({
-      uses: ["workspaces.get"], handler: async ctx => ({
+      uses: ["workspaces.get"], handler: async ctx => json({
         id: (await ctx.clockify.workspaces.get()).id, days: ctx.settings.days.toFixed(),
       }),
     }) },
