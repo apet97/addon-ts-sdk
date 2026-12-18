@@ -278,3 +278,24 @@ fetch. A credential change needs an installation event during the observation.
 The local adapter binds 127.0.0.1. GET and HEAD on either manifest path use no-store caching. The active
 revision is selected locally. The HTTP test checks signature and event rejection,
 deletion, the checkbox and the hashes of the responses actually served.
+
+Start `npm run harness:serve` in the mission checkout with
+`CLOCKIFY_DEV_WORKSPACE_ID` set to the authorized developer workspace. It verifies
+the configured ID against the pinned hash before opening private storage. Only this
+entry point writes a live receipt. Keep the process running through the observation.
+
+1. Point the named development tunnel at 127.0.0.1 port 48137. Check the served
+   manifest and enter `arm` in the local console **before** installing by link.
+   Leave external checks off until the observation ends. Only GETs count as reads.
+2. Open the sidebar component and check that the original label is visible.
+   `status` reports counts. `A` and `B` choose the active build without reinstalling.
+3. Enter `observe` to change just the label. Reload the developer workspace and
+   enter `reloaded`. After at least a minute, inspect the sidebar again and enter
+   `updated` or `unchanged`. The service restores the original and checks its hash
+   through the loopback listener before writing the receipt. `restore` cancels the
+   observation without a success record.
+4. Run `npm run harness:receipt` in a separate terminal. A blocked observation can
+   be recorded from the console using `blocked sign-in-required`,
+   `blocked developer-signature-rejected`, `blocked installation-declined` or
+   `blocked no-signed-component` only when supported by the corresponding evidence.
+   Use `quit` after disconnecting the tunnel.

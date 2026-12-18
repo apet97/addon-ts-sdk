@@ -13,25 +13,20 @@ Next release: 2.0.0, because `AddonErrorSource` gains values (see Breaking).
   1.4.0 dropped it. A `switch` over `context.source` whose default assigns it to `never` or calls an
   `assertNever` must handle the new values or keep a default that does not throw.
 
+### Maintainer tools
+
+- `npm run harness:serve` starts the private loopback service. The development
+  manifest covers all 1.6 scopes, locations, four lifecycle hooks and 20 events.
+  Signed requests use a local build selector and encrypted installation storage.
+  GET and HEAD return consistent manifest revisions with or without a trailing slash.
+- Run `npm run harness:test` offline and `npm run harness:receipt` to validate
+  the redacted live installation and refresh observation. The check correlates
+  UI changes with manifest reads and installation events.
+- `npm run pair:build` and `npm run pair:check` verify the SDK and testkit used
+  locally against the commit pinned in both CI workflows.
+- List repository checks with `npm run proofs`. CI checks that each listed command exists.
+
 ### Added
-
-- Serve the selected development manifest consistently for GET and HEAD, including trailing slashes. Log only verified events and manifest hashes.
-
-- Check observed label and credential changes against manifest fetches and installation events. Reject ambiguous receipts.
-
-- Validate the redacted developer observation with `npm run harness:receipt`. Only a complete observation returns zero.
-
-- Route signed components and webhooks to the active development build without changing the manifest.
-
-- Verify the four lifecycle events and the developer service origins before saving the installation in the development harness.
-
-- Encrypt installation and webhook credentials in the local development store. Missing or incorrect key material blocks a restart.
-
-- Check the private development manifest with `npm run harness:test`. It uses the full schema 1.6 scope and component sets and the 20 events needed for development.
-
-- Run `npm run pair:build` and `npm run pair:check` to verify the SDK and testkit used locally against the commit pinned in both CI workflows.
-
-- List repository checks with `npm run proofs`. CI now checks that each listed command exists.
 
 - `@apet97/clockify-addon-sdk/clockify115`: `createClockifyBridgeClient` builds a workspace client
   from a verified credential. `serviceOrigins` validates signed service URLs against the parent

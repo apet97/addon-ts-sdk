@@ -53,7 +53,8 @@
     "pair:check": "node scripts/pair.mjs check",
     "pair:test": "node --test scripts/pair.test.mjs",
     "harness:test": "tsc -p scripts/harness && tsx --test scripts/harness/*.test.ts",
-    "harness:receipt": "tsx scripts/harness/receipt.ts"
+    "harness:receipt": "tsx scripts/harness/receipt.ts",
+    "harness:serve": "tsx scripts/harness/serve.ts"
   },
   "devDependencies": {
     "acorn": "^8.17.0",
