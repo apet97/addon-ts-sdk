@@ -133,6 +133,9 @@ All notable changes to this SDK are recorded here.
 - A subclass of `Addon` or `ClockifyAddon` can declare `route` and `identify`, as with 1.4.0. The
   router keeps its request-ID routing in ECMAScript private members, so `handle()` never calls a
   `route` or `identify` member of the subclass.
+- When `--spec` or `generateFromSpec` refuses a directory that holds files the generator does not
+  own, the `E_SPEC_TARGET` message names the first five of them, relative to the directory, and
+  counts the rest. Before, it named only the directory.
 
 ## 1.4.0 - 2026-11-30
 

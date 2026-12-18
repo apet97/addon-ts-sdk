@@ -1036,6 +1036,26 @@ describe("spec project ownership", () => {
     expect(await readdir(directory)).toEqual(["spec.json"]);
   });
 
+  it("names the files it does not own when it refuses a target", async () => {
+    const { directory, at } = await fixture();
+    await writeFile(at("notes.txt"), "mine");
+    await expect(generateFromSpec({ directory, spec: project })).rejects.toMatchObject({
+      code: "E_SPEC_TARGET",
+      item: directory,
+      reason: "Choose an empty directory or an existing spec project, or move notes.txt.",
+    });
+    await unlink(at("notes.txt"));
+    const references = ".claude/skills/build-clockify-addon/references/";
+    await mkdir(at(references), { recursive: true });
+    const names = ["g", "f", "e", "d", "c", "b", "a"].map((name) => references + name + ".md");
+    for (const name of names) await writeFile(at(name), name);
+    const listed = names.slice(2).reverse().join(", ");
+    await expect(generateFromSpec({ directory, spec: project })).rejects.toThrow(
+      `or move ${listed} and 2 more.`,
+    );
+    expect(await readdir(directory)).toEqual([".claude"]);
+  });
+
   it("rejects redirected handler directories before touching generated files", async () => {
     const { directory, at } = await fixture();
     await generateFromSpec({ directory, spec: project });

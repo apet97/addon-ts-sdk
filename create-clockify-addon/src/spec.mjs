@@ -21,6 +21,7 @@ const owned = (name) =>
   name === "manifest.json" ||
   skillFiles.includes(name);
 const kept = new Set([".git", ".gitignore", "node_modules"]);
+const foreignListed = 5;
 
 async function readJson(path) {
   try {
@@ -264,6 +265,12 @@ async function foreign(directory, output, file, prefix = "") {
   return found;
 }
 
+function listed(paths) {
+  const named = paths.sort().slice(0, foreignListed);
+  const rest = paths.length - named.length;
+  return named.join(", ") + (rest ? ` and ${rest} more` : "");
+}
+
 export async function generateFromSpec(options = {}) {
   for (const option of Object.keys(dependencyOptions))
     if (
@@ -303,12 +310,15 @@ export async function generateFromSpec(options = {}) {
       at(specName),
       "The project has no addon.spec.json. Restore it, then regenerate.",
     );
-  if (!before && (await foreign(directory, output, file)).length)
-    refuse(
-      "E_SPEC_TARGET",
-      directory,
-      "Choose an empty directory or an existing spec project.",
-    );
+  if (!before) {
+    const found = await foreign(directory, output, file);
+    if (found.length)
+      refuse(
+        "E_SPEC_TARGET",
+        directory,
+        `Choose an empty directory or an existing spec project, or move ${listed(found)}.`,
+      );
+  }
   const remove = await drift(directory, output);
   const previous = before && project(plan, {}, before);
   const switched =
