@@ -71,6 +71,7 @@ function usesPinnedSdk(workflow, head) {
 
 function source() {
   if (
+    !existsSync(join(client, ".git")) ||
     git("rev-parse", "--show-toplevel") !== client ||
     git("status", "--porcelain", "--untracked-files=all")
   )

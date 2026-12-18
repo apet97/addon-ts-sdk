@@ -10,6 +10,7 @@ import {
   readFileSync,
   readdirSync,
   readlinkSync,
+  renameSync,
 } from "node:fs";
 import { join, dirname } from "node:path";
 import { tmpdir } from "node:os";
@@ -228,6 +229,20 @@ test("pair verification binds both builds to clean sources, CI and the actual pa
   run(null, "build");
   run();
   assert.equal(readFileSync(abandoned, "utf8"), "old");
+  await t.test(
+    "an archive cannot reuse a build attestation without Git metadata",
+    () => {
+      const archive = join(home, "metadata");
+      renameSync(join(c, ".git"), archive);
+      try {
+        for (const mode of ["check", "build"])
+          run(/checkout with Git metadata/, mode);
+        assert.equal(readFileSync(receipt, "utf8"), proof);
+      } finally {
+        renameSync(archive, join(c, ".git"));
+      }
+    },
+  );
   const linked = join(deps, "clockify115-sdk");
   rmSync(linked);
   symlinkSync(join(c, "testkit"), linked, "dir");

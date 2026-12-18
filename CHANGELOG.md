@@ -29,7 +29,8 @@ Next release: 2.0.0, because `AddonErrorSource` gains values (see Breaking).
   stale pins from misconfigured checkout steps and missing generated files.
   Pair verification reads both workflow files as YAML and checks each SDK checkout.
   It recognizes mixed-case checkout actions and dot and index forms of the
-  workflow environment file reference.
+  workflow environment file reference. A source archive without Git metadata
+  gets the same checkout instructions as a dirty tree.
 - List repository checks with `npm run proofs`. CI checks that each listed command exists.
 
 ### Added
