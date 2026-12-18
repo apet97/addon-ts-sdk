@@ -55,7 +55,7 @@ const MAX_DEPTH = 8;
 const MAX_TEXT = 256;
 const REDACTED = "[redacted]";
 const SENSITIVE =
-  /token|signature|auth|bearer|basic\s|password|cookie|secret|api[-_ ]?key|private[-_ ]?key|claim|rawResponse|\b(?:key|jwt|sig|headers|body)\b|[?#@]|eyJ[\w-]+\.[\w-]+\.|[\w-]{40,}/i;
+  /token|signature|auth|bearer|basic\s|password|cookie|secret|api[-_ ]?key|private[-_ ]?key|claim|rawResponse|\b(?:key|jwt|sig)\b|[?#@]|eyJ[\w-]+\.[\w-]+\.|[\w-]{40,}/i;
 
 function data(value: object, key: PropertyKey): unknown {
   return Object.getOwnPropertyDescriptor(value, key)?.value;

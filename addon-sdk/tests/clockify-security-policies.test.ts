@@ -8,6 +8,7 @@ import {
 } from "../src/clockify/clockify-security";
 import {
   createClockifyRequestIdMiddleware,
+  formatAddonError,
   redactClockifyError,
 } from "../src/clockify/clockify-observability";
 import type { AddonRequest } from "../src/shared/request";
@@ -257,7 +258,6 @@ describe("Clockify error redaction", () => {
     "auth=value",
     "sig=value",
     "x\u001bvalue",
-    "body: value",
     "eyJhbGciOi.value.xyz",
     "/api?key=value",
     "Cookie: value",
@@ -265,6 +265,14 @@ describe("Clockify error redaction", () => {
     "a\nvalue",
   ])("does not include credentials in %s", (message) => {
     expect(redactClockifyError(new Error(message)).message).not.toContain("value");
+  });
+
+  it("formats a raw error redacted, and keeps the words headers and body", () => {
+    const secret = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJhZGRvbiJ9.c2lnbmF0dXJl";
+    const error = new Error("invalid headers or body", { cause: new Error(`with ${secret}`) });
+    expect(formatAddonError(error, { source: "router" })).toBe(
+      "[clockify-addon] router: invalid headers or body Caused by: [redacted]",
+    );
   });
 
   it("visits only data properties, including symbol error lists, with a bounded budget", () => {

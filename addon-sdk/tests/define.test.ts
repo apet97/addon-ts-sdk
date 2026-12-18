@@ -2471,6 +2471,28 @@ describe("durable jobs", () => {
     ]);
   });
 
+  it("passes a handler error to onError redacted, and keeps the words headers and body", async () => {
+    const secret = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJhZGRvbiJ9.c2lnbmF0dXJl";
+    const onError = vi.fn();
+    const failure = new Error("invalid headers or body", { cause: new Error(`with ${secret}`) });
+    const addon = defineAddon({
+      ...base,
+      components: (component) => ({
+        summary: component.sidebar({
+          handler() {
+            throw failure;
+          },
+        }),
+      }),
+    });
+    const { emulator } = await emulate(addon, { onError });
+    await emulator.sendLifecycle("INSTALLED");
+    expect((await emulator.sendComponent()).status).toBe(500);
+    expect(onError.mock.calls.map(([{ message, cause }]) => [message, cause.message])).toEqual([
+      ["invalid headers or body", "[redacted]"],
+    ]);
+  });
+
   it("uses public subject and stage names throughout a job context and its row read-back", async () => {
     let jobs!: AddonJobs;
     const addon = defineAddon({

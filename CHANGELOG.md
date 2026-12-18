@@ -124,6 +124,10 @@ Next release: 2.0.0, because `AddonErrorSource` gains values (see Breaking).
   database no longer wait for each other.
 - A health check that throws is reported to `onError` with source `health`. `/healthz` still
   answers 503.
+- Error redaction keeps a message that contains the word `headers` or `body`, such as
+  `invalid headers`, for `onError` and the stderr line. Before, it replaced the whole message with
+  `[redacted]`. Tokens, JWTs, long IDs, query strings, claims and the other credential patterns are
+  still redacted.
 - A parent origin that is not exact, such as one with a trailing slash, fails with a message that
   names `parentOrigin` and `CLOCKIFY_PARENT_ORIGIN` and asks "Did you mean" with the parsed origin.
 - A signed request for services outside the parent origin is reported to `onError` with source
