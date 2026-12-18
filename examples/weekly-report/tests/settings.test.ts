@@ -138,9 +138,10 @@ for (const store of stores) {
     const UNKNOWN = "ffffffffffffffffffffffff";
     // An ID past the 10,000th project is read directly. Each request takes 25 ms here, as a
     // real read does, so the list and the direct read stay inside the add-on rate limit.
+    const past = many(10_002);
     await using slow = await lab({
       store,
-      projects: many(10_001),
+      projects: [...past.slice(0, -1), { ...past.at(-1)!, archived: true }],
       transport: (clock) => async (input, init) => {
         await clock.advance(25);
         // The emulator models an absent record only for the installation token; this is
@@ -161,7 +162,7 @@ for (const store of stores) {
     const direct = await slow.save({
       ...TOKYO,
       destination: "",
-      projects: many(10_001).at(-1)!.id,
+      projects: past.at(-2)!.id,
     });
     assert.deepEqual(direct, {
       code: 200,
@@ -169,6 +170,19 @@ for (const store of stores) {
         message: "The settings are saved. Each report includes 1 projects.",
       },
     });
+    // An archived project's ID counts, as it does inside the list.
+    await slow.clock.advance(1_000);
+    assert.equal(
+      (
+        await slow.save({
+          ...TOKYO,
+          destination: "",
+          projects: past.at(-1)!.id,
+        })
+      ).code,
+      200,
+    );
+    await slow.clock.advance(1_000);
     // Clockify answers 400 "doesn't belong to Workspace" for an unknown ID.
     assert.deepEqual(
       (

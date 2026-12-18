@@ -25,11 +25,7 @@ import {
 const LAST_HOUR = 23;
 const LIMIT = LIST_LIMIT.toLocaleString("en");
 
-/**
- * A project read by its ID, archived or not, as an ID in the list is. Undefined when Clockify
- * has no such project: it answers 400 "doesn't belong to Workspace", which the SDK classifies
- * as not_found.
- */
+/** A project read by its ID, archived or not, as an ID in the list is. Undefined when Clockify has no such project. */
 async function projectById(
   clockify: Context["actions.save"]["clockify"],
   projectId: string,
