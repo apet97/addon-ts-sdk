@@ -187,3 +187,21 @@ test("credential changes need corresponding events and blocked evidence leaves w
     1,
   );
 });
+
+test("the console cannot contradict a signed installation or component", async () => {
+  const { blockerFor } = await import("./receipt.ts");
+  for (const reason of [
+    "sign-in-required",
+    "developer-signature-rejected",
+    "installation-declined",
+  ]) {
+    assert.equal(blockerFor(reason, false, 0), reason);
+    assert.equal(blockerFor(reason, true, 0), undefined);
+    assert.equal(blockerFor(reason, true, 1), undefined);
+  }
+  const missing = "no-signed-component";
+  assert.equal(blockerFor(missing, false, 0), undefined);
+  assert.equal(blockerFor(missing, true, 0), missing);
+  assert.equal(blockerFor(missing, true, 1), undefined);
+  assert.equal(blockerFor("unknown", false, 0), undefined);
+});

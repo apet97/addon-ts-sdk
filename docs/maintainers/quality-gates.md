@@ -298,4 +298,12 @@ entry point writes a live receipt. Keep the process running through the observat
    be recorded from the console using `blocked sign-in-required`,
    `blocked developer-signature-rejected`, `blocked installation-declined` or
    `blocked no-signed-component` only when supported by the corresponding evidence.
+   The first three reasons require no verified installation in this observation.
+   The fourth requires a signed installation without a signed component.
    Use `quit` after disconnecting the tunnel.
+
+A restart keeps the encrypted installation and signed handlers working. The
+observation needs a continuous record from the manifest fetch through the signed
+install and component. A restart loses that in-memory record. Keep an existing
+receipt and wait for the next required install if the observation was interrupted.
+Do not reinstall just to repeat a measurement.

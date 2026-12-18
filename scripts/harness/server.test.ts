@@ -68,13 +68,21 @@ test("loopback serves two known revisions, only dispatches signed active request
     assert.equal(response.headers.get("cache-control"), "no-store");
     assert.equal(sha256(await response.text()), hash);
     const slash = await get("/manifest/");
-    const head = await fetch("http://127.0.0.1:" + port + "/manifest", {
-      method: "HEAD",
-    });
+    assert.equal((await get("/manifest//")).status, 404);
+    for (const path of ["/manifest", "/manifest/"]) {
+      const head = await fetch("http://127.0.0.1:" + port + path, {
+        method: "HEAD",
+      });
+      assert.equal(head.status, 200);
+      assert.match(
+        head.headers.get("content-type") ?? "",
+        /^application\/json(?:;|$)/,
+      );
+      assert.equal(head.headers.get("cache-control"), "no-store");
+      assert.equal(await head.text(), "");
+    }
     assert.equal(sha256(await slash.text()), hash);
     assert.equal(slash.headers.get("cache-control"), "no-store");
-    assert.equal(head.headers.get("cache-control"), "no-store");
-    assert.equal(await head.text(), "");
   }
   const expected = [
     "GET /manifest",
@@ -119,9 +127,9 @@ test("loopback serves two known revisions, only dispatches signed active request
       !/(marker-content|auth_token|eyJ)/i.test(evidence),
   );
   assert.deepEqual(
-    events.slice(0, 9),
+    events.slice(0, 12),
     [original, revision, original].flatMap((hash) =>
-      ["GET", "GET", "HEAD"].map((method) => ({
+      ["GET", "GET", "HEAD", "HEAD"].map((method) => ({
         kind: "manifest",
         hash,
         method,
@@ -129,7 +137,7 @@ test("loopback serves two known revisions, only dispatches signed active request
     ),
   );
   assert.deepEqual(
-    events.slice(9).map((event) => (event as { kind: string }).kind),
+    events.slice(12).map((event) => (event as { kind: string }).kind),
     ["INSTALLED", "webhook", "SETTINGS_UPDATED", "component", "DELETED"],
   );
 });

@@ -161,6 +161,17 @@ const verified = z
 export type Receipt = z.infer<typeof verified>;
 export type Blocker = z.infer<typeof blocked>["reason"];
 
+export function blockerFor(
+  reason: string,
+  installed: boolean,
+  components: number,
+): Blocker | undefined {
+  const result = blocked.shape.reason.safeParse(reason);
+  if (!result.success || components !== 0) return;
+  if ((result.data === "no-signed-component") !== installed) return;
+  return result.data;
+}
+
 export function receiptStatus(text: string): 0 | 1 | 2 {
   try {
     if (/auth_token\s*=|eyJ[\w-]+\.[\w-]+\.[\w-]+/i.test(text)) return 1;

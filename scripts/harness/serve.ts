@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { renameSync, writeFileSync, rmSync, existsSync } from "node:fs";
 import { createInterface } from "node:readline";
+import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import {
   CLOCKIFY_PLATFORM_PUBLIC_KEY_SHA256,
@@ -12,6 +13,7 @@ import { listen, type Observed } from "./server.ts";
 import {
   type Receipt,
   type Blocker,
+  blockerFor,
   original,
   receiptPath,
   receiptStatus,
@@ -100,6 +102,15 @@ async function main(expectedWorkspaceId: string) {
   }
   const server = await listen(vault, policy, log, 48137);
   const { selection } = server;
+  async function selectRevision(value: typeof selection.revision) {
+    // A GET logged before this transition must be strictly earlier in the receipt.
+    const last = () => fetches.at(-1)?.at ?? 0;
+    while (last() === Date.now()) await delay(1);
+    const at = Date.now();
+    if (at < last()) throw new Error("Clock moved backwards");
+    selection.revision = value;
+    return at;
+  }
   async function served() {
     headHash = "";
     const response = await fetch(
@@ -138,9 +149,8 @@ async function main(expectedWorkspaceId: string) {
         ) {
           initialLabelVisibleAt = Date.now();
           changed = vault.watchCredential(await read());
-          start = Date.now();
+          start = await selectRevision("revision");
           reload = 0;
-          selection.revision = "revision";
           if ((await served()) !== revision)
             throw new Error("Unconfirmed revision");
         } else if (command === "reloaded" && changed) reload = Date.now();
@@ -156,9 +166,8 @@ async function main(expectedWorkspaceId: string) {
           const checkedAt = Date.now();
           const credentialChanged = changed(await read());
           const end = Date.now();
-          selection.revision = "original";
-          const restoredAt = Date.now(),
-            restoredHash = await served();
+          const restoredAt = await selectRevision("original");
+          const restoredHash = await served();
           save({
             ...pin,
             workspaceMatch: true,
@@ -196,7 +205,15 @@ async function main(expectedWorkspaceId: string) {
           });
           changed = undefined;
         } else if (command.startsWith("blocked ") && !existsSync(receiptPath)) {
-          const reason = command.slice(8) as Blocker;
+          const reason = blockerFor(
+            command.slice(8),
+            Boolean(id),
+            components.length,
+          );
+          if (!reason) {
+            console.log("Blocker inconsistent with observed events");
+            continue;
+          }
           save({
             ...pin,
             status: "blocked",
