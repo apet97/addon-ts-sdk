@@ -105,15 +105,21 @@ async function open(store: (typeof stores)[number]): Promise<{
 /**
  * Run the add-on in one store against an emulated workspace. Other User submitted the week of 7 December with
  * time for Acme, for Beta and for an internal project, and Acme's approver is Jane Doe. acmeOnly leaves only the
- * time for Acme. withoutScope installs the add-on without one scope of its manifest.
+ * time for Acme. now pins the clock of the emulated Clockify, which seeds the submission at the start of that
+ * UTC day for the week before. withoutScope installs the add-on without one scope of its manifest.
  */
 export async function lab(
   t: TestContext,
   store: (typeof stores)[number],
   {
     acmeOnly,
+    now = "2026-12-17T12:00:00Z",
     withoutScope,
-  }: { readonly acmeOnly?: boolean; readonly withoutScope?: string } = {},
+  }: {
+    readonly acmeOnly?: boolean;
+    readonly now?: string;
+    readonly withoutScope?: string;
+  } = {},
 ) {
   const { db, close } = await open(store);
   const clock = emulateAddon({
@@ -122,7 +128,7 @@ export async function lab(
       scopes: manifest.scopes?.filter((scope) => scope !== withoutScope),
     },
     role: "owner",
-    now: new Date().toISOString(),
+    now,
     seed: {
       clients: [
         { id: ACME, name: "Acme" },
@@ -187,6 +193,7 @@ export async function lab(
   };
   const request = state.approvals.at(0);
   assert.ok(request && request.owner.userId === OWNER);
+  assert.equal(Date.parse(request.dateRange.start), MONDAY);
 
   async function action(path: string, body: unknown = {}) {
     const response = await clock.sendFromComponent(path, {
@@ -251,6 +258,14 @@ export async function lab(
         key === undefined ? {} : { idempotencyKey: key },
       );
       assert.ok(response.ok, `${event} returned ${response.status}`);
+    },
+    /** Submit the timesheet again, an hour after its last status change, and send the status event. */
+    async resubmit() {
+      request.status.state = "PENDING";
+      request.status.updatedAt = new Date(
+        Date.parse(request.status.updatedAt) + HOUR,
+      ).toISOString();
+      await this.deliver("APPROVAL_REQUEST_STATUS_UPDATED");
     },
     /** Send a time entry event about one of the submitted entries. */
     async touch(event: string, entryId: string, key?: string) {

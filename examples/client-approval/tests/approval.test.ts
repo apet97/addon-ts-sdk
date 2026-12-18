@@ -161,48 +161,52 @@ for (const store of stores) {
     });
   });
 
-  test(`${store}: a link stops working after expiry, renewal, a newer submission, an end in Clockify and removal`, async (t) => {
-    const it = await lab(t, store);
-    await it.deliver();
-    const first = await only(it.links());
-    t.mock.timers.enable({
-      apis: ["Date"],
-      now: Date.now() + (LINK_SECONDS + 60) * 1000,
+  for (const now of ["2026-12-17T23:59:30Z", "2026-12-18T00:00:30Z"])
+    test(`${store}: a link stops working after expiry, renewal, a newer submission, an end in Clockify and removal, at ${now}`, async (t) => {
+      const it = await lab(t, store, { now });
+      await it.deliver();
+      const first = await only(it.links());
+      t.mock.timers.enable({
+        apis: ["Date"],
+        now: Date.now() + (LINK_SECONDS + 60) * 1000,
+      });
+      assert.equal((await it.view(first)).status, 401);
+      assert.match(
+        await it.page("/components/reviews"),
+        /The link expired on /,
+      );
+      const renewed = await it.action("/actions/renew");
+      assert.deepEqual(renewed.body, {
+        message: "Made 1 new link. Reload the page to copy it.",
+      });
+      t.mock.timers.reset();
+      const second = await only(it.links());
+      assert.equal((await it.view(first)).status, 401);
+      assert.equal((await it.view(second)).status, 200);
+      await it.resubmit();
+      assert.equal((await it.view(second)).status, 401);
+      assert.deepEqual(await it.phases(), [
+        `${ACME}:superseded`,
+        `${ACME}:open`,
+      ]);
+      const third = await only(it.links());
+      it.request.status.state = "APPROVED";
+      assert.equal((await it.view(third)).status, 401);
+      assert.deepEqual(await it.phases(), [
+        `${ACME}:superseded`,
+        `${ACME}:closed`,
+      ]);
+      assert.match(
+        await it.page("/components/reviews"),
+        /no longer pending in Clockify/,
+      );
+      await it.resubmit();
+      const fourth = await only(it.links());
+      assert.ok((await it.clock.sendLifecycle("DELETED")).ok);
+      assert.equal((await it.view(fourth)).status, 401);
+      for (const table of ["approvers", "reviews", "audit"] as const)
+        assert.equal(await it.count(table), 0, table);
     });
-    assert.equal((await it.view(first)).status, 401);
-    assert.match(await it.page("/components/reviews"), /The link expired on /);
-    const renewed = await it.action("/actions/renew");
-    assert.deepEqual(renewed.body, {
-      message: "Made 1 new link. Reload the page to copy it.",
-    });
-    t.mock.timers.reset();
-    const second = await only(it.links());
-    assert.equal((await it.view(first)).status, 401);
-    assert.equal((await it.view(second)).status, 200);
-    it.request.status.updatedAt = "2026-12-17T10:00:00Z";
-    await it.deliver("APPROVAL_REQUEST_STATUS_UPDATED");
-    assert.equal((await it.view(second)).status, 401);
-    assert.deepEqual(await it.phases(), [`${ACME}:superseded`, `${ACME}:open`]);
-    const third = await only(it.links());
-    it.request.status.state = "APPROVED";
-    assert.equal((await it.view(third)).status, 401);
-    assert.deepEqual(await it.phases(), [
-      `${ACME}:superseded`,
-      `${ACME}:closed`,
-    ]);
-    assert.match(
-      await it.page("/components/reviews"),
-      /no longer pending in Clockify/,
-    );
-    it.request.status.state = "PENDING";
-    it.request.status.updatedAt = "2026-12-18T10:00:00Z";
-    await it.deliver("APPROVAL_REQUEST_STATUS_UPDATED");
-    const fourth = await only(it.links());
-    assert.ok((await it.clock.sendLifecycle("DELETED")).ok);
-    assert.equal((await it.view(fourth)).status, 401);
-    for (const table of ["approvers", "reviews", "audit"] as const)
-      assert.equal(await it.count(table), 0, table);
-  });
 
   test(`${store}: duplicate, repeated and late deliveries change nothing twice`, async (t) => {
     const it = await lab(t, store);
