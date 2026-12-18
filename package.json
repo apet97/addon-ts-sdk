@@ -46,7 +46,9 @@
     "verify:deps": "npm ls --workspaces --depth=0",
     "audit:prod": "npm audit --omit=dev --json",
     "audit:all": "npm audit --json",
-    "ci:verify": "npm run verify:deps && npm run type-check && npm run verify:generated && npm run verify:marketplace-docs && npm run verify:docs && npm run build && npm run test:coverage && npm run lint && npm run format:check && npm run verify:public-api && npm run verify:dist && npm run pack:dry-run && npm run verify:package-lint && npm run verify:package-consumer && npm run verify:scaffolds && npm run verify:examples && npm run verify:quick-start && npm run audit:prod && npm run audit:all"
+    "ci:verify": "npm run proofs:check && npm run verify:deps && npm run type-check && npm run verify:generated && npm run verify:marketplace-docs && npm run verify:docs && npm run build && npm run test:coverage && npm run lint && npm run format:check && npm run verify:public-api && npm run verify:dist && npm run pack:dry-run && npm run verify:package-lint && npm run verify:package-consumer && npm run verify:scaffolds && npm run verify:examples && npm run verify:quick-start && npm run audit:prod && npm run audit:all",
+    "proofs": "node scripts/proofs.mjs",
+    "proofs:check": "node scripts/proofs.mjs && node --test scripts/proofs.test.mjs"
   },
   "devDependencies": {
     "acorn": "^8.17.0"
@@ -55,5 +57,16 @@
     "fast-uri": "^3.1.7",
     "nanoid": "^3.3.18",
     "qs": "^6.16.0"
+  },
+  "proofs": {
+    "proofs:check": "Check the command list and detect a deleted script.",
+    "verify:fast": "Check types, generation, fixtures and built imports.",
+    "verify:public-api": "Compare the SDK declarations to the reviewed public surface.",
+    "verify:docs": "Check the documentation and generated agent guidance.",
+    "verify:marketplace-docs": "Verify the captured Marketplace documentation.",
+    "verify:formal": "Run bounded checks including the job and webhook models.",
+    "verify:examples": "Test the example applications with the linked client and testkit.",
+    "test:minimum": "Build and run the Node and built test projects.",
+    "ci:verify": "Run the full CI suite including package checks and online dependency audits."
   }
 }

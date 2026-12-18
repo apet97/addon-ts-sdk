@@ -15,6 +15,8 @@ Next release: 2.0.0, because `AddonErrorSource` gains values (see Breaking).
 
 ### Added
 
+- List repository checks with `npm run proofs`. CI now checks that each listed command exists.
+
 - `@apet97/clockify-addon-sdk/clockify115`: `createClockifyBridgeClient` builds a workspace client
   from a verified credential. `serviceOrigins` validates signed service URLs against the parent
   origin. `compileManifestScopeGuard` compiles the manifest and handler policy. `createBridgeGuard`

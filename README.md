@@ -107,6 +107,10 @@ them against their specs and runs their tests;
 
 ## Verification and trust
 
+From the repository root, run `npm run proofs` to list the checks and their purpose.
+Run `npm run proofs:check` to confirm that the listed commands exist. Run each named
+command to check the corresponding behaviour.
+
 The repository verifies what users install, not only workspace source:
 
 - Package linting checks both packed artifacts with publint and Are The Types Wrong.
