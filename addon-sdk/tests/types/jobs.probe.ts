@@ -1,5 +1,10 @@
 import { expectTypeOf } from "vitest";
-import { defineAddon, job as addonJob } from "../../src/define";
+import {
+  defineAddon,
+  job as addonJob,
+  type JobOptionsOverride,
+  type RuntimeEnv,
+} from "../../src/define";
 import {
   job,
   STANDARD_JOB_STATES,
@@ -81,3 +86,4 @@ expectTypeOf<JobCompletion<unknown>["status"]>().toEqualTypeOf<
   Exclude<JobReceipt["status"], "running">
 >();
 void [finish, start, fail, recover];
+expectTypeOf<RuntimeEnv["jobOptions"]>().toEqualTypeOf<JobOptionsOverride | undefined>();

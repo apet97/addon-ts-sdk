@@ -142,6 +142,8 @@ All notable changes to this SDK are recorded here.
   they had no HSTS header.
 - Readiness and the Studio leave Node's `--trace-warnings` hint out of a crash reason whatever the
   Node executable is called. Before, the hint showed when the executable was not named `node`.
+- `@apet97/clockify-addon-sdk/define` exports `JobOptionsOverride`, the type of
+  `RuntimeEnv.jobOptions`.
 
 ## 1.4.0 - 2026-11-30
 
