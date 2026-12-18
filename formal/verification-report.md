@@ -1,17 +1,18 @@
 # Formal verification maintenance receipt
 
-**All 13 groups passed. All 389 properties passed, TLC included.** `npm run verify:formal` exited 0 at the sync commit `337521dd372aa23a9f8c007f6b1a0c98002f46ae` in 99.7 s wall time (99,475 ms inside the runner). The same 13 groups and 389 properties passed in SDK CI run 50207009626 at that commit.
+**All 13 groups passed. All 389 properties passed, TLC included.** `npm run verify:formal` exited 0 at the sync commit `6ca2f4fda8869f1dbc04583e1bf622cefba3dc65` in 94 s wall time (94,422 ms inside the runner). The run covers `addon-sdk/src` and the creator source and spec schema that the [generator group](generator.mjs) imports, so it includes the generator change of `e7abcf2` and the schema descriptions of `18fedb2`. The same 13 groups and 389 properties passed in SDK CI run 50214352071 at that commit.
 
 ## Run
 
 | Item               | Value                                                                                                                                                                                                                                                     |
 | ------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Commit             | `337521dd372aa23a9f8c007f6b1a0c98002f46ae` (`List the new public entry points and the creator's --spec option in the changelog`)                                                                                                                          |
-| Source fingerprint | `34fad6d26c3eb1b70ef6b64eb5969cf267cb924c8d3d9b91cd42c2f7413f1ef2`: SHA-256 over the 105 tracked and untracked, nonignored files in `addon-sdk/src`, from the command in the [project skill](../.claude/skills/verify-clockify-addon-invariants/SKILL.md) |
-| Clockify peer      | The built `wrapper` and `testkit` of clockify-ts-sdk `fe39034ee9e9cd3036a31afece6e13248dba593f`, the `CLOCKIFY_TS_SDK_REF` that CI pins                                                                                                                   |
+| Commit             | `6ca2f4fda8869f1dbc04583e1bf622cefba3dc65` (`Export JobOptionsOverride from the define entry`), after `da4d8ae` (HSTS on the answers that the adapters make themselves) and `247125c` (the Node warning hint filter) on `18fedb2`                         |
+| Source fingerprint | `c3b205563dc355d18ce16f384600cdfb7a1b4f8c72fd346e332e1d3ba5ef883f`: SHA-256 over the 106 tracked and untracked, nonignored files in `addon-sdk/src`, from the command in the [project skill](../.claude/skills/verify-clockify-addon-invariants/SKILL.md) |
+| Generator inputs   | `9635f9e8b9c6129983853e15d50a2e11d1ef3f7a23d0e70c69a5091ed4ce6ba4`: the same command over the 17 files in `create-clockify-addon/src` and `create-clockify-addon/addon.spec.schema.json`, which the generator group imports                               |
+| Clockify peer      | The local run used the built `wrapper` and `testkit` of clockify-ts-sdk `fe39034ee9e9cd3036a31afece6e13248dba593f`. CI pins `CLOCKIFY_TS_SDK_REF` to `9c4d1e0715207db815835fe40dec45b3fe9f70bc` and builds that                                           |
 | Command            | `CLOCKIFY_API_KEY='' CLOCKIFY_WORKSPACE_ID='' CLOCKIFY_TEST_POSTGRES_URL=<isolated database> npm run verify:formal`                                                                                                                                       |
 | Runtime            | Node 26.13.0, OpenJDK 21.0.10, TLC 2.19 from tla2tools v1.7.4, PostgreSQL 16.13, macOS on Apple M1                                                                                                                                                        |
-| Load               | 1-minute load average 3.20 at the start and 4.90 at the end                                                                                                                                                                                               |
+| Load               | 1-minute load average 6.19 at the start and 4.83 at the end                                                                                                                                                                                               |
 | Date               | 2026-12-18                                                                                                                                                                                                                                                |
 
 ## Groups
@@ -38,23 +39,24 @@ Every group that used PostgreSQL reported `postgresSchemaCleaned: true`.
 
 | Run                          | Lease ticks | Invariants | Generated states | Distinct states | Search                          |
 | ---------------------------- | ----------: | ---------: | ---------------: | --------------: | ------------------------------- |
-| `ClockifyWebhookIdempotency` |           1 |          5 |            8,248 |             860 | iterative deepening to depth 20 |
+| `ClockifyWebhookIdempotency` |           1 |          5 |            8,239 |             860 | iterative deepening to depth 20 |
 | `ClockifyJobs`               |           2 |         11 |        1,457,537 |         378,334 | breadth-first, depth 27         |
 | `ClockifyJobsLease1`         |           1 |         11 |        1,768,863 |         482,728 | breadth-first, depth 27         |
 
-The five webhook invariants and the eleven job invariants are 16 distinct properties. Iterative deepening changes the generated count of the webhook model between runs. Over the seven runs at the three commits in this receipt it was 8,228 to 8,249, and the distinct count stayed at 860. `ClockifyJobs` and `ClockifyJobsLease1` gave the counts above in every run that finished them.
+The five webhook invariants and the eleven job invariants are 16 distinct properties. Iterative deepening changes the generated count of the webhook model between runs. Over the nine runs at the four commits in this receipt it was 8,228 to 8,249, and the distinct count stayed at 860. At this commit the local run generated 8,239 states and the CI run 8,240. `ClockifyJobs` and `ClockifyJobsLease1` gave the counts above in every run that finished them.
 
 ## Other runs
 
+- SDK CI run 50214352071, job "Node 24.x (full)", step "Verify formal invariants", at this commit: 13 groups passed with 389 properties in 127,315 ms.
+- `337521dd372aa23a9f8c007f6b1a0c98002f46ae`, the previous sync commit: 13 groups passed with 389 properties locally in 99.7 s, and in SDK CI run 50207009626 in 103,757 ms. After it, `addon-sdk/src` changed in `da4d8ae` and `6ca2f4f`, and the creator source and schema that the generator group imports changed in `e7abcf2`, `18fedb2` and `247125c`.
 - `8d87f15218cb0574bcb782dbcede7c71dba44bb0`: a first local run, at a 1-minute load average near 36, exited 2. Twelve groups passed. The `tla` group reported `error`, because the [TLC runner](tla.mjs) then stopped each model after 30 s and `ClockifyJobsLease1` had not finished. Its output ended at the first progress line and named no violated invariant. A second run at a load of 14 passed all 13 groups with 389 properties in 138.5 s, as did SDK CI run 50200823532.
 - `064051c1a72677aaefbb5e57a75afc0a0e269fde` raised that bound to `modelHangGuardMs`, 180 s, which stays only as a guard against a hung Java process. The suite then passed locally at a load of 3 in 100 s, and in SDK CI run 50205527503.
-- SDK CI run 50207009626, job "Node 24.x (full)", step "Verify formal invariants", at this commit: 13 groups passed with 389 properties in 103,757 ms.
 
 ## Delivery checks
 
 - Direct ESLint with zero warnings and direct Prettier checks passed for `formal/*.mjs` and `scripts/verify-formal.mjs`.
 - `npm run verify:docs` passed with this receipt and the two byte-identical skill copies under `.claude/skills/verify-clockify-addon-invariants/SKILL.md` and `.agents/skills/verify-clockify-addon-invariants/SKILL.md`. `npm run docs:agents` changed no file.
-- SDK CI run 50207009626 ran `npm run ci:verify` on Node 24.x at this commit: 73 test files with 1,560 tests, coverage, lint, format, the public API snapshot, `verify:dist`, package lint and consumers, five spec scaffolds, eight example workspaces, the quick starts, and 0 vulnerabilities in both audits. Its Node 22.13.0 job passed `type-check` and the 1,429 tests of `test:minimum`. Workers compatibility run 50207009567 passed.
+- SDK CI run 50214352071 ran `npm run ci:verify` on Node 24.x at this commit: 73 test files with 1,573 tests, coverage, lint, format, the public API snapshot, `verify:dist`, package lint and consumers, five spec scaffolds, eight example workspaces, the quick starts, and 0 vulnerabilities in both audits. Its Node 22.13.0 job passed `type-check` and the 1,442 tests of `test:minimum`. Workers compatibility run 50214352200 passed.
 
 ## Limits
 
