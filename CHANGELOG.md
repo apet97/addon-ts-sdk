@@ -12,6 +12,11 @@ Next release: 2.0.0, because `AddonErrorSource` gains values (see Breaking).
   `"health"`: `registerHealthEndpoint` now passes the error of a throwing check to `onError`, where
   1.4.0 dropped it. A `switch` over `context.source` whose default assigns it to `never` or calls an
   `assertNever` must handle the new values or keep a default that does not throw.
+- `ClockifyAddonClient` never sends a mutation again (AM-4). Before, any method with a replayable
+  body was resent after a `429`. Now only `GET`, `HEAD` and `OPTIONS` repeat after a `429`, a
+  transient status or a lost response; a mutation answered with `429` throws
+  `ClockifyAddonHttpError` with status 429 after one send. Migration: read the record back before
+  you send the mutation again.
 
 ### Maintainer tools
 

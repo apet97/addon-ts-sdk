@@ -114,6 +114,15 @@ function snapshotBody(
 
 const RETRYABLE_READ_STATUS_CODES = new Set([408, 500, 502, 503, 504]);
 
+/**
+ * The client's one repeat decision (AM-4). A read may be sent again after a 429, a transient status or a lost
+ * response. A write never is: a 429 with either Clockify message, a lost response or a timeout does not prove that
+ * Clockify ignored it.
+ */
+function repeatsAfterFailure(method: string): boolean {
+  return method === "GET" || method === "HEAD" || method === "OPTIONS";
+}
+
 function cancelResponseBody(response: Response): void {
   try {
     void response.body?.cancel().catch(() => undefined);
@@ -232,7 +241,7 @@ export class ClockifyAddonClient {
       throw new Error("Clockify add-on requests must not follow redirects.");
     }
     const method = (init.method ?? "GET").toUpperCase();
-    const safeRequest = method === "GET" || method === "HEAD" || method === "OPTIONS";
+    const safeRequest = repeatsAfterFailure(method);
     const callerSignals = [this.signal, init.signal].filter(
       (signal): signal is AbortSignal => signal !== undefined && signal !== null,
     );
@@ -287,9 +296,9 @@ export class ClockifyAddonClient {
           throw new Error(`Clockify add-on request rejected HTTP ${response.status} redirect.`);
         }
         const retryable =
+          safeRequest &&
           replayableBody &&
-          (response.status === 429 ||
-            (safeRequest && RETRYABLE_READ_STATUS_CODES.has(response.status)));
+          (response.status === 429 || RETRYABLE_READ_STATUS_CODES.has(response.status));
         if (retryable && attempt < this.maxAttempts) {
           cancelResponseBody(response);
           return {
