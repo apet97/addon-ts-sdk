@@ -163,3 +163,27 @@ test("observations and counts require corresponding events and an unambiguous re
     "6fd8d2bfbdd6bdbc98e1af4d4c8b5e9a1fe932ee34c90686bcbb8d103a9b0eba",
   );
 });
+
+test("credential changes need corresponding events and blocked evidence leaves workspace verification unknown", () => {
+  const check = (data: unknown) => receiptStatus(JSON.stringify(data));
+  const changed = {
+    ...control,
+    observation: { ...control.observation, credentialChanged: true },
+  };
+  assert.equal(check(changed), 1);
+  assert.equal(
+    check({
+      ...changed,
+      counts: { ...control.counts, lifecycle: 2 },
+      lifecycle: [
+        ...control.lifecycle,
+        { at: time + 50000, type: "INSTALLED" },
+      ],
+    }),
+    0,
+  );
+  assert.equal(
+    check({ ...pin, at: time, status: "blocked", reason: "sign-in-required" }),
+    1,
+  );
+});

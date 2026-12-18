@@ -165,7 +165,7 @@ export function receiptStatus(text: string): 0 | 1 | 2 {
   try {
     if (/auth_token\s*=|eyJ[\w-]+\.[\w-]+\.[\w-]+/i.test(text)) return 1;
     const raw: unknown = JSON.parse(text);
-    // The service writes compact JSON. Refuse duplicate or shadowed properties.
+    // The service writes compact JSON. Refuse reformatting, including duplicate or shadowed properties.
     if (JSON.stringify(raw) !== text.trim()) return 1;
     const result = z
       .discriminatedUnion("status", [verified, blocked])
