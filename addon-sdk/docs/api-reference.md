@@ -41,7 +41,7 @@ Declare each handler's operations in `uses`. You can inspect the resulting manif
 a server or opening a database.
 
 ```typescript
-import { defineAddon } from "@apet97/clockify-addon-sdk/define";
+import { defineAddon, json } from "@apet97/clockify-addon-sdk/define";
 
 const addon = defineAddon({
   key: "workspace-summary",
@@ -49,7 +49,7 @@ const addon = defineAddon({
   components: (component) => ({
     summary: component.sidebar({
       uses: ["workspaces.get"],
-      handler: async (ctx) => ({ name: (await ctx.clockify.workspaces.get()).name }),
+      handler: async (ctx) => json({ name: (await ctx.clockify.workspaces.get()).name }),
     }),
   }),
 });
@@ -87,6 +87,7 @@ inside a definition and in a separate module. An unbound helper has no managed f
 import {
   defineAddon,
   handlersFor,
+  json,
   managedSettings,
   number,
 } from "@apet97/clockify-addon-sdk/define";
@@ -97,7 +98,7 @@ const settings = managedSettings({
   },
 });
 const { component } = handlersFor(settings);
-const summary = component.sidebar({ handler: (ctx) => ({ days: ctx.settings.days }) });
+const summary = component.sidebar({ handler: (ctx) => json({ days: ctx.settings.days }) });
 const addon = defineAddon({
   key: "time-window",
   name: "Time window",
