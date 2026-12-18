@@ -145,7 +145,7 @@ export abstract class Addon<M> {
       return {
         status: 200,
         headers: { "content-type": "application/json" },
-        body: this.manifest as any,
+        body: this.manifest as AddonResponse["body"],
       };
     });
   }

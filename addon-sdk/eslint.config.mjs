@@ -51,7 +51,6 @@ export default tseslint.config(
     },
     rules: {
       "repo/no-after-use-effect": "error",
-      "@typescript-eslint/no-explicit-any": "off",
       "@typescript-eslint/no-unused-vars": [
         "error",
         {
@@ -85,6 +84,9 @@ export default tseslint.config(
     files: ["tests/**/*.ts"],
     languageOptions: {
       globals: vitestGlobals,
+    },
+    rules: {
+      "@typescript-eslint/no-explicit-any": "off",
     },
   },
 );
