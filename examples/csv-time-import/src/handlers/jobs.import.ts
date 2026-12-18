@@ -1,5 +1,6 @@
 import { setTimeout as delay } from "node:timers/promises";
-import { JobFenceError } from "@apet97/clockify-addon-sdk/jobs";
+import { jobFenceErrorOf } from "@apet97/clockify-addon-sdk/jobs";
+import type { SqlDatabase } from "@apet97/clockify-addon-sdk/stores/sql";
 import {
   ABSENCE_CONFIRM_MS,
   UNCERTAIN_CREATE_SETTLE_MS,
@@ -10,8 +11,9 @@ import type { JobHandler } from "../generated/handlers.js";
 import {
   FAILURES,
   failureText,
-  findEntry,
+  findEntries,
   ImportFailure,
+  sameEntry,
   type ListedEntry,
 } from "../lib/clockify.js";
 import {
@@ -26,119 +28,158 @@ import {
 import { MAX_ROWS, PAGE_SIZE } from "../lib/rows.js";
 
 const MAX_SENDS_PER_ROW = 3;
-const RATE_LIMIT_WAITS = 5;
-const DEFAULT_RATE_LIMIT_WAIT_MS = 1_000;
-const MAX_RATE_LIMIT_WAIT_MS = 30_000;
 const MAX_PAGES = Math.ceil((MAX_ROWS * MAX_SENDS_PER_ROW) / PAGE_SIZE);
 const SETTLE_TICK_MS = 250;
+/** The add-on sends at most one page of creates per second, well below Clockify's limit of 50 requests per second, because a create that gets a 429 is not sent again. */
+const PAGE_INTERVAL_MS = 1_000;
+const WAIT_TICK_MS = 20;
 const MAX_SETTLE_TICKS = 1_200;
+/** How long the job looks for the entry of a row whose create Clockify may have applied, before it leaves the row unresolved. */
+const LOOK_FOR_MS = UNCERTAIN_CREATE_SETTLE_MS + ABSENCE_CONFIRM_MS;
 const REFUSALS: Readonly<Record<string, string>> = {
   auth: "Clockify does not let the add-on add time for this user.",
   validation: "Clockify refused the entry as not valid.",
   "not-found": "Clockify did not find the user, project, task or tag.",
   conflict: "Clockify refused the entry because of a conflict.",
 };
-const STOPS: Readonly<Record<string, string>> = {
-  "rate-limited": FAILURES["rate-limited"],
-  "not-sent": FAILURES.unavailable,
-};
+/** The one refusal that proves the add-on sent nothing: the request failed before it left the add-on. */
+const NOT_SENT = "not-sent";
 
 type Ctx = Context["jobs.import"];
 
+/** The store for this run: each statement commits only in a transaction that checks the job's ownership. */
+function owned(ctx: Ctx): SqlDatabase {
+  return {
+    dialect: database(ctx.db).dialect,
+    run: async (statement) => (await ctx.fencedAtomic([statement]))[0] ?? [],
+    atomic: (statements) => ctx.fencedAtomic(statements),
+  };
+}
+
+/**
+ * Send the create once. No answer after dispatch proves that Clockify did not apply it: a 429 can come after the
+ * entry is stored, so it is uncertain like a lost answer. Only a failure before dispatch is a refusal to send again.
+ */
 async function create(ctx: Ctx, { entry }: WriteRow) {
   const { tagIds, ...body } = entry;
-  for (let waits = 0; ; waits++) {
-    const outcome = await runWrite(() =>
-      ctx.clockify.timeEntries.createForUser({
-        ...body,
-        ...(tagIds && { tagIds: [...tagIds] }),
-      }),
-    );
-    if (
-      outcome.status !== "refused" ||
-      outcome.reason.kind !== "rate-limited" ||
-      waits === RATE_LIMIT_WAITS
-    )
-      return outcome;
-    await delay(
-      Math.min(
-        outcome.reason.retryAfterMs ?? DEFAULT_RATE_LIMIT_WAIT_MS,
-        MAX_RATE_LIMIT_WAIT_MS,
-      ),
-    );
-    await ctx.fence();
-  }
+  const outcome = await runWrite(() =>
+    ctx.clockify.timeEntries.createForUser({
+      ...body,
+      ...(tagIds && { tagIds: [...tagIds] }),
+    }),
+  );
+  if (outcome.status !== "refused") return outcome;
+  const fenced = jobFenceErrorOf(outcome.error);
+  if (fenced) throw fenced;
+  if (outcome.reason.kind === "rate-limited")
+    return { status: "possibly-committed", cause: "rate-limited" } as const;
+  return outcome;
 }
+
+/**
+ * The ledger key of the row's next send. Each attempt has its own key, and a later attempt may send only when every
+ * earlier attempt of the row is known never to have left the add-on. Otherwise the job keeps working on the earliest
+ * other attempt: it reads back an uncertain one and never sends it again.
+ */
+async function sendKey(ctx: Ctx, row: WriteRow): Promise<string> {
+  for (let attempt = 1; attempt < row.attempt; attempt++) {
+    const key = `${row.rowNumber}/${attempt}`;
+    const earlier = await ctx.store.getRow(ctx.subjectId, key);
+    if (
+      earlier &&
+      !(earlier.status === "refused" && earlier.reason === NOT_SENT)
+    )
+      return key;
+  }
+  return `${row.rowNumber}/${row.attempt}`;
+}
+
+type Attempt =
+  | { readonly kind: "done" }
+  | { readonly kind: "stop"; readonly message: string }
+  | {
+      readonly kind: "uncertain";
+      readonly due: number;
+      readonly since: number;
+    };
 
 async function attempt(
   ctx: Ctx,
   ref: ImportRef,
   row: WriteRow,
-  due: Map<number, number>,
-): Promise<string | undefined> {
-  const db = database(ctx.db);
-  const key = `${row.rowNumber}/${row.attempt}`;
+): Promise<Attempt> {
+  const db = owned(ctx);
+  const key = await sendKey(ctx, row);
   const result = await ctx.processRow<ListedEntry>({
     rowKey: key,
     marker: key,
     send: () => create(ctx, row),
     settlementMs: UNCERTAIN_CREATE_SETTLE_MS,
-    readBack: async (_marker, sent) => {
-      const found = await findEntry(
-        (request) => ctx.clockify.timeEntries.listForUser(request),
+    readBack: async () => {
+      const found = sameEntry(
+        await findEntries(
+          (request) => ctx.clockify.timeEntries.listForUser(request),
+          row.entry,
+        ),
         row.entry,
       );
-      if (found) return { status: "found", value: found };
-      const age = ctx.store.now() - sent.updatedAt;
-      return {
-        status: "absent",
-        confirmed: age >= UNCERTAIN_CREATE_SETTLE_MS + ABSENCE_CONFIRM_MS,
-      };
+      switch (found.kind) {
+        case "one":
+          return { status: "found", value: found.entry };
+        case "none":
+          // An entry can appear later, so an empty list never proves that Clockify did not store it.
+          return { status: "absent", confirmed: false };
+        case "many":
+        case "different":
+          return { status: "unreadable", reason: found.kind };
+      }
     },
   });
-  due.delete(row.rowNumber);
-  const next = { attempt: row.attempt + 1 };
   switch (result.status) {
     case "created":
       await recordRow(db, ref, row, "created", { entryId: result.targetId });
-      return;
+      return { kind: "done" };
     case "possibly-committed":
-      due.set(
-        row.rowNumber,
-        Math.max(
-          result.updatedAt +
-            UNCERTAIN_CREATE_SETTLE_MS +
-            (result.reason === "absent" ? ABSENCE_CONFIRM_MS : 0),
+      await recordRow(db, ref, row, "uncertain");
+      return {
+        kind: "uncertain",
+        since: result.updatedAt,
+        due: Math.max(
+          result.updatedAt + UNCERTAIN_CREATE_SETTLE_MS,
           ctx.store.now() + UNCERTAIN_CREATE_SETTLE_MS,
         ),
-      );
-      await recordRow(db, ref, row, "uncertain");
-      return;
-    case "refused": {
-      const stop = STOPS[result.reason];
-      if (stop) {
-        await recordRow(db, ref, row, "pending", next);
-        return stop;
+      };
+    case "refused":
+      if (result.reason === NOT_SENT) {
+        if (row.attempt < MAX_SENDS_PER_ROW) {
+          await recordRow(db, ref, row, "pending", {
+            attempt: row.attempt + 1,
+          });
+          return { kind: "stop", message: FAILURES.unavailable };
+        }
+        await recordRow(db, ref, row, "rejected", {
+          problem: `The add-on could not send the entry in ${MAX_SENDS_PER_ROW} attempts.`,
+        });
+        return { kind: "done" };
       }
-      if (result.reason !== "absent")
-        await recordRow(db, ref, row, "rejected", {
-          problem:
-            REFUSALS[result.reason] ??
-            `Clockify refused the entry. Reason: ${result.reason}.`,
-        });
-      else if (row.attempt < MAX_SENDS_PER_ROW)
-        await recordRow(db, ref, row, "pending", next);
-      else
-        await recordRow(db, ref, row, "rejected", {
-          problem: `Clockify did not create the entry in ${MAX_SENDS_PER_ROW} attempts.`,
-        });
-      return;
-    }
+      await recordRow(db, ref, row, "rejected", {
+        problem:
+          REFUSALS[result.reason] ??
+          `Clockify refused the entry. Reason: ${result.reason}.`,
+      });
+      return { kind: "done" };
   }
 }
 
+/** The message for rows that Clockify may have added and that the job could not match to exactly one entry. */
+function unresolvedText(rows: readonly number[]) {
+  const named =
+    rows.length === 1 ? `row ${rows[0]}` : `rows ${rows.join(", ")}`;
+  return `Clockify may have added ${named}, but the add-on did not find exactly one matching entry. It does not send ${rows.length === 1 ? "this row" : "these rows"} again. Check the entries in Clockify, then press Start to look for them again.`;
+}
+
 const handler: JobHandler<"jobs.import"> = async (ctx) => {
-  const db = database(ctx.db);
+  const db = owned(ctx);
   const ref = {
     workspaceId: ctx.workspaceId,
     addonId: ctx.addonId,
@@ -154,6 +195,7 @@ const handler: JobHandler<"jobs.import"> = async (ctx) => {
   )
     return { status: "skipped" };
   const due = new Map<number, number>();
+  const unresolved = new Set<number>();
   try {
     for (let step = 0; step < MAX_PAGES + MAX_SETTLE_TICKS; step++) {
       if ((await importStatus(db, ref)) !== "importing")
@@ -161,30 +203,55 @@ const handler: JobHandler<"jobs.import"> = async (ctx) => {
       const pending = await rowsWith(db, ref, "pending", PAGE_SIZE);
       const uncertain = pending.length
         ? []
-        : await rowsWith(db, ref, "uncertain", MAX_ROWS);
+        : (await rowsWith(db, ref, "uncertain", MAX_ROWS)).filter(
+            ({ rowNumber }) => !unresolved.has(rowNumber),
+          );
       if (!pending.length && !uncertain.length) {
+        if (unresolved.size) {
+          await moveImport(
+            db,
+            ref,
+            ["importing"],
+            "failed",
+            unresolvedText([...unresolved].sort((a, b) => a - b)),
+          );
+          return { status: "unresolved", rows: unresolved.size };
+        }
         await moveImport(db, ref, ["importing"], "completed");
         return { status: "completed" };
       }
       const now = ctx.store.now();
-      const stop = (
-        await Promise.all(
-          [
-            ...pending,
-            ...uncertain.filter(
-              ({ rowNumber }) => (due.get(rowNumber) ?? now) <= now,
-            ),
-          ].map((row) => attempt(ctx, ref, row, due)),
-        )
-      ).find((message) => message !== undefined);
+      const rows = [
+        ...pending,
+        ...uncertain.filter(
+          ({ rowNumber }) => (due.get(rowNumber) ?? now) <= now,
+        ),
+      ];
+      const results = await Promise.all(
+        rows.map((row) => attempt(ctx, ref, row)),
+      );
+      let stop: string | undefined;
+      results.forEach((result, index) => {
+        const { rowNumber } = rows[index];
+        due.delete(rowNumber);
+        if (result.kind === "stop") stop ??= result.message;
+        if (result.kind !== "uncertain") return;
+        if (ctx.store.now() - result.since >= LOOK_FOR_MS)
+          unresolved.add(rowNumber);
+        else due.set(rowNumber, result.due);
+      });
       if (stop !== undefined) throw new ImportFailure(stop);
       if (!pending.length) await delay(SETTLE_TICK_MS);
+      else
+        while (ctx.store.now() < now + PAGE_INTERVAL_MS)
+          await delay(WAIT_TICK_MS);
     }
     throw new ImportFailure(
       "Clockify did not confirm some rows in time. Press Start to check them again.",
     );
   } catch (error) {
-    if (error instanceof JobFenceError) throw error;
+    const fenced = jobFenceErrorOf(error);
+    if (fenced) throw fenced;
     const message = await failureText(error);
     await moveImport(
       db,

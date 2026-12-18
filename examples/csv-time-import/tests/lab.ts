@@ -14,6 +14,7 @@ import {
   firstRow,
   sql,
   type SqlDatabase,
+  type SqlStatement,
 } from "@apet97/clockify-addon-sdk/stores/sql";
 import { createSqliteDatabase } from "@apet97/clockify-addon-sdk/stores/sqlite";
 import {
@@ -355,20 +356,29 @@ export function pause(text: string, ordinal: number): Pause {
   return {
     held,
     release: () => release(),
-    wrap: (db) => ({
-      dialect: db.dialect,
-      atomic: (statements) => db.atomic(statements),
-      run: async (statement) => {
-        if (statement.sql.startsWith(text) && ++seen === ordinal) {
-          arrive();
-          await released;
-        }
-        return db.run(statement);
-      },
-      ...(db.withMigrationLock && {
-        withMigrationLock: db.withMigrationLock.bind(db),
-      }),
-    }),
+    wrap: (db) => {
+      const hold = async (statements: readonly SqlStatement[]) => {
+        for (const statement of statements)
+          if (statement.sql.startsWith(text) && ++seen === ordinal) {
+            arrive();
+            await released;
+          }
+      };
+      return {
+        dialect: db.dialect,
+        atomic: async (statements) => {
+          await hold(statements);
+          return db.atomic(statements);
+        },
+        run: async (statement) => {
+          await hold([statement]);
+          return db.run(statement);
+        },
+        ...(db.withMigrationLock && {
+          withMigrationLock: db.withMigrationLock.bind(db),
+        }),
+      };
+    },
   };
 }
 
