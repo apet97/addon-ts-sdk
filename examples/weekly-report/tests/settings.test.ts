@@ -69,6 +69,28 @@ for (const store of stores) {
     assert.match(await run.page(), /Open the settings of the add-on/);
   });
 
+  test(`${store}: shows the wait that Clockify asks for after a 429, and saves nothing`, async () => {
+    await using run = await lab({ store });
+    run.clock.inject({
+      kind: "clockify-429",
+      retryAfter: 7,
+      operation: "projects.list",
+      remaining: 1,
+    });
+    assert.deepEqual(
+      await run.save({ ...TOKYO, destination: "", projects: "Joined Project" }),
+      {
+        code: 400,
+        body: {
+          errors: {
+            projects: "Clockify received too many requests. Try again in 7 s.",
+          },
+        },
+      },
+    );
+    assert.match(await run.page("/settings"), /Save the settings to start\./);
+  });
+
   test(`${store}: saves the settings, keeps the secret and reports only the chosen projects`, async () => {
     await using run = await lab({ store, projects: [TWIN] });
     const blank = await run.page("/settings", "Asia/Tokyo");

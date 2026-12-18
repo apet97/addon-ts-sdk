@@ -38,10 +38,14 @@ export class ReadProblem extends Error {}
 /** Why Clockify refused a report: the plan of the workspace, the permissions of the add-on, or a reason it did not give. */
 export type Refusal = "plan" | "permission" | "unknown";
 
-/** A read that Clockify refused, or a read that failed and can succeed later. */
+/** A read that Clockify refused, or a read that failed and can succeed later. After a 429, `retryAfterMs` is the wait that Clockify asks for. */
 export type ReadFailure =
   | { readonly kind: "refused"; readonly refusal: Refusal }
-  | { readonly kind: "failed"; readonly problem: string };
+  | {
+      readonly kind: "failed";
+      readonly problem: string;
+      readonly retryAfterMs?: number;
+    };
 
 const PROBLEMS: Readonly<
   Record<Exclude<ClockifyFailure["kind"], "forbidden" | "restricted">, string>
@@ -69,8 +73,13 @@ export async function readFailure(
       return { kind: "refused", refusal: failure.reason ?? "unknown" };
     case "restricted":
       return { kind: "refused", refusal: "permission" };
-    case "expired":
     case "rate-limited":
+      return {
+        kind: "failed",
+        problem: PROBLEMS[failure.kind],
+        retryAfterMs: failure.retryAfterMs,
+      };
+    case "expired":
     case "incomplete":
     case "unavailable":
       return { kind: "failed", problem: PROBLEMS[failure.kind] };
