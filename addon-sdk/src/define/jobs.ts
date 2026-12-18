@@ -21,6 +21,7 @@ import { reportAddonError, type AddonErrorReporter } from "../shared/addon";
 import { firstRow, sql, sqlInt, sqlOptionalText, sqlText, type SqlDatabase } from "../stores/sql";
 import { AddonDefinitionError } from "./common";
 import type { Fence } from "./context";
+import type { JobProgress, Kit } from "./kit";
 import { storedKind, type Machine } from "./job-machines";
 import type { HandlerContext } from "./handlers";
 import type { OperationList, Uses } from "./policy";
@@ -30,8 +31,14 @@ import type { Values } from "./settings";
 export type AddonJobContext<U extends Uses = never, S = Values> = JobContext<JobStateTableSpec> &
   Pick<
     HandlerContext<U, S>,
-    "addonId" | "workspaceId" | "settings" | "clockify" | "jobs" | "links"
+    "addonId" | "workspaceId" | "settings" | "clockify" | "jobs" | "links" | "storage"
   > & {
+    /** Record how far this run has come. `jobs.progress(subjectId)` reads the latest report of the current run. */
+    progress(report: {
+      readonly done: number;
+      readonly total?: number;
+      readonly message?: string;
+    }): Promise<void>;
     /** The subject ID given to `start`, a random UUID when it gave none, or the job name for a scheduled run. */
     readonly subjectId: string;
     /** The kind given to `start`, else the job's own kind. */
@@ -93,13 +100,15 @@ export interface AddonJobs {
   ): Promise<JobStart<unknown> & { readonly subjectId: string }>;
   /** The subject of this installation with this ID, or `undefined`. */
   status(subjectId: string): Promise<JobSubject | RepairingJobSubject | undefined>;
+  /** The latest progress that the subject's current generation reported, or `undefined`. */
+  progress(subjectId: string): Promise<JobProgress | undefined>;
 }
 
 type Identity = { readonly workspaceId: string; readonly addonId: string };
 type Bind = (
   spec: OperationList,
   fence: Fence,
-) => Promise<Pick<AddonJobContext<Uses>, "settings" | "clockify" | "links">>;
+) => Promise<Pick<AddonJobContext<Uses>, "settings" | "clockify" | "links" | "storage">>;
 
 export type JobOptionsOverride = Omit<JobRunnerOptions<JobStateTableSpec>, "states">;
 export type JobService = Awaited<ReturnType<typeof startRunners>>;
@@ -182,6 +191,7 @@ export async function startRunners(
   machines: readonly Machine[],
   options?: JobOptionsOverride,
   onError?: AddonErrorReporter,
+  kit?: Kit,
 ) {
   const local = runnerLifecycle(options);
   const now = options?.now ?? Date.now;
@@ -310,6 +320,14 @@ export async function startRunners(
       async status(subjectId) {
         return (await lookup(subjectId))?.subject;
       },
+      async progress(subjectId) {
+        const found = await lookup(subjectId);
+        if (!found || !kit) return;
+        return kit.progress(workspaceId, addonId, {
+          id: scoped(subjectId),
+          generation: found.subject.generation,
+        });
+      },
       async start(name, input = {}) {
         const { subjectId = crypto.randomUUID(), data, expectedRevision } = input;
         const machine = machines.find((item) => item.name === name);
@@ -355,6 +373,24 @@ export async function startRunners(
                 kind,
                 data: context.subject.data,
                 jobs,
+                async progress({ done, total, message }) {
+                  if (
+                    !Number.isSafeInteger(done) ||
+                    done < 0 ||
+                    (total !== undefined && (!Number.isSafeInteger(total) || total < done)) ||
+                    (message !== undefined && (typeof message !== "string" || message.length > 500))
+                  )
+                    throw new TypeError(
+                      "Report progress as whole numbers with done at most total, and a message of at most 500 characters.",
+                    );
+                  await context.fence();
+                  await kit?.setProgress(
+                    workspaceId,
+                    addonId,
+                    { id: context.subject.id, generation: context.subject.generation },
+                    { done, total, message },
+                  );
+                },
               });
             } catch (error) {
               if (!(error instanceof JobFenceError))

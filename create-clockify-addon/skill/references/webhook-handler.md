@@ -28,6 +28,7 @@ The handler type is `WebhookHandler<"webhooks.<id>">`. Each operation in `uses` 
 - `jobs`: Start this installation's declared jobs and read their subjects.
 - `links`: Signed links to this installation's public link pages.
 - `db`: The add-on's SQL database, or `undefined` with the memory store.
+- `storage`: JSON storage confined to this installation. Uninstall deletes it.
 - `payload`: The delivery body, decoded for this event. A body that does not decode gets HTTP 400 before the handler runs.
 - `event`: The event from the verified `clockify-webhook-event-type` header.
 

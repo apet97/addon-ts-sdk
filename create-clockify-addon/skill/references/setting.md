@@ -42,6 +42,7 @@ The handler type is `LifecycleHandler<"lifecycle.settingsUpdated">`.
 - `jobs`: Start this installation's declared jobs and read their subjects.
 - `links`: Signed links to this installation's public link pages.
 - `db`: The add-on's SQL database, or `undefined` with the memory store.
+- `storage`: JSON storage confined to this installation. Uninstall deletes it.
 - `payload`: The verified lifecycle payload.
 
 ```ts

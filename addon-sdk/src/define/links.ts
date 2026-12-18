@@ -46,6 +46,7 @@ export type LinkContext<U extends Uses = never, S = Values> = Pick<
   | "jobs"
   | "links"
   | "db"
+  | "storage"
 > & {
   /** The one subject that the link acts on. */
   readonly subject: string;

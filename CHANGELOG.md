@@ -8,6 +8,16 @@ Next release: 2.0.0, because `AddonErrorSource` gains values (see Breaking).
 
 ### Breaking
 
+- Uninstall now deletes every row that names the installation. After `DELETED` removes the stored
+  installation, the `/define` runtime deletes the rows of that workspace (and add-on, where the table
+  has `addon_id`) from every SQL table with a `workspace_id` column, then calls `onDeleted`. An
+  `onDeleted` that read its own tables will find them empty; move such reads out of uninstall. A
+  failure of this sweep is reported to `onError` with source `"storage"` and the uninstall still
+  answers.
+- Every Clockify request of a `/define` instance now waits for a per-workspace budget of 40
+  requests per second (`requestBudget.perSecond`, 1 to 50), shared by requests, webhooks, lifecycle
+  hooks and jobs. A 429 pauses that workspace for the wait it asks for. Bursts above the budget are
+  slower than in 1.4.0.
 - `AddonErrorSource` gains `"job"` and `"storage"`, which the `/define` runtime reports, and
   `"health"`: `registerHealthEndpoint` now passes the error of a throwing check to `onError`, where
   1.4.0 dropped it. A `switch` over `context.source` whose default assigns it to `never` or calls an
@@ -34,6 +44,24 @@ Next release: 2.0.0, because `AddonErrorSource` gains values (see Breaking).
 - List repository checks with `npm run proofs`. CI checks that each listed command exists.
 
 ### Added
+
+- Production kit in `/define`: `ctx.storage`, JSON storage confined to the verified installation
+  (`get`, `put` with `expectedRevision`, `delete`, `list` with prefix and cursor) in memory, SQLite,
+  PostgreSQL and D1, in handlers, webhooks, lifecycle hooks, links and jobs.
+- `installMigrations`: per-installation data migrations that run once each, in order, at install and
+  at startup for existing installations, and `AddonInstance.migrateInstallations()`.
+- Job progress: `ctx.progress({ done, total, message })` in a job and `ctx.jobs.progress(subjectId)`.
+- Failed webhook deliveries (a throw or a 5xx answer) are kept with their verified claims and
+  payload. `AddonInstance.failedWebhooks(identity)` lists them and `replayWebhooks(identity)` runs
+  them again through the same deduplication, removing each that succeeds.
+- Structured observability: `RuntimeEnv.observe` receives request, Clockify call, rate-limit,
+  lifecycle, webhook, migration and uninstall events without tokens, query strings or bodies;
+  `jsonLogger()` writes them as JSON lines and `AddonInstance.metrics()` returns counters.
+- `AddonInstance.residualData(identity)` counts the rows that still name an installation. It is
+  empty after a clean uninstall.
+- The `clockify-sdk-kit` migration namespace adds `clockify_addon_data`, `clockify_addon_versions`,
+  `clockify_addon_webhook_failures` and `clockify_addon_job_progress`, each cascading from
+  `clockify_installations`.
 
 - `@apet97/clockify-addon-sdk/clockify115`: `createClockifyBridgeClient` builds a workspace client
   from a verified credential. `serviceOrigins` validates signed service URLs against the parent

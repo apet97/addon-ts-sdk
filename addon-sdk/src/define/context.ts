@@ -28,6 +28,9 @@ import { linkCredentials, type AddonLinks, type LinkContext, type LinkRoute } fr
 import type { OperationList, Uses } from "./policy";
 import { settingValues, type Values } from "./settings";
 import type { AddonStores, StorageOptions } from "./storage";
+import type { RequestBudget, RequestBudgetOptions } from "./budget";
+import type { Kit } from "./kit";
+import type { AddonEvent, AddonObserver } from "./observe";
 
 export interface RuntimeEnv
   extends StorageOptions, CompileOptions, BodyLimitOptions, ServiceOriginOptions {
@@ -43,6 +46,10 @@ export interface RuntimeEnv
   readonly webhookLeaseMs?: number;
   readonly onError?: AddonErrorReporter;
   readonly trustIncomingRequestId?: boolean;
+  /** Pace Clockify requests per workspace across requests, webhooks and jobs. Defaults to 40 per second. */
+  readonly requestBudget?: RequestBudgetOptions;
+  /** Receive structured events: requests, Clockify calls, rate limits, lifecycle, webhooks, migrations and uninstall cleanup. They never hold tokens or bodies. */
+  readonly observe?: AddonObserver;
   /** Resolve a verified application session to a transient signed component token. */
   readonly verifySession?: (
     request: AddonRequest,
@@ -90,6 +97,9 @@ export function services(
   stores: AddonStores,
   jobs: JobService,
   env: RuntimeEnv & { readonly parentOrigin: string },
+  kit: Kit,
+  budget: RequestBudget,
+  observe: (event: AddonEvent) => void,
 ) {
   const { key } = definition;
   const { publicKey, parentOrigin, developer, developerWorkspaceId, localEmulatorOrigin } = env;
@@ -154,7 +164,7 @@ export function services(
         expectedWorkspaceId: workspaceId,
         expectedAddonId: addonId,
         scopeGuard: plan.policy.guard(spec),
-        fetch: env.fetch,
+        fetch: budget.wrap(workspaceId, env.fetch),
         writeFence: fence?.check,
         repeatFence: fence?.kind === "job" ? fence.check : undefined,
       });
@@ -165,7 +175,12 @@ export function services(
         client(spec, fence ? undefined : viewer, fence),
         saved ?? settings(workspaceId, addonId),
       ]);
-      return { clockify, settings: values, links: links(workspaceId, addonId) };
+      return {
+        clockify,
+        settings: values,
+        links: links(workspaceId, addonId),
+        storage: kit.data(workspaceId, addonId),
+      };
     };
   }
 
@@ -268,6 +283,8 @@ export function services(
     verifyOrigins,
     publicOrigin,
     onError,
+    kit,
+    observe,
   };
 }
 
