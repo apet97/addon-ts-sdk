@@ -4,6 +4,8 @@ All notable changes to this SDK are recorded here.
 
 ## Unreleased
 
+Next release: 2.0.0, because `AddonErrorSource` gains values (see Breaking).
+
 ### Breaking
 
 - `AddonErrorSource` gains `"job"` and `"storage"`, which the `/define` runtime reports, and
