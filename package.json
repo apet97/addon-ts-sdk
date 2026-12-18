@@ -51,7 +51,8 @@
     "proofs:check": "node scripts/proofs.mjs && node --test scripts/proofs.test.mjs",
     "pair:build": "node scripts/pair.mjs build",
     "pair:check": "node scripts/pair.mjs check",
-    "pair:test": "node --test scripts/pair.test.mjs"
+    "pair:test": "node --test scripts/pair.test.mjs",
+    "harness:test": "tsc -p scripts/harness && tsx --test scripts/harness/*.test.ts"
   },
   "devDependencies": {
     "acorn": "^8.17.0"
@@ -73,6 +74,7 @@
     "ci:verify": "Run the full CI suite including package checks and online dependency audits.",
     "pair:build": "Rebuild the clean pinned Clockify SDK and testkit and record their file hashes.",
     "pair:check": "Check CI pins, linked packages and the recorded build without repairing them.",
-    "pair:test": "Test source, link and output mismatches in a disposable checkout."
+    "pair:test": "Test source, link and output mismatches in a disposable checkout.",
+    "harness:test": "Check the development harness against the vendored Clockify schema and offline testkit."
   }
 }

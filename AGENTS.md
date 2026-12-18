@@ -27,6 +27,7 @@ Run commands from the repository root unless noted otherwise.
 | ---------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
 | `npm run proofs` | List the repository checks. |
 | `npm run proofs:check` | Check the registered names and purposes. |
+| `npm run harness:test` | Check the development add-on offline after building the SDK. |
 | `npm run pair:build` and `npm run pair:check` | Build the pinned client and testkit and verify the linked outputs. See [Quality gates](docs/maintainers/quality-gates.md). |
 | `npm ci`                                                         | Install the locked workspace dependencies.                                                                                             |
 | `npm test -w @apet97/clockify-addon-sdk -- tests/<file>.test.ts` | Run a focused Vitest file while developing.                                                                                            |

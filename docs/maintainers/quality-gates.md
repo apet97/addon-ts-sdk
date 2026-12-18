@@ -237,3 +237,11 @@ The package `prepack` chain includes type-check, generated drift, tests, lint, f
 a final package smoke. `verify:package-lint` and `verify:package-consumer` stay outside `prepack` to
 avoid recursive package creation while still proving the tarball has a correct package shape and
 works exactly as an installed dependency.
+
+## Development add-on
+
+Run `npm run harness:test` after building the SDK. The manifest in
+`scripts/harness/manifest.ts` uses every schema 1.6 scope and component, all four lifecycle
+hooks, a checkbox and 20 webhook events. Use it only in the dedicated developer workspace.
+Test release scopes, extra events and hosted settings on separate minimal installations.
+The second manifest differs only in its visible sidebar label for observing host refreshes.
