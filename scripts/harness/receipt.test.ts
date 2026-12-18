@@ -30,6 +30,7 @@ const control = {
   completedAt: time + 110000,
   fetches: [{ at: time + 1000, hash: base }],
   lifecycle: [{ at: time + 2000, type: "INSTALLED" }],
+  webhooks: [],
   components: [{ at: time + 6000, build: "A" }],
   counts: { lifecycle: 1, components: 1, webhooks: 0 },
   observation: {
@@ -55,6 +56,7 @@ test("receipt acceptance needs the pinned installation, signed component, timed 
   const blocked = {
     ...pin,
     status: "blocked",
+    workspaceMatch: null,
     reason: "sign-in-required",
     at: time,
   };
@@ -95,4 +97,69 @@ test("receipt acceptance needs the pinned installation, signed component, timed 
     );
   }
   assert.equal(receiptStatus("broken"), 1);
+});
+
+test("observations and counts require corresponding events and an unambiguous record", () => {
+  const code = (data: unknown) => receiptStatus(JSON.stringify(data));
+  const at = time + 50000;
+  const displayed = {
+    ...control,
+    observation: { ...control.observation, newLabelVisible: true },
+  };
+  assert.equal(code(displayed), 1);
+  assert.equal(
+    code({
+      ...displayed,
+      fetches: [...control.fetches, { at, hash: variant }],
+    }),
+    0,
+  );
+  assert.equal(
+    code({ ...control, counts: { ...control.counts, webhooks: 1 } }),
+    1,
+  );
+  for (const type of ["DELETED", "INSTALLED"]) {
+    assert.equal(
+      code({
+        ...control,
+        lifecycle: [...control.lifecycle, { at, type }],
+        counts: { ...control.counts, lifecycle: 2 },
+      }),
+      1,
+    );
+  }
+  assert.equal(
+    code({ ...control, fetches: [{ at, hash: variant }, ...control.fetches] }),
+    1,
+  );
+  assert.equal(
+    code({
+      ...control,
+      fetches: [...control.fetches, { at: time + 103000, hash: variant }],
+    }),
+    1,
+  );
+  assert.equal(
+    code({
+      ...pin,
+      status: "blocked",
+      at,
+      reason: "sign-in-required",
+      workspaceMatch: null,
+      platformKeySha256: "test",
+    }),
+    1,
+  );
+  assert.equal(
+    receiptStatus('{"mode":"shadow",' + JSON.stringify(control).slice(1)),
+    1,
+  );
+  assert.equal(
+    base,
+    "07cff362b3195d72198a36493ad29441bc4bbb1f8c10bd2a28a17767ee39a952",
+  );
+  assert.equal(
+    variant,
+    "6fd8d2bfbdd6bdbc98e1af4d4c8b5e9a1fe932ee34c90686bcbb8d103a9b0eba",
+  );
 });

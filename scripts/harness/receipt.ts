@@ -19,13 +19,13 @@ export const workspaceSha256 =
 const at = z.int().positive();
 const identity = {
   mode: z.literal("live"),
-  workspaceMatch: z.literal(true),
   workspaceSha256: z.literal(workspaceSha256),
   platformKeySha256: z.literal(CLOCKIFY_PLATFORM_PUBLIC_KEY_SHA256),
 };
 const blocked = z.strictObject({
   ...identity,
   status: z.literal("blocked"),
+  workspaceMatch: z.null(),
   at,
   reason: z.enum([
     "sign-in-required",
@@ -53,6 +53,7 @@ const verified = z
   .strictObject({
     ...identity,
     status: z.literal("verified"),
+    workspaceMatch: z.literal(true),
     startedAt: at,
     completedAt: at,
     signedInstall: z.literal(true),
@@ -76,6 +77,7 @@ const verified = z
         ]),
       }),
     ),
+    webhooks: z.array(z.strictObject({ at })),
     components: z.array(z.strictObject({ at, build: z.enum(["A", "B"]) })),
     fetches: z.array(
       z.strictObject({
@@ -99,7 +101,23 @@ const verified = z
       !install ||
       lifecycle.some((event) => event.type === "DELETED") ||
       lifecycle.length !== counts.lifecycle ||
-      components.length !== counts.components
+      components.length !== counts.components ||
+      d.webhooks.length !== counts.webhooks
+    )
+      return false;
+    const furtherInstalls = lifecycle
+      .filter((event) => event.type === "INSTALLED")
+      .slice(1);
+    if (
+      furtherInstalls.some((event) => event.at < o.start || event.at > o.end) ||
+      furtherInstalls.length > 0 !== o.credentialChanged
+    )
+      return false;
+    if (
+      o.newLabelVisible &&
+      !fetches.some(
+        (f) => f.at >= o.start && f.at <= o.checkedAt && f.hash === revision,
+      )
     )
       return false;
     const ordered = [
@@ -131,7 +149,7 @@ const verified = z
       )
     )
       return false;
-    return [lifecycle, components, fetches].every((stream) =>
+    return [lifecycle, components, fetches, d.webhooks].every((stream) =>
       stream.every(
         ({ at }, i) =>
           at >= startedAt &&
@@ -146,9 +164,12 @@ export type Blocker = z.infer<typeof blocked>["reason"];
 export function receiptStatus(text: string): 0 | 1 | 2 {
   try {
     if (/auth_token\s*=|eyJ[\w-]+\.[\w-]+\.[\w-]+/i.test(text)) return 1;
+    const raw: unknown = JSON.parse(text);
+    // The service writes compact JSON. Refuse duplicate or shadowed properties.
+    if (JSON.stringify(raw) !== text.trim()) return 1;
     const result = z
       .discriminatedUnion("status", [verified, blocked])
-      .safeParse(JSON.parse(text));
+      .safeParse(raw);
     if (!result.success) return 1;
     return result.data.status === "verified" ? 0 : 2;
   } catch {

@@ -15,6 +15,8 @@ Next release: 2.0.0, because `AddonErrorSource` gains values (see Breaking).
 
 ### Added
 
+- Check observed label and credential changes against manifest fetches and installation events. Reject ambiguous receipts.
+
 - Validate the redacted developer observation with `npm run harness:receipt`. Only a complete observation returns zero.
 
 - Route signed components and webhooks to the active development build without changing the manifest.

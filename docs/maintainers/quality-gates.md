@@ -268,3 +268,9 @@ The check requires a signed install and component, encrypted readback, a logged
 manifest fetch, a reload and at least one minute before checking the label.
 It checks the recorded evidence and its ordering. It cannot authenticate an
 operator's description of the UI. Captures and free text are rejected.
+
+The service writes one compact JSON object. Reformatting it, changing either
+manifest or rotating the platform verification key invalidates an existing receipt.
+A blocked observation records the configured workspace hash and leaves the signed
+workspace match unknown. Observed label changes need a corresponding revision
+fetch. A credential change needs an installation event during the observation.
