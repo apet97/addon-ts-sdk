@@ -24,6 +24,23 @@ All notable changes to this SDK are recorded here.
   handler reads the entity again, because a reconcile pass runs with the first payload.
 - The creator spec has `links`. Each link page gets `src/handlers/links.<id>.ts`, and with
   `submit: true` also `src/handlers/links.<id>.submit.ts`.
+- A job can take `every: "hour"` or `every: "day"` (`jobs.<id>.every` in the spec). The Node
+  runtime starts due jobs for each active installation at startup and every 5 minutes, or only when
+  the application calls `addon.runSchedules()`. A Worker starts them from its `scheduled` handler.
+  Processes that share a store start a job once per period.
+- Link pages are served through signed credentials that expire. A credential is bound to the
+  workspace, the add-on, the installation, the link route and its subject, and stops working when
+  the installation is removed or installed again.
+- Every response from an HTTPS origin sends `strict-transport-security: max-age=31536000`.
+- `create-clockify-addon --ready [--json]` (`npm run ready`) and `checkAddonReadiness()` check
+  Marketplace readiness with the add-on running in the emulator. When the add-on cannot run, the
+  report says why, with paths and tokens masked. `checkAddonReadiness()` stops when its `signal`
+  aborts.
+- `create-clockify-addon --studio [--port <port>]` (`npm run studio`) and `startAddonStudio()`
+  serve the add-on, its page previews and the emulator on one loopback origin. The Studio switches
+  roles, plans and themes, sends webhooks, starts jobs, and shows state, readiness results and
+  masked logs. It restarts the add-on after each change, and refuses cross-site requests and
+  emulator calls without an add-on token.
 
 ### Fixed
 
