@@ -119,7 +119,7 @@ for (const store of stores) {
       {
         errors: {
           projects:
-            "The workspace has more than 10,000 projects, so another may also be named Project 0. Enter the project ID.",
+            "The workspace has more than 10,000 projects, so another may also be named Project 0. Enter the project ID, for example 0000000000000000000b0000 for the one the add-on found.",
         },
       },
     );
@@ -135,6 +135,54 @@ for (const store of stores) {
         message: "The settings are saved. Each report includes 1 projects.",
       },
     });
+    // An ID past the 10,000th project is read directly. Each request takes 25 ms here, as a
+    // real read does, so the list and the direct read stay inside the add-on rate limit.
+    await using slow = await lab({
+      store,
+      projects: many(10_001),
+      transport: (clock) => async (input, init) => {
+        await clock.advance(25);
+        return clock.fetch(input, init);
+      },
+    });
+    const direct = await slow.save({
+      ...TOKYO,
+      destination: "",
+      projects: many(10_001).at(-1)!.id,
+    });
+    assert.deepEqual(direct, {
+      code: 200,
+      body: {
+        message: "The settings are saved. Each report includes 1 projects.",
+      },
+    });
+    await using archived = await lab({
+      store,
+      projects: [
+        {
+          ...TWIN,
+          id: "0000000000000000000c0000",
+          name: "Old Project",
+          archived: true,
+        },
+        ...many(10_000),
+      ],
+    });
+    assert.deepEqual(
+      (
+        await archived.save({
+          ...TOKYO,
+          destination: "",
+          projects: "Old Project",
+        })
+      ).body,
+      {
+        errors: {
+          projects:
+            "Old Project is not the name of an active project or the ID of a project.",
+        },
+      },
+    );
   });
 
   test(`${store}: saves the settings, keeps the secret and reports only the chosen projects`, async () => {

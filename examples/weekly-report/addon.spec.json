@@ -15,7 +15,12 @@
     }
   },
   "settings": { "kind": "hosted", "uses": [] },
-  "actions": { "save": { "accessLevel": "ADMINS", "uses": ["projects.list"] } },
+  "actions": {
+    "save": {
+      "accessLevel": "ADMINS",
+      "uses": ["projects.list", "projects.get"]
+    }
+  },
   "jobs": {
     "report": {
       "concurrency": "one-per-workspace",

@@ -1,6 +1,10 @@
 import { FormError, parseForm } from "@apet97/clockify-addon-sdk/ui/blocks";
 import { startOfDayIn } from "@apet97/clockify115-sdk/dates";
-import { matchByName } from "@apet97/clockify115-sdk/resolve";
+import { classifyClockifyError } from "@apet97/clockify115-sdk/errors";
+import {
+  looksLikeClockifyId,
+  matchByName,
+} from "@apet97/clockify115-sdk/resolve";
 import type { Context } from "../generated/context.js";
 import type { ActionHandler } from "../generated/handlers.js";
 import { LIST_LIMIT, listed, readFailure } from "../lib/clockify.js";
@@ -19,6 +23,21 @@ import {
 } from "../lib/store.js";
 
 const LAST_HOUR = 23;
+const LIMIT = LIST_LIMIT.toLocaleString("en");
+
+/** An active project read by its ID, or undefined when Clockify has no such project. */
+async function projectById(
+  clockify: Context["actions.save"]["clockify"],
+  projectId: string,
+): Promise<Project | undefined> {
+  try {
+    const { id, name, archived } = await clockify.projects.get({ projectId });
+    return id && name && archived !== true ? { id, name } : undefined;
+  } catch (error) {
+    if (classifyClockifyError(error)?.statusCode === 404) return undefined;
+    throw error;
+  }
+}
 
 async function resolve(
   clockify: Context["actions.save"]["clockify"],
@@ -41,14 +60,22 @@ async function resolve(
       found.set(project.id, { id: project.id, name: project.name });
       continue;
     }
+    // Past the read limit, an ID can still be read directly.
+    const direct =
+      !complete && looksLikeClockifyId(line)
+        ? await projectById(clockify, line)
+        : undefined;
+    if (direct) {
+      found.set(direct.id, direct);
+      continue;
+    }
     const match = matchByName(projects, line);
-    const limit = LIST_LIMIT.toLocaleString("en");
     switch (match.kind) {
       case "one":
         // Past the read limit another project may have the same name, so only an ID is certain.
         if (!complete) {
           problems.push(
-            `The workspace has more than ${limit} projects, so another may also be named ${line}. Enter the project ID.`,
+            `The workspace has more than ${LIMIT} projects, so another may also be named ${line}. Enter the project ID, for example ${match.entity.id} for the one the add-on found.`,
           );
           break;
         }
@@ -63,7 +90,7 @@ async function resolve(
             matchByName(projects, line, { includeArchived: true }).kind !==
               "none"
             ? `${line} is not the name of an active project or the ID of a project.`
-            : `${line} is not among the first ${limit} projects that the add-on reads.`,
+            : `${line} is not among the first ${LIMIT} projects that the add-on reads.`,
         );
         break;
       case "many":

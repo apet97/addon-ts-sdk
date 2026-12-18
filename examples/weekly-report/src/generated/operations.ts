@@ -12,7 +12,7 @@ export const metadata = {
   scopes: ["PROJECT_READ", "REPORTS_READ", "USER_READ", "WORKSPACE_READ"],
 } as const;
 export const operations = {
-  "actions.save": ["projects.list"],
+  "actions.save": ["projects.list", "projects.get"],
   "components.reports": [],
   settings: [],
   "jobs.report": [
