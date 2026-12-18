@@ -80,10 +80,10 @@
   "devDependencies": {
     "create-clockify-addon": "^1.4.0",
     "@types/node": "^24.0.0",
-    "eslint": "^10.8.1",
-    "prettier": "3.10.1",
-    "tsx": "^4.23.12",
+    "eslint": "^10.17.0",
+    "prettier": "3.10.3",
+    "tsx": "^4.23.16",
     "typescript": "^6.0.3",
-    "typescript-eslint": "^8.67.0"
+    "typescript-eslint": "^8.76.0"
   }
 }
