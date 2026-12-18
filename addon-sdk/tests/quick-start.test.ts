@@ -44,7 +44,14 @@ describe("packed quick starts", () => {
       const ranges = new Set<string>();
       await runQuickStart(
         "local install",
-        [{ command: "npm install --offline --ignore-scripts --no-audit --no-fund ../fixture" }],
+        // npm pack --dry-run passes its flag through prepack. This local fixture
+        // needs a real install to show which project npm changed.
+        [
+          {
+            command:
+              "npm install --dry-run=false --offline --ignore-scripts --no-audit --no-fund ../fixture",
+          },
+        ],
         parent,
         [{ manifest }],
         { ranges },
