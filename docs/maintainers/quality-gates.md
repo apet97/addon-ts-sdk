@@ -36,7 +36,8 @@ commit and hashes of the generated sources and both distributions in
 `node_modules/.clockify-pair.json`. `pair:check` reads these files without rebuilding.
 A missing Git checkout, changed source, different pin, wrong link or stale build
 fails verification. Run `npm run pair:test` to reproduce these failures safely.
-If both pins agree but a checkout step bypasses the pin, fix its `ref` first.
+Use the workflow pin for every Clockify SDK checkout. A job or step may
+not override the pin. A non-file at the receipt path must be inspected before rebuilding.
 For a missing generated tree, rebuild the pair. Each run publishes its local
 attestation by renaming a unique temporary file after the build checks pass.
 The ordinary CI build does not by itself attest a local pairing.

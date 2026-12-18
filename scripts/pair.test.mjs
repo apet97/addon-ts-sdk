@@ -65,12 +65,15 @@ test("pair verification binds both builds to clean sources, CI and the actual pa
     "fixture",
   );
   const head = git("rev-parse", "HEAD");
+  const step = "      - uses: actions/checkout@v7\n        with:\n";
   const pin = (name, sha = head) =>
     write(
       join(a, ".github/workflows", name + ".yml"),
       "env:\n  CLOCKIFY_TS_SDK_REF: " +
         sha +
-        "\n          repository: apet97/clockify-ts-sdk\n          ref: ${{ env.CLOCKIFY_TS_SDK_REF }}\n",
+        "\njobs:\n  build:\n    steps:\n" +
+        step +
+        "          repository: apet97/clockify-ts-sdk\n          ref: ${{ env.CLOCKIFY_TS_SDK_REF }}\n",
     );
   pin("ci");
   pin("workers-compat");
@@ -114,12 +117,49 @@ test("pair verification binds both builds to clean sources, CI and the actual pa
   pin("ci", "0".repeat(40));
   run(/Pin one/);
   pin("workers-compat", "0".repeat(40));
-  run(/Pin both workflow checkouts/);
+  run(new RegExp("Pin both workflow checkouts to clockify-ts-sdk " + head));
   pin("workers-compat");
   pin("ci");
   const workflow = join(a, ".github/workflows/ci.yml");
   write(workflow, readFileSync(workflow, "utf8").replace("ref:", "other:"));
   run(/Use CLOCKIFY_TS_SDK_REF in both checkout steps/);
+  pin("ci");
+  const valid = readFileSync(workflow, "utf8");
+  write(
+    workflow,
+    valid +
+      step +
+      "          repository: apet97/clockify-ts-sdk\n          ref: main\n",
+  );
+  run(/Use CLOCKIFY_TS_SDK_REF/);
+  write(
+    workflow,
+    valid +
+      step +
+      "          repository: 'apet97/clockify-ts-sdk' # second job\n          ref: main\n",
+  );
+  run(/Use CLOCKIFY_TS_SDK_REF/);
+  write(workflow, valid.replace(" }}", " }}-different"));
+  run(/Use CLOCKIFY_TS_SDK_REF/);
+  write(
+    workflow,
+    valid.replace(
+      "    steps:",
+      "    env: { CLOCKIFY_TS_SDK_REF: main }\n    steps:",
+    ),
+  );
+  run(/Use CLOCKIFY_TS_SDK_REF/);
+  write(workflow, valid + "        env: { CLOCKIFY_TS_SDK_REF: main }\n");
+  run(/Use CLOCKIFY_TS_SDK_REF/);
+  write(workflow, valid.replace("actions/checkout@v7", "unrelated/action@v1"));
+  run(/Use CLOCKIFY_TS_SDK_REF/);
+  write(
+    workflow,
+    valid +
+      step +
+      "          ref: ${{ env.CLOCKIFY_TS_SDK_REF }}\n          repository: 'apet97/clockify-ts-sdk' # additional checkout\n",
+  );
+  run();
   pin("ci");
   write(join(c, "local.ts"), "extra");
   run(/clean/);
@@ -141,6 +181,7 @@ test("pair verification binds both builds to clean sources, CI and the actual pa
     ),
     [".clockify-pair.json.abandoned"],
   );
+  run(/Expected an attestation file/, "build");
   rmSync(join(a, "block"));
   rmSync(receipt, { recursive: true });
   run(null, "build");

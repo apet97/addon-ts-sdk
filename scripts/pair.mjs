@@ -13,6 +13,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { join, resolve } from "node:path";
+import { parse } from "yaml";
 import { pinnedClockifyRef } from "./verify-registry-consumer.mjs";
 
 const client = resolve("../clockify-ts-sdk");
@@ -38,15 +39,31 @@ function source() {
   const ref = pinnedClockifyRef(workflows);
   if (head !== ref)
     throw new Error(`Pin both workflow checkouts to clockify-ts-sdk ${head}.`);
-  if (
-    workflows.some(
-      (text) =>
-        !/repository: apet97\/clockify-ts-sdk\s+ref: \$\{\{ env\.CLOCKIFY_TS_SDK_REF \}\}/.test(
-          text,
-        ),
+  for (const text of workflows) {
+    const workflow = parse(text);
+    const checkouts = Object.values(workflow.jobs ?? {}).flatMap((job) =>
+      (job.steps ?? [])
+        .filter(
+          (step) =>
+            step.with?.repository?.toLowerCase() === "apet97/clockify-ts-sdk",
+        )
+        .map((step) => ({ job, step })),
+    );
+    if (
+      workflow.env?.CLOCKIFY_TS_SDK_REF !== head ||
+      !checkouts.length ||
+      checkouts.some(
+        ({ job, step }) =>
+          !step.uses?.startsWith("actions/checkout@") ||
+          step.with.ref !== "${{ env.CLOCKIFY_TS_SDK_REF }}" ||
+          Object.hasOwn(job.env ?? {}, "CLOCKIFY_TS_SDK_REF") ||
+          Object.hasOwn(step.env ?? {}, "CLOCKIFY_TS_SDK_REF"),
+      )
     )
-  )
-    throw new Error("Use CLOCKIFY_TS_SDK_REF in both checkout steps.");
+      throw new Error(
+        "Use CLOCKIFY_TS_SDK_REF in both checkout steps and every additional Clockify checkout. Remove job or step overrides.",
+      );
+  }
   for (const [pkg, dir] of Object.entries(packages)) {
     const name = "@apet97/clockify115-" + pkg;
     const linked = join("node_modules", name);
@@ -95,6 +112,12 @@ try {
   )
     throw new Error(
       "Unexpected generated source under wrapper/generated. Inspect it before rebuilding.",
+    );
+  if (existsSync(attestation) && !lstatSync(attestation).isFile())
+    throw new Error(
+      "Expected an attestation file at " +
+        attestation +
+        ". Inspect it before rebuilding.",
     );
   if (build) {
     rmSync(attestation, { force: true });
