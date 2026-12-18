@@ -1533,6 +1533,20 @@ describe("verified browser and application routes", () => {
     },
   );
 
+  it("sends a valid untagged response from a JavaScript component handler as that response", async () => {
+    const handler = (): unknown => ({ status: 204, headers: { "x-probe": "1" } });
+    const { emulator } = await emulate(
+      defineAddon({
+        ...base,
+        // @ts-expect-error Only JavaScript can return an untagged response.
+        components: { home: component.sidebar({ handler }) },
+      }),
+    );
+    await emulator.sendLifecycle("INSTALLED");
+    const page = await emulator.sendComponent();
+    expect([page.status, page.headers.get("x-probe")]).toEqual([204, "1"]);
+  });
+
   it("returns action data as JSON and honors explicit HTTP responses", async () => {
     const results = [
       ["Hello", "Hello"],
