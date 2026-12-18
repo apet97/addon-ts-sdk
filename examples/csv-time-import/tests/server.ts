@@ -44,7 +44,6 @@ const server = await serve(addons[config.store], {
   db: openDatabase(config.store, config.location),
   codec: tokenCodec(config.secret),
   now: () => Date.now() + config.laterMs,
-  jobOptions: { leaseMs: 1_000, renewIntervalMs: 250 },
   fetch: async (input, init) => {
     const request = new Request(input, init);
     if (isEntryWrite(request) && ++writes === config.holdWrite) {
