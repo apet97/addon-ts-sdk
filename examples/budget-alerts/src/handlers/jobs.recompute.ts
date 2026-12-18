@@ -17,12 +17,12 @@ import {
 } from "@apet97/clockify115-sdk/reports";
 import type { JobHandler } from "../generated/handlers.js";
 import {
+  alerts,
   budgetsOf,
   configOf,
   database,
   evaluate,
   localDay,
-  pendingAlerts,
   periodOf,
   saveBudgets,
   version,
@@ -245,7 +245,7 @@ const handler: JobHandler<"jobs.recompute"> = async (ctx) => {
       });
     }
   let corrected = 0;
-  const raised = [];
+  let raised = 0;
   for (const budget of found) {
     const period = periodOf(budget, config.timeZone, now);
     if (budget.unit === "time")
@@ -263,9 +263,9 @@ const handler: JobHandler<"jobs.recompute"> = async (ctx) => {
         ? await spentIn(ctx, budget, period, config, now)
         : undefined;
     await ctx.fence();
-    raised.push(
-      ...(await evaluate(db, workspaceId, budget, config, period, now, spent)),
-    );
+    raised += (
+      await evaluate(db, workspaceId, budget, config, period, now, spent)
+    ).length;
     if (budget.unit === "time")
       await db.run(
         sql(
@@ -284,8 +284,8 @@ const handler: JobHandler<"jobs.recompute"> = async (ctx) => {
       [workspaceId, ...config.thresholds],
     ),
   ]);
-  const pending = await pendingAlerts(db, workspaceId, 1);
-  if (pending.length) await deliverAlerts(ctx.jobs);
-  return { budgets: found.length, corrected, raised: raised.length };
+  if ((await alerts(db, workspaceId, { pending: true, limit: 1 })).length)
+    await deliverAlerts(ctx.jobs);
+  return { budgets: found.length, corrected, raised };
 };
 export default handler;

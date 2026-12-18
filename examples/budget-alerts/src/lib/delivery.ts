@@ -30,9 +30,30 @@ export function destinationProblem(address: string): string | undefined {
   return checked.ok ? undefined : checked.reason;
 }
 
-/** The JSON body of an alert. Time is in seconds; money is in minor units of `currency`. */
-export function payloadOf(workspaceId: string, alert: Alert) {
-  return {
+/** The signature header value for a body sent at `timestamp` seconds. */
+export function signature(secret: string, timestamp: number, body: string) {
+  const mac = hmac(
+    sha256,
+    new TextEncoder().encode(secret),
+    new TextEncoder().encode(`${timestamp}.${body}`),
+  );
+  return `t=${timestamp},v1=${bytesToHex(mac)}`;
+}
+
+/**
+ * Post one signed alert as JSON, with time in seconds and money in minor units of `currency`. A 2xx answer delivers
+ * it. A refused connection or a 3xx or 4xx answer refuses it. A 5xx answer or a lost connection may have delivered
+ * it, so it is not sent again.
+ */
+export async function send(
+  workspaceId: string,
+  alert: Alert,
+  destination: string,
+  secret: string,
+): Promise<WriteOutcome> {
+  const problem = destinationProblem(destination);
+  if (problem) return { status: "refused", reason: problem };
+  const body = JSON.stringify({
     id: alert.id,
     workspaceId,
     project: { id: alert.projectId, name: alert.projectName },
@@ -44,42 +65,7 @@ export function payloadOf(workspaceId: string, alert: Alert) {
     periodStart: new Date(alert.periodStart).toISOString(),
     crossing: alert.crossing,
     raisedAt: new Date(alert.raisedAt).toISOString(),
-  };
-}
-
-/** The signature header value for a body sent at `timestamp` seconds. */
-export function signature(secret: string, timestamp: number, body: string) {
-  const mac = hmac(
-    sha256,
-    new TextEncoder().encode(secret),
-    new TextEncoder().encode(`${timestamp}.${body}`),
-  );
-  return `t=${timestamp},v1=${bytesToHex(mac)}`;
-}
-
-function unreached(error: unknown) {
-  const cause: unknown = error instanceof Error ? error.cause : undefined;
-  return (
-    cause instanceof Error &&
-    "code" in cause &&
-    typeof cause.code === "string" &&
-    UNREACHED.has(cause.code)
-  );
-}
-
-/**
- * Post one signed alert. A 2xx answer delivers it. A refused connection or a 3xx or 4xx answer refuses it. A
- * 5xx answer or a lost connection may have delivered it, so it is not sent again.
- */
-export async function send(
-  workspaceId: string,
-  alert: Alert,
-  destination: string,
-  secret: string,
-): Promise<WriteOutcome> {
-  const problem = destinationProblem(destination);
-  if (problem) return { status: "refused", reason: problem };
-  const body = JSON.stringify(payloadOf(workspaceId, alert));
+  });
   let answer: Response;
   try {
     answer = await post(destination, {
@@ -97,7 +83,11 @@ export async function send(
       body,
     });
   } catch (error) {
-    return unreached(error)
+    const cause: unknown = error instanceof Error ? error.cause : undefined;
+    return cause instanceof Error &&
+      "code" in cause &&
+      typeof cause.code === "string" &&
+      UNREACHED.has(cause.code)
       ? {
           status: "refused",
           reason: "The address did not accept a connection.",

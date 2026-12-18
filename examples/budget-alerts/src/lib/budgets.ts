@@ -463,8 +463,6 @@ export async function evaluate(
   now: number,
   spent?: Spent,
 ): Promise<{ readonly id: string; readonly pending: boolean }[]> {
-  if (budget.unit === "money" && !spent)
-    throw new TypeError("A money budget needs the amount from the report.");
   const key = [workspaceId, budget.projectId, budget.unit];
   const statements: SqlStatement[] = [
     sql(
@@ -545,30 +543,15 @@ function alertOf(row: SqlRow): Alert {
   };
 }
 
-/** The most recent alerts of a workspace, newest first. */
+/** The most recent alerts of a workspace, newest first, or the oldest of those that wait for their delivery. */
 export async function alerts(
   db: SqlDatabase,
   workspaceId: string,
-  limit = 100,
+  { pending = false, limit = 100 } = {},
 ): Promise<Alert[]> {
   const rows = await db.run(
     sql(
-      "SELECT * FROM alerts WHERE workspace_id = ? ORDER BY number DESC LIMIT ?",
-      [workspaceId, limit],
-    ),
-  );
-  return rows.map(alertOf);
-}
-
-/** The alerts of a workspace that wait for their delivery, oldest first. */
-export async function pendingAlerts(
-  db: SqlDatabase,
-  workspaceId: string,
-  limit: number,
-): Promise<Alert[]> {
-  const rows = await db.run(
-    sql(
-      "SELECT * FROM alerts WHERE workspace_id = ? AND delivery = 'pending' ORDER BY number LIMIT ?",
+      `SELECT * FROM alerts WHERE workspace_id = ? ${pending ? "AND delivery = 'pending' ORDER BY number" : "ORDER BY number DESC"} LIMIT ?`,
       [workspaceId, limit],
     ),
   );
