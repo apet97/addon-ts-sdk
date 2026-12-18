@@ -60,6 +60,9 @@ All notable changes to this SDK are recorded here.
   placeholder key.
 - The page script leaves read-only fields out of the form body. `parseForm` keeps their declared values, so a
   copyable link no longer goes into a request body.
+- Generated webhook examples carry IDs of 24 hex digits. A handler that reads the entity a delivery names,
+  such as `timeEntries.get` with the entry ID, now passes its generated end-to-end test and the readiness
+  probe. Run `--regenerate` to update `src/generated/fixtures.ts`.
 
 ## 1.4.0 - 2026-11-30
 
