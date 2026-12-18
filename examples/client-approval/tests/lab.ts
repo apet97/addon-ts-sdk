@@ -104,19 +104,22 @@ async function open(store: (typeof stores)[number]): Promise<{
 
 /**
  * Run the add-on in one store against an emulated workspace. Other User submitted the week of 7 December with
- * time for Acme, for Beta and for an internal project, and Acme's approver is Jane Doe. acmeOnly leaves only the
- * time for Acme. now pins the clock of the emulated Clockify, which seeds the submission at the start of that
- * UTC day for the week before. withoutScope installs the add-on without one scope of its manifest.
+ * time for Acme, for Beta and for an internal project without a client. Acme's approver is Jane Doe, and beta
+ * names the approver of Beta. without leaves out the time for Beta or for the internal project. now pins the
+ * clock of the emulated Clockify, which seeds the submission at the start of that UTC day for the week before.
+ * withoutScope installs the add-on without one scope of its manifest.
  */
 export async function lab(
   t: TestContext,
   store: (typeof stores)[number],
   {
-    acmeOnly,
+    beta = "",
+    without = [],
     now = "2026-12-17T12:00:00Z",
     withoutScope,
   }: {
-    readonly acmeOnly?: boolean;
+    readonly beta?: string;
+    readonly without?: readonly ("beta" | "internal")[];
     readonly now?: string;
     readonly withoutScope?: string;
   } = {},
@@ -143,10 +146,12 @@ export async function lab(
         entry("00000000000000000000e001", SITE, 0, 2, "Kick-off <b>call</b>"),
         entry("00000000000000000000e002", SITE, 1, 3, null),
         entry("00000000000000000000e005", SITE, 4, null, "Site review"),
-        ...(acmeOnly
+        ...(without.includes("beta")
+          ? []
+          : [entry("00000000000000000000e003", APP, 2, 1, "Beta work")]),
+        ...(without.includes("internal")
           ? []
           : [
-              entry("00000000000000000000e003", APP, 2, 1, "Beta work"),
               entry(
                 "00000000000000000000e004",
                 INTERNAL,
@@ -221,7 +226,7 @@ export async function lab(
 
   const saved = await action("/actions/save", {
     [`client-${ACME}`]: "Jane Doe",
-    [`client-${BETA}`]: "",
+    [`client-${BETA}`]: beta,
   });
   assert.equal(saved.status, 200, JSON.stringify(saved.body));
 
@@ -299,6 +304,12 @@ export async function lab(
       return fetch(server.url + "/links/review", {
         headers: { "x-addon-link": credential(link) },
       });
+    },
+    /** Open the link of one approver, by field label, and send a decision on it. */
+    async answer(label: string, decision: string, note = "") {
+      const link = (await this.links()).get(label) ?? "";
+      assert.equal((await this.view(link)).status, 200, label);
+      return this.decide(link, { decision, note });
     },
     /** Send a decision as the link page script does. */
     async decide(link: string, body: Readonly<Record<string, string>>) {

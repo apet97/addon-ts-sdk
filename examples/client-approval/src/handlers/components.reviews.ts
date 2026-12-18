@@ -10,6 +10,7 @@ import {
   database,
   expired,
   NOT_APPLIED,
+  tally,
   trail,
   type Audited,
   type Current,
@@ -26,6 +27,10 @@ function describe({ event, detail, review }: Audited) {
       return `${about}: ${review.approver} approved${detail ? `: ${detail}` : "."}`;
     case "rejected":
       return `${about}: ${review.approver} rejected: ${detail}`;
+    case "waiting":
+      return `${about}: ${detail}.`;
+    case "stopped":
+      return `${about}: the review ended because ${detail} rejected the timesheet.`;
     case "applied":
       return `${about}: the decision is applied in Clockify.`;
     case "not-applied":
@@ -63,9 +68,11 @@ const handler: ComponentHandler<"components.reviews"> = async (ctx) => {
       case "changed": {
         const verdict = `${review.decision === "approved" ? "Approved" : "Rejected"} by ${review.approver} on ${when(review.decidedAt)}`;
         const note = review.note ? ` Note: ${review.note}` : "";
-        return review.phase === "decided"
-          ? `${verdict}. Decision recorded, not applied: ${NOT_APPLIED[review.outcome]}${note}`
-          : `${verdict}, but the entries changed after that. Renew the link to ask again.${note}`;
+        if (review.phase === "changed")
+          return `${verdict}, but the entries changed after that. Renew the link to ask again.${note}`;
+        return review.outcome === "waiting"
+          ? `${verdict}. ${tally(reviews.filter(({ requestId }) => requestId === review.requestId))}.${note}`
+          : `${verdict}. Decision recorded, not applied: ${NOT_APPLIED[review.outcome]}${note}`;
       }
       default:
         return assertNever(review);
@@ -91,7 +98,7 @@ const handler: ComponentHandler<"components.reviews"> = async (ctx) => {
   return defineComponent({
     ...page("components.reviews"),
     body: [
-      "Copy each link and send it to its approver yourself. The add-on sends no messages. A link works once. The add-on approves or rejects the request in Clockify as the approver decides.",
+      "Copy each link and send it to its approver yourself. The add-on sends no messages. A link works once. The add-on approves a request in Clockify when the approvers of all its clients approve, and rejects it at the first rejection.",
       table({
         caption: "Client reviews",
         columns: [

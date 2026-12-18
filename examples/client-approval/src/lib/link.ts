@@ -36,20 +36,24 @@ export function gone() {
 }
 
 /**
- * The open review that a link opens, with the client's entries as Clockify has them now. Undefined when the
- * link no longer works: it was used or renewed, or a newer submission or Clockify ended it. The SDK refuses an
- * expired link before the handler runs.
+ * The open review that a link opens, with the client's entries as Clockify has them now, and whether some time of
+ * the timesheet has no approver. Undefined when the link no longer works: it was used, renewed or stopped, or a
+ * newer submission or Clockify ended it. The SDK refuses an expired link before the handler runs.
  */
 export async function opened(ctx: Context["links.review"]) {
   const db = database(ctx.db);
   const found = await bySubject(db, ctx.workspaceId, ctx.subject);
   if (found?.phase !== "open") return undefined;
-  const submission = await sync(ctx, found.requestId, "unlisted");
-  if (!submission) return undefined;
+  const synced = await sync(ctx, found.requestId, "unlisted");
+  if (!synced) return undefined;
   const review = await bySubject(db, ctx.workspaceId, ctx.subject);
   if (review?.phase !== "open") return undefined;
-  const entries = entriesOf(submission, review.clientId);
-  const { clients } = submission;
-  const whole = clients.size === 1 && clients.has(review.clientId);
-  return { db, review, entries, seen: digest(entries), whole };
+  const entries = entriesOf(synced.submission, review.clientId);
+  return {
+    db,
+    review,
+    entries,
+    seen: digest(entries),
+    partial: synced.partial,
+  };
 }

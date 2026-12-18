@@ -47,10 +47,11 @@ export type Found =
   | { readonly kind: "unknown" };
 
 /**
- * Why a recorded decision is not applied in Clockify. partial: the timesheet has time that this decision does not
- * cover. unconfirmed: Clockify gave no answer, or none yet.
+ * Why a recorded decision is not applied in Clockify. waiting: other clients of the timesheet did not approve yet.
+ * partial: the timesheet has time that no approver checks. unconfirmed: Clockify gave no answer, or none yet.
  */
 export const OUTCOMES = [
+  "waiting",
   "partial",
   "unconfirmed",
   "forbidden",
@@ -136,11 +137,14 @@ export async function find(
   return { kind: "unknown" };
 }
 
+/** How applying a decision in Clockify ended. */
+export type Applied = Exclude<Outcome, "waiting" | "partial"> | "applied";
+
 async function recheck(
   clockify: Reader,
   requestId: string,
   state: "APPROVED" | "REJECTED",
-): Promise<Outcome | "applied"> {
+): Promise<Applied> {
   const pending = await find(clockify, requestId, "PENDING");
   if (pending.kind === "listed") return "refused";
   if (pending.kind === "unknown") return "unconfirmed";
@@ -159,7 +163,7 @@ export async function apply(
   requestId: string,
   state: "APPROVED" | "REJECTED",
   note: string,
-): Promise<Outcome | "applied"> {
+): Promise<Applied> {
   try {
     await clockify.approvals.updateStatus({
       approvalRequestId: requestId,

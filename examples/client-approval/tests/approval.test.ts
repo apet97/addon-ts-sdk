@@ -3,7 +3,13 @@ import { test } from "node:test";
 import { MAX_APPROVER_LENGTH } from "../src/lib/approvers.js";
 import { MAX_NOTE_LENGTH } from "../src/lib/link.js";
 import { sql, sqlText } from "@apet97/clockify-addon-sdk/stores/sql";
-import { LINK_SECONDS, bySubject, decide } from "../src/lib/reviews.js";
+import {
+  LINK_SECONDS,
+  bySubject,
+  decide,
+  settle,
+  waiting,
+} from "../src/lib/reviews.js";
 import manifest from "../manifest.json" with { type: "json" };
 import type { ApprovalsStandIn } from "./approvals-stand-in.js";
 import { ACME, BETA, lab, stores } from "./lab.js";
@@ -14,6 +20,24 @@ async function only(links: Promise<ReadonlyMap<string, string>>) {
   const values = [...(await links).values()];
   assert.equal(values.length, 1);
   return values[0] ?? "";
+}
+
+async function opened(it: Awaited<ReturnType<typeof lab>>, clientId: string) {
+  const row = (
+    await it.db.run(
+      sql(
+        "SELECT subject FROM reviews WHERE client_id = ? AND phase = 'open'",
+        [clientId],
+      ),
+    )
+  ).at(0);
+  const review = await bySubject(
+    it.db,
+    it.clock.workspaceId,
+    sqlText(row?.subject, "subject"),
+  );
+  assert.ok(review?.phase === "open" && review.viewed);
+  return { review, digest: review.viewed };
 }
 
 for (const store of stores) {
@@ -53,7 +77,7 @@ for (const store of stores) {
     assert.equal((await it.links()).size, 0);
     assert.match(
       await it.page("/components/reviews"),
-      /Approved by Jane Doe on [^<]+\. Decision recorded, not applied: the timesheet also has time for other clients or for no client\. Approve or reject the request in Clockify\. Note: Looks right\./,
+      /Approved by Jane Doe on [^<]+\. Decision recorded, not applied: the timesheet has time that no approver checks: time for no client or for a client without an approver\. Approve or reject the request in Clockify\. Note: Looks right\./,
     );
     assert.deepEqual(await it.trail(), {
       prepared: 1,
@@ -67,14 +91,7 @@ for (const store of stores) {
     const it = await lab(t, store);
     await it.deliver();
     assert.equal((await it.view(await only(it.links()))).status, 200);
-    const row = (await it.db.run(sql("SELECT subject FROM reviews"))).at(0);
-    const review = await bySubject(
-      it.db,
-      it.clock.workspaceId,
-      sqlText(row?.subject, "subject"),
-    );
-    assert.ok(review?.phase === "open" && review.viewed);
-    const digest = review.viewed;
+    const { review, digest } = await opened(it, ACME);
     const recorded = await Promise.all([
       decide(it.db, it.clock.workspaceId, review, {
         decision: "approved",
@@ -87,7 +104,24 @@ for (const store of stores) {
         digest,
       }),
     ]);
-    assert.deepEqual([...recorded].sort(), [false, true]);
+    assert.deepEqual([...recorded].sort(), ["complete", "gone"]);
+    await settle(
+      it.db,
+      it.clock.workspaceId,
+      review.requestId,
+      "APPROVED",
+      "forbidden",
+    );
+    const late = { decision: "approved", note: "", digest } as const;
+    assert.equal(
+      await decide(it.db, it.clock.workspaceId, review, late),
+      "gone",
+    );
+    const outcomes = await it.db.run(sql("SELECT outcome FROM reviews"));
+    assert.deepEqual(
+      outcomes.map(({ outcome }) => outcome),
+      ["forbidden"],
+    );
     const { viewed, approved = 0, rejected = 0 } = await it.trail();
     assert.deepEqual(
       { viewed, decisions: approved + rejected },
@@ -95,8 +129,189 @@ for (const store of stores) {
     );
   });
 
+  test(`${store}: with two clients, an approval waits for the other, a newer submission resets both, and the last approval applies APPROVED once`, async (t) => {
+    const it = await lab(t, store, { beta: "Ben Roe", without: ["internal"] });
+    await it.deliver();
+    assert.equal((await it.answer("Acme: Jane Doe", "Approve")).status, 200);
+    assert.deepEqual(it.standIn.patches, []);
+    assert.deepEqual(await it.phases(), [`${ACME}:decided`, `${BETA}:open`]);
+    const waiting = await it.page("/components/reviews");
+    assert.match(
+      waiting,
+      /Approved by Jane Doe on [^<]+\. Approved by 1 of 2 clients; waiting for: Beta\./,
+    );
+    assert.match(
+      waiting,
+      /Acme, Other User, [^:<]+: Approved by 1 of 2 clients; waiting for: Beta\./,
+    );
+    await it.resubmit();
+    assert.deepEqual(await it.phases(), [
+      `${ACME}:superseded`,
+      `${ACME}:open`,
+      `${BETA}:superseded`,
+      `${BETA}:open`,
+    ]);
+    assert.equal((await it.answer("Beta: Ben Roe", "Approve")).status, 200);
+    assert.match(
+      await it.page("/components/reviews"),
+      /Approved by Ben Roe on [^<]+\. Approved by 1 of 2 clients; waiting for: Acme\./,
+    );
+    assert.deepEqual(it.standIn.patches, []);
+    assert.equal(
+      (await it.answer("Acme: Jane Doe", "Approve", "Fine.")).status,
+      200,
+    );
+    assert.deepEqual(
+      it.standIn.patches.map(({ body }) => body),
+      [{ state: "APPROVED", note: "Fine." }],
+    );
+    assert.equal(it.request.status.state, "APPROVED");
+    assert.deepEqual(await it.phases(), [
+      `${ACME}:superseded`,
+      `${ACME}:closed`,
+      `${BETA}:superseded`,
+      `${BETA}:closed`,
+    ]);
+    assert.deepEqual(await it.trail(), {
+      prepared: 4,
+      viewed: 3,
+      approved: 3,
+      waiting: 2,
+      superseded: 2,
+      applied: 2,
+    });
+  });
+
+  test(`${store}: a rejection by either client applies REJECTED with its note and ends the other review`, async (t) => {
+    for (const [approver, rejecter, ended] of [
+      [undefined, "Acme: Jane Doe", BETA],
+      ["Acme: Jane Doe", "Beta: Ben Roe", ACME],
+    ] as const) {
+      const it = await lab(t, store, {
+        beta: "Ben Roe",
+        without: ["internal"],
+      });
+      await it.deliver();
+      const links = [...(await it.links()).values()];
+      if (approver)
+        assert.equal((await it.answer(approver, "Approve")).status, 200);
+      assert.equal(
+        (await it.answer(rejecter, "Reject", "Wrong project.")).status,
+        200,
+      );
+      assert.deepEqual(
+        it.standIn.patches.map(({ body }) => body),
+        [{ state: "REJECTED", note: "Wrong project." }],
+        rejecter,
+      );
+      assert.equal(it.request.status.state, "REJECTED");
+      for (const link of links)
+        assert.equal((await it.view(link)).status, 401, rejecter);
+      assert.deepEqual(
+        (await it.phases()).filter((phase) => phase.startsWith(ended)),
+        [`${ended}:stopped`],
+      );
+      assert.match(
+        await it.page("/components/reviews"),
+        /: the review ended because (Acme|Beta) rejected the timesheet\./,
+      );
+      const { stopped, rejected, applied } = await it.trail();
+      assert.deepEqual(
+        { stopped, rejected, applied },
+        {
+          stopped: 1,
+          rejected: 1,
+          applied: 1,
+        },
+      );
+    }
+  });
+
+  test(`${store}: time for no client leaves the decision to a manager, and a rejection stays after a change`, async (t) => {
+    for (const decision of ["Approve", "Reject"] as const) {
+      const it = await lab(t, store, { beta: "Ben Roe" });
+      await it.deliver();
+      for (const label of decision === "Approve"
+        ? ["Acme: Jane Doe", "Beta: Ben Roe"]
+        : ["Acme: Jane Doe"])
+        assert.equal(
+          (await it.answer(label, decision, "Checked.")).status,
+          200,
+        );
+      assert.deepEqual(it.standIn.patches, [], decision);
+      assert.deepEqual(await it.phases(), [
+        `${ACME}:decided`,
+        `${BETA}:${decision === "Approve" ? "decided" : "stopped"}`,
+      ]);
+      const kickOff = it.state.entries.find(({ id }) => id === KICK_OFF);
+      assert.ok(kickOff);
+      kickOff.description = "Changed";
+      assert.ok((await it.touch("TIME_ENTRY_UPDATED", KICK_OFF)).ok);
+      assert.deepEqual(await it.phases(), [
+        `${ACME}:${decision === "Approve" ? "changed" : "decided"}`,
+        `${BETA}:${decision === "Approve" ? "decided" : "stopped"}`,
+      ]);
+      if (decision === "Reject")
+        assert.match(
+          await it.page("/components/reviews"),
+          /Decision recorded, not applied: the timesheet has time that no approver checks/,
+        );
+    }
+  });
+
+  test(`${store}: two clients that decide at the same time complete the request once`, async (t) => {
+    for (const acme of ["approved", "rejected"] as const) {
+      const it = await lab(t, store, {
+        beta: "Ben Roe",
+        without: ["internal"],
+      });
+      await it.deliver();
+      for (const link of (await it.links()).values())
+        assert.equal((await it.view(link)).status, 200);
+      const [first, second] = await Promise.all([
+        opened(it, ACME),
+        opened(it, BETA),
+      ]);
+      const results = await Promise.all([
+        decide(it.db, it.clock.workspaceId, first.review, {
+          decision: acme,
+          note: "No.",
+          digest: first.digest,
+        }),
+        decide(it.db, it.clock.workspaceId, second.review, {
+          decision: "approved",
+          note: "",
+          digest: second.digest,
+        }),
+      ]);
+      if (acme === "approved") {
+        assert.deepEqual([...results].sort(), ["complete", "waiting"]);
+        for (const { review } of [first, second])
+          await waiting(it.db, it.clock.workspaceId, review);
+        assert.equal((await it.trail()).waiting, undefined);
+        const stale = {
+          decision: "rejected",
+          note: "No.",
+          digest: first.digest,
+        } as const;
+        assert.equal(
+          await decide(it.db, it.clock.workspaceId, first.review, stale),
+          "gone",
+        );
+      } else
+        assert.ok(
+          results[0] === "complete" && results[1] !== "complete",
+          results.join(),
+        );
+      assert.deepEqual(await it.phases(), [
+        `${ACME}:decided`,
+        `${BETA}:${acme === "approved" ? "decided" : "stopped"}`,
+      ]);
+    }
+  });
+
   test(`${store}: a rejection needs a note, and a decision covers the entries that the approver saw`, async (t) => {
-    const it = await lab(t, store, { acmeOnly: true });
+    const it = await lab(t, store, { without: ["beta", "internal"] });
     await it.deliver();
     const link = await only(it.links());
     assert.equal((await it.view(link)).status, 200);
@@ -337,7 +552,10 @@ for (const store of stores) {
       ],
     ];
     for (const [name, options, interrupt, phase, shown] of cases) {
-      const it = await lab(t, store, { acmeOnly: true, ...options });
+      const it = await lab(t, store, {
+        without: ["beta", "internal"],
+        ...options,
+      });
       await it.deliver();
       const link = await only(it.links());
       assert.equal((await it.view(link)).status, 200, name);

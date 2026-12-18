@@ -12,7 +12,8 @@ account. `create-clockify-addon` generated it from [`addon.spec.json`](addon.spe
    messages.
 4. The approver opens the link. The page shows the entries of that period for the projects of that client only.
    The approver approves or rejects, with a note.
-5. The add-on approves or rejects the request in Clockify, or shows on the tab why it did not.
+5. When the approvers of all clients approve, or one approver rejects, the add-on approves or rejects the request
+   in Clockify, or shows on the tab why it did not.
 6. The audit trail on the tab records each step.
 
 The add-on reads clients and approval requests, and changes the status of approval requests. Only workspace admins
@@ -20,14 +21,24 @@ see the tab and the settings.
 
 ## Decisions in Clockify
 
-The add-on applies a decision with `approvals.updateStatus` and the `APPROVAL_WRITE` scope. It applies a decision
-only when the decision covers the whole timesheet, that is, all entries are on projects of the approver's client.
-When the request already has the decided state, the decision counts as applied. Clockify does not list rejected
-requests, so only an approval can match.
+The add-on keeps one decision for each client of a timesheet, and applies them with `approvals.updateStatus` and
+the `APPROVAL_WRITE` scope:
 
-The tab shows each decision that the add-on did not apply as "Decision recorded, not applied", with the reason:
+- It approves the request when the approvers of all clients in the timesheet approve. Until then, the tab and the
+  audit trail show how many clients approved and which clients it waits for, for example "Approved by 1 of 2
+  clients; waiting for: Beta".
+- It rejects the request at the first rejection, with the note of that approver. The reviews of the other clients
+  end, and their links stop working.
+- A timesheet with time for no client, or for a client without an approver, has time that no approver checks. The
+  add-on records the decisions, and a manager approves or rejects the request in Clockify.
+- A newer submission ends all links and decisions of the older one.
 
-- the timesheet has time for other clients or for no client
+The add-on sends one status change for each complete decision and does not repeat it. When the request already has
+the decided state, the decision counts as applied. Clockify does not list rejected requests, so only an approval
+can match. The tab shows each complete decision that the add-on did not apply as "Decision recorded, not applied",
+with the reason:
+
+- the timesheet has time that no approver checks
 - the add-on has no permission to change approval requests (HTTP 401 or 403)
 - the request no longer exists (HTTP 404)
 - the request is no longer pending, after a newer submission or another decision
@@ -39,14 +50,15 @@ The tab shows each decision that the add-on did not apply as "Decision recorded,
 A link works once. It stops working when:
 
 - the approver sends a decision
+- the approver of another client in the timesheet rejects it
 - it expires, 7 days after the add-on prepared it
 - a manager renews it
 - the user submits the timesheet again
 - the request is approved, rejected or withdrawn in Clockify, also when no webhook arrives
 - an admin removes the add-on from the workspace
 
-**Renew expired and changed links** on the tab makes a new link for each expired link and for each decision whose
-entries changed after the decision.
+**Renew expired and changed links** on the tab makes a new link for each expired link and for each approval whose
+entries changed after the approval. A rejection stays until the request ends in Clockify or the user submits again.
 
 ## Security
 
@@ -55,8 +67,9 @@ entries changed after the decision.
 - The SDK encrypts the credential, binds it to the installation and to its expiry, and refuses it after removal.
 - The add-on keeps a random subject for each link. A decision, a renewal or a newer submission ends the subject.
   A replayed link gets 401.
-- One conditional database update records a decision. It records the decision only for an open review, and only
-  when the approver saw the same entries. When two decisions arrive at the same time, it records one.
+- One transaction records a decision. It records the decision only for an open review, and only when the approver
+  saw the same entries. It first locks the reviews of the request, so decisions on one request run one at a time:
+  of two decisions on one link, it records one, and of two last approvals, exactly one completes the request.
 - When an entry changes before the decision, the page tells the approver to reload. When an entry changes after
   the decision, the tab shows it.
 - Link page responses have `Cache-Control: no-store` and `Referrer-Policy: no-referrer`.

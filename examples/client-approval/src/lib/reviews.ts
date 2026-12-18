@@ -50,9 +50,11 @@ const ENDINGS: Readonly<Record<EndState, string>> = {
 };
 
 /** What the manager page and the audit trail say about a decision that is not applied. */
-export const NOT_APPLIED: Readonly<Record<Outcome, string>> = {
+export const NOT_APPLIED: Readonly<
+  Record<Exclude<Outcome, "waiting">, string>
+> = {
   partial:
-    "the timesheet also has time for other clients or for no client. Approve or reject the request in Clockify.",
+    "the timesheet has time that no approver checks: time for no client or for a client without an approver. Approve or reject the request in Clockify.",
   unconfirmed: "Clockify did not confirm it. Check the request in Clockify.",
   forbidden:
     "the add-on has no permission to change approval requests. Approve or reject the request in Clockify.",
@@ -86,13 +88,19 @@ interface Base {
   readonly viewed: string | null;
 }
 
-/** The review of one client's part of one submission. Only an open review has a link that works. */
+/**
+ * The review of one client's part of one submission. Only an open review has a link that works. A rejection
+ * stops the other reviews of its request.
+ */
 export type Review = Base &
   (
     | { readonly phase: "open" }
     | ({ readonly phase: "decided" | "changed" } & Verdict)
-    | { readonly phase: "closed" | "superseded" }
+    | { readonly phase: "closed" | "superseded" | "stopped" }
   );
+
+/** What recording a decision did. complete: the decision ends the asking, so the caller applies it. */
+export type Recorded = "complete" | "waiting" | "gone";
 
 /** A review that waits for the approver or for a manager. */
 export type Current = Extract<
@@ -106,6 +114,8 @@ export type AuditEvent =
   | "viewed"
   | "approved"
   | "rejected"
+  | "waiting"
+  | "stopped"
   | "applied"
   | "not-applied"
   | "changed"
@@ -138,6 +148,8 @@ const EVENTS: readonly AuditEvent[] = [
   "viewed",
   "approved",
   "rejected",
+  "waiting",
+  "stopped",
   "applied",
   "not-applied",
   "changed",
@@ -167,7 +179,12 @@ function base(row: SqlRow): Base {
 
 function review(row: SqlRow): Review {
   const phase = sqlText(row.phase, "phase");
-  if (phase === "open" || phase === "closed" || phase === "superseded")
+  if (
+    phase === "open" ||
+    phase === "closed" ||
+    phase === "superseded" ||
+    phase === "stopped"
+  )
     return { ...base(row), phase };
   if (phase !== "decided" && phase !== "changed")
     throw new TypeError(`Unknown review phase ${phase}.`);
@@ -192,6 +209,18 @@ export function expired(review: Base, now: number) {
   return review.expiresAt - now < MIN_LEFT_SECONDS * 1000;
 }
 
+function logged(
+  workspaceId: string,
+  op: string,
+  event: AuditEvent,
+  detail: string,
+) {
+  return sql(
+    "INSERT INTO audit (workspace_id, audit_id, at, review_id, event, detail) SELECT workspace_id, CAST(? AS TEXT) || review_id, ?, review_id, ?, ? FROM reviews WHERE workspace_id = ? AND op = ? RETURNING review_id",
+    [op + ":", Date.now(), event, detail, workspaceId, op],
+  );
+}
+
 async function audited(
   db: SqlDatabase,
   workspaceId: string,
@@ -204,10 +233,7 @@ async function audited(
   if (!statements.length) return [];
   const results = await db.atomic([
     ...statements,
-    sql(
-      "INSERT INTO audit (workspace_id, audit_id, at, review_id, event, detail) SELECT workspace_id, CAST(? AS TEXT) || review_id, ?, review_id, ?, ? FROM reviews WHERE workspace_id = ? AND op = ? RETURNING review_id",
-      [op + ":", Date.now(), event, detail, workspaceId, op],
-    ),
+    logged(workspaceId, op, event, detail),
   ]);
   return (results.at(-1) ?? []).map((row) =>
     sqlText(row.review_id, "review_id"),
@@ -281,7 +307,7 @@ async function prepare(
   db: SqlDatabase,
   workspaceId: string,
   submission: Submission,
-) {
+): Promise<boolean> {
   const { requestId, submittedAt, ownerId, periodStart } = submission;
   await audited(db, workspaceId, "superseded", "", (op) => [
     sql(
@@ -323,7 +349,7 @@ async function prepare(
   );
   const rows = await db.run(
     sql(
-      "SELECT * FROM reviews WHERE workspace_id = ? AND request_id = ? AND phase = 'decided'",
+      "SELECT * FROM reviews WHERE workspace_id = ? AND request_id = ? AND phase = 'decided' AND decision = 'approved'",
       [workspaceId, requestId],
     ),
   );
@@ -342,25 +368,33 @@ async function prepare(
           : [],
       ),
   );
+  return [...submission.clients].some(
+    (clientId) => clientId === null || !named.has(clientId),
+  );
 }
 
 /**
  * Bring the reviews of one approval request in line with Clockify. For a pending request, prepare a review for
- * each named approver, supersede the reviews of older submissions and mark decisions whose entries changed.
- * Otherwise close the reviews. Returns the pending submission, if any.
+ * each named approver, supersede the reviews of older submissions and mark approvals whose entries changed.
+ * Otherwise close the reviews. Returns the pending submission, if any, and whether some of its time has no
+ * approver: time for no client or for a client without one.
  */
 export async function sync(
   ctx: Pick<Context["webhooks.approvals"], "db" | "workspaceId" | "clockify">,
   requestId: string,
   ended: EndState,
-): Promise<Submission | undefined> {
+): Promise<
+  { readonly submission: Submission; readonly partial: boolean } | undefined
+> {
   const db = database(ctx.db);
   const found = await find(ctx.clockify, requestId, "PENDING");
   switch (found.kind) {
     case "listed": {
       const submission = pending(found.item);
-      await prepare(db, ctx.workspaceId, submission);
-      return submission;
+      return {
+        submission,
+        partial: await prepare(db, ctx.workspaceId, submission),
+      };
     }
     case "unlisted":
       await audited(db, ctx.workspaceId, "closed", ENDINGS[ended], (op) => [
@@ -409,49 +443,97 @@ export async function view(
   ]);
 }
 
-/** Record a decision once. False when the link was used, renewed or ended, or the approver saw other entries. */
+/**
+ * Record a decision once. The transaction first locks the reviews of the request, so the decisions on one request
+ * run one at a time. A rejection is complete and stops the other reviews of the request. An approval is complete
+ * when no review of the request waits for its approver; then every decided review of the request waits for
+ * Clockify. gone: the link was used, renewed or ended, or the approver saw other entries.
+ */
 export async function decide(
   db: SqlDatabase,
   workspaceId: string,
   review: Review,
   verdict: Omit<Verdict, "decidedAt" | "outcome">,
-) {
-  const changed = await audited(
-    db,
-    workspaceId,
-    verdict.decision,
-    verdict.note,
-    (op) => [
-      sql(
-        "UPDATE reviews SET phase = 'decided', decision = ?, note = ?, digest = ?, decided_at = ?, outcome = 'unconfirmed', op = ? WHERE workspace_id = ? AND review_id = ? AND subject = ? AND phase = 'open' AND viewed = ?",
-        [
-          verdict.decision,
-          verdict.note,
-          verdict.digest,
-          Date.now(),
-          op,
-          workspaceId,
-          review.reviewId,
-          review.subject,
-          verdict.digest,
-        ],
-      ),
-    ],
-  );
-  return changed.length === 1;
+): Promise<Recorded> {
+  const op = crypto.randomUUID();
+  const others = crypto.randomUUID();
+  const request = [workspaceId, review.requestId];
+  const decided =
+    "EXISTS (SELECT 1 FROM reviews WHERE workspace_id = ? AND op = ?)";
+  const approved = verdict.decision === "approved";
+  const [, recorded, completed] = await db.atomic([
+    sql(
+      "UPDATE reviews SET phase = phase WHERE workspace_id = ? AND request_id = ?",
+      request,
+    ),
+    sql(
+      "UPDATE reviews SET phase = 'decided', decision = ?, note = ?, digest = ?, decided_at = ?, outcome = ?, op = ? WHERE workspace_id = ? AND review_id = ? AND subject = ? AND phase = 'open' AND viewed = ? RETURNING review_id",
+      [
+        verdict.decision,
+        verdict.note,
+        verdict.digest,
+        Date.now(),
+        approved ? "waiting" : "unconfirmed",
+        op,
+        workspaceId,
+        review.reviewId,
+        review.subject,
+        verdict.digest,
+      ],
+    ),
+    approved
+      ? sql(
+          `UPDATE reviews SET outcome = 'unconfirmed' WHERE workspace_id = ? AND request_id = ? AND phase = 'decided' AND ${decided} AND NOT EXISTS (SELECT 1 FROM reviews WHERE workspace_id = ? AND request_id = ? AND phase IN ('open', 'changed')) RETURNING review_id`,
+          [...request, workspaceId, op, ...request],
+        )
+      : sql(
+          `UPDATE reviews SET phase = 'stopped', op = ? WHERE workspace_id = ? AND request_id = ? AND review_id <> ? AND phase IN ('open', 'decided', 'changed') AND ${decided} RETURNING review_id`,
+          [others, ...request, review.reviewId, workspaceId, op],
+        ),
+    logged(workspaceId, op, verdict.decision, verdict.note),
+    logged(workspaceId, others, "stopped", review.clientName),
+  ]);
+  if (!recorded.length) return "gone";
+  return approved && !completed.length ? "waiting" : "complete";
 }
 
-/** Record how applying a decision in Clockify ended. An applied decision closes the review. */
-export async function settle(
+/** How many clients of one request approved, and the clients that it still waits for. */
+export function tally(reviews: readonly Current[]) {
+  const waiting = reviews
+    .filter(({ phase }) => phase !== "decided")
+    .map(({ clientName }) => clientName)
+    .sort();
+  return `Approved by ${reviews.length - waiting.length} of ${reviews.length} clients; waiting for: ${waiting.join(", ")}`;
+}
+
+/** Record in the audit trail that an approval waits for the other clients of its request. */
+export async function waiting(
   db: SqlDatabase,
   workspaceId: string,
   review: Review,
+) {
+  const request = (await current(db, workspaceId)).filter(
+    ({ requestId }) => requestId === review.requestId,
+  );
+  await audited(db, workspaceId, "waiting", tally(request), (op) => [
+    sql(
+      "UPDATE reviews SET op = ? WHERE workspace_id = ? AND review_id = ? AND phase = 'decided' AND outcome = 'waiting'",
+      [op, workspaceId, review.reviewId],
+    ),
+  ]);
+}
+
+/** Record how applying the decisions of a request in Clockify ended. An applied decision closes their reviews. */
+export async function settle(
+  db: SqlDatabase,
+  workspaceId: string,
+  requestId: string,
   state: "APPROVED" | "REJECTED",
-  result: Outcome | "applied",
+  result: Exclude<Outcome, "waiting"> | "applied",
 ) {
   const where =
-    "WHERE workspace_id = ? AND review_id = ? AND subject = ? AND phase IN ('decided', 'changed') AND outcome = 'unconfirmed'";
-  const target = [workspaceId, review.reviewId, review.subject];
+    "WHERE workspace_id = ? AND request_id = ? AND phase IN ('decided', 'changed') AND outcome = 'unconfirmed'";
+  const target = [workspaceId, requestId];
   await (result === "applied"
     ? audited(db, workspaceId, "applied", state, (op) => [
         sql(`UPDATE reviews SET phase = 'closed', state = ?, op = ? ${where}`, [

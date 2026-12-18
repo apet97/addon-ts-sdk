@@ -2,7 +2,7 @@ import { FormError, parseForm } from "@apet97/clockify-addon-sdk/ui/blocks";
 import type { LinkSubmitHandler } from "../generated/handlers.js";
 import { decisionFields, gone, MAX_NOTE_LENGTH, opened } from "../lib/link.js";
 import { apply } from "../lib/requests.js";
-import { decide, settle } from "../lib/reviews.js";
+import { assertNever, decide, settle, waiting } from "../lib/reviews.js";
 
 const handler: LinkSubmitHandler<"links.review.submit"> = async (ctx) => {
   const values = parseForm(decisionFields, ctx.body);
@@ -21,22 +21,34 @@ const handler: LinkSubmitHandler<"links.review.submit"> = async (ctx) => {
       decision:
         "The entries changed after you opened this page. Reload the page and check them again.",
     });
-  const recorded = await decide(found.db, ctx.workspaceId, found.review, {
+  const { db, review } = found;
+  const recorded = await decide(db, ctx.workspaceId, review, {
     decision,
     note,
     digest: found.seen,
   });
-  if (!recorded) return gone();
-  const state = decision === "approved" ? "APPROVED" : "REJECTED";
-  await settle(
-    found.db,
-    ctx.workspaceId,
-    found.review,
-    state,
-    found.whole
-      ? await apply(ctx.clockify, found.review.requestId, state, note)
-      : "partial",
-  );
+  switch (recorded) {
+    case "gone":
+      return gone();
+    case "waiting":
+      await waiting(db, ctx.workspaceId, review);
+      break;
+    case "complete": {
+      const state = decision === "approved" ? "APPROVED" : "REJECTED";
+      await settle(
+        db,
+        ctx.workspaceId,
+        review.requestId,
+        state,
+        found.partial
+          ? "partial"
+          : await apply(ctx.clockify, review.requestId, state, note),
+      );
+      break;
+    }
+    default:
+      return assertNever(recorded);
+  }
   return { message: `You ${decision} the timesheet. You can close this page.` };
 };
 export default handler;
