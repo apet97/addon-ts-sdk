@@ -515,7 +515,8 @@ function references(types, scripts, projects) {
     ]),
     "offline-test.md": recipe("Write an offline test", [
       "The generator writes `tests/addon.e2e.test.ts`. It starts the add-on, connects it to the Clockify emulator from `@apet97/clockify115-testkit/addon` and sends signed lifecycle, page, action and webhook requests. No Clockify account is needed. Put more tests beside it; `npm test` runs `tests/*.test.ts`.",
-      `\`emulateAddon({ manifest, role, handler })\` returns the emulator.\n\n${members(emulator, "It has")}`,
+      `\`emulateAddon({ manifest, role, handler, now })\` returns the emulator.\n\n${members(emulator, "It has")}`,
+      'The emulator has its own clock. It starts at `now`, an ISO date or a timestamp with an offset. Without `now`, it starts at a fixed instant, not at the current time. It moves only with `advance(ms)`. The seeded time entries, approval requests and time-off requests are relative to the UTC day of `now`. For example, the seeded time entries are on the day before. The add-on uses the real clock. Thus, when a test examines dates, days or weeks, give `now` to `emulateAddon` and set the add-on clock to the same instant. In a `node:test` test of a Node project, `t.mock.timers.enable({ apis: ["Date"], now: Date.parse(now) })` does this. Calculate the expected dates from `now`. Do not compare seeded data with a fixed date in the test.',
       `\`inject({ kind, remaining })\` queues a fault for a bounded number of matching requests. The kinds: ${list(faults)}.`,
       "The emulator answers from responses recorded on a trial workspace. It answers an operation without a recording with HTTP 501 and the header `X-Clockify-Emulator: unknown`. Its rate limit, retry timing and 429 bodies are local choices. A successful simulation does not prove a permission on a real account.",
     ]),

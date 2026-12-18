@@ -27,6 +27,8 @@ All notable changes to this SDK are recorded here.
   throw. The skill recipes list the members with these descriptions.
 - The webhook recipe treats a delivery as a notification. When the order of the changes matters, a
   handler reads the entity again, because a reconcile pass runs with the first payload.
+- The offline-test recipe explains the emulator clock. The seed data follows `now`, so a test that
+  examines dates sets `now` and the add-on clock to the same instant.
 - The creator spec has `links`. Each link page gets `src/handlers/links.<id>.ts`, and with
   `submit: true` also `src/handlers/links.<id>.submit.ts`.
 - A job can take `every: "hour"` or `every: "day"` (`jobs.<id>.every` in the spec). The Node
