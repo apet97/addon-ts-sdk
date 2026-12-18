@@ -7,7 +7,9 @@ import type { AddonResponse } from "../shared/response";
 
 export type HandlerResult =
   AddonResponse | Response | object | string | number | boolean | null | void;
-export type Result = HandlerResult | Promise<HandlerResult>;
+/** What a component, settings page, link page, lifecycle or webhook handler returns: text, `Html`, `json(value)`, `httpResponse(response)`, a Fetch `Response`, or nothing for HTTP 204. */
+export type HandlerResponse = string | Html | HttpResult | JsonResult<unknown> | Response | void;
+export type Result<T = HandlerResult> = T | Promise<T>;
 
 const responseKind = Symbol.for("@apet97/clockify-addon-sdk/handler-response");
 

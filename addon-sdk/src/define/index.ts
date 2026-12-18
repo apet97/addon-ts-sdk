@@ -33,6 +33,7 @@ export {
   linkPage,
   type ComponentContext,
   type HandlerContext,
+  type HandlerResponse,
   type HandlerResult,
   type WebhookContext,
 } from "./handlers";

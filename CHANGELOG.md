@@ -136,6 +136,12 @@ Next release: 2.0.0, because `AddonErrorSource` gains values (see Breaking).
   only `status`, `headers` and `body`, one of them not valid, fails with a `TypeError` that names
   the field and answers HTTP 500. Before, `{ status: 503, headers: { "retry-after": 30 } }` from a
   webhook was sent as JSON with HTTP 200, so the delivery counted as handled.
+- These handlers return `HandlerResponse` from `@apet97/clockify-addon-sdk/define`: text, `Html`,
+  `json(value)`, `httpResponse(response)`, a Fetch `Response` or nothing. An untagged object such
+  as `{ status: 200, foo: 1 }` no longer type-checks; wrap a response in `httpResponse()`.
+  `defineComponent` returns an `httpResponse()` result. The creator generates `HandlerResponse`
+  for `ComponentHandler`, `LinkHandler`, `LifecycleHandler` and `WebhookHandler`. Run
+  `--regenerate` to update `src/generated/handlers.ts`.
 - A subclass of `Addon` or `ClockifyAddon` can declare `route` and `identify`, as with 1.4.0. The
   router keeps its request-ID routing in ECMAScript private members, so `handle()` never calls a
   `route` or `identify` member of the subclass.

@@ -7,6 +7,8 @@ import {
   action as unbound,
   defineAddon,
   handlersFor,
+  hostedSettings,
+  linkPage,
   managedSettings,
   number,
   type AddonDefinition,
@@ -87,7 +89,7 @@ defineAddon({
         // @ts-expect-error The setting name must match a declared field.
         void ctx.settings.missing;
         expectTypeOf(ctx.clockify).toEqualTypeOf<Client>();
-        return days;
+        return days.toFixed();
       },
       actions: {
         first: {
@@ -295,12 +297,12 @@ const table: AddonDefinition<never, Values> = {
   ...base,
   actions: { convert, direct, explicit },
   components: {
-    form: { type: "sidebar", handler: () => 1, actions: { explicit }, views: { viewer } },
+    form: { type: "sidebar", handler: () => "1", actions: { explicit }, views: { viewer } },
   },
 };
 defineAddon({
   ...base,
-  components: { form: component.sidebar({ handler: () => 1, actions: { convert, explicit } }) },
+  components: { form: component.sidebar({ handler: () => "1", actions: { convert, explicit } }) },
 });
 const narrowBody = (ctx: ComponentContext<never, Values, Parsed & { extra: string }>) =>
   ctx.body.extra.trim();
@@ -591,4 +593,29 @@ defineAddon({
       },
     },
   },
+});
+
+const untagged = () => ({ status: 200, foo: 1 });
+const plain = handlersFor();
+defineAddon({
+  key: "untagged",
+  name: "Untagged",
+  // @ts-expect-error A lifecycle handler returns httpResponse() or json(), not an untagged object.
+  onInstalled: untagged,
+  // @ts-expect-error onDeleted returns httpResponse() or json(), not an untagged object.
+  onDeleted: () => ({ status: 200, foo: 1 }),
+  components: {
+    // @ts-expect-error A component returns httpResponse() or json(), not an untagged object.
+    panel: plain.component.sidebar({ handler: () => ({ status: 200, foo: 1 }) }),
+  },
+  // @ts-expect-error A settings page returns httpResponse() or json(), not an untagged object.
+  settings: hostedSettings({ handler: untagged }),
+  // @ts-expect-error A webhook returns httpResponse() or json(), not an untagged object.
+  webhooks: [plain.webhook({ events: "NEW_TAG", handler: untagged })],
+  links: {
+    // @ts-expect-error A link page returns httpResponse() or json(), not an untagged object.
+    review: linkPage({ handler: untagged, submit: untagged }),
+  },
+  actions: { save: plain.action({ handler: untagged }) },
+  views: { read: plain.view({ handler: untagged }) },
 });

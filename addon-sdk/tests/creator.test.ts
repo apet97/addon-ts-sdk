@@ -878,6 +878,26 @@ describe("spec project ownership", () => {
     const tsc = resolve(import.meta.dirname, "../../node_modules/typescript/bin/tsc");
     const build = spawnSync(process.execPath, [tsc, "-p", directory], { encoding: "utf8" });
     expect(build.status, build.stdout).toBe(0);
+    const kinds = {
+      "components.audit": "ComponentHandler",
+      "lifecycle.installed": "LifecycleHandler",
+      "webhooks.count": "WebhookHandler",
+      "links.decide": "LinkHandler",
+    };
+    const stubs = new Map<string, string>();
+    for (const [id, type] of Object.entries(kinds)) {
+      const file = at(`src/handlers/${id}.ts`);
+      stubs.set(file, await readFile(file, "utf8"));
+      await writeFile(
+        file,
+        `import type { ${type} } from "../generated/handlers.js";\nconst handler: ${type}<"${id}"> = () => ({ status: 200, foo: 1 });\nexport default handler;\n`,
+      );
+    }
+    const untagged = spawnSync(process.execPath, [tsc, "-p", directory], { encoding: "utf8" });
+    expect(untagged.status).not.toBe(0);
+    for (const id of Object.keys(kinds))
+      expect(untagged.stdout).toContain(`src/handlers/${id}.ts(2,`);
+    for (const [file, text] of stubs) await writeFile(file, text);
     const { addon } = (await import(at("src/generated/addon.ts"))) as {
       addon: {
         compile(): Promise<{

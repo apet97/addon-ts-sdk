@@ -7,7 +7,7 @@ import type { AddonRequest } from "../shared/request";
 import { renderLinkDocument } from "../ui/component";
 import { checked, rejected } from "../ui/forms";
 import { AddonDefinitionError } from "./common";
-import type { HandlerContext, Result } from "./handlers";
+import type { HandlerContext, HandlerResponse, Result } from "./handlers";
 import type { OperationList, Uses } from "./policy";
 import type { Services } from "./context";
 import type { Router } from "./lifecycle";
@@ -60,7 +60,7 @@ export type Link<U extends Uses = never, S = Values, Body = unknown> = Operation
   readonly scriptPath?: string;
   readonly stylePath?: string;
   /** Render the page content. Runs only for a valid, unexpired link to an active installation. */
-  handler(ctx: LinkContext<U, S>): Result;
+  handler(ctx: LinkContext<U, S>): Result<HandlerResponse>;
   /** Validate a submission. Throw to reject it with HTTP 400. */
   readonly parseBody?: (input: unknown) => Body;
   /** Handle a same-origin POST from the link page. */

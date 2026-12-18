@@ -200,11 +200,12 @@ async function exerciseHandlers(at, spec) {
   writeFileSync(at("src/handlers/components.audit.ts"), handler);
   writeFileSync(
     at("src/handlers/webhooks.notice.ts"),
-    await typed(`let handled=false;
+    await typed(`import {httpResponse} from "@apet97/clockify-addon-sdk/define";
+      let handled=false;
       export default function notice(){
         if(handled) throw Error("Duplicate once delivery.");
         handled=true;
-        return {status:200};
+        return httpResponse({status:200});
       }`),
   );
   const probe =

@@ -61,15 +61,15 @@ describe("component document", () => {
   it("uses the verified theme, language and parent without embedding credentials", () => {
     const handler = defineComponent({ title: "Dashboard", body: "Hello" });
     const ctx = { parentOrigin, claims: { theme: "DARK", language: "EN_US" }, token: "private" };
-    const result = handler(ctx);
+    const result = handler(ctx).value;
     expect(result.body).toContain('data-clockify-theme="dark"');
     expect(result.body).toContain('lang="en-us"');
     expect(result.body).not.toContain(ctx.token);
     expect(result.body).not.toContain("<script");
     expect(result.headers?.["content-security-policy"]).toMatch(/connect-src 'self'$/);
-    expect(defineComponent<typeof ctx>((c) => ({ title: c.claims.language }))(ctx).body).toContain(
-      "<h1>EN_US</h1>",
-    );
+    expect(
+      defineComponent<typeof ctx>((c) => ({ title: c.claims.language }))(ctx).value.body,
+    ).toContain("<h1>EN_US</h1>");
     expect(renderComponentDocument(info).body).toContain('lang="en" data-clockify-theme="default"');
   });
 

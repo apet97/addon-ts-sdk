@@ -63,7 +63,7 @@ import { callAction, callView, defineComponent } from "../src/ui/component";
 
 const base = { key: "entry-audit", name: "Entry audit", baseUrl: "https://audit.example" };
 const parentOrigin = "https://app.clockify.me";
-const handler = () => ({ status: 204 });
+const handler = () => httpResponse({ status: 204 });
 
 function sqlite() {
   const db = createSqliteDatabase(":memory:");
@@ -495,8 +495,16 @@ describe("declarations", () => {
 
   it("routes separate signed webhook declarations by path and event", async () => {
     const path = "/hooks/time";
-    const first = webhook({ path, events: "NEW_TIME_ENTRY", handler: ({ event }) => ({ event }) });
-    const second = webhook({ path, events: "TIMER_STOPPED", handler: ({ event }) => ({ event }) });
+    const first = webhook({
+      path,
+      events: "NEW_TIME_ENTRY",
+      handler: ({ event }) => json({ event }),
+    });
+    const second = webhook({
+      path,
+      events: "TIMER_STOPPED",
+      handler: ({ event }) => json({ event }),
+    });
     const addon = defineAddon({ ...base, webhooks: [first, second] });
     const { app, emulator, ids } = await emulate(addon);
     expect(app.getRegisteredRequests().filter((row) => row.path === path)).toHaveLength(1);
@@ -910,7 +918,7 @@ describe("signed lifecycle", { timeout: 20000 }, () => {
         summary: component.sidebar({
           handler(ctx) {
             expectTypeOf(ctx.settings).toEqualTypeOf<Values>();
-            return { days: ctx.settings.days, show: ctx.settings.show };
+            return json({ days: ctx.settings.days, show: ctx.settings.show });
           },
         }),
       }),
@@ -1190,7 +1198,7 @@ describe("verified browser and application routes", () => {
             );
             // @ts-expect-error A permission declared by another handler gives this page no access.
             expect(() => ctx.clockify.users.getCurrentUser()).toThrow(BridgeGuardError);
-            return { workspaceId: (await ctx.clockify.workspaces.get()).id };
+            return json({ workspaceId: (await ctx.clockify.workspaces.get()).id });
           },
         }),
       },
@@ -1408,16 +1416,18 @@ describe("verified browser and application routes", () => {
   });
 
   it("keeps status-only data as JSON on actions and views and legacy HTTP on pages", async () => {
+    const empty = () => ({ status: 204 });
     const ok = () => ({ status: 200 });
     const signed = await emulate(
       defineAddon({
         ...base,
         components: { home: component.sidebar({ handler }) },
         settings: hostedSettings({
-          handler: () => ({ status: 204, headers: { "x-page": ["settings", "hosted"] } }),
+          handler: () =>
+            httpResponse({ status: 204, headers: { "x-page": ["settings", "hosted"] } }),
         }),
-        actions: { empty: action({ handler }), ok: action({ handler: ok }) },
-        views: { empty: view({ handler }), ok: view({ handler: ok }) },
+        actions: { empty: action({ handler: empty }), ok: action({ handler: ok }) },
+        views: { empty: view({ handler: empty }), ok: view({ handler: ok }) },
       }),
     );
     await signed.emulator.sendLifecycle("INSTALLED");
@@ -1457,7 +1467,9 @@ describe("verified browser and application routes", () => {
       const { emulator, ids } = await emulate(
         defineAddon({
           ...base,
+          // @ts-expect-error Only JavaScript can return an untagged response.
           onInstalled: handler,
+          // @ts-expect-error Only JavaScript can return an untagged response.
           webhooks: [webhook({ events: "NEW_TIME_ENTRY", handler })],
         }),
         { onError },
@@ -1486,8 +1498,11 @@ describe("verified browser and application routes", () => {
       const { app, emulator, ids } = await emulate(
         defineAddon({
           ...base,
+          // @ts-expect-error Only JavaScript can return an untagged response.
           components: { home: component.sidebar({ handler }) },
+          // @ts-expect-error Only JavaScript can return an untagged response.
           settings: hostedSettings({ handler }),
+          // @ts-expect-error Only JavaScript can return an untagged response.
           links: { review: linkPage({ handler }) },
         }),
         { onError },
@@ -1700,7 +1715,7 @@ function latch() {
 it("asks for a retry when a once-only duplicate waits past the incumbent deadline", async () => {
   let time = 0;
   const db = sqlite();
-  const handler = vi.fn(() => ({ status: 204 }));
+  const handler = vi.fn(() => httpResponse({ status: 204 }));
   const addon = defineAddon({
     ...base,
     webhooks: {
@@ -2021,13 +2036,13 @@ describe.each(["memory", "sqlite"] as const)("%s webhook delivery", (store) => {
               WebhookEventOf<"NEW_TIME_ENTRY" | "TIMER_STOPPED">
             >();
             attempts++;
-            if (attempts === 1) return { status: 503 };
-            if (attempts === 2) return { status: 429 };
+            if (attempts === 1) return httpResponse({ status: 503 });
+            if (attempts === 2) return httpResponse({ status: 429 });
             if (attempts === 3) {
               entered.release();
               await release.ready;
             }
-            return { status: 200 };
+            return httpResponse({ status: 200 });
           },
         }),
       ],

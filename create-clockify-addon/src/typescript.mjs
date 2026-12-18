@@ -74,10 +74,17 @@ function contexts(slots, managed) {
   }`;
 }
 
+const jsonReplies = ["Action", "View", "LinkSubmit"];
+function resultType(type) {
+  if (type === "Job") return undefined;
+  return jsonReplies.includes(type) ? "HandlerResult" : "HandlerResponse";
+}
+
 function handlers(slots, managed, starts) {
   const groups = Object.entries(Object.groupBy(slots, (slot) => slot.type));
   const once = slots.some((s) => s.descriptor.mode === "once");
-  return `import {handlersFor${slots.some((s) => s.type !== "Job") ? ", type HandlerResult" : ""}${starts ? ", type AddonJobs" : ""}} from "${define}";
+  const results = new Set(slots.map((s) => resultType(s.type)).filter(Boolean));
+  return `import {handlersFor${[...results].map((name) => ", type " + name).join("")}${starts ? ", type AddonJobs" : ""}} from "${define}";
   ${slots.length ? 'import type { Context } from "./context.js";' : ""}
   ${managed ? 'import { settings } from "./settings.js";' : ""}
   ${
@@ -104,7 +111,7 @@ function handlers(slots, managed, starts) {
       : ""
   }
   export const handlers = handlersFor(${managed ? "settings" : ""});
-  ${groups.map(([type, items]) => `export type ${type}Handler<K extends ${items.map((s) => quote(s.id)).join("|")}> = (ctx:Context[K]) => ${type === "Job" ? "unknown" : "HandlerResult | Promise<HandlerResult>"};`).join("\n")}`;
+  ${groups.map(([type, items]) => `export type ${type}Handler<K extends ${items.map((s) => quote(s.id)).join("|")}> = (ctx:Context[K]) => ${resultType(type) ? `${resultType(type)} | Promise<${resultType(type)}>` : "unknown"};`).join("\n")}`;
 }
 
 function stub({ id, type }) {
@@ -118,8 +125,7 @@ function stub({ id, type }) {
   } else if (type === "Link") {
     extra = `import {html} from "@apet97/clockify-addon-sdk/ui/blocks";`;
     body = "(ctx) => html`<p>${ctx.subject}</p>`";
-  } else if (["Action", "View", "LinkSubmit"].includes(type))
-    body = "() => ({ok:true})";
+  } else if (jsonReplies.includes(type)) body = "() => ({ok:true})";
   return `import type {${signature}} from "../generated/handlers.js";
     ${extra}
     const handler: ${signature}<${quote(id)}> = ${body};

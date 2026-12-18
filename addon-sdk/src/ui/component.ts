@@ -16,7 +16,13 @@ import {
 } from "../clockify/clockify-security";
 import { ClockifyHeaders, ClockifyQueryParams } from "../clockify/clockify-request-wire";
 import { isCanonicalRequestPath } from "../shared/path";
-import { isHtml, type Html, type JsonResult, type HttpResult } from "../define/responses";
+import {
+  httpResponse,
+  isHtml,
+  type Html,
+  type JsonResult,
+  type HttpResult,
+} from "../define/responses";
 import type { AddonResponse } from "../shared/response";
 
 export interface ComponentDocument extends Pick<
@@ -118,14 +124,16 @@ type DocumentInput = Omit<ComponentDocument, "parentOrigin">;
 /** Use as a component or hosted settings handler. The runtime supplies the trusted parent origin. */
 export function defineComponent<C extends RenderContext = RenderContext>(
   spec: DocumentInput | ((ctx: C) => DocumentInput),
-): (ctx: C) => AddonResponse {
+): (ctx: C) => HttpResult {
   return (ctx) =>
-    renderComponentDocument({
-      theme: ctx.claims.theme,
-      language: ctx.claims.language,
-      ...(typeof spec === "function" ? spec(ctx) : spec),
-      parentOrigin: ctx.parentOrigin,
-    });
+    httpResponse(
+      renderComponentDocument({
+        theme: ctx.claims.theme,
+        language: ctx.claims.language,
+        ...(typeof spec === "function" ? spec(ctx) : spec),
+        parentOrigin: ctx.parentOrigin,
+      }),
+    );
 }
 
 export interface ComponentWindow extends ClockifyBrowserWindow {

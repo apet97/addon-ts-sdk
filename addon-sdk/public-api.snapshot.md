@@ -9685,7 +9685,7 @@ export { json, httpResponse, type JsonResult, type HttpResult } from "./response
 export type { AddonPlan, CompileOptions } from "./compile.js";
 export type { RuntimeEnv } from "./context.js";
 export type { AddonDefinition, ComponentAsset, DeletedContext, LifecycleContext, Store, } from "./definition.js";
-export { component, webhook, action, view, hostedSettings, handlersFor, job, linkPage, type ComponentContext, type HandlerContext, type HandlerResult, type WebhookContext, } from "./handlers.js";
+export { component, webhook, action, view, hostedSettings, handlersFor, job, linkPage, type ComponentContext, type HandlerContext, type HandlerResponse, type HandlerResult, type WebhookContext, } from "./handlers.js";
 export type { AddonInstance } from "./instance.js";
 export { DEFAULT_LINK_EXPIRY_SECONDS, LINK_HEADER, MAX_LINK_EXPIRY_SECONDS, type AddonLinks, type Link, type LinkContext, } from "./links.js";
 export type { JobPeriod, ScheduleOutcome } from "./schedules.js";
@@ -9746,7 +9746,9 @@ export declare function slug(name: string): string;
 ```ts
 import type { AddonResponse } from "../shared/response.js";
 export type HandlerResult = AddonResponse | Response | object | string | number | boolean | null | void;
-export type Result = HandlerResult | Promise<HandlerResult>;
+/** What a component, settings page, link page, lifecycle or webhook handler returns: text, `Html`, `json(value)`, `httpResponse(response)`, a Fetch `Response`, or nothing for HTTP 204. */
+export type HandlerResponse = string | Html | HttpResult | JsonResult<unknown> | Response | void;
+export type Result<T = HandlerResult> = T | Promise<T>;
 declare const responseKind: unique symbol;
 export interface JsonResult<T> {
     readonly [responseKind]: "json";
@@ -9920,7 +9922,7 @@ import type { ClockifyMinimalSubscriptionPlan } from "../clockify/generated/v1_6
 import type { ClockifyDeletedLifecyclePayload, ClockifyInstalledLifecyclePayload, ClockifyLifecycleMatchedClaims, ClockifySettingsUpdatedLifecyclePayload, ClockifyStatusChangedLifecyclePayload } from "../clockify/clockify-lifecycle.js";
 import type { SqlDatabase, SqlDialect, SqlMigration } from "../stores/sql.js";
 import { type Collection } from "./common.js";
-import { action, job, linkPage, component, type ComponentType, type DeclaredRoute, type RouteList, view, webhook, type Component, type HandlerContext, type HostedSettings, type Result, type Route, type View, type Webhook } from "./handlers.js";
+import { action, job, linkPage, component, type ComponentType, type DeclaredRoute, type RouteList, view, webhook, type Component, type HandlerContext, type HandlerResponse, type HostedSettings, type Result, type Route, type View, type Webhook } from "./handlers.js";
 import type { Preset } from "../jobs/preset.js";
 import { type JobDefinition } from "./jobs.js";
 import type { Link } from "./links.js";
@@ -9945,8 +9947,8 @@ export type LifecycleContext<P, U extends Uses = never, S = Values> = HandlerCon
     /** The verified lifecycle payload. */
     readonly payload: P;
 };
-type Hook<P, U extends Uses, S> = ((ctx: LifecycleContext<P, U, S>) => Result) | (OperationList<U> & {
-    handler(ctx: LifecycleContext<P, U, S>): Result;
+type Hook<P, U extends Uses, S> = ((ctx: LifecycleContext<P, U, S>) => Result<HandlerResponse>) | (OperationList<U> & {
+    handler(ctx: LifecycleContext<P, U, S>): Result<HandlerResponse>;
 });
 type Built<T, F> = T | ((builder: F) => T);
 type Settings<U extends Uses> = ManagedSettings | HostedSettings<U, Values>;
@@ -9970,7 +9972,7 @@ interface Metadata extends PolicyInput {
     readonly store?: Store;
     readonly runtime?: "node" | "worker";
     readonly migrations?: readonly SqlMigration[];
-    onDeleted?(ctx: DeletedContext): Result;
+    onDeleted?(ctx: DeletedContext): Result<HandlerResponse>;
 }
 export interface AddonDefinition<U extends Uses = Uses, S = Values, I extends U = U, C extends U = U, M extends U = U> extends Metadata {
     readonly settings?: Settings<U>;
@@ -10040,14 +10042,14 @@ import type { ClockifyComponent } from "../clockify/generated/v1_6.js";
 import type { ClockifyLifecycleMatchedClaims } from "../clockify/clockify-lifecycle.js";
 import type { BridgeWorkspace } from "../clockify115/index.js";
 import type { AddonRequest } from "../shared/request.js";
-import type { Result } from "./responses.js";
+import type { HandlerResponse, Result } from "./responses.js";
 import type { SqlDatabase } from "../stores/sql.js";
 import { type Collection, type JsonValue } from "./common.js";
 import type { AddonJobs, JobOptions } from "./jobs.js";
 import type { AddonLinks, Link } from "./links.js";
 import type { OperationList, Uses } from "./policy.js";
 import type { ManagedSettings, SettingsValues, Values } from "./settings.js";
-export type { HandlerResult, Result } from "./responses.js";
+export type { HandlerResponse, HandlerResult, Result } from "./responses.js";
 export interface HandlerContext<U extends Uses = never, S = Values> {
     /** The workspace ID from the verified Clockify token. */
     readonly workspaceId: string;
@@ -10105,8 +10107,8 @@ export type Route<U extends Uses, S> = RouteOptions<U> & {
 type ParsedBody<H> = H extends {
     readonly parseBody?: (input: never) => infer B;
 } ? B : unknown;
-type Page<U extends Uses, S, Body = unknown> = RouteHandler<U, S, Body, Result> & Pick<Route<U, S>, "parseBody">;
-export type DeclaredRoute<H, U extends Uses, S, Group> = Group extends "views" ? View<U, S> : Page<U, S, ParsedBody<H>>;
+type Page<U extends Uses, S, Body = unknown, Reply extends Result = Result<HandlerResponse>> = RouteHandler<U, S, Body, Reply> & Pick<Route<U, S>, "parseBody">;
+export type DeclaredRoute<H, U extends Uses, S, Group> = Group extends "views" ? View<U, S> : Page<U, S, ParsedBody<H>, Result>;
 interface Subroutes<U extends Uses, S> {
     readonly actions?: Collection<Route<U, S>>;
     readonly views?: Collection<View<U, S>>;
@@ -10157,7 +10159,7 @@ export type Webhook<E extends WebhookEventName, U extends Uses, S, D extends Web
     readonly id?: string;
     readonly events: E | readonly E[];
     readonly path?: string;
-    handler(ctx: WebhookContext<D, U, S>): Result;
+    handler(ctx: WebhookContext<D, U, S>): Result<HandlerResponse>;
 } & ({
     readonly mode: "once";
     readonly key: Key<E>;
@@ -10269,7 +10271,7 @@ export declare function instantiate(definition: Definition, env: RuntimeEnv): Pr
 
 ```ts
 import { type ClockifyTokenCodec } from "../clockify/clockify-installation-store.js";
-import type { HandlerContext, Result } from "./handlers.js";
+import type { HandlerContext, HandlerResponse, Result } from "./handlers.js";
 import type { OperationList, Uses } from "./policy.js";
 import type { Services } from "./context.js";
 import type { Router } from "./lifecycle.js";
@@ -10302,7 +10304,7 @@ export type Link<U extends Uses = never, S = Values, Body = unknown> = Operation
     readonly scriptPath?: string;
     readonly stylePath?: string;
     /** Render the page content. Runs only for a valid, unexpired link to an active installation. */
-    handler(ctx: LinkContext<U, S>): Result;
+    handler(ctx: LinkContext<U, S>): Result<HandlerResponse>;
     /** Validate a submission. Throw to reject it with HTTP 400. */
     readonly parseBody?: (input: unknown) => Body;
     /** Handle a same-origin POST from the link page. */
@@ -10872,7 +10874,7 @@ interface RenderContext {
 }
 type DocumentInput = Omit<ComponentDocument, "parentOrigin">;
 /** Use as a component or hosted settings handler. The runtime supplies the trusted parent origin. */
-export declare function defineComponent<C extends RenderContext = RenderContext>(spec: DocumentInput | ((ctx: C) => DocumentInput)): (ctx: C) => AddonResponse;
+export declare function defineComponent<C extends RenderContext = RenderContext>(spec: DocumentInput | ((ctx: C) => DocumentInput)): (ctx: C) => HttpResult;
 export interface ComponentWindow extends ClockifyBrowserWindow {
     readonly location: {
         readonly href: string;
@@ -11046,7 +11048,9 @@ export declare const pageStyle: string;
 ```ts
 import type { AddonResponse } from "../shared/response.js";
 export type HandlerResult = AddonResponse | Response | object | string | number | boolean | null | void;
-export type Result = HandlerResult | Promise<HandlerResult>;
+/** What a component, settings page, link page, lifecycle or webhook handler returns: text, `Html`, `json(value)`, `httpResponse(response)`, a Fetch `Response`, or nothing for HTTP 204. */
+export type HandlerResponse = string | Html | HttpResult | JsonResult<unknown> | Response | void;
+export type Result<T = HandlerResult> = T | Promise<T>;
 declare const responseKind: unique symbol;
 export interface JsonResult<T> {
     readonly [responseKind]: "json";

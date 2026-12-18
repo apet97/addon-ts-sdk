@@ -276,10 +276,12 @@ A `toJSON()` method that directly returns a `Date` produces
 The inferred client type falls back to `unknown` at twelve levels of nesting. Use
 `json(value, 201)` to set a JSON status, or `httpResponse({ status: 204 })` or a Fetch
 `Response` for a custom response. Components, hosted settings pages, link pages, lifecycle and
-webhook handlers send an object with only `status`, `headers` and `body` as that HTTP response.
-When one of these fields is not valid, such as a number as a header value, the handler fails with
-a `TypeError` that names the field, and the request gets HTTP 500. Return `json(value)` to send
-such an object as JSON. Client helpers read JSON and text, return `undefined` for an empty
+webhook handlers return `HandlerResponse`: text, `Html`, `json(value)`, `httpResponse(response)`,
+a Fetch `Response` or nothing for HTTP 204. `defineComponent` returns an `httpResponse()` result.
+The type refuses an untagged object. At run time, as from JavaScript, these handlers send an object
+with only `status`, `headers` and `body` as that HTTP response. When one of these fields is not
+valid, such as a number as a header value, the handler fails with a `TypeError` that names the
+field, and the request gets HTTP 500. Return `json(value)` to send such an object as JSON. Client helpers read JSON and text, return `undefined` for an empty
 response and throw on a failed HTTP status.
 
 ### UI blocks

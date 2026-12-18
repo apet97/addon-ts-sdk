@@ -9,6 +9,7 @@ import {
   component,
   defineAddon,
   job,
+  json,
   linkPage,
   type CompiledAddon,
   type LinkContext,
@@ -321,7 +322,7 @@ describe("link pages", () => {
   it("are typed by their uses and parsed body", () => {
     linkPage({
       uses: ["workspaces.get"],
-      handler: (ctx) => ctx.clockify.workspaces.get(),
+      handler: async (ctx) => json(await ctx.clockify.workspaces.get()),
       parseBody: (input: unknown) => ({ note: String(input) }),
       submit: (ctx) => ctx.body.note.toUpperCase(),
     });

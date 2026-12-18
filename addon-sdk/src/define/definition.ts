@@ -22,6 +22,7 @@ import {
   webhook,
   type Component,
   type HandlerContext,
+  type HandlerResponse,
   type HostedSettings,
   type Result,
   type Route,
@@ -75,8 +76,8 @@ export type LifecycleContext<P, U extends Uses = never, S = Values> = HandlerCon
 };
 
 type Hook<P, U extends Uses, S> =
-  | ((ctx: LifecycleContext<P, U, S>) => Result)
-  | (OperationList<U> & { handler(ctx: LifecycleContext<P, U, S>): Result });
+  | ((ctx: LifecycleContext<P, U, S>) => Result<HandlerResponse>)
+  | (OperationList<U> & { handler(ctx: LifecycleContext<P, U, S>): Result<HandlerResponse> });
 
 type Built<T, F> = T | ((builder: F) => T);
 type Settings<U extends Uses> = ManagedSettings | HostedSettings<U, Values>;
@@ -103,7 +104,7 @@ interface Metadata extends PolicyInput {
   readonly store?: Store;
   readonly runtime?: "node" | "worker";
   readonly migrations?: readonly SqlMigration[];
-  onDeleted?(ctx: DeletedContext): Result;
+  onDeleted?(ctx: DeletedContext): Result<HandlerResponse>;
 }
 
 export interface AddonDefinition<

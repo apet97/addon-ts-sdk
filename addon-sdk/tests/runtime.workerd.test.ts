@@ -8,6 +8,7 @@ import {
   component,
   defineAddon,
   hostedSettings,
+  httpResponse,
   job,
   webhook,
   type CompiledAddon,
@@ -157,7 +158,7 @@ describe("Worker runtime", { timeout: 20000 }, () => {
       jobs: { sync: job({ run: (ctx) => ctx.workspaceId }) },
       async onInstalled(ctx) {
         const admitted = await ctx.jobs.start("sync");
-        return { status: admitted.status === "started" ? 202 : 409 };
+        return httpResponse({ status: admitted.status === "started" ? 202 : 409 });
       },
     });
     const runtime = worker(addon, { publicKey: keys.publicKey });
@@ -218,10 +219,10 @@ describe("Worker runtime", { timeout: 20000 }, () => {
     const app = defineAddon({
       ...definition,
       components: {
-        page: component.sidebar({ uses: ["workspaces.get"], handler: () => ({ status: 200 }) }),
+        page: component.sidebar({ uses: ["workspaces.get"], handler: () => "ok" }),
       },
-      settings: hostedSettings({ handler: () => ({ status: 200 }) }),
-      webhooks: [webhook({ events: "NEW_TAG", handler: () => ({ status: 200 }) })],
+      settings: hostedSettings({ handler: () => "ok" }),
+      webhooks: [webhook({ events: "NEW_TAG", handler: () => "ok" })],
     });
     const { manifest } = await app.compile({ publicOrigin: origin });
     const emulator = emulateAddon({

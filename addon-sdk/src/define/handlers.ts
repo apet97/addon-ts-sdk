@@ -3,7 +3,7 @@ import type { ClockifyComponent } from "../clockify/generated/v1_6";
 import type { ClockifyLifecycleMatchedClaims } from "../clockify/clockify-lifecycle";
 import type { BridgeWorkspace } from "../clockify115";
 import type { AddonRequest } from "../shared/request";
-import type { Result } from "./responses";
+import type { HandlerResponse, Result } from "./responses";
 import type { SqlDatabase } from "../stores/sql";
 import { AddonDefinitionError, type Collection, type JsonValue } from "./common";
 import type { AddonJobs, JobOptions } from "./jobs";
@@ -11,7 +11,7 @@ import type { AddonLinks, Link } from "./links";
 import type { OperationList, Uses } from "./policy";
 import type { ManagedSettings, SettingsValues, Values } from "./settings";
 
-export type { HandlerResult, Result } from "./responses";
+export type { HandlerResponse, HandlerResult, Result } from "./responses";
 
 export interface HandlerContext<U extends Uses = never, S = Values> {
   /** The workspace ID from the verified Clockify token. */
@@ -78,11 +78,15 @@ export type Route<U extends Uses, S> = RouteOptions<U> & {
 };
 
 type ParsedBody<H> = H extends { readonly parseBody?: (input: never) => infer B } ? B : unknown;
-type Page<U extends Uses, S, Body = unknown> = RouteHandler<U, S, Body, Result> &
-  Pick<Route<U, S>, "parseBody">;
+type Page<
+  U extends Uses,
+  S,
+  Body = unknown,
+  Reply extends Result = Result<HandlerResponse>,
+> = RouteHandler<U, S, Body, Reply> & Pick<Route<U, S>, "parseBody">;
 export type DeclaredRoute<H, U extends Uses, S, Group> = Group extends "views"
   ? View<U, S>
-  : Page<U, S, ParsedBody<H>>;
+  : Page<U, S, ParsedBody<H>, Result>;
 
 interface Subroutes<U extends Uses, S> {
   readonly actions?: Collection<Route<U, S>>;
@@ -167,7 +171,7 @@ export type Webhook<
   readonly id?: string;
   readonly events: E | readonly E[];
   readonly path?: string;
-  handler(ctx: WebhookContext<D, U, S>): Result;
+  handler(ctx: WebhookContext<D, U, S>): Result<HandlerResponse>;
 } & (
     | { readonly mode: "once"; readonly key: Key<E>; readonly coalesceKey?: never }
     | { readonly mode?: "reconcile"; readonly key?: Key<E>; readonly coalesceKey?: never }
