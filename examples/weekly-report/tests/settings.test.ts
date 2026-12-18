@@ -91,6 +91,27 @@ for (const store of stores) {
     assert.match(await run.page("/settings"), /Save the settings to start\./);
   });
 
+  test(`${store}: refuses to resolve projects past the 10,000 it reads, without asking to try again`, async () => {
+    const many = Array.from({ length: 10_001 }, (_, index) => ({
+      ...TWIN,
+      id: (0xb0000 + index).toString(16).padStart(24, "0"),
+      name: `Project ${index}`,
+    }));
+    await using run = await lab({ store, projects: many });
+    assert.deepEqual(
+      await run.save({ ...TOKYO, destination: "", projects: "Project 10000" }),
+      {
+        code: 400,
+        body: {
+          errors: {
+            projects:
+              "The workspace has more than 10,000 projects, more than the add-on reads.",
+          },
+        },
+      },
+    );
+  });
+
   test(`${store}: saves the settings, keeps the secret and reports only the chosen projects`, async () => {
     await using run = await lab({ store, projects: [TWIN] });
     const blank = await run.page("/settings", "Asia/Tokyo");

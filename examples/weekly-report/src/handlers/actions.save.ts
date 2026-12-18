@@ -26,7 +26,9 @@ async function resolve(
   known: readonly Project[],
 ): Promise<Project[] | string> {
   const projects = (
-    await listed((request) => clockify.projects.list(request))
+    await listed((request) => clockify.projects.list(request), {
+      noun: "projects",
+    })
   ).flatMap(({ id, name, archived }) =>
     id && name ? [{ id, name, archived: archived === true }] : [],
   );
@@ -105,9 +107,11 @@ const handler: ActionHandler<"actions.save"> = async (ctx) => {
       projects =
         failure.kind === "refused"
           ? "Clockify did not let the add-on read the projects."
-          : failure.retryAfterMs === undefined
-            ? `${failure.problem} Try again.`
-            : `${failure.problem} Try again in ${Math.ceil(failure.retryAfterMs / 1_000)} s.`;
+          : failure.final
+            ? failure.problem
+            : failure.retryAfterMs === undefined
+              ? `${failure.problem} Try again.`
+              : `${failure.problem} Try again in ${Math.ceil(failure.retryAfterMs / 1_000)} s.`;
     }
   if (typeof projects === "string") throw new FormError({ projects });
   await saveSettings(db, installation, {
