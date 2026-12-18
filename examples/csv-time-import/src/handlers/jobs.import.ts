@@ -12,8 +12,6 @@ import {
   failureText,
   findEntry,
   ImportFailure,
-  rateLimitWait,
-  RATE_LIMIT_WAITS,
   type ListedEntry,
 } from "../lib/clockify.js";
 import {
@@ -28,6 +26,9 @@ import {
 import { MAX_ROWS, PAGE_SIZE } from "../lib/rows.js";
 
 const MAX_SENDS_PER_ROW = 3;
+const RATE_LIMIT_WAITS = 5;
+const DEFAULT_RATE_LIMIT_WAIT_MS = 1_000;
+const MAX_RATE_LIMIT_WAIT_MS = 30_000;
 const MAX_PAGES = Math.ceil((MAX_ROWS * MAX_SENDS_PER_ROW) / PAGE_SIZE);
 const SETTLE_TICK_MS = 250;
 const MAX_SETTLE_TICKS = 1_200;
@@ -59,7 +60,12 @@ async function create(ctx: Ctx, { entry }: WriteRow) {
       waits === RATE_LIMIT_WAITS
     )
       return outcome;
-    await delay(rateLimitWait(outcome.reason.retryAfterMs));
+    await delay(
+      Math.min(
+        outcome.reason.retryAfterMs ?? DEFAULT_RATE_LIMIT_WAIT_MS,
+        MAX_RATE_LIMIT_WAIT_MS,
+      ),
+    );
     await ctx.fence();
   }
 }

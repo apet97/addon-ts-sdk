@@ -1,4 +1,3 @@
-import { setTimeout as delay } from "node:timers/promises";
 import {
   classifyClockifyFailure,
   type ClockifyFailure,
@@ -9,10 +8,6 @@ import { requiredEntryFields } from "@apet97/clockify115-sdk/timer";
 import type { Context } from "../generated/context.js";
 import { entryKey, type Directory, type Entry, type Named } from "./rows.js";
 
-/** Waits after a Clockify 429 before the add-on gives up one request. */
-export const RATE_LIMIT_WAITS = 5;
-const DEFAULT_RATE_LIMIT_WAIT_MS = 1_000;
-const MAX_RATE_LIMIT_WAIT_MS = 30_000;
 const LIST_PAGE_SIZE = 200;
 const MAX_LIST_PAGES = 50;
 const MAX_LISTED = LIST_PAGE_SIZE * MAX_LIST_PAGES;
@@ -32,35 +27,21 @@ export const FAILURES: Readonly<Record<ClockifyFailure["kind"], string>> = {
   unavailable: "Clockify did not answer. Try again later.",
 };
 
-/** The text that the page shows for a failure, or undefined for a failure of the add-on itself. */
+/**
+ * The text that the page shows for a failure, or undefined for a failure of the add-on itself. A rate limit names
+ * the wait that Clockify asks for in Retry-After.
+ */
 export async function failureText(error: unknown): Promise<string | undefined> {
   if (error instanceof ImportFailure) return error.message;
+  let failure: ClockifyFailure;
   try {
-    return FAILURES[(await classifyClockifyFailure(error)).kind];
+    failure = await classifyClockifyFailure(error);
   } catch {
     return undefined;
   }
-}
-
-/** The wait before the next attempt after a 429. */
-export function rateLimitWait(retryAfterMs: number | undefined): number {
-  return Math.min(
-    retryAfterMs ?? DEFAULT_RATE_LIMIT_WAIT_MS,
-    MAX_RATE_LIMIT_WAIT_MS,
-  );
-}
-
-async function patient<T>(read: () => PromiseLike<T>): Promise<T> {
-  for (let waits = 0; ; waits++) {
-    try {
-      return await read();
-    } catch (error) {
-      const failure = await classifyClockifyFailure(error);
-      if (failure.kind !== "rate-limited" || waits === RATE_LIMIT_WAITS)
-        throw error;
-      await delay(rateLimitWait(failure.retryAfterMs));
-    }
-  }
+  return failure.kind === "rate-limited" && failure.retryAfterMs !== undefined
+    ? `Clockify received too many requests. Try again in ${Math.ceil(failure.retryAfterMs / 1_000)} s.`
+    : FAILURES[failure.kind];
 }
 
 function complete(tooMany: string): IterOptions {
@@ -86,11 +67,7 @@ async function all<T>(
   tooMany: string,
 ): Promise<T[]> {
   const items: T[] = [];
-  for await (const page of iterPages(
-    (request: Paged) => patient(() => list(request)),
-    {},
-    complete(tooMany),
-  ))
+  for await (const page of iterPages(list, {}, complete(tooMany)))
     items.push(...page.items);
   return items;
 }
@@ -100,7 +77,7 @@ export async function readDirectory(
   clockify: Context["actions.preview"]["clockify"],
 ): Promise<Directory> {
   const [workspace, users, projects, tags] = await Promise.all([
-    patient(() => clockify.workspaces.get()),
+    clockify.workspaces.get(),
     all(
       (request) =>
         clockify.users.list({
@@ -176,7 +153,8 @@ export function listedKey(userId: string, entry: ListedEntry): string {
   });
 }
 
-async function* listed(
+/** Every entry of a user that starts in the window. The list bounds are wider, as entryListBounds explains. */
+export async function* entriesIn(
   list: (request: EntriesRequest) => PromiseLike<readonly ListedEntry[]>,
   userId: string,
   window: { readonly start: string; readonly end: string },
@@ -192,15 +170,6 @@ async function* listed(
       if (entryStartsIn(entry, window)) yield entry;
 }
 
-/** Every entry of a user that starts in the window, after a wait for each rate limit. The list bounds are wider, as entryListBounds explains. */
-export function entriesIn(
-  list: (request: EntriesRequest) => PromiseLike<readonly ListedEntry[]>,
-  userId: string,
-  window: { readonly start: string; readonly end: string },
-): AsyncGenerator<ListedEntry> {
-  return listed((request) => patient(() => list(request)), userId, window);
-}
-
 /** One complete search for the entry of an import row. */
 export async function findEntry(
   list: (request: EntriesRequest) => PromiseLike<readonly ListedEntry[]>,
@@ -211,7 +180,7 @@ export async function findEntry(
     start: entry.start,
     end: new Date(Date.parse(entry.start) + 1_000).toISOString(),
   };
-  for await (const found of listed(list, entry.userId, window))
+  for await (const found of entriesIn(list, entry.userId, window))
     if (listedKey(entry.userId, found) === key) return found;
   return undefined;
 }

@@ -245,6 +245,27 @@ test("reads a time without an offset in the time zone of the user", async () => 
   );
 });
 
+test("shows the wait that Clockify asks for after a 429, and stores nothing", async () => {
+  await using run = await lab({ store: "sqlite" });
+  run.clock.inject({
+    kind: "clockify-429",
+    retryAfter: 7,
+    operation: "users.list",
+    remaining: 1,
+  });
+  assert.deepEqual(await run.preview(csv(validRows(1))), {
+    code: 200,
+    body: {
+      status: "failed",
+      message: "Clockify received too many requests. Try again in 7 s.",
+    },
+  });
+  assert.deepEqual(
+    await run.db.run(sql("SELECT import_id FROM csv_imports", [])),
+    [],
+  );
+});
+
 test("refuses a file that it cannot read, and stores nothing", async () => {
   await using run = await lab({ store: "sqlite" });
   const [row] = validRows(1);
