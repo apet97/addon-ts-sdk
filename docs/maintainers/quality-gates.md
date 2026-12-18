@@ -305,6 +305,11 @@ entry point writes a live receipt. Keep the process running through the observat
    deletion or an installation under a different identity, invalidates the observation.
    Use `quit` after disconnecting the tunnel.
 
+Each stream accepts at most 1,024 events. Overflow interrupts the observation.
+The validator rejects an oversized receipt. A fresh signed installation and
+component in a continuous process can still establish success when the vault
+held an older installation at startup. The empty-vault rule applies to blockers.
+
 A restart keeps the encrypted installation and signed handlers working. The
 observation needs a continuous record from the manifest fetch through the signed
 install and component. A restart loses that in-memory record. Keep an existing

@@ -105,3 +105,28 @@ test("a second identity cannot inherit a component or a missing-component blocke
     assert.deepEqual(allowed(capture), []);
   }
 });
+
+test("an incomplete or oversized observation can produce neither kind of receipt", () => {
+  const capture = observation({ stored: false });
+  const event = { kind: "INSTALLED", addonId: "x", build: "A" } as const;
+  assert.equal(capture.mayVerify, false);
+  capture.record(event);
+  assert.equal(capture.mayVerify, false);
+  capture.record({ ...event, kind: "component" });
+  assert.equal(capture.mayVerify, true);
+  const stream: number[] = [];
+  for (let i = 0; i < 1024; i++) capture.append(stream, i);
+  assert.equal(capture.mayVerify, true);
+  assert.equal(stream.length, 1024);
+  capture.append(stream, 1024);
+  assert.equal(stream.length, 1024);
+  assert.equal(capture.mayVerify, false);
+  assert.deepEqual(allowed(capture), []);
+  const restarted = observation({ stored: true });
+  assert.equal(restarted.mayVerify, false);
+  restarted.record(event);
+  restarted.record({ ...event, kind: "component" });
+  assert.equal(restarted.mayVerify, true);
+  restarted.record({ ...event, addonId: "y" });
+  assert.equal(restarted.mayVerify, false);
+});

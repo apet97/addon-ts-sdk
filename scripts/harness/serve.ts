@@ -85,7 +85,7 @@ async function main(expectedWorkspaceId: string) {
         headHash = event.hash;
         return;
       }
-      fetches.push({ at, hash: event.hash });
+      capture.append(fetches, { at, hash: event.hash });
       console.log(
         "Manifest",
         event.hash === original ? "original" : "revision",
@@ -95,9 +95,10 @@ async function main(expectedWorkspaceId: string) {
     }
     capture.record(event);
     if (event.addonId !== capture.id) return;
-    if (event.kind === "component") components.push({ at, build: event.build });
-    else if (event.kind === "webhook") webhooks.push({ at });
-    else lifecycle.push({ at, type: event.kind });
+    if (event.kind === "component")
+      capture.append(components, { at, build: event.build });
+    else if (event.kind === "webhook") capture.append(webhooks, { at });
+    else capture.append(lifecycle, { at, type: event.kind });
     console.log("Verified", event.kind, event.build, at);
   }
   const server = await listen(vault, policy, log, 48137);
@@ -145,9 +146,7 @@ async function main(expectedWorkspaceId: string) {
           selection.build = command;
         else if (
           command === "observe" &&
-          capture.complete &&
-          capture.id &&
-          components.length &&
+          capture.mayVerify &&
           !changed &&
           fetches.length
         ) {
@@ -172,7 +171,7 @@ async function main(expectedWorkspaceId: string) {
           const end = Date.now();
           const restoredAt = await selectRevision("original");
           const restoredHash = await served();
-          if (!capture.complete) throw new Error("Interrupted observation");
+          if (!capture.mayVerify) throw new Error("Interrupted observation");
           save({
             ...pin,
             workspaceMatch: true,
@@ -212,9 +211,7 @@ async function main(expectedWorkspaceId: string) {
         } else if (command.startsWith("blocked ") && !existsSync(receiptPath)) {
           const reason = capture.blocker(command.slice(8));
           if (!reason) {
-            console.log(
-              "Cannot record blocker with prior storage, conflicting events or an invalid reason",
-            );
+            console.log(capture.refusal);
             continue;
           }
           save({

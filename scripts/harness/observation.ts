@@ -1,4 +1,4 @@
-import { blockerFor } from "./receipt.ts";
+import { blockerFor, streamLimit } from "./receipt.ts";
 import type { Observed } from "./server.ts";
 import type { Vault } from "./vault.ts";
 
@@ -9,6 +9,20 @@ export function observation({ stored }: Pick<Vault, "stored">) {
     used = false,
     complete = true;
   return {
+    get mayVerify() {
+      return complete && !!id && used;
+    },
+    get refusal() {
+      if (stored)
+        return "Prior installation in storage. A blocker requires a new observation from an empty vault.";
+      if (!complete)
+        return "Observation interrupted by a different history or too many events.";
+      return "Check the blocker name and the recorded signed events.";
+    },
+    append<T>(items: T[], item: T) {
+      if (items.length >= streamLimit) complete = false;
+      else items.push(item);
+    },
     get complete() {
       return complete;
     },

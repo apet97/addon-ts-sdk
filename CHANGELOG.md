@@ -19,6 +19,8 @@ Next release: 2.0.0, because `AddonErrorSource` gains values (see Breaking).
   manifest covers all 1.6 scopes, locations, four lifecycle hooks and 20 events.
   Signed requests use a local build selector and encrypted installation storage.
   GET and HEAD return consistent manifest revisions with or without a trailing slash.
+  Blocked receipts require an empty vault at startup. An interrupted or oversized
+  observation cannot establish a successful installation.
 - Run `npm run harness:test` offline and `npm run harness:receipt` to validate
   the redacted live installation and refresh observation. The check correlates
   UI changes with manifest reads and installation events.

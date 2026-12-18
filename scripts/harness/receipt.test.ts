@@ -205,3 +205,26 @@ test("the console cannot contradict a signed installation or component", async (
   assert.equal(blockerFor(missing, true, 1), undefined);
   assert.equal(blockerFor("unknown", false, 0), undefined);
 });
+
+test("the reader rejects oversized streams even when times and counts agree", () => {
+  for (const key of [
+    "webhooks",
+    "lifecycle",
+    "components",
+    "fetches",
+  ] as const) {
+    const record = structuredClone(control);
+    const item =
+      key === "lifecycle"
+        ? { type: "STATUS_CHANGED", at: time + 2500 }
+        : key === "webhooks"
+          ? { at: time + 2500 }
+          : record[key][0];
+    while (record[key].length < 1024) (record[key] as unknown[]).push(item);
+    if (key !== "fetches") record.counts[key] = 1024;
+    assert.equal(receiptStatus(JSON.stringify(record)), 0, key);
+    (record[key] as unknown[]).push(item);
+    if (key !== "fetches") record.counts[key]++;
+    assert.equal(receiptStatus(JSON.stringify(record)), 1, key);
+  }
+});

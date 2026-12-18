@@ -16,6 +16,7 @@ export const revision = sha256(JSON.stringify(manifest("revision")));
 export const workspaceSha256 =
   "5c6c23d8e43014286aa8df936a528671be1a5be92e5315a51a752bf432f7a4a1";
 
+export const streamLimit = 1024;
 const at = z.int().positive();
 const identity = {
   mode: z.literal("live"),
@@ -66,25 +67,31 @@ const verified = z
       components: z.int().positive(),
       webhooks: z.int().nonnegative(),
     }),
-    lifecycle: z.array(
-      z.strictObject({
-        at,
-        type: z.enum([
-          "INSTALLED",
-          "DELETED",
-          "STATUS_CHANGED",
-          "SETTINGS_UPDATED",
-        ]),
-      }),
-    ),
-    webhooks: z.array(z.strictObject({ at })),
-    components: z.array(z.strictObject({ at, build: z.enum(["A", "B"]) })),
-    fetches: z.array(
-      z.strictObject({
-        at,
-        hash: z.union([z.literal(original), z.literal(revision)]),
-      }),
-    ),
+    lifecycle: z
+      .array(
+        z.strictObject({
+          at,
+          type: z.enum([
+            "INSTALLED",
+            "DELETED",
+            "STATUS_CHANGED",
+            "SETTINGS_UPDATED",
+          ]),
+        }),
+      )
+      .max(streamLimit),
+    webhooks: z.array(z.strictObject({ at })).max(streamLimit),
+    components: z
+      .array(z.strictObject({ at, build: z.enum(["A", "B"]) }))
+      .max(streamLimit),
+    fetches: z
+      .array(
+        z.strictObject({
+          at,
+          hash: z.union([z.literal(original), z.literal(revision)]),
+        }),
+      )
+      .max(streamLimit),
   })
   .refine((d) => {
     const {
