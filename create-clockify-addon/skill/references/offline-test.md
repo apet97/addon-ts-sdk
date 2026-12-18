@@ -4,15 +4,15 @@ The generator writes `tests/addon.e2e.test.ts`. It starts the add-on, connects i
 
 `emulateAddon({ manifest, role, handler, now })` returns the emulator.
 
-It has `addonId`, `publicKeyPem`, `authToken`, `url`, `backendUrl`, `reportsUrl`, `ptoUrl`, `sendLifecycle`, `sendComponent`, `sendWebhook`, `settings`, `workspaceId`, `close`, `fetch`, `scope`, `workspace`, `userId`, `state`, `events`, `role`, `server`, `requests`, `fixtures`, `rateLimit`.
+It has `addonId`, `publicKeyPem`, `authToken`, `url`, `backendUrl`, `reportsUrl`, `ptoUrl`, `sendLifecycle`, `sendComponent`, `sendWebhook`, `settings`, `workspaceId`, `close`, `fetch`, `state`, `scope`, `workspace`, `userId`, `events`, `role`, `server`, `requests`, `fixtures`, `rateLimit`.
 
 - `jwksUrl`: Use with the emulator fetch, or with HTTP after listen().
 - `listen`: Bind 127.0.0.1 and issue credentials with local service URLs.
 - `sendFromComponent`: Send a view GET or action POST as the component's script does: same-origin metadata, a fresh x-addon-token, and Origin on POST only.
 - `asUser`: Bind a local roster member using the settings visible to that caller.
+- `now`: Epoch milliseconds on the local deterministic clock.
 - `expenses`: Role mode: the expenses recorded in the workspace.
 - `tasks`: Role mode: the tasks of the workspace, and the workspace record that GET /workspaces/{id} returns.
-- `now`: Epoch milliseconds on the local deterministic clock.
 - `recordedSettings`: Forward with settings when replaying a built-in lock fixture in a predictor.
 - `inject`: Queue a fault on the shared workspace without changing any record.
 - `advance`: Advance the virtual clock and run all due local deliveries in order.

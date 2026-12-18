@@ -1,9 +1,10 @@
-import { afterAll, beforeAll, beforeEach, expect, it, onTestFinished, vi } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import {
   createJobRunner,
   createJobStore,
   INTERRUPTED_JOB_MESSAGE,
   JobFenceError,
+  jobFenceErrorOf,
   job,
   defineJobStates,
   type JobContext,
@@ -1876,6 +1877,134 @@ export function jobDatabaseTests(connect: () => Connections | Promise<Connection
       ).toEqual([{ state: creating ? "interrupted" : "idle", running_owner: null }]);
     },
   );
+
+  describe("fencedAtomic", () => {
+    const effects = sql("SELECT id FROM fenced_effects ORDER BY id");
+    beforeEach(async () => {
+      await db.run(sql("CREATE TABLE IF NOT EXISTS fenced_effects (id TEXT PRIMARY KEY)"));
+      await db.run(sql("DELETE FROM fenced_effects"));
+    });
+
+    /** A store whose next transaction first runs `inject` on the second connection. */
+    function interrupting() {
+      let inject: (() => Promise<unknown>) | undefined;
+      const wrapped: SqlDatabase = {
+        dialect: db.dialect,
+        run: (statement) => db.run(statement),
+        async atomic(statements) {
+          const step = inject;
+          inject = undefined;
+          await step?.();
+          return db.atomic(statements);
+        },
+      };
+      return { wrapped, before: (step: () => Promise<unknown>) => (inject = step) };
+    }
+
+    const endings = {
+      "lost-lease": () => other.run(sql("DELETE FROM clockify_job_leases")),
+      "installation-removed": () =>
+        other.run(sql("UPDATE clockify_installations SET status = 'INACTIVE'")),
+    } as const;
+
+    it.each(Object.keys(endings) as (keyof typeof endings)[])(
+      "commits nothing when ownership ends between the last check and the commit: %s",
+      async (reason) => {
+        for (const mode of ["unfenced control", "fenced"] as const) {
+          await db.run(sql("DELETE FROM clockify_job_subjects"));
+          await db.run(sql("UPDATE clockify_installations SET status = 'ACTIVE'"));
+          const { wrapped, before } = interrupting();
+          const runner = createJobRunner(wrapped, { now, autoRenew: false });
+          await runner.store.createSubject(input);
+          const write = [sql("INSERT INTO fenced_effects (id) VALUES (?)", [mode])];
+          const result = await runner.executeOnce({
+            subjectId: "task",
+            kind: "run",
+            async run(ctx) {
+              await ctx.fence();
+              before(endings[reason]);
+              if (mode === "fenced") await ctx.fencedAtomic(write);
+              else await ctx.db.atomic(write);
+              return "done";
+            },
+          });
+          const rows = await other.run(effects);
+          if (mode === "fenced") {
+            expect(result).toMatchObject({ status: "interrupted", reason });
+            expect(rows).toEqual([]);
+          } else {
+            // The planted fault opens the window: a plain transaction after the check commits.
+            expect(rows).toEqual([{ id: mode }]);
+          }
+          await db.run(sql("DELETE FROM fenced_effects"));
+        }
+      },
+    );
+
+    it("commits every statement and returns their rows while the run owns the job", async () => {
+      const runner = createJobRunner(db, { now, autoRenew: false });
+      await runner.store.createSubject(input);
+      const result = await runner.executeOnce({
+        subjectId: "task",
+        kind: "run",
+        run: (ctx) =>
+          ctx.fencedAtomic([
+            sql("INSERT INTO fenced_effects (id) VALUES (?) RETURNING id", ["a"]),
+            sql("INSERT INTO fenced_effects (id) VALUES (?) RETURNING id", ["b"]),
+          ]),
+      });
+      expect(result).toMatchObject({ status: "succeeded", result: [[{ id: "a" }], [{ id: "b" }]] });
+      expect(await other.run(effects)).toEqual([{ id: "a" }, { id: "b" }]);
+    });
+
+    it("passes on an application statement error and rolls back its transaction", async () => {
+      const runner = createJobRunner(db, { now, autoRenew: false });
+      await runner.store.createSubject(input);
+      const result = await runner.executeOnce({
+        subjectId: "task",
+        kind: "run",
+        async run(ctx) {
+          const duplicate = sql("INSERT INTO fenced_effects (id) VALUES ('same')");
+          await expect(ctx.fencedAtomic([duplicate, duplicate])).rejects.not.toBeInstanceOf(
+            JobFenceError,
+          );
+          return (await ctx.db.run(effects)).length;
+        },
+      });
+      expect(result).toMatchObject({ status: "succeeded", result: 0 });
+    });
+
+    it("refuses before the transaction when the lease has already expired", async () => {
+      const runner = createJobRunner(db, { now, autoRenew: false });
+      await runner.store.createSubject(input);
+      const result = await runner.executeOnce({
+        subjectId: "task",
+        kind: "run",
+        async run(ctx) {
+          time += 10 * 60_000;
+          await ctx.fencedAtomic([sql("INSERT INTO fenced_effects (id) VALUES ('late')")]);
+        },
+      });
+      expect(result).toMatchObject({ status: "interrupted", reason: "lost-lease" });
+      expect(await other.run(effects)).toEqual([]);
+    });
+  });
+
+  it("labels a run interrupted when a client wraps the fence error", async () => {
+    const runner = createJobRunner(db, { now, autoRenew: false });
+    await runner.store.createSubject(input);
+    const result = await runner.executeOnce({
+      subjectId: "task",
+      kind: "run",
+      run() {
+        throw new Error("request failed", {
+          cause: new JobFenceError("installation-removed"),
+        });
+      },
+    });
+    expect(result).toMatchObject({ status: "interrupted", reason: "installation-removed" });
+    expect(jobFenceErrorOf(new Error("plain"))).toBeUndefined();
+  });
 
   it("deletes all job records with the installation and fences the next row before claim", async () => {
     const runner = createJobRunner(db, { now, autoRenew: false });

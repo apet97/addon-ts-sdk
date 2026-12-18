@@ -173,6 +173,35 @@ function boundWorkspace<Name extends AddonScopeOperationName>(
   }) as BridgeWorkspace<Name>;
 }
 
+/**
+ * Once a fence refuses a request, the client refuses every later fence call and dispatch with the same error. An outer
+ * retry that restarts a request cannot send it past a refused fence.
+ */
+function latchFences({
+  fetch: dispatch = globalThis.fetch,
+  writeFence,
+  repeatFence,
+}: Pick<BridgeGuardOptions, "fetch" | "writeFence" | "repeatFence">) {
+  let refusal: { readonly error: unknown } | undefined;
+  const latch = (check: (() => Promise<void> | void) | undefined) =>
+    check &&
+    (async () => {
+      if (refusal) throw refusal.error;
+      try {
+        await check();
+      } catch (error) {
+        refusal ??= { error };
+        throw error;
+      }
+    });
+  return {
+    writeFence: latch(writeFence),
+    repeatFence: latch(repeatFence),
+    fetch: (input: RequestInfo | URL, init?: RequestInit) =>
+      refusal ? Promise.reject(refusal.error) : dispatch(input, init),
+  };
+}
+
 /** Build a workspace client from a verified credential and a manifest or precompiled policy. */
 export function createClockifyBridgeClient<const Scope extends AddonScopeName>(
   options: ClockifyBridgeOptions & {
@@ -223,9 +252,7 @@ export async function createClockifyBridgeClient<Name extends AddonScopeOperatio
     workspaceId,
     origins,
     scopeGuard,
-    fetch,
-    writeFence,
-    repeatFence,
+    ...latchFences({ fetch, writeFence, repeatFence }),
   });
   const { createClockifyClient } = await import("@apet97/clockify115-sdk/create-client");
   const client = createClockifyClient({

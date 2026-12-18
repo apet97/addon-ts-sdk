@@ -3,6 +3,7 @@ import {
   type SubjectRef,
   type JobStore,
   JobFenceError,
+  jobFenceErrorOf,
   migrateJobs,
   type JobContext,
   type JobRunner,
@@ -341,12 +342,22 @@ export async function startRunners(
           expectedGeneration: existing?.subject.generation,
           create: existing ? undefined : { workspaceId, addonId, data },
           run: async (context) => {
+            // A denied Clockify request ends the run as interrupted, even when the handler catches the client's error.
+            let denied: JobFenceError | undefined;
+            const check = async () => {
+              try {
+                await context.writeFence();
+              } catch (error) {
+                denied ??= jobFenceErrorOf(error);
+                throw error;
+              }
+            };
             try {
               const visible = publicJobContext(context, machine, subjectId, scoped);
-              const bound = await bind(machine.spec, { kind: "job", check: context.writeFence });
+              const bound = await bind(machine.spec, { kind: "job", check });
               await context.fence();
               if (!local.accepting()) throw new JobFenceError("shutting-down");
-              return await run({
+              const result = await run({
                 ...visible,
                 ...bound,
                 workspaceId,
@@ -356,9 +367,12 @@ export async function startRunners(
                 data: context.subject.data,
                 jobs,
               });
+              if (denied) throw denied;
+              return result;
             } catch (error) {
-              if (!(error instanceof JobFenceError))
-                reportAddonError(onError, error, { source: "job" });
+              const fenced = denied ?? jobFenceErrorOf(error);
+              if (fenced) throw fenced;
+              reportAddonError(onError, error, { source: "job" });
               throw error;
             }
           },

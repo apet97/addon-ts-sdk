@@ -3098,6 +3098,58 @@ describe("durable jobs", () => {
     });
   });
 
+  it.each([
+    ["lost-lease", "DELETE FROM clockify_job_leases"],
+    ["installation-removed", "UPDATE clockify_installations SET status = 'INACTIVE'"],
+  ] as const)(
+    "checks a job's ownership before each new request and ends the run when it is gone: %s",
+    async (reason, ending) => {
+      let jobs!: AddonJobs;
+      let end = false;
+      const db = sqlite();
+      const addon = defineAddon({
+        ...base,
+        onInstalled(ctx) {
+          jobs = ctx.jobs;
+        },
+        jobs: (job) => ({
+          read: job({
+            id: "read",
+            uses: ["workspaces.get"],
+            async run(ctx) {
+              await ctx.clockify.workspaces.get();
+              // A second request, such as a report repeated with hidden amounts, is a new dispatch.
+              try {
+                await ctx.clockify.workspaces.get();
+              } catch {
+                return "caught";
+              }
+              return "sent";
+            },
+          }),
+        }),
+      });
+      const { emulator } = await emulate(addon, {
+        db,
+        onError: vi.fn(),
+        async fetch(input, init) {
+          const response = await emulator.fetch(input, init);
+          if (end) await db.run(sql(ending));
+          return response;
+        },
+      });
+      await emulator.sendLifecycle("INSTALLED");
+      const before = emulator.requests.length;
+      end = true;
+      const started = await jobs.start("read", { subjectId: "fenced" });
+      if (started.status !== "started") throw new Error(started.reason);
+      expect(await started.completion).toMatchObject({ status: "interrupted", reason });
+      expect(
+        emulator.requests.slice(before).filter(({ action }) => action === "workspaces.get"),
+      ).toHaveLength(1);
+    },
+  );
+
   it("repeats a rate-limited report read in a job by its operation's effect and sends a write once", async () => {
     let jobs!: AddonJobs;
     const addon = defineAddon({
