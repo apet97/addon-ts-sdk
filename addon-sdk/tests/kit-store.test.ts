@@ -1,0 +1,237 @@
+import { describe, expect, it } from "vitest";
+import { InstallationRemoved } from "../src/define/context";
+import {
+  checkInstallMigrations,
+  MAX_DATA_PAGE,
+  MAX_DATA_VALUE_BYTES,
+  openKit,
+  upgradeInstallation,
+  type Kit,
+} from "../src/define/kit";
+import { initializeClockifyStores } from "../src/stores/schema";
+import { createSqliteDatabase } from "../src/stores/sqlite";
+
+const W = "0000000000000000000000c3";
+const A = "addon-1";
+const subject = { id: "job:import", generation: "g1" };
+
+/** One kit with one installation, and a way to remove that installation as uninstall would. */
+async function fixture(kind: "memory" | "sqlite") {
+  let time = 1_700_000_000_000;
+  const now = () => time++;
+  if (kind === "memory") {
+    const installed = new Set([W + A]);
+    const kit = await openKit(undefined, now, async (w, a) => installed.has(w + a));
+    return { kit, db: undefined, remove: async () => void installed.delete(W + A) };
+  }
+  const db = createSqliteDatabase(":memory:");
+  const stores = await initializeClockifyStores(db, { now });
+  await stores.installations.save({
+    workspaceId: W,
+    addonId: A,
+    installedAt: now(),
+    addonUserId: "user",
+    asUser: "owner",
+    apiUrl: "https://api.example.invalid",
+    backendUrl: "https://backend.example.invalid",
+    authToken: "installation-fixture",
+    webhooks: [],
+  });
+  const kit = await openKit(db, now, async (w, a) => !!(await stores.installations.load(w, a)));
+  return {
+    kit,
+    db,
+    remove: async () => void (await stores.installations.delete({ workspaceId: W, addonId: A })),
+  };
+}
+
+describe.each(["memory", "sqlite"] as const)("%s kit", (kind) => {
+  it("stores JSON values with revisions, conditional writes and pages", async () => {
+    const { kit } = await fixture(kind);
+    const data = kit.data(W, A);
+    expect(await data.put("rows", "b", { n: 1 }, { expectedRevision: 0 })).toEqual({
+      ok: true,
+      revision: 1,
+    });
+    expect(await data.put("rows", "b", { n: 9 }, { expectedRevision: 0 })).toEqual({ ok: false });
+    expect(await data.put("rows", "b", { n: 2 }, { expectedRevision: 1 })).toEqual({
+      ok: true,
+      revision: 2,
+    });
+    expect(await data.put("rows", "b", { n: 3 })).toEqual({ ok: true, revision: 3 });
+    expect(await data.get("rows", "b")).toEqual({ key: "b", value: { n: 3 }, revision: 3 });
+    expect(await data.get("rows", "missing")).toBeUndefined();
+    for (const key of ["a", "x:1", "x:2", "x:3"]) await data.put("rows", key, key);
+
+    expect(await data.list("rows", { prefix: "x:", limit: 2 })).toEqual({
+      items: [
+        { key: "x:1", value: "x:1", revision: 1 },
+        { key: "x:2", value: "x:2", revision: 1 },
+      ],
+      next: "x:2",
+    });
+    expect(await data.list("rows", { prefix: "x:", after: "x:2" })).toEqual({
+      items: [{ key: "x:3", value: "x:3", revision: 1 }],
+    });
+    expect((await data.list("rows")).items.map(({ key }) => key)).toEqual([
+      "a",
+      "b",
+      "x:1",
+      "x:2",
+      "x:3",
+    ]);
+    expect(await data.list("empty")).toEqual({ items: [] });
+
+    expect(await data.delete("rows", "b", { expectedRevision: 1 })).toBe(false);
+    expect(await data.delete("rows", "b", { expectedRevision: 3 })).toBe(true);
+    expect(await data.delete("rows", "b")).toBe(false);
+    expect(await data.delete("rows", "a")).toBe(true);
+  });
+
+  it("rejects bad names, revisions, values and page sizes", async () => {
+    const { kit } = await fixture(kind);
+    const data = kit.data(W, A);
+    await expect(data.get("", "k")).rejects.toThrow(TypeError);
+    await expect(data.get("rows", "")).rejects.toThrow(TypeError);
+    await expect(data.put("rows", "k", 1, { expectedRevision: -1 })).rejects.toThrow(
+      "expectedRevision",
+    );
+    await expect(data.delete("rows", "k", { expectedRevision: 1.5 })).rejects.toThrow(
+      "expectedRevision",
+    );
+    await expect(data.put("rows", "k", undefined as never)).rejects.toThrow("JSON value");
+    await expect(data.put("rows", "k", "x".repeat(MAX_DATA_VALUE_BYTES))).rejects.toThrow(
+      RangeError,
+    );
+    await expect(data.list("rows", { limit: 0 })).rejects.toThrow(RangeError);
+    await expect(data.list("rows", { limit: MAX_DATA_PAGE + 1 })).rejects.toThrow(RangeError);
+    if (kind === "sqlite") {
+      await expect(data.list("rows", { prefix: 1 as never })).rejects.toThrow("text prefix");
+      await expect(data.list("rows", { after: 1 as never })).rejects.toThrow("text cursor");
+    }
+  });
+
+  it("keeps data versions, webhook failures and job progress per installation", async () => {
+    const { kit } = await fixture(kind);
+    expect(await kit.dataVersion(W, A)).toBe(0);
+    expect(await kit.setDataVersion(W, A, 0, 1)).toBe(true);
+    expect(await kit.setDataVersion(W, A, 0, 2)).toBe(false);
+    expect(await kit.setDataVersion(W, A, 1, 2)).toBe(true);
+    expect(await kit.dataVersion(W, A)).toBe(2);
+
+    await kit.recordFailure(W, A, {
+      path: "/hook",
+      event: "NEW_PROJECT",
+      payload: { id: 1 },
+      error: "HTTP 500",
+    });
+    const [failure] = await kit.failures(W, A);
+    expect(failure).toMatchObject({
+      path: "/hook",
+      event: "NEW_PROJECT",
+      payload: { id: 1 },
+      attempts: 1,
+    });
+    await kit.retried(W, A, failure.id, "TypeError");
+    expect(await kit.failures(W, A)).toMatchObject([{ attempts: 2, error: "TypeError" }]);
+    await kit.retried(W, A, "unknown", "done");
+    await kit.retried(W, A, failure.id, "done");
+    expect(await kit.failures(W, A)).toEqual([]);
+
+    await kit.setProgress(W, A, subject, { done: 1 });
+    expect(await kit.progress(W, A, subject)).toEqual({ done: 1, updatedAt: expect.any(Number) });
+    await kit.setProgress(W, A, subject, { done: 2, total: 4, message: "Halfway" });
+    expect(await kit.progress(W, A, subject)).toMatchObject({
+      done: 2,
+      total: 4,
+      message: "Halfway",
+    });
+    expect(await kit.progress(W, A, { ...subject, generation: "g2" })).toBeUndefined();
+    expect(await kit.progress(W, A, { id: "other", generation: "g1" })).toBeUndefined();
+    expect(await kit.installations()).toEqual([[W, A]]);
+  });
+
+  it("refuses writes once the installation is gone and leaves nothing after the sweep", async () => {
+    const { kit, remove } = await fixture(kind);
+    const data = kit.data(W, A);
+    await data.put("rows", "k", 1);
+    await kit.setProgress(W, A, subject, { done: 1 });
+    await kit.recordFailure(W, A, { path: "/hook", event: "E", payload: null, error: "HTTP 503" });
+    expect(Object.keys(await kit.residual(W, A)).length).toBeGreaterThan(0);
+
+    await remove();
+    await expect(data.put("rows", "k", 2)).rejects.toThrow(InstallationRemoved);
+    await expect(kit.setDataVersion(W, A, 0, 1)).rejects.toThrow(InstallationRemoved);
+    await expect(kit.setProgress(W, A, subject, { done: 2 })).rejects.toThrow(InstallationRemoved);
+    await kit.recordFailure(W, A, { path: "/hook", event: "E", payload: null, error: "late" });
+    await kit.purge(W, A);
+    expect(await kit.residual(W, A)).toEqual({});
+    expect(await kit.purge(W, A)).toBe(0);
+    expect(await kit.dataVersion(W, A)).toBe(0);
+    expect(await kit.failures(W, A)).toEqual([]);
+    expect(await data.get("rows", "k")).toBeUndefined();
+  });
+
+  it("applies install migrations once, in order, and reports a failure", async () => {
+    const { kit, db } = await fixture(kind);
+    const seen: string[] = [];
+    const report = (version: number, outcome: string) => seen.push(`${version} ${outcome}`);
+    const migrations = [
+      { version: 1, run: () => void seen.push("run 1") },
+      // Another process finishes version 2 while this one runs it.
+      {
+        version: 2,
+        run: async (ctx: { fromVersion: number }) =>
+          void (await kit.setDataVersion(W, A, ctx.fromVersion, 2)),
+      },
+      { version: 3, run: () => Promise.reject(new Error("broken")) },
+    ];
+    await expect(upgradeInstallation(kit, migrations, db, W, A, report)).rejects.toThrow("broken");
+    expect(seen).toEqual(["run 1", "1 applied", "3 failed"]);
+    expect(await kit.dataVersion(W, A)).toBe(2);
+    expect(await upgradeInstallation(kit, migrations.slice(0, 2), db, W, A)).toEqual([]);
+    expect(await upgradeInstallation(kit as Kit, undefined, db, W, A)).toEqual([]);
+  });
+});
+
+it("checks install migrations when the add-on is defined", () => {
+  expect(() => checkInstallMigrations(undefined)).not.toThrow();
+  expect(() => checkInstallMigrations({} as never)).toThrow("must be an array");
+  expect(() =>
+    checkInstallMigrations([
+      { version: 2, run: () => undefined },
+      { version: 1, run: () => undefined },
+    ]),
+  ).toThrow("increasing order");
+  expect(() => checkInstallMigrations([{ version: 0, run: () => undefined }])).toThrow();
+});
+
+it("sweeps the kit tables when the database cannot list its tables", async () => {
+  const db = createSqliteDatabase(":memory:");
+  const stores = await initializeClockifyStores(db);
+  const blind = {
+    ...db,
+    run: (statement: Parameters<typeof db.run>[0]) =>
+      statement.sql.includes("pragma_table_info")
+        ? Promise.reject(new Error("no catalog"))
+        : db.run(statement),
+  };
+  const kit = await openKit(blind, Date.now, async () => true);
+  await stores.installations.save({
+    workspaceId: W,
+    addonId: A,
+    installedAt: 1,
+    addonUserId: "user",
+    asUser: "owner",
+    apiUrl: "https://api.example.invalid",
+    backendUrl: "https://backend.example.invalid",
+    authToken: "installation-fixture",
+    webhooks: [],
+  });
+  await kit.data(W, A).put("rows", "k", 1);
+  expect(await kit.residual(W, A)).toEqual({ clockify_installations: 1, clockify_addon_data: 1 });
+  expect(await kit.purge(W, A)).toBe(1);
+  expect(
+    await upgradeInstallation(kit, [{ version: 1, run: () => undefined }], blind, W, A),
+  ).toEqual([1]);
+});

@@ -11,6 +11,7 @@ import {
   type RuntimeEnv,
 } from "../src/define";
 import { createRequestBudget } from "../src/define/budget";
+import { createMetrics } from "../src/define/observe";
 import { createPostgresDatabase } from "../src/stores/postgres";
 import { createSqliteDatabase } from "../src/stores/sqlite";
 import { defineInstallationTable, sql, type SqlDatabase } from "../src/stores/sql";
@@ -131,6 +132,11 @@ function notesAddon(installMigrations = firstMigration): CompiledAddon {
         uses: ["tags.list"],
         async run(ctx) {
           const total = 30;
+          const refused = await ctx
+            .progress({ done: 2, total: 1 })
+            .catch((error: unknown) => error);
+          if (!(refused instanceof TypeError))
+            throw new Error("Progress above total was accepted.");
           for (let done = 0; done < total; done += 3) {
             await Promise.all([0, 1, 2].map(() => ctx.clockify.tags.list()));
             await ctx.progress({ done: done + 3, total, message: "Reading tags" });
@@ -332,6 +338,35 @@ describe("production kit", { timeout: 30_000 }, () => {
     ).rejects.toThrow(/increasing order/);
   });
 
+  it("reports a failing install migration and a throwing observer, and keeps serving", async () => {
+    const db = sqlite();
+    const first = await host(notesAddon(), workspaces[0], { db });
+    await first.emulator.sendLifecycle("INSTALLED");
+    await first.app.shutdown();
+    const onError = vi.fn();
+    const instance = await notesAddon([
+      { version: 1, run: () => undefined },
+      { version: 2, run: () => Promise.reject(new Error("Bad data")) },
+    ]).instantiate({
+      parentOrigin,
+      publicKey: first.emulator.publicKeyPem,
+      fetch: first.emulator.fetch,
+      db,
+      onError,
+      observe: () => {
+        throw new Error("Observer broke");
+      },
+    });
+    onTestFinished(() => instance.shutdown());
+    expect(onError.mock.calls.map(([error]) => (error as Error).message)).toEqual(
+      expect.arrayContaining(["Bad data", "Observer broke"]),
+    );
+    expect(instance.metrics().migrations).toEqual({ failed: 1 });
+    expect(await instance.migrateInstallations()).toEqual([
+      expect.objectContaining({ workspaceId: workspaces[0] }),
+    ]);
+  });
+
   it("keeps combined job and request traffic of one workspace under the budget and records progress", async () => {
     const db = sqlite();
     const events: AddonEvent[] = [];
@@ -384,6 +419,11 @@ describe("production kit", { timeout: 30_000 }, () => {
     const [failure] = await app.failedWebhooks(ids);
     expect(failure).toMatchObject({ event: "NEW_TIME_ENTRY", attempts: 1, error: "Error" });
     expect(JSON.stringify(failure)).not.toContain(emulator.authToken);
+    await emulator.sendLifecycle("STATUS_CHANGED", { status: "INACTIVE" });
+    expect(await app.replayWebhooks(ids)).toEqual([
+      { id: failure!.id, event: "NEW_TIME_ENTRY", outcome: "skipped" },
+    ]);
+    await emulator.sendLifecycle("STATUS_CHANGED", { status: "ACTIVE" });
     failing.count = 1;
     expect(await app.replayWebhooks(ids)).toEqual([
       { id: failure!.id, event: "NEW_TIME_ENTRY", outcome: "failed" },
@@ -436,5 +476,52 @@ describe("request budget", () => {
     expect(maxInWindow(times.a!)).toBeLessThanOrEqual(50);
     expect(Math.max(...times.b!) - Math.min(...times.b!)).toBeLessThan(400);
     expect(() => createRequestBudget({ perSecond: 51 })).toThrow(/from 1 to 50/);
+  });
+
+  it("reports failed and aborted requests, pauses on 429 and forgets idle workspaces", async () => {
+    let time = 0;
+    const events: AddonEvent[] = [];
+    const budget = createRequestBudget(
+      { perSecond: 1 },
+      { now: () => time, observe: (event) => events.push(event) },
+    );
+    const failing = budget.wrap("w", () => Promise.reject(new TypeError("offline")));
+    await expect(failing(new Request("https://api.clockify.me/api/v1/x?token=1"))).rejects.toThrow(
+      "offline",
+    );
+    expect(events.at(-1)).toMatchObject({ type: "clockify", path: "/api/v1/x", status: "error" });
+
+    time = 2_000;
+    const limited = budget.wrap("w", async () => new Response(null, { status: 429 }));
+    expect((await limited("not a url")).status).toBe(429);
+    expect(events.at(-2)).toEqual({ type: "rate-limited", workspaceId: "w", pauseMs: 1000 });
+    expect(events.at(-1)).toMatchObject({ path: "", status: 429 });
+
+    const aborted = AbortSignal.abort();
+    await expect(
+      budget.wrap("w", async () => new Response(null))("https://api.clockify.me/x", {
+        signal: aborted,
+      }),
+    ).rejects.toThrow();
+
+    time = 10_000;
+    for (let index = 0; index < 1_001; index++)
+      await budget.wrap(
+        `idle-${index}`,
+        async () => new Response(null),
+      )("https://api.clockify.me/x");
+    time = 20_000;
+    await budget.wrap("fresh", async () => new Response(null))("https://api.clockify.me/x");
+
+    const metrics = createMetrics();
+    for (const event of events) metrics.record(event);
+    expect(metrics.snapshot()).toMatchObject({ clockifyErrors: 2, rateLimited: 1 });
+  });
+
+  it("writes one JSON line per event to stdout by default", () => {
+    const log = vi.spyOn(console, "log").mockImplementation(() => undefined);
+    onTestFinished(() => log.mockRestore());
+    jsonLogger()({ type: "rate-limited", workspaceId: "w", pauseMs: 5 });
+    expect(JSON.parse(log.mock.calls[0]![0] as string)).toMatchObject({ type: "rate-limited" });
   });
 });
