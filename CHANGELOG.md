@@ -10,7 +10,9 @@ All notable changes to this SDK are recorded here.
   `parseForm()`, `FormError`, `MAX_TEXT_LENGTH`, `pageScript()` and `pageStyle`. A component body
   accepts `Html`, and a handler can return `Html` as an HTML response. A `FormError` from
   `parseBody` or from an action, view or link submit handler becomes `400 { errors }`. A `text` field with
-  `multiline: true` shows a text area in `form()`.
+  `multiline: true` shows a text area in `form()`. `form()` refuses a field ID that is another
+  field's ID followed by `-hint`, `-error`, `-state`, `-clear` or `-<number>`, so no two elements
+  share an ID.
 - `secret()` is a form field for a saved secret, such as a signing key. `form()` shows "set" or
   "not set" and an empty password input, and never the saved value. `parseForm()` returns
   `{ kind: "keep" }` for an empty field, `{ kind: "replace", secret }` for a new secret and

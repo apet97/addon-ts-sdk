@@ -599,6 +599,26 @@ describe("UI blocks", () => {
     expect(() =>
       form({ id: "twice", action: "/actions/save", fields: [fields[0], fields[0]], submit: "Go" }),
     ).toThrow(TypeError);
+    const a = text({ id: "a", name: "A", value: "" });
+    for (const id of ["a-hint", "a-error", "a-state", "a-clear", "a-0", "a-12"]) {
+      const other = text({ id, name: "B", value: "" });
+      for (const pair of [
+        [a, other],
+        [other, a],
+      ])
+        expect(() =>
+          form({ id: "pair", action: "/actions/save", fields: pair, submit: "Go" }),
+        ).toThrow(`Fields a and ${id} make the same element ID. Change one of the field IDs.`);
+    }
+    const alone = text({ id: "a-hint", name: "B", value: "" });
+    expect(
+      form({
+        id: "pair",
+        action: "/actions/save",
+        fields: [alone, { ...a, id: "b" }],
+        submit: "Go",
+      }).value,
+    ).toContain('<input id="pair-a-hint" name="a-hint"');
     const people = userDropdown({ id: "owner", name: "Owner", value: "" });
     expect(() =>
       // @ts-expect-error A form has no user list for user dropdowns.

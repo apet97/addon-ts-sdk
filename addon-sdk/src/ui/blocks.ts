@@ -280,11 +280,16 @@ export function form<const F extends FormField>(options: FormOptions<F>): Html {
     throw new TypeError(
       "Use letters, digits, - and _ in the form ID and a same-origin action path.",
     );
-  if (
-    !fields.every(({ id }) => token.test(id)) ||
-    new Set(fields.map(({ id }) => id)).size !== fields.length
-  )
+  const ids = new Set(fields.map(({ id }) => id));
+  if (!fields.every(({ id }) => token.test(id)) || ids.size !== fields.length)
     throw new TypeError("Give each field a unique ID of letters, digits, - and _.");
+  for (const { id: field } of fields) {
+    const base = /^(.+)-(?:hint|error|state|clear|\d+)$/.exec(field)?.[1];
+    if (base !== undefined && ids.has(base))
+      throw new TypeError(
+        `Fields ${base} and ${field} make the same element ID. Change one of the field IDs.`,
+      );
+  }
   return unsafeHtml(
     `<form${attributes({ id, action, method: "post", novalidate: true, "data-addon-form": true })}>` +
       fields

@@ -291,7 +291,9 @@ response and throw on a failed HTTP status.
   region that the keyboard can reach.
 - `form()` shows fields from `text`, `number`, `checkbox`, `link`, `dropdown`,
   `dropdownMultiple` and `secret`. Labels are bound to inputs. Hints and errors use `aria-describedby`, and
-  each error starts with "Error:". Each form has an `aria-live` output for the result.
+  each error starts with "Error:". Each form has an `aria-live` output for the result. It refuses
+  a field ID that is another field's ID followed by `-hint`, `-error`, `-state`, `-clear` or
+  `-<number>`, because those are the element IDs of that field's parts.
   `{ ...text({ id: "rows", name: "Rows", value: "" }), multiline: true }` shows a text area. Only
   forms use `multiline`.
 - `secret({ id, name, set })` is a form field for a saved secret, such as a signing key. The form
