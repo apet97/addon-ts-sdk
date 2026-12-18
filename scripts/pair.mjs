@@ -12,7 +12,7 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
-import { join, resolve } from "node:path";
+import { join, normalize, resolve } from "node:path";
 import { parse } from "yaml";
 import { pinnedClockifyRef } from "./verify-registry-consumer.mjs";
 
@@ -23,6 +23,49 @@ const run = (command, args) =>
   execFileSync(command, args, { cwd: client, stdio: "inherit" });
 const git = (...args) =>
   execFileSync("git", args, { cwd: client, encoding: "utf8" }).trim();
+
+function usesPinnedSdk(workflow, head) {
+  if (workflow?.env?.CLOCKIFY_TS_SDK_REF !== head) return false;
+  let references = 1;
+  let installed = false;
+  for (const job of Object.values(workflow.jobs ?? {})) {
+    if (!job || (job.steps !== undefined && !Array.isArray(job.steps)))
+      return false;
+    let environmentWrite = false;
+    for (const step of job.steps ?? []) {
+      if (!step || typeof step !== "object") return false;
+      const { repository = "", path = "" } = step.with ?? {};
+      if (typeof repository !== "string") return false;
+      const sdk = repository.toLowerCase() === "apet97/clockify-ts-sdk";
+      const checkout =
+        typeof step.uses === "string" &&
+        step.uses.startsWith("actions/checkout@");
+      if (!sdk && !checkout) {
+        if (/GITHUB_ENV/i.test(step.run)) environmentWrite = true;
+        continue;
+      }
+      if (typeof path !== "string") return false;
+      const destination =
+        normalize(path).replace(/\/$/, "") === "clockify-ts-sdk";
+      if (!sdk && !destination) continue;
+      if (
+        !sdk ||
+        !checkout ||
+        environmentWrite ||
+        step.with.ref !== "${{ env.CLOCKIFY_TS_SDK_REF }}"
+      )
+        return false;
+      installed ||= destination;
+      references++;
+    }
+  }
+  // Count decoded references so a job, step or script cannot redeclare the pin.
+  return (
+    installed &&
+    (JSON.stringify(workflow).match(/CLOCKIFY_TS_SDK_REF/gi) ?? []).length ===
+      references
+  );
+}
 
 function source() {
   if (
@@ -40,28 +83,9 @@ function source() {
   if (head !== ref)
     throw new Error(`Pin both workflow checkouts to clockify-ts-sdk ${head}.`);
   for (const text of workflows) {
-    const workflow = parse(text);
-    const checkouts = Object.values(workflow.jobs ?? {}).flatMap((job) =>
-      (job.steps ?? [])
-        .filter(
-          (step) =>
-            step.with?.repository?.toLowerCase() === "apet97/clockify-ts-sdk",
-        )
-        .map((step) => ({ job, step })),
-    );
-    if (
-      workflow.env?.CLOCKIFY_TS_SDK_REF !== head ||
-      !checkouts.length ||
-      checkouts.some(
-        ({ job, step }) =>
-          !step.uses?.startsWith("actions/checkout@") ||
-          step.with.ref !== "${{ env.CLOCKIFY_TS_SDK_REF }}" ||
-          Object.hasOwn(job.env ?? {}, "CLOCKIFY_TS_SDK_REF") ||
-          Object.hasOwn(step.env ?? {}, "CLOCKIFY_TS_SDK_REF"),
-      )
-    )
+    if (!usesPinnedSdk(parse(text), head))
       throw new Error(
-        "Use CLOCKIFY_TS_SDK_REF in both checkout steps and every additional Clockify checkout. Remove job or step overrides.",
+        "Use CLOCKIFY_TS_SDK_REF in both checkout steps at clockify-ts-sdk and in each additional SDK checkout. Check workflow steps and remove pin overrides.",
       );
   }
   for (const [pkg, dir] of Object.entries(packages)) {
@@ -113,7 +137,8 @@ try {
     throw new Error(
       "Unexpected generated source under wrapper/generated. Inspect it before rebuilding.",
     );
-  if (existsSync(attestation) && !lstatSync(attestation).isFile())
+  const prior = lstatSync(attestation, { throwIfNoEntry: false });
+  if (prior && !prior.isFile())
     throw new Error(
       "Expected an attestation file at " +
         attestation +

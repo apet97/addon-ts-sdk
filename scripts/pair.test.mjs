@@ -9,12 +9,13 @@ import {
   symlinkSync,
   readFileSync,
   readdirSync,
+  readlinkSync,
 } from "node:fs";
 import { join, dirname } from "node:path";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 
-test("pair verification binds both builds to clean sources, CI and the actual packages", (t) => {
+test("pair verification binds both builds to clean sources, CI and the actual packages", async (t) => {
   const home = mkdtempSync(join(tmpdir(), "sdk-pair-"));
   t.after(() => rmSync(home, { recursive: true, force: true }));
   const a = join(home, "addon-ts-sdk");
@@ -73,7 +74,7 @@ test("pair verification binds both builds to clean sources, CI and the actual pa
         sha +
         "\njobs:\n  build:\n    steps:\n" +
         step +
-        "          repository: apet97/clockify-ts-sdk\n          ref: ${{ env.CLOCKIFY_TS_SDK_REF }}\n",
+        "          path: clockify-ts-sdk\n          repository: apet97/clockify-ts-sdk\n          ref: ${{ env.CLOCKIFY_TS_SDK_REF }}\n",
     );
   pin("ci");
   pin("workers-compat");
@@ -121,45 +122,63 @@ test("pair verification binds both builds to clean sources, CI and the actual pa
   pin("workers-compat");
   pin("ci");
   const workflow = join(a, ".github/workflows/ci.yml");
-  write(workflow, readFileSync(workflow, "utf8").replace("ref:", "other:"));
-  run(/Use CLOCKIFY_TS_SDK_REF in both checkout steps/);
-  pin("ci");
   const valid = readFileSync(workflow, "utf8");
-  write(
-    workflow,
+  const stray = (repository) =>
     valid +
-      step +
-      "          repository: apet97/clockify-ts-sdk\n          ref: main\n",
-  );
-  run(/Use CLOCKIFY_TS_SDK_REF/);
-  write(
-    workflow,
-    valid +
-      step +
-      "          repository: 'apet97/clockify-ts-sdk' # second job\n          ref: main\n",
-  );
-  run(/Use CLOCKIFY_TS_SDK_REF/);
-  write(workflow, valid.replace(" }}", " }}-different"));
-  run(/Use CLOCKIFY_TS_SDK_REF/);
-  write(
-    workflow,
-    valid.replace(
-      "    steps:",
-      "    env: { CLOCKIFY_TS_SDK_REF: main }\n    steps:",
-    ),
-  );
-  run(/Use CLOCKIFY_TS_SDK_REF/);
-  write(workflow, valid + "        env: { CLOCKIFY_TS_SDK_REF: main }\n");
-  run(/Use CLOCKIFY_TS_SDK_REF/);
-  write(workflow, valid.replace("actions/checkout@v7", "unrelated/action@v1"));
-  run(/Use CLOCKIFY_TS_SDK_REF/);
-  write(
-    workflow,
-    valid +
-      step +
-      "          ref: ${{ env.CLOCKIFY_TS_SDK_REF }}\n          repository: 'apet97/clockify-ts-sdk' # additional checkout\n",
-  );
-  run();
+    step +
+    "          repository: " +
+    repository +
+    "\n          ref: main\n";
+  for (const [label, body] of [
+    ["missing ref", valid.replace("ref:", "other:")],
+    ["second checkout", stray("apet97/clockify-ts-sdk")],
+    ["quoted with comment", stray("'apet97/clockify-ts-sdk' # second")],
+    ["suffix", valid.replace(" }}", " }}-different")],
+    [
+      "job override",
+      valid.replace(
+        "    steps:",
+        "    env: { CLOCKIFY_TS_SDK_REF: main }\n    steps:",
+      ),
+    ],
+    ["step override", valid + "        env: { CLOCKIFY_TS_SDK_REF: main }\n"],
+    [
+      "runtime override",
+      valid.replace(
+        step,
+        '      - run: echo "CLOCKIFY_TS_SDK_REF=main" >> "$GITHUB_ENV"\n' +
+          step,
+      ),
+    ],
+    [
+      "unrelated action",
+      valid.replace("actions/checkout@v7", "unrelated/action@v1"),
+    ],
+    [
+      "different repository at same path",
+      stray("fork/other") + "          path: ./clockify-ts-sdk/\n",
+    ],
+    [
+      "missing checkout at path",
+      valid.replace("path: clockify-ts-sdk", "path: other"),
+    ],
+    ["null step", valid + "      - null\n"],
+    ["non-string repository", stray("2")],
+  ]) {
+    await t.test(label, () => {
+      write(workflow, body);
+      run(/Use CLOCKIFY_TS_SDK_REF/);
+    });
+  }
+  await t.test("a second pinned copy can use different key order", () => {
+    write(
+      workflow,
+      valid +
+        step +
+        "          ref: ${{ env.CLOCKIFY_TS_SDK_REF }}\n          repository: 'apet97/clockify-ts-sdk' # second\n          path: copy\n",
+    );
+    run();
+  });
   pin("ci");
   write(join(c, "local.ts"), "extra");
   run(/clean/);
@@ -184,6 +203,12 @@ test("pair verification binds both builds to clean sources, CI and the actual pa
   run(/Expected an attestation file/, "build");
   rmSync(join(a, "block"));
   rmSync(receipt, { recursive: true });
+  await t.test("a dangling link is left alone", () => {
+    symlinkSync("missing", receipt);
+    run(/Expected an attestation file/, "build");
+    assert.equal(readlinkSync(receipt), "missing");
+  });
+  rmSync(receipt, { force: true });
   run(null, "build");
   run();
   assert.equal(readFileSync(abandoned, "utf8"), "old");
