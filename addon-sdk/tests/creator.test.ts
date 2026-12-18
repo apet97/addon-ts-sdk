@@ -1248,7 +1248,7 @@ describe("spec project ownership", () => {
       expect(placeholder.found("deployment")?.message).toBe(
         "Before deployment, replace the D1 database ID in wrangler.toml.",
       );
-      expect(placeholder.found("runtime")).toEqual({
+      expect(placeholder.found("runtime")).toMatchObject({
         id: "runtime",
         status: "fail",
         message: `The D1 checks run miniflare, which needs Node 99.0.0 or later. This is Node ${process.versions.node}.`,
@@ -1287,13 +1287,13 @@ describe("spec project ownership", () => {
         const report = await checkAddonReadiness({ directory, audit: false });
         return report.checks.find((check) => check.id === "key");
       };
-      expect(await key({ ...project, key: "replace-with-your-unique-addon-key" })).toEqual({
+      expect(await key({ ...project, key: "replace-with-your-unique-addon-key" })).toMatchObject({
         id: "key",
         status: "fail",
         message:
           "The manifest key is the placeholder replace-with-your-unique-addon-key. Set key in addon.spec.json to the key of the add-on in the Developer Portal, then run npm run regenerate.",
       });
-      expect(await key(project)).toEqual({
+      expect(await key(project)).toMatchObject({
         id: "key",
         status: "pass",
         message: `The manifest key is ${project.key}.`,

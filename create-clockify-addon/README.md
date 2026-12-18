@@ -219,6 +219,9 @@ that a tool can read. The checks are:
 - `storage` and `deployment`: the store keeps installations, `.gitignore`
   excludes `.env` and `.dev.vars`, and a D1 project has a real database ID, a
   cron trigger for scheduled jobs and no `ADDON_KEY` in `wrangler.toml`.
+- `scopes`: the static scope check of `--check` and `checkAddonScopes()`. Each
+  handler calls exactly the operations in its `uses` list, and each manifest
+  scope is needed by one of them. It fails when it cannot run.
 - `key`: the manifest key is not the placeholder `replace-with-your-unique-addon-key`.
 - `listing`: the manifest has a description and an icon.
 - Runtime checks: the add-on runs in the local emulator. It must serve its
@@ -230,10 +233,20 @@ that a tool can read. The checks are:
   `miniflare`, which needs Node 22.19 or later. When they cannot start, or the
   add-on process stops first, the `runtime` check fails with the reason: a Node
   version, an SDK that does not load, or the exit code and first error lines.
+- `tokens.stored`: the store does not keep the installation token in plain text.
+- `lifecycle.cleanup`: after removal, no table that the spec's migrations
+  create holds a row of the workspace. It is skipped without SQL tables.
+- `performance`: each page, lifecycle and webhook request answers within
+  2000 ms. The Marketplace asks for fast responses without a number, so this
+  budget is local.
 - `logs.redacted` and `errors`: no token or key appears in the output or in an
   error report during the run.
 - `dependencies`: `npm audit` finds no high or critical vulnerability in
   production dependencies. Without network access this check is a warning.
+
+Each check has `guidance`, the Marketplace page that it enforces
+(`readinessGuidance` maps check IDs to pages). `--ready` prints it under each
+failed check.
 
 `checkAddonReadiness` takes a `signal`. When it aborts, the add-on process
 drops its PostgreSQL schema and stops, and the call rejects with the abort

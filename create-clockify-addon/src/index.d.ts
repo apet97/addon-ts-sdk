@@ -329,7 +329,69 @@ export interface ReadinessCheck {
   readonly id: string;
   readonly status: "pass" | "warn" | "fail" | "skip";
   readonly message: string;
+  /** The published Marketplace guidance the check enforces, or a note that its budget is local. */
+  readonly guidance?: string;
 }
+
+/** The published Marketplace guidance for each readiness check ID. */
+export const readinessGuidance: Readonly<Record<string, string>>;
+
+export interface ScopeCheckOptions {
+  /** The project directory. Defaults to the current directory. */
+  readonly directory?: string;
+  /** Return undefined instead of refusing when the project cannot load typescript. */
+  readonly optional?: boolean;
+}
+
+export interface ScopeFinding {
+  readonly code:
+    | "E_CALL_UNDECLARED"
+    | "E_OPERATION_UNUSED"
+    | "E_CALL_DYNAMIC"
+    | "E_SCOPE_MISSING"
+    | "E_SCOPE_UNUSED";
+  /** The handler slot, or the scope for a scope finding. */
+  readonly item: string;
+  readonly operation?: string;
+  /** The file and line of the call. */
+  readonly at?: string;
+  /** The handlers involved are still the generated stubs. `--check` reports these without failing; readiness fails. */
+  readonly stub?: true;
+  readonly message: string;
+}
+
+export interface ScopeReport {
+  readonly directory: string;
+  /** True when every call is declared, every declared operation is called and the scopes are exactly those the calls need. */
+  readonly ok: boolean;
+  readonly scopes: {
+    readonly declared: readonly string[];
+    readonly required: readonly string[];
+  };
+  /** Each handler slot, with a link page and its submit handler together. */
+  readonly slots: Readonly<
+    Record<
+      string,
+      {
+        readonly files: readonly string[];
+        readonly declared: readonly string[];
+        readonly calls: readonly string[];
+      }
+    >
+  >;
+  readonly findings: readonly ScopeFinding[];
+}
+
+/**
+ * Compare the Clockify calls that the code in src reaches from each handler, through helpers, aliases and casts,
+ * with the operations its spec declares, and the scopes those calls need with the manifest scopes.
+ */
+export function checkAddonScopes(
+  options: ScopeCheckOptions & { readonly optional: true },
+): Promise<ScopeReport | undefined>;
+export function checkAddonScopes(
+  options?: ScopeCheckOptions,
+): Promise<ScopeReport>;
 
 export interface ReadinessReport {
   readonly directory: string;

@@ -15,6 +15,7 @@ it(
     const node = await ready(project);
     expect(node.status).toEqual({
       spec: "pass",
+      scopes: "pass",
       "source.hosts": "pass",
       "source.secrets": "pass",
       "source.logging": "pass",
@@ -28,6 +29,7 @@ it(
       hsts: "pass",
       "auth.unsigned": "pass",
       "lifecycle.installed": "pass",
+      "tokens.stored": "pass",
       "auth.foreign": "pass",
       "components.render": "pass",
       "components.headers": "pass",
@@ -35,6 +37,8 @@ it(
       webhooks: "pass",
       "jobs.schedules": "pass",
       "lifecycle.deleted": "pass",
+      "lifecycle.cleanup": "skip",
+      performance: "pass",
       "logs.redacted": "pass",
       errors: "pass",
     });
@@ -56,7 +60,7 @@ it(
     };
     const intro =
       "before the runtime checks finished. Run npm install, then npm run verify. Its stderr:";
-    expect(await stop('throw new Error("Startup failed.");\n')).toEqual({
+    expect(await stop('throw new Error("Startup failed.");\n')).toMatchObject({
       id: "runtime",
       status: "fail",
       message: `The add-on process exited with code 1 ${intro} Error: Startup failed. at <anonymous> (./src/handlers/components.audit.ts:1:7)`,
@@ -65,7 +69,7 @@ it(
       await stop(
         'console.error("(node:1) ExperimentalWarning: SQLite is an experimental feature");\nconsole.error("Missing ADDON_KEY.");\nprocess.exit(3);\n',
       ),
-    ).toEqual({
+    ).toMatchObject({
       id: "runtime",
       status: "fail",
       message: `The add-on process exited with code 3 ${intro} Missing ADDON_KEY.`,

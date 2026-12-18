@@ -1,0 +1,52 @@
+# Time ledger
+
+This add-on keeps a ledger of every finished time entry in a workspace, with the workspace total, and shows the total
+in a sidebar. `create-clockify-addon` generated it from [`addon.spec.json`](addon.spec.json). It is the platform's
+full-feature example: its spec uses every kind of declaration the generator supports.
+
+| Spec feature           | Here                                                                                                                       |
+| ---------------------- | -------------------------------------------------------------------------------------------------------------------------- |
+| Component              | `components.ledger`, an admin sidebar with a `backfill` action that starts a job                                           |
+| Settings               | Managed settings with one number, `minimumMinutes`                                                                         |
+| Storage and migrations | Three tables in migration 1; migration 2 adds `minutes` and fills it from `seconds`                                        |
+| Scheduled job          | `jobs.reconcile`, every hour                                                                                               |
+| Long-running job       | `jobs.backfill`, one user at a time, resuming after the last user it finished                                              |
+| Webhooks               | `NEW_TIME_ENTRY`, `TIME_ENTRY_UPDATED` and `TIME_ENTRY_DELETED`, each delivery handled once                                |
+| Lifecycle              | `installed` (reads the workspace name), `statusChanged`, `settingsUpdated` and `deleted` (removes every row)               |
+| Upgrade                | Migration 2 runs on a database that release 1 filled; [`tests/invariants.ts`](tests/invariants.ts) proves the rows survive |
+
+## What each path guarantees
+
+**Webhooks.** A delivery records the entry from its payload, or removes it when it was deleted, is still running or is
+shorter than the minimum. The total moves by the difference to what the ledger held, in the same transaction, so a
+repeated delivery counts once.
+
+**Reconcile and backfill.** Both walk every user's entries page by page. A walk that meets a repeated, skipped or
+partial page stops and the job fails, so a partial list never removes rows; the next hour tries again. A complete
+walk makes the user's rows equal to Clockify's finished entries.
+
+**Removal.** `DELETED` removes the workspace's rows from all three tables.
+
+## Invariants
+
+[`tests/invariants.ts`](tests/invariants.ts) declares the business rules with `defineInvariants` from
+`@apet97/clockify-addon-sdk/testing`, and [`tests/invariants.test.ts`](tests/invariants.test.ts) checks them with
+`checkInvariants`: seeded runs against the Clockify twin, with rate limits, repeated pages, lost and repeated
+deliveries injected, an upgrade from migration 1 with stored data, and removal.
+
+- The total equals the sum of the ledger.
+- A source entry is counted once.
+- Minutes round each entry up.
+- After a reconcile, the ledger matches Clockify.
+- An upgrade keeps every stored entry.
+- Removal deletes the installation and the add-on's rows (built in).
+
+[`tests/planted.test.ts`](tests/planted.test.ts) plants three bugs in a copy of `src` and shows that each breaks a
+named invariant.
+
+## Commands
+
+```sh
+npm run verify            # typecheck, spec and scope check, lint, format and tests
+npm run ready             # Marketplace readiness audit in the emulator
+```

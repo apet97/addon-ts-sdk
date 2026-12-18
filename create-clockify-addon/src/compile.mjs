@@ -13,7 +13,7 @@ export const targets = {
   worker: ["memory", "d1"],
 };
 
-function peer(name, directory) {
+export function peer(name, directory) {
   for (const base of [
     resolve(directory, "package.json"),
     import.meta.url,
