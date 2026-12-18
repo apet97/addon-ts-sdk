@@ -1368,6 +1368,35 @@ describe("verified browser and application routes", () => {
     }
   });
 
+  it.each([
+    [
+      { status: 503, headers: { "retry-after": 30 } },
+      'its "retry-after" header is not a string or an array of strings',
+    ],
+    [{ status: "ok" }, "its status is not an integer from 100 to 599"],
+    [{ headers: "title" }, "its header list is not an object"],
+    [{ body: 42 }, "its content is not a string or an object"],
+  ])(
+    "answers 500 when a lifecycle or webhook result %j has only response fields and one is invalid",
+    async (result, problem) => {
+      const onError = vi.fn();
+      const handler = () => result;
+      const { emulator, ids } = await emulate(
+        defineAddon({
+          ...base,
+          onInstalled: handler,
+          webhooks: [webhook({ events: "NEW_TIME_ENTRY", handler })],
+        }),
+        { onError },
+      );
+      const installed = await emulator.sendLifecycle("INSTALLED");
+      const delivered = await emulator.sendWebhook("NEW_TIME_ENTRY", entry(ids.workspaceId));
+      expect([installed.status, delivered.status]).toEqual([500, 500]);
+      const expected = `The handler returned only HTTP response fields, but ${problem}. Fix it, or return json(value) to send the object as JSON.`;
+      expect(onError.mock.calls.map(([{ message }]) => message)).toEqual([expected, expected]);
+    },
+  );
+
   it("returns action data as JSON and honors explicit HTTP responses", async () => {
     const results = [
       ["Hello", "Hello"],

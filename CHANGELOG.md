@@ -98,6 +98,10 @@ All notable changes to this SDK are recorded here.
   names `parentOrigin` and `CLOCKIFY_PARENT_ORIGIN` and asks "Did you mean" with the parsed origin.
 - A signed request for services outside the parent origin is reported to `onError` with source
   `router`. The message names the signed API address, the parent origin and developer mode.
+- A component, settings page, link page, lifecycle or webhook handler that returns an object with
+  only `status`, `headers` and `body`, one of them not valid, fails with a `TypeError` that names
+  the field and answers HTTP 500. Before, `{ status: 503, headers: { "retry-after": 30 } }` from a
+  webhook was sent as JSON with HTTP 200, so the delivery counted as handled.
 
 ## 1.4.0 - 2026-11-30
 

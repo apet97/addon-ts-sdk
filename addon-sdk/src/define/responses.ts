@@ -49,25 +49,37 @@ export function httpResponse(value: AddonResponse): HttpResult {
   return { [responseKind]: "http", value };
 }
 
-function legacyResponse(value: object): value is AddonResponse {
+function invalidField({ status, headers, body }: Record<string, unknown>): string | undefined {
+  if (
+    status !== undefined &&
+    !(typeof status === "number" && Number.isInteger(status) && status >= 100 && status <= 599)
+  )
+    return "its status is not an integer from 100 to 599";
+  if (headers !== undefined) {
+    if (headers === null || typeof headers !== "object" || Array.isArray(headers))
+      return "its header list is not an object";
+    for (const [name, entry] of Object.entries(headers))
+      if (
+        typeof entry !== "string" &&
+        !(Array.isArray(entry) && entry.every((value) => typeof value === "string"))
+      )
+        return `its ${JSON.stringify(name)} header is not a string or an array of strings`;
+  }
+  if (body !== undefined && typeof body !== "string" && typeof body !== "object")
+    return "its content is not a string or an object";
+  return undefined;
+}
+
+function untaggedResponse(value: object): value is AddonResponse {
   const keys = Object.keys(value);
   if (!keys.length || keys.some((key) => key !== "status" && key !== "headers" && key !== "body"))
     return false;
-  const { status, headers, body } = value as Record<string, unknown>;
-  return (
-    (status === undefined ||
-      (typeof status === "number" && Number.isInteger(status) && status >= 100 && status <= 599)) &&
-    (headers === undefined ||
-      (headers !== null &&
-        typeof headers === "object" &&
-        !Array.isArray(headers) &&
-        Object.values(headers).every(
-          (entry) =>
-            typeof entry === "string" ||
-            (Array.isArray(entry) && entry.every((value) => typeof value === "string")),
-        ))) &&
-    (body === undefined || typeof body === "string" || typeof body === "object")
-  );
+  const problem = invalidField(value as Record<string, unknown>);
+  if (problem)
+    throw new TypeError(
+      `The handler returned only HTTP response fields, but ${problem}. Fix it, or return json(value) to send the object as JSON.`,
+    );
+  return true;
 }
 
 function jsonBody(value: unknown, status = 200): AddonResponse {
@@ -109,7 +121,7 @@ export async function response(
           return assertNever(tagged);
       }
     }
-    if (format === "default" && legacyResponse(value)) return value;
+    if (format === "default" && untaggedResponse(value)) return value;
   }
   return jsonBody(value);
 }
