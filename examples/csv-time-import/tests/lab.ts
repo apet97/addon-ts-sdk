@@ -315,6 +315,28 @@ export async function previewed(run: Lab, text: string): Promise<Preview> {
   return reply;
 }
 
+/** How long a test waits for the add-on to reach a held write or statement. */
+export const HOLD_WAIT_MS = 20_000;
+
+/** Wait until the add-on reaches `stage`. After `HOLD_WAIT_MS`, fail with a message that names the stage. */
+export async function reached<T>(held: Promise<T>, stage: string): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      reject(
+        new Error(
+          `The add-on did not reach ${stage} within ${HOLD_WAIT_MS / 1_000} s.`,
+        ),
+      );
+    }, HOLD_WAIT_MS);
+  });
+  try {
+    return await Promise.race([held, late]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 /** A store that holds one statement of the add-on until the test releases it. */
 export interface Pause {
   /** Resolves when the held statement arrives. */

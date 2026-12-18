@@ -15,6 +15,7 @@ import {
   outcomes,
   pause,
   previewed,
+  reached,
   stores,
   validRows,
   type Lab,
@@ -86,7 +87,7 @@ for (const store of stores) {
     await using run = await lab({ store, transport: held.transport });
     const preview = await previewed(run, csv(validRows(PAGE_SIZE + 1)));
     assert.equal((await run.action("/actions/start")).status, "started");
-    await held.held;
+    await reached(held.held, "time entry write 2");
     assert.deepEqual(await run.action("/actions/start"), {
       status: "refused",
       reason: "already-running",
@@ -218,7 +219,7 @@ for (const store of stores) {
     const rows = 2 * PAGE_SIZE + 5;
     const preview = await previewed(run, csv(validRows(rows)));
     assert.equal((await run.action("/actions/start")).status, "started");
-    await held.held;
+    await reached(held.held, "time entry write 3");
     assert.deepEqual(await run.action("/actions/cancel"), {
       status: "cancelled",
       message: "The import stops after the rows in progress.",
@@ -243,7 +244,7 @@ for (const store of stores) {
     const rows = 2 * PAGE_SIZE + 5;
     const preview = await previewed(run, csv(validRows(rows)));
     assert.equal((await run.action("/actions/start")).status, "started");
-    await held.held;
+    await reached(held.held, "time entry write 3");
     let created = 0;
     for (let poll = 0; poll < QUIET_POLLS && created < PAGE_SIZE - 1; poll++) {
       await delay(POLL_MS);
@@ -276,7 +277,7 @@ for (const store of stores) {
     const rows = 2 * PAGE_SIZE;
     const preview = await previewed(run, csv(validRows(rows)));
     assert.equal((await run.action("/actions/start")).status, "started");
-    await between.held;
+    await reached(between.held, "the status read before page 2");
     assert.equal(
       count((await outcomes(run.db, preview.importId)).values(), "created"),
       PAGE_SIZE,
@@ -313,7 +314,7 @@ for (const store of stores) {
     const rows = PAGE_SIZE + 5;
     const preview = await previewed(run, csv(validRows(rows)));
     assert.equal((await run.action("/actions/start")).status, "started");
-    await held.held;
+    await reached(held.held, "time entry write 3");
     await run.clock.advance(LEASE_MS + 1);
     held.release("forward");
     const first = run.server;

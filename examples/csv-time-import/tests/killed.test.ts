@@ -18,6 +18,7 @@ import {
   manifest,
   openDatabase,
   outcomes,
+  reached,
   secret,
   storage,
   stores,
@@ -119,7 +120,10 @@ for (const store of stores) {
     })) as Preview;
     assert.equal(preview.status, "previewed");
     assert.equal((await post(clock, "/actions/start", {})).status, "started");
-    const held = await server.held;
+    const held = await reached(
+      server.held,
+      `time entry write ${HELD_WRITE} of the first process`,
+    );
     await server.kill();
     assert.equal(entriesNamed(clock, held).length, 1, held);
     for (let row = PAGE_SIZE + 1; row <= rows; row++)
