@@ -2867,6 +2867,60 @@ describe("durable jobs", () => {
     });
   });
 
+  it("repeats a rate-limited report read in a job by its operation's effect and sends a write once", async () => {
+    let jobs!: AddonJobs;
+    const addon = defineAddon({
+      ...base,
+      onInstalled(ctx) {
+        jobs = ctx.jobs;
+      },
+      jobs: (job) => ({
+        report: job({
+          id: "report",
+          uses: ["reports.detailed"],
+          async run(ctx) {
+            await ctx.clockify.reports.detailed({
+              dateRangeStart: "2026-10-01T00:00:00.000Z",
+              dateRangeEnd: "2026-10-30T23:59:59.999Z",
+              timeZone: "UTC",
+              amountShown: "HIDE_AMOUNT",
+              detailedFilter: { page: 1, pageSize: 50 },
+            });
+            return true;
+          },
+        }),
+        tag: job({
+          id: "tag",
+          uses: ["tags.create"],
+          async run(ctx) {
+            await ctx.clockify.tags.create({ name: "Audit" });
+            return true;
+          },
+        }),
+      }),
+    });
+    const { emulator } = await emulate(addon, { db: sqlite(), onError: vi.fn() });
+    await emulator.sendLifecycle("INSTALLED");
+    const run = async (id: "report" | "tag", operation: string) => {
+      emulator.inject({ kind: "clockify-429", retryAfter: 0, remaining: 1, operation });
+      const started = await jobs.start(id, { subjectId: id });
+      if (started.status !== "started") throw new Error(started.reason);
+      const completion = await started.completion;
+      const statuses = emulator.requests
+        .filter(({ action }) => action === operation)
+        .map(({ status }) => status);
+      return { completion, statuses };
+    };
+    expect(await run("report", "reports.detailed")).toMatchObject({
+      completion: { status: "succeeded", result: true },
+      statuses: [429, 200],
+    });
+    expect(await run("tag", "tags.create")).toMatchObject({
+      completion: { status: "failed" },
+      statuses: [429],
+    });
+  });
+
   it("binds a job's own scopes, enforces concurrency and checks its fence before each external write", async () => {
     const entered = latch(),
       resume = latch();

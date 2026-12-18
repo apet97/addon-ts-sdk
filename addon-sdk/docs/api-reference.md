@@ -390,12 +390,13 @@ by subject, generation and owner. The runner generates a fresh owner automatical
 another worker can repair or acquire immediately. The check and the external write cannot
 commit atomically.
 
-In `defineAddon`, a job's `ctx.clockify` waits out a rate-limited GET or HEAD read. After a 429 it
-waits for the time that `Retry-After` or `X-RateLimit-Reset` names, at most 30 seconds, or 1
-second when neither header names a time. It then checks the fence and sends the read again. After
-`JOB_RATE_LIMIT_WAITS` (5) waits it returns the 429, and the read fails. It never repeats a write
-or a report read, which is a POST request. Webhook, action, view and link handlers send each
-request once, so a webhook that meets a 429 answers 500 and Clockify delivers it again.
+In `defineAddon`, a job's `ctx.clockify` waits out a rate-limited read. A read is an operation
+whose effect in the Clockify operation table is `read`, such as `workspaces.get` or the POST
+request `reports.detailed`. After a 429 it waits for the time that `Retry-After` or
+`X-RateLimit-Reset` names, at most 30 seconds, or 1 second when neither header names a time. It
+then checks the fence and sends the read again. After `JOB_RATE_LIMIT_WAITS` (5) waits it returns
+the 429, and the read fails. It never repeats a write. Webhook, action, view and link handlers send
+each request once, so a webhook that meets a 429 answers 500 and Clockify delivers it again.
 
 `app.jobs.shutdown()` and `app.shutdown()` start the same drain and stop request dispatch.
 Concurrent calls share a promise. Cancellation immediately blocks pending jobs from starting

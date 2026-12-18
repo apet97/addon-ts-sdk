@@ -20,7 +20,7 @@ Declare the job in `jobs`. Start it from an action with `start`, from `ctx.jobs.
 
 Make each run safe to repeat. Call `ctx.fence()` before each write outside the database, write the rows of a page in one transaction, and give every loop, page walk and retry a named bound.
 
-`ctx.clockify` in a job waits out a rate-limited GET read. It waits as long as Clockify asks, at most 30 seconds, checks the fence and sends the read again, at most `JOB_RATE_LIMIT_WAITS` times from `@apet97/clockify-addon-sdk/define`. It never repeats a write or a report read, which is a POST request. Webhook, action, view and link handlers send each request once.
+`ctx.clockify` in a job waits out a rate-limited read, including a report, which is a POST request. It waits as long as Clockify asks, at most 30 seconds, checks the fence and sends the read again, at most `JOB_RATE_LIMIT_WAITS` times from `@apet97/clockify-addon-sdk/define`. It never repeats a write. Webhook, action, view and link handlers send each request once.
 
 The handler type is `JobHandler<"jobs.<id>">`.
 

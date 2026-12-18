@@ -7,7 +7,12 @@ import type {
   OperationPolicy,
 } from "@apet97/clockify115-sdk/addon-scopes";
 import { assertNever } from "../shared/assert-never";
+import { requestedWait, sleepOrAbort } from "../shared/retry";
 import type { ServiceOrigins } from "./origins";
+
+/** The most waits for one rate-limited read when the bridge has a repeat fence, as a job's bridge has. After the last wait, the read fails with the 429. */
+export const JOB_RATE_LIMIT_WAITS = 5;
+const DEFAULT_RATE_LIMIT_WAIT_MS = 1_000;
 
 export class IncompleteResponseError extends Error {
   static {
@@ -234,6 +239,13 @@ export interface BridgeGuardOptions {
   readonly scopeGuard: ManifestScopeGuard;
   readonly fetch?: typeof fetch;
   readonly writeFence?: () => Promise<void> | void;
+  /** With a repeat fence, an operation whose effect is read and that Clockify answers with 429 is sent again after the wait that the 429 asks for, at most 30 s, at most 5 times. The fence runs before each repeat. Without one, each request is sent once. */
+  readonly repeatFence?: () => Promise<void>;
+}
+
+async function isRead(operation: string): Promise<boolean> {
+  const { operations } = await import("@apet97/clockify115-sdk/operations");
+  return operations().get(operation)?.effect === "read";
 }
 
 function redirectMode(): "error" | "manual" {
@@ -259,6 +271,7 @@ export function createBridgeGuard({
   scopeGuard,
   fetch: dispatch = globalThis.fetch,
   writeFence,
+  repeatFence,
 }: BridgeGuardOptions): typeof fetch {
   if (typeof workspaceId !== "string" || !/^[A-Za-z0-9_-]+$/.test(workspaceId))
     throw new BridgeGuardError("Invalid Clockify workspace.");
@@ -285,17 +298,23 @@ export function createBridgeGuard({
       workspaceId,
     );
     const send = async () => {
-      if (request.signal.aborted) throw request.signal.reason;
-      const res = await dispatch(request, TRANSPORT);
-      if (res.status === 206) {
+      const fence = repeatFence && (await isRead(route.operation)) ? repeatFence : undefined;
+      for (let waits = 0; ; waits++) {
+        if (request.signal.aborted) throw request.signal.reason;
+        const res = await dispatch(fence ? request.clone() : request, TRANSPORT);
+        if (res.status === 206) {
+          res.body?.cancel().catch(() => {});
+          throw new IncompleteResponseError("Clockify returned a partial response.");
+        }
+        if (res.type === "opaqueredirect" || (res.status >= 300 && res.status < 400)) {
+          res.body?.cancel().catch(() => {});
+          throw new BridgeGuardError("The Clockify request must not follow redirects.");
+        }
+        if (!fence || res.status !== 429 || waits === JOB_RATE_LIMIT_WAITS) return res;
         res.body?.cancel().catch(() => {});
-        throw new IncompleteResponseError("Clockify returned a partial response.");
+        await sleepOrAbort(requestedWait(res) ?? DEFAULT_RATE_LIMIT_WAIT_MS, [request.signal]);
+        await fence();
       }
-      if (res.type === "opaqueredirect" || (res.status >= 300 && res.status < 400)) {
-        res.body?.cancel().catch(() => {});
-        throw new BridgeGuardError("The Clockify request must not follow redirects.");
-      }
-      return res;
     };
     if (route.write && writeFence && !request.signal.aborted) {
       const pending = writeFence();

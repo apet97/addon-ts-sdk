@@ -24,7 +24,6 @@ import type { AddonPlan, CompileOptions } from "./compile";
 import type { Definition } from "./definition";
 import type { HandlerContext } from "./handlers";
 import type { JobOptionsOverride, JobService } from "./jobs";
-import { waitOutRateLimits } from "./rate-limits";
 import { linkCredentials, type AddonLinks, type LinkContext, type LinkRoute } from "./links";
 import type { OperationList, Uses } from "./policy";
 import { settingValues, type Values } from "./settings";
@@ -58,7 +57,7 @@ export class InstallationRemoved extends Error {
 
 export type WaitUntil = (task: Promise<unknown>) => void;
 
-/** A request's client checks the fence before each write. A job's client also waits out a rate-limited GET or HEAD read and checks the fence before it sends the read again. */
+/** A request's client checks the fence before each write. A job's client also waits out a rate-limited read and checks the fence before it sends the read again. */
 export interface Fence {
   readonly kind: "request" | "job";
   readonly check: () => Promise<void>;
@@ -155,11 +154,9 @@ export function services(
         expectedWorkspaceId: workspaceId,
         expectedAddonId: addonId,
         scopeGuard: plan.policy.guard(spec),
-        fetch:
-          fence?.kind === "job"
-            ? waitOutRateLimits(env.fetch ?? globalThis.fetch, fence.check)
-            : env.fetch,
+        fetch: env.fetch,
         writeFence: fence?.check,
+        repeatFence: fence?.kind === "job" ? fence.check : undefined,
       });
       return bridge.workspace;
     }

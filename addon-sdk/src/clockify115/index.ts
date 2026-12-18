@@ -59,7 +59,7 @@ export type BridgeWorkspace<Name extends AddonScopeOperationName = AddonScopeOpe
 
 export type ClockifyBridgeOptions<Name extends AddonScopeOperationName = AddonScopeOperationName> =
   ServiceOriginOptions &
-    Pick<BridgeGuardOptions, "fetch" | "writeFence"> & {
+    Pick<BridgeGuardOptions, "fetch" | "writeFence" | "repeatFence"> & {
       readonly parser: ClockifySignatureParser;
       readonly tokenSource: TokenSource;
       readonly parentOrigin: string;
@@ -186,8 +186,15 @@ export async function createClockifyBridgeClient<const Name extends AddonScopeOp
 export async function createClockifyBridgeClient<Name extends AddonScopeOperationName>(
   options: ClockifyBridgeOptions<Name>,
 ): Promise<ClockifyBridgeClient<Name>> {
-  const { parentOrigin, developer, developerWorkspaceId, localEmulatorOrigin, fetch, writeFence } =
-    options;
+  const {
+    parentOrigin,
+    developer,
+    developerWorkspaceId,
+    localEmulatorOrigin,
+    fetch,
+    writeFence,
+    repeatFence,
+  } = options;
   if (
     options.scopeGuard &&
     ("allowedOperations" in options ||
@@ -212,7 +219,14 @@ export async function createClockifyBridgeClient<Name extends AddonScopeOperatio
     developerWorkspaceId,
     localEmulatorOrigin,
   });
-  const guardedFetch = createBridgeGuard({ workspaceId, origins, scopeGuard, fetch, writeFence });
+  const guardedFetch = createBridgeGuard({
+    workspaceId,
+    origins,
+    scopeGuard,
+    fetch,
+    writeFence,
+    repeatFence,
+  });
   const { createClockifyClient } = await import("@apet97/clockify115-sdk/create-client");
   const client = createClockifyClient({
     addonToken: () => token,

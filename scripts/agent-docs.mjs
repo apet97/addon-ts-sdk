@@ -504,7 +504,7 @@ function references(types, scripts, projects) {
       "Declare the job in `jobs`. Start it from an action with `start`, from `ctx.jobs.start(id)`, or with `every`. The SDK keeps a lease on each run. If the process stops during a run, the SDK marks the run as interrupted when the add-on starts again, and the job can start again. Jobs need a SQL store. See the [job fields](spec.md#job).",
       json("background"),
       "Make each run safe to repeat. Call `ctx.fence()` before each write outside the database, write the rows of a page in one transaction, and give every loop, page walk and retry a named bound.",
-      "`ctx.clockify` in a job waits out a rate-limited GET read. It waits as long as Clockify asks, at most 30 seconds, checks the fence and sends the read again, at most `JOB_RATE_LIMIT_WAITS` times from `@apet97/clockify-addon-sdk/define`. It never repeats a write or a report read, which is a POST request. Webhook, action, view and link handlers send each request once.",
+      "`ctx.clockify` in a job waits out a rate-limited read, including a report, which is a POST request. It waits as long as Clockify asks, at most 30 seconds, checks the fence and sends the read again, at most `JOB_RATE_LIMIT_WAITS` times from `@apet97/clockify-addon-sdk/define`. It never repeats a write. Webhook, action, view and link handlers send each request once.",
       `The handler type is \`JobHandler<"jobs.<id>">\`.\n\n${members(context("AddonJobContext"))}`,
       exampleFile("src/handlers/jobs.backfill.ts"),
       "The signed test starts each job and, on Node SQL stores, waits until it succeeds. The SDK repository's `examples/e2e` tests stop a job during a run and check the repair.",
