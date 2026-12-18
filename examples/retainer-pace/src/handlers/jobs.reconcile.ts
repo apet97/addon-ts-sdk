@@ -81,12 +81,12 @@ async function report(ctx: Context, retainer: Saved, period: Window) {
     ...(hidden && ({ amountShown: HIDE_AMOUNT } as const)),
     detailedFilter: detailedFilter({ page, pageSize }),
   });
-  const read = async (sent: ReturnType<typeof request>) => {
-    await ctx.fence();
-    return runTimeReport(sent, (attempt) =>
-      ctx.clockify.reports.detailed(attempt),
-    );
-  };
+  // The helper sends a second request with hidden amounts after a 403. Each request needs the job's ownership.
+  const read = (sent: ReturnType<typeof request>) =>
+    runTimeReport(sent, async (attempt) => {
+      await ctx.fence();
+      return ctx.clockify.reports.detailed(attempt);
+    });
   const rows: Entry[] = [];
   const clients: [string, string][] = [];
   for (let page = 1; page <= MAX_PAGES; page++) {
@@ -128,7 +128,7 @@ async function reconcile(
 ) {
   const { workspaceId } = ctx;
   const found = await report(ctx, retainer, period);
-  await db.atomic(
+  await ctx.fencedAtomic(
     found.clients.map(([projectId, clientId]) =>
       sql(
         "INSERT INTO project_clients (workspace_id, project_id, client_id) VALUES (?, ?, ?) ON CONFLICT (workspace_id, project_id) DO UPDATE SET client_id = excluded.client_id",
@@ -202,8 +202,7 @@ async function reconcile(
           [workspaceId, id, sqlText(row.version, "version")],
         ),
       );
-  await ctx.fence();
-  const changed = await db.atomic(fixes);
+  const changed = await ctx.fencedAtomic(fixes);
   return {
     corrected: changed.reduce((sum, rows) => sum + rows.length, 0),
     amount: found.amount,
@@ -258,7 +257,7 @@ const handler: JobHandler<"jobs.reconcile"> = async (ctx) => {
       : { corrected: 0 };
     const fixed = current.corrected + previous.corrected;
     const { amount } = current;
-    await db.run(
+    await ctx.fencedAtomic([
       sql(
         "INSERT INTO reconciliations (workspace_id, target_kind, target_id, reconciled_at, corrected, amounts, amount_minor, currency) VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (workspace_id, target_kind, target_id) DO UPDATE SET reconciled_at = excluded.reconciled_at, corrected = excluded.corrected, amounts = excluded.amounts, amount_minor = excluded.amount_minor, currency = excluded.currency",
         [
@@ -272,15 +271,15 @@ const handler: JobHandler<"jobs.reconcile"> = async (ctx) => {
           amount.kind === "known" ? amount.currency : null,
         ],
       ),
-    );
+    ]);
     corrected += fixed;
   }
-  await db.run(
+  await ctx.fencedAtomic([
     sql("DELETE FROM entries WHERE workspace_id = ? AND started_at < ?", [
       workspaceId,
       now - KEEP_ENTRIES_MS,
     ]),
-  );
+  ]);
   return { retainers: list.length, corrected };
 };
 export default handler;

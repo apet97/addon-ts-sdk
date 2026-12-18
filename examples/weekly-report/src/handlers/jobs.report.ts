@@ -25,6 +25,15 @@ const SENDS_PER_RUN = 8;
 
 type Ctx = Context["jobs.report"];
 
+/** The store for this run's writes: each statement commits only in a transaction that checks the job's ownership. */
+function owned(ctx: Ctx): SqlDatabase {
+  return {
+    dialect: database(ctx.db).dialect,
+    run: async (statement) => (await ctx.fencedAtomic([statement]))[0] ?? [],
+    atomic: (statements) => ctx.fencedAtomic(statements),
+  };
+}
+
 async function build(
   ctx: Ctx,
   saved: Saved,
@@ -84,9 +93,8 @@ async function buildDue(
     if (!retry) return { status: "current", week: week.firstDay } as const;
   }
   const built = await build(ctx, saved, week);
-  await ctx.fence();
   const stored = await storeBuild(
-    db,
+    owned(ctx),
     installation,
     week,
     crypto.randomUUID(),
@@ -109,7 +117,7 @@ async function deliver(
     const { destination } = saved;
     if (destination.kind === "none" || report.sends >= MAX_SENDS) {
       await recordSend(
-        db,
+        owned(ctx),
         installation,
         report.firstDay,
         report.sends,
@@ -122,11 +130,11 @@ async function deliver(
       );
       continue;
     }
+    if (!(await countSend(owned(ctx), installation, report))) continue;
     await ctx.fence();
-    if (!(await countSend(db, installation, report))) continue;
     const state = await send(destination.url, saved.secret, report);
     await recordSend(
-      db,
+      owned(ctx),
       installation,
       report.firstDay,
       report.sends + 1,
@@ -144,7 +152,7 @@ const handler: JobHandler<"jobs.report"> = async (ctx) => {
   if (!saved) return { status: "not-configured" };
   const built = await buildDue(ctx, db, installation, saved);
   const sent = await deliver(ctx, db, installation, saved);
-  await trim(db, installation, KEEP_REPORTS);
+  await trim(owned(ctx), installation, KEEP_REPORTS);
   return { status: "done", built, sent };
 };
 export default handler;
