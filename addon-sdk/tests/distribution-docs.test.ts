@@ -279,6 +279,19 @@ describe("published distribution docs", () => {
     expect(evidenceMap).toContain("clockify-request-wire.ts");
   });
 
+  it("numbers the ci:verify steps in the quality gates runbook in script order", () => {
+    const runbook = readFileSync(resolve(repoRoot, "docs/maintainers/quality-gates.md"), "utf8");
+    const { scripts } = JSON.parse(readFileSync(resolve(repoRoot, "package.json"), "utf8"));
+    const documented = [...runbook.matchAll(/^(\d+)\. \*\*`([^`]+)`\*\*/gm)].map(
+      ([, step, command]) => `${step}. ${command}`,
+    );
+    expect(documented).toEqual(
+      scripts["ci:verify"]
+        .split(" && ")
+        .map((command: string, index: number) => `${index + 1}. ${command}`),
+    );
+  });
+
   it("indexes maintainer and captured upstream documentation", () => {
     const maintainerDocs = resolve(repoRoot, "docs", "maintainers");
     const maintainerIndex = readFileSync(resolve(maintainerDocs, "README.md"), "utf8");

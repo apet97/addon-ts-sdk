@@ -34,7 +34,8 @@ consumer, audit, or live-schema checks.
    navigation, the `@AGENTS.md` pointer in `CLAUDE.md` to the canonical instructions, and configured stale claims. Captured
    upstream snapshots, generated evidence, historical plans, archives, and ignored local execution
    notes remain outside the active-doc set.
-6. **`npm run test:coverage`** — the full SDK Vitest suite with V8 coverage for SDK source,
+6. **`npm run build`** — emits the ESM and CJS outputs with type declarations.
+7. **`npm run test:coverage`** — the full SDK Vitest suite with V8 coverage for SDK source,
    excluding generated files, declarations and `src/testing/`. The aggregate floors are
    97% statements, 92% branches, 98% functions, and 98% lines. The Vitest project `built`,
    `addon-sdk/tests/*.built.test.ts`, runs generated projects against the built SDK, so
@@ -42,15 +43,14 @@ consumer, audit, or live-schema checks.
    `npm run test:minimum` builds before it runs the `node` and `built` projects.
    - **`npm run test:replay`** — focused local Clockify replay coverage for component auth-token,
      installed lifecycle, stored-token webhook verification, and negative token/workspace cases.
-7. **`npm run lint`** — checks SDK, repository scripts, creator, and Workers source using ESLint.
+8. **`npm run lint`** — checks SDK, repository scripts, creator, and Workers source using ESLint.
    The `repo/no-after-use-effect` rule rejects references to the unsupported `afterUseEffect` API.
    TypeScript files also run `@typescript-eslint/switch-exhaustiveness-check` and
    `@typescript-eslint/no-unnecessary-condition` as errors using `addon-sdk/tsconfig.eslint.json`.
-8. **`npm run format:check`** — checks formatting in `addon-sdk/`, `scripts/`,
+9. **`npm run format:check`** — checks formatting in `addon-sdk/`, `scripts/`,
    `create-clockify-addon/`, and `workers-compat/`. Vendored
    Marketplace docs, manifest schemas, generated Clockify models, build output, coverage, and
    tarballs are ignored.
-9. **`npm run build`** — emits the ESM and CJS outputs with type declarations.
 10. **`npm run verify:public-api`** — compares the built ESM declarations for all 19
     [JavaScript entry points](../../addon-sdk/docs/api-reference.md#entry-points) against
     `addon-sdk/public-api.snapshot.md`. The snapshot follows relative re-exports and imported
@@ -94,7 +94,12 @@ consumer, audit, or live-schema checks.
     succeeds. In the SQLite project it also replaces the generated job start with a plain reply
     and requires the generated test to fail.
 
-16. **`npm run verify:quick-start`** — packs the SDK and the creator, and packs the built
+16. **`npm run verify:examples`** — runs `npm run verify` in each example workspace. Each
+    example type-checks, checks that its spec, handlers and generated files agree
+    (`spec:check`, except `examples/e2e`, which has no spec), lints, checks formatting and runs its
+    tests.
+
+17. **`npm run verify:quick-start`** — packs the SDK and the creator, and packs the built
     `wrapper` and `testkit` of the sibling `../clockify-ts-sdk` from disposable copies. The
     checkout must be at `CLOCKIFY_TS_SDK_REF`, and both workflows must pin the same commit. A
     local registry serves each tarball as the latest version of its package, beside the versions
@@ -116,8 +121,9 @@ consumer, audit, or live-schema checks.
     line of an earlier npm version: under 1.0.0 a breaking change needs a new minor version. The
     `curl $PUBLIC_BASE_URL/manifest` step needs a public HTTPS URL, so the gate leaves it out.
 
-17. **`npm audit --omit=dev --json` and `npm audit --json`** — production and full dependency audit;
-    both should report 0 vulnerabilities.
+18. **`npm run audit:prod`** — `npm audit --omit=dev --json`, the production dependency audit.
+19. **`npm run audit:all`** — `npm audit --json`, the full dependency audit. Both audits should
+    report 0 vulnerabilities.
 
 ### Independent checks
 
