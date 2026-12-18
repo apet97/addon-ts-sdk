@@ -251,3 +251,8 @@ Keep them outside the repository and web root. Protect backups of both files as 
 The key encrypts installation and webhook tokens at rest. Anyone able to read both files
 can decrypt them. A missing key must be restored before an existing store can reopen.
 The service checks that all existing installations decrypt before accepting writes.
+
+The offline testkit exercises installation, status, the checkbox and removal.
+A signed install must match the pinned workspace, developer services and the
+installation credential. The server reads the saved credential back before
+acknowledging the event. An empty store has no credentials to decrypt.
