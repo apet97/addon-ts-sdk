@@ -368,3 +368,234 @@ export interface Studio {
 
 /** Serve the add-on, its pages and the Clockify emulator on one loopback origin, with lifecycle, webhook, job and readiness controls. Restarts after each change in src or the project files. */
 export function startAddonStudio(options?: StudioOptions): Promise<Studio>;
+
+export type HostRole =
+  | "owner"
+  | "admin"
+  | "team_manager"
+  | "project_manager"
+  | "team_manager+project_manager"
+  | "member";
+export type HostPlan =
+  "TRIAL" | "FREE" | "BASIC" | "STANDARD" | "PRO" | "ENTERPRISE";
+
+export interface HostSwitches {
+  readonly role?: HostRole;
+  readonly plan?: HostPlan;
+  /** Three-letter code of the workspace default currency. Defaults to USD. */
+  readonly currency?: string;
+  /** IANA time zone of the user and of component tokens. Defaults to UTC. */
+  readonly timeZone?: string;
+}
+
+/** The add-on as `defineAddon` returns it. */
+export interface HostedAddon {
+  compile(options?: {
+    readonly publicOrigin?: string;
+  }): Promise<{ readonly manifest: object }>;
+  instantiate(env: object): Promise<HostedInstance>;
+}
+
+export interface HostedInstance {
+  fetchHandler(request: Request): Promise<Response>;
+  runSchedules(options?: { readonly now?: number }): Promise<unknown[]>;
+  residualData(identity: HostIdentity): Promise<Record<string, number>>;
+  metrics(): object;
+  shutdown(): Promise<void>;
+}
+
+export interface HostIdentity {
+  readonly workspaceId: string;
+  readonly addonId: string;
+}
+
+export interface LocalHostOptions extends HostSwitches {
+  readonly addon: HostedAddon;
+  /** Resolve the testkit and SDK packages, for example from a project. Defaults to import(). */
+  readonly load?: (name: string) => Promise<unknown>;
+  /** Defaults to an ephemeral port on 127.0.0.1. */
+  readonly port?: number;
+  /** `blocked` (default) refuses every non-loopback fetch in this process while the host runs. */
+  readonly network?: "blocked" | "allowed";
+  /** Chrome or Chromium for screenshots. Defaults to CHROME_PATH or the usual install locations. */
+  readonly chrome?: string;
+  /** The add-on's SQL database. Defaults to memory. */
+  readonly db?: unknown;
+  readonly codec?: unknown;
+  /** Operations to report as capabilities for the role and plan. */
+  readonly operations?: readonly string[];
+  /** Extra emulator records. */
+  readonly seed?: object;
+  readonly scenarios?: readonly string[];
+  readonly jobOptions?: object;
+}
+
+export interface HostPage {
+  readonly requests: readonly {
+    readonly method: string;
+    readonly url: string;
+  }[];
+  goto(url: string): Promise<void>;
+  evaluate(expression: string): Promise<unknown>;
+  waitFor(expression: string, timeoutMs?: number): Promise<void>;
+  click(selector: string): Promise<void>;
+  fill(selector: string, value: string): Promise<void>;
+  text(selector?: string): Promise<string>;
+  screenshot(): Promise<Uint8Array>;
+}
+
+export interface HostScreenshot<T = unknown> {
+  readonly png: Uint8Array;
+  readonly file?: string;
+  /** The page text after `act`. */
+  readonly text: string;
+  readonly acted: T;
+  /** Page requests without query strings. */
+  readonly requests: readonly {
+    readonly method: string;
+    readonly url: string;
+  }[];
+  /** Origins outside the host that the page tried to reach. Empty when the page stayed local. */
+  readonly outside: readonly string[];
+}
+
+export interface HostState extends HostSwitches {
+  readonly origin: string;
+  readonly identity: HostIdentity;
+  readonly installation: "ACTIVE" | "INACTIVE" | "not installed";
+  readonly capabilities: readonly object[];
+  /** Clockify requests the add-on made, without query strings. */
+  readonly requests: readonly {
+    readonly method: string;
+    readonly path: string;
+    readonly status: number;
+    readonly action: string;
+  }[];
+  readonly metrics: object;
+  readonly blocked: readonly string[];
+  readonly errors: readonly {
+    readonly source: string;
+    readonly message: string;
+  }[];
+}
+
+export interface LocalHost {
+  readonly origin: string;
+  readonly manifest: object;
+  readonly events: readonly object[];
+  readonly errors: readonly {
+    readonly source: string;
+    readonly error: unknown;
+  }[];
+  /** Origins that the process tried to reach and the host refused. */
+  readonly blocked: readonly string[];
+  readonly identity: HostIdentity;
+  readonly app: HostedInstance;
+  /** The testkit emulator behind the simulated workspace. See @apet97/clockify115-testkit/addon. */
+  readonly emulator: {
+    readonly workspaceId: string;
+    readonly addonId: string;
+    readonly authToken: string;
+    readonly requests: readonly object[];
+  };
+  install(): Promise<{ readonly status: number }>;
+  setStatus(
+    status: "ACTIVE" | "INACTIVE",
+  ): Promise<{ readonly status: number }>;
+  updateSettings(
+    settings: readonly {
+      readonly id: string;
+      readonly name: string;
+      readonly value: unknown;
+    }[],
+  ): Promise<{ readonly status: number }>;
+  /** Uninstall and list rows that still name the installation. A clean uninstall leaves none. */
+  uninstall(): Promise<{
+    readonly status: number;
+    readonly residual: Record<string, number>;
+  }>;
+  url(
+    path: string,
+    options?: { readonly theme?: string; readonly language?: string },
+  ): Promise<string>;
+  page(
+    path: string,
+    options?: { readonly theme?: string },
+  ): Promise<{ readonly status: number; readonly html: string }>;
+  call(
+    path: string,
+    options?: { readonly method?: "GET" | "POST"; readonly body?: unknown },
+  ): Promise<{ readonly status: number; readonly body: unknown }>;
+  webhook(
+    event: string,
+    payload: object,
+    options?: { readonly path?: string; readonly idempotencyKey?: string },
+  ): Promise<{ readonly status: number; readonly body: unknown }>;
+  runSchedules(options?: { readonly now?: number }): Promise<unknown[]>;
+  screenshot<T = undefined>(
+    path: string,
+    options?: {
+      readonly file?: string;
+      readonly width?: number;
+      readonly height?: number;
+      readonly theme?: string;
+      readonly waitFor?: string;
+      readonly act?: (page: HostPage) => Promise<T> | T;
+    },
+  ): Promise<HostScreenshot<T>>;
+  state(): Promise<HostState>;
+  /** Start a fresh workspace and add-on instance with other switches. */
+  switch(
+    changes: HostSwitches,
+  ): Promise<Required<Pick<HostSwitches, "role" | "plan">> & HostSwitches>;
+  close(): Promise<void>;
+}
+
+/** Run an add-on in a simulated Clockify backed by the testkit twin, headless and offline: install, use, screenshot and uninstall. Add-on Studio uses the same engine. */
+export function startLocalHost(options: LocalHostOptions): Promise<LocalHost>;
+/** The engine shared by Add-on Studio and the local host: one emulated workspace and one add-on instance on one origin. */
+export function openHostSession(options: object): Promise<object>;
+/** Replace tokens and the given secrets in text. */
+export function hideSecrets(
+  text: string,
+  secrets?: readonly (string | undefined)[],
+): string;
+/** The installed Chrome or Chromium, or undefined. */
+export function findChrome(
+  env?: Record<string, string | undefined>,
+): string | undefined;
+
+export interface LocalHostReport {
+  /** True when install and uninstall succeeded, every page answered 200 and stayed local, no data remained and nothing reached the network. */
+  readonly ok: boolean;
+  readonly switches: HostSwitches;
+  readonly install: { readonly status: number };
+  readonly pages: readonly {
+    readonly path: string;
+    readonly status: number;
+    readonly file?: string;
+    readonly outside?: readonly string[];
+  }[];
+  readonly clockifyRequests: number;
+  readonly errors: readonly {
+    readonly source: string;
+    readonly message: string;
+  }[];
+  readonly uninstall: {
+    readonly status: number;
+    readonly residual: Record<string, number>;
+  };
+  readonly blocked: readonly string[];
+  /** `os-sandbox` when the run had no outbound network at the OS level, else `process`. */
+  readonly isolation: "os-sandbox" | "process";
+}
+
+/** Run a spec project's add-on in the local host: install, open and screenshot each page, uninstall and check for leftovers. */
+export function runLocalHost(
+  options?: HostSwitches & {
+    readonly directory?: string;
+    readonly screenshots?: string;
+    /** On macOS, deny all outbound network at the OS level with sandbox-exec. Throws elsewhere. */
+    readonly offline?: boolean;
+  },
+): Promise<LocalHostReport>;

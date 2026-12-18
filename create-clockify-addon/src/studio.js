@@ -174,6 +174,8 @@ async function refresh() {
   $("where").textContent = `${state.runtime}, ${state.store}, ${state.origin}`;
   choose($("role"), state.roles, state.session?.role);
   choose($("plan"), state.plans, state.session?.plan);
+  choose($("currency"), state.currencies, state.session?.currency);
+  choose($("timezone"), state.timeZones, state.session?.timeZone);
   choose($("theme"), state.themes);
   $("failure").hidden = !state.failure;
   $("failure").textContent = state.failure ?? "";
@@ -268,8 +270,18 @@ $("send").onclick = () => deliver(false);
 $("again").onclick = () => deliver(true);
 $("webhook").onchange = showPayload;
 $("theme").onchange = preview;
-$("role").onchange = $("plan").onchange = () =>
-  post({ kind: "session", role: $("role").value, plan: $("plan").value });
+$("role").onchange =
+  $("plan").onchange =
+  $("currency").onchange =
+  $("timezone").onchange =
+    () =>
+      post({
+        kind: "session",
+        role: $("role").value,
+        plan: $("plan").value,
+        currency: $("currency").value,
+        timeZone: $("timezone").value,
+      });
 window.addEventListener("message", (event) => {
   if (
     event.origin === location.origin &&

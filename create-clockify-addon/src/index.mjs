@@ -11,6 +11,13 @@ export {
 } from "./spec.mjs";
 export { checkAddonReadiness } from "./ready.mjs";
 export { startAddonStudio } from "./studio.mjs";
+export {
+  startLocalHost,
+  openHostSession,
+  hideSecrets,
+  runLocalHost,
+} from "./host.mjs";
+export { findChrome } from "./browser.mjs";
 
 const builders = new Map([
   ["1.5", "v1_5Builder"],

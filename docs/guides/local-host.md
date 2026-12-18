@@ -1,0 +1,57 @@
+# Local Clockify host
+
+Run an add-on inside a simulated Clockify workspace, backed by the testkit emulator, with no
+network access. Add-on Studio uses the same engine; the host is its headless form, for agents and
+tests.
+
+## From a spec project
+
+```sh
+npx create-clockify-addon . --host --screenshots shots --role admin --plan PRO --currency EUR --time-zone Europe/Belgrade
+```
+
+This installs the add-on, opens and screenshots every component and settings page in headless
+Chrome, uninstalls it and prints a JSON report. `ok` is true only when install and uninstall
+succeeded, every page answered 200 without reaching outside the host, no row still names the
+installation and nothing tried to reach the network. On macOS, `--offline` also denies all
+outbound connections at the operating-system level.
+
+## From code
+
+```ts
+import { startLocalHost } from "create-clockify-addon";
+
+const host = await startLocalHost({
+  addon,
+  db,
+  role: "member",
+  plan: "PRO",
+  currency: "GBP",
+  timeZone: "Asia/Tokyo",
+});
+await host.install();
+await host.call("/actions/save", { body: { note: "Hello" } });
+const shot = await host.screenshot("/components/notes", {
+  file: "notes.png",
+  async act(page) {
+    await page.fill("[name=note]", "From the browser");
+    await page.click("button[type=submit]");
+    await page.waitFor("document.body.innerText.includes('Saved')");
+  },
+});
+const { residual } = await host.uninstall(); // {} after a clean uninstall
+await host.close();
+```
+
+`page`, `call`, `webhook`, `runSchedules`, `setStatus` and `updateSettings` drive the add-on as
+Clockify would. `switch({ role, plan, currency, timeZone })` starts a fresh workspace. `state()`
+summarises the installation, the Clockify requests, metrics and refused network attempts, without
+secrets.
+
+While the host runs it refuses every non-loopback `fetch` in the process and records the origin in
+`host.blocked`. Chrome resolves only loopback names and sends everything else to a closed proxy.
+Screenshots need Chrome or Chromium; set `CHROME_PATH` if it is not in a usual location.
+
+The emulator answers each call from recorded Clockify behaviour for the chosen role and plan. A
+combination without evidence answers 501, so pick a role and plan that the operations you use
+were recorded with, or treat the 501 as a gap to record.

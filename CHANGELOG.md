@@ -57,6 +57,13 @@ Next release: 2.0.0, because `AddonErrorSource` gains values (see Breaking).
 - Structured observability: `RuntimeEnv.observe` receives request, Clockify call, rate-limit,
   lifecycle, webhook, migration and uninstall events without tokens, query strings or bodies;
   `jsonLogger()` writes them as JSON lines and `AddonInstance.metrics()` returns counters.
+- Local Clockify host in `create-clockify-addon`: `startLocalHost` runs an add-on in a simulated
+  workspace backed by the testkit emulator with role, plan, currency and time-zone switches, blocks
+  non-loopback network access, drives pages, actions, webhooks and jobs, takes screenshots in
+  headless Chrome and checks that uninstall leaves no data. `runLocalHost` and
+  `create-clockify-addon --host [--offline]` do the same for a spec project and print a JSON report;
+  `--offline` denies outbound network at the OS level on macOS. Add-on Studio now runs on the same
+  engine (`openHostSession`) and gains currency and time-zone switches.
 - `AddonInstance.residualData(identity)` counts the rows that still name an installation. It is
   empty after a clean uninstall.
 - The `clockify-sdk-kit` migration namespace adds `clockify_addon_data`, `clockify_addon_versions`,

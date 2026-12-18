@@ -10,6 +10,7 @@ import {
   generateFromSpec,
   scaffoldClockifyAddon,
   startAddonStudio,
+  runLocalHost,
 } from "../src/index.mjs";
 
 const HELP = `Usage: create-clockify-addon <directory> [options]
@@ -17,6 +18,7 @@ const HELP = `Usage: create-clockify-addon <directory> [options]
        create-clockify-addon [directory] --regenerate | --check | --doctor
        create-clockify-addon [directory] --ready [--json]
        create-clockify-addon [directory] --studio [--port <port>]
+       create-clockify-addon [directory] --host [--offline] [--screenshots <dir>] [--role <role>] [--plan <plan>] [--currency <code>] [--time-zone <zone>]
 
 Options:
   --spec <file>                Generate from a v2 spec. Defaults to the spec directory.
@@ -26,6 +28,9 @@ Options:
   --ready                      Check Marketplace readiness, with the add-on running in the emulator.
   --json                       Print the readiness report as JSON.
   --studio                     Run the add-on in the emulator with page previews, events and checks.
+  --host                       Offline: install the add-on in a simulated workspace, open and screenshot each
+                               page, uninstall it and check that no data remains. Prints a JSON report.
+  --offline                    With --host on macOS, also deny all outbound network access at the OS level.
   --port <port>                Studio port on 127.0.0.1. Default: 4747.
   --runtime <node|worker>       Runtime bootstrap to generate. Default: node.
   --features <all|minimal>     Include lifecycle and webhook routes. Default: all.
@@ -73,6 +78,12 @@ try {
       ready: { type: "boolean" },
       json: { type: "boolean" },
       studio: { type: "boolean" },
+      host: { type: "boolean" },
+      offline: { type: "boolean" },
+      screenshots: { type: "string" },
+      role: { type: "string" },
+      currency: { type: "string" },
+      "time-zone": { type: "string" },
       port: { type: "string" },
       regenerate: { type: "boolean" },
       runtime: { type: "string" },
@@ -106,6 +117,33 @@ try {
     });
     console.log(`Add-on Studio: ${studio.url}\nPress Ctrl+C to stop.`);
     process.once("SIGINT", () => studio.close());
+  } else if (values.host) {
+    const allowed = [
+      "host",
+      "screenshots",
+      "role",
+      "plan",
+      "currency",
+      "time-zone",
+    ];
+    if (
+      positionals.length > 1 ||
+      Object.keys(values).some((key) => !allowed.includes(key))
+    )
+      throw new Error(
+        "Use --host with at most one directory, --offline, --screenshots, --role, --plan, --currency and --time-zone.",
+      );
+    const report = await runLocalHost({
+      directory: positionals[0],
+      screenshots: values.screenshots,
+      offline: values.offline,
+      role: values.role,
+      plan: values.plan,
+      currency: values.currency,
+      timeZone: values["time-zone"],
+    });
+    console.log(JSON.stringify(report, null, 2));
+    if (!report.ok) process.exitCode = 1;
   } else if (values.ready) {
     if (
       positionals.length > 1 ||
