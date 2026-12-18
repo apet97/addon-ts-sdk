@@ -1215,6 +1215,30 @@ describe("spec project ownership", () => {
     readinessTimeoutMs,
   );
 
+  it(
+    "fails readiness on the placeholder key and names the fix",
+    async () => {
+      const key = async (spec: object) => {
+        const { directory } = await fixture();
+        await generateFromSpec({ directory, spec });
+        const report = await checkAddonReadiness({ directory, audit: false });
+        return report.checks.find((check) => check.id === "key");
+      };
+      expect(await key({ ...project, key: "replace-with-your-unique-addon-key" })).toEqual({
+        id: "key",
+        status: "fail",
+        message:
+          "The manifest key is the placeholder replace-with-your-unique-addon-key. Set key in addon.spec.json to the key of the add-on in the Developer Portal, then run npm run regenerate.",
+      });
+      expect(await key(project)).toEqual({
+        id: "key",
+        status: "pass",
+        message: `The manifest key is ${project.key}.`,
+      });
+    },
+    readinessTimeoutMs,
+  );
+
   it("refuses Studio options and projects it cannot run", async () => {
     for (const args of [
       ["--studio", "--json"],

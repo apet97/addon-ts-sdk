@@ -217,6 +217,7 @@ that a tool can read. The checks are:
 - `storage` and `deployment`: the store keeps installations, `.gitignore`
   excludes `.env` and `.dev.vars`, and a D1 project has a real database ID, a
   cron trigger for scheduled jobs and no `ADDON_KEY` in `wrangler.toml`.
+- `key`: the manifest key is not the placeholder `replace-with-your-unique-addon-key`.
 - `listing`: the manifest has a description and an icon.
 - Runtime checks: the add-on runs in the local emulator. It must serve its
   manifest, send HSTS, refuse unsigned requests and requests from another

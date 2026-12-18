@@ -41,6 +41,8 @@ All notable changes to this SDK are recorded here.
   roles, plans and themes, sends webhooks, starts jobs, and shows state, readiness results and
   masked logs. It restarts the add-on after each change, and refuses cross-site requests and
   emulator calls without an add-on token.
+- Readiness has a `key` check. It fails when the manifest key is the placeholder
+  `replace-with-your-unique-addon-key` and tells you to set `key` in `addon.spec.json`.
 
 ### Fixed
 

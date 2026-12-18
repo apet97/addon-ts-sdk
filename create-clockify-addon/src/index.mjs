@@ -1,5 +1,6 @@
 import { lstat, mkdir, open, readdir, rmdir, unlink } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
+import { placeholderKey } from "./ready.mjs";
 import { WRANGLER_COMPATIBILITY_DATE } from "./wrangler-date.mjs";
 
 export { AddonSpecError } from "./schema.mjs";
@@ -339,7 +340,7 @@ function projectReadme(runtime, features, schemaVersion) {
 
 ## Configure Clockify
 
-Choose a unique add-on key when generating this project (\`--key\`). If you kept the default \`replace-with-your-unique-addon-key\`, set the unique key in \`src/addon.ts\` before installation. Open **Test accounts** in the developer portal and sign in to the test workspace as an administrator. Under **Workspace settings → Add-ons**, paste the public HTTPS URL ending in \`/manifest\`, click **Install**, then open the new sidebar component.
+Choose a unique add-on key when generating this project (\`--key\`). If you kept the default \`${placeholderKey}\`, set the unique key in \`src/addon.ts\` before installation. Open **Test accounts** in the developer portal and sign in to the test workspace as an administrator. Under **Workspace settings → Add-ons**, paste the public HTTPS URL ending in \`/manifest\`, click **Install**, then open the new sidebar component.
 
 ## Request flow
 
@@ -447,7 +448,7 @@ export async function scaffoldClockifyAddon(options) {
     runtime,
     features,
     schemaVersion = "1.5",
-    key = "replace-with-your-unique-addon-key",
+    key = placeholderKey,
     name = "Clockify Add-on",
     plan = "BASIC",
   } = options;

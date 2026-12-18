@@ -20,6 +20,7 @@ it(
       plan: "pass",
       storage: "pass",
       deployment: "pass",
+      key: "pass",
       listing: "warn",
       manifest: "pass",
       hsts: "pass",

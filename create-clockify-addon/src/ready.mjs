@@ -12,6 +12,8 @@ const sdkPackage = "@apet97/clockify-addon-sdk";
 const probeTimeoutMs = 120_000;
 const auditTimeoutMs = 60_000;
 const placeholderDatabase = "00000000-0000-0000-0000-000000000000";
+/** The manifest key that a project made without --key has until the developer sets the key from the Developer Portal. */
+export const placeholderKey = "replace-with-your-unique-addon-key";
 const sourceFile = /\.(?:[cm]?[jt]s|html|css)$/;
 const jwt = /eyJ[\w-]{10,}\.[\w-]{10,}\.[\w-]{10,}/g;
 const nodeWarning = /^\(node:\d+\) \w*Warning:|^\(Use `node --trace-/;
@@ -367,10 +369,22 @@ export async function checkAddonReadiness(options = {}) {
     checks.push(result(id, found, passed, failed, status));
   }
   const target = JSON.parse(pkg).clockifyAddon;
+  const compiled = JSON.parse(manifest);
   checks.push(
-    plan(directory, JSON.parse(manifest), parsed),
+    plan(directory, compiled, parsed),
     ...deployment(target, { wrangler, ignore }, schedules),
-    listing(JSON.parse(manifest)),
+    compiled.key === placeholderKey
+      ? {
+          id: "key",
+          status: "fail",
+          message: `The manifest key is the placeholder ${placeholderKey}. Set key in addon.spec.json to the key of the add-on in the Developer Portal, then run npm run regenerate.`,
+        }
+      : {
+          id: "key",
+          status: "pass",
+          message: `The manifest key is ${compiled.key}.`,
+        },
+    listing(compiled),
   );
   if (checks[0].status === "pass")
     checks.push(...(await runtime(directory, target.store, options.signal)));
