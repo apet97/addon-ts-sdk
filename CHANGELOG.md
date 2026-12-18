@@ -6,6 +6,27 @@ All notable changes to this SDK are recorded here.
 
 ### Added
 
+- `@apet97/clockify-addon-sdk/clockify115`: `createClockifyBridgeClient` builds a workspace client
+  from a verified credential. `serviceOrigins` validates signed service URLs against the parent
+  origin. `compileManifestScopeGuard` compiles the manifest and handler policy. `createBridgeGuard`
+  binds it to one workspace and throws before dispatch when the policy refuses a request.
+- `@apet97/clockify-addon-sdk/stores/sql` has SQL statements, the database contract and versioned
+  migrations. `/stores/sqlite`, `/stores/postgres` and `/stores/d1` adapt a Node SQLite database, a
+  PostgreSQL pool or a Cloudflare D1 binding and create the Clockify stores on it.
+- `@apet97/clockify-addon-sdk/jobs` has job state machines, leases, row receipts and recovery. Run
+  `migrateJobs(db)` before you use a low-level job store.
+- `@apet97/clockify-addon-sdk/define`: `defineAddon` defines an add-on with typed handlers. Each
+  handler can call only the operations in its `uses` list. `compile()` gives the manifest and its
+  scopes without a server or a database.
+- `@apet97/clockify-addon-sdk/runtime/node` and `/runtime/worker`: `serve` starts a definition on
+  Node, and `close()` drains the server and its jobs. `worker` gives the `fetch` and `scheduled`
+  handlers of a Worker, which uses the `DB` D1 binding by default.
+- `@apet97/clockify-addon-sdk/ui/component`: `defineComponent` serves a component document.
+  `mountClockifyComponent` mounts it in the browser and calls its actions and views.
+- `create-clockify-addon --spec <file>` generates a project from a v2 add-on spec, which keeps the
+  routes, settings, storage and allowed operations of each handler together. Each declaration gets
+  a handler file in `src/handlers/`. A Node project stores data in `memory`, `sqlite` or
+  `postgres`, and a Worker project in `memory` or `d1`.
 - `@apet97/clockify-addon-sdk/ui/blocks`: `html`, `unsafeHtml()`, `table()`, `list()`, `form()`,
   `parseForm()`, `FormError`, `MAX_TEXT_LENGTH`, `pageScript()` and `pageStyle`. A component body
   accepts `Html`, and a handler can return `Html` as an HTML response. A `FormError` from
