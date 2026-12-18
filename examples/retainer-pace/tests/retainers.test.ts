@@ -37,7 +37,7 @@ for (const store of stores) {
     assert.equal(await used(), 3 * 3600, "A new version replaces the old one.");
     const deleted = entry(id(2), SITE, now - 5 * HOUR, now - 4 * HOUR);
     await it.deliver("TIME_ENTRY_DELETED", deleted);
-    await it.deliver("NEW_TIME_ENTRY", deleted);
+    await it.late("NEW_TIME_ENTRY", deleted);
     assert.equal(
       await used(),
       3 * 3600,
@@ -47,7 +47,7 @@ for (const store of stores) {
       "TIMER_STOPPED",
       entry(id(3), SITE, now - 2 * HOUR, now - HOUR),
     );
-    await it.deliver(
+    await it.late(
       "NEW_TIMER_STARTED",
       entry(id(3), SITE, now - 2 * HOUR, null),
     );
@@ -100,10 +100,10 @@ for (const store of stores) {
       "TIME_ENTRY_UPDATED",
       entry(id(2), SITE, now - DAY, now - DAY + 1.5 * HOUR),
     );
-    await it.deliver(
-      "NEW_TIME_ENTRY",
-      entry(id(5), SITE, now - 3 * HOUR, now - 2 * HOUR),
-    );
+    it.change(entry(id(2), SITE, now - DAY, now - DAY + HOUR), true);
+    const gone = entry(id(5), SITE, now - 3 * HOUR, now - 2 * HOUR);
+    await it.deliver("NEW_TIME_ENTRY", gone);
+    it.change(gone, false);
     await it.deliver(
       "NEW_TIME_ENTRY",
       entry(id(6), SITE, now - 2 * HOUR, now - HOUR),
@@ -112,6 +112,7 @@ for (const store of stores) {
       "TIME_ENTRY_UPDATED",
       entry(id(7), OTHER, now - 3 * DAY, now - 3 * DAY + HOUR),
     );
+    it.change(entry(id(7), SITE, now - 3 * DAY, now - 3 * DAY + HOUR), true);
     await it.db.run(
       sql(
         "UPDATE entries SET observed_at = observed_at - ? WHERE entry_id IN (?, ?, ?)",

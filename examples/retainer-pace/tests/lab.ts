@@ -196,6 +196,48 @@ export async function lab(
     };
   }
 
+  const state = clock.state as unknown as {
+    entries: Readonly<Record<string, unknown>>[];
+  };
+  function apply(payload: ReturnType<typeof entry>, present: boolean) {
+    const at = state.entries.findIndex(({ id }) => id === payload.id);
+    if (at >= 0) state.entries.splice(at, 1);
+    if (present)
+      state.entries.push({
+        ...payload,
+        workspaceId: clock.workspaceId,
+        userId: clock.userId,
+        description: "",
+      });
+  }
+
+  async function send(event: string, payload: ReturnType<typeof entry>) {
+    const { timeInterval, ...rest } = payload;
+    const end = timeInterval.end;
+    const delivery = await clock.sendWebhook(event, {
+      ...rest,
+      description: "",
+      userId: clock.userId,
+      workspaceId: clock.workspaceId,
+      isLocked: false,
+      hourlyRate: null,
+      costRate: null,
+      customFieldValues: [],
+      project: {
+        id: payload.projectId,
+        clientId: payload.projectId === OTHER ? "" : CLIENT,
+      },
+      timeInterval: {
+        ...timeInterval,
+        duration:
+          end === null
+            ? null
+            : `PT${(Date.parse(end) - Date.parse(timeInterval.start)) / 1000}S`,
+      },
+    });
+    assert.equal(delivery.status, 204, event);
+  }
+
   return {
     clock,
     db,
@@ -226,32 +268,18 @@ export async function lab(
       assert.equal(started.body.status, "started");
       await settled(String(started.body.subjectId), state);
     },
+    /**
+     * Change an entry in Clockify and deliver its event. `late` delivers an event without the change, after Clockify
+     * has moved on, and `change` makes a change whose event never arrives. A timer stays in the emulator only while
+     * its webhook is handled, because the emulator's detailed report refuses a running entry.
+     */
     async deliver(event: string, payload: ReturnType<typeof entry>) {
-      const { timeInterval, ...rest } = payload;
-      const end = timeInterval.end;
-      const delivery = await clock.sendWebhook(event, {
-        ...rest,
-        description: "",
-        userId: clock.userId,
-        workspaceId: clock.workspaceId,
-        isLocked: false,
-        hourlyRate: null,
-        costRate: null,
-        customFieldValues: [],
-        project: {
-          id: payload.projectId,
-          clientId: payload.projectId === OTHER ? "" : CLIENT,
-        },
-        timeInterval: {
-          ...timeInterval,
-          duration:
-            end === null
-              ? null
-              : `PT${(Date.parse(end) - Date.parse(timeInterval.start)) / 1000}S`,
-        },
-      });
-      assert.equal(delivery.status, 204, event);
+      apply(payload, event !== "TIME_ENTRY_DELETED");
+      await send(event, payload);
+      if (payload.timeInterval.end === null) apply(payload, false);
     },
+    late: send,
+    change: apply,
     async totals() {
       return summaries(
         db,
