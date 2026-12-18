@@ -413,8 +413,8 @@ In `defineAddon`, a job's `ctx.clockify` waits out a rate-limited read. A read i
 whose effect in the Clockify operation table is `read`, such as `workspaces.get` or the POST
 request `reports.detailed`. After a 429 it waits for the time that `Retry-After` or
 `X-RateLimit-Reset` names, at most 30 seconds, or 1 second when neither header names a time. It
-then checks the fence and sends the read again. After `JOB_RATE_LIMIT_WAITS` (5) waits it returns
-the 429, and the read fails. It never repeats a write. Webhook, action, view and link handlers send
+then checks the fence and sends the read again. After 5 repeats, or the call's own `maxRetries`, it
+returns the 429, and the read fails. The SDK's retry loop spends the same budget. It never repeats a write. Webhook, action, view and link handlers send
 each request once, so a webhook that meets a 429 answers 500 and Clockify delivers it again.
 
 `app.jobs.shutdown()` and `app.shutdown()` start the same drain and stop request dispatch.

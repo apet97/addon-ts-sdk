@@ -372,12 +372,19 @@ for (const store of stores) {
     );
   });
 
-  test(`${store}: a failed read is built again in the next hour`, async () => {
+  // A job read repeats a 5xx within its one budget (5 repeats), so it fails only after 6 answers.
+  test(`${store}: a read that fails through its repeat budget is built again in the next hour`, async () => {
+    let failing = 6;
     await using run = await lab({
       store,
-      transport: firstReport(
-        () => new Response("unavailable", { status: 503 }),
-      ),
+      transport: (clock) => async (input, init) => {
+        const request = new Request(input, init);
+        if (failing > 0 && isReport(request)) {
+          failing--;
+          return new Response("unavailable", { status: 503 });
+        }
+        return clock.fetch(request);
+      },
     });
     assert.equal(
       (await run.save({ ...TOKYO, destination: run.receiver.url })).code,
@@ -394,6 +401,7 @@ for (const store of stores) {
       /Clockify did not answer\. The add-on tries again in one hour\./,
     );
     assert.equal(run.receiver.received.length, 0);
+    assert.equal(failing, 0);
     await nextHour(run);
     assert.deepEqual(await deliveries(run), [
       ["2026-12-06", "ready", "delivered", 1, null],

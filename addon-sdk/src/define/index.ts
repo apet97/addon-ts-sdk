@@ -53,7 +53,6 @@ export {
   type JobOptionsOverride,
   type StartOptions,
 } from "./jobs";
-export { JOB_RATE_LIMIT_WAITS } from "../clockify115/guard";
 export type { Uses, UnverifiedOperation } from "./policy";
 export {
   managedSettings,

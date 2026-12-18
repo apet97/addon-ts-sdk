@@ -17,6 +17,13 @@ Next release: 2.0.0, because `AddonErrorSource` gains values (see Breaking).
   transient status or a lost response; a mutation answered with `429` throws
   `ClockifyAddonHttpError` with status 429 after one send. Migration: read the record back before
   you send the mutation again.
+- `JOB_RATE_LIMIT_WAITS` is removed from `@apet97/clockify-addon-sdk/define`. A job's read now
+  repeats within one budget per call, shared by the bridge guard and the Clockify SDK's retry loop:
+  the call's own `maxRetries`, or 5 when it sets none. Before, the guard's 5 waits came on top of
+  any SDK retries, and a per-call `maxRetries` could multiply them. A job read answered with a 5xx
+  is now repeated too, after the fence check; a failed fence check ends the call. Bound workspace
+  calls no longer pass an explicit `maxRetries: 0`; the client's 0 still applies outside jobs.
+  Migration: replace the constant with 5, or pass `maxRetries` per call to set the budget.
 
 ### Maintainer tools
 

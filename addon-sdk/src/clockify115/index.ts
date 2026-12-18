@@ -162,7 +162,8 @@ function boundWorkspace<Name extends AddonScopeOperationName>(
             return (request?: { workspaceId?: string }, options?: object) => {
               if (request?.workspaceId !== undefined)
                 throw new BridgeGuardError("The Clockify workspace is already bound.");
-              return resource[method](request, { ...options, maxRetries: 0 });
+              // The client's maxRetries of 0 applies; a job's guard may raise this call's one budget.
+              return resource[method](request, { ...options, maxRetries: undefined });
             };
           },
         },

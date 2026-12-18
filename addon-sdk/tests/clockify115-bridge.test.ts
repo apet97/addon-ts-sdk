@@ -625,6 +625,50 @@ describe("signed bridge client", () => {
     expect(request.headers.has("X-Api-Key")).toBe(false);
   });
 
+  it("spends one repeat budget across the SDK and the job guard, checks the fence before each repeat and never repeats a write (AM-4)", async () => {
+    const answer = (statuses: number[]) => {
+      const fetch = vi.fn<typeof globalThis.fetch>(async () => {
+        const status = statuses.shift() ?? 200;
+        return status === 200
+          ? Response.json({ id: workspaceId })
+          : Response.json({ message: "Too many requests" }, { status, headers: { "Retry-After": "0" } });
+      });
+      return fetch;
+    };
+    const bridgeWith = async (fetch: typeof globalThis.fetch, repeatFence: () => Promise<void>) =>
+      createClockifyBridgeClient({
+        ...options({ kind: "installation", record: installation() }),
+        fetch,
+        repeatFence,
+        allowedOperations: ["workspaces.get", "tags.create"],
+      });
+    const sends = async (statuses: number[], call: (bridge: Awaited<ReturnType<typeof bridgeWith>>) => Promise<unknown>) => {
+      const fetch = answer(statuses);
+      const fence = vi.fn(async () => undefined);
+      await call(await bridgeWith(fetch, fence)).catch(() => undefined);
+      return { sends: fetch.mock.calls.length, checks: fence.mock.calls.length };
+    };
+    const read = (bridge: Awaited<ReturnType<typeof bridgeWith>>) => bridge.workspace.workspaces.get();
+    expect(await sends([429], read)).toEqual({ sends: 2, checks: 1 });
+    expect(await sends(Array<number>(9).fill(429), read)).toEqual({ sends: 6, checks: 5 });
+    // A 503 is repeated by the SDK's loop; the guard checks the fence first.
+    expect(await sends([503], read)).toEqual({ sends: 2, checks: 1 });
+    // A per-call maxRetries fixes the budget: the guard cannot restart it.
+    const capped = (bridge: Awaited<ReturnType<typeof bridgeWith>>) =>
+      bridge.client.workspaces.get({ workspaceId }, { maxRetries: 1 });
+    expect(await sends(Array<number>(9).fill(429), capped)).toEqual({ sends: 2, checks: 1 });
+    const write = (bridge: Awaited<ReturnType<typeof bridgeWith>>) =>
+      bridge.workspace.tags.create({ body: { name: "x" } } as never);
+    expect(await sends([429], write)).toEqual({ sends: 1, checks: 0 });
+    // A failed check ends the call.
+    const fetch = answer(Array<number>(9).fill(429));
+    const bridge = await bridgeWith(fetch, async () => {
+      throw new Error("lost lease");
+    });
+    await expect(read(bridge)).rejects.toThrow("lost lease");
+    expect(fetch).toHaveBeenCalledOnce();
+  });
+
   it("verifies both token sources and rejects plain claims and incorrect identity", async () => {
     const record = installation();
     for (const invalid of [

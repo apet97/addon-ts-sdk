@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 import { sql } from "@apet97/clockify-addon-sdk/stores/sql";
-import { JOB_RATE_LIMIT_WAITS } from "@apet97/clockify-addon-sdk/define";
 import {
   FIXTURE_ENTRY_ID,
   lab,
@@ -11,6 +10,9 @@ import {
   stores,
   workspace,
 } from "../src/harness.js";
+
+/** A job read without its own maxRetries may repeat five times after a 429 (one budget per call). */
+const JOB_READ_REPEATS = 5;
 
 const RETRY_AFTER_S = 1;
 const DEFAULT_WAIT_MS = 1_000;
@@ -52,12 +54,12 @@ for (const store of stores) {
       );
     });
 
-    test(`the backfill stops after ${JOB_RATE_LIMIT_WAITS} waits for one read`, async () => {
+    test(`the backfill stops after ${JOB_READ_REPEATS} waits for one read`, async () => {
       await using run = await lab({ store, emulator: workspace() });
       run.clock.inject({
         kind: "clockify-429",
         retryAfter: 0,
-        remaining: JOB_RATE_LIMIT_WAITS + 1,
+        remaining: JOB_READ_REPEATS + 1,
         operation: "users.list",
       });
       const started = await run.startBackfill();
@@ -65,7 +67,7 @@ for (const store of stores) {
       assert.equal(
         run.clock.requests.filter(({ action }) => action === "users.list")
           .length,
-        JOB_RATE_LIMIT_WAITS + 1,
+        JOB_READ_REPEATS + 1,
       );
       assert.deepEqual(
         (await receipts(run.db, run.clock, started.subjectId)).map(

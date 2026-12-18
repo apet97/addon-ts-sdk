@@ -26,9 +26,6 @@ import {
 import { MAX_ROWS, PAGE_SIZE } from "../lib/rows.js";
 
 const MAX_SENDS_PER_ROW = 3;
-const RATE_LIMIT_WAITS = 5;
-const DEFAULT_RATE_LIMIT_WAIT_MS = 1_000;
-const MAX_RATE_LIMIT_WAIT_MS = 30_000;
 const MAX_PAGES = Math.ceil((MAX_ROWS * MAX_SENDS_PER_ROW) / PAGE_SIZE);
 const SETTLE_TICK_MS = 250;
 const MAX_SETTLE_TICKS = 1_200;
@@ -47,27 +44,13 @@ type Ctx = Context["jobs.import"];
 
 async function create(ctx: Ctx, { entry }: WriteRow) {
   const { tagIds, ...body } = entry;
-  for (let waits = 0; ; waits++) {
-    const outcome = await runWrite(() =>
-      ctx.clockify.timeEntries.createForUser({
-        ...body,
-        ...(tagIds && { tagIds: [...tagIds] }),
-      }),
-    );
-    if (
-      outcome.status !== "refused" ||
-      outcome.reason.kind !== "rate-limited" ||
-      waits === RATE_LIMIT_WAITS
-    )
-      return outcome;
-    await delay(
-      Math.min(
-        outcome.reason.retryAfterMs ?? DEFAULT_RATE_LIMIT_WAIT_MS,
-        MAX_RATE_LIMIT_WAIT_MS,
-      ),
-    );
-    await ctx.fence();
-  }
+  // AM-4: a create is sent once. A 429 leaves it possibly committed, so the row is read back, never resent here.
+  return runWrite(() =>
+    ctx.clockify.timeEntries.createForUser({
+      ...body,
+      ...(tagIds && { tagIds: [...tagIds] }),
+    }),
+  );
 }
 
 async function attempt(

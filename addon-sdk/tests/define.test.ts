@@ -23,7 +23,6 @@ import {
   hostedSettings,
   httpResponse,
   job,
-  JOB_RATE_LIMIT_WAITS,
   json,
   link,
   LINK_HEADER,
@@ -60,6 +59,9 @@ import {
   signTestToken,
 } from "../src/testing";
 import { callAction, callView, defineComponent } from "../src/ui/component";
+
+/** A job read without its own maxRetries may repeat five times after a 429 (one budget per call). */
+const JOB_READ_REPEATS = 5;
 
 const base = { key: "entry-audit", name: "Entry audit", baseUrl: "https://audit.example" };
 const parentOrigin = "https://app.clockify.me";
@@ -3087,9 +3089,9 @@ describe("durable jobs", () => {
       completion: { status: "succeeded", result: true },
       reads: [429, 200],
     });
-    expect(await run("exhausted", JOB_RATE_LIMIT_WAITS + 1)).toMatchObject({
+    expect(await run("exhausted", JOB_READ_REPEATS + 1)).toMatchObject({
       completion: { status: "failed" },
-      reads: Array<number>(JOB_RATE_LIMIT_WAITS + 1).fill(429),
+      reads: Array<number>(JOB_READ_REPEATS + 1).fill(429),
     });
     dropLease = true;
     expect(await run("fenced", 1)).toMatchObject({
