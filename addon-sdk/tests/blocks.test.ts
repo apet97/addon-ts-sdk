@@ -28,8 +28,11 @@ import {
   pageScript,
   pageStyle,
   parseForm,
+  secret,
   table,
   unsafeHtml,
+  type SecretChange,
+  type SecretField,
 } from "../src/ui/blocks";
 import { defineComponent, renderComponentDocument } from "../src/ui/component";
 
@@ -82,6 +85,16 @@ const hours = {
 };
 
 type Listener = (event: object) => unknown;
+const signing = secret({
+  id: "signing",
+  name: "Signing secret",
+  set: true,
+  description: "The receiver checks it.",
+});
+const saved = 'whsec_<"saved">&1';
+const setState =
+  "Status: set. The page does not show the saved secret. Leave the field empty to keep it.";
+
 const voidTags = new Set(["INPUT", "META", "LINK"]);
 const decode = (value: string) =>
   value
@@ -377,6 +390,10 @@ async function installed() {
       check: action({
         handler: (ctx) => ({ message: `Checked ${parseForm([fields[0]], ctx.body).note}.` }),
       }),
+      rotate: action({
+        parseBody: (input: unknown) => parseForm([signing], input),
+        handler: (ctx) => ({ message: `Secret: ${ctx.body.signing.kind}.` }),
+      }),
       crash: action({
         handler: () => {
           throw new Error("Unexpected failure.");
@@ -628,6 +645,69 @@ describe("UI blocks", () => {
     );
   });
 
+  it("never shows a saved secret and parses keep, replace and clear", () => {
+    const render = (field: SecretField, values?: object, errors?: object) =>
+      form({
+        id: "configure",
+        action: "/actions/configure",
+        fields: [field],
+        submit: "Save",
+        values: values as never,
+        errors: errors as never,
+      }).value;
+    for (const markup of [
+      render(signing, { signing: saved }),
+      render({ ...signing, value: saved } as SecretField),
+    ])
+      expect(markup).not.toContain("whsec_");
+    expect(render(signing)).toBe(
+      '<form id="configure" action="/actions/configure" method="post" novalidate data-addon-form>' +
+        '<div data-field="signing" data-secret><label for="configure-signing">Signing secret</label>' +
+        `<p id="configure-signing-state" data-state>${setState}</p>` +
+        '<p id="configure-signing-hint">The receiver checks it.</p>' +
+        '<p id="configure-signing-error" data-error></p>' +
+        '<input id="configure-signing" name="signing" type="password" autocomplete="new-password"' +
+        ' aria-invalid="false" aria-describedby="configure-signing-state configure-signing-hint">' +
+        '<div data-clear><input id="configure-signing-clear" name="signing:clear" type="checkbox"' +
+        ' value="true" aria-invalid="false">' +
+        '<label for="configure-signing-clear">Clear the saved secret</label></div></div>' +
+        '<button type="submit">Save</button><output aria-live="polite"></output></form>',
+    );
+    const unset = render(
+      { ...signing, set: false },
+      {},
+      { signing: "Use at least 32 characters." },
+    );
+    expect(unset).toContain('<p id="configure-signing-state" data-state>Status: not set.</p>');
+    expect(unset).toContain(
+      ' aria-invalid="true" aria-describedby="configure-signing-state configure-signing-hint' +
+        ' configure-signing-error"><div data-clear hidden><input',
+    );
+    const change = (input: object) => parseForm([signing], input).signing;
+    expect(change({})).toEqual({ kind: "keep" });
+    expect(change({ signing: [" "], "signing:clear": "yes" })).toEqual({ kind: "keep" });
+    expect(change({ signing: [saved] })).toEqual({ kind: "replace", secret: saved });
+    expect(change({ signing: "", "signing:clear": ["true"] })).toEqual({ kind: "clear" });
+    expect(change({ "signing:clear": true })).toEqual({ kind: "clear" });
+    expectTypeOf(parseForm([signing], {})).toEqualTypeOf<{ signing: SecretChange }>();
+    for (const [input, message] of [
+      [
+        { signing: [saved], "signing:clear": ["true"] },
+        "Enter a new secret or clear the saved one, not both.",
+      ],
+      [{ signing: saved.repeat(MAX_TEXT_LENGTH) }, "Enter at most 100,000 characters."],
+      [{ signing: [saved, saved] }, "Enter a value."],
+    ] as const)
+      try {
+        parseForm([signing], input);
+        throw new Error("Expected a form error.");
+      } catch (error) {
+        expect(error).toBeInstanceOf(FormError);
+        expect((error as FormError).errors).toEqual({ signing: message });
+        expect((error as FormError).message).not.toContain("whsec_");
+      }
+  });
+
   it("parses form submissions into typed values and reports each invalid field", () => {
     const valid = parseForm(fields, {
       note: ["Fine"],
@@ -871,6 +951,88 @@ describe("UI block requests", () => {
     await vi.waitFor(() =>
       expect(plain.page.getElementById("app")!.textContent).toContain("Plain <b>text</b>"),
     );
+  });
+
+  it("sends a new secret once, then empties its field and shows the saved state", async () => {
+    const markup = form({
+      id: "configure",
+      action: "/actions/configure",
+      fields: [{ ...signing, set: false }],
+      submit: "Save",
+    }).value;
+    const replies: Response[] = [];
+    const { page, sent, field } = browse(
+      `<html><body>${markup}</body></html>`,
+      base + "/components/settings?auth_token=viewer",
+      async () => replies.shift()!,
+    );
+    const form_ = page.root.querySelector("form")!;
+    const state = field("configure-signing-state");
+    const box = page.root.querySelector("[data-clear]")!;
+    const reply = (status: number, body: object) =>
+      replies.push(
+        new Response(JSON.stringify(body), {
+          status,
+          headers: { "content-type": "application/json" },
+        }),
+      );
+    reply(400, { errors: { signing: "Use at least 32 characters." } });
+    field("configure-signing").value = "short";
+    await form_.dispatch("submit");
+    expect(JSON.parse(String(sent[0]![1].body))).toEqual({ signing: ["short"] });
+    expect([field("configure-signing").value, state.textContent, box.hidden]).toEqual([
+      "short",
+      "Status: not set.",
+      true,
+    ]);
+    reply(200, { message: "Saved." });
+    field("configure-signing").value = saved;
+    await form_.dispatch("submit");
+    expect(JSON.parse(String(sent[1]![1].body))).toEqual({ signing: [saved] });
+    expect([field("configure-signing").value, state.textContent, box.hidden]).toEqual([
+      "",
+      setState,
+      false,
+    ]);
+    reply(200, { message: "Saved." });
+    await form_.dispatch("submit");
+    expect(JSON.parse(String(sent[2]![1].body))).toEqual({ signing: [""] });
+    expect(state.textContent).toBe(setState);
+    reply(200, { message: "Saved." });
+    field("configure-signing-clear").checked = true;
+    await form_.dispatch("submit");
+    expect(JSON.parse(String(sent[3]![1].body))).toEqual({
+      signing: [""],
+      "signing:clear": ["true"],
+    });
+    expect([field("configure-signing-clear").checked, state.textContent, box.hidden]).toEqual([
+      false,
+      "Status: not set.",
+      true,
+    ]);
+  });
+
+  it("keeps a submitted secret out of the responses and the logs", async () => {
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    onTestFinished(() => logged.mockRestore());
+    const { emulator } = await installed();
+    const page = await (await emulator.sendComponent("/components/review")).text();
+    const both = await emulator.sendFromComponent("/actions/rotate", {
+      method: "POST",
+      body: { signing: [saved], "signing:clear": ["true"] },
+    });
+    const replaced = await emulator.sendFromComponent("/actions/rotate", {
+      method: "POST",
+      body: { signing: [saved] },
+    });
+    const replies = [await both.text(), await replaced.text()];
+    expect([both.status, replaced.status]).toEqual([400, 200]);
+    expect(replies.map((body) => JSON.parse(body))).toEqual([
+      { errors: { signing: "Enter a new secret or clear the saved one, not both." } },
+      { message: "Secret: replace." },
+    ]);
+    for (const text of [page, ...replies, JSON.stringify(logged.mock.calls)])
+      expect(text).not.toContain("whsec_");
   });
 
   it("serves html results as HTML and rejected bodies as JSON field errors", async () => {

@@ -2,10 +2,19 @@ import { escapeClockifyHtmlText as escape } from "../clockify/clockify-security"
 import { isHtml, unsafeHtml, type Html } from "../define/responses";
 import { assertNever } from "../shared/assert-never";
 import { isCanonicalRequestPath } from "../shared/path";
-import type { FormField, FormValues } from "./forms";
+import type { FormField, FormValues, SecretField } from "./forms";
 
 export { unsafeHtml, type Html } from "../define/responses";
-export { FormError, MAX_TEXT_LENGTH, parseForm, type FormField, type FormValues } from "./forms";
+export {
+  FormError,
+  MAX_TEXT_LENGTH,
+  parseForm,
+  secret,
+  type FormField,
+  type FormValues,
+  type SecretChange,
+  type SecretField,
+} from "./forms";
 
 /** Tables and lists show this many rows on each page when pageSize is not set. */
 export const DEFAULT_PAGE_SIZE = 25;
@@ -137,25 +146,31 @@ export function list<Item>(options: ListOptions<Item>): Html {
 }
 
 const token = /^[A-Za-z][\w-]*$/;
+const secretStates = {
+  set: "Status: set. The page does not show the saved secret. Leave the field empty to keep it.",
+  unset: "Status: not set.",
+};
 
 export interface FormOptions<F extends FormField> {
   /** Unique on the page. The IDs of the field elements start with it. */
   readonly id: string;
   /** The same-origin path of the action or link page that gets the submission. */
   readonly action: string;
-  /** Fields from the settings constructors: text, number, checkbox, link, dropdown, dropdownMultiple. */
+  /** Fields from text, number, checkbox, link, dropdown, dropdownMultiple and secret. */
   readonly fields: readonly F[];
   /** The text of the submit button. */
   readonly submit: string;
-  /** Values to show in place of the field defaults. */
-  readonly values?: Partial<FormValues<F>>;
+  /** Values to show in place of the field defaults. A secret field takes no value. */
+  readonly values?: Partial<FormValues<Exclude<F, SecretField>>>;
   /** A message to show next to each invalid field, keyed by field ID. */
   readonly errors?: Readonly<Partial<Record<F["id"], string>>>;
 }
 
 function control(form: string, field: FormField, value: unknown, error: string | undefined) {
   const id = `${form}-${field.id}`;
-  const label = escape(field.name + (field.required ? " (required)" : ""));
+  const label = escape(
+    field.name + (field.type !== "SECRET" && field.required ? " (required)" : ""),
+  );
   const hint =
     field.description === undefined ? "" : `<p id="${id}-hint">${escape(field.description)}</p>`;
   const notes = `${hint}<p id="${id}-error" data-error>${error === undefined ? "" : "Error: " + escape(error)}</p>`;
@@ -229,6 +244,28 @@ function control(form: string, field: FormField, value: unknown, error: string |
         `<legend>${label}</legend>${notes}${options.join("")}</fieldset>`
       );
     }
+    case "SECRET":
+      return (
+        `<div data-field="${field.id}" data-secret><label for="${id}">${label}</label>` +
+        `<p id="${id}-state" data-state>${secretStates[field.set ? "set" : "unset"]}</p>${notes}<input` +
+        attributes({
+          id,
+          name: field.id,
+          type: "password",
+          autocomplete: "new-password",
+          "aria-invalid": invalid,
+          "aria-describedby": [`${id}-state`, described].filter(Boolean).join(" "),
+        }) +
+        `><div${attributes({ "data-clear": true, hidden: !field.set })}><input` +
+        attributes({
+          id: `${id}-clear`,
+          name: `${field.id}:clear`,
+          type: "checkbox",
+          value: "true",
+          "aria-invalid": invalid,
+        }) +
+        `><label for="${id}-clear">Clear the saved secret</label></div></div>`
+      );
     default:
       return assertNever(field);
   }
@@ -251,7 +288,14 @@ export function form<const F extends FormField>(options: FormOptions<F>): Html {
   return unsafeHtml(
     `<form${attributes({ id, action, method: "post", novalidate: true, "data-addon-form": true })}>` +
       fields
-        .map((field) => control(id, field, values[field.id] ?? field.value, errors[field.id]))
+        .map((field) =>
+          control(
+            id,
+            field,
+            field.type === "SECRET" ? undefined : (values[field.id] ?? field.value),
+            errors[field.id],
+          ),
+        )
         .join("") +
       `<button type="submit">${escape(submit)}</button><output aria-live="polite"></output></form>`,
   );
@@ -265,10 +309,12 @@ export type PageActions = Readonly<
 /**
  * The browser module for component, settings and link pages. Serve it as a module asset.
  * It sends forms with the page credential, shows field errors and results in live regions,
- * pages tables and lists, copies read-only values, loads link page content and adds the page actions.
+ * empties secret fields after a save, pages tables and lists, copies read-only values,
+ * loads link page content and adds the page actions.
  */
 export function pageScript(actions: PageActions = {}): string {
   return `const pages = ${JSON.stringify(actions)};
+const secrets = ${JSON.stringify(secretStates)};
 const refusals = {
   "shutting-down": "The add-on is stopping. Try again in one minute.",
   "already-running": "This job is already running.",
@@ -341,7 +387,10 @@ async function post(path, body, status) {
   try {
     const reply = await request(path, JSON.stringify(body));
     const text = await reply.text();
-    if (reply.ok) return show(status, ...result(text));
+    if (reply.ok) {
+      show(status, ...result(text));
+      return true;
+    }
     const json = /^application\\/json/i.test(reply.headers.get("content-type") ?? "");
     const errors = reply.status === 400 && json ? JSON.parse(text).errors : undefined;
     show(status, "failed", errors ? "Correct the marked fields and try again." : failure(reply.status));
@@ -379,7 +428,19 @@ function enhance(scope) {
       const data = new FormData(form);
       for (const field of form.querySelectorAll("[readonly]")) data.delete(field.name);
       for (const [name, value] of data) (body[name] ??= []).push(value);
-      mark(form, (await post(form.getAttribute("action"), body, status)) ?? {});
+      const outcome = await post(form.getAttribute("action"), body, status);
+      mark(form, outcome === true ? {} : (outcome ?? {}));
+      if (outcome === true)
+        for (const field of form.querySelectorAll("[data-secret]")) {
+          const [input, clear] = field.querySelectorAll("input");
+          const state = clear.checked ? "unset" : input.value.trim() ? "set" : "";
+          if (state) {
+            field.querySelector("[data-state]").textContent = secrets[state];
+            field.querySelector("[data-clear]").hidden = state === "unset";
+          }
+          input.value = "";
+          clear.checked = false;
+        }
       form.removeAttribute("aria-busy");
     });
   }

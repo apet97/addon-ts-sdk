@@ -289,18 +289,24 @@ response and throw on a failed HTTP status.
   are no rows. `pageSize` is `DEFAULT_PAGE_SIZE` (25) to `MAX_PAGE_SIZE` (100), and they accept at
   most `MAX_ROWS` (1,000) rows. A table has a caption, `scope` on its header cells and a scroll
   region that the keyboard can reach.
-- `form()` shows fields from `text`, `number`, `checkbox`, `link`, `dropdown` and
-  `dropdownMultiple`. Labels are bound to inputs. Hints and errors use `aria-describedby`, and
+- `form()` shows fields from `text`, `number`, `checkbox`, `link`, `dropdown`,
+  `dropdownMultiple` and `secret`. Labels are bound to inputs. Hints and errors use `aria-describedby`, and
   each error starts with "Error:". Each form has an `aria-live` output for the result.
   `{ ...text({ id: "rows", name: "Rows", value: "" }), multiline: true }` shows a text area. Only
   forms use `multiline`.
+- `secret({ id, name, set })` is a form field for a saved secret, such as a signing key. The form
+  shows "set" or "not set" and a password input with `autocomplete="new-password"` that is always
+  empty. `values` cannot fill it. `parseForm()` returns `{ kind: "keep" }` for an empty field,
+  `{ kind: "replace", secret }` for a new secret and `{ kind: "clear" }` when the separate "Clear
+  the saved secret" box (`<id>:clear`) is selected. A new secret together with the clear box is an
+  error. No error message contains the secret.
 - `parseForm(fields, input)` returns typed values or throws `FormError` with one message for each
   field. It changes each `\r\n` to `\n` and keeps all other characters. A text value has at most
   `MAX_TEXT_LENGTH` (100,000) characters. A `FormError` from `parseBody` or from the handler of
   an action, a view or a link page submit becomes `400 { errors }`.
 - Serve `pageScript(actions)` as a module and `pageStyle` as a style. The script sends forms as
   JSON with the page credential, shows field errors and results, moves focus to the first invalid
-  field, pages tables and lists, and copies read-only values. On a link page it reads the
+  field, empties secret fields after a save, pages tables and lists, and copies read-only values. On a link page it reads the
   credential from the fragment and loads the content.
 
 ```typescript

@@ -103,6 +103,8 @@ Clockify iframe and on [signed link pages](../how-an-addon-works.md#routes-and-c
   error starts with "Error:", so color is not the only signal. Results go to an `aria-live` output.
 - `parseForm()` checks a submission against the same fields and throws `FormError`. The action or
   link route then answers `400 { errors }`, and the page shows each message next to its field.
+- `secret()` is a field for a saved secret. The page shows whether a secret is set and never shows
+  its value. An empty submission keeps the secret, and a separate box clears it.
 
 Serve `pageScript()` as a module asset and `pageStyle` as a style asset. The script submits forms
 with the page credential through the action or link route, so the same-origin and credential checks

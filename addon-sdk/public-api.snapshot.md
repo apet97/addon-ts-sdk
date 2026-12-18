@@ -10966,9 +10966,9 @@ export {};
 
 ```ts
 import { type Html } from "../define/responses.js";
-import type { FormField, FormValues } from "./forms.js";
+import type { FormField, FormValues, SecretField } from "./forms.js";
 export { unsafeHtml, type Html } from "../define/responses.js";
-export { FormError, MAX_TEXT_LENGTH, parseForm, type FormField, type FormValues } from "./forms.js";
+export { FormError, MAX_TEXT_LENGTH, parseForm, secret, type FormField, type FormValues, type SecretChange, type SecretField, } from "./forms.js";
 /** Tables and lists show this many rows on each page when pageSize is not set. */
 export declare const DEFAULT_PAGE_SIZE = 25;
 /** The largest page size of a table or list. */
@@ -11017,12 +11017,12 @@ export interface FormOptions<F extends FormField> {
     readonly id: string;
     /** The same-origin path of the action or link page that gets the submission. */
     readonly action: string;
-    /** Fields from the settings constructors: text, number, checkbox, link, dropdown, dropdownMultiple. */
+    /** Fields from text, number, checkbox, link, dropdown, dropdownMultiple and secret. */
     readonly fields: readonly F[];
     /** The text of the submit button. */
     readonly submit: string;
-    /** Values to show in place of the field defaults. */
-    readonly values?: Partial<FormValues<F>>;
+    /** Values to show in place of the field defaults. A secret field takes no value. */
+    readonly values?: Partial<FormValues<Exclude<F, SecretField>>>;
     /** A message to show next to each invalid field, keyed by field ID. */
     readonly errors?: Readonly<Partial<Record<F["id"], string>>>;
 }
@@ -11033,7 +11033,8 @@ export type PageActions = Readonly<Record<string, readonly (readonly [label: str
 /**
  * The browser module for component, settings and link pages. Serve it as a module asset.
  * It sends forms with the page credential, shows field errors and results in live regions,
- * pages tables and lists, copies read-only values, loads link page content and adds the page actions.
+ * empties secret fields after a save, pages tables and lists, copies read-only values,
+ * loads link page content and adds the page actions.
  */
 export declare function pageScript(actions?: PageActions): string;
 /** The stylesheet for pages that use the blocks. Serve it as a style asset. */
@@ -11076,18 +11077,50 @@ export {};
 
 ```ts
 import type { ClockifyDropdownSetting, ClockifyTypedSetting } from "../clockify/clockify-settings.js";
+import type { ClockifySetting } from "../clockify/generated/v1_6.js";
 import { type HandlerResult, type Result } from "../define/responses.js";
 import type { ValueFor } from "../define/settings.js";
 /** The maximum number of characters in a text value, after each \r\n becomes \n. */
 export declare const MAX_TEXT_LENGTH = 100000;
-/** A settings field that a form can show. Make it with text, number, checkbox, link, dropdown or dropdownMultiple. */
-export type FormField = (ClockifyTypedSetting<"TXT", string> & {
+/** A form field for a saved secret, such as a signing key. Make it with secret. */
+export interface SecretField {
+    readonly type: "SECRET";
+    readonly id: string;
+    readonly name: string;
+    readonly description?: string;
+    /** Whether a secret is saved. The form shows this state and never the secret. */
+    readonly set: boolean;
+}
+/** What a secret field asks for. keep: the field was empty. clear: the clear box was selected. */
+export type SecretChange = {
+    readonly kind: "keep";
+} | {
+    readonly kind: "replace";
+    readonly secret: string;
+} | {
+    readonly kind: "clear";
+};
+/**
+ * A form field for a saved secret. The form shows whether a secret is set, an empty password input and a box
+ * that clears the secret. An empty submission keeps the saved secret.
+ */
+export declare function secret<const Id extends string>(options: Omit<SecretField, "type"> & {
+    readonly id: Id;
+}): SecretField & {
+    readonly id: Id;
+};
+/**
+ * A field that a form can show. Make it with text, number, checkbox, link, dropdown, dropdownMultiple or secret.
+ */
+export type FormField = SecretField | (ClockifyTypedSetting<"TXT", string> & {
     /** Show a text area that keeps line breaks. Only forms use this option. Clockify settings do not. */
     readonly multiline?: boolean;
 }) | ClockifyTypedSetting<"LINK", string> | ClockifyTypedSetting<"NUMBER", number> | ClockifyTypedSetting<"CHECKBOX", boolean> | ClockifyDropdownSetting<"DROPDOWN_SINGLE", string> | ClockifyDropdownSetting<"DROPDOWN_MULTIPLE", string[]>;
-/** The checked values of a form submission, keyed by field ID. */
+/** The checked values of a form submission, keyed by field ID. A secret field gives a SecretChange. */
 export type FormValues<F extends FormField> = {
-    -readonly [P in F as P["id"]]: ValueFor<P["type"]>;
+    -readonly [P in F as P["id"]]: P extends {
+        readonly type: infer T extends ClockifySetting["type"];
+    } ? ValueFor<T> : SecretChange;
 };
 /** Throw from parseBody to reject fields. The action or link route answers HTTP 400 with { errors }. */
 export declare class FormError extends Error {
@@ -11098,6 +11131,7 @@ export declare class FormError extends Error {
 /**
  * Check a form submission against its fields and return the typed values.
  * Each field accepts a value or a one-item array. Read-only fields keep their declared value.
+ * A secret field reads its new secret from its ID and the clear box from `<ID>:clear`.
  * Throws FormError with one message for each invalid field.
  */
 export declare function parseForm<const F extends FormField>(fields: readonly F[], input: unknown): FormValues<F>;

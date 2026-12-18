@@ -11,6 +11,11 @@ All notable changes to this SDK are recorded here.
   accepts `Html`, and a handler can return `Html` as an HTML response. A `FormError` from
   `parseBody` or from an action, view or link submit handler becomes `400 { errors }`. A `text` field with
   `multiline: true` shows a text area in `form()`.
+- `secret()` is a form field for a saved secret, such as a signing key. `form()` shows "set" or
+  "not set" and an empty password input, and never the saved value. `parseForm()` returns
+  `{ kind: "keep" }` for an empty field, `{ kind: "replace", secret }` for a new secret and
+  `{ kind: "clear" }` when its separate clear box is selected. After a save, `pageScript()` empties
+  the field and shows the new state.
 - Generated pages serve `pageScript()` and `pageStyle` as `/assets/actions.js` and
   `/assets/page.css`. Run `--regenerate` to update `src/generated/pages.ts`.
 - Spec projects get the `build-clockify-addon` skill for Claude Code in `.claude/skills` and for
