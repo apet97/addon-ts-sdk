@@ -62,18 +62,18 @@ export function acknowledgeField(choices: readonly Alert[]) {
   });
 }
 
-const hours = (seconds: number) => `${(seconds / 3600).toFixed(1)} h`;
-const money = (minor: number, currency: string | null) =>
-  currency
-    ? new Intl.NumberFormat("en", { style: "currency", currency }).format(
-        minorToMajor(minorUnits(minor)),
-      )
-    : minorToMajor(minorUnits(minor)).toFixed(2);
 const amountOf = (
   unit: "time" | "money",
   value: number,
   currency: string | null,
-) => (unit === "time" ? hours(value) : money(value, currency));
+) =>
+  unit === "time"
+    ? `${(value / 3600).toFixed(1)} h`
+    : currency
+      ? new Intl.NumberFormat("en", { style: "currency", currency }).format(
+          minorToMajor(minorUnits(value)),
+        )
+      : minorToMajor(minorUnits(value)).toFixed(2);
 const at = (instant: number) =>
   new Date(instant).toISOString().slice(0, 16) + " UTC";
 

@@ -30,16 +30,6 @@ export function destinationProblem(address: string): string | undefined {
   return checked.ok ? undefined : checked.reason;
 }
 
-/** The signature header value for a body sent at `timestamp` seconds. */
-export function signature(secret: string, timestamp: number, body: string) {
-  const mac = hmac(
-    sha256,
-    new TextEncoder().encode(secret),
-    new TextEncoder().encode(`${timestamp}.${body}`),
-  );
-  return `t=${timestamp},v1=${bytesToHex(mac)}`;
-}
-
 /**
  * Post one signed alert as JSON, with time in seconds and money in minor units of `currency`. A 2xx answer delivers
  * it. A refused connection or a 3xx or 4xx answer refuses it. A 5xx answer or a lost connection may have delivered
@@ -66,6 +56,12 @@ export async function send(
     crossing: alert.crossing,
     raisedAt: new Date(alert.raisedAt).toISOString(),
   });
+  const timestamp = Math.floor(Date.now() / 1000);
+  const mac = hmac(
+    sha256,
+    new TextEncoder().encode(secret),
+    new TextEncoder().encode(`${timestamp}.${body}`),
+  );
   let answer: Response;
   try {
     answer = await post(destination, {
@@ -74,11 +70,7 @@ export async function send(
       headers: {
         "content-type": "application/json",
         [ID_HEADER]: alert.id,
-        [SIGNATURE_HEADER]: signature(
-          secret,
-          Math.floor(Date.now() / 1000),
-          body,
-        ),
+        [SIGNATURE_HEADER]: `t=${timestamp},v1=${bytesToHex(mac)}`,
       },
       body,
     });

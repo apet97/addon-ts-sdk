@@ -112,7 +112,7 @@ export interface Period {
   readonly start: number;
 }
 
-/** One observation of a time entry. A deleted entry keeps its last fields, so a late delivery cannot bring it back. */
+/** One observation of a time entry: what Clockify returned for it, or its deletion. */
 export interface Observed {
   readonly id: string;
   readonly state: "finished" | "running" | "deleted";

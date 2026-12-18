@@ -5,7 +5,6 @@ import {
   sqlText,
   type SqlDatabase,
   type SqlRow,
-  type SqlValue,
 } from "@apet97/clockify-addon-sdk/stores/sql";
 import { minorToMajor, minorUnits } from "@apet97/clockify115-sdk/domain";
 import type { Column } from "@apet97/clockify-addon-sdk/ui/blocks";
@@ -17,7 +16,6 @@ import {
   type Pace,
   type Period,
   type Retainer,
-  type Rounding,
   type Window,
 } from "./periods.js";
 
@@ -70,7 +68,7 @@ export type Summary = { readonly retainer: Saved } & (
     }
 );
 
-/** One observation of a time entry. A deleted entry keeps its last start, so a late delivery cannot bring it back. */
+/** One observation of a time entry: what Clockify returned for it, or its deletion. */
 export interface Observed {
   readonly state: "finished" | "running" | "deleted";
   readonly projectId: string | null;
@@ -169,44 +167,6 @@ export async function retainers(
   });
 }
 
-async function used(
-  db: SqlDatabase,
-  workspaceId: string,
-  target: Target,
-  window: Window,
-  rounding: Rounding,
-  now: number,
-) {
-  const scope = inScope(workspaceId, target);
-  const params: SqlValue[] = [
-    workspaceId,
-    window.start,
-    window.end,
-    ...scope.params,
-  ];
-  const rows = await db.run(
-    sql(
-      `SELECT state, started_at, seconds FROM entries WHERE workspace_id = ? AND state <> 'deleted' AND started_at >= ? AND started_at < ? AND ${scope.clause}`,
-      params,
-    ),
-  );
-  return rows.reduce(
-    (sum, row) =>
-      sum +
-      counted(
-        {
-          state:
-            sqlText(row.state, "state") === "running" ? "running" : "finished",
-          startedAt: sqlInt(row.started_at, "started_at"),
-          seconds: sqlInt(row.seconds, "seconds"),
-        },
-        rounding,
-        now,
-      ),
-    0,
-  );
-}
-
 /** Each retainer's use, budget and pace at `now`. */
 export async function summaries(
   db: SqlDatabase,
@@ -219,8 +179,32 @@ export async function summaries(
     list.map(async (retainer): Promise<Summary> => {
       const where = standing(retainer, calendar, now);
       if (where.kind === "upcoming") return { retainer, kind: "upcoming" };
-      const count = (window: Window) =>
-        used(db, workspaceId, retainer.target, window, calendar.rounding, now);
+      const scope = inScope(workspaceId, retainer.target);
+      const count = async (window: Window) =>
+        (
+          await db.run(
+            sql(
+              `SELECT state, started_at, seconds FROM entries WHERE workspace_id = ? AND state <> 'deleted' AND started_at >= ? AND started_at < ? AND ${scope.clause}`,
+              [workspaceId, window.start, window.end, ...scope.params],
+            ),
+          )
+        ).reduce(
+          (sum, row) =>
+            sum +
+            counted(
+              {
+                state:
+                  sqlText(row.state, "state") === "running"
+                    ? "running"
+                    : "finished",
+                startedAt: sqlInt(row.started_at, "started_at"),
+                seconds: sqlInt(row.seconds, "seconds"),
+              },
+              calendar.rounding,
+              now,
+            ),
+          0,
+        );
       const usedNow = await count(where.current);
       const carried = where.previous
         ? Math.max(0, retainer.budgetSeconds - (await count(where.previous)))
@@ -262,8 +246,6 @@ export function amountText(retainer: Saved): string {
   return `${money({ ...amount, minor: reported.minor })} of ${money(amount)}`;
 }
 
-const nameOf = ({ retainer }: Summary) =>
-  `${retainer.target.name} (${retainer.target.kind})`;
 const active =
   (show: (summary: Extract<Summary, { kind: "active" }>) => string) =>
   (summary: Summary) => (summary.kind === "active" ? show(summary) : "");
@@ -271,7 +253,11 @@ const active =
 /** Table columns for the current period of each retainer. `detailed` adds the period, carry, amount and reconciliation. */
 export function summaryColumns(detailed: boolean): Column<Summary>[] {
   const columns: Column<Summary>[] = [
-    { label: "Retainer", value: nameOf, rowHeader: true },
+    {
+      label: "Retainer",
+      value: ({ retainer: { target } }) => `${target.name} (${target.kind})`,
+      rowHeader: true,
+    },
     {
       label: "Used",
       value: (summary) =>
