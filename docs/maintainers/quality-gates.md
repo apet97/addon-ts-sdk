@@ -250,3 +250,4 @@ The local service keeps an AES-GCM key and SQLite database together in a private
 Keep them outside the repository and web root. Protect backups of both files as credentials.
 The key encrypts installation and webhook tokens at rest. Anyone able to read both files
 can decrypt them. A missing key must be restored before an existing store can reopen.
+The service checks that all existing installations decrypt before accepting writes.

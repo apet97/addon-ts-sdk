@@ -1,7 +1,14 @@
-import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import {
+  createHmac,
+  randomBytes,
+  randomUUID,
+  timingSafeEqual,
+} from "node:crypto";
 import {
   existsSync,
   lstatSync,
+  linkSync,
+  rmSync,
   mkdirSync,
   readFileSync,
   writeFileSync,
@@ -11,7 +18,10 @@ import {
   createClockifyAesGcmTokenCodec,
   wrapClockifyInstallationStoreWithEncryption,
 } from "@apet97/clockify-addon-sdk";
-import { createSqliteClockifyStores } from "@apet97/clockify-addon-sdk/stores/sqlite";
+import {
+  createSqliteClockifyStores,
+  sql,
+} from "@apet97/clockify-addon-sdk/stores/sqlite";
 
 // Keep both the keyed comparison and its reference digest in this process only.
 function watchCredential(initial: string) {
@@ -31,7 +41,18 @@ export async function openVault(directory: string) {
   if (!existsSync(keyPath)) {
     if (existsSync(db))
       throw new Error("Installation key missing. Restore it before serving.");
-    writeFileSync(keyPath, randomBytes(32), { flag: "wx", mode: 0o600 });
+    // Publish only a complete key, without overwriting a concurrent server's key.
+    const temp = keyPath + "." + randomUUID();
+    try {
+      writeFileSync(temp, randomBytes(32), {
+        flag: "wx",
+        mode: 0o600,
+        flush: true,
+      });
+      linkSync(temp, keyPath);
+    } finally {
+      rmSync(temp, { force: true });
+    }
   }
   const info = lstatSync(keyPath);
   if (!info.isFile() || info.size !== 32 || (info.mode & 0o077) !== 0)
@@ -45,12 +66,38 @@ export async function openVault(directory: string) {
   );
   const codec = createClockifyAesGcmTokenCodec(key);
   const {
+    db: database,
     installations: storage,
     settings,
     close,
   } = await createSqliteClockifyStores(db);
+  const installations = wrapClockifyInstallationStoreWithEncryption(
+    storage,
+    codec,
+  );
+  // The SDK deliberately maps unreadable records to null. Refuse to serve or
+  // replace any credentials until existing installations can be decrypted.
+  try {
+    for (const row of await database.run(
+      sql("SELECT workspace_id, addon_id FROM clockify_installations"),
+    )) {
+      if (
+        !(await installations.load(
+          String(row.workspace_id),
+          String(row.addon_id),
+        ))
+      ) {
+        throw new Error(
+          "Cannot decrypt installation. Restore the original key and database.",
+        );
+      }
+    }
+  } catch (error) {
+    close();
+    throw error;
+  }
   return {
-    installations: wrapClockifyInstallationStoreWithEncryption(storage, codec),
+    installations,
     getStatus: storage.getStatus.bind(storage),
     setStatus: storage.setStatus.bind(storage),
     settings,
