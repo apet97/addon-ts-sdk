@@ -49,23 +49,28 @@ For day-to-day SDK hacking, use **`npm run verify:fast`** from the repo root. It
 generated drift, the local Clockify replay tests, build, and `verify:dist` without pack, package
 consumer, audit, or live-schema checks.
 
-1. **`npm run verify:deps`** — `npm ls --workspaces --depth=0`. Confirms the workspace dependency
+The full `npm run ci:verify` sequence runs in this order.
+
+1. **`npm run proofs:check`** — checks that the proof list in `package.json` has at least one
+   entry and that each entry names an npm script and explains its purpose. It also runs the
+   tests for this check. Use `npm run proofs` to list the commands.
+2. **`npm run verify:deps`** — `npm ls --workspaces --depth=0`. Confirms the workspace dependency
    tree resolves before the heavier package checks run.
-2. **`npm run type-check`** — `tsc -p tsconfig.typecheck.json` compiles `src`, the generator and
+3. **`npm run type-check`** — `tsc -p tsconfig.typecheck.json` compiles `src`, the generator and
    `snippets`. `tsc -p tsconfig.tests.json` compiles every file under `tests` as ESM, as Vitest
    runs it, including the type probes under `tests/types/*.probe.ts`. `tests/typecheck-gate.test.ts`
    checks the compiler's file list. A weakened handler, job, UI or bridge type must fail its
    negative probes.
-3. **`npm run verify:generated`** — verifies schema provenance, generates fresh output in a temporary
+4. **`npm run verify:generated`** — verifies schema provenance, generates fresh output in a temporary
    directory, compares it with committed `src/clockify/generated/**`, and removes the temporary files
    before exit.
-4. **`npm run verify:marketplace-docs`** — verifies the captured Marketplace files against their provenance.
-5. **`npm run verify:docs`** — checks active authored Markdown links and anchors, required builder
+5. **`npm run verify:marketplace-docs`** — verifies the captured Marketplace files against their provenance.
+6. **`npm run verify:docs`** — checks active authored Markdown links and anchors, required builder
    navigation, the `@AGENTS.md` pointer in `CLAUDE.md` to the canonical instructions, and configured stale claims. Captured
    upstream snapshots, generated evidence, historical plans, archives, and ignored local execution
    notes remain outside the active-doc set.
-6. **`npm run build`** — emits the ESM and CJS outputs with type declarations.
-7. **`npm run test:coverage`** — the full SDK Vitest suite with V8 coverage for SDK source,
+7. **`npm run build`** — emits the ESM and CJS outputs with type declarations.
+8. **`npm run test:coverage`** — the full SDK Vitest suite with V8 coverage for SDK source,
    excluding generated files, declarations and `src/testing/`. The aggregate floors are
    97% statements, 92% branches, 98% functions, and 98% lines. The Vitest project `built`,
    `addon-sdk/tests/*.built.test.ts`, runs generated projects against the built SDK, so
@@ -73,38 +78,38 @@ consumer, audit, or live-schema checks.
    `npm run test:minimum` builds before it runs the `node` and `built` projects.
    - **`npm run test:replay`** — focused local Clockify replay coverage for component auth-token,
      installed lifecycle, stored-token webhook verification, and negative token/workspace cases.
-8. **`npm run lint`** — checks SDK, repository scripts, creator, and Workers source using ESLint.
+9. **`npm run lint`** — checks SDK, repository scripts, creator, and Workers source using ESLint.
    The `repo/no-after-use-effect` rule rejects references to the unsupported `afterUseEffect` API.
    TypeScript files also run `@typescript-eslint/switch-exhaustiveness-check` and
    `@typescript-eslint/no-unnecessary-condition` as errors using `addon-sdk/tsconfig.eslint.json`.
-9. **`npm run format:check`** — checks formatting in `addon-sdk/`, `scripts/`,
-   `create-clockify-addon/`, and `workers-compat/`. Vendored
-   Marketplace docs, manifest schemas, generated Clockify models, build output, coverage, and
-   tarballs are ignored.
-10. **`npm run verify:public-api`** — compares the built ESM declarations for all 19
+10. **`npm run format:check`** — checks formatting in `addon-sdk/`, `scripts/`,
+    `create-clockify-addon/`, and `workers-compat/`. Vendored
+    Marketplace docs, manifest schemas, generated Clockify models, build output, coverage, and
+    tarballs are ignored.
+11. **`npm run verify:public-api`** — compares the built ESM declarations for all 19
     [JavaScript entry points](../../addon-sdk/docs/api-reference.md#entry-points) against
     `addon-sdk/public-api.snapshot.md`. The snapshot follows relative re-exports and imported
     base interfaces, including inherited runtime options. Intentional public API changes must run
     `npm run build` and then
     `npm run verify:public-api -w @apet97/clockify-addon-sdk -- --update` from the repository root and
     include the snapshot diff.
-11. **`npm run verify:dist`** — imports the **built** ESM and CJS and boots the README quick-start; a
+12. **`npm run verify:dist`** — imports the **built** ESM and CJS and boots the README quick-start; a
     green `build` alone does not prove the package imports.
-12. **`npm run pack:dry-run`** — lists the package contents for inspection. The expected SDK contents include its built output, docs, vendored
+13. **`npm run pack:dry-run`** — lists the package contents for inspection. The expected SDK contents include its built output, docs, vendored
     schemas, third-party notices, license, and README, while the creator tarball contains its bin, typed source export,
     add-on spec schema, license, and README.
-13. **`npm run verify:package-lint`** — packs both artifacts with `--ignore-scripts`, then runs
+14. **`npm run verify:package-lint`** — packs both artifacts with `--ignore-scripts`, then runs
     `publint --strict` and Are The Types Wrong against each tarball. The dual-format SDK uses the
     Node16 profile; the ESM-only creator uses the `esm-only` profile. Node10 findings are not release
     blockers because both packages require Node 22.13.0 or newer.
-14. **`npm run verify:package-consumer`** — packs the already-built package with `--ignore-scripts`,
+15. **`npm run verify:package-consumer`** — packs the already-built package with `--ignore-scripts`,
     installs that tarball into temporary runtime ESM/CJS and TypeScript ESM/CJS consumers, imports
     every JavaScript entry point, checks `generated.v1_5`, signs and verifies JWTs through
     `jose@6` dynamic imports, and boots a `/manifest` server. Standalone consumers check the stores,
     jobs, and component UI with `skipLibCheck: false` and no optional peers installed. When the
     client is available locally, a separate consumer links it, compiles both module formats, and
     exercises the bridge, definition, and Node and Worker runtimes.
-15. **`npm run verify:scaffolds`** — packs both packages, installs the creator tarball into a
+16. **`npm run verify:scaffolds`** — packs both packages, installs the creator tarball into a
     temporary runner, and generates Node minimal, Node all-features, Worker minimal, and
     Worker all-features projects through that installed export. It installs and type-checks each
     project. It executes their runtime through Node processes and real `workerd` Worker sessions,
@@ -124,12 +129,12 @@ consumer, audit, or live-schema checks.
     succeeds. In the SQLite project it also replaces the generated job start with a plain reply
     and requires the generated test to fail.
 
-16. **`npm run verify:examples`** — runs `npm run verify` in each example workspace. Each
+17. **`npm run verify:examples`** — runs `npm run verify` in each example workspace. Each
     example type-checks, checks that its spec, handlers and generated files agree
     (`spec:check`, except `examples/e2e`, which has no spec), lints, checks formatting and runs its
     tests.
 
-17. **`npm run verify:quick-start`** — packs the SDK and the creator, and packs the built
+18. **`npm run verify:quick-start`** — packs the SDK and the creator, and packs the built
     `wrapper` and `testkit` of the sibling `../clockify-ts-sdk` from disposable copies. The
     checkout must be at `CLOCKIFY_TS_SDK_REF`, and both workflows must pin the same commit. A
     local registry serves each tarball as the latest version of its package, beside the versions
@@ -151,8 +156,8 @@ consumer, audit, or live-schema checks.
     line of an earlier npm version: under 1.0.0 a breaking change needs a new minor version. The
     `curl $PUBLIC_BASE_URL/manifest` step needs a public HTTPS URL, so the gate leaves it out.
 
-18. **`npm run audit:prod`** — `npm audit --omit=dev --json`, the production dependency audit.
-19. **`npm run audit:all`** — `npm audit --json`, the full dependency audit. Both audits should
+19. **`npm run audit:prod`** — `npm audit --omit=dev --json`, the production dependency audit.
+20. **`npm run audit:all`** — `npm audit --json`, the full dependency audit. Both audits should
     report 0 vulnerabilities.
 
 ### Independent checks
