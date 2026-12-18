@@ -25,16 +25,20 @@ import {
 const LAST_HOUR = 23;
 const LIMIT = LIST_LIMIT.toLocaleString("en");
 
-/** An active project read by its ID, or undefined when Clockify has no such project. */
+/**
+ * A project read by its ID, archived or not, as an ID in the list is. Undefined when Clockify
+ * has no such project: it answers 400 "doesn't belong to Workspace", which the SDK classifies
+ * as not_found.
+ */
 async function projectById(
   clockify: Context["actions.save"]["clockify"],
   projectId: string,
 ): Promise<Project | undefined> {
   try {
-    const { id, name, archived } = await clockify.projects.get({ projectId });
-    return id && name && archived !== true ? { id, name } : undefined;
+    const { id, name } = await clockify.projects.get({ projectId });
+    return id && name ? { id, name } : undefined;
   } catch (error) {
-    if (classifyClockifyError(error)?.statusCode === 404) return undefined;
+    if (classifyClockifyError(error)?.code === "not_found") return undefined;
     throw error;
   }
 }
@@ -61,12 +65,10 @@ async function resolve(
       continue;
     }
     // Past the read limit, an ID can still be read directly.
-    const direct =
-      !complete && looksLikeClockifyId(line)
-        ? await projectById(clockify, line)
-        : undefined;
-    if (direct) {
-      found.set(direct.id, direct);
+    if (!complete && looksLikeClockifyId(line)) {
+      const direct = await projectById(clockify, line);
+      if (direct) found.set(direct.id, direct);
+      else problems.push(`${line} is not the ID of a project.`);
       continue;
     }
     const match = matchByName(projects, line);

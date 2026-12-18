@@ -135,6 +135,7 @@ for (const store of stores) {
         message: "The settings are saved. Each report includes 1 projects.",
       },
     });
+    const UNKNOWN = "ffffffffffffffffffffffff";
     // An ID past the 10,000th project is read directly. Each request takes 25 ms here, as a
     // real read does, so the list and the direct read stay inside the add-on rate limit.
     await using slow = await lab({
@@ -142,6 +143,18 @@ for (const store of stores) {
       projects: many(10_001),
       transport: (clock) => async (input, init) => {
         await clock.advance(25);
+        // The emulator models an absent record only for the installation token; this is
+        // Clockify's documented answer to an unknown ID (docs/api-behavior.md in the SDK).
+        if (
+          String(input instanceof Request ? input.url : input).endsWith(
+            `/projects/${UNKNOWN}`,
+          )
+        ) {
+          return Response.json(
+            { code: 501, message: "Record doesn't belong to Workspace" },
+            { status: 400 },
+          );
+        }
         return clock.fetch(input, init);
       },
     });
@@ -156,6 +169,21 @@ for (const store of stores) {
         message: "The settings are saved. Each report includes 1 projects.",
       },
     });
+    // Clockify answers 400 "doesn't belong to Workspace" for an unknown ID.
+    assert.deepEqual(
+      (
+        await slow.save({
+          ...TOKYO,
+          destination: "",
+          projects: UNKNOWN,
+        })
+      ).body,
+      {
+        errors: {
+          projects: `${UNKNOWN} is not the ID of a project.`,
+        },
+      },
+    );
     await using archived = await lab({
       store,
       projects: [
