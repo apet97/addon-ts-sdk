@@ -35,9 +35,6 @@ interface Paged {
 /** A problem with a read that the add-on finds itself. A later read can succeed. */
 export class ReadProblem extends Error {}
 
-/** A list longer than the add-on reads. Trying again gives the same answer. */
-export class ListTooLong extends ReadProblem {}
-
 /** Why Clockify refused a report: the plan of the workspace, the permissions of the add-on, or a reason it did not give. */
 export type Refusal = "plan" | "permission" | "unknown";
 
@@ -48,8 +45,6 @@ export type ReadFailure =
       readonly kind: "failed";
       readonly problem: string;
       readonly retryAfterMs?: number;
-      /** Set when trying again cannot help. */
-      readonly final?: true;
     };
 
 const PROBLEMS: Readonly<
@@ -66,11 +61,7 @@ export async function readFailure(
   error: unknown,
 ): Promise<ReadFailure | undefined> {
   if (error instanceof ReadProblem)
-    return {
-      kind: "failed",
-      problem: error.message,
-      ...(error instanceof ListTooLong && { final: true as const }),
-    };
+    return { kind: "failed", problem: error.message };
   let failure: ClockifyFailure;
   try {
     failure = await classifyClockifyFailure(error);
@@ -95,18 +86,15 @@ export async function readFailure(
   }
 }
 
-/**
- * Each item of a Clockify list. The add-on reads at most 50 pages of 200 items. A longer list fails
- * with {@link ListTooLong}, unless `partial` accepts the first 10,000 items, as display names may.
- */
+/** The most items of one list that the add-on reads. */
+export const LIST_LIMIT = PAGE_SIZE * LIST_PAGES;
+
+/** The items of a Clockify list. The add-on reads at most 50 pages of 200 items; `complete` is false when the list has more. */
 export async function listed<T>(
   list: (request: Paged) => PromiseLike<readonly T[]>,
-  {
-    noun = "items",
-    partial = false,
-  }: { noun?: string; partial?: boolean } = {},
-): Promise<T[]> {
+): Promise<{ items: T[]; complete: boolean }> {
   const items: T[] = [];
+  let complete = true;
   for await (const page of iterPages(
     list,
     {},
@@ -117,15 +105,12 @@ export async function listed<T>(
         throw new ReadProblem(PROBLEMS.incomplete);
       },
       onTruncated: () => {
-        if (!partial)
-          throw new ListTooLong(
-            `The workspace has more than ${(PAGE_SIZE * LIST_PAGES).toLocaleString("en")} ${noun}, more than the add-on reads.`,
-          );
+        complete = false;
       },
     },
   ))
     items.push(...page.items);
-  return items;
+  return { items, complete };
 }
 
 /** The names of the projects and users of the workspace, by ID. */
@@ -141,7 +126,7 @@ async function namesOf(
 ): Promise<ReadonlyMap<string, string>> {
   try {
     return new Map(
-      (await listed(list, { partial: true })).flatMap(({ id, name }) =>
+      (await listed(list)).items.flatMap(({ id, name }) =>
         id && name ? [[id, name] as const] : [],
       ),
     );
@@ -151,7 +136,7 @@ async function namesOf(
   }
 }
 
-/** Read the names of projects and users. When Clockify refuses a list, or past the first 10,000 of one, the report shows IDs in place of names. */
+/** Read the names of projects and users. When Clockify refuses a list, or for items past the first 10,000 of one, the report shows IDs in place of names. */
 export async function readNames(clockify: Clockify): Promise<Names> {
   return {
     projects: await namesOf((request) => clockify.projects.list(request)),

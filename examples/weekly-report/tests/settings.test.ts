@@ -91,13 +91,14 @@ for (const store of stores) {
     assert.match(await run.page("/settings"), /Save the settings to start\./);
   });
 
-  test(`${store}: refuses to resolve projects past the 10,000 it reads, without asking to try again`, async () => {
-    const many = Array.from({ length: 10_001 }, (_, index) => ({
-      ...TWIN,
-      id: (0xb0000 + index).toString(16).padStart(24, "0"),
-      name: `Project ${index}`,
-    }));
-    await using run = await lab({ store, projects: many });
+  test(`${store}: past the 10,000 projects it reads, names an unsearched project and still saves the others`, async () => {
+    const many = (count: number) =>
+      Array.from({ length: count }, (_, index) => ({
+        ...TWIN,
+        id: (0xb0000 + index).toString(16).padStart(24, "0"),
+        name: `Project ${index}`,
+      }));
+    await using run = await lab({ store, projects: many(10_001) });
     assert.deepEqual(
       await run.save({ ...TOKYO, destination: "", projects: "Project 10000" }),
       {
@@ -105,11 +106,19 @@ for (const store of stores) {
         body: {
           errors: {
             projects:
-              "The workspace has more than 10,000 projects, more than the add-on reads.",
+              "Project 10000 is not among the first 10,000 projects that the add-on reads.",
           },
         },
       },
     );
+    // One read of 10,000 projects uses 51 of the 50 requests per second an add-on may send.
+    await run.clock.advance(1_000);
+    const saved = await run.save({
+      ...TOKYO,
+      destination: "",
+      projects: "Project 0",
+    });
+    assert.equal(saved.code, 200, JSON.stringify(saved.body));
   });
 
   test(`${store}: saves the settings, keeps the secret and reports only the chosen projects`, async () => {

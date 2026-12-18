@@ -3,7 +3,7 @@ import { startOfDayIn } from "@apet97/clockify115-sdk/dates";
 import { matchByName } from "@apet97/clockify115-sdk/resolve";
 import type { Context } from "../generated/context.js";
 import type { ActionHandler } from "../generated/handlers.js";
-import { listed, readFailure } from "../lib/clockify.js";
+import { LIST_LIMIT, listed, readFailure } from "../lib/clockify.js";
 import { destinationProblem } from "../lib/delivery.js";
 import {
   dayNamed,
@@ -25,11 +25,10 @@ async function resolve(
   lines: readonly string[],
   known: readonly Project[],
 ): Promise<Project[] | string> {
-  const projects = (
-    await listed((request) => clockify.projects.list(request), {
-      noun: "projects",
-    })
-  ).flatMap(({ id, name, archived }) =>
+  const { items, complete } = await listed((request) =>
+    clockify.projects.list(request),
+  );
+  const projects = items.flatMap(({ id, name, archived }) =>
     id && name ? [{ id, name, archived: archived === true }] : [],
   );
   const found = new Map<string, Project>();
@@ -52,7 +51,9 @@ async function resolve(
         break;
       case "none":
         problems.push(
-          `${line} is not the name of an active project or the ID of a project.`,
+          complete
+            ? `${line} is not the name of an active project or the ID of a project.`
+            : `${line} is not among the first ${LIST_LIMIT.toLocaleString("en")} projects that the add-on reads.`,
         );
         break;
       case "many":
@@ -107,11 +108,9 @@ const handler: ActionHandler<"actions.save"> = async (ctx) => {
       projects =
         failure.kind === "refused"
           ? "Clockify did not let the add-on read the projects."
-          : failure.final
-            ? failure.problem
-            : failure.retryAfterMs === undefined
-              ? `${failure.problem} Try again.`
-              : `${failure.problem} Try again in ${Math.ceil(failure.retryAfterMs / 1_000)} s.`;
+          : failure.retryAfterMs === undefined
+            ? `${failure.problem} Try again.`
+            : `${failure.problem} Try again in ${Math.ceil(failure.retryAfterMs / 1_000)} s.`;
     }
   if (typeof projects === "string") throw new FormError({ projects });
   await saveSettings(db, installation, {
