@@ -24,6 +24,8 @@ const run = (command, args) =>
 const git = (...args) =>
   execFileSync("git", args, { cwd: client, encoding: "utf8" }).trim();
 
+const environmentFile = /GITHUB_ENV|github\s*(?:\.\s*env\b|\[\s*'env'\s*\])/i;
+
 function usesPinnedSdk(workflow, head) {
   if (workflow?.env?.CLOCKIFY_TS_SDK_REF !== head) return false;
   let references = 1;
@@ -41,7 +43,7 @@ function usesPinnedSdk(workflow, head) {
         typeof step.uses === "string" &&
         step.uses.toLowerCase().startsWith("actions/checkout@");
       if (!sdk && !checkout) {
-        if (/GITHUB_ENV|github\.env\b/i.test(step.run)) environmentWrite = true;
+        if (environmentFile.test(step.run)) environmentWrite = true;
         continue;
       }
       if (typeof path !== "string") return false;

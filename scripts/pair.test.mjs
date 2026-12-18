@@ -130,13 +130,16 @@ test("pair verification binds both builds to clean sources, CI and the actual pa
     repository +
     "\n          ref: main\n";
   for (const [label, body] of [
-    ...["$GITHUB_ENV", "${{ github.env }}"].map((file) => [
-      "environment write through " + file,
-      valid.replace(
-        step,
-        `      - run: echo "CLOCKIFY_TS""_SDK_REF=main" >> "${file}"\n` + step,
-      ),
-    ]),
+    ...["$GITHUB_ENV", "${{ github.env }}", "${{ github[ 'env' ] }}"].map(
+      (file) => [
+        "environment write through " + file,
+        valid.replace(
+          step,
+          `      - run: echo "CLOCKIFY_TS""_SDK_REF=main" >> "${file}"\n` +
+            step,
+        ),
+      ],
+    ),
     [
       "mixed-case checkout at same path",
       valid +
