@@ -46,6 +46,7 @@ export interface AddonOptions {
 export declare function redactAddonRequest(request: AddonRequest): AddonRequest;
 export declare function reportAddonError(reporter: AddonErrorReporter | undefined, error: unknown, context: AddonErrorContext): void;
 export declare abstract class Addon<M> {
+    #private;
     static readonly PATH_MANIFEST = "/manifest";
     static readonly HTTP_GET = "GET";
     static readonly HTTP_POST = "POST";
@@ -63,10 +64,8 @@ export declare abstract class Addon<M> {
         path: string;
         method: string;
     }>;
-    private identify?;
     use(middleware: AddonMiddleware): void;
     handle(request: AddonRequest): Promise<AddonResponse>;
-    private route;
 }
 ```
 

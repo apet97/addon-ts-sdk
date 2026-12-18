@@ -102,6 +102,9 @@ All notable changes to this SDK are recorded here.
   only `status`, `headers` and `body`, one of them not valid, fails with a `TypeError` that names
   the field and answers HTTP 500. Before, `{ status: 503, headers: { "retry-after": 30 } }` from a
   webhook was sent as JSON with HTTP 200, so the delivery counted as handled.
+- A subclass of `Addon` or `ClockifyAddon` can declare `route` and `identify`, as with 1.4.0. The
+  router keeps its request-ID routing in ECMAScript private members, so `handle()` never calls a
+  `route` or `identify` member of the subclass.
 
 ## 1.4.0 - 2026-11-30
 

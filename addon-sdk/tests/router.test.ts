@@ -29,6 +29,29 @@ describe("Router", () => {
     expect(response.body).toEqual(mockManifest);
   });
 
+  it("routes GET /manifest without the route and identify methods of a subclass", async () => {
+    const calls: string[] = [];
+    class Subclass extends ClockifyAddon {
+      async identify() {
+        calls.push("identify");
+        return { status: 418 };
+      }
+      async route() {
+        calls.push("route");
+        return { status: 418 };
+      }
+    }
+    const response = await new Subclass(mockManifest).handle({
+      method: "GET",
+      path: "/manifest",
+      headers: {},
+    });
+
+    expect(response.status).toBe(200);
+    expect(response.body).toEqual(mockManifest);
+    expect(calls).toEqual([]);
+  });
+
   it("should trim trailing slash from request path during routing", async () => {
     const addon = new ClockifyAddon(mockManifest);
     const response = await addon.handle({

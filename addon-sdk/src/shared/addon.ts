@@ -205,21 +205,23 @@ export abstract class Addon<M> {
     return list;
   }
 
-  private identify?: AddonMiddleware;
+  #identify?: AddonMiddleware;
 
   use(middleware: AddonMiddleware): void {
     const issue = requestIdIssuer(middleware);
     if (issue) {
       Object.assign(this, { [requestId]: issue });
-      this.identify = middleware;
+      this.#identify = middleware;
     } else this.middlewares.push(middleware);
   }
 
   async handle(request: AddonRequest): Promise<AddonResponse> {
-    return this.identify ? this.identify(request, (req) => this.route(req)) : this.route(request);
+    return this.#identify
+      ? this.#identify(request, (req) => this.#route(req))
+      : this.#route(request);
   }
 
-  private async route(request: AddonRequest): Promise<AddonResponse> {
+  async #route(request: AddonRequest): Promise<AddonResponse> {
     let headRequest = false;
     try {
       const method = request.method.toUpperCase();
