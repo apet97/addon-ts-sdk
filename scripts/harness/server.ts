@@ -8,7 +8,7 @@ import { sha256 } from "./receipt.ts";
 import type { Vault } from "./vault.ts";
 
 export type Observed =
-  | { kind: "manifest"; hash: string }
+  | { kind: "manifest"; hash: string; method: "GET" | "HEAD" }
   | {
       kind: Lifecycle | "component" | "webhook";
       addonId: string;
@@ -30,19 +30,17 @@ export async function listen(
   const locations = new Set<string>(original.components.map((c) => c.type));
   const manifests = { original, revision: manifest("revision") };
   addon.use(async (request, next) => {
-    if (request.method === "GET" && request.path === "/manifest") {
-      const body = manifests[selection.revision];
-      onEvent({ kind: "manifest", hash: sha256(JSON.stringify(body)) });
-      return {
-        status: 200,
-        headers: {
-          "content-type": "application/json",
-          "cache-control": "no-store",
-        },
-        body,
-      };
-    }
-    return next(request);
+    // Let the SDK select the route once, including trailing slashes and HEAD.
+    const response = await next(request);
+    if (response.body !== original) return response;
+    const body = manifests[selection.revision];
+    const method = request.method.toUpperCase() === "HEAD" ? "HEAD" : "GET";
+    onEvent({ kind: "manifest", hash: sha256(JSON.stringify(body)), method });
+    return {
+      ...response,
+      headers: { ...response.headers, "cache-control": "no-store" },
+      body,
+    };
   });
   registerLifecycle(addon, vault, policy, (kind, addonId) =>
     onEvent({ kind, addonId, build: selection.build }),
@@ -67,6 +65,7 @@ export async function listen(
     throw new Error("Expected a loopback listener");
   return {
     port: addr.port,
+    routes: addon.getRegisteredRequests(),
     selection,
     close: () =>
       new Promise<void>((resolve, reject) =>

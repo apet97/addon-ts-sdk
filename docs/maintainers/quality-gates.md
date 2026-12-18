@@ -275,6 +275,6 @@ A blocked observation records the configured workspace hash and leaves the signe
 workspace match unknown. Observed label changes need a corresponding revision
 fetch. A credential change needs an installation event during the observation.
 
-The local adapter binds 127.0.0.1. The manifest has no-store caching and the active
+The local adapter binds 127.0.0.1. GET and HEAD on either manifest path use no-store caching. The active
 revision is selected locally. The HTTP test checks signature and event rejection,
 deletion, the checkbox and the hashes of the responses actually served.

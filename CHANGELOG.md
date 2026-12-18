@@ -15,7 +15,7 @@ Next release: 2.0.0, because `AddonErrorSource` gains values (see Breaking).
 
 ### Added
 
-- Serve both development manifests through a loopback HTTP listener. Log only verified events and manifest hashes.
+- Serve the selected development manifest consistently for GET and HEAD, including trailing slashes. Log only verified events and manifest hashes.
 
 - Check observed label and credential changes against manifest fetches and installation events. Reject ambiguous receipts.
 
