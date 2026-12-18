@@ -77,10 +77,12 @@ export async function openVault(directory: string) {
   );
   // The SDK deliberately maps unreadable records to null. Refuse to serve or
   // replace any credentials until existing installations can be decrypted.
+  let stored = false;
   try {
     for (const row of await database.run(
       sql("SELECT workspace_id, addon_id FROM clockify_installations"),
     )) {
+      stored = true;
       if (
         !(await installations.load(
           String(row.workspace_id),
@@ -97,6 +99,7 @@ export async function openVault(directory: string) {
     throw error;
   }
   return {
+    stored,
     installations,
     getStatus: storage.getStatus.bind(storage),
     setStatus: storage.setStatus.bind(storage),

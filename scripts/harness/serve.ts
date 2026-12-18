@@ -7,13 +7,13 @@ import {
   CLOCKIFY_PLATFORM_PUBLIC_KEY_SHA256,
   createClockifySignatureParser,
 } from "@apet97/clockify-addon-sdk";
+import { observation } from "./observation.ts";
 import { manifest } from "./manifest.ts";
 import { openVault } from "./vault.ts";
 import { listen, type Observed } from "./server.ts";
 import {
   type Receipt,
   type Blocker,
-  blockerFor,
   original,
   receiptPath,
   receiptStatus,
@@ -71,8 +71,8 @@ async function main(expectedWorkspaceId: string) {
     lifecycle: Receipt["lifecycle"] = [],
     components: Receipt["components"] = [],
     webhooks: Receipt["webhooks"] = [];
+  const capture = observation(vault);
   let startedAt = Date.now(),
-    id = "",
     initialLabelVisibleAt = 0,
     start = 0,
     reload = 0;
@@ -93,8 +93,8 @@ async function main(expectedWorkspaceId: string) {
       );
       return;
     }
-    if (event.kind === "INSTALLED") id = event.addonId;
-    if (!id || event.addonId !== id) return;
+    capture.record(event);
+    if (event.addonId !== capture.id) return;
     if (event.kind === "component") components.push({ at, build: event.build });
     else if (event.kind === "webhook") webhooks.push({ at });
     else lifecycle.push({ at, type: event.kind });
@@ -122,7 +122,10 @@ async function main(expectedWorkspaceId: string) {
     return headHash;
   }
   const read = async () => {
-    const record = await vault.installations.load(expectedWorkspaceId, id);
+    const record = await vault.installations.load(
+      expectedWorkspaceId,
+      capture.id,
+    );
     if (!record) throw new Error("Missing installation");
     return record.authToken;
   };
@@ -135,14 +138,15 @@ async function main(expectedWorkspaceId: string) {
     for await (const command of commands) {
       try {
         if (command === "quit") break;
-        if (command === "arm" && !id) {
+        if (command === "arm" && !capture.id && capture.complete) {
           fetches.length = 0;
           startedAt = Date.now();
         } else if (command === "A" || command === "B")
           selection.build = command;
         else if (
           command === "observe" &&
-          id &&
+          capture.complete &&
+          capture.id &&
           components.length &&
           !changed &&
           fetches.length
@@ -155,7 +159,7 @@ async function main(expectedWorkspaceId: string) {
             throw new Error("Unconfirmed revision");
         } else if (command === "reloaded" && changed) reload = Date.now();
         else if (command === "restore") {
-          selection.revision = "original";
+          await selectRevision("original");
           changed = undefined;
         } else if (
           (command === "updated" || command === "unchanged") &&
@@ -168,6 +172,7 @@ async function main(expectedWorkspaceId: string) {
           const end = Date.now();
           const restoredAt = await selectRevision("original");
           const restoredHash = await served();
+          if (!capture.complete) throw new Error("Interrupted observation");
           save({
             ...pin,
             workspaceMatch: true,
@@ -205,13 +210,11 @@ async function main(expectedWorkspaceId: string) {
           });
           changed = undefined;
         } else if (command.startsWith("blocked ") && !existsSync(receiptPath)) {
-          const reason = blockerFor(
-            command.slice(8),
-            Boolean(id),
-            components.length,
-          );
+          const reason = capture.blocker(command.slice(8));
           if (!reason) {
-            console.log("Blocker inconsistent with observed events");
+            console.log(
+              "Cannot record blocker with prior storage, conflicting events or an invalid reason",
+            );
             continue;
           }
           save({

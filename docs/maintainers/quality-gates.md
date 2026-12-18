@@ -300,6 +300,9 @@ entry point writes a live receipt. Keep the process running through the observat
    `blocked no-signed-component` only when supported by the corresponding evidence.
    The first three reasons require no verified installation in this observation.
    The fourth requires a signed installation without a signed component.
+   Recording any blocker requires an empty vault at startup and uninterrupted
+   evidence for one installation. A signed event outside that history, including
+   deletion or an installation under a different identity, invalidates the observation.
    Use `quit` after disconnecting the tunnel.
 
 A restart keeps the encrypted installation and signed handlers working. The
