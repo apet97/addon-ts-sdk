@@ -39,3 +39,7 @@ posts a burst of alerts for budgets that were over before the add-on saw them.
 `x-budget-alerts-signature` header of `t=<unix seconds>,v1=<hex HMAC-SHA256 of "<t>.<body>">`. A 2xx answer
 delivers the alert. A refused connection or a 3xx or 4xx answer refuses it. A 5xx answer or a lost connection may
 have delivered it, so it is not sent again. Only https addresses on public hosts receive alerts.
+
+**Signing secret.** The settings page shows only whether a secret is saved, never the secret. An empty field keeps
+the saved secret, also when the webhook URL is removed. Only the clear box removes it, and a webhook URL needs a
+secret.

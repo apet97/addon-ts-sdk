@@ -11,13 +11,10 @@ const handler: ComponentHandler<"settings"> = async (ctx) => {
     ...page("settings"),
     body: [
       "Budgets come from the active time and money estimates of your projects. Time entry webhooks keep each time budget current. Recompute reads the projects and the detailed report every hour; run it now after you change an estimate.",
-      config.secret
-        ? "A signing secret is saved. It is not shown again."
-        : "No signing secret is saved.",
       form({
         id: "configure",
         action: "/actions/configure",
-        fields: configFields,
+        fields: configFields(config.secret !== null),
         submit: "Save",
         values: {
           thresholds: config.thresholds.join(", "),

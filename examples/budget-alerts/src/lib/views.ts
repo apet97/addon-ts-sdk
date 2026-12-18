@@ -3,7 +3,7 @@ import {
   link,
   text,
 } from "@apet97/clockify-addon-sdk/define";
-import type { Column } from "@apet97/clockify-addon-sdk/ui/blocks";
+import { secret, type Column } from "@apet97/clockify-addon-sdk/ui/blocks";
 import { minorToMajor, minorUnits } from "@apet97/clockify115-sdk/domain";
 import { MIN_SECRET_LENGTH, SIGNATURE_HEADER } from "./delivery.js";
 import {
@@ -14,8 +14,8 @@ import {
   type Tracked,
 } from "./budgets.js";
 
-/** The fields of the settings form. */
-export const configFields = [
+/** The fields of the settings form. `set` says whether a signing secret is saved. */
+export const configFields = (set: boolean) => [
   text({
     id: "thresholds",
     name: "Thresholds",
@@ -31,11 +31,11 @@ export const configFields = [
     description:
       "Each alert is posted once to this https address. Leave it empty to list the alerts here only.",
   }),
-  text({
+  secret({
     id: "secret",
     name: "Signing secret",
-    value: "",
-    description: `At least ${MIN_SECRET_LENGTH} characters. The receiver checks the ${SIGNATURE_HEADER} header with it. Leave it empty to keep the saved secret.`,
+    set,
+    description: `At least ${MIN_SECRET_LENGTH} characters. The receiver checks the ${SIGNATURE_HEADER} header with it.`,
   }),
   text({
     id: "timeZone",

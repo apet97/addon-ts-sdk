@@ -443,7 +443,7 @@ for (const store of stores) {
     });
   });
 
-  test(`${store}: settings check each field and keep the saved secret`, async (t) => {
+  test(`${store}: settings check each field and keep the saved secret until it is replaced or cleared`, async (t) => {
     const it = await lab(t, store);
     const valid = {
       thresholds: "50, 80, 100",
@@ -472,6 +472,10 @@ for (const store of stores) {
         { secret: "Enter a signing secret of at least 32 characters." },
       ],
       [{ secret: "short" }, { secret: "Use at least 32 characters." }],
+      [
+        { "secret:clear": "true" },
+        { secret: "Enter a new secret or clear the saved one, not both." },
+      ],
       [{ timeZone: "Mars/Olympus" }, { timeZone: "Choose a valid time zone." }],
     ] as const) {
       const refused = await it.action("/actions/configure", {
@@ -495,7 +499,7 @@ for (const store of stores) {
       ).status,
       403,
     );
-    await it.configure(valid);
+    await it.configure({ ...valid, secret: ` ${SECRET} ` });
     await it.configure({ ...valid, thresholds: "90,60", secret: "" });
     assert.deepEqual(await configOf(it.db, it.clock.workspaceId), {
       thresholds: [60, 90],
@@ -504,10 +508,41 @@ for (const store of stores) {
       timeZone: "Europe/Berlin",
     });
     const settings = await (await it.clock.sendComponent("/settings")).text();
-    assert.ok(settings.includes("A signing secret is saved."));
     assert.ok(!settings.includes(SECRET), "The page never shows the secret.");
+    assert.ok(
+      settings.includes("Status: set."),
+      "The page says a secret is saved.",
+    );
+    const input = /<input[^>]* name="secret"[^>]*>/.exec(settings)?.[0] ?? "";
+    assert.match(input, / type="password"/, "The field hides what is typed.");
+    assert.doesNotMatch(input, / value=/, "The field is always empty.");
+    const needed = await it.action("/actions/configure", {
+      ...valid,
+      secret: "",
+      "secret:clear": "true",
+    });
+    assert.deepEqual(
+      [needed.status, needed.body.errors],
+      [400, { secret: "Enter a signing secret of at least 32 characters." }],
+      "A webhook URL needs a secret, so the secret is not cleared.",
+    );
     await it.configure({ ...valid, destination: "", secret: "" });
-    assert.equal((await configOf(it.db, it.clock.workspaceId)).secret, null);
+    assert.equal(
+      (await configOf(it.db, it.clock.workspaceId)).secret,
+      SECRET,
+      "An empty field keeps the saved secret.",
+    );
+    await it.configure({ destination: "", secret: "", "secret:clear": "true" });
+    assert.equal(
+      (await configOf(it.db, it.clock.workspaceId)).secret,
+      null,
+      "The clear box removes the saved secret.",
+    );
+    const cleared = await (await it.clock.sendComponent("/settings")).text();
+    assert.ok(
+      cleared.includes("Status: not set."),
+      "The page says no secret is saved.",
+    );
   });
 }
 
