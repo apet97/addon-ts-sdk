@@ -42,8 +42,16 @@ async function resolve(
       continue;
     }
     const match = matchByName(projects, line);
+    const limit = LIST_LIMIT.toLocaleString("en");
     switch (match.kind) {
       case "one":
+        // Past the read limit another project may have the same name, so only an ID is certain.
+        if (!complete) {
+          problems.push(
+            `The workspace has more than ${limit} projects, so another may also be named ${line}. Enter the project ID.`,
+          );
+          break;
+        }
         found.set(match.entity.id, {
           id: match.entity.id,
           name: match.entity.name,
@@ -51,9 +59,11 @@ async function resolve(
         break;
       case "none":
         problems.push(
-          complete
+          complete ||
+            matchByName(projects, line, { includeArchived: true }).kind !==
+              "none"
             ? `${line} is not the name of an active project or the ID of a project.`
-            : `${line} is not among the first ${LIST_LIMIT.toLocaleString("en")} projects that the add-on reads.`,
+            : `${line} is not among the first ${limit} projects that the add-on reads.`,
         );
         break;
       case "many":

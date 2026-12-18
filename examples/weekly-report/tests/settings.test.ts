@@ -113,12 +113,28 @@ for (const store of stores) {
     );
     // One read of 10,000 projects uses 51 of the 50 requests per second an add-on may send.
     await run.clock.advance(1_000);
+    assert.deepEqual(
+      (await run.save({ ...TOKYO, destination: "", projects: "Project 0" }))
+        .body,
+      {
+        errors: {
+          projects:
+            "The workspace has more than 10,000 projects, so another may also be named Project 0. Enter the project ID.",
+        },
+      },
+    );
+    await run.clock.advance(1_000);
     const saved = await run.save({
       ...TOKYO,
       destination: "",
-      projects: "Project 0",
+      projects: many(1)[0]!.id,
     });
-    assert.equal(saved.code, 200, JSON.stringify(saved.body));
+    assert.deepEqual(saved, {
+      code: 200,
+      body: {
+        message: "The settings are saved. Each report includes 1 projects.",
+      },
+    });
   });
 
   test(`${store}: saves the settings, keeps the secret and reports only the chosen projects`, async () => {
