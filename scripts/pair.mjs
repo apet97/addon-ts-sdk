@@ -1,7 +1,9 @@
 import { execFileSync } from "node:child_process";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import {
+  closeSync,
   existsSync,
+  openSync,
   lstatSync,
   readFileSync,
   readdirSync,
@@ -34,8 +36,9 @@ function source() {
     readFileSync(`.github/workflows/${name}.yml`, "utf8"),
   );
   const ref = pinnedClockifyRef(workflows);
+  if (head !== ref)
+    throw new Error(`Pin both workflow checkouts to clockify-ts-sdk ${head}.`);
   if (
-    head !== ref ||
     workflows.some(
       (text) =>
         !/repository: apet97\/clockify-ts-sdk\s+ref: \$\{\{ env\.CLOCKIFY_TS_SDK_REF \}\}/.test(
@@ -43,7 +46,7 @@ function source() {
         ),
     )
   )
-    throw new Error(`Pin both workflow checkouts to clockify-ts-sdk ${head}.`);
+    throw new Error("Use CLOCKIFY_TS_SDK_REF in both checkout steps.");
   for (const [pkg, dir] of Object.entries(packages)) {
     const name = "@apet97/clockify115-" + pkg;
     const linked = join("node_modules", name);
@@ -62,7 +65,8 @@ function source() {
 
 function digest(tree) {
   const root = join(client, tree);
-  if (!lstatSync(root).isDirectory()) throw new Error(`Missing tree ${tree}`);
+  if (!existsSync(root) || !lstatSync(root).isDirectory())
+    throw new Error(`Missing tree ${tree}`);
   const hash = createHash("sha256");
   let files = 0;
   for (const name of readdirSync(root, { recursive: true }).sort()) {
@@ -110,9 +114,18 @@ try {
   if (source() !== head)
     throw new Error("Clockify source changed during verification.");
   if (build) {
-    const tmp = attestation + "." + process.pid;
-    writeFileSync(tmp, proof, { flag: "wx" });
-    renameSync(tmp, attestation);
+    const tmp = attestation + "." + randomUUID();
+    const fd = openSync(tmp, "wx");
+    try {
+      try {
+        writeFileSync(fd, proof);
+      } finally {
+        closeSync(fd);
+      }
+      renameSync(tmp, attestation);
+    } finally {
+      rmSync(tmp, { force: true });
+    }
   } else if (!existsSync(attestation))
     throw new Error("No build attestation found for this checkout.");
   else if (readFileSync(attestation, "utf8") !== proof)

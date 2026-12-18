@@ -36,6 +36,9 @@ commit and hashes of the generated sources and both distributions in
 `node_modules/.clockify-pair.json`. `pair:check` reads these files without rebuilding.
 A missing Git checkout, changed source, different pin, wrong link or stale build
 fails verification. Run `npm run pair:test` to reproduce these failures safely.
+If both pins agree but a checkout step bypasses the pin, fix its `ref` first.
+For a missing generated tree, rebuild the pair. Each run publishes its local
+attestation by renaming a unique temporary file after the build checks pass.
 The ordinary CI build does not by itself attest a local pairing.
 
 For day-to-day SDK hacking, use **`npm run verify:fast`** from the repo root. It runs type-check,

@@ -8,6 +8,7 @@ import {
   writeFileSync,
   symlinkSync,
   readFileSync,
+  readdirSync,
 } from "node:fs";
 import { join, dirname } from "node:path";
 import { tmpdir } from "node:os";
@@ -27,7 +28,7 @@ test("pair verification binds both builds to clean sources, CI and the actual pa
   write(join(c, ".gitignore"), "dist/\n/wrapper/src/\n/wrapper/generated/\n");
   write(
     join(c, "Makefile"),
-    "sdk-wrapper-build:\n\tmkdir -p wrapper/src wrapper/generated wrapper/dist/esm\n\techo source >wrapper/src/index.ts\n\techo version >wrapper/generated/version.ts\n\techo sdk >wrapper/dist/esm/index.js\n",
+    "sdk-wrapper-build:\n\tmkdir -p wrapper/src wrapper/generated wrapper/dist/esm\n\techo source >wrapper/src/index.ts\n\techo version >wrapper/generated/version.ts\n\techo sdk >wrapper/dist/esm/index.js\n\tif [ -f ../addon-ts-sdk/block ]; then mkdir ../addon-ts-sdk/node_modules/.clockify-pair.json; fi\n",
   );
   write(
     join(c, "package.json"),
@@ -83,7 +84,7 @@ test("pair verification binds both builds to clean sources, CI and the actual pa
     if (failure) assert.match(result.stderr, failure);
     else assert.ok(result.stdout.includes(head));
   };
-  run(/wrapper\/src/);
+  run(/Missing tree wrapper\/src/);
   run(null, "build");
   run();
   const receipt = join(a, "node_modules/.clockify-pair.json");
@@ -118,7 +119,7 @@ test("pair verification binds both builds to clean sources, CI and the actual pa
   pin("ci");
   const workflow = join(a, ".github/workflows/ci.yml");
   write(workflow, readFileSync(workflow, "utf8").replace("ref:", "other:"));
-  run(/Pin both workflow checkouts/);
+  run(/Use CLOCKIFY_TS_SDK_REF in both checkout steps/);
   pin("ci");
   write(join(c, "local.ts"), "extra");
   run(/clean/);
@@ -130,6 +131,21 @@ test("pair verification binds both builds to clean sources, CI and the actual pa
   run(/clean/, "build");
   write(source, original);
   run();
+  const abandoned = receipt + ".abandoned";
+  write(abandoned, "old");
+  write(join(a, "block"), "");
+  run(/rename/, "build");
+  assert.deepEqual(
+    readdirSync(dirname(receipt)).filter((x) =>
+      x.startsWith(".clockify-pair.json."),
+    ),
+    [".clockify-pair.json.abandoned"],
+  );
+  rmSync(join(a, "block"));
+  rmSync(receipt, { recursive: true });
+  run(null, "build");
+  run();
+  assert.equal(readFileSync(abandoned, "utf8"), "old");
   const linked = join(deps, "clockify115-sdk");
   rmSync(linked);
   symlinkSync(join(c, "testkit"), linked, "dir");
