@@ -95,11 +95,11 @@ npm install @apet97/clockify-addon-sdk
 [`examples/required-fields-audit-pg`](examples/required-fields-audit-pg/addon.spec.json) are complete add-ons that
 `create-clockify-addon` built from `addon.spec.json`: a sidebar component, a settings page, webhooks,
 a backfill job and an SVG icon. [`examples/e2e`](examples/e2e/src/harness.ts) runs both against the Clockify
-emulator. [`examples/retainer-pace`](examples/retainer-pace/addon.spec.json) keeps the hours of each client or
+emulator. [`examples/retainer-pace`](examples/retainer-pace/README.md) keeps the hours of each client or
 project retainer from time-entry webhooks, shows the pace in a sidebar and a Projects tab, and corrects the totals
 from the detailed report every hour. [`examples/client-approval`](examples/client-approval/README.md) gives a person
 at a client a one-time link to approve or reject a submitted timesheet, and keeps the decision and an audit trail
-for the managers. [`examples/budget-alerts`](examples/budget-alerts/addon.spec.json) reads the time and money
+for the managers. [`examples/budget-alerts`](examples/budget-alerts/README.md) reads the time and money
 estimates of projects, raises one alert each time use crosses a threshold in a budget period, posts it once, signed,
 to a configured webhook URL, and lists it in a sidebar where admins acknowledge it. `npm run verify:examples` checks
 them against their specs and runs their tests;

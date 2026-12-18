@@ -25,7 +25,8 @@
         "TIME_ENTRY_DELETED",
         "TIME_ENTRY_RESTORED"
       ],
-      "mode": "once"
+      "mode": "once",
+      "uses": ["timeEntries.get"]
     }
   },
   "jobs": {

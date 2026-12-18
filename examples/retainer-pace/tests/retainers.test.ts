@@ -35,6 +35,15 @@ for (const store of stores) {
       entry(id(1), SITE, now - 3 * HOUR, now),
     );
     assert.equal(await used(), 3 * 3600, "A new version replaces the old one.");
+    await it.late(
+      "TIME_ENTRY_UPDATED",
+      entry(id(1), SITE, now - 3 * HOUR, now - HOUR / 2),
+    );
+    assert.equal(
+      await used(),
+      3 * 3600,
+      "A late delivery of an older version leaves the entry as Clockify has it.",
+    );
     const deleted = entry(id(2), SITE, now - 5 * HOUR, now - 4 * HOUR);
     await it.deliver("TIME_ENTRY_DELETED", deleted);
     await it.late("NEW_TIME_ENTRY", deleted);
@@ -75,6 +84,18 @@ for (const store of stores) {
       await used(),
       2.5 * 3600,
       "A move out of the project and a restore change the total.",
+    );
+    await it.db.run(
+      sql("UPDATE entries SET observed_at = observed_at + ?", [HOUR]),
+    );
+    await it.deliver(
+      "TIME_ENTRY_UPDATED",
+      entry(id(2), SITE, now - 5 * HOUR, now - 3 * HOUR),
+    );
+    assert.equal(
+      await used(),
+      2.5 * 3600,
+      "A read that started before the stored one does not replace it.",
     );
   });
 
@@ -269,6 +290,24 @@ for (const store of stores) {
       );
   });
 }
+
+test("a webhook whose read is rate limited answers 500, so Clockify sends it again", async (t) => {
+  const it = await lab(t, "sqlite");
+  await it.save({ target: "project", id: SITE });
+  const now = Date.now();
+  const finished = entry(id(1), SITE, now - 2 * HOUR, now - HOUR);
+  it.clock.inject({
+    kind: "clockify-429",
+    retryAfter: 0,
+    remaining: 1,
+    operation: "timeEntries.get",
+  });
+  await assert.rejects(it.deliver("NEW_TIME_ENTRY", finished), {
+    actual: 500,
+  });
+  await it.deliver("NEW_TIME_ENTRY", finished);
+  assert.equal(active((await it.totals())[0]).used, 3600);
+});
 
 test("reconciliation waits out a rate limit on each read and fails after the last wait", async (t) => {
   const it = await lab(t, "sqlite");

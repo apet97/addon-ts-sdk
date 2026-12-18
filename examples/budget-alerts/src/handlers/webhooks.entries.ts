@@ -1,5 +1,5 @@
 import { sql } from "@apet97/clockify-addon-sdk/stores/sql";
-import { parseDuration } from "@apet97/clockify115-sdk/domain";
+import { classifyClockifyError } from "@apet97/clockify115-sdk/errors";
 import type { WebhookHandler } from "../generated/handlers.js";
 import {
   budgets,
@@ -15,27 +15,47 @@ import { deliverAlerts } from "../lib/jobs.js";
 const OBSERVE = `INSERT INTO entries (workspace_id, entry_id, project_id, billable, state, started_at, seconds, version, source, observed_at)
 VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'webhook', ?)
 ON CONFLICT (workspace_id, entry_id) DO UPDATE SET project_id = excluded.project_id, billable = excluded.billable, state = excluded.state, started_at = excluded.started_at, seconds = excluded.seconds, version = excluded.version, source = excluded.source, observed_at = excluded.observed_at
-WHERE entries.version <> excluded.version AND (? = 1 OR (entries.state <> 'deleted' AND (excluded.state = 'finished' OR entries.state = 'running')))`;
+WHERE (entries.source <> 'webhook' OR entries.observed_at <= excluded.observed_at)`;
+
+type Context = Parameters<WebhookHandler<"webhooks.entries">>[0];
+
+async function observe(ctx: Context): Promise<Observed | undefined> {
+  const { event, payload } = ctx;
+  if (event === "TIME_ENTRY_DELETED")
+    return {
+      id: payload.id,
+      state: "deleted",
+      projectId: payload.projectId,
+      billable: payload.billable,
+      startedAt: Date.parse(payload.timeInterval.start),
+      seconds: 0,
+    };
+  try {
+    const { projectId, billable, timeInterval } =
+      await ctx.clockify.timeEntries.get({ timeEntryId: payload.id });
+    const { start, end } = timeInterval;
+    if (!start) throw new TypeError("A time entry lacks its start.");
+    const startedAt = Date.parse(start);
+    return {
+      id: payload.id,
+      state: end ? "finished" : "running",
+      projectId: projectId ?? null,
+      billable: billable === true,
+      startedAt,
+      seconds: end ? Math.round((Date.parse(end) - startedAt) / 1000) : 0,
+    };
+  } catch (error) {
+    if (classifyClockifyError(error)?.retryable === false) return;
+    throw error;
+  }
+}
 
 const handler: WebhookHandler<"webhooks.entries"> = async (ctx) => {
-  const { event, payload, workspaceId } = ctx;
+  const { workspaceId } = ctx;
   const db = database(ctx.db);
   const now = Date.now();
-  const { start, end, duration } = payload.timeInterval;
-  const state =
-    event === "TIME_ENTRY_DELETED"
-      ? "deleted"
-      : end === null
-        ? "running"
-        : "finished";
-  const entry: Observed = {
-    id: payload.id,
-    state,
-    projectId: payload.projectId,
-    billable: payload.billable,
-    startedAt: Date.parse(start),
-    seconds: state === "finished" ? parseDuration(duration) : 0,
-  };
+  const entry = await observe(ctx);
+  if (!entry) return;
   const before = (
     await db.run(
       sql(
@@ -44,8 +64,6 @@ const handler: WebhookHandler<"webhooks.entries"> = async (ctx) => {
       ),
     )
   ).at(0);
-  const forced =
-    event === "TIME_ENTRY_DELETED" || event === "TIME_ENTRY_RESTORED";
   await db.run(
     sql(OBSERVE, [
       workspaceId,
@@ -57,7 +75,6 @@ const handler: WebhookHandler<"webhooks.entries"> = async (ctx) => {
       entry.seconds,
       version(entry),
       now,
-      forced ? 1 : 0,
     ]),
   );
   const touched = new Set(

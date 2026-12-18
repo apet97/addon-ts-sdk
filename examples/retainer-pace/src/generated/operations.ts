@@ -22,7 +22,7 @@ export const operations = {
   "actions.remove": [],
   "components.overview": ["workspaces.get"],
   "components.retainers": ["workspaces.get"],
-  "webhooks.entries": [],
+  "webhooks.entries": ["timeEntries.get"],
   settings: [],
   "jobs.reconcile": [
     "workspaces.get",

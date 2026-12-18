@@ -16,7 +16,7 @@ export const operations = {
   "actions.configure": [],
   "actions.acknowledge": [],
   "components.alerts": [],
-  "webhooks.entries": [],
+  "webhooks.entries": ["timeEntries.get"],
   settings: [],
   "jobs.recompute": [
     "workspaces.get",

@@ -56,6 +56,7 @@ export const addon = defineAddon({
         "TIME_ENTRY_RESTORED",
       ],
       mode: "once",
+      uses: operations["webhooks.entries"],
       key: deliveryKey,
       handler: webhooks$entries,
     }),

@@ -86,6 +86,36 @@ for (const store of stores) {
     }
   });
 
+  test(`${store}: a late delivery of an older version raises no alert`, async (t) => {
+    const it = await lab(t, store);
+    await it.configure();
+    const start = Date.now() - 2 * DAY;
+    await it.deliver("TIME_ENTRY_UPDATED", entry(id(1), SITE, start, 3));
+    await it.late("NEW_TIME_ENTRY", entry(id(1), SITE, start, 9));
+    assert.deepEqual(await it.alerts(), [], "No alert is raised.");
+    assert.equal(it.inbox.received.length, 0, "No alert is posted.");
+    const site = (await it.budgets()).find(
+      ({ projectId, unit }) => projectId === SITE && unit === "time",
+    );
+    assert.equal(
+      site?.used,
+      3 * 3600,
+      "The total is the entry as Clockify has it.",
+    );
+    await it.deliver("TIME_ENTRY_UPDATED", entry(id(1), SITE, start, 9));
+    assert.deepEqual(summary(await it.alerts()), ["time 50/1", "time 80/1"]);
+    assert.equal(it.inbox.received.length, 2);
+    await it.db.run(
+      sql("UPDATE entries SET observed_at = observed_at + ?", [HOUR]),
+    );
+    await it.deliver("TIME_ENTRY_UPDATED", entry(id(1), SITE, start, 10));
+    assert.deepEqual(
+      summary(await it.alerts()),
+      ["time 50/1", "time 80/1"],
+      "A read that started before the stored one does not replace it.",
+    );
+  });
+
   test(`${store}: a threshold arms again when use falls below it, and a new crossing raises a new alert`, async (t) => {
     const it = await lab(t, store);
     await it.configure();

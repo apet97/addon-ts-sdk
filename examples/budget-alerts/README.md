@@ -1,0 +1,36 @@
+# Budget alerts
+
+This add-on reads the time and money estimates of projects, raises one alert each time use crosses a threshold in
+a budget period, posts it once, signed, to a configured webhook URL, and lists it in a sidebar where admins
+acknowledge it. `create-clockify-addon` generated it from [`addon.spec.json`](addon.spec.json).
+
+## What each path guarantees
+
+**Time entry webhooks.** A delivery is a notification that an entry changed. It can arrive late, twice or out of
+order, so the add-on does not store its payload:
+
+- For `TIME_ENTRY_DELETED`, it marks the entry deleted at once, without a read.
+- For every other event, it reads the entry again with `timeEntries.get` and stores what Clockify returns, with the
+  time the read started. A stored entry changes only for a read that started later.
+- When Clockify refuses the read, for example with 400, 403 or 404, the entry stays as it is, and the next delivery
+  for it or the next recompute settles it. A deleted entry has nothing to read, so it stays deleted until Clockify
+  returns it again after a restore.
+- When the read is rate limited or Clockify fails, with 429 or 5xx, the webhook answers 500 and Clockify sends the
+  event again.
+- A second delivery of an identical payload runs nothing (`"mode": "once"`).
+
+After it stores the entry, the add-on evaluates the time budgets of the projects that the entry is on and was on.
+It decides each crossing from the stored entries, never from a payload, so a late delivery of an older version
+raises no alert.
+
+**Recompute.** Every hour, and after each settings save, a job reads the detailed report of each budget period,
+brings the entries and the money totals to it, and evaluates every budget. It keeps what a webhook changed in the
+last 15 minutes, because the report can lag behind a change.
+
+**Alerts.** Each crossing of a threshold in a budget period raises one alert, numbered in the workspace. A threshold
+arms again when use falls below it, and a new budget period arms every threshold.
+
+**Delivery.** A job posts each alert as JSON to the webhook URL, with an `x-budget-alerts-id` header and an
+`x-budget-alerts-signature` header of `t=<unix seconds>,v1=<hex HMAC-SHA256 of "<t>.<body>">`. A 2xx answer
+delivers the alert. A refused connection or a 3xx or 4xx answer refuses it. A 5xx answer or a lost connection may
+have delivered it, so it is not sent again. Only https addresses on public hosts receive alerts.
