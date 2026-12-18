@@ -536,6 +536,26 @@ describe("add-on spec v2", () => {
     }
   });
 
+  it("describes every field that a user types in the editor schema", () => {
+    const narrowing = new Set(["if", "then", "else"]);
+    const missing: string[] = [];
+    const visit = (node: unknown, path: string): void => {
+      if (!node || typeof node !== "object") return;
+      for (const [key, child] of Object.entries(node)) {
+        if (narrowing.has(key)) continue;
+        if (key !== "properties") visit(child, `${path}/${key}`);
+        else
+          for (const [field, value] of Object.entries(child as Record<string, object>)) {
+            const at = `${path}/properties/${field}`;
+            if (!(value as { description?: string }).description?.trim()) missing.push(at);
+            visit(value, at);
+          }
+      }
+    };
+    visit(schema, "#");
+    expect(missing).toEqual([]);
+  });
+
   it("keeps scalar, union, array and conditional constraints in sync with the editor schema", () => {
     for (const version of schema.properties.schemaVersion.enum)
       parity({ ...baseSpec, schemaVersion: version }, true);

@@ -685,7 +685,12 @@
               "type": "object",
               "additionalProperties": false,
               "required": ["job"],
-              "properties": { "job": { "$ref": "#/definitions/name" } }
+              "properties": {
+                "job": {
+                  "$ref": "#/definitions/name",
+                  "description": "The ID of this job. Allows one open run of this job in each workspace, whatever its kind."
+                }
+              }
             }
           ],
           "description": "The open-run limit of a custom state table: true, a list of kinds, or { \"job\": <id> }."
@@ -770,7 +775,10 @@
                 "additionalProperties": false,
                 "required": ["sql", "params"],
                 "properties": {
-                  "sql": { "$ref": "#/definitions/name" },
+                  "sql": {
+                    "$ref": "#/definitions/name",
+                    "description": "One SQL statement for every store, with ? for each parameter."
+                  },
                   "params": {
                     "type": "array",
                     "items": {
@@ -779,7 +787,8 @@
                         { "type": "number" },
                         { "type": "null" }
                       ]
-                    }
+                    },
+                    "description": "The values for the ? placeholders in sql, in order."
                   }
                 }
               },
@@ -788,9 +797,18 @@
                 "additionalProperties": false,
                 "required": ["sqlite", "postgres", "d1"],
                 "properties": {
-                  "sqlite": { "$ref": "#/definitions/name" },
-                  "postgres": { "$ref": "#/definitions/name" },
-                  "d1": { "$ref": "#/definitions/name" }
+                  "sqlite": {
+                    "$ref": "#/definitions/name",
+                    "description": "The statement when the store is sqlite."
+                  },
+                  "postgres": {
+                    "$ref": "#/definitions/name",
+                    "description": "The statement when the store is postgres."
+                  },
+                  "d1": {
+                    "$ref": "#/definitions/name",
+                    "description": "The statement when the store is d1."
+                  }
                 }
               }
             ]
