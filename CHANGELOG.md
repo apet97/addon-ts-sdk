@@ -15,6 +15,8 @@ Next release: 2.0.0, because `AddonErrorSource` gains values (see Breaking).
 
 ### Added
 
+- Route signed components and webhooks to the active development build without changing the manifest.
+
 - Verify the four lifecycle events and the developer service origins before saving the installation in the development harness.
 
 - Encrypt installation and webhook credentials in the local development store. Missing or incorrect key material blocks a restart.

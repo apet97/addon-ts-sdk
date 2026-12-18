@@ -256,3 +256,7 @@ The offline testkit exercises installation, status, the checkbox and removal.
 A signed install must match the pinned workspace, developer services and the
 installation credential. The server reads the saved credential back before
 acknowledging the event. An empty store has no credentials to decrypt.
+
+Two local build handlers share the manifest. Components require a signed developer
+request and an active installation. Webhooks require the matching stored credential
+and event. Neither the selector nor the private storage directory has a public route.
