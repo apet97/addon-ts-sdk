@@ -1,14 +1,76 @@
 # Formal verification maintenance receipt
 
+**All 13 groups passed. All 389 properties passed, TLC included.** `npm run verify:formal` exited 0 at the sync commit `337521dd372aa23a9f8c007f6b1a0c98002f46ae` in 99.7 s wall time (99,475 ms inside the runner). The same 13 groups and 389 properties passed in SDK CI run 50207009626 at that commit.
+
+## Run
+
+| Item               | Value                                                                                                                                                                                                                                                     |
+| ------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Commit             | `337521dd372aa23a9f8c007f6b1a0c98002f46ae` (`List the new public entry points and the creator's --spec option in the changelog`)                                                                                                                          |
+| Source fingerprint | `34fad6d26c3eb1b70ef6b64eb5969cf267cb924c8d3d9b91cd42c2f7413f1ef2`: SHA-256 over the 105 tracked and untracked, nonignored files in `addon-sdk/src`, from the command in the [project skill](../.claude/skills/verify-clockify-addon-invariants/SKILL.md) |
+| Clockify peer      | The built `wrapper` and `testkit` of clockify-ts-sdk `fe39034ee9e9cd3036a31afece6e13248dba593f`, the `CLOCKIFY_TS_SDK_REF` that CI pins                                                                                                                   |
+| Command            | `CLOCKIFY_API_KEY='' CLOCKIFY_WORKSPACE_ID='' CLOCKIFY_TEST_POSTGRES_URL=<isolated database> npm run verify:formal`                                                                                                                                       |
+| Runtime            | Node 26.13.0, OpenJDK 21.0.10, TLC 2.19 from tla2tools v1.7.4, PostgreSQL 16.13, macOS on Apple M1                                                                                                                                                        |
+| Load               | 1-minute load average 3.20 at the start and 4.90 at the end                                                                                                                                                                                               |
+| Date               | 2026-12-18                                                                                                                                                                                                                                                |
+
+## Groups
+
+| Group        | Result | Properties | Bounds                                                                                                                                                                                                  |
+| ------------ | ------ | ---------: | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| storage      | pass   |         35 | 1,120 generation histories, 192 encrypted store histories, 12 settings races and 12 multi-statement refusals on memory, SQLite, PostgreSQL and D1                                                       |
+| leases       | pass   |         55 | 1,440 `webhookLeases`, 1,440 `once` and 360 `reconcile` schedules on four stores, 98,304 length-five lease histories, 18 FIFO cases and 1,500 wrapper schedules                                         |
+| sqlite       | pass   |          6 | 2 rollback cases                                                                                                                                                                                        |
+| postgres     | pass   |          9 | 2 rollback cases                                                                                                                                                                                        |
+| d1           | pass   |          6 | 2 rollback cases in Miniflare                                                                                                                                                                           |
+| client       | pass   |         26 | 1,008 transport cases                                                                                                                                                                                   |
+| auth         | pass   |         11 | 264 signed request cases                                                                                                                                                                                |
+| registration | pass   |         32 | fixed fixtures, no counted bounds                                                                                                                                                                       |
+| bridge       | pass   |         16 | 512 origin combinations, 42 signed source cases, 175 operations, 30 scopes, 5,828 route cases (206 writes, 108 reads), 3,661 invalid parameters, 8 provider outcomes and 3 local failures               |
+| jobs         | pass   |         58 | 1,680 job lease schedules, 270 guarded move schedules, 21 write fence cases, 15 repair cases, 36 open slot schedules, 120 row recovery schedules and 18 shutdown schedules on SQLite, PostgreSQL and D1 |
+| define       | pass   |         78 | 148 derived operation scopes, 102 event and mode cases, 44 dimension refusals, 32 browser origin cases, 24 cascade tables, 24 request ID cases and 18 slot policy changes on four stores                |
+| generator    | pass   |         41 | 148 recorded, 5 unverified and 22 unreachable operations, 30 scopes, 5 valid and 3 invalid runtime and store pairs, 11 components, 51 events and 8 setting types                                        |
+| tla          | pass   |         16 | three model runs, below                                                                                                                                                                                 |
+
+Every group that used PostgreSQL reported `postgresSchemaCleaned: true`.
+
+## TLC models
+
+| Run                          | Lease ticks | Invariants | Generated states | Distinct states | Search                          |
+| ---------------------------- | ----------: | ---------: | ---------------: | --------------: | ------------------------------- |
+| `ClockifyWebhookIdempotency` |           1 |          5 |            8,248 |             860 | iterative deepening to depth 20 |
+| `ClockifyJobs`               |           2 |         11 |        1,457,537 |         378,334 | breadth-first, depth 27         |
+| `ClockifyJobsLease1`         |           1 |         11 |        1,768,863 |         482,728 | breadth-first, depth 27         |
+
+The five webhook invariants and the eleven job invariants are 16 distinct properties. Iterative deepening changes the generated count of the webhook model between runs. Over the seven runs at the three commits in this receipt it was 8,228 to 8,249, and the distinct count stayed at 860. `ClockifyJobs` and `ClockifyJobsLease1` gave the counts above in every run that finished them.
+
+## Other runs
+
+- `8d87f15218cb0574bcb782dbcede7c71dba44bb0`: a first local run, at a 1-minute load average near 36, exited 2. Twelve groups passed. The `tla` group reported `error`, because the [TLC runner](tla.mjs) then stopped each model after 30 s and `ClockifyJobsLease1` had not finished. Its output ended at the first progress line and named no violated invariant. A second run at a load of 14 passed all 13 groups with 389 properties in 138.5 s, as did SDK CI run 50200823532.
+- `064051c1a72677aaefbb5e57a75afc0a0e269fde` raised that bound to `modelHangGuardMs`, 180 s, which stays only as a guard against a hung Java process. The suite then passed locally at a load of 3 in 100 s, and in SDK CI run 50205527503.
+- SDK CI run 50207009626, job "Node 24.x (full)", step "Verify formal invariants", at this commit: 13 groups passed with 389 properties in 103,757 ms.
+
+## Delivery checks
+
+- Direct ESLint with zero warnings and direct Prettier checks passed for `formal/*.mjs` and `scripts/verify-formal.mjs`.
+- `npm run verify:docs` passed with this receipt and the two byte-identical skill copies under `.claude/skills/verify-clockify-addon-invariants/SKILL.md` and `.agents/skills/verify-clockify-addon-invariants/SKILL.md`. `npm run docs:agents` changed no file.
+- SDK CI run 50207009626 ran `npm run ci:verify` on Node 24.x at this commit: 73 test files with 1,560 tests, coverage, lint, format, the public API snapshot, `verify:dist`, package lint and consumers, five spec scaffolds, eight example workspaces, the quick starts, and 0 vulnerabilities in both audits. Its Node 22.13.0 job passed `type-check` and the 1,429 tests of `test:minimum`. Workers compatibility run 50207009567 passed.
+
+## Limits
+
+The TLC runner stops each model run after `modelHangGuardMs`, 180 s. At a load near 36 `ClockifyJobsLease1` took longer than 30 s. A machine loaded far beyond that can still reach the guard, and the `tla` group then reports `error` with no violated invariant. Run the suite again on a quieter machine. The limits of the [earlier receipt](#limits-and-delivery-checks) and the [project skill](../.claude/skills/verify-clockify-addon-invariants/SKILL.md) still apply. The skill's coverage table lists the unreleased rules that no formal property checks, with their regression tests.
+
+## Earlier six-group receipt
+
 **All six groups passed. All 114 properties passed.** The timed `npm run verify:formal` run exited 0 in **1.58 s wall time** (1,323 ms inside the runner). Each of 35 independent scratch breaks produced a named failing property and exit 1. The pre-update lease error was verification drift. The bounded checks found no current product bug.
 
-## Revision and scope
+### Revision and scope
 
 The previous baseline commit was `500e45ca8da46f1b644b4b4ec5fd82eb0cad8d3f` (`docs: correct published integrity receipt`), and all six checks are reconciled and synced to commit `239b97421900f08a111d88b11df9ce4b732eaeab` (`feat: add schema 1.5.1, harden SDK and creator, ban afterUseEffect, and refresh docs`). The SHA-256 fingerprint of all tracked and untracked, nonignored files in `addon-sdk/src` at that commit is `5bafc300dfa999e65b63934b24ca87dc047c4405fc3bdbc94d29b561cf674404`. The [project skill](../.claude/skills/verify-clockify-addon-invariants/SKILL.md) gives the reproduction command.
 
 The [ancestor JSON](baseline-500e45c.json) records an earlier run with 41 passing and 34 failing properties. The following baseline was taken after the product changes and before any verifier edit.
 
-## Before and after
+### Before and after
 
 The first command was `npm run verify:formal -- --json`. It exited **2 in 588 ms**. The lease group reported `completedTtlMs must be a positive safe integer.` while constructing the old 0.00001 ms fixture. It never reached the two fractional-deadline assertions. All 73 properties it did report across the suite passed. Each updated group below has the same committed ancestor.
 
@@ -21,7 +83,7 @@ The first command was `npm run verify:formal -- --json`. It exited **2 in 588 ms
 | Registration | 25 pass                                       | 32 pass                                       | **Updated.** Four descriptor writers, two verified writers, two Marketplace limits, a health binding, three misses and two middleware schedules.     |
 | TLC          | 4 pass, 8,191 generated / 840 distinct states | 5 pass, 8,253 generated / 860 distinct states | **Updated.** Two workers, one key, one attempt per worker, time 0–3, lease 1 and completion TTL 2. Iterative deepening can vary the generated count. |
 
-## Diffs read and decisions
+### Diffs read and decisions
 
 **Storage.** The installation wrapper now snapshots nested inputs before codec awaits, checks both row IDs before decode, and passes context through rotation. The old checker discarded the context argument in its observing decoder. An edited v2 row could therefore fail to decrypt even with a correct backend URL or generation. The new check first reloads an intact row through the same observed codec, then changes only `installedAt` or `backendUrl`, including removing the latter. Both credentials must use the new v2 key. An independent Web Crypto fixture reproduces the older four-part v1 wire format without AAD and exercises the fallback key on both fields. The alias probe now requires the original webhook to survive a caller edit and removal. Key checks cover AES lengths 128/192/256, the two required usages and a different algorithm. Five local, absolute, root, or nonmatching path pairs cross three requested identities to test base-path stripping and row selection. [Installation store](../addon-sdk/src/clockify/clockify-installation-store.ts) · [Lifecycle normalization](../addon-sdk/src/clockify/clockify-lifecycle.ts) · [Storage checker](storage.mjs)
 
@@ -37,7 +99,7 @@ Boolean `claim` and synchronous `claimState` now run on separate stores against 
 
 **TLC.** A single `ClaimState` action captures the synchronous store result. `ClaimResult` compares it with an independent expectation from acquisition witnesses and the promised retention deadline. The existing four ownership and retention invariants remain enabled. The runner verifies the v1.7.4 jar SHA-256 `936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88`. TLC 2.19 ran on OpenJDK 21.0.10 using one search worker and depth 20. The previous time, worker and depth bounds all remain in force. [Model](ClockifyWebhookIdempotency.tla) · [Configuration](ClockifyWebhookIdempotency.cfg) · [TLC runner](tla.mjs)
 
-## Lease state chart
+### Lease state chart
 
 | State observed on claim       | Result      | Next state                            |
 | ----------------------------- | ----------- | ------------------------------------- |
@@ -47,7 +109,7 @@ Boolean `claim` and synchronous `claimState` now run on separate stores against 
 
 A live owner's successful completion starts retention. Release clears only its own live attempt. A stale worker can finish its callback after a successor acquires the key. The wrapper then observes lost ownership and its cleanup preserves the successor. TLC explores these transitions without requiring callbacks to finish. The chart and counterexamples were reviewed directly from TLC. The optional pstack statechart skill was unavailable locally.
 
-## Scratch-break evidence
+### Scratch-break evidence
 
 Each break ran alone in a disposable copy of the working source, with a passing control. Each cited assertion changed to fail with exit 1. The restored copy reproduced every group result, property, observation count and distinct-state count. Source and model files in the restored copy compared byte-for-byte with the workspace.
 
@@ -62,7 +124,7 @@ Each break ran alone in a disposable copy of the working source, with a passing 
 
 One preliminary v1-removal run stopped early because a key-length control also used the legacy wire format. The key-length control now supplies v2 context. The final v1-removal run reached the independent legacy-read assertion and failed there with exit 1.
 
-## Limits and delivery checks
+### Limits and delivery checks
 
 | Area           | Remaining non-coverage                                                                                                                                                                                                                                                                                            |
 | -------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

@@ -4,6 +4,13 @@ All notable changes to this SDK are recorded here.
 
 ## Unreleased
 
+### Breaking
+
+- `AddonErrorSource` gains `"job"` and `"storage"`, which the `/define` runtime reports, and
+  `"health"`: `registerHealthEndpoint` now passes the error of a throwing check to `onError`, where
+  1.4.0 dropped it. A `switch` over `context.source` whose default assigns it to `never` or calls an
+  `assertNever` must handle the new values or keep a default that does not throw.
+
 ### Added
 
 - `@apet97/clockify-addon-sdk/clockify115`: `createClockifyBridgeClient` builds a workspace client
