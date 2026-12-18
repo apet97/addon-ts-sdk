@@ -10436,7 +10436,7 @@ export interface StartOptions {
     run?(ctx: AddonJobContext): unknown;
 }
 export interface AddonJobs {
-    /** Start the declared job `name` for one subject of this installation. A refusal such as `already-running`, `conflict` or `shutting-down` is returned, not thrown. */
+    /** Start the declared job `name` for one subject of this installation. A refusal such as `already-running`, `conflict` or `shutting-down` is returned, not thrown. When another process holds the subject's lease, a start without `expectedRevision` tries once more after that lease expires, if that process never ended its run. */
     start(name: string, options?: StartOptions): Promise<JobStart<unknown> & {
         readonly subjectId: string;
     }>;
@@ -10450,6 +10450,8 @@ type Identity = {
 type Bind = (spec: OperationList, fence: Fence) => Promise<Pick<AddonJobContext<Uses>, "settings" | "clockify" | "links">>;
 export type JobOptionsOverride = Omit<JobRunnerOptions<JobStateTableSpec>, "states">;
 export type JobService = Awaited<ReturnType<typeof startRunners>>;
+/** How long after a lease expires a start that the lease refused tries once more. */
+export declare const JOB_LEASE_EXPIRY_MARGIN_MS = 1000;
 export declare function startRunners(db: SqlDatabase | undefined, machines: readonly Machine[], options?: JobOptionsOverride, onError?: AddonErrorReporter): Promise<{
     forInstallation: ({ workspaceId, addonId }: Identity, bind: Bind, waitUntil?: (task: Promise<unknown>) => void) => AddonJobs;
     repairInterrupted: () => Promise<void>;
