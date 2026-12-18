@@ -25,6 +25,8 @@ import {
   JOB_RATE_LIMIT_WAITS,
   json,
   link,
+  LINK_HEADER,
+  linkPage,
   managedSettings,
   number,
   tab,
@@ -1394,6 +1396,48 @@ describe("verified browser and application routes", () => {
       expect([installed.status, delivered.status]).toEqual([500, 500]);
       const expected = `The handler returned only HTTP response fields, but ${problem}. Fix it, or return json(value) to send the object as JSON.`;
       expect(onError.mock.calls.map(([{ message }]) => message)).toEqual([expected, expected]);
+    },
+  );
+
+  it.each([
+    [
+      { status: 503, headers: { "retry-after": 30 } },
+      'its "retry-after" header is not a string or an array of strings',
+    ],
+    [{ status: "ok" }, "its status is not an integer from 100 to 599"],
+    [{ headers: "title" }, "its header list is not an object"],
+    [{ body: 42 }, "its content is not a string or an object"],
+  ])(
+    "answers 500 when a component, settings page or link page result %j has only response fields and one is invalid",
+    async (result, problem) => {
+      const onError = vi.fn();
+      const handler = () => result;
+      const { app, emulator, ids } = await emulate(
+        defineAddon({
+          ...base,
+          components: { home: component.sidebar({ handler }) },
+          settings: hostedSettings({ handler }),
+          links: { review: linkPage({ handler }) },
+        }),
+        { onError },
+      );
+      await emulator.sendLifecycle("INSTALLED");
+      const { hash } = new URL(await app.links(ids).url("review", { subject: "entry-1" }));
+      const credential = decodeURIComponent(hash.slice("#link=".length));
+      const replies = [
+        await emulator.sendComponent(),
+        await emulator.sendComponent("/settings"),
+        await app.fetchHandler(
+          new Request(base.baseUrl + "/links/review", { headers: { [LINK_HEADER]: credential } }),
+        ),
+      ];
+      expect(replies.map(({ status }) => status)).toEqual([500, 500, 500]);
+      const expected = `The handler returned only HTTP response fields, but ${problem}. Fix it, or return json(value) to send the object as JSON.`;
+      expect(onError.mock.calls.map(([{ message }]) => message)).toEqual([
+        expected,
+        expected,
+        expected,
+      ]);
     },
   );
 
