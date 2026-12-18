@@ -632,8 +632,11 @@ describe("add-on spec v2", () => {
       },
       jobs: { f: { kind: undefined } },
     });
-    expect(manifest.webhooks.map(({ path }) => path)).toEqual(["/same", "/same"]);
-    expect(deliveries.map(({ event }) => event)).toEqual(["NEW_TAG", "NEW_TASK"]);
+    expect(manifest.webhooks.map(({ path }: { path: string }) => path)).toEqual(["/same", "/same"]);
+    expect(deliveries.map(({ event }: { event: string }) => event)).toEqual([
+      "NEW_TAG",
+      "NEW_TASK",
+    ]);
   });
 
   it.each([

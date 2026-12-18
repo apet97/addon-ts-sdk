@@ -232,7 +232,7 @@ void lazy;
           'export * from "ajv"; export { a } from "./runtime.js"; export const b = 1;',
           { forbidImports: true },
         )
-      ).map(({ kind }) => kind),
+      ).map(({ kind }: { kind: string }) => kind),
     ).toEqual(["ajv-import", "static-import"]);
   });
 
@@ -240,18 +240,17 @@ void lazy;
     const findings = await inspect(
       'function local(require) { require("ok"); } const load = require; load("external");',
     );
-    expect(findings.map(({ kind }) => kind)).toEqual(["require-call"]);
+    expect(findings.map(({ kind }: { kind: string }) => kind)).toEqual(["require-call"]);
   });
 
   it("collects literal module dependencies with their exact source offsets", async () => {
     const { moduleSpecifiers } = await import(inspectorUrl);
     const source = `import "side"; export * from "all"; export {x} from "named"; import("lazy"); import(dynamic); const prose = 'from "text"';`;
-    expect(moduleSpecifiers(source).map(({ start, end }) => source.slice(start, end))).toEqual([
-      '"side"',
-      '"all"',
-      '"named"',
-      '"lazy"',
-    ]);
+    expect(
+      moduleSpecifiers(source).map(({ start, end }: { start: number; end: number }) =>
+        source.slice(start, end),
+      ),
+    ).toEqual(['"side"', '"all"', '"named"', '"lazy"']);
   });
 
   it("rewrites real module references and rejects missing relatives", () => {

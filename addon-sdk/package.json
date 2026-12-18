@@ -245,7 +245,7 @@
   },
   "scripts": {
     "generate": "tsx scripts/generate-clockify-manifest.ts",
-    "type-check": "tsc -p tsconfig.typecheck.json",
+    "type-check": "tsc -p tsconfig.typecheck.json && tsc -p tsconfig.tests.json",
     "verify:generated": "node scripts/verify-schema-provenance.cjs && node scripts/verify-generated.cjs",
     "verify:schema-live": "node scripts/verify-live-schemas.mjs",
     "clean": "node -e \"require('node:fs').rmSync('dist', { recursive: true, force: true })\"",

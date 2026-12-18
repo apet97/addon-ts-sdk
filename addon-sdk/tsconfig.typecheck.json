@@ -5,20 +5,6 @@
     "noUnusedLocals": false,
     "noUnusedParameters": false
   },
-  "include": [
-    "src/**/*",
-    "scripts/**/*",
-    "snippets/**/*",
-    "tests/types/*.probe.ts",
-    "tests/blocks.test.ts",
-    "tests/define.test.ts",
-    "tests/jobs.test.ts",
-    "tests/links.test.ts",
-    "tests/schedules.test.ts",
-    "tests/clockify115-bridge.test.ts",
-    "tests/ui.test.ts",
-    "tests/ui-component.test.ts",
-    "vitest.config.mts"
-  ],
+  "include": ["src/**/*", "scripts/**/*", "snippets/**/*", "vitest.config.mts"],
   "exclude": ["node_modules", "dist"]
 }

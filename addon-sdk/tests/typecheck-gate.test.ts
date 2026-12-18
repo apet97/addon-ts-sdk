@@ -12,7 +12,7 @@ const pkgRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..")
 function typecheckFileList(): string {
   const out = execFileSync(
     process.execPath,
-    [tscBin, "-p", "tsconfig.typecheck.json", "--listFilesOnly"],
+    [tscBin, "-p", "tsconfig.tests.json", "--listFilesOnly"],
     { cwd: pkgRoot, encoding: "utf8" },
   );
   return out.replace(/\\/g, "/");

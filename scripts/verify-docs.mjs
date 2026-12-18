@@ -676,6 +676,11 @@ export async function agentContractErrors(root) {
   return errors;
 }
 
+/**
+ * Check links, anchors, the index and stale claims in the documentation under `root`.
+ * @param {string} root
+ * @param {{ documents?: string[]; index?: string; requiredFromIndex?: readonly string[]; repositoryContracts?: boolean; staleClaims?: readonly string[] }} [options]
+ */
 export async function collectDocumentationErrors(
   root,
   {

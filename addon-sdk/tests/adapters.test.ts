@@ -305,7 +305,11 @@ describe("Adapters", () => {
 
     const response = await handleFetchRequest(
       addon,
-      new Request("https://example.com/webhook", { method: "POST", body: stream, duplex: "half" }),
+      new Request("https://example.com/webhook", {
+        method: "POST",
+        body: stream,
+        duplex: "half",
+      } as RequestInit),
       { maxBodyBytes: 4 },
     );
 
@@ -429,8 +433,8 @@ describe("Adapters", () => {
     const seen: string[] = [];
     addon.registerHandler("/component", "GET", (request) => {
       seen.push(request.path);
-      seen.push(...request.query.getAll("auth_token"));
-      seen.push(request.query.get("mode") ?? "");
+      seen.push(...(request.query?.getAll("auth_token") ?? []));
+      seen.push(request.query?.get("mode") ?? "");
       return { status: 204 };
     });
     const handler = createExpressAddonHandler(addon);
@@ -497,8 +501,8 @@ describe("Adapters", () => {
     const addon = new ClockifyAddon(mockManifest);
     const seen: string[] = [];
     addon.registerHandler("/component", "GET", (request) => {
-      seen.push(...request.query.getAll("auth_token"));
-      seen.push(request.query.get("mode") ?? "");
+      seen.push(...(request.query?.getAll("auth_token") ?? []));
+      seen.push(request.query?.get("mode") ?? "");
       return { status: 204 };
     });
     const handler = createExpressAddonHandler(addon);
@@ -530,7 +534,7 @@ describe("Adapters", () => {
   it("should serialize Node HTTP mock response properly", () => {
     const mockRes = new ServerResponse(new IncomingMessage(new Socket()));
     const writeSpy = vi.spyOn(mockRes, "end").mockImplementation(() => mockRes);
-    const headerSpy = vi.spyOn(mockRes, "setHeader").mockImplementation(() => {});
+    const headerSpy = vi.spyOn(mockRes, "setHeader").mockImplementation(() => mockRes);
 
     writeNodeResponse(mockRes, {
       status: 200,
@@ -625,7 +629,10 @@ describe("Adapters", () => {
     const nextSpy = vi.fn();
     const mockRes = {
       status: vi.fn().mockReturnThis(),
+      set: vi.fn().mockReturnThis(),
+      json: vi.fn(),
       send: vi.fn().mockReturnThis(),
+      end: vi.fn(),
     };
 
     await handler(mockReq, mockRes, nextSpy);
@@ -649,7 +656,10 @@ describe("Adapters", () => {
     const sendSpy = vi.fn();
     const mockRes = {
       status: statusSpy.mockImplementation(() => mockRes),
+      set: vi.fn(() => mockRes),
+      json: vi.fn(),
       send: sendSpy.mockImplementation(() => mockRes),
+      end: vi.fn(),
     };
 
     await handler(mockReq, mockRes);

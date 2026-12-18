@@ -60,7 +60,7 @@ describe("afterUseEffect policy", { timeout: projectTimeout }, () => {
     "workers-compat/worker.js",
   ])("enables the error in %s", async (file) => {
     const config = await lint.calculateConfigForFile(join(root, file));
-    expect(config.rules[rule][0]).toBe(2);
+    expect(config?.rules?.[rule][0]).toBe(2);
   });
 
   it.each([
@@ -112,7 +112,7 @@ describe("afterUseEffect policy", { timeout: projectTimeout }, () => {
       expect(files.length).toBeGreaterThan(0);
       for (const file of files) {
         const filePath = join(root, "addon-sdk", file);
-        expect((await lint.calculateConfigForFile(filePath))?.rules[rule][0], file).toBe(2);
+        expect((await lint.calculateConfigForFile(filePath))?.rules?.[rule][0], file).toBe(2);
         const [result] = await lint.lintText(await readFile(join(directory, file), "utf8"), {
           filePath: file.endsWith(".tsx") ? probe : typescript,
         });

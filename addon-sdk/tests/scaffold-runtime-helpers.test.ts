@@ -210,7 +210,7 @@ descendant.once("message", () => {
       detached: true,
       stdio: ["ignore", "pipe", "ignore"],
     });
-    const processGroupId = leader.pid;
+    const processGroupId = leader.pid ?? 0;
     if (!Number.isInteger(processGroupId) || processGroupId <= 0) {
       throw new Error("Detached test leader did not receive a process id.");
     }
@@ -219,7 +219,7 @@ descendant.once("message", () => {
       output += chunk;
     });
     const closed = createChildClosePromise(leader);
-    let descendantPid;
+    let descendantPid = Number.NaN;
 
     try {
       await closed;

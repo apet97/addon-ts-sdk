@@ -75,7 +75,7 @@ describe("release registry verification", () => {
       waitForVersionsPublished([sdkPackageJson], {
         signal: new AbortController().signal,
         timeoutMs: 10,
-        fetchImplementation: (_url, { signal }) =>
+        fetchImplementation: (_url: string, { signal }: { signal: AbortSignal }) =>
           new Promise((_resolve, reject) => {
             signal.addEventListener("abort", () => reject(signal.reason), { once: true });
           }),
@@ -123,7 +123,7 @@ describe("release registry verification", () => {
         );
       },
       maxAttempts: 2,
-      onRetry: ({ missing }) => {
+      onRetry: ({ missing }: { missing: { name: string; version: string }[] }) => {
         retries.push(missing.map(({ name, version }) => `${name}@${version}`));
       },
       retryDelayMs: 0,
@@ -188,7 +188,7 @@ describe("release registry verification", () => {
           });
         },
         maxAttempts: 3,
-        onRetry: ({ missing }) => {
+        onRetry: ({ missing }: { missing: unknown[] }) => {
           expect(missing).toHaveLength(2);
           retries += 1;
         },

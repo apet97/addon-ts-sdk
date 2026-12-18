@@ -235,7 +235,7 @@ describe("schema version normalization", () => {
     expect(() =>
       normalizeClockifyManifestSchemaVersion({}, "1.7" as ClockifyManifestSchemaVersion),
     ).toThrow(/Unsupported/);
-    for (const value of [null, 42, "manifest", [], new Date()]) {
+    for (const value of [null, 42, "manifest", [], new Date()] as unknown[]) {
       expect(() =>
         normalizeClockifyManifestSchemaVersion(value as Record<string, unknown>, "1.5.1"),
       ).toThrow(TypeError);

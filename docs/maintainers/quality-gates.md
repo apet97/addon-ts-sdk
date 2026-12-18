@@ -22,10 +22,11 @@ consumer, audit, or live-schema checks.
 
 1. **`npm run verify:deps`** — `npm ls --workspaces --depth=0`. Confirms the workspace dependency
    tree resolves before the heavier package checks run.
-2. **`npm run type-check`** — `tsc -p tsconfig.typecheck.json`. Compiles `src`, the generator,
-   `snippets`, the type probes under `tests/types/*.probe.ts` and the runtime tests that contain
-   type assertions. `tests/typecheck-gate.test.ts` checks the compiler's file list. A weakened
-   handler, job, UI or bridge type must fail its negative probes.
+2. **`npm run type-check`** — `tsc -p tsconfig.typecheck.json` compiles `src`, the generator and
+   `snippets`. `tsc -p tsconfig.tests.json` compiles every file under `tests` as ESM, as Vitest
+   runs it, including the type probes under `tests/types/*.probe.ts`. `tests/typecheck-gate.test.ts`
+   checks the compiler's file list. A weakened handler, job, UI or bridge type must fail its
+   negative probes.
 3. **`npm run verify:generated`** — verifies schema provenance, generates fresh output in a temporary
    directory, compares it with committed `src/clockify/generated/**`, and removes the temporary files
    before exit.
