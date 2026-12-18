@@ -81,6 +81,17 @@ function digest(tree) {
 try {
   const build = process.argv[2] === "build";
   const head = source();
+  const versions = join(client, "wrapper/generated");
+  if (
+    existsSync(versions) &&
+    (!lstatSync(versions).isDirectory() ||
+      readdirSync(versions, { withFileTypes: true }).some(
+        (file) => !file.isFile() || file.name !== "version.ts",
+      ))
+  )
+    throw new Error(
+      "Unexpected generated source under wrapper/generated. Inspect it before rebuilding.",
+    );
   if (build) {
     rmSync(attestation, { force: true });
     run("make", ["sdk-wrapper-build"]);
@@ -102,7 +113,9 @@ try {
     const tmp = attestation + "." + process.pid;
     writeFileSync(tmp, proof, { flag: "wx" });
     renameSync(tmp, attestation);
-  } else if (readFileSync(attestation, "utf8") !== proof)
+  } else if (!existsSync(attestation))
+    throw new Error("No build attestation found for this checkout.");
+  else if (readFileSync(attestation, "utf8") !== proof)
     throw new Error(
       "The build does not match the recorded sources and outputs.",
     );

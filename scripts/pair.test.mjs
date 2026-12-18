@@ -83,27 +83,42 @@ test("pair verification binds both builds to clean sources, CI and the actual pa
     if (failure) assert.match(result.stderr, failure);
     else assert.ok(result.stdout.includes(head));
   };
-  run(/pair:build/);
+  run(/wrapper\/src/);
   run(null, "build");
   run();
   const receipt = join(a, "node_modules/.clockify-pair.json");
   const proof = readFileSync(receipt, "utf8");
+  rmSync(receipt);
+  run(/No build attestation/);
   write(receipt, proof.replace(head, "0".repeat(40)));
-  run(/pair:build/);
+  run(/does not match the recorded/);
   write(receipt, proof);
   for (const file of [
     "wrapper/dist/esm/index.js",
     "testkit/dist/index.mjs",
     "wrapper/src/index.ts",
+    "wrapper/generated/version.ts",
   ]) {
     const path = join(c, file);
     const old = readFileSync(path);
     write(path, "stale");
-    run(/pair:build/);
+    run(/does not match the recorded/);
     write(path, old);
   }
+  const leftover = join(c, "wrapper/generated/old.ts");
+  write(leftover, "stale");
+  run(/Unexpected generated source/, "build");
+  rmSync(leftover);
+  run(null, "build");
   pin("ci", "0".repeat(40));
   run(/Pin one/);
+  pin("workers-compat", "0".repeat(40));
+  run(/Pin both workflow checkouts/);
+  pin("workers-compat");
+  pin("ci");
+  const workflow = join(a, ".github/workflows/ci.yml");
+  write(workflow, readFileSync(workflow, "utf8").replace("ref:", "other:"));
+  run(/Pin both workflow checkouts/);
   pin("ci");
   write(join(c, "local.ts"), "extra");
   run(/clean/);
@@ -111,6 +126,7 @@ test("pair verification binds both builds to clean sources, CI and the actual pa
   const source = join(c, "Makefile");
   const original = readFileSync(source);
   write(source, "changed");
+  run(/clean/);
   run(/clean/, "build");
   write(source, original);
   run();
