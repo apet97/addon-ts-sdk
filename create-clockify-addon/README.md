@@ -8,14 +8,16 @@ Scaffold a fail-closed Node or Fetch/Worker Clockify add-on project using
 Create the default Node project with a component, lifecycle routes, and a webhook route:
 
 ```bash quick-start=default
-npm create clockify-addon@latest ./my-addon
+npm create clockify-addon@latest ./my-addon -- --key team-time
 cd ./my-addon
 npm install
 # Configure PUBLIC_BASE_URL and CLOCKIFY_PARENT_ORIGIN as described below, then start.
 npm start
 ```
 
-The default is `--runtime node --features all`.
+The default is `--runtime node --features all`. Give the key of your add-on in the Developer Portal
+in place of `team-time`. Without `--key`, the manifest key is the placeholder
+`replace-with-your-unique-addon-key`. Set your key before you install the add-on.
 
 ## Generate from a spec
 
@@ -322,13 +324,13 @@ replaces the current one on regeneration.
 Pass creator options after npm's `--` separator. Separated values work:
 
 ```bash quick-start=separated
-npm create clockify-addon@latest ./my-addon -- --runtime node --features all
+npm create clockify-addon@latest ./my-addon -- --runtime node --features all --key team-time
 ```
 
 Equals forms work too:
 
 ```bash quick-start=equals
-npm create clockify-addon@latest ./my-addon -- --runtime=worker --features=minimal
+npm create clockify-addon@latest ./my-addon -- --runtime=worker --features=minimal --key=team-time
 ```
 
 | Runtime  | Features  | Generated project                                                            |

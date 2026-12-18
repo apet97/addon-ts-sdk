@@ -17,6 +17,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { packPeer } from "../create-clockify-addon/scripts/verify-spec-scaffolds.mjs";
+import { placeholderKey } from "../create-clockify-addon/src/ready.mjs";
 import { startLocalRegistry } from "./local-registry.mjs";
 import {
   configuredRegistry,
@@ -327,10 +328,12 @@ export function releaseLineReport({ name, version, published, changelog }) {
   return `${name} ${version} (${state}, line ${line}): ${breaking.length} breaking changes; ${earlier ? `npm has ${earlier} on line ${releaseLine(earlier)}` : "no earlier version on npm"}.`;
 }
 
-/** List how a served manifest differs from the public base URL and, for a spec project, from the key fields of its spec. */
+/** List how a served manifest differs from the public base URL, from a unique key and, for a spec project, from the key fields of its spec. */
 export function manifestMismatches(manifest, baseUrl, spec) {
   const listed = (values) => [...values].sort().join(", ") || "none";
   const fields = [["baseUrl is", manifest.baseUrl, baseUrl]];
+  if (manifest.key === placeholderKey)
+    fields.push(["key is", manifest.key, "a unique key"]);
   if (spec)
     fields.push(
       ["key is", manifest.key, spec.key],

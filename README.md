@@ -20,8 +20,8 @@ components, webhooks, and Marketplace-specific API calls.
 
 ## Build your first add-on
 
-1. `npm create clockify-addon@latest my-addon`
-2. Supply the public and iframe parent origins through the environment or a local `.env` file. Set your assigned manifest key.
+1. `npm create clockify-addon@latest my-addon -- --key team-time`, with the key of your add-on in the Developer Portal in place of `team-time`.
+2. Supply the public and iframe parent origins through the environment or a local `.env` file.
 3. Run the generated project and open `GET /manifest`.
 4. Add the manifest URL in the Clockify developer workspace.
 

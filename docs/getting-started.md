@@ -12,10 +12,11 @@ installing the add-on in Clockify.
 
 ## Create a project
 
-Create the default Node project with component, lifecycle, and webhook routes:
+Create the default Node project with component, lifecycle, and webhook routes. Give the key of your
+add-on in the Developer Portal with `--key`. The examples use `team-time`:
 
 ```bash quick-start=node
-npm create clockify-addon@latest my-addon
+npm create clockify-addon@latest my-addon -- --key team-time
 cd my-addon
 ```
 
@@ -23,7 +24,7 @@ The creator accepts both separated and equals forms for its options. Pass option
 separator:
 
 ```bash quick-start=worker
-npm create clockify-addon@latest my-addon -- --runtime worker --features minimal
+npm create clockify-addon@latest my-addon -- --runtime worker --features minimal --key team-time
 ```
 
 | Option       | Values             | Default | Result                                                        |

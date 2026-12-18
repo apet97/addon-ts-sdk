@@ -177,6 +177,15 @@ describe("packed quick starts", () => {
     ).toEqual(["baseUrl is https://addon.invalid, not https://quick-start.example."]);
   });
 
+  it("reports a served manifest that keeps the placeholder key", () => {
+    expect(
+      manifestMismatches(
+        { key: "replace-with-your-unique-addon-key", baseUrl: "https://quick-start.example" },
+        "https://quick-start.example",
+      ),
+    ).toEqual(["key is replace-with-your-unique-addon-key, not a unique key."]);
+  });
+
   it("runs the packed quick starts in the root gate", () => {
     const scripts = JSON.parse(read("package.json")).scripts as Record<string, string>;
     expect(scripts["verify:quick-start"]).toBe(
