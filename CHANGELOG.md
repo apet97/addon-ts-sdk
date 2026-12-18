@@ -12,6 +12,24 @@ Next release: 2.0.0, because `AddonErrorSource` gains values (see Breaking).
   `"health"`: `registerHealthEndpoint` now passes the error of a throwing check to `onError`, where
   1.4.0 dropped it. A `switch` over `context.source` whose default assigns it to `never` or calls an
   `assertNever` must handle the new values or keep a default that does not throw.
+- `@apet97/clockify-addon-sdk/define` no longer exports `JOB_RATE_LIMIT_WAITS`. The job bridge's
+  limits now come from the paired Clockify SDK's behaviour model. Before:
+  `import { JOB_RATE_LIMIT_WAITS } from "@apet97/clockify-addon-sdk/define"`. After:
+  `import { policy } from "@apet97/clockify115-sdk/behavior"` and `policy.addon.waits`. The value
+  (5) and the bridge's behaviour are the same.
+
+### Changed
+
+- The bridge guard and `requestedWait` read the rate-limit status (`policy.errors.rateStatus`),
+  the most waits (`policy.addon.waits`), the default wait (`policy.addon.fallback`) and the
+  longest server-directed wait (`policy.addon.hintCap`) from `src/generated/behavior-policy.ts`.
+  `npm run generate:behavior -w @apet97/clockify-addon-sdk` writes that file from the paired SDK's
+  `behavior-model.json`, so the add-on runs without the optional SDK peer, and `verify:generated`
+  fails when it differs from the paired model. The values are the same.
+- The CSV import example reads its settle and absence waits from `policy.lag` in
+  `@apet97/clockify115-sdk/behavior`. The waits are the same.
+- `npm run pair:build` accepts generated source that clockify-ts-sdk commits under
+  `wrapper/generated`, as well as the built `version.ts`.
 
 ### Maintainer tools
 

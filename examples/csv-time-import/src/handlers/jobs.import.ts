@@ -1,9 +1,6 @@
 import { setTimeout as delay } from "node:timers/promises";
 import { JobFenceError } from "@apet97/clockify-addon-sdk/jobs";
-import {
-  ABSENCE_CONFIRM_MS,
-  UNCERTAIN_CREATE_SETTLE_MS,
-} from "@apet97/clockify115-sdk/lag";
+import { policy } from "@apet97/clockify115-sdk/behavior";
 import { runWrite } from "@apet97/clockify115-sdk/write-outcome";
 import type { Context } from "../generated/context.js";
 import type { JobHandler } from "../generated/handlers.js";
@@ -82,7 +79,7 @@ async function attempt(
     rowKey: key,
     marker: key,
     send: () => create(ctx, row),
-    settlementMs: UNCERTAIN_CREATE_SETTLE_MS,
+    settlementMs: policy.lag.uncertainCreate,
     readBack: async (_marker, sent) => {
       const found = await findEntry(
         (request) => ctx.clockify.timeEntries.listForUser(request),
@@ -92,7 +89,7 @@ async function attempt(
       const age = ctx.store.now() - sent.updatedAt;
       return {
         status: "absent",
-        confirmed: age >= UNCERTAIN_CREATE_SETTLE_MS + ABSENCE_CONFIRM_MS,
+        confirmed: age >= policy.lag.uncertainCreate + policy.lag.absence,
       };
     },
   });
@@ -107,9 +104,9 @@ async function attempt(
         row.rowNumber,
         Math.max(
           result.updatedAt +
-            UNCERTAIN_CREATE_SETTLE_MS +
-            (result.reason === "absent" ? ABSENCE_CONFIRM_MS : 0),
-          ctx.store.now() + UNCERTAIN_CREATE_SETTLE_MS,
+            policy.lag.uncertainCreate +
+            (result.reason === "absent" ? policy.lag.absence : 0),
+          ctx.store.now() + policy.lag.uncertainCreate,
         ),
       );
       await recordRow(db, ref, row, "uncertain");

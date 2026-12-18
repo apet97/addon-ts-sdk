@@ -1,6 +1,8 @@
-const MAX_RATE_LIMIT_WAIT_MS = 30_000;
+import { addon } from "../generated/behavior-policy";
 
-/** The wait that a rate-limited response asks for in Retry-After or X-RateLimit-Reset, at most 30 s. Undefined when it names no wait. */
+const MAX_RATE_LIMIT_WAIT_MS = addon.hintCap;
+
+/** The wait that a rate-limited response asks for in Retry-After or X-RateLimit-Reset, at most `policy.addon.hintCap`. Undefined when it names no wait. */
 export function requestedWait(response: Response): number | undefined {
   const header = response.headers.get("retry-after");
   if (header !== null && header.trim() !== "") {
