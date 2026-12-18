@@ -8439,8 +8439,6 @@ export declare function classifyClockifyFailure(error: unknown): Promise<Clockif
 ```ts
 import type { AddonScopeName, AddonScopeOperation, AddonScopeOperationName, OperationPolicy } from "@apet97/clockify115-sdk/addon-scopes";
 import type { ServiceOrigins } from "./origins.js";
-/** The most waits for one rate-limited read when the bridge has a repeat fence, as a job's bridge has. After the last wait, the read fails with the 429. */
-export declare const JOB_RATE_LIMIT_WAITS = 5;
 export declare class IncompleteResponseError extends Error {
     readonly name = "IncompleteResponseError";
 }
@@ -8484,7 +8482,7 @@ export interface BridgeGuardOptions {
     readonly scopeGuard: ManifestScopeGuard;
     readonly fetch?: typeof fetch;
     readonly writeFence?: () => Promise<void> | void;
-    /** With a repeat fence, an operation whose effect is read and that Clockify answers with 429 is sent again after the wait that the 429 asks for, at most 30 s, at most 5 times. The fence runs before each repeat. Without one, each request is sent once. */
+    /** With a repeat fence, an operation whose effect is read and that Clockify answers with 429 is sent again after the wait that the 429 asks for, at most `policy.addon.hintCap`, at most `policy.addon.waits` times (generated from the paired SDK model). The fence runs before each repeat. Without one, each request is sent once. */
     readonly repeatFence?: () => Promise<void>;
 }
 /** Bind the compiled policy to one workspace. A refused request throws before dispatch. */
@@ -9703,7 +9701,6 @@ export type { AddonInstance } from "./instance.js";
 export { DEFAULT_LINK_EXPIRY_SECONDS, LINK_HEADER, MAX_LINK_EXPIRY_SECONDS, type AddonLinks, type Link, type LinkContext, } from "./links.js";
 export type { JobPeriod, ScheduleOutcome } from "./schedules.js";
 export { type AddonJobContext, type AddonJobs, type JobOptionsOverride, type StartOptions, } from "./jobs.js";
-export { JOB_RATE_LIMIT_WAITS } from "../clockify115/guard.js";
 export type { Uses, UnverifiedOperation } from "./policy.js";
 export { managedSettings, checkbox, dropdown, dropdownMultiple, text, number, link, userDropdown, userDropdownMultiple, tab, group, header, type ManagedSettings, type SettingsValues, } from "./settings.js";
 export type { AddonStores } from "./storage.js";
@@ -10471,64 +10468,6 @@ export declare function startRunners(db: SqlDatabase | undefined, machines: read
     shutdown: () => Promise<void>;
     readonly accepting: boolean;
 }>;
-export {};
-```
-
-### clockify115/guard.d.ts
-
-```ts
-import type { AddonScopeName, AddonScopeOperation, AddonScopeOperationName, OperationPolicy } from "@apet97/clockify115-sdk/addon-scopes";
-import type { ServiceOrigins } from "./origins.js";
-/** The most waits for one rate-limited read when the bridge has a repeat fence, as a job's bridge has. After the last wait, the read fails with the 429. */
-export declare const JOB_RATE_LIMIT_WAITS = 5;
-export declare class IncompleteResponseError extends Error {
-    readonly name = "IncompleteResponseError";
-}
-export declare class BridgeGuardError extends Error {
-    readonly name = "BridgeGuardError";
-}
-export type OperationsForScopes<Scope extends AddonScopeName> = {
-    [K in AddonScopeOperationName]: OperationPolicy[K] extends {
-        readonly scope: Scope;
-    } ? K : never;
-}[AddonScopeOperationName];
-export interface ManifestScopeOptions<Name extends AddonScopeOperationName = AddonScopeOperationName, Scope extends AddonScopeName = AddonScopeName> {
-    readonly scopes: readonly Scope[];
-    /** Supply the peer's operation table for synchronous compilation. */
-    readonly operations?: readonly AddonScopeOperation[];
-    readonly allowedOperations?: readonly Name[];
-    /** Only explicitly named handler operations can opt in. */
-    readonly acceptUnverifiedOperations?: boolean | readonly AddonScopeOperationName[];
-}
-interface Route<Name extends AddonScopeOperationName = AddonScopeOperationName> {
-    readonly operation: Name;
-    readonly write: boolean;
-}
-export interface ManifestScopeGuard<Name extends AddonScopeOperationName = AddonScopeOperationName> {
-    readonly allowedOperations: readonly Name[];
-    allows(operation: string): boolean;
-    /** Match a service-relative path within the verified workspace. */
-    match(service: "regular" | "reports", method: string, path: string, workspaceId: string): Route<Name>;
-}
-/** Compile a reusable manifest and handler policy. Inject the operation table for a synchronous result. */
-export declare function compileManifestScopeGuard<const Scope extends AddonScopeName, const Name extends AddonScopeOperationName = OperationsForScopes<Scope>>(options: ManifestScopeOptions<Name, Scope> & {
-    readonly operations: readonly AddonScopeOperation[];
-}): ManifestScopeGuard<Name>;
-export declare function compileManifestScopeGuard<const Scope extends AddonScopeName, const Name extends AddonScopeOperationName = OperationsForScopes<Scope>>(options: ManifestScopeOptions<Name, Scope> & {
-    readonly operations?: undefined;
-}): Promise<ManifestScopeGuard<Name>>;
-export declare function compileManifestScopeGuard<const Scope extends AddonScopeName, const Name extends AddonScopeOperationName = OperationsForScopes<Scope>>(options: ManifestScopeOptions<Name, Scope>): ManifestScopeGuard<Name> | Promise<ManifestScopeGuard<Name>>;
-export interface BridgeGuardOptions {
-    readonly workspaceId: string;
-    readonly origins: ServiceOrigins;
-    readonly scopeGuard: ManifestScopeGuard;
-    readonly fetch?: typeof fetch;
-    readonly writeFence?: () => Promise<void> | void;
-    /** With a repeat fence, an operation whose effect is read and that Clockify answers with 429 is sent again after the wait that the 429 asks for, at most 30 s, at most 5 times. The fence runs before each repeat. Without one, each request is sent once. */
-    readonly repeatFence?: () => Promise<void>;
-}
-/** Bind the compiled policy to one workspace. A refused request throws before dispatch. */
-export declare function createBridgeGuard({ workspaceId, origins: { api, reports }, scopeGuard, fetch: dispatch, writeFence, repeatFence, }: BridgeGuardOptions): typeof fetch;
 export {};
 ```
 

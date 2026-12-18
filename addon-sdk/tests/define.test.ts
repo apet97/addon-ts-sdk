@@ -1,3 +1,4 @@
+import { policy } from "../src/generated/behavior-policy";
 import { describe, expect, expectTypeOf, it, onTestFinished, vi } from "vitest";
 import { ADDON_SCOPE_OPERATIONS as operations } from "@apet97/clockify115-sdk/addon-scopes";
 import { decodeWebhookPayload } from "@apet97/clockify115-sdk/webhook-codecs";
@@ -23,7 +24,6 @@ import {
   hostedSettings,
   httpResponse,
   job,
-  JOB_RATE_LIMIT_WAITS,
   json,
   link,
   LINK_HEADER,
@@ -3087,9 +3087,9 @@ describe("durable jobs", () => {
       completion: { status: "succeeded", result: true },
       reads: [429, 200],
     });
-    expect(await run("exhausted", JOB_RATE_LIMIT_WAITS + 1)).toMatchObject({
+    expect(await run("exhausted", policy.addon.waits + 1)).toMatchObject({
       completion: { status: "failed" },
-      reads: Array<number>(JOB_RATE_LIMIT_WAITS + 1).fill(429),
+      reads: Array<number>(policy.addon.waits + 1).fill(429),
     });
     dropLease = true;
     expect(await run("fenced", 1)).toMatchObject({

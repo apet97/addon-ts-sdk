@@ -1,10 +1,7 @@
 import { setTimeout as delay } from "node:timers/promises";
 import { jobFenceErrorOf } from "@apet97/clockify-addon-sdk/jobs";
 import type { SqlDatabase } from "@apet97/clockify-addon-sdk/stores/sql";
-import {
-  ABSENCE_CONFIRM_MS,
-  UNCERTAIN_CREATE_SETTLE_MS,
-} from "@apet97/clockify115-sdk/lag";
+import { policy } from "@apet97/clockify115-sdk/behavior";
 import { runWrite } from "@apet97/clockify115-sdk/write-outcome";
 import type { Context } from "../generated/context.js";
 import type { JobHandler } from "../generated/handlers.js";
@@ -35,7 +32,7 @@ const PAGE_INTERVAL_MS = 1_000;
 const WAIT_TICK_MS = 20;
 const MAX_SETTLE_TICKS = 1_200;
 /** How long the job looks for the entry of a row whose create Clockify may have applied, before it leaves the row unresolved. */
-const LOOK_FOR_MS = UNCERTAIN_CREATE_SETTLE_MS + ABSENCE_CONFIRM_MS;
+const LOOK_FOR_MS = policy.lag.uncertainCreate + policy.lag.absence;
 const REFUSALS: Readonly<Record<string, string>> = {
   auth: "Clockify does not let the add-on add time for this user.",
   validation: "Clockify refused the entry as not valid.",
@@ -114,7 +111,7 @@ async function attempt(
     rowKey: key,
     marker: key,
     send: () => create(ctx, row),
-    settlementMs: UNCERTAIN_CREATE_SETTLE_MS,
+    settlementMs: policy.lag.uncertainCreate,
     readBack: async () => {
       const found = sameEntry(
         await findEntries(
@@ -145,8 +142,8 @@ async function attempt(
         kind: "uncertain",
         since: result.updatedAt,
         due: Math.max(
-          result.updatedAt + UNCERTAIN_CREATE_SETTLE_MS,
-          ctx.store.now() + UNCERTAIN_CREATE_SETTLE_MS,
+          result.updatedAt + policy.lag.uncertainCreate,
+          ctx.store.now() + policy.lag.uncertainCreate,
         ),
       };
     case "refused":

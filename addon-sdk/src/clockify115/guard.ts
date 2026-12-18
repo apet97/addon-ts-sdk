@@ -6,13 +6,11 @@ import type {
   AddonScopeOperationName,
   OperationPolicy,
 } from "@apet97/clockify115-sdk/addon-scopes";
+import { addon, errors } from "../generated/behavior-policy";
 import { assertNever } from "../shared/assert-never";
 import { requestedWait, sleepOrAbort } from "../shared/retry";
 import type { ServiceOrigins } from "./origins";
 
-/** The most waits for one rate-limited read when the bridge has a repeat fence, as a job's bridge has. After the last wait, the read fails with the 429. */
-export const JOB_RATE_LIMIT_WAITS = 5;
-const DEFAULT_RATE_LIMIT_WAIT_MS = 1_000;
 
 export class IncompleteResponseError extends Error {
   static {
@@ -239,7 +237,7 @@ export interface BridgeGuardOptions {
   readonly scopeGuard: ManifestScopeGuard;
   readonly fetch?: typeof fetch;
   readonly writeFence?: () => Promise<void> | void;
-  /** With a repeat fence, an operation whose effect is read and that Clockify answers with 429 is sent again after the wait that the 429 asks for, at most 30 s, at most 5 times. The fence runs before each repeat. Without one, each request is sent once. */
+  /** With a repeat fence, an operation whose effect is read and that Clockify answers with 429 is sent again after the wait that the 429 asks for, at most `policy.addon.hintCap`, at most `policy.addon.waits` times (generated from the paired SDK model). The fence runs before each repeat. Without one, each request is sent once. */
   readonly repeatFence?: () => Promise<void>;
 }
 
@@ -310,9 +308,9 @@ export function createBridgeGuard({
           res.body?.cancel().catch(() => {});
           throw new BridgeGuardError("The Clockify request must not follow redirects.");
         }
-        if (!fence || res.status !== 429 || waits === JOB_RATE_LIMIT_WAITS) return res;
+        if (!fence || !(errors.rateStatus as readonly number[]).includes(res.status) || waits >= addon.waits) return res;
         res.body?.cancel().catch(() => {});
-        await sleepOrAbort(requestedWait(res) ?? DEFAULT_RATE_LIMIT_WAIT_MS, [request.signal]);
+        await sleepOrAbort(requestedWait(res) ?? addon.fallback, [request.signal]);
         await fence();
       }
     };
