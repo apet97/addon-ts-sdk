@@ -30,6 +30,11 @@ last 15 minutes, because the report can lag behind a change.
 **Alerts.** Each crossing of a threshold in a budget period raises one alert, numbered in the workspace. A threshold
 arms again when use falls below it, and a new budget period arms every threshold.
 
+**Setup.** The first time the add-on knows the use of a budget, at the first settings save or after a new estimate
+or threshold, it raises no alert for the thresholds that use has already reached. The tab shows the highest of them,
+for example "already over 80 % at setup", and only a later crossing raises an alert. So saving the settings never
+posts a burst of alerts for budgets that were over before the add-on saw them.
+
 **Delivery.** A job posts each alert as JSON to the webhook URL, with an `x-budget-alerts-id` header and an
 `x-budget-alerts-signature` header of `t=<unix seconds>,v1=<hex HMAC-SHA256 of "<t>.<body>">`. A 2xx answer
 delivers the alert. A refused connection or a 3xx or 4xx answer refuses it. A 5xx answer or a lost connection may

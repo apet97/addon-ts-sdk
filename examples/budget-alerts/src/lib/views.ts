@@ -7,6 +7,7 @@ import type { Column } from "@apet97/clockify-addon-sdk/ui/blocks";
 import { minorToMajor, minorUnits } from "@apet97/clockify115-sdk/domain";
 import { MIN_SECRET_LENGTH, SIGNATURE_HEADER } from "./delivery.js";
 import {
+  assertNever,
   DEFAULT_THRESHOLDS,
   DEFAULT_TIME_ZONE,
   type Alert,
@@ -84,7 +85,15 @@ function usedText(budget: Tracked): string {
   if (budget.used === null) return "After the next recompute.";
   const currency =
     budget.spent?.kind === "known" ? budget.spent.currency : null;
-  return `${amountOf(budget.unit, budget.used, currency)} (${Math.floor((budget.used * 100) / budget.amount)} %)`;
+  const used = `${amountOf(budget.unit, budget.used, currency)} (${Math.floor((budget.used * 100) / budget.amount)} %)`;
+  switch (budget.overAtSetup.kind) {
+    case "none":
+      return used;
+    case "threshold":
+      return `${used}, already over ${budget.overAtSetup.percent} % at setup`;
+    default:
+      return assertNever(budget.overAtSetup);
+  }
 }
 
 /** Table columns for each budget in its current period. */

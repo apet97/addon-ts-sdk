@@ -267,12 +267,11 @@ for (const store of stores) {
   test(`${store}: a money budget reads the billable amount from the report totals`, async (t) => {
     const now = Date.now();
     const it = await lab(t, store, {
-      entries: [
-        entry(id(1), APP, now - 3 * DAY, 5, 10_000),
-        entry(id(2), APP, now - 2 * DAY, 0.5, 9_999),
-      ],
+      entries: [entry(id(2), APP, now - 2 * DAY, 0.5, 9_999)],
     });
     await it.configure();
+    it.change(entry(id(1), APP, now - 3 * DAY, 5, 10_000), true);
+    await it.recompute();
     const app = (await it.budgets()).find(({ unit }) => unit === "money");
     assert.deepEqual(app?.spent, {
       kind: "known",
@@ -311,6 +310,30 @@ for (const store of stores) {
       await (await hidden.clock.sendComponent("/components/alerts")).text(),
       /Clockify hides rates from this add-on\./,
     );
+  });
+
+  test(`${store}: thresholds that use had reached before setup are shown and not posted`, async (t) => {
+    const start = Date.now() - 2 * DAY;
+    const it = await lab(t, store, {
+      entries: [entry(id(1), SITE, start, 9)],
+    });
+    await it.configure();
+    assert.deepEqual(
+      await it.alerts(),
+      [],
+      "Saving the settings raises no alert.",
+    );
+    assert.equal(it.inbox.received.length, 0);
+    assert.match(
+      await (await it.clock.sendComponent("/components/alerts")).text(),
+      /<th scope="row">Site<\/th><td>[^<]*<\/td><td>9\.0 h \(90 %\), already over 80 % at setup<\/td>/,
+    );
+    await it.deliver(
+      "NEW_TIME_ENTRY",
+      entry(id(2), SITE, start + 10 * HOUR, 1),
+    );
+    assert.deepEqual(summary(await it.alerts()), ["time 100/1"]);
+    assert.equal(it.inbox.received.length, 1, "A later crossing is posted.");
   });
 
   test(`${store}: an alert that the receiver refuses or may have taken is not sent again`, async (t) => {

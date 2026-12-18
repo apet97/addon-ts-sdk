@@ -84,11 +84,17 @@ export type Spent =
   | { readonly kind: "hidden" }
   | { readonly kind: "mixed" };
 
+/** The highest threshold that use had already reached when the add-on first saw the budget, while use stays at it. */
+export type OverAtSetup =
+  | { readonly kind: "none" }
+  | { readonly kind: "threshold"; readonly percent: number };
+
 /** A budget and its use when it was last evaluated. */
 export type Tracked = Budget & {
   readonly periodStart: number | null;
   readonly used: number | null;
   readonly spent: Spent | undefined;
+  readonly overAtSetup: OverAtSetup;
 };
 
 /** The settings of a workspace. Without a destination, alerts are only listed. */
@@ -134,6 +140,11 @@ export interface Alert {
     "pending" | "delivered" | "refused" | "uncertain" | "unsent";
   readonly reason: string | null;
   readonly acknowledgedAt: number | null;
+}
+
+/** Fail on a variant that a switch does not handle. */
+export function assertNever(value: never): never {
+  throw new TypeError(`Unexpected variant ${JSON.stringify(value)}.`);
 }
 
 /** Require the SQL store that the spec declares. */
@@ -229,6 +240,8 @@ export function periodOf(
       current = dayIn(year, resetMonth, resetDay);
       previous = dayIn(year - 1, resetMonth, resetDay);
       break;
+    default:
+      return assertNever(reset);
   }
   const firstDay = at(current) <= now ? current : previous;
   return { firstDay, hour, start: at(firstDay) };
@@ -385,6 +398,13 @@ function trackedOf(row: SqlRow): Tracked {
         : amounts === "hidden" || amounts === "mixed"
           ? { kind: amounts }
           : undefined,
+    overAtSetup:
+      row.over_at_setup === null
+        ? { kind: "none" }
+        : {
+            kind: "threshold",
+            percent: sqlInt(row.over_at_setup, "over_at_setup"),
+          },
   };
 }
 
@@ -396,7 +416,7 @@ export async function budgets(
 ): Promise<Tracked[]> {
   const rows = await db.run(
     sql(
-      `SELECT * FROM budgets WHERE workspace_id = ?${projectId === undefined ? "" : " AND project_id = ?"}`,
+      `SELECT b.*, (SELECT MAX(t.percent) FROM thresholds t WHERE t.workspace_id = b.workspace_id AND t.project_id = b.project_id AND t.unit = b.unit AND t.state = 'baseline') AS over_at_setup FROM budgets b WHERE b.workspace_id = ?${projectId === undefined ? "" : " AND b.project_id = ?"}`,
       projectId === undefined ? [workspaceId] : [workspaceId, projectId],
     ),
   );
@@ -447,8 +467,10 @@ const COUNTED_SECONDS =
   "CASE WHEN e.state = 'running' THEN (CASE WHEN ? > e.started_at THEN CAST((? - e.started_at) / 1000 AS BIGINT) ELSE 0 END) ELSE e.seconds END";
 
 /**
- * Update a budget's use and move each threshold: arm it again in a new period or when use falls below it, and cross
- * it when use reaches it. Each crossing adds one alert, numbered in the workspace. The first statement locks the
+ * Update a budget's use and move each threshold through its phases. A new threshold is `unseen` until the use is
+ * known. Then it is `baseline` if use has already reached it, with no alert, and `armed` if not. An armed threshold
+ * is `crossed` when use reaches it, which adds one alert, numbered in the workspace. Each other phase is armed again
+ * when use falls below it, and a new period arms every threshold. The first statement locks the
  * workspace's settings row, so evaluations of one workspace run one after another and each sees the last committed
  * entries. A time budget sums the entries in the ledger that have started; a money budget takes `spent` from the
  * report.
@@ -491,11 +513,15 @@ export async function evaluate(
     const where = [...key, percent];
     statements.push(
       sql(
-        "INSERT INTO thresholds (workspace_id, project_id, unit, percent, period_start, state, crossings) VALUES (?, ?, ?, ?, ?, 'armed', 0) ON CONFLICT (workspace_id, project_id, unit, percent) DO UPDATE SET period_start = excluded.period_start, state = 'armed', crossings = 0 WHERE thresholds.period_start <> excluded.period_start",
+        "INSERT INTO thresholds (workspace_id, project_id, unit, percent, period_start, state, crossings) VALUES (?, ?, ?, ?, ?, 'unseen', 0) ON CONFLICT (workspace_id, project_id, unit, percent) DO UPDATE SET period_start = excluded.period_start, state = 'armed', crossings = 0 WHERE thresholds.period_start <> excluded.period_start",
         [...where, period.start],
       ),
       sql(
-        `UPDATE thresholds SET state = 'armed' WHERE workspace_id = ? AND project_id = ? AND unit = ? AND percent = ? AND state = 'crossed' AND ${reached("<")}`,
+        `UPDATE thresholds SET state = 'armed' WHERE workspace_id = ? AND project_id = ? AND unit = ? AND percent = ? AND state <> 'armed' AND ${reached("<")}`,
+        where,
+      ),
+      sql(
+        `UPDATE thresholds SET state = 'baseline' WHERE workspace_id = ? AND project_id = ? AND unit = ? AND percent = ? AND state = 'unseen' AND ${reached(">=")}`,
         where,
       ),
       sql(
