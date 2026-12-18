@@ -233,9 +233,11 @@ export async function readWeek(
     }),
     detailedFilter: detailedFilter({ page: 1, pageSize: PAGE_SIZE }),
   };
-  const first = await runTimeReport(request, (sent) =>
-    clockify.reports.detailed(sent),
-  );
+  // The helper sends a second request with hidden amounts after a 403. Each request needs the job's ownership.
+  const first = await runTimeReport(request, async (sent) => {
+    await fence();
+    return clockify.reports.detailed(sent);
+  });
   const totals = reportTotals(first.data);
   const expected = totals.at(0)?.entriesCount ?? 0;
   if (expected > MAX_ENTRIES)

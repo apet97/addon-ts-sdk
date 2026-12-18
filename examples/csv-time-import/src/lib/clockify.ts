@@ -128,6 +128,8 @@ export interface ListedEntry {
   readonly description?: string | null;
   readonly projectId?: string | null;
   readonly taskId?: string | null;
+  readonly billable?: boolean | null;
+  readonly tagIds?: readonly string[] | null;
   readonly timeInterval?: {
     readonly start?: string | null;
     readonly end?: string | null;
@@ -170,17 +172,41 @@ export async function* entriesIn(
       if (entryStartsIn(entry, window)) yield entry;
 }
 
-/** One complete search for the entry of an import row. */
-export async function findEntry(
+/** One complete search for the entries with the key of an import row. An incomplete list throws. */
+export async function findEntries(
   list: (request: EntriesRequest) => PromiseLike<readonly ListedEntry[]>,
   entry: Entry,
-): Promise<ListedEntry | undefined> {
+): Promise<ListedEntry[]> {
   const key = entryKey(entry);
   const window = {
     start: entry.start,
     end: new Date(Date.parse(entry.start) + 1_000).toISOString(),
   };
-  for await (const found of entriesIn(list, entry.userId, window))
-    if (listedKey(entry.userId, found) === key) return found;
-  return undefined;
+  const found: ListedEntry[] = [];
+  for await (const listed of entriesIn(list, entry.userId, window))
+    if (listedKey(entry.userId, listed) === key) found.push(listed);
+  return found;
+}
+
+/**
+ * The entry that an import row created, when the complete list has exactly one entry with its key and that entry also
+ * has the row's billable flag and tags. Two entries, or one that differs, cannot establish which entry the row made.
+ */
+export function sameEntry(
+  found: readonly ListedEntry[],
+  entry: Entry,
+):
+  | { readonly kind: "one"; readonly entry: ListedEntry }
+  | { readonly kind: "none" | "many" | "different" } {
+  if (!found.length) return { kind: "none" };
+  if (found.length > 1) return { kind: "many" };
+  const [only] = found;
+  const tags = (ids: readonly string[] | null | undefined) =>
+    JSON.stringify([...(ids ?? [])].sort());
+  if (
+    (entry.billable !== undefined && only.billable !== entry.billable) ||
+    tags(only.tagIds) !== tags(entry.tagIds)
+  )
+    return { kind: "different" };
+  return { kind: "one", entry: only };
 }

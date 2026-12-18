@@ -69,11 +69,21 @@ function request(
   };
 }
 
-async function detailed(ctx: Context, sent: Detailed) {
-  await ctx.fence();
-  return runTimeReport(sent, (attempt) =>
-    ctx.clockify.reports.detailed(attempt),
-  );
+/** The helper sends a second request with hidden amounts after a 403. Each request needs the job's ownership. */
+function detailed(ctx: Context, sent: Detailed) {
+  return runTimeReport(sent, async (attempt) => {
+    await ctx.fence();
+    return ctx.clockify.reports.detailed(attempt);
+  });
+}
+
+/** The store for this run's writes: each statement commits only in a transaction that checks the job's ownership. */
+function owned(ctx: Context): SqlDatabase {
+  return {
+    dialect: database(ctx.db).dialect,
+    run: async (statement) => (await ctx.fencedAtomic([statement]))[0] ?? [],
+    atomic: (statements) => ctx.fencedAtomic(statements),
+  };
 }
 
 const entriesIn = (data: Parameters<typeof reportTotals>[0]) =>
@@ -200,8 +210,7 @@ async function reconcile(
           [workspaceId, id, sqlText(row.version, "version")],
         ),
       );
-  await ctx.fence();
-  return (await db.atomic(fixes)).flat().length;
+  return (await ctx.fencedAtomic(fixes)).flat().length;
 }
 
 const handler: JobHandler<"jobs.recompute"> = async (ctx) => {
@@ -219,7 +228,7 @@ const handler: JobHandler<"jobs.recompute"> = async (ctx) => {
   ))
     projects.push(...page.items);
   const found = budgetsOf(projects, workspaceSettings?.weekStart);
-  await saveBudgets(db, workspaceId, found);
+  await saveBudgets(owned(ctx), workspaceId, found);
   const running: Observed[] = [];
   for await (const page of iterPages(
     (sent: Parameters<typeof clockify.timeEntries.listInProgress>[0]) =>
@@ -258,19 +267,26 @@ const handler: JobHandler<"jobs.recompute"> = async (ctx) => {
       budget.unit === "money"
         ? await spentIn(ctx, budget, period, config, now)
         : undefined;
-    await ctx.fence();
     raised += (
-      await evaluate(db, workspaceId, budget, config, period, now, spent)
+      await evaluate(
+        owned(ctx),
+        workspaceId,
+        budget,
+        config,
+        period,
+        now,
+        spent,
+      )
     ).length;
     if (budget.unit === "time")
-      await db.run(
+      await owned(ctx).run(
         sql(
           "DELETE FROM entries WHERE workspace_id = ? AND project_id = ? AND started_at < ?",
           [workspaceId, budget.projectId, period.start],
         ),
       );
   }
-  await db.atomic([
+  await ctx.fencedAtomic([
     sql(
       "DELETE FROM entries WHERE workspace_id = ? AND NOT EXISTS (SELECT 1 FROM budgets b WHERE b.workspace_id = entries.workspace_id AND b.project_id = entries.project_id AND b.unit = 'time')",
       [workspaceId],

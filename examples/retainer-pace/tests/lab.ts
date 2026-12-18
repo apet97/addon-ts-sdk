@@ -122,6 +122,8 @@ export async function lab(
      * records that answer only for its one-minute control report.
      */
     readonly amountsForbidden?: boolean;
+    /** Wrap the store that the add-on uses. The test's own `db` stays unwrapped. */
+    readonly wrap?: (db: SqlDatabase) => SqlDatabase;
   } = {},
 ) {
   const { db, close } = await open(store);
@@ -155,7 +157,7 @@ export async function lab(
       parentOrigin: "https://app.clockify.me",
       publicKey: clock.publicKeyPem,
       fetch: options.amountsForbidden ? withoutRates(clock) : clock.fetch,
-      db,
+      db: options.wrap ? options.wrap(db) : db,
       codec: tokenCodec(
         Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString(
           "base64",

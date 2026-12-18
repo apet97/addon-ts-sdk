@@ -3,7 +3,15 @@ import { rowProcessor, type ProcessedRow } from "./ledger";
 import type { ProcessRow } from "./outcomes";
 import { recoverSubject, repairOpenSlots } from "./repair";
 import { assertNever } from "../shared/assert-never";
-import { jobFence, JobFenceError, type JobFence, type JobFenceReason } from "./fence";
+import {
+  fencedAtomic,
+  jobFence,
+  JobFenceError,
+  jobFenceErrorOf,
+  type FencedAtomic,
+  type JobFence,
+  type JobFenceReason,
+} from "./fence";
 import { firstRow, sql, type SqlDatabase } from "../stores/sql";
 import {
   bounded,
@@ -42,10 +50,12 @@ interface Identity {
 export interface JobContext<
   T extends JobStateTableSpec = typeof STANDARD_JOB_STATES,
 > extends Identity {
-  /** Check ownership at this instant. The check and an external write cannot be atomic. Throws `JobFenceError` with the reason `lost-lease`, `installation-removed` or `shutting-down`. */
+  /** Check ownership at this instant. The check and a later write cannot be atomic; use `fencedAtomic` for database writes. Throws `JobFenceError` with the reason `lost-lease`, `installation-removed` or `shutting-down`. */
   readonly fence: JobFence;
   /** Pass this hook to the Clockify bridge to check each transport write. It throws as `fence` does. */
   readonly writeFence: () => Promise<void>;
+  /** Apply these statements to `db` in one transaction that also checks ownership. While this run owns the job, all commit and the rows of each statement return. Otherwise none commits and it throws `JobFenceError`. */
+  readonly fencedAtomic: FencedAtomic;
   /** Send at most once for each row key. Use the stored marker for read-back. Rows past `maxConcurrentRows` wait in a queue of `maxQueuedRows`; a full queue rejects with `RangeError`. */
   processRow<V>(input: ProcessRow<V>): Promise<ProcessedRow>;
   /** The subject as this run started: its state, revision, generation and data. */
@@ -176,14 +186,16 @@ export function runnerWithLifecycle<T extends JobStateTableSpec>(
         writeFence: async () => {
           await fence();
         },
+        fencedAtomic: fencedAtomic(store, run, fence),
         processRow: rowProcessor(store, run, fence, rowLimit, queueLimit),
       });
       const resultJson = JSON.stringify(result ?? null);
       if (!resultJson) return { status: "failed", error: "The job result must be JSON." };
       return { status: "succeeded", result, resultJson };
     } catch (error) {
-      return error instanceof JobFenceError
-        ? { ...interrupted, reason: error.reason }
+      const fenced = jobFenceErrorOf(error);
+      return fenced
+        ? { ...interrupted, reason: fenced.reason }
         : { status: "failed", error: "The job failed." };
     }
   }

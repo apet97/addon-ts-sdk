@@ -8430,7 +8430,7 @@ export type ClockifyFailure = {
 } | {
     readonly kind: "unavailable";
 };
-/** Sanitize provider failures. Guard refusals and unrecognized application errors propagate to the caller. */
+/** Sanitize provider failures. Guard refusals, job fence refusals and unrecognized application errors propagate to the caller. */
 export declare function classifyClockifyFailure(error: unknown): Promise<ClockifyFailure>;
 ```
 
@@ -9029,7 +9029,7 @@ export { DEFAULT_JOB_LEASE_MS, DEFAULT_JOB_RENEW_INTERVAL_MS, DEFAULT_JOB_SHUTDO
 export type { JobLeases, SubjectRef } from "./leases.js";
 export type { JobReceipt } from "./receipts.js";
 export { createJobRunner, type JobContext, type StartJob, type JobStart, type JobCompletion, type JobRefusal, type JobRunner, type JobRunnerOptions, } from "./runner.js";
-export { JobFenceError, type JobFence, type JobFenceReason } from "./fence.js";
+export { JobFenceError, jobFenceErrorOf, type FencedAtomic, type JobFence, type JobFenceReason, } from "./fence.js";
 export type { JobRow, ProcessedRow } from "./ledger.js";
 export type { WriteOutcome, ReadbackOutcome, ProcessRow, RowResult } from "./outcomes.js";
 export { JobRepairPendingError } from "./repair.js";
@@ -9367,7 +9367,7 @@ export declare function finishRun<T extends JobStateTableSpec>(store: Storage<T>
 import { jobLifecycle, type JobLifecycle } from "./lifecycle.js";
 import { type ProcessedRow } from "./ledger.js";
 import type { ProcessRow } from "./outcomes.js";
-import { type JobFence, type JobFenceReason } from "./fence.js";
+import { type FencedAtomic, type JobFence, type JobFenceReason } from "./fence.js";
 import { type SqlDatabase } from "../stores/sql.js";
 import { type Outcome } from "./receipts.js";
 import type { JobStateTableSpec, Kind, STANDARD_JOB_STATES } from "./states.js";
@@ -9388,10 +9388,12 @@ interface Identity {
     readonly receiptId: string;
 }
 export interface JobContext<T extends JobStateTableSpec = typeof STANDARD_JOB_STATES> extends Identity {
-    /** Check ownership at this instant. The check and an external write cannot be atomic. Throws `JobFenceError` with the reason `lost-lease`, `installation-removed` or `shutting-down`. */
+    /** Check ownership at this instant. The check and a later write cannot be atomic; use `fencedAtomic` for database writes. Throws `JobFenceError` with the reason `lost-lease`, `installation-removed` or `shutting-down`. */
     readonly fence: JobFence;
     /** Pass this hook to the Clockify bridge to check each transport write. It throws as `fence` does. */
     readonly writeFence: () => Promise<void>;
+    /** Apply these statements to `db` in one transaction that also checks ownership. While this run owns the job, all commit and the rows of each statement return. Otherwise none commits and it throws `JobFenceError`. */
+    readonly fencedAtomic: FencedAtomic;
     /** Send at most once for each row key. Use the stored marker for read-back. Rows past `maxConcurrentRows` wait in a queue of `maxQueuedRows`; a full queue rejects with `RangeError`. */
     processRow<V>(input: ProcessRow<V>): Promise<ProcessedRow>;
     /** The subject as this run started: its state, revision, generation and data. */
@@ -9465,6 +9467,7 @@ export {};
 ### jobs/fence.d.ts
 
 ```ts
+import { type SqlRow, type SqlStatement } from "../stores/sql.js";
 import type { JobRun } from "./receipts.js";
 import type { JobStateTableSpec } from "./states.js";
 import { type Storage } from "./subjects.js";
@@ -9477,6 +9480,16 @@ export declare class JobFenceError extends Error {
 export type JobFence = () => Promise<{
     readonly ok: true;
 }>;
+/** Apply statements in one transaction only while the run owns the job. */
+export type FencedAtomic = (statements: readonly SqlStatement[]) => Promise<readonly (readonly SqlRow[])[]>;
+/** The `JobFenceError` in the cause chain of `error`, or `undefined`. A client can wrap the error of a fence that its transport calls. */
+export declare function jobFenceErrorOf(error: unknown): JobFenceError | undefined;
+/**
+ * Run the ownership check as the first statement of the transaction. Without ownership it inserts a lease row with
+ * missing required values, which fails the transaction in every dialect, so no later statement commits. PostgreSQL
+ * locks the rows it checked until commit.
+ */
+export declare function fencedAtomic<T extends JobStateTableSpec>({ db, now }: Storage<T>, run: JobRun<T>, fence: JobFence): FencedAtomic;
 export declare function jobFence<T extends JobStateTableSpec>({ db, now }: Storage<T>, { subject, owner }: JobRun<T>, accepting: () => boolean): JobFence;
 ```
 

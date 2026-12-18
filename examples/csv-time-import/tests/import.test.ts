@@ -98,13 +98,13 @@ for (const store of stores) {
     assertEachOnce(run.clock, PAGE_SIZE + 1);
   });
 
-  test(`${store}: waits out a 429 and settles 5xx answers without a duplicate`, async () => {
+  test(`${store}: sends each create once after a 429 or 5xx, and leaves a row unresolved until its entry is found`, async () => {
     const rows = 2 * PAGE_SIZE;
     const faults: Record<number, EmulatorFault> = {
       3: {
         kind: "clockify-429",
         retryAfter: 1,
-        remaining: 2,
+        remaining: 1,
         operation: "timeEntries.createForUser",
       },
       7: {
@@ -134,31 +134,46 @@ for (const store of stores) {
     });
     const preview = await previewed(run, csv(validRows(rows)));
     assert.equal((await run.action("/actions/start")).status, "started");
-    assert.equal(await run.settled(preview.importId), "completed");
-    assertEachOnce(run.clock, rows);
+    // The 429 and the 503 arrive before Clockify stores the entry, but neither proves it: those two rows stay
+    // unresolved. The 502 arrives after the entry is stored, and the job finds it.
+    assert.equal(await run.settled(preview.importId), "failed");
+    assert.equal(writes, rows, "Each row is sent once.");
+    let stored = 0;
+    for (let row = 1; row <= rows; row++) {
+      const found = entriesNamed(run.clock, `Row ${row}`).length;
+      assert.ok(found <= 1, `Row ${row}`);
+      stored += found;
+    }
+    assert.equal(stored, rows - 2);
     const answers = run.clock.requests
       .filter(({ action }) => action === "timeEntries.createForUser")
       .map(({ status }) => String(status));
-    assert.equal(count(answers, "429"), 2);
+    assert.equal(count(answers, "429"), 1);
     assert.equal(count(answers, "502"), 1);
     assert.equal(count(answers, "503"), 1);
-    assert.equal(
-      count((await outcomes(run.db, preview.importId)).values(), "created"),
-      rows,
-    );
+    const shown = (await outcomes(run.db, preview.importId)).values();
+    const values = [...shown];
+    assert.equal(count(values, "created"), rows - 2);
+    assert.equal(count(values, "uncertain"), 2);
+    assert.match(await run.page(), /Clockify may have added rows \d+, \d+/);
+    assert.equal((await run.action("/actions/start")).status, "started");
+    assert.equal(await run.settled(preview.importId), "failed");
+    assert.equal(writes, rows, "Start looks again and sends nothing.");
   });
 
-  test(`${store}: stops when each wait still ends in a 429, and Start continues`, async () => {
-    let busy = true;
+  test(`${store}: a 429 on every create sends each row once and leaves every row unresolved`, async () => {
+    let writes = 0;
     const throttled: Transport = (clock) => (input, init) => {
       const request = new Request(input, init);
-      if (busy && isEntryWrite(request))
+      if (isEntryWrite(request)) {
+        writes++;
         clock.inject({
           kind: "clockify-429",
           retryAfter: 0,
           remaining: 1,
           operation: "timeEntries.createForUser",
         });
+      }
       return clock.fetch(request);
     };
     await using run = await lab({
@@ -170,19 +185,17 @@ for (const store of stores) {
     const preview = await previewed(run, csv(validRows(rows)));
     assert.equal((await run.action("/actions/start")).status, "started");
     assert.equal(await run.settled(preview.importId), "failed");
+    assert.equal(writes, rows);
     for (let row = 1; row <= rows; row++)
       assert.equal(entriesNamed(run.clock, `Row ${row}`).length, 0);
-    const page = await run.page();
-    assert.match(
-      page,
-      /The import stopped before the end\. Press Start to continue\./,
+    assert.equal(
+      count((await outcomes(run.db, preview.importId)).values(), "uncertain"),
+      rows,
     );
-    assert.match(page, /Clockify received too many requests\./);
-    busy = false;
-    const restarted = await run.action("/actions/start");
-    assert.equal(restarted.status, "started", JSON.stringify(restarted));
-    assert.equal(await run.settled(preview.importId), "completed");
-    assertEachOnce(run.clock, rows);
+    assert.match(await run.page(), /It does not send these rows again\./);
+    assert.equal((await run.action("/actions/start")).status, "started");
+    assert.equal(await run.settled(preview.importId), "failed");
+    assert.equal(writes, rows);
   });
 
   test(`${store}: records a row that Clockify refuses and imports the rest`, async () => {
@@ -277,7 +290,13 @@ for (const store of stores) {
     const rows = 2 * PAGE_SIZE;
     const preview = await previewed(run, csv(validRows(rows)));
     assert.equal((await run.action("/actions/start")).status, "started");
-    await reached(between.held, "the status read before page 2");
+    // The job sends one page per second of the emulator's clock.
+    const ticking = setInterval(() => void run.clock.advance(500), POLL_MS);
+    try {
+      await reached(between.held, "the status read before page 2");
+    } finally {
+      clearInterval(ticking);
+    }
     assert.equal(
       count((await outcomes(run.db, preview.importId)).values(), "created"),
       PAGE_SIZE,
@@ -328,8 +347,25 @@ for (const store of stores) {
       resumed: preview.importId,
       status: "started",
     });
-    assert.equal(await run.settled(preview.importId), "completed");
-    assertEachOnce(run.clock, rows);
+    // A row that the first process marked as sent, but whose send its fence then refused, cannot be told apart from
+    // a lost answer. The new owner never sends such a row again: it binds the row's entry if it finds exactly one, and
+    // otherwise leaves the row unresolved.
+    assert.match(await run.settled(preview.importId), /^(completed|failed)$/);
+    const stored = await outcomes(run.db, preview.importId);
+    let created = 0;
+    for (let row = 1; row <= rows; row++) {
+      const found = entriesNamed(run.clock, `Row ${row}`).length;
+      assert.ok(found <= 1, `Row ${row}`);
+      assert.equal(stored.get(row + 1), found ? "created" : "uncertain");
+      created += found;
+    }
+    assert.equal(
+      run.clock.requests.filter(
+        ({ action }) => action === "timeEntries.createForUser",
+      ).length,
+      created,
+      "One send for each stored entry.",
+    );
     await first.close();
   });
 }
