@@ -2,6 +2,7 @@ import {
   classifyClockifyError,
   classifyWriteOutcome,
 } from "@apet97/clockify115-sdk/errors";
+import { iterPages, type PaginatedRequest } from "@apet97/clockify115-sdk/iter";
 import { sha256 } from "@noble/hashes/sha2.js";
 import { bytesToHex } from "@noble/hashes/utils.js";
 import type { Context } from "../generated/context.js";
@@ -40,8 +41,7 @@ export interface Submission {
   readonly clients: ReadonlySet<string | null>;
 }
 
-/** What one list of approval requests says about one request now. unknown: the bounded walk did not end. */
-export type Found =
+type Found =
   | { readonly kind: "listed"; readonly item: Listed }
   | { readonly kind: "unlisted" }
   | { readonly kind: "unknown" };
@@ -114,44 +114,37 @@ export function submission(item: Listed): Submission {
   };
 }
 
-/** Find an approval request with a bounded walk over the list of one status. */
+/**
+ * Find an approval request with a bounded walk over the list of one status. unknown: the walk stopped at its
+ * bound.
+ */
 export async function find(
   clockify: Reader,
   requestId: string,
   status: "PENDING" | "APPROVED",
 ): Promise<Found> {
-  for (let page = 1; page <= MAX_PAGES; page++) {
-    const items = await clockify.approvals.list({
-      status,
-      "sort-column": "ID",
-      "sort-order": "ASCENDING",
-      page,
-      "page-size": PAGE_SIZE,
-    });
+  let end: Found = { kind: "unlisted" };
+  for await (const { items } of iterPages(
+    (page: PaginatedRequest) =>
+      clockify.approvals.list({
+        ...page,
+        status,
+        "sort-column": "ID",
+        "sort-order": "ASCENDING",
+      }),
+    {},
+    {
+      pageSize: PAGE_SIZE,
+      maxPages: MAX_PAGES,
+      onTruncated: () => (end = { kind: "unknown" }),
+    },
+  )) {
     const item = items.find(
       ({ approvalRequest }) => approvalRequest?.id === requestId,
     );
     if (item) return { kind: "listed", item };
-    if (items.length < PAGE_SIZE) return { kind: "unlisted" };
   }
-  return { kind: "unknown" };
-}
-
-/** How applying a decision in Clockify ended. */
-export type Applied = Exclude<Outcome, "waiting" | "partial"> | "applied";
-
-async function recheck(
-  clockify: Reader,
-  requestId: string,
-  state: "APPROVED" | "REJECTED",
-): Promise<Applied> {
-  const pending = await find(clockify, requestId, "PENDING");
-  if (pending.kind === "listed") return "refused";
-  if (pending.kind === "unknown") return "unconfirmed";
-  if (state === "REJECTED") return "not-pending";
-  const approved = await find(clockify, requestId, "APPROVED");
-  if (approved.kind === "listed") return "applied";
-  return approved.kind === "unknown" ? "unconfirmed" : "not-pending";
+  return end;
 }
 
 /**
@@ -163,7 +156,7 @@ export async function apply(
   requestId: string,
   state: "APPROVED" | "REJECTED",
   note: string,
-): Promise<Applied> {
+): Promise<Exclude<Outcome, "waiting" | "partial"> | "applied"> {
   try {
     await clockify.approvals.updateStatus({
       approvalRequestId: requestId,
@@ -177,9 +170,17 @@ export async function apply(
     if (status === 404) return "gone";
     if (classifyWriteOutcome(error) !== "definitely-failed")
       return "unconfirmed";
-    return recheck(clockify, requestId, state).catch(
-      () => "unconfirmed" as const,
-    );
+  }
+  try {
+    const pending = await find(clockify, requestId, "PENDING");
+    if (pending.kind !== "unlisted")
+      return pending.kind === "listed" ? "refused" : "unconfirmed";
+    if (state === "REJECTED") return "not-pending";
+    const approved = await find(clockify, requestId, "APPROVED");
+    if (approved.kind === "listed") return "applied";
+    return approved.kind === "unknown" ? "unconfirmed" : "not-pending";
+  } catch {
+    return "unconfirmed";
   }
 }
 

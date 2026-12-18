@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import type { TestContext } from "node:test";
 import { validateClockifyManifest } from "@apet97/clockify-addon-sdk";
-import { defineAddon } from "@apet97/clockify-addon-sdk/define";
+import { LINK_HEADER, defineAddon } from "@apet97/clockify-addon-sdk/define";
 import { serve } from "@apet97/clockify-addon-sdk/runtime/node";
 import { createPostgresDatabase } from "@apet97/clockify-addon-sdk/stores/postgres";
 import { createSqliteDatabase } from "@apet97/clockify-addon-sdk/stores/sqlite";
@@ -302,7 +302,7 @@ export async function lab(
     /** Open a link as the link page script does. */
     async view(link: string) {
       return fetch(server.url + "/links/review", {
-        headers: { "x-addon-link": credential(link) },
+        headers: { [LINK_HEADER]: credential(link) },
       });
     },
     /** Open the link of one approver, by field label, and send a decision on it. */
@@ -316,7 +316,7 @@ export async function lab(
       return fetch(server.url + "/links/review", {
         method: "POST",
         headers: {
-          "x-addon-link": credential(link),
+          [LINK_HEADER]: credential(link),
           origin: manifest.baseUrl,
           "content-type": "application/json",
         },

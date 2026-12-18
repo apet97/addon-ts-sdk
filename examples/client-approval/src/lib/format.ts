@@ -18,9 +18,3 @@ export function moment(at: number, timeZone: string) {
     timeStyle: "short",
   }).format(at);
 }
-
-/** A duration as hours and minutes, for example 1:05. */
-export function hours(seconds: number) {
-  const minutes = Math.round(seconds / 60);
-  return `${Math.floor(minutes / 60)}:${String(minutes % 60).padStart(2, "0")}`;
-}

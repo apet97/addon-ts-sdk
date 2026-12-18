@@ -1,12 +1,17 @@
+import { sql, sqlText } from "@apet97/clockify-addon-sdk/stores/sql";
 import type { WebhookHandler } from "../generated/handlers.js";
-import { database, decidedRequests, sync } from "../lib/reviews.js";
+import { database, sync } from "../lib/reviews.js";
+
+const MAX_RECHECKS = 10;
 
 const handler: WebhookHandler<"webhooks.entries"> = async (ctx) => {
-  const requests = await decidedRequests(
-    database(ctx.db),
-    ctx.workspaceId,
-    ctx.payload.userId,
+  const rows = await database(ctx.db).run(
+    sql(
+      "SELECT request_id FROM reviews WHERE workspace_id = ? AND owner_id = ? AND phase = 'decided' GROUP BY request_id ORDER BY MAX(period_start) DESC, request_id LIMIT ?",
+      [ctx.workspaceId, ctx.payload.userId, MAX_RECHECKS],
+    ),
   );
-  for (const requestId of requests) await sync(ctx, requestId, "unlisted");
+  for (const row of rows)
+    await sync(ctx, sqlText(row.request_id, "request_id"), "unlisted");
 };
 export default handler;

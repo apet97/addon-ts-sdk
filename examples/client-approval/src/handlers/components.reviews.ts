@@ -12,41 +12,28 @@ import {
   NOT_APPLIED,
   tally,
   trail,
-  type Audited,
+  type AuditEvent,
   type Current,
 } from "../lib/reviews.js";
 
-function describe({ event, detail, review }: Audited) {
-  const about = `${review.clientName}, ${review.ownerName}, ${period(review)}`;
-  switch (event) {
-    case "prepared":
-      return `${about}: prepared a link for ${review.approver}.`;
-    case "viewed":
-      return `${about}: ${review.approver} opened the link.`;
-    case "approved":
-      return `${about}: ${review.approver} approved${detail ? `: ${detail}` : "."}`;
-    case "rejected":
-      return `${about}: ${review.approver} rejected: ${detail}`;
-    case "waiting":
-      return `${about}: ${detail}.`;
-    case "stopped":
-      return `${about}: the review ended because ${detail} rejected the timesheet.`;
-    case "applied":
-      return `${about}: the decision is applied in Clockify.`;
-    case "not-applied":
-      return `${about}: the decision is not applied: ${detail}`;
-    case "changed":
-      return `${about}: the entries changed after the decision.`;
-    case "renewed":
-      return `${about}: a manager made a new link (user ${detail}).`;
-    case "closed":
-      return `${about}: The request is ${detail}.`;
-    case "superseded":
-      return `${about}: a newer submission replaced this one.`;
-    default:
-      return assertNever(event);
-  }
-}
+const SAID: Readonly<
+  Record<AuditEvent, (said: { approver: string; detail: string }) => string>
+> = {
+  prepared: ({ approver }) => `prepared a link for ${approver}.`,
+  viewed: ({ approver }) => `${approver} opened the link.`,
+  approved: ({ approver, detail }) =>
+    `${approver} approved${detail ? `: ${detail}` : "."}`,
+  rejected: ({ approver, detail }) => `${approver} rejected: ${detail}`,
+  waiting: ({ detail }) => `${detail}.`,
+  stopped: ({ detail }) =>
+    `the review ended because ${detail} rejected the timesheet.`,
+  applied: () => "the decision is applied in Clockify.",
+  "not-applied": ({ detail }) => `the decision is not applied: ${detail}`,
+  changed: () => "the entries changed after the decision.",
+  renewed: ({ detail }) => `a manager made a new link (user ${detail}).`,
+  closed: ({ detail }) => `The request is ${detail}.`,
+  superseded: () => "a newer submission replaced this one.",
+};
 
 const handler: ComponentHandler<"components.reviews"> = async (ctx) => {
   const db = database(ctx.db);
@@ -131,7 +118,8 @@ const handler: ComponentHandler<"components.reviews"> = async (ctx) => {
         key: (event) => event.auditId,
         order: (a, b) => b.at - a.at,
         empty: "Nothing happened yet.",
-        value: (event) => `${when(event.at)}: ${describe(event)}`,
+        value: ({ at, event, detail, review }) =>
+          `${when(at)}: ${review.clientName}, ${review.ownerName}, ${period(review)}: ${SAID[event]({ approver: review.approver, detail })}`,
       }),
     ],
   })(ctx);

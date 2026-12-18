@@ -81,16 +81,16 @@ Thus a duplicate, repeated or late delivery changes nothing twice. The time-entr
 
 ## Bounds
 
-| Bound                 | Value                                         |
-| --------------------- | --------------------------------------------- |
-| `PAGE_SIZE`           | 50 items on each Clockify page                |
-| `MAX_PAGES`           | 20 pages of pending approval requests         |
-| `MAX_CLIENT_PAGES`    | 4 pages of clients on the settings page       |
-| `LINK_SECONDS`        | 7 days                                        |
-| `MAX_ROWS`            | 500 reviews and 500 audit events on the tab   |
-| `MAX_RECHECKS`        | 10 decided requests for each time-entry event |
-| `MAX_NOTE_LENGTH`     | 2,000 characters                              |
-| `MAX_APPROVER_LENGTH` | 100 characters                                |
+| Bound                               | Value                                           |
+| ----------------------------------- | ----------------------------------------------- |
+| `PAGE_SIZE`                         | 50 items on each Clockify page                  |
+| `MAX_PAGES`                         | 20 pages of pending approval requests           |
+| `MAX_CLIENT_PAGES`                  | 4 pages of clients on the settings page         |
+| `DEFAULT_LINK_EXPIRY_SECONDS` (SDK) | 7 days                                          |
+| `MAX_ROWS` (SDK blocks)             | 1,000 reviews and 1,000 audit events on the tab |
+| `MAX_RECHECKS`                      | 10 decided requests for each time-entry event   |
+| `MAX_NOTE_LENGTH`                   | 2,000 characters                                |
+| `MAX_APPROVER_LENGTH`               | 100 characters                                  |
 
 ## Test
 

@@ -2,14 +2,9 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { MAX_APPROVER_LENGTH } from "../src/lib/approvers.js";
 import { MAX_NOTE_LENGTH } from "../src/lib/link.js";
+import { DEFAULT_LINK_EXPIRY_SECONDS } from "@apet97/clockify-addon-sdk/define";
 import { sql, sqlText } from "@apet97/clockify-addon-sdk/stores/sql";
-import {
-  LINK_SECONDS,
-  bySubject,
-  decide,
-  settle,
-  waiting,
-} from "../src/lib/reviews.js";
+import { bySubject, decide, settle, waiting } from "../src/lib/reviews.js";
 import manifest from "../manifest.json" with { type: "json" };
 import type { ApprovalsStandIn } from "./approvals-stand-in.js";
 import { ACME, BETA, lab, stores } from "./lab.js";
@@ -383,7 +378,7 @@ for (const store of stores) {
       const first = await only(it.links());
       t.mock.timers.enable({
         apis: ["Date"],
-        now: Date.now() + (LINK_SECONDS + 60) * 1000,
+        now: Date.now() + (DEFAULT_LINK_EXPIRY_SECONDS + 60) * 1000,
       });
       assert.equal((await it.view(first)).status, 401);
       assert.match(

@@ -1,8 +1,13 @@
 import { form, html, table } from "@apet97/clockify-addon-sdk/ui/blocks";
 import type { LinkHandler } from "../generated/handlers.js";
-import { hours, moment, period } from "../lib/format.js";
+import { moment, period } from "../lib/format.js";
 import { decisionFields, gone, opened } from "../lib/link.js";
 import { view } from "../lib/reviews.js";
+
+function hours(seconds: number) {
+  const minutes = Math.round(seconds / 60);
+  return `${Math.floor(minutes / 60)}:${String(minutes % 60).padStart(2, "0")}`;
+}
 
 const handler: LinkHandler<"links.review"> = async (ctx) => {
   const found = await opened(ctx);

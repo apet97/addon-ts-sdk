@@ -4,6 +4,7 @@ import {
   sqlText,
   type SqlDatabase,
 } from "@apet97/clockify-addon-sdk/stores/sql";
+import { iterPages, type PaginatedRequest } from "@apet97/clockify115-sdk/iter";
 import type { Context } from "../generated/context.js";
 import { PAGE_SIZE } from "./requests.js";
 
@@ -21,18 +22,21 @@ export async function activeClients(
   clockify: Pick<Context["settings"]["clockify"], "clients">,
 ) {
   const clients: Clients = [];
-  for (let page = 1; page <= MAX_CLIENT_PAGES; page++) {
-    const items = await clockify.clients.list({
-      archived: false,
-      page,
-      "page-size": PAGE_SIZE,
-    });
+  let complete = true;
+  for await (const { items } of iterPages(
+    (page: PaginatedRequest) =>
+      clockify.clients.list({ ...page, archived: false }),
+    {},
+    {
+      pageSize: PAGE_SIZE,
+      maxPages: MAX_CLIENT_PAGES,
+      onTruncated: () => (complete = false),
+    },
+  ))
     clients.push(...items);
-    if (items.length < PAGE_SIZE) break;
-  }
   return {
     clients: clients.sort((a, b) => a.name.localeCompare(b.name)),
-    complete: clients.length < MAX_CLIENT_PAGES * PAGE_SIZE,
+    complete,
   };
 }
 
@@ -63,26 +67,5 @@ export async function approvers(
       sqlText(row.client_id, "client_id"),
       sqlText(row.approver, "approver"),
     ]),
-  );
-}
-
-/** Save the approver of each listed client, and remove the empty ones. */
-export async function saveApprovers(
-  db: SqlDatabase,
-  workspaceId: string,
-  named: ReadonlyMap<string, string>,
-) {
-  await db.atomic(
-    [...named].map(([clientId, approver]) =>
-      approver
-        ? sql(
-            "INSERT INTO approvers (workspace_id, client_id, approver, updated_at) VALUES (?, ?, ?, ?) ON CONFLICT (workspace_id, client_id) DO UPDATE SET approver = excluded.approver, updated_at = excluded.updated_at",
-            [workspaceId, clientId, approver, Date.now()],
-          )
-        : sql(
-            "DELETE FROM approvers WHERE workspace_id = ? AND client_id = ?",
-            [workspaceId, clientId],
-          ),
-    ),
   );
 }
