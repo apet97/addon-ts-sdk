@@ -16,7 +16,8 @@ const placeholderDatabase = "00000000-0000-0000-0000-000000000000";
 export const placeholderKey = "replace-with-your-unique-addon-key";
 const sourceFile = /\.(?:[cm]?[jt]s|html|css)$/;
 const jwt = /eyJ[\w-]{10,}\.[\w-]{10,}\.[\w-]{10,}/g;
-const nodeWarning = /^\(node:\d+\) \w*Warning:|^\(Use `node --trace-/;
+const nodeWarning =
+  /^\(node:\d+\) \w*Warning:|^\(Use `[^`]+ --trace-[\w-]+ \.\.\.` to show where /;
 const internalFrame = /\(node:|^at node:/;
 const minimumNode = /^>=\s*(\d+)\.(\d+)\.(\d+)$/;
 const shownLines = 2;

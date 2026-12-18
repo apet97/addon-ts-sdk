@@ -1,7 +1,9 @@
+import { spawnSync } from "node:child_process";
 import { readFile, writeFile } from "node:fs/promises";
 import pg from "pg";
 import { expect, it, onTestFinished, vi } from "vitest";
 import { checkAddonReadiness } from "../../create-clockify-addon/src/index.mjs";
+import { excerpt } from "../../create-clockify-addon/src/ready.mjs";
 import { generated, project, ready, readinessTimeoutMs } from "./readiness-projects";
 
 const pollMs = 20;
@@ -71,6 +73,22 @@ it(
   },
   readinessTimeoutMs,
 );
+
+it("leaves out the hint of a Node warning whatever the Node executable is called", async () => {
+  const { stderr } = spawnSync(
+    process.execPath,
+    [
+      "-e",
+      'process.emitWarning("Synthetic."); setImmediate(() => console.error("(Use `npm start` to try again.)\\nMissing ADDON_KEY."));',
+    ],
+    { argv0: "clockify-node", encoding: "utf8" },
+  );
+  expect(stderr).toContain("(Use `clockify-node --trace-warnings ...`");
+  expect(await excerpt(stderr, process.cwd())).toEqual([
+    "(Use `npm start` to try again.)",
+    "Missing ADDON_KEY.",
+  ]);
+});
 
 it.runIf(postgres)(
   "stops the runtime checks when the signal aborts and drops the schema they made",

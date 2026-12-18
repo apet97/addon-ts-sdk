@@ -140,6 +140,8 @@ All notable changes to this SDK are recorded here.
   `maxBodyBytes`, a malformed length or request target, or an error in `handle()` or in sending its
   response, carry `strict-transport-security` from an HTTPS origin, like every other answer. Before,
   they had no HSTS header.
+- Readiness and the Studio leave Node's `--trace-warnings` hint out of a crash reason whatever the
+  Node executable is called. Before, the hint showed when the executable was not named `node`.
 
 ## 1.4.0 - 2026-11-30
 
