@@ -426,6 +426,10 @@ function references(types, scripts, projects) {
   const minutes = tick.value / 60_000;
   const expiry = types.constant(links, "DEFAULT_LINK_EXPIRY_SECONDS");
   const longest = types.constant(links, "MAX_LINK_EXPIRY_SECONDS");
+  const passes = types.constant(
+    "addon-sdk/src/define/webhooks.ts",
+    "MAX_RECONCILE_PASSES",
+  );
   const days = (seconds) => seconds / 86_400;
   const schedule = types
     .members(nodeRuntime, "ServeOptions")
@@ -457,7 +461,7 @@ function references(types, scripts, projects) {
     "webhook-handler.md": recipe("Add a webhook handler", [
       "Declare the subscription in `webhooks`. The generator adds `src/handlers/webhooks.<id>.ts`. The SDK checks the signature and the stored webhook token, decodes the payload of each declared event and calls the handler. See the [webhook fields](spec.md#webhook).",
       json("webhook"),
-      "Pick the mode. With `reconcile`, the default, the handler reads the current state of the entity, because a delivery can arrive late, twice or out of order. With `once`, identical payloads are one business event and the handler runs once for them.",
+      `Treat each delivery as a notification that an entity changed. It can arrive late, twice or out of order. Pick the mode. With \`reconcile\`, the default, a delivery for an entity that the handler is still working on makes the SDK run the handler again with the first payload, at most ${passes.value} runs in all. So when the result depends on the order of the changes, read the entity again with an operation in \`uses\`, such as \`timeEntries.get\`, and keep what the read returns, not the payload. With \`once\`, identical payloads are one business event and the handler runs once for them.`,
       `The handler type is \`WebhookHandler<"webhooks.<id>">\`. Each operation in \`uses\` is on \`ctx.clockify\`, bound to the workspace.\n\n${members(context("WebhookContext"))}`,
       exampleFile("src/handlers/webhooks.changes.ts"),
       "Run `npm run regenerate`, write the handler, then `npm run verify`. The signed test sends each event example and expects success. `npm run studio` sends an example again with the same idempotency key, to show how the add-on handles a repeated delivery.",

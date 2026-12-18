@@ -20,6 +20,8 @@ All notable changes to this SDK are recorded here.
 - Each field of `addon.spec.schema.json` has a description for editor completion.
 - Each member of the handler contexts has a JSDoc description that says what it is and what it can
   throw. The skill recipes list the members with these descriptions.
+- The webhook recipe treats a delivery as a notification. When the order of the changes matters, a
+  handler reads the entity again, because a reconcile pass runs with the first payload.
 - The creator spec has `links`. Each link page gets `src/handlers/links.<id>.ts`, and with
   `submit: true` also `src/handlers/links.<id>.submit.ts`.
 

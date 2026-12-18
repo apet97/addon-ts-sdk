@@ -13,7 +13,7 @@ Declare the subscription in `webhooks`. The generator adds `src/handlers/webhook
 }
 ```
 
-Pick the mode. With `reconcile`, the default, the handler reads the current state of the entity, because a delivery can arrive late, twice or out of order. With `once`, identical payloads are one business event and the handler runs once for them.
+Treat each delivery as a notification that an entity changed. It can arrive late, twice or out of order. Pick the mode. With `reconcile`, the default, a delivery for an entity that the handler is still working on makes the SDK run the handler again with the first payload, at most 3 runs in all. So when the result depends on the order of the changes, read the entity again with an operation in `uses`, such as `timeEntries.get`, and keep what the read returns, not the payload. With `once`, identical payloads are one business event and the handler runs once for them.
 
 The handler type is `WebhookHandler<"webhooks.<id>">`. Each operation in `uses` is on `ctx.clockify`, bound to the workspace.
 
