@@ -1,6 +1,9 @@
 import type { AddonScopeOperation } from "@apet97/clockify115-sdk/addon-scopes";
 import type { WebhookEventName } from "@apet97/clockify115-sdk/webhook-events";
-import { validateClockifyMarketplaceRules } from "../clockify/clockify-manifest-validation";
+import {
+  ClockifyManifestValidationError,
+  validateClockifyMarketplaceRules,
+} from "../clockify/clockify-manifest-validation";
 import type {
   ClockifyComponent,
   ClockifyLifecycleEvent,
@@ -66,23 +69,28 @@ function validHook(hook?: { handler?: unknown }) {
   return typeof hook?.handler === "function";
 }
 
-function checkWebhookOptions({
-  mode,
-  key,
-  coalesceKey,
-}: {
-  readonly mode?: unknown;
-  readonly key?: unknown;
-  readonly coalesceKey?: unknown;
-}) {
+function checkWebhookOptions(
+  at: string,
+  {
+    mode,
+    key,
+    coalesceKey,
+  }: {
+    readonly mode?: unknown;
+    readonly key?: unknown;
+    readonly coalesceKey?: unknown;
+  },
+) {
   if (mode !== undefined && mode !== "once" && mode !== "reconcile")
-    throw new AddonDefinitionError("Unknown webhook mode.");
+    throw new AddonDefinitionError(`${at} has mode ${String(mode)}. Use once or reconcile.`);
   if (coalesceKey !== undefined && (mode === "once" || key !== undefined))
-    throw new AddonDefinitionError("Use coalesceKey only for reconciliation without a key.");
+    throw new AddonDefinitionError(
+      `${at} has coalesceKey and ${key === undefined ? "mode once" : "a key"}. Remove one of them.`,
+    );
   if ((mode === "once" || key !== undefined) && typeof key !== "function")
-    throw new AddonDefinitionError("A once webhook requires a key function.");
+    throw new AddonDefinitionError(`${at} needs a key function for mode once.`);
   if (coalesceKey !== undefined && typeof coalesceKey !== "function")
-    throw new AddonDefinitionError("Expected a webhook coalesceKey function.");
+    throw new AddonDefinitionError(`${at} needs coalesceKey to be a function.`);
 }
 
 function routes(def: Definition) {
@@ -180,18 +188,21 @@ function routes(def: Definition) {
     if (spec.submit) reserve("POST", path);
   }
   const webhookPaths = new Map<string, Set<string>>();
-  for (const [, spec] of entries(def.webhooks)) {
+  for (const [index, [id, spec]] of entries(def.webhooks).entries()) {
+    const at = Array.isArray(def.webhooks) ? `webhooks[${index}]` : `webhooks.${id}`;
     const events = typeof spec.events === "string" ? [spec.events] : spec.events;
     if (
       !Array.isArray(events) ||
       !events.length ||
-      events.some((event) => typeof event !== "string") ||
-      new Set(events).size !== events.length
+      events.some((event) => typeof event !== "string")
     )
-      throw new AddonDefinitionError("Provide distinct webhook events.");
+      throw new AddonDefinitionError(`${at} needs events. Give one event name or a list of them.`);
+    const repeated = events.find((event, index) => events.indexOf(event) !== index);
+    if (repeated !== undefined)
+      throw new AddonDefinitionError(`${at} lists ${repeated} twice. Remove one of them.`);
     if (typeof spec.handler !== "function")
-      throw new AddonDefinitionError("Missing webhook handler.");
-    checkWebhookOptions(spec);
+      throw new AddonDefinitionError(`${at} has no handler. Add a handler function.`);
+    checkWebhookOptions(at, spec);
     for (const event of events) {
       const path = spec.path ?? "/webhooks/" + slug(event);
       let names = webhookPaths.get(path);
@@ -256,10 +267,10 @@ export function buildPlan(def: Definition, options: CompileOptions) {
     };
     assertManifestJson(manifest);
     const validated = validateClockifyMarketplaceRules(manifest);
-    if (!validated.ok)
-      throw new AddonDefinitionError(
-        validated.issues.map((issue) => `${issue.instancePath} ${issue.message}`).join(". "),
-      );
+    if (!validated.ok) {
+      const cause = new ClockifyManifestValidationError(validated.issues);
+      throw new AddonDefinitionError(cause.message, { cause });
+    }
     return {
       manifest: snapshot(validated.value),
       policy,

@@ -30,7 +30,10 @@ export class ClockifyManifestValidationError extends Error {
   readonly issues: readonly ClockifyManifestValidationIssue[];
 
   constructor(issues: readonly ClockifyManifestValidationIssue[]) {
-    super(`Invalid Clockify manifest: ${issues.map((entry) => entry.message).join("; ")}`);
+    const described = issues.map(({ instancePath, message }) =>
+      instancePath ? `${instancePath} ${message}` : message,
+    );
+    super(`Invalid Clockify manifest: ${described.join("; ")}`);
     this.name = "ClockifyManifestValidationError";
     this.issues = issues;
   }

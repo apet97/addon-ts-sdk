@@ -421,7 +421,7 @@ describe("atomic manifest registration", () => {
       app.registerWebhook({ ...webhook, path: "/hook-" + i }, () => ({}));
     expect(() => finalizeClockifyAddon(app)).toThrow(/20 webhooks/);
     expect(() => finalizeClockifyAddon(new ClockifyAddon({ ...base, key: "" }))).toThrow(
-      /Invalid Clockify manifest/,
+      "Invalid Clockify manifest: /key must NOT have fewer than 2 characters",
     );
     const sidebars = new ClockifyAddon({ ...base });
     for (const path of ["/a", "/b"])

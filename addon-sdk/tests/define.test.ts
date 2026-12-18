@@ -362,6 +362,36 @@ describe("declarations", () => {
     ]);
   });
 
+  it("names the manifest field that the Marketplace rules reject", async () => {
+    const rejected = defineAddon({ ...base, key: "k" }).compile();
+    await expect(rejected).rejects.toThrow(AddonDefinitionError);
+    await expect(rejected).rejects.toThrow(
+      "Invalid Clockify manifest: /key must NOT have fewer than 2 characters",
+    );
+    await expect(rejected).rejects.toMatchObject({ cause: { issues: [{ instancePath: "/key" }] } });
+  });
+
+  it("names the webhook declaration that a definition error comes from", async () => {
+    const listener = webhook({ events: "NEW_TIME_ENTRY", handler });
+    const compile = (webhooks: object) =>
+      defineAddon({ ...base, webhooks: webhooks as never }).compile();
+    await expect(compile({ audit: { ...listener, mode: "twice" } })).rejects.toThrow(
+      "webhooks.audit has mode twice. Use once or reconcile.",
+    );
+    await expect(compile([{ ...listener, events: [] }])).rejects.toThrow(
+      "webhooks[0] needs events. Give one event name or a list of them.",
+    );
+    await expect(compile({ audit: { ...listener, handler: undefined } })).rejects.toThrow(
+      "webhooks.audit has no handler. Add a handler function.",
+    );
+    await expect(compile({ audit: { ...listener, mode: "once" } })).rejects.toThrow(
+      "webhooks.audit needs a key function for mode once.",
+    );
+    await expect(
+      compile({ audit: { ...listener, key: () => "k", coalesceKey: () => "k" } }),
+    ).rejects.toThrow("webhooks.audit has coalesceKey and a key. Remove one of them.");
+  });
+
   it("rejects non-JSON values and cycles before a manifest can be served", async () => {
     const cycle: Record<string, unknown> = {};
     cycle.self = cycle;
@@ -597,7 +627,7 @@ describe("declarations", () => {
     );
     const repeated = webhook({ events: ["NEW_TAG", "NEW_TAG"], handler });
     await expect(defineAddon({ ...base, webhooks: [repeated] }).compile()).rejects.toThrow(
-      /distinct/,
+      "webhooks[0] lists NEW_TAG twice. Remove one of them.",
     );
     // @ts-expect-error A once handler must supply a business key.
     const invalid = webhook({ events: "NEW_TAG", mode: "once", handler });
