@@ -80,12 +80,13 @@ export async function database(store, load) {
   const pool = new pg.Pool({ connectionString });
   const schema = "ready_" + crypto.randomUUID().replaceAll("-", "");
   await pool.query("CREATE SCHEMA " + schema);
+  let closing;
   return {
     db: createPostgresDatabase(pool, { schema }),
-    async close() {
-      await pool.query("DROP SCHEMA " + schema + " CASCADE");
-      await pool.end();
-    },
+    close: () =>
+      (closing ??= pool
+        .query("DROP SCHEMA " + schema + " CASCADE")
+        .then(() => pool.end())),
   };
 }
 
@@ -108,7 +109,17 @@ export async function main(load, output) {
           ? { id, status: "pass", message: passed }
           : { id, status: "skip", message: "Nothing to check." },
     );
-  const storage = await database(target.store, load);
+  const opened = database(target.store, load);
+  for (const signal of stopSignals)
+    process.once(signal, () =>
+      opened
+        .then(
+          (storage) => storage.close?.(),
+          () => undefined,
+        )
+        .finally(() => process.kill(process.pid, signal)),
+    );
+  const storage = await opened;
   if (storage.skip) {
     await writeFile(
       output,
@@ -118,12 +129,6 @@ export async function main(load, output) {
     );
     return;
   }
-  for (const signal of stopSignals)
-    process.once(signal, () =>
-      Promise.resolve()
-        .then(() => storage.close?.())
-        .finally(() => process.kill(process.pid, signal)),
-    );
   const [{ emulateAddon }, { addon }, fixtures] = await Promise.all([
     load("@apet97/clockify115-testkit/addon"),
     import(file("src/generated/addon.ts")),
