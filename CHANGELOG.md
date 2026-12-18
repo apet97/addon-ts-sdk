@@ -15,6 +15,8 @@ Next release: 2.0.0, because `AddonErrorSource` gains values (see Breaking).
 
 ### Added
 
+- Validate the redacted developer observation with `npm run harness:receipt`. Only a complete observation returns zero.
+
 - Route signed components and webhooks to the active development build without changing the manifest.
 
 - Verify the four lifecycle events and the developer service origins before saving the installation in the development harness.

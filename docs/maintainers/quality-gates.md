@@ -260,3 +260,11 @@ acknowledging the event. An empty store has no credentials to decrypt.
 Two local build handlers share the manifest. Components require a signed developer
 request and an active installation. Webhooks require the matching stored credential
 and event. Neither the selector nor the private storage directory has a public route.
+
+Run `npm run harness:receipt` to validate the redacted installation and refresh
+observation under the mission's runs directory. An accepted observation returns
+0, missing or invalid evidence returns 1 and an explicit blocker returns 2.
+The check requires a signed install and component, encrypted readback, a logged
+manifest fetch, a reload and at least one minute before checking the label.
+It checks the recorded evidence and its ordering. It cannot authenticate an
+operator's description of the UI. Captures and free text are rejected.

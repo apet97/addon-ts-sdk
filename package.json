@@ -52,10 +52,12 @@
     "pair:build": "node scripts/pair.mjs build",
     "pair:check": "node scripts/pair.mjs check",
     "pair:test": "node --test scripts/pair.test.mjs",
-    "harness:test": "tsc -p scripts/harness && tsx --test scripts/harness/*.test.ts"
+    "harness:test": "tsc -p scripts/harness && tsx --test scripts/harness/*.test.ts",
+    "harness:receipt": "tsx scripts/harness/receipt.ts"
   },
   "devDependencies": {
-    "acorn": "^8.17.0"
+    "acorn": "^8.17.0",
+    "zod": "4.6.6"
   },
   "overrides": {
     "fast-uri": "^3.1.7",
@@ -75,6 +77,7 @@
     "pair:build": "Rebuild the clean pinned Clockify SDK and testkit and record their file hashes.",
     "pair:check": "Check CI pins, linked packages and the recorded build without repairing them.",
     "pair:test": "Test source, link and output mismatches in a disposable checkout.",
-    "harness:test": "Check the development harness against the vendored Clockify schema and offline testkit."
+    "harness:test": "Check the development harness against the vendored Clockify schema and offline testkit.",
+    "harness:receipt": "Validate the redacted development installation and revision observation."
   }
 }
