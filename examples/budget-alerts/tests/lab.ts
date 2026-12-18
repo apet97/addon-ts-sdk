@@ -109,6 +109,8 @@ export function running(id: string, projectId: string, start: number) {
   };
 }
 
+type Payload = ReturnType<typeof entry> | ReturnType<typeof running>;
+
 async function receiver(t: TestContext) {
   const received: { headers: IncomingHttpHeaders; body: string }[] = [];
   const state = { status: 204 };
@@ -261,6 +263,44 @@ export async function lab(
     };
   }
 
+  const state = clock.state as unknown as {
+    entries: Readonly<Record<string, unknown>>[];
+  };
+  function apply(payload: Payload, present: boolean) {
+    const at = state.entries.findIndex(({ id }) => id === payload.id);
+    if (at >= 0) state.entries.splice(at, 1);
+    if (present)
+      state.entries.push({
+        ...payload,
+        workspaceId: clock.workspaceId,
+        userId: clock.userId,
+        description: null,
+      });
+  }
+
+  async function send(event: string, payload: Payload) {
+    const { timeInterval, ...rest } = payload;
+    const delivery = await clock.sendWebhook(event, {
+      ...rest,
+      description: null,
+      userId: clock.userId,
+      workspaceId: clock.workspaceId,
+      isLocked: false,
+      hourlyRate: null,
+      costRate: null,
+      customFieldValues: [],
+      project: { id: payload.projectId, clientId: "" },
+      timeInterval: {
+        ...timeInterval,
+        duration:
+          timeInterval.end === null
+            ? null
+            : `PT${(Date.parse(timeInterval.end) - Date.parse(timeInterval.start)) / 1000}S`,
+      },
+    });
+    assert.equal(delivery.status, 204, event);
+  }
+
   return {
     clock,
     db,
@@ -287,46 +327,17 @@ export async function lab(
       await settled(String(started.body.subjectId), state);
     },
     /**
-     * Deliver a time entry event as Clockify sends it, and apply it to the emulator's entries. A running entry stays
-     * out of the emulator, whose report refuses one.
+     * Change an entry in Clockify and deliver its event. `late` delivers an event without the change, after Clockify
+     * has moved on, and `change` makes a change whose event never arrives. A timer stays in the emulator only while
+     * its webhook is handled, because the emulator's detailed report refuses a running entry.
      */
-    async deliver(
-      event: string,
-      payload: ReturnType<typeof entry> | ReturnType<typeof running>,
-    ) {
-      const state = clock.state as unknown as {
-        entries: Readonly<Record<string, unknown>>[];
-      };
-      const at = state.entries.findIndex(({ id }) => id === payload.id);
-      if (at >= 0) state.entries.splice(at, 1);
-      if (event !== "TIME_ENTRY_DELETED" && payload.timeInterval.end !== null)
-        state.entries.push({
-          ...payload,
-          workspaceId: clock.workspaceId,
-          userId: clock.userId,
-          description: null,
-        });
-      const { timeInterval, ...rest } = payload;
-      const delivery = await clock.sendWebhook(event, {
-        ...rest,
-        description: null,
-        userId: clock.userId,
-        workspaceId: clock.workspaceId,
-        isLocked: false,
-        hourlyRate: null,
-        costRate: null,
-        customFieldValues: [],
-        project: { id: payload.projectId, clientId: "" },
-        timeInterval: {
-          ...timeInterval,
-          duration:
-            timeInterval.end === null
-              ? null
-              : `PT${(Date.parse(timeInterval.end) - Date.parse(timeInterval.start)) / 1000}S`,
-        },
-      });
-      assert.equal(delivery.status, 204, event);
+    async deliver(event: string, payload: Payload) {
+      apply(payload, event !== "TIME_ENTRY_DELETED");
+      await send(event, payload);
+      if (payload.timeInterval.end === null) apply(payload, false);
     },
+    late: send,
+    change: apply,
     /** Wait until no alert waits for its delivery job, and return the alerts, oldest first. */
     async alerts() {
       for (let poll = 0; poll < JOB_POLLS; poll++) {

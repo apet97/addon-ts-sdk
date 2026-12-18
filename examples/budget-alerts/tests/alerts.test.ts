@@ -94,7 +94,7 @@ for (const store of stores) {
     await it.deliver("TIME_ENTRY_UPDATED", entry(id(1), SITE, start, 4));
     await it.deliver("TIME_ENTRY_UPDATED", entry(id(1), SITE, start, 5));
     await it.deliver("TIME_ENTRY_DELETED", entry(id(1), SITE, start, 5));
-    await it.deliver("NEW_TIME_ENTRY", entry(id(1), SITE, start, 8));
+    await it.late("NEW_TIME_ENTRY", entry(id(1), SITE, start, 8));
     assert.deepEqual(
       summary(await it.alerts()),
       ["time 50/1", "time 50/2"],
@@ -205,11 +205,7 @@ for (const store of stores) {
       `A running timer counts until now: ${live}`,
     );
     assert.deepEqual(summary(await it.alerts()), ["time 50/1"]);
-    const state = it.clock.state as unknown as { entries: { id: unknown }[] };
-    state.entries.splice(
-      state.entries.findIndex((row) => row.id === id(2)),
-      1,
-    );
+    it.change(entry(id(2), SITE, now - 2 * DAY, 2), false);
     await it.recompute();
     assert.ok(
       ((await site())?.used ?? 0) >= 6 * 3600,
