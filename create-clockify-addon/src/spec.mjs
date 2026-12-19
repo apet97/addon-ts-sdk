@@ -20,7 +20,8 @@ const owned = (name) =>
   name.startsWith(generated) ||
   name === "manifest.json" ||
   skillFiles.includes(name);
-const kept = new Set([".git", ".gitignore", "node_modules"]);
+// The request workflow keeps its request, proposal, approval and invariants in workflow/.
+const kept = new Set([".git", ".gitignore", "node_modules", "workflow"]);
 const foreignListed = 5;
 
 async function readJson(path) {

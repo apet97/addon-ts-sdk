@@ -548,6 +548,38 @@ function references(types, scripts, projects) {
       `Pass \`onError\` to \`serve\` or \`worker\` to send failures elsewhere. To change \`ADDON_KEY\`, pass \`${types.name(installations, "createRotatingClockifyTokenCodec")}(newCodec, oldCodec)\` as the codec. It writes with the new key and reads with either key.`,
       "To install, open the Developer Portal and add `${PUBLIC_BASE_URL}/manifest`. Clockify reads the manifest over public HTTPS, so expose a local server with a tunnel. In a developer workspace, set `CLOCKIFY_PARENT_ORIGIN=https://developer.clockify.me` and `DEVELOPER_MODE=true`.",
     ]),
+    "request-workflow.md": recipe("Take a request to a verified add-on", [
+      "Use this workflow when someone describes an add-on in plain language. It turns the request into a spec, invariants and a plan of API effects that a person approves, then generates, completes, verifies, audits and packages the add-on. Each step is one command. `create-clockify-addon <dir> --workflow run` runs the steps in order, stops at the first one that is not done and prints the next command. Add `--json` to any step for a report a tool can read. Nothing in the workflow contacts Clockify or deploys.",
+      [
+        "| Step | Command | Done when |",
+        "| --- | --- | --- |",
+        '| start | `create-clockify-addon <dir> --workflow start --request "<text>"` (or `--request @file`) | `workflow/request.md` holds the request word for word, with a starter `addon.spec.json` and `workflow/invariants.ts`. |',
+        "| propose | `create-clockify-addon <dir> --workflow propose` | `workflow/PROPOSAL.md` shows the request, the spec, the plan of API effects, the invariants and the risks. |",
+        '| approve | `create-clockify-addon <dir> --workflow approve --by "<reviewer>"` | `workflow/approval.json` binds the reviewer to the digest of the request, spec, invariants and proposal. |',
+        "| generate | `create-clockify-addon <dir> --workflow generate`, then `npm install` | The project, `manifest.json`, the handler stubs and `tests/invariants.test.ts` exist. |",
+        "| complete | Write the handlers it lists | No handler that calls Clockify, or handles a webhook, job or action, is still the generated stub. |",
+        "| verify | `create-clockify-addon <dir> --workflow verify` | `npm run verify` passes (types, spec, scope declarations, lint, format, the signed offline test and the invariants against the twin with faults), and the local host installs, opens and screenshots each page, uninstalls and finds no data left, offline. |",
+        "| audit | `create-clockify-addon <dir> --workflow audit` | The readiness audit (`--ready`) has no failed check, including the static scope check. |",
+        "| preview | `create-clockify-addon <dir> --workflow preview --dry-run` | `dist/preview` holds the bundle and `preview.json` with the exact deploy commands; the dry run started the bundle offline and it served the generated manifest. |",
+      ].join("\n"),
+      '## 1. Write the spec\n\nRead `spec.md`. Map each sentence of the request to the spec: who sees the result (a component and its `accessLevel`), which Clockify changes feed it (webhook `events`; `mode: "once"` when the payload is enough, `reconcile` when the handler reads the current state), what it stores (`migrations`; give each table a `workspace_id` column so uninstall removes the rows), what an admin sets (`settings`), and what runs in the background (`jobs`). Put in each handler\'s `uses` exactly the Clockify operations it will call, by their names in `@apet97/clockify115-sdk/operations`. Set `description`, and set `key` to the Developer Portal key when it is known. Prefer the smallest add-on that meets the request: every operation in `uses` becomes a scope.',
+      "## 2. Write the invariants\n\n`workflow/invariants.ts` exports `invariants = defineInvariants({ invariants, steps, faults, settled, upgrade })` from `@apet97/clockify-addon-sdk/testing`. Write one invariant for each promise the request makes, as a check over the twin's records (`world.clock.state`, for example `entries` and `users`) and the add-on's tables (`world.db`). A check returns a message when the rule is broken. Do not read the add-on's own code or stored settings to decide what is right; keep what the steps did in a `WeakMap` keyed by `world.clock`. Steps act as users and Clockify do: `world.userFetch(userId)` calls the twin as a person and the twin delivers the matching webhooks, `world.clock.sendLifecycle(\"SETTINGS_UPDATED\", { settings })` changes a setting, `world.runSchedules()` runs due jobs and `world.action(path)` presses a page button. Faults are injected between steps: `clockify-429`, `proxy-429`, `repeat-page`, `skip-page`, `webhook-repeat` and the others in `offline-test.md`. The generated `tests/invariants.test.ts` passes the token codec, so the file needs no setup. `offline-test.md` describes the world.",
+      `The approved invariants of the short-entries example in the SDK repository:\n\n${block("ts", readFileSync(join(repository, "examples/short-entries/workflow/invariants.ts"), "utf8"))}`,
+      '## 3. Propose, then stop for approval\n\nRun `--workflow propose`. It formats the invariants, checks the spec, and writes `workflow/PROPOSAL.md`. The plan of API effects lists each operation with its request, its effect (read, create, update, delete or action) and its retry safety from the behaviour model, each with its evidence label, and the scope it needs. The risks list each write that a retry could apply twice and each operation without evidence of add-on access. Fix what the risks show, then propose again.\n\nThen stop. Show the person `workflow/PROPOSAL.md` and ask them to approve it. Run `--workflow approve --by "<their name>"` only after they say so; an agent never approves its own proposal. The approval covers exactly the reviewed files. If the request, the spec or the invariants change afterwards, `generate`, `verify`, `audit` and `preview` refuse with `E_WORKFLOW_UNAPPROVED` until the person approves the new proposal.',
+      "## 4. Generate and complete\n\n`--workflow generate` runs the generator, which owns `src/generated/`, `manifest.json` and the skill copies, and adds `tests/invariants.test.ts`. Run `npm install` once. It prints the handlers that still hold the generated stub. Write them with the recipes (`webhook-handler.md`, `scheduled-job.md`, `setting.md`, `link-page.md`, `ui-block.md`, `background-job.md`), shared code in `src/lib/`. Make each write safe to repeat.",
+      "## 5. Verify, audit and package\n\n`--workflow verify` runs `npm run verify` and then the local host with `--offline`. When an invariant fails, the report shows the steps, faults and seed that broke it: fix the code. If the invariant itself is wrong, change it and get a new approval; never weaken an approved invariant to make a run pass. `--workflow audit` runs the readiness audit; fix each `fail` line (see `readiness.md`).\n\n`--workflow preview --dry-run` builds `dist/preview`: a self-contained Node bundle with a Dockerfile, or a Worker bundle with its `wrangler.toml`, and `preview.json` with the approval digest, the bundle hash, the deploy commands and the blockers (such as a placeholder key or D1 ID). The dry run starts a Node bundle offline with throwaway settings and compares the manifest it serves with `manifest.json`. The workflow never deploys: a person runs the deploy commands, then installs the preview from `<preview-url>/manifest` in a developer workspace.",
+      [
+        "| It stops at | Because | Do this |",
+        "| --- | --- | --- |",
+        "| proposal | A file is missing, or the invariants name no rule or no step | Write the file the message names, then propose. |",
+        "| approval | No approval, or the files changed since it | Show `workflow/PROPOSAL.md` to the person and wait for their approval. |",
+        "| install | The SDK, client or testkit does not load | `npm install`. |",
+        "| complete | A handler is still the generated stub | Write it. |",
+        "| verify | `npm run verify` or the local host failed | Fix the code; the message has the output. |",
+        "| audit | A readiness check failed | Fix each failed check. |",
+        "| preview | The bundle did not build or serve its manifest | Fix the build or the startup error it shows. |",
+      ].join("\n"),
+    ]),
   };
 }
 
@@ -572,6 +604,8 @@ description: Build a Clockify Marketplace add-on with create-clockify-addon and 
 The recipes are in the installed creator package, in \`${recipesPath}\`. Read only the recipe for the current task.
 
 ## Workflow
+
+For a request in plain language that a person must approve, follow \`request-workflow.md\`: it wraps the steps below with a reviewed proposal (spec, invariants and plan of API effects), an approval, verification in the twin and the local host, the audit and a preview bundle. \`create-clockify-addon <dir> --workflow run\` reports where it stopped.
 
 1. Describe the add-on: who uses it, where Clockify shows it, which events change its data, what it stores and what runs in the background. Pick \`runtime\` and \`store\` from \`deploy.md\`.
 2. Write \`addon.spec.json\`. \`spec.md\` lists each field. Add to the \`uses\` list of a handler each Clockify operation that it calls, by its name in \`@apet97/clockify115-sdk\`.

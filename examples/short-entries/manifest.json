@@ -1,0 +1,45 @@
+{
+  "key": "short-entries",
+  "name": "Short entries",
+  "schemaVersion": "1.6",
+  "minimalSubscriptionPlan": "FREE",
+  "baseUrl": "https://addon.invalid",
+  "scopes": ["WORKSPACE_READ"],
+  "lifecycle": [
+    { "type": "INSTALLED", "path": "/lifecycle/installed" },
+    { "type": "DELETED", "path": "/lifecycle/deleted" },
+    { "type": "STATUS_CHANGED", "path": "/lifecycle/status-changed" },
+    { "type": "SETTINGS_UPDATED", "path": "/lifecycle/settings-updated" }
+  ],
+  "components": [
+    {
+      "type": "sidebar",
+      "label": "Short entries",
+      "path": "/components/review",
+      "accessLevel": "ADMINS"
+    }
+  ],
+  "webhooks": [
+    { "event": "NEW_TIME_ENTRY", "path": "/webhooks/new-time-entry" },
+    { "event": "TIME_ENTRY_UPDATED", "path": "/webhooks/time-entry-updated" },
+    { "event": "TIME_ENTRY_DELETED", "path": "/webhooks/time-entry-deleted" }
+  ],
+  "settings": {
+    "tabs": [
+      {
+        "id": "general",
+        "name": "General",
+        "settings": [
+          {
+            "accessLevel": "ADMINS",
+            "id": "minimumMinutes",
+            "name": "Shortest real entry, in minutes",
+            "type": "NUMBER",
+            "value": 5
+          }
+        ]
+      }
+    ]
+  },
+  "description": "Lists finished time entries shorter than an admin-set minimum on an admin sidebar page. It keeps the length of each finished entry, so a changed minimum applies at once."
+}

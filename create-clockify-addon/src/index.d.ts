@@ -36,7 +36,9 @@ export type AddonSpecErrorCode =
   | "E_UNUSED_HANDLER"
   | "E_GENERATED_DRIFT"
   | "E_SPEC_PEER"
-  | "E_SPEC_TARGET";
+  | "E_SPEC_TARGET"
+  | "E_WORKFLOW"
+  | "E_WORKFLOW_UNAPPROVED";
 
 export class AddonSpecError extends Error {
   constructor(code: AddonSpecErrorCode, item: string, reason: string);
@@ -661,3 +663,149 @@ export function runLocalHost(
     readonly offline?: boolean;
   },
 ): Promise<LocalHostReport>;
+
+/** The request workflow's files, relative to the project directory. */
+export const workflowFiles: Readonly<{
+  request: "workflow/request.md";
+  spec: "addon.spec.json";
+  invariants: "workflow/invariants.ts";
+  proposal: "workflow/PROPOSAL.md";
+  approval: "workflow/approval.json";
+}>;
+
+export type WorkflowStep =
+  | "request"
+  | "proposal"
+  | "approval"
+  | "generate"
+  | "install"
+  | "complete"
+  | "verify"
+  | "audit"
+  | "preview";
+
+/** The steps in the order runWorkflow takes them. */
+export const workflowSteps: readonly WorkflowStep[];
+
+/** Write workflow/request.md, a starter addon.spec.json and a starter workflow/invariants.ts in a new or empty directory. */
+export function startAddonRequest(options: {
+  readonly directory: string;
+  readonly request: string;
+  readonly key?: string;
+  readonly name?: string;
+}): Promise<{ readonly directory: string; readonly files: readonly string[] }>;
+
+/** One Clockify operation in the plan of API effects, with the behaviour model's claims and their evidence labels. */
+export interface WorkflowEffect {
+  readonly operation: string;
+  readonly request: string;
+  readonly effect: string;
+  readonly write: boolean;
+  readonly evidence: string;
+  readonly scope: string;
+  readonly scopeEvidence: string;
+  readonly repeat: string;
+  readonly repeatEvidence: string;
+  readonly callers: readonly string[];
+}
+
+/** Write workflow/PROPOSAL.md from the request, the spec and the invariants. */
+export function proposeAddon(options?: {
+  readonly directory?: string;
+}): Promise<{
+  readonly directory: string;
+  readonly proposal: string;
+  /** The digest that an approval binds: request, spec, invariants and proposal. */
+  readonly digest: string;
+  readonly effects: readonly WorkflowEffect[];
+  readonly invariants: readonly string[];
+}>;
+
+/** Record a person's approval of the current proposal in workflow/approval.json. */
+export function approveAddon(options: {
+  readonly directory?: string;
+  readonly by: string;
+}): Promise<{
+  readonly directory: string;
+  readonly approvedBy: string;
+  readonly approvedAt: string;
+  readonly digest: string;
+  readonly files: Readonly<Record<string, string>>;
+}>;
+
+/** Generate the approved project and tests/invariants.test.ts. Refuses with E_WORKFLOW_UNAPPROVED without a current approval. */
+export function generateApprovedAddon(options?: {
+  readonly directory?: string;
+}): Promise<AddonSpecReport & { readonly stubs: readonly string[] }>;
+
+/** Run npm run verify (with the invariants) and the local host. */
+export function verifyAddon(options?: {
+  readonly directory?: string;
+  /** Deny outbound network at the OS level for the host. Default: true on macOS. */
+  readonly offline?: boolean;
+}): Promise<{
+  readonly directory: string;
+  readonly ok: boolean;
+  readonly checks: readonly {
+    readonly id: "verify" | "host";
+    readonly ok: boolean;
+    readonly message: string;
+    readonly report?: LocalHostReport;
+  }[];
+}>;
+
+/** The readiness audit of an approved project. */
+export function auditAddon(options?: {
+  readonly directory?: string;
+  readonly signal?: AbortSignal;
+}): Promise<ReadinessReport>;
+
+export interface PreviewResult {
+  readonly directory: string;
+  readonly folder: string;
+  readonly key: string;
+  readonly runtime: ClockifyAddonRuntime;
+  readonly store: string;
+  /** The approval digest the bundle was built from. */
+  readonly approval: string;
+  readonly bundle: { readonly file: string; readonly sha256: string };
+  readonly files: readonly string[];
+  /** The exact deploy commands. The workflow never runs them. */
+  readonly deploy: readonly string[];
+  /** What must change before a real deploy, such as a placeholder D1 ID. */
+  readonly blockers: readonly string[];
+  readonly dryRun?: {
+    readonly ok: boolean;
+    readonly message: string;
+    readonly skipped?: boolean;
+  };
+  readonly ok: boolean;
+}
+
+/** Build the deployable preview bundle in dist/preview. With dryRun, start it offline and compare its manifest. */
+export function buildPreview(options?: {
+  readonly directory?: string;
+  readonly dryRun?: boolean;
+}): Promise<PreviewResult>;
+
+export interface WorkflowRun {
+  readonly directory: string;
+  readonly ok: boolean;
+  readonly stoppedAt?: WorkflowStep;
+  /** The command or action that continues the workflow. */
+  readonly next?: string;
+  readonly steps: readonly {
+    readonly step: WorkflowStep;
+    readonly status: "done" | "stopped";
+    readonly message: string;
+    readonly next?: string;
+    readonly digest?: string;
+    readonly deploy?: readonly string[];
+  }[];
+}
+
+/** Run the steps in order and stop at the first that is not done. It never approves or deploys. */
+export function runWorkflow(options?: {
+  readonly directory?: string;
+  readonly offline?: boolean;
+}): Promise<WorkflowRun>;
