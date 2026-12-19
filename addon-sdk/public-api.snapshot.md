@@ -4221,7 +4221,8 @@ export interface InvariantWorld {
     /**
      * Stop the add-on and start a new instance on the same database, as a process restart.
      * With `crash`, the old instance is abandoned without waiting for its work, as when a process dies.
-     * `laterMs` lets that much time pass first, as `advance` does, for example past a job lease.
+     * `laterMs` moves the new instance's clock and the schedule forward, for example past a job lease. The twin's
+     * clock stays, so its tokens do not expire; use `advance` to move every clock.
      */
     restart(options?: {
         readonly crash?: boolean;
@@ -8681,7 +8682,8 @@ export interface InvariantWorld {
     /**
      * Stop the add-on and start a new instance on the same database, as a process restart.
      * With `crash`, the old instance is abandoned without waiting for its work, as when a process dies.
-     * `laterMs` lets that much time pass first, as `advance` does, for example past a job lease.
+     * `laterMs` moves the new instance's clock and the schedule forward, for example past a job lease. The twin's
+     * clock stays, so its tokens do not expire; use `advance` to move every clock.
      */
     restart(options?: {
         readonly crash?: boolean;
