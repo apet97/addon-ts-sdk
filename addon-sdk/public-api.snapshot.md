@@ -10094,6 +10094,10 @@ export { type AddonJobContext, type AddonJobs, type JobOptionsOverride, type Sta
 export type { Uses, UnverifiedOperation } from "./policy.js";
 export { managedSettings, checkbox, dropdown, dropdownMultiple, text, number, link, userDropdown, userDropdownMultiple, tab, group, header, type ManagedSettings, type SettingsValues, } from "./settings.js";
 export type { AddonStores } from "./storage.js";
+export type { DataItem, DataWrite, InstallMigration, InstallMigrationContext, JobProgress, WebhookFailure, WorkspaceData, } from "./kit.js";
+export type { ReplayOutcome } from "./webhooks.js";
+export { CLOCKIFY_WORKSPACE_REQUEST_LIMIT, DEFAULT_REQUESTS_PER_SECOND, type RequestBudgetOptions, } from "./budget.js";
+export { jsonLogger, type AddonEvent, type AddonMetrics, type AddonObserver } from "./observe.js";
 type SyncOptions = CompileOptions & {
     readonly operations: readonly AddonScopeOperation[];
 };
@@ -10243,6 +10247,9 @@ import { type AddonLinks, type LinkContext, type LinkRoute } from "./links.js";
 import type { OperationList, Uses } from "./policy.js";
 import { type Values } from "./settings.js";
 import type { AddonStores, StorageOptions } from "./storage.js";
+import type { RequestBudget, RequestBudgetOptions } from "./budget.js";
+import type { Kit } from "./kit.js";
+import type { AddonEvent, AddonObserver } from "./observe.js";
 export interface RuntimeEnv extends StorageOptions, CompileOptions, BodyLimitOptions, ServiceOriginOptions {
     /** Exact Clockify iframe parent. Required to verify the signed service origins. */
     readonly parentOrigin?: string;
@@ -10256,6 +10263,10 @@ export interface RuntimeEnv extends StorageOptions, CompileOptions, BodyLimitOpt
     readonly webhookLeaseMs?: number;
     readonly onError?: AddonErrorReporter;
     readonly trustIncomingRequestId?: boolean;
+    /** Pace Clockify requests per workspace across requests, webhooks and jobs. Defaults to 40 per second. */
+    readonly requestBudget?: RequestBudgetOptions;
+    /** Receive structured events: requests, Clockify calls, rate limits, lifecycle, webhooks, migrations and uninstall cleanup. They never hold tokens or bodies. */
+    readonly observe?: AddonObserver;
     /** Resolve a verified application session to a transient signed component token. */
     readonly verifySession?: (request: AddonRequest) => string | undefined | Promise<string | undefined>;
 }
@@ -10274,7 +10285,7 @@ type ContextRequest = AddonRequest & {
 export declare function errorReporter(onError?: AddonErrorReporter): AddonErrorReporter;
 export declare function services(definition: Definition, plan: AddonPlan, stores: AddonStores, jobs: JobService, env: RuntimeEnv & {
     readonly parentOrigin: string;
-}): {
+}, kit: Kit, budget: RequestBudget, observe: (event: AddonEvent) => void): {
     plan: {
         manifest: import("../index.js").ClockifyManifest<import("../index.js").ClockifyManifestSchemaVersion>;
         policy: import("./policy.js").Policy;
@@ -10308,6 +10319,8 @@ export declare function services(definition: Definition, plan: AddonPlan, stores
     verifyOrigins: (claims: ClockifyAddonClaims, request: AddonRequest) => import("../clockify115/index.js").ServiceOrigins | undefined;
     publicOrigin: string;
     onError: AddonErrorReporter;
+    kit: Kit;
+    observe: (event: AddonEvent) => void;
 };
 export type Services = ReturnType<typeof services>;
 export {};
@@ -10321,6 +10334,7 @@ import type { ClockifySchemaVersion } from "../clockify/clockify-manifest.js";
 import type { ClockifyMinimalSubscriptionPlan } from "../clockify/generated/v1_6.js";
 import type { ClockifyDeletedLifecyclePayload, ClockifyInstalledLifecyclePayload, ClockifyLifecycleMatchedClaims, ClockifySettingsUpdatedLifecyclePayload, ClockifyStatusChangedLifecyclePayload } from "../clockify/clockify-lifecycle.js";
 import type { SqlDatabase, SqlDialect, SqlMigration } from "../stores/sql.js";
+import type { InstallMigration } from "./kit.js";
 import { type Collection } from "./common.js";
 import { action, job, linkPage, component, type ComponentType, type DeclaredRoute, type RouteList, view, webhook, type Component, type HandlerContext, type HandlerResponse, type HostedSettings, type Result, type Route, type View, type Webhook } from "./handlers.js";
 import type { Preset } from "../jobs/preset.js";
@@ -10372,6 +10386,9 @@ interface Metadata extends PolicyInput {
     readonly store?: Store;
     readonly runtime?: "node" | "worker";
     readonly migrations?: readonly SqlMigration[];
+    /** Data migrations that each installation runs once, in version order: at install, and at startup for existing installations. */
+    readonly installMigrations?: readonly InstallMigration[];
+    /** Runs after the SDK deleted the installation and every row that names it. Clean up outside systems here. */
     onDeleted?(ctx: DeletedContext): Result<HandlerResponse>;
 }
 export interface AddonDefinition<U extends Uses = Uses, S = Values, I extends U = U, C extends U = U, M extends U = U> extends Metadata {
@@ -10437,6 +10454,7 @@ export {};
 ### define/handlers.d.ts
 
 ```ts
+import type { WorkspaceData } from "./kit.js";
 import type { WebhookEventName, WebhookEventOf } from "@apet97/clockify115-sdk/webhook-events";
 import type { ClockifyComponent } from "../clockify/generated/v1_6.js";
 import type { ClockifyLifecycleMatchedClaims } from "../clockify/clockify-lifecycle.js";
@@ -10473,6 +10491,8 @@ export interface HandlerContext<U extends Uses = never, S = Values> {
     readonly links: AddonLinks;
     /** The add-on's SQL database, or `undefined` with the memory store. */
     readonly db: SqlDatabase | undefined;
+    /** JSON storage confined to this installation. Uninstall deletes it. */
+    readonly storage: WorkspaceData;
 }
 export type ComponentContext<U extends Uses = never, S = Values, Body = unknown> = HandlerContext<U, S> & {
     /** The Clockify user who opened the page, from the verified token. */
@@ -10634,7 +10654,14 @@ import { type RuntimeEnv, type Services, type WaitUntil } from "./context.js";
 import type { Definition } from "./definition.js";
 import { type JobService } from "./jobs.js";
 import { type AddonStores } from "./storage.js";
+import { type ReplayOutcome } from "./webhooks.js";
+import { type WebhookFailure } from "./kit.js";
+import { createMetrics, type AddonMetrics } from "./observe.js";
 import { type JobPeriod, type ScheduleOutcome } from "./schedules.js";
+type Identity = {
+    readonly workspaceId: string;
+    readonly addonId: string;
+};
 export declare class AddonInstance extends ClockifyAddon<AddonPlan["manifest"]> {
     readonly manifest: AddonPlan["manifest"];
     readonly stores: AddonStores;
@@ -10647,7 +10674,24 @@ export declare class AddonInstance extends ClockifyAddon<AddonPlan["manifest"]> 
     private readonly adapter;
     private readonly scheduler;
     private readonly linksFor;
-    constructor(runtime: Services, jobs: JobService);
+    private readonly runtime;
+    private readonly replay;
+    private readonly counters;
+    constructor(runtime: Services, jobs: JobService, counters: ReturnType<typeof createMetrics>);
+    /** Counters of requests, Clockify calls, rate limits, webhooks, lifecycle events, migrations and uninstall cleanup since startup. */
+    metrics(): AddonMetrics;
+    /** Rows that still name the installation, by table, including the installation itself. Empty after a clean uninstall. */
+    residualData(identity: Identity): Promise<Record<string, number>>;
+    /** Webhook deliveries of one installation whose handler threw or answered 5xx, kept for replay. */
+    failedWebhooks(identity: Identity): Promise<WebhookFailure[]>;
+    /** Run each kept failed delivery again through the same deduplication. A success removes it. */
+    replayWebhooks(identity: Identity): Promise<ReplayOutcome[]>;
+    /** Run pending install migrations for every stored installation. Startup does this once. Returns the failures, which are also reported. */
+    migrateInstallations(): Promise<{
+        workspaceId: string;
+        addonId: string;
+        error: unknown;
+    }[]>;
     /** Send HSTS for one year, the Marketplace minimum, on every response when the public origin uses HTTPS. */
     handle(request: AddonRequest): Promise<AddonResponse>;
     /** Attach the continuation to this request only. A cached Worker can handle concurrent requests. */
@@ -10665,6 +10709,7 @@ export declare class AddonInstance extends ClockifyAddon<AddonPlan["manifest"]> 
     shutdown(): Promise<void>;
 }
 export declare function instantiate(definition: Definition, env: RuntimeEnv): Promise<AddonInstance>;
+export {};
 ```
 
 ### define/links.d.ts
@@ -10691,7 +10736,7 @@ export interface AddonLinks {
     }): Promise<string>;
 }
 /** What a link page handler can use. The Clockify client uses the installation token. */
-export type LinkContext<U extends Uses = never, S = Values> = Pick<HandlerContext<U, S>, "workspaceId" | "addonId" | "publicOrigin" | "request" | "clockify" | "settings" | "jobs" | "links" | "db"> & {
+export type LinkContext<U extends Uses = never, S = Values> = Pick<HandlerContext<U, S>, "workspaceId" | "addonId" | "publicOrigin" | "request" | "clockify" | "settings" | "jobs" | "links" | "db" | "storage"> & {
     /** The one subject that the link acts on. */
     readonly subject: string;
     /** When the link stops working, in milliseconds since the epoch. */
@@ -10789,12 +10834,19 @@ import type { JobLimits, WrappedJobFields } from "../jobs/preset.js";
 import { type AddonErrorReporter } from "../shared/addon.js";
 import { type SqlDatabase } from "../stores/sql.js";
 import type { Fence } from "./context.js";
+import type { JobProgress, Kit } from "./kit.js";
 import { type Machine } from "./job-machines.js";
 import type { HandlerContext } from "./handlers.js";
 import type { OperationList, Uses } from "./policy.js";
 import type { JobPeriod } from "./schedules.js";
 import type { Values } from "./settings.js";
-export type AddonJobContext<U extends Uses = never, S = Values> = JobContext<JobStateTableSpec> & Pick<HandlerContext<U, S>, "addonId" | "workspaceId" | "settings" | "clockify" | "jobs" | "links"> & {
+export type AddonJobContext<U extends Uses = never, S = Values> = JobContext<JobStateTableSpec> & Pick<HandlerContext<U, S>, "addonId" | "workspaceId" | "settings" | "clockify" | "jobs" | "links" | "storage"> & {
+    /** Record how far this run has come. `jobs.progress(subjectId)` reads the latest report of the current run. */
+    progress(report: {
+        readonly done: number;
+        readonly total?: number;
+        readonly message?: string;
+    }): Promise<void>;
     /** The subject ID given to `start`, a random UUID when it gave none, or the job name for a scheduled run. */
     readonly subjectId: string;
     /** The kind given to `start`, else the job's own kind. */
@@ -10842,17 +10894,19 @@ export interface AddonJobs {
     }>;
     /** The subject of this installation with this ID, or `undefined`. */
     status(subjectId: string): Promise<JobSubject | RepairingJobSubject | undefined>;
+    /** The latest progress that the subject's current generation reported, or `undefined`. */
+    progress(subjectId: string): Promise<JobProgress | undefined>;
 }
 type Identity = {
     readonly workspaceId: string;
     readonly addonId: string;
 };
-type Bind = (spec: OperationList, fence: Fence) => Promise<Pick<AddonJobContext<Uses>, "settings" | "clockify" | "links">>;
+type Bind = (spec: OperationList, fence: Fence) => Promise<Pick<AddonJobContext<Uses>, "settings" | "clockify" | "links" | "storage">>;
 export type JobOptionsOverride = Omit<JobRunnerOptions<JobStateTableSpec>, "states">;
 export type JobService = Awaited<ReturnType<typeof startRunners>>;
 /** How long after a lease expires a start that the lease refused tries once more. */
 export declare const JOB_LEASE_EXPIRY_MARGIN_MS = 1000;
-export declare function startRunners(db: SqlDatabase | undefined, machines: readonly Machine[], options?: JobOptionsOverride, onError?: AddonErrorReporter): Promise<{
+export declare function startRunners(db: SqlDatabase | undefined, machines: readonly Machine[], options?: JobOptionsOverride, onError?: AddonErrorReporter, kit?: Kit): Promise<{
     forInstallation: ({ workspaceId, addonId }: Identity, bind: Bind, waitUntil?: (task: Promise<unknown>) => void) => AddonJobs;
     repairInterrupted: () => Promise<void>;
     shutdown: () => Promise<void>;
@@ -11126,6 +11180,235 @@ export interface StorageOptions {
 export declare function openStores(def: Definition, options: StorageOptions, report: AddonErrorReporter): Promise<AddonStores>;
 export declare function migrateApplication(def: Definition, db: SqlDatabase | undefined, now?: () => number): Promise<void>;
 export {};
+```
+
+### define/kit.d.ts
+
+```ts
+import { type SqlDatabase, type SqlMigration } from "../stores/sql.js";
+import { type JsonValue } from "./common.js";
+/** One stored value with the revision that a conditional write compares. */
+export interface DataItem<T = JsonValue> {
+    readonly key: string;
+    readonly value: T;
+    readonly revision: number;
+}
+export type DataWrite = {
+    readonly ok: true;
+    readonly revision: number;
+} | {
+    readonly ok: false;
+};
+/**
+ * JSON storage bound to one verified installation. Every read and write is confined to the
+ * workspace and add-on of the request, webhook or job that received it, and the SDK deletes
+ * everything in it when the add-on is uninstalled.
+ */
+export interface WorkspaceData {
+    get<T = JsonValue>(collection: string, key: string): Promise<DataItem<T> | undefined>;
+    /** Write a value. With `expectedRevision`, write only if the stored revision matches; 0 means the key must not exist. */
+    put(collection: string, key: string, value: JsonValue, options?: {
+        readonly expectedRevision?: number;
+    }): Promise<DataWrite>;
+    /** Delete a value, optionally only at `expectedRevision`. Returns whether a value was deleted. */
+    delete(collection: string, key: string, options?: {
+        readonly expectedRevision?: number;
+    }): Promise<boolean>;
+    /** Values in key order. Pass the returned `next` as `after` for the following page. */
+    list<T = JsonValue>(collection: string, options?: {
+        readonly prefix?: string;
+        readonly after?: string;
+        readonly limit?: number;
+    }): Promise<{
+        readonly items: readonly DataItem<T>[];
+        readonly next?: string;
+    }>;
+}
+export interface JobProgress {
+    readonly done: number;
+    readonly total?: number;
+    readonly message?: string;
+    readonly updatedAt: number;
+}
+export interface WebhookFailure {
+    readonly id: string;
+    readonly path: string;
+    readonly event: string;
+    readonly payload: JsonValue;
+    readonly attempts: number;
+    readonly error: string;
+    readonly failedAt: number;
+}
+export interface InstallMigrationContext {
+    readonly workspaceId: string;
+    readonly addonId: string;
+    readonly storage: WorkspaceData;
+    /** The add-on's SQL database, or `undefined` with the memory store. */
+    readonly db: SqlDatabase | undefined;
+    /** The data version of this installation before this migration. */
+    readonly fromVersion: number;
+}
+/** A per-installation data migration. Each installation runs each version once, in order, at install and at startup. */
+export interface InstallMigration {
+    readonly version: number;
+    readonly description?: string;
+    run(ctx: InstallMigrationContext): unknown;
+}
+export declare const CLOCKIFY_KIT_NAMESPACE = "clockify-sdk-kit";
+export declare const MAX_DATA_VALUE_BYTES = 1048576;
+export declare const MAX_DATA_PAGE = 500;
+export declare const CLOCKIFY_KIT_MIGRATIONS: readonly SqlMigration[];
+type Identity = readonly [workspaceId: string, addonId: string];
+/** The kit's storage beside the installation stores, for SQL or memory. */
+export interface Kit {
+    data(workspaceId: string, addonId: string): WorkspaceData;
+    dataVersion(workspaceId: string, addonId: string): Promise<number>;
+    /** Move the version only from `from`. Returns false when another process moved it. */
+    setDataVersion(workspaceId: string, addonId: string, from: number, to: number): Promise<boolean>;
+    recordFailure(workspaceId: string, addonId: string, failure: Omit<WebhookFailure, "id" | "failedAt" | "attempts">): Promise<void>;
+    failures(workspaceId: string, addonId: string): Promise<WebhookFailure[]>;
+    retried(workspaceId: string, addonId: string, id: string, outcome: "done" | string): Promise<void>;
+    setProgress(workspaceId: string, addonId: string, subject: {
+        id: string;
+        generation: string;
+    }, progress: Omit<JobProgress, "updatedAt">): Promise<void>;
+    progress(workspaceId: string, addonId: string, subject: {
+        id: string;
+        generation: string;
+    }): Promise<JobProgress | undefined>;
+    /** Delete everything this installation stored. */
+    purge(workspaceId: string, addonId: string): Promise<number>;
+    /** Rows that still name this installation, by table. Empty after a clean uninstall. */
+    residual(workspaceId: string, addonId: string): Promise<Record<string, number>>;
+    installations(): Promise<Identity[]>;
+}
+export declare function openKit(db: SqlDatabase | undefined, now: () => number, exists: (workspaceId: string, addonId: string) => Promise<boolean>): Promise<Kit>;
+export declare function checkInstallMigrations(migrations: readonly InstallMigration[] | undefined): void;
+/** Run the pending install migrations of one installation in order. Returns the versions applied. */
+export declare function upgradeInstallation(kit: Kit, migrations: readonly InstallMigration[] | undefined, db: SqlDatabase | undefined, workspaceId: string, addonId: string, report?: (version: number, outcome: "applied" | "failed") => void): Promise<number[]>;
+export {};
+```
+
+### define/webhooks.d.ts
+
+```ts
+import type { AddonResponse } from "../shared/response.js";
+import { type ReconcileLeaseInput } from "../stores/schema.js";
+import type { Services } from "./context.js";
+import type { Router } from "./lifecycle.js";
+import type { AddonStores } from "./storage.js";
+export declare const MAX_RECONCILE_PASSES = 3;
+export declare function reconcile(leases: AddonStores["reconcileLeases"], lease: ReconcileLeaseInput, work: () => Promise<AddonResponse>, report: (error: unknown) => void): Promise<AddonResponse>;
+export interface ReplayOutcome {
+    readonly id: string;
+    readonly event: string;
+    /** `done` removed the failure. `failed` kept it for a later replay. `skipped` kept it because the installation is not active or the route is gone. */
+    readonly outcome: "done" | "failed" | "skipped";
+    readonly status?: number;
+}
+export declare function registerWebhooks(router: Router, services: Services): (workspaceId: string, addonId: string) => Promise<ReplayOutcome[]>;
+```
+
+### define/budget.d.ts
+
+```ts
+import { type AddonEvent } from "./observe.js";
+/** Clockify's documented limit for add-on calls is 50 requests per second per workspace. */
+export declare const CLOCKIFY_WORKSPACE_REQUEST_LIMIT = 50;
+/** The default budget leaves headroom under the limit for clock skew and other clients. */
+export declare const DEFAULT_REQUESTS_PER_SECOND = 40;
+export interface RequestBudgetOptions {
+    /** Requests per second for each workspace, from 1 to 50. Defaults to 40. */
+    readonly perSecond?: number;
+}
+/**
+ * One budget for every Clockify request an instance sends for a workspace: requests, webhooks,
+ * lifecycle hooks and jobs share it. No window of one second holds more than `perSecond`
+ * dispatches, and waiting requests go out in arrival order. A 429 pauses the whole workspace for
+ * the wait it asks for. The budget is per process: give each of several processes serving the
+ * same workspaces a share.
+ */
+export declare function createRequestBudget(options?: RequestBudgetOptions, hooks?: {
+    readonly now?: () => number;
+    readonly observe?: (event: AddonEvent) => void;
+}): {
+    perSecond: number;
+    wrap: (workspaceId: string, dispatch?: typeof fetch) => typeof fetch;
+    pause: (workspaceId: string, ms: number) => void;
+};
+export type RequestBudget = ReturnType<typeof createRequestBudget>;
+```
+
+### define/observe.d.ts
+
+```ts
+/**
+ * Structured events that an instance emits. They carry identifiers, paths without query strings,
+ * statuses and timings, never tokens, signatures, headers or bodies.
+ */
+export type AddonEvent = {
+    readonly type: "request";
+    readonly method: string;
+    readonly path: string;
+    readonly status: number;
+    readonly durationMs: number;
+} | {
+    readonly type: "clockify";
+    readonly workspaceId: string;
+    readonly method: string;
+    readonly path: string;
+    readonly status: number | "error";
+    readonly durationMs: number;
+    /** Time spent waiting for the workspace request budget before sending. */
+    readonly waitedMs: number;
+} | {
+    readonly type: "rate-limited";
+    readonly workspaceId: string;
+    readonly pauseMs: number;
+} | {
+    readonly type: "lifecycle";
+    readonly workspaceId: string;
+    readonly lifecycle: "INSTALLED" | "DELETED" | "STATUS_CHANGED" | "SETTINGS_UPDATED";
+    readonly status: number;
+} | {
+    readonly type: "webhook";
+    readonly workspaceId: string;
+    readonly event: string;
+    readonly outcome: "handled" | "duplicate" | "failed" | "replayed";
+    readonly status: number;
+} | {
+    readonly type: "migration";
+    readonly workspaceId: string;
+    readonly version: number;
+    readonly outcome: "applied" | "failed";
+} | {
+    readonly type: "uninstall";
+    readonly workspaceId: string;
+    readonly removedRows: number;
+};
+export type AddonObserver = (event: AddonEvent) => void;
+/** Counters since the instance started. */
+export interface AddonMetrics {
+    readonly requests: Readonly<Record<string, number>>;
+    readonly clockifyRequests: number;
+    readonly clockifyErrors: number;
+    readonly rateLimited: number;
+    readonly budgetWaitMs: number;
+    readonly webhooks: Readonly<Record<string, number>>;
+    readonly lifecycle: Readonly<Record<string, number>>;
+    readonly migrations: Readonly<Record<string, number>>;
+    readonly uninstalledRows: number;
+    /** Clockify requests per workspace. */
+    readonly byWorkspace: Readonly<Record<string, number>>;
+}
+export declare function createMetrics(): {
+    record: (event: AddonEvent) => void;
+    snapshot: () => AddonMetrics;
+};
+/** An observer that writes one JSON line per event, for example to stdout. */
+export declare function jsonLogger(write?: (line: string) => void, now?: () => number): AddonObserver;
+/** The path of a URL or request target without its query string or fragment. */
+export declare function bare(path: string): string;
 ```
 
 ## runtime/node

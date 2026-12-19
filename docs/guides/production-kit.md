@@ -1,0 +1,93 @@
+# Production kit
+
+Everything below is built into `defineAddon` from `@apet97/clockify-addon-sdk/define`. It works the
+same on Node with SQLite or PostgreSQL and on Cloudflare Workers with D1, and in memory for tests.
+An add-on needs no storage, queue or metrics code of its own.
+
+## Storage confined to the installation
+
+Every handler, webhook, lifecycle hook, link page and job gets `ctx.storage`. It reads and writes
+JSON values only for the verified workspace and add-on of the request; there is no way to name
+another workspace.
+
+```ts
+const saved = await ctx.storage.put(
+  "mappings",
+  sourceId,
+  { targetId },
+  { expectedRevision: 0 },
+);
+if (!saved.ok) return; // another delivery created it first
+const page = await ctx.storage.list("mappings", {
+  prefix: "harvest:",
+  limit: 100,
+});
+```
+
+`expectedRevision: 0` creates only, a positive revision updates only that revision, and no
+revision writes unconditionally. Values are at most 1 MiB of JSON. Add your own SQL tables with
+`migrations` and `defineInstallationTable` when you need queries that a key-value store cannot do.
+
+## Clean uninstall
+
+On `DELETED` the SDK removes the stored installation and then deletes the installation's rows from
+every SQL table that has a `workspace_id` column (and `addon_id`, where present), including your
+own tables. `onDeleted` runs afterwards, for clean-up outside the database.
+`AddonInstance.residualData({ workspaceId, addonId })` lists the rows that still name an
+installation; it is empty after a clean uninstall.
+
+## Install-time data migrations
+
+```ts
+installMigrations: [
+  { version: 1, run: (ctx) => ctx.storage.put("meta", "schema", { version: 1 }) },
+  { version: 2, run: async (ctx) => { /* reshape values written by version 1 */ } },
+],
+```
+
+Each installation runs each version once, in order: at `INSTALLED`, and at startup for
+installations that already exist, so a deploy upgrades stored data for every workspace. A failing
+migration is reported to `onError` and retried at the next startup or install.
+`AddonInstance.migrateInstallations()` runs the pending ones on demand.
+
+## Request budget and 429 recovery
+
+Clockify allows 50 requests per second per workspace for an add-on. Every Clockify call an
+instance makes for a workspace, from requests, webhooks, lifecycle hooks and jobs alike, waits for
+one shared budget, 40 per second by default (`requestBudget: { perSecond }`, 1 to 50). A 429 pauses
+that workspace for the wait it asks for. A job's reads wait out a 429 and try again. The budget is per process: give each of several
+processes serving the same workspaces a share.
+
+## Durable jobs with progress
+
+Declare jobs with `jobs`; they need SQL storage. Inside a run, report progress:
+
+```ts
+await ctx.progress({
+  done: imported,
+  total: rows.length,
+  message: "Importing entries",
+});
+```
+
+Read it with `ctx.jobs.progress(subjectId)` from a page or action.
+
+## Webhooks: verification, deduplication and replay
+
+The SDK verifies each delivery's signature, event, installation and stored webhook token before
+the handler runs, and deduplicates with `mode: "once"` or coalesces with the default
+`"reconcile"`. A delivery whose handler throws or answers 5xx is kept with its verified payload.
+`AddonInstance.failedWebhooks(identity)` lists them and `replayWebhooks(identity)` runs them again
+through the same deduplication; each success is removed.
+
+## Logs and metrics without secrets
+
+```ts
+import { jsonLogger } from "@apet97/clockify-addon-sdk/define";
+addon.instantiate({ ...env, observe: jsonLogger() });
+```
+
+`observe` receives request, Clockify call, rate-limit, lifecycle, webhook, migration and
+uninstall events. They hold IDs, paths without query strings, statuses and timings, never tokens,
+signatures, headers or bodies. `AddonInstance.metrics()` returns counters, including Clockify
+requests per workspace. Errors go to `onError` already redacted.

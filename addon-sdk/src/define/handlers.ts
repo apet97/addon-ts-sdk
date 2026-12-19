@@ -1,3 +1,4 @@
+import type { WorkspaceData } from "./kit";
 import type { WebhookEventName, WebhookEventOf } from "@apet97/clockify115-sdk/webhook-events";
 import type { ClockifyComponent } from "../clockify/generated/v1_6";
 import type { ClockifyLifecycleMatchedClaims } from "../clockify/clockify-lifecycle";
@@ -36,6 +37,8 @@ export interface HandlerContext<U extends Uses = never, S = Values> {
   readonly links: AddonLinks;
   /** The add-on's SQL database, or `undefined` with the memory store. */
   readonly db: SqlDatabase | undefined;
+  /** JSON storage confined to this installation. Uninstall deletes it. */
+  readonly storage: WorkspaceData;
 }
 
 export type ComponentContext<U extends Uses = never, S = Values, Body = unknown> = HandlerContext<

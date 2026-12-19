@@ -80,7 +80,7 @@ describe("add-on studio", () => {
       const first = await state();
       expect(first.failure).toBeUndefined();
       expect(first).toMatchObject({
-        session: { role: "owner", plan: "TRIAL" },
+        session: { role: "owner", plan: "TRIAL", currency: "USD", timeZone: "UTC" },
         capabilities: [{ operation: "workspaces.get", status: "supported", evidence: "observed" }],
         schedules: [{ job: "backfill", every: "hour" }],
         readiness: { ready: true },
@@ -133,10 +133,24 @@ describe("add-on studio", () => {
         status: "403",
       });
       expect((await fetch(await signed("/components/audit"))).status).toBe(200);
-      expect(await act({ kind: "session", role: "owner", plan: "BASIC" })).toMatchObject({
-        status: 200,
+      expect(
+        await act({
+          kind: "session",
+          role: "owner",
+          plan: "BASIC",
+          currency: "EUR",
+          timeZone: "Asia/Tokyo",
+        }),
+      ).toMatchObject({ status: 200, body: { label: "Session: owner on BASIC, EUR, Asia/Tokyo" } });
+      expect((await state()).session).toEqual({
+        role: "owner",
+        plan: "BASIC",
+        currency: "EUR",
+        timeZone: "Asia/Tokyo",
       });
-      expect((await state()).session).toEqual({ role: "owner", plan: "BASIC" });
+      expect(
+        (await act({ kind: "session", role: "owner", plan: "BASIC", currency: "XXX" })).status,
+      ).toBe(400);
 
       const [example] = first.webhooks;
       const delivery = {
@@ -222,7 +236,12 @@ describe("add-on studio", () => {
       await writeFile(at("src/handlers/webhooks.count.ts"), quietHandler);
       await settled((current) => {
         expect(current.failure).toBeUndefined();
-        expect(current.session).toEqual({ role: "owner", plan: "TRIAL" });
+        expect(current.session).toEqual({
+          role: "owner",
+          plan: "TRIAL",
+          currency: "USD",
+          timeZone: "UTC",
+        });
       });
 
       const recovered = (await state()).boot;

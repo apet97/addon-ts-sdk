@@ -10,6 +10,9 @@ import type { Subscription } from "./compile";
 import type { Services } from "./context";
 import { response } from "./responses";
 import type { Router } from "./lifecycle";
+import type { ClockifyLifecycleMatchedClaims } from "../clockify/clockify-lifecycle";
+import type { AddonRequest } from "../shared/request";
+import type { JsonValue } from "./common";
 import type { AddonStores } from "./storage";
 
 function entity(payload: ClockifyWebhookEvent) {
@@ -62,8 +65,22 @@ export async function reconcile(
   return { status: 503 };
 }
 
+export interface ReplayOutcome {
+  readonly id: string;
+  readonly event: string;
+  /** `done` removed the failure. `failed` kept it for a later replay. `skipped` kept it because the installation is not active or the route is gone. */
+  readonly outcome: "done" | "failed" | "skipped";
+  readonly status?: number;
+}
+
+type Claims = ClockifyLifecycleMatchedClaims;
+
+function failureText(error: unknown) {
+  return error instanceof Error ? error.name : "Error";
+}
+
 export function registerWebhooks(router: Router, services: Services) {
-  const { plan, env, verification, stores, context, onError } = services;
+  const { plan, env, verification, stores, context, onError, kit, observe } = services;
   const { installations, reconcileLeases } = stores;
   const leaseMs = env.webhookLeaseMs ?? 60_000;
   const byPath = new Map<string, Map<string, Subscription>>();
@@ -73,6 +90,107 @@ export function registerWebhooks(router: Router, services: Services) {
     events.set(event, subscription);
     byPath.set(path, events);
   }
+
+  /** Run one verified delivery through deduplication or reconciliation. */
+  async function dispatch(
+    request: AddonRequest,
+    claims: Claims,
+    target: Subscription,
+    payload: ClockifyWebhookEvent,
+  ): Promise<{ response: AddonResponse; duplicate: boolean }> {
+    const { workspaceId, addonId } = claims;
+    const { event, spec, path } = target;
+    const active = async () => (await installations.getStatus(workspaceId, addonId)) === "ACTIVE";
+    const mode = spec.mode ?? "reconcile";
+    const select = spec.key ?? spec.coalesceKey ?? entity;
+    const part = select(payload, claims);
+    if (typeof part !== "string" || !part.trim())
+      return { response: { status: 400 }, duplicate: false };
+    const key = JSON.stringify([mode, path, event, part]);
+    let trailing = false;
+    async function work() {
+      if (trailing && !(await active())) return { status: 403 };
+      trailing = true;
+      const ctx = await context(request, claims, spec);
+      return response(
+        spec.handler({ ...ctx, event, payload } as Parameters<typeof spec.handler>[0]),
+      );
+    }
+    if (mode === "once") {
+      const delivery = await runClockifyIdempotentWebhook(
+        reconcileLeases.once(workspaceId, addonId),
+        { key, leaseMs, distinguishInProgress: true },
+        work,
+      ).catch(expiredLease);
+      if (delivery === "expired") return { response: { status: 503 }, duplicate: false };
+      return delivery.status === "completed"
+        ? { response: delivery.value, duplicate: false }
+        : {
+            response: { status: delivery.duplicateReason === "in_progress" ? 202 : 204 },
+            duplicate: true,
+          };
+    }
+    return {
+      response: await reconcile(
+        reconcileLeases,
+        { workspaceId, addonId, key, owner: crypto.randomUUID(), leaseMs },
+        work,
+        (error) => reportAddonError(onError, error, { source: "router", request }),
+      ),
+      duplicate: false,
+    };
+  }
+
+  /** Dispatch, keep a failed delivery for replay and observe the outcome. */
+  async function deliver(
+    request: AddonRequest,
+    claims: Claims,
+    target: Subscription,
+    payload: ClockifyWebhookEvent,
+    replayed?: string,
+  ): Promise<AddonResponse> {
+    const { workspaceId, addonId } = claims;
+    const { event, path } = target;
+    const failed = async (error: string) => {
+      if (replayed) await kit.retried(workspaceId, addonId, replayed, error);
+      else
+        await kit.recordFailure(workspaceId, addonId, {
+          path,
+          event,
+          payload: { claims, payload } as unknown as JsonValue,
+          error,
+        });
+    };
+    let result: { response: AddonResponse; duplicate: boolean };
+    try {
+      result = await dispatch(request, claims, target, payload);
+    } catch (error) {
+      await failed(failureText(error)).catch((cause: unknown) =>
+        reportAddonError(onError, cause, { source: "storage" }),
+      );
+      observe({ type: "webhook", workspaceId, event, outcome: "failed", status: 500 });
+      throw error;
+    }
+    const status = result.response.status ?? 200;
+    const failure = status >= 500;
+    if (failure) await failed("HTTP " + status);
+    else if (replayed) await kit.retried(workspaceId, addonId, replayed, "done");
+    observe({
+      type: "webhook",
+      workspaceId,
+      event,
+      outcome: failure
+        ? "failed"
+        : result.duplicate
+          ? "duplicate"
+          : replayed
+            ? "replayed"
+            : "handled",
+      status,
+    });
+    return result.response;
+  }
+
   for (const [path, events] of byPath) {
     const getExpectedWebhookAuthToken = createClockifyInstallationWebhookTokenLookup(
       installations,
@@ -82,7 +200,7 @@ export function registerWebhooks(router: Router, services: Services) {
       const names = getClockifyHeaderValues(request.headers, ClockifyHeaders.WEBHOOK_EVENT_TYPE);
       const target = names.length === 1 && events.get(names[0]);
       if (!target) return { status: 401 };
-      const { event, spec } = target;
+      const { event } = target;
       const result = await verifyClockifyWebhookRequest(verification.parser, request, {
         ...verification,
         expectedEventType: event,
@@ -93,8 +211,8 @@ export function registerWebhooks(router: Router, services: Services) {
       const { workspaceId, addonId } = result.claims;
       if (!workspaceId || !addonId) return { status: 401 };
       const claims = { ...result.claims, workspaceId, addonId };
-      const active = async () => (await installations.getStatus(workspaceId, addonId)) === "ACTIVE";
-      if (!(await active())) return { status: 403 };
+      if ((await installations.getStatus(workspaceId, addonId)) !== "ACTIVE")
+        return { status: 403 };
       const decode =
         env.decodeWebhookPayload ??
         (await import("@apet97/clockify115-sdk/webhook-codecs")).decodeWebhookPayload;
@@ -102,37 +220,42 @@ export function registerWebhooks(router: Router, services: Services) {
       if (!decoded.ok) return { status: decoded.reason === "invalid-payload" ? 400 : 401 };
       if (decoded.event !== event) return { status: 401 };
       const payload = { ...decoded.payload, event } as ClockifyWebhookEvent;
-      const mode = spec.mode ?? "reconcile";
-      const select = spec.key ?? spec.coalesceKey ?? entity;
-      const part = select(payload, claims);
-      if (typeof part !== "string" || !part.trim()) return { status: 400 };
-      const key = JSON.stringify([mode, path, event, part]);
-      let trailing = false;
-      async function work() {
-        if (trailing && !(await active())) return { status: 403 };
-        trailing = true;
-        const ctx = await context(request, claims, spec);
-        return response(
-          spec.handler({ ...ctx, event, payload } as Parameters<typeof spec.handler>[0]),
-        );
-      }
-      if (mode === "once") {
-        const delivery = await runClockifyIdempotentWebhook(
-          reconcileLeases.once(workspaceId, addonId),
-          { key, leaseMs, distinguishInProgress: true },
-          work,
-        ).catch(expiredLease);
-        if (delivery === "expired") return { status: 503 };
-        return delivery.status === "completed"
-          ? delivery.value
-          : { status: delivery.duplicateReason === "in_progress" ? 202 : 204 };
-      }
-      return reconcile(
-        reconcileLeases,
-        { workspaceId, addonId, key, owner: crypto.randomUUID(), leaseMs },
-        work,
-        (error) => reportAddonError(onError, error, { source: "router", request }),
-      );
+      return deliver(request, claims, target, payload);
     });
   }
+
+  /** Run each kept failure of one installation again, through the same deduplication. */
+  return async function replay(workspaceId: string, addonId: string): Promise<ReplayOutcome[]> {
+    const outcomes: ReplayOutcome[] = [];
+    for (const failure of await kit.failures(workspaceId, addonId)) {
+      const target = byPath.get(failure.path)?.get(failure.event);
+      const stored = failure.payload as unknown as {
+        claims: Claims;
+        payload: ClockifyWebhookEvent;
+      };
+      if (!target || (await installations.getStatus(workspaceId, addonId)) !== "ACTIVE") {
+        outcomes.push({ id: failure.id, event: failure.event, outcome: "skipped" });
+        continue;
+      }
+      const request: AddonRequest = {
+        method: "POST",
+        path: failure.path,
+        headers: {},
+        body: stored.payload,
+      };
+      try {
+        const answer = await deliver(request, stored.claims, target, stored.payload, failure.id);
+        const status = answer.status ?? 200;
+        outcomes.push({
+          id: failure.id,
+          event: failure.event,
+          outcome: status >= 500 ? "failed" : "done",
+          status,
+        });
+      } catch {
+        outcomes.push({ id: failure.id, event: failure.event, outcome: "failed" });
+      }
+    }
+    return outcomes;
+  };
 }

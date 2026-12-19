@@ -1,0 +1,78 @@
+import { emulateAddon } from "@apet97/clockify115-testkit/addon";
+import { convertV4MiniflareOptions, Miniflare } from "miniflare";
+import { afterAll, expect, it } from "vitest";
+import { action, defineAddon, json } from "../src/define";
+import { createD1Database, sql } from "../src/stores/d1";
+
+const mf = new Miniflare(
+  convertV4MiniflareOptions({
+    modules: true,
+    script: 'export default { fetch() { return new Response("ok"); } }',
+    d1Databases: { DB: "clockify-kit-test" },
+  }),
+);
+afterAll(() => mf.dispose());
+
+it(
+  "keeps installation storage, migrations and the uninstall sweep on D1",
+  { timeout: 30_000 },
+  async () => {
+    const db = createD1Database(await mf.getD1Database("DB"));
+    const addon = defineAddon({
+      key: "kit-d1",
+      name: "Kit on D1",
+      baseUrl: "https://kit.example",
+      runtime: "worker",
+      store: "d1",
+      migrations: [
+        {
+          version: 1,
+          statements: ["CREATE TABLE app_marks (workspace_id TEXT NOT NULL, mark TEXT NOT NULL)"],
+        },
+      ],
+      installMigrations: [{ version: 1, run: (ctx) => ctx.storage.put("meta", "v", 1) }],
+      actions: {
+        mark: action({
+          async handler(ctx) {
+            await ctx.db!.run(sql("INSERT INTO app_marks VALUES (?, ?)", [ctx.workspaceId, "x"]));
+            const written = await ctx.storage.put("marks", "x", { at: 1 }, { expectedRevision: 0 });
+            return json({ written, listed: await ctx.storage.list("marks") });
+          },
+        }),
+      },
+    });
+    const { manifest } = await addon.compile();
+    const late: { app?: Awaited<ReturnType<typeof addon.instantiate>> } = {};
+    const emulator = emulateAddon({
+      manifest,
+      handler: (request) => late.app!.fetchHandler(request),
+    });
+    const app = (late.app = await addon.instantiate({
+      parentOrigin: "https://app.clockify.me",
+      publicKey: emulator.publicKeyPem,
+      fetch: emulator.fetch,
+      db,
+    }));
+    const ids = { workspaceId: emulator.workspaceId, addonId: emulator.addonId };
+    try {
+      expect((await emulator.sendLifecycle("INSTALLED")).status).toBe(204);
+      const response = await emulator.sendFromComponent("/actions/mark", { method: "POST" });
+      expect(await response.json()).toEqual({
+        written: { ok: true, revision: 1 },
+        listed: { items: [{ key: "x", value: { at: 1 }, revision: 1 }] },
+      });
+      expect(await app.residualData(ids)).toMatchObject({
+        clockify_installations: 1,
+        clockify_addon_data: 2,
+        clockify_addon_versions: 1,
+        app_marks: 1,
+      });
+      expect((await emulator.sendLifecycle("DELETED")).status).toBe(204);
+      expect(await app.residualData(ids)).toEqual({});
+      expect(app.metrics().uninstalledRows).toBeGreaterThan(0);
+    } finally {
+      await app.shutdown();
+      await emulator.close();
+    }
+  },
+);

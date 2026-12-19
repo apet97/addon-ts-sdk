@@ -132,7 +132,11 @@ describe("Worker runtime", { timeout: 20000 }, () => {
           .prepare("SELECT DISTINCT namespace FROM clockify_migrations ORDER BY namespace")
           .all()
       ).results,
-    ).toEqual([{ namespace: "addon:demo" }, { namespace: "clockify-sdk" }]);
+    ).toEqual([
+      { namespace: "addon:demo" },
+      { namespace: "clockify-sdk" },
+      { namespace: "clockify-sdk-kit" },
+    ]);
     for (const override of [
       { PUBLIC_BASE_URL: "https://other.example" },
       { CLOCKIFY_PARENT_ORIGIN: "https://euc1.clockify.me" },

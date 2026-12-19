@@ -9,6 +9,7 @@ import type {
   ClockifyStatusChangedLifecyclePayload,
 } from "../clockify/clockify-lifecycle";
 import type { SqlDatabase, SqlDialect, SqlMigration } from "../stores/sql";
+import type { InstallMigration } from "./kit";
 import { AddonDefinitionError, snapshot, type Collection } from "./common";
 import {
   action,
@@ -104,6 +105,9 @@ interface Metadata extends PolicyInput {
   readonly store?: Store;
   readonly runtime?: "node" | "worker";
   readonly migrations?: readonly SqlMigration[];
+  /** Data migrations that each installation runs once, in version order: at install, and at startup for existing installations. */
+  readonly installMigrations?: readonly InstallMigration[];
+  /** Runs after the SDK deleted the installation and every row that names it. Clean up outside systems here. */
   onDeleted?(ctx: DeletedContext): Result<HandlerResponse>;
 }
 

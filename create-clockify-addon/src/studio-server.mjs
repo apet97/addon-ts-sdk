@@ -8,6 +8,12 @@ import { pathToFileURL } from "node:url";
 import { inspect } from "node:util";
 import { capture, database, stopSignals } from "./probe.mjs";
 import { uses } from "./ready.mjs";
+import {
+  HOST_PLANS,
+  HOST_ROLES,
+  HOST_THEMES,
+  openHostSession,
+} from "./host.mjs";
 
 const studioPath = "/__studio";
 const servicePath =
@@ -22,16 +28,11 @@ const jobShutdownMs = 3_000;
 const jwt = /eyJ[\w-]{10,}\.[\w-]{10,}\.[\w-]{10,}/g;
 const secretField = /token|secret|password|authorization/i;
 const sameSite = new Set([undefined, "same-origin", "none"]);
-const roles = [
-  "owner",
-  "admin",
-  "team_manager",
-  "project_manager",
-  "team_manager+project_manager",
-  "member",
-];
-const plans = ["TRIAL", "FREE", "BASIC", "STANDARD", "PRO", "ENTERPRISE"];
-const themes = ["DEFAULT", "DARK"];
+const roles = HOST_ROLES;
+const plans = HOST_PLANS;
+const themes = HOST_THEMES;
+const currencies = ["USD", "EUR", "GBP", "JPY"];
+const timeZones = ["UTC", "Europe/Belgrade", "America/New_York", "Asia/Tokyo"];
 const pagePolicy =
   "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'";
 const assets = {
@@ -139,52 +140,29 @@ export async function main(load, port) {
     return { label, status: String(status) };
   }
 
-  async function open({ role, plan }) {
-    const [{ emulateAddon }, { canPerform }, { addon }, fixtures] =
-      await Promise.all([
-        load("@apet97/clockify115-testkit/addon"),
-        load("@apet97/clockify115-sdk/capabilities"),
-        import(file("src/generated/addon.ts")),
-        import(file("src/generated/fixtures.ts")),
-      ]);
+  async function open({ role, plan, currency, timeZone }) {
+    const [{ addon }, fixtures] = await Promise.all([
+      import(file("src/generated/addon.ts")),
+      import(file("src/generated/fixtures.ts")),
+    ]);
     const storage = await database(target.store, load);
     if (storage.skip)
       throw new Error(storage.skip.replace("the runtime checks", "the Studio"));
     const secret = Buffer.from(
       crypto.getRandomValues(new Uint8Array(keyBytes)),
     ).toString("base64");
-    let app;
-    let claim;
-    let emulator;
-    async function close() {
-      try {
-        await app?.shutdown();
-      } finally {
-        try {
-          await emulator?.close();
-        } finally {
-          await storage.close?.();
-        }
-      }
-    }
+    let session;
     try {
-      emulator = emulateAddon({
-        manifest: { ...manifest, baseUrl: origin },
-        serviceOrigin: origin,
+      session = await openHostSession({
+        load,
+        addon,
+        manifest,
+        origin,
         role,
         plan,
-        handler: (request) =>
-          claim && new URL(request.url).searchParams.has("auth_token")
-            ? claim(request)
-            : app.fetchHandler(request),
-      });
-      app = await addon.instantiate({
-        parentOrigin: origin,
-        developer: true,
-        localEmulatorOrigin: origin,
-        publicOrigin: origin,
-        publicKey: emulator.publicKeyPem,
-        fetch: emulator.fetch,
+        currency,
+        timeZone,
+        operations,
         db: storage.db,
         codec:
           storage.db &&
@@ -192,48 +170,21 @@ export async function main(load, port) {
         jobOptions: { shutdownWaitMs: jobShutdownMs },
       });
     } catch (error) {
-      await close();
+      await storage.close?.();
       throw error;
     }
-    const caller = role.includes("+") ? { roles: role.split("+") } : { role };
-    const capabilities = operations.map((operation) => {
-      const { status, evidence, reason, requiredPlan } = canPerform(operation, {
-        ...caller,
-        plan,
-        tokenType: "apiKey",
-        settings: emulator.settings,
-      });
-      return {
-        operation,
-        status,
-        evidence,
-        reason: requiredPlan ? `needs ${requiredPlan}` : (reason ?? ""),
-      };
-    });
     return {
-      role,
-      plan,
-      capabilities,
+      ...session,
       secret,
-      emulator,
-      app,
       fixtures,
-      identity: [emulator.workspaceId, emulator.addonId],
-      async signed(path, options) {
-        let url;
-        claim = (request) => {
-          url = request.url;
-          return new Response(null, { status: 204 });
-        };
+      identity: [session.identity.workspaceId, session.identity.addonId],
+      async close() {
         try {
-          await emulator.sendComponent(path, options);
+          await session.close();
         } finally {
-          claim = undefined;
+          await storage.close?.();
         }
-        if (!url) throw new Error(`The emulator did not open ${path}.`);
-        return url;
       },
-      close,
     };
   }
 
@@ -262,7 +213,14 @@ export async function main(load, port) {
       roles,
       plans,
       themes,
-      session: session && { role: session.role, plan: session.plan },
+      currencies,
+      timeZones,
+      session: session && {
+        role: session.role,
+        plan: session.plan,
+        currency: session.currency,
+        timeZone: session.timeZone,
+      },
       capabilities: session?.capabilities ?? [],
       pages,
       settings:
@@ -299,14 +257,24 @@ export async function main(load, port) {
       return note("Readiness checks", "started");
     }
     if (input?.kind === "session") {
-      if (!roles.includes(input.role) || !plans.includes(input.plan))
-        return reply({ message: "Choose a listed role and plan." }, 400);
+      const currency = input.currency ?? "USD";
+      const timeZone = input.timeZone ?? "UTC";
+      if (
+        !roles.includes(input.role) ||
+        !plans.includes(input.plan) ||
+        !currencies.includes(currency) ||
+        !timeZones.includes(timeZone)
+      )
+        return reply(
+          { message: "Choose a listed role, plan, currency and time zone." },
+          400,
+        );
       const previous = session;
       session = undefined;
       await previous?.close();
-      await start({ role: input.role, plan: input.plan });
+      await start({ role: input.role, plan: input.plan, currency, timeZone });
       return note(
-        `Session: ${input.role} on ${input.plan}`,
+        `Session: ${input.role} on ${input.plan}, ${currency}, ${timeZone}`,
         failure ? "failed" : "ready",
       );
     }

@@ -23,8 +23,13 @@ import type { Definition } from "./definition";
 import { startRunners, type JobService } from "./jobs";
 import { registerLifecycle, type Router } from "./lifecycle";
 import { migrateApplication, openStores, type AddonStores } from "./storage";
-import { registerWebhooks } from "./webhooks";
+import { registerWebhooks, type ReplayOutcome } from "./webhooks";
+import { createRequestBudget } from "./budget";
+import { checkInstallMigrations, openKit, upgradeInstallation, type WebhookFailure } from "./kit";
+import { bare, createMetrics, type AddonEvent, type AddonMetrics } from "./observe";
 import { runSchedules, type JobPeriod, type ScheduleOutcome } from "./schedules";
+
+type Identity = { readonly workspaceId: string; readonly addonId: string };
 
 export class AddonInstance extends ClockifyAddon<AddonPlan["manifest"]> {
   declare readonly manifest: AddonPlan["manifest"];
@@ -35,9 +40,12 @@ export class AddonInstance extends ClockifyAddon<AddonPlan["manifest"]> {
   private readonly adapter: Parameters<typeof handleFetchRequest>[2];
   private readonly scheduler: (now?: number, waitUntil?: WaitUntil) => Promise<ScheduleOutcome[]>;
   private readonly linksFor: (workspaceId: string, addonId: string) => AddonLinks;
+  private readonly runtime: Services;
+  private readonly replay: (workspaceId: string, addonId: string) => Promise<ReplayOutcome[]>;
+  private readonly counters: ReturnType<typeof createMetrics>;
 
-  constructor(runtime: Services, jobs: JobService) {
-    const { plan, stores, onError, env } = runtime;
+  constructor(runtime: Services, jobs: JobService, counters: ReturnType<typeof createMetrics>) {
+    const { plan, stores, onError, env, observe } = runtime;
     super(plan.manifest, undefined, { onError });
     this.stores = stores;
     this.jobs = jobs;
@@ -53,7 +61,21 @@ export class AddonInstance extends ClockifyAddon<AddonPlan["manifest"]> {
         (identity) => runtime.installationJobs(identity, waitUntil),
         now,
       );
+    this.runtime = runtime;
+    this.counters = counters;
     this.use(createClockifyRequestIdMiddleware({ trustIncoming: env.trustIncomingRequestId }));
+    this.use(async (request, next) => {
+      const started = performance.now();
+      const result = await next(request);
+      observe({
+        type: "request",
+        method: request.method,
+        path: bare(request.path),
+        status: result.status ?? 200,
+        durationMs: Math.round(performance.now() - started),
+      });
+      return result;
+    });
     this.use(async (request, next) => {
       if (!jobs.accepting) return { status: 503 };
       try {
@@ -75,8 +97,53 @@ export class AddonInstance extends ClockifyAddon<AddonPlan["manifest"]> {
     registerLifecycle(this, runtime);
     registerPages(this, runtime);
     registerLinks(this, runtime);
-    registerWebhooks(this, runtime);
+    this.replay = registerWebhooks(this, runtime);
     this.linksFor = runtime.links;
+  }
+
+  /** Counters of requests, Clockify calls, rate limits, webhooks, lifecycle events, migrations and uninstall cleanup since startup. */
+  metrics(): AddonMetrics {
+    return this.counters.snapshot();
+  }
+
+  /** Rows that still name the installation, by table, including the installation itself. Empty after a clean uninstall. */
+  residualData(identity: Identity): Promise<Record<string, number>> {
+    return this.runtime.kit.residual(identity.workspaceId, identity.addonId);
+  }
+
+  /** Webhook deliveries of one installation whose handler threw or answered 5xx, kept for replay. */
+  failedWebhooks(identity: Identity): Promise<WebhookFailure[]> {
+    return this.runtime.kit.failures(identity.workspaceId, identity.addonId);
+  }
+
+  /** Run each kept failed delivery again through the same deduplication. A success removes it. */
+  replayWebhooks(identity: Identity): Promise<ReplayOutcome[]> {
+    return this.replay(identity.workspaceId, identity.addonId);
+  }
+
+  /** Run pending install migrations for every stored installation. Startup does this once. Returns the failures, which are also reported. */
+  async migrateInstallations(): Promise<
+    { workspaceId: string; addonId: string; error: unknown }[]
+  > {
+    const { kit, definition, stores, observe, onError } = this.runtime;
+    const failures = [];
+    if (!definition.installMigrations?.length) return [];
+    for (const [workspaceId, addonId] of await kit.installations()) {
+      try {
+        await upgradeInstallation(
+          kit,
+          definition.installMigrations,
+          stores.db,
+          workspaceId,
+          addonId,
+          (version, outcome) => observe({ type: "migration", workspaceId, version, outcome }),
+        );
+      } catch (error) {
+        reportAddonError(onError, error, { source: "storage" });
+        failures.push({ workspaceId, addonId, error });
+      }
+    }
+    return failures;
   }
 
   /** Send HSTS for one year, the Marketplace minimum, on every response when the public origin uses HTTPS. */
@@ -116,14 +183,39 @@ export async function instantiate(definition: Definition, env: RuntimeEnv) {
   if (lease !== undefined && (!Number.isSafeInteger(lease) || lease < 1))
     throw new AddonDefinitionError("webhookLeaseMs must be a positive integer.");
   const report = errorReporter(options.onError);
+  checkInstallMigrations(definition.installMigrations);
+  const counters = createMetrics();
+  const observer = options.observe;
+  const observe = (event: AddonEvent) => {
+    counters.record(event);
+    if (!observer) return;
+    try {
+      observer(event);
+    } catch (error) {
+      reportAddonError(report, error, { source: "router" });
+    }
+  };
+  const budget = createRequestBudget(options.requestBudget, { observe });
   const stores = await openStores(definition, options, report);
+  const kit = await openKit(
+    stores.db,
+    options.now ?? Date.now,
+    async (w, a) => (await stores.installations.getStatus(w, a)) !== null,
+  );
   const jobs = await startRunners(
     stores.db,
     plan.machines,
     { now: options.now, ...options.jobOptions },
     report,
+    kit,
   );
   await migrateApplication(definition, stores.db, options.now);
   await jobs.repairInterrupted();
-  return new AddonInstance(services(definition, plan, stores, jobs, options), jobs);
+  const instance = new AddonInstance(
+    services(definition, plan, stores, jobs, options, kit, budget, observe),
+    jobs,
+    counters,
+  );
+  await instance.migrateInstallations();
+  return instance;
 }

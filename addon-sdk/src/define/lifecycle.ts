@@ -11,13 +11,16 @@ import type { Result } from "./handlers";
 import type { OperationList, Uses } from "./policy";
 import { assertNever } from "../shared/assert-never";
 import { settingValues, type Values } from "./settings";
+import { upgradeInstallation } from "./kit";
+import { reportAddonError } from "../shared/addon";
 
 export type Router = ClockifyAddon<AddonPlan["manifest"]>;
 
 type Callback<P> = (context: LifecycleContext<P, Uses>) => Result;
 
 export function registerLifecycle(router: Router, services: Services) {
-  const { definition, plan, stores, verification, env, verifyOrigins, context } = services;
+  const { definition, plan, stores, verification, env, verifyOrigins, context, kit, observe } =
+    services;
   const { installations, settings, db } = stores;
   const { managed } = plan;
   const now = env.now ?? Date.now;
@@ -49,118 +52,132 @@ export function registerLifecycle(router: Router, services: Services) {
     return response(handler({ ...ctx, payload }));
   }
 
+  const upgrade = (workspaceId: string, addonId: string) =>
+    upgradeInstallation(
+      kit,
+      definition.installMigrations,
+      db,
+      workspaceId,
+      addonId,
+      (version, outcome) => observe({ type: "migration", workspaceId, version, outcome }),
+    );
+
+  const register: Router["registerVerifiedLifecycle"] = (event, options, handler) =>
+    router.registerVerifiedLifecycle(event, options, async (request, payload, claims, context) => {
+      const result = await handler(request, payload, claims, context);
+      observe({
+        type: "lifecycle",
+        workspaceId: claims.workspaceId,
+        lifecycle: event.type,
+        status: result.status ?? 200,
+      });
+      return result;
+    });
+
   for (const { type, path } of plan.manifest.lifecycle!) {
     switch (type) {
       case "INSTALLED":
-        router.registerVerifiedLifecycle(
-          { type, path },
-          verification,
-          async (request, payload, claims) => {
-            if (claims.sub !== definition.key) return { status: 401 };
-            const { workspaceId, addonId, authToken, addonUserId, apiUrl, asUser, webhooks } =
-              payload;
-            const credential = await verifyClockifyToken(verification.parser, authToken, {
-              expectedWorkspaceId: workspaceId,
-              expectedAddonId: addonId,
-            });
-            if (
-              !credential.ok ||
-              (credential.claims.user !== undefined && credential.claims.user !== addonUserId)
-            )
-              return { status: 401 };
-            const origins = verifyOrigins(credential.claims, request);
-            if (!origins || resolveClockifyApiBaseUrl({ apiUrl }) !== origins.api)
-              return { status: 401 };
-            await installations.save({
-              workspaceId,
-              addonId,
-              authToken,
-              addonUserId,
-              apiUrl,
-              asUser,
-              backendUrl: credential.claims.backendUrl,
-              installedAt: now(),
-              ...(webhooks && { webhooks }),
-            });
-            if (managed) {
-              const current = await settings.load(workspaceId, addonId);
-              if (!current) return { status: 401 };
-              if (current.revision === 0) {
-                const saved = await settings.save({
-                  workspaceId,
-                  addonId,
-                  expectedGeneration: current.generation,
-                  expectedRevision: 0,
-                  values: settingValues(managed)!,
-                });
-                if (!saved.ok && saved.reason === "missing-installation") return { status: 401 };
-              }
-            }
-            return invoke(definition.onInstalled, request, claims, payload);
-          },
-        );
-        break;
-      case "DELETED":
-        router.registerVerifiedLifecycle(
-          { type, path },
-          verification,
-          async (_request, payload, claims) => {
-            if (claims.sub !== definition.key) return { status: 401 };
-            const { workspaceId, addonId } = claims;
-            await installations.delete({ workspaceId, addonId });
-            return response(definition.onDeleted?.({ workspaceId, addonId, claims, payload, db }));
-          },
-        );
-        break;
-      case "STATUS_CHANGED":
-        router.registerVerifiedLifecycle(
-          { type, path },
-          verification,
-          async (request, payload, claims) => {
-            if (claims.sub !== definition.key) return { status: 401 };
-            if (
-              !(await installations.setStatus(claims.workspaceId, claims.addonId, payload.status))
-            )
-              return { status: 401 };
-            return invoke(definition.onStatusChanged, request, claims, payload);
-          },
-        );
-        break;
-      case "SETTINGS_UPDATED":
-        router.registerVerifiedLifecycle(
-          { type, path },
-          verification,
-          async (request, payload, claims) => {
-            if (claims.sub !== definition.key) return { status: 401 };
-            const { workspaceId, addonId } = claims;
+        register({ type, path }, verification, async (request, payload, claims) => {
+          if (claims.sub !== definition.key) return { status: 401 };
+          const { workspaceId, addonId, authToken, addonUserId, apiUrl, asUser, webhooks } =
+            payload;
+          const credential = await verifyClockifyToken(verification.parser, authToken, {
+            expectedWorkspaceId: workspaceId,
+            expectedAddonId: addonId,
+          });
+          if (
+            !credential.ok ||
+            (credential.claims.user !== undefined && credential.claims.user !== addonUserId)
+          )
+            return { status: 401 };
+          const origins = verifyOrigins(credential.claims, request);
+          if (!origins || resolveClockifyApiBaseUrl({ apiUrl }) !== origins.api)
+            return { status: 401 };
+          await installations.save({
+            workspaceId,
+            addonId,
+            authToken,
+            addonUserId,
+            apiUrl,
+            asUser,
+            backendUrl: credential.claims.backendUrl,
+            installedAt: now(),
+            ...(webhooks && { webhooks }),
+          });
+          if (managed) {
             const current = await settings.load(workspaceId, addonId);
             if (!current) return { status: 401 };
-            if (!managed)
-              return invoke(definition.onSettingsUpdated, request, claims, payload, {
-                generation: current.generation,
+            if (current.revision === 0) {
+              const saved = await settings.save({
+                workspaceId,
+                addonId,
+                expectedGeneration: current.generation,
+                expectedRevision: 0,
+                values: settingValues(managed)!,
               });
-            const patch = Object.fromEntries(payload.settings.map(({ id, value }) => [id, value]));
-            const values = settingValues(managed, current.values, patch);
-            if (
-              !values ||
-              payload.settings.length !== Object.keys(patch).length ||
-              payload.settings.some((field) => !Object.hasOwn(values, field.id))
-            )
-              return { status: 400 };
-            const result = await settings.save({
+              if (!saved.ok && saved.reason === "missing-installation") return { status: 401 };
+            }
+          }
+          await upgrade(workspaceId, addonId);
+          return invoke(definition.onInstalled, request, claims, payload);
+        });
+        break;
+      case "DELETED":
+        register({ type, path }, verification, async (request, payload, claims) => {
+          if (claims.sub !== definition.key) return { status: 401 };
+          const { workspaceId, addonId } = claims;
+          await installations.delete({ workspaceId, addonId });
+          try {
+            observe({
+              type: "uninstall",
               workspaceId,
-              addonId,
-              values,
-              expectedGeneration: current.generation,
-              expectedRevision: current.revision,
+              removedRows: await kit.purge(workspaceId, addonId),
             });
-            if (!result.ok) return { status: result.reason === "revision-conflict" ? 409 : 401 };
+          } catch (error) {
+            reportAddonError(services.onError, error, { source: "storage", request });
+          }
+          return response(definition.onDeleted?.({ workspaceId, addonId, claims, payload, db }));
+        });
+        break;
+      case "STATUS_CHANGED":
+        register({ type, path }, verification, async (request, payload, claims) => {
+          if (claims.sub !== definition.key) return { status: 401 };
+          if (!(await installations.setStatus(claims.workspaceId, claims.addonId, payload.status)))
+            return { status: 401 };
+          return invoke(definition.onStatusChanged, request, claims, payload);
+        });
+        break;
+      case "SETTINGS_UPDATED":
+        register({ type, path }, verification, async (request, payload, claims) => {
+          if (claims.sub !== definition.key) return { status: 401 };
+          const { workspaceId, addonId } = claims;
+          const current = await settings.load(workspaceId, addonId);
+          if (!current) return { status: 401 };
+          if (!managed)
             return invoke(definition.onSettingsUpdated, request, claims, payload, {
-              values,
               generation: current.generation,
             });
-          },
-        );
+          const patch = Object.fromEntries(payload.settings.map(({ id, value }) => [id, value]));
+          const values = settingValues(managed, current.values, patch);
+          if (
+            !values ||
+            payload.settings.length !== Object.keys(patch).length ||
+            payload.settings.some((field) => !Object.hasOwn(values, field.id))
+          )
+            return { status: 400 };
+          const result = await settings.save({
+            workspaceId,
+            addonId,
+            values,
+            expectedGeneration: current.generation,
+            expectedRevision: current.revision,
+          });
+          if (!result.ok) return { status: result.reason === "revision-conflict" ? 409 : 401 };
+          return invoke(definition.onSettingsUpdated, request, claims, payload, {
+            values,
+            generation: current.generation,
+          });
+        });
         break;
       default:
         assertNever(type);

@@ -31,6 +31,7 @@ The handler type is `ComponentHandler<"components.<id>">`. An action handler has
 - `jobs`: Start this installation's declared jobs and read their subjects.
 - `links`: Signed links to this installation's public link pages.
 - `db`: The add-on's SQL database, or `undefined` with the memory store.
+- `storage`: JSON storage confined to this installation. Uninstall deletes it.
 - `userId`: The Clockify user who opened the page, from the verified token.
 - `body`: The request body, after `parseBody` when the route declares it. A throw from `parseBody` answers HTTP 400.
 

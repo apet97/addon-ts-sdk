@@ -71,6 +71,22 @@ export {
   type SettingsValues,
 } from "./settings";
 export type { AddonStores } from "./storage";
+export type {
+  DataItem,
+  DataWrite,
+  InstallMigration,
+  InstallMigrationContext,
+  JobProgress,
+  WebhookFailure,
+  WorkspaceData,
+} from "./kit";
+export type { ReplayOutcome } from "./webhooks";
+export {
+  CLOCKIFY_WORKSPACE_REQUEST_LIMIT,
+  DEFAULT_REQUESTS_PER_SECOND,
+  type RequestBudgetOptions,
+} from "./budget";
+export { jsonLogger, type AddonEvent, type AddonMetrics, type AddonObserver } from "./observe";
 
 type SyncOptions = CompileOptions & { readonly operations: readonly AddonScopeOperation[] };
 type LazyOptions = CompileOptions & { readonly operations?: undefined };

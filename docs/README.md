@@ -13,6 +13,8 @@
 - [Webhooks and idempotency](guides/webhooks-and-idempotency.md)
 - [Calling Clockify](guides/calling-clockify.md)
 - [Deployment and operations](guides/deployment-and-operations.md)
+- [Production kit](guides/production-kit.md)
+- [Local Clockify host](guides/local-host.md)
 - [Troubleshooting](guides/troubleshooting.md)
 
 ## Package entry points
