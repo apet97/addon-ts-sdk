@@ -12,7 +12,6 @@ import {
 } from "@apet97/clockify115-testkit/addon";
 import { PAGE_SIZE } from "../src/lib/rows.js";
 import {
-  assertEachOnce,
   csv,
   entriesNamed,
   manifest,
@@ -142,11 +141,25 @@ for (const store of stores) {
         )
       )?.status;
     }
-    assert.equal(status, "completed");
-    assertEachOnce(clock, rows);
-    assert.deepEqual(
-      [...(await outcomes(db, preview.importId)).values()],
-      Array.from({ length: rows }, () => "created"),
+    // A row that the killed process marked as sent may or may not have left it. The new process never sends such a
+    // row again: it binds the entry when it finds exactly one, as for the held write, and otherwise leaves the row
+    // unresolved.
+    assert.match(String(status), /^(completed|failed)$/);
+    const stored = await outcomes(db, preview.importId);
+    let created = 0;
+    for (let row = 1; row <= rows; row++) {
+      const found = entriesNamed(clock, `Row ${row}`).length;
+      assert.ok(found <= 1, `Row ${row}`);
+      assert.equal(stored.get(row + 1), found ? "created" : "uncertain");
+      created += found;
+    }
+    assert.equal(stored.get(Number(held.slice(4)) + 1), "created", held);
+    assert.equal(
+      clock.requests.filter(
+        ({ action }) => action === "timeEntries.createForUser",
+      ).length,
+      created,
+      "One send for each stored entry.",
     );
   });
 }

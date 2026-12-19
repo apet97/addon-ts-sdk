@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
 import { test } from "node:test";
-import { JOB_RATE_LIMIT_WAITS } from "@apet97/clockify-addon-sdk/define";
+import { policy } from "@apet97/clockify115-sdk/behavior";
 import { sql } from "@apet97/clockify-addon-sdk/stores/sql";
 import { WEBHOOK_PRECEDENCE_MS } from "../src/handlers/jobs.recompute.js";
 import { alerts, configOf, evaluate, type Budget } from "../src/lib/budgets.js";
@@ -577,7 +577,7 @@ test("recompute waits out a rate limit on each read and fails after the last wai
   it.clock.inject({
     kind: "clockify-429",
     retryAfter: 0,
-    remaining: JOB_RATE_LIMIT_WAITS + 1,
+    remaining: policy.addon.waits + 1,
     operation: "projects.list",
   });
   await it.recompute("failed");

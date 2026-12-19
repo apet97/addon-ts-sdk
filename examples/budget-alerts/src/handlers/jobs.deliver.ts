@@ -30,8 +30,7 @@ const handler: JobHandler<"jobs.deliver"> = async (ctx) => {
             })
           : undefined;
       const delivery = row ? DELIVERY[row.status] : "unsent";
-      await ctx.fence();
-      await db.run(
+      await ctx.fencedAtomic([
         sql(
           "UPDATE alerts SET delivery = ?, reason = ? WHERE workspace_id = ? AND alert_id = ? AND delivery = 'pending'",
           [
@@ -41,7 +40,7 @@ const handler: JobHandler<"jobs.deliver"> = async (ctx) => {
             alert.id,
           ],
         ),
-      );
+      ]);
       done[delivery]++;
       handled++;
     }

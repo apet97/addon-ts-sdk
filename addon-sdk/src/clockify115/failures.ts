@@ -1,4 +1,5 @@
 import type { AddonTokenRestrictionError } from "@apet97/clockify115-sdk/errors";
+import { jobFenceErrorOf } from "../jobs/fence";
 import { BridgeGuardError, IncompleteResponseError } from "./guard";
 
 export type ClockifyFailure =
@@ -104,8 +105,10 @@ async function providerFailure(
   return undefined;
 }
 
-/** Sanitize provider failures. Guard refusals and unrecognized application errors propagate to the caller. */
+/** Sanitize provider failures. Guard refusals, job fence refusals and unrecognized application errors propagate to the caller. */
 export async function classifyClockifyFailure(error: unknown): Promise<ClockifyFailure> {
+  const fenced = jobFenceErrorOf(error);
+  if (fenced) throw fenced;
   const failure = await providerFailure(error).catch(() => undefined);
   if (failure instanceof BridgeGuardError) throw failure;
   if (failure) return failure;

@@ -22,6 +22,24 @@ Next release: 2.0.0, because `AddonErrorSource` gains values (see Breaking).
   `"health"`: `registerHealthEndpoint` now passes the error of a throwing check to `onError`, where
   1.4.0 dropped it. A `switch` over `context.source` whose default assigns it to `never` or calls an
   `assertNever` must handle the new values or keep a default that does not throw.
+- `@apet97/clockify-addon-sdk/define` no longer exports `JOB_RATE_LIMIT_WAITS`. The job bridge's
+  limits now come from the paired Clockify SDK's behaviour model. Before:
+  `import { JOB_RATE_LIMIT_WAITS } from "@apet97/clockify-addon-sdk/define"`. After:
+  `import { policy } from "@apet97/clockify115-sdk/behavior"` and `policy.addon.waits`. The value
+  (5) and the bridge's behaviour are the same.
+
+### Changed
+
+- The bridge guard and `requestedWait` read the rate-limit status (`policy.errors.rateStatus`),
+  the most waits (`policy.addon.waits`), the default wait (`policy.addon.fallback`) and the
+  longest server-directed wait (`policy.addon.hintCap`) from `src/generated/behavior-policy.ts`.
+  `npm run generate:behavior -w @apet97/clockify-addon-sdk` writes that file from the paired SDK's
+  `behavior-model.json`, so the add-on runs without the optional SDK peer, and `verify:generated`
+  fails when it differs from the paired model. The values are the same.
+- The CSV import example reads its settle and absence waits from `policy.lag` in
+  `@apet97/clockify115-sdk/behavior`. The waits are the same.
+- `npm run pair:build` accepts generated source that clockify-ts-sdk commits under
+  `wrapper/generated`, as well as the built `version.ts`.
 
 ### Maintainer tools
 
@@ -69,6 +87,15 @@ Next release: 2.0.0, because `AddonErrorSource` gains values (see Breaking).
 - The `clockify-sdk-kit` migration namespace adds `clockify_addon_data`, `clockify_addon_versions`,
   `clockify_addon_webhook_failures` and `clockify_addon_job_progress`, each cascading from
   `clockify_installations`.
+- `@apet97/clockify-addon-sdk/jobs`: `JobContext.fencedAtomic(statements)` applies SQL statements in
+  one transaction together with the job's ownership check. Before, a handler could only call
+  `ctx.fence()` and then `ctx.db.atomic(...)`, so a lease lost or an installation deactivated
+  between the check and the commit still committed the write. Now no statement commits without
+  ownership at commit time and the call throws `JobFenceError`; PostgreSQL holds the checked rows
+  until commit. Migration: replace `await ctx.fence(); await ctx.db.atomic(writes)` with
+  `await ctx.fencedAtomic(writes)` (and single `ctx.db.run` writes with a one-statement list).
+- `jobFenceErrorOf(error)` returns the `JobFenceError` in an error's cause chain. The Clockify
+  client wraps the fence error of its transport, so `error instanceof JobFenceError` missed it.
 
 - `@apet97/clockify-addon-sdk/clockify115`: `createClockifyBridgeClient` builds a workspace client
   from a verified credential. `serviceOrigins` validates signed service URLs against the parent
@@ -147,6 +174,19 @@ Next release: 2.0.0, because `AddonErrorSource` gains values (see Breaking).
   `onError` replaces this default.
 
 ### Fixed
+
+- A `/define` job checks its ownership before every Clockify request it sends, not only before
+  writes and repeats. Before, a report that `runTimeReport` repeated with `HIDE_AMOUNT` after a 403
+  was a new read and went out after the lease was lost or the installation deactivated. Now it is
+  refused and the run ends `interrupted`.
+- A bridge client whose write or repeat fence refused a request refuses every later dispatch with
+  the same error. Before, an outer retry (`maxRetries` on the typed or raw client) restarted the
+  request past the refused repeat fence and sent it again.
+- A job run that a fence refused ends `interrupted` with the fence's reason even when the client
+  wrapped the error or the handler caught it. Before, a wrapped fence error ended the run `failed`
+  or, when caught, `succeeded`. `classifyClockifyFailure` rethrows a fence error instead of
+  calling it `unavailable`, and the row ledger keeps a fenced send pending instead of storing it as
+  `possibly-committed` `unreadable`.
 
 - `--regenerate` does not add back a generated dependency or script that you removed.
   `clockifyAddon.generated` in `package.json` records the keys that the last generation wrote.

@@ -24,6 +24,7 @@ import {
   type ClockifyBridgeOptions,
   type TokenSource,
 } from "../src/clockify115";
+import { JobFenceError, jobFenceErrorOf } from "../src/jobs";
 import { generateTestKeys, signTestToken } from "../src/testing";
 
 const workspaceId = "a12345678901234567890123";
@@ -758,6 +759,51 @@ describe("signed bridge client", () => {
     expect(writeFence).toHaveBeenCalledTimes(2);
     expect(fetch).toHaveBeenCalledOnce();
   });
+
+  it.each(["bound", "typed", "raw"] as const)(
+    "keeps a refused repeat refused when an outer retry restarts the read: %s",
+    async (surface) => {
+      const userId = "c12345678901234567890123";
+      let sends = 0;
+      const fetch = vi.fn<typeof globalThis.fetch>(async () =>
+        ++sends > 1
+          ? Response.json([])
+          : Response.json(
+              { message: "Too many requests" },
+              { status: 429, headers: { "Retry-After": "0" } },
+            ),
+      );
+      const denial = new JobFenceError("lost-lease");
+      const repeatFence = vi.fn(async () => {
+        throw denial;
+      });
+      const bridge = await createClockifyBridgeClient({
+        ...options(),
+        fetch,
+        repeatFence,
+        allowedOperations: ["timeEntries.listForUser"],
+      });
+      const once = { maxRetries: 1 };
+      const read =
+        surface === "bound"
+          ? bridge.workspace.timeEntries.listForUser({ userId }, once)
+          : surface === "typed"
+            ? bridge.client.timeEntries.listForUser({ workspaceId, userId }, once)
+            : bridge.client.fetch(
+                `${workspaceApi}/user/${userId}/time-entries`,
+                { method: "GET" },
+                once,
+              );
+      const error: unknown = await Promise.resolve(read).then(
+        () => undefined,
+        (failure: unknown) => failure,
+      );
+      expect(jobFenceErrorOf(error)).toBe(denial);
+      expect(fetch).toHaveBeenCalledOnce();
+      expect(repeatFence).toHaveBeenCalledOnce();
+      await expect(classifyClockifyFailure(error)).rejects.toBe(denial);
+    },
+  );
 
   it("uses a signed emulator viewer in the browser flow and the stored credential on loopback", async () => {
     let componentToken = "";

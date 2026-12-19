@@ -31,7 +31,13 @@ export {
   type JobRunner,
   type JobRunnerOptions,
 } from "./runner";
-export { JobFenceError, type JobFence, type JobFenceReason } from "./fence";
+export {
+  JobFenceError,
+  jobFenceErrorOf,
+  type FencedAtomic,
+  type JobFence,
+  type JobFenceReason,
+} from "./fence";
 export type { JobRow, ProcessedRow } from "./ledger";
 export type { WriteOutcome, ReadbackOutcome, ProcessRow, RowResult } from "./outcomes";
 export { JobRepairPendingError } from "./repair";

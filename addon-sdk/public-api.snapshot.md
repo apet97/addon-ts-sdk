@@ -8430,7 +8430,7 @@ export type ClockifyFailure = {
 } | {
     readonly kind: "unavailable";
 };
-/** Sanitize provider failures. Guard refusals and unrecognized application errors propagate to the caller. */
+/** Sanitize provider failures. Guard refusals, job fence refusals and unrecognized application errors propagate to the caller. */
 export declare function classifyClockifyFailure(error: unknown): Promise<ClockifyFailure>;
 ```
 
@@ -8439,8 +8439,6 @@ export declare function classifyClockifyFailure(error: unknown): Promise<Clockif
 ```ts
 import type { AddonScopeName, AddonScopeOperation, AddonScopeOperationName, OperationPolicy } from "@apet97/clockify115-sdk/addon-scopes";
 import type { ServiceOrigins } from "./origins.js";
-/** The most waits for one rate-limited read when the bridge has a repeat fence, as a job's bridge has. After the last wait, the read fails with the 429. */
-export declare const JOB_RATE_LIMIT_WAITS = 5;
 export declare class IncompleteResponseError extends Error {
     readonly name = "IncompleteResponseError";
 }
@@ -8484,7 +8482,7 @@ export interface BridgeGuardOptions {
     readonly scopeGuard: ManifestScopeGuard;
     readonly fetch?: typeof fetch;
     readonly writeFence?: () => Promise<void> | void;
-    /** With a repeat fence, an operation whose effect is read and that Clockify answers with 429 is sent again after the wait that the 429 asks for, at most 30 s, at most 5 times. The fence runs before each repeat. Without one, each request is sent once. */
+    /** With a repeat fence, an operation whose effect is read and that Clockify answers with 429 is sent again after the wait that the 429 asks for, at most `policy.addon.hintCap`, at most `policy.addon.waits` times (generated from the paired SDK model). The fence runs before each repeat. Without one, each request is sent once. */
     readonly repeatFence?: () => Promise<void>;
 }
 /** Bind the compiled policy to one workspace. A refused request throws before dispatch. */
@@ -9029,7 +9027,7 @@ export { DEFAULT_JOB_LEASE_MS, DEFAULT_JOB_RENEW_INTERVAL_MS, DEFAULT_JOB_SHUTDO
 export type { JobLeases, SubjectRef } from "./leases.js";
 export type { JobReceipt } from "./receipts.js";
 export { createJobRunner, type JobContext, type StartJob, type JobStart, type JobCompletion, type JobRefusal, type JobRunner, type JobRunnerOptions, } from "./runner.js";
-export { JobFenceError, type JobFence, type JobFenceReason } from "./fence.js";
+export { JobFenceError, jobFenceErrorOf, type FencedAtomic, type JobFence, type JobFenceReason, } from "./fence.js";
 export type { JobRow, ProcessedRow } from "./ledger.js";
 export type { WriteOutcome, ReadbackOutcome, ProcessRow, RowResult } from "./outcomes.js";
 export { JobRepairPendingError } from "./repair.js";
@@ -9367,7 +9365,7 @@ export declare function finishRun<T extends JobStateTableSpec>(store: Storage<T>
 import { jobLifecycle, type JobLifecycle } from "./lifecycle.js";
 import { type ProcessedRow } from "./ledger.js";
 import type { ProcessRow } from "./outcomes.js";
-import { type JobFence, type JobFenceReason } from "./fence.js";
+import { type FencedAtomic, type JobFence, type JobFenceReason } from "./fence.js";
 import { type SqlDatabase } from "../stores/sql.js";
 import { type Outcome } from "./receipts.js";
 import type { JobStateTableSpec, Kind, STANDARD_JOB_STATES } from "./states.js";
@@ -9388,10 +9386,12 @@ interface Identity {
     readonly receiptId: string;
 }
 export interface JobContext<T extends JobStateTableSpec = typeof STANDARD_JOB_STATES> extends Identity {
-    /** Check ownership at this instant. The check and an external write cannot be atomic. Throws `JobFenceError` with the reason `lost-lease`, `installation-removed` or `shutting-down`. */
+    /** Check ownership at this instant. The check and a later write cannot be atomic; use `fencedAtomic` for database writes. Throws `JobFenceError` with the reason `lost-lease`, `installation-removed` or `shutting-down`. */
     readonly fence: JobFence;
     /** Pass this hook to the Clockify bridge to check each transport write. It throws as `fence` does. */
     readonly writeFence: () => Promise<void>;
+    /** Apply these statements to `db` in one transaction that also checks ownership. While this run owns the job, all commit and the rows of each statement return. Otherwise none commits and it throws `JobFenceError`. */
+    readonly fencedAtomic: FencedAtomic;
     /** Send at most once for each row key. Use the stored marker for read-back. Rows past `maxConcurrentRows` wait in a queue of `maxQueuedRows`; a full queue rejects with `RangeError`. */
     processRow<V>(input: ProcessRow<V>): Promise<ProcessedRow>;
     /** The subject as this run started: its state, revision, generation and data. */
@@ -9465,6 +9465,7 @@ export {};
 ### jobs/fence.d.ts
 
 ```ts
+import { type SqlRow, type SqlStatement } from "../stores/sql.js";
 import type { JobRun } from "./receipts.js";
 import type { JobStateTableSpec } from "./states.js";
 import { type Storage } from "./subjects.js";
@@ -9477,6 +9478,16 @@ export declare class JobFenceError extends Error {
 export type JobFence = () => Promise<{
     readonly ok: true;
 }>;
+/** Apply statements in one transaction only while the run owns the job. */
+export type FencedAtomic = (statements: readonly SqlStatement[]) => Promise<readonly (readonly SqlRow[])[]>;
+/** The `JobFenceError` in the cause chain of `error`, or `undefined`. A client can wrap the error of a fence that its transport calls. */
+export declare function jobFenceErrorOf(error: unknown): JobFenceError | undefined;
+/**
+ * Run the ownership check as the first statement of the transaction. Without ownership it inserts a lease row with
+ * missing required values, which fails the transaction in every dialect, so no later statement commits. PostgreSQL
+ * locks the rows it checked until commit.
+ */
+export declare function fencedAtomic<T extends JobStateTableSpec>({ db, now }: Storage<T>, run: JobRun<T>, fence: JobFence): FencedAtomic;
 export declare function jobFence<T extends JobStateTableSpec>({ db, now }: Storage<T>, { subject, owner }: JobRun<T>, accepting: () => boolean): JobFence;
 ```
 
@@ -9690,7 +9701,6 @@ export type { AddonInstance } from "./instance.js";
 export { DEFAULT_LINK_EXPIRY_SECONDS, LINK_HEADER, MAX_LINK_EXPIRY_SECONDS, type AddonLinks, type Link, type LinkContext, } from "./links.js";
 export type { JobPeriod, ScheduleOutcome } from "./schedules.js";
 export { type AddonJobContext, type AddonJobs, type JobOptionsOverride, type StartOptions, } from "./jobs.js";
-export { JOB_RATE_LIMIT_WAITS } from "../clockify115/guard.js";
 export type { Uses, UnverifiedOperation } from "./policy.js";
 export { managedSettings, checkbox, dropdown, dropdownMultiple, text, number, link, userDropdown, userDropdownMultiple, tab, group, header, type ManagedSettings, type SettingsValues, } from "./settings.js";
 export type { AddonStores } from "./storage.js";
@@ -10512,64 +10522,6 @@ export declare function startRunners(db: SqlDatabase | undefined, machines: read
     shutdown: () => Promise<void>;
     readonly accepting: boolean;
 }>;
-export {};
-```
-
-### clockify115/guard.d.ts
-
-```ts
-import type { AddonScopeName, AddonScopeOperation, AddonScopeOperationName, OperationPolicy } from "@apet97/clockify115-sdk/addon-scopes";
-import type { ServiceOrigins } from "./origins.js";
-/** The most waits for one rate-limited read when the bridge has a repeat fence, as a job's bridge has. After the last wait, the read fails with the 429. */
-export declare const JOB_RATE_LIMIT_WAITS = 5;
-export declare class IncompleteResponseError extends Error {
-    readonly name = "IncompleteResponseError";
-}
-export declare class BridgeGuardError extends Error {
-    readonly name = "BridgeGuardError";
-}
-export type OperationsForScopes<Scope extends AddonScopeName> = {
-    [K in AddonScopeOperationName]: OperationPolicy[K] extends {
-        readonly scope: Scope;
-    } ? K : never;
-}[AddonScopeOperationName];
-export interface ManifestScopeOptions<Name extends AddonScopeOperationName = AddonScopeOperationName, Scope extends AddonScopeName = AddonScopeName> {
-    readonly scopes: readonly Scope[];
-    /** Supply the peer's operation table for synchronous compilation. */
-    readonly operations?: readonly AddonScopeOperation[];
-    readonly allowedOperations?: readonly Name[];
-    /** Only explicitly named handler operations can opt in. */
-    readonly acceptUnverifiedOperations?: boolean | readonly AddonScopeOperationName[];
-}
-interface Route<Name extends AddonScopeOperationName = AddonScopeOperationName> {
-    readonly operation: Name;
-    readonly write: boolean;
-}
-export interface ManifestScopeGuard<Name extends AddonScopeOperationName = AddonScopeOperationName> {
-    readonly allowedOperations: readonly Name[];
-    allows(operation: string): boolean;
-    /** Match a service-relative path within the verified workspace. */
-    match(service: "regular" | "reports", method: string, path: string, workspaceId: string): Route<Name>;
-}
-/** Compile a reusable manifest and handler policy. Inject the operation table for a synchronous result. */
-export declare function compileManifestScopeGuard<const Scope extends AddonScopeName, const Name extends AddonScopeOperationName = OperationsForScopes<Scope>>(options: ManifestScopeOptions<Name, Scope> & {
-    readonly operations: readonly AddonScopeOperation[];
-}): ManifestScopeGuard<Name>;
-export declare function compileManifestScopeGuard<const Scope extends AddonScopeName, const Name extends AddonScopeOperationName = OperationsForScopes<Scope>>(options: ManifestScopeOptions<Name, Scope> & {
-    readonly operations?: undefined;
-}): Promise<ManifestScopeGuard<Name>>;
-export declare function compileManifestScopeGuard<const Scope extends AddonScopeName, const Name extends AddonScopeOperationName = OperationsForScopes<Scope>>(options: ManifestScopeOptions<Name, Scope>): ManifestScopeGuard<Name> | Promise<ManifestScopeGuard<Name>>;
-export interface BridgeGuardOptions {
-    readonly workspaceId: string;
-    readonly origins: ServiceOrigins;
-    readonly scopeGuard: ManifestScopeGuard;
-    readonly fetch?: typeof fetch;
-    readonly writeFence?: () => Promise<void> | void;
-    /** With a repeat fence, an operation whose effect is read and that Clockify answers with 429 is sent again after the wait that the 429 asks for, at most 30 s, at most 5 times. The fence runs before each repeat. Without one, each request is sent once. */
-    readonly repeatFence?: () => Promise<void>;
-}
-/** Bind the compiled policy to one workspace. A refused request throws before dispatch. */
-export declare function createBridgeGuard({ workspaceId, origins: { api, reports }, scopeGuard, fetch: dispatch, writeFence, repeatFence, }: BridgeGuardOptions): typeof fetch;
 export {};
 ```
 

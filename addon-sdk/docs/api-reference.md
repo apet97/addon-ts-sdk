@@ -412,8 +412,9 @@ commit atomically.
 In `defineAddon`, a job's `ctx.clockify` waits out a rate-limited read. A read is an operation
 whose effect in the Clockify operation table is `read`, such as `workspaces.get` or the POST
 request `reports.detailed`. After a 429 it waits for the time that `Retry-After` or
-`X-RateLimit-Reset` names, at most 30 seconds, or 1 second when neither header names a time. It
-then checks the fence and sends the read again. After `JOB_RATE_LIMIT_WAITS` (5) waits it returns
+`X-RateLimit-Reset` names, at most `policy.addon.hintCap` (30 seconds), or `policy.addon.fallback`
+(1 second) when neither header names a time. It then checks the fence and sends the read again.
+After `policy.addon.waits` (5) waits it returns
 the 429, and the read fails. It never repeats a write. Webhook, action, view and link handlers send
 each request once, so a webhook that meets a 429 answers 500 and Clockify delivers it again.
 

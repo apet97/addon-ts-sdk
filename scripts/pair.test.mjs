@@ -53,8 +53,10 @@ test("pair verification binds both builds to clean sources, CI and the actual pa
     );
     symlinkSync(join(c, dir), join(deps, "clockify115-" + pkg), "dir");
   }
+  write(join(c, "wrapper/generated/committed.ts"), "committed\n");
   git("init", "-q");
   git("add", ".");
+  git("add", "-f", "wrapper/generated/committed.ts");
   git(
     "-c",
     "user.name=Fixture",

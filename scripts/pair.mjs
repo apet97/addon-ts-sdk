@@ -130,11 +130,19 @@ try {
   const build = process.argv[2] === "build";
   const head = source();
   const versions = join(client, "wrapper/generated");
+  const committed = new Set(
+    git("ls-files", "--", "wrapper/generated")
+      .split("\n")
+      .filter(Boolean)
+      .map((file) => file.slice("wrapper/generated/".length)),
+  );
   if (
     existsSync(versions) &&
     (!lstatSync(versions).isDirectory() ||
       readdirSync(versions, { withFileTypes: true }).some(
-        (file) => !file.isFile() || file.name !== "version.ts",
+        (file) =>
+          !file.isFile() ||
+          (file.name !== "version.ts" && !committed.has(file.name)),
       ))
   )
     throw new Error(

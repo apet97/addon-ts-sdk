@@ -70,6 +70,15 @@ export interface Fence {
   readonly check: () => Promise<void>;
 }
 export const continuation = Symbol("waitUntil");
+
+/** A job checks ownership before every Clockify request it sends: a first send, a repeat, or a changed follow-up such as a report with hidden amounts. */
+function checkEachDispatch(dispatch: typeof fetch | undefined, check: () => Promise<void>) {
+  const send = dispatch ?? globalThis.fetch;
+  return async (input: RequestInfo | URL, init?: RequestInit) => {
+    await check();
+    return send(input, init);
+  };
+}
 type ContextRequest = AddonRequest & { readonly [continuation]?: WaitUntil };
 
 export function errorReporter(onError: AddonErrorReporter = logAddonError): AddonErrorReporter {
@@ -164,7 +173,10 @@ export function services(
         expectedWorkspaceId: workspaceId,
         expectedAddonId: addonId,
         scopeGuard: plan.policy.guard(spec),
-        fetch: budget.wrap(workspaceId, env.fetch),
+        fetch: budget.wrap(
+          workspaceId,
+          fence?.kind === "job" ? checkEachDispatch(env.fetch, fence.check) : env.fetch,
+        ),
         writeFence: fence?.check,
         repeatFence: fence?.kind === "job" ? fence.check : undefined,
       });

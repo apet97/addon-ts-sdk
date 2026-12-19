@@ -20,12 +20,13 @@ Declare the job in `jobs`. Start it from an action with `start`, from `ctx.jobs.
 
 Make each run safe to repeat. Call `ctx.fence()` before each write outside the database, write the rows of a page in one transaction, and give every loop, page walk and retry a named bound.
 
-`ctx.clockify` in a job waits out a rate-limited read, including a report, which is a POST request. It waits as long as Clockify asks, at most 30 seconds, checks the fence and sends the read again, at most `JOB_RATE_LIMIT_WAITS` times from `@apet97/clockify-addon-sdk/define`. It never repeats a write. Webhook, action, view and link handlers send each request once.
+`ctx.clockify` in a job waits out a rate-limited read, including a report, which is a POST request. It waits as long as Clockify asks, at most `policy.addon.hintCap` milliseconds, checks the fence and sends the read again, at most `policy.addon.waits` times; read both from `@apet97/clockify115-sdk/behavior`. It never repeats a write. Webhook, action, view and link handlers send each request once.
 
 The handler type is `JobHandler<"jobs.<id>">`.
 
-- `fence`: Check ownership at this instant. The check and an external write cannot be atomic. Throws `JobFenceError` with the reason `lost-lease`, `installation-removed` or `shutting-down`.
+- `fence`: Check ownership at this instant. The check and a later write cannot be atomic; use `fencedAtomic` for database writes. Throws `JobFenceError` with the reason `lost-lease`, `installation-removed` or `shutting-down`.
 - `writeFence`: Pass this hook to the Clockify bridge to check each transport write. It throws as `fence` does.
+- `fencedAtomic`: Apply these statements to `db` in one transaction that also checks ownership. While this run owns the job, all commit and the rows of each statement return. Otherwise none commits and it throws `JobFenceError`.
 - `processRow`: Send at most once for each row key. Use the stored marker for read-back. Rows past `maxConcurrentRows` wait in a queue of `maxQueuedRows`; a full queue rejects with `RangeError`.
 - `subject`: The subject as this run started: its state, revision, generation and data.
 - `db`: The SQL database that holds the job tables.

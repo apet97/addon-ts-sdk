@@ -1,6 +1,6 @@
 import { assertNever } from "../shared/assert-never";
 import { firstRow, sqlInt, sql, sqlText, type SqlDatabase, type SqlRow } from "../stores/sql";
-import { JobFenceError, type JobFence } from "./fence";
+import { JobFenceError, jobFenceErrorOf, type JobFence } from "./fence";
 import { rowResult, type ProcessRow, type RowResult } from "./outcomes";
 import { bounded, MAX_TIMER_MS } from "./options";
 import { leaseGuard } from "./leases";
@@ -150,7 +150,8 @@ export function rowProcessor<T extends JobStateTableSpec>(
     try {
       return rowResult(await action(), extractId);
     } catch (error) {
-      if (error instanceof JobFenceError) throw error;
+      const fenced = jobFenceErrorOf(error);
+      if (fenced) throw fenced;
       return { status: "possibly-committed", reason: "unreadable" };
     }
   }
