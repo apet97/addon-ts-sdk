@@ -1,0 +1,361 @@
+import {
+  entryListBounds,
+  entryStartsIn,
+  startOfDayIn,
+} from "@apet97/clockify115-sdk/dates";
+import { minorUnits } from "@apet97/clockify115-sdk/domain";
+import { iterPages, type IterOptions } from "@apet97/clockify115-sdk/iter";
+import type { Context } from "../generated/context.js";
+import type {
+  Entry,
+  Member,
+  Money,
+  Project,
+  Read,
+  RoundRule,
+  Snapshot,
+} from "./model.js";
+import { MAX_DAYS } from "./model.js";
+
+type Clockify = Context["actions.diagnose"]["clockify"];
+
+const PAGE_SIZE = 200;
+const MAX_PAGES = 10;
+/** Projects read for one diagnosis; more are reported as a gap. */
+const MAX_PROJECTS = 25;
+const DAY_MS = 86_400_000;
+
+/** The question, checked. Dates are calendar days in the subject's time zone. */
+export interface Question {
+  /** Email of the member; empty means the person asking. */
+  readonly member: string;
+  readonly from: string;
+  readonly to: string;
+}
+
+/** A wrong question, in words for the form. */
+export class QuestionError extends Error {
+  constructor(
+    readonly field: "member" | "from" | "to",
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+class Incomplete extends Error {}
+
+const record = (value: unknown): Readonly<Record<string, unknown>> =>
+  value && typeof value === "object" && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : {};
+const text = (value: unknown): string | undefined =>
+  typeof value === "string" ? value : undefined;
+
+/** A rate as Clockify sends it: minor units and a currency code. Anything else is unknown, never zero. */
+export function rate(value: unknown): Money | null {
+  const { amount, currency } = record(value);
+  if (typeof amount !== "number" || !Number.isSafeInteger(amount)) return null;
+  if (typeof currency !== "string" || !/^[A-Z]{3}$/.test(currency)) return null;
+  return { amount: minorUnits(amount), currency };
+}
+
+const ROUND_MODES: Readonly<Record<string, RoundRule["mode"]>> = {
+  "Round to nearest": "nearest",
+  "Round up to": "up",
+  "Round down to": "down",
+};
+
+function roundRule(value: unknown): RoundRule | undefined {
+  const { round, minutes } = record(value);
+  const mode = typeof round === "string" ? ROUND_MODES[round] : undefined;
+  const step = Number(minutes);
+  return mode && Number.isInteger(step) && step > 0
+    ? { mode, minutes: step }
+    : undefined;
+}
+
+function zone(value: unknown): string | undefined {
+  const name = text(record(value).timeZone);
+  if (!name) return undefined;
+  try {
+    new Intl.DateTimeFormat("en-US", { timeZone: name });
+    return name;
+  } catch {
+    return undefined;
+  }
+}
+
+function member(value: unknown, source: string): Member | undefined {
+  const row = record(value);
+  const id = text(row.id);
+  if (!id) return undefined;
+  return {
+    id,
+    name: text(row.name) || text(row.email) || id,
+    email: text(row.email) ?? "",
+    timeZone: zone(row.settings),
+    source,
+  };
+}
+
+function entry(value: unknown, source: string): Entry | undefined {
+  const row = record(value);
+  const interval = record(row.timeInterval);
+  const id = text(row.id);
+  const start = text(interval.start);
+  if (!id || !start) return undefined;
+  return {
+    id,
+    description: text(row.description) ?? "",
+    start,
+    end: text(interval.end) || undefined,
+    billable: row.billable === true,
+    projectId: text(row.projectId) || undefined,
+    hourlyRate: rate(row.hourlyRate),
+    source,
+  };
+}
+
+function project(value: unknown, source: string): Project | undefined {
+  const row = record(value);
+  const id = text(row.id);
+  if (!id) return undefined;
+  const memberRates: Record<string, Money> = {};
+  for (const item of Array.isArray(row.memberships) ? row.memberships : []) {
+    const membership = record(item);
+    const userId = text(membership.userId);
+    const own = rate(membership.hourlyRate);
+    if (userId && own) memberRates[userId] = own;
+  }
+  return {
+    id,
+    name: text(row.name) ?? id,
+    hourlyRate: rate(row.hourlyRate),
+    memberRates,
+    source,
+  };
+}
+
+const DAY = /^\d{4}-\d{2}-\d{2}$/;
+
+function nextDay(day: string): string {
+  return new Date(Date.parse(`${day}T00:00:00Z`) + DAY_MS)
+    .toISOString()
+    .slice(0, 10);
+}
+
+/** Check the dates: real days, from before to, at most MAX_DAYS days. */
+export function checkDates(from: string, to: string): void {
+  for (const [field, day] of [
+    ["from", from],
+    ["to", to],
+  ] as const)
+    if (
+      !DAY.test(day) ||
+      new Date(`${day}T00:00:00Z`).toISOString().slice(0, 10) !== day
+    )
+      throw new QuestionError(field, "Enter a date as YYYY-MM-DD.");
+  const days = (Date.parse(to) - Date.parse(from)) / DAY_MS + 1;
+  if (days < 1)
+    throw new QuestionError("to", "Enter a date on or after the first date.");
+  if (days > MAX_DAYS)
+    throw new QuestionError("to", `Choose at most ${MAX_DAYS} days.`);
+}
+
+/**
+ * Read what a diagnosis needs, only with read operations: the workspace settings, the roster, the
+ * subject's membership status, the subject's entries in the window and the projects they use.
+ */
+export async function readSnapshot(
+  clockify: Clockify,
+  viewerId: string,
+  question: Question,
+): Promise<Snapshot> {
+  checkDates(question.from, question.to);
+  const reads: Read[] = [];
+  const gaps: string[] = [];
+  const log = (
+    operation: Read["operation"],
+    about: string,
+    records: number,
+  ) => {
+    const id = String(reads.length + 1);
+    reads.push({ id, operation, about, records });
+    return id;
+  };
+  const complete = (what: string): IterOptions => ({
+    pageSize: PAGE_SIZE,
+    maxPages: MAX_PAGES,
+    onTruncated: () => {
+      throw new Incomplete(
+        `${what} has more than ${MAX_PAGES * PAGE_SIZE} records.`,
+      );
+    },
+    onPartialPage: ({ page }) => {
+      throw new Incomplete(`page ${page} of ${what} came back incomplete.`);
+    },
+  });
+
+  const workspace = record(await clockify.workspaces.get());
+  const settings = record(workspace.workspaceSettings);
+  const settingsSource = log("workspaces.get", "workspace settings", 1);
+
+  type Users = Parameters<typeof clockify.users.list>[0];
+  const listUsers = (request: Users) => clockify.users.list(request);
+  /** The first member that matches, reading pages only until it is found. */
+  async function findMember(
+    request: Users,
+    about: string,
+    matches: (row: Member) => boolean,
+  ): Promise<Member | undefined> {
+    let seen = 0;
+    const source = String(reads.length + 1);
+    try {
+      for await (const page of iterPages(listUsers, request, complete(about))) {
+        seen += page.items.length;
+        for (const item of page.items) {
+          const found = member(item, source);
+          if (found && matches(found)) return found;
+        }
+      }
+      return undefined;
+    } catch (error) {
+      if (!(error instanceof Incomplete)) throw error;
+      gaps.push(`part of ${about}, because ${error.message}`);
+      return undefined;
+    } finally {
+      log("users.list", about, seen);
+    }
+  }
+  const viewer = await findMember(
+    { status: "ALL", "include-roles": false },
+    "the member list, for your own time zone",
+    (row) => row.id === viewerId,
+  );
+  const wanted = question.member.trim().toLowerCase();
+  const subject = wanted
+    ? await findMember(
+        { status: "ALL", "include-roles": false, email: wanted },
+        "members with this email",
+        (row) => row.email.toLowerCase() === wanted,
+      )
+    : viewer;
+  if (!subject)
+    throw new QuestionError(
+      "member",
+      wanted
+        ? "No member of this workspace has this email."
+        : "Enter a member's email.",
+    );
+
+  let deactivated: boolean | undefined;
+  let membershipSource: string | undefined;
+  try {
+    const inactive: unknown[] = [];
+    for await (const page of iterPages(
+      listUsers,
+      { status: "INACTIVE", "include-roles": false, email: subject.email },
+      complete("the deactivated members"),
+    ))
+      inactive.push(...page.items);
+    membershipSource = log(
+      "users.list",
+      "deactivated members with this email",
+      inactive.length,
+    );
+    deactivated = inactive.some((row) => record(row).id === subject.id);
+  } catch (error) {
+    gaps.push(
+      `whether ${subject.name} is deactivated, because Clockify did not answer the membership read (${reason(error)}).`,
+    );
+  }
+
+  const timeZone = subject.timeZone ?? "UTC";
+  if (!subject.timeZone)
+    gaps.push(
+      `${subject.name}'s profile has no time zone, so dates are read in UTC.`,
+    );
+  const window = {
+    from: question.from,
+    to: question.to,
+    timeZone,
+    start: startOfDayIn(question.from, timeZone),
+    end: startOfDayIn(nextDay(question.to), timeZone),
+  };
+  type Entries = Parameters<typeof clockify.timeEntries.listForUser>[0];
+  const listEntries = (request: Entries) =>
+    clockify.timeEntries.listForUser(request);
+  const listed: unknown[] = [];
+  let entriesComplete = true;
+  try {
+    for await (const page of iterPages(
+      listEntries,
+      { userId: subject.id, ...entryListBounds(window) },
+      complete(`${subject.name}'s entries`),
+    ))
+      listed.push(...page.items);
+  } catch (error) {
+    if (!(error instanceof Incomplete)) throw error;
+    entriesComplete = false;
+    gaps.push(`anything that needs every entry, because ${error.message}`);
+  }
+  const entriesSource = log(
+    "timeEntries.listForUser",
+    `${subject.name}'s entries around ${window.from} to ${window.to}`,
+    listed.length,
+  );
+  const entries = listed
+    .filter((row) => entryStartsIn(record(row) as never, window))
+    .flatMap((row) => entry(row, entriesSource) ?? []);
+
+  const projectIds = [
+    ...new Set(
+      entries.flatMap((row) =>
+        row.billable && row.projectId ? [row.projectId] : [],
+      ),
+    ),
+  ];
+  if (projectIds.length > MAX_PROJECTS)
+    gaps.push(
+      `rates on ${projectIds.length - MAX_PROJECTS} projects beyond the first ${MAX_PROJECTS}.`,
+    );
+  const projects: Project[] = [];
+  for (const projectId of projectIds.slice(0, MAX_PROJECTS)) {
+    const found = project(
+      await clockify.projects.get({ projectId }),
+      log("projects.get", `project ${projectId}`, 1),
+    );
+    if (found) projects.push(found);
+  }
+
+  return {
+    workspaceId: clockify.workspaceId,
+    settings: {
+      round: roundRule(settings.round),
+      roundText: settings.round
+        ? `${text(record(settings.round).round) ?? "?"} ${text(record(settings.round).minutes) ?? "?"} minutes`
+        : undefined,
+      timeRoundingInReports:
+        typeof settings.timeRoundingInReports === "boolean"
+          ? settings.timeRoundingInReports
+          : undefined,
+      source: settingsSource,
+    },
+    viewer,
+    subject,
+    deactivated,
+    membershipSource,
+    window,
+    entries,
+    projects,
+    reads,
+    gaps,
+    entriesComplete,
+  };
+}
+
+function reason(error: unknown): string {
+  const status = record(error).statusCode;
+  return typeof status === "number" ? `HTTP ${status}` : "no answer";
+}

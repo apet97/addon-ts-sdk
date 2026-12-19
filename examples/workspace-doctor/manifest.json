@@ -1,0 +1,26 @@
+{
+  "key": "workspace-doctor",
+  "name": "Workspace doctor",
+  "schemaVersion": "1.6",
+  "minimalSubscriptionPlan": "FREE",
+  "baseUrl": "https://addon.invalid",
+  "scopes": ["PROJECT_READ", "TIME_ENTRY_READ", "USER_READ", "WORKSPACE_READ"],
+  "lifecycle": [
+    { "type": "INSTALLED", "path": "/lifecycle/installed" },
+    { "type": "DELETED", "path": "/lifecycle/deleted" },
+    { "type": "STATUS_CHANGED", "path": "/lifecycle/status-changed" },
+    { "type": "SETTINGS_UPDATED", "path": "/lifecycle/settings-updated" }
+  ],
+  "components": [
+    {
+      "type": "sidebar",
+      "label": "Workspace doctor",
+      "path": "/components/doctor",
+      "accessLevel": "ADMINS",
+      "iconPath": "/icon.svg"
+    }
+  ],
+  "webhooks": [],
+  "description": "Explains wrong amounts, missing entries, rounding and time-zone surprises from the workspace's own records, without changing anything.",
+  "iconPath": "/icon.svg"
+}

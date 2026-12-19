@@ -41,6 +41,15 @@ Next release: 2.0.0, because `AddonErrorSource` gains values (see Breaking).
 - `npm run pair:build` accepts generated source that clockify-ts-sdk commits under
   `wrapper/generated`, as well as the built `version.ts`.
 
+### Fixed
+
+- In a component page, action or view of a `/define` instance, which calls with the viewer's token while a person
+  waits, a Clockify read (GET or HEAD) answered 429 now waits for the workspace pause and is sent again, at most
+  twice, instead of failing the handler. Webhooks still answer at once so that Clockify redelivers, jobs keep their
+  own policy, and the request budget never resends a write.
+- `create-clockify-addon --host --offline` was refused as an unknown option combination; `--offline` is accepted
+  again.
+
 ### Maintainer tools
 
 - `npm run harness:serve` starts the private loopback service. The development
@@ -63,6 +72,10 @@ Next release: 2.0.0, because `AddonErrorSource` gains values (see Breaking).
 
 ### Added
 
+- `examples/workspace-doctor`: a read-only reference add-on that explains wrong amounts, missing entries, rounding
+  and time-zone surprises with the records it read. It checks its operations against the behaviour model, keeps its
+  answers in `ctx.storage`, and declares its invariants as property tests against the twin with faults, with three
+  planted bugs that each break one.
 - Production kit in `/define`: `ctx.storage`, JSON storage confined to the verified installation
   (`get`, `put` with `expectedRevision`, `delete`, `list` with prefix and cursor) in memory, SQLite,
   PostgreSQL and D1, in handlers, webhooks, lifecycle hooks, links and jobs.
