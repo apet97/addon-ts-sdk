@@ -4301,7 +4301,12 @@ export interface CheckInvariantsOptions {
     readonly cleanup?: boolean;
     /** Runtime options for the add-on, such as `codec`. The harness supplies the key, fetch, database and parent origin. */
     readonly env?: Omit<RuntimeEnv, "publicKey" | "fetch" | "db" | "parentOrigin">;
-    /** Options for the testkit's emulateAddon, such as `seed`, `settings` or `now`, or a function of the run's seed that returns them. */
+    /**
+     * Options for the testkit's emulateAddon, such as `seed`, `settings` or `now`, or a function of the run's seed that
+     * returns them. `decisions` defaults to `"model"`: a request no recording covers, such as adding a tag to an entry,
+     * is answered from the behaviour model's observed outcomes instead of a local 501. Set `decisions: "recorded"` to
+     * allow only recorded answers.
+     */
     readonly emulator?: Readonly<Record<string, unknown>> | ((seed: number) => Readonly<Record<string, unknown>>);
     /** Open a fresh, empty database for one run. The default, on Node, is SQLite in memory. */
     database?(): Promise<{
@@ -8769,7 +8774,12 @@ export interface CheckInvariantsOptions {
     readonly cleanup?: boolean;
     /** Runtime options for the add-on, such as `codec`. The harness supplies the key, fetch, database and parent origin. */
     readonly env?: Omit<RuntimeEnv, "publicKey" | "fetch" | "db" | "parentOrigin">;
-    /** Options for the testkit's emulateAddon, such as `seed`, `settings` or `now`, or a function of the run's seed that returns them. */
+    /**
+     * Options for the testkit's emulateAddon, such as `seed`, `settings` or `now`, or a function of the run's seed that
+     * returns them. `decisions` defaults to `"model"`: a request no recording covers, such as adding a tag to an entry,
+     * is answered from the behaviour model's observed outcomes instead of a local 501. Set `decisions: "recorded"` to
+     * allow only recorded answers.
+     */
     readonly emulator?: Readonly<Record<string, unknown>> | ((seed: number) => Readonly<Record<string, unknown>>);
     /** Open a fresh, empty database for one run. The default, on Node, is SQLite in memory. */
     database?(): Promise<{

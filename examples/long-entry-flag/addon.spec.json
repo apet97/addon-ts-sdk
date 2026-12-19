@@ -1,0 +1,54 @@
+{
+  "$schema": "./node_modules/create-clockify-addon/addon.spec.schema.json",
+  "specVersion": 2,
+  "key": "long-entry-flag",
+  "name": "Long entry flag",
+  "description": "Flags each finished time entry longer than an admin-set threshold (default 10 hours) with the tag long-entry, and lists this week's flagged entries on an admin sidebar page.",
+  "runtime": "node",
+  "store": "sqlite",
+  "components": {
+    "flagged": {
+      "type": "sidebar",
+      "label": "Long entries",
+      "accessLevel": "ADMINS",
+      "uses": []
+    }
+  },
+  "settings": {
+    "kind": "managed",
+    "tabs": [
+      {
+        "id": "general",
+        "name": "General",
+        "settings": [
+          {
+            "id": "thresholdHours",
+            "name": "Flag entries longer than this many hours",
+            "type": "NUMBER",
+            "value": 10
+          }
+        ]
+      }
+    ]
+  },
+  "webhooks": {
+    "entries": {
+      "events": ["NEW_TIME_ENTRY", "TIME_ENTRY_UPDATED", "TIME_ENTRY_DELETED"],
+      "mode": "reconcile",
+      "uses": [
+        "timeEntries.get",
+        "timeEntries.update",
+        "tags.list",
+        "tags.create"
+      ]
+    }
+  },
+  "migrations": [
+    {
+      "version": 1,
+      "statements": [
+        "CREATE TABLE flagged_entries (workspace_id TEXT NOT NULL, entry_id TEXT NOT NULL, user_id TEXT NOT NULL, start_at TEXT NOT NULL, seconds BIGINT NOT NULL, PRIMARY KEY (workspace_id, entry_id))"
+      ]
+    }
+  ]
+}

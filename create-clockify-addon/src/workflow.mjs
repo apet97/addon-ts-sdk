@@ -97,6 +97,8 @@ const starterInvariants = `import { defineInvariants } from "@apet97/clockify-ad
  * See node_modules/create-clockify-addon/skill/references/request-workflow.md.
  */
 export const invariants = defineInvariants({
+  // The twin answers a request no recording covers from the behaviour model (decisions: "model", the default).
+  // emulator: { decisions: "recorded" } allows only recorded answers.
   invariants: [
     // { name: "a source entry is counted once", async check(world) { ... } },
   ],

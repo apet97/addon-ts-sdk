@@ -189,32 +189,65 @@ describe("checkInvariants and the Clockify twin", { timeout: 60_000 }, () => {
     expect(report.failures).toEqual([]);
   });
 
-  it("names the operation the twin has no recording for in the failure trace", async () => {
-    const addon = defineAddon({
-      ...busy,
-      store: "sqlite",
-      jobs: {
-        tag: job({
-          every: "hour",
-          concurrency: "one-per-job",
-          uses: ["tags.list", "timeEntries.get", "timeEntries.update"],
-          async run(ctx) {
-            const [tag] = await ctx.clockify.tags.list({});
-            const entry = await ctx.clockify.timeEntries.get({ timeEntryId: ENTRY });
-            await ctx.clockify.timeEntries.update({
-              timeEntryId: ENTRY,
-              body: {
-                start: entry.timeInterval.start!,
-                end: entry.timeInterval.end!,
-                tagIds: [tag!.id!],
-              },
-            });
-            return "tagged";
+  /** A job that adds the workspace's first tag to an untagged entry: a write no recording covers. */
+  const tagger = defineAddon({
+    ...busy,
+    store: "sqlite",
+    jobs: {
+      tag: job({
+        every: "hour",
+        concurrency: "one-per-job",
+        uses: ["tags.list", "timeEntries.get", "timeEntries.update"],
+        async run(ctx) {
+          const [tag] = await ctx.clockify.tags.list({});
+          const entry = await ctx.clockify.timeEntries.get({ timeEntryId: ENTRY });
+          await ctx.clockify.timeEntries.update({
+            timeEntryId: ENTRY,
+            body: {
+              start: entry.timeInterval.start!,
+              end: entry.timeInterval.end!,
+              tagIds: [tag!.id!],
+            },
+          });
+          return "tagged";
+        },
+      }),
+    },
+  });
+
+  it("answers a write no recording covers from the behaviour model by default", async () => {
+    const tagged: string[][] = [];
+    const report = await checkInvariants({
+      addon: tagger,
+      ...schedules,
+      invariants: [
+        ...schedules.invariants,
+        {
+          name: "the entry carries the tag",
+          check(world) {
+            const entry = (world.clock.state.entries as { id: string; tagIds?: string[] }[]).find(
+              (item) => item.id === ENTRY,
+            );
+            tagged.push(entry?.tagIds ?? []);
+            return statuses(world).length > 0 && !entry?.tagIds?.length
+              ? "The entry has no tag."
+              : undefined;
           },
-        }),
-      },
+        },
+      ],
+      length: 1,
     });
-    const report = await checkInvariants({ addon, ...schedules, length: 1 });
+    expect(report.failures).toEqual([]);
+    expect(tagged.at(-1)?.length).toBe(1);
+  });
+
+  it('names the operation the twin has no recording for in the failure trace with decisions: "recorded"', async () => {
+    const report = await checkInvariants({
+      addon: tagger,
+      ...schedules,
+      emulator: { decisions: "recorded" },
+      length: 1,
+    });
     expect(report.ok).toBe(false);
     expect(report.failures[0]?.trace).toContain(
       `twin has no recording for timeEntries.update (PUT /workspaces/000000000000000000000001/time-entries/${ENTRY})`,

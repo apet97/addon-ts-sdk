@@ -70,6 +70,13 @@ first verification failed an approved invariant (raising the minimum did not lis
 became short), and the fix changed the spec, so the proposal was approved again before the run
 passed.
 
+[`examples/long-entry-flag`](../../examples/long-entry-flag/workflow/PROPOSAL.md) took the request
+"flag a time entry longer than 10 hours with the tag long-entry and list this week's flagged entries
+for admins" through every step. Its webhook adds the tag with `timeEntries.update`, a write no
+recording covers; the invariants pass because `checkInvariants` answers it from the behaviour model
+(`decisions: "model"`, the default). Its first proposal's steps saved entries without a description,
+which the twin cannot answer, so the steps changed and the proposal was approved again.
+
 Inside this repository without registry access, create the project under `examples/` or symlink
 the repository's `node_modules` into it before `--workflow start`, so the install step finds the
 linked SDK, client and testkit. In a fresh checkout, build them first: `npm run pair:build` for

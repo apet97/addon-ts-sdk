@@ -1,0 +1,45 @@
+{
+  "key": "long-entry-flag",
+  "name": "Long entry flag",
+  "schemaVersion": "1.6",
+  "minimalSubscriptionPlan": "FREE",
+  "baseUrl": "https://addon.invalid",
+  "scopes": ["TAG_READ", "TAG_WRITE", "TIME_ENTRY_READ", "TIME_ENTRY_WRITE"],
+  "lifecycle": [
+    { "type": "INSTALLED", "path": "/lifecycle/installed" },
+    { "type": "DELETED", "path": "/lifecycle/deleted" },
+    { "type": "STATUS_CHANGED", "path": "/lifecycle/status-changed" },
+    { "type": "SETTINGS_UPDATED", "path": "/lifecycle/settings-updated" }
+  ],
+  "components": [
+    {
+      "type": "sidebar",
+      "label": "Long entries",
+      "path": "/components/flagged",
+      "accessLevel": "ADMINS"
+    }
+  ],
+  "webhooks": [
+    { "event": "NEW_TIME_ENTRY", "path": "/webhooks/new-time-entry" },
+    { "event": "TIME_ENTRY_UPDATED", "path": "/webhooks/time-entry-updated" },
+    { "event": "TIME_ENTRY_DELETED", "path": "/webhooks/time-entry-deleted" }
+  ],
+  "settings": {
+    "tabs": [
+      {
+        "id": "general",
+        "name": "General",
+        "settings": [
+          {
+            "accessLevel": "ADMINS",
+            "id": "thresholdHours",
+            "name": "Flag entries longer than this many hours",
+            "type": "NUMBER",
+            "value": 10
+          }
+        ]
+      }
+    ]
+  },
+  "description": "Flags each finished time entry longer than an admin-set threshold (default 10 hours) with the tag long-entry, and lists this week's flagged entries on an admin sidebar page."
+}

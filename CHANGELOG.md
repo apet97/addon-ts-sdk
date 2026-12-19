@@ -40,6 +40,12 @@ Next release: 2.0.0, because `AddonErrorSource` gains values (see Breaking).
 
 ### Changed
 
+- `checkInvariants` (`@apet97/clockify-addon-sdk/testing`) now runs the twin with `decisions: "model"`
+  unless `emulator` sets `decisions`. A request no recording covers, such as adding a tag to an untagged
+  entry, is answered from the behaviour model instead of failing with a local 501, so the request
+  workflow's generated invariants can verify such add-ons. Pass `emulator: { decisions: "recorded" }`
+  for the old behaviour. The workflow's starter invariants, `request-workflow.md` and `offline-test.md`
+  say so.
 - The paired Clockify SDK now publishes `T | null` for the fields Clockify returns as `null` (for example
   `timeInterval.end` and `duration` of a running entry, `projectId`, `taskId`, `tagIds` and `description` of
   time entries, and nullable rate objects); the full list is in the SDK changelog. The add-on SDK's own
@@ -117,6 +123,10 @@ Next release: 2.0.0, because `AddonErrorSource` gains values (see Breaking).
 
 ### Added
 
+- `examples/long-entry-flag`: the request "flag a time entry longer than 10 hours with the tag
+  long-entry and list this week's flagged entries for admins" taken through every request-workflow
+  step (start, propose, approve, generate, verify, audit, preview). Its webhook reads the entry, adds or
+  removes the tag with `timeEntries.update` and keeps the admin list; it is in `verify:examples`.
 - Durable at-most-once sends across runs: a job subject's rows stay until uninstall, so runs that
   share a subject ID share them. `ctx.releaseRow(rowKey)` on the job context reopens a `created` or
   `refused` row for one more send under a new marker, and returns false without a change for a row
