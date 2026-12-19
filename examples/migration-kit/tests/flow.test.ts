@@ -41,6 +41,21 @@ test("harvest: the same engine imports a fake Harvest account", async () => {
   );
 });
 
+test("the page's forms, which post each field as a one-item array, read a CSV and save the mapping", async () => {
+  await using run = await lab();
+  const { csv } = csvRows(2);
+  const read = await run.post("/actions/read", {
+    csv: [csv],
+    timeZone: ["UTC"],
+  });
+  assert.equal(read.status, "read", JSON.stringify(read));
+  assert.equal(read.source, "csv");
+  const saved = await run.post("/actions/mapping", {
+    mapping: [JSON.stringify(read.mapping)],
+  });
+  assert.equal(saved.status, "saved", JSON.stringify(saved));
+});
+
 test("the mapping is refused once the import started, and when another save came first", async () => {
   await using run = await lab();
   const { csv } = csvRows(2);

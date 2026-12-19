@@ -1,11 +1,12 @@
 import type { ActionHandler } from "../generated/handlers.js";
+import { fields } from "../lib/body.js";
 import { closeMigration, openMigration } from "../lib/store.js";
 
 /** Close the open migration. What was written to Clockify stays, and so do the receipts, until uninstall. */
 const handler: ActionHandler<"components.migrate.actions.close"> = async (
   ctx,
 ) => {
-  const body = (ctx.body ?? {}) as Record<string, unknown>;
+  const body = fields(ctx.body);
   const item = await openMigration(ctx.storage);
   if (!item) return { status: "nothing", message: "No migration is open." };
   if (item.value.status === "importing" || item.value.status === "reconciling")

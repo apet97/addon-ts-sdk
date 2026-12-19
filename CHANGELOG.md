@@ -77,6 +77,11 @@ Next release: 2.0.0, because `AddonErrorSource` gains values (see Breaking).
   job `reason` showed "Not started. Reason: undefined.", and a 403 or 409 JSON answer with a `message` showed only
   "The request failed with HTTP 403". Both now show the message. Found in the live developer-workspace installs of
   the reference apps.
+- The reference apps' pages work in a real browser. The page script posts each form field as a one-item array and
+  leaves read-only fields out, but `migration-kit` read only plain strings (Read CSV fell through to the Harvest
+  reader and was refused, and Save mapping was refused), and `approval-payroll` read plain strings and carried the
+  week and its version in read-only fields (Prepare answered 400, and Approve and Confirm sent neither). Both now
+  accept either shape, and `approval-payroll` posts the week and version as one preselected option each.
 - The `migration-kit` example read a wall-clock time without an offset (CSV `start`, Harvest `started_time` and
   the 09:00 day start) with the zone's offset at midnight, so a time after a daylight-saving change on the same day
   was an hour off (New York, 1 Nov 2026 20:00 became 00:00 UTC, not 01:00). It now uses the offset in force at

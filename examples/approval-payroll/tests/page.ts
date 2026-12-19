@@ -10,8 +10,9 @@ const HOUR = 3_600_000;
  */
 export async function checkPage(world: Lab) {
   await world.configure();
+  // The page's forms post each field as a one-item array.
   const prepared = await world.act(MANAGER, "/actions/prepare", {
-    period: WEEK,
+    period: [WEEK],
   });
   assert.deepEqual(prepared.body, {
     ok: true,
@@ -21,8 +22,8 @@ export async function checkPage(world: Lab) {
   await world.idle();
   const open = (await world.period(WEEK))!;
   const approved = await world.act(MANAGER, "/actions/approve", {
-    period: WEEK,
-    digest: open.digest,
+    period: [WEEK],
+    digest: [open.digest],
   });
   assert.deepEqual(approved.body, {
     ok: true,
@@ -53,17 +54,21 @@ export async function checkPage(world: Lab) {
     ),
   );
   assert.match(html, /<p>You are a manager\.<\/p>/);
-  // The confirm form carries the week and the digest that the manager approved.
+  // The confirm form posts the week and the digest that the manager approved: each is one checked option, not a
+  // read-only field, which the page script leaves out of the body.
   assert.match(
     html,
     new RegExp(
-      `id="confirm${WEEK.replaceAll("-", "")}-period" name="period" type="text" value="${WEEK}" readonly`,
+      `id="confirm${WEEK.replaceAll("-", "")}-period-0" name="period" type="radio" value="${WEEK}" checked required[ >]`,
     ),
   );
   assert.match(
     html,
-    new RegExp(`name="digest" type="text" value="${open.digest}" readonly`),
+    new RegExp(
+      `name="digest" type="radio" value="${open.digest}" checked required[ >]`,
+    ),
   );
+  assert.doesNotMatch(html, / readonly[ >]/);
   // The prepare form suggests the last Monday whose week has ended.
   const today = new Date();
   const monday = Date.UTC(

@@ -1,4 +1,5 @@
 import type { ActionHandler } from "../generated/handlers.js";
+import { fields } from "../lib/body.js";
 import { failureOf, readProjects, readUsers } from "../lib/clockify.js";
 import { currentPlan } from "../lib/engine.js";
 import { importSubject } from "../lib/rows.js";
@@ -17,7 +18,7 @@ import {
 const handler: ActionHandler<"components.migrate.actions.start"> = async (
   ctx,
 ) => {
-  const body = (ctx.body ?? {}) as Record<string, unknown>;
+  const body = fields(ctx.body);
   const item = await openMigration(ctx.storage);
   const migration = item?.value;
   if (!item || !migration?.preview || migration.status !== "previewed")
