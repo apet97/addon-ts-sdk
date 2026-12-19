@@ -1,0 +1,178 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { csvAdapter } from "../src/lib/adapters/csv.js";
+import {
+  harvestAdapter,
+  harvestEntries,
+  startMinutes,
+} from "../src/lib/adapters/harvest.js";
+import { isRefusal } from "../src/lib/source.js";
+
+const NOW = Date.parse("2026-12-01T12:00:00Z");
+const base = {
+  user: { id: 1 },
+  project: { id: 9 },
+  billable: false,
+  notes: "n",
+};
+
+test("harvest rules: rounded hours, skipped corrections, timers, today and unknown billable, demoted billable", () => {
+  const { entries, skipped } = harvestEntries(
+    [
+      {
+        ...base,
+        id: 1,
+        spent_date: "2026-11-30",
+        hours: 1.01,
+        rounded_hours: 1,
+      },
+      {
+        ...base,
+        id: 2,
+        spent_date: "2026-11-30",
+        hours: 0.5,
+        billable: true,
+        billable_rate: null,
+      },
+      {
+        ...base,
+        id: 3,
+        spent_date: "2026-11-30",
+        hours: 2,
+        started_time: "1:30pm",
+        billable: true,
+        billable_rate: 120.5,
+        cost_rate: 40,
+      },
+      { ...base, id: 4, spent_date: "2026-11-30", hours: -1 },
+      { ...base, id: 5, spent_date: "2026-11-30", hours: 1, is_running: true },
+      { ...base, id: 6, spent_date: "2026-12-01", hours: 1 },
+      { ...base, id: 7, spent_date: "2026-11-30", hours: 1, billable: null },
+      { ...base, id: 8, spent_date: "2026-11-30", hours: 1, project: null },
+    ],
+    "UTC",
+    NOW,
+  );
+  assert.deepEqual(
+    entries.map(
+      ({ id, start, end, billable, billableRateCents, costRateCents }) => [
+        id,
+        start,
+        end,
+        billable,
+        billableRateCents,
+        costRateCents,
+      ],
+    ),
+    [
+      [
+        "1",
+        "2026-11-30T09:00:00Z",
+        "2026-11-30T10:00:00Z",
+        false,
+        undefined,
+        undefined,
+      ],
+      [
+        "2",
+        "2026-11-30T10:00:00Z",
+        "2026-11-30T10:30:00Z",
+        false,
+        undefined,
+        undefined,
+      ],
+      [
+        "3",
+        "2026-11-30T13:30:00Z",
+        "2026-11-30T15:30:00Z",
+        true,
+        12_050,
+        4_000,
+      ],
+    ],
+  );
+  assert.deepEqual(
+    skipped.map(({ id, reason }) => [id, reason]),
+    [
+      ["4", "SKIPPED_CORRECTION"],
+      ["5", "SKIPPED_RUNNING_TIMER"],
+      ["6", "SKIPPED_TODAY_OR_LATER"],
+      ["7", "SKIPPED_UNKNOWN_BILLABLE"],
+      ["8", "SKIPPED_MISSING_INFORMATION"],
+    ],
+  );
+});
+
+test("harvest start times read in the chosen zone", () => {
+  assert.equal(startMinutes("8:05am"), 485);
+  assert.equal(startMinutes("12:00am"), 0);
+  assert.equal(startMinutes("17:30"), 1_050);
+  assert.equal(startMinutes("25:00"), undefined);
+  const [entry] = harvestEntries(
+    [
+      {
+        ...base,
+        id: 1,
+        spent_date: "2026-07-01",
+        hours: 1,
+        started_time: "09:00",
+      },
+    ],
+    "Europe/Berlin",
+    NOW,
+  ).entries;
+  assert.equal(entry.start, "2026-07-01T07:00:00Z");
+});
+
+test("harvest refuses a token it does not accept, without calling anything else", async () => {
+  const seen: string[] = [];
+  const adapter = harvestAdapter(async (input) => {
+    seen.push(String(input));
+    return new Response("{}", { status: 401 });
+  });
+  const read = await adapter.read({
+    token: "bad",
+    accountId: "42",
+    timeZone: "UTC",
+    now: NOW,
+  });
+  assert.ok(isRefusal(read));
+  assert.equal(read.refused, "HARVEST_AUTH");
+  assert.equal(seen.length, 1);
+});
+
+test("csv: times in the zone, durations, rates, skipped rows and stable source IDs", async () => {
+  const csv = [
+    "person,email,project,notes,start,duration,billable,billable_rate,cost_rate",
+    "Ann,ann@example.com,Site,Design,2026-11-02 09:00,1:30,yes,100,40",
+    "Ann,ann@example.com,Site,Free,2026-11-02 11:00,1,yes,,",
+    "Bob,,,,2026-11-02 09:00,0,no,,",
+    "Bob,,,,not a time,1,no,,",
+  ].join("\n");
+  const read = await csvAdapter.read({ csv, timeZone: "America/New_York" });
+  assert.ok(!isRefusal(read));
+  assert.deepEqual(
+    read.entries.map(({ start, end, billable, billableRateCents }) => [
+      start,
+      end,
+      billable,
+      billableRateCents,
+    ]),
+    [
+      ["2026-11-02T14:00:00Z", "2026-11-02T15:30:00Z", true, 10_000],
+      ["2026-11-02T16:00:00Z", "2026-11-02T17:00:00Z", false, undefined],
+    ],
+  );
+  assert.equal(read.skipped.length, 2);
+  const again = await csvAdapter.read({ csv, timeZone: "America/New_York" });
+  assert.ok(!isRefusal(again));
+  assert.deepEqual(
+    again.entries.map((e) => e.id),
+    read.entries.map((e) => e.id),
+  );
+  const refused = await csvAdapter.read({
+    csv: "who,when\nA,B",
+    timeZone: "UTC",
+  });
+  assert.ok(isRefusal(refused));
+});

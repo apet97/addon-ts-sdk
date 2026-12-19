@@ -115,6 +115,13 @@ Next release: 2.0.0, because `AddonErrorSource` gains values (see Breaking).
   officer, change detection after approval, and an export sent once per week through the job row
   ledger with read-back. It declares its invariants as seeded property tests against the twin and
   shows three planted bugs that each break one.
+- Reference application `examples/migration-kit`: one import engine with a Harvest adapter and a CSV
+  adapter. It keeps source/account/workspace receipts with payload hashes in `ctx.storage`, writes a
+  receipt before each create so a lost answer or a crash is read back instead of sent again, locks
+  the mapping at the first start, refuses a stale preview (`PLAN_STALE`), lists row refusals and
+  stops after five in a row (`ROW_REJECTED`), sets project member rates per rate period, restores
+  the rates in effect before the import, and reconciles every written row. Its invariants run
+  against the twin under fault injection, and two planted bugs each break one of them.
 - Production kit in `/define`: `ctx.storage`, JSON storage confined to the verified installation
   (`get`, `put` with `expectedRevision`, `delete`, `list` with prefix and cursor) in memory, SQLite,
   PostgreSQL and D1, in handlers, webhooks, lifecycle hooks, links and jobs.

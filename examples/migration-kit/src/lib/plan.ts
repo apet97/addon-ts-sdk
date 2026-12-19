@@ -1,0 +1,413 @@
+import type { DestProject, DestUser } from "./clockify.js";
+import {
+  digest,
+  fold,
+  payloadHash,
+  type SourceEntry,
+  type SourcePerson,
+  type SourceProject,
+} from "./source.js";
+import type { Blocker, Mapping, MemberRates, Receipt } from "./store.js";
+
+export const SKIP = "skip";
+export const CREATE = "create";
+
+/** A source row the import writes. */
+export interface PlannedRow {
+  readonly entry: SourceEntry;
+  readonly hash: string;
+  readonly userId: string;
+  /** The Clockify project: an existing ID, or the source project to create. */
+  readonly project?:
+    | { readonly id: string }
+    | { readonly create: string; readonly name: string };
+}
+
+/** Rows of one rate period of one person on one project. */
+export interface Segment {
+  readonly billableCents: number;
+  readonly costCents: number;
+  readonly rows: readonly PlannedRow[];
+}
+
+/** The rows of one source person on one source project, grouped into rate periods. */
+export interface RateStream {
+  readonly projectSourceId: string;
+  readonly userId: string;
+  readonly segments: readonly Segment[];
+  readonly latestHourlyCents: number | null;
+  readonly latestCostCents: number;
+  readonly lastDate: string;
+}
+
+export interface Plan {
+  /** Rows without a project, written without rate periods. */
+  readonly plain: readonly PlannedRow[];
+  /** Rows on projects, grouped by person and project. */
+  readonly streams: readonly RateStream[];
+  /** Whether the import writes cost rates: only when a source row has a cost. */
+  readonly costRates: boolean;
+  readonly writtenEarlier: number;
+  readonly changedSinceImport: number;
+  readonly skipped: readonly { readonly id: string; readonly reason: string }[];
+  readonly blockers: readonly Blocker[];
+  /** Source projects the import creates, by source ID. */
+  readonly createProjects: ReadonlyMap<string, string>;
+}
+
+export function rows(plan: Plan): PlannedRow[] {
+  return [
+    ...plan.plain,
+    ...plan.streams.flatMap((stream) =>
+      stream.segments.flatMap((segment) => segment.rows),
+    ),
+  ];
+}
+
+/** Whether a stream needs project member rates: a billable row with a rate, or cost rates at all. */
+export function needsRates(stream: RateStream, costRates: boolean): boolean {
+  return (
+    costRates ||
+    stream.segments.some((segment) =>
+      segment.rows.some(
+        (row) => row.entry.billable && (row.entry.billableRateCents ?? 0) > 0,
+      ),
+    )
+  );
+}
+
+interface Group {
+  billed: boolean;
+  hourly: number;
+  readonly cost: number;
+}
+
+/**
+ * Group rows into rate periods as the Harvest migrator's RateSegments.Grouper does: one period per distinct pair of
+ * rates, whatever the rows' order, so a project billed by task switches the member's rate once per rate. A non-billable
+ * row joins the first period of its cost.
+ */
+export class Grouper {
+  readonly groups: Group[] = [];
+
+  add(billable: boolean, hourly: number, cost: number): number {
+    let open = -1;
+    for (const [index, group] of this.groups.entries()) {
+      if (group.cost !== cost) continue;
+      if (!billable) return index;
+      if (group.billed && group.hourly === hourly) return index;
+      if (!group.billed && open < 0) open = index;
+    }
+    if (billable && open >= 0) {
+      this.groups[open] = { billed: true, hourly, cost };
+      return open;
+    }
+    this.groups.push({ billed: billable, hourly: billable ? hourly : 0, cost });
+    return this.groups.length - 1;
+  }
+}
+
+/** Suggest a mapping: a member only when exactly one email matches, else exactly one name; projects by name. */
+export function suggest(
+  people: readonly SourcePerson[],
+  projects: readonly SourceProject[],
+  users: readonly DestUser[],
+  destProjects: readonly DestProject[],
+): Mapping {
+  const unique = <T>(found: T[]) => (found.length === 1 ? found[0] : undefined);
+  const mappedPeople: Record<string, string> = {};
+  for (const person of people) {
+    const user =
+      (person.email &&
+        unique(users.filter((u) => fold(u.email) === fold(person.email!)))) ||
+      unique(users.filter((u) => fold(u.name) === fold(person.name)));
+    if (user) mappedPeople[person.id] = user.id;
+  }
+  const mappedProjects: Record<string, string> = {};
+  for (const project of projects) {
+    const same = destProjects.filter(
+      (p) => !p.archived && fold(p.name) === fold(project.name),
+    );
+    mappedProjects[project.id] = unique(same)?.id ?? CREATE;
+  }
+  return { revision: 0, people: mappedPeople, projects: mappedProjects };
+}
+
+/** The digest of everything a plan depends on. A start with another digest is refused as stale. */
+export function planDigest(
+  snapshotHash: string,
+  mapping: Mapping,
+  users: readonly DestUser[],
+  projects: readonly DestProject[],
+): string {
+  return digest({
+    snapshotHash,
+    people: mapping.people,
+    projects: mapping.projects,
+    users: users.map(({ id, status }) => [id, status]).sort(),
+    destination: projects
+      .map(({ id, name, archived, members }) => [
+        id,
+        fold(name),
+        archived,
+        members.map(({ userId, active }) => [userId, active]).sort(),
+      ])
+      .sort(),
+  });
+}
+
+/** Build the import plan from a snapshot, a mapping, the workspace as it is now and the receipts of earlier writes. */
+export function buildPlan(input: {
+  readonly entries: readonly SourceEntry[];
+  readonly people: readonly SourcePerson[];
+  readonly projects: readonly SourceProject[];
+  readonly mapping: Mapping;
+  readonly users: readonly DestUser[];
+  readonly destProjects: readonly DestProject[];
+  readonly receipts: ReadonlyMap<string, Receipt>;
+  readonly migrationId: string;
+}): Plan {
+  const { mapping, users, destProjects, receipts } = input;
+  const blockers = new Map<string, Blocker>();
+  const block = (code: string, message: string) =>
+    blockers.set(code + message, { code, message });
+  const personName = new Map(input.people.map((p) => [p.id, p.name]));
+  const projectName = new Map(input.projects.map((p) => [p.id, p.name]));
+  const userIds = new Set(users.map((user) => user.id));
+  const byId = new Map(destProjects.map((project) => [project.id, project]));
+  const skipped: { id: string; reason: string }[] = [];
+  const createProjects = new Map<string, string>();
+  const seen = new Set<string>();
+  const planned: PlannedRow[] = [];
+  let writtenEarlier = 0;
+  let changedSinceImport = 0;
+  const ordered = [...input.entries].sort(
+    (a, b) =>
+      a.start.localeCompare(b.start) ||
+      (a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
+  );
+  for (const entry of ordered) {
+    const target = mapping.people[entry.personId];
+    const person = personName.get(entry.personId) ?? entry.personId;
+    if (target === SKIP) {
+      skipped.push({ id: entry.id, reason: "PERSON_SKIPPED" });
+      continue;
+    }
+    if (!target) {
+      block("PERSON_UNMAPPED", `Choose a member for ${person} or skip them.`);
+      continue;
+    }
+    if (!userIds.has(target)) {
+      block(
+        "MEMBER_UNKNOWN",
+        `The member chosen for ${person} is not in the workspace. Choose again.`,
+      );
+      continue;
+    }
+    const hash = payloadHash(entry);
+    const receipt = receipts.get(entry.id);
+    if (
+      receipt?.state === "created" &&
+      receipt.migrationId !== input.migrationId
+    ) {
+      if (receipt.hash === hash) writtenEarlier++;
+      else changedSinceImport++;
+      skipped.push({
+        id: entry.id,
+        reason:
+          receipt.hash === hash ? "WRITTEN_EARLIER" : "CHANGED_SINCE_IMPORT",
+      });
+      continue;
+    }
+    let project: PlannedRow["project"];
+    if (entry.projectId) {
+      const choice = mapping.projects[entry.projectId];
+      const name = projectName.get(entry.projectId) ?? entry.projectId;
+      if (!choice) {
+        block("PROJECT_UNMAPPED", `Choose a project for ${name}.`);
+        continue;
+      }
+      if (choice === CREATE) {
+        const taken = destProjects.some((p) => fold(p.name) === fold(name));
+        if (taken && !createProjects.has(entry.projectId))
+          block(
+            "PROJECT_NAME_TAKEN",
+            `Clockify has a project named ${name}. Map ${name} to it.`,
+          );
+        createProjects.set(entry.projectId, name);
+        project = { create: entry.projectId, name };
+      } else {
+        const found = byId.get(choice);
+        if (!found || found.archived) {
+          block(
+            "PROJECT_UNKNOWN",
+            `The project chosen for ${name} is not an active Clockify project.`,
+          );
+          continue;
+        }
+        project = { id: found.id };
+      }
+    }
+    const key = digest([
+      target,
+      entry.start,
+      entry.end,
+      entry.notes ?? null,
+      project ?? null,
+    ]);
+    if (seen.has(key)) {
+      skipped.push({ id: entry.id, reason: "DUPLICATE_IN_SOURCE" });
+      continue;
+    }
+    seen.add(key);
+    planned.push({ entry, hash, userId: target, ...(project && { project }) });
+  }
+  const costRates = planned.some((row) => (row.entry.costRateCents ?? 0) > 0);
+  const plain = planned.filter((row) => !row.project);
+  const states = new Map<
+    string,
+    {
+      projectSourceId: string;
+      userId: string;
+      grouper: Grouper;
+      rows: PlannedRow[][];
+      latestHourly: number | null;
+      latestCost: number;
+      lastDate: string;
+    }
+  >();
+  for (const row of planned) {
+    if (!row.project || !row.entry.projectId) continue;
+    const key = `${row.entry.projectId}|${row.entry.personId}`;
+    let state = states.get(key);
+    if (!state) {
+      state = {
+        projectSourceId: row.entry.projectId,
+        userId: row.userId,
+        grouper: new Grouper(),
+        rows: [],
+        latestHourly: null,
+        latestCost: 0,
+        lastDate: "",
+      };
+      states.set(key, state);
+    }
+    const hourly = row.entry.billable ? (row.entry.billableRateCents ?? 0) : 0;
+    const cost = row.entry.costRateCents ?? 0;
+    const group = state.grouper.add(row.entry.billable, hourly, cost);
+    (state.rows[group] ??= []).push(row);
+    if (row.entry.billable) state.latestHourly = hourly;
+    state.latestCost = cost;
+    if (row.entry.date > state.lastDate) state.lastDate = row.entry.date;
+  }
+  const streams: RateStream[] = [...states.values()]
+    .sort((a, b) =>
+      a.projectSourceId === b.projectSourceId
+        ? a.userId.localeCompare(b.userId)
+        : a.projectSourceId.localeCompare(b.projectSourceId),
+    )
+    .map((state) => ({
+      projectSourceId: state.projectSourceId,
+      userId: state.userId,
+      segments: state.grouper.groups.map((group, index) => ({
+        billableCents: group.hourly,
+        costCents: group.cost,
+        rows: state.rows[index] ?? [],
+      })),
+      latestHourlyCents: state.latestHourly,
+      latestCostCents: state.latestCost,
+      lastDate: state.lastDate,
+    }));
+  for (const stream of streams) {
+    if (!needsRates(stream, costRates)) continue;
+    const row = stream.segments.at(0)?.rows.at(0);
+    const name = projectName.get(stream.projectSourceId) ?? "";
+    if (row?.project && "create" in row.project)
+      block(
+        "RATE_MEMBER",
+        `${name} has rates. Create it in Clockify, add its members, map it and preview again.`,
+      );
+    else if (
+      row?.project &&
+      "id" in row.project &&
+      !byId
+        .get(row.project.id)
+        ?.members.some((m) => m.userId === stream.userId && m.active)
+    )
+      block(
+        "RATE_MEMBER",
+        `Add the member chosen for ${personName.get(row.entry.personId) ?? ""} to ${name} in Clockify, then preview again.`,
+      );
+  }
+  return {
+    plain,
+    streams,
+    costRates,
+    writtenEarlier,
+    changedSinceImport,
+    skipped,
+    blockers: [...blockers.values()],
+    createProjects,
+  };
+}
+
+/** The key of a project member's rates: the source project and the Clockify member. */
+export function pairKey(projectSourceId: string, userId: string): string {
+  return `${projectSourceId}|${userId}`;
+}
+
+/** Project member rates before the import, for every stream that sets rates on an existing project. */
+export function preImportRates(
+  plan: Plan,
+  projects: readonly DestProject[],
+): Record<string, MemberRates> {
+  const byId = new Map(projects.map((project) => [project.id, project]));
+  const rates: Record<string, MemberRates> = {};
+  for (const stream of plan.streams) {
+    const project = stream.segments[0]?.rows[0]?.project;
+    if (!project || !("id" in project)) continue;
+    const member = byId
+      .get(project.id)
+      ?.members.find((m) => m.userId === stream.userId);
+    rates[pairKey(stream.projectSourceId, stream.userId)] = {
+      hourlyCents: member?.hourlyCents ?? null,
+      costCents: member?.costCents ?? null,
+    };
+  }
+  return rates;
+}
+
+/**
+ * The rates each project member keeps after the import: the rate before the import, or the latest source rate when
+ * there was none. When several source people map to one member, the stream with the latest work wins.
+ */
+export function finalRates(
+  plan: Plan,
+  preRates: Readonly<Partial<Record<string, MemberRates>>>,
+): Map<
+  string,
+  { stream: RateStream; hourlyCents: number | null; costCents: number | null }
+> {
+  const byPair = new Map<string, RateStream>();
+  for (const stream of plan.streams) {
+    if (!needsRates(stream, plan.costRates)) continue;
+    const key = pairKey(stream.projectSourceId, stream.userId);
+    const kept = byPair.get(key);
+    if (!kept || stream.lastDate >= kept.lastDate) byPair.set(key, stream);
+  }
+  const result = new Map<
+    string,
+    { stream: RateStream; hourlyCents: number | null; costCents: number | null }
+  >();
+  for (const [key, stream] of byPair) {
+    const before = preRates[key];
+    result.set(key, {
+      stream,
+      hourlyCents: before?.hourlyCents ?? stream.latestHourlyCents,
+      costCents: plan.costRates
+        ? (before?.costCents ?? stream.latestCostCents)
+        : null,
+    });
+  }
+  return result;
+}

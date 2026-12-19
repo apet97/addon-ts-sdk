@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, onTestFinished } from "vitest";
 import { existsSync } from "node:fs";
+import { spawnSync } from "node:child_process";
 import { findChrome, openHostSession, runLocalHost, startLocalHost } from "create-clockify-addon";
 import { action, component, defineAddon, text } from "../src/define";
 import { createSqliteDatabase } from "../src/stores/sqlite";
@@ -145,6 +146,23 @@ describe("local Clockify host", { timeout: 60_000 }, () => {
     expect((await host.page("/components/notes")).html).toMatch(/MEMBER · GBP · Asia\/Tokyo/);
     await expect(host.switch({ role: "guest" as never })).rejects.toThrow(/Choose a role/);
     await expect(host.switch({ timeZone: "Mars/Olympus" })).rejects.toThrow(/IANA/);
+  });
+
+  it("accepts --offline with --host on the command line", () => {
+    const run = spawnSync(
+      process.execPath,
+      [
+        join(import.meta.dirname, "../../create-clockify-addon/bin/create-clockify-addon.mjs"),
+        join(import.meta.dirname, "../../examples/budget-alerts"),
+        "--host",
+        "--offline",
+        "--plan",
+        "GOLD",
+      ],
+      { encoding: "utf8", timeout: 120_000 },
+    );
+    expect(run.stderr).not.toMatch(/Use --host with/);
+    expect(run.stderr).toMatch(/Choose a plan/);
   });
 
   it("refuses an add-on without instantiate and unknown switches", async () => {
