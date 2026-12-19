@@ -1,5 +1,4 @@
 import { createHash } from "node:crypto";
-import { startOfDayIn } from "@apet97/clockify115-sdk/dates";
 
 /** A person of the source system. */
 export interface SourcePerson {
@@ -128,9 +127,34 @@ export function iso(instant: number): string {
     .replace(".000Z", "Z");
 }
 
-/** The instant of a wall-clock minute of a day in a time zone. */
+/** The zone's offset from UTC at an instant, in ms. */
+function offsetAt(instant: number, timeZone: string): number {
+  const parts = Object.fromEntries(
+    new Intl.DateTimeFormat("en-US", {
+      timeZone,
+      hourCycle: "h23",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+    })
+      .formatToParts(instant)
+      .map(({ type, value }) => [type, Number(value)]),
+  );
+  return (
+    Date.UTC(parts.year, parts.month - 1, parts.day, parts.hour, parts.minute) -
+    Math.floor(instant / 60_000) * 60_000
+  );
+}
+
+/**
+ * The instant of a wall-clock minute of a day in a time zone. The offset is the one in force at that minute, not at
+ * midnight, so a time after a daylight-saving change on the same day is right.
+ */
 export function wallClock(day: string, minutes: number, timeZone: string) {
-  return Date.parse(startOfDayIn(day, timeZone)) + minutes * 60_000;
+  const wall = Date.parse(`${day}T00:00:00Z`) + minutes * 60_000;
+  return wall - offsetAt(wall - offsetAt(wall, timeZone), timeZone);
 }
 
 /** The day of an instant in a time zone, YYYY-MM-DD. */

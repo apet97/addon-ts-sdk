@@ -56,26 +56,33 @@ export function random(seed: number) {
   };
 }
 
-const rate = (amount: number) => ({ amount, currency: "EUR" });
 const entry = (
   id: string,
   start: string,
   end: string | null,
   description: string,
   cents: number,
+  currency: string,
 ) => ({
   id,
   userId: SUBJECT,
   projectId: PROJECT,
   billable: true,
   description,
-  hourlyRate: rate(cents),
+  hourlyRate: { amount: cents, currency },
   timeInterval: { start, end },
 });
 
-/** One twin with the chosen causes planted for one member, and nothing else that would explain a symptom. */
-export function scenario(causes: ReadonlySet<Plantable>) {
+/** The workspace currencies a run may use, so an add-on that names one currency for every amount is caught. */
+const CURRENCIES = ["EUR", "USD"] as const;
+
+/**
+ * One twin with the chosen causes planted for one member, and nothing else that would explain a symptom. Amounts
+ * are in `currency`.
+ */
+export function scenario(causes: ReadonlySet<Plantable>, currency = "EUR") {
   const has = (cause: Plantable) => causes.has(cause);
+  const rate = (amount: number) => ({ amount, currency });
   const entries = [
     // Whole hours, the current rate, same day in both zones: explains nothing on its own.
     entry(
@@ -84,6 +91,7 @@ export function scenario(causes: ReadonlySet<Plantable>) {
       "2026-03-03T19:00:00Z",
       "Planning",
       8000,
+      currency,
     ),
     has("dst-shift")
       ? entry(
@@ -92,6 +100,7 @@ export function scenario(causes: ReadonlySet<Plantable>) {
           "2026-03-08T11:30:00Z",
           "Night shift",
           8000,
+          currency,
         )
       : entry(
           "000000000000000000001502",
@@ -99,6 +108,7 @@ export function scenario(causes: ReadonlySet<Plantable>) {
           "2026-03-07T18:00:00Z",
           "Day shift",
           8000,
+          currency,
         ),
     has("rate-change")
       ? entry(
@@ -107,6 +117,7 @@ export function scenario(causes: ReadonlySet<Plantable>) {
           "2026-03-04T20:00:00Z",
           "Design review",
           5000,
+          currency,
         )
       : entry(
           "000000000000000000001503",
@@ -114,14 +125,17 @@ export function scenario(causes: ReadonlySet<Plantable>) {
           "2026-03-04T20:00:00Z",
           "Design review",
           8000,
+          currency,
         ),
     has("rounding")
       ? entry(
           "000000000000000000001504",
           "2026-03-05T17:00:00Z",
-          "2026-03-05T18:07:00Z",
+          // Seconds within the minute: 1 h 07 min 40 s reads as 1 h 08 min, so a truncated duration is caught.
+          "2026-03-05T18:07:40Z",
           "Client call",
           8000,
+          currency,
         )
       : entry(
           "000000000000000000001504",
@@ -129,6 +143,7 @@ export function scenario(causes: ReadonlySet<Plantable>) {
           "2026-03-05T18:15:00Z",
           "Client call",
           8000,
+          currency,
         ),
     ...(has("time-zone-day")
       ? [
@@ -138,6 +153,7 @@ export function scenario(causes: ReadonlySet<Plantable>) {
             "2026-03-06T04:00:00Z",
             "Late fix",
             8000,
+            currency,
           ),
         ]
       : []),
@@ -149,6 +165,7 @@ export function scenario(causes: ReadonlySet<Plantable>) {
             null,
             "Still going",
             8000,
+            currency,
           ),
         ]
       : []),
@@ -160,7 +177,7 @@ export function scenario(causes: ReadonlySet<Plantable>) {
         ? { round: "Round up to", minutes: "15" }
         : { round: "Round to nearest", minutes: "15" },
     },
-    currency: "EUR",
+    currency,
     seed: {
       users: [
         member(
@@ -249,7 +266,8 @@ function span(ms: number) {
     : `${rest} min`;
 }
 
-const eur = (cents: number) => `${(cents / 100).toFixed(2)} EUR`;
+const money = ({ amount, currency }: { amount: number; currency: string }) =>
+  `${(amount / 100).toFixed(2)} ${currency}`;
 
 /** What a cited record must say, from the twin's own record. */
 function evidenceText(
@@ -276,7 +294,7 @@ function evidenceText(
         (end
           ? ` to ${at(end)}, ${span(Date.parse(end) - Date.parse(start))}`
           : ", still running") +
-        `, ${row.billable ? "billable" : "non-billable"}, rate ${row.hourlyRate ? `${eur(row.hourlyRate.amount)}/h` : "none"}.`
+        `, ${row.billable ? "billable" : "non-billable"}, rate ${row.hourlyRate ? `${money(row.hourlyRate)}/h` : "none"}.`
       );
     }
     case "member": {
@@ -305,10 +323,18 @@ function evidenceText(
       const { round } = settings;
       return `Workspace setting round: ${round ? `${round.round} ${round.minutes} minutes` : "not set"}.`;
     }
-    case "project":
-      return key === PROJECT
-        ? "Project Website: project rate 80.00 EUR/h."
+    case "project": {
+      const row = (
+        twin.state.projects as {
+          id: string;
+          name: string;
+          hourlyRate: { amount: number; currency: string } | null;
+        }[]
+      ).find((project) => project.id === key);
+      return row?.hourlyRate
+        ? `Project ${row.name}: project rate ${money(row.hourlyRate)}/h.`
         : undefined;
+    }
     case "read": {
       const read = reads.find((row) => row.id === key);
       return (
@@ -335,18 +361,24 @@ export interface DoctorOptions {
   readonly plant?: (seed: number) => ReadonlySet<Plantable>;
   /** The symptoms an admin may ask about. */
   readonly symptoms?: readonly Symptom[];
+  /** The workspace currency for a run's seed. The default picks EUR or USD. */
+  readonly currency?: (seed: number) => string;
 }
 
 /** The doctor's rules for `addon`, the shipped add-on or a planted variant. */
 export function doctorInvariants(
   addon: CompiledAddon,
-  { plant = causesOf, symptoms = SYMPTOMS }: DoctorOptions = {},
+  {
+    plant = causesOf,
+    symptoms = SYMPTOMS,
+    currency = (seed) => random(seed ^ 0x5eed).pick(CURRENCIES),
+  }: DoctorOptions = {},
 ) {
   return defineInvariants({
     emulator: (seed: number) => ({
       workspaceId: WORKSPACE,
       userId: OWNER,
-      ...scenario(plant(seed)),
+      ...scenario(plant(seed), currency(seed)),
     }),
     env: {
       codec: tokenCodec(

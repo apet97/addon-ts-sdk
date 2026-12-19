@@ -73,6 +73,17 @@ Next release: 2.0.0, because `AddonErrorSource` gains values (see Breaking).
 
 ### Fixed
 
+- The `migration-kit` example read a wall-clock time without an offset (CSV `start`, Harvest `started_time` and
+  the 09:00 day start) with the zone's offset at midnight, so a time after a daylight-saving change on the same day
+  was an hour off (New York, 1 Nov 2026 20:00 became 00:00 UTC, not 01:00). It now uses the offset in force at
+  that minute.
+- The reference apps' runs now vary the inputs their READMEs promise to honour, each with a planted test that must
+  fail: data-feeds seeds entries either side of local midnight at both ends of the range in each zone (plant: report
+  read in UTC); approval-payroll re-approves a changed week by the other manager (plant: the first approver in the
+  batch); migration-kit imports in UTC, Europe/Belgrade or America/New_York (plants: zone ignored, Harvest day in
+  UTC); workspace-doctor runs in EUR or USD with an entry that has seconds (plants: every amount in EUR, durations
+  truncated); time-ledger saves whole seconds and seeds a running timer (plants: minutes rounded to nearest, a running
+  entry recorded); long-entry-flag saves entries one second over a threshold (plant: length rounded to hours).
 - The `long-entry-flag` example's page shows each flagged entry's user and start (UTC) with its length, longest
   first. Before, it showed only the lengths, ordered by user and start.
 - The reference apps (`approval-payroll`, `data-feeds`, `migration-kit`, `workspace-doctor`, `long-entry-flag`,

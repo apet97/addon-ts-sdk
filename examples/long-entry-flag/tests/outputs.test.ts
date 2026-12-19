@@ -5,12 +5,17 @@ import { test } from "node:test";
 import { pathToFileURL } from "node:url";
 import { validateClockifyManifest } from "@apet97/clockify-addon-sdk";
 import type { CompiledAddon } from "@apet97/clockify-addon-sdk/define";
+import {
+  checkInvariants,
+  formatInvariantReport,
+} from "@apet97/clockify-addon-sdk/testing";
 import { createSqliteDatabase } from "@apet97/clockify-addon-sdk/stores/sqlite";
 import { emulateAddon } from "@apet97/clockify115-testkit/addon";
 import expected from "../manifest.json" with { type: "json" };
 import { addon as shipped } from "../src/generated/addon.js";
 import { tokenCodec } from "../src/generated/codec.js";
 import { remember } from "../src/lib/flags.js";
+import { invariants } from "../workflow/invariants.js";
 
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
@@ -361,4 +366,28 @@ test("a flag that moves the entry's end fails the write check", () =>
     "timeEntryUpdate.body(entry, { tagIds })",
     "timeEntryUpdate.body(entry, { tagIds, end: entry.timeInterval!.start })",
     checkWrites,
+  ));
+
+/** The approved invariants hold for `addon`. */
+async function invariantsHold(addon: CompiledAddon) {
+  const report = await checkInvariants({
+    addon,
+    env: {
+      codec: tokenCodec(
+        Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString(
+          "base64",
+        ),
+      ),
+    },
+    ...invariants,
+  });
+  assert.ok(report.ok, formatInvariantReport(report));
+}
+
+test("a threshold check that rounds the length to whole hours breaks the tag invariant", () =>
+  planted(
+    "lib/flags.ts",
+    "seconds > thresholdHours * 3600",
+    "Math.round(seconds / 3600) > thresholdHours",
+    invariantsHold,
   ));

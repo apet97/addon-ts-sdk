@@ -89,6 +89,32 @@ test("a ledger that records the wrong person breaks the match with Clockify", as
   );
 });
 
+test("minutes rounded to the nearest minute break the minutes invariant", async () => {
+  const report = await planted(
+    "lib/ledger.ts",
+    "Math.ceil(seconds / 60)",
+    "Math.round(seconds / 60)",
+  );
+  assert.equal(report.ok, false);
+  assert.equal(report.failures[0]?.invariant, "minutes round each entry up");
+});
+
+test("a running entry recorded as zero seconds breaks the match with Clockify", async () => {
+  const report = await planted(
+    "lib/ledger.ts",
+    "  if (!end) return;",
+    "  if (!end) return { id: fields.id, userId: fields.userId, seconds: 0 };",
+  );
+  assert.equal(report.ok, false);
+  assert.ok(
+    [
+      "after a reconcile the ledger matches Clockify",
+      "the page shows Clockify's finished entries and hours",
+    ].includes(report.failures[0]?.invariant ?? ""),
+    report.failures[0]?.invariant,
+  );
+});
+
 for (const [why, original, replacement] of [
   [
     "counts one entry too many",

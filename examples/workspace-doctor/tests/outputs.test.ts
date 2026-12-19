@@ -26,12 +26,14 @@ async function planted(file: string, original: string, replacement: string) {
     const { addon } = (await import(
       pathToFileURL(join(copy, "src/generated/addon.ts")).href
     )) as { addon: CompiledAddon };
-    // Every cause planted, asked about anything, so every kind of record is cited.
+    // Every cause planted, asked about anything, so every kind of record is cited. The workspace is in USD, so
+    // a doctor that names EUR for every amount is caught.
     const report = await checkInvariants({
       addon,
       ...doctorInvariants(addon, {
         plant: () => new Set(PLANTABLE),
         symptoms: ["any"],
+        currency: () => "USD",
       }),
       faults: [],
       runs: 1,
@@ -65,6 +67,18 @@ for (const [why, file, original, replacement] of [
     "lib/words.ts",
     'String(rest).padStart(2, "0")',
     "String(rest)",
+  ],
+  [
+    "durations truncated to the minute",
+    "lib/words.ts",
+    "Math.round(Math.abs(seconds) / 60)",
+    "Math.floor(Math.abs(seconds) / 60)",
+  ],
+  [
+    "every amount in EUR",
+    "lib/words.ts",
+    "${toMajor(amount).toFixed(2)} ${currency}",
+    "${toMajor(amount).toFixed(2)} EUR",
   ],
   [
     "the rounding minutes as the mode",

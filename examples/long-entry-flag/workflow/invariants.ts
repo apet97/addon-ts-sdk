@@ -108,9 +108,26 @@ async function send(
   return response;
 }
 
-/** Lengths in hours around the thresholds the admin picks, so both sides of the boundary come up often. */
+/**
+ * Lengths in hours around the thresholds the admin picks, so both sides of the boundary come up often. One second
+ * over a threshold is long, so a check that rounds the length to hours is caught.
+ */
+const SECOND_H = 1 / 3600;
 const hours = (world: InvariantWorld) =>
-  world.random.pick([1, 7.5, 8, 9.5, 10, 10.5, 12, 13, 26])!;
+  world.random.pick([
+    1,
+    7.5,
+    8,
+    8 + SECOND_H,
+    9.5,
+    10,
+    10 + SECOND_H,
+    10.5,
+    12,
+    12 + SECOND_H,
+    13,
+    26,
+  ])!;
 
 /** Save a finished entry as a user would, and remember whether it is long under the current threshold. */
 function remember(

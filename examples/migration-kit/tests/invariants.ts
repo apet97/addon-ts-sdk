@@ -35,6 +35,8 @@ export const INVARIANTS = {
 } as const;
 
 const ROWS = 6;
+/** The zones an import reads its source times in, so an import that ignores the zone is caught. */
+const ZONES = ["UTC", "Europe/Belgrade", "America/New_York"] as const;
 /** The create that the dying process sends last. */
 const CRASH_AT = 3;
 const PUMP_MS = 500;
@@ -220,15 +222,18 @@ async function finish(
 async function importCsv(world: InvariantWorld) {
   const run = runOf(world);
   const index = ++run.imports;
+  const timeZone = world.random.pick(ZONES)!;
+  world.note(`  zone ${timeZone}`);
   const { csv, names, facts } = csvRows(
     ROWS,
     // Every other import has notes longer than a short label, so a note cut short shows as a missing entry.
     `S${world.seed} I${index}${index % 2 ? " with a note longer than a short label" : ""}`,
     `s${world.seed}i${index}r`,
+    timeZone,
   );
   run.names.push(...names);
   for (const fact of facts) run.facts.set(fact.name, fact);
-  const read = await post(world, "/actions/read", { csv });
+  const read = await post(world, "/actions/read", { csv, timeZone });
   assert.equal(read.status, "read", JSON.stringify(read));
   return names;
 }
@@ -334,10 +339,13 @@ export const migrationInvariants = defineInvariants({
       async run(world) {
         const run = runOf(world);
         const index = ++run.imports;
+        const timeZone = world.random.pick(ZONES)!;
+        world.note(`  zone ${timeZone}`);
         const harvest = harvestAccount(
           ROWS,
           `H${world.seed} I${index}${index % 2 ? " with a note longer than a short label" : ""}`,
           1000 * (index + 1),
+          timeZone,
         );
         run.names.push(...harvest.names);
         for (const fact of harvest.facts) run.facts.set(fact.name, fact);
@@ -346,6 +354,7 @@ export const migrationInvariants = defineInvariants({
         const read = await post(world, "/actions/read", {
           token: "harvest-token",
           accountId: "42",
+          timeZone,
         });
         assert.equal(read.status, "read", JSON.stringify(read));
         await finish(

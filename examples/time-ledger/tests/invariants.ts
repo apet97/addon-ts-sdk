@@ -104,14 +104,15 @@ async function createEntry(world: InvariantWorld, notify: boolean) {
     1 + world.random.int(28),
     world.random.int(20),
   );
-  const minutes = 1 + world.random.int(240);
+  // Whole seconds, not whole minutes, so rounding the minutes any way but up is caught.
+  const seconds = 1 + world.random.int(240 * 60);
   const response = await send(world, userId, "POST", "/time-entries", {
     start: new Date(start).toISOString(),
-    end: new Date(start + minutes * MINUTE).toISOString(),
+    end: new Date(start + seconds * 1000).toISOString(),
     description: "Invariant step",
   });
   const created = (await response.json()) as TwinEntry;
-  world.note(`${userId} created ${created.id} (${minutes} min)`);
+  world.note(`${userId} created ${created.id} (${seconds} s)`);
 }
 
 async function reconcileUntilDone(world: InvariantWorld) {
@@ -140,18 +141,28 @@ export const ledgerInvariants = defineInvariants({
   emulator: {
     // More entries than one page, so the jobs' list walks have later pages that a fault can repeat.
     seed: {
-      entries: Array.from({ length: PAGE_SIZE + 10 }, (_, index) => ({
-        id: (0xe0000000 + index).toString(16).padStart(24, "0"),
-        description: "Earlier work",
-        timeInterval: {
-          start: new Date(
-            Date.UTC(2025, 11, 1, 9) + index * 3_600_000,
-          ).toISOString(),
-          end: new Date(
-            Date.UTC(2025, 11, 1, 9) + index * 3_600_000 + (index + 1) * MINUTE,
-          ).toISOString(),
+      entries: [
+        ...Array.from({ length: PAGE_SIZE + 10 }, (_, index) => ({
+          id: (0xe0000000 + index).toString(16).padStart(24, "0"),
+          description: "Earlier work",
+          timeInterval: {
+            start: new Date(
+              Date.UTC(2025, 11, 1, 9) + index * 3_600_000,
+            ).toISOString(),
+            end: new Date(
+              Date.UTC(2025, 11, 1, 9) +
+                index * 3_600_000 +
+                (index + 1) * MINUTE,
+            ).toISOString(),
+          },
+        })),
+        // A running timer: the ledger counts only finished entries.
+        {
+          id: "0000000000000000e00000ff",
+          description: "Running",
+          timeInterval: { start: "2026-01-15T09:00:00Z", end: null },
         },
-      })),
+      ],
     },
   },
   invariants: [
@@ -258,12 +269,12 @@ export const ledgerInvariants = defineInvariants({
         const entry = world.random.pick(twinEntries(world));
         if (!entry) return;
         const start = Date.parse(entry.timeInterval.start);
-        const minutes = 1 + world.random.int(240);
+        const seconds = 1 + world.random.int(240 * 60);
         await send(world, entry.userId, "PUT", `/time-entries/${entry.id}`, {
           start: entry.timeInterval.start,
-          end: new Date(start + minutes * MINUTE).toISOString(),
+          end: new Date(start + seconds * 1000).toISOString(),
         });
-        world.note(`${entry.id} now ${minutes} min`);
+        world.note(`${entry.id} now ${seconds} s`);
       },
     },
     {

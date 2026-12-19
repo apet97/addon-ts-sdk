@@ -356,6 +356,41 @@ export interface SourceFact {
 const instant = (ms: number) =>
   new Date(ms).toISOString().replace(".000Z", "Z");
 
+/** The zone's offset from UTC at an instant, in ms, computed here rather than by the add-on. */
+function offsetIn(ms: number, timeZone: string) {
+  const parts = Object.fromEntries(
+    new Intl.DateTimeFormat("en-US", {
+      timeZone,
+      hourCycle: "h23",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+    })
+      .formatToParts(ms)
+      .map(({ type, value }) => [type, Number(value)]),
+  );
+  return (
+    Date.UTC(parts.year, parts.month - 1, parts.day, parts.hour, parts.minute) -
+    Math.floor(ms / MINUTE) * MINUTE
+  );
+}
+
+/** "2026-11-02 09:00": the wall clock of an instant in a zone, without an offset. */
+function wallText(ms: number, timeZone: string) {
+  return new Date(ms + offsetIn(ms, timeZone))
+    .toISOString()
+    .slice(0, 16)
+    .replace("T", " ");
+}
+
+/** The instant of a wall-clock minute of a day in a zone. */
+function zonedMinute(day: string, minutes: number, timeZone: string) {
+  const guess = Date.parse(`${day}T00:00:00Z`) + minutes * MINUTE;
+  return guess - offsetIn(guess - offsetIn(guess, timeZone), timeZone);
+}
+
 /**
  * Rows of the CSV adapter in the two shapes the twin admits for an owner: the owner's own time without a project, and
  * the other member's non-billable time on the public project.
@@ -365,6 +400,8 @@ export function csvRows(
   prefix = "Row",
   /** Source IDs start with this. Receipts carry across migrations by source ID, so another import needs another. */
   idPrefix = "c",
+  /** The import's zone. Every third row gives its times as wall clock in it, without an offset. */
+  timeZone = "UTC",
 ): { csv: string; names: string[]; facts: SourceFact[] } {
   const names: string[] = [];
   const facts: SourceFact[] = [];
@@ -384,10 +421,12 @@ export function csvRows(
       billable: false,
       hourlyCents: null,
     });
+    const time = (ms: number) =>
+      index % 3 === 1 ? wallText(ms, timeZone) : instant(ms);
     lines.push(
       own
-        ? `${idPrefix}${index + 1},Mock User,${OWNER.email},,${name},${instant(start)},${instant(end)},no`
-        : `${idPrefix}${index + 1},Other User,${MEMBER.email},${PUBLIC_PROJECT.name},${name},${instant(start)},${instant(end)},no`,
+        ? `${idPrefix}${index + 1},Mock User,${OWNER.email},,${name},${time(start)},${time(end)},no`
+        : `${idPrefix}${index + 1},Other User,${MEMBER.email},${PUBLIC_PROJECT.name},${name},${time(start)},${time(end)},no`,
     );
   }
   return { csv: lines.join("\n") + "\n", names, facts };
@@ -399,6 +438,8 @@ export function harvestAccount(
   prefix = "Harvest",
   /** The first time entry ID. Receipts carry across migrations by source ID, so another import needs another. */
   firstId = 1000,
+  /** The zone the import reads Harvest's days in. */
+  timeZone = "UTC",
 ): FakeHarvest & { names: string[]; facts: SourceFact[] } {
   const names: string[] = [];
   const facts: SourceFact[] = [];
@@ -407,12 +448,11 @@ export function harvestAccount(
     const name = `${prefix} ${index + 1}`;
     names.push(name);
     const internal = index % 2 === 0;
-    // The Harvest migrator's rule: rows without a start time run back to back from 09:00 in the chosen zone (UTC).
-    const start =
-      DAY +
-      Math.floor(index / 4) * 86_400_000 +
-      9 * 60 * MINUTE +
-      (index % 4) * 45 * MINUTE;
+    // The Harvest migrator's rule: rows without a start time run back to back from 09:00 in the chosen zone.
+    const day = new Date(DAY + Math.floor(index / 4) * 86_400_000)
+      .toISOString()
+      .slice(0, 10);
+    const start = zonedMinute(day, 9 * 60 + (index % 4) * 45, timeZone);
     facts.push({
       name,
       userId: MEMBER.id,
@@ -424,9 +464,7 @@ export function harvestAccount(
     });
     entries.push({
       id: firstId + index,
-      spent_date: new Date(DAY + Math.floor(index / 4) * 86_400_000)
-        .toISOString()
-        .slice(0, 10),
+      spent_date: day,
       hours: 0.76,
       rounded_hours: 0.75,
       notes: name,

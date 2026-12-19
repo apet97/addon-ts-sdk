@@ -176,3 +176,14 @@ test("csv: times in the zone, durations, rates, skipped rows and stable source I
   });
   assert.ok(isRefusal(refused));
 });
+
+test("csv: a wall-clock time after a daylight-saving change on the same day uses that day's later offset", async () => {
+  const csv = [
+    "person,email,project,notes,start,duration,billable",
+    // New York leaves daylight saving at 02:00 on 1 Nov 2026, so 20:00 that evening is UTC-5.
+    "Ann,ann@example.com,Site,Late,2026-11-01 20:00,1,no",
+  ].join("\n");
+  const read = await csvAdapter.read({ csv, timeZone: "America/New_York" });
+  assert.ok(!isRefusal(read));
+  assert.equal(read.entries[0]?.start, "2026-11-02T01:00:00Z");
+});

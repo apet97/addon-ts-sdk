@@ -106,3 +106,25 @@ test("planted bug: a project the import creates as private breaks the source inv
   );
   await broke(addon, INVARIANTS.source);
 });
+
+test("planted bug: a read that ignores the admin's time zone breaks the source invariant", async (t) => {
+  t.after(() => rmSync(`${ROOT}.planted`, { recursive: true, force: true }));
+  const addon = await planted(
+    "zone-ignored",
+    "handlers/actions.read.ts",
+    'const timeZone = text(body.timeZone) || "UTC";',
+    'const timeZone = "UTC";',
+  );
+  await broke(addon, INVARIANTS.source);
+});
+
+test("planted bug: Harvest days that start at 09:00 UTC in any zone break the source invariant", async (t) => {
+  t.after(() => rmSync(`${ROOT}.planted`, { recursive: true, force: true }));
+  const addon = await planted(
+    "harvest-utc-day",
+    "lib/adapters/harvest.ts",
+    "wallClock(row.spent_date, DAY_START_MINUTES, timeZone);",
+    'wallClock(row.spent_date, DAY_START_MINUTES, "UTC");',
+  );
+  await broke(addon, INVARIANTS.source);
+});
