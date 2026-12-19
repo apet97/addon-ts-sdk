@@ -1,0 +1,30 @@
+{
+  "specVersion": 2,
+  "key": "invoice-preview",
+  "name": "Invoice preview",
+  "description": "Previews a client's invoice with every entry rounded up to the quarter hour.",
+  "schemaVersion": "1.3",
+  "runtime": "node",
+  "store": "sqlite",
+  "components": {
+    "preview": {
+      "type": "sidebar",
+      "label": "Invoice preview",
+      "accessLevel": "ADMINS",
+      "path": "/preview",
+      "views": {
+        "invoicePreview": {
+          "path": "/api/invoice-preview",
+          "accessLevel": "ADMINS",
+          "uses": [
+            "workspaces.get",
+            "projects.list",
+            "users.list",
+            "timeEntries.listForUser"
+          ]
+        }
+      }
+    }
+  },
+  "$schema": "./node_modules/create-clockify-addon/addon.spec.schema.json"
+}

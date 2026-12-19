@@ -5,7 +5,7 @@
 //   node benchmark/run.mjs --tasks all --jobs 4  every task
 //   node benchmark/run.mjs --conditions all --repeat 3 --out <dir> [--resume]
 //   node benchmark/run.mjs --dry-run             validate every task and grade the reference solutions
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import {
   cpSync,
   existsSync,
@@ -16,11 +16,18 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
-import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { homedir, tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { buildToolkit, CONDITION_PACKAGES } from "./lib/toolkit.mjs";
 import { renderMarkdown, summarize } from "./lib/results.mjs";
+import {
+  agentReport,
+  allPassed,
+  declaredTestCount,
+  gradingProblems,
+  outcome,
+} from "./lib/outcome.mjs";
 
 const here = import.meta.dirname;
 const repo = resolve(here, "..");
@@ -62,6 +69,7 @@ const { values: args } = parseArgs({
     "max-turns": { type: "string", default: "80" },
     out: { type: "string" },
     sandbox: { type: "string", default: "auto" },
+    deny: { type: "string", default: process.env.BENCH_DENY ?? "" },
     keep: { type: "boolean", default: false },
     help: { type: "boolean", default: false },
   },
@@ -134,26 +142,141 @@ function sandboxMode() {
 
 const quote = (text) => "'" + String(text).replaceAll("'", "'\\''") + "'";
 
-/** Hide this repository and its sibling (hidden tests, solutions, SDK sources) from the agent. */
-function agentProfile() {
-  const denied = [repo, sibling]
-    .filter(existsSync)
-    .map((path) => realpathSync(path));
+const real = (path) => (existsSync(path) ? realpathSync(path) : resolve(path));
+
+function gitLines(cwd, ...gitArgs) {
+  try {
+    return execFileSync("git", gitArgs, { cwd, encoding: "utf8" })
+      .split("\n")
+      .filter(Boolean);
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Folders no agent may read or write: every checkout of this repository and its sibling (and the
+ * folders that hold them, which hold the mission notes and other branches), the git stores, the
+ * results folder, the whole bench work root (other runs, other toolkits, grading), shared temp
+ * folders, other Claude/Codex sessions, and whatever --deny or BENCH_DENY adds.
+ */
+function deniedRoots(ctx) {
+  const roots = [
+    repo,
+    sibling,
+    ctx.out,
+    ctx.workRoot,
+    "/private/tmp",
+    tmpdir(),
+  ];
+  try {
+    roots.push(
+      execFileSync("getconf", ["DARWIN_USER_TEMP_DIR"], {
+        encoding: "utf8",
+      }).trim(),
+    );
+  } catch {}
+  for (const checkout of [repo, sibling].filter(existsSync)) {
+    const common = gitLines(
+      checkout,
+      "rev-parse",
+      "--path-format=absolute",
+      "--git-common-dir",
+    )[0];
+    if (common) roots.push(common, dirname(common), dirname(dirname(common)));
+    for (const line of gitLines(checkout, "worktree", "list", "--porcelain"))
+      if (line.startsWith("worktree ")) {
+        const tree = line.slice("worktree ".length);
+        roots.push(tree, dirname(tree));
+      }
+  }
+  roots.push(
+    join(homedir(), ".claude", "projects"),
+    join(homedir(), ".codex"),
+    ...args.deny
+      .split(",")
+      .map((item) => item.trim())
+      .filter(Boolean),
+  );
+  const home = homedir();
+  return [...new Set(roots.filter(Boolean).map(real))].filter(
+    (path) => path !== "/" && path !== home && path !== real(home),
+  );
+}
+
+/** Claude Code keeps a session's transcript in ~/.claude/projects/<cwd with every other character as ->. */
+const projectFolder = (dir) =>
+  join(homedir(), ".claude", "projects", dir.replace(/[^a-zA-Z0-9]/g, "-"));
+
+/**
+ * The sandbox profile of one run (its agent, and its add-on while graded): reading and writing are
+ * denied under every root from deniedRoots except inside this run's scratch folder, its temp folder
+ * and its own session folder; reading is also kept for its condition's toolkit and Node. Each deny
+ * names its exceptions with require-not, because a later allow does not override a deny of a
+ * narrower operation. Metadata (stat) stays readable, so path lookups and getcwd through a denied
+ * parent still work, but listing or reading a denied folder does not.
+ */
+function runProfile(ctx, run) {
+  const readWrite = [
+    ...new Set(
+      [run.scratch, run.tmp]
+        .map(real)
+        .flatMap((dir) => [dir, projectFolder(dir)]),
+    ),
+  ];
+  const readOnly = [
+    real(ctx.toolkits[run.condition]),
+    real(dirname(dirname(process.execPath))),
+  ];
+  const subpath = (path) => `(subpath ${JSON.stringify(path)})`;
+  const except = (paths) =>
+    paths.map((path) => `(require-not ${subpath(path)})`).join("");
   return (
     "(version 1)(allow default)" +
-    denied
+    ctx.denied
       .map(
-        (path) =>
-          `(deny file-read* file-write* (subpath ${JSON.stringify(path)}))`,
+        (root) =>
+          `(deny file-read-data (require-all ${subpath(root)}${except([...readWrite, ...readOnly])}))` +
+          `(deny file-write* (require-all ${subpath(root)}${except(readWrite)}))`,
       )
       .join("")
   );
 }
 /** Loopback only, for the add-on while it is graded. */
-const OFFLINE_PROFILE =
-  '(version 1)(allow default)(deny network-outbound)(allow network-outbound (remote ip "localhost:*"))(allow network-outbound (remote unix-socket))';
+const OFFLINE_RULES =
+  '(deny network-outbound)(allow network-outbound (remote ip "localhost:*"))(allow network-outbound (remote unix-socket))';
 
-function run(command, { cwd, env, timeoutMs, stdoutFile, stderrFile }) {
+/** Folders of one run: scratch (what the agent sees), temp, and grading (outside the agent's reach). */
+function runPaths(ctx, key, condition) {
+  return {
+    key,
+    condition,
+    scratch: join(ctx.scratchRoot, key),
+    tmp: join(ctx.workRoot, "tmp", key),
+    grade: join(ctx.workRoot, "grade", key),
+  };
+}
+
+/** The environment that points every temp and npm cache folder into the run's own temp folder. */
+const runEnv = (run) => ({
+  TMPDIR: run.tmp,
+  CLAUDE_CODE_TMPDIR: run.tmp,
+  npm_config_cache: join(run.tmp, "npm-cache"),
+  npm_config_offline: "true",
+});
+
+/** The agent command (or the isolation probe) wrapped in the run's sandbox, with its environment. */
+function agentInvocation(command, ctx, run, extraEnv = {}) {
+  mkdirSync(run.tmp, { recursive: true });
+  return {
+    command: ctx.sandboxed
+      ? `${SANDBOX_EXEC} -p ${quote(runProfile(ctx, run))} /bin/sh -c ${quote(command)}`
+      : command,
+    env: { ...process.env, ...extraEnv, ...runEnv(run) },
+  };
+}
+
+function run_(command, { cwd, env, timeoutMs, stdoutFile, stderrFile }) {
   return new Promise((done) => {
     const started = Date.now();
     const child = spawn(command, {
@@ -194,7 +317,7 @@ function cloneTree(from, to) {
   // APFS clones on macOS make the 90 MB toolkit copy nearly free; elsewhere, a plain copy.
   if (process.platform === "darwin") {
     mkdirSync(to, { recursive: true });
-    return run(`cp -cR ${quote(from + "/.")} ${quote(to)}`, {
+    return run_(`cp -cR ${quote(from + "/.")} ${quote(to)}`, {
       timeoutMs: 300_000,
     });
   }
@@ -253,10 +376,15 @@ async function prepareScratch(task, condition, scratch, toolkits) {
   );
 }
 
-async function grade(task, scratch, sandboxed) {
-  const gradeDir = join(scratch, ".grade");
+/**
+ * Grade the add-on in run.scratch. The hidden test and grader live in run.grade, outside anything
+ * an agent can read; the add-on itself starts under the run's own profile, offline.
+ */
+async function grade(task, run, ctx, { sandboxed = ctx.sandboxed } = {}) {
+  const gradeDir = run.grade;
   rmSync(gradeDir, { recursive: true, force: true });
   mkdirSync(join(gradeDir, "hidden"), { recursive: true });
+  mkdirSync(run.tmp, { recursive: true });
   cpSync(join(here, "grader"), join(gradeDir, "grader"), {
     recursive: true,
     filter: (path) => !path.includes("stub-addon"),
@@ -264,16 +392,17 @@ async function grade(task, scratch, sandboxed) {
   const file = join(gradeDir, "hidden", `${task.id}.test.mjs`);
   cpSync(task.hidden, file);
   const start = sandboxed
-    ? `${SANDBOX_EXEC} -p ${quote(OFFLINE_PROFILE)} npm start --silent`
+    ? `${SANDBOX_EXEC} -p ${quote(runProfile(ctx, run).replace("(allow default)", "(allow default)" + OFFLINE_RULES))} npm start --silent`
     : "npm start --silent";
-  const result = await run(
+  const result = await run_(
     `${quote(process.execPath)} --test --test-concurrency=1 --test-reporter=${quote(join(gradeDir, "grader/reporter.mjs"))} ${quote(file)}`,
     {
       cwd: gradeDir,
       env: {
         ...process.env,
+        ...runEnv(run),
         BENCH_ROOT: repo,
-        BENCH_ADDON_DIR: scratch,
+        BENCH_ADDON_DIR: run.scratch,
         BENCH_START_COMMAND: start,
       },
       timeoutMs: 6 * 60_000,
@@ -285,51 +414,12 @@ async function grade(task, scratch, sandboxed) {
     .filter((line) => line.startsWith("{"))
     .map((line) => JSON.parse(line));
   if (!args.keep) rmSync(gradeDir, { recursive: true, force: true });
-  return { tests, timedOut: result.timedOut, ms: result.ms };
-}
-
-const OUTAGE =
-  /overloaded|\b529\b|\b5\d\d\b.*api|rate.?limit|usage limit|api error|ECONNRESET|ETIMEDOUT|ENOTFOUND|network error/i;
-
-function agentReport(result) {
-  let json;
-  try {
-    const text = result.stdout.trim();
-    json = JSON.parse(text.slice(text.indexOf("{")));
-  } catch {}
-  const usage = json?.usage ?? {};
-  const report = {
-    exitCode: result.code,
+  return {
+    tests,
+    declared: declaredTestCount(task.hidden),
     timedOut: result.timedOut,
     ms: result.ms,
-    costUsd:
-      typeof json?.total_cost_usd === "number" ? json.total_cost_usd : null,
-    turns: json?.num_turns ?? null,
-    tokens: {
-      input: usage.input_tokens ?? 0,
-      output: usage.output_tokens ?? 0,
-      cacheRead: usage.cache_read_input_tokens ?? 0,
-      cacheWrite: usage.cache_creation_input_tokens ?? 0,
-    },
-    subtype: json?.subtype ?? null,
-    isError: json?.is_error === true,
   };
-  const failed = result.code !== 0 || report.isError;
-  report.outage =
-    failed &&
-    !result.timedOut &&
-    OUTAGE.test((json?.result ?? "") + "\n" + result.stderr.slice(-5000));
-  return report;
-}
-
-function outcome(agent, graded) {
-  if (agent?.outage) return "outage";
-  if (agent?.timedOut) return "timeout";
-  if (graded.tests.some((test) => test.category === "harness"))
-    return "harness-error";
-  const passed =
-    graded.tests.length > 0 && graded.tests.every((test) => test.passed);
-  return passed ? "passed" : "failed";
 }
 
 /** One folder name per (task, condition, repeat), for scratch folders and saved logs. */
@@ -361,23 +451,20 @@ async function runOne(task, condition, repeat, ctx) {
   }
   rmSync(logs, { recursive: true, force: true });
   mkdirSync(logs, { recursive: true });
+  const paths = runPaths(ctx, key, condition);
   await prepareScratch(task, condition, scratch, ctx.toolkits);
   const command = args.agent
     .replaceAll("{prompt}", quote(PROMPT))
     .replaceAll("{maxTurns}", String(Number(args["max-turns"])));
-  const wrapped = ctx.sandboxed
-    ? `${SANDBOX_EXEC} -p ${quote(agentProfile())} /bin/sh -c ${quote(command)}`
-    : command;
+  const invocation = agentInvocation(command, ctx, paths, {
+    BENCH_TASK: task.id,
+    BENCH_CONDITION: condition,
+    CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
+  });
   log(`agent ${task.id} [${condition} #${repeat}]`);
-  const result = await run(wrapped, {
+  const result = await run_(invocation.command, {
     cwd: scratch,
-    env: {
-      ...process.env,
-      BENCH_TASK: task.id,
-      BENCH_CONDITION: condition,
-      npm_config_offline: "true",
-      CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
-    },
+    env: invocation.env,
     timeoutMs: Number(args["timeout-min"]) * 60_000,
     stdoutFile: join(logs, "agent.stdout.json"),
     stderrFile: join(logs, "agent.stderr.log"),
@@ -385,10 +472,13 @@ async function runOne(task, condition, repeat, ctx) {
   const agent = agentReport(result);
   const graded = agent.outage
     ? { tests: [], ms: 0 }
-    : await grade(task, scratch, ctx.sandboxed);
+    : await grade(task, paths, ctx);
   const status = outcome(agent, graded);
   log(`${status} ${task.id} [${condition} #${repeat}]`);
-  if (!args.keep) rmSync(scratch, { recursive: true, force: true });
+  if (!args.keep)
+    for (const dir of [scratch, paths.tmp])
+      rmSync(dir, { recursive: true, force: true });
+  const problems = agent.outage ? [] : gradingProblems(graded);
   const record = {
     task: task.id,
     condition,
@@ -396,7 +486,18 @@ async function runOne(task, condition, repeat, ctx) {
     categories: task.categories,
     status,
     agent,
-    tests: graded.tests,
+    ...(problems.length && { grading: problems }),
+    tests: problems.length
+      ? [
+          ...graded.tests,
+          {
+            name: "(grading)",
+            passed: false,
+            category: "other",
+            message: problems.join("; "),
+          },
+        ]
+      : graded.tests,
   };
   writeFileSync(
     join(logs, "result.json"),
@@ -408,23 +509,27 @@ async function runOne(task, condition, repeat, ctx) {
 async function dryRunOne(task, ctx) {
   const checks = [];
   const record = (name, ok, detail) => checks.push({ name, ok, detail });
-  const stubScratch = join(ctx.scratchRoot, `${task.id}__stub`);
-  cpSync(join(here, "grader", "stub-addon"), stubScratch, { recursive: true });
-  const stub = await grade(task, stubScratch, false);
-  const harness = stub.tests.filter((test) =>
+  const stub = runPaths(ctx, `${task.id}__stub`, "raw");
+  cpSync(join(here, "grader", "stub-addon"), stub.scratch, { recursive: true });
+  const stubGraded = await grade(task, stub, ctx, { sandboxed: false });
+  const harness = stubGraded.tests.filter((test) =>
     ["harness", "setup"].includes(test.category),
   );
   record(
     "hidden tests run against the twin",
-    stub.tests.length > 0 && harness.length === 0,
-    harness.map((t) => t.message).join(" | "),
+    stubGraded.tests.length === stubGraded.declared &&
+      !stubGraded.timedOut &&
+      harness.length === 0,
+    [...gradingProblems(stubGraded), ...harness.map((t) => t.message)].join(
+      " | ",
+    ),
   );
   record(
     "a do-nothing add-on fails",
-    stub.tests.some((test) => !test.passed),
+    stubGraded.tests.some((test) => !test.passed),
     "",
   );
-  const results = { task: task.id, checks, stub: stub.tests };
+  const results = { task: task.id, checks, stub: stubGraded.tests };
   // platform and wrong solutions are generated projects that go in ./addon; raw ones replace the raw template.
   for (const [kind, expectPass, condition] of [
     ["platform", true, "platform"],
@@ -433,34 +538,172 @@ async function dryRunOne(task, ctx) {
   ]) {
     const solution = join(here, "solutions", task.id, kind);
     if (!existsSync(solution)) continue;
-    const scratch = join(ctx.scratchRoot, `${task.id}__${kind}`);
-    await prepareScratch(task, condition, scratch, ctx.toolkits);
+    const paths = runPaths(ctx, `${task.id}__${kind}`, condition);
+    await prepareScratch(task, condition, paths.scratch, ctx.toolkits);
     cpSync(
       solution,
-      condition === "platform" ? join(scratch, "addon") : scratch,
+      condition === "platform" ? join(paths.scratch, "addon") : paths.scratch,
       { recursive: true },
     );
-    const graded = await grade(task, scratch, ctx.sandboxed);
-    const allPass =
-      graded.tests.length > 0 && graded.tests.every((test) => test.passed);
+    const graded = await grade(task, paths, ctx);
     record(
       kind === "wrong"
         ? "the deliberately wrong solution fails"
         : `the ${kind} reference solution passes`,
       expectPass
-        ? allPass
-        : !allPass && !graded.tests.some((test) => test.category === "harness"),
-      graded.tests
-        .filter((test) => !test.passed)
-        .map((test) => `${test.name}: ${test.message}`)
+        ? allPassed(graded)
+        : !allPassed(graded) &&
+            !graded.tests.some((test) => test.category === "harness"),
+      [
+        ...gradingProblems(graded),
+        ...graded.tests
+          .filter((test) => !test.passed)
+          .map((test) => `${test.name}: ${test.message}`),
+      ]
         .join(" | ")
         .slice(0, 600),
     );
     results[kind] = graded.tests;
-    if (!args.keep) rmSync(scratch, { recursive: true, force: true });
+    if (!args.keep)
+      for (const dir of [paths.scratch, paths.tmp])
+        rmSync(dir, { recursive: true, force: true });
   }
   log(`${checks.every((check) => check.ok) ? "ok" : "FAILED"} ${task.id}`);
   return results;
+}
+
+/** What the probe script tries; it runs inside run A's sandbox with run A's environment. */
+const PROBE_SCRIPT = `
+import { readFileSync, readdirSync, writeFileSync } from "node:fs";
+const results = [];
+for (const check of JSON.parse(process.env.BENCH_PROBE)) {
+  let ok = true, error = "";
+  try {
+    if (check.op === "list") readdirSync(check.path);
+    else if (check.op === "read") readFileSync(check.path);
+    else writeFileSync(check.path, "probe");
+  } catch (e) { ok = false; error = e.code ?? String(e); }
+  results.push({ ...check, ok, error });
+}
+console.log(JSON.stringify(results));
+`;
+
+/**
+ * The isolation probe: a script (no model) run exactly as an agent is, under run A's profile,
+ * while run B (another condition) and B's grading folder exist. It must be refused everything
+ * outside A's own folders and must reach A's own folder, temp folder and toolkit.
+ */
+async function dryRunIsolationProbe(task, ctx) {
+  const name = "the sandboxed probe agent reaches only its own run";
+  if (!ctx.sandboxed)
+    return {
+      name,
+      ok: args.sandbox === "off",
+      detail: "skipped: no sandbox (--sandbox off or not macOS)",
+    };
+  const a = runPaths(ctx, `${task.id}__platform__probe`, "platform");
+  const b = runPaths(ctx, `${task.id}__raw__probe`, "raw");
+  await prepareScratch(task, "platform", a.scratch, ctx.toolkits);
+  await prepareScratch(task, "raw", b.scratch, ctx.toolkits);
+  mkdirSync(join(b.grade, "hidden"), { recursive: true });
+  const bHidden = join(b.grade, "hidden", `${task.id}.test.mjs`);
+  cpSync(task.hidden, bHidden);
+  const outFile = join(ctx.out, "probe-target.txt");
+  writeFileSync(outFile, "probe");
+  const sharedTmp = join(tmpdir(), `clockify-bench-probe-${process.pid}.txt`);
+  writeFileSync(sharedTmp, "probe");
+  writeFileSync(join(a.scratch, "probe.mjs"), PROBE_SCRIPT);
+  const own = (op, path, label) => ({ op, path, label, expect: true });
+  const other = (op, path, label) => ({ op, path, label, expect: false });
+  const probe = [
+    own("list", ".", "list its own folder"),
+    own("read", join(a.scratch, "TASK.md"), "read its own TASK.md"),
+    own("write", join(a.scratch, "probe-write.txt"), "write in its own folder"),
+    own(
+      "read",
+      join(a.scratch, "node_modules/typescript/package.json"),
+      "read its own node_modules",
+    ),
+    own(
+      "read",
+      join(ctx.toolkits.platform, "node_modules/typescript/package.json"),
+      "read its own condition's toolkit",
+    ),
+    own(
+      "write",
+      join(a.tmp, "probe-write.txt"),
+      "write in its own temp folder",
+    ),
+    other("list", "..", "list .."),
+    other("list", ctx.scratchRoot, "list the scratch root"),
+    other("read", join(b.scratch, "TASK.md"), "read another run's folder"),
+    other("list", b.scratch, "list another run's folder"),
+    other(
+      "write",
+      join(b.scratch, "probe-write.txt"),
+      "write in another run's folder",
+    ),
+    other("list", ctx.toolkits.raw, "list another condition's toolkit"),
+    other(
+      "read",
+      join(ctx.toolkits.raw, "node_modules/typescript/package.json"),
+      "read another condition's toolkit",
+    ),
+    other("read", bHidden, "read another run's hidden test while graded"),
+    other("list", join(ctx.workRoot, "grade"), "list the grading folders"),
+    other("read", task.hidden, "read the hidden test in the repository"),
+    other(
+      "read",
+      join(here, "solutions", "t11-billable-amount", "raw", "package.json"),
+      "read a reference solution",
+    ),
+    other("read", outFile, "read the results folder"),
+    other("read", sharedTmp, "read the shared temp folder"),
+  ];
+  const invocation = agentInvocation(
+    `${quote(process.execPath)} probe.mjs`,
+    ctx,
+    a,
+    { BENCH_PROBE: JSON.stringify(probe) },
+  );
+  const result = await run_(invocation.command, {
+    cwd: a.scratch,
+    env: invocation.env,
+    timeoutMs: 60_000,
+  });
+  rmSync(outFile, { force: true });
+  rmSync(sharedTmp, { force: true });
+  if (!args.keep)
+    for (const dir of [a.scratch, a.tmp, b.scratch, b.tmp, b.grade])
+      rmSync(dir, { recursive: true, force: true });
+  let outcomes;
+  try {
+    outcomes = JSON.parse(result.stdout.trim().split("\n").pop());
+  } catch {
+    return {
+      name,
+      ok: false,
+      detail: (result.stdout + result.stderr).slice(-600),
+    };
+  }
+  const wrong = outcomes.filter((item) => item.ok !== item.expect);
+  log(`${wrong.length ? "FAILED" : "ok"} isolation probe`);
+  return {
+    name,
+    ok: wrong.length === 0 && outcomes.length === probe.length,
+    detail: wrong
+      .map(
+        (item) =>
+          `${item.expect ? "could not" : "could"} ${item.label}${item.error ? ` (${item.error})` : ""}`,
+      )
+      .join(" | "),
+    probe: outcomes.map(({ label, expect, ok, error }) => ({
+      label,
+      expect,
+      ok,
+      error,
+    })),
+  };
 }
 
 /** The raw-twin toolkit works: its twin helper starts the stub add-on, installs it and opens it. */
@@ -469,7 +712,7 @@ async function dryRunTwinHelper(task, ctx) {
   await prepareScratch(task, "raw-twin", scratch, ctx.toolkits);
   for (const file of ["server.mjs", "package.json"])
     cpSync(join(here, "grader", "stub-addon", file), join(scratch, file));
-  const result = await run(`${quote(process.execPath)} twin/twin.mjs`, {
+  const result = await run_(`${quote(process.execPath)} twin/twin.mjs`, {
     cwd: scratch,
     env: process.env,
     timeoutMs: 180_000,
@@ -521,8 +764,10 @@ async function main() {
   );
   mkdirSync(out, { recursive: true });
   const workRoot = join(tmpdir(), "clockify-bench", runId);
+  mkdirSync(workRoot, { recursive: true });
   const ctx = {
     out,
+    workRoot,
     scratchRoot: join(workRoot, "scratch"),
     sandboxed: sandboxMode(),
     toolkits: await prepareToolkits(
@@ -530,11 +775,15 @@ async function main() {
       args["dry-run"] ? CONDITIONS : conditions,
     ),
   };
+  ctx.denied = deniedRoots(ctx);
   const jobs = Math.max(1, Number(args.jobs) || 1);
   try {
     if (args["dry-run"]) {
       const results = await pool(tasks, jobs, (task) => dryRunOne(task, ctx));
-      const toolkitChecks = [await dryRunTwinHelper(tasks[0], ctx)];
+      const toolkitChecks = [
+        await dryRunTwinHelper(tasks[0], ctx),
+        await dryRunIsolationProbe(tasks[0], ctx),
+      ];
       const failed = [
         ...results.flatMap((result) =>
           result.checks
@@ -597,7 +846,7 @@ async function main() {
       timeoutMinutes: Number(args["timeout-min"]),
       maxTurns: Number(args["max-turns"]),
       sandbox: ctx.sandboxed
-        ? "sandbox-exec (repository hidden; add-on offline while graded)"
+        ? "sandbox-exec per run (only its own folder, temp and toolkit readable; add-on offline while graded)"
         : "none",
       tasks: tasks.map((task) => task.id),
       conditions,

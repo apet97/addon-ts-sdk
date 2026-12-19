@@ -1,0 +1,33 @@
+{
+  "specVersion": 2,
+  "key": "billable-sweep",
+  "name": "Billable sweep",
+  "description": "Makes a period's time entries billable in one go, except internal work.",
+  "schemaVersion": "1.3",
+  "runtime": "node",
+  "store": "sqlite",
+  "components": {
+    "sweep": {
+      "type": "sidebar",
+      "label": "Billable sweep",
+      "accessLevel": "ADMINS",
+      "path": "/sweep",
+      "actions": {
+        "start": { "path": "/api/billable-sweep", "accessLevel": "ADMINS" }
+      },
+      "views": {
+        "progress": {
+          "path": "/api/billable-sweep-status",
+          "accessLevel": "ADMINS"
+        }
+      }
+    }
+  },
+  "jobs": {
+    "sweep": {
+      "concurrency": "parallel",
+      "uses": ["timeEntries.listForUser", "timeEntries.update"]
+    }
+  },
+  "$schema": "./node_modules/create-clockify-addon/addon.spec.schema.json"
+}

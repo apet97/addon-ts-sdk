@@ -207,6 +207,15 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   grades them and writes a results table with both baselines, cost, time and defects by category.
   The default run is a 5-task sample with Sonnet 5.5; `--tasks all` runs every task. `npm run
   bench:agents:dry-run` validates every task and grades the reference solutions without agents.
+- Agent benchmark isolation and scoring: each run now gets its own sandbox profile that denies the
+  whole bench work root, every checkout of both repositories, the results folder, shared temp
+  folders and other agent sessions, and re-allows only the run's own scratch and temp folders and
+  its condition's toolkit; grading moved out of the scratch folder, and the graded add-on runs under
+  the same profile, offline. The dry run adds a sandboxed isolation probe. A grading timeout or a
+  test count below the hidden file's declared count now fails a run, outages are decided only from
+  the CLI's structured fields and stderr prefix (never the agent's answer), t28's re-run test
+  compares entry state and `changed` rather than counting update requests, and new reference
+  solutions cover t12 and t19 (raw) and t26–t30 (platform).
 - `npm run generate:behavior` also copies the model's `errors.match` matchers. `npm run docs:agents`
   reads documented constants through the type checker, so a constant that reads the model renders
   its value.

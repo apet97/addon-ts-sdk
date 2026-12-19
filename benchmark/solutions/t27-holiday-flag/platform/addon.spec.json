@@ -1,0 +1,22 @@
+{
+  "specVersion": 2,
+  "key": "holiday-flag",
+  "name": "Holiday flag",
+  "description": "Flags time entries that start on a company holiday and makes them non-billable.",
+  "schemaVersion": "1.3",
+  "runtime": "node",
+  "store": "sqlite",
+  "webhooks": {
+    "entries": {
+      "events": ["NEW_TIME_ENTRY", "TIME_ENTRY_UPDATED"],
+      "path": "/webhooks/entry",
+      "uses": [
+        "timeEntries.get",
+        "timeEntries.update",
+        "users.list",
+        "holidays.list"
+      ]
+    }
+  },
+  "$schema": "./node_modules/create-clockify-addon/addon.spec.schema.json"
+}

@@ -36,21 +36,22 @@ npm run bench:agents:test                # unit tests for the statistics
 
 `npm run bench:agents` is `node benchmark/run.mjs`. Options:
 
-| Option | Default | Meaning |
-| --- | --- | --- |
-| `--tasks <ids>` | the default sample | Comma-separated task IDs or prefixes (`t01,t10`), or `all`. |
-| `--sample default\|all` | `default` | The task set when `--tasks` is absent. |
-| `--conditions` | `platform,raw` | Any comma-separated subset of `platform`, `raw` and `raw-twin`, or `all`. |
-| `--repeat N` | `1` | Run every (task, condition) N times, each in its own fresh scratch folder. |
-| `--resume` | off | Reuse the runs already finished in `--out` (each run's `runs/<task>__<condition>__r<k>/result.json`) and run only the rest. Outages are run again. Needs `--out`. |
-| `--jobs N` | `2` | Runs in parallel. |
-| `--agent "<command>"` | see below | The agent command, run in the scratch folder. `{prompt}` is replaced by the quoted prompt, `{maxTurns}` by the turn cap. `BENCH_AGENT` sets it too. |
-| `--timeout-min` | `30` | Wall-clock cap per agent run; the process group is killed after it. |
-| `--max-turns` | `80` | Turn cap passed to the agent. |
-| `--sandbox auto\|on\|off` | `auto` | macOS `sandbox-exec` isolation (below). `auto` uses it when available. |
-| `--out <dir>` | `benchmark/results/<run id>` | Where the results go (ignored by Git). |
-| `--keep` | off | Keep scratch folders and grading logs. |
-| `--dry-run` | off | Validate tasks and grade reference solutions without agents. Defaults to all tasks. |
+| Option                    | Default                      | Meaning                                                                                                                                                           |
+| ------------------------- | ---------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--tasks <ids>`           | the default sample           | Comma-separated task IDs or prefixes (`t01,t10`), or `all`.                                                                                                       |
+| `--sample default\|all`   | `default`                    | The task set when `--tasks` is absent.                                                                                                                            |
+| `--conditions`            | `platform,raw`               | Any comma-separated subset of `platform`, `raw` and `raw-twin`, or `all`.                                                                                         |
+| `--repeat N`              | `1`                          | Run every (task, condition) N times, each in its own fresh scratch folder.                                                                                        |
+| `--resume`                | off                          | Reuse the runs already finished in `--out` (each run's `runs/<task>__<condition>__r<k>/result.json`) and run only the rest. Outages are run again. Needs `--out`. |
+| `--jobs N`                | `2`                          | Runs in parallel.                                                                                                                                                 |
+| `--agent "<command>"`     | see below                    | The agent command, run in the scratch folder. `{prompt}` is replaced by the quoted prompt, `{maxTurns}` by the turn cap. `BENCH_AGENT` sets it too.               |
+| `--timeout-min`           | `30`                         | Wall-clock cap per agent run; the process group is killed after it.                                                                                               |
+| `--max-turns`             | `80`                         | Turn cap passed to the agent.                                                                                                                                     |
+| `--sandbox auto\|on\|off` | `auto`                       | macOS `sandbox-exec` isolation (below). `auto` uses it when available.                                                                                            |
+| `--deny <paths>`          | `$BENCH_DENY`                | More folders, comma-separated, that no agent may read or write.                                                                                                   |
+| `--out <dir>`             | `benchmark/results/<run id>` | Where the results go (ignored by Git).                                                                                                                            |
+| `--keep`                  | off                          | Keep scratch folders and grading logs.                                                                                                                            |
+| `--dry-run`               | off                          | Validate tasks and grade reference solutions without agents. Defaults to all tasks.                                                                               |
 
 The default agent command is
 
@@ -77,10 +78,13 @@ moves a condition's pass rate by 20 points, so read the sample as a smoke run, n
    on macOS), `TASK.md` (the request followed by `CONTRACT.md`), and the skill (platform) or the
    API docs (raw, raw-twin). Runs go in repeat-major order (every task and condition once, then
    again), so an interrupted run holds whole rounds.
-3. Runs the agent there with the time and turn caps and `npm_config_offline=true`.
-4. Copies `grader/` and the task's hidden test into `<scratch>/.grade/`, and only then runs it with
-   `node --test`. The grader starts the add-on with `npm start`, reads its manifest, connects it to
-   a fresh twin, installs it and exercises it.
+3. Runs the agent there under the run's own sandbox profile (below) with the time and turn caps,
+   `npm_config_offline=true`, and `TMPDIR`, `CLAUDE_CODE_TMPDIR` and the npm cache pointed at the
+   run's own temp folder.
+4. Copies `grader/` and the task's hidden test into the run's grading folder, a sibling of the
+   scratch folders under the work root that no agent can read, and only then runs it with
+   `node --test`. The grader starts the add-on with `npm start` under the same run profile, offline,
+   reads its manifest, connects it to a fresh twin, installs it and exercises it.
 5. Records per hidden test whether it passed and, if not, its defect category; the agent's cost,
    tokens and turns from its JSON output; and its duration. Each run's record is saved as
    `runs/<task>__<condition>__r<k>/result.json` next to the agent's output, which `--resume` reads.
@@ -115,10 +119,18 @@ test resamples or permutes tasks, not runs.
 - **Harness errors**: the failing setup step of every run with that status.
 - **Runs**: one row per run, with its repeat number.
 
-A run passes only when every hidden test passes. Statuses: `passed`, `failed`, `timeout`,
-`outage` (the agent stopped on a service error such as overload or a usage limit; excluded from
-pass rates and pairs) and `harness-error` (the test's own setup was refused by the twin; a
-benchmark defect, also excluded).
+A run passes only when the grader finishes in time, reports as many tests as the hidden file
+declares (its top-level `test(` calls) and every one of them passes. A grading timeout or a missing
+test makes the run `failed`, with a `(grading)` test in its record that says why. Statuses:
+`passed`, `failed`, `timeout`, `outage` (the agent stopped on a service error such as overload or a
+usage limit; excluded from pass rates and pairs) and `harness-error` (the test's own setup was
+refused by the twin; a benchmark defect, also excluded).
+
+An outage is decided only from what the CLI itself reports: `api_error_status` 429 or 5xx in its
+JSON, a `terminal_reason` or `subtype` that names an API, rate-limit, usage-limit or network error,
+or a stderr line that starts with the CLI's `API Error` / `Error:` prefix and names one. The
+agent's own answer (`result`) is never read for this: tasks are about 429s and 501s, and an agent
+that explains its retry logic must not turn a failed run into an excluded one.
 
 Defect categories: `setup` (did not start or serve a manifest; every test of the task counts),
 `manifest`, `lifecycle`, `auth`, `read`, `write`, `webhook`, `job`, `money`, `time`, `resilience`
@@ -126,36 +138,55 @@ and `other`.
 
 ## Isolation, and what it cannot do
 
-- On macOS, the agent runs under `sandbox-exec` with read and write access to this repository and
-  `clockify-ts-sdk` denied, so it cannot open the hidden tests, the reference solutions or the SDK
-  sources. While it is graded, the add-on runs under a profile that allows only loopback network.
+- On macOS, each run gets its own `sandbox-exec` profile. Reading file contents, listing folders
+  and writing are denied under: the whole bench work root (every scratch folder, every condition's
+  toolkit, the temp and grading folders), every checkout of this repository and `clockify-ts-sdk`
+  and the folders that hold them (from `git worktree list`), their git stores, the results folder,
+  `/private/tmp` and the system temp folder, `~/.claude/projects` and `~/.codex` (other sessions'
+  transcripts), and whatever `--deny` or `BENCH_DENY` adds (comma-separated). The only exceptions
+  are the run's own scratch folder, its own temp folder and its own Claude session folder (read and
+  write), and its own condition's toolkit and the Node installation (read). File metadata stays
+  readable, so path lookups through a denied parent work. While it is graded, the add-on runs under
+  the same profile with only loopback network.
+- The dry run proves this with a probe: a script, no model, run exactly as an agent is, under a
+  platform run's profile while a raw run and its grading folder exist. It must fail to list `..`
+  or the grading folders, to read or write the other run's folder, to read the raw toolkit, the
+  other run's hidden test, the repository's hidden tests and solutions, the results folder and
+  the shared temp folder, and must succeed reading and writing its own folders and reading its
+  own toolkit.
+- Anything else the user account can read stays readable (other folders in the home directory,
+  for example). Put copies of the hidden tests only in denied places, or add their folders with
+  `--deny`.
 - The agent's own network cannot be limited to its model API: the sandbox cannot filter by host
   name, so outbound network stays open while the agent runs (including the npm registry, though
   `npm_config_offline=true` is set and the prompt says there is no network). Elsewhere than macOS
   there is no sandbox at all; run it in a container to get one.
 - A sandbox inside the agent (for example its own Bash sandbox) may fail under `sandbox-exec`. Use
   `--sandbox off` in that case and keep the repository out of the agent's reach some other way.
-- Scratch folders are separate per task and condition, so runs cannot see each other.
+- Scratch, temp and grading folders are separate per task, condition and repeat, and the profile
+  keeps each run out of the others' folders.
 
 ## Layout
 
-| Path | Contents |
-| --- | --- |
-| `tasks/<id>/request.md`, `task.json` | The 30 requests and their categories. This is all the agent sees of a task. |
-| `CONTRACT.md` | How the add-on is started and called. Appended to every request. |
-| `hidden/<id>.test.mjs` | The hidden acceptance tests. |
-| `grader/` | The twin harness (`twin.mjs`), synthetic fixtures, the test reporter and a do-nothing stub add-on. |
-| `templates/platform`, `templates/raw`, `templates/raw-twin` | What each scratch folder starts from. `templates/raw-twin/twin/twin.mjs` is the twin helper. |
-| `solutions/<id>/platform`, `raw`, `wrong` | Reference solutions, and a deliberately wrong one for `t10`. |
-| `lib/` | Toolkit builder, results table and statistics (with `results.test.mjs`) and a fake agent. |
+| Path                                                        | Contents                                                                                           |
+| ----------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
+| `tasks/<id>/request.md`, `task.json`                        | The 30 requests and their categories. This is all the agent sees of a task.                        |
+| `CONTRACT.md`                                               | How the add-on is started and called. Appended to every request.                                   |
+| `hidden/<id>.test.mjs`                                      | The hidden acceptance tests.                                                                       |
+| `grader/`                                                   | The twin harness (`twin.mjs`), synthetic fixtures, the test reporter and a do-nothing stub add-on. |
+| `templates/platform`, `templates/raw`, `templates/raw-twin` | What each scratch folder starts from. `templates/raw-twin/twin/twin.mjs` is the twin helper.       |
+| `solutions/<id>/platform`, `raw`, `wrong`                   | Reference solutions, and a deliberately wrong one for `t10`.                                       |
+| `lib/`                                                      | Toolkit builder, results table and statistics (with `results.test.mjs`) and a fake agent.          |
 
 ## The dry run
 
 `--dry-run` runs no agent. For each task it checks the files, grades the stub add-on (the hidden
 tests must run against the twin without a harness error, and must fail), grades every reference
-solution (it must pass) and the wrong one (it must fail). Reference solutions exist for t01, t10
-and t20 (platform) and t11, t17, t23 and t26–t30 (raw), so both conditions are shown to be passable. It also
-builds the raw-twin toolkit and checks that its twin helper starts the stub add-on, installs it and
+solution (it must pass, under the run sandbox) and the wrong one (it must fail). Reference
+solutions exist for t01, t10, t20 and t26–t30 (platform) and t11, t12, t17, t19, t23 and t26–t30
+(raw), so both conditions are shown to be passable, including t12 and t19, which depend most on
+twin gaps (the ranged entry list for a user outside UTC, and a 404 for an unknown project). It also
+runs the isolation probe above, and builds the raw-twin toolkit and checks that its twin helper starts the stub add-on, installs it and
 opens its page. It writes `dry-run.md` and `dry-run.json` and exits non-zero when a check fails.
 
 To prove the runner end to end without model calls, run the fake agent, which copies a reference
