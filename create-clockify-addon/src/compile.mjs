@@ -3,8 +3,8 @@ import { createRequire } from "node:module";
 import { relative, resolve, sep } from "node:path";
 import { refuse, validateSpec } from "./schema.mjs";
 
-const sdk = "@apet97/clockify-addon-sdk";
-const client = "@apet97/clockify115-sdk";
+export const sdk = "@apet97/clockify-addon-sdk";
+export const client = "@apet97/clockify115-sdk";
 export const actionsScript = "/assets/actions.js";
 export const pageStyle = "/assets/page.css";
 const iconAsset = "/icon.svg";

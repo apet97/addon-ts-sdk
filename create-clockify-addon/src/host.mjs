@@ -1,6 +1,8 @@
 import { createServer } from "node:http";
+import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
+import { resolve } from "node:path";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { launchBrowser } from "./browser.mjs";
@@ -22,7 +24,7 @@ export const HOST_PLANS = Object.freeze([
   "ENTERPRISE",
 ]);
 export const HOST_THEMES = Object.freeze(["DEFAULT", "DARK"]);
-const servicePath =
+export const servicePath =
   /^\/(?:api\/v1|report\/v1|pto|locations|screenshots)(?:\/|$)/;
 const loopbackHost = /^(?:127\.\d+\.\d+\.\d+|localhost|\[::1\])$/;
 const jwt = /eyJ[\w-]{10,}\.[\w-]{10,}\.[\w-]{10,}/g;
@@ -138,6 +140,7 @@ export async function openHostSession({
       reason: requiredPlan ? `needs ${requiredPlan}` : (reason ?? ""),
     };
   });
+  const zone = timeZone ?? "UTC";
   const identity = {
     workspaceId: emulator.workspaceId,
     addonId: emulator.addonId,
@@ -146,7 +149,7 @@ export async function openHostSession({
     role,
     plan,
     currency: currency ?? "USD",
-    timeZone: timeZone ?? "UTC",
+    timeZone: zone,
     capabilities,
     emulator,
     app,
@@ -160,7 +163,7 @@ export async function openHostSession({
       };
       try {
         await emulator.sendComponent(path, {
-          timezone: timeZone ?? "UTC",
+          timezone: zone,
           ...options,
         });
       } finally {
@@ -185,7 +188,7 @@ export async function openHostSession({
   };
 }
 
-function toRequest(incoming, origin) {
+export function toRequest(incoming, origin) {
   const { method } = incoming;
   return new Request(origin + incoming.url, {
     method,
@@ -197,7 +200,7 @@ function toRequest(incoming, origin) {
   });
 }
 
-async function respond(outgoing, response) {
+export async function respond(outgoing, response) {
   outgoing.writeHead(response.status, Object.fromEntries(response.headers));
   if (response.body) await pipeline(Readable.fromWeb(response.body), outgoing);
   else outgoing.end();
@@ -505,8 +508,6 @@ export async function runLocalHost({
   offline = false,
   ...switches
 } = {}) {
-  const { spawn } = await import("node:child_process");
-  const { resolve } = await import("node:path");
   const cwd = resolve(directory);
   const entry = new URL("./host-run.mjs", import.meta.url).href;
   const input = JSON.stringify({

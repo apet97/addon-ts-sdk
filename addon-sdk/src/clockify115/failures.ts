@@ -1,6 +1,7 @@
 import type { AddonTokenRestrictionError } from "@apet97/clockify115-sdk/errors";
 import { errors } from "../generated/behavior-policy";
 import { jobFenceErrorOf } from "../jobs/fence";
+import { findCause } from "../shared/cause";
 import { BridgeGuardError, IncompleteResponseError } from "./guard";
 
 export type ClockifyFailure =
@@ -29,15 +30,11 @@ function fields(value: unknown): Record<string, unknown> {
   return value && typeof value === "object" ? (value as Record<string, unknown>) : {};
 }
 
-const MAX_CAUSE_DEPTH = 8;
-
 function transportError(error: unknown) {
-  let next = error;
-  for (let depth = 0; next && depth < MAX_CAUSE_DEPTH; depth++) {
-    if (next instanceof BridgeGuardError || next instanceof IncompleteResponseError) return next;
-    next = fields(next).cause;
-  }
-  return undefined;
+  return findCause(
+    error,
+    (value) => value instanceof BridgeGuardError || value instanceof IncompleteResponseError,
+  );
 }
 
 async function providerFailure(

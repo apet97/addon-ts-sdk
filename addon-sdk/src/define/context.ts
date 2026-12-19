@@ -78,11 +78,10 @@ export interface Fence {
 export const continuation = Symbol("waitUntil");
 
 /** A job checks ownership before every Clockify request it sends: a first send, a repeat, or a changed follow-up such as a report with hidden amounts. */
-function checkEachDispatch(dispatch: typeof fetch | undefined, check: () => Promise<void>) {
-  const send = dispatch ?? globalThis.fetch;
+function checkEachDispatch(dispatch: typeof fetch, check: () => Promise<void>) {
   return async (input: RequestInfo | URL, init?: RequestInit) => {
     await check();
-    return send(input, init);
+    return dispatch(input, init);
   };
 }
 type ContextRequest = AddonRequest & { readonly [continuation]?: WaitUntil };

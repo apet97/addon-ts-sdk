@@ -370,6 +370,7 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
     const events: AddonEvent[] = [];
     const storage = await open();
     let app: AddonInstance | undefined;
+    const inbound = { lose: 0, repeat: 0 };
     const clock = emulate({
       manifest,
       role: "owner",
@@ -391,7 +392,6 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
         return app.fetchHandler(request);
       },
     });
-    const inbound = { lose: 0, repeat: 0 };
     let scheduleAt = Date.now();
     let later = 0;
     const transport = options.transport;
@@ -489,6 +489,12 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
     };
 
     let step: number | undefined;
+    const failureTrace = (...extra: string[]) => [
+      ...trace,
+      ...errors.map((line) => `reported: ${line}`),
+      ...unrecorded(clock),
+      ...extra,
+    ];
     const fail = (invariant: string, phase: InvariantPhase, message: string): never => {
       trace.push(`violated: ${invariant}`);
       failures.push({
@@ -497,7 +503,7 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
         seed,
         step,
         message,
-        trace: [...trace, ...errors.map((line) => `reported: ${line}`), ...unrecorded(clock)],
+        trace: failureTrace(),
       });
       throw new Violation(message);
     };
@@ -614,12 +620,7 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
           seed,
           step,
           message: text(error),
-          trace: [
-            ...trace,
-            ...errors.map((line) => `reported: ${line}`),
-            ...unrecorded(clock),
-            `error: ${text(error)}`,
-          ],
+          trace: failureTrace(`error: ${text(error)}`),
         });
     } finally {
       await app?.shutdown();

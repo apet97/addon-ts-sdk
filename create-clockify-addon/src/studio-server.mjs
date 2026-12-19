@@ -1,8 +1,6 @@
 import { createServer } from "node:http";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { Readable } from "node:stream";
-import { pipeline } from "node:stream/promises";
 import { setTimeout as delay } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
 import { inspect } from "node:util";
@@ -12,12 +10,14 @@ import {
   HOST_PLANS,
   HOST_ROLES,
   HOST_THEMES,
+  hideSecrets,
   openHostSession,
+  respond,
+  servicePath,
+  toRequest,
 } from "./host.mjs";
 
 const studioPath = "/__studio";
-const servicePath =
-  /^\/(?:api\/v1|report\/v1|pto|locations|screenshots)(?:\/|$)/;
 const keyBytes = 32;
 const keptLines = 200;
 const keptEntries = 50;
@@ -25,12 +25,8 @@ const shownErrorLines = 6;
 const periodAheadMs = 86_400_000;
 const drainMs = 3_000;
 const jobShutdownMs = 3_000;
-const jwt = /eyJ[\w-]{10,}\.[\w-]{10,}\.[\w-]{10,}/g;
 const secretField = /token|secret|password|authorization/i;
 const sameSite = new Set([undefined, "same-origin", "none"]);
-const roles = HOST_ROLES;
-const plans = HOST_PLANS;
-const themes = HOST_THEMES;
 const currencies = ["USD", "EUR", "GBP", "JPY"];
 const timeZones = ["UTC", "Europe/Belgrade", "America/New_York", "Asia/Tokyo"];
 const pagePolicy =
@@ -41,10 +37,7 @@ const assets = {
 };
 
 function hide(value, secrets) {
-  if (typeof value === "string")
-    return secrets
-      .reduce((text, secret) => text.replaceAll(secret, "[secret]"), value)
-      .replace(jwt, "[token]");
+  if (typeof value === "string") return hideSecrets(value, secrets);
   if (Array.isArray(value)) return value.map((item) => hide(item, secrets));
   if (value && typeof value === "object")
     return Object.fromEntries(
@@ -54,24 +47,6 @@ function hide(value, secrets) {
       ]),
     );
   return value;
-}
-
-function toRequest(incoming, origin) {
-  const { method } = incoming;
-  return new Request(origin + incoming.url, {
-    method,
-    headers: Object.entries(incoming.headersDistinct).flatMap(
-      ([name, values]) => values.map((value) => [name, value]),
-    ),
-    ...(method !== "GET" &&
-      method !== "HEAD" && { body: Readable.toWeb(incoming), duplex: "half" }),
-  });
-}
-
-async function respond(outgoing, response) {
-  outgoing.writeHead(response.status, Object.fromEntries(response.headers));
-  if (response.body) await pipeline(Readable.fromWeb(response.body), outgoing);
-  else outgoing.end();
 }
 
 const reply = (body, status = 200) =>
@@ -177,7 +152,6 @@ export async function main(load, port) {
       ...session,
       secret,
       fixtures,
-      identity: [session.identity.workspaceId, session.identity.addonId],
       async close() {
         try {
           await session.close();
@@ -210,9 +184,9 @@ export async function main(load, port) {
       runtime: target.runtime,
       store: target.store,
       failure,
-      roles,
-      plans,
-      themes,
+      roles: HOST_ROLES,
+      plans: HOST_PLANS,
+      themes: HOST_THEMES,
       currencies,
       timeZones,
       session: session && {
@@ -229,11 +203,17 @@ export async function main(load, port) {
       schedules: app?.schedules ?? [],
       users: emulator?.state.users.map(({ id, name }) => ({ id, name })) ?? [],
       installation: hide(
-        await app?.stores.installations.load(...identity),
+        await app?.stores.installations.load(
+          identity?.workspaceId,
+          identity?.addonId,
+        ),
         secrets,
       ),
       savedSettings: hide(
-        await app?.stores.settings.load(...identity),
+        await app?.stores.settings.load(
+          identity?.workspaceId,
+          identity?.addonId,
+        ),
         secrets,
       ),
       requests: (emulator?.requests ?? [])
@@ -260,8 +240,8 @@ export async function main(load, port) {
       const currency = input.currency ?? "USD";
       const timeZone = input.timeZone ?? "UTC";
       if (
-        !roles.includes(input.role) ||
-        !plans.includes(input.plan) ||
+        !HOST_ROLES.includes(input.role) ||
+        !HOST_PLANS.includes(input.plan) ||
         !currencies.includes(currency) ||
         !timeZones.includes(timeZone)
       )
@@ -394,7 +374,7 @@ export async function main(load, port) {
       );
       if (!page || !session)
         return reply({ message: failure ?? "No such page." }, 404);
-      const theme = themes.find(
+      const theme = HOST_THEMES.find(
         (name) => name === url.searchParams.get("theme"),
       );
       return Response.redirect(
@@ -448,7 +428,7 @@ export async function main(load, port) {
     if (message?.type === "readiness")
       readiness = { status: "done", ...message.report };
   });
-  await serial(() => start({ role: roles[0], plan: plans[0] }));
+  await serial(() => start({ role: HOST_ROLES[0], plan: HOST_PLANS[0] }));
   opened.resolve();
   process.send?.({
     type: "listening",

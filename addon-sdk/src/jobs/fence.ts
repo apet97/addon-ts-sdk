@@ -1,4 +1,5 @@
 import { brandClass } from "../shared/brand";
+import { findCause } from "../shared/cause";
 import { firstRow, sqlInt, sql, type SqlRow, type SqlStatement } from "../stores/sql";
 import type { JobRun } from "./receipts";
 import type { JobStateTableSpec } from "./states";
@@ -24,16 +25,9 @@ export type FencedAtomic = (
   statements: readonly SqlStatement[],
 ) => Promise<readonly (readonly SqlRow[])[]>;
 
-const MAX_CAUSE_DEPTH = 8;
-
 /** The `JobFenceError` in the cause chain of `error`, or `undefined`. A client can wrap the error of a fence that its transport calls. */
 export function jobFenceErrorOf(error: unknown): JobFenceError | undefined {
-  let next = error;
-  for (let depth = 0; next && depth < MAX_CAUSE_DEPTH; depth++) {
-    if (next instanceof JobFenceError) return next;
-    next = typeof next === "object" ? (next as { cause?: unknown }).cause : undefined;
-  }
-  return undefined;
+  return findCause(error, (value) => value instanceof JobFenceError);
 }
 
 function owned<T extends JobStateTableSpec>(

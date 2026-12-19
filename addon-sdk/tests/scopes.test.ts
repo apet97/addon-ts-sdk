@@ -2,26 +2,9 @@ import { spawnSync } from "node:child_process";
 import { cp, readFile, rm, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { expect, it, onTestFinished } from "vitest";
-import { checkAddonScopes } from "../../create-clockify-addon/src/index.mjs";
+import { checkAddonScopes } from "create-clockify-addon";
 
-interface Finding {
-  readonly code: string;
-  readonly item: string;
-  readonly message: string;
-}
-
-async function check(directory: string): Promise<Report> {
-  const report: unknown = await checkAddonScopes({ directory });
-  if (!report) throw new Error("The scope check did not run.");
-  return report as Report;
-}
-
-interface Report {
-  readonly ok: boolean;
-  readonly scopes: { readonly declared: string[]; readonly required: string[] };
-  readonly slots: Readonly<Record<string, { readonly calls: string[] } | undefined>>;
-  readonly findings: readonly Finding[];
-}
+const check = (directory: string) => checkAddonScopes({ directory });
 
 const examples = resolve(import.meta.dirname, "../../examples");
 const ledger = join(examples, "time-ledger");
@@ -60,10 +43,7 @@ it(
       required: ["TIME_ENTRY_READ", "USER_READ", "WORKSPACE_READ"],
     });
     // The jobs call the client only through src/lib/sync.ts.
-    expect(report.slots["jobs.reconcile"]?.calls).toEqual([
-      "timeEntries.listForUser",
-      "users.list",
-    ]);
+    expect(report.slots["jobs.reconcile"].calls).toEqual(["timeEntries.listForUser", "users.list"]);
     const aliased = await variant((at) =>
       edit(
         at("src/handlers/lifecycle.installed.ts"),

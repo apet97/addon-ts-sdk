@@ -76,14 +76,12 @@ export interface ReplayOutcome {
 
 type Claims = ClockifyLifecycleMatchedClaims;
 
-function failureText(error: unknown) {
-  return error instanceof Error ? error.name : "Error";
-}
-
 export function registerWebhooks(router: Router, services: Services) {
   const { plan, env, verification, stores, context, onError, kit, observe } = services;
   const { installations, reconcileLeases } = stores;
   const leaseMs = env.webhookLeaseMs ?? addon.webhookLease;
+  const isActive = async (workspaceId: string, addonId: string) =>
+    (await installations.getStatus(workspaceId, addonId)) === "ACTIVE";
   const byPath = new Map<string, Map<string, Subscription>>();
   for (const subscription of plan.subscriptions) {
     const { path, event } = subscription;
@@ -101,7 +99,6 @@ export function registerWebhooks(router: Router, services: Services) {
   ): Promise<{ response: AddonResponse; duplicate: boolean }> {
     const { workspaceId, addonId } = claims;
     const { event, spec, path } = target;
-    const active = async () => (await installations.getStatus(workspaceId, addonId)) === "ACTIVE";
     const mode = spec.mode ?? "reconcile";
     const select = spec.key ?? spec.coalesceKey ?? entity;
     const part = select(payload, claims);
@@ -110,7 +107,7 @@ export function registerWebhooks(router: Router, services: Services) {
     const key = JSON.stringify([mode, path, event, part]);
     let trailing = false;
     async function work() {
-      if (trailing && !(await active())) return { status: 403 };
+      if (trailing && !(await isActive(workspaceId, addonId))) return { status: 403 };
       trailing = true;
       const ctx = await context(request, claims, spec);
       return response(
@@ -166,7 +163,7 @@ export function registerWebhooks(router: Router, services: Services) {
     try {
       result = await dispatch(request, claims, target, payload);
     } catch (error) {
-      await failed(failureText(error)).catch((cause: unknown) =>
+      await failed(error instanceof Error ? error.name : "Error").catch((cause: unknown) =>
         reportAddonError(onError, cause, { source: "storage" }),
       );
       observe({ type: "webhook", workspaceId, event, outcome: "failed", status: 500 });
@@ -212,8 +209,7 @@ export function registerWebhooks(router: Router, services: Services) {
       const { workspaceId, addonId } = result.claims;
       if (!workspaceId || !addonId) return { status: 401 };
       const claims = { ...result.claims, workspaceId, addonId };
-      if ((await installations.getStatus(workspaceId, addonId)) !== "ACTIVE")
-        return { status: 403 };
+      if (!(await isActive(workspaceId, addonId))) return { status: 403 };
       const decode =
         env.decodeWebhookPayload ??
         (await import("@apet97/clockify115-sdk/webhook-codecs")).decodeWebhookPayload;
@@ -234,7 +230,7 @@ export function registerWebhooks(router: Router, services: Services) {
         claims: Claims;
         payload: ClockifyWebhookEvent;
       };
-      if (!target || (await installations.getStatus(workspaceId, addonId)) !== "ACTIVE") {
+      if (!target || !(await isActive(workspaceId, addonId))) {
         outcomes.push({ id: failure.id, event: failure.event, outcome: "skipped" });
         continue;
       }
