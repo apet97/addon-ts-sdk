@@ -191,6 +191,10 @@ describe("request-to-add-on workflow", { timeout: 120_000 }, () => {
     await proposeAddon({ directory });
     await approveAddon({ directory, by: "Reviewer" });
     await generateApprovedAddon({ directory });
+    // The default invariants database is SQLite, which a D1 add-on refuses, so the test opens a local D1.
+    const invariantsTest = await readFile(at("tests/invariants.test.ts"), "utf8");
+    expect(invariantsTest).toContain("createD1Database(await runtime.getD1Database");
+    expect(invariantsTest).toContain("async database()");
 
     const preview = await buildPreview({ directory, dryRun: true });
     expect(preview.ok).toBe(true);
@@ -199,6 +203,7 @@ describe("request-to-add-on workflow", { timeout: 120_000 }, () => {
     expect(preview.blockers).toEqual([
       "Verification has not passed for the approved files and the current code. Run --workflow verify until it passes.",
       "Replace the placeholder D1 database_id in wrangler.toml with the preview database.",
+      'Set PUBLIC_BASE_URL = "https://<preview URL>" under [vars] in wrangler.toml. The preview URL is https://preview-<name>.<workers.dev subdomain>.workers.dev.',
     ]);
     expect(preview.deploy.at(-1)).toBe(
       "npx wrangler versions upload --config dist/preview/wrangler.toml --preview-alias preview",
@@ -206,6 +211,23 @@ describe("request-to-add-on workflow", { timeout: 120_000 }, () => {
     const wrangler = await readFile(at("dist/preview/wrangler.toml"), "utf8");
     expect(wrangler.indexOf("no_bundle = true")).toBeLessThan(wrangler.indexOf("["));
     expect(wrangler).toContain('main = "worker.js"');
+
+    // The project's own [vars] table, with the preview URL, is joined rather than repeated.
+    const project = await readFile(at("wrangler.toml"), "utf8");
+    await writeFile(
+      at("wrangler.toml"),
+      project.replace("00000000-0000-0000-0000-000000000000", "preview-db") +
+        '\n[vars]\nPUBLIC_BASE_URL = "https://preview-tag.example.workers.dev"\n',
+    );
+    const ready = await buildPreview({ directory });
+    expect(ready.blockers).toEqual([
+      "Verification has not passed for the approved files and the current code. Run --workflow verify until it passes.",
+    ]);
+    const joined = await readFile(at("dist/preview/wrangler.toml"), "utf8");
+    expect(joined.match(/^\[vars\]/gm)).toHaveLength(1);
+    expect(joined).toContain(
+      '[vars]\nCLOCKIFY_PARENT_ORIGIN = "https://developer.clockify.me"\nDEVELOPER_MODE = "true"\nPUBLIC_BASE_URL = "https://preview-tag.example.workers.dev"',
+    );
   });
 
   it(

@@ -602,16 +602,18 @@ export async function approveAddon({ directory = ".", by } = {}) {
 
 function invariantsTestSource(store) {
   const sql = store !== "memory";
+  // The harness defaults to SQLite in memory, which a D1 add-on refuses; give it a local D1 per run.
+  const d1 = store === "d1";
   return `import assert from "node:assert/strict";
 import { test } from "node:test";
 import { checkInvariants, formatInvariantReport } from "@apet97/clockify-addon-sdk/testing";
-import { addon } from "../src/generated/addon.js";
+${d1 ? 'import { createD1Database } from "@apet97/clockify-addon-sdk/stores/d1";\nimport { Miniflare, convertV4MiniflareOptions } from "miniflare";\n' : ""}import { addon } from "../src/generated/addon.js";
 ${sql ? 'import { tokenCodec } from "../src/generated/codec.js";\n' : ""}import { invariants } from "../workflow/invariants.js";
 
 test("the approved invariants hold across seeded runs with faults and removal", async () => {
   const report = await checkInvariants({
     addon,
-${sql ? '    env: { codec: tokenCodec(Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString("base64")) },\n' : ""}    ...invariants,
+${sql ? '    env: { codec: tokenCodec(Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString("base64")) },\n' : ""}${d1 ? '    async database() {\n      const runtime = new Miniflare(convertV4MiniflareOptions({ modules: true, script: "export default {}", d1Databases: ["DB"] }));\n      return { db: createD1Database(await runtime.getD1Database("DB")), close: () => runtime.dispose() };\n    },\n' : ""}    ...invariants,
   });
   assert.ok(report.ok, formatInvariantReport(report));
 });
@@ -928,14 +930,24 @@ export async function buildPreview({ directory = ".", dryRun = false } = {}) {
       blockers.push(
         "Replace the placeholder D1 database_id in wrangler.toml with the preview database.",
       );
+    // The Worker serves its manifest only with an https PUBLIC_BASE_URL, which is the preview URL.
+    if (!/^PUBLIC_BASE_URL\s*=\s*"https:\/\//m.test(wrangler))
+      blockers.push(
+        'Set PUBLIC_BASE_URL = "https://<preview URL>" under [vars] in wrangler.toml. The preview URL is https://preview-<name>.<workers.dev subdomain>.workers.dev.',
+      );
+    const vars =
+      'CLOCKIFY_PARENT_ORIGIN = "https://developer.clockify.me"\nDEVELOPER_MODE = "true"\n';
+    // Top-level keys must come before the first table, so no_bundle goes right after main.
+    const bundled = wrangler.replace(
+      /^main = .*$/m,
+      `main = "${entry}"\n# The bundle is already built; deploy it as is.\nno_bundle = true`,
+    );
+    // TOML allows one [vars] table, so join the project's own when it has one.
     await writeFile(
       join(out, "wrangler.toml"),
-      // Top-level keys must come before the first table, so no_bundle goes right after main.
-      wrangler.replace(
-        /^main = .*$/m,
-        `main = "${entry}"\n# The bundle is already built; deploy it as is.\nno_bundle = true`,
-      ) +
-        '\n[vars]\nCLOCKIFY_PARENT_ORIGIN = "https://developer.clockify.me"\nDEVELOPER_MODE = "true"\n',
+      /^\[vars\][ \t]*$/m.test(bundled)
+        ? bundled.replace(/^\[vars\][ \t]*$/m, `[vars]\n${vars.trimEnd()}`)
+        : `${bundled}\n[vars]\n${vars}`,
     );
     files.push("wrangler.toml");
     deploy = [
