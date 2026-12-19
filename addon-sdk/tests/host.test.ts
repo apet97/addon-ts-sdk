@@ -199,6 +199,29 @@ describe("local Clockify host", { timeout: 60_000 }, () => {
     expect(report.ok).toBe(true);
   });
 
+  it("runs the twin with the invariants' model decisions unless told otherwise", async () => {
+    const seen: unknown[] = [];
+    const open = (decisions?: string) =>
+      openHostSession({
+        addon: notes,
+        manifest: {},
+        origin: "http://127.0.0.1:1",
+        ...(decisions && { decisions }),
+        load: async (name: string) =>
+          name.endsWith("/addon")
+            ? {
+                emulateAddon: (options: { decisions?: unknown }) => {
+                  seen.push(options.decisions);
+                  throw new Error("stop");
+                },
+              }
+            : { canPerform: () => ({}) },
+      } as never);
+    await expect(open()).rejects.toThrow("stop");
+    await expect(open("recorded")).rejects.toThrow("stop");
+    expect(seen).toEqual(["model", "recorded"]);
+  });
+
   it("refuses an add-on without instantiate and unknown switches", async () => {
     await expect(startLocalHost({ addon: {} as never })).rejects.toThrow(/defineAddon/);
     await expect(

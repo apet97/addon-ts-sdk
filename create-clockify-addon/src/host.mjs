@@ -69,6 +69,7 @@ export async function openHostSession({
   timeZone,
   seed,
   scenarios,
+  decisions = "model",
   operations = [],
   db,
   codec,
@@ -101,6 +102,8 @@ export async function openHostSession({
       ...(timeZone && { timeZone }),
       ...(seed && { seed }),
       ...(scenarios && { scenarios }),
+      // As checkInvariants runs the twin, so the host accepts the calls the invariants accept.
+      decisions,
       handler: (request) =>
         claim && new URL(request.url).searchParams.has("auth_token")
           ? claim(request)

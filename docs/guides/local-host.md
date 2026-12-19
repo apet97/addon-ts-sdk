@@ -56,6 +56,9 @@ This guard covers the global `fetch` only: without `--offline`, a raw socket or 
 request still reaches the network.
 Screenshots need Chrome or Chromium; set `CHROME_PATH` if it is not in a usual location.
 
-The emulator answers each call from recorded Clockify behaviour for the chosen role and plan. A
-combination without evidence answers 501, so pick a role and plan that the operations you use
-were recorded with, or treat the 501 as a gap to record.
+The emulator answers each call from recorded Clockify behaviour for the chosen role and plan. Like
+`checkInvariants`, the host runs it with `decisions: "model"`: a request no recording covers, such as
+adding a tag to an entry, is answered from the behaviour model's observed outcomes for that role and
+plan. A combination without any evidence answers 501, so pick a role and plan that the operations you
+use were recorded with, or treat the 501 as a gap to record. `openHostSession({ decisions: "recorded" })`
+allows only recorded answers.

@@ -118,6 +118,10 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   and `ok` compares against it. The help, the typings and the local-host guide no longer call the host without
   `--offline` "offline": it refuses only the global `fetch` and Chrome traffic, while `--offline` on macOS
   denies raw sockets and `node:https` too.
+- The local host (`--host`, `runLocalHost`, Add-on Studio) ran the twin with recorded decisions only, while
+  `checkInvariants` uses `decisions: "model"`, so the host declined calls the invariants accept
+  (`long-entry-flag`'s tag update, `approval-payroll`'s per-user entry list). `openHostSession` now defaults to
+  `decisions: "model"` as well; pass `decisions: "recorded"` to allow only recorded answers.
 - `--workflow verify` no longer trusts the project's own invariants test or verify script. An add-on
   that broke an approved invariant passed verify, audit and preview after
   `tests/invariants.test.ts` was edited to `assert.ok(report.ok || true)`. Verify now runs the
