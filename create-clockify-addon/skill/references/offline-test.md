@@ -16,6 +16,7 @@ It has `addonId`, `publicKeyPem`, `authToken`, `url`, `backendUrl`, `reportsUrl`
 - `environment`: A snapshot of the current environment.
 - `recordedSettings`: Forward with settings when replaying a built-in lock fixture in a predictor.
 - `inject`: Queue a fault on the shared workspace without changing any record.
+- `clearFaults`: Drop the queued faults that match, or every queued fault, and return how many were dropped.
 - `configure`: Switch plan, settings, currencies, time zone, lag, token state or plan gates on the live emulator.
 - `plans`: The plans with a modeled quota.
 - `asRole`: Bind a roster member holding this role, adding one when needed, with the primary caller's settings by default.
