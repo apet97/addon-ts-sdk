@@ -10279,6 +10279,12 @@ export interface PlanJournalRecord {
     readonly fingerprint: string;
     readonly state: "pending" | "committed" | "failed" | "reconcile";
     readonly entityId?: string;
+    /** A pending record's reservation time, in epoch milliseconds. */
+    readonly reservedAt?: number;
+    /** A pending or reconcile create's snapshot of the records that matched it when reserved. */
+    readonly baseline?: readonly string[];
+    /** A reconcile create's one new matching record, waiting to be adopted or rejected. */
+    readonly candidate?: string;
 }
 /** Structurally the `PlanJournal` that `ws.apply(plan, { journal })` accepts. */
 export interface SqlPlanJournal {

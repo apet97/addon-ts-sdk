@@ -63,6 +63,10 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 
 ### Changed
 
+- `PlanJournalRecord` lists the fields the paired SDK now stores in a plan journal record:
+  `reservedAt`, `baseline` (a create's matching IDs when it was reserved) and `candidate` (the one new
+  match a create waits on until it is adopted or rejected). `sqlPlanJournal` already stored the whole
+  record, so existing journals keep working.
 - `checkInvariants` checks invariants once the world has settled. After installation, each step,
   an upgrade and `settle`, it lets virtual time pass (the add-on's clock, the schedule and the
   twin's) until the twin has made every webhook redelivery it scheduled, up to its last attempt,
