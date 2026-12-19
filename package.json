@@ -31,6 +31,7 @@
     "bench": "npm run bench -w addon-sdk-bench",
     "bench:agents": "node benchmark/run.mjs",
     "bench:agents:dry-run": "node benchmark/run.mjs --dry-run --jobs 4",
+    "bench:agents:test": "node --test benchmark/lib/*.test.mjs",
     "dev:clockify-local": "npm run dev:clockify-local -w @apet97/clockify-addon-sdk --",
     "test:replay": "npm run test:replay -w @apet97/clockify-addon-sdk",
     "verify:fast": "npm run verify:fast -w @apet97/clockify-addon-sdk",
@@ -86,6 +87,7 @@
     "pair:test": "Test source, link and output mismatches in a disposable checkout.",
     "harness:test": "Check the development harness against the vendored Clockify schema and offline testkit.",
     "harness:receipt": "Validate the redacted development installation and revision observation.",
-    "bench:agents:dry-run": "Validate the 25 agent-benchmark tasks against the twin and grade the reference solutions, without running agents."
+    "bench:agents:dry-run": "Validate the 30 agent-benchmark tasks against the twin, grade the reference solutions and check the raw-twin helper, without running agents.",
+    "bench:agents:test": "Test the agent-benchmark statistics: pass-rate intervals, paired tests and run-to-run flips."
   }
 }

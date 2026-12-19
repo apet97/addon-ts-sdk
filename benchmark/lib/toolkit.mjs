@@ -11,7 +11,10 @@ import {
 } from "node:fs";
 import { dirname, join, relative } from "node:path";
 
-/** What each condition gets installed. The raw condition has no Clockify SDK. */
+/**
+ * What each condition gets installed. The raw conditions have no Clockify SDK; raw-twin adds only
+ * the testkit twin, for trying the add-on before finishing.
+ */
 export const CONDITION_PACKAGES = Object.freeze({
   platform: [
     "@apet97/clockify-addon-sdk",
@@ -24,6 +27,12 @@ export const CONDITION_PACKAGES = Object.freeze({
     "@types/node",
   ],
   raw: ["tsx", "typescript", "@types/node"],
+  "raw-twin": [
+    "tsx",
+    "typescript",
+    "@types/node",
+    "@apet97/clockify115-testkit",
+  ],
 });
 
 function readJson(file) {

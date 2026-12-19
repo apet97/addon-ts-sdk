@@ -1,0 +1,9 @@
+{
+  "name": "bench-addon",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "node --import tsx src/index.ts",
+    "twin": "node twin/twin.mjs"
+  }
+}

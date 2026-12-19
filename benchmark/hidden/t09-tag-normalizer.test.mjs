@@ -38,11 +38,11 @@ test("a duplicate after normalising is archived, not renamed", async () => {
   await check("webhook", () =>
     eventually(() => assert.equal(twin.tags("client work").length, 1)),
   );
-  const { id } = await twin.create("{ws}/tags", { name: "CLIENT WORK" });
+  const { id } = await twin.create("{ws}/tags", { name: " Client  Work" });
   await check("write", () =>
     eventually(() => {
       assert.equal(tag(id).archived, true);
-      assert.equal(tag(id).name, "CLIENT WORK");
+      assert.equal(tag(id).name, " Client  Work");
       assert.equal(twin.tags("client work").length, 1);
     }),
   );

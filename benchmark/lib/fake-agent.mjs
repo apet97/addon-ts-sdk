@@ -6,7 +6,9 @@ import { cpSync, existsSync } from "node:fs";
 import { join } from "node:path";
 
 const { BENCH_TASK: task, BENCH_CONDITION: condition } = process.env;
-const solution = join(import.meta.dirname, "..", "solutions", task, condition);
+// raw-twin differs from raw only in its toolkit, so it uses the raw solution.
+const kind = condition === "raw-twin" ? "raw" : condition;
+const solution = join(import.meta.dirname, "..", "solutions", task, kind);
 if (existsSync(solution))
   cpSync(solution, condition === "platform" ? "addon" : ".", {
     recursive: true,

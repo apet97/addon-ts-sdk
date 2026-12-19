@@ -1,8 +1,9 @@
 #!/usr/bin/env node
 // Agent benchmark runner (capability 13). See benchmark/README.md.
 //
-//   node benchmark/run.mjs                       5-task default sample, both conditions
-//   node benchmark/run.mjs --tasks all --jobs 4  all 25 tasks
+//   node benchmark/run.mjs                       5-task default sample, platform and raw
+//   node benchmark/run.mjs --tasks all --jobs 4  every task
+//   node benchmark/run.mjs --conditions all --repeat 3 --out <dir> [--resume]
 //   node benchmark/run.mjs --dry-run             validate every task and grade the reference solutions
 import { spawn } from "node:child_process";
 import {
@@ -24,7 +25,9 @@ import { renderMarkdown, summarize } from "./lib/results.mjs";
 const here = import.meta.dirname;
 const repo = resolve(here, "..");
 const sibling = resolve(repo, "..", "clockify-ts-sdk");
-const CONDITIONS = ["platform", "raw"];
+/** Every condition; `--conditions all` selects them, the default is platform and raw. */
+const CONDITIONS = ["platform", "raw", "raw-twin"];
+const DEFAULT_CONDITIONS = ["platform", "raw"];
 /** The default sample: one task each for webhook writes, reads, money, time zones and jobs. */
 export const DEFAULT_SAMPLE = [
   "t01-long-entry-flag",
@@ -46,7 +49,9 @@ const { values: args } = parseArgs({
   options: {
     tasks: { type: "string" },
     sample: { type: "string", default: "default" },
-    conditions: { type: "string", default: CONDITIONS.join(",") },
+    conditions: { type: "string", default: DEFAULT_CONDITIONS.join(",") },
+    repeat: { type: "string", default: "1" },
+    resume: { type: "boolean", default: false },
     jobs: { type: "string", default: "2" },
     "dry-run": { type: "boolean", default: false },
     agent: {
@@ -79,8 +84,7 @@ function loadTasks() {
       return { ...meta, dir, hidden: join(here, "hidden", `${name}.test.mjs`) };
     });
   const problems = [];
-  if (tasks.length !== 25)
-    problems.push(`expected 25 tasks, found ${tasks.length}`);
+  if (!tasks.length) problems.push("no tasks found");
   for (const task of tasks) {
     if (
       !task.id ||
@@ -226,6 +230,7 @@ async function prepareScratch(task, condition, scratch, toolkits) {
       },
     );
   } else {
+    // raw and raw-twin: the public API and Marketplace documentation, no SDK.
     cpSync(join(repo, "MARKETPLACE_DOCS"), join(scratch, "docs/marketplace"), {
       recursive: true,
     });
@@ -327,9 +332,34 @@ function outcome(agent, graded) {
   return passed ? "passed" : "failed";
 }
 
-async function runOne(task, condition, ctx) {
-  const scratch = join(ctx.scratchRoot, `${task.id}__${condition}`);
-  const logs = join(ctx.out, "runs", `${task.id}__${condition}`);
+/** One folder name per (task, condition, repeat), for scratch folders and saved logs. */
+const runKey = (task, condition, repeat) =>
+  `${task.id}__${condition}__r${repeat}`;
+
+/** A finished run saved by an earlier invocation with the same --out, unless it was an outage. */
+function savedRun(logs) {
+  const file = join(logs, "result.json");
+  if (!existsSync(file)) return undefined;
+  try {
+    const saved = JSON.parse(readFileSync(file, "utf8"));
+    return saved.status === "outage" ? undefined : saved;
+  } catch {
+    return undefined;
+  }
+}
+
+async function runOne(task, condition, repeat, ctx) {
+  const key = runKey(task, condition, repeat);
+  const scratch = join(ctx.scratchRoot, key);
+  const logs = join(ctx.out, "runs", key);
+  if (args.resume) {
+    const saved = savedRun(logs);
+    if (saved) {
+      log(`resumed ${saved.status} ${task.id} [${condition} #${repeat}]`);
+      return saved;
+    }
+  }
+  rmSync(logs, { recursive: true, force: true });
   mkdirSync(logs, { recursive: true });
   await prepareScratch(task, condition, scratch, ctx.toolkits);
   const command = args.agent
@@ -338,7 +368,7 @@ async function runOne(task, condition, ctx) {
   const wrapped = ctx.sandboxed
     ? `${SANDBOX_EXEC} -p ${quote(agentProfile())} /bin/sh -c ${quote(command)}`
     : command;
-  log(`agent ${task.id} [${condition}]`);
+  log(`agent ${task.id} [${condition} #${repeat}]`);
   const result = await run(wrapped, {
     cwd: scratch,
     env: {
@@ -357,16 +387,22 @@ async function runOne(task, condition, ctx) {
     ? { tests: [], ms: 0 }
     : await grade(task, scratch, ctx.sandboxed);
   const status = outcome(agent, graded);
-  log(`${status} ${task.id} [${condition}]`);
+  log(`${status} ${task.id} [${condition} #${repeat}]`);
   if (!args.keep) rmSync(scratch, { recursive: true, force: true });
-  return {
+  const record = {
     task: task.id,
     condition,
+    repeat,
     categories: task.categories,
     status,
     agent,
     tests: graded.tests,
   };
+  writeFileSync(
+    join(logs, "result.json"),
+    JSON.stringify(record, null, 2) + "\n",
+  );
+  return record;
 }
 
 async function dryRunOne(task, ctx) {
@@ -427,6 +463,27 @@ async function dryRunOne(task, ctx) {
   return results;
 }
 
+/** The raw-twin toolkit works: its twin helper starts the stub add-on, installs it and opens it. */
+async function dryRunTwinHelper(task, ctx) {
+  const scratch = join(ctx.scratchRoot, "raw-twin-helper");
+  await prepareScratch(task, "raw-twin", scratch, ctx.toolkits);
+  for (const file of ["server.mjs", "package.json"])
+    cpSync(join(here, "grader", "stub-addon", file), join(scratch, file));
+  const result = await run(`${quote(process.execPath)} twin/twin.mjs`, {
+    cwd: scratch,
+    env: process.env,
+    timeoutMs: 180_000,
+  });
+  if (!args.keep) rmSync(scratch, { recursive: true, force: true });
+  const ok = result.code === 0 && /"install": 2\d\d/.test(result.stdout);
+  log(`${ok ? "ok" : "FAILED"} raw-twin twin helper`);
+  return {
+    name: "the raw-twin twin helper installs and opens an add-on",
+    ok,
+    detail: ok ? "" : (result.stdout + result.stderr).slice(-600),
+  };
+}
+
 async function pool(items, size, fn) {
   const out = new Array(items.length);
   let next = 0;
@@ -443,10 +500,20 @@ async function pool(items, size, fn) {
 
 async function main() {
   const tasks = selectTasks(loadTasks());
-  const conditions = args.conditions.split(",").map((item) => item.trim());
+  const conditions =
+    args.conditions.trim() === "all"
+      ? CONDITIONS
+      : [...new Set(args.conditions.split(",").map((item) => item.trim()))];
   for (const condition of conditions)
     if (!CONDITIONS.includes(condition))
-      throw new Error(`Unknown condition ${condition}`);
+      throw new Error(
+        `Unknown condition ${condition}; use ${CONDITIONS.join(", ")} or all.`,
+      );
+  const repeat = Number(args.repeat);
+  if (!Number.isInteger(repeat) || repeat < 1)
+    throw new Error("--repeat needs a whole number of at least 1.");
+  if (args.resume && !args.out)
+    throw new Error("--resume needs the --out folder of the run to resume.");
   const runId = new Date().toISOString().replace(/[:.]/g, "-");
   const out = resolve(
     args.out ??
@@ -467,11 +534,17 @@ async function main() {
   try {
     if (args["dry-run"]) {
       const results = await pool(tasks, jobs, (task) => dryRunOne(task, ctx));
-      const failed = results.flatMap((result) =>
-        result.checks
+      const toolkitChecks = [await dryRunTwinHelper(tasks[0], ctx)];
+      const failed = [
+        ...results.flatMap((result) =>
+          result.checks
+            .filter((check) => !check.ok)
+            .map((check) => `${result.task}: ${check.name} ${check.detail}`),
+        ),
+        ...toolkitChecks
           .filter((check) => !check.ok)
-          .map((check) => `${result.task}: ${check.name} ${check.detail}`),
-      );
+          .map((check) => `toolkit: ${check.name} ${check.detail}`),
+      ];
       const solved = results.reduce(
         (sum, result) => sum + (result.platform ? 1 : 0) + (result.raw ? 1 : 0),
         0,
@@ -487,6 +560,10 @@ async function main() {
           (result) =>
             `| ${result.task} | ${result.checks.map((check) => `${check.ok ? "ok" : "FAIL"}: ${check.name}`).join("; ")} |`,
         ),
+        ...toolkitChecks.map(
+          (check) =>
+            `| (toolkit) | ${check.ok ? "ok" : "FAIL"}: ${check.name} |`,
+        ),
         "",
         failed.length
           ? "## Failures\n\n" + failed.map((line) => `- ${line}`).join("\n")
@@ -494,18 +571,24 @@ async function main() {
       ];
       writeFileSync(
         join(out, "dry-run.json"),
-        JSON.stringify({ runId, results }, null, 2) + "\n",
+        JSON.stringify({ runId, results, toolkitChecks }, null, 2) + "\n",
       );
       writeFileSync(join(out, "dry-run.md"), lines.join("\n") + "\n");
       console.log(lines.join("\n"));
       process.exitCode = failed.length ? 1 : 0;
       return;
     }
-    const pairs = tasks.flatMap((task) =>
-      conditions.map((condition) => ({ task, condition })),
+    // Repeat-major order, so an interrupted run has whole rounds over the tasks.
+    const plan = Array.from(
+      { length: repeat },
+      (_, index) => index + 1,
+    ).flatMap((round) =>
+      tasks.flatMap((task) =>
+        conditions.map((condition) => ({ task, condition, round })),
+      ),
     );
-    const runs = await pool(pairs, jobs, ({ task, condition }) =>
-      runOne(task, condition, ctx),
+    const runs = await pool(plan, jobs, ({ task, condition, round }) =>
+      runOne(task, condition, round, ctx),
     );
     const meta = {
       runId,
@@ -518,6 +601,7 @@ async function main() {
         : "none",
       tasks: tasks.map((task) => task.id),
       conditions,
+      repeat,
     };
     const summary = summarize(runs, conditions);
     writeFileSync(
