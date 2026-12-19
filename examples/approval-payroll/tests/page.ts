@@ -20,9 +20,10 @@ export async function checkPage(world: Lab) {
   });
   await world.idle();
   const open = (await world.period(WEEK))!;
+  // As the page's form posts it: FormData gives each field as an array of strings.
   const approved = await world.act(MANAGER, "/actions/approve", {
-    period: WEEK,
-    digest: open.digest,
+    period: [WEEK],
+    digest: [open.digest],
   });
   assert.deepEqual(approved.body, {
     ok: true,
@@ -53,17 +54,21 @@ export async function checkPage(world: Lab) {
     ),
   );
   assert.match(html, /<p>You are a manager\.<\/p>/);
-  // The confirm form carries the week and the digest that the manager approved.
+  // The confirm form posts the week and the digest that the manager approved: checked one-choice fields, since the
+  // page script leaves read-only and disabled fields out of the body.
+  const confirm = html.match(
+    new RegExp(`<form id="confirm${WEEK.replaceAll("-", "")}"[^]*?</form>`),
+  )?.[0];
+  assert.ok(confirm, "the confirm form is on the page");
   assert.match(
-    html,
-    new RegExp(
-      `id="confirm${WEEK.replaceAll("-", "")}-period" name="period" type="text" value="${WEEK}" readonly`,
-    ),
+    confirm,
+    new RegExp(`name="period" type="radio" value="${WEEK}" checked`),
   );
   assert.match(
-    html,
-    new RegExp(`name="digest" type="text" value="${open.digest}" readonly`),
+    confirm,
+    new RegExp(`name="digest" type="radio" value="${open.digest}" checked`),
   );
+  assert.doesNotMatch(confirm, /readonly|disabled/);
   // The prepare form suggests the last Monday whose week has ended.
   const today = new Date();
   const monday = Date.UTC(

@@ -615,7 +615,7 @@ export interface LocalHost {
   close(): Promise<void>;
 }
 
-/** Run an add-on in a simulated Clockify backed by the testkit twin, headless and offline: install, use, screenshot and uninstall. Add-on Studio uses the same engine. */
+/** Run an add-on in a simulated Clockify backed by the testkit twin, headless, with fetch and Chrome kept on loopback: install, use, screenshot and uninstall. Add-on Studio uses the same engine. */
 export function startLocalHost(options: LocalHostOptions): Promise<LocalHost>;
 /** The engine shared by Add-on Studio and the local host: one emulated workspace and one add-on instance on one origin. */
 export function openHostSession(options: object): Promise<object>;
@@ -630,13 +630,15 @@ export function findChrome(
 ): string | undefined;
 
 export interface LocalHostReport {
-  /** True when install and uninstall succeeded, every page answered 200 and stayed local, no data remained and nothing reached the network. */
+  /** True when install and uninstall succeeded, every page answered its expected status and stayed local, no data remained and nothing reached the network. */
   readonly ok: boolean;
   readonly switches: HostSwitches;
   readonly install: { readonly status: number };
   readonly pages: readonly {
     readonly path: string;
     readonly status: number;
+    /** 403 for an admin-only page (or the settings page) when the role is neither owner nor admin, else 200. */
+    readonly expected: 200 | 403;
     readonly file?: string;
     readonly outside?: readonly string[];
   }[];

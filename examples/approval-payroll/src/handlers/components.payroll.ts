@@ -1,4 +1,4 @@
-import { text } from "@apet97/clockify-addon-sdk/define";
+import { dropdown, text } from "@apet97/clockify-addon-sdk/define";
 import { form, list, table } from "@apet97/clockify-addon-sdk/ui/blocks";
 import { defineComponent } from "@apet97/clockify-addon-sdk/ui/component";
 import type { ComponentHandler } from "../generated/handlers.js";
@@ -43,15 +43,25 @@ function status(period: Period): string {
   }
 }
 
-/** One small form for each step a person can take on a period. The server checks who sends it. */
+/**
+ * One small form for each step a person can take on a period. The server checks who sends it. The week and version
+ * are one-choice fields, not read-only ones, because the page script leaves read-only fields out of what it posts.
+ */
 function steps(period: Period) {
   const fields = [
-    text({ id: "period", name: "Week", value: period.start, readOnly: true }),
-    text({
+    dropdown({
+      id: "period",
+      name: "Week",
+      value: period.start,
+      allowedValues: [period.start],
+      required: true,
+    }),
+    dropdown({
       id: "digest",
       name: "Version",
       value: period.digest,
-      readOnly: true,
+      allowedValues: [period.digest],
+      required: true,
     }),
   ];
   const id = period.start.replaceAll("-", "");

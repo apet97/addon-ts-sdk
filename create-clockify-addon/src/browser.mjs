@@ -89,6 +89,9 @@ export async function launchBrowser({ executable = findChrome() } = {}) {
         delay(5_000).then(() => child.kill("SIGKILL")),
       ]);
     }
+    // Chrome's helper processes inherit its stderr and can hold the pipe open after Chrome exits,
+    // which would keep this process alive.
+    child.stderr.destroy();
     await rm(profile, { recursive: true, force: true }).catch(() => undefined);
   }
   let endpoint;

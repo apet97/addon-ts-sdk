@@ -2,6 +2,7 @@ import type { ActionHandler } from "../generated/handlers.js";
 import { csvAdapter } from "../lib/adapters/csv.js";
 import { harvestAdapter } from "../lib/adapters/harvest.js";
 import { failureOf, readProjects, readUsers } from "../lib/clockify.js";
+import { formBody } from "../lib/form.js";
 import { suggest } from "../lib/plan.js";
 import { isRefusal, type SourceSnapshot } from "../lib/source.js";
 import {
@@ -19,7 +20,7 @@ const text = (value: unknown) => (typeof value === "string" ? value : "");
  * Harvest token is used for this read only and is never stored or logged.
  */
 const handler: ActionHandler<"actions.read"> = async (ctx) => {
-  const body = (ctx.body ?? {}) as Record<string, unknown>;
+  const body = formBody(ctx.body);
   const timeZone = text(body.timeZone) || "UTC";
   const open = await openMigration(ctx.storage);
   if (open && !["read", "previewed"].includes(open.value.status))

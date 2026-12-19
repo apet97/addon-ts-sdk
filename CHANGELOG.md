@@ -73,6 +73,25 @@ Next release: 2.0.0, because `AddonErrorSource` gains values (see Breaking).
 
 ### Fixed
 
+- The page script's action result showed "Not started. Reason: undefined." for a `{ status: "refused" }` reply
+  that carried a `message` and no job `reason`. It now shows the message, and a `{ status: "failed" }` reply
+  shows as failed with its message instead of as done.
+- The `migration-kit` page could not read a CSV file or Harvest, or save a mapping: the page's forms post each
+  field as a one-value array, and the read and mapping actions accepted only strings, so "Read CSV" fell through
+  to the Harvest branch. Both actions now unwrap one-value fields.
+- The `approval-payroll` page could not prepare, approve, confirm or retry a week. Its forms posted the week as
+  a one-value array, which the actions refused with 400, and the approve, confirm, prepare-again and retry forms
+  carried the week and version in read-only fields, which the page script leaves out of the body. The actions
+  now unwrap one-value fields, and those forms carry the week and version as checked one-choice fields.
+- `create-clockify-addon --host` could hang after printing nothing: the host child sent its report but never
+  exited, because Chrome's helper processes inherited Chrome's stderr pipe and kept it open after Chrome closed.
+  Closing the browser now releases that pipe.
+- `create-clockify-addon --host` (and `runLocalHost`) failed every run with a role other than owner or admin:
+  an admin-only component or the settings page correctly answered 403, but the report required 200. Each page
+  in the report now has `expected` (403 for those pages when the role is neither owner nor admin, else 200),
+  and `ok` compares against it. The help, the typings and the local-host guide no longer call the host without
+  `--offline` "offline": it refuses only the global `fetch` and Chrome traffic, while `--offline` on macOS
+  denies raw sockets and `node:https` too.
 - The `migration-kit` example read a wall-clock time without an offset (CSV `start`, Harvest `started_time` and
   the 09:00 day start) with the zone's offset at midnight, so a time after a daylight-saving change on the same day
   was an hour off (New York, 1 Nov 2026 20:00 became 00:00 UTC, not 01:00). It now uses the offset in force at
