@@ -9998,15 +9998,15 @@ export type JobRow = RowIdentity & (RowResult | {
 });
 export type ProcessedRow = RowIdentity & RowResult;
 export declare function readRow(db: SqlDatabase, subjectId: string, rowKey: string, generation?: string): Promise<JobRow | undefined>;
+export declare function rowProcessor<T extends JobStateTableSpec>({ db, now }: Storage<T>, { subject, owner }: JobRun<T>, fence: JobFence, limit: number, maxQueued: number): {
+    processRow: <V>(input: ProcessRow<V>) => Promise<ProcessedRow>;
+    releaseRow: (rowKey: string) => Promise<boolean>;
+};
 /** Rows of one subject generation in row key order, after `after`. */
 export declare function listRows(db: SqlDatabase, subjectId: string, generation: string, { after, limit }: {
     readonly after?: string;
     readonly limit: number;
 }): Promise<JobRow[]>;
-export declare function rowProcessor<T extends JobStateTableSpec>({ db, now }: Storage<T>, { subject, owner }: JobRun<T>, fence: JobFence, limit: number, maxQueued: number): {
-    processRow: <V>(input: ProcessRow<V>) => Promise<ProcessedRow>;
-    releaseRow: (rowKey: string) => Promise<boolean>;
-};
 export {};
 ```
 
