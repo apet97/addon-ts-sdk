@@ -82,3 +82,12 @@ test("a report range that drops the last day breaks the match with a direct repo
   );
   broke(report, INVARIANTS.same);
 });
+
+test("rows that read money from the time report's group break the match with a direct report", async () => {
+  const report = await planted(
+    "lib/measure.ts",
+    "source: grouped.get(run.measure)?.get(id)?.group,",
+    "source: leaf.group,",
+  );
+  broke(report, INVARIANTS.same);
+});

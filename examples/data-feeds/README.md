@@ -51,15 +51,18 @@ in the URL can send the `key` value as `Authorization: Bearer <key>` instead.
 twin, with random rotations, revocations and roster changes, and rewritten reports (amounts hidden, currencies
 missing, a second currency):
 
-1. the feed and a direct report (`reportQuery` of the SDK) give the same answer
+1. the feed and a direct report (`reportQuery` of the SDK) give the same answer: every total, and every row line for
+   every metric (each money metric from the report run with its own `amountShown`), grouped by nothing, by project,
+   or by project then user. The twin has no summary recording for the other groupings, so they aren't compared.
 2. currencies never mix in a total
 3. an unknown value is never served as a number
 4. a revoked feed or an owner without admin access serves nothing
 5. uninstall leaves no rows and no working feed
 
-[`tests/planted.test.ts`](tests/planted.test.ts) plants four bugs in a copy of `src` and shows that each breaks an
+[`tests/planted.test.ts`](tests/planted.test.ts) plants five bugs in a copy of `src` and shows that each breaks an
 invariant: skipping the owner's access check, serving hidden amounts as 0, labelling every amount with one currency,
-and a report range that drops the last day.
+a report range that drops the last day, and rows that read money from the time report's group instead of their own
+measure's.
 
 ```sh
 npm run verify   # types, spec, lint, format and all tests

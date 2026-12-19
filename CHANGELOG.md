@@ -71,6 +71,10 @@ Next release: 2.0.0, because `AddonErrorSource` gains values (see Breaking).
   waits, a Clockify read (GET or HEAD) answered 429 now waits for the workspace pause and is sent again, at most
   twice, instead of failing the handler. Webhooks still answer at once so that Clockify redelivers, jobs keep their
   own policy, and the request budget never resends a write.
+- The data-feeds example's "same answer" invariant now compares every row line, for every metric and
+  each grouping the twin answers (none, project, project then user), with the direct report's groups;
+  before, it compared totals and one-level duration rows only. A planted test reads row money from
+  the wrong report and must break it.
 - `create-clockify-addon --host --offline` was refused as an unknown option combination; `--offline` is accepted
   again.
 

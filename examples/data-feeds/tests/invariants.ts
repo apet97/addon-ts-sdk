@@ -18,6 +18,7 @@ import {
   METRICS,
   type DataQuery,
   type DimensionName,
+  type MetricName,
 } from "../src/lib/measure.js";
 import {
   CREATE_DEFAULTS,
@@ -41,6 +42,11 @@ export const INVARIANTS = {
   uninstall: "uninstall leaves no rows and no working feed",
 } as const;
 const ZONES = ["UTC", "Europe/Belgrade", "America/New_York"];
+/**
+ * One- and two-level groupings. The twin answers summary reports grouped by project and by project then user; it has
+ * no recording for USER, CLIENT or CLIENT then PROJECT as the outer group (501 even with decisions: "model"), so the
+ * feed's other groupings can't be compared here.
+ */
 const GROUPINGS: readonly (readonly DimensionName[])[] = [
   [],
   ["project"],
@@ -123,6 +129,127 @@ function wellFormed(all: readonly Line[]) {
   }
 }
 
+type ReportGroup = {
+  _id?: unknown;
+  id?: unknown;
+  children?: ReportGroup[] | null;
+  amounts?: { type?: unknown; amountByCurrency?: Amount[] }[];
+  [field: string]: unknown;
+};
+
+/** The direct report's leaf groups, keyed by the grouping's IDs from the outermost level in. */
+function directLeaves(
+  groups: readonly ReportGroup[] | null | undefined,
+  depth: number,
+  prefix: readonly (string | null)[] = [],
+): Map<string, ReportGroup> {
+  const found = new Map<string, ReportGroup>();
+  for (const group of groups ?? []) {
+    const id = group._id ?? group.id;
+    const key = [...prefix, typeof id === "string" && id ? id : null];
+    if (depth > 1)
+      for (const [inner, leaf] of directLeaves(group.children, depth - 1, key))
+        found.set(inner, leaf);
+    else found.set(JSON.stringify(key), group);
+  }
+  return found;
+}
+
+/**
+ * What a row must serve for one metric, read straight from the direct report's group: `currency → value` for a
+ * known value (money has one entry per currency, other units one entry under ""), `"none"` for a known empty money
+ * list, and `"unknown"` when the group does not carry the value. The twin's summary groups carry `duration` and the
+ * requested measure's per-currency `amounts`, but no `entriesCount`, and the catalog says groups never carry billable
+ * time: for those the feed's rows must be unknown, which this compares too.
+ */
+function expectedCell(
+  metric: MetricName,
+  group: ReportGroup | undefined,
+): Map<string, number> | "none" | "unknown" {
+  const { summary } = METRICS[metric];
+  if (!group || !summary.group) return "unknown";
+  if (summary.group !== "amounts") {
+    const value = group[summary.group];
+    return typeof value === "number" ? new Map([["", value]]) : "unknown";
+  }
+  const item = (group.amounts ?? []).find(
+    (amount) => amount.type === summary.amountShown,
+  );
+  if (!item || !Array.isArray(item.amountByCurrency)) return "unknown";
+  if (!item.amountByCurrency.length) return "none";
+  const values = new Map<string, number>();
+  for (const { currency, amount } of item.amountByCurrency) {
+    if (typeof currency !== "string" || typeof amount !== "number")
+      return "unknown";
+    values.set(currency, roundMinorUnits(amount as never));
+  }
+  return values;
+}
+
+/** What a row served for one metric, in the shape of expectedCell. */
+function servedCell(
+  found: readonly Line[],
+): Map<string, number> | "none" | "unknown" | string {
+  if (found.length === 1 && found[0]!.status === "unknown") return "unknown";
+  if (found.length === 1 && found[0]!.status === "none") return "none";
+  if (found.every((line) => line.status === "known"))
+    return new Map(found.map((line) => [line.currency ?? "", line.value!]));
+  return `mixed lines ${JSON.stringify(found)}`;
+}
+
+/**
+ * Every row line, for every metric, against the direct report's leaf groups: the same rows, and in each row the same
+ * value per currency (money from the report run with that metric's own measure, time from any of them).
+ */
+async function sameRows(l: FeedTwin, json: readonly Line[], query: DataQuery) {
+  if (!query.by.length) {
+    assert.equal(
+      json.filter((line) => line.level === "row").length,
+      0,
+      "an ungrouped feed has no rows",
+    );
+    return;
+  }
+  const rowKey = (line: Line) =>
+    JSON.stringify(
+      query.by.map((name) => (line[name] as string | null) ?? null),
+    );
+  const served = new Map<string, Line[]>();
+  for (const line of json)
+    if (line.level === "row") {
+      const key = `${rowKey(line)}/${line.metric}`;
+      served.set(key, [...(served.get(key) ?? []), line]);
+    }
+  const reports = new Map<string, Map<string, ReportGroup>>();
+  for (const metric of query.metrics) {
+    const measure = METRICS[metric].summary.amountShown;
+    const sent = measure === "HIDE_AMOUNT" ? "EARNED" : measure;
+    let leaves = reports.get(sent);
+    if (!leaves) {
+      const direct = await l.direct(query, sent);
+      leaves = directLeaves(
+        direct.data.groupOne as ReportGroup[] | undefined,
+        query.by.length,
+      );
+      reports.set(sent, leaves);
+    }
+    const rows = [
+      ...new Set(json.filter((line) => line.level === "row").map(rowKey)),
+    ].sort();
+    assert.deepEqual(
+      rows,
+      [...leaves.keys()].sort(),
+      `the feed's ${query.by.join("/")} rows differ from the report groups`,
+    );
+    for (const key of rows)
+      assert.deepEqual(
+        servedCell(served.get(`${key}/${metric}`) ?? []),
+        expectedCell(metric, leaves.get(key)),
+        `row ${key} ${metric} differs from the report group`,
+      );
+  }
+}
+
 async function same(l: FeedTwin, url: string, query: DataQuery) {
   const json = await lines(await l.pull(url, "json"));
   wellFormed(json);
@@ -138,21 +265,7 @@ async function same(l: FeedTwin, url: string, query: DataQuery) {
     expected,
     "feed totals differ from the direct report",
   );
-  if (query.by.length === 1 && query.metrics.includes("duration")) {
-    const direct = await l.direct(query, "EARNED");
-    const groups = new Map(
-      (direct.data.groupOne ?? []).map((group) => [
-        String((group as { _id?: unknown })._id),
-        group.duration,
-      ]),
-    );
-    const rows = new Map(
-      json
-        .filter((line) => line.level === "row" && line.metric === "duration")
-        .map((line) => [String(line[query.by[0]!]), line.value]),
-    );
-    assert.deepEqual(rows, groups, "feed rows differ from the report groups");
-  }
+  await sameRows(l, json, query);
   const csv = csvLines(await (await l.pull(url, "csv")).text());
   assert.equal(csv.length, json.length);
   csv.forEach((row, index) => {
