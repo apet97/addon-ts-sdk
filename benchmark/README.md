@@ -2,14 +2,21 @@
 
 This benchmark measures how often a coding agent ships a working Clockify add-on from a
 plain-language request, what that costs and which defects the acceptance tests catch. Each task
-runs in two conditions:
+runs in up to three conditions:
 
 - **platform**: the agent gets the add-on SDK, the Clockify SDK, the testkit, `create-clockify-addon`
   and its `build-clockify-addon` skill.
 - **raw**: the agent gets a bare Node.js/TypeScript template, Clockify's REST API as OpenAPI and
   Clockify's Marketplace add-on documentation. It gets no SDK.
+- **raw-twin**: everything raw gets, plus the local Clockify twin to test its add-on before it
+  finishes: the testkit package (`@apet97/clockify115-testkit`, with its README) and
+  `twin/twin.mjs`, a helper that runs `npm start` against a fresh twin the way the grader does
+  (`npm run twin` for a smoke check, `startTwin()` for its own scripts). It gets no SDK, no
+  add-on kit, no skill and no platform docs. The twin embeds the recorded Clockify behaviour it
+  answers from, but the agent gets no behaviour-model document. This condition separates what
+  the platform adds from what a local Clockify alone adds.
 
-Both conditions get the same request, the same runtime contract ([CONTRACT.md](CONTRACT.md)), the
+Every condition gets the same request, the same runtime contract ([CONTRACT.md](CONTRACT.md)), the
 same prompt, model, effort, time cap and turn cap. Hidden acceptance tests then run the add-on
 against the testkit twin (`emulateAddon` from `@apet97/clockify115-testkit`). They check only
 observable behaviour: the changes the add-on makes in the workspace and what its views, actions
@@ -19,9 +26,12 @@ and pages return. They never read its code.
 
 ```sh
 npm run pair:build && npm run build      # once: the SDK, the Clockify SDK and the testkit
-npm run bench:agents                     # the default 5-task sample, both conditions
+npm run bench:agents                     # the default 5-task sample, platform and raw
 npm run bench:agents -- --tasks all --jobs 4
-npm run bench:agents -- --dry-run        # no agents: validate all 25 tasks and grade the reference solutions
+npm run bench:agents -- --tasks all --conditions all --repeat 3 --jobs 4 --out benchmark/results/r3
+npm run bench:agents -- --tasks all --conditions all --repeat 3 --jobs 4 --out benchmark/results/r3 --resume
+npm run bench:agents -- --dry-run        # no agents: validate every task and grade the reference solutions
+npm run bench:agents:test                # unit tests for the statistics
 ```
 
 `npm run bench:agents` is `node benchmark/run.mjs`. Options:
@@ -30,7 +40,9 @@ npm run bench:agents -- --dry-run        # no agents: validate all 25 tasks and 
 | --- | --- | --- |
 | `--tasks <ids>` | the default sample | Comma-separated task IDs or prefixes (`t01,t10`), or `all`. |
 | `--sample default\|all` | `default` | The task set when `--tasks` is absent. |
-| `--conditions` | `platform,raw` | Either or both conditions. |
+| `--conditions` | `platform,raw` | Any comma-separated subset of `platform`, `raw` and `raw-twin`, or `all`. |
+| `--repeat N` | `1` | Run every (task, condition) N times, each in its own fresh scratch folder. |
+| `--resume` | off | Reuse the runs already finished in `--out` (each run's `runs/<task>__<condition>__r<k>/result.json`) and run only the rest. Outages are run again. Needs `--out`. |
 | `--jobs N` | `2` | Runs in parallel. |
 | `--agent "<command>"` | see below | The agent command, run in the scratch folder. `{prompt}` is replaced by the quoted prompt, `{maxTurns}` by the turn cap. `BENCH_AGENT` sets it too. |
 | `--timeout-min` | `30` | Wall-clock cap per agent run; the process group is killed after it. |
@@ -53,27 +65,55 @@ A run with no `--tasks` covers five tasks: `t01-long-entry-flag` (webhook write 
 `t17-week-total` (time zones and week start) and `t23-overtime-job` (a background job). It spreads
 one task over each kind of work at a fifth of the cost of the full set, as the orchestrator decided
 on 2026-12-19 together with Sonnet 5.5 as the default model. Every task in the sample has a
-reference solution that the dry run grades. Use `--tasks all` for all 25. With 5 tasks, one task
+reference solution that the dry run grades. Use `--tasks all` for every task. With 5 tasks, one task
 moves a condition's pass rate by 20 points, so read the sample as a smoke run, not a measurement.
 
 ## What each run does
 
 1. Builds each condition's `node_modules` once per run by copying the dependency closure of its
    packages out of this repository's install (copies, not links, so nothing resolves back here).
-2. Creates a scratch folder for each task and condition under the system temporary directory,
-   outside this repository: the condition's template, its `node_modules` (an APFS clone on macOS),
-   `TASK.md` (the request followed by `CONTRACT.md`), and the skill (platform) or the API docs (raw).
+2. Creates a scratch folder for each task, condition and repeat under the system temporary
+   directory, outside this repository: the condition's template, its `node_modules` (an APFS clone
+   on macOS), `TASK.md` (the request followed by `CONTRACT.md`), and the skill (platform) or the
+   API docs (raw, raw-twin). Runs go in repeat-major order (every task and condition once, then
+   again), so an interrupted run holds whole rounds.
 3. Runs the agent there with the time and turn caps and `npm_config_offline=true`.
 4. Copies `grader/` and the task's hidden test into `<scratch>/.grade/`, and only then runs it with
    `node --test`. The grader starts the add-on with `npm start`, reads its manifest, connects it to
    a fresh twin, installs it and exercises it.
 5. Records per hidden test whether it passed and, if not, its defect category; the agent's cost,
-   tokens and turns from its JSON output; and its duration.
-6. Writes `results.json` and `results.md`: the baseline per condition (pass rate, hidden tests
-   passed, cost, cost per passing add-on, median minutes overall and for passing runs, tokens),
-   defects by category, a paired comparison on the same tasks (both, platform only, raw only,
-   neither, the exact sign test on discordant pairs, the points one task is worth, and the time
-   ratio only over tasks both passed) and one row per run.
+   tokens and turns from its JSON output; and its duration. Each run's record is saved as
+   `runs/<task>__<condition>__r<k>/result.json` next to the agent's output, which `--resume` reads.
+6. Writes `results.json` and `results.md` (below).
+
+## Results and statistics
+
+The task is the unit of analysis: repeats of one task are not independent, so every interval and
+test resamples or permutes tasks, not runs.
+
+- **Baselines per condition**: passing runs over scored runs and that pass rate with a Wilson 95%
+  interval (which treats runs as independent, so it is too narrow when tasks repeat); the **task
+  mean pass rate**, the mean over tasks of each task's pass fraction across its scored repeats,
+  with a 95% percentile bootstrap interval over tasks (4000 resamples, fixed seed); tasks that
+  always and never passed; tasks that flipped; hidden tests passed; outages, harness errors and
+  timeouts; cost, cost per passing run, median minutes overall and for passing runs, and tokens.
+- **Pass fraction per task** (with `--repeat` above 1): passes over scored repeats, per condition.
+- **Defects by category.**
+- **Paired comparisons** for each pair of selected conditions (platform − raw, platform − raw-twin,
+  raw-twin − raw), over the tasks scored in both. The headline is the mean per-task pass-rate
+  difference, with a bootstrap 95% interval over tasks and a two-sided paired permutation test
+  (exact sign flips of the per-task differences up to 20 non-zero tasks, 20000 seeded Monte Carlo
+  flips beyond). It also gives the per-task **majority** outcome (a task passes when more than
+  half its scored repeats pass; a tie is not a pass) as both, A only, B only and neither, with the
+  exact sign test on the discordant tasks. With one repeat the two views coincide and match the
+  earlier single-run sign test. The time ratio uses each task's median time over passing runs,
+  only for tasks both conditions passed. `summary.paired` in `results.json` keeps the earlier
+  platform/raw field names (`platformOnly`, `rawOnly`, `differencePoints`, `signTestP`,
+  `medianRawOverPlatformTime`), all on the majority outcome.
+- **Run-to-run flips** (with `--repeat` above 1): each (task, condition) whose scored repeats
+  disagree, with its statuses in repeat order.
+- **Harness errors**: the failing setup step of every run with that status.
+- **Runs**: one row per run, with its repeat number.
 
 A run passes only when every hidden test passes. Statuses: `passed`, `failed`, `timeout`,
 `outage` (the agent stopped on a service error such as overload or a usage limit; excluded from
@@ -101,24 +141,25 @@ and `other`.
 
 | Path | Contents |
 | --- | --- |
-| `tasks/<id>/request.md`, `task.json` | The 25 requests and their categories. This is all the agent sees of a task. |
+| `tasks/<id>/request.md`, `task.json` | The requests and their categories. This is all the agent sees of a task. |
 | `CONTRACT.md` | How the add-on is started and called. Appended to every request. |
 | `hidden/<id>.test.mjs` | The hidden acceptance tests. |
 | `grader/` | The twin harness (`twin.mjs`), synthetic fixtures, the test reporter and a do-nothing stub add-on. |
-| `templates/platform`, `templates/raw` | What each scratch folder starts from. |
+| `templates/platform`, `templates/raw`, `templates/raw-twin` | What each scratch folder starts from. `templates/raw-twin/twin/twin.mjs` is the twin helper. |
 | `solutions/<id>/platform`, `raw`, `wrong` | Reference solutions, and a deliberately wrong one for `t10`. |
-| `lib/` | Toolkit builder, results table and a fake agent. |
+| `lib/` | Toolkit builder, results table and statistics (with `results.test.mjs`) and a fake agent. |
 
 ## The dry run
 
 `--dry-run` runs no agent. For each task it checks the files, grades the stub add-on (the hidden
 tests must run against the twin without a harness error, and must fail), grades every reference
 solution (it must pass) and the wrong one (it must fail). Reference solutions exist for t01, t10
-and t20 (platform) and t11, t17 and t23 (raw), so both conditions are shown to be passable. It
-writes `dry-run.md` and `dry-run.json` and exits non-zero when a check fails.
+and t20 (platform) and t11, t17 and t23 (raw), so both conditions are shown to be passable. It also
+builds the raw-twin toolkit and checks that its twin helper starts the stub add-on, installs it and
+opens its page. It writes `dry-run.md` and `dry-run.json` and exits non-zero when a check fails.
 
 To prove the runner end to end without model calls, run the fake agent, which copies a reference
-solution into the scratch folder:
+solution into the scratch folder (raw-twin uses the raw solution):
 
 ```sh
 node benchmark/run.mjs --sandbox off --tasks t01,t10,t11 --agent "node $PWD/benchmark/lib/fake-agent.mjs"
@@ -139,5 +180,11 @@ clients, projects and tasks, archiving and renaming tags, deleting entries and p
 
 Add `tasks/<id>/request.md` and `task.json` (`id`, `title`, `categories`), and `hidden/<id>.test.mjs`
 using `openTwin` from `grader/twin.mjs`. Seed data with `grader/fixtures.mjs` and wrap each
-assertion in `check(<category>, ...)`. Then run `--dry-run --tasks <id>`. Update the count check in
-`run.mjs` if the set grows beyond 25.
+assertion in `check(<category>, ...)`. Then run `--dry-run --tasks <id>`. The runner takes whatever
+tasks exist.
+
+A step the test needs (such as `twin.create`) that the twin refuses is a `harness` failure. It can
+depend on the add-on's own behaviour, so the stub cannot always reveal it: `t09-tag-normalizer`
+creates `CLIENT WORK` once a working add-on has renamed a tag to `client work`, and the twin
+answers 501 to a tag whose name matches another's except for case. Avoid setup writes that
+collide, case-insensitively, with names a correct add-on produces.
