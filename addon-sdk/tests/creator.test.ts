@@ -1537,11 +1537,24 @@ describe("spec project ownership", () => {
         "failed",
       ],
       [refused("new-reason"), "Not started. Reason: new-reason.", "failed"],
+      [
+        json({ status: "refused", code: "MIGRATION_OPEN", message: "Close the migration first." }),
+        "Close the migration first.",
+        "failed",
+      ],
       [json({ ok: true }), "Done.", "done"],
       [json({ message: "Checked 3 users." }), "Checked 3 users.", "done"],
       [json("Queued."), "Queued.", "done"],
       [new Response(null, { status: 204 }), "Done.", "done"],
       [new Response(null, { status: 401 }), "Your session expired. Open the page again.", "failed"],
+      [
+        new Response(JSON.stringify({ ok: false, message: "You approved this week." }), {
+          status: 403,
+          headers: { "content-type": "application/json" },
+        }),
+        "You approved this week.",
+        "failed",
+      ],
       [
         new Response(null, { status: 503 }),
         "The request failed with HTTP 503. Try again later.",

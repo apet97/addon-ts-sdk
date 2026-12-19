@@ -369,7 +369,9 @@ function result(text) {
   if (typeof reply === "string") return ["done", reply];
   if (reply?.status === "started") return ["done", "Started. The job runs in the background."];
   if (reply?.status === "refused")
-    return ["failed", "Not started. " + (refusals[reply.reason] ?? "Reason: " + reply.reason + ".")];
+    return typeof reply.reason !== "string" && typeof reply.message === "string"
+      ? ["failed", reply.message]
+      : ["failed", "Not started. " + (refusals[reply.reason] ?? "Reason: " + reply.reason + ".")];
   return ["done", typeof reply?.message === "string" ? reply.message : "Done."];
 }
 function request(path, body) {
@@ -397,8 +399,10 @@ async function post(path, body, status) {
       return true;
     }
     const json = /^application\\/json/i.test(reply.headers.get("content-type") ?? "");
-    const errors = reply.status === 400 && json ? JSON.parse(text).errors : undefined;
-    show(status, "failed", errors ? "Correct the marked fields and try again." : failure(reply.status));
+    const answer = json ? JSON.parse(text) : undefined;
+    const errors = reply.status === 400 ? answer?.errors : undefined;
+    const message = reply.status !== 401 && typeof answer?.message === "string" ? answer.message : undefined;
+    show(status, "failed", errors ? "Correct the marked fields and try again." : (message ?? failure(reply.status)));
     return errors;
   } catch {
     show(status, "failed", offline);
