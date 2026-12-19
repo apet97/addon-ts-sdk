@@ -24,7 +24,13 @@ import type { AddonPlan, CompileOptions } from "./compile";
 import type { Definition } from "./definition";
 import type { HandlerContext } from "./handlers";
 import type { JobOptionsOverride, JobService } from "./jobs";
-import { linkCredentials, type AddonLinks, type LinkContext, type LinkRoute } from "./links";
+import {
+  FEED_LINK_COLLECTION,
+  linkCredentials,
+  type AddonLinks,
+  type LinkContext,
+  type LinkRoute,
+} from "./links";
 import type { OperationList, Uses } from "./policy";
 import { settingValues, type Values } from "./settings";
 import type { AddonStores, StorageOptions } from "./storage";
@@ -184,12 +190,16 @@ export function services(
     };
   }
 
+  const feedKey = (id: string, subject: string) => id + ":" + subject;
+  const isFeed = (id: string) => plan.links.some((route) => route.id === id && route.spec.feed);
+
   function links(workspaceId: string, addonId: string): AddonLinks {
     return {
       async url(id, { subject, expiresIn }) {
         const current = await stores.settings.load(workspaceId, addonId);
         if (!current) throw new InstallationRemoved("The installation is no longer available.");
         const { generation } = current;
+        const nonce = isFeed(id) ? crypto.randomUUID() : undefined;
         const path = await credentials.seal({
           id,
           workspaceId,
@@ -197,8 +207,18 @@ export function services(
           generation,
           subject,
           expiresIn,
+          ...(nonce && { nonce }),
         });
+        if (nonce)
+          await kit.data(workspaceId, addonId).put(FEED_LINK_COLLECTION, feedKey(id, subject), {
+            nonce,
+          });
         return publicOrigin + path;
+      },
+      async revoke(id, { subject }) {
+        if (!isFeed(id))
+          throw new TypeError(`Link ${id} is not a feed; page links expire instead.`);
+        return kit.data(workspaceId, addonId).delete(FEED_LINK_COLLECTION, feedKey(id, subject));
       },
     };
   }
@@ -213,6 +233,12 @@ export function services(
     const { workspaceId, addonId, generation, subject, expiresAt } = claims;
     if ((await stores.installations.getStatus(workspaceId, addonId, generation)) !== "ACTIVE")
       return;
+    if (claims.nonce !== undefined) {
+      const current = await kit
+        .data(workspaceId, addonId)
+        .get<{ nonce?: unknown }>(FEED_LINK_COLLECTION, feedKey(route.id, subject));
+      if (current?.value.nonce !== claims.nonce) return;
+    }
     const bind = binding(workspaceId, addonId);
     return {
       workspaceId,

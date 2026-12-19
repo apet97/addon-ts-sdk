@@ -490,6 +490,7 @@ function references(types, scripts, projects) {
       json("link"),
       `A handler makes a link with \`ctx.links.url(id, { subject, expiresIn })\`. A link without \`expiresIn\` is valid for ${days(expiry.value)} days. No link is valid for more than ${days(longest.value)} days. A link stops working when the installation is removed. The SDK does not count how often a link is used. To make a link work once, keep the state of its subject in the database.`,
       members(types.members(links, "AddonLinks"), "`ctx.links` has"),
+      'With `"feed": true` the link is a pull endpoint for Excel, Power BI or another tool instead of a page. `ctx.links.url` returns a URL with the credential in the `key` query parameter; a client can send it as `Authorization: Bearer <key>` instead. A GET returns the handler\'s response as it is, so return `json(value)` or `httpResponse({ headers: { "content-type": "text/csv" }, body })`. A feed URL has no expiry. A new `url` for the same subject replaces it and `ctx.links.revoke` stops it. A feed answers GET only, so it takes no `submit`. See `examples/data-feeds`.',
       `The handler types are \`LinkHandler<"links.<id>">\` and \`LinkSubmitHandler<"links.<id>.submit">\`. The submit handler also gets \`body\`. A \`FormError\` from \`parseForm\` becomes HTTP 400 with the field errors.\n\n${members(context("LinkContext"))}`,
       stub("link", "links.decide"),
       stub("link", "links.decide.submit"),

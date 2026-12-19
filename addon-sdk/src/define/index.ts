@@ -40,6 +40,7 @@ export {
 export type { AddonInstance } from "./instance";
 export {
   DEFAULT_LINK_EXPIRY_SECONDS,
+  FEED_KEY_PARAMETER,
   LINK_HEADER,
   MAX_LINK_EXPIRY_SECONDS,
   type AddonLinks,

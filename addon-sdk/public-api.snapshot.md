@@ -9687,7 +9687,7 @@ export type { RuntimeEnv } from "./context.js";
 export type { AddonDefinition, ComponentAsset, DeletedContext, LifecycleContext, Store, } from "./definition.js";
 export { component, webhook, action, view, hostedSettings, handlersFor, job, linkPage, type ComponentContext, type HandlerContext, type HandlerResponse, type HandlerResult, type WebhookContext, } from "./handlers.js";
 export type { AddonInstance } from "./instance.js";
-export { DEFAULT_LINK_EXPIRY_SECONDS, LINK_HEADER, MAX_LINK_EXPIRY_SECONDS, type AddonLinks, type Link, type LinkContext, } from "./links.js";
+export { DEFAULT_LINK_EXPIRY_SECONDS, FEED_KEY_PARAMETER, LINK_HEADER, MAX_LINK_EXPIRY_SECONDS, type AddonLinks, type Link, type LinkContext, } from "./links.js";
 export type { JobPeriod, ScheduleOutcome } from "./schedules.js";
 export { type AddonJobContext, type AddonJobs, type JobOptionsOverride, type StartOptions, } from "./jobs.js";
 export { JOB_RATE_LIMIT_WAITS } from "../clockify115/guard.js";
@@ -10327,23 +10327,44 @@ export declare const LINK_HEADER = "x-addon-link";
 export declare const DEFAULT_LINK_EXPIRY_SECONDS = 604800;
 /** No link stays valid for longer than 30 days. */
 export declare const MAX_LINK_EXPIRY_SECONDS = 2592000;
-/** Create signed links to the add-on's public pages. */
+/** The kit storage collection that holds the current credential of each feed link. Uninstall deletes it. */
+export declare const FEED_LINK_COLLECTION = "clockify:feed-links";
+/** The query parameter that carries a feed link credential. A client can send `Authorization: Bearer <credential>` instead. */
+export declare const FEED_KEY_PARAMETER = "key";
+/** Create signed links to the add-on's public pages and feeds. */
 export interface AddonLinks {
-    /** A URL that opens the link page for one subject. The credential is in the fragment. Use whole seconds from 60 to `MAX_LINK_EXPIRY_SECONDS` for `expiresIn` and 1 to 256 characters for `subject`, or it throws. */
+    /**
+     * A URL that opens the link page for one subject. The credential is in the fragment. Use whole seconds from 60 to
+     * `MAX_LINK_EXPIRY_SECONDS` for `expiresIn` and 1 to 256 characters for `subject`, or it throws.
+     *
+     * For a `feed` link the credential is in the `key` query parameter, the URL has no expiry, and it replaces the
+     * subject's previous feed URL, which stops working. Omit `expiresIn` for a feed link.
+     */
     url(id: string, options: {
         readonly subject: string;
         readonly expiresIn?: number;
     }): Promise<string>;
+    /** Revoke the current URL of a feed link's subject. Returns whether one was active. Page links expire instead. */
+    revoke(id: string, options: {
+        readonly subject: string;
+    }): Promise<boolean>;
 }
 /** What a link page handler can use. The Clockify client uses the installation token. */
 export type LinkContext<U extends Uses = never, S = Values> = Pick<HandlerContext<U, S>, "workspaceId" | "addonId" | "publicOrigin" | "request" | "clockify" | "settings" | "jobs" | "links" | "db" | "storage"> & {
     /** The one subject that the link acts on. */
     readonly subject: string;
-    /** When the link stops working, in milliseconds since the epoch. */
+    /** When the link stops working, in milliseconds since the epoch. `Infinity` for a feed link, which works until revoked. */
     readonly expiresAt: number;
 };
-/** A public page for people without a Clockify account, opened only through a signed link. */
+/**
+ * A public page for people without a Clockify account, opened only through a signed link. With `feed: true` it is a
+ * pull endpoint instead, for tools such as Excel or Power BI: GET with the credential in the `key` query parameter or
+ * an `Authorization: Bearer` header returns the handler's response as it is, the URL has no expiry, and
+ * `ctx.links.revoke` or a new `ctx.links.url` for the same subject stops it.
+ */
 export type Link<U extends Uses = never, S = Values, Body = unknown> = OperationList<U> & {
+    /** Serve the handler's response (JSON, CSV or other text) to a revocable credential, without a page. */
+    readonly feed?: boolean;
     readonly path?: string;
     readonly title?: string;
     readonly scriptPath?: string;
@@ -10369,6 +10390,8 @@ type Claims = {
     readonly generation: string;
     readonly subject: string;
     readonly expiresAt: number;
+    /** The feed credential's nonce. Only the subject's current nonce is accepted. */
+    readonly nonce?: string;
 };
 export declare function linkRoutes(links?: Readonly<Record<string, Link<Uses, Values>>>): LinkRoute[];
 /**
@@ -10381,7 +10404,7 @@ export declare function linkCredentials(routes: readonly LinkRoute[], codec: Clo
     }): Promise<string>;
     open(credential: string, id: string): Promise<Claims | undefined>;
 };
-/** Serve each link page: a static document without a credential, the content with one. */
+/** Serve each link page: a static document without a credential, the content with one. Serve each feed to its current credential. */
 export declare function registerLinks(router: Router, services: Services): void;
 export {};
 ```

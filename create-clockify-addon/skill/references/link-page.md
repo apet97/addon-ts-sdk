@@ -18,7 +18,10 @@ Declare it in `links`. The generator adds `src/handlers/links.<id>.ts`, which re
 
 A handler makes a link with `ctx.links.url(id, { subject, expiresIn })`. A link without `expiresIn` is valid for 7 days. No link is valid for more than 30 days. A link stops working when the installation is removed. The SDK does not count how often a link is used. To make a link work once, keep the state of its subject in the database.
 
-- `url`: A URL that opens the link page for one subject. The credential is in the fragment. Use whole seconds from 60 to `MAX_LINK_EXPIRY_SECONDS` for `expiresIn` and 1 to 256 characters for `subject`, or it throws.
+- `url`: A URL that opens the link page for one subject. The credential is in the fragment. Use whole seconds from 60 to `MAX_LINK_EXPIRY_SECONDS` for `expiresIn` and 1 to 256 characters for `subject`, or it throws. For a `feed` link the credential is in the `key` query parameter, the URL has no expiry, and it replaces the subject's previous feed URL, which stops working. Omit `expiresIn` for a feed link.
+- `revoke`: Revoke the current URL of a feed link's subject. Returns whether one was active. Page links expire instead.
+
+With `"feed": true` the link is a pull endpoint for Excel, Power BI or another tool instead of a page. `ctx.links.url` returns a URL with the credential in the `key` query parameter; a client can send it as `Authorization: Bearer <key>` instead. A GET returns the handler's response as it is, so return `json(value)` or `httpResponse({ headers: { "content-type": "text/csv" }, body })`. A feed URL has no expiry. A new `url` for the same subject replaces it and `ctx.links.revoke` stops it. A feed answers GET only, so it takes no `submit`. See `examples/data-feeds`.
 
 The handler types are `LinkHandler<"links.<id>">` and `LinkSubmitHandler<"links.<id>.submit">`. The submit handler also gets `body`. A `FormError` from `parseForm` becomes HTTP 400 with the field errors.
 
@@ -33,7 +36,7 @@ The handler types are `LinkHandler<"links.<id>">` and `LinkSubmitHandler<"links.
 - `links`: Signed links to this installation's public link pages.
 - `publicOrigin`: The add-on's public base URL, which the manifest gives as `baseUrl`.
 - `subject`: The one subject that the link acts on.
-- `expiresAt`: When the link stops working, in milliseconds since the epoch.
+- `expiresAt`: When the link stops working, in milliseconds since the epoch. `Infinity` for a feed link, which works until revoked.
 
 ```ts
 import type { LinkHandler } from "../generated/handlers.js";

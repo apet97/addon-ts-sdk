@@ -45,6 +45,14 @@ Next release: 2.0.0, because `AddonErrorSource` gains values (see Breaking).
 
 ### Added
 
+- Feed links in `/define`: a link with `feed: true` (spec: `"feed": true` under `links`) is a
+  revocable pull endpoint for Excel, Power BI and similar tools. `ctx.links.url` returns a URL with
+  the credential in the `key` query parameter (`FEED_KEY_PARAMETER`), also accepted as
+  `Authorization: Bearer`; a GET returns the handler's response as it is, with `no-store`. A feed URL
+  has no expiry: a new `url` for the same subject replaces it, the new `ctx.links.revoke(id, { subject })`
+  stops it, and uninstall or reinstall ends it. A feed takes no `submit`. Page links are unchanged.
+- `examples/data-feeds`: admin-defined JSON and CSV data feeds on the report money layer, served
+  with the defining admin's access, with declared invariants and planted bugs that break them.
 - Production kit in `/define`: `ctx.storage`, JSON storage confined to the verified installation
   (`get`, `put` with `expectedRevision`, `delete`, `list` with prefix and cursor) in memory, SQLite,
   PostgreSQL and D1, in handlers, webhooks, lifecycle hooks, links and jobs.
@@ -148,6 +156,7 @@ Next release: 2.0.0, because `AddonErrorSource` gains values (see Breaking).
 
 ### Fixed
 
+- `create-clockify-addon --host --offline` is accepted; the argument check refused `--offline`.
 - `--regenerate` does not add back a generated dependency or script that you removed.
   `clockifyAddon.generated` in `package.json` records the keys that the last generation wrote.
 - The first generation from a spec with `icon` copies the icon from beside the spec.

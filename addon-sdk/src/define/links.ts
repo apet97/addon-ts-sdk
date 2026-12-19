@@ -25,13 +25,26 @@ const MAX_SUBJECT_LENGTH = 256;
 const MAX_CREDENTIAL_LENGTH = 4096;
 const LINK_CONTEXT = "clockify-addon-link:v1";
 
-/** Create signed links to the add-on's public pages. */
+/** The kit storage collection that holds the current credential of each feed link. Uninstall deletes it. */
+export const FEED_LINK_COLLECTION = "clockify:feed-links";
+/** The query parameter that carries a feed link credential. A client can send `Authorization: Bearer <credential>` instead. */
+export const FEED_KEY_PARAMETER = "key";
+
+/** Create signed links to the add-on's public pages and feeds. */
 export interface AddonLinks {
-  /** A URL that opens the link page for one subject. The credential is in the fragment. Use whole seconds from 60 to `MAX_LINK_EXPIRY_SECONDS` for `expiresIn` and 1 to 256 characters for `subject`, or it throws. */
+  /**
+   * A URL that opens the link page for one subject. The credential is in the fragment. Use whole seconds from 60 to
+   * `MAX_LINK_EXPIRY_SECONDS` for `expiresIn` and 1 to 256 characters for `subject`, or it throws.
+   *
+   * For a `feed` link the credential is in the `key` query parameter, the URL has no expiry, and it replaces the
+   * subject's previous feed URL, which stops working. Omit `expiresIn` for a feed link.
+   */
   url(
     id: string,
     options: { readonly subject: string; readonly expiresIn?: number },
   ): Promise<string>;
+  /** Revoke the current URL of a feed link's subject. Returns whether one was active. Page links expire instead. */
+  revoke(id: string, options: { readonly subject: string }): Promise<boolean>;
 }
 
 /** What a link page handler can use. The Clockify client uses the installation token. */
@@ -50,12 +63,19 @@ export type LinkContext<U extends Uses = never, S = Values> = Pick<
 > & {
   /** The one subject that the link acts on. */
   readonly subject: string;
-  /** When the link stops working, in milliseconds since the epoch. */
+  /** When the link stops working, in milliseconds since the epoch. `Infinity` for a feed link, which works until revoked. */
   readonly expiresAt: number;
 };
 
-/** A public page for people without a Clockify account, opened only through a signed link. */
+/**
+ * A public page for people without a Clockify account, opened only through a signed link. With `feed: true` it is a
+ * pull endpoint instead, for tools such as Excel or Power BI: GET with the credential in the `key` query parameter or
+ * an `Authorization: Bearer` header returns the handler's response as it is, the URL has no expiry, and
+ * `ctx.links.revoke` or a new `ctx.links.url` for the same subject stops it.
+ */
 export type Link<U extends Uses = never, S = Values, Body = unknown> = OperationList<U> & {
+  /** Serve the handler's response (JSON, CSV or other text) to a revocable credential, without a page. */
+  readonly feed?: boolean;
   readonly path?: string;
   readonly title?: string;
   readonly scriptPath?: string;
@@ -81,6 +101,8 @@ type Claims = {
   readonly generation: string;
   readonly subject: string;
   readonly expiresAt: number;
+  /** The feed credential's nonce. Only the subject's current nonce is accepted. */
+  readonly nonce?: string;
 };
 
 function text(value: unknown): value is string {
@@ -90,10 +112,19 @@ function text(value: unknown): value is string {
 function parseClaims(plain: string): Claims | undefined {
   const value: unknown = JSON.parse(plain);
   if (typeof value !== "object" || value === null) return;
-  const { v, l, w, a, g, s, e } = value as Record<string, unknown>;
+  const { v, l, w, a, g, s, e, n } = value as Record<string, unknown>;
   if (v !== 1 || !text(l) || !text(w) || !text(a) || !text(g) || !text(s)) return;
   if (typeof e !== "number" || !Number.isSafeInteger(e)) return;
-  return { id: l, workspaceId: w, addonId: a, generation: g, subject: s, expiresAt: e };
+  if (n !== undefined && !text(n)) return;
+  return {
+    id: l,
+    workspaceId: w,
+    addonId: a,
+    generation: g,
+    subject: s,
+    expiresAt: e,
+    ...(n !== undefined && { nonce: n }),
+  };
 }
 
 export function linkRoutes(links: Readonly<Record<string, Link<Uses, Values>>> = {}) {
@@ -104,6 +135,10 @@ export function linkRoutes(links: Readonly<Record<string, Link<Uses, Values>>> =
       throw new AddonDefinitionError(`Supply a submit function for link ${id}.`);
     if (spec.parseBody !== undefined && typeof spec.submit !== "function")
       throw new AddonDefinitionError(`Link ${id} declares parseBody without submit.`);
+    if (spec.feed !== undefined && typeof spec.feed !== "boolean")
+      throw new AddonDefinitionError(`Use true or false for feed of link ${id}.`);
+    if (spec.feed && spec.submit !== undefined)
+      throw new AddonDefinitionError(`Feed link ${id} only answers GET; remove submit.`);
     return { id, path: spec.path ?? "/links/" + id, spec };
   });
 }
@@ -131,6 +166,30 @@ export function linkCredentials(
     async seal(input: Omit<Claims, "expiresAt"> & { readonly expiresIn?: number }) {
       const route = routes.find((item) => item.id === input.id);
       if (!route) throw new AddonDefinitionError(`Unknown link ${input.id}.`);
+      if (!text(input.subject))
+        throw new TypeError(`Use a subject of 1 to ${MAX_SUBJECT_LENGTH} characters.`);
+      if (route.spec.feed) {
+        if (input.expiresIn !== undefined)
+          throw new TypeError("A feed link works until it is revoked; omit expiresIn.");
+        if (!text(input.nonce)) throw new TypeError("A feed link needs a nonce.");
+        const { id, workspaceId, addonId, generation, subject, nonce } = input;
+        const sealed = await (
+          await sealer()
+        ).encode(
+          JSON.stringify({
+            v: 1,
+            l: id,
+            w: workspaceId,
+            a: addonId,
+            g: generation,
+            s: subject,
+            e: 0,
+            n: nonce,
+          }),
+          LINK_CONTEXT,
+        );
+        return route.path + "?" + FEED_KEY_PARAMETER + "=" + encodeURIComponent(sealed);
+      }
       const seconds = input.expiresIn ?? DEFAULT_LINK_EXPIRY_SECONDS;
       if (
         !Number.isSafeInteger(seconds) ||
@@ -140,8 +199,6 @@ export function linkCredentials(
         throw new RangeError(
           `Use whole seconds from ${MIN_LINK_EXPIRY_SECONDS} to ${MAX_LINK_EXPIRY_SECONDS} for expiresIn.`,
         );
-      if (!text(input.subject))
-        throw new TypeError(`Use a subject of 1 to ${MAX_SUBJECT_LENGTH} characters.`);
       const { id, workspaceId, addonId, generation, subject } = input;
       const sealed = await (
         await sealer()
@@ -167,13 +224,14 @@ export function linkCredentials(
       } catch {
         return;
       }
+      if (!claims || claims.id !== id) return;
+      const feed = routes.find((item) => item.id === id)?.spec.feed === true;
+      if (feed || claims.nonce !== undefined)
+        return feed && claims.nonce !== undefined && claims.expiresAt === 0
+          ? { ...claims, expiresAt: Number.POSITIVE_INFINITY }
+          : undefined;
       const time = now();
-      if (
-        !claims ||
-        claims.id !== id ||
-        claims.expiresAt <= time ||
-        claims.expiresAt - time > MAX_LINK_EXPIRY_SECONDS * 1000
-      )
+      if (claims.expiresAt <= time || claims.expiresAt - time > MAX_LINK_EXPIRY_SECONDS * 1000)
         return;
       return claims;
     },
@@ -206,11 +264,32 @@ async function reply(result: Result, format: "default" | "json"): Promise<AddonR
   return { ...answer, headers: { ...answer.headers, ...PRIVATE } };
 }
 
-/** Serve each link page: a static document without a credential, the content with one. */
+const FEED: Readonly<Record<string, string>> = { ...PRIVATE, vary: "authorization" };
+
+function feedCredential(request: AddonRequest) {
+  const authorization = header(request, "authorization");
+  if (authorization === null) return;
+  const bearer = authorization?.match(/^Bearer ([^\s]+)$/i)?.[1];
+  const keys = request.query?.getAll(FEED_KEY_PARAMETER) ?? [];
+  if (authorization !== undefined) return bearer && !keys.length ? bearer : undefined;
+  return keys.length === 1 && keys[0] ? keys[0] : undefined;
+}
+
+/** Serve each link page: a static document without a credential, the content with one. Serve each feed to its current credential. */
 export function registerLinks(router: Router, services: Services) {
   const { plan, publicOrigin, definition, linkContext } = services;
   for (const route of plan.links) {
     const { path, spec } = route;
+    if (spec.feed) {
+      router.registerHandler(path, "GET", async (request) => {
+        const credential = feedCredential(request);
+        const ctx = credential && (await linkContext(request, route, credential));
+        if (!ctx) return { status: 401, headers: FEED };
+        const answer = await response(spec.handler(ctx), "default");
+        return { ...answer, headers: { ...answer.headers, ...FEED } };
+      });
+      continue;
+    }
     const authorized = (request: AddonRequest) => {
       const credential = header(request, LINK_HEADER);
       return credential ? linkContext(request, route, credential) : undefined;

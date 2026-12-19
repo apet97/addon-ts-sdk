@@ -65,12 +65,13 @@
 
 ## Link page
 
-| Field    | Type         | Meaning                                                                                        |
-| -------- | ------------ | ---------------------------------------------------------------------------------------------- |
-| `title`  | text         | The page title. The default is the add-on name.                                                |
-| `path`   | URL path     | The URL path. The default is /links/<id>.                                                      |
-| `uses`   | list of text | The Clockify operations that the page and submit handlers call.                                |
-| `submit` | boolean      | Accept a same-origin POST from the page. The generator adds src/handlers/links.<id>.submit.ts. |
+| Field    | Type         | Meaning                                                                                                                                                                                                                                                                                                                                                          |
+| -------- | ------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `title`  | text         | The page title. The default is the add-on name.                                                                                                                                                                                                                                                                                                                  |
+| `path`   | URL path     | The URL path. The default is /links/<id>.                                                                                                                                                                                                                                                                                                                        |
+| `uses`   | list of text | The Clockify operations that the page and submit handlers call.                                                                                                                                                                                                                                                                                                  |
+| `submit` | boolean      | Accept a same-origin POST from the page. The generator adds src/handlers/links.<id>.submit.ts.                                                                                                                                                                                                                                                                   |
+| `feed`   | boolean      | A revocable pull endpoint for tools such as Excel or Power BI instead of a page. A GET with the credential in the key query parameter or an Authorization: Bearer header gets the handler's response (JSON or CSV) as it is. ctx.links.url() makes the URL, which has no expiry; ctx.links.revoke() or a new URL for the same subject stops it. Not with submit. |
 
 ## Hosted settings
 
