@@ -81,7 +81,12 @@ export function installMergeDriver(root = repoRoot) {
     // Not configured yet.
   }
   if (have === want) return false;
-  git(root, "config", `merge.${DRIVER}.name`, "clockify-ts-sdk pin: newest commit contained by the paired checkout");
+  git(
+    root,
+    "config",
+    `merge.${DRIVER}.name`,
+    "clockify-ts-sdk pin: newest commit contained by the paired checkout",
+  );
   git(root, "config", `merge.${DRIVER}.driver`, want);
   return true;
 }
@@ -92,7 +97,8 @@ export function mergePins(ours, theirs, client = clientRoot) {
   if (contains(client, theirs, ours)) return theirs;
   if (contains(client, ours, theirs)) return ours;
   const head = git(client, "rev-parse", "HEAD");
-  if (contains(client, head, ours) && contains(client, head, theirs)) return head;
+  if (contains(client, head, ours) && contains(client, head, theirs))
+    return head;
 }
 
 function main([command, ...args]) {
@@ -100,10 +106,14 @@ function main([command, ...args]) {
     if (!existsSync(join(clientRoot, ".git")))
       throw new Error(`No clockify-ts-sdk checkout at ${clientRoot}.`);
     if (git(clientRoot, "status", "--porcelain", "--untracked-files=all"))
-      throw new Error("Commit the clockify-ts-sdk changes first: the pin names a commit.");
+      throw new Error(
+        "Commit the clockify-ts-sdk changes first: the pin names a commit.",
+      );
     const head = git(clientRoot, "rev-parse", "HEAD");
     const file = join(repoRoot, PIN_FILE);
-    const before = existsSync(file) ? readFileSync(file, "utf8").trim() : "(none)";
+    const before = existsSync(file)
+      ? readFileSync(file, "utf8").trim()
+      : "(none)";
     writeFileSync(file, head + "\n");
     installMergeDriver();
     console.log(`${PIN_FILE}: ${before} -> ${head}`);
@@ -126,11 +136,16 @@ function main([command, ...args]) {
     writeFileSync(ours, merged + "\n");
     return;
   }
-  console.error("Usage: node scripts/sdk-pin.mjs set | merge <base> <ours> <theirs>");
+  console.error(
+    "Usage: node scripts/sdk-pin.mjs set | merge <base> <ours> <theirs>",
+  );
   process.exitCode = 2;
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (
+  process.argv[1] &&
+  resolve(process.argv[1]) === fileURLToPath(import.meta.url)
+) {
   try {
     main(process.argv.slice(2));
   } catch (error) {

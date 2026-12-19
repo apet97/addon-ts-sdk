@@ -82,7 +82,8 @@ test("pair verification binds both builds to clean sources, CI and the actual pa
         step +
         "          path: clockify-ts-sdk\n          repository: apet97/clockify-ts-sdk\n          ref: ${{ steps.sdk-pin.outputs.ref }}\n",
     );
-  const pin = (sha = head) => write(join(a, ".clockify-ts-sdk-ref"), sha + "\n");
+  const pin = (sha = head) =>
+    write(join(a, ".clockify-ts-sdk-ref"), sha + "\n");
   workflowFile("ci");
   workflowFile("workers-compat");
   pin();
@@ -130,7 +131,17 @@ test("pair verification binds both builds to clean sources, CI and the actual pa
   // A pin behind the paired HEAD stays valid after the SDK moves ahead of it.
   write(join(c, "later.txt"), "later\n");
   git("add", "later.txt");
-  git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.com", "-c", "commit.gpgsign=false", "commit", "-qm", "later");
+  git(
+    "-c",
+    "user.name=Fixture",
+    "-c",
+    "user.email=fixture@example.com",
+    "-c",
+    "commit.gpgsign=false",
+    "commit",
+    "-qm",
+    "later",
+  );
   const later = git("rev-parse", "HEAD");
   pin(head);
   run(/does not match the recorded/);
@@ -175,8 +186,17 @@ test("pair verification binds both builds to clean sources, CI and the actual pa
       "env:\n  CLOCKIFY_TS_SDK_REF: " + head + "\n" + valid,
     ],
     ["changed pin step", valid.replace("tr -d", "tr -cd")],
-    ["pin step in another directory", valid.replace("working-directory: addon-ts-sdk", "working-directory: .")],
-    ["pin step with env", valid.replace("        id: sdk-pin\n", "        id: sdk-pin\n        env: { X: y }\n")],
+    [
+      "pin step in another directory",
+      valid.replace("working-directory: addon-ts-sdk", "working-directory: ."),
+    ],
+    [
+      "pin step with env",
+      valid.replace(
+        "        id: sdk-pin\n",
+        "        id: sdk-pin\n        env: { X: y }\n",
+      ),
+    ],
     ["checkout before the pin", valid.replace(pinStep, "") + pinStep],
     ["second pin step", valid.replace(pinStep, pinStep + pinStep)],
     [
@@ -186,7 +206,10 @@ test("pair verification binds both builds to clean sources, CI and the actual pa
         '      - run: echo "X=main" >> "$GITHUB_ENV"\n' + step,
       ),
     ],
-    ["stray sdk-pin reference", valid + "      - run: echo ${{ steps.sdk-pin.outputs.ref }}\n"],
+    [
+      "stray sdk-pin reference",
+      valid + "      - run: echo ${{ steps.sdk-pin.outputs.ref }}\n",
+    ],
     [
       "unrelated action",
       valid.replace("actions/checkout@v7", "unrelated/action@v1"),

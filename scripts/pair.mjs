@@ -14,11 +14,7 @@ import {
 } from "node:fs";
 import { join, normalize, resolve } from "node:path";
 import { parse } from "yaml";
-import {
-  PIN_FILE,
-  checkPairedPin,
-  installMergeDriver,
-} from "./sdk-pin.mjs";
+import { PIN_FILE, checkPairedPin, installMergeDriver } from "./sdk-pin.mjs";
 
 const client = resolve("../clockify-ts-sdk");
 const attestation = "node_modules/.clockify-pair.json";
@@ -50,7 +46,8 @@ function isPinStep(step) {
 
 function usesPinnedSdk(workflow) {
   // The pin lives only in the pin file; a workflow-level copy would be a second source.
-  if (/CLOCKIFY_TS_SDK_REF/i.test(JSON.stringify(workflow ?? null))) return false;
+  if (/CLOCKIFY_TS_SDK_REF/i.test(JSON.stringify(workflow ?? null)))
+    return false;
   let references = 0;
   let installed = false;
   for (const job of Object.values(workflow?.jobs ?? {})) {
