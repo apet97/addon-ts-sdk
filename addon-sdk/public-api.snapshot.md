@@ -4127,6 +4127,8 @@ import type { SqlDatabase, SqlMigration } from "../stores/sql.js";
 /**
  * A fault the Clockify twin applies to the next matching request. See EmulatorFault in @apet97/clockify115-testkit.
  * Two kinds act on Clockify's deliveries to the add-on instead: `webhook-lost` drops a delivery and `webhook-repeat` sends it twice.
+ * A twin fault hits only the add-on's own requests (`caller: "addon"`) unless it sets `caller`: `"user"` aims it at
+ * `userFetch` requests and `"any"` at the next matching request from either.
  */
 export type InvariantFault = {
     readonly kind: string;
@@ -4144,6 +4146,7 @@ export interface InvariantEmulator {
     /** The twin's authoritative records, such as `entries`, `projects` and `users`. */
     readonly state: Readonly<Record<string, unknown>>;
     readonly fetch: typeof globalThis.fetch;
+    /** Queue a twin fault. In checkInvariants it hits only the add-on's requests unless the fault sets `caller`. */
     inject(fault: InvariantFault): void;
     /** Advance the twin's virtual clock and run its due deliveries. */
     advance(ms: number): Promise<void>;
@@ -8600,6 +8603,8 @@ import type { SqlDatabase, SqlMigration } from "../stores/sql.js";
 /**
  * A fault the Clockify twin applies to the next matching request. See EmulatorFault in @apet97/clockify115-testkit.
  * Two kinds act on Clockify's deliveries to the add-on instead: `webhook-lost` drops a delivery and `webhook-repeat` sends it twice.
+ * A twin fault hits only the add-on's own requests (`caller: "addon"`) unless it sets `caller`: `"user"` aims it at
+ * `userFetch` requests and `"any"` at the next matching request from either.
  */
 export type InvariantFault = {
     readonly kind: string;
@@ -8617,6 +8622,7 @@ export interface InvariantEmulator {
     /** The twin's authoritative records, such as `entries`, `projects` and `users`. */
     readonly state: Readonly<Record<string, unknown>>;
     readonly fetch: typeof globalThis.fetch;
+    /** Queue a twin fault. In checkInvariants it hits only the add-on's requests unless the fault sets `caller`. */
     inject(fault: InvariantFault): void;
     /** Advance the twin's virtual clock and run its due deliveries. */
     advance(ms: number): Promise<void>;
