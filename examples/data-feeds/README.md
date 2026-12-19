@@ -53,8 +53,9 @@ missing, a second currency):
 
 1. the feed and a direct report (`reportQuery` of the SDK) give the same answer: every total, and every row line for
    every metric (each money metric from the report run with its own `amountShown`), grouped by nothing, by project,
-   or by project then user. The twin has no summary recording for the other groupings, so they aren't compared.
-2. currencies never mix in a total
+   or by project then user, with each row's names from the report's groups, and every CSV column equal to the JSON
+   field. The twin has no summary recording for the other groupings, so they aren't compared.
+2. currencies never mix in a total or a row (every second currency is checked in each row as well as in the totals)
 3. an unknown value is never served as a number
 4. a revoked feed or an owner without admin access serves nothing
 5. uninstall leaves no rows and no working feed

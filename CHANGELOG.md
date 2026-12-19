@@ -83,6 +83,16 @@ Next release: 2.0.0, because `AddonErrorSource` gains values (see Breaking).
   each grouping the twin answers (none, project, project then user), with the direct report's groups;
   before, it compared totals and one-level duration rows only. A planted test reads row money from
   the wrong report and must break it.
+- The data-feeds example's currency invariant now compares every row, not only the totals, against
+  the report split into two currencies, and its "same answer" invariant compares each row's names
+  with the report's groups and every CSV column with the JSON field. A planted test serving one
+  currency per row must break it.
+- The approval-payroll example's export invariant now compares each line the payroll system received,
+  field by field, with the stored approved line; before, it compared the batch digest only. A planted
+  test that drops a line must break it. Its runs now also change an entry by a part hour, and the
+  migration-kit runs import notes longer than 20 characters, so rounding or truncation shows.
+- A project made by `create-clockify-addon` now ignores `workflow/verified.json` in `.gitignore`,
+  as `examples/long-entry-flag` does; `--workflow verify` writes it on every passing run.
 - `create-clockify-addon --host --offline` was refused as an unknown option combination; `--offline` is accepted
   again.
 

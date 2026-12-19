@@ -65,7 +65,8 @@ webhooks, Clockify 429s, payroll system failures and process restarts:
 
 - every stage transition is by an authorised person
 - an export is sent once per period
-- an export carries exactly the lines a manager approved and payroll confirmed
+- an export carries exactly the lines a manager approved and payroll confirmed (the payroll system's copy of each
+  line is compared field by field with the stored approved line)
 - an approved value never changes silently (after the work settles)
 - every confirmed week whose time did not change is exported, once (after the work settles)
 

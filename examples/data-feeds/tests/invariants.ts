@@ -36,7 +36,7 @@ import {
 
 export const INVARIANTS = {
   same: "the feed and a direct report give the same answer",
-  currencies: "currencies never mix in a total",
+  currencies: "currencies never mix in a total or a row",
   unknown: "an unknown value is never served as a number",
   access: "a revoked feed or an owner without admin access serves nothing",
   uninstall: "uninstall leaves no rows and no working feed",
@@ -155,6 +155,32 @@ function directLeaves(
   return found;
 }
 
+/** The direct report's group names on the path to each leaf, keyed like directLeaves. */
+function directNames(
+  groups: readonly ReportGroup[] | null | undefined,
+  depth: number,
+  prefix: readonly (string | null)[] = [],
+  names: readonly (string | null)[] = [],
+): Map<string, (string | null)[]> {
+  const found = new Map<string, (string | null)[]>();
+  const text = (value: unknown) =>
+    typeof value === "string" && value ? value : null;
+  for (const group of groups ?? []) {
+    const key = [...prefix, text(group._id ?? group.id)];
+    const path = [...names, text(group.name)];
+    if (depth > 1)
+      for (const [inner, leaf] of directNames(
+        group.children,
+        depth - 1,
+        key,
+        path,
+      ))
+        found.set(inner, leaf);
+    else found.set(JSON.stringify(key), path);
+  }
+  return found;
+}
+
 /**
  * What a row must serve for one metric, read straight from the direct report's group: `currency → value` for a
  * known value (money has one entry per currency, other units one entry under ""), `"none"` for a known empty money
@@ -197,11 +223,22 @@ function servedCell(
   return `mixed lines ${JSON.stringify(found)}`;
 }
 
+type Measure = "EARNED" | "COST" | "PROFIT";
+
 /**
  * Every row line, for every metric, against the direct report's leaf groups: the same rows, and in each row the same
- * value per currency (money from the report run with that metric's own measure, time from any of them).
+ * value per currency (money from the report run with that metric's own measure, time from any of them). `report`
+ * answers the direct report for a measure; by default the unfaulted one.
  */
-async function sameRows(l: FeedTwin, json: readonly Line[], query: DataQuery) {
+async function sameRows(
+  l: FeedTwin,
+  json: readonly Line[],
+  query: DataQuery,
+  report: (
+    measure: Measure,
+  ) => Promise<readonly ReportGroup[] | undefined> = async (measure) =>
+    (await l.direct(query, measure)).data.groupOne as ReportGroup[] | undefined,
+) {
   if (!query.by.length) {
     assert.equal(
       json.filter((line) => line.level === "row").length,
@@ -221,16 +258,23 @@ async function sameRows(l: FeedTwin, json: readonly Line[], query: DataQuery) {
       served.set(key, [...(served.get(key) ?? []), line]);
     }
   const reports = new Map<string, Map<string, ReportGroup>>();
+  // Each row's names are the direct report's group names at every level.
+  const named = directNames(await report("EARNED"), query.by.length);
+  for (const line of json)
+    if (line.level === "row")
+      query.by.forEach((name, index) =>
+        assert.equal(
+          line[`${name}_name`] ?? null,
+          named.get(rowKey(line))?.[index] ?? null,
+          `row ${rowKey(line)} ${name}_name differs from the report group`,
+        ),
+      );
   for (const metric of query.metrics) {
     const measure = METRICS[metric].summary.amountShown;
     const sent = measure === "HIDE_AMOUNT" ? "EARNED" : measure;
     let leaves = reports.get(sent);
     if (!leaves) {
-      const direct = await l.direct(query, sent);
-      leaves = directLeaves(
-        direct.data.groupOne as ReportGroup[] | undefined,
-        query.by.length,
-      );
+      leaves = directLeaves(await report(sent), query.by.length);
       reports.set(sent, leaves);
     }
     const rows = [
@@ -268,12 +312,22 @@ async function same(l: FeedTwin, url: string, query: DataQuery) {
   await sameRows(l, json, query);
   const csv = csvLines(await (await l.pull(url, "csv")).text());
   assert.equal(csv.length, json.length);
+  // Every column of every CSV line is the JSON line's field, as CSV writes it.
+  const asCsv = (value: unknown) =>
+    value === null || value === undefined
+      ? ""
+      : typeof value === "string" && /^[=+\-@\t\r]/.test(value)
+        ? `'${value}`
+        : String(value);
   csv.forEach((row, index) => {
     const line = json[index]!;
-    assert.equal(row.metric, line.metric);
-    assert.equal(row.currency, line.currency ?? "");
-    assert.equal(row.value, line.value === null ? "" : String(line.value));
-    assert.equal(row.status, line.status);
+    assert.deepEqual(
+      Object.keys(row).sort(),
+      Object.keys(line).sort(),
+      "the CSV columns differ from the JSON fields",
+    );
+    for (const [field, value] of Object.entries(line))
+      assert.equal(row[field], asCsv(value), `CSV line ${index} ${field}`);
   });
 }
 
@@ -313,11 +367,8 @@ async function currencies(
   r: Random,
 ) {
   const share = 0.1 + r.int(8) / 10;
-  const reported = new Map<string, Map<string, number>>();
-  l.rewrite(async (body, answer) => {
-    const response = await answer();
-    if (!response.ok) return response;
-    const data = (await response.json()) as Record<string, unknown>;
+  /** Split every USD amount, in the totals and in every group, into a USD and a EUR part. */
+  const split = (data: Record<string, unknown>) =>
     eachList(data, (list) =>
       list.flatMap((item) => {
         if (item.currency !== "USD" || typeof item.amount !== "number")
@@ -329,6 +380,12 @@ async function currencies(
         ];
       }),
     );
+  const reported = new Map<string, Map<string, number>>();
+  l.rewrite(async (body, answer) => {
+    const response = await answer();
+    if (!response.ok) return response;
+    const data = (await response.json()) as Record<string, unknown>;
+    split(data);
     const measure = String(body.amountShown ?? "EARNED");
     for (const total of (data.totals as (Totals | null)[] | undefined) ?? [])
       for (const amount of total?.amounts ?? [])
@@ -362,6 +419,14 @@ async function currencies(
         `${metric} must be one line per currency with that currency's amount`,
       );
     }
+    // Every row, for every metric, against the direct report's groups split the same way.
+    await sameRows(l, json, query, async (measure) => {
+      const data = structuredClone(
+        (await l.direct(query, measure)).data,
+      ) as Record<string, unknown>;
+      split(data);
+      return data.groupOne as ReportGroup[] | undefined;
+    });
   } finally {
     l.rewrite(undefined);
   }

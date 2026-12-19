@@ -212,7 +212,7 @@ export function project(plan, options, previous) {
     ),
     "eslint.config.mjs": lint,
     ".gitignore":
-      "node_modules/\n.env*\n.dev.vars*\n.wrangler*/\n*.sqlite*\ncoverage/\ndist/\n",
+      "node_modules/\n.env*\n.dev.vars*\n.wrangler*/\n*.sqlite*\ncoverage/\ndist/\nworkflow/verified.json\n",
     ".prettierignore": "package-lock.json\n",
     "AGENTS.md": instructions(spec),
     "CLAUDE.md": "@AGENTS.md\n",

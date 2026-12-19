@@ -100,7 +100,16 @@ export interface Received {
   readonly batchId: string;
   readonly start: string;
   readonly digest: string;
+  /** The lines of the batch, as the payroll system received them. */
+  readonly lines: readonly SentLine[];
   readonly committed: boolean;
+}
+
+/** One person's line in a received batch. */
+export interface SentLine {
+  readonly userId: unknown;
+  readonly name: unknown;
+  readonly seconds: unknown;
 }
 
 /** fail-before answers 503 without keeping the batch, fail-after keeps it and answers 503, drop-after keeps it and closes the connection, refuse answers 400, hang-after keeps it and never answers. */
@@ -134,6 +143,7 @@ export async function payrollSink() {
         batchId: string;
         period: { start: string };
         digest: string;
+        lines?: SentLine[];
       };
       const fault = faults.shift();
       const commit = fault !== "fail-before" && fault !== "refuse";
@@ -142,6 +152,7 @@ export async function payrollSink() {
         batchId: body.batchId,
         start: body.period.start,
         digest: body.digest,
+        lines: body.lines ?? [],
         committed: commit,
       });
       if (commit) committed.set(body.batchId, body);

@@ -89,3 +89,14 @@ test("letting the approver confirm their own approval breaks the authorised-pers
     "every stage transition is by an authorised person",
   );
 });
+
+test("a batch that drops the first approved line breaks the export invariant", async () => {
+  broke(
+    await planted(
+      "lib/destination.ts",
+      "    lines: period.lines.map(",
+      "    lines: period.lines.slice(1).map(",
+    ),
+    "an export carries exactly the lines a manager approved and payroll confirmed",
+  );
+});

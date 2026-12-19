@@ -216,7 +216,8 @@ async function importCsv(world: InvariantWorld) {
   const index = ++run.imports;
   const { csv, names, facts } = csvRows(
     ROWS,
-    `S${world.seed} I${index}`,
+    // Every other import has notes longer than a short label, so a note cut short shows as a missing entry.
+    `S${world.seed} I${index}${index % 2 ? " with a note longer than a short label" : ""}`,
     `s${world.seed}i${index}r`,
   );
   run.names.push(...names);
@@ -308,7 +309,7 @@ export const migrationInvariants = defineInvariants({
         const index = ++run.imports;
         const harvest = harvestAccount(
           ROWS,
-          `H${world.seed} I${index}`,
+          `H${world.seed} I${index}${index % 2 ? " with a note longer than a short label" : ""}`,
           1000 * (index + 1),
         );
         run.names.push(...harvest.names);

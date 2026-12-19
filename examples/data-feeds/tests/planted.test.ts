@@ -91,3 +91,12 @@ test("rows that read money from the time report's group break the match with a d
   );
   broke(report, INVARIANTS.same);
 });
+
+test("rows that serve only their first currency break the currency invariant", async () => {
+  const report = await planted(
+    "lib/measure.ts",
+    "      return money(metric, summary.amountShown, run.source, run.hidden);",
+    '      return money(metric, summary.amountShown, run.source, run.hidden).slice(0, level === "row" ? 1 : undefined);',
+  );
+  broke(report, INVARIANTS.currencies);
+});

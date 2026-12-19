@@ -134,6 +134,22 @@ const exportedIsWhatWasApproved: AddonInvariant = {
       );
       if (!approved)
         return `The batch for ${sent.start} carries lines that were not approved and confirmed.`;
+      // Once a send is attempted the stored lines never change, so they are the approved lines the batch must carry.
+      if (period.digest !== sent.digest)
+        return `The batch for ${sent.start} carries digest ${sent.digest}, but the week holds ${period.digest}.`;
+      const expected = period.lines.map(({ userId, name, seconds }) => ({
+        userId,
+        name,
+        seconds,
+      }));
+      if (sent.lines.length !== expected.length)
+        return `The batch for ${sent.start} carries ${sent.lines.length} lines, but ${expected.length} were approved.`;
+      for (const [index, line] of expected.entries()) {
+        const got = sent.lines[index]!;
+        for (const field of ["userId", "name", "seconds"] as const)
+          if (got[field] !== line[field])
+            return `The batch for ${sent.start} line ${index} has ${field} ${JSON.stringify(got[field])}, but the approved line has ${JSON.stringify(line[field])}.`;
+      }
     }
   },
 };
@@ -269,7 +285,8 @@ async function changeEntry(world: InvariantWorld, { deliver = true } = {}) {
       WEEKS.some((week) => entry.timeInterval.start.startsWith(week)),
     );
   const target = pick(world, candidates);
-  const hours = pick(world, [-1, 1, 2]);
+  // 1.25 h leaves a week with a part hour, so a line rounded to whole hours differs from Clockify.
+  const hours = pick(world, [-1, 1.25, 2]);
   const moved = world.random.chance(0.15);
   world.note(`  ${moved ? "move" : "change"} ${target.id} by ${hours} h`);
   const shift = moved
