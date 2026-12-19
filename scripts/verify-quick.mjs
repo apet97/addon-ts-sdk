@@ -31,7 +31,7 @@ const tsc = (pkg, project) => ({
     label: `type-check ${pkg}${project ? "/" + project : ""}`,
     cwd: pkg,
     cmd: BIN("tsc"),
-    args: [ ...(project ? ["-p", project] : []), "--noEmit", "--incremental", "--tsBuildInfoFile",
+    args: [...(project ? ["-p", project] : []), "--noEmit", "--incremental", "--tsBuildInfoFile",
         join(CACHE, `${pkg.replace(/\//g, "_")}-${(project ?? "tsconfig").replace(/[^\w]/g, "_")}.tsbuildinfo`)],
 });
 const examples = existsSync(join(ROOT, "examples")) ? readdirSync(join(ROOT, "examples")).filter(d => existsSync(join(ROOT, "examples", d, "package.json"))) : [];
@@ -42,7 +42,7 @@ const UNITS = [
         // *.built.test.ts import dist/: they run in verify:full after a build.
         isTest: f => /^addon-sdk\/tests\/.*\.test\.ts$/.test(f) && !f.endsWith(".built.test.ts"),
         run: tests => ({ label: `vitest addon-sdk (${tests.length} files)`, cwd: "addon-sdk", cmd: BIN("vitest"),
-            args: [ "run", "--reporter=dot", ...tests.map(t => relative("addon-sdk", t))] }),
+            args: ["run", "--reporter=dot", ...WORKERS.vitest, ...tests.map(t => relative("addon-sdk", t))] }),
         typecheck: [tsc("addon-sdk", "tsconfig.typecheck.json"), tsc("addon-sdk", "tsconfig.tests.json")],
     },
     ...examples.map(name => {
@@ -52,7 +52,7 @@ const UNITS = [
             owns: f => f.startsWith(dir + "/"),
             isTest: f => f.startsWith(dir + "/tests/") && /\.test\.ts$/.test(f),
             run: tests => ({ label: `tsx --test ${dir} (${tests.length} files)`, cwd: dir, cmd: BIN("tsx"),
-                args: [ "--test", "--test-concurrency=1", "--test-reporter=spec", ...tests.map(t => relative(dir, t))] }),
+                args: ["--test", "--test-concurrency=1", "--test-reporter=spec", ...tests.map(t => relative(dir, t))] }),
             // An example resolves the SDK through its built dist/; without a build only its tests run.
             typecheck: existsSync(join(ROOT, "addon-sdk/dist")) ? [tsc(dir)] : [],
         };
