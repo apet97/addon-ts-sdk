@@ -11497,7 +11497,7 @@ export declare function registerWebhooks(router: Router, services: Services): (w
 ### define/budget.d.ts
 
 ```ts
-import { type AddonEvent } from "./observe.js";
+import type { AddonEvent } from "./observe.js";
 /** Clockify's documented limit for add-on calls is 50 requests per second per workspace. */
 export declare const CLOCKIFY_WORKSPACE_REQUEST_LIMIT = 50;
 /** The default budget leaves headroom under the limit for clock skew and other clients. */

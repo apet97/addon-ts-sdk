@@ -1,6 +1,6 @@
 import { requestedWait, sleepOrAbort } from "../shared/retry";
 import { AddonDefinitionError } from "./common";
-import { bare, type AddonEvent } from "./observe";
+import type { AddonEvent } from "./observe";
 
 /** Clockify's documented limit for add-on calls is 50 requests per second per workspace. */
 export const CLOCKIFY_WORKSPACE_REQUEST_LIMIT = 50;
@@ -43,7 +43,6 @@ export function createRequestBudget(
 ) {
   const perSecond = options.perSecond ?? DEFAULT_REQUESTS_PER_SECOND;
   if (
-    typeof perSecond !== "number" ||
     !Number.isSafeInteger(perSecond) ||
     perSecond < 1 ||
     perSecond > CLOCKIFY_WORKSPACE_REQUEST_LIMIT
@@ -123,7 +122,7 @@ export function createRequestBudget(
       const url = request?.url ?? String(input);
       let path: string;
       try {
-        path = bare(new URL(url).pathname);
+        path = new URL(url).pathname;
       } catch {
         path = "";
       }
@@ -131,8 +130,18 @@ export function createRequestBudget(
       for (let attempt = 0; ; attempt++) {
         let wait = 0;
         let started = 0;
+        const report = (status: number | "error") =>
+          observe({
+            type: "clockify",
+            workspaceId,
+            method,
+            path,
+            status,
+            durationMs: Math.round(now() - started),
+            waitedMs: Math.round(wait),
+          });
         try {
-          const sending = await acquire(workspaceId, signal ?? undefined, (waited) => {
+          const sending = await acquire(workspaceId, signal, (waited) => {
             wait = waited;
             started = now();
             return { response: dispatch(input, init) };
@@ -140,27 +149,11 @@ export function createRequestBudget(
           const response = await sending.response;
           if (response.status === 429)
             pause(workspaceId, requestedWait(response) ?? DEFAULT_PAUSE_MS);
-          observe({
-            type: "clockify",
-            workspaceId,
-            method,
-            path,
-            status: response.status,
-            durationMs: Math.round(now() - started),
-            waitedMs: Math.round(wait),
-          });
+          report(response.status);
           if (response.status !== 429 || attempt >= retries) return response;
           await response.body?.cancel().catch(() => undefined);
         } catch (error) {
-          observe({
-            type: "clockify",
-            workspaceId,
-            method,
-            path,
-            status: "error",
-            durationMs: Math.round(now() - started),
-            waitedMs: Math.round(wait),
-          });
+          report("error");
           throw error;
         }
       }
