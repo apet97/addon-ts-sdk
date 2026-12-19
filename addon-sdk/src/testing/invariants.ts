@@ -2,7 +2,6 @@ import { defineAddon, type CompiledAddon, type RuntimeEnv } from "../define";
 import type { AddonInstance } from "../define/instance";
 import type { AddonEvent } from "../define/observe";
 import type { SqlDatabase, SqlMigration } from "../stores/sql";
-import { sql } from "../stores/sql";
 
 const PARENT_ORIGIN = "https://app.clockify.me";
 const HOUR_MS = 3_600_000;
@@ -21,6 +20,8 @@ const SQLITE = "@apet97/clockify-addon-sdk/stores/sqlite";
 /**
  * A fault the Clockify twin applies to the next matching request. See EmulatorFault in @apet97/clockify115-testkit.
  * Two kinds act on Clockify's deliveries to the add-on instead: `webhook-lost` drops a delivery and `webhook-repeat` sends it twice.
+ * A twin fault hits only the add-on's own requests (`caller: "addon"`) unless it sets `caller`: `"user"` aims it at
+ * `userFetch` requests and `"any"` at the next matching request from either.
  */
 export type InvariantFault = { readonly kind: string; readonly remaining?: number } & Readonly<
   Record<string, unknown>
@@ -38,6 +39,7 @@ export interface InvariantEmulator {
   /** The twin's authoritative records, such as `entries`, `projects` and `users`. */
   readonly state: Readonly<Record<string, unknown>>;
   readonly fetch: typeof globalThis.fetch;
+  /** Queue a twin fault. In checkInvariants it hits only the add-on's requests unless the fault sets `caller`. */
   inject(fault: InvariantFault): void;
   /** Advance the twin's virtual clock and run its due deliveries. */
   advance(ms: number): Promise<void>;
@@ -199,7 +201,7 @@ export interface CheckInvariantsOptions {
   readonly seed?: number;
   /** Also install an earlier release, store its data, upgrade and keep using the add-on. */
   readonly upgrade?: InvariantUpgrade;
-  /** Check that removal deletes the installation and every row of the add-on's tables for the workspace. The default is true. */
+  /** Check that removal deletes the installation and every row, in any table of the database, that holds the workspace's ID. The default is true. */
   readonly cleanup?: boolean;
   /** Runtime options for the add-on, such as `codec`. The harness supplies the key, fetch, database and parent origin. */
   readonly env?: Omit<RuntimeEnv, "publicKey" | "fetch" | "db" | "parentOrigin">;
@@ -355,7 +357,6 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
   const rate = options.faultRate ?? DEFAULT_FAULT_RATE;
   const open = options.database ?? memoryDatabase;
   const manifest = (await options.addon.compile()).manifest;
-  const tables = migrationTables(options.addon.definition.migrations);
   const weights = options.steps.map((step) => step.weight ?? 1);
   const totalWeight = weights.reduce((sum, weight) => sum + weight, 0);
   if (!(totalWeight > 0)) throw new TypeError("Give at least one step a positive weight.");
@@ -370,6 +371,7 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
     const events: AddonEvent[] = [];
     const storage = await open();
     let app: AddonInstance | undefined;
+    const inbound = { lose: 0, repeat: 0 };
     const clock = emulate({
       manifest,
       role: "owner",
@@ -391,7 +393,9 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
         return app.fetchHandler(request);
       },
     });
-    const inbound = { lose: 0, repeat: 0 };
+    // A twin fault is aimed at the add-on unless it names a caller, so the steps' own requests never receive it.
+    const injectAny = clock.inject.bind(clock);
+    clock.inject = (fault: InvariantFault) => injectAny({ caller: "addon", ...fault });
     let scheduleAt = Date.now();
     let later = 0;
     const transport = options.transport;
@@ -489,6 +493,12 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
     };
 
     let step: number | undefined;
+    const failureTrace = (...extra: string[]) => [
+      ...trace,
+      ...errors.map((line) => `reported: ${line}`),
+      ...unrecorded(clock),
+      ...extra,
+    ];
     const fail = (invariant: string, phase: InvariantPhase, message: string): never => {
       trace.push(`violated: ${invariant}`);
       failures.push({
@@ -497,7 +507,7 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
         seed,
         step,
         message,
-        trace: [...trace, ...errors.map((line) => `reported: ${line}`), ...unrecorded(clock)],
+        trace: failureTrace(),
       });
       throw new Violation(message);
     };
@@ -585,21 +595,14 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
             : undefined,
         );
         await builtIn(INVARIANT_UNINSTALL_DATA, "uninstall", async () => {
-          const left: string[] = [];
-          for (const table of tables) {
-            let rows;
-            try {
-              rows = await storage.db.run(
-                sql(`SELECT COUNT(*) AS count FROM ${table} WHERE workspace_id = ?`, [
-                  clock.workspaceId,
-                ]),
-              );
-            } catch {
-              continue; // The table has no workspace_id column, or a later migration dropped it.
-            }
-            const count = Number(rows[0]?.count ?? 0);
-            if (count) left.push(`${table} (${count})`);
-          }
+          // Every table in the database's catalogue and any column holding the workspace's ID, not
+          // only the tables the migrations declare with a workspace_id column.
+          const left = Object.entries(
+            await world.app.residualData({
+              workspaceId: clock.workspaceId,
+              addonId: clock.addonId,
+            }),
+          ).map(([table, count]) => `${table} (${count})`);
           return left.length
             ? `Rows of the removed workspace remain in ${left.join(", ")}.`
             : undefined;
@@ -614,12 +617,7 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
           seed,
           step,
           message: text(error),
-          trace: [
-            ...trace,
-            ...errors.map((line) => `reported: ${line}`),
-            ...unrecorded(clock),
-            `error: ${text(error)}`,
-          ],
+          trace: failureTrace(`error: ${text(error)}`),
         });
     } finally {
       await app?.shutdown();

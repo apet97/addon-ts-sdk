@@ -225,17 +225,22 @@ that a tool can read. The checks are:
 - `key`: the manifest key is not the placeholder `replace-with-your-unique-addon-key`.
 - `listing`: the manifest has a description and an icon.
 - Runtime checks: the add-on runs in the local emulator. It must serve its
-  manifest, send HSTS, refuse unsigned requests and requests from another
-  signing key, render each page with the Clockify frame policy, follow page
+  manifest, send HSTS, refuse unsigned requests, requests from another
+  signing key and deliveries that name another workspace, render each page with the Clockify frame policy, follow page
   access levels, accept the example deliveries, run scheduled jobs, and delete
   the installation on removal. A PostgreSQL project needs
   `CLOCKIFY_TEST_POSTGRES_URL` for these checks. A D1 project runs them in
   `miniflare`, which needs Node 22.19 or later. When they cannot start, or the
   add-on process stops first, the `runtime` check fails with the reason: a Node
   version, an SDK that does not load, or the exit code and first error lines.
-- `tokens.stored`: the store does not keep the installation token in plain text.
-- `lifecycle.cleanup`: after removal, no table that the spec's migrations
-  create holds a row of the workspace. It is skipped without SQL tables.
+- `tokens.stored`: no table of the database holds the installation token in
+  plain text, read just before removal.
+- `lifecycle.cleanup`: after removal, no row of any table in the database holds
+  the workspace's ID in any column. The tables come from the database's own
+  catalogue, not from the spec, so a table keyed by another column name fails
+  too. A catalogue that cannot be read fails the check. It is skipped when the
+  add-on stored no row of the workspace, other than its installation, before
+  removal.
 - `performance`: each page, lifecycle and webhook request answers within
   2000 ms. The Marketplace asks for fast responses without a number, so this
   budget is local.

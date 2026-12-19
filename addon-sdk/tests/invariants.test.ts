@@ -5,6 +5,7 @@ import {
   checkInvariants,
   defineInvariants,
   formatInvariantReport,
+  INVARIANT_UNINSTALL_DATA,
   type InvariantWorld,
 } from "../src/testing";
 
@@ -133,6 +134,42 @@ describe("checkInvariants", () => {
     });
     expect(report.failures[0]).toMatchObject({ invariant: "nothing is left", phase: "uninstall" });
   });
+
+  it("finds rows of the removed workspace in a table keyed by another column", async () => {
+    const keeper = defineAddon({
+      ...base,
+      migrations: [
+        { version: 1, statements: ["CREATE TABLE ledger (ws TEXT NOT NULL, note TEXT NOT NULL)"] },
+      ],
+      actions: (action) => ({
+        note: action({
+          async handler(ctx) {
+            await ctx.db!.run(sql("INSERT INTO ledger VALUES (?, ?)", [ctx.workspaceId, "kept"]));
+            return json({ ok: true });
+          },
+        }),
+      }),
+    });
+    const report = await checkInvariants({
+      addon: keeper,
+      invariants: [],
+      steps: [
+        {
+          name: "a note is kept",
+          async run(world) {
+            expect((await world.action("/actions/note")).status).toBe(200);
+          },
+        },
+      ],
+      runs: 1,
+      length: 1,
+    });
+    expect(report.failures[0]).toMatchObject({
+      invariant: INVARIANT_UNINSTALL_DATA,
+      phase: "uninstall",
+      message: "Rows of the removed workspace remain in ledger (1).",
+    });
+  });
 });
 
 const busy = { key: "busy-reader", name: "Busy reader", baseUrl: "https://busy.example" };
@@ -239,6 +276,58 @@ describe("checkInvariants and the Clockify twin", { timeout: 60_000 }, () => {
     });
     expect(report.failures).toEqual([]);
     expect(tagged.at(-1)?.length).toBe(1);
+  });
+
+  /** A person lists tags and throws on any error, and the add-on lists them too. Every step is preceded by a 429. */
+  function rateLimited(fault: Record<string, unknown>) {
+    const addonStatuses: number[] = [];
+    const suite = defineInvariants({
+      invariants: [],
+      steps: [
+        {
+          name: "a person lists the tags",
+          async run(world) {
+            const response = await world.userFetch()(
+              `${world.clock.url}/workspaces/${world.workspaceId}/tags`,
+              { headers: { "x-api-key": "local" } },
+            );
+            if (!response.ok) throw new Error(`GET /tags returned ${response.status}.`);
+          },
+        },
+        {
+          name: "the add-on lists the tags",
+          async run(world) {
+            await world.action("/actions/tags");
+          },
+        },
+      ],
+      async transport(request, next) {
+        const response = await next(request);
+        addonStatuses.push(response.status);
+        return response;
+      },
+      faults: [{ kind: "clockify-429", ...fault }],
+      faultRate: 1,
+      runs: 3,
+      length: 6,
+    });
+    return { suite, addonStatuses };
+  }
+
+  it("aims a twin fault at the add-on's own requests unless the fault names a caller", async () => {
+    const aimed = rateLimited({});
+    const report = await checkInvariants({ addon, ...aimed.suite });
+    expect(report.ok, formatInvariantReport(report)).toBe(true);
+    expect(aimed.addonStatuses).toContain(429);
+
+    const anyone = rateLimited({ caller: "any" });
+    const failed = await checkInvariants({ addon, ...anyone.suite });
+    expect(failed.ok).toBe(false);
+    expect(formatInvariantReport(failed)).toContain("GET /tags returned 429.");
+
+    const people = rateLimited({ caller: "user" });
+    expect((await checkInvariants({ addon, ...people.suite })).ok).toBe(false);
+    expect(people.addonStatuses).not.toContain(429);
   });
 
   it('names the operation the twin has no recording for in the failure trace with decisions: "recorded"', async () => {

@@ -96,6 +96,8 @@ const starterInvariants = `import { defineInvariants } from "@apet97/clockify-ad
  * The business rules of this add-on, as the reviewer approves them in workflow/PROPOSAL.md.
  * Each check returns a message (or false) when the rule is broken. Steps are what users,
  * Clockify and the schedule do to the add-on; the twin injects the faults between them.
+ * A twin fault such as { kind: "clockify-429" } hits only the add-on's own requests, so a step
+ * that calls world.userFetch may treat any error as a broken test.
  * See node_modules/create-clockify-addon/skill/references/request-workflow.md.
  */
 export const invariants = defineInvariants({

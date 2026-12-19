@@ -360,10 +360,10 @@ try {
     const scopes =
       values.check &&
       (await checkAddonScopes({ directory: result.directory, optional: true }));
-    const failed = scopes ? scopes.findings.filter(({ stub }) => !stub) : [];
-    for (const { code, message } of scopes ? scopes.findings : [])
-      if (!failed.some((finding) => finding.message === message))
-        console.log(`pending ${code} ${message}`);
+    const findings = scopes ? scopes.findings : [];
+    const failed = findings.filter(({ stub }) => !stub);
+    for (const { code, message } of findings.filter(({ stub }) => stub))
+      console.log(`pending ${code} ${message}`);
     if (failed.length) {
       for (const { code, message } of failed)
         console.error(`${code} ${message}`);

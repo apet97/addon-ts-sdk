@@ -1,14 +1,12 @@
 // Every field of the replies, the page and the final check of a CSV import, compared with the CSV the test wrote and
 // the twin's own records, and planted changes that each break that comparison.
 import assert from "node:assert/strict";
-import { cp, readFile, rm, writeFile } from "node:fs/promises";
-import { join } from "node:path";
 import { test } from "node:test";
-import { pathToFileURL } from "node:url";
 import { addon as shipped } from "../src/generated/addon.js";
 import {
   csvRows,
   lab,
+  plantedAddon,
   MEMBER,
   OWNER,
   PUBLIC_PROJECT,
@@ -151,24 +149,6 @@ async function checkOutputs(addon: NonNullable<LabOptions["addon"]>) {
 test("the replies, the page and the final check say what the CSV and Clockify hold", () =>
   checkOutputs(shipped));
 
-const root = join(import.meta.dirname, "..");
-async function planted(file: string, original: string, replacement: string) {
-  const copy = join(root, `.planted-${crypto.randomUUID()}`);
-  try {
-    await cp(join(root, "src"), join(copy, "src"), { recursive: true });
-    const path = join(copy, "src", file);
-    const source = await readFile(path, "utf8");
-    assert.equal(source.split(original).length, 2, `${file}: ${original}`);
-    await writeFile(path, source.replace(original, replacement));
-    const { addon } = (await import(
-      pathToFileURL(join(copy, "src/generated/addon.ts")).href
-    )) as { addon: NonNullable<LabOptions["addon"]> };
-    await assert.rejects(checkOutputs(addon), assert.AssertionError);
-  } finally {
-    await rm(copy, { recursive: true, force: true });
-  }
-}
-
 for (const [why, file, original, replacement] of [
   [
     "counts skipped rows as entries",
@@ -213,5 +193,7 @@ for (const [why, file, original, replacement] of [
     '? "PARTIAL"',
   ],
 ] as const)
-  test(`a kit that ${why} fails the output check`, () =>
-    planted(file, original, replacement));
+  test(`a kit that ${why} fails the output check`, async () => {
+    await using planted = await plantedAddon(file, original, replacement);
+    await assert.rejects(checkOutputs(planted.addon), assert.AssertionError);
+  });

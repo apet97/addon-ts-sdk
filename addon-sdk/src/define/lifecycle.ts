@@ -93,6 +93,8 @@ export function registerLifecycle(router: Router, services: Services) {
           const origins = verifyOrigins(credential.claims, request);
           if (!origins || resolveClockifyApiBaseUrl({ apiUrl }) !== origins.api)
             return { status: 401 };
+          // A new installation must not see rows that an earlier, failed uninstall left behind.
+          await kit.sweep(workspaceId, addonId);
           await installations.save({
             workspaceId,
             addonId,
@@ -127,16 +129,28 @@ export function registerLifecycle(router: Router, services: Services) {
           if (claims.sub !== definition.key) return { status: 401 };
           const { workspaceId, addonId } = claims;
           await installations.delete({ workspaceId, addonId });
-          try {
-            observe({
-              type: "uninstall",
-              workspaceId,
-              removedRows: await kit.purge(workspaceId, addonId),
-            });
-          } catch (error) {
-            reportAddonError(services.onError, error, { source: "storage", request });
-          }
-          return response(definition.onDeleted?.({ workspaceId, addonId, claims, payload, db }));
+          const purge = async () => {
+            try {
+              observe({
+                type: "uninstall",
+                workspaceId,
+                removedRows: await kit.purge(workspaceId, addonId),
+              });
+              return true;
+            } catch (error) {
+              reportAddonError(services.onError, error, { source: "storage", request });
+              return false;
+            }
+          };
+          const purged = await purge();
+          const result = await response(
+            definition.onDeleted?.({ workspaceId, addonId, claims, payload, db }),
+          );
+          // onDeleted may have removed the rows that blocked the purge. If data still remains, answer
+          // 500 so the failure is visible and a redelivery purges again; startup and the next
+          // INSTALLED of this workspace also delete it.
+          if (!purged && !(await purge())) return { status: 500, body: "Internal Server Error" };
+          return result;
         });
         break;
       case "STATUS_CHANGED":

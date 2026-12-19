@@ -573,7 +573,7 @@ export interface LocalHost {
       readonly value: unknown;
     }[],
   ): Promise<{ readonly status: number }>;
-  /** Uninstall and list rows that still name the installation. A clean uninstall leaves none. */
+  /** Uninstall and count, by table, the rows of any table that still hold the workspace's ID. A clean uninstall leaves none. */
   uninstall(): Promise<{
     readonly status: number;
     readonly residual: Record<string, number>;

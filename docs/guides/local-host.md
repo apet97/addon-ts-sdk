@@ -12,10 +12,10 @@ npx create-clockify-addon . --host --screenshots shots --role admin --plan PRO -
 
 This installs the add-on, opens and screenshots every component and settings page in headless
 Chrome, uninstalls it and prints a JSON report. `ok` is true only when install and uninstall
-succeeded, every page answered as expected without reaching outside the host, no row still names
-the installation and nothing tried to reach the network. A page answers 200, except that an
-admin-only component and the settings page must answer 403 when the role is neither owner nor
-admin, since Clockify shows them only to those two. On macOS, `--offline` also denies all
+succeeded, every page answered as expected without reaching outside the host, no row of any
+table still holds the workspace's ID and nothing tried to reach the network. A page answers 200,
+except that an admin-only component and the settings page must answer 403 when the role is neither
+owner nor admin, since Clockify shows them only to those two. On macOS, `--offline` also denies all
 outbound connections at the operating-system level, including raw sockets and `node:http(s)`.
 
 ## From code

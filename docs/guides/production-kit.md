@@ -32,9 +32,20 @@ revision writes unconditionally. Values are at most 1 MiB of JSON. Add your own 
 
 On `DELETED` the SDK removes the stored installation and then deletes the installation's rows from
 every SQL table that has a `workspace_id` column (and `addon_id`, where present), including your
-own tables. `onDeleted` runs afterwards, for clean-up outside the database.
-`AddonInstance.residualData({ workspaceId, addonId })` lists the rows that still name an
-installation; it is empty after a clean uninstall.
+own tables. It deletes a table before the tables its foreign keys reference. `onDeleted` runs
+afterwards, for clean-up outside the database and for tables keyed another way.
+
+If that deletion fails, for example because a table without `workspace_id` still references a row
+through a foreign key without `ON DELETE CASCADE`, the error goes to `onError` with source
+`"storage"`, the SDK tries again after `onDeleted`, and `DELETED` answers 500. The rows of a
+removed installation are deleted again at the next start of the add-on and before the next
+`INSTALLED` of that workspace, so a reinstall never sees them.
+
+`AddonInstance.residualData({ workspaceId, addonId })` counts, by table, the rows of every table
+in the database that hold the workspace's ID in any column, read from the database's catalogue (and
+limited to the add-on where the table has `addon_id`). It is empty after a clean uninstall. A table
+keyed by another column name, or a JSON value that names the workspace, still counts. One database
+serves one add-on.
 
 ## Install-time data migrations
 

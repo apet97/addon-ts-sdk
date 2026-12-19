@@ -37,7 +37,8 @@ it(
       webhooks: "pass",
       "jobs.schedules": "pass",
       "lifecycle.deleted": "pass",
-      "lifecycle.cleanup": "skip",
+      // The scheduled job stores rows of the workspace, and removal deletes them.
+      "lifecycle.cleanup": "pass",
       performance: "pass",
       "logs.redacted": "pass",
       errors: "pass",
