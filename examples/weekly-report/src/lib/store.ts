@@ -8,6 +8,7 @@ import {
   type SqlDatabase,
   type SqlRow,
 } from "@apet97/clockify-addon-sdk/stores/sql";
+import { policy } from "@apet97/clockify115-sdk/behavior";
 import type { Refusal } from "./clockify.js";
 import type { Summary } from "./summary.js";
 import { weekFrom, type Week, type Weekday } from "./weeks.js";
@@ -120,7 +121,7 @@ export type Delivery =
     };
 
 /** The most attempts to build the report of one week. After a failure that can pass, each hourly run tries again. */
-export const MAX_BUILD_ATTEMPTS = 24;
+export const MAX_BUILD_ATTEMPTS = policy.addon.weeklyBuildAttempts;
 
 /** What the add-on got for one week: a report, a refusal from Clockify, or a failure that a later run can fix. */
 export type Outcome =

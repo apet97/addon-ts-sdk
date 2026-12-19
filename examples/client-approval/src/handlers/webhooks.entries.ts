@@ -1,8 +1,9 @@
 import { sql, sqlText } from "@apet97/clockify-addon-sdk/stores/sql";
+import { policy } from "@apet97/clockify115-sdk/behavior";
 import type { WebhookHandler } from "../generated/handlers.js";
 import { database, sync } from "../lib/reviews.js";
 
-const MAX_RECHECKS = 10;
+const MAX_RECHECKS = policy.addon.entryRechecks;
 
 const handler: WebhookHandler<"webhooks.entries"> = async (ctx) => {
   const rows = await database(ctx.db).run(

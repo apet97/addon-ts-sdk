@@ -1,5 +1,6 @@
 import { text } from "@apet97/clockify-addon-sdk/define";
 import { MAX_TEXT_LENGTH } from "@apet97/clockify-addon-sdk/ui/blocks";
+import { policy } from "@apet97/clockify115-sdk/behavior";
 import { matchByName } from "@apet97/clockify115-sdk/resolve";
 import {
   entryLacks,
@@ -7,9 +8,9 @@ import {
 } from "@apet97/clockify115-sdk/timer";
 
 /** The most data rows in one file. The page shows all rows in one table, and a table shows at most 1000 rows. */
-export const MAX_ROWS = 1_000;
+export const MAX_ROWS = policy.addon.csvRows;
 /** The rows that the import job writes before it records them and checks for a cancellation. */
-export const PAGE_SIZE = 20;
+export const PAGE_SIZE = policy.addon.csvBatch;
 
 const COLUMNS = [
   "user",

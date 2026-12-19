@@ -1,4 +1,5 @@
 import type { AddonTokenRestrictionError } from "@apet97/clockify115-sdk/errors";
+import { errors } from "../generated/behavior-policy";
 import { jobFenceErrorOf } from "../jobs/fence";
 import { BridgeGuardError, IncompleteResponseError } from "./guard";
 
@@ -9,6 +10,20 @@ export type ClockifyFailure =
   | { readonly kind: "rate-limited"; readonly retryAfterMs?: number }
   | { readonly kind: "incomplete" }
   | { readonly kind: "unavailable" };
+
+/** Tests `value` with the behaviour model's error matcher `id`; anything but a string matches nothing. */
+function matchesError(
+  matchers: readonly { readonly id: string; readonly pattern: string; readonly flags: string }[],
+  id: string,
+  value: unknown,
+): boolean {
+  const matcher = matchers.find((item) => item.id === id);
+  return (
+    matcher !== undefined &&
+    typeof value === "string" &&
+    new RegExp(matcher.pattern, matcher.flags).test(value)
+  );
+}
 
 function fields(value: unknown): Record<string, unknown> {
   return value && typeof value === "object" ? (value as Record<string, unknown>) : {};
@@ -50,7 +65,7 @@ async function providerFailure(
     failure.kind === "partial" ||
     failure.partial === true ||
     failure.name === "IncompletePagesError" ||
-    failure.message === "incomplete record" ||
+    matchesError(errors.match, "addon.incomplete", failure.message) ||
     status === 206
   ) {
     return { kind: "incomplete" };
@@ -68,7 +83,8 @@ async function providerFailure(
   if (
     code === "addon_token_restricted" ||
     failure.name === "AddonTokenRestrictionError" ||
-    (status === 401 && messages.some((value) => value.includes("API is not accessible")))
+    (status === 401 &&
+      messages.some((value) => matchesError(errors.match, "addon.restricted", value)))
   ) {
     return {
       kind: "restricted",
@@ -83,14 +99,10 @@ async function providerFailure(
   if (status === 401 || status === 403) {
     if (
       code === "feature_unavailable" ||
-      messages.some((value) => /^wrong subscription plan$/i.test(value.trim()))
+      messages.some((value) => matchesError(errors.match, "addon.plan", value.trim()))
     )
       return { kind: "forbidden", reason: "plan" };
-    if (
-      messages.some((value) =>
-        /\b(?:permissions?|missing (?:operation )?scope|insufficient scope)\b/i.test(value),
-      )
-    )
+    if (messages.some((value) => matchesError(errors.match, "addon.permission", value)))
       return { kind: "forbidden", reason: "permission" };
     return status === 401 ? { kind: "expired" } : { kind: "forbidden" };
   }

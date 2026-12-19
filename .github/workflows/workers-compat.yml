@@ -10,7 +10,7 @@ permissions:
   contents: read
 
 env:
-  CLOCKIFY_TS_SDK_REF: 0722d5a0f0abf5700326bc47546aeea49410865e
+  CLOCKIFY_TS_SDK_REF: 1ffd89b8f3bf7bca77dd78d0a4fba3f27ba59401
 
 jobs:
   workerd:

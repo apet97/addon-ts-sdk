@@ -48,16 +48,17 @@ The handler type is `JobHandler<"jobs.<id>">`.
 From the required-fields-audit example, `src/handlers/jobs.backfill.ts`:
 
 ```ts
+import { policy } from "@apet97/clockify115-sdk/behavior";
 import { entryListBounds } from "@apet97/clockify115-sdk/dates";
 import { iterPages, type IterOptions } from "@apet97/clockify115-sdk/iter";
 import { requiredEntryFields } from "@apet97/clockify115-sdk/timer";
 import type { JobHandler } from "../generated/handlers.js";
 import { database, recordEntry } from "../lib/entries.js";
 
-const BACKFILL_DAYS = 30;
+const BACKFILL_DAYS = policy.addon.auditWindow;
 const DAY_MS = 86_400_000;
-const PAGE_SIZE = 200;
-const MAX_PAGES = 50;
+const PAGE_SIZE = policy.addon.directorySize;
+const MAX_PAGES = policy.addon.directoryPages;
 
 const complete: IterOptions = {
   pageSize: PAGE_SIZE,

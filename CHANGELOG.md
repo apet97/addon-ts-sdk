@@ -40,6 +40,13 @@ Next release: 2.0.0, because `AddonErrorSource` gains values (see Breaking).
 
 ### Changed
 
+- `ClockifyAddonClient` delays, deadlines, attempts and read statuses, the job defaults, the webhook
+  reconcile passes and lease, the incoming body limit, the `Retry-After` parsing, the clockify115
+  failure messages and the reference examples' page sizes, page ceilings and row limits are read from
+  the behaviour model (`src/generated/behavior-policy.ts`, generated from the paired
+  `@apet97/clockify115-sdk`, and `policy.addon` in the examples) instead of local literals. The values
+  are the same, and the exported job and body constants keep their literal types; their declarations
+  now read `DEFAULT_JOB_LEASE_MS: 120000` instead of `DEFAULT_JOB_LEASE_MS = 120000`.
 - The bridge guard and `requestedWait` read the rate-limit status (`policy.errors.rateStatus`),
   a job read's default repeat budget (`policy.addon.waits`), the default wait
   (`policy.addon.fallback`) and the longest server-directed wait (`policy.addon.hintCap`) from
@@ -54,6 +61,9 @@ Next release: 2.0.0, because `AddonErrorSource` gains values (see Breaking).
 
 ### Maintainer tools
 
+- `npm run generate:behavior` also copies the model's `errors.match` matchers. `npm run docs:agents`
+  reads documented constants through the type checker, so a constant that reads the model renders
+  its value.
 - `npm run harness:serve` starts the private loopback service. The development
   manifest covers all 1.6 scopes, locations, four lifecycle hooks and 20 events.
   Signed requests use a local build selector and encrypted installation storage.

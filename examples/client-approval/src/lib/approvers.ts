@@ -4,12 +4,13 @@ import {
   sqlText,
   type SqlDatabase,
 } from "@apet97/clockify-addon-sdk/stores/sql";
+import { policy } from "@apet97/clockify115-sdk/behavior";
 import { iterPages, type PaginatedRequest } from "@apet97/clockify115-sdk/iter";
 import type { Context } from "../generated/context.js";
 import { PAGE_SIZE } from "./requests.js";
 
 /** Pages of clients that the settings page reads. */
-export const MAX_CLIENT_PAGES = 4;
+export const MAX_CLIENT_PAGES = policy.addon.approverPages;
 /** The longest approver name. */
 export const MAX_APPROVER_LENGTH = 100;
 

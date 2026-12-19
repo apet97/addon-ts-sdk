@@ -2,6 +2,7 @@ import {
   classifyClockifyFailure,
   type ClockifyFailure,
 } from "@apet97/clockify-addon-sdk/clockify115";
+import { policy } from "@apet97/clockify115-sdk/behavior";
 import { iterPages } from "@apet97/clockify115-sdk/iter";
 import {
   detailedEntries,
@@ -12,10 +13,10 @@ import {
 import type { Context } from "../generated/context.js";
 import type { Week } from "./weeks.js";
 
-const PAGE_SIZE = 200;
-const LIST_PAGES = 50;
-const REPORT_PAGES = 250;
-const MAX_ENTRIES = PAGE_SIZE * REPORT_PAGES;
+const PAGE_SIZE = policy.addon.directorySize;
+const LIST_PAGES = policy.addon.directoryPages;
+const REPORT_PAGES = policy.addon.weeklyPages;
+const MAX_ENTRIES = policy.addon.weeklyRows;
 const CURRENCY = /^[A-Z]{3}$/;
 const CHANGED = "Clockify changed the report while the add-on read it.";
 

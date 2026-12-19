@@ -24,13 +24,13 @@ import {
 } from "../lib/imports.js";
 import { MAX_ROWS, PAGE_SIZE } from "../lib/rows.js";
 
-const MAX_SENDS_PER_ROW = 3;
+const MAX_SENDS_PER_ROW = policy.addon.csvAttempts;
 const MAX_PAGES = Math.ceil((MAX_ROWS * MAX_SENDS_PER_ROW) / PAGE_SIZE);
-const SETTLE_TICK_MS = 250;
+const SETTLE_TICK_MS = policy.addon.csvTick;
 /** The add-on sends at most one page of creates per second, well below Clockify's limit of 50 requests per second, because a create that gets a 429 is not sent again. */
 const PAGE_INTERVAL_MS = 1_000;
 const WAIT_TICK_MS = 20;
-const MAX_SETTLE_TICKS = 1_200;
+const MAX_SETTLE_TICKS = policy.addon.csvTicks;
 /** How long the job looks for the entry of a row whose create Clockify may have applied, before it leaves the row unresolved. */
 const LOOK_FOR_MS = policy.lag.uncertainCreate + policy.lag.absence;
 const REFUSALS: Readonly<Record<string, string>> = {

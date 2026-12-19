@@ -260,10 +260,12 @@ export function loadTypes(projects) {
     name: (file, name) => exported(file, name).name,
     constant: (file, name) => {
       const symbol = exported(file, name);
+      const { value } = checker.getTypeOfSymbol(symbol);
       return {
-        value: Number(
-          symbol.valueDeclaration.initializer.getText().replaceAll("_", ""),
-        ),
+        value:
+          typeof value === "number"
+            ? value
+            : fail(`${name} in ${file} is not a numeric constant.`),
         doc: doc(symbol),
       };
     },

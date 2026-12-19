@@ -4,6 +4,7 @@ import type { ClockifyClient } from "@apet97/clockify115-sdk/create-client" with
 };
 import type { ClockifyInstallationContext } from "../clockify/clockify-installation-store";
 import { verifyClockifyToken } from "../clockify/clockify-request-verifiers";
+import { addon } from "../generated/behavior-policy";
 import { ClockifySignatureParser } from "../clockify/clockify-signature-parser";
 import { classifyClockifyFailure, type ClockifyFailure } from "./failures";
 import {
@@ -258,7 +259,7 @@ export async function createClockifyBridgeClient<Name extends AddonScopeOperatio
   const { createClockifyClient } = await import("@apet97/clockify115-sdk/create-client");
   const client = createClockifyClient({
     addonToken: () => token,
-    maxRetries: 0,
+    maxRetries: addon.peerRetries,
     retryPolicy: false,
     requestId: false,
     userAgent: false,
