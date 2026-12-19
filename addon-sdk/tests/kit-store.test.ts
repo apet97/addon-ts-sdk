@@ -18,6 +18,7 @@ import {
   A2,
   expectCleanupObserved,
   expectIsolated,
+  expectStaleWritesRefused,
   threeInstallations,
   W1,
   W2,
@@ -287,6 +288,10 @@ describe.each(Object.keys(stores) as (keyof typeof stores)[])("%s kit isolation"
 
   it("keeps rows, versions, progress, settings and failed webhooks to their installation", async (test) => {
     await expectIsolated(await open(test));
+  });
+
+  it("refuses a stale handler's writes after a reinstall, so the new installation sees none", async (test) => {
+    await expectStaleWritesRefused(await open(test));
   });
 
   it.skipIf(kind === "memory")(

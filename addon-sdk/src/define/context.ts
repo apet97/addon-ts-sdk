@@ -156,9 +156,8 @@ export function services(
     }
   }
 
-  async function settings(workspaceId: string, addonId: string) {
-    const persisted = plan.managed && (await stores.settings.load(workspaceId, addonId));
-    const values = settingValues(plan.managed, persisted?.values ?? {});
+  function settings(persisted: { readonly values: Readonly<Record<string, unknown>> } | null) {
+    const values = settingValues(plan.managed, (plan.managed && persisted?.values) || {});
     if (!values) throw new Error("Stored settings do not match the declaration.");
     return values;
   }
@@ -189,16 +188,26 @@ export function services(
       });
       return bridge.workspace;
     }
-    return async function bind(spec: OperationList, fence?: Fence, saved?: Values) {
-      const [clockify, values] = await Promise.all([
+    /**
+     * Storage is bound to the installation generation read here (or the one the caller already
+     * checked), so a write that outlives an uninstall and a reinstall is refused.
+     */
+    return async function bind(
+      spec: OperationList,
+      fence?: Fence,
+      saved?: Values,
+      generation?: string,
+    ) {
+      const [clockify, current] = await Promise.all([
         client(spec, fence ? undefined : viewer, fence),
-        saved ?? settings(workspaceId, addonId),
+        stores.settings.load(workspaceId, addonId),
       ]);
       return {
         clockify,
-        settings: values,
+        settings: saved ?? settings(current),
         links: links(workspaceId, addonId),
-        storage: kit.data(workspaceId, addonId),
+        // An empty generation matches no installation: without one, every write is refused.
+        storage: kit.data(workspaceId, addonId, generation ?? current?.generation ?? ""),
       };
     };
   }
@@ -223,7 +232,7 @@ export function services(
           ...(nonce && { nonce }),
         });
         if (nonce)
-          await kit.data(workspaceId, addonId).put(FEED_LINK_COLLECTION, feedKey(id, subject), {
+          await kit.data(workspaceId, addonId, generation).put(FEED_LINK_COLLECTION, feedKey(id, subject), {
             nonce,
           });
         return publicOrigin + path;
@@ -261,7 +270,7 @@ export function services(
       request,
       publicOrigin,
       db: stores.db,
-      ...(await bind(route.spec)),
+      ...(await bind(route.spec, undefined, undefined, generation)),
       jobs: jobs.forInstallation({ workspaceId, addonId }, bind, request[continuation]),
     };
   }
@@ -284,10 +293,13 @@ export function services(
     {
       viewer,
       acceptedSettings,
+      generation,
       writeFence: handlerFence,
     }: {
       viewer?: string;
       acceptedSettings?: Values;
+      /** The installation generation the caller already checked; storage binds to it. */
+      generation?: string;
       writeFence?: () => Promise<void>;
     } = {},
   ): Promise<HandlerContext<Uses>> {
@@ -305,6 +317,7 @@ export function services(
         handler,
         handlerFence && { kind: "request", check: handlerFence },
         acceptedSettings,
+        generation,
       )),
       jobs: jobs.forInstallation({ workspaceId, addonId }, bind, request[continuation]),
     };

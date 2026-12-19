@@ -123,7 +123,9 @@ the client. If the check sees a deletion or replacement, the handler returns HTT
 calling the hook. A deletion after the status read can still race callback dispatch. Each
 `ctx.clockify` write checks that same generation again before sending. A missing or replaced
 installation blocks the write and an uncaught removal returns HTTP 401. The check cannot be
-atomic with the external request. Apply your own ordering to database writes, job starts and
+atomic with the external request. `ctx.storage` writes are bound to the same generation inside
+the write itself, so a stale handler's `put` or `delete` throws `InstallationRemoved` instead of
+landing in a reinstalled installation. Apply your own ordering to `ctx.db` writes, job starts and
 other effects that require it.
 
 Pass the definition to `serve` on Node or `worker` on Workers. Configure `PUBLIC_BASE_URL` and the

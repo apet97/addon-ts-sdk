@@ -1,4 +1,5 @@
 import { expect } from "vitest";
+import { InstallationRemoved } from "../src/define/context";
 import { openKit, type Kit } from "../src/define/kit";
 import { initializeClockifyStores, type ClockifyStores } from "../src/stores/schema";
 import { sql, type SqlDatabase } from "../src/stores/sql";
@@ -20,21 +21,42 @@ export interface Installations {
   readonly db: SqlDatabase | undefined;
   readonly settings: ClockifyStores["settings"] | undefined;
   remove(workspaceId: string, addonId: string): Promise<void>;
+  /** Install again after `remove`: the installation gets a new generation. */
+  reinstall(workspaceId: string, addonId: string): Promise<void>;
+  generation(workspaceId: string, addonId: string): Promise<string>;
+  /** Writes the kit refused because their installation generation is gone. */
+  readonly refused: InstallationRemoved[];
 }
 
 /** A kit with the three installations, in memory or in `db`. */
 export async function threeInstallations(db?: SqlDatabase): Promise<Installations> {
+  const refused: InstallationRemoved[] = [];
+  const report = (error: InstallationRemoved) => void refused.push(error);
   if (!db) {
-    const installed = new Set(identities.map(([w, a]) => w + a));
-    const kit = await openKit(undefined, Date.now, async (w, a) => installed.has(w + a));
-    return { kit, db, settings: undefined, remove: async (w, a) => void installed.delete(w + a) };
+    const installed = new Map(identities.map(([w, a]) => [w + a, crypto.randomUUID()]));
+    const kit = await openKit(
+      undefined,
+      Date.now,
+      async (w, a, generation) =>
+        installed.has(w + a) && (generation === undefined || installed.get(w + a) === generation),
+      report,
+    );
+    return {
+      kit,
+      db,
+      settings: undefined,
+      refused,
+      remove: async (w, a) => void installed.delete(w + a),
+      reinstall: async (w, a) => void installed.set(w + a, crypto.randomUUID()),
+      generation: async (w, a) => installed.get(w + a)!,
+    };
   }
   const stores = await initializeClockifyStores(db);
-  for (const [workspaceId, addonId] of identities)
-    await stores.installations.save({
+  const install = (workspaceId: string, addonId: string, installedAt: number) =>
+    stores.installations.save({
       workspaceId,
       addonId,
-      installedAt: 1,
+      installedAt,
       addonUserId: "user",
       asUser: "owner",
       apiUrl: "https://api.example.invalid",
@@ -42,18 +64,67 @@ export async function threeInstallations(db?: SqlDatabase): Promise<Installation
       authToken: "installation-fixture",
       webhooks: [],
     });
+  for (const [workspaceId, addonId] of identities) await install(workspaceId, addonId, 1);
   const kit = await openKit(
     db,
     Date.now,
-    async (w, a) => !!(await stores.installations.load(w, a)),
+    async (w, a, generation) => (await stores.installations.getStatus(w, a, generation)) !== null,
+    report,
   );
   return {
     kit,
     db,
     settings: stores.settings,
+    refused,
     remove: async (workspaceId, addonId) =>
       void (await stores.installations.delete({ workspaceId, addonId })),
+    reinstall: (workspaceId, addonId) => install(workspaceId, addonId, 2),
+    generation: async (w, a) => (await stores.settings.load(w, a))!.generation,
   };
+}
+
+/**
+ * A handler bound to one installation generation outlives an uninstall and a reinstall (TLA-TS-01 V2):
+ * every write it makes is refused and reported, and the new installation sees none of it.
+ */
+export async function expectStaleWritesRefused(installations: Installations) {
+  const { kit, remove, reinstall, generation, refused } = installations;
+  const job = { id: "job", generation: "g" };
+  const old = await generation(W1, A1);
+  const stale = kit.data(W1, A1, old);
+  expect(await stale.put("rows", "before", 1)).toEqual({ ok: true, revision: 1 });
+
+  await remove(W1, A1);
+  await kit.purge(W1, A1);
+  await reinstall(W1, A1);
+  const current = await generation(W1, A1);
+  expect(current).not.toBe(old);
+
+  await expect(stale.put("rows", "late", "stale")).rejects.toBeInstanceOf(InstallationRemoved);
+  await expect(stale.put("rows", "late", "stale", { expectedRevision: 0 })).rejects.toBeInstanceOf(
+    InstallationRemoved,
+  );
+  await expect(stale.delete("rows", "late")).rejects.toBeInstanceOf(InstallationRemoved);
+  await expect(kit.setProgress(W1, A1, job, { done: 1 }, old)).rejects.toBeInstanceOf(
+    InstallationRemoved,
+  );
+  const failure = { path: "/hook", event: "E", payload: "stale", error: "500" };
+  await expect(kit.recordFailure(W1, A1, failure, old)).rejects.toBeInstanceOf(InstallationRemoved);
+  expect(refused).toHaveLength(5);
+  expect(refused[0]!.message).toMatch(/removed or reinstalled; its write was refused/);
+
+  // The new installation sees nothing the stale handler tried to write.
+  const fresh = kit.data(W1, A1, current);
+  expect((await fresh.list("rows")).items).toEqual([]);
+  expect(await kit.progress(W1, A1, job)).toBeUndefined();
+  expect(await kit.failures(W1, A1)).toEqual([]);
+  // A handler bound to the new generation writes normally.
+  expect(await fresh.put("rows", "now", 2)).toEqual({ ok: true, revision: 1 });
+  await kit.setProgress(W1, A1, job, { done: 3 }, current);
+  await kit.recordFailure(W1, A1, failure, current);
+  expect(await kit.progress(W1, A1, job)).toMatchObject({ done: 3 });
+  expect(await kit.failures(W1, A1)).toHaveLength(1);
+  expect(refused).toHaveLength(5);
 }
 
 /** No read, write, job progress, settings or replay-queue call of one installation reaches another, and purge removes only its own rows. */
