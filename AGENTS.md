@@ -45,6 +45,35 @@ Run commands from the repository root unless noted otherwise.
 | `npm run release:verify`                                         | Run CI, live-schema, and publish dry-run checks only for new unpublished workspace versions.                                           |
 | `npm run verify:registry`                                        | Verify both exact public artifacts from a disposable consumer after publication.                                                       |
 
+## Edit-verify loop
+
+1. **While editing:** `npm run verify:quick`. It reads the changed files (working tree against
+   `HEAD` plus untracked files; `-- --base <ref>` for a branch, or `-- <paths>`) and runs only the
+   tests that import them (directly, through other files, by name, or by naming the file in a
+   spawn), the incremental type-check of each touched package, and the checks those paths select
+   (`verify:docs` for Markdown, `docs:agents:check` for spec, SDK or example sources,
+   `verify:generated` for schemas). `-- --dry-run` prints the plan; `-- --deep` also follows
+   imports through widely imported files such as `src/index.ts`. Built-output tests
+   (`*.built.test.ts`) and cross-package effects are left to the full suite.
+2. **Before a push:** `npm run verify:full`. It runs the paired client check (or build) and the
+   SDK build, then `npm test` (every project), `type-check`, `verify:generated`, `verify:docs`,
+   `docs:agents:check`, `verify:formal` and `proofs:check` as concurrent lanes, prints one line
+   per lane and keeps each log in `node_modules/.cache/verify-full/`. `npm run ci:verify` stays
+   the complete CI gate.
+
+On a busy machine, `VERIFY_MAX_WORKERS=2 npm run verify:quick -- --serial` caps the test
+workers and runs one step at a time. `docs:agents:check` currently fails on a clean tree
+(`create-clockify-addon/skill/references/offline-test.md` is stale); run `npm run docs:agents`
+once that reference is settled.
+
+Measured on 2026-12-19 on 8 cores with other jobs holding the load average at 20-170 (a quiet
+machine is faster): a one-file change took about 20 s in an example or the creator, 1.5-2
+minutes for a script whose test builds a checkout, and 1.5-9 minutes in `addon-sdk/src`
+(workerd and PostgreSQL tests dominate, and time out under that load). A change behind
+`src/index.ts` or `src/clockify/index.ts` reaches its tests only with `-- --deep`: a planted
+length bug in `src/shared/constant-time.ts` passed the default selection.
+
+
 `npm run verify:formal` checks bounded storage, leases, clients, signed requests, registration,
 jobs, definitions and spec generation. The [project-local verification skill](.claude/skills/verify-clockify-addon-invariants/SKILL.md)
 documents selectors, counterexamples, and the pinned TLC model checks. All 13 groups must pass.
