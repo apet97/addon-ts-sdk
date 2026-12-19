@@ -65,7 +65,10 @@ start({
         .slice(0, 10);
       const from = midnight(weekStart, timeZone);
       const until = midnight(weekEnd, timeZone);
-      const range = `start=${new Date(from).toISOString()}&end=${new Date(until).toISOString()}`;
+      // Clockify reads a user's list bounds as wall-clock times in that user's zone, so the week's own instants
+      // would shift the rows by the zone's offset. Widen by a day each side (more than any offset) and keep the
+      // entries whose start instant falls in the week.
+      const range = `start=${new Date(from - 86_400_000).toISOString()}&end=${new Date(until + 86_400_000).toISOString()}`;
       let total = 0;
       for (const row of await api.userEntries(String(claims.user), range)) {
         const begin = Date.parse(row.timeInterval.start);
