@@ -4,11 +4,13 @@ import { createClockifyAesGcmTokenCodec } from "../src/clockify/clockify-install
 import {
   AddonDefinitionError,
   DEFAULT_LINK_EXPIRY_SECONDS,
+  FEED_KEY_PARAMETER,
   LINK_HEADER,
   MAX_LINK_EXPIRY_SECONDS,
   component,
   defineAddon,
   job,
+  httpResponse,
   json,
   linkPage,
   type CompiledAddon,
@@ -315,6 +317,99 @@ describe("signed links", () => {
     expect(compile({ review: { handler: () => "", path: "/links/review/" } })).toThrow(
       "Invalid route path /links/review/.",
     );
+  });
+});
+
+describe("feed links", () => {
+  function feedAddon() {
+    const served: string[] = [];
+    const addon = defineAddon({
+      ...base,
+      store: "sqlite",
+      links: {
+        hours: linkPage({
+          feed: true,
+          uses: ["workspaces.get"],
+          async handler(ctx) {
+            served.push(ctx.subject);
+            const workspace = await ctx.clockify.workspaces.get();
+            return httpResponse({
+              status: 200,
+              headers: { "content-type": "text/csv; charset=utf-8" },
+              body: `workspace,subject\r\n${workspace.id},${ctx.subject}\r\n`,
+            });
+          },
+        }),
+        review: linkPage({ handler: () => "page" }),
+      },
+    });
+    return { addon, served };
+  }
+  const feedKey = (url: string) => {
+    const { origin, pathname, searchParams, hash } = new URL(url);
+    expect(origin + pathname).toBe("https://review.example/links/hours");
+    expect(hash).toBe("");
+    return searchParams.get(FEED_KEY_PARAMETER)!;
+  };
+
+  it("serves the handler's response to the current key, by query or bearer header, until revoked", async () => {
+    const { addon, served } = feedAddon();
+    const { app, ids, request } = await installed(addon);
+    const links = app.links(ids);
+    const url = await links.url("hours", { subject: "feed-1" });
+    const key = feedKey(url);
+    const pulled = await request(new URL(url).pathname + new URL(url).search);
+    expect(pulled.status).toBe(200);
+    expect(pulled.headers.get("content-type")).toBe("text/csv; charset=utf-8");
+    expect(pulled.headers.get("cache-control")).toBe("no-store");
+    expect(await pulled.text()).toBe(`workspace,subject\r\n${ids.workspaceId},feed-1\r\n`);
+    const bearer = await request("/links/hours", { headers: { authorization: `Bearer ${key}` } });
+    expect(bearer.status).toBe(200);
+    expect((await request("/links/hours")).status).toBe(401);
+    expect(
+      (await request(`/links/hours?key=${encodeURIComponent(key)}&key=${encodeURIComponent(key)}`))
+        .status,
+    ).toBe(401);
+    const rotated = feedKey(await links.url("hours", { subject: "feed-1" }));
+    expect((await request(`/links/hours?key=${encodeURIComponent(key)}`)).status).toBe(401);
+    expect((await request(`/links/hours?key=${encodeURIComponent(rotated)}`)).status).toBe(200);
+    expect(await links.revoke("hours", { subject: "feed-1" })).toBe(true);
+    expect(await links.revoke("hours", { subject: "feed-1" })).toBe(false);
+    expect((await request(`/links/hours?key=${encodeURIComponent(rotated)}`)).status).toBe(401);
+    expect(served).toEqual(["feed-1", "feed-1", "feed-1"]);
+  });
+
+  it("works past the page-link expiry, stops at uninstall and keeps page and feed credentials apart", async () => {
+    const { addon } = feedAddon();
+    let clock = start;
+    const { app, emulator, ids, request, open, credential } = await installed(addon, {
+      now: () => clock,
+    });
+    const links = app.links(ids);
+    const key = feedKey(await links.url("hours", { subject: "feed-1" }));
+    clock += 2 * MAX_LINK_EXPIRY_SECONDS * 1000;
+    expect((await request(`/links/hours?key=${encodeURIComponent(key)}`)).status).toBe(200);
+    expect((await open(key, "/links/review")).status).toBe(401);
+    const page = credential(await links.url("review", { subject: "feed-1" }));
+    expect((await request(`/links/hours?key=${encodeURIComponent(page)}`)).status).toBe(401);
+    await expect(links.url("hours", { subject: "feed-1", expiresIn: 3600 })).rejects.toThrow(
+      "omit expiresIn",
+    );
+    await expect(links.revoke("review", { subject: "feed-1" })).rejects.toThrow("not a feed");
+    expect((await emulator.sendLifecycle("DELETED")).status).toBe(204);
+    expect(await app.residualData(ids)).toEqual({});
+    expect((await emulator.sendLifecycle("INSTALLED")).status).toBe(204);
+    expect((await request(`/links/hours?key=${encodeURIComponent(key)}`)).status).toBe(401);
+  });
+
+  it("refuses submit on a feed", async () => {
+    await expect(
+      defineAddon({
+        ...base,
+        store: "sqlite",
+        links: { hours: linkPage({ feed: true, handler: () => "x", submit: () => undefined }) },
+      }).compile(),
+    ).rejects.toThrow(AddonDefinitionError);
   });
 });
 

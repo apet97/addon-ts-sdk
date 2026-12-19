@@ -1,0 +1,26 @@
+{
+  "key": "data-feeds",
+  "name": "Data feeds",
+  "schemaVersion": "1.6",
+  "minimalSubscriptionPlan": "FREE",
+  "baseUrl": "https://addon.invalid",
+  "scopes": ["REPORTS_READ", "USER_READ"],
+  "lifecycle": [
+    { "type": "INSTALLED", "path": "/lifecycle/installed" },
+    { "type": "DELETED", "path": "/lifecycle/deleted" },
+    { "type": "STATUS_CHANGED", "path": "/lifecycle/status-changed" },
+    { "type": "SETTINGS_UPDATED", "path": "/lifecycle/settings-updated" }
+  ],
+  "components": [
+    {
+      "type": "reports.tab",
+      "label": "Data feeds",
+      "path": "/components/feeds",
+      "accessLevel": "ADMINS",
+      "iconPath": "/icon.svg"
+    }
+  ],
+  "webhooks": [],
+  "description": "Admins define data sets and get revocable JSON or CSV pull URLs for Excel and Power BI.",
+  "iconPath": "/icon.svg"
+}

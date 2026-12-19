@@ -103,7 +103,10 @@ for the managers. [`examples/budget-alerts`](examples/budget-alerts/README.md) r
 estimates of projects, raises one alert each time use crosses a threshold in a budget period, posts it once, signed,
 to a configured webhook URL, and lists it in a sidebar where admins acknowledge it.
 [`examples/workspace-doctor`](examples/workspace-doctor/README.md) explains wrong amounts, missing entries, rounding
-and time-zone surprises from the records it reads, and never writes. `npm run verify:examples` checks
+and time-zone surprises from the records it reads, and never writes.
+[`examples/data-feeds`](examples/data-feeds/README.md) lets an admin define a data set and pull it as JSON or CSV from
+a revocable URL that serves only while that admin keeps access, with money per currency and unknown values kept
+unknown. `npm run verify:examples` checks
 them against their specs and runs their tests;
 `npm run bench` measures the SDK hot paths.
 

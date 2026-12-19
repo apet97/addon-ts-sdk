@@ -114,7 +114,7 @@ function handlers(slots, managed, starts) {
   ${groups.map(([type, items]) => `export type ${type}Handler<K extends ${items.map((s) => quote(s.id)).join("|")}> = (ctx:Context[K]) => ${resultType(type) ? `${resultType(type)} | Promise<${resultType(type)}>` : "unknown"};`).join("\n")}`;
 }
 
-function stub({ id, type }) {
+function stub({ id, type, descriptor }) {
   const signature = type + "Handler";
   let extra = "";
   let body = "() => undefined";
@@ -122,6 +122,9 @@ function stub({ id, type }) {
     extra = `import {defineComponent} from "@apet97/clockify-addon-sdk/ui/component";
       import {page} from "../generated/pages.js";`;
     body = `defineComponent(page(${quote(id)}))`;
+  } else if (type === "Link" && descriptor?.feed) {
+    extra = `import {json} from "@apet97/clockify-addon-sdk/define";`;
+    body = "(ctx) => json({subject: ctx.subject})";
   } else if (type === "Link") {
     extra = `import {html} from "@apet97/clockify-addon-sdk/ui/blocks";`;
     body = "(ctx) => html`<p>${ctx.subject}</p>`";
