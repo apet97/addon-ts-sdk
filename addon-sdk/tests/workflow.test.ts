@@ -368,7 +368,7 @@ describe("request-to-add-on workflow", { timeout: 120_000 }, () => {
       expect(preview.deploy[0]).toBe("docker build -t short-entries-preview dist/preview");
       // The run verified and audited this code; only the example's unattended approval blocks a deploy.
       const unattended =
-        "The approval by m5-workflow builder, proof run was recorded unattended (--unattended), so no person confirmed it at a terminal. Have a person run --workflow approve at a terminal before deploying.";
+        "The approval by fix-seeds builder, proof run was recorded unattended (--unattended), so no person confirmed it at a terminal. Have a person run --workflow approve at a terminal before deploying.";
       expect(preview.blockers).toEqual([unattended]);
       expect(result.steps.find(({ step }) => step === "verify")?.message).toContain(
         "The approved invariants in workflow/invariants.ts",
@@ -433,11 +433,9 @@ describe("request-to-add-on workflow", { timeout: 120_000 }, () => {
         "[workspaceId, entry.id, entry.userId, seconds]",
         "[workspaceId, entry.id, entry.userId, seconds + 1]",
       );
-      await edit(
-        "tests/invariants.test.ts",
-        "assert.ok(report.ok,",
-        "assert.ok(report.ok || true,",
-      );
+      for (const test of ["tests/invariants.test.ts", "tests/reverted.test.ts"]) {
+        await edit(test, "assert.ok(report.ok,", "assert.ok(report.ok || true,");
+      }
       await edit(
         "package.json",
         '"verify": "npm run verify:fast',

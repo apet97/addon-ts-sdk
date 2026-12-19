@@ -4148,6 +4148,8 @@ export interface InvariantEmulator {
     readonly fetch: typeof globalThis.fetch;
     /** Queue a twin fault. In checkInvariants it hits only the add-on's requests unless the fault sets `caller`. */
     inject(fault: InvariantFault): void;
+    /** Drop the queued twin faults that match and return how many were dropped. */
+    clearFaults?(match: (fault: InvariantFault) => boolean): number;
     /** Advance the twin's virtual clock and run its due deliveries. */
     advance(ms: number): Promise<void>;
     /** The twin's virtual time in epoch milliseconds. */
@@ -8652,6 +8654,8 @@ export interface InvariantEmulator {
     readonly fetch: typeof globalThis.fetch;
     /** Queue a twin fault. In checkInvariants it hits only the add-on's requests unless the fault sets `caller`. */
     inject(fault: InvariantFault): void;
+    /** Drop the queued twin faults that match and return how many were dropped. */
+    clearFaults?(match: (fault: InvariantFault) => boolean): number;
     /** Advance the twin's virtual clock and run its due deliveries. */
     advance(ms: number): Promise<void>;
     /** The twin's virtual time in epoch milliseconds. */
