@@ -17,6 +17,7 @@
     "verify:formal": "node scripts/verify-formal.mjs",
     "verify:docs": "node scripts/verify-docs.mjs",
     "docs:agents": "node scripts/agent-docs.mjs",
+    "docs:agents:check": "node scripts/agent-docs.mjs --check",
     "verify:schema-live": "npm run verify:schema-live -w @apet97/clockify-addon-sdk",
     "build": "npm run build -w @apet97/clockify-addon-sdk",
     "verify:public-api": "npm run verify:public-api -w @apet97/clockify-addon-sdk",

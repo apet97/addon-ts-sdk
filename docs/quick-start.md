@@ -1,0 +1,79 @@
+# Quick start: from a request to an installed add-on
+
+The shortest path from "I need an add-on that does X" to that add-on installed in a Clockify
+developer workspace. Each step names the command that proves it before you move on. For the
+template-only path without a spec, see [Getting started](getting-started.md).
+
+You need Node 22.13.0 or newer, a Clockify developer workspace and a public HTTPS URL (a tunnel
+is fine) for the last step only. Everything before it runs offline.
+
+## 1. Turn the request into a spec
+
+> **Placeholder (track m5-workflow):** the request-to-spec workflow command goes here once it is on main.
+
+Until the request-to-spec command lands, write `addon.spec.json` by hand. It declares who sees the
+add-on (`components`), which events change its data (`webhooks`), what it stores (`store`,
+`migrations`), what runs in the background (`jobs`) and, for each handler, the Clockify operations
+it calls (`uses`). Every field is in the [spec reference](../create-clockify-addon/skill/references/spec.md),
+and the example specs listed in [`llms.txt`](../llms.txt) are complete to start from.
+
+## 2. Generate the project
+
+```sh
+npx -p create-clockify-addon -p @apet97/clockify-addon-sdk -p @apet97/clockify115-sdk \
+  create-clockify-addon ./my-addon --spec ./addon.spec.json
+cd my-addon
+npm install
+```
+
+The generator writes the manifest, the exact scopes from each `uses` list, typed handler
+signatures, a signed offline test and the agent skill. Write the handlers in `src/handlers/`.
+`npm run doctor` lists missing or unused handler files.
+
+## 3. Check it offline
+
+```sh
+npm run verify
+```
+
+This type-checks, checks that the spec, handlers and generated files agree, and runs the signed
+offline test against the Clockify emulator.
+
+## 4. Run it in the local host
+
+```sh
+npm run studio
+```
+
+The Studio serves the add-on, its pages and the emulator at a local URL: install it, open each
+page, send webhook examples and run jobs. For a headless run with screenshots, use
+`npx create-clockify-addon . --host --screenshots shots` ([local host](guides/local-host.md)).
+
+## 5. Check readiness
+
+```sh
+npm run ready
+```
+
+It exits with code 1 if any check fails: scopes, plan, storage, secrets in source, page frame
+policy, lifecycle cleanup and response time. Fix each `fail` line and run it again.
+
+## 6. Install it in the developer workspace
+
+Start the add-on with `PUBLIC_BASE_URL` set to its public HTTPS origin and
+`CLOCKIFY_PARENT_ORIGIN=https://developer.clockify.me`, then confirm the manifest answers:
+
+```sh
+npm start
+curl "$PUBLIC_BASE_URL/manifest"
+```
+
+In the developer workspace, add `${PUBLIC_BASE_URL}/manifest` as an add-on. Clockify reads the
+manifest, sends the signed `INSTALLED` callback and shows the add-on's pages. Use a unique
+manifest key for each add-on you install side by side.
+
+## Next
+
+- [Deploy and operate](guides/deployment-and-operations.md)
+- [Troubleshoot by boundary](guides/troubleshooting.md)
+- [`llms.txt`](../llms.txt): the agent index for this repository

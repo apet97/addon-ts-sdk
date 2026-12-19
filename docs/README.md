@@ -2,6 +2,7 @@
 
 ## Start here
 
+- [Quick start: request to installed add-on](quick-start.md)
 - [Getting started](getting-started.md)
 - [How an add-on works](how-an-addon-works.md)
 

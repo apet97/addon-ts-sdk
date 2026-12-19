@@ -35,7 +35,7 @@ Run commands from the repository root unless noted otherwise.
 | `npm run test:minimum`                                           | Build, then run the `node` and `built` test projects. The Node 22.13 CI leg runs it.                                                   |
 | `npm run verify:fast`                                            | Type-check, check generated drift, replay local Clockify fixtures, build, and verify built imports.                                    |
 | `npm run verify:docs`                                            | Check active documentation links, anchors, required navigation, the canonical agent-instructions pointer, and configured stale claims. |
-| `npm run docs:agents`                                            | Regenerate the build-clockify-addon skill, its recipes and copies, and the examples. `verify:docs` fails when they are stale.          |
+| `npm run docs:agents`                                            | Regenerate `llms.txt`, the build-clockify-addon skill, its recipes and copies, and the examples. `verify:docs` and `npm run docs:agents:check` fail when they are stale. |
 | `npm run verify:generated`                                       | Check schema provenance and compare fresh temporary generation with committed output.                                                  |
 | `npm run verify:scaffolds`                                       | Exercise four templates and, with the built client and testkit checkout, the five spec targets including PostgreSQL and D1.            |
 | `npm run verify:quick-start`                                     | Run each marked quick start with packed packages, start each generated project and check its manifest, then run the consumer checks.   |
