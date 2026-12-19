@@ -445,35 +445,32 @@ const quote = (name: string) => `"${name.replaceAll('"', '""')}"`;
 
 /** Every table of the database with its columns and foreign-key parents, from the database's own catalogue. */
 async function catalogue(db: SqlDatabase): Promise<Table[]> {
-  const [columns, keys] =
+  // pg_catalog rather than information_schema: the views check privileges on every table of the
+  // database and are slow where many schemas exist.
+  const [listColumns, listKeys] =
     db.dialect === "postgres"
-      ? await Promise.all([
-          db.run(
-            sql(`SELECT c.table_name AS name, c.column_name AS col
-              FROM information_schema.columns c JOIN information_schema.tables t
-                ON t.table_schema = c.table_schema AND t.table_name = c.table_name
-              WHERE c.table_schema = current_schema() AND t.table_type = 'BASE TABLE'
-              ORDER BY c.table_name, c.ordinal_position`),
-          ),
-          db.run(
-            sql(`SELECT c.relname AS name, p.relname AS parent FROM pg_constraint k
-              JOIN pg_class c ON c.oid = k.conrelid JOIN pg_class p ON p.oid = k.confrelid
-              WHERE k.contype = 'f' AND c.relnamespace = (SELECT oid FROM pg_namespace WHERE nspname = current_schema())`),
-          ),
-        ])
+      ? [
+          `SELECT c.relname AS name, a.attname AS col FROM pg_class c
+            JOIN pg_attribute a ON a.attrelid = c.oid
+            WHERE c.relkind IN ('r', 'p') AND a.attnum > 0 AND NOT a.attisdropped
+              AND c.relnamespace = (SELECT oid FROM pg_namespace WHERE nspname = current_schema())
+            ORDER BY c.relname, a.attnum`,
+          `SELECT c.relname AS name, p.relname AS parent FROM pg_constraint k
+            JOIN pg_class c ON c.oid = k.conrelid JOIN pg_class p ON p.oid = k.confrelid
+            WHERE k.contype = 'f'
+              AND c.relnamespace = (SELECT oid FROM pg_namespace WHERE nspname = current_schema())`,
+        ]
       : [
-          await db.run(
-            sql(`SELECT m.name AS name, p.name AS col
-              FROM sqlite_master m JOIN pragma_table_info(m.name) p
-              WHERE m.type = 'table' AND substr(m.name, 1, 7) <> 'sqlite_' AND substr(m.name, 1, 4) <> '_cf_'
-              ORDER BY m.name, p.cid`),
-          ),
-          await db.run(
-            sql(`SELECT m.name AS name, f."table" AS parent
-              FROM sqlite_master m JOIN pragma_foreign_key_list(m.name) f
-              WHERE m.type = 'table' AND substr(m.name, 1, 7) <> 'sqlite_' AND substr(m.name, 1, 4) <> '_cf_'`),
-          ),
+          `SELECT m.name AS name, p.name AS col
+            FROM sqlite_master m JOIN pragma_table_info(m.name) p
+            WHERE m.type = 'table' AND substr(m.name, 1, 7) <> 'sqlite_' AND substr(m.name, 1, 4) <> '_cf_'
+            ORDER BY m.name, p.cid`,
+          `SELECT m.name AS name, f."table" AS parent
+            FROM sqlite_master m JOIN pragma_foreign_key_list(m.name) f
+            WHERE m.type = 'table' AND substr(m.name, 1, 7) <> 'sqlite_' AND substr(m.name, 1, 4) <> '_cf_'`,
         ];
+  const columns = await db.run(sql(listColumns));
+  const keys = await db.run(sql(listKeys));
   const tables = new Map<string, { columns: string[]; parents: string[] }>();
   const entry = (name: string) => {
     let found = tables.get(name);
