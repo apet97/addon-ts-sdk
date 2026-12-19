@@ -75,6 +75,7 @@ describe("checkInvariants", () => {
             const people = await seen(world);
             if (people.some((id) => id !== world.clock.userId && id !== OTHER))
               return `Unknown actor in ${people.join(", ")}.`;
+            return undefined;
           },
         },
       ],
