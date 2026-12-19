@@ -79,8 +79,8 @@ function loadTasks() {
       return { ...meta, dir, hidden: join(here, "hidden", `${name}.test.mjs`) };
     });
   const problems = [];
-  if (tasks.length !== 25)
-    problems.push(`expected 25 tasks, found ${tasks.length}`);
+  if (tasks.length !== 30)
+    problems.push(`expected 30 tasks, found ${tasks.length}`);
   for (const task of tasks) {
     if (
       !task.id ||
