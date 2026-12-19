@@ -390,7 +390,11 @@ The default `maxConcurrentJobs` is four across all state graphs of one instance.
 `maxQueuedRows` more (default 1,024). Duplicate keys share work. A full queue rejects new keys
 before any claim. Submit large imports in batches.
 
-Keep each row marker stable. A sent row is never sent again. Use `readBack(marker, row)` to find
+Keep each row marker stable. A sent row is never sent again. One statement checks that the run
+still owns the job and marks the row sent; `send(marker, { signal })` runs right after it. Pass
+`signal` to the request: it aborts when the run's lease ends. A worker that takes the job over
+reads an attempt it did not make back only after that lease end plus the 15 s attempt deadline,
+so a send still in flight is not mistaken for a refusal. Use `readBack(marker, row)` to find
 a late success. `row.updatedAt` retains the time of the uncertain write across takeovers and
 negative searches. With `settlementMs`, an early call returns `possibly-committed` without a
 search. Call `processRow` again after the interval. A single `{ status: "absent" }` keeps the

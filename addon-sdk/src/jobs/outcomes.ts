@@ -17,7 +17,12 @@ type Awaitable<T> = T | Promise<T>;
 export interface ProcessRow<T = unknown> {
   readonly rowKey: string;
   readonly marker: string;
-  readonly send: (marker: string) => Awaitable<WriteOutcome<T>>;
+  /**
+   * Send the row's write. It runs right after the claim that checks ownership and marks the row sent,
+   * in one statement. Pass `signal` to the request: it aborts when this run's lease ends, after which
+   * another worker may take the job over and read the row back.
+   */
+  readonly send: (marker: string, options: { readonly signal: AbortSignal }) => Awaitable<WriteOutcome<T>>;
   /** Minimum age of the persisted attempt before read-back. An earlier call returns the uncertain row. */
   readonly settlementMs?: number;
   /** Set confirmed on an absent result only after settlement and a complete follow-up search. */
