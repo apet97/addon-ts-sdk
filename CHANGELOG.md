@@ -124,6 +124,15 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   the next request of that workspace then started a fresh lane with an empty window, so the workspace could exceed
   `perSecond` and meet more 429s, and a 429 pause reached only one of the two lanes. A lane now counts its waiting and
   in-flight requests and is swept only when it has none.
+- `processRow` checks ownership and marks a row sent in one statement, and a takeover no longer records `refused`
+  while the previous worker's send can still land (found by TLA-ts, `mission/runs/TLA-TS-01/REPORT.md` V5). Before, the
+  fence and the send were separate steps: a worker paused between them could send after its lease ended, after the new
+  owner had read the row back as absent, and a later `releaseRow` would send a second time. Now the claim is one
+  conditional update that requires the lease, the running subject and an active installation, and records the lease end
+  as the row's `send_by` (job schema version 5 adds the column); `send(marker, { signal })` follows with no other step
+  and its `signal` aborts at `send_by`. A worker that did not make the attempt reads it back only after `send_by` plus
+  the attempt deadline (`addon.deadline`, 15 s); before then `processRow` returns the `possibly-committed` row.
+  `releaseRow` clears `send_by`.
 - A handler that outlives an uninstall and a reinstall can no longer write into the new installation (found by
   TLA-ts, `mission/runs/TLA-TS-01/REPORT.md` V2). `ctx.storage` is bound to the installation generation read when the
   request, webhook, link or job is bound, and each write (`put`, `delete`), job progress report and kept failed

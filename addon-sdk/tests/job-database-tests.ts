@@ -99,7 +99,7 @@ export function jobDatabaseTests(connect: () => Connections | Promise<Connection
     expect(Number(lease.confirmed_until)).toBe(100);
     const subjects = sql("SELECT * FROM clockify_job_subjects ORDER BY id");
     const before = await other.run(subjects);
-    expect(await migrateJobs(db)).toEqual([4]);
+    expect(await migrateJobs(db)).toEqual([4, 5]);
     expect(await other.run(subjects)).toEqual(before);
     const current = sql("SELECT acquisition, token, confirmed_until FROM clockify_job_leases");
     expect(await other.run(current)).toEqual([{ ...lease, acquisition: lease.token }]);
@@ -138,6 +138,7 @@ export function jobDatabaseTests(connect: () => Connections | Promise<Connection
       { namespace: "clockify-sdk-jobs", version: 2 },
       { namespace: "clockify-sdk-jobs", version: 3 },
       { namespace: "clockify-sdk-jobs", version: 4 },
+      { namespace: "clockify-sdk-jobs", version: 5 },
     ]);
     for (const table of ["subjects", "leases", "receipts", "rows"]) {
       expect(await other.run(sql(`SELECT * FROM clockify_job_${table}`))).toEqual([]);
@@ -543,6 +544,12 @@ export function jobDatabaseTests(connect: () => Connections | Promise<Connection
       });
       expect(readBack).not.toHaveBeenCalled();
       time += 10;
+      // Settled, but the first worker's send may land until its lease end plus the attempt deadline.
+      expect(await retry()).toMatchObject({
+        result: { status: "possibly-committed", reason: "sent", updatedAt: 1000 },
+      });
+      expect(readBack).not.toHaveBeenCalled();
+      time += 15_000;
       expect(await retry()).toMatchObject({
         result: { status: "possibly-committed", reason: "absent", updatedAt: 1000 },
       });
@@ -1288,6 +1295,13 @@ export function jobDatabaseTests(connect: () => Connections | Promise<Connection
           kind: "run",
           run: (ctx) => ctx.processRow({ ...item, marker: "changed", readBack }),
         });
+      // The first worker's send may still be in flight until its lease end plus the attempt deadline.
+      expect(await resume()).toMatchObject({
+        status: "succeeded",
+        result: { status: "possibly-committed", reason: "sent" },
+      });
+      expect(readBack).not.toHaveBeenCalled();
+      time += 15_000;
       const expected = { status: "created", targetId: "adopted", marker: "original" };
       expect(await resume()).toMatchObject({ status: "succeeded", result: expected });
       expect(await resume()).toMatchObject({ status: "succeeded", result: expected });
@@ -1305,6 +1319,53 @@ export function jobDatabaseTests(connect: () => Connections | Promise<Connection
       status: "created",
       targetId: "adopted",
     });
+  });
+
+  it("never sends after the lease that claimed the send ended, and never refuses a row a stale send may still land (TLA-TS-01 V5)", async () => {
+    const peer = createJobRunner(other, { now, autoRenew: false });
+    // The worker stalls right after the statement that claims the send, until its lease has ended.
+    const runner = createJobRunner(
+      {
+        ...db,
+        async run(item) {
+          const rows = await db.run(item);
+          if (item.sql.includes("SET attempt = 'sent'")) time += 11;
+          return rows;
+        },
+      },
+      { now, autoRenew: false, leaseMs: 10 },
+    );
+    await runner.store.createSubject(input);
+    const send = vi.fn(async (_marker: string, { signal }: { signal: AbortSignal }) => {
+      expect(signal.aborted).toBe(false);
+      return { status: "created" as const, value: { id: "late" } };
+    });
+    const first = await runner.executeOnce({
+      subjectId: "task",
+      kind: "run",
+      run: (ctx) => ctx.processRow({ rowKey: "item", marker: "m", send }),
+    });
+    expect(first).toMatchObject({ status: "interrupted" });
+    expect(send).not.toHaveBeenCalled();
+    expect(await peer.store.getRow("task", "item")).toMatchObject({ status: "pending", attempt: "sent" });
+
+    const readBack = vi.fn(async () => ({ status: "absent", confirmed: true }) as const);
+    const resume = () =>
+      peer.executeOnce({
+        subjectId: "task",
+        kind: "run",
+        run: (ctx) => ctx.processRow({ rowKey: "item", marker: "m", send, readBack }),
+      });
+    // A takeover does not read the attempt back while a send claimed under the old lease could land.
+    expect(await resume()).toMatchObject({
+      status: "succeeded",
+      result: { status: "possibly-committed", reason: "sent" },
+    });
+    expect(readBack).not.toHaveBeenCalled();
+    time += 15_000;
+    expect(await resume()).toMatchObject({ status: "succeeded", result: { status: "refused" } });
+    expect(readBack).toHaveBeenCalledTimes(1);
+    expect(send).not.toHaveBeenCalled();
   });
 
   it("drains with renewal, fences new writes and interrupts blocked work at the deadline", async () => {
@@ -1587,6 +1648,8 @@ export function jobDatabaseTests(connect: () => Connections | Promise<Connection
       expect(send).not.toHaveBeenCalled();
       expect(readBack).not.toHaveBeenCalled();
       await peer.store.leaseRelease("task", "peer");
+      // An attempt claimed but never answered is read back after its lease end plus the attempt deadline.
+      if (step === "sent") time += 15_000;
       expect(await peer.executeOnce(work)).toMatchObject({ status: "succeeded" });
       expect(send).toHaveBeenCalledTimes(step === "claim" ? 1 : 0);
       expect(readBack).toHaveBeenCalledTimes(step === "claim" ? 0 : 1);
