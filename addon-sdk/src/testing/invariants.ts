@@ -21,6 +21,8 @@ const SQLITE = "@apet97/clockify-addon-sdk/stores/sqlite";
 /**
  * A fault the Clockify twin applies to the next matching request. See EmulatorFault in @apet97/clockify115-testkit.
  * Two kinds act on Clockify's deliveries to the add-on instead: `webhook-lost` drops a delivery and `webhook-repeat` sends it twice.
+ * A twin fault hits only the add-on's own requests (`caller: "addon"`) unless it sets `caller`: `"user"` aims it at
+ * `userFetch` requests and `"any"` at the next matching request from either.
  */
 export type InvariantFault = { readonly kind: string; readonly remaining?: number } & Readonly<
   Record<string, unknown>
@@ -38,6 +40,7 @@ export interface InvariantEmulator {
   /** The twin's authoritative records, such as `entries`, `projects` and `users`. */
   readonly state: Readonly<Record<string, unknown>>;
   readonly fetch: typeof globalThis.fetch;
+  /** Queue a twin fault. In checkInvariants it hits only the add-on's requests unless the fault sets `caller`. */
   inject(fault: InvariantFault): void;
   /** Advance the twin's virtual clock and run its due deliveries. */
   advance(ms: number): Promise<void>;
@@ -391,6 +394,9 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
         return app.fetchHandler(request);
       },
     });
+    // A twin fault is aimed at the add-on unless it names a caller, so the steps' own requests never receive it.
+    const injectAny = clock.inject.bind(clock);
+    clock.inject = (fault: InvariantFault) => injectAny({ caller: "addon", ...fault });
     const inbound = { lose: 0, repeat: 0 };
     let scheduleAt = Date.now();
     let later = 0;

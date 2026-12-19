@@ -40,6 +40,12 @@ Next release: 2.0.0, because `AddonErrorSource` gains values (see Breaking).
 
 ### Changed
 
+- `checkInvariants` aims each twin fault at the add-on's own requests (those that send
+  `X-Addon-Token`) unless the fault sets `caller`, and so does `world.clock.inject` inside a run.
+  Before, an injected fault such as `clockify-429` took the next matching request from any caller,
+  so a step's own `world.userFetch` request could receive it and fail the run through no fault of
+  the add-on. Set `caller: "user"` to aim a fault at the steps' requests, or `caller: "any"` for
+  the previous behaviour. Needs the paired testkit's `caller` fault option.
 - `checkInvariants` (`@apet97/clockify-addon-sdk/testing`) now runs the twin with `decisions: "model"`
   unless `emulator` sets `decisions`. A request no recording covers, such as adding a tag to an untagged
   entry, is answered from the behaviour model instead of failing with a local 501, so the request
