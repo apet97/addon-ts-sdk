@@ -6,18 +6,26 @@ import { pathToFileURL } from "node:url";
 import {
   checkInvariants,
   INVARIANT_UNINSTALL_DATA,
+  type InvariantFault,
   type InvariantReport,
 } from "@apet97/clockify-addon-sdk/testing";
 import type { CompiledAddon } from "@apet97/clockify-addon-sdk/define";
+import { addon as shipped } from "../src/generated/addon.js";
 import { ledgerInvariants } from "./invariants.js";
 
 const root = join(import.meta.dirname, "..");
+
+interface RateLimited {
+  readonly faults: readonly InvariantFault[];
+  readonly faultRate: number;
+}
 
 /** Copy src beside the project so packages still resolve, apply one source change, and check the copy. */
 async function planted(
   file: string,
   original: string,
   replacement: string,
+  options: RateLimited | Record<string, never> = {},
 ): Promise<InvariantReport> {
   const copy = join(root, `.planted-${crypto.randomUUID()}`);
   try {
@@ -32,7 +40,12 @@ async function planted(
     const { addon } = (await import(
       pathToFileURL(join(copy, "src/generated/addon.ts")).href
     )) as { addon: CompiledAddon };
-    return await checkInvariants({ addon, ...ledgerInvariants, runs: 12 });
+    return await checkInvariants({
+      addon,
+      ...ledgerInvariants,
+      ...options,
+      runs: 12,
+    });
   } finally {
     await rm(copy, { recursive: true, force: true });
   }
@@ -112,6 +125,56 @@ test("a ledger that ignores the admin's minimum breaks the match with Clockify",
       "the page shows Clockify's finished entries and hours",
     ].includes(report.failures[0]?.invariant ?? ""),
     JSON.stringify(report.failures[0]),
+  );
+});
+
+/** Six 429s in a row outlast the job's own repeats, so the 429 reaches the add-on's code. */
+const RATE_LIMITED: RateLimited = {
+  faults: [
+    {
+      kind: "clockify-429",
+      operation: "timeEntries.listForUser",
+      retryAfter: 0,
+      remaining: 6,
+    },
+  ],
+  faultRate: 0.15,
+};
+
+test("the shipped ledger survives 429s that outlast the job's repeats", async () => {
+  const report = await checkInvariants({
+    addon: shipped,
+    ...ledgerInvariants,
+    ...RATE_LIMITED,
+    runs: 12,
+  });
+  assert.ok(report.ok, JSON.stringify(report.failures[0]));
+});
+
+// The twin's 429s hit only the add-on's requests, never the steps' own, so a failure here is the add-on's.
+test("a list walk that takes a rate-limited page for the end of the list breaks the match with Clockify", async () => {
+  const report = await planted(
+    "lib/sync.ts",
+    "      clockify.timeEntries.listForUser({ ...page, userId }),",
+    `      clockify.timeEntries
+        .listForUser({ ...page, userId })
+        .catch((error: { statusCode?: number }) => {
+          if (error.statusCode === 429) return [];
+          throw error;
+        }),`,
+    RATE_LIMITED,
+  );
+  assert.equal(report.ok, false);
+  assert.ok(
+    [
+      "after a reconcile the ledger matches Clockify",
+      "the page shows Clockify's finished entries and hours",
+    ].includes(report.failures[0]?.invariant ?? ""),
+    JSON.stringify(report.failures[0]),
+  );
+  assert.ok(
+    report.failures[0]?.trace.some((line) => line.includes("clockify-429")),
+    "The failing run had a 429.",
   );
 });
 
