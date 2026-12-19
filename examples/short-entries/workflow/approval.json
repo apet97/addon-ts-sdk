@@ -1,6 +1,7 @@
 {
   "approvedBy": "m5-workflow builder, proof run",
   "approvedAt": "2026-12-19T00:48:19.186Z",
+  "mode": "unattended",
   "digest": "d03b6b982685eb0f8b7cfcb057a4f8e20d229ae64d60eafdbb84b5be802439b3",
   "files": {
     "workflow/request.md": "d37a197b2f6c7b22c2c73d25927ae25b21e66ce0177963895f88c2449475fff5",

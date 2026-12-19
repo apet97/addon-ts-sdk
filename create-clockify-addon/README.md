@@ -306,8 +306,8 @@ await studio.close();
 ### Request workflow
 
 `--workflow` takes a plain-language request to a verified add-on, one command per step:
-`start --request "<text>"`, `propose`, `approve --by "<reviewer>"`, `generate`, `verify`,
-`audit` and `preview [--dry-run]`. `--workflow run` runs them in order and reports the step where
+`start --request "<text>"`, `propose`, `approve --by "<reviewer>" [--unattended]`, `generate`,
+`verify [--no-offline]`, `audit` and `preview [--dry-run]`. `--workflow run` runs them in order and reports the step where
 it stopped and what to do next; it never approves or deploys. The request, the invariants
 (`workflow/invariants.ts`), the generated proposal (`workflow/PROPOSAL.md`) and the approval
 (`workflow/approval.json`) live in `workflow/`, which the generator leaves alone.
@@ -323,9 +323,14 @@ npx create-clockify-addon ./short-entries --workflow run
 The proposal lists the spec, the plan of API effects from the behaviour model (each operation's
 effect, scope and retry safety with its evidence label), the invariants and the risks. A change to
 the request, spec or invariants after approval makes `generate`, `verify`, `audit` and `preview`
-refuse with `E_WORKFLOW_UNAPPROVED`. `preview` writes `dist/preview/` with a self-contained bundle
-and `preview.json` holding the exact deploy commands; `--dry-run` starts a Node bundle offline and
-compares its manifest. The functions `startAddonRequest`, `proposeAddon`, `approveAddon`,
+refuse with `E_WORKFLOW_UNAPPROVED`. `approve` shows the proposal digest and asks for a one-time
+code at an interactive terminal, and refuses in agent or CI runs; `--unattended` records an
+approval marked `mode: "unattended"`, which the audit reports as a warning and the preview as a
+blocker. `verify` runs `npm run verify` with the generated scripts, then the approved
+`workflow/invariants.ts` from its own runner, so an edited invariants test cannot hide a broken
+rule. `preview` writes `dist/preview/` with a self-contained bundle and `preview.json` holding the
+exact deploy commands, and fails until verify and the audit have passed for the current code;
+`--dry-run` starts a Node bundle offline and compares its manifest. The functions `startAddonRequest`, `proposeAddon`, `approveAddon`,
 `generateApprovedAddon`, `verifyAddon`, `auditAddon`, `buildPreview` and `runWorkflow` do the same
 from code. The [request guide](../docs/guides/request-to-addon.md) explains each step.
 

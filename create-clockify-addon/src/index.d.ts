@@ -673,7 +673,10 @@ export const workflowFiles: Readonly<{
   invariants: "workflow/invariants.ts";
   proposal: "workflow/PROPOSAL.md";
   approval: "workflow/approval.json";
-  /** Written by a passing verify: the approval digest and a digest of src/ and tests/. */
+  /**
+   * Written by a passing verify: the approval digest and a digest of package.json, src/ and tests/.
+   * A passing audit of that code adds an `audit` entry, which the preview requires.
+   */
   verified: "workflow/verified.json";
 }>;
 
@@ -725,14 +728,23 @@ export function proposeAddon(options?: {
   readonly invariants: readonly string[];
 }>;
 
-/** Record a person's approval of the current proposal in workflow/approval.json. */
+/**
+ * Record a person's approval of the current proposal in workflow/approval.json. It shows the
+ * proposal digest and asks for a one-time code at an interactive terminal, and refuses with
+ * E_WORKFLOW_APPROVAL without a TTY or when an agent or CI variable (such as CLAUDECODE,
+ * CODEX_SANDBOX or CI) is set. `unattended: true` skips the confirmation and records
+ * `mode: "unattended"`, which the audit reports as a warning and the preview as a blocker.
+ */
 export function approveAddon(options: {
   readonly directory?: string;
   readonly by: string;
+  readonly unattended?: boolean;
 }): Promise<{
   readonly directory: string;
   readonly approvedBy: string;
   readonly approvedAt: string;
+  /** attended: confirmed at a terminal. A record without the field counts as unattended. */
+  readonly mode: "attended" | "unattended";
   readonly digest: string;
   readonly files: Readonly<Record<string, string>>;
 }>;
@@ -742,7 +754,11 @@ export function generateApprovedAddon(options?: {
   readonly directory?: string;
 }): Promise<AddonSpecReport & { readonly stubs: readonly string[] }>;
 
-/** Run npm run verify (with the invariants) and the local host. */
+/**
+ * Check that package.json keeps the generated verify scripts, run npm run verify, run the approved
+ * workflow/invariants.ts from a runner the workflow writes itself (not tests/invariants.test.ts),
+ * and run the local host.
+ */
 export function verifyAddon(options?: {
   readonly directory?: string;
   /** Deny outbound network at the OS level for the host. Default: true on macOS. */
@@ -751,14 +767,17 @@ export function verifyAddon(options?: {
   readonly directory: string;
   readonly ok: boolean;
   readonly checks: readonly {
-    readonly id: "verify" | "host";
+    readonly id: "scripts" | "verify" | "invariants" | "host" | "code";
     readonly ok: boolean;
     readonly message: string;
     readonly report?: LocalHostReport;
   }[];
 }>;
 
-/** The readiness audit of an approved project. */
+/**
+ * The readiness audit of an approved project, plus an `approval` check that warns when the
+ * approval was recorded unattended. A passing audit of verified code is recorded for the preview.
+ */
 export function auditAddon(options?: {
   readonly directory?: string;
   readonly signal?: AbortSignal;
@@ -772,17 +791,21 @@ export interface PreviewResult {
   readonly store: string;
   /** The approval digest the bundle was built from. */
   readonly approval: string;
+  readonly approvedBy: string;
+  /** unattended is also a blocker: a person must approve at a terminal before a deploy. */
+  readonly approvalMode: "attended" | "unattended";
   readonly bundle: { readonly file: string; readonly sha256: string };
   readonly files: readonly string[];
   /** The exact deploy commands. The workflow never runs them. */
   readonly deploy: readonly string[];
-  /** What must change before a real deploy, such as a placeholder D1 ID. */
+  /** What must change before a real deploy, such as a placeholder D1 ID or an unattended approval. */
   readonly blockers: readonly string[];
   readonly dryRun?: {
     readonly ok: boolean;
     readonly message: string;
     readonly skipped?: boolean;
   };
+  /** False until verify and the audit have passed for the approved files and the current code, or when the dry run fails. */
   readonly ok: boolean;
 }
 
@@ -804,6 +827,8 @@ export interface WorkflowRun {
     readonly message: string;
     readonly next?: string;
     readonly digest?: string;
+    /** On the approval step. */
+    readonly mode?: "attended" | "unattended";
     readonly deploy?: readonly string[];
   }[];
 }

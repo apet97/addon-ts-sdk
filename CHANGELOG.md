@@ -46,6 +46,18 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   subject's rows, `releaseRow` to return `false` (nothing reopened), `fencedAtomic` as the fence
   check followed by `db.atomic`, `rows` as `listRows` on the job's subject and `sleep` as a timer
   wait.
+- `create-clockify-addon --workflow approve` (and `approveAddon`) now records a person's approval
+  only at an interactive terminal: it shows the proposal digest and asks for a one-time code, and
+  refuses with `E_WORKFLOW_APPROVAL` without a TTY or when an agent or CI variable such as
+  `CLAUDECODE`, `CODEX_SANDBOX`, `OPENCODE`, `AI_AGENT` or `CI` is set. Before, any caller, an agent
+  included, could record "Approved by <name>". `workflow/approval.json` gains `mode` (`attended` or
+  `unattended`). Migration: a script or benchmark that approves without a person passes
+  `--unattended` (`unattended: true`); the record says unattended, `--workflow run` says so, the
+  audit's new `approval` check warns and the preview lists it as a blocker.
+- `buildPreview` (`--workflow preview`) now returns `ok: false` (exit code 1) until
+  `--workflow verify` and then `--workflow audit` have passed for the approved files and the
+  current code. Before, preview right after verify skipped the audit and reported no blockers.
+  `preview.json` gains `approvedBy` and `approvalMode`.
 
 ### Changed
 
@@ -106,6 +118,16 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   and `ok` compares against it. The help, the typings and the local-host guide no longer call the host without
   `--offline` "offline": it refuses only the global `fetch` and Chrome traffic, while `--offline` on macOS
   denies raw sockets and `node:https` too.
+- `--workflow verify` no longer trusts the project's own invariants test or verify script. An add-on
+  that broke an approved invariant passed verify, audit and preview after
+  `tests/invariants.test.ts` was edited to `assert.ok(report.ok || true)`. Verify now runs the
+  approved `workflow/invariants.ts` itself, from a runner written fresh from the generator's
+  template, after checking the file's hash against the approval; it also fails when `package.json`
+  changes the generated scripts that `npm run verify` reaches. `workflow/verified.json` now covers
+  `package.json` as well as `src/` and `tests/`, and a passing audit adds an `audit` entry to it.
+- `--workflow verify` and `--workflow run` take `--no-offline`, so they work inside an outer sandbox
+  where `sandbox-exec` cannot nest, and the local host's failure names that cause and the flag when
+  `sandbox-exec` reports `sandbox_apply`.
 - The `migration-kit` example read a wall-clock time without an offset (CSV `start`, Harvest `started_time` and
   the 09:00 day start) with the zone's offset at midnight, so a time after a daylight-saving change on the same day
   was an hour off (New York, 1 Nov 2026 20:00 became 00:00 UTC, not 01:00). It now uses the offset in force at

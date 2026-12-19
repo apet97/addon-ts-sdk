@@ -13,6 +13,7 @@ import { createRequire } from "node:module";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { basename, join, relative, resolve } from "node:path";
+import { createInterface } from "node:readline/promises";
 import { format } from "prettier";
 import { compileSpec, peer } from "./compile.mjs";
 import { project } from "./project.mjs";
@@ -30,6 +31,7 @@ export const workflowFiles = Object.freeze({
   invariants: "workflow/invariants.ts",
   proposal: "workflow/PROPOSAL.md",
   approval: "workflow/approval.json",
+  /** Written by a passing verify, and given an `audit` entry by a passing audit after it. */
   verified: "workflow/verified.json",
 });
 
@@ -574,8 +576,77 @@ async function approvalState(directory) {
   };
 }
 
-/** Record a person's approval of the current proposal, bound to the digest of what they reviewed. */
-export async function approveAddon({ directory = ".", by } = {}) {
+/**
+ * Environment variables that coding agents and CI set. An attended approval refuses to run
+ * when one is present, so an agent following the steps cannot record a person's approval.
+ */
+const agentMarkers = Object.freeze([
+  "CLAUDECODE",
+  "CLAUDE_CODE_ENTRYPOINT",
+  "CODEX_SANDBOX",
+  "CODEX_SANDBOX_NETWORK_DISABLED",
+  "CODEX_THREAD_ID",
+  "OPENCODE",
+  "AI_AGENT",
+  "CI",
+]);
+
+/** How an approval was recorded. A record without the field predates attended approvals. */
+const approvalMode = (approval) =>
+  approval?.mode === "attended" ? "attended" : "unattended";
+
+const unattendedNote = (approval) =>
+  `The approval by ${approval.approvedBy} was recorded unattended (--unattended), so no person confirmed it at a terminal.`;
+
+/** Show the digest at the terminal and ask the person to type a one-time code back. */
+async function confirmAtTerminal({ by, digest, target }) {
+  const marker = agentMarkers.find((name) => process.env[name]);
+  if (marker)
+    refuse(
+      "E_WORKFLOW_APPROVAL",
+      "--workflow approve",
+      `${marker} is set, so this is an agent or CI run. The reviewer runs --workflow approve in their own terminal; a run without a person records an unattended approval only with --unattended.`,
+    );
+  if (!process.stdin.isTTY || !process.stderr.isTTY)
+    refuse(
+      "E_WORKFLOW_APPROVAL",
+      "--workflow approve",
+      "Approval needs a person at an interactive terminal (stdin and stderr must be a TTY). A run without a person records an unattended approval only with --unattended.",
+    );
+  const challenge = randomBytes(3).toString("hex");
+  const terminal = createInterface({
+    input: process.stdin,
+    output: process.stderr,
+  });
+  try {
+    const where = relative(process.cwd(), join(target, workflowFiles.proposal));
+    process.stderr.write(
+      `Approve ${where.startsWith("..") ? join(target, workflowFiles.proposal) : where} as ${by}.\nProposal digest: ${digest}\n`,
+    );
+    const answer = await terminal.question(
+      `Type ${challenge} to approve exactly this proposal: `,
+    );
+    if (answer.trim() !== challenge)
+      refuse(
+        "E_WORKFLOW_APPROVAL",
+        "--workflow approve",
+        "The confirmation code did not match. Nothing was approved.",
+      );
+  } finally {
+    terminal.close();
+  }
+}
+
+/**
+ * Record a person's approval of the current proposal, bound to the digest of what they reviewed.
+ * It asks for a one-time code at an interactive terminal; `unattended: true` skips that and marks
+ * the record unattended, which the audit and the preview report.
+ */
+export async function approveAddon({
+  directory = ".",
+  by,
+  unattended = false,
+} = {}) {
   const target = resolve(directory);
   if (typeof by !== "string" || !by.trim())
     refuse("E_WORKFLOW", "--by", "Name the person who reviewed the proposal.");
@@ -592,9 +663,16 @@ export async function approveAddon({ directory = ".", by } = {}) {
       workflowFiles.proposal,
       `The proposal is missing or out of date. Run ${command(target, "propose")} and review it again.`,
     );
+  if (unattended !== true)
+    await confirmAtTerminal({
+      by: by.trim(),
+      digest: state.current.digest,
+      target,
+    });
   const approval = {
     approvedBy: by.trim(),
     approvedAt: new Date().toISOString(),
+    mode: unattended === true ? "unattended" : "attended",
     digest: state.current.digest,
     files: state.current.hashes,
   };
@@ -630,7 +708,7 @@ async function requireApproval(directory) {
       workflowFiles.approval,
       state.approval
         ? `The approval does not cover the current files (${state.changed.join(", ") || "digest"} changed). Run --workflow propose, have the proposal reviewed and approved again.`
-        : "No approval yet. A person reviews workflow/PROPOSAL.md and runs --workflow approve --by <name>.",
+        : "No approval yet. A person reviews workflow/PROPOSAL.md and runs --workflow approve --by <name> at a terminal.",
     );
   return state;
 }
@@ -690,10 +768,13 @@ function run(cmd, args, cwd, env = {}) {
 
 const tail = (text) => text.trim().split("\n").slice(-outputTail).join("\n");
 
-/** Run the project's checks and tests (including the invariants) and the offline local host. */
-/** A digest of the code that verification ran: every file under src/ and tests/, by path and content. */
+/** A digest of the code that verification ran: package.json and every file under src/ and tests/, by path and content. */
 async function codeDigest(directory) {
   const hash = createHash("sha256");
+  hash
+    .update("package.json\0")
+    .update((await read(directory, "package.json")) ?? "")
+    .update("\0");
   for (const folder of ["src", "tests"]) {
     const names = await readdir(join(directory, folder), {
       recursive: true,
@@ -716,33 +797,119 @@ async function codeDigest(directory) {
   return hash.digest("hex");
 }
 
-/** Whether the last passing verification covers the approved files and the current code. */
-async function verifiedNow(directory, digest) {
+/** The verification record, when it covers the approved files and the current code. */
+async function verifiedRecord(directory, digest) {
   try {
     const record = JSON.parse(await read(directory, workflowFiles.verified));
-    return (
-      record?.approval === digest &&
+    return record?.approval === digest &&
       record.code === (await codeDigest(directory))
-    );
+      ? record
+      : undefined;
   } catch {
-    return false;
+    return undefined;
   }
 }
 
+/** The npm scripts that `npm run verify` reaches, as the generator writes them for this spec. */
+function verifyScripts(scripts, name = "verify", found = new Map()) {
+  if (found.has(name) || scripts[name] === undefined) return found;
+  found.set(name, scripts[name]);
+  for (const [, next] of scripts[name].matchAll(/\bnpm (?:run )?([\w:-]+)/g))
+    verifyScripts(scripts, next, found);
+  return found;
+}
+
+/** Check that package.json still runs the generated verify chain, so a script cannot skip a check. */
+async function pinnedScripts(directory, spec) {
+  const plan = compileSpec(spec, {
+    directory,
+    source: directory,
+    operations: catalogFor(directory).operations,
+  });
+  const expected = verifyScripts(
+    JSON.parse(project(plan, {})["package.json"]).scripts,
+  );
+  const scripts =
+    JSON.parse((await read(directory, "package.json")) ?? "{}").scripts ?? {};
+  const changed = [...expected].filter(
+    ([name, value]) => scripts[name] !== value,
+  );
+  return {
+    id: "scripts",
+    ok: !changed.length,
+    message: changed.length
+      ? `package.json changes the generated verify scripts (${changed.map(([name]) => name).join(", ")}). Restore ${changed.map(([name, value]) => `"${name}": ${JSON.stringify(value)}`).join(", ")}.`
+      : `package.json runs the generated verify scripts (${[...expected.keys()].join(", ")}).`,
+  };
+}
+
+/**
+ * Run the approved invariants from the workflow, not from the project's tests: the runner is
+ * written fresh from the generator's template and imports the approved workflow/invariants.ts,
+ * whose hash must still match the approval.
+ */
+async function approvedInvariants(directory, state) {
+  const name = workflowFiles.invariants;
+  const text = await read(directory, name);
+  if (text === undefined || sha256(text) !== state.approval.files?.[name])
+    return {
+      id: "invariants",
+      ok: false,
+      message: `${name} changed since the approval. Restore the approved file, or propose again and get a new approval.`,
+    };
+  // One level below the project, like tests/, so the template's ../src and ../workflow imports resolve.
+  const folder = await mkdtemp(join(directory, ".workflow-invariants-"));
+  try {
+    const file = join(folder, "approved.invariants.ts");
+    await writeFile(file, invariantsTestSource(state.current.spec.store));
+    const result = await run(
+      process.execPath,
+      ["--import", "tsx", file],
+      directory,
+    );
+    return {
+      id: "invariants",
+      ok: result.code === 0,
+      message:
+        result.code === 0
+          ? `The approved invariants in ${name} (sha256 ${state.approval.files[name].slice(0, 12)}) hold, run by the workflow itself across seeded runs with faults and removal.`
+          : `The approved invariants in ${name} failed, run by the workflow itself:\n${tail(result.output)}`,
+    };
+  } finally {
+    await rm(folder, { recursive: true, force: true });
+  }
+}
+
+/**
+ * Run the project's checks and tests, the approved invariants and the offline local host.
+ * The invariants run from the approved file, so an edited tests/invariants.test.ts or verify
+ * script cannot hide a broken rule.
+ */
 export async function verifyAddon({ directory = ".", offline } = {}) {
   const target = resolve(directory);
   const state = await requireApproval(target);
   const code = await codeDigest(target);
-  const checks = [];
+  const checks = [await pinnedScripts(target, state.current.spec)];
   const verify = await run("npm", ["run", "--silent", "verify"], target);
   checks.push({
     id: "verify",
     ok: verify.code === 0,
     message:
       verify.code === 0
-        ? "npm run verify passed: types, spec, scope declarations, lint, format, the signed offline test and the invariants."
+        ? "npm run verify passed: types, spec, scope declarations, lint, format and the project's tests."
         : `npm run verify failed:\n${tail(verify.output)}`,
   });
+  // npm scripts run project code, so read the approval again before trusting the files it covers.
+  const after = await approvalState(target);
+  checks.push(
+    after.approved && after.current.digest === state.current.digest
+      ? await approvedInvariants(target, after)
+      : {
+          id: "invariants",
+          ok: false,
+          message: `The approved files changed during verification (${after.changed?.join(", ") || "digest"}).`,
+        },
+  );
   const sandbox = offline ?? process.platform === "darwin";
   try {
     const report = await runLocalHost({ directory: target, offline: sandbox });
@@ -761,6 +928,13 @@ export async function verifyAddon({ directory = ".", offline } = {}) {
       message: `The local host did not run: ${error.message}`,
     });
   }
+  if (code !== (await codeDigest(target)))
+    checks.push({
+      id: "code",
+      ok: false,
+      message:
+        "package.json, src/ or tests/ changed while verification ran. Run --workflow verify again.",
+    });
   const ok = checks.every(({ ok }) => ok);
   // Record what passed, so the preview can tell an unverified bundle from a verified one.
   if (ok)
@@ -780,11 +954,44 @@ export async function verifyAddon({ directory = ".", offline } = {}) {
   return { directory: target, ok, checks };
 }
 
-/** Run the Marketplace readiness audit, which includes the static scope check. */
+/**
+ * Run the Marketplace readiness audit, which includes the static scope check, and report how the
+ * approval was recorded. A passing audit of verified code is added to workflow/verified.json,
+ * which the preview requires.
+ */
 export async function auditAddon({ directory = ".", signal } = {}) {
   const target = resolve(directory);
-  await requireApproval(target);
-  return checkAddonReadiness({ directory: target, signal });
+  const state = await requireApproval(target);
+  const report = await checkAddonReadiness({ directory: target, signal });
+  const attended = approvalMode(state.approval) === "attended";
+  const checks = [
+    ...report.checks,
+    {
+      id: "approval",
+      status: attended ? "pass" : "warn",
+      message: attended
+        ? `${state.approval.approvedBy} approved the proposal at a terminal.`
+        : `${unattendedNote(state.approval)} A person must approve at a terminal before a deploy.`,
+    },
+  ];
+  const record = await verifiedRecord(target, state.current.digest);
+  if (record) {
+    const { audit: _previous, ...verified } = record;
+    await writeFile(
+      join(target, workflowFiles.verified),
+      JSON.stringify(
+        report.ready
+          ? {
+              ...verified,
+              audit: { at: new Date().toISOString(), checks: checks.length },
+            }
+          : verified,
+        null,
+        2,
+      ) + "\n",
+    );
+  }
+  return { ...report, checks };
 }
 
 function loadEsbuild(directory) {
@@ -916,9 +1123,18 @@ export async function buildPreview({ directory = ".", dryRun = false } = {}) {
   const blockers = [];
   if (spec.key === placeholderKey)
     blockers.push("Set key in addon.spec.json to the Developer Portal key.");
-  if (!(await verifiedNow(target, state.current.digest)))
+  const verified = await verifiedRecord(target, state.current.digest);
+  if (!verified)
     blockers.push(
       "Verification has not passed for the approved files and the current code. Run --workflow verify until it passes.",
+    );
+  else if (!verified.audit)
+    blockers.push(
+      "The readiness audit has not passed since the last verification. Run --workflow audit until it passes.",
+    );
+  if (approvalMode(state.approval) !== "attended")
+    blockers.push(
+      `${unattendedNote(state.approval)} Have a person run --workflow approve at a terminal before deploying.`,
     );
   let deploy;
   const files = [entry, "manifest.json"];
@@ -981,6 +1197,8 @@ CMD ["node", "${entry}"]
     runtime: spec.runtime,
     store: spec.store,
     approval: state.current.digest,
+    approvedBy: state.approval.approvedBy,
+    approvalMode: approvalMode(state.approval),
     bundle: { file: entry, sha256: bundleHash },
     files,
     deploy,
@@ -1004,7 +1222,8 @@ CMD ["node", "${entry}"]
     folder: out,
     ...record,
     ...(check && { dryRun: check }),
-    ok: check ? check.ok : true,
+    // The bundle is built either way, but a preview needs a passing verify and audit of this code.
+    ok: (check ? check.ok : true) && Boolean(verified?.audit),
   };
 }
 
@@ -1067,7 +1286,10 @@ export async function runWorkflow({ directory = ".", offline } = {}) {
       );
     done(
       "approval",
-      `Approved by ${state.approval.approvedBy} at ${state.approval.approvedAt}.`,
+      approvalMode(state.approval) === "attended"
+        ? `Approved by ${state.approval.approvedBy} at ${state.approval.approvedAt}, at a terminal.`
+        : `${unattendedNote(state.approval)} The audit and the preview report it.`,
+      { mode: approvalMode(state.approval) },
     );
     const generated = await generateApprovedAddon({ directory: target });
     done(
@@ -1113,7 +1335,9 @@ export async function runWorkflow({ directory = ".", offline } = {}) {
     if (!preview.ok)
       return stop(
         "preview",
-        preview.dryRun.message,
+        preview.dryRun?.ok === false
+          ? preview.dryRun.message
+          : preview.blockers.join(" "),
         command(target, "preview", " --dry-run"),
       );
     done(

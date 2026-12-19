@@ -30,7 +30,7 @@ const HELP = `Usage: create-clockify-addon <directory> [options]
        create-clockify-addon [directory] --studio [--port <port>]
        create-clockify-addon [directory] --host [--offline] [--screenshots <dir>] [--role <role>] [--plan <plan>] [--currency <code>] [--time-zone <zone>]
        create-clockify-addon <directory> --workflow start --request <text|@file> [--key <key>] [--name <name>]
-       create-clockify-addon [directory] --workflow <propose|approve|generate|verify|audit|preview|run> [--by <name>] [--dry-run] [--json]
+       create-clockify-addon [directory] --workflow <propose|approve|generate|verify|audit|preview|run> [--by <name>] [--unattended] [--dry-run] [--no-offline] [--json]
 
 Options:
   --spec <file>                Generate from a v2 spec. Defaults to the spec directory.
@@ -45,18 +45,26 @@ Options:
                                uninstall it and check that no data remains. Prints a JSON report. Refuses
                                non-loopback fetch and Chrome traffic; other sockets need --offline.
   --offline                    With --host on macOS, also deny all outbound network access at the OS level.
+  --no-offline                 With --workflow verify or run: skip the OS-level sandbox, which is the default on
+                               macOS. Use it when the command already runs inside a sandbox that sandbox-exec
+                               cannot nest in; the host still refuses non-loopback fetches.
   --workflow <step>            The request-to-add-on workflow, one step at a time, or run for all steps in order:
                                start     write workflow/request.md, a starter addon.spec.json and workflow/invariants.ts
                                propose   write workflow/PROPOSAL.md: spec, plan of API effects, invariants and risks
-                               approve   record a person's approval of the current proposal (needs --by)
+                               approve   record a person's approval of the current proposal (needs --by); it shows
+                                         the proposal digest and asks for a one-time code at an interactive terminal
                                generate  generate the approved project and its invariants test
-                               verify    npm run verify (tests and invariants), then the offline local host
-                               audit     the readiness audit, including the static scope check
+                               verify    npm run verify, the approved invariants run by the workflow itself, then
+                                         the offline local host
+                               audit     the readiness audit, including the static scope check, and the approval mode
                                preview   build the deployable bundle in dist/preview and print the deploy command;
-                                         --dry-run also starts it offline. It never deploys.
+                                         --dry-run also starts it offline. It fails until verify and audit have passed
+                                         for the current code. It never deploys.
                                run       run the steps in order and report where it stopped (never approves or deploys)
   --request <text|@file>       With --workflow start: the feature request in plain language, or @ and a file.
   --by <name>                  With --workflow approve: the person who reviewed the proposal.
+  --unattended                 With --workflow approve: record the approval without the terminal confirmation, for
+                               runs with no person present. The record says unattended; audit and preview report it.
   --dry-run                    With --workflow preview: check the bundle offline.
   --port <port>                Studio port on 127.0.0.1. Default: 4747.
   --runtime <node|worker>       Runtime bootstrap to generate. Default: node.
@@ -92,7 +100,7 @@ function studioLine(event) {
 const workflowOptions = {
   start: ["request", "key", "name"],
   propose: ["json"],
-  approve: ["by", "json"],
+  approve: ["by", "unattended", "json"],
   generate: ["json"],
   verify: ["offline", "json"],
   audit: ["json"],
@@ -141,9 +149,15 @@ async function workflow(values, positionals) {
       "Stop here: a person reviews the proposal and approves it with --workflow approve --by <name>.",
     ]);
   } else if (step === "approve") {
-    const result = await approveAddon({ directory, by: values.by });
+    const result = await approveAddon({
+      directory,
+      by: values.by,
+      unattended: values.unattended,
+    });
     print(result, [
-      `Approved ${result.digest} by ${result.approvedBy}. Next: --workflow generate.`,
+      result.mode === "attended"
+        ? `Approved ${result.digest} by ${result.approvedBy}. Next: --workflow generate.`
+        : `Recorded an UNATTENDED approval of ${result.digest} by ${result.approvedBy}: no person confirmed it at a terminal. The audit and the preview report it. Next: --workflow generate.`,
     ]);
   } else if (step === "generate") {
     const result = await generateApprovedAddon({ directory });
@@ -215,9 +229,11 @@ try {
       studio: { type: "boolean" },
       host: { type: "boolean" },
       offline: { type: "boolean" },
+      "no-offline": { type: "boolean" },
       workflow: { type: "string" },
       request: { type: "string" },
       by: { type: "string" },
+      unattended: { type: "boolean" },
       "dry-run": { type: "boolean" },
       screenshots: { type: "string" },
       role: { type: "string" },
@@ -235,6 +251,12 @@ try {
     },
     strict: true,
   });
+  if (values["no-offline"]) {
+    if (values.offline)
+      throw new Error("Use either --offline or --no-offline, not both.");
+    delete values["no-offline"];
+    values.offline = false;
+  }
 
   if (values.help) {
     console.log(HELP);

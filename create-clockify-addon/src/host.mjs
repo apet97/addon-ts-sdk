@@ -550,7 +550,11 @@ export async function runLocalHost({
       else
         fail(
           new Error(
-            `The local host stopped (${code}).\n${hideSecrets(stderr)}`,
+            `The local host stopped (${code}).${
+              sandboxed && /sandbox_apply/.test(stderr)
+                ? " sandbox-exec could not apply the offline profile, which happens when this already runs inside a sandbox. Run without the OS-level sandbox (--no-offline, or offline: false); the host still refuses non-loopback fetches."
+                : ""
+            }\n${hideSecrets(stderr)}`,
           ),
         );
     });

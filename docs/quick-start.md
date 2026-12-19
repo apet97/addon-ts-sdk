@@ -28,7 +28,9 @@ npx create-clockify-addon ./my-addon --workflow approve --by "<reviewer>"
 ```
 
 `propose` writes `workflow/PROPOSAL.md` with the spec, the plan of API effects from the behaviour
-model, the invariants and the risks; a person reviews it and approves it. After approval,
+model, the invariants and the risks; a person reviews it and approves it by running `approve` in
+their own terminal and typing the one-time code it shows. An agent cannot complete that step; a run
+with no person present can only record an approval marked unattended with `--unattended`. After approval,
 `--workflow generate` writes the project and `--workflow run` takes every remaining step (verify,
 audit, preview) in order and stops at the first one that is not done. The
 [request workflow guide](guides/request-to-addon.md) covers each step. The steps below are the

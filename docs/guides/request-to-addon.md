@@ -8,17 +8,17 @@ commands; the agent's version of this page is the skill reference
 
 ## The steps
 
-| Step     | Command                                                                        | Result                                                                          |
-| -------- | ------------------------------------------------------------------------------ | ------------------------------------------------------------------------------- |
-| Start    | `npx create-clockify-addon ./my-addon --workflow start --request "<request>"`  | `workflow/request.md`, a starter `addon.spec.json` and `workflow/invariants.ts` |
-| Describe | Edit `addon.spec.json` and `workflow/invariants.ts`                            | The spec and the business rules the request implies                             |
-| Propose  | `npx create-clockify-addon ./my-addon --workflow propose`                      | `workflow/PROPOSAL.md`                                                          |
-| Approve  | `npx create-clockify-addon ./my-addon --workflow approve --by "<reviewer>"`    | `workflow/approval.json`                                                        |
-| Generate | `npx create-clockify-addon ./my-addon --workflow generate`, then `npm install` | The project, its handler stubs and `tests/invariants.test.ts`                   |
-| Complete | Write the handlers that the previous step lists                                | Business logic in `src/handlers/` and `src/lib/`                                |
-| Verify   | `npx create-clockify-addon ./my-addon --workflow verify`                       | `npm run verify` with the invariants, then the offline local host               |
-| Audit    | `npx create-clockify-addon ./my-addon --workflow audit`                        | The readiness report, including the static scope check                          |
-| Preview  | `npx create-clockify-addon ./my-addon --workflow preview --dry-run`            | `dist/preview/` with the bundle and `preview.json`                              |
+| Step     | Command                                                                                                     | Result                                                                          |
+| -------- | ----------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------- |
+| Start    | `npx create-clockify-addon ./my-addon --workflow start --request "<request>"`                               | `workflow/request.md`, a starter `addon.spec.json` and `workflow/invariants.ts` |
+| Describe | Edit `addon.spec.json` and `workflow/invariants.ts`                                                         | The spec and the business rules the request implies                             |
+| Propose  | `npx create-clockify-addon ./my-addon --workflow propose`                                                   | `workflow/PROPOSAL.md`                                                          |
+| Approve  | The reviewer runs `npx create-clockify-addon ./my-addon --workflow approve --by "<reviewer>"` at a terminal | `workflow/approval.json`                                                        |
+| Generate | `npx create-clockify-addon ./my-addon --workflow generate`, then `npm install`                              | The project, its handler stubs and `tests/invariants.test.ts`                   |
+| Complete | Write the handlers that the previous step lists                                                             | Business logic in `src/handlers/` and `src/lib/`                                |
+| Verify   | `npx create-clockify-addon ./my-addon --workflow verify`                                                    | `npm run verify` with the invariants, then the offline local host               |
+| Audit    | `npx create-clockify-addon ./my-addon --workflow audit`                                                     | The readiness report, including the static scope check                          |
+| Preview  | `npx create-clockify-addon ./my-addon --workflow preview --dry-run`                                         | `dist/preview/` with the bundle and `preview.json`                              |
 
 `npx create-clockify-addon ./my-addon --workflow run` runs every step that a command can do, in
 order, and stops at the first one that is not done with the next thing to do: write a missing
@@ -42,22 +42,45 @@ matches them. It shows:
 
 The approval records the reviewer's name and a digest of the request, the spec, the invariants
 and the proposal. If any of them changes afterwards, `generate`, `verify`, `audit` and `preview`
-refuse with `E_WORKFLOW_UNAPPROVED` until the new proposal is approved. An agent shows the
-proposal to a person and waits; it never approves its own proposal. When an invariant turns out
+refuse with `E_WORKFLOW_UNAPPROVED` until the new proposal is approved. When an invariant turns out
 to be wrong during the build, change it and get a new approval rather than weakening it.
+
+`approve` shows the proposal digest and asks the reviewer to type a one-time code back, and it
+records `mode: "attended"`. It refuses with `E_WORKFLOW_APPROVAL` when stdin or stderr is not an
+interactive terminal, or when a variable that coding agents or CI set is present (`CLAUDECODE`,
+`CLAUDE_CODE_ENTRYPOINT`, `CODEX_SANDBOX`, `CODEX_SANDBOX_NETWORK_DISABLED`, `CODEX_THREAD_ID`,
+`OPENCODE`, `AI_AGENT`, `CI`). An agent shows the proposal to a person and waits; it never approves
+its own proposal. `--unattended` (`unattended: true` from code) records an approval without the
+confirmation and marks it `mode: "unattended"`, as does a record without `mode`. The `run` output
+says so, the audit's `approval` check warns, and the preview lists it as a blocker until a person
+approves at a terminal. The terminal check keeps an agent that follows the documented steps from
+recording a person's approval. It does not authenticate anyone: a process that fakes a terminal
+or writes `approval.json` itself can still produce an attended record, so a team that needs proof
+of who approved keeps `workflow/approval.json` under review in version control, for example in a
+signed commit by the reviewer.
 
 ## Verification and the preview
 
-`verify` runs the project's `npm run verify`: type checks, the spec and scope declarations, lint,
-format, the signed offline test and `tests/invariants.test.ts`, which checks the approved
-invariants with seeded random steps against the Clockify twin, with faults and removal. It then
-runs the [local host](local-host.md) with `--offline`: install, open and screenshot every page,
-uninstall, and check that no data remains. `audit` is the readiness check (`--ready`).
+`verify` first checks that `package.json` still holds the generated scripts that `npm run verify`
+reaches, then runs `npm run verify`: type checks, the spec and scope declarations, lint, format and
+the project's tests. It then runs the approved invariants itself: it writes a runner from the
+generator's template into a temporary folder, checks that `workflow/invariants.ts` still has the
+hash the approval recorded, and checks the invariants with seeded random steps against the
+Clockify twin, with faults and removal. An edited `tests/invariants.test.ts` or verify script
+therefore cannot hide a broken invariant. Last, it runs the [local host](local-host.md) with
+`--offline`: install, open and screenshot every page, uninstall, and check that no data remains.
+Inside an outer sandbox where `sandbox-exec` cannot nest, pass `--no-offline` (`offline: false`
+from code); the host still refuses non-loopback fetches. A passing verify records
+`workflow/verified.json` with the approval digest and a digest of `package.json`, `src/` and
+`tests/`. `audit` is the readiness check (`--ready`) plus an `approval` check; when it passes after
+a passing verify of the same code, it adds an `audit` entry to that record.
 
 `preview` builds `dist/preview/`: for Node, one self-contained `server.mjs` and a Dockerfile; for
 Workers, `worker.js` and a `wrangler.toml`. `preview.json` records the approval digest, the
 bundle hash, the exact deploy commands and anything that blocks a real deploy, such as a
-placeholder key or D1 database ID, or code that has not passed `verify` since the approval. `--dry-run` starts a Node bundle offline with throwaway
+placeholder key or D1 database ID, an unattended approval, or code that has not passed `verify`
+and then `audit` since the approval. The preview fails (`ok: false`, exit code 1) until verify and
+the audit have passed for the current code. `--dry-run` starts a Node bundle offline with throwaway
 settings and checks that it serves the generated manifest. Deploying the preview and installing it
 in a developer workspace from `<preview-url>/manifest` is a separate decision for a person; see
 [Deployment and operations](deployment-and-operations.md).

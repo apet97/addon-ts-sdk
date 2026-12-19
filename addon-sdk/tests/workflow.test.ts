@@ -1,4 +1,4 @@
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { cp, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -10,7 +10,9 @@ import {
   generateApprovedAddon,
   proposeAddon,
   runWorkflow,
+  auditAddon,
   startAddonRequest,
+  verifyAddon,
 } from "create-clockify-addon";
 
 const repository = resolve(import.meta.dirname, "../..");
@@ -46,6 +48,39 @@ async function started() {
     request: "Tag every time entry shorter than five minutes so admins can find it.",
   });
   return { directory, at: (name: string) => join(directory, name) };
+}
+
+/** The environment without the variables that mark an agent or CI run. */
+const personEnv = Object.fromEntries(
+  Object.entries(process.env).filter(
+    ([name]) => !/^(CLAUDE|CODEX|OPENCODE|AI_AGENT$|CI$)/.test(name),
+  ),
+);
+
+/** Run --workflow approve in a pseudo-terminal through script(1), typing the code it shows (or a wrong one). */
+function approveAtTerminal(directory: string, answer?: string) {
+  const argv = [process.execPath, creatorBin, directory, "--workflow", "approve", "--by", "Alice"];
+  const quoted = argv.map((part) => `'${part}'`).join(" ");
+  // script(1) needs a pipe, not a socket, on stdin, so cat sits in front of it.
+  const script =
+    process.platform === "darwin"
+      ? `script -q /dev/null ${quoted}`
+      : `script -q -e -c "${quoted.replaceAll('"', '\\"')}" /dev/null`;
+  const child = spawn("sh", ["-c", `cat | ${script}`], { env: personEnv });
+  let output = "";
+  let answered = false;
+  return new Promise<{ code: number | null; output: string }>((done) => {
+    child.stdout.on("data", (chunk) => {
+      output += chunk;
+      const code = /Type ([0-9a-f]{6}) to approve/.exec(output)?.[1];
+      if (code && !answered) {
+        answered = true;
+        child.stdin.end(`${answer ?? code}\r`);
+      }
+    });
+    child.stderr.on("data", (chunk) => (output += chunk));
+    child.on("close", (code) => done({ code, output }));
+  });
 }
 
 async function refusal(promise: Promise<unknown>) {
@@ -129,7 +164,7 @@ describe("request-to-add-on workflow", { timeout: 120_000 }, () => {
       "E_WORKFLOW_UNAPPROVED",
     );
     expect((await refusal(approveAddon({ directory, by: " " }))).item).toBe("--by");
-    await approveAddon({ directory, by: "Reviewer" });
+    await approveAddon({ directory, by: "Reviewer", unattended: true });
 
     await writeFile(
       at("addon.spec.json"),
@@ -142,7 +177,7 @@ describe("request-to-add-on workflow", { timeout: 120_000 }, () => {
     expect(stale).toMatchObject({ ok: false, stoppedAt: "approval" });
     expect(await readFile(at("workflow/PROPOSAL.md"), "utf8")).toContain("Changed after review.");
 
-    await approveAddon({ directory, by: "Reviewer" });
+    await approveAddon({ directory, by: "Reviewer", unattended: true });
     const generated = await generateApprovedAddon({ directory });
     expect(generated.stubs).toEqual([
       "src/handlers/components.panel.ts",
@@ -157,6 +192,73 @@ describe("request-to-add-on workflow", { timeout: 120_000 }, () => {
     expect(run).toMatchObject({ ok: false, stoppedAt: "complete" });
     expect(run.steps.at(-1)?.message).toContain("src/handlers/webhooks.entries.ts");
   });
+
+  it("records an approval only after a person types the code shown at a terminal, unless it is marked unattended", async () => {
+    const { directory, at } = await started();
+    await writeFile(at("addon.spec.json"), JSON.stringify(spec));
+    await writeFile(at("workflow/invariants.ts"), invariants);
+    const { digest } = await proposeAddon({ directory });
+    const approve = (env: NodeJS.ProcessEnv, ...extra: string[]) =>
+      spawnSync(
+        process.execPath,
+        [creatorBin, directory, "--workflow", "approve", "--by", "Alice", ...extra],
+        { encoding: "utf8", env },
+      );
+
+    // An agent or CI run, and a run with no terminal, record nothing.
+    const agent = approve({ ...personEnv, CLAUDECODE: "1" });
+    expect(agent.status).toBe(1);
+    expect(agent.stderr).toContain("E_WORKFLOW_APPROVAL");
+    expect(agent.stderr).toContain("CLAUDECODE is set");
+    const piped = approve(personEnv);
+    expect(piped.status).toBe(1);
+    expect(piped.stderr).toContain("needs a person at an interactive terminal");
+    expect((await refusal(approveAddon({ directory, by: "Alice" }))).code).toBe(
+      "E_WORKFLOW_APPROVAL",
+    );
+    await expect(readFile(at("workflow/approval.json"), "utf8")).rejects.toThrow();
+
+    if (spawnSync("sh", ["-c", "command -v script"]).status === 0) {
+      const wrong = await approveAtTerminal(directory, "000000");
+      expect(wrong.output).toContain(`Proposal digest: ${digest}`);
+      expect(wrong.output).toContain("The confirmation code did not match");
+      await expect(readFile(at("workflow/approval.json"), "utf8")).rejects.toThrow();
+      const right = await approveAtTerminal(directory);
+      expect(right.code, right.output).toBe(0);
+      expect(JSON.parse(await readFile(at("workflow/approval.json"), "utf8"))).toMatchObject({
+        approvedBy: "Alice",
+        mode: "attended",
+        digest,
+      });
+    }
+
+    // The unattended path is explicit, and the record and the run say so.
+    const unattended = approve({ ...personEnv, CLAUDECODE: "1" }, "--unattended");
+    expect(unattended.status).toBe(0);
+    expect(unattended.stdout).toContain("Recorded an UNATTENDED approval");
+    expect(JSON.parse(await readFile(at("workflow/approval.json"), "utf8")).mode).toBe(
+      "unattended",
+    );
+    const run = await runWorkflow({ directory });
+    expect(run.steps.find(({ step }) => step === "approval")).toMatchObject({
+      mode: "unattended",
+      message: expect.stringContaining("recorded unattended (--unattended)"),
+    });
+  });
+
+  it.each(["short-entries", "long-entry-flag"])(
+    "keeps the approval of examples/%s current with its request, spec, invariants and proposal",
+    async (example) => {
+      const directory = await mkdtemp(join(tmpdir(), "workflow-approved-"));
+      onTestFinished(() => rm(directory, { recursive: true, force: true }));
+      for (const name of ["workflow", "addon.spec.json"])
+        await cp(join(repository, "examples", example, name), join(directory, name), {
+          recursive: true,
+        });
+      const run = await runWorkflow({ directory });
+      expect(run.steps.find(({ step }) => step === "approval")).toMatchObject({ status: "done" });
+    },
+  );
 
   it("names each step in the CLI and refuses options that do not belong to it", () => {
     const unknown = spawnSync(process.execPath, [creatorBin, "--workflow", "ship"], {
@@ -173,7 +275,7 @@ describe("request-to-add-on workflow", { timeout: 120_000 }, () => {
     );
     expect(misplaced.status).toBe(1);
     expect(misplaced.stderr).toContain(
-      "Use --workflow approve with at most one directory and --by, --json.",
+      "Use --workflow approve with at most one directory and --by, --unattended, --json.",
     );
   });
 
@@ -189,7 +291,7 @@ describe("request-to-add-on workflow", { timeout: 120_000 }, () => {
       invariants.replace(', operation: "tags.create"', ""),
     );
     await proposeAddon({ directory });
-    await approveAddon({ directory, by: "Reviewer" });
+    await approveAddon({ directory, by: "Reviewer", unattended: true });
     await generateApprovedAddon({ directory });
     // The default invariants database is SQLite, which a D1 add-on refuses, so the test opens a local D1.
     const invariantsTest = await readFile(at("tests/invariants.test.ts"), "utf8");
@@ -197,11 +299,14 @@ describe("request-to-add-on workflow", { timeout: 120_000 }, () => {
     expect(invariantsTest).toContain("async database()");
 
     const preview = await buildPreview({ directory, dryRun: true });
-    expect(preview.ok).toBe(true);
+    // The bundle builds, but the handlers were never verified or audited, so the preview fails.
+    expect(preview.dryRun?.ok).toBe(true);
+    expect(preview.ok).toBe(false);
     expect(preview.bundle.file).toBe("worker.js");
-    // The handlers were never verified, so the preview names that as a blocker too.
+    expect(preview.approvalMode).toBe("unattended");
     expect(preview.blockers).toEqual([
       "Verification has not passed for the approved files and the current code. Run --workflow verify until it passes.",
+      "The approval by Reviewer was recorded unattended (--unattended), so no person confirmed it at a terminal. Have a person run --workflow approve at a terminal before deploying.",
       "Replace the placeholder D1 database_id in wrangler.toml with the preview database.",
       'Set PUBLIC_BASE_URL = "https://<preview URL>" under [vars] in wrangler.toml. The preview URL is https://preview-<name>.<workers.dev subdomain>.workers.dev.',
     ]);
@@ -222,6 +327,7 @@ describe("request-to-add-on workflow", { timeout: 120_000 }, () => {
     const ready = await buildPreview({ directory });
     expect(ready.blockers).toEqual([
       "Verification has not passed for the approved files and the current code. Run --workflow verify until it passes.",
+      "The approval by Reviewer was recorded unattended (--unattended), so no person confirmed it at a terminal. Have a person run --workflow approve at a terminal before deploying.",
     ]);
     const joined = await readFile(at("dist/preview/wrangler.toml"), "utf8");
     expect(joined.match(/^\[vars\]/gm)).toHaveLength(1);
@@ -260,8 +366,28 @@ describe("request-to-add-on workflow", { timeout: 120_000 }, () => {
         await readFile(join(directory, "dist/preview/preview.json"), "utf8"),
       );
       expect(preview.deploy[0]).toBe("docker build -t short-entries-preview dist/preview");
-      // The run verified this code, so nothing blocks the preview.
-      expect(preview.blockers).toEqual([]);
+      // The run verified and audited this code; only the example's unattended approval blocks a deploy.
+      const unattended =
+        "The approval by m5-workflow builder, proof run was recorded unattended (--unattended), so no person confirmed it at a terminal. Have a person run --workflow approve at a terminal before deploying.";
+      expect(preview.blockers).toEqual([unattended]);
+      expect(result.steps.find(({ step }) => step === "verify")?.message).toContain(
+        "The approved invariants in workflow/invariants.ts",
+      );
+
+      // A preview needs a passing audit after the last verify.
+      const record = JSON.parse(await readFile(join(directory, "workflow/verified.json"), "utf8"));
+      expect(record.audit).toBeDefined();
+      const { audit: _audit, ...verifiedOnly } = record;
+      await writeFile(join(directory, "workflow/verified.json"), JSON.stringify(verifiedOnly));
+      const unaudited = await buildPreview({ directory });
+      expect(unaudited.ok).toBe(false);
+      expect(unaudited.blockers).toEqual([
+        "The readiness audit has not passed since the last verification. Run --workflow audit until it passes.",
+        unattended,
+      ]);
+      const audit = await auditAddon({ directory });
+      expect(audit.checks.find(({ id }) => id === "approval")?.status).toBe("warn");
+      expect((await buildPreview({ directory })).ok).toBe(true);
 
       // Code changed after verification blocks the preview until verify passes again.
       await writeFile(
@@ -270,6 +396,7 @@ describe("request-to-add-on workflow", { timeout: 120_000 }, () => {
       );
       expect((await buildPreview({ directory })).blockers).toEqual([
         "Verification has not passed for the approved files and the current code. Run --workflow verify until it passes.",
+        unattended,
       ]);
 
       // A bundle whose served manifest differs from manifest.json fails the dry run.
@@ -281,6 +408,57 @@ describe("request-to-add-on workflow", { timeout: 120_000 }, () => {
       const broken = await buildPreview({ directory, dryRun: true });
       expect(broken.ok).toBe(false);
       expect(broken.dryRun?.message).toContain("differs from manifest.json");
+    },
+  );
+
+  it(
+    "fails verify when the code breaks an approved invariant, even with a neutered invariants test and verify script",
+    { timeout: 300_000 },
+    async () => {
+      const directory = await mkdtemp(join(tmpdir(), "workflow-planted-"));
+      onTestFinished(() => rm(directory, { recursive: true, force: true }));
+      await cp(join(repository, "examples/short-entries"), directory, {
+        recursive: true,
+        filter: (path) => !/\/(node_modules|dist)(\/|$)/.test(path),
+      });
+      await symlink(modules, join(directory, "node_modules"), "dir");
+      const edit = async (name: string, from: string, to: string) => {
+        const text = await readFile(join(directory, name), "utf8");
+        expect(text).toContain(from);
+        await writeFile(join(directory, name), text.replace(from, to));
+      };
+      // The red-team plant: every listed entry gets the wrong length, and the test can no longer fail.
+      await edit(
+        "src/lib/short.ts",
+        "[workspaceId, entry.id, entry.userId, seconds]",
+        "[workspaceId, entry.id, entry.userId, seconds + 1]",
+      );
+      await edit(
+        "tests/invariants.test.ts",
+        "assert.ok(report.ok,",
+        "assert.ok(report.ok || true,",
+      );
+      await edit(
+        "package.json",
+        '"verify": "npm run verify:fast',
+        '"verify": "true || npm run verify:fast',
+      );
+
+      const result = await verifyAddon({ directory, offline: false });
+      expect(result.ok).toBe(false);
+      const check = (id: string) => result.checks.find((item) => item.id === id);
+      expect(check("verify")?.ok).toBe(true);
+      expect(check("scripts")).toMatchObject({ ok: false });
+      expect(check("scripts")?.message).toContain("(verify)");
+      expect(check("invariants")?.ok).toBe(false);
+      expect(check("invariants")?.message).toMatch(/is listed with 241 s, but Clockify has 240 s/);
+      await expect(readFile(join(directory, "workflow/verified.json"), "utf8")).rejects.toThrow();
+
+      // An approved invariants file edited after approval is refused before anything runs.
+      await edit("workflow/invariants.ts", "export const invariants", "export const invariants ");
+      expect((await refusal(verifyAddon({ directory, offline: false }))).code).toBe(
+        "E_WORKFLOW_UNAPPROVED",
+      );
     },
   );
 });
