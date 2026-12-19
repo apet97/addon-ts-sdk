@@ -167,7 +167,10 @@ export function e2e({ runtime, store }) {
       for (const {path,method,admin,start} of routes) {
         const response = await clock.sendFromComponent(path,{method});
         assert.equal(response.status,200,path);
-        const reply = await response.json() as {status?:unknown;subjectId?:unknown};
+        // A view may send a file such as a CSV; only a JSON reply carries a job status.
+        const json = (response.headers.get("content-type") ?? "").startsWith("application/json");
+        const reply = (json ? await response.json() : {}) as {status?:unknown;subjectId?:unknown};
+        if (!json) await response.body?.cancel();
         if (start) {
           assert.equal(reply.status,"started",path);
           ${local.finished ? "await finished(String(reply.subjectId),start.succeeded);" : ""}

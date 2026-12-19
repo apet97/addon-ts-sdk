@@ -82,6 +82,41 @@ describe("request-to-add-on workflow", { timeout: 120_000 }, () => {
     expect(proposal).toMatch(/`tags.create` writes to Clockify .* must make it idempotent/);
     expect(proposal).toContain("- a short entry is tagged once: No entry gets two tags.");
     expect(proposal).toContain("Faults: clockify-429 on tags.create.");
+    expect(proposal).toContain("- Stored tables: none.\n");
+  });
+
+  it("starts with a valid manifest key when the directory name is too short for one", async () => {
+    const parent = await mkdtemp(join(tmpdir(), "workflow-key-"));
+    onTestFinished(() => rm(parent, { recursive: true, force: true }));
+    await startAddonRequest({ directory: join(parent, "1"), request: "Flag long entries." });
+    const starter = JSON.parse(await readFile(join(parent, "1/addon.spec.json"), "utf8"));
+    expect(starter.key).toBe("clockify-addon");
+  });
+
+  it("lists a page's own views and actions as routes, not as pages", async () => {
+    const { directory, at } = await started();
+    await writeFile(
+      at("addon.spec.json"),
+      JSON.stringify({
+        ...spec,
+        components: {
+          panel: {
+            type: "sidebar",
+            accessLevel: "ADMINS",
+            uses: ["workspaces.get"],
+            views: { csv: { accessLevel: "ADMINS", uses: ["timeEntries.get"] } },
+          },
+        },
+      }),
+    );
+    await writeFile(at("workflow/invariants.ts"), invariants);
+    await proposeAddon({ directory });
+    const proposal = await readFile(at("workflow/PROPOSAL.md"), "utf8");
+    expect(proposal).toContain('- Page `components.panel`: sidebar "Tag short entries", ADMINS');
+    expect(proposal).toContain(
+      "- Route `components.panel.views.csv`, ADMINS, calls `timeEntries.get`.",
+    );
+    expect(proposal).not.toContain("Page `components.panel.views.csv`");
   });
 
   it("generates only from an approval that covers the current request, spec, invariants and proposal", async () => {
@@ -160,7 +195,9 @@ describe("request-to-add-on workflow", { timeout: 120_000 }, () => {
     const preview = await buildPreview({ directory, dryRun: true });
     expect(preview.ok).toBe(true);
     expect(preview.bundle.file).toBe("worker.js");
+    // The handlers were never verified, so the preview names that as a blocker too.
     expect(preview.blockers).toEqual([
+      "Verification has not passed for the approved files and the current code. Run --workflow verify until it passes.",
       "Replace the placeholder D1 database_id in wrangler.toml with the preview database.",
     ]);
     expect(preview.deploy.at(-1)).toBe(
@@ -201,6 +238,17 @@ describe("request-to-add-on workflow", { timeout: 120_000 }, () => {
         await readFile(join(directory, "dist/preview/preview.json"), "utf8"),
       );
       expect(preview.deploy[0]).toBe("docker build -t short-entries-preview dist/preview");
+      // The run verified this code, so nothing blocks the preview.
+      expect(preview.blockers).toEqual([]);
+
+      // Code changed after verification blocks the preview until verify passes again.
+      await writeFile(
+        join(directory, "src/lib/short.ts"),
+        (await readFile(join(directory, "src/lib/short.ts"), "utf8")) + "\n// changed\n",
+      );
+      expect((await buildPreview({ directory })).blockers).toEqual([
+        "Verification has not passed for the approved files and the current code. Run --workflow verify until it passes.",
+      ]);
 
       // A bundle whose served manifest differs from manifest.json fails the dry run.
       const manifest = JSON.parse(await readFile(join(directory, "manifest.json"), "utf8"));

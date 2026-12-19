@@ -4144,6 +4144,15 @@ export interface InvariantEmulator {
     readonly state: Readonly<Record<string, unknown>>;
     readonly fetch: typeof globalThis.fetch;
     inject(fault: InvariantFault): void;
+    /** Move the twin's virtual clock and run the deliveries that fall due. */
+    advance?(ms: number): Promise<void>;
+    /** Every request the twin answered; `kind: "unknown"` marks one it has no recording for (HTTP 501). */
+    readonly requests?: readonly {
+        readonly method: string;
+        readonly path: string;
+        readonly action: string;
+        readonly kind: string;
+    }[];
     asUser(userId: string, options: {
         readonly settings: unknown;
         readonly scope?: unknown;
@@ -8571,6 +8580,15 @@ export interface InvariantEmulator {
     readonly state: Readonly<Record<string, unknown>>;
     readonly fetch: typeof globalThis.fetch;
     inject(fault: InvariantFault): void;
+    /** Move the twin's virtual clock and run the deliveries that fall due. */
+    advance?(ms: number): Promise<void>;
+    /** Every request the twin answered; `kind: "unknown"` marks one it has no recording for (HTTP 501). */
+    readonly requests?: readonly {
+        readonly method: string;
+        readonly path: string;
+        readonly action: string;
+        readonly kind: string;
+    }[];
     asUser(userId: string, options: {
         readonly settings: unknown;
         readonly scope?: unknown;

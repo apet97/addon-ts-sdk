@@ -231,6 +231,21 @@ Next release: 2.0.0, because `AddonErrorSource` gains values (see Breaking).
 ### Fixed
 
 - `create-clockify-addon --host --offline` no longer refuses `--offline` as an unknown option.
+- `checkInvariants` moves the twin's clock one virtual second before each step and before
+  `settle`. Before, the clock never moved, so a run that made more than 50 add-on requests in all
+  was rate limited for the rest of the run and its jobs retried until they timed out. A failure
+  trace now also names each operation the twin had no recording for, such as
+  `twin has no recording for timeEntries.update (PUT /workspaces/…/time-entries/…)`, where it
+  showed only `Clockify request failed (HTTP 501)`.
+- `--workflow preview` lists a blocker when `--workflow verify` has not passed for the approved
+  files and the current `src/` and `tests/`. A passing verify records `workflow/verified.json`.
+  Before, a preview of code that failed its invariants listed no blocker.
+- `--workflow propose` lists a page's own views and actions as routes, not as pages with an
+  `undefined` type, and says `Stored tables: none.` without the uninstall sentence when there are
+  none. `--workflow start` gives the starter spec the key `clockify-addon` when the directory name
+  is shorter than the 2 characters a key needs.
+- The generated `tests/addon.e2e.test.ts` reads a route's reply as JSON only when it is JSON, so a
+  view that sends a CSV or another file passes.
 - A `/define` job checks its ownership before every Clockify request it sends, not only before
   writes and repeats. Before, a report that `runTimeReport` repeated with `HIDE_AMOUNT` after a 403
   was a new read and went out after the lease was lost or the installation deactivated. Now it is

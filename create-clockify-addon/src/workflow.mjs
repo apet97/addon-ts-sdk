@@ -30,6 +30,7 @@ export const workflowFiles = Object.freeze({
   invariants: "workflow/invariants.ts",
   proposal: "workflow/PROPOSAL.md",
   approval: "workflow/approval.json",
+  verified: "workflow/verified.json",
 });
 
 /** The steps in order. `run` stops at the first one that is not done. */
@@ -119,11 +120,13 @@ export async function startAddonRequest({ directory, request, key, name }) {
       target,
       "Start a request in a new or empty directory.",
     );
-  const base =
-    basename(target)
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/g, "-")
-      .replace(/^-|-$/g, "") || "clockify-addon";
+  // A manifest key has 2 to 50 characters, so a short directory name such as "1" gets the default.
+  const slug = basename(target)
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .slice(0, 50)
+    .replace(/^-|-$/g, "");
+  const base = slug.length >= 2 ? slug : "clockify-addon";
   const spec = {
     $schema: "./node_modules/create-clockify-addon/addon.spec.schema.json",
     specVersion: 2,
@@ -334,6 +337,8 @@ function renderProposal({ request, spec, plan, effects, outline }) {
   const { manifest } = plan;
   const slotsOf = (prefix) =>
     plan.slots.filter((slot) => slot.id.startsWith(prefix) && !slot.start);
+  // A page's own actions and views (components.<id>.views.<view>) are routes, not pages.
+  const nested = (slot) => slot.id.split(".").length > 2;
   const usesOf = (slot) =>
     slot.uses.length ? `, calls ${slot.uses.map(code).join(", ")}` : "";
   const settings = spec.settings
@@ -360,15 +365,22 @@ function renderProposal({ request, spec, plan, effects, outline }) {
       `- Runtime ${code(spec.runtime)}, store ${code(spec.store)}, manifest schema ${manifest.schemaVersion}, lowest plan ${manifest.minimalSubscriptionPlan}.`,
       `- Description: ${spec.description || "(none)"}`,
       `- Manifest scopes: ${manifest.scopes.length ? manifest.scopes.map(code).join(", ") : "none"}.`,
-      ...slotsOf("components.").map(
-        (slot) =>
-          `- Page ${code(slot.id)}: ${slot.descriptor.type} "${slot.descriptor.label ?? spec.name}", ${slot.descriptor.accessLevel ?? "EVERYONE"}${usesOf(slot)}.`,
-      ),
+      ...slotsOf("components.")
+        .filter((slot) => !nested(slot))
+        .map(
+          (slot) =>
+            `- Page ${code(slot.id)}: ${slot.descriptor.type} "${slot.descriptor.label ?? spec.name}", ${slot.descriptor.accessLevel ?? "EVERYONE"}${usesOf(slot)}.`,
+        ),
       ...[
+        ...slotsOf("components.").filter(nested),
+        ...slotsOf("settings."),
         ...slotsOf("actions."),
         ...slotsOf("views."),
         ...slotsOf("links."),
-      ].map((slot) => `- Route ${code(slot.id)}${usesOf(slot)}.`),
+      ].map(
+        (slot) =>
+          `- Route ${code(slot.id)}${slot.descriptor?.accessLevel ? `, ${slot.descriptor.accessLevel}` : ""}${usesOf(slot)}.`,
+      ),
       ...Object.entries(spec.webhooks ?? {}).map(
         ([id, hook]) =>
           `- Webhook ${code("webhooks." + id)} on ${[hook.events].flat().join(", ")}, mode ${hook.mode ?? "reconcile"}${hook.uses?.length ? `, calls ${hook.uses.map(code).join(", ")}` : ""}.`,
@@ -380,7 +392,9 @@ function renderProposal({ request, spec, plan, effects, outline }) {
       ...slotsOf("lifecycle.").map(
         (slot) => `- Lifecycle ${code(slot.id)}${usesOf(slot)}.`,
       ),
-      `- Stored tables: ${tablesOf(spec).map(code).join(", ") || "none"}. Uninstall deletes the workspace's rows from each.`,
+      tablesOf(spec).length
+        ? `- Stored tables: ${tablesOf(spec).map(code).join(", ")}. Uninstall deletes the workspace's rows from each.`
+        : "- Stored tables: none.",
     ]),
     section("Settings", settings),
     section("Plan of API effects", [
@@ -673,9 +687,48 @@ function run(cmd, args, cwd, env = {}) {
 const tail = (text) => text.trim().split("\n").slice(-outputTail).join("\n");
 
 /** Run the project's checks and tests (including the invariants) and the offline local host. */
+/** A digest of the code that verification ran: every file under src/ and tests/, by path and content. */
+async function codeDigest(directory) {
+  const hash = createHash("sha256");
+  for (const folder of ["src", "tests"]) {
+    const names = await readdir(join(directory, folder), {
+      recursive: true,
+    }).catch((error) => {
+      if (error.code === "ENOENT") return [];
+      throw error;
+    });
+    for (const name of names.map(String).sort()) {
+      const path = join(directory, folder, name);
+      let text;
+      try {
+        text = await readFile(path);
+      } catch (error) {
+        if (error.code === "EISDIR") continue;
+        throw error;
+      }
+      hash.update(`${folder}/${name}\0`).update(text).update("\0");
+    }
+  }
+  return hash.digest("hex");
+}
+
+/** Whether the last passing verification covers the approved files and the current code. */
+async function verifiedNow(directory, digest) {
+  try {
+    const record = JSON.parse(await read(directory, workflowFiles.verified));
+    return (
+      record?.approval === digest &&
+      record.code === (await codeDigest(directory))
+    );
+  } catch {
+    return false;
+  }
+}
+
 export async function verifyAddon({ directory = ".", offline } = {}) {
   const target = resolve(directory);
-  await requireApproval(target);
+  const state = await requireApproval(target);
+  const code = await codeDigest(target);
   const checks = [];
   const verify = await run("npm", ["run", "--silent", "verify"], target);
   checks.push({
@@ -704,7 +757,23 @@ export async function verifyAddon({ directory = ".", offline } = {}) {
       message: `The local host did not run: ${error.message}`,
     });
   }
-  return { directory: target, ok: checks.every(({ ok }) => ok), checks };
+  const ok = checks.every(({ ok }) => ok);
+  // Record what passed, so the preview can tell an unverified bundle from a verified one.
+  if (ok)
+    await writeFile(
+      join(target, workflowFiles.verified),
+      JSON.stringify(
+        {
+          approval: state.current.digest,
+          code,
+          at: new Date().toISOString(),
+        },
+        null,
+        2,
+      ) + "\n",
+    );
+  else await rm(join(target, workflowFiles.verified), { force: true });
+  return { directory: target, ok, checks };
 }
 
 /** Run the Marketplace readiness audit, which includes the static scope check. */
@@ -843,6 +912,10 @@ export async function buildPreview({ directory = ".", dryRun = false } = {}) {
   const blockers = [];
   if (spec.key === placeholderKey)
     blockers.push("Set key in addon.spec.json to the Developer Portal key.");
+  if (!(await verifiedNow(target, state.current.digest)))
+    blockers.push(
+      "Verification has not passed for the approved files and the current code. Run --workflow verify until it passes.",
+    );
   let deploy;
   const files = [entry, "manifest.json"];
   await writeFile(

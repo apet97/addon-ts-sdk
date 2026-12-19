@@ -57,7 +57,7 @@ uninstall, and check that no data remains. `audit` is the readiness check (`--re
 `preview` builds `dist/preview/`: for Node, one self-contained `server.mjs` and a Dockerfile; for
 Workers, `worker.js` and a `wrangler.toml`. `preview.json` records the approval digest, the
 bundle hash, the exact deploy commands and anything that blocks a real deploy, such as a
-placeholder key or D1 database ID. `--dry-run` starts a Node bundle offline with throwaway
+placeholder key or D1 database ID, or code that has not passed `verify` since the approval. `--dry-run` starts a Node bundle offline with throwaway
 settings and checks that it serves the generated manifest. Deploying the preview and installing it
 in a developer workspace from `<preview-url>/manifest` is a separate decision for a person; see
 [Deployment and operations](deployment-and-operations.md).
@@ -72,4 +72,6 @@ passed.
 
 Inside this repository without registry access, create the project under `examples/` or symlink
 the repository's `node_modules` into it before `--workflow start`, so the install step finds the
-linked SDK, client and testkit.
+linked SDK, client and testkit. In a fresh checkout, build them first: `npm run pair:build` for
+the client and testkit, then `npm run build` for the SDK. Do not run `npm install` in a project
+whose `node_modules` is that link.

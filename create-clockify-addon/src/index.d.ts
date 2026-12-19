@@ -671,6 +671,8 @@ export const workflowFiles: Readonly<{
   invariants: "workflow/invariants.ts";
   proposal: "workflow/PROPOSAL.md";
   approval: "workflow/approval.json";
+  /** Written by a passing verify: the approval digest and a digest of src/ and tests/. */
+  verified: "workflow/verified.json";
 }>;
 
 export type WorkflowStep =

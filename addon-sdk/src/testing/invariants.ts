@@ -10,6 +10,8 @@ const JOB_POLL_MS = 5;
 const DEFAULT_RUNS = 20;
 const DEFAULT_LENGTH = 12;
 const DEFAULT_FAULT_RATE = 0.3;
+/** Virtual time between steps, so the twin's per-second rate limit applies to each step rather than to the whole run. */
+const STEP_MS = 1_000;
 const TESTKIT = "@apet97/clockify115-testkit/addon";
 
 /**
@@ -33,6 +35,15 @@ export interface InvariantEmulator {
   readonly state: Readonly<Record<string, unknown>>;
   readonly fetch: typeof globalThis.fetch;
   inject(fault: InvariantFault): void;
+  /** Move the twin's virtual clock and run the deliveries that fall due. */
+  advance?(ms: number): Promise<void>;
+  /** Every request the twin answered; `kind: "unknown"` marks one it has no recording for (HTTP 501). */
+  readonly requests?: readonly {
+    readonly method: string;
+    readonly path: string;
+    readonly action: string;
+    readonly kind: string;
+  }[];
   asUser(
     userId: string,
     options: { readonly settings: unknown; readonly scope?: unknown },
@@ -274,6 +285,14 @@ function earlier(addon: CompiledAddon, from: number): CompiledAddon {
   return defineAddon({ ...definition, migrations } as unknown as Parameters<typeof defineAddon>[0]);
 }
 
+/** One trace line for each request the twin had no recording for, so a 501 names its operation. */
+function unrecorded(clock: InvariantEmulator): string[] {
+  const seen = new Set<string>();
+  for (const { kind, action, method, path } of clock.requests ?? [])
+    if (kind === "unknown") seen.add(`twin has no recording for ${action} (${method} ${path})`);
+  return [...seen];
+}
+
 /**
  * Run seeded property tests against the Clockify twin: install, random steps with injected faults, settle, remove.
  * Each run checks every invariant after each step, and the built-in removal rules at the end.
@@ -391,7 +410,7 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
         seed,
         step,
         message,
-        trace: [...trace, ...errors.map((line) => `reported: ${line}`)],
+        trace: [...trace, ...errors.map((line) => `reported: ${line}`), ...unrecorded(clock)],
       });
       throw new Violation(message);
     };
@@ -445,6 +464,7 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
         await verify(options.invariants, "install");
       }
       for (step = 0; step < length; step++) {
+        await clock.advance?.(STEP_MS);
         if (options.faults?.length && random.chance(rate)) {
           const fault = random.pick(options.faults)!;
           const remaining = fault.remaining ?? 1;
@@ -462,6 +482,7 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
       }
       step = undefined;
       if (options.settle) {
+        await clock.advance?.(STEP_MS);
         trace.push("settle");
         await options.settle(world);
       }
@@ -503,7 +524,12 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
           seed,
           step,
           message: text(error),
-          trace: [...trace, ...errors.map((line) => `reported: ${line}`), `error: ${text(error)}`],
+          trace: [
+            ...trace,
+            ...errors.map((line) => `reported: ${line}`),
+            ...unrecorded(clock),
+            `error: ${text(error)}`,
+          ],
         });
     } finally {
       await app?.shutdown();
