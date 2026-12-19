@@ -40,6 +40,12 @@ Next release: 2.0.0, because `AddonErrorSource` gains values (see Breaking).
 
 ### Changed
 
+- The paired Clockify SDK now publishes `T | null` for the fields Clockify returns as `null` (for example
+  `timeInterval.end` and `duration` of a running entry, `projectId`, `taskId`, `tagIds` and `description` of
+  time entries, and nullable rate objects); the full list is in the SDK changelog. The add-on SDK's own
+  declarations are unchanged. Add-on code that reads these fields from the typed client should test for
+  `null` as well as `undefined`; the examples, reference apps and benchmark solutions pass unchanged.
+
 - `ClockifyAddonClient` delays, deadlines, attempts and read statuses, the job defaults, the webhook
   reconcile passes and lease, the incoming body limit, the `Retry-After` parsing, the clockify115
   failure messages and the reference examples' page sizes, page ceilings and row limits are read from
