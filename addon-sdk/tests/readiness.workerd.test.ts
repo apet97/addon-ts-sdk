@@ -12,13 +12,12 @@ it(
     expect(worker.report.checks.filter((c) => c.status !== "pass").map((c) => c.id)).toEqual([
       "deployment",
       "listing",
-      "lifecycle.cleanup",
     ]);
     expect(worker.found("deployment")?.message).toBe(
       "Before deployment, replace the D1 database ID in wrangler.toml.",
     );
-    // The spec has no add-on tables, as on Node.
-    expect(worker.found("lifecycle.cleanup")?.status).toBe("skip");
+    // The scheduled job stores rows of the workspace in D1, and removal deletes them, as on Node.
+    expect(worker.found("lifecycle.cleanup")?.status).toBe("pass");
     expect(worker.found("jobs.schedules")?.status).toBe("pass");
   },
   readinessTimeoutMs,
