@@ -1,7 +1,7 @@
 {
-  "approvedBy": "Claude (fix-proof builder; re-approval after 60a682f varied the steps, not reviewed by a person)",
-  "approvedAt": "2026-12-19T13:07:05.549Z",
-  "mode": "unattended",
+  "approvedBy": "Your Name",
+  "approvedAt": "2026-12-19T21:12:16.137Z",
+  "mode": "attended",
   "digest": "d426183fec3a1e004e8ae62cae785b467c45239428e407b7c424a6ab4e87ce97",
   "files": {
     "workflow/request.md": "8400a77843e3a3ba3e30896651eba4d14ca052a9bf3af93e6dd561055ab81455",

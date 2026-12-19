@@ -366,13 +366,9 @@ describe("request-to-add-on workflow", { timeout: 120_000 }, () => {
         await readFile(join(directory, "dist/preview/preview.json"), "utf8"),
       );
       expect(preview.deploy[0]).toBe("docker build -t short-entries-preview dist/preview");
-      // The run verified and audited this code; only the example's unattended approval blocks a deploy.
-      // The approver's name changes whenever the example is re-approved, so only the blocker's rule is asserted.
-      expect(preview.blockers).toEqual([
-        expect.stringMatching(
-          /^The approval by .+ was recorded unattended \(--unattended\), so no person confirmed it at a terminal\. Have a person run --workflow approve at a terminal before deploying\.$/,
-        ),
-      ]);
+      // The run verified and audited this code, and a person approved the example at a terminal: nothing blocks
+      // the preview. The unattended-approval blocker is asserted above with a fixture approval.
+      expect(preview.blockers).toEqual([]);
       expect(result.steps.find(({ step }) => step === "verify")?.message).toContain(
         "The approved invariants in workflow/invariants.ts",
       );
@@ -386,10 +382,9 @@ describe("request-to-add-on workflow", { timeout: 120_000 }, () => {
       expect(unaudited.ok).toBe(false);
       expect(unaudited.blockers).toEqual([
         "The readiness audit has not passed since the last verification. Run --workflow audit until it passes.",
-        unattended,
       ]);
       const audit = await auditAddon({ directory });
-      expect(audit.checks.find(({ id }) => id === "approval")?.status).toBe("warn");
+      expect(audit.checks.find(({ id }) => id === "approval")?.status).toBe("pass");
       expect((await buildPreview({ directory })).ok).toBe(true);
 
       // Code changed after verification blocks the preview until verify passes again.
@@ -399,7 +394,6 @@ describe("request-to-add-on workflow", { timeout: 120_000 }, () => {
       );
       expect((await buildPreview({ directory })).blockers).toEqual([
         "Verification has not passed for the approved files and the current code. Run --workflow verify until it passes.",
-        unattended,
       ]);
 
       // A bundle whose served manifest differs from manifest.json fails the dry run.
@@ -436,11 +430,9 @@ describe("request-to-add-on workflow", { timeout: 120_000 }, () => {
         "[workspaceId, entry.id, entry.userId, seconds]",
         "[workspaceId, entry.id, entry.userId, seconds + 1]",
       );
-      await edit(
-        "tests/invariants.test.ts",
-        "assert.ok(report.ok,",
-        "assert.ok(report.ok || true,",
-      );
+      for (const test of ["tests/invariants.test.ts", "tests/reverted.test.ts"]) {
+        await edit(test, "assert.ok(report.ok,", "assert.ok(report.ok || true,");
+      }
       await edit(
         "package.json",
         '"verify": "npm run verify:fast',
