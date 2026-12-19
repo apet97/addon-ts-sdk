@@ -61,38 +61,46 @@ claude -p {prompt} --model claude-sonnet-5-5 --effort medium --permission-mode b
 
 ### The default sample
 
-A run with no `--tasks` covers five tasks: `t01-long-entry-flag` (webhook write and a setting),
-`t10-hours-by-project` (paged reads), `t11-billable-amount` (money in a non-USD workspace currency),
-`t17-week-total` (time zones and week start) and `t23-overtime-job` (a background job). It spreads
-one task over each kind of work at a fifth of the cost of the full set, as the orchestrator decided
-on 2026-12-19 together with Sonnet 5.5 as the default model. Every task in the sample has a
-reference solution that the dry run grades. Use `--tasks all` for all 30. With 5 tasks, one task
-moves a condition's pass rate by 20 points, so read the sample as a smoke run, not a measurement.
+A run without `--tasks` covers one task for each kind of work, at a fifth of the cost of all 30:
+
+| Task | Kind of work |
+| --- | --- |
+| `t01-long-entry-flag` | A webhook write and a setting |
+| `t10-hours-by-project` | Paged reads |
+| `t11-billable-amount` | Money in a non-USD workspace currency |
+| `t17-week-total` | Time zones and week start |
+| `t23-overtime-job` | A background job |
+
+The dry run grades a reference solution for each task in the sample. Use `--tasks all` for all 30.
+With 5 tasks, one task moves the pass rate of a condition by 20 points. Read the sample as a smoke
+run, not a measurement.
 
 ## What each run does
 
-1. Builds each condition's `node_modules` once per run by copying the dependency closure of its
-   packages out of this repository's install (copies, not links, so nothing resolves back here).
-2. Creates a scratch folder for each task, condition and repeat under the system temporary
-   directory, outside this repository: the condition's template, its `node_modules` (an APFS clone
-   on macOS), `TASK.md` (the request followed by `CONTRACT.md`), and the skill (platform) or the
-   API docs (raw, raw-twin). Runs go in repeat-major order (every task and condition once, then
-   again), so an interrupted run holds whole rounds.
-3. Runs the agent there under the run's own sandbox profile (below) with the time and turn caps,
-   `npm_config_offline=true`, and `TMPDIR`, `CLAUDE_CODE_TMPDIR` and the npm cache pointed at the
-   run's own temp folder.
-4. Copies `grader/` and the task's hidden test into the run's grading folder, a sibling of the
-   scratch folders under the work root that no agent can read, and only then runs it with
-   `node --test`. The grader starts the add-on with `npm start` under the same run profile, offline,
-   reads its manifest, connects it to a fresh twin, installs it and exercises it.
-5. Records per hidden test whether it passed and, if not, its defect category; the agent's cost,
-   tokens and turns from its JSON output; and its duration. Each run's record is saved as
-   `runs/<task>__<condition>__r<k>/result.json` next to the agent's output, which `--resume` reads.
+1. Builds the `node_modules` of each condition once per run. It copies the dependency closure of
+   the condition's packages from the install of this repository. Copies, not links, so nothing
+   resolves back here.
+2. Creates a scratch folder for each task, condition and repeat in the system temporary directory,
+   outside this repository. The folder holds the condition template, its `node_modules` (an APFS
+   clone on macOS), `TASK.md` (the request, then `CONTRACT.md`), and the skill (platform) or the
+   API docs (raw, raw-twin). Runs go in repeat-major order: every task and condition once, then
+   again. So an interrupted run holds whole rounds.
+3. Runs the agent in that folder under the sandbox profile of the run (below), with the time and
+   turn caps and `npm_config_offline=true`. `TMPDIR`, `CLAUDE_CODE_TMPDIR` and the npm cache point
+   at the temp folder of the run.
+4. Copies `grader/` and the hidden test of the task into the grading folder of the run. That folder
+   is a sibling of the scratch folders in the work root, and no agent can read it. Then it runs the
+   test with `node --test`. The grader starts the add-on with `npm start` under the same profile,
+   offline. It reads the manifest, connects the add-on to a fresh twin, installs it and tests it.
+5. Records, for each hidden test, whether it passed and, if not, its defect category. It also
+   records the cost, tokens and turns from the agent's JSON output, and the duration. The record
+   of each run is `runs/<task>__<condition>__r<k>/result.json`, next to the agent output.
+   `--resume` reads it.
 6. Writes `results.json` and `results.md` (below).
 
 ## Results and statistics
 
-The task is the unit of analysis: repeats of one task are not independent, so every interval and
+The task is the unit of analysis. Repeats of one task are not independent, so every interval and
 test resamples or permutes tasks, not runs.
 
 - **Baselines per condition**: passing runs over scored runs and that pass rate with a Wilson 95%
@@ -120,17 +128,22 @@ test resamples or permutes tasks, not runs.
 - **Runs**: one row per run, with its repeat number.
 
 A run passes only when the grader finishes in time, reports as many tests as the hidden file
-declares (its top-level `test(` calls) and every one of them passes. A grading timeout or a missing
-test makes the run `failed`, with a `(grading)` test in its record that says why. Statuses:
-`passed`, `failed`, `timeout`, `outage` (the agent stopped on a service error such as overload or a
-usage limit; excluded from pass rates and pairs) and `harness-error` (the test's own setup was
-refused by the twin; a benchmark defect, also excluded).
+declares (its top-level `test(` calls), and every test passes. A grading timeout or a missing test
+makes the run `failed`. Its record then has a `(grading)` test that gives the reason.
 
-An outage is decided only from what the CLI itself reports: `api_error_status` 429 or 5xx in its
-JSON, a `terminal_reason` or `subtype` that names an API, rate-limit, usage-limit or network error,
-or a stderr line that starts with the CLI's `API Error` / `Error:` prefix and names one. The
-agent's own answer (`result`) is never read for this: tasks are about 429s and 501s, and an agent
-that explains its retry logic must not turn a failed run into an excluded one.
+| Status | Meaning |
+| --- | --- |
+| `passed` | Every hidden test passed. |
+| `failed` | A hidden test failed, or grading timed out or lost a test. |
+| `timeout` | The agent run hit its time cap. |
+| `outage` | The agent stopped on a service error, such as overload or a usage limit. Excluded from pass rates and pairs. |
+| `harness-error` | The twin refused the setup of the test itself. A benchmark defect, also excluded. |
+
+Only what the CLI reports decides an outage: `api_error_status` 429 or 5xx in its JSON, a
+`terminal_reason` or `subtype` that names an API, rate-limit, usage-limit or network error, or a
+stderr line that starts with the CLI prefix `API Error` or `Error:` and names one. The runner never
+reads the agent's answer (`result`) for this. The tasks are about 429s and 501s, and an agent that
+explains its retry logic must not turn a failed run into an excluded one.
 
 Defect categories: `setup` (did not start or serve a manifest; every test of the task counts),
 `manifest`, `lifecycle`, `auth`, `read`, `write`, `webhook`, `job`, `money`, `time`, `resilience`
@@ -182,17 +195,21 @@ and `other`.
 
 ## The dry run
 
-`--dry-run` runs no agent. For each task it checks the files, grades the stub add-on (the hidden
-tests must run against the twin without a harness error, and must fail), grades every reference
-solution (it must pass, under the run sandbox) and the wrong one (it must fail). Reference
-solutions exist for t01, t10, t20 and t26–t30 (platform) and t11, t12, t17, t19, t23 and t26–t30
-(raw), so both conditions are shown to be passable, including t12 and t19, which depend most on
-twin gaps (the ranged entry list for a user outside UTC, and a 404 for an unknown project). It also
-runs the isolation probe above, and builds the raw-twin toolkit and checks that its twin helper starts the stub add-on, installs it and
-opens its page. It writes `dry-run.md` and `dry-run.json` and exits non-zero when a check fails.
+`--dry-run` runs no agent. For each task, it:
 
-To prove the runner end to end without model calls, run the fake agent, which copies a reference
-solution into the scratch folder (raw-twin uses the raw solution):
+- checks the files;
+- grades the stub add-on: the hidden tests must run against the twin without a harness error, and must fail;
+- grades every reference solution, which must pass under the run sandbox, and the wrong one, which must fail.
+
+Reference solutions exist for t01, t10, t20 and t26–t30 (platform) and for t11, t12, t17, t19, t23
+and t26–t30 (raw). So the dry run shows that both conditions can pass. This includes t12 and t19,
+which depend most on twin gaps: the ranged entry list for a user outside UTC, and a 404 for an
+unknown project. The dry run also runs the isolation probe above. It builds the raw-twin toolkit
+and checks that its twin helper starts the stub add-on, installs it and opens its page. It writes
+`dry-run.md` and `dry-run.json`. It exits non-zero when a check fails.
+
+To test the runner end to end without model calls, run the fake agent. It copies a reference
+solution into the scratch folder. Raw-twin uses the raw solution:
 
 ```sh
 node benchmark/run.mjs --sandbox off --tasks t01,t10,t11 --agent "node $PWD/benchmark/lib/fake-agent.mjs"

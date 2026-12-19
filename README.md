@@ -2,8 +2,8 @@
 
 # Clockify Add-on SDK for TypeScript
 
-A server-side SDK and executable Node/Worker scaffold for Clockify manifests, lifecycle events,
-components, webhooks, and Marketplace-specific API calls.
+A server-side SDK and a Node or Worker scaffold for Clockify manifests, lifecycle events,
+components, webhooks and Marketplace API calls.
 
 <p>
   <a href="https://www.npmjs.com/package/@apet97/clockify-addon-sdk"><img alt="SDK npm version" src="https://img.shields.io/npm/v/%40apet97%2Fclockify-addon-sdk?label=SDK"></a>
@@ -20,8 +20,8 @@ components, webhooks, and Marketplace-specific API calls.
 
 ## Build your first add-on
 
-1. `npm create clockify-addon@latest my-addon -- --key team-time`, with the key of your add-on in the Developer Portal in place of `team-time`.
-2. Supply the public and iframe parent origins through the environment or a local `.env` file.
+1. Run `npm create clockify-addon@latest my-addon -- --key team-time`. Replace `team-time` with the key of your add-on in the Developer Portal.
+2. Set the public origin and the iframe parent origin in the environment or in a local `.env` file.
 3. Run the generated project and open `GET /manifest`.
 4. Add the manifest URL in the Clockify developer workspace.
 
@@ -35,9 +35,7 @@ components, webhooks, and Marketplace-specific API calls.
 
 ## What the SDK owns
 
-This repository handles the **inbound add-on boundary**: manifests, signed component and lifecycle
-requests, webhooks, settings, iframe integration, and runtime wiring. It is not a general-purpose
-Clockify REST API client.
+The SDK owns the inbound add-on boundary: manifests, signed component and lifecycle requests, webhooks, settings, iframe integration and runtime wiring. It is not a general Clockify REST client.
 
 ```text
 Clockify request
@@ -45,34 +43,33 @@ Clockify request
   -> your add-on application persists credentials and runs business logic
 ```
 
-| Capability             | SDK support                                                                                 |
-| ---------------------- | ------------------------------------------------------------------------------------------- |
-| Typed manifests        | Six schemas from 1.2 through 1.6, including 1.5.1, with builders and runtime validation     |
-| Verified requests      | RS256 component, lifecycle, and stored-token webhook verification with context checks       |
-| Runtime adapters       | Node.js `http`, optional Express integration, and the standard Fetch API                    |
-| Add-on services        | Claim-driven token exchange, settings, and encoded path/query requests with bounded retries |
-| Installation workflows | Store contracts, encryption wrappers, lifecycle guards, and webhook idempotency leases      |
-| Browser integration    | Hardened HTML/JSON responses and an exact-origin iframe bridge                              |
+| Capability | SDK support |
+| --- | --- |
+| Typed manifests | Six schemas from 1.2 through 1.6, 1.5.1 included, with builders and runtime validation |
+| Verified requests | RS256 component, lifecycle and stored-token webhook verification with context checks |
+| Runtime adapters | Node.js `http`, optional Express, the standard Fetch API |
+| Add-on services | Claim-driven token exchange, settings, encoded path and query requests with bounded retries |
+| Installation workflows | Store contracts, encryption wrappers, lifecycle guards, webhook idempotency leases |
+| Browser integration | Hardened HTML and JSON responses, an exact-origin iframe bridge |
 
-Entity-specific Clockify REST APIs remain outside this package. See
-[Product Surface](docs/maintainers/product-surface.md) for the exact boundary.
+Entity-specific Clockify REST APIs are not in this package. [Product surface](docs/maintainers/product-surface.md) gives the exact boundary.
 
 ## Packages and runtimes
 
-| Package                                                                                  | Purpose                                                                                          | Distribution                  |
-| ---------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ | ----------------------------- |
-| [`@apet97/clockify-addon-sdk`](https://www.npmjs.com/package/@apet97/clockify-addon-sdk) | Manifests, routing, verification, adapters, storage contracts, client helpers, and UI primitives | ESM + CommonJS, Node 22.13.0+ |
-| [`create-clockify-addon`](https://www.npmjs.com/package/create-clockify-addon)           | CLI and typed programmatic scaffolding for Node or Worker projects                               | ESM, Node 22.13.0+            |
+| Package | Purpose | Distribution |
+| --- | --- | --- |
+| [`@apet97/clockify-addon-sdk`](https://www.npmjs.com/package/@apet97/clockify-addon-sdk) | Manifests, routing, verification, adapters, storage contracts, client helpers, UI primitives | ESM + CommonJS, Node 22.13.0+ |
+| [`create-clockify-addon`](https://www.npmjs.com/package/create-clockify-addon) | CLI and typed programmatic scaffolding for Node or Worker projects | ESM, Node 22.13.0+ |
 
-The SDK root stays runtime-neutral. Host integrations are explicit:
+The SDK root is runtime-neutral. Import the host integration explicitly:
 
-| Runtime         | Import                                        |
-| --------------- | --------------------------------------------- |
-| Node.js HTTP    | `@apet97/clockify-addon-sdk/adapters/node`    |
-| Express         | `@apet97/clockify-addon-sdk/adapters/express` |
-| Fetch / Workers | `@apet97/clockify-addon-sdk/adapters/fetch`   |
+| Runtime | Import |
+| --- | --- |
+| Node.js HTTP | `@apet97/clockify-addon-sdk/adapters/node` |
+| Express | `@apet97/clockify-addon-sdk/adapters/express` |
+| Fetch / Workers | `@apet97/clockify-addon-sdk/adapters/fetch` |
 
-For an existing project, install the SDK directly:
+To add the SDK to an existing project:
 
 ```bash quick-start=install
 npm install @apet97/clockify-addon-sdk
@@ -91,70 +88,50 @@ npm install @apet97/clockify-addon-sdk
 
 ## Examples
 
-[`examples/required-fields-audit`](examples/required-fields-audit/addon.spec.json) and its PostgreSQL twin
-[`examples/required-fields-audit-pg`](examples/required-fields-audit-pg/addon.spec.json) are complete add-ons that
-`create-clockify-addon` built from `addon.spec.json`: a sidebar component, a settings page, webhooks,
-a backfill job and an SVG icon. [`examples/e2e`](examples/e2e/src/harness.ts) runs both against the Clockify
-emulator. [`examples/retainer-pace`](examples/retainer-pace/README.md) keeps the hours of each client or
-project retainer from time-entry webhooks, shows the pace in a sidebar and a Projects tab, and corrects the totals
-from the detailed report every hour. [`examples/client-approval`](examples/client-approval/README.md) gives a person
-at a client a one-time link to approve or reject a submitted timesheet, and keeps the decision and an audit trail
-for the managers. [`examples/approval-payroll`](examples/approval-payroll/README.md) takes each week through approval by a
-manager and confirmation by a different payroll officer, reopens or flags it when approved time changes, and exports
-it once to a payroll system, also across lost answers and restarts. [`examples/budget-alerts`](examples/budget-alerts/README.md) reads the time and money
-estimates of projects, raises one alert each time use crosses a threshold in a budget period, posts it once, signed,
-to a configured webhook URL, and lists it in a sidebar where admins acknowledge it.
-[`examples/workspace-doctor`](examples/workspace-doctor/README.md) explains wrong amounts, missing entries, rounding
-and time-zone surprises from the records it reads, and never writes.
-[`examples/data-feeds`](examples/data-feeds/README.md) lets an admin define a data set and pull it as JSON or CSV from
-a revocable URL that serves only while that admin keeps access, with money per currency and unknown values kept
-unknown. `npm run verify:examples` checks
-them against their specs and runs their tests;
-`npm run bench` measures the SDK hot paths.
+`create-clockify-addon` built each example from its `addon.spec.json`. `npm run verify:examples` checks each example against its spec and runs its tests. `npm run bench` measures the SDK hot paths.
+
+| Example | What it does |
+| --- | --- |
+| [`required-fields-audit`](examples/required-fields-audit/addon.spec.json), [`required-fields-audit-pg`](examples/required-fields-audit-pg/addon.spec.json) | A sidebar component, a settings page, webhooks, a backfill job and an SVG icon. The second uses PostgreSQL. [`examples/e2e`](examples/e2e/src/harness.ts) runs both against the Clockify emulator. |
+| [`retainer-pace`](examples/retainer-pace/README.md) | Keeps the hours of each client or project retainer from time-entry webhooks. Shows the pace in a sidebar and a Projects tab. Corrects the totals from the detailed report every hour. |
+| [`client-approval`](examples/client-approval/README.md) | Gives a client contact a one-time link to approve or reject a submitted timesheet. Keeps the decision and an audit trail for the managers. |
+| [`approval-payroll`](examples/approval-payroll/README.md) | Sends each week through manager approval and confirmation by a different payroll officer. Reopens or flags the week when approved time changes. Exports it once to a payroll system, also across lost answers and restarts. |
+| [`budget-alerts`](examples/budget-alerts/README.md) | Reads project time and money estimates. Raises one alert each time use crosses a threshold in a budget period. Posts it once, signed, to a configured webhook URL. Lists it in a sidebar where admins acknowledge it. |
+| [`workspace-doctor`](examples/workspace-doctor/README.md) | Explains wrong amounts, missing entries, rounding and time-zone surprises from the records it reads. It never writes. |
+| [`data-feeds`](examples/data-feeds/README.md) | An admin defines a data set and pulls it as JSON or CSV from a revocable URL. The URL serves only while that admin keeps access. Money stays per currency, and unknown values stay unknown. |
 
 ## Verification and trust
 
-From the repository root, run `npm run proofs` to list the checks and their purpose.
-Run `npm run proofs:check` to confirm that the listed commands exist. Run each named
-command to check the corresponding behaviour.
+`npm run proofs` lists the checks and their purpose. `npm run proofs:check` confirms that the listed commands exist.
 
-The repository verifies what users install, not only workspace source:
+The checks test what users install, not only the workspace source:
 
-- Package linting checks both packed artifacts with publint and Are The Types Wrong.
-- Installed ESM, CommonJS, and TypeScript consumers import the packed SDK.
-- All four Node/Worker and minimal/all-feature projects are generated and executed from tarballs.
-- Generated manifests are validated, and failure paths are exercised.
+- publint and Are The Types Wrong check both packed artifacts.
+- Installed ESM, CommonJS and TypeScript consumers import the packed SDK.
+- All four Node or Worker, minimal or all-feature projects are generated from tarballs and run.
+- Generated manifests are validated, and failure paths are tested.
 - Vendored schemas and public API declarations are checked for drift.
-- Bounded [formal checks](docs/maintainers/quality-gates.md#independent-checks) exercise storage,
-  leases, client retries, webhook authentication, registration, the bridge, jobs, and definitions.
-  Pinned TLC checks both webhook and job models.
+- Bounded [formal checks](docs/maintainers/quality-gates.md#independent-checks) test storage, leases, client retries, webhook authentication, registration, the bridge, jobs and definitions. Pinned TLC checks the webhook and job models.
 
-Prepare the [integration dependencies and test database](docs/maintainers/quality-gates.md)
-for the canonical gate.
+Prepare the [integration dependencies and test database](docs/maintainers/quality-gates.md). Then run the canonical gate:
 
 ```bash
 npm ci
 npm run ci:verify
 ```
 
-For a future version, maintainers run `npm run release:verify` before publication and
-`npm run verify:registry` afterward.
-
-See [Quality Gates](docs/maintainers/quality-gates.md),
-[Release Evidence](docs/maintainers/release-readiness.md), and
-[Marketplace Coverage](docs/maintainers/marketplace-coverage.md) for the proof boundaries.
+For a new version, maintainers run `npm run release:verify` before publication and `npm run verify:registry` after it. [Quality gates](docs/maintainers/quality-gates.md), [Release evidence](docs/maintainers/release-readiness.md) and [Marketplace coverage](docs/maintainers/marketplace-coverage.md) give the proof boundaries.
 
 ## Contributing
 
-Source development requires Node 22.13.0 or newer. Start with:
+Source development needs Node 22.13.0 or newer. Start with:
 
 ```bash
 npm ci
 npm run verify:fast
 ```
 
-Read [CONTRIBUTING.md](CONTRIBUTING.md) before changing generated models or public API, and use
-[SECURITY.md](SECURITY.md) for private vulnerability reporting.
+Read [CONTRIBUTING.md](CONTRIBUTING.md) before you change generated models or the public API. Report vulnerabilities privately as [SECURITY.md](SECURITY.md) describes.
 
 ## License and project status
 

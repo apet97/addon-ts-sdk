@@ -1,6 +1,6 @@
 # Take a request to a verified add-on
 
-Use this workflow when someone describes an add-on in plain language. It turns the request into a spec, invariants and a plan of API effects that a person approves, then generates, completes, verifies, audits and packages the add-on. Each step is one command. `create-clockify-addon <dir> --workflow run` runs the steps in order, stops at the first one that is not done and prints the next command. Add `--json` to any step for a report a tool can read. Nothing in the workflow contacts Clockify or deploys.
+Use this workflow when someone describes an add-on in plain language. It turns the request into a spec, invariants and a plan of API effects for a person to approve. Then it generates, completes, verifies, audits and packages the add-on. Each step is one command. `create-clockify-addon <dir> --workflow run` runs the steps in order, stops at the first step that is not done and prints the next command. Add `--json` to any step for a machine-readable report. No step contacts Clockify or deploys.
 
 | Step     | Command                                                                                                    | Done when                                                                                                                                                                                                                                                                                                                                                                |
 | -------- | ---------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
@@ -15,13 +15,46 @@ Use this workflow when someone describes an add-on in plain language. It turns t
 
 ## 1. Write the spec
 
-Read `spec.md`. Map each sentence of the request to the spec: who sees the result (a component and its `accessLevel`), which Clockify changes feed it (webhook `events`; `mode: "once"` when the payload is enough, `reconcile` when the handler reads the current state), what it stores (`migrations`; give each table a `workspace_id` column so uninstall removes the rows), what an admin sets (`settings`), and what runs in the background (`jobs`). Put in each handler's `uses` exactly the Clockify operations it will call, by their names in `@apet97/clockify115-sdk/operations`. Set `description`, and set `key` to the Developer Portal key when it is known. Prefer the smallest add-on that meets the request: every operation in `uses` becomes a scope.
+Read `spec.md`. Map each sentence of the request to the spec:
+
+| Question                        | Spec field                                                                                                             |
+| ------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| Who sees the result?            | A component and its `accessLevel`                                                                                      |
+| Which Clockify changes feed it? | Webhook `events`. Use `mode: "once"` when the payload is enough, `reconcile` when the handler reads the current state. |
+| What does it store?             | `migrations`. Give each table a `workspace_id` column, so that uninstall removes the rows.                             |
+| What does an admin set?         | `settings`                                                                                                             |
+| What runs in the background?    | `jobs`                                                                                                                 |
+
+In the `uses` list of each handler, put exactly the Clockify operations that it calls, by their names in `@apet97/clockify115-sdk/operations`. Set `description`. Set `key` to the Developer Portal key when you know it. Every operation in `uses` becomes a scope, so build the smallest add-on that meets the request.
 
 ## 2. Write the invariants
 
-`workflow/invariants.ts` exports `invariants = defineInvariants({ invariants, steps, faults, settled, upgrade })` from `@apet97/clockify-addon-sdk/testing`. Write one invariant for each promise the request makes, as a check over the twin's records (`world.clock.state`, for example `entries` and `users`) and the add-on's tables (`world.db`). A check returns a message when the rule is broken. Do not read the add-on's own code or stored settings to decide what is right; keep what the steps did in a `WeakMap` keyed by `world.clock`. Steps act as users and Clockify do: `world.userFetch(userId)` calls the twin as a person and the twin delivers the matching webhooks, `world.clock.sendLifecycle("SETTINGS_UPDATED", { settings })` changes a setting, `world.runSchedules()` runs due jobs and `world.action(path)` presses a page button. Faults are injected between steps: `clockify-429`, `proxy-429`, `repeat-page`, `skip-page`, `webhook-repeat` and the others in `offline-test.md`. A twin fault hits only the add-on's own requests, never a step's `world.userFetch` or `world.clock.fetch` calls, so a step may treat any error as a broken test; set `caller: "user"` or `"any"` on a fault to aim it at people too. The generated `tests/invariants.test.ts` passes the token codec, so the file needs no setup. `offline-test.md` describes the world.
+`workflow/invariants.ts` exports `invariants = defineInvariants({ invariants, steps, faults, settled, upgrade })` from `@apet97/clockify-addon-sdk/testing`. Write one invariant for each promise in the request. An invariant checks the twin records (`world.clock.state`, for example `entries` and `users`) and the add-on tables (`world.db`). It returns a message when the rule is broken. Do not read the add-on code or its stored settings to decide what is correct. Keep what the steps did in a `WeakMap` keyed by `world.clock`.
 
-The twin starts with a small seeded workspace. To give it the records a rule needs, such as projects with budgets or entries with rates, add `emulator: { seed: { projects, entries, clients }, now }` to `defineInvariants`; seeded IDs must not repeat the default ones. `checkInvariants` runs the twin with `decisions: "model"` by default: a request that no recording covers, such as adding a tag to an untagged entry, is answered from the behaviour model's observed outcomes for the role and plan (a "synthetic" reply) instead of a local 501. Set `emulator: { decisions: "recorded" }` to allow only recorded answers. Reports are answered from recordings, so seed them the way they were recorded: one default USD currency, entries with a `userId`, whole-second starts that differ, integer USD `hourlyRate` and `costRate` (0 when not billable), and no entry that crosses the report range. One virtual second passes before each step, so the twin's per-second rate limit applies to each step. A page, view or action resends a read answered 429 at most twice and never a write, so a page under repeated `clockify-429` faults, or one whose write meets one, answers an error unless it handles it.
+Steps act as users and Clockify do:
+
+| Call                                                          | Does                                                                 |
+| ------------------------------------------------------------- | -------------------------------------------------------------------- |
+| `world.userFetch(userId)`                                     | Calls the twin as a person. The twin delivers the matching webhooks. |
+| `world.clock.sendLifecycle("SETTINGS_UPDATED", { settings })` | Changes a setting.                                                   |
+| `world.runSchedules()`                                        | Runs due jobs.                                                       |
+| `world.action(path)`                                          | Presses a page button.                                               |
+
+The harness injects faults between steps: `clockify-429`, `proxy-429`, `repeat-page`, `skip-page`, `webhook-repeat` and the others in `offline-test.md`. A twin fault hits only the add-on's own requests, never the `world.userFetch` or `world.clock.fetch` calls of a step. So a step can treat any error as a broken test. To aim a fault at people too, set `caller: "user"` or `"any"` on it. The generated `tests/invariants.test.ts` passes the token codec, so the file needs no setup. `offline-test.md` describes the world.
+
+The twin starts with a small seeded workspace. To add the records that a rule needs, such as projects with budgets or entries with rates, add `emulator: { seed: { projects, entries, clients }, now }` to `defineInvariants`. Seeded IDs must not repeat the default IDs.
+
+`checkInvariants` runs the twin with `decisions: "model"` by default. A request that no recording covers, such as adding a tag to an untagged entry, gets a "synthetic" reply from the observed outcomes in the behaviour model for the role and plan, not a local 501. To allow only recorded answers, set `emulator: { decisions: "recorded" }`.
+
+Reports come from recordings. Seed them as they were recorded:
+
+- one default USD currency
+- entries with a `userId`
+- whole-second starts that differ
+- integer USD `hourlyRate` and `costRate`, 0 when not billable
+- no entry that crosses the report range
+
+One virtual second passes before each step, so the per-second rate limit of the twin applies to each step. A page, view or action sends a read answered 429 again at most twice, and never sends a write again. So a page under repeated `clockify-429` faults, or a page whose write gets one, answers an error unless it handles it.
 
 The approved invariants of the short-entries example in the SDK repository:
 
@@ -234,19 +267,34 @@ export const invariants = defineInvariants({
 
 ## 3. Propose, then stop for approval
 
-Run `--workflow propose`. It formats the invariants, checks the spec, and writes `workflow/PROPOSAL.md`. The plan of API effects lists each operation with its request, its effect (read, create, update, delete or action) and its retry safety from the behaviour model, each with its evidence label, and the scope it needs. The risks list each write that a retry could apply twice and each operation without evidence of add-on access. Fix what the risks show, then propose again.
+Run `--workflow propose`. It formats the invariants, checks the spec and writes `workflow/PROPOSAL.md`. The plan of API effects lists each operation with its request, its effect (read, create, update, delete or action), its retry safety from the behaviour model with the evidence label, and the scope it needs. The risks list each write that a retry could apply twice, and each operation without evidence of add-on access. Fix what the risks show, then propose again.
 
-Then stop. Show the person `workflow/PROPOSAL.md` and ask them to run `create-clockify-addon <dir> --workflow approve --by "<their name>"` in their own terminal. It shows the proposal digest and asks them to type a one-time code, and it refuses without an interactive terminal or when an agent or CI variable (`CLAUDECODE`, `CODEX_SANDBOX`, `OPENCODE`, `AI_AGENT`, `CI` and similar) is set; an agent never approves its own proposal. `--unattended` records an approval without a person and marks it `mode: "unattended"`: use it only when the person explicitly tells you to record their approval for them, and say so in your report. The audit warns about an unattended approval and the preview lists it as a blocker. The terminal check stops an agent that follows these steps from recording a person's approval; it is not a security boundary against a process that fakes a terminal or writes `approval.json` itself, so a team that needs proof keeps `approval.json` under review in version control. The approval covers exactly the reviewed files. If the request, the spec or the invariants change afterwards, `generate`, `verify`, `audit` and `preview` refuse with `E_WORKFLOW_UNAPPROVED` until the person approves the new proposal.
+Then stop. Show `workflow/PROPOSAL.md` to the person. Ask them to run `create-clockify-addon <dir> --workflow approve --by "<their name>"` in their own terminal. The command shows the proposal digest and asks for a one-time code. It refuses without an interactive terminal. It also refuses when an agent or CI variable is set, such as `CLAUDECODE`, `CODEX_SANDBOX`, `OPENCODE`, `AI_AGENT` or `CI`. An agent never approves its own proposal.
+
+`--unattended` records an approval without a person and marks it `mode: "unattended"`. Use it only when the person explicitly tells you to record their approval for them. Say so in your report. The audit warns about an unattended approval, and the preview lists it as a blocker.
+
+The terminal check stops an agent that follows these steps from recording a person's approval. It is not a security boundary against a process that fakes a terminal or writes `approval.json` itself. A team that needs proof keeps `approval.json` under review in version control.
+
+The approval covers exactly the reviewed files. If the request, the spec or the invariants change after it, `generate`, `verify`, `audit` and `preview` refuse with `E_WORKFLOW_UNAPPROVED` until the person approves the new proposal.
 
 ## 4. Generate and complete
 
-`--workflow generate` runs the generator, which owns `src/generated/`, `manifest.json` and the skill copies, and adds `tests/invariants.test.ts`. It refuses a directory that holds anything but `workflow/`, the spec and `node_modules`, so write `src/lib/` after it. Run `npm install` once, unless `node_modules` is a link to an SDK checkout. It prints the handlers that still hold the generated stub. Write them with the recipes (`webhook-handler.md`, `scheduled-job.md`, `setting.md`, `link-page.md`, `ui-block.md`, `background-job.md`, and `local-time.md` for days, weeks and months in the user's time zone), shared code in `src/lib/`. Make each write safe to repeat.
+`--workflow generate` runs the generator and adds `tests/invariants.test.ts`. The generator owns `src/generated/`, `manifest.json` and the skill copies. It refuses a directory that holds anything other than `workflow/`, the spec and `node_modules`, so write `src/lib/` after it. Run `npm install` once, unless `node_modules` is a link to an SDK checkout. The step prints the handlers that still hold the generated stub. Write them with the recipes: `webhook-handler.md`, `scheduled-job.md`, `setting.md`, `link-page.md`, `ui-block.md`, `background-job.md`, and `local-time.md` for days, weeks and months in the user's time zone. Put shared code in `src/lib/`. Make each write safe to repeat.
 
 ## 5. Verify, audit and package
 
-`--workflow verify` checks that `package.json` still holds the generated verify scripts, runs `npm run verify`, then runs the approved `workflow/invariants.ts` itself from a runner it writes from the generator's template (so an edited `tests/invariants.test.ts` cannot hide a broken rule; the file's hash must still match the approval), then the local host with `--offline`. Inside an outer sandbox where `sandbox-exec` cannot nest (`sandbox_apply: Operation not permitted`), add `--no-offline`. When an invariant fails, the report shows the steps, faults and seed that broke it: fix the code. If the invariant itself is wrong, change it and get a new approval; never weaken an approved invariant to make a run pass. `--workflow audit` runs the readiness audit; fix each `fail` line (see `readiness.md`). A passing audit after a passing verify is recorded in `workflow/verified.json`.
+`--workflow verify` does these steps in order:
 
-`--workflow preview --dry-run` builds `dist/preview`: a self-contained Node bundle with a Dockerfile, or a Worker bundle with its `wrangler.toml`, and `preview.json` with the approval digest, the bundle hash, the deploy commands and the blockers (such as a placeholder key or D1 ID, an unattended approval, or code that `--workflow verify` and then `--workflow audit` have not passed since the approval; a passing verify records `workflow/verified.json` and a passing audit adds to it). The preview fails until verify and the audit have passed for the current code. The dry run starts a Node bundle offline with throwaway settings and compares the manifest it serves with `manifest.json`. The workflow never deploys: a person runs the deploy commands, then installs the preview from `<preview-url>/manifest` in a developer workspace.
+1. It checks that `package.json` still holds the generated verify scripts.
+2. It runs `npm run verify`.
+3. It runs the approved `workflow/invariants.ts` from a runner that it writes from the generator template. So an edited `tests/invariants.test.ts` cannot hide a broken rule. The hash of the file must still match the approval.
+4. It runs the local host with `--offline`.
+
+In an outer sandbox where `sandbox-exec` cannot nest (`sandbox_apply: Operation not permitted`), add `--no-offline`. When an invariant fails, the report shows the steps, faults and seed that broke it. Fix the code. If the invariant itself is wrong, change it and get a new approval. Never weaken an approved invariant to make a run pass.
+
+`--workflow audit` runs the readiness audit. Fix each `fail` line (see `readiness.md`). A passing verify records `workflow/verified.json`, and a passing audit after it adds to the file.
+
+`--workflow preview --dry-run` builds `dist/preview`. It holds a self-contained Node bundle with a Dockerfile, or a Worker bundle with its `wrangler.toml`. It also holds `preview.json`, with the approval digest, the bundle hash, the deploy commands and the blockers. Blockers include a placeholder key or D1 ID, an unattended approval, and code that has not passed `--workflow verify` and then `--workflow audit` since the approval. The preview fails until verify and the audit pass for the current code. The dry run starts a Node bundle offline with throwaway settings and compares the manifest that it serves with `manifest.json`. The workflow never deploys. A person runs the deploy commands, then installs the preview from `<preview-url>/manifest` in a developer workspace.
 
 | It stops at | Because                                                            | Do this                                                                                                                                                                                                                                                        |
 | ----------- | ------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
