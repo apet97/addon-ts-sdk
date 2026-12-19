@@ -15,6 +15,7 @@ Calls to Clockify go through `@apet97/clockify115-sdk`; its own index is at http
 - [background-job.md](https://raw.githubusercontent.com/apet97/addon-ts-sdk/main/create-clockify-addon/skill/references/background-job.md): Add a background job with recovery
 - [deploy.md](https://raw.githubusercontent.com/apet97/addon-ts-sdk/main/create-clockify-addon/skill/references/deploy.md): Deploy
 - [link-page.md](https://raw.githubusercontent.com/apet97/addon-ts-sdk/main/create-clockify-addon/skill/references/link-page.md): Add a link page
+- [local-time.md](https://raw.githubusercontent.com/apet97/addon-ts-sdk/main/create-clockify-addon/skill/references/local-time.md): Read time in the user's day, week or month
 - [offline-test.md](https://raw.githubusercontent.com/apet97/addon-ts-sdk/main/create-clockify-addon/skill/references/offline-test.md): Write an offline test
 - [readiness.md](https://raw.githubusercontent.com/apet97/addon-ts-sdk/main/create-clockify-addon/skill/references/readiness.md): Run the readiness check
 - [request-workflow.md](https://raw.githubusercontent.com/apet97/addon-ts-sdk/main/create-clockify-addon/skill/references/request-workflow.md): Take a request to a verified add-on
@@ -68,6 +69,9 @@ Values come from the client's behaviour model (`@apet97/clockify115-sdk/behavior
   30000 ms and repeats up to 5 times. Clockify allows 50 requests per 1 s per add-on and workspace.
 - Walk lists with `iterPages` or `iterAll` from `@apet97/clockify115-sdk/iter` and give every walk a page bound. The first
   page index is unknown per operation, so never treat a short or truncated walk as proof of absence.
+- Count days, weeks and months in the user's own time zone and week start (`users.getCurrentUser` gives `settings.timeZone`
+  and `settings.weekStart`): build the period with `localPeriod` and read entries with `entriesStartingIn` from
+  `@apet97/clockify115-sdk/dates` (recipe `local-time.md`). Never send a local period's own instants as list bounds.
 - Keep every amount with its currency and never add amounts in different currencies. Units and cross-currency totals are
   unknown in the model; convert with `@apet97/clockify115-sdk/money`.
 - List in a handler's `uses` exactly the operations it calls; the manifest scopes are derived from them and `npm run ready`

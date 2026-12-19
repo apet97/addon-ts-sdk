@@ -240,7 +240,7 @@ Then stop. Show the person `workflow/PROPOSAL.md` and ask them to approve it. Ru
 
 ## 4. Generate and complete
 
-`--workflow generate` runs the generator, which owns `src/generated/`, `manifest.json` and the skill copies, and adds `tests/invariants.test.ts`. It refuses a directory that holds anything but `workflow/`, the spec and `node_modules`, so write `src/lib/` after it. Run `npm install` once, unless `node_modules` is a link to an SDK checkout. It prints the handlers that still hold the generated stub. Write them with the recipes (`webhook-handler.md`, `scheduled-job.md`, `setting.md`, `link-page.md`, `ui-block.md`, `background-job.md`), shared code in `src/lib/`. Make each write safe to repeat.
+`--workflow generate` runs the generator, which owns `src/generated/`, `manifest.json` and the skill copies, and adds `tests/invariants.test.ts`. It refuses a directory that holds anything but `workflow/`, the spec and `node_modules`, so write `src/lib/` after it. Run `npm install` once, unless `node_modules` is a link to an SDK checkout. It prints the handlers that still hold the generated stub. Write them with the recipes (`webhook-handler.md`, `scheduled-job.md`, `setting.md`, `link-page.md`, `ui-block.md`, `background-job.md`, and `local-time.md` for days, weeks and months in the user's time zone), shared code in `src/lib/`. Make each write safe to repeat.
 
 ## 5. Verify, audit and package
 

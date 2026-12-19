@@ -103,6 +103,58 @@ const specs = {
     store: "d1",
     jobs: { digest: { every: "day" } },
   },
+  local: {
+    components: {
+      week: {
+        type: "sidebar",
+        views: {
+          total: {
+            path: "/api/week",
+            uses: ["users.getCurrentUser", "timeEntries.listForUser"],
+          },
+        },
+      },
+    },
+  },
+};
+
+// Written handlers that replace a recipe project's generated stub, so the recipe shows them and they are type-checked.
+const written = {
+  local: {
+    "src/handlers/components.week.views.total.ts": `import { json } from "@apet97/clockify-addon-sdk/define";
+import {
+  dayIn,
+  entriesStartingIn,
+  localPeriod,
+} from "@apet97/clockify115-sdk/dates";
+import type { ViewHandler } from "../generated/handlers.js";
+
+const handler: ViewHandler<"components.week.views.total"> = async (ctx) => {
+  // The viewer's own time zone and week start, as Clockify shows them their days.
+  const { settings } = await ctx.clockify.users.getCurrentUser();
+  if (!settings) throw new Error("Clockify returned no user settings.");
+  const { timeZone, weekStart } = settings;
+  const day = ctx.request.query?.get("date") ?? dayIn(Date.now(), timeZone);
+  let week;
+  try {
+    week = localPeriod(day, { timeZone, period: "week", weekStart });
+  } catch {
+    return json({ message: "Send date as YYYY-MM-DD." }, 400);
+  }
+  let seconds = 0;
+  for await (const entry of entriesStartingIn(
+    ctx.clockify.timeEntries,
+    ctx.userId,
+    week,
+  )) {
+    const { start, end } = entry.timeInterval;
+    if (end) seconds += (Date.parse(end) - Date.parse(start)) / 1000;
+  }
+  return json({ from: week.from, through: week.through, seconds });
+};
+export default handler;
+`,
+  },
 };
 
 const commands = {
@@ -508,6 +560,22 @@ function references(types, scripts, projects) {
       exampleFile("src/handlers/components.audit.ts"),
       "The signed test renders each page with the Clockify frame policy and checks its access level. `npm run studio` previews each page for a role and theme, with synthetic workspace data.",
     ]),
+    "local-time.md": recipe("Read time in the user's day, week or month", [
+      "Clockify shows each user their days in their own time zone and starts their week on the day set in their profile. A total for a day, a week or a month must use the same days, or it counts the evening before or misses the last hours. `@apet97/clockify115-sdk/dates` has the pieces.",
+      [
+        "| Helper | What it gives |",
+        "| --- | --- |",
+        "| `localPeriod(day, { timeZone, period, weekStart })` | The local `day`, `week` or `month` that contains `day` (YYYY-MM-DD) as `{ from, through, timeZone, start, end }`: the first and last local day, and the UTC instants of the first day's start and of the next day's start. A week starts on `weekStart` (default `MONDAY`), so a date on that day starts its own week. |",
+        "| `dayIn(instant, timeZone)` | The local day of an instant, such as today: `dayIn(Date.now(), timeZone)`. |",
+        "| `entriesStartingIn(ctx.clockify.timeEntries, userId, period)` | Each time entry of the user that starts in the period, running ones too (`timeInterval.end` is null). It needs `timeEntries.listForUser` in `uses`. |",
+      ].join("\n"),
+      "Take the zone and the week start from the user's Clockify profile: in a page, view or action, `ctx.clockify.users.getCurrentUser()` returns the viewer, with `settings.timeZone` and `settings.weekStart`. Use a zone the request names instead when it names one. In a job or webhook handler there is no viewer, so read the user's `settings` from `users.list`.",
+      json("local"),
+      stub("local", "components.week.views.total"),
+      "Do not send a period's own `start` and `end` to `timeEntries.listForUser`: Clockify reads those bounds as wall-clock time on the user's clock, so the rows it returns are shifted by the zone's offset. `entriesStartingIn` asks for 14 hours more on each side and keeps the entries that start in the period. Do not build days with `new Date(day)`, `getDay()` or `setHours()`, which use the server's zone, and do not assume a week starts on Monday or a day lasts 24 hours. An entry belongs to the day its start falls on.",
+      "A report reads `dateRangeStart` and `dateRangeEnd` as wall-clock time in the request's `timeZone`: send `period.from` at `T00:00:00.000Z` and `period.through` at `T23:59:59.999Z` with `timeZone: period.timeZone`, as `reportQuery(ws, period)` does for a scoped client.",
+      'To test it, give the emulator the zone and entries near local midnights: `emulateAddon({ manifest, timeZone: "America/New_York", seed: { entries } })`, and set `settings.weekStart` of the user in `emulator.state.users`. The emulator reads a user\'s own list bounds on that user\'s clock as Clockify does, so a handler that sends the period\'s own instants gets the shifted rows there too.',
+    ]),
     "background-job.md": recipe("Add a background job with recovery", [
       "Declare the job in `jobs`. Start it from an action with `start`, from `ctx.jobs.start(id)`, or with `every`. The SDK keeps a lease on each run. If the process stops during a run, the run is interrupted when its lease expires, and the job can start again. A start refused while that lease lasts tries once more right after it expires. Jobs need a SQL store. See the [job fields](spec.md#job).",
       json("background"),
@@ -571,7 +639,7 @@ function references(types, scripts, projects) {
       "The twin starts with a small seeded workspace. To give it the records a rule needs, such as projects with budgets or entries with rates, add `emulator: { seed: { projects, entries, clients }, now }` to `defineInvariants`; seeded IDs must not repeat the default ones. `checkInvariants` runs the twin with `decisions: \"model\"` by default: a request that no recording covers, such as adding a tag to an untagged entry, is answered from the behaviour model's observed outcomes for the role and plan (a \"synthetic\" reply) instead of a local 501. Set `emulator: { decisions: \"recorded\" }` to allow only recorded answers. Reports are answered from recordings, so seed them the way they were recorded: one default USD currency, entries with a `userId`, whole-second starts that differ, integer USD `hourlyRate` and `costRate` (0 when not billable), and no entry that crosses the report range. One virtual second passes before each step, so the twin's per-second rate limit applies to each step. A page, view or action resends a read answered 429 at most twice and never a write, so a page under repeated `clockify-429` faults, or one whose write meets one, answers an error unless it handles it.",
       `The approved invariants of the short-entries example in the SDK repository:\n\n${block("ts", readFileSync(join(repository, "examples/short-entries/workflow/invariants.ts"), "utf8"))}`,
       '## 3. Propose, then stop for approval\n\nRun `--workflow propose`. It formats the invariants, checks the spec, and writes `workflow/PROPOSAL.md`. The plan of API effects lists each operation with its request, its effect (read, create, update, delete or action) and its retry safety from the behaviour model, each with its evidence label, and the scope it needs. The risks list each write that a retry could apply twice and each operation without evidence of add-on access. Fix what the risks show, then propose again.\n\nThen stop. Show the person `workflow/PROPOSAL.md` and ask them to approve it. Run `--workflow approve --by "<their name>"` only after they say so; an agent never approves its own proposal. The approval covers exactly the reviewed files. If the request, the spec or the invariants change afterwards, `generate`, `verify`, `audit` and `preview` refuse with `E_WORKFLOW_UNAPPROVED` until the person approves the new proposal.',
-      "## 4. Generate and complete\n\n`--workflow generate` runs the generator, which owns `src/generated/`, `manifest.json` and the skill copies, and adds `tests/invariants.test.ts`. It refuses a directory that holds anything but `workflow/`, the spec and `node_modules`, so write `src/lib/` after it. Run `npm install` once, unless `node_modules` is a link to an SDK checkout. It prints the handlers that still hold the generated stub. Write them with the recipes (`webhook-handler.md`, `scheduled-job.md`, `setting.md`, `link-page.md`, `ui-block.md`, `background-job.md`), shared code in `src/lib/`. Make each write safe to repeat.",
+      "## 4. Generate and complete\n\n`--workflow generate` runs the generator, which owns `src/generated/`, `manifest.json` and the skill copies, and adds `tests/invariants.test.ts`. It refuses a directory that holds anything but `workflow/`, the spec and `node_modules`, so write `src/lib/` after it. Run `npm install` once, unless `node_modules` is a link to an SDK checkout. It prints the handlers that still hold the generated stub. Write them with the recipes (`webhook-handler.md`, `scheduled-job.md`, `setting.md`, `link-page.md`, `ui-block.md`, `background-job.md`, and `local-time.md` for days, weeks and months in the user's time zone), shared code in `src/lib/`. Make each write safe to repeat.",
       "## 5. Verify, audit and package\n\n`--workflow verify` runs `npm run verify` and then the local host with `--offline`. When an invariant fails, the report shows the steps, faults and seed that broke it: fix the code. If the invariant itself is wrong, change it and get a new approval; never weaken an approved invariant to make a run pass. `--workflow audit` runs the readiness audit; fix each `fail` line (see `readiness.md`).\n\n`--workflow preview --dry-run` builds `dist/preview`: a self-contained Node bundle with a Dockerfile, or a Worker bundle with its `wrangler.toml`, and `preview.json` with the approval digest, the bundle hash, the deploy commands and the blockers (such as a placeholder key or D1 ID, or code that `--workflow verify` has not passed since the approval; a passing verify records `workflow/verified.json`). The dry run starts a Node bundle offline with throwaway settings and compares the manifest it serves with `manifest.json`. The workflow never deploys: a person runs the deploy commands, then installs the preview from `<preview-url>/manifest` in a developer workspace.",
       [
         "| It stops at | Because | Do this |",
@@ -616,7 +684,7 @@ For a request in plain language that a person must approve, follow \`request-wor
 1. Describe the add-on: who uses it, where Clockify shows it, which events change its data, what it stores and what runs in the background. Pick \`runtime\` and \`store\` from \`deploy.md\`.
 2. Write \`addon.spec.json\`. \`spec.md\` lists each field. Add to the \`uses\` list of a handler each Clockify operation that it calls, by its name in \`@apet97/clockify115-sdk\`.
 3. Generate. For a new project, run \`npx -p create-clockify-addon -p @apet97/clockify-addon-sdk -p @apet97/clockify115-sdk create-clockify-addon ./my-addon --spec ./addon.spec.json\`, then \`npm install\` in \`my-addon\`. In a project, run \`npm run regenerate\`, then \`npm run doctor\`, and \`npm install\` if \`package.json\` changed.
-4. Write each new handler file. Recipes: \`webhook-handler.md\`, \`scheduled-job.md\`, \`setting.md\`, \`link-page.md\`, \`ui-block.md\`, \`background-job.md\`.
+4. Write each new handler file. Recipes: \`webhook-handler.md\`, \`scheduled-job.md\`, \`setting.md\`, \`link-page.md\`, \`ui-block.md\`, \`background-job.md\`. For totals by day, week or month in the user's time zone, \`local-time.md\`.
 5. Test offline with \`npm run verify\`, \`npm run dev\` and \`npm run studio\`. Recipe: \`offline-test.md\`.
 6. Check readiness with \`npm run ready\`. Recipe: \`readiness.md\`.
 7. Deploy to Node or Workers. Recipe: \`deploy.md\`.
@@ -813,6 +881,9 @@ export async function renderLlms(
     `  ${value("addon.hintCap")} ms and repeats up to ${value("addon.waits")} times. Clockify allows ${limit.limit} requests per ${limit.seconds} s per add-on and workspace.`,
     "- Walk lists with `iterPages` or `iterAll` from `@apet97/clockify115-sdk/iter` and give every walk a page bound. The first",
     `  page index is ${claim("rest.page-origin").label} per operation, so never treat a short or truncated walk as proof of absence.`,
+    "- Count days, weeks and months in the user's own time zone and week start (`users.getCurrentUser` gives `settings.timeZone`",
+    "  and `settings.weekStart`): build the period with `localPeriod` and read entries with `entriesStartingIn` from",
+    "  `@apet97/clockify115-sdk/dates` (recipe `local-time.md`). Never send a local period's own instants as list bounds.",
     "- Keep every amount with its currency and never add amounts in different currencies. Units and cross-currency totals are",
     `  ${claim("data.currency-scalar").label} in the model; convert with \`@apet97/clockify115-sdk/money\`.`,
     "- List in a handler's `uses` exactly the operations it calls; the manifest scopes are derived from them and `npm run ready`",
@@ -830,6 +901,12 @@ export async function renderAgentDocs() {
   const projects = Object.fromEntries(
     Object.entries(specs).map(([name, spec]) => [name, compile(spec)]),
   );
+  for (const [name, files] of Object.entries(written))
+    for (const [file, text] of Object.entries(files)) {
+      if (!projects[name][file])
+        fail(`The generator wrote no ${file} for the ${name} recipe.`);
+      projects[name][file] = text;
+    }
   const types = loadTypes(projects);
   const scripts = JSON.parse(compile({})["package.json"]).scripts;
   const files = {

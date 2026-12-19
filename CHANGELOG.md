@@ -163,6 +163,14 @@ Next release: 2.0.0, because `AddonErrorSource` gains values (see Breaking).
 
 ### Added
 
+- The `build-clockify-addon` skill has a `local-time.md` recipe for totals by day, week or month in
+  the user's own time zone and week start. Its view takes the zone and week start from
+  `users.getCurrentUser`, builds the period with `localPeriod` and reads the entries with
+  `entriesStartingIn` from `@apet97/clockify115-sdk/dates`, and the recipe names the mistakes the
+  twin now shows: a period's own instants sent as list bounds, days built in the server's zone and a
+  week assumed to start on Monday. `SKILL.md`, the request workflow and `llms.txt` point to it, and
+  `addon-sdk/tests/local-time.test.ts` runs such a view in the twin in New York with a Sunday week
+  start.
 - `examples/long-entry-flag`: the request "flag a time entry longer than 10 hours with the tag
   long-entry and list this week's flagged entries for admins" taken through every request-workflow
   step (start, propose, approve, generate, verify, audit, preview). Its webhook reads the entry, adds or

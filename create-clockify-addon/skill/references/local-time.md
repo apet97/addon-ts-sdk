@@ -1,0 +1,68 @@
+# Read time in the user's day, week or month
+
+Clockify shows each user their days in their own time zone and starts their week on the day set in their profile. A total for a day, a week or a month must use the same days, or it counts the evening before or misses the last hours. `@apet97/clockify115-sdk/dates` has the pieces.
+
+| Helper                                                        | What it gives                                                                                                                                                                                                                                                                                                          |
+| ------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `localPeriod(day, { timeZone, period, weekStart })`           | The local `day`, `week` or `month` that contains `day` (YYYY-MM-DD) as `{ from, through, timeZone, start, end }`: the first and last local day, and the UTC instants of the first day's start and of the next day's start. A week starts on `weekStart` (default `MONDAY`), so a date on that day starts its own week. |
+| `dayIn(instant, timeZone)`                                    | The local day of an instant, such as today: `dayIn(Date.now(), timeZone)`.                                                                                                                                                                                                                                             |
+| `entriesStartingIn(ctx.clockify.timeEntries, userId, period)` | Each time entry of the user that starts in the period, running ones too (`timeInterval.end` is null). It needs `timeEntries.listForUser` in `uses`.                                                                                                                                                                    |
+
+Take the zone and the week start from the user's Clockify profile: in a page, view or action, `ctx.clockify.users.getCurrentUser()` returns the viewer, with `settings.timeZone` and `settings.weekStart`. Use a zone the request names instead when it names one. In a job or webhook handler there is no viewer, so read the user's `settings` from `users.list`.
+
+```json
+{
+  "components": {
+    "week": {
+      "type": "sidebar",
+      "views": {
+        "total": {
+          "path": "/api/week",
+          "uses": ["users.getCurrentUser", "timeEntries.listForUser"]
+        }
+      }
+    }
+  }
+}
+```
+
+```ts
+import { json } from "@apet97/clockify-addon-sdk/define";
+import {
+  dayIn,
+  entriesStartingIn,
+  localPeriod,
+} from "@apet97/clockify115-sdk/dates";
+import type { ViewHandler } from "../generated/handlers.js";
+
+const handler: ViewHandler<"components.week.views.total"> = async (ctx) => {
+  // The viewer's own time zone and week start, as Clockify shows them their days.
+  const { settings } = await ctx.clockify.users.getCurrentUser();
+  if (!settings) throw new Error("Clockify returned no user settings.");
+  const { timeZone, weekStart } = settings;
+  const day = ctx.request.query?.get("date") ?? dayIn(Date.now(), timeZone);
+  let week;
+  try {
+    week = localPeriod(day, { timeZone, period: "week", weekStart });
+  } catch {
+    return json({ message: "Send date as YYYY-MM-DD." }, 400);
+  }
+  let seconds = 0;
+  for await (const entry of entriesStartingIn(
+    ctx.clockify.timeEntries,
+    ctx.userId,
+    week,
+  )) {
+    const { start, end } = entry.timeInterval;
+    if (end) seconds += (Date.parse(end) - Date.parse(start)) / 1000;
+  }
+  return json({ from: week.from, through: week.through, seconds });
+};
+export default handler;
+```
+
+Do not send a period's own `start` and `end` to `timeEntries.listForUser`: Clockify reads those bounds as wall-clock time on the user's clock, so the rows it returns are shifted by the zone's offset. `entriesStartingIn` asks for 14 hours more on each side and keeps the entries that start in the period. Do not build days with `new Date(day)`, `getDay()` or `setHours()`, which use the server's zone, and do not assume a week starts on Monday or a day lasts 24 hours. An entry belongs to the day its start falls on.
+
+A report reads `dateRangeStart` and `dateRangeEnd` as wall-clock time in the request's `timeZone`: send `period.from` at `T00:00:00.000Z` and `period.through` at `T23:59:59.999Z` with `timeZone: period.timeZone`, as `reportQuery(ws, period)` does for a scoped client.
+
+To test it, give the emulator the zone and entries near local midnights: `emulateAddon({ manifest, timeZone: "America/New_York", seed: { entries } })`, and set `settings.weekStart` of the user in `emulator.state.users`. The emulator reads a user's own list bounds on that user's clock as Clockify does, so a handler that sends the period's own instants gets the shifted rows there too.
