@@ -2,15 +2,42 @@ import { reportAmounts } from "@apet97/clockify115-sdk/report-query";
 import { runTimeReport, summaryFilter } from "@apet97/clockify115-sdk/reports";
 import { roundMinorUnits } from "@apet97/clockify115-sdk/domain";
 import {
-  DIMENSIONS,
-  METRICS,
-  measuresFor,
-  type DimensionName,
-  type Measure,
+  SEMANTIC_CATALOG,
   type MetricName,
-  type Unit,
   type UnknownReason,
-} from "./metrics.js";
+} from "@apet97/clockify115-sdk/semantic";
+
+export type { MetricName, UnknownReason };
+
+/** The SDK's semantic catalog: every metric's name, unit, rules and where the summary report carries it. */
+export const METRICS = SEMANTIC_CATALOG.metrics;
+export const METRIC_NAMES = Object.keys(METRICS) as MetricName[];
+type Summary = (typeof METRICS)[MetricName]["summary"];
+export type Measure = Summary["amountShown"];
+export type Unit = (typeof METRICS)[MetricName]["unit"];
+
+/** The catalog dimensions a feed can group by. */
+export type DimensionName = "project" | "user" | "client";
+
+/** Groupings a summary report answers as nested groups, outermost first. */
+export const GROUPINGS: readonly (readonly DimensionName[])[] = [
+  [],
+  ["project"],
+  ["user"],
+  ["client"],
+  ["project", "user"],
+  ["client", "project"],
+];
+
+/** The measures to request for a set of metrics: at most one report each. */
+export function measuresFor(metrics: readonly MetricName[]): Measure[] {
+  const money = new Set<Measure>(
+    metrics
+      .map((name) => METRICS[name].summary.amountShown)
+      .filter((measure) => measure !== "HIDE_AMOUNT"),
+  );
+  return money.size ? [...money] : ["HIDE_AMOUNT"];
+}
 
 /** Inclusive local calendar days, as in the SDK's ReportDateRange. */
 export interface Period {
@@ -90,7 +117,7 @@ const ID_FILTERS = ["projects", "clients", "users"] as const;
 function request(query: DataQuery, measure: Measure | undefined) {
   const { period, where = {} } = query;
   const groups: SummaryGroup[] = query.by.length
-    ? query.by.map((name) => DIMENSIONS[name])
+    ? query.by.map((name) => SEMANTIC_CATALOG.dimensions[name].summaryGroup)
     : ["PROJECT"];
   const filters: Partial<
     Record<(typeof ID_FILTERS)[number], { ids: string[]; contains: "CONTAINS" }>
@@ -137,7 +164,7 @@ async function runs(query: DataQuery, send: SendSummary): Promise<Run[]> {
     }
   }
   const timeNeeded = query.metrics.some(
-    (name) => METRICS[name].measure === "HIDE_AMOUNT",
+    (name) => METRICS[name].summary.amountShown === "HIDE_AMOUNT",
   );
   if (timeNeeded && !done.some((run) => run.data))
     done.push({
@@ -173,7 +200,7 @@ function count(metric: MetricName, value: unknown): Cell {
 }
 
 const REASONS: Readonly<Record<string, UnknownReason>> = {
-  "missing-currency": "currency-missing",
+  "missing-currency": "missing-currency",
   "conflicting-currency": "conflict",
   "conflicting-amount": "conflict",
   "invalid-amount": "invalid",
@@ -214,7 +241,7 @@ function money(
       : [
           {
             metric,
-            unit: "minor" as const,
+            unit: "money" as const,
             currency,
             value: roundMinorUnits(value),
             status: "known" as const,
@@ -227,7 +254,7 @@ function money(
     : [
         {
           metric,
-          unit: "minor",
+          unit: "money",
           currency: null,
           value: null,
           status: "none",
@@ -236,6 +263,9 @@ function money(
       ];
 }
 
+type Field = NonNullable<Summary["group"]> | Summary["total"];
+
+/** Each metric's cells, read from the report field the catalog names for it. */
 function cellsFor(
   query: DataQuery,
   sources: ReadonlyMap<Measure, { source?: Totals | Group; hidden: boolean }>,
@@ -243,39 +273,22 @@ function cellsFor(
   level: "total" | "row",
 ): Cell[] {
   return query.metrics.flatMap((metric): Cell[] => {
-    const { measure } = METRICS[metric];
-    if (metric === "entries")
-      return [
-        count(
-          metric,
-          level === "total"
-            ? (time as Totals | undefined)?.entriesCount
-            : (time as Group | undefined)?.entriesCount,
-        ),
-      ];
-    if (metric === "tracked_seconds")
-      return [
-        count(
-          metric,
-          level === "total"
-            ? (time as Totals | undefined)?.totalTime
-            : (time as Group | undefined)?.duration,
-        ),
-      ];
-    const run = sources.get(measure);
+    const { summary } = METRICS[metric];
+    const field: Field | null =
+      level === "total" ? summary.total : summary.group;
+    const read = (source: Totals | Group | undefined) =>
+      field
+        ? (source as Record<Field, unknown> | undefined)?.[field]
+        : undefined;
+    if (summary.amountShown === "HIDE_AMOUNT")
+      return [count(metric, read(time))];
+    const run = sources.get(summary.amountShown);
     if (!run) return [unknown(metric, "not-reported")];
-    if (metric === "billable_seconds")
-      return run.hidden
-        ? [unknown(metric, "hidden")]
-        : level === "total"
-          ? [
-              count(
-                metric,
-                (run.source as Totals | undefined)?.totalBillableTime,
-              ),
-            ]
-          : [unknown(metric, "not-reported")];
-    return money(metric, measure, run.source, run.hidden);
+    if (summary.total === "amounts")
+      return money(metric, summary.amountShown, run.source, run.hidden);
+    return run.hidden
+      ? [unknown(metric, "hidden")]
+      : [count(metric, read(run.source))];
   });
 }
 

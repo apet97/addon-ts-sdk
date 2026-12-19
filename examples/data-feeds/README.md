@@ -17,9 +17,11 @@ Everything that is infrastructure comes from the SDKs; the add-on holds only the
 | Report requests, currency-safe amount parsing, rounding, paging users | `@apet97/clockify115-sdk` `reports`, `report-query` (`reportAmounts`), `domain` (`roundMinorUnits`), `iter`         |
 | Twin, faults, signed requests                                         | `@apet97/clockify115-testkit`                                                                                       |
 
-[`src/lib/metrics.ts`](src/lib/metrics.ts) is the feed's metric catalog, in one place. It uses the names of the data
-layer design (`entries`, `tracked_seconds`, `billable_seconds`, `earned`, `cost`, `profit`), so it can be swapped for
-the shared catalog when that ships without changing stored definitions.
+The metrics are the SDK's semantic data layer: `SEMANTIC_CATALOG` of `@apet97/clockify115-sdk/semantic` (`entries`,
+`duration`, `billableDuration`, `earned`, `cost`, `profit`), with the same names, units, currency and unknown rules as
+report queries, sync mirrors and other add-ons. The app keeps no catalog of its own: each metric's `summary` descriptor
+says which summary report (`amountShown`) and which field of its totals and groups carry it, and each dimension's
+`summaryGroup` names the report grouping. A money line's `unit` is `money`, its value in minor units of its currency.
 [`src/lib/measure.ts`](src/lib/measure.ts) answers a feed's query from the summary report, and
 [`src/lib/serialize.ts`](src/lib/serialize.ts) writes the same lines as JSON or CSV.
 
@@ -28,7 +30,7 @@ the shared catalog when that ships without changing stored definitions.
 - **Money always carries its currency.** Amounts come only from Clockify's per-currency lists. Each money value is one
   line per currency, and no total adds two currencies together. Amounts are in minor units, rounded once.
 - **Unknown stays unknown.** A value Clockify hides from the caller (`hidden`), does not report (`not-reported`) or
-  reports without a currency (`currency-missing`) has status `unknown`, `null` in JSON and an empty cell in CSV, with
+  reports without a currency (`missing-currency`) has status `unknown`, `null` in JSON and an empty cell in CSV, with
   the reason. It is never `0`.
 - **Totals are Clockify's totals.** The total lines come from the report's totals, not from adding rows, so they match
   a direct report for the same period, filters and time zone.
