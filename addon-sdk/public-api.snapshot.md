@@ -9033,6 +9033,7 @@ export type { WriteOutcome, ReadbackOutcome, ProcessRow, RowResult } from "./out
 export { JobRepairPendingError } from "./repair.js";
 export { JobAdmissionTimeoutError, type JobLifecycle } from "./lifecycle.js";
 export { job, type JobSpec } from "./preset.js";
+export { CLOCKIFY_PLAN_JOURNAL_MIGRATIONS, CLOCKIFY_PLAN_JOURNAL_NAMESPACE, migratePlanJournal, sqlPlanJournal, type PlanJournalRecord, type SqlPlanJournal, } from "./plan-journal.js";
 ```
 
 ### jobs/states.d.ts
@@ -9677,6 +9678,40 @@ export declare function job<R, const Uses extends readonly string[] = readonly [
 export declare function job<R, const Uses extends readonly string[] = readonly [], const Id extends string = string>(spec: JobSpec<R, Uses, JobConcurrency, Id>): Preset<R, Uses, Id>;
 export declare function jobLimit<C extends JobConcurrency>(id: string, concurrency: C): JobLimits[C];
 export {};
+```
+
+### jobs/plan-journal.d.ts
+
+```ts
+import { type SqlDatabase, type SqlMigration } from "../stores/sql.js";
+export declare const CLOCKIFY_PLAN_JOURNAL_NAMESPACE = "clockify-sdk-plan-journal";
+/**
+ * Journal rows belong to one installation and are removed with it. They hold opaque keys,
+ * fingerprints and entity IDs only, never request payloads or credentials.
+ */
+export declare const CLOCKIFY_PLAN_JOURNAL_MIGRATIONS: readonly SqlMigration[];
+export declare function migratePlanJournal(db: SqlDatabase): Promise<readonly number[]>;
+/** The record shape of `PlanJournal` in `@apet97/clockify115-sdk/plan`. */
+export interface PlanJournalRecord {
+    readonly revision: number;
+    readonly fingerprint: string;
+    readonly state: "pending" | "committed" | "failed" | "reconcile";
+    readonly entityId?: string;
+}
+/** Structurally the `PlanJournal` that `ws.apply(plan, { journal })` accepts. */
+export interface SqlPlanJournal {
+    read(key: string): Promise<PlanJournalRecord | undefined>;
+    compareAndSet(key: string, expectedRevision: number | undefined, next: PlanJournalRecord): Promise<boolean>;
+}
+/**
+ * A plan journal in the add-on database, shared by every worker of one installation. Each
+ * compare-and-set is a single conditional statement, so concurrent workers on SQLite, PostgreSQL
+ * or D1 can never both reserve the same mutation. Run `migratePlanJournal` first.
+ */
+export declare function sqlPlanJournal(db: SqlDatabase, installation: {
+    readonly workspaceId: string;
+    readonly addonId: string;
+}): SqlPlanJournal;
 ```
 
 ## define

@@ -43,3 +43,11 @@ export type { WriteOutcome, ReadbackOutcome, ProcessRow, RowResult } from "./out
 export { JobRepairPendingError } from "./repair";
 export { JobAdmissionTimeoutError, type JobLifecycle } from "./lifecycle";
 export { job, type JobSpec } from "./preset";
+export {
+  CLOCKIFY_PLAN_JOURNAL_MIGRATIONS,
+  CLOCKIFY_PLAN_JOURNAL_NAMESPACE,
+  migratePlanJournal,
+  sqlPlanJournal,
+  type PlanJournalRecord,
+  type SqlPlanJournal,
+} from "./plan-journal";
