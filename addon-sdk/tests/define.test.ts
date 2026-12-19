@@ -2610,6 +2610,52 @@ describe("durable jobs", () => {
     ).toMatchObject({ reason: "conflict" });
   });
 
+  it("sleeps on the add-on clock and lists a subject's rows to any handler", async () => {
+    let jobs!: AddonJobs;
+    let time = Date.now();
+    const addon = defineAddon({
+      ...base,
+      onInstalled(ctx) {
+        jobs = ctx.jobs;
+      },
+      jobs: {
+        publish: job({
+          async run(ctx) {
+            for (const key of ["b", "a"])
+              await ctx.processRow({
+                rowKey: key,
+                marker: key,
+                send: () => ({ status: "created", targetId: `id-${key}` }),
+              });
+            const before = time;
+            const slept = ctx.sleep(60_000);
+            time += 60_000;
+            await slept;
+            await expect(ctx.sleep(-1)).rejects.toThrow(RangeError);
+            const listed = await ctx.store.listRows(ctx.subjectId, { limit: 1 });
+            return { waited: time - before, listed: listed.map((row) => row.subjectId) };
+          },
+        }),
+      },
+    });
+    const { emulator } = await emulate(addon, { db: sqlite(), now: () => time });
+    await emulator.sendLifecycle("INSTALLED");
+    const start = await jobs.start("publish", { subjectId: "public" });
+    if (start.status !== "started") throw Error(start.reason);
+    expect(await start.completion).toMatchObject({
+      status: "succeeded",
+      result: { waited: 60_000, listed: ["public"] },
+    });
+    expect(
+      (await jobs.rows("public")).map((row) => [row.subjectId, row.rowKey, row.status]),
+    ).toEqual([
+      ["public", "a", "created"],
+      ["public", "b", "created"],
+    ]);
+    expect(await jobs.rows("public", { after: "a" })).toMatchObject([{ rowKey: "b" }]);
+    expect(await jobs.rows("unknown")).toEqual([]);
+  });
+
   it.each([1, 2])(
     "preserves existing jobs when %i managed subjects need one slot",
     async (count) => {

@@ -9636,6 +9636,11 @@ export interface JobStore<T extends JobStateTableSpec = typeof STANDARD_JOB_STAT
     moveSubject(move: JobMove<T>): Promise<SubjectResult<T>>;
     getSubject(subjectId: string): Promise<JobSubject<T> | undefined>;
     getRow(subjectId: string, rowKey: string): Promise<JobRow | undefined>;
+    /** Up to `limit` rows (default 500, at most 1,000) of the subject's current generation in row key order, after `after`. */
+    listRows(subjectId: string, options?: {
+        readonly after?: string;
+        readonly limit?: number;
+    }): Promise<JobRow[]>;
     getReceipt(id: string): Promise<JobReceipt | undefined>;
     /** Returns the number of receipts interrupted by this sweep. */
     repairInterrupted(): Promise<number>;
@@ -9867,6 +9872,12 @@ export interface JobContext<T extends JobStateTableSpec = typeof STANDARD_JOB_ST
     readonly fencedAtomic: FencedAtomic;
     /** Send at most once for each row key. Use the stored marker for read-back. Rows past `maxConcurrentRows` wait in a queue of `maxQueuedRows`; a full queue rejects with `RangeError`. */
     processRow<V>(input: ProcessRow<V>): Promise<ProcessedRow>;
+    /**
+     * Reopen a `created` or `refused` row of this subject, so the next `processRow` with that key takes a new marker and
+     * sends once more. Use it only when the target is confirmed gone or the refusal was fixed. Returns false, and changes
+     * nothing, for a row that is missing, in progress, pending or `possibly-committed`. Throws as `fence` does.
+     */
+    releaseRow(rowKey: string): Promise<boolean>;
     /** The subject as this run started: its state, revision, generation and data. */
     readonly subject: JobSubject<T>;
     /** The SQL database that holds the job tables. */
@@ -9987,7 +9998,15 @@ export type JobRow = RowIdentity & (RowResult | {
 });
 export type ProcessedRow = RowIdentity & RowResult;
 export declare function readRow(db: SqlDatabase, subjectId: string, rowKey: string, generation?: string): Promise<JobRow | undefined>;
-export declare function rowProcessor<T extends JobStateTableSpec>({ db, now }: Storage<T>, { subject, owner }: JobRun<T>, fence: JobFence, limit: number, maxQueued: number): <V>(input: ProcessRow<V>) => Promise<ProcessedRow>;
+/** Rows of one subject generation in row key order, after `after`. */
+export declare function listRows(db: SqlDatabase, subjectId: string, generation: string, { after, limit }: {
+    readonly after?: string;
+    readonly limit: number;
+}): Promise<JobRow[]>;
+export declare function rowProcessor<T extends JobStateTableSpec>({ db, now }: Storage<T>, { subject, owner }: JobRun<T>, fence: JobFence, limit: number, maxQueued: number): {
+    processRow: <V>(input: ProcessRow<V>) => Promise<ProcessedRow>;
+    releaseRow: (rowKey: string) => Promise<boolean>;
+};
 export {};
 ```
 
@@ -10969,7 +10988,7 @@ export {};
 ### define/jobs.d.ts
 
 ```ts
-import { type JobConcurrency, type JobContext, type JobRunnerOptions, type JobStart, type JobStateTableSpec, type JobSubject, type RepairingJobSubject } from "../jobs/index.js";
+import { type JobConcurrency, type JobContext, type JobRow, type JobRunnerOptions, type JobStart, type JobStateTableSpec, type JobSubject, type RepairingJobSubject } from "../jobs/index.js";
 import type { JobLimits, WrappedJobFields } from "../jobs/preset.js";
 import { type AddonErrorReporter } from "../shared/addon.js";
 import { type SqlDatabase } from "../stores/sql.js";
@@ -10993,6 +11012,12 @@ export type AddonJobContext<U extends Uses = never, S = Values> = JobContext<Job
     readonly kind: string;
     /** The data that `start` stored when it created the subject. */
     readonly data: unknown;
+    /**
+     * Wait `ms` milliseconds on the add-on's clock (the `now` given to `instantiate`), checking the fence at least every
+     * quarter second. Throws as `fence` does when the run loses its job. Pass it as `sleep` to the peer's
+     * `createClockifyLag`, so read-backs wait on the same clock.
+     */
+    sleep(ms: number): Promise<void>;
 };
 interface JobHandler<U extends Uses, S, Id extends string = string> extends OperationList<U> {
     readonly id?: Id;
@@ -11036,6 +11061,14 @@ export interface AddonJobs {
     status(subjectId: string): Promise<JobSubject | RepairingJobSubject | undefined>;
     /** The latest progress that the subject's current generation reported, or `undefined`. */
     progress(subjectId: string): Promise<JobProgress | undefined>;
+    /**
+     * Up to `limit` row outcomes (default 500, at most 1,000) of the subject's current generation, in row key order after
+     * `after`. Read them to show what a run sent, refused or left uncertain. An unknown subject has no rows.
+     */
+    rows(subjectId: string, options?: {
+        readonly after?: string;
+        readonly limit?: number;
+    }): Promise<JobRow[]>;
 }
 type Identity = {
     readonly workspaceId: string;
@@ -11044,6 +11077,8 @@ type Identity = {
 type Bind = (spec: OperationList, fence: Fence) => Promise<Pick<AddonJobContext<Uses>, "settings" | "clockify" | "links" | "storage">>;
 export type JobOptionsOverride = Omit<JobRunnerOptions<JobStateTableSpec>, "states">;
 export type JobService = Awaited<ReturnType<typeof startRunners>>;
+/** The longest real wait between two fence checks of `ctx.sleep`. */
+export declare const JOB_SLEEP_TICK_MS = 250;
 /** How long after a lease expires a start that the lease refused tries once more. */
 export declare const JOB_LEASE_EXPIRY_MARGIN_MS = 1000;
 export declare function startRunners(db: SqlDatabase | undefined, machines: readonly Machine[], options?: JobOptionsOverride, onError?: AddonErrorReporter, kit?: Kit): Promise<{

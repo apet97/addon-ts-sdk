@@ -105,6 +105,20 @@ Next release: 2.0.0, because `AddonErrorSource` gains values (see Breaking).
 
 ### Added
 
+- Durable at-most-once sends across runs: a job subject's rows stay until uninstall, so runs that
+  share a subject ID share them. `ctx.releaseRow(rowKey)` on the job context reopens a `created` or
+  `refused` row for one more send under a new marker, and returns false without a change for a row
+  that may have been sent. `JobStore.listRows(subjectId, { after, limit })` and `ctx.jobs.rows(subjectId,
+  { after, limit })`, available in every handler, list a subject's rows in key order. `ctx.sleep(ms)`
+  on a `/define` job waits on the add-on's clock and checks the fence; pass it to the peer's
+  `createClockifyLag`. Code that implements `JobContext`, `JobStore`, `AddonJobs` or
+  `AddonJobContext` itself, such as a test double, must add these members.
+- The migration-kit example sends through `processRow` on one job subject per source account, reads
+  back with the peer's `resolveUncertainWrite` on `ctx.sleep`, and runs its final check on that
+  subject; its own receipt ledger, resend and polling loops and Node timers are gone. A new invariant
+  compares every imported entry with the generated source data. The data-feeds example reads its
+  metrics from the peer's `SEMANTIC_CATALOG` (`duration` and `billableDuration` replace
+  `tracked_seconds` and `billable_seconds`; feed layout 2).
 - `@apet97/clockify-addon-sdk/jobs` adds `sqlPlanJournal(db, { workspaceId, addonId })`, a plan
   journal in the add-on database for `ws.apply(plan, { journal })` from
   `@apet97/clockify115-sdk/plan`. Every worker of an installation shares it on SQLite, PostgreSQL or

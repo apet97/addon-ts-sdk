@@ -63,6 +63,23 @@ export async function readRow(
   return row && rowFrom(row);
 }
 
+/** Rows of one subject generation in row key order, after `after`. */
+export async function listRows(
+  db: SqlDatabase,
+  subjectId: string,
+  generation: string,
+  { after, limit }: { readonly after?: string; readonly limit: number },
+): Promise<JobRow[]> {
+  const rows = await db.run(
+    sql(
+      `SELECT * FROM clockify_job_rows WHERE subject_id = ? AND generation = ?${after === undefined ? "" : " AND row_key > ?"}
+       ORDER BY row_key LIMIT ?`,
+      [subjectId, generation, ...(after === undefined ? [] : [after]), limit],
+    ),
+  );
+  return rows.map(rowFrom);
+}
+
 const unsent = "clockify_job_rows.status = 'pending' AND clockify_job_rows.attempt = 'unsent'";
 
 export function rowProcessor<T extends JobStateTableSpec>(
@@ -196,7 +213,7 @@ export function rowProcessor<T extends JobStateTableSpec>(
   }
 
   const active = new Map<string, Promise<ProcessedRow>>();
-  return function processRow<V>(input: ProcessRow<V>): Promise<ProcessedRow> {
+  function processRow<V>(input: ProcessRow<V>): Promise<ProcessedRow> {
     const { rowKey } = input;
     const pending = active.get(rowKey);
     if (pending) return pending;
@@ -205,5 +222,39 @@ export function rowProcessor<T extends JobStateTableSpec>(
     const result = schedule({ ...input }).finally(() => active.delete(rowKey));
     active.set(rowKey, result);
     return result;
-  };
+  }
+
+  /** Reopen a settled row so the next processRow sends it once more. A row that may have been sent stays. */
+  async function releaseRow(rowKey: string): Promise<boolean> {
+    if (active.has(rowKey)) return false;
+    await fence();
+    const time = now();
+    const lease = leaseGuard(db, subject, owner, time);
+    const released = await firstRow(
+      db,
+      sql(
+        `UPDATE clockify_job_rows SET status = 'pending', attempt = 'unsent', target_id = NULL, reason = NULL,
+           owner = ?, updated_at = ?
+         WHERE subject_id = ? AND generation = ? AND row_key = ? AND status IN ('created','refused')
+           AND ${lease.sql} AND EXISTS (SELECT 1 FROM clockify_job_subjects
+             WHERE id = ? AND generation = ? AND running_owner = ? AND state = ?) RETURNING row_key`,
+        [
+          owner,
+          time,
+          id,
+          subject.generation,
+          rowKey,
+          ...lease.params,
+          id,
+          subject.generation,
+          owner,
+          subject.state,
+        ],
+      ),
+    );
+    await fence();
+    return Boolean(released);
+  }
+
+  return { processRow, releaseRow };
 }
