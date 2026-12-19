@@ -4,7 +4,7 @@ All notable changes to this SDK are recorded here.
 
 ## Unreleased
 
-Next release: 2.0.0, because `AddonErrorSource` gains values (see Breaking).
+Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0.md`](docs/migration-2.0.md) collects them with what to change.
 
 ### Breaking
 
@@ -37,6 +37,15 @@ Next release: 2.0.0, because `AddonErrorSource` gains values (see Breaking).
   jobs. Before: `import { JOB_RATE_LIMIT_WAITS } from "@apet97/clockify-addon-sdk/define"`. After:
   `import { policy } from "@apet97/clockify115-sdk/behavior"` and `policy.addon.waits`, or pass
   `maxRetries` per call to set the budget.
+- The job interfaces gained required members: `JobStore.listRows`, `JobContext.releaseRow` and
+  `JobContext.fencedAtomic` (`@apet97/clockify-addon-sdk/jobs`), `AddonJobs.rows` and
+  `AddonJobContext.sleep` (`/define`). Code that only calls the SDK is unaffected; code that
+  implements one of these interfaces itself, such as a test double or a custom job store, no longer
+  type-checks. Migration: add the members. A store double can delegate to a `createJobStore(db)`
+  over an in-memory SQLite database; otherwise implement `listRows` as a key-ordered scan of the
+  subject's rows, `releaseRow` to return `false` (nothing reopened), `fencedAtomic` as the fence
+  check followed by `db.atomic`, `rows` as `listRows` on the job's subject and `sleep` as a timer
+  wait.
 
 ### Changed
 
@@ -173,8 +182,7 @@ Next release: 2.0.0, because `AddonErrorSource` gains values (see Breaking).
   that may have been sent. `JobStore.listRows(subjectId, { after, limit })` and `ctx.jobs.rows(subjectId,
   { after, limit })`, available in every handler, list a subject's rows in key order. `ctx.sleep(ms)`
   on a `/define` job waits on the add-on's clock and checks the fence; pass it to the peer's
-  `createClockifyLag`. Code that implements `JobContext`, `JobStore`, `AddonJobs` or
-  `AddonJobContext` itself, such as a test double, must add these members.
+  `createClockifyLag`. Implementers must add these members (see Breaking).
 - The migration-kit example sends through `processRow` on one job subject per source account, reads
   back with the peer's `resolveUncertainWrite` on `ctx.sleep`, and runs its final check on that
   subject; its own receipt ledger, resend and polling loops and Node timers are gone. A new invariant
