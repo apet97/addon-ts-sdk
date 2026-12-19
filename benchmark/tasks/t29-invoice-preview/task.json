@@ -1,0 +1,5 @@
+{
+  "id": "t29-invoice-preview",
+  "title": "Invoice preview per client",
+  "categories": ["money", "read", "time", "auth"]
+}
