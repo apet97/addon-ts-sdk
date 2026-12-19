@@ -202,12 +202,13 @@ export function services(
         client(spec, fence ? undefined : viewer, fence),
         stores.settings.load(workspaceId, addonId),
       ]);
+      // An empty generation matches no installation: without one, every write is refused.
+      const bound = generation ?? current?.generation ?? "";
       return {
         clockify,
         settings: saved ?? settings(current),
-        links: links(workspaceId, addonId),
-        // An empty generation matches no installation: without one, every write is refused.
-        storage: kit.data(workspaceId, addonId, generation ?? current?.generation ?? ""),
+        links: links(workspaceId, addonId, bound),
+        storage: kit.data(workspaceId, addonId, bound),
       };
     };
   }
@@ -215,12 +216,16 @@ export function services(
   const feedKey = (id: string, subject: string) => id + ":" + subject;
   const isFeed = (id: string) => plan.links.some((route) => route.id === id && route.spec.feed);
 
-  function links(workspaceId: string, addonId: string): AddonLinks {
+  /**
+   * Inside a handler, links are sealed and feed nonces written under the bound generation, like
+   * `ctx.storage`; `app.links` outside a handler uses the current one.
+   */
+  function links(workspaceId: string, addonId: string, bound?: string): AddonLinks {
     return {
       async url(id, { subject, expiresIn }) {
         const current = await stores.settings.load(workspaceId, addonId);
         if (!current) throw new InstallationRemoved("The installation is no longer available.");
-        const { generation } = current;
+        const generation = bound ?? current.generation;
         const nonce = isFeed(id) ? crypto.randomUUID() : undefined;
         const path = await credentials.seal({
           id,
@@ -242,7 +247,9 @@ export function services(
       async revoke(id, { subject }) {
         if (!isFeed(id))
           throw new TypeError(`Link ${id} is not a feed; page links expire instead.`);
-        return kit.data(workspaceId, addonId).delete(FEED_LINK_COLLECTION, feedKey(id, subject));
+        return kit
+          .data(workspaceId, addonId, bound)
+          .delete(FEED_LINK_COLLECTION, feedKey(id, subject));
       },
     };
   }

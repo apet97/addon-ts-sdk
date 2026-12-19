@@ -306,8 +306,16 @@ function memoryKit(
   };
   const slots = new Map<string, Slot>();
   const id = (w: string, a: string) => JSON.stringify([w, a]);
+  /**
+   * The bound generation is checked last, after every other await, so the caller's write follows it
+   * with no await in between and an uninstall and a reinstall cannot slip between check and write.
+   */
   async function slot(w: string, a: string, write = false, generation?: Generation) {
-    if (write && generation !== undefined && !(await exists(w, a, generation))) throw refuse();
+    const found = await lookup(w, a, write);
+    if (generation !== undefined && !(await exists(w, a, generation))) throw refuse();
+    return found;
+  }
+  async function lookup(w: string, a: string, write: boolean) {
     const current = slots.get(id(w, a));
     if (current) {
       if (write && !(await exists(w, a))) {
@@ -348,8 +356,7 @@ function memoryKit(
       async delete(collection, key, options = {}) {
         checkPart(collection, key);
         checkRevision(options.expectedRevision);
-        if (generation !== undefined && !(await exists(w, a, generation))) throw refuse();
-        const items = (await slot(w, a))?.data.get(collection);
+        const items = (await slot(w, a, false, generation))?.data.get(collection);
         const existing = items?.get(key);
         if (!existing) return false;
         if (
@@ -396,8 +403,7 @@ function memoryKit(
       return true;
     },
     async recordFailure(w, a, failure, generation) {
-      if (generation !== undefined && !(await exists(w, a, generation))) throw refuse();
-      const current = await slot(w, a);
+      const current = await slot(w, a, false, generation);
       if (!current) return;
       const record = { ...failure, id: crypto.randomUUID(), attempts: 1, failedAt: now() };
       current.failures.set(record.id, record);

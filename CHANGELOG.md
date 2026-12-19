@@ -135,8 +135,8 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   `releaseRow` clears `send_by`.
 - A handler that outlives an uninstall and a reinstall can no longer write into the new installation (found by
   TLA-ts, `mission/runs/TLA-TS-01/REPORT.md` V2). `ctx.storage` is bound to the installation generation read when the
-  request, webhook, link or job is bound, and each write (`put`, `delete`), job progress report and kept failed
-  webhook is conditional on that generation: SQL writes add `generation = ?` to the installation check in the same
+  request, webhook, link or job is bound, and each write (`put`, `delete`), feed key from `ctx.links`, job progress
+  report and kept failed webhook is conditional on that generation: SQL writes add `generation = ?` to the installation check in the same
   statement (SQLite, PostgreSQL, D1), and the memory store compares the generation. A stale write throws
   `InstallationRemoved` (a request answers 401) and goes to `onError` with source `"storage"`; the new installation
   sees none of it.
