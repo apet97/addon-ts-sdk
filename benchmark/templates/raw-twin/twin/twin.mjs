@@ -149,6 +149,20 @@ export async function startTwin(options = {}) {
     ...rest,
   });
   await emulator.listen(emulatorPort);
+  // Move the twin's clock with real time, so its 50-requests-a-second limit refills.
+  let last = Date.now();
+  let busy = false;
+  const ticker = setInterval(() => {
+    if (busy) return;
+    const now = Date.now();
+    busy = true;
+    emulator
+      .advance(now - last)
+      .catch(() => {})
+      .finally(() => (busy = false));
+    last = now;
+  }, 100);
+  ticker.unref();
   child = start(
     dir,
     environment(port, origin, emulator.publicKeyPem, join(data, "run")),
@@ -202,6 +216,7 @@ export async function startTwin(options = {}) {
     },
     settle: (ms = 300) => sleep(ms),
     async close() {
+      clearInterval(ticker);
       try {
         await stop(child);
       } finally {

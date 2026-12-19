@@ -16,20 +16,11 @@ tags.push(
 let SEEDED; // the seeded tags plus the twin's own fixture tag
 
 let twin;
-let ticker;
 before(async () => {
   twin = await openTwin({ seed: { tags } });
   SEEDED = twin.tags().length;
-  // The twin's clock only moves when told to; keep its per-second rate limit refilling.
-  let busy = false;
-  ticker = setInterval(async () => {
-    if (busy) return;
-    busy = true;
-    await twin.emulator.advance(1000).finally(() => (busy = false));
-  }, 100);
 });
 after(() => {
-  clearInterval(ticker);
   return twin?.close();
 });
 

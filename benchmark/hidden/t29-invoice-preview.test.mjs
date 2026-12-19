@@ -71,20 +71,11 @@ const seed = {
 };
 
 let twin;
-let ticker;
 before(async () => {
   twin = await openTwin({ currency: "EUR", seed });
-  // The twin's clock only moves when told to; keep its per-second rate limit refilling.
-  let busy = false;
-  ticker = setInterval(async () => {
-    if (busy) return;
-    busy = true;
-    await twin.emulator.advance(1000).finally(() => (busy = false));
-  }, 100);
   await twin.install();
 });
 after(() => {
-  clearInterval(ticker);
   return twin?.close();
 });
 

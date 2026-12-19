@@ -51,20 +51,11 @@ const ALL_OWNER = [
 const OTHER_PAIR = pair(OTHER, otherA, otherB, 20);
 
 let twin;
-let ticker;
 before(async () => {
   twin = await openTwin({ seed: { entries: rows } });
-  // The twin's clock only moves when told to; keep its per-second rate limit refilling.
-  let busy = false;
-  ticker = setInterval(async () => {
-    if (busy) return;
-    busy = true;
-    await twin.emulator.advance(1000).finally(() => (busy = false));
-  }, 100);
   await twin.install();
 });
 after(() => {
-  clearInterval(ticker);
   return twin?.close();
 });
 

@@ -51,21 +51,11 @@ const seed = {
 };
 
 let twin;
-let ticker;
 before(async () => {
   twin = await openTwin({ timeZone: "Europe/Berlin", seed });
-  // The twin's clock only moves when told to; move it a second every 100 ms so its rate limit
-  // (50 requests a second) refills while the test runs.
-  let busy = false;
-  ticker = setInterval(async () => {
-    if (busy) return;
-    busy = true;
-    await twin.emulator.advance(1000).finally(() => (busy = false));
-  }, 100);
   await twin.install();
 });
 after(() => {
-  clearInterval(ticker);
   return twin?.close();
 });
 

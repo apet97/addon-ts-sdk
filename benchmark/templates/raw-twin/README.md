@@ -23,6 +23,8 @@ viewer tokens with the twin's key.
   (a write delivers the webhooks your manifest subscribes to), call your views and actions with
   `twin.call("/api/...")`, and inspect `twin.emulator.state` (tags, entries, projects, ...) and
   `twin.log`. Call `twin.close()` at the end.
+- The twin's clock starts at `2026-12-16T12:00:00Z` and moves with real time; like Clockify, it
+  answers 429 beyond 50 requests a second.
 - The twin answers only what it has recorded; anything else gets HTTP 501 with code
   `emulator_unknown`. Its API reference is
   `node_modules/@apet97/clockify115-testkit/README.md` ("Test an add-on offline").

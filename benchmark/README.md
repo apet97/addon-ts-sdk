@@ -30,7 +30,7 @@ npm run bench:agents                     # the default 5-task sample, platform a
 npm run bench:agents -- --tasks all --jobs 4
 npm run bench:agents -- --tasks all --conditions all --repeat 3 --jobs 4 --out benchmark/results/r3
 npm run bench:agents -- --tasks all --conditions all --repeat 3 --jobs 4 --out benchmark/results/r3 --resume
-npm run bench:agents -- --dry-run        # no agents: validate every task and grade the reference solutions
+npm run bench:agents -- --dry-run        # no agents: validate all 30 tasks and grade the reference solutions
 npm run bench:agents:test                # unit tests for the statistics
 ```
 
@@ -65,7 +65,7 @@ A run with no `--tasks` covers five tasks: `t01-long-entry-flag` (webhook write 
 `t17-week-total` (time zones and week start) and `t23-overtime-job` (a background job). It spreads
 one task over each kind of work at a fifth of the cost of the full set, as the orchestrator decided
 on 2026-12-19 together with Sonnet 5.5 as the default model. Every task in the sample has a
-reference solution that the dry run grades. Use `--tasks all` for every task. With 5 tasks, one task
+reference solution that the dry run grades. Use `--tasks all` for all 30. With 5 tasks, one task
 moves a condition's pass rate by 20 points, so read the sample as a smoke run, not a measurement.
 
 ## What each run does
@@ -141,7 +141,7 @@ and `other`.
 
 | Path | Contents |
 | --- | --- |
-| `tasks/<id>/request.md`, `task.json` | The requests and their categories. This is all the agent sees of a task. |
+| `tasks/<id>/request.md`, `task.json` | The 30 requests and their categories. This is all the agent sees of a task. |
 | `CONTRACT.md` | How the add-on is started and called. Appended to every request. |
 | `hidden/<id>.test.mjs` | The hidden acceptance tests. |
 | `grader/` | The twin harness (`twin.mjs`), synthetic fixtures, the test reporter and a do-nothing stub add-on. |
@@ -154,7 +154,7 @@ and `other`.
 `--dry-run` runs no agent. For each task it checks the files, grades the stub add-on (the hidden
 tests must run against the twin without a harness error, and must fail), grades every reference
 solution (it must pass) and the wrong one (it must fail). Reference solutions exist for t01, t10
-and t20 (platform) and t11, t17 and t23 (raw), so both conditions are shown to be passable. It also
+and t20 (platform) and t11, t17, t23 and t26–t30 (raw), so both conditions are shown to be passable. It also
 builds the raw-twin toolkit and checks that its twin helper starts the stub add-on, installs it and
 opens its page. It writes `dry-run.md` and `dry-run.json` and exits non-zero when a check fails.
 
@@ -176,6 +176,17 @@ USD, and listing a user's entries with a `start`/`end` filter answers 501 when t
 time zone is not UTC. Updating an entry's description, billable flag or times, creating tags,
 clients, projects and tasks, archiving and renaming tags, deleting entries and paged reads work.
 
+## The twin's clock while grading
+
+The twin keeps its own clock, starting at `2026-12-16T12:00:00Z`, and limits each add-on to 50
+requests a second against it. `openTwin` advances that clock with real time (every 100 ms, by the
+time elapsed), so the rate limit refills as it does in Clockify and an add-on that waits and
+retries after a 429 recovers. Without it the clock stood still, a whole hidden-test file shared
+about 50 requests, and a correct but chatty add-on failed. A test that needs a still clock passes
+`openTwin({ clock: "manual" })` and calls `twin.emulator.advance` itself; calls to `advance` run one
+at a time in both modes. Deliberate rate-limit tests inject 429s with `twin.emulator.inject`, which
+counts requests rather than time, so they stay deterministic.
+
 ## Add a task
 
 Add `tasks/<id>/request.md` and `task.json` (`id`, `title`, `categories`), and `hidden/<id>.test.mjs`
@@ -185,6 +196,6 @@ tasks exist.
 
 A step the test needs (such as `twin.create`) that the twin refuses is a `harness` failure. It can
 depend on the add-on's own behaviour, so the stub cannot always reveal it: `t09-tag-normalizer`
-creates `CLIENT WORK` once a working add-on has renamed a tag to `client work`, and the twin
-answers 501 to a tag whose name matches another's except for case. Avoid setup writes that
+used to create `CLIENT WORK` once a working add-on had renamed a tag to `client work`, and the twin
+answers 501 to a tag whose name matches another's except for case (it now creates ` Client  Work`). Avoid setup writes that
 collide, case-insensitively, with names a correct add-on produces.

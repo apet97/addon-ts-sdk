@@ -137,6 +137,12 @@ function environment({ port, origin, publicKey, dataDir }) {
 /**
  * Open a twin for the add-on in BENCH_ADDON_DIR. Options pass to the testkit emulator:
  * role, plan, currency, timeZone, seed, scenarios, faults, webhookRetryMs.
+ *
+ * `clock: "real"` (the default) moves the twin's clock with real time, as Clockify's does, so its
+ * per-second rate limit refills and an add-on that waits and retries after a 429 recovers.
+ * `clock: "manual"` leaves it still until the test calls `twin.emulator.advance`. Either way,
+ * calls to `advance` run one at a time. Injected faults (`emulator.inject`) count requests, not
+ * time, so deliberate 429 tests stay deterministic.
  */
 export async function openTwin(options = {}) {
   const dir = resolve(options.dir ?? process.env.BENCH_ADDON_DIR ?? ".");
@@ -207,6 +213,7 @@ export async function openTwin(options = {}) {
     throw wrapped;
   }
   await emulator.listen(emulatorPort);
+  const clock = realTimeClock(emulator, options.clock ?? "real");
   child = startProcess(
     dir,
     environment({
@@ -378,6 +385,7 @@ export async function openTwin(options = {}) {
     },
     async close() {
       try {
+        await clock.stop();
         await stopProcess(child);
       } finally {
         await emulator.close?.();
@@ -386,6 +394,44 @@ export async function openTwin(options = {}) {
     },
   };
   return twin;
+}
+
+/**
+ * Serialise `emulator.advance` (the testkit refuses overlapping advances) and, in "real" mode,
+ * advance the clock by the real time elapsed, every 100 ms.
+ */
+function realTimeClock(emulator, mode) {
+  if (mode !== "real" && mode !== "manual")
+    throw new TypeError('openTwin clock must be "real" or "manual".');
+  const advance = emulator.advance;
+  let queue = Promise.resolve();
+  emulator.advance = (ms) => {
+    const step = queue.then(() => advance(ms));
+    queue = step.catch(() => {});
+    return step;
+  };
+  if (mode === "manual") return { stop: () => queue };
+  let last = Date.now();
+  let busy = false;
+  const timer = setInterval(() => {
+    if (busy) return;
+    const now = Date.now();
+    const elapsed = now - last;
+    if (elapsed <= 0) return;
+    last = now;
+    busy = true;
+    emulator
+      .advance(elapsed)
+      .catch(() => {})
+      .finally(() => (busy = false));
+  }, 100);
+  timer.unref();
+  return {
+    stop() {
+      clearInterval(timer);
+      return queue;
+    },
+  };
 }
 
 async function lifecycleStatus(name, response) {
