@@ -713,6 +713,9 @@ Every command and refusal code is in \`node_modules/create-clockify-addon/README
 `;
 }
 
+const verifySkill = ".claude/skills/verify-clockify-addon-invariants/SKILL.md";
+const verifySkillCopy =
+  ".agents/skills/verify-clockify-addon-invariants/SKILL.md";
 const raw = "https://raw.githubusercontent.com/apet97/addon-ts-sdk/main/";
 const clientLlms =
   "https://raw.githubusercontent.com/apet97/clockify-ts-sdk/main/llms.txt";
@@ -926,6 +929,8 @@ export async function renderAgentDocs() {
   for (const [name, text] of Object.entries(files))
     files[name] = await format(text, { filepath: name });
   files["llms.txt"] = await renderLlms(files);
+  // The verification skill is hand-written in .claude/skills; .agents/skills holds a generated copy.
+  files[verifySkillCopy] = readFileSync(join(repository, verifySkill), "utf8");
   return files;
 }
 

@@ -65,7 +65,7 @@ To change a schema or a model, start from the vendored schema or the generator. 
 | `docs/maintainers/**` | Architecture, product boundaries, quality gates, publication records, live Marketplace evidence, migration and Java-parity evidence. Only `docs/maintainers/release-readiness.md` states exact published versions. |
 | `MARKETPLACE_DOCS/**` | Captured upstream material with provenance. The numbered snapshots are not builder documentation. |
 | `addon-sdk/src/clockify/generated/**`, `addon-sdk/public-api.snapshot.md` | Generated evidence. Change the inputs or run the update command. Never edit the output. |
-| `scripts/agent-docs.mjs` | Generates the [build-clockify-addon skill](.claude/skills/build-clockify-addon/SKILL.md), its copy in `.agents/skills` and its recipes in `create-clockify-addon/skill`. The inputs are the spec schema, the SDK types and the example handlers. Change an input, then run `npm run docs:agents`. |
+| `scripts/agent-docs.mjs` | Generates the [build-clockify-addon skill](.claude/skills/build-clockify-addon/SKILL.md), its copy in `.agents/skills` and its recipes in `create-clockify-addon/skill`. The inputs are the spec schema, the SDK types and the example handlers. It also copies the hand-written [verification skill](.claude/skills/verify-clockify-addon-invariants/SKILL.md) to `.agents/skills`. Change an input, then run `npm run docs:agents`. `npm run docs:agents:check` fails on drift. |
 | `DECISIONS.md` | Each constraint whose cause is outside this repository. |
 | `docs/archive/**` | Historical evidence. |
 
