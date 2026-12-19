@@ -11,6 +11,9 @@ const DEFAULT_RUNS = 20;
 const DEFAULT_LENGTH = 12;
 const DEFAULT_FAULT_RATE = 0.3;
 const TESTKIT = "@apet97/clockify115-testkit/addon";
+// The default database is Node-only. It loads through the package's own Node subpath, by name,
+// so the portable `testing` entry never reaches node:sqlite or node:fs.
+const SQLITE = "@apet97/clockify-addon-sdk/stores/sqlite";
 
 /**
  * A fault the Clockify twin applies to the next matching request. See EmulatorFault in @apet97/clockify115-testkit.
@@ -153,7 +156,7 @@ export interface CheckInvariantsOptions {
   readonly env?: Omit<RuntimeEnv, "publicKey" | "fetch" | "db" | "parentOrigin">;
   /** Options for the testkit's emulateAddon, such as `seed`, `settings` or `now`. */
   readonly emulator?: Readonly<Record<string, unknown>>;
-  /** Open a fresh, empty database for one run. The default is SQLite in memory. */
+  /** Open a fresh, empty database for one run. The default, on Node, is SQLite in memory. */
   database?(): Promise<{ readonly db: SqlDatabase; close?(): unknown }>;
 }
 
@@ -260,7 +263,8 @@ async function loadEmulator(): Promise<Emulate> {
 }
 
 async function memoryDatabase() {
-  const { createSqliteDatabase } = await import("../stores/sqlite.js");
+  const name: string = SQLITE;
+  const { createSqliteDatabase } = (await import(name)) as typeof import("../stores/sqlite");
   const db = createSqliteDatabase(":memory:");
   return { db, close: () => db.close() };
 }
