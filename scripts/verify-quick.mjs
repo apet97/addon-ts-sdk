@@ -126,8 +126,8 @@ function importers() {
 // (an index or a shared harness) would make nearly every test an importer,
 // so the walk does not continue through it unless it changed itself or
 // --deep is given; the tests beyond it are counted and left to verify:full.
-// A test that names a changed file in a string (it spawns or reads it) is
-// selected too, as is a `<name>.test.*` or `<name>.<kind>.test.*` in the same top-level
+// A test that names a changed file by its repository path, or by its file
+// name from the same folder (it spawns or reads it), is selected too, as is a `<name>.test.*` or `<name>.<kind>.test.*` in the same top-level
 // folder as a changed `<name>.*`.
 const BARREL = 25;
 function affectedTests(changed, rev, deep) {
@@ -148,7 +148,8 @@ function affectedTests(changed, rev, deep) {
         if (/^index\./.test(name) || !SOURCE.test(name)) continue;
         for (const t of tracked) {
             if (!/\.test\.(m|c)?(j|t)s$/.test(t) || near.has(t) || IGNORE.test(t)) continue;
-            if (readFileSync(join(ROOT, t), "utf8").includes(name)) near.add(t);
+            const text = readFileSync(join(ROOT, t), "utf8");
+            if (text.includes(f) || posix.dirname(t) === posix.dirname(f) && text.includes(name)) near.add(t);
         }
     }
     const live = set => [...set].filter(f => existsSync(join(ROOT, f)));
