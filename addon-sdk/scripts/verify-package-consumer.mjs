@@ -279,30 +279,25 @@ ${standaloneProbe(true)}
   run(process.execPath, [script], { cwd: dir, stdio: "inherit" });
 }
 
+function writeStrictTsconfig(dir, typesRoot, include) {
+  const compilerOptions = {
+    target: "ES2022",
+    module: "NodeNext",
+    moduleResolution: "NodeNext",
+    lib: ["ES2022"],
+    strict: true,
+    noEmit: true,
+    resolveJsonModule: true,
+    skipLibCheck: false,
+    typeRoots: [typesRoot],
+    types: ["node"],
+  };
+  const config = { compilerOptions, include: [include] };
+  writeFileSync(join(dir, "tsconfig.json"), JSON.stringify(config, null, 2), "utf8");
+}
+
 function runTypeScriptConsumer(dir, typesRoot, tscBin) {
-  writeFileSync(
-    join(dir, "tsconfig.json"),
-    JSON.stringify(
-      {
-        compilerOptions: {
-          target: "ES2022",
-          module: "NodeNext",
-          moduleResolution: "NodeNext",
-          lib: ["ES2022"],
-          strict: true,
-          noEmit: true,
-          resolveJsonModule: true,
-          skipLibCheck: false,
-          typeRoots: [typesRoot],
-          types: ["node"],
-        },
-        include: ["smoke.ts"],
-      },
-      null,
-      2,
-    ),
-    "utf8",
-  );
+  writeStrictTsconfig(dir, typesRoot, "smoke.ts");
   writeFileSync(
     join(dir, "smoke.ts"),
     `import {
@@ -375,29 +370,7 @@ ${standaloneProbe()}
 }
 
 function runCommonJsTypeScriptConsumer(dir, typesRoot, tscBin) {
-  writeFileSync(
-    join(dir, "tsconfig.json"),
-    JSON.stringify(
-      {
-        compilerOptions: {
-          target: "ES2022",
-          module: "NodeNext",
-          moduleResolution: "NodeNext",
-          lib: ["ES2022"],
-          strict: true,
-          noEmit: true,
-          resolveJsonModule: true,
-          skipLibCheck: false,
-          typeRoots: [typesRoot],
-          types: ["node"],
-        },
-        include: ["smoke.cts"],
-      },
-      null,
-      2,
-    ),
-    "utf8",
-  );
+  writeStrictTsconfig(dir, typesRoot, "smoke.cts");
   writeFileSync(
     join(dir, "smoke.cts"),
     `import sdk = require("@apet97/clockify-addon-sdk");
