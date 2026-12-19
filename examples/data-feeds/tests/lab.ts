@@ -89,11 +89,38 @@ export function entry(
 
 export type Entry = ReturnType<typeof entry>;
 
+/** The zones the scenarios read reports in. */
+export const ZONES = ["UTC", "Europe/Belgrade", "America/New_York"] as const;
+
+/** The instant `date` begins in `zone`. */
+export function localMidnight(date: string, zone: string): number {
+  const utc = Date.parse(date + "T00:00:00Z");
+  const offset = (instant: number) => {
+    const name = new Intl.DateTimeFormat("en-US", {
+      timeZone: zone,
+      timeZoneName: "longOffset",
+    })
+      .formatToParts(instant)
+      .find((part) => part.type === "timeZoneName")!.value;
+    const [, sign, hours = "0", minutes = "0"] =
+      /GMT(?:([+-])(\d\d):(\d\d))?/.exec(name) ?? [];
+    return (sign === "-" ? -1 : 1) * (+hours * HOUR + +minutes * 60_000);
+  };
+  return utc - offset(utc - offset(utc));
+}
+
 /**
- * Random entries in [from, through]: whole seconds between 06:00 and 18:00 UTC, so they stay inside the range in any
- * zone from UTC-5 to UTC+5, with at least one on the first and the last day, and some outside the range.
+ * Random entries: most in [from, through] between 06:00 and 18:00 UTC, with at least one on the first and the last
+ * day, and some well after the range. Beside those, for each zone in `zones`, one entry just before and one just after
+ * local midnight at the start of the range and after its last day, so a feed that reads the range in another zone
+ * counts different entries.
  */
-export function entries(r: Random, from: string, days: number): Entry[] {
+export function entries(
+  r: Random,
+  from: string,
+  days: number,
+  zones: readonly string[] = ZONES,
+): Entry[] {
   const first = Date.parse(from + "T06:00:00Z");
   const made: Entry[] = [];
   const starts = new Set<number>();
@@ -120,6 +147,33 @@ export function entries(r: Random, from: string, days: number): Entry[] {
   add(days - 1);
   for (let i = r.int(10); i > 0; i--) add(r.int(days));
   for (let i = r.int(3); i > 0; i--) add(days + 3 + r.int(5));
+  const after = new Date(Date.parse(from) + days * 24 * HOUR)
+    .toISOString()
+    .slice(0, 10);
+  for (const zone of zones)
+    for (const edge of [from, after]) {
+      const midnight = localMidnight(edge, zone);
+      // One entry ending in the hour before local midnight and one starting in the hour after it. Each lies within
+      // 55 minutes of its own midnight, so it never crosses the range edge of another zone (an hour or more away).
+      for (const offset of [-55 * 60, 1]) {
+        let start: number;
+        do start = midnight + (offset + r.int(25 * 60)) * 1000;
+        while (starts.has(start));
+        starts.add(start);
+        made.push(
+          entry(
+            (0xe000 + made.length).toString(16).padStart(24, "0"),
+            r.pick([OWNER, OTHER]),
+            r.pick(PROJECTS),
+            start,
+            60 + r.int(25 * 60),
+            true,
+            r.pick([2500, 10_000, 12_345]),
+            r.pick([0, 1000]),
+          ),
+        );
+      }
+    }
   return made;
 }
 

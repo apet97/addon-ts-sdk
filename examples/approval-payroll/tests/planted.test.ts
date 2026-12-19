@@ -10,7 +10,12 @@ import {
   type InvariantReport,
 } from "@apet97/clockify-addon-sdk/testing";
 import { payrollInvariants } from "./invariants.js";
-import { lab, payrollSink } from "./lab.js";
+import {
+  checkReapprovalByAnotherManager,
+  lab,
+  payrollSink,
+  WEEKS,
+} from "./lab.js";
 import { checkPage } from "./page.js";
 
 const root = join(import.meta.dirname, "..");
@@ -160,6 +165,26 @@ test("a pay week that drops Sunday breaks an invariant whose week the add-on doe
     "an approved value never changes silently",
   );
 });
+
+const FIRST_APPROVER = [
+  "lib/destination.ts",
+  "    approvedBy: period.approval?.by,",
+  '    approvedBy: period.history.find((h) => h.event === "approved")?.by,',
+] as const;
+
+test("a batch that names the week's first approver after a re-approval breaks the export invariant", async () => {
+  broke(await planted(...FIRST_APPROVER), EXPORT);
+});
+
+test("a batch that names the week's first approver after a re-approval fails the fixed re-approval check", () =>
+  plant(...FIRST_APPROVER, async (addon) => {
+    await using world = await lab({ addon });
+    await world.configure();
+    await assert.rejects(
+      checkReapprovalByAnotherManager(world, WEEKS[0]),
+      assert.AssertionError,
+    );
+  }));
 
 test("a page whose hours leave out a person fails the page check", () =>
   pageBreaks(

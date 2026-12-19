@@ -512,3 +512,69 @@ export async function lab(options: LabOptions = {}) {
   return lab;
 }
 export type Lab = Awaited<ReturnType<typeof lab>>;
+
+/**
+ * The week approved by MANAGER2, then an hour added to a worker's entry and delivered, then prepared again,
+ * re-approved by MANAGER and confirmed by PAYROLL. The batch must name MANAGER, who approved the lines it carries, not MANAGER2, whose
+ * approval the change superseded.
+ */
+export async function checkReapprovalByAnotherManager(
+  world: Lab,
+  start: string,
+) {
+  assert.equal(
+    (await world.act(MANAGER, "/actions/prepare", { period: start })).status,
+    200,
+  );
+  await world.idle();
+  const first = (await world.period(start))!;
+  assert.equal(
+    (
+      await world.act(MANAGER2, "/actions/approve", {
+        period: start,
+        digest: first.digest,
+      })
+    ).status,
+    200,
+  );
+  const target = world
+    .entries()
+    .find(
+      ({ userId, timeInterval }) =>
+        userId === WORKER && timeInterval.start.startsWith(start),
+    );
+  assert.ok(target);
+  await world.edit(target.id, (entry) => ({
+    ...entry,
+    timeInterval: {
+      ...entry.timeInterval,
+      end: new Date(Date.parse(entry.timeInterval.end) + HOUR).toISOString(),
+    },
+  }));
+  assert.equal((await world.period(start))?.stage, "changed");
+  assert.equal(
+    (await world.act(MANAGER, "/actions/prepare", { period: start })).status,
+    200,
+  );
+  await world.idle();
+  const changed = (await world.period(start))!;
+  assert.equal(changed.stage, "open");
+  assert.notEqual(changed.digest, first.digest);
+  for (const [who, path] of [
+    [MANAGER, "/actions/approve"],
+    [PAYROLL, "/actions/confirm"],
+  ] as const) {
+    const answer = await world.act(who, path, {
+      period: start,
+      digest: changed.digest,
+    });
+    assert.equal(answer.status, 200, answer.body.message);
+  }
+  await world.idle();
+  assert.equal((await world.period(start))?.stage, "exported");
+  const [sent] = world.sink.received;
+  assert.ok(sent);
+  assert.equal(sent.digest, changed.digest);
+  assert.equal(sent.body.approvedBy, MANAGER);
+  assert.equal(sent.body.confirmedBy, PAYROLL);
+}

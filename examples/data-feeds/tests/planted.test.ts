@@ -82,6 +82,15 @@ test("a report range that drops the last day breaks the match with a direct repo
   broke(report, INVARIANTS.same);
 });
 
+test("a report always read in UTC breaks the match with a direct report in the feed's zone", async () => {
+  const report = await planted(
+    "lib/measure.ts",
+    "timeZone: period.timeZone,",
+    'timeZone: "UTC",',
+  );
+  broke(report, INVARIANTS.same);
+});
+
 test("rows that read money from the time report's group break the match with a direct report", async () => {
   const report = await planted(
     "lib/measure.ts",

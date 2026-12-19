@@ -411,6 +411,50 @@ const steps: InvariantStep[] = [
     },
   },
   {
+    // Without this the generator rarely reaches a second approval by the other manager after a change.
+    name: "one manager approves, time changes, the other manager prepares and re-approves, and payroll confirms",
+    weight: 1,
+    async run(world) {
+      const lab = labOf(world);
+      const week = pick(world, WEEKS);
+      const [first, second] = world.random.chance(0.5)
+        ? [MANAGER, MANAGER2]
+        : [MANAGER2, MANAGER];
+      const step = async (who: string, path: string) => {
+        const answer = await lab.act(
+          who,
+          path,
+          path === "/actions/prepare"
+            ? { period: week }
+            : { period: week, digest: await current(world, week) },
+        );
+        world.note(`  ${who} ${path.slice(9)} ${week}: ${answer.status}`);
+      };
+      await step(first, "/actions/prepare");
+      await lab.idle();
+      await step(first, "/actions/approve");
+      const target = lab
+        .entries()
+        .find((entry) => entry.timeInterval.start.startsWith(week));
+      if (!target) return;
+      world.note(`  change ${target.id} by 1 h`);
+      await lab.edit(target.id, (entry) => ({
+        ...entry,
+        timeInterval: {
+          ...entry.timeInterval,
+          end: new Date(
+            Date.parse(entry.timeInterval.end) + HOUR,
+          ).toISOString(),
+        },
+      }));
+      await lab.idle();
+      await step(second, "/actions/prepare");
+      await lab.idle();
+      await step(second, "/actions/approve");
+      await step(PAYROLL, "/actions/confirm");
+    },
+  },
+  {
     name: "a person retries an export",
     weight: 1,
     async run(world) {

@@ -3,6 +3,7 @@ import { test } from "node:test";
 import { batchId } from "../src/lib/destination.js";
 import { checkPage } from "./page.js";
 import {
+  checkReapprovalByAnotherManager,
   lab,
   MANAGER,
   MANAGER2,
@@ -192,6 +193,12 @@ test("a change after approval reopens the week, and the export carries only the 
   );
   assert.equal(world.sink.commitsOf(WEEK), 1);
   assert.equal(world.sink.received[0]?.digest, exported.digest);
+});
+
+test("a week re-approved by another manager after a change names that manager in the batch", async () => {
+  await using world = await lab();
+  await world.configure();
+  await checkReapprovalByAnotherManager(world, WEEK);
 });
 
 test("an approval of lines that changed before it is refused", async () => {

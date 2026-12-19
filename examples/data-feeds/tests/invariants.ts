@@ -24,6 +24,7 @@ import {
 import {
   CREATE_DEFAULTS,
   OWNER,
+  ZONES,
   entries,
   expectedTotals,
   feedTwin,
@@ -42,7 +43,6 @@ export const INVARIANTS = {
   access: "a revoked feed or an owner without admin access serves nothing",
   uninstall: "uninstall leaves no rows and no working feed",
 } as const;
-const ZONES = ["UTC", "Europe/Belgrade", "America/New_York"];
 /**
  * One- and two-level groupings. The twin answers summary reports grouped by project and by project then user; it has
  * no recording for USER, CLIENT or CLIENT then PROJECT as the outer group (501 even with decisions: "model"), so the
