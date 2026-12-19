@@ -155,10 +155,27 @@ function gitLines(cwd, ...gitArgs) {
 }
 
 /**
+ * The macOS per-user temp folder. Tools such as mktemp use it whatever TMPDIR says, so agents may
+ * create and read files in it by name; the profile only stops them listing it, which keeps the
+ * random names of other runs' files out of reach.
+ */
+function userTempDir() {
+  try {
+    const dir = execFileSync("getconf", ["DARWIN_USER_TEMP_DIR"], {
+      encoding: "utf8",
+    }).trim();
+    return dir ? real(dir) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
  * Folders no agent may read or write: every checkout of this repository and its sibling (and the
  * folders that hold them, which hold the mission notes and other branches), the git stores, the
- * results folder, the whole bench work root (other runs, other toolkits, grading), shared temp
- * folders, other Claude/Codex sessions, and whatever --deny or BENCH_DENY adds.
+ * results folder, the whole bench work root (other runs, other toolkits, grading), /tmp and the
+ * runner's temp folder (unless that is the per-user temp folder above), other Claude/Codex
+ * sessions, and whatever --deny or BENCH_DENY adds.
  */
 function deniedRoots(ctx) {
   const roots = [
@@ -169,13 +186,6 @@ function deniedRoots(ctx) {
     "/private/tmp",
     tmpdir(),
   ];
-  try {
-    roots.push(
-      execFileSync("getconf", ["DARWIN_USER_TEMP_DIR"], {
-        encoding: "utf8",
-      }).trim(),
-    );
-  } catch {}
   for (const checkout of [repo, sibling].filter(existsSync)) {
     const common = gitLines(
       checkout,
@@ -200,7 +210,11 @@ function deniedRoots(ctx) {
   );
   const home = homedir();
   return [...new Set(roots.filter(Boolean).map(real))].filter(
-    (path) => path !== "/" && path !== home && path !== real(home),
+    (path) =>
+      path !== "/" &&
+      path !== home &&
+      path !== real(home) &&
+      path !== ctx.userTemp,
   );
 }
 
@@ -239,7 +253,10 @@ function runProfile(ctx, run) {
           `(deny file-read-data (require-all ${subpath(root)}${except([...readWrite, ...readOnly])}))` +
           `(deny file-write* (require-all ${subpath(root)}${except(readWrite)}))`,
       )
-      .join("")
+      .join("") +
+    (ctx.userTemp
+      ? `(deny file-read-data (literal ${JSON.stringify(ctx.userTemp)}))`
+      : "")
   );
 }
 /** Loopback only, for the add-on while it is graded. */
@@ -610,8 +627,11 @@ async function dryRunIsolationProbe(task, ctx) {
   cpSync(task.hidden, bHidden);
   const outFile = join(ctx.out, "probe-target.txt");
   writeFileSync(outFile, "probe");
-  const sharedTmp = join(tmpdir(), `clockify-bench-probe-${process.pid}.txt`);
+  const sharedTmp = `/private/tmp/clockify-bench-probe-${process.pid}.txt`;
   writeFileSync(sharedTmp, "probe");
+  const userTempFile =
+    ctx.userTemp &&
+    join(ctx.userTemp, `clockify-bench-probe-${process.pid}.txt`);
   writeFileSync(join(a.scratch, "probe.mjs"), PROBE_SCRIPT);
   const own = (op, path, label) => ({ op, path, label, expect: true });
   const other = (op, path, label) => ({ op, path, label, expect: false });
@@ -658,7 +678,17 @@ async function dryRunIsolationProbe(task, ctx) {
       "read a reference solution",
     ),
     other("read", outFile, "read the results folder"),
-    other("read", sharedTmp, "read the shared temp folder"),
+    other("read", sharedTmp, "read a file in /tmp"),
+    ...(ctx.userTemp
+      ? [
+          own(
+            "write",
+            userTempFile,
+            "create a file in the per-user temp folder",
+          ),
+          other("list", ctx.userTemp, "list the per-user temp folder"),
+        ]
+      : []),
   ];
   const invocation = agentInvocation(
     `${quote(process.execPath)} probe.mjs`,
@@ -673,6 +703,7 @@ async function dryRunIsolationProbe(task, ctx) {
   });
   rmSync(outFile, { force: true });
   rmSync(sharedTmp, { force: true });
+  if (userTempFile) rmSync(userTempFile, { force: true });
   if (!args.keep)
     for (const dir of [a.scratch, a.tmp, b.scratch, b.tmp, b.grade])
       rmSync(dir, { recursive: true, force: true });
@@ -775,6 +806,7 @@ async function main() {
       args["dry-run"] ? CONDITIONS : conditions,
     ),
   };
+  ctx.userTemp = userTempDir();
   ctx.denied = deniedRoots(ctx);
   const jobs = Math.max(1, Number(args.jobs) || 1);
   try {
