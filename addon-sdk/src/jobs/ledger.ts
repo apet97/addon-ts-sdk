@@ -67,7 +67,9 @@ const unsent = "clockify_job_rows.status = 'pending' AND clockify_job_rows.attem
 
 /** When the send of an attempted row must have left (its sender's lease end), or undefined if unknown. */
 function sendByOf(row: SqlRow | undefined): number | undefined {
-  return row?.send_by === null || row?.send_by === undefined ? undefined : sqlInt(row.send_by, "send_by");
+  return row?.send_by === null || row?.send_by === undefined
+    ? undefined
+    : sqlInt(row.send_by, "send_by");
 }
 
 export function rowProcessor<T extends JobStateTableSpec>(

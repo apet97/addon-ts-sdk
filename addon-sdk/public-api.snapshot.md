@@ -10127,7 +10127,14 @@ type Awaitable<T> = T | Promise<T>;
 export interface ProcessRow<T = unknown> {
     readonly rowKey: string;
     readonly marker: string;
-    readonly send: (marker: string) => Awaitable<WriteOutcome<T>>;
+    /**
+     * Send the row's write. It runs right after the claim that checks ownership and marks the row sent,
+     * in one statement. Pass `signal` to the request: it aborts when this run's lease ends, after which
+     * another worker may take the job over and read the row back.
+     */
+    readonly send: (marker: string, options: {
+        readonly signal: AbortSignal;
+    }) => Awaitable<WriteOutcome<T>>;
     /** Minimum age of the persisted attempt before read-back. An earlier call returns the uncertain row. */
     readonly settlementMs?: number;
     /** Set confirmed on an absent result only after settlement and a complete follow-up search. */
@@ -10679,9 +10686,11 @@ export declare function services(definition: Definition, plan: AddonPlan, stores
         readonly parentOrigin: string;
     };
     stores: AddonStores;
-    context: (request: ContextRequest, claims: ClockifyLifecycleMatchedClaims, handler: OperationList, { viewer, acceptedSettings, writeFence: handlerFence, }?: {
+    context: (request: ContextRequest, claims: ClockifyLifecycleMatchedClaims, handler: OperationList, { viewer, acceptedSettings, generation, writeFence: handlerFence, }?: {
         viewer?: string;
         acceptedSettings?: Values;
+        /** The installation generation the caller already checked; storage binds to it. */
+        generation?: string;
         writeFence?: () => Promise<void>;
     }) => Promise<HandlerContext<Uses>>;
     installationJobs: (identity: {
@@ -11267,7 +11276,7 @@ import type { JobLimits, WrappedJobFields } from "../jobs/preset.js";
 import { type AddonErrorReporter } from "../shared/addon.js";
 import { type SqlDatabase } from "../stores/sql.js";
 import type { Fence } from "./context.js";
-import type { JobProgress, Kit } from "./kit.js";
+import { type JobProgress, type Kit } from "./kit.js";
 import { type Machine } from "./job-machines.js";
 import type { HandlerContext } from "./handlers.js";
 import type { OperationList, Uses } from "./policy.js";
@@ -11654,6 +11663,7 @@ export {};
 ```ts
 import { type SqlDatabase, type SqlMigration } from "../stores/sql.js";
 import { type JsonValue } from "./common.js";
+import { InstallationRemoved } from "./context.js";
 /** One stored value with the revision that a conditional write compares. */
 export interface DataItem<T = JsonValue> {
     readonly key: string;
@@ -11728,17 +11738,18 @@ export declare const CLOCKIFY_KIT_MIGRATIONS: readonly SqlMigration[];
 type Identity = readonly [workspaceId: string, addonId: string];
 /** The kit's storage beside the installation stores, for SQL or memory. */
 export interface Kit {
-    data(workspaceId: string, addonId: string): WorkspaceData;
+    /** With `generation`, every write and delete is refused once that installation generation is gone. */
+    data(workspaceId: string, addonId: string, generation?: string): WorkspaceData;
     dataVersion(workspaceId: string, addonId: string): Promise<number>;
     /** Move the version only from `from`. Returns false when another process moved it. */
     setDataVersion(workspaceId: string, addonId: string, from: number, to: number): Promise<boolean>;
-    recordFailure(workspaceId: string, addonId: string, failure: Omit<WebhookFailure, "id" | "failedAt" | "attempts">): Promise<void>;
+    recordFailure(workspaceId: string, addonId: string, failure: Omit<WebhookFailure, "id" | "failedAt" | "attempts">, generation?: string): Promise<void>;
     failures(workspaceId: string, addonId: string): Promise<WebhookFailure[]>;
     retried(workspaceId: string, addonId: string, id: string, outcome: "done" | string): Promise<void>;
     setProgress(workspaceId: string, addonId: string, subject: {
         id: string;
         generation: string;
-    }, progress: Omit<JobProgress, "updatedAt">): Promise<void>;
+    }, progress: Omit<JobProgress, "updatedAt">, generation?: string): Promise<void>;
     progress(workspaceId: string, addonId: string, subject: {
         id: string;
         generation: string;
@@ -11754,7 +11765,13 @@ export interface Kit {
     residual(workspaceId: string, addonId: string): Promise<Record<string, number>>;
     installations(): Promise<Identity[]>;
 }
-export declare function openKit(db: SqlDatabase | undefined, now: () => number, exists: (workspaceId: string, addonId: string) => Promise<boolean>): Promise<Kit>;
+/** The installation generation a `kit.data` handle was bound to, if any. */
+export declare function boundGeneration(storage: WorkspaceData): string | undefined;
+/**
+ * `exists` answers whether the installation is present, and with a generation, whether that
+ * generation is the installed one. `refused` hears every write refused because its generation is gone.
+ */
+export declare function openKit(db: SqlDatabase | undefined, now: () => number, exists: (workspaceId: string, addonId: string, generation?: string) => Promise<boolean>, refused?: (error: InstallationRemoved) => void): Promise<Kit>;
 export declare function checkInstallMigrations(migrations: readonly InstallMigration[] | undefined): void;
 /** Run the pending install migrations of one installation in order. Returns the versions applied. */
 export declare function upgradeInstallation(kit: Kit, migrations: readonly InstallMigration[] | undefined, db: SqlDatabase | undefined, workspaceId: string, addonId: string, report?: (version: number, outcome: "applied" | "failed") => void): Promise<number[]>;

@@ -22,7 +22,10 @@ export interface ProcessRow<T = unknown> {
    * in one statement. Pass `signal` to the request: it aborts when this run's lease ends, after which
    * another worker may take the job over and read the row back.
    */
-  readonly send: (marker: string, options: { readonly signal: AbortSignal }) => Awaitable<WriteOutcome<T>>;
+  readonly send: (
+    marker: string,
+    options: { readonly signal: AbortSignal },
+  ) => Awaitable<WriteOutcome<T>>;
   /** Minimum age of the persisted attempt before read-back. An earlier call returns the uncertain row. */
   readonly settlementMs?: number;
   /** Set confirmed on an absent result only after settlement and a complete follow-up search. */

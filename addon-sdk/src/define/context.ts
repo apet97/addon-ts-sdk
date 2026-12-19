@@ -232,9 +232,11 @@ export function services(
           ...(nonce && { nonce }),
         });
         if (nonce)
-          await kit.data(workspaceId, addonId, generation).put(FEED_LINK_COLLECTION, feedKey(id, subject), {
-            nonce,
-          });
+          await kit
+            .data(workspaceId, addonId, generation)
+            .put(FEED_LINK_COLLECTION, feedKey(id, subject), {
+              nonce,
+            });
         return publicOrigin + path;
       },
       async revoke(id, { subject }) {

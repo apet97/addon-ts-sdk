@@ -98,15 +98,11 @@ it(
   },
 );
 
-it(
-  "refuses a stale handler's writes after a reinstall on D1",
-  { timeout: 60_000 },
-  async () => {
-    await expectStaleWritesRefused(
-      await threeInstallations(createD1Database(await mf.getD1Database("STALE"))),
-    );
-  },
-);
+it("refuses a stale handler's writes after a reinstall on D1", { timeout: 60_000 }, async () => {
+  await expectStaleWritesRefused(
+    await threeInstallations(createD1Database(await mf.getD1Database("STALE"))),
+  );
+});
 
 it(
   "purges child tables first and reports rows tied to the workspace by any column on D1",

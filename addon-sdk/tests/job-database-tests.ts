@@ -1347,7 +1347,10 @@ export function jobDatabaseTests(connect: () => Connections | Promise<Connection
     });
     expect(first).toMatchObject({ status: "interrupted" });
     expect(send).not.toHaveBeenCalled();
-    expect(await peer.store.getRow("task", "item")).toMatchObject({ status: "pending", attempt: "sent" });
+    expect(await peer.store.getRow("task", "item")).toMatchObject({
+      status: "pending",
+      attempt: "sent",
+    });
 
     const readBack = vi.fn(async () => ({ status: "absent", confirmed: true }) as const);
     const resume = () =>

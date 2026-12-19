@@ -731,7 +731,17 @@ function sqlKit(db: SqlDatabase, now: () => number, refuse: () => InstallationRe
           `INSERT INTO clockify_addon_webhook_failures
             (id, workspace_id, addon_id, path, event, payload_json, attempts, error, failed_at)
            SELECT ?, ?, ?, ?, ?, ?, 1, ?, ? WHERE ${own.exists} RETURNING id`,
-          [crypto.randomUUID(), w, a, path, event, JSON.stringify(payload), error, now(), ...own.params],
+          [
+            crypto.randomUUID(),
+            w,
+            a,
+            path,
+            event,
+            JSON.stringify(payload),
+            error,
+            now(),
+            ...own.params,
+          ],
         ),
       );
       if (!rows.length && generation !== undefined) await require(w, a, generation);
