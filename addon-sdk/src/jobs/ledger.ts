@@ -63,23 +63,6 @@ export async function readRow(
   return row && rowFrom(row);
 }
 
-/** Rows of one subject generation in row key order, after `after`. */
-export async function listRows(
-  db: SqlDatabase,
-  subjectId: string,
-  generation: string,
-  { after, limit }: { readonly after?: string; readonly limit: number },
-): Promise<JobRow[]> {
-  const rows = await db.run(
-    sql(
-      `SELECT * FROM clockify_job_rows WHERE subject_id = ? AND generation = ?${after === undefined ? "" : " AND row_key > ?"}
-       ORDER BY row_key LIMIT ?`,
-      [subjectId, generation, ...(after === undefined ? [] : [after]), limit],
-    ),
-  );
-  return rows.map(rowFrom);
-}
-
 const unsent = "clockify_job_rows.status = 'pending' AND clockify_job_rows.attempt = 'unsent'";
 
 export function rowProcessor<T extends JobStateTableSpec>(
@@ -257,4 +240,21 @@ export function rowProcessor<T extends JobStateTableSpec>(
   }
 
   return { processRow, releaseRow };
+}
+
+/** Rows of one subject generation in row key order, after `after`. */
+export async function listRows(
+  db: SqlDatabase,
+  subjectId: string,
+  generation: string,
+  { after, limit }: { readonly after?: string; readonly limit: number },
+): Promise<JobRow[]> {
+  const rows = await db.run(
+    sql(
+      `SELECT * FROM clockify_job_rows WHERE subject_id = ? AND generation = ?${after === undefined ? "" : " AND row_key > ?"}
+       ORDER BY row_key LIMIT ?`,
+      [subjectId, generation, ...(after === undefined ? [] : [after]), limit],
+    ),
+  );
+  return rows.map(rowFrom);
 }
