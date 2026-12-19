@@ -9,9 +9,23 @@ export const routes: readonly {
   path: string;
   method: "GET" | "POST";
   admin: boolean;
+  url?: string;
+  params?: boolean;
+  body?: object;
   start?: { job: string; succeeded: string };
 }[] = [
-  { path: "/api/billable-sweep", method: "POST", admin: true },
-  { path: "/api/billable-sweep-status", method: "GET", admin: true },
+  {
+    path: "/api/billable-sweep",
+    method: "POST",
+    admin: true,
+    body: { from: "2026-12-16", to: "2026-12-16", userIds: ["example"] },
+  },
+  {
+    path: "/api/billable-sweep/:jobId",
+    method: "GET",
+    admin: true,
+    params: true,
+    url: "/api/billable-sweep/example",
+  },
 ];
 export const schedules: readonly string[] = [];
