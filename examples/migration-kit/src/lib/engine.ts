@@ -1,5 +1,18 @@
-import type { WorkspaceData } from "@apet97/clockify-addon-sdk/define";
-import { policy } from "@apet97/clockify115-sdk/behavior";
+import type {
+  AddonJobContext,
+  AddonJobs,
+  WorkspaceData,
+} from "@apet97/clockify-addon-sdk/define";
+import type {
+  JobRow,
+  ReadbackOutcome,
+  WriteOutcome as RowOutcome,
+} from "@apet97/clockify-addon-sdk/jobs";
+import { createClockifyLag } from "@apet97/clockify115-sdk/lag";
+import {
+  resolveUncertainWrite,
+  type WriteOutcome,
+} from "@apet97/clockify115-sdk/write-outcome";
 import {
   MigrationFailure,
   sameEntry,
@@ -17,50 +30,50 @@ import {
   type Plan,
   type PlannedRow,
 } from "./plan.js";
+import { marker, markerOf, receiptsOf, rowKey, type Marker } from "./rows.js";
 import { billableCents, seconds } from "./source.js";
 import {
-  readReceipt,
-  receiptKey,
-  receiptsOf,
   snapshotEntries,
   snapshotMeta,
-  writeReceipt,
   type Issue,
   type Migration,
-  type Receipt,
   type Reconciliation,
   type Totals,
 } from "./store.js";
 
 /** Clockify refusing this many rows in a row stops the import: a workspace setting refuses every entry. */
 export const REFUSALS_IN_A_ROW = 5;
-/** The most creates of one row. Each repeat follows a read-back that confirmed the entry is absent. */
+/** The most sends of one row in one run. Each repeat follows a read-back that confirmed the entry is absent. */
 export const MAX_SENDS = 3;
-/** The most repeats of a request that never left the add-on. */
-const NOT_TAKEN_REPEATS = 5;
-/** Wait this long after an uncertain create before reading it back. */
-const UNCERTAIN_CREATE_SETTLE_MS = policy.lag.uncertainCreate;
-/** An entry still missing this long after the first read-back is absent. */
-const ABSENCE_CONFIRM_MS = policy.lag.absence;
-const SETTLE_TICK_MS = 250;
-const MAX_SETTLE_TICKS = 1_200;
 const MAX_DESCRIPTION = 3_000;
 const MAX_ISSUES_KEPT = 200;
 /** Wait this long after the import before reading entries back, so Clockify lists the last ones. */
 export const FINAL_CHECK_SETTLE_MS = 30_000;
 
-/** What the engine needs from its runtime. The add-on passes the job context; nothing here is source-specific. */
+/** The row reason of a request that never left the add-on. */
+const NOT_SENT = "not-sent";
+/** The row reason of a confirmed absence: Clockify does not have what was sent. */
+const ABSENT = "absent";
+/** An error reply's row reason starts with this, then the reply's code. */
+const REPLIED = "replied:";
+
+/** What the engine needs from its runtime: the job context of the source account's subject. */
 export interface EngineRuntime {
   readonly storage: WorkspaceData;
+  readonly jobs: Pick<AddonJobs, "rows">;
   now(): number;
   /** Throws when another process took the job over. */
   fence(): Promise<void>;
+  /** Waits on the add-on's clock. */
   sleep(ms: number): Promise<void>;
   progress(report: {
     done: number;
     total?: number;
     message?: string;
   }): Promise<void>;
+  readonly processRow: AddonJobContext["processRow"];
+  readonly releaseRow: AddonJobContext["releaseRow"];
+  getRow(rowKey: string): Promise<JobRow | undefined>;
 }
 
 export type ImportResult =
@@ -101,32 +114,21 @@ class Stop extends Error {
   }
 }
 
-const LEASE_LOST = () =>
-  new Stop(
-    "LEASE_LOST",
-    "Another import process changed this migration's receipts; this one stopped.",
-  );
-
-type RowResult = "written" | "refused" | "uncertain";
-
-/** Build a migration's plan from its stored snapshot, its receipts and the workspace as it is now. */
+/** Build a migration's plan from its stored snapshot, the row outcomes of its source account and the workspace now. */
 export async function currentPlan(
-  storage: WorkspaceData,
+  ctx: {
+    readonly storage: WorkspaceData;
+    readonly jobs: Pick<AddonJobs, "rows">;
+  },
   migration: Migration,
   users: readonly DestUser[],
   destProjects: readonly DestProject[],
 ): Promise<Plan> {
-  const meta = await snapshotMeta(storage, migration.id);
+  const meta = await snapshotMeta(ctx.storage, migration.id);
   const entries = await snapshotEntries(
-    storage,
+    ctx.storage,
     migration.id,
     migration.chunks,
-  );
-  const receipts = await receiptsOf(
-    storage,
-    migration.source,
-    migration.accountId,
-    "entry",
   );
   return buildPlan({
     entries,
@@ -135,37 +137,42 @@ export async function currentPlan(
     mapping: migration.mapping,
     users,
     destProjects,
-    receipts,
+    receipts: await receiptsOf(ctx.jobs, migration, "entry"),
     migrationId: migration.id,
   });
 }
 
-/** The Clockify project of a row: its mapped project, or the one a receipt says the import created. */
+/** The Clockify project of a row: its mapped project, or the one the import created. */
 export async function projectOf(
-  storage: WorkspaceData,
-  migration: Migration,
+  runtime: Pick<EngineRuntime, "getRow">,
   row: PlannedRow,
 ): Promise<string | undefined> {
   if (!row.project) return undefined;
   if ("id" in row.project) return row.project.id;
-  const receipt = await readReceipt(
-    storage,
-    receiptKey(
-      migration.source,
-      migration.accountId,
-      "project",
-      row.project.create,
-    ),
-  );
-  return receipt?.value.state === "created"
-    ? receipt.value.targetId
-    : undefined;
+  const created = await runtime.getRow(rowKey("project", row.project.create));
+  return created?.status === "created" ? created.targetId : undefined;
+}
+
+/** The SDK row outcome of a Clockify write. Only a request that never left the add-on is refused. */
+function rowOutcome(
+  outcome: WriteOutcome<{ id: string }>,
+): RowOutcome<{ id: string }> {
+  if (outcome.status === "created") return outcome;
+  if (outcome.status === "refused")
+    return { status: "refused", reason: NOT_SENT };
+  return {
+    status: "possibly-committed",
+    cause:
+      outcome.cause === "error-reply"
+        ? `${REPLIED}${outcome.code ?? "error-reply"}`
+        : outcome.cause,
+  };
 }
 
 /**
- * Run or continue the import of a migration. Every write goes through a receipt keyed by source, account and source
- * row: a receipt is marked `sending` before the create goes out, so a create whose answer was lost, or a process that
- * died during it, is read back from Clockify and never sent again blind.
+ * Run or continue the import of a migration. Every write is a row of the SDK's `processRow`, keyed by source row:
+ * it is sent at most once, and a send whose answer was lost, or a process that died during it, is read back from
+ * Clockify with the peer SDK's `resolveUncertainWrite` before anything else happens to that row.
  */
 export async function runImport(
   runtime: EngineRuntime,
@@ -173,329 +180,146 @@ export async function runImport(
   migration: Migration,
   plan: Plan,
 ): Promise<ImportResult> {
-  const { storage } = runtime;
   const all = rows(plan);
-  const refusedInARow: { key: string; revision: number; receipt: Receipt }[] =
-    [];
+  const refusedInARow: string[] = [];
+  const lag = createClockifyLag({ sleep: (ms) => runtime.sleep(ms) });
   let done = 0;
   const report = (message: string) =>
     runtime.progress({ done, total: all.length, message });
 
-  async function project(row: PlannedRow): Promise<string | undefined> {
-    if (!row.project) return undefined;
-    if ("id" in row.project) return row.project.id;
-    return ensureProject(row.project.create, row.project.name);
-  }
-
-  const projectIds = new Map<string, string>();
-  async function ensureProject(
-    sourceId: string,
-    name: string,
-  ): Promise<string> {
-    const known = projectIds.get(sourceId);
-    if (known) return known;
-    const key = receiptKey(
-      migration.source,
-      migration.accountId,
-      "project",
-      sourceId,
-    );
-    for (let attempt = 0; attempt < MAX_SENDS; attempt++) {
-      await runtime.fence();
-      const item = await readReceipt(storage, key);
-      if (item?.value.state === "created" && item.value.targetId) {
-        projectIds.set(sourceId, item.value.targetId);
-        return item.value.targetId;
-      }
-      if (
-        item &&
-        item.value.state !== "pending" &&
-        item.value.state !== "refused"
-      ) {
-        const found = await destination.findProject(name);
-        if (found) {
-          await save(
-            key,
-            { ...item.value, state: "created", targetId: found.id },
-            item.revision,
-          );
-          projectIds.set(sourceId, found.id);
-          return found.id;
+  /** Read back an uncertain send. An error reply whose entry is confirmed absent is Clockify's refusal. */
+  async function settle<T>(
+    reason: string,
+    search: () => Promise<T | undefined>,
+  ): Promise<ReadbackOutcome<T> | RowOutcome<T>> {
+    const found = await resolveUncertainWrite<T>(
+      async () => {
+        try {
+          const value = await search();
+          return value ? { status: "found", value } : { status: "absent" };
+        } catch (error) {
+          return { status: "unreadable", reason: "search failed", error };
         }
-      }
-      const sending: Receipt = {
-        state: "sending",
-        hash: name,
-        userId: "",
-        migrationId: migration.id,
-        attempts: (item?.value.attempts ?? 0) + 1,
-        sentAt: runtime.now(),
-      };
-      const revision = await save(key, sending, item?.revision ?? 0);
-      const outcome = await destination.createProject(name);
-      if (outcome.status === "created") {
-        await save(
-          key,
-          { ...sending, state: "created", targetId: outcome.value.id },
-          revision,
-        );
-        projectIds.set(sourceId, outcome.value.id);
-        return outcome.value.id;
-      }
-      if (outcome.status === "refused") {
-        // Only a request that never left the add-on is refused.
-        await save(key, { ...sending, state: "pending" }, revision);
-        continue;
-      }
-      // AM-4: no answer proves that Clockify did not create the project, so the receipt stays uncertain and the next
-      // start reads it back first. An error reply stops the import instead of sending the project again.
-      await save(key, { ...sending, state: "possibly-committed" }, revision);
-      if (outcome.cause === "error-reply")
-        throw new Stop(
-          "PROJECT_REFUSED",
-          `Clockify refused to create the project ${name}.`,
-        );
-    }
-    throw new Stop(
-      "PROJECT_UNCONFIRMED",
-      `Clockify did not confirm the project ${name}. Continue the import later.`,
+      },
+      { lag },
     );
-  }
-
-  async function save(
-    key: string,
-    receipt: Receipt,
-    revision: number,
-  ): Promise<number> {
-    const written = await writeReceipt(storage, key, receipt, revision);
-    if (written === undefined) throw LEASE_LOST();
-    return written;
-  }
-
-  /** Send one row whose receipt allows a send. */
-  async function send(
-    row: PlannedRow,
-    target: EntryBody,
-    key: string,
-    prior: Receipt | undefined,
-    revision: number,
-  ): Promise<RowResult> {
-    let current = revision;
-    let attempts = prior?.attempts ?? 0;
-    for (let repeat = 0; ; repeat++) {
-      await runtime.fence();
-      if (attempts >= MAX_SENDS) {
-        await save(
-          key,
-          {
-            ...base(row, attempts),
-            state: "refused",
-            reason: "NOT_CREATED_AFTER_READ_BACKS",
-          },
-          current,
-        );
-        return "refused";
-      }
-      attempts++;
-      const sending: Receipt = {
-        ...base(row, attempts),
-        state: "sending",
-        sentAt: runtime.now(),
-      };
-      current = await save(key, sending, current);
-      const outcome = await destination.createEntry(target);
-      switch (outcome.status) {
-        case "created":
-          await save(
-            key,
-            { ...sending, state: "created", targetId: outcome.value.id },
-            current,
-          );
-          refusedInARow.length = 0;
-          return "written";
-        case "possibly-committed": {
-          await save(key, { ...sending, state: "possibly-committed" }, current);
-          if (outcome.cause !== "error-reply") return "uncertain";
-          // AM-4: Clockify's error reply does not prove the entry was not stored. Read it back before the row
-          // counts as refused, and before the next row is sent, so refusals in a row stay in row order.
-          const read = await readBack(target, sending.sentAt ?? runtime.now());
-          if (read === "unconfirmed") return "uncertain";
-          const item = await readReceipt(storage, key);
-          if (!item) throw LEASE_LOST();
-          current = item.revision;
-          if (read) {
-            await save(
-              key,
-              { ...sending, state: "created", targetId: read.id },
-              current,
-            );
-            refusedInARow.length = 0;
-            return "written";
-          }
-          const kind = outcome.code ?? "error-reply";
-          const refused: Receipt = {
-            ...sending,
-            state: "refused",
-            reason: kind,
-          };
-          const saved = await save(key, refused, current);
-          refusedInARow.push({ key, revision: saved, receipt: refused });
-          if (refusedInARow.length >= REFUSALS_IN_A_ROW) {
-            for (const earlier of refusedInARow)
-              await save(
-                earlier.key,
-                { ...earlier.receipt, state: "pending" },
-                earlier.revision,
-              );
-            throw new Stop(
-              "ROW_REJECTED",
-              `Clockify refused ${REFUSALS_IN_A_ROW} entries in a row (${kind}), so the import stopped: a workspace setting may refuse every entry, such as a lock date, a required field or Force timer. Fix it, preview again and continue; these entries are sent again.`,
-            );
-          }
-          return "refused";
-        }
-        case "refused":
-          // The request never left the add-on: it may be sent again.
-          attempts--;
-          current = await save(
-            key,
-            { ...sending, attempts, state: "pending" },
-            current,
-          );
-          if (repeat < NOT_TAKEN_REPEATS) continue;
-          throw new Stop(
-            "CLOCKIFY_UNAVAILABLE",
-            "Clockify did not take the entries. Continue the import later.",
-          );
-      }
+    switch (found.status) {
+      case "found":
+        return found;
+      case "unreadable":
+        return { status: "unreadable", reason: found.reason };
+      case "absent":
+        return reason.startsWith(REPLIED)
+          ? { status: "refused", reason: reason.slice(REPLIED.length) }
+          : { status: "absent", confirmed: true };
     }
   }
 
   /**
-   * Read back the entry of a create that got an error reply: wait for Clockify to list it, then look until its absence
-   * is confirmed. Returns the entry, undefined when it is absent, or "unconfirmed" when neither is known in time.
+   * Send one row through processRow until Clockify has it or refused it. A confirmed absence is sent again, at most
+   * MAX_SENDS times in this run; a request that never left the add-on stops the import so a later run sends it.
    */
-  async function readBack(
-    target: EntryBody,
-    sentAt: number,
-  ): Promise<{ id: string } | undefined | "unconfirmed"> {
-    for (let tick = 0; tick < MAX_SETTLE_TICKS; tick++) {
+  async function send(
+    key: string,
+    value: Marker,
+    write: () => Promise<WriteOutcome<{ id: string }>>,
+    search: (sent: Marker) => Promise<{ id: string } | undefined>,
+  ) {
+    for (let sends = 1; ; sends++) {
       await runtime.fence();
-      const age = runtime.now() - sentAt;
-      if (age >= UNCERTAIN_CREATE_SETTLE_MS) {
-        try {
-          const found = await destination.findEntry(target);
-          if (found) return found;
-          if (age >= UNCERTAIN_CREATE_SETTLE_MS + ABSENCE_CONFIRM_MS)
-            return undefined;
-        } catch {
-          // An unreadable list proves nothing; look again.
-        }
+      const row = await runtime.processRow({
+        rowKey: key,
+        marker: marker(value),
+        send: async () => rowOutcome(await write()),
+        readBack: (stored, prior) =>
+          settle(prior.reason, () => search(markerOf(stored))),
+      });
+      if (row.status === "refused" && row.reason === NOT_SENT) {
+        await runtime.releaseRow(key);
+        throw new Stop(
+          "CLOCKIFY_UNAVAILABLE",
+          "Clockify did not take the entries. Continue the import later.",
+        );
       }
-      await runtime.sleep(SETTLE_TICK_MS);
+      if (
+        row.status === "refused" &&
+        row.reason === ABSENT &&
+        sends < MAX_SENDS
+      ) {
+        await runtime.releaseRow(key);
+        continue;
+      }
+      return row;
     }
-    return "unconfirmed";
   }
 
-  function base(row: PlannedRow, attempts: number): Omit<Receipt, "state"> {
-    return {
-      hash: row.hash,
-      userId: row.userId,
-      migrationId: migration.id,
-      attempts,
-    };
-  }
-
-  /** Write a row unless its receipt says it is written, refused in this migration, or waiting for a read-back. */
-  async function write(
-    row: PlannedRow,
-    uncertain: Map<string, { row: PlannedRow; target: EntryBody }>,
-  ) {
-    const projectId = await project(row);
-    const target = body(row, projectId);
-    const key = receiptKey(
-      migration.source,
-      migration.accountId,
-      "entry",
-      row.entry.id,
+  const projectIds = new Map<string, string>();
+  async function project(row: PlannedRow): Promise<string | undefined> {
+    if (!row.project) return undefined;
+    if ("id" in row.project) return row.project.id;
+    const { create: sourceId, name } = row.project;
+    const known = projectIds.get(sourceId);
+    if (known) return known;
+    const result = await send(
+      rowKey("project", sourceId),
+      { migrationId: migration.id, hash: name, name },
+      () => destination.createProject(name),
+      (sent) => destination.findProject(sent.name ?? name),
     );
-    const item = await readReceipt(storage, key);
-    const receipt = item?.value;
-    if (receipt?.state === "created") return void done++;
-    if (receipt?.state === "refused" && receipt.migrationId === migration.id)
-      return void done++;
-    if (
-      receipt?.state === "sending" ||
-      receipt?.state === "possibly-committed"
-    ) {
-      uncertain.set(key, { row, target });
-      return;
+    switch (result.status) {
+      case "created":
+        projectIds.set(sourceId, result.targetId);
+        return result.targetId;
+      case "refused":
+        throw new Stop(
+          "PROJECT_REFUSED",
+          `Clockify refused to create the project ${name}.`,
+        );
+      case "possibly-committed":
+        throw new Stop(
+          "PROJECT_UNCONFIRMED",
+          `Clockify did not confirm the project ${name}. Continue the import later.`,
+        );
     }
-    const result = await send(row, target, key, receipt, item?.revision ?? 0);
-    if (result === "uncertain") uncertain.set(key, { row, target });
-    else done++;
   }
 
-  /** Read back every uncertain row until each is found, confirmed absent and sent again, or time runs out. */
-  async function settle(
-    uncertain: Map<string, { row: PlannedRow; target: EntryBody }>,
-  ) {
-    for (let tick = 0; uncertain.size; tick++) {
-      if (tick === MAX_SETTLE_TICKS)
+  /** Write a row unless Clockify has it, or refused it in this migration. */
+  async function write(row: PlannedRow) {
+    const key = rowKey("entry", row.entry.id);
+    const prior = await runtime.getRow(key);
+    if (prior?.status === "refused") {
+      if (markerOf(prior.marker).migrationId === migration.id)
+        return void done++;
+      // Refused in an earlier migration: this migration tries it again.
+      await runtime.releaseRow(key);
+    }
+    const target = body(row, await project(row));
+    const result = await send(
+      key,
+      { migrationId: migration.id, hash: row.hash, body: target },
+      () => destination.createEntry(target),
+      (sent) => destination.findEntry(sent.body ?? target),
+    );
+    done++;
+    switch (result.status) {
+      case "created":
+        refusedInARow.length = 0;
+        return;
+      case "possibly-committed":
         throw new Stop(
           "UNCONFIRMED",
           "Clockify did not confirm some entries in time. Continue the import later; they are read back first.",
         );
-      for (const [key, { row, target }] of uncertain) {
-        await runtime.fence();
-        const item = await readReceipt(storage, key);
-        if (!item) throw LEASE_LOST();
-        const receipt = item.value;
-        if (
-          receipt.state !== "sending" &&
-          receipt.state !== "possibly-committed"
-        ) {
-          uncertain.delete(key);
-          done++;
-          continue;
-        }
-        const age = runtime.now() - (receipt.sentAt ?? 0);
-        if (age < UNCERTAIN_CREATE_SETTLE_MS) continue;
-        let found: { id: string } | undefined;
-        try {
-          found = await destination.findEntry(target);
-        } catch {
-          continue;
-        }
-        if (found) {
-          await save(
-            key,
-            { ...receipt, state: "created", targetId: found.id },
-            item.revision,
-          );
-          refusedInARow.length = 0;
-          uncertain.delete(key);
-          done++;
-        } else if (age >= UNCERTAIN_CREATE_SETTLE_MS + ABSENCE_CONFIRM_MS) {
-          const revision = await save(
-            key,
-            { ...receipt, state: "pending" },
-            item.revision,
-          );
-          const result = await send(
-            row,
-            target,
-            key,
-            { ...receipt, state: "pending" },
-            revision,
-          );
-          if (result !== "uncertain") {
-            uncertain.delete(key);
-            done++;
-          }
-        }
+      case "refused": {
+        if (result.reason === ABSENT) return;
+        refusedInARow.push(key);
+        if (refusedInARow.length < REFUSALS_IN_A_ROW) return;
+        for (const earlier of refusedInARow) await runtime.releaseRow(earlier);
+        throw new Stop(
+          "ROW_REJECTED",
+          `Clockify refused ${REFUSALS_IN_A_ROW} entries in a row (${result.reason}), so the import stopped: a workspace setting may refuse every entry, such as a lock date, a required field or Force timer. Fix it, preview again and continue; these entries are sent again.`,
+        );
       }
-      if (uncertain.size) await runtime.sleep(SETTLE_TICK_MS);
     }
   }
 
@@ -506,9 +330,7 @@ export async function runImport(
         plan.blockers.map((b) => b.message).join(" "),
       );
     await report("Writing entries without a project.");
-    const plain = new Map<string, { row: PlannedRow; target: EntryBody }>();
-    for (const row of plan.plain) await write(row, plain);
-    await settle(plain);
+    for (const row of plan.plain) await write(row);
     for (const stream of plan.streams) {
       const rates = needsRates(stream, plan.costRates);
       for (const segment of stream.segments) {
@@ -519,12 +341,7 @@ export async function runImport(
               segment.billableCents > 0 ? segment.billableCents : null,
             costCents: plan.costRates ? segment.costCents : null,
           });
-        const uncertain = new Map<
-          string,
-          { row: PlannedRow; target: EntryBody }
-        >();
-        for (const row of segment.rows) await write(row, uncertain);
-        await settle(uncertain);
+        for (const row of segment.rows) await write(row);
         await report("Writing entries by rate period.");
       }
     }
@@ -558,7 +375,7 @@ function hourlyOf(entry: ListedEntry): number | undefined {
 /**
  * Read back every row the migration wrote and compare it with the source: person, times, project, billable state,
  * description and, where Clockify shows it, the hourly rate. Refused rows are left out of both totals. An entry deleted
- * in Clockify is reported missing and its receipt allows the next import to write it again.
+ * in Clockify is reported missing and its row is released, so the next import writes it again.
  */
 export async function reconcile(
   runtime: EngineRuntime,
@@ -580,15 +397,9 @@ export async function reconcile(
   let ratesNotShown = 0;
   for (const row of rows(plan)) {
     await runtime.fence();
-    const key = receiptKey(
-      migration.source,
-      migration.accountId,
-      "entry",
-      row.entry.id,
-    );
-    const item = await readReceipt(runtime.storage, key);
-    const receipt = item?.value;
-    if (receipt?.state === "refused") {
+    const key = rowKey("entry", row.entry.id);
+    const receipt = await runtime.getRow(key);
+    if (receipt?.status === "refused") {
       refused++;
       continue;
     }
@@ -596,12 +407,12 @@ export async function reconcile(
     const rate = source.billable ? (source.billableRateCents ?? 0) : 0;
     expected.seconds += seconds(source);
     expected.billableCents += billableCents(source);
-    if (receipt?.state !== "created" || !receipt.targetId || !item) {
+    if (receipt?.status !== "created") {
       issue({
         sourceId: source.id,
         field: "written",
         expected: "created",
-        actual: receipt?.state ?? "none",
+        actual: receipt?.status ?? "none",
       });
       continue;
     }
@@ -613,16 +424,12 @@ export async function reconcile(
         field: "missing",
         expected: receipt.targetId,
       });
-      await writeReceipt(
-        runtime.storage,
-        key,
-        { ...receipt, state: "pending", reason: "RECONCILIATION_MISSING" },
-        item.revision,
-      );
+      // Clockify no longer has the entry: the next import of this migration writes it again.
+      await runtime.releaseRow(key);
       continue;
     }
     compared++;
-    const target = body(row, await projectOf(runtime.storage, migration, row));
+    const target = body(row, await projectOf(runtime, row));
     const start = entry.timeInterval?.start ?? "";
     const end = entry.timeInterval?.end ?? "";
     const shown = { start, end };

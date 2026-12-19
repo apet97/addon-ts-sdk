@@ -9,8 +9,11 @@ import { emulateAddon } from "@apet97/clockify115-testkit/addon";
 import { emulatorSettings } from "@apet97/clockify115-testkit/emulator";
 import expected from "../manifest.json" with { type: "json" };
 import { tokenCodec } from "../src/generated/codec.js";
-import type { DataQuery } from "../src/lib/measure.js";
-import { METRICS, type MetricName } from "../src/lib/metrics.js";
+import {
+  METRICS,
+  type DataQuery,
+  type MetricName,
+} from "../src/lib/measure.js";
 
 const validated = validateClockifyManifest(expected);
 assert.ok(validated.ok);
@@ -186,7 +189,7 @@ export function twinOptions(seed: { readonly entries: readonly Entry[] }) {
 /** The defaults of the page's create form. */
 export const CREATE_DEFAULTS = {
   name: "Feed",
-  metrics: "tracked_seconds",
+  metrics: "duration",
   by: "project",
   range: "fixed",
   days: 1,
@@ -373,16 +376,16 @@ export async function expectedTotals(
 ) {
   const expectations = new Map<string, number | null>();
   for (const metric of query.metrics) {
-    const { measure } = METRICS[metric];
+    const measure = METRICS[metric].summary.amountShown;
     const run = await l.direct(
       query,
       measure === "HIDE_AMOUNT" ? "EARNED" : measure,
     );
     if (metric === "entries")
       expectations.set(metric, run.totals.entriesCount ?? null);
-    else if (metric === "tracked_seconds")
+    else if (metric === "duration")
       expectations.set(metric, run.totals.seconds ?? null);
-    else if (metric === "billable_seconds")
+    else if (metric === "billableDuration")
       expectations.set(metric, run.totals.billableSeconds ?? null);
     else
       for (const { currency, amounts } of run.amounts.byCurrency) {

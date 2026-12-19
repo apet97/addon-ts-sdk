@@ -21,6 +21,7 @@ The handler type is `JobHandler<"jobs.<id>">`. Return a JSON value; the SDK stor
 - `writeFence`: Pass this hook to the Clockify bridge to check each transport write. It throws as `fence` does.
 - `fencedAtomic`: Apply these statements to `db` in one transaction that also checks ownership. While this run owns the job, all commit and the rows of each statement return. Otherwise none commits and it throws `JobFenceError`.
 - `processRow`: Send at most once for each row key. Use the stored marker for read-back. Rows past `maxConcurrentRows` wait in a queue of `maxQueuedRows`; a full queue rejects with `RangeError`.
+- `releaseRow`: Reopen a `created` or `refused` row of this subject, so the next `processRow` with that key takes a new marker and sends once more. Use it only when the target is confirmed gone or the refusal was fixed. Returns false, and changes nothing, for a row that is missing, in progress, pending or `possibly-committed`. Throws as `fence` does.
 - `subject`: The subject as this run started: its state, revision, generation and data.
 - `db`: The SQL database that holds the job tables.
 - `store`: Create, read and move subjects, and read their rows and receipts.
@@ -37,6 +38,7 @@ The handler type is `JobHandler<"jobs.<id>">`. Return a JSON value; the SDK stor
 - `subjectId`: The subject ID given to `start`, a random UUID when it gave none, or the job name for a scheduled run.
 - `kind`: The kind given to `start`, else the job's own kind.
 - `data`: The data that `start` stored when it created the subject.
+- `sleep`: Wait `ms` milliseconds on the add-on's clock (the `now` given to `instantiate`), checking the fence at least every quarter second. Throws as `fence` does when the run loses its job. Pass it as `sleep` to the peer's `createClockifyLag`, so read-backs wait on the same clock.
 
 ```ts
 import type { JobHandler } from "../generated/handlers.js";

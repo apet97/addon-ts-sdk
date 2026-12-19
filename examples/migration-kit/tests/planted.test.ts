@@ -52,13 +52,13 @@ async function broke(addon: Addon, invariant: string) {
   );
 }
 
-test("planted bug: an uncertain receipt sent again without a read-back writes a row twice after a crash", async (t) => {
+test("planted bug: an uncertain send treated as absent without a read-back writes a row twice after a crash", async (t) => {
   t.after(() => rmSync(`${ROOT}.planted`, { recursive: true, force: true }));
   const addon = await planted(
     "resend-uncertain",
     "lib/engine.ts",
-    'receipt?.state === "sending" ||\n      receipt?.state === "possibly-committed"',
-    "false",
+    "readBack: (stored, prior) =>\n          settle(prior.reason, () => search(markerOf(stored))),",
+    'readBack: () => ({ status: "absent", confirmed: true }),',
   );
   await broke(addon, INVARIANTS.once);
 });
@@ -68,8 +68,19 @@ test("planted bug: a lost answer treated as not sent writes a row twice under fa
   const addon = await planted(
     "uncertain-as-pending",
     "lib/engine.ts",
-    'await save(key, { ...sending, state: "possibly-committed" }, current);\n          if (outcome.cause !== "error-reply") return "uncertain";',
-    'current = await save(key, { ...sending, attempts: attempts - 1, state: "pending" }, current);\n          continue;',
+    'if (outcome.status === "refused")\n    return { status: "refused", reason: NOT_SENT };',
+    'return { status: "refused", reason: NOT_SENT };',
   );
   await broke(addon, INVARIANTS.once);
+});
+
+test("planted bug: a CSV adapter that ends every entry 15 minutes early breaks the source invariant", async (t) => {
+  t.after(() => rmSync(`${ROOT}.planted`, { recursive: true, force: true }));
+  const addon = await planted(
+    "csv-short-end",
+    "lib/adapters/csv.ts",
+    "end: iso(end),",
+    "end: iso(end - 15 * 60_000),",
+  );
+  await broke(addon, INVARIANTS.source);
 });

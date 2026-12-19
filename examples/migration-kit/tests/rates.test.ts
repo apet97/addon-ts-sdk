@@ -10,6 +10,7 @@ import type {
   DestProject,
   EntryBody,
 } from "../src/lib/clockify.js";
+import type { JobRow } from "@apet97/clockify-addon-sdk/jobs";
 import { runImport, type EngineRuntime } from "../src/lib/engine.js";
 import { buildPlan, Grouper, preImportRates } from "../src/lib/plan.js";
 import type { SourceEntry } from "../src/lib/source.js";
@@ -149,12 +150,35 @@ async function run(project: DestProject) {
     accountId: "42",
     preRates: preImportRates(plan, [project]),
   } as Migration;
+  // A stand-in for the job context: each row key is sent once and its outcome kept.
+  const outcomes = new Map<string, JobRow>();
   const runtime: EngineRuntime = {
     storage: memoryData(),
+    jobs: { rows: async () => [...outcomes.values()] },
     now: () => 0,
     fence: async () => undefined,
     sleep: async () => undefined,
     progress: async () => undefined,
+    async processRow({ rowKey, marker, send }) {
+      const known = outcomes.get(rowKey);
+      if (known?.status === "created") return known;
+      const sent = await send(marker);
+      assert.equal(sent.status, "created", "The rate model creates every row.");
+      const row = {
+        subjectId: "s",
+        generation: "g",
+        rowKey,
+        marker,
+        owner: null,
+        updatedAt: 0,
+        status: "created",
+        targetId: (sent as { value: { id: string } }).value.id,
+      } as const;
+      outcomes.set(rowKey, row);
+      return row;
+    },
+    releaseRow: async (rowKey) => outcomes.delete(rowKey),
+    getRow: async (rowKey) => outcomes.get(rowKey),
   };
   const result = await runImport(runtime, model.destination, migration, plan);
   assert.equal(result.status, "imported");

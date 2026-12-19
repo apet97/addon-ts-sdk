@@ -110,28 +110,9 @@ export interface SnapshotMeta {
   readonly chunks: number;
 }
 
-export type ReceiptState =
-  "pending" | "sending" | "possibly-committed" | "created" | "refused";
-
-/**
- * What the add-on knows about one source row in this workspace, kept across migrations until uninstall. `sending` is
- * written before a create goes out, so a crash during the send leaves a receipt that is read back, never sent again.
- */
-export interface Receipt {
-  readonly state: ReceiptState;
-  readonly hash: string;
-  readonly userId: string;
-  readonly migrationId: string;
-  readonly attempts: number;
-  readonly targetId?: string;
-  readonly sentAt?: number;
-  readonly reason?: string;
-}
-
 const MIGRATION = "migration";
 const CLOSED = "closed";
 const SNAPSHOT = "snapshot";
-const RECEIPT = "receipt";
 const OPEN = "open";
 
 export function json(value: unknown): JsonValue {
@@ -232,7 +213,7 @@ export async function snapshotEntries(
   return entries;
 }
 
-/** Close the open migration: keep a summary and delete its snapshot. Receipts stay until uninstall. */
+/** Close the open migration: keep a summary and delete its snapshot. Row outcomes stay until uninstall. */
 export async function closeMigration(
   storage: WorkspaceData,
   item: DataItem<Migration>,
@@ -269,61 +250,4 @@ export async function closeMigration(
     next = page.next;
   }
   return true;
-}
-
-/** The job subject of a migration's final check. The import job uses the migration ID. */
-export function checkSubject(migrationId: string): string {
-  return `check-${migrationId}`;
-}
-
-export function receiptKey(
-  source: SourceKind,
-  accountId: string,
-  kind: "entry" | "project",
-  sourceId: string,
-): string {
-  return `${source}:${accountId}:${kind}:${sourceId}`;
-}
-
-export async function readReceipt(
-  storage: WorkspaceData,
-  key: string,
-): Promise<DataItem<Receipt> | undefined> {
-  return storage.get<Receipt>(RECEIPT, key);
-}
-
-/** Every receipt of one source account and kind, by source ID. */
-export async function receiptsOf(
-  storage: WorkspaceData,
-  source: SourceKind,
-  accountId: string,
-  kind: "entry" | "project",
-): Promise<Map<string, Receipt>> {
-  const prefix = receiptKey(source, accountId, kind, "");
-  const found = new Map<string, Receipt>();
-  for (let next: string | undefined, first = true; first || next;) {
-    first = false;
-    const page = await storage.list<Receipt>(RECEIPT, {
-      prefix,
-      ...(next && { after: next }),
-      limit: 500,
-    });
-    for (const item of page.items)
-      found.set(item.key.slice(prefix.length), item.value);
-    next = page.next;
-  }
-  return found;
-}
-
-/** Write a receipt only if it is still at `revision` (0: it must not exist). Returns the new revision, or undefined. */
-export async function writeReceipt(
-  storage: WorkspaceData,
-  key: string,
-  receipt: Receipt,
-  revision: number,
-): Promise<number | undefined> {
-  const written = await storage.put(RECEIPT, key, json(receipt), {
-    expectedRevision: revision,
-  });
-  return written.ok ? written.revision : undefined;
 }

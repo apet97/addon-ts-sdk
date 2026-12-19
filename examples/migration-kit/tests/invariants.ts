@@ -2,7 +2,8 @@
  * The migration kit's business invariants, declared with defineInvariants and checked with checkInvariants of
  * @apet97/clockify-addon-sdk/testing against the Clockify twin. Each run imports CSV files and Harvest accounts one
  * after another under injected create faults, and sometimes the process dies after Clockify took a create and a new
- * process resumes the import from the receipts.
+ * process resumes the import from the SDK rows. A separate invariant compares
+ * every imported entry with the source data the test generated, field by field.
  */
 import assert from "node:assert/strict";
 import {
@@ -22,11 +23,14 @@ import {
   LEASE_MS,
   settledJob,
   type Reply,
+  type SourceFact,
 } from "./lab.js";
 
 export const INVARIANTS = {
   once: "one source row never creates two destination entries",
   imported: "an import ends imported with every source row in Clockify",
+  source:
+    "each imported row is in Clockify as the source has it: person, start, end, project, billable and rate",
   totals: "the final check's expected and actual totals match",
 } as const;
 
@@ -43,6 +47,55 @@ export function isEntryCreate(request: Request): boolean {
 }
 
 type Twin = Pick<AddonEmulator, "state">;
+
+interface TwinEntry {
+  readonly userId?: string | null;
+  readonly projectId?: string | null;
+  readonly billable?: boolean | null;
+  readonly hourlyRate?: { readonly amount?: number } | null;
+  readonly timeInterval?: {
+    readonly start?: string;
+    readonly end?: string | null;
+  };
+}
+
+/**
+ * How a Clockify entry differs from its source row. It reads the twin's stored entries and projects directly, so it
+ * does not depend on the adapters, the engine or the kit's own final check.
+ */
+export function differences(
+  run: { readonly clock: Twin },
+  fact: SourceFact,
+  entry: TwinEntry,
+): string[] {
+  const projects = new Map(
+    run.clock.state.projects.map((project) => [
+      String(project.id),
+      String(project.name),
+    ]),
+  );
+  const found: string[] = [];
+  const at = (text: string | null | undefined) =>
+    text ? Date.parse(text) : Number.NaN;
+  if (entry.userId !== fact.userId) found.push(`person ${entry.userId}`);
+  if (at(entry.timeInterval?.start) !== fact.start)
+    found.push(`start ${entry.timeInterval?.start}`);
+  if (at(entry.timeInterval?.end) !== fact.end)
+    found.push(`end ${entry.timeInterval?.end}`);
+  const project = entry.projectId
+    ? (projects.get(entry.projectId) ?? entry.projectId)
+    : null;
+  if (project !== fact.project) found.push(`project ${project}`);
+  if (Boolean(entry.billable) !== fact.billable)
+    found.push(`billable ${entry.billable}`);
+  if (
+    fact.billable &&
+    fact.hourlyCents !== null &&
+    entry.hourlyRate?.amount !== fact.hourlyCents
+  )
+    found.push(`rate ${entry.hourlyRate?.amount}`);
+  return found;
+}
 
 /** Source rows with more than one destination entry. */
 export function duplicates(
@@ -63,6 +116,8 @@ export function absent(
 /** What one run imported, and how its last import and final check ended. */
 interface Run {
   readonly names: string[];
+  /** What each source row must be in Clockify, by name, as the test data states it. */
+  readonly facts: Map<string, SourceFact>;
   imports: number;
   last?: {
     readonly names: readonly string[];
@@ -75,7 +130,8 @@ interface Run {
 const runs = new WeakMap<InvariantWorld, Run>();
 function runOf(world: InvariantWorld): Run {
   let run = runs.get(world);
-  if (!run) runs.set(world, (run = { names: [], imports: 0 }));
+  if (!run)
+    runs.set(world, (run = { names: [], facts: new Map(), imports: 0 }));
   return run;
 }
 const twinOf = (world: InvariantWorld) =>
@@ -158,12 +214,13 @@ async function finish(
 async function importCsv(world: InvariantWorld) {
   const run = runOf(world);
   const index = ++run.imports;
-  const { csv, names } = csvRows(
+  const { csv, names, facts } = csvRows(
     ROWS,
     `S${world.seed} I${index}`,
     `s${world.seed}i${index}r`,
   );
   run.names.push(...names);
+  for (const fact of facts) run.facts.set(fact.name, fact);
   const read = await post(world, "/actions/read", { csv });
   assert.equal(read.status, "read", JSON.stringify(read));
   return names;
@@ -207,6 +264,20 @@ export const migrationInvariants = defineInvariants({
       },
     },
     {
+      name: INVARIANTS.source,
+      check(world) {
+        const run = { clock: twinOf(world) };
+        const wrong: string[] = [];
+        for (const fact of runOf(world).facts.values())
+          for (const entry of entriesNamed(run.clock, fact.name)) {
+            const found = differences(run, fact, entry as TwinEntry);
+            if (found.length) wrong.push(`${fact.name}: ${found.join(", ")}`);
+          }
+        if (wrong.length)
+          return `Clockify differs from the source: ${wrong.join("; ")}.`;
+      },
+    },
+    {
       name: INVARIANTS.totals,
       check(world) {
         const report = runOf(world).last?.check.report;
@@ -241,6 +312,7 @@ export const migrationInvariants = defineInvariants({
           1000 * (index + 1),
         );
         run.names.push(...harvest.names);
+        for (const fact of harvest.facts) run.facts.set(fact.name, fact);
         using fake = fakeHarvestFetch(harvest);
         void fake;
         const read = await post(world, "/actions/read", {

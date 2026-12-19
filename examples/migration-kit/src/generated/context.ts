@@ -25,6 +25,5 @@ export interface Context {
     Settings
   >;
   "jobs.import": SDK.AddonJobContext<Uses<"jobs.import">, Settings>;
-  "jobs.reconcile": SDK.AddonJobContext<Uses<"jobs.reconcile">, Settings>;
   "jobs.resume": SDK.AddonJobContext<Uses<"jobs.resume">, Settings>;
 }

@@ -1,6 +1,6 @@
 import type { ActionHandler } from "../generated/handlers.js";
+import { importSubject } from "../lib/rows.js";
 import {
-  checkSubject,
   MigrationChanged,
   openMigration,
   saveMigration,
@@ -33,11 +33,11 @@ const handler: ActionHandler<"actions.reconcile"> = async (ctx) => {
       message: "Open the page again.",
     };
   }
-  const started = await ctx.jobs.start("reconcile", {
-    subjectId: checkSubject(migration.id),
-  });
+  // The final check runs as the import job of the source account, so it can release a row whose entry is gone.
+  const subjectId = importSubject(migration);
+  const started = await ctx.jobs.start("import", { subjectId });
   return started.status === "started"
-    ? { status: "started", subjectId: checkSubject(migration.id) }
+    ? { status: "started", subjectId }
     : {
         status: "refused",
         code: "CHECK_RUNNING",

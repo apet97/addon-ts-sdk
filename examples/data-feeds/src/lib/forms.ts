@@ -1,6 +1,6 @@
 import { dropdown, number, text } from "@apet97/clockify-addon-sdk/define";
 import type { FormValues } from "@apet97/clockify-addon-sdk/ui/blocks";
-import { GROUPINGS, METRIC_NAMES } from "./metrics.js";
+import { GROUPINGS, METRIC_NAMES } from "./measure.js";
 
 /** The field that names one feed. */
 export const feedFields = [
@@ -13,7 +13,7 @@ export const definitionFields = [
   text({
     id: "metrics",
     name: "Metrics",
-    value: "tracked_seconds, earned",
+    value: "duration, earned",
     required: true,
     description: `Separated by commas, from: ${METRIC_NAMES.join(", ")}.`,
   }),

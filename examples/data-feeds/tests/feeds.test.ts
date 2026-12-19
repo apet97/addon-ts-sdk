@@ -14,7 +14,7 @@ import { entries, lab, random } from "./lab.js";
 
 const input = {
   name: "Hours",
-  metrics: "tracked_seconds, earned",
+  metrics: "duration, earned",
   by: "project,user",
   range: "last",
   days: 7,
@@ -29,7 +29,7 @@ const input = {
 
 test("a definition is checked field by field", () => {
   const parsed = parseDefinition(input);
-  assert.deepEqual(parsed.metrics, ["tracked_seconds", "earned"]);
+  assert.deepEqual(parsed.metrics, ["duration", "earned"]);
   assert.deepEqual(parsed.by, ["project", "user"]);
   assert.deepEqual(parsed.where, { projects: ["00000000000000000000a001"] });
   assert.throws(
@@ -77,7 +77,7 @@ test("CSV quotes text, neutralises formulas and leaves unknown values empty", ()
         cells: [
           {
             metric: "earned",
-            unit: "minor",
+            unit: "money",
             currency: null,
             value: null,
             status: "unknown",
@@ -89,7 +89,7 @@ test("CSV quotes text, neutralises formulas and leaves unknown values empty", ()
     totals: [
       {
         metric: "earned",
-        unit: "minor",
+        unit: "money",
         currency: "EUR",
         value: -1250,
         status: "known",
@@ -102,8 +102,8 @@ test("CSV quotes text, neutralises formulas and leaves unknown values empty", ()
   assert.equal(
     body,
     "level,project,project_name,metric,unit,currency,value,status,reasons\r\n" +
-      `row,00000000000000000000a001,"'=HYPERLINK(""x""), ""y""",earned,minor,,,unknown,hidden\r\n` +
-      "total,,,earned,minor,EUR,-1250,known,\r\n",
+      `row,00000000000000000000a001,"'=HYPERLINK(""x""), ""y""",earned,money,,,unknown,hidden\r\n` +
+      "total,,,earned,money,EUR,-1250,known,\r\n",
   );
 });
 

@@ -13,12 +13,12 @@ import {
 import { roundMinorUnits } from "@apet97/clockify115-sdk/domain";
 import type { emulateAddon } from "@apet97/clockify115-testkit/addon";
 import { tokenCodec } from "../src/generated/codec.js";
-import type { DataQuery } from "../src/lib/measure.js";
 import {
   METRIC_NAMES,
   METRICS,
+  type DataQuery,
   type DimensionName,
-} from "../src/lib/metrics.js";
+} from "../src/lib/measure.js";
 import {
   CREATE_DEFAULTS,
   OWNER,
@@ -111,7 +111,7 @@ function wellFormed(all: readonly Line[]) {
     if (line.status === "known")
       assert.equal(typeof line.value, "number", JSON.stringify(line));
     else assert.equal(line.value, null, JSON.stringify(line));
-    if (line.unit === "minor" && line.status === "known")
+    if (line.unit === "money" && line.status === "known")
       assert.match(String(line.currency), /^[A-Z]{3}$/, JSON.stringify(line));
     const id = JSON.stringify(
       Object.entries(line).filter(
@@ -130,7 +130,7 @@ async function same(l: FeedTwin, url: string, query: DataQuery) {
   const served = new Map<string, number | null>();
   for (const line of totalLines(json))
     served.set(
-      line.unit === "minor" ? `${line.metric}/${line.currency}` : line.metric,
+      line.unit === "money" ? `${line.metric}/${line.currency}` : line.metric,
       line.value,
     );
   assert.deepEqual(
@@ -138,7 +138,7 @@ async function same(l: FeedTwin, url: string, query: DataQuery) {
     expected,
     "feed totals differ from the direct report",
   );
-  if (query.by.length === 1 && query.metrics.includes("tracked_seconds")) {
+  if (query.by.length === 1 && query.metrics.includes("duration")) {
     const direct = await l.direct(query, "EARNED");
     const groups = new Map(
       (direct.data.groupOne ?? []).map((group) => [
@@ -148,9 +148,7 @@ async function same(l: FeedTwin, url: string, query: DataQuery) {
     );
     const rows = new Map(
       json
-        .filter(
-          (line) => line.level === "row" && line.metric === "tracked_seconds",
-        )
+        .filter((line) => line.level === "row" && line.metric === "duration")
         .map((line) => [String(line[query.by[0]!]), line.value]),
     );
     assert.deepEqual(rows, groups, "feed rows differ from the report groups");
@@ -239,7 +237,7 @@ async function currencies(
     for (const metric of MONEY) {
       if (!query.metrics.includes(metric)) continue;
       const served = totalLines(json).filter((line) => line.metric === metric);
-      const expected = reported.get(METRICS[metric].measure)!;
+      const expected = reported.get(METRICS[metric].summary.amountShown)!;
       assert.deepEqual(
         new Map(served.map((line) => [line.currency, line.value])),
         new Map(
@@ -257,7 +255,7 @@ async function currencies(
 }
 
 async function unknowns(l: FeedTwin, url: string, query: DataQuery, r: Random) {
-  const fault = r.pick(["hidden", "currency-missing"] as const);
+  const fault = r.pick(["hidden", "missing-currency"] as const);
   l.rewrite(async (body, answer) => {
     if (fault === "hidden")
       return body.amountShown === "HIDE_AMOUNT"
@@ -278,7 +276,7 @@ async function unknowns(l: FeedTwin, url: string, query: DataQuery, r: Random) {
       : csvLines(text);
     for (const line of served) {
       const money = (MONEY as readonly string[]).includes(String(line.metric));
-      const billable = line.metric === "billable_seconds";
+      const billable = line.metric === "billableDuration";
       if (!money && !(billable && fault === "hidden")) continue;
       assert.equal(line.status, "unknown", `${fault}: ${JSON.stringify(line)}`);
       assert.ok(

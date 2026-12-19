@@ -127,10 +127,7 @@ type ImportClient = {
   >;
 };
 type EntryClient = {
-  timeEntries: Pick<
-    Context["jobs.reconcile"]["clockify"]["timeEntries"],
-    "get"
-  >;
+  timeEntries: Pick<Context["jobs.import"]["clockify"]["timeEntries"], "get">;
 };
 
 export async function readUsers(clockify: UserClient): Promise<DestUser[]> {

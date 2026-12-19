@@ -162,7 +162,12 @@ describe("local Clockify host", { timeout: 60_000 }, () => {
       { encoding: "utf8", timeout: 120_000 },
     );
     expect(run.stderr).not.toMatch(/Use --host with/);
-    expect(run.stderr).toMatch(/Choose a plan/);
+    // The plan is checked in the sandboxed child, so off macOS the offline refusal comes first.
+    expect(run.stderr).toMatch(
+      process.platform === "darwin" && existsSync("/usr/bin/sandbox-exec")
+        ? /Choose a plan/
+        : /needs macOS sandbox-exec/,
+    );
   });
 
   it("refuses an add-on without instantiate and unknown switches", async () => {

@@ -396,6 +396,20 @@ row eligible for later searches. Return `{ status: "absent", confirmed: true }` 
 settlement wait and a complete follow-up search, for example with the peer's
 `resolveUncertainWrite`. A provider can still commit after an early negative result.
 
+Rows belong to their subject and stay until uninstall, so a subject that runs again keeps them.
+To keep sends at most once across runs, such as the imports of one source account, give those runs
+one subject ID. `ctx.releaseRow(rowKey)` reopens a `created` or `refused` row: the next
+`processRow` with that key takes the new marker and sends once more. Call it only when the target
+is confirmed gone or the refusal was fixed. It returns false, and changes nothing, for a missing,
+pending, in-progress or `possibly-committed` row. `ctx.store.listRows(subjectId, { after, limit })`
+and, from any handler, `ctx.jobs.rows(subjectId, { after, limit })` list up to `limit` rows
+(default 500, at most 1,000) of the subject's current generation in row key order.
+
+`ctx.sleep(ms)` waits on the add-on's clock, the `now` given to `instantiate`, and checks the fence
+at least every quarter second, so a run that loses its job stops waiting. Pass it as `sleep` to the
+peer's `createClockifyLag` so read-backs and `resolveUncertainWrite` wait on the same clock in
+production and under a test's virtual time.
+
 The fence checks the active installation, subject generation, running owner and live lease before
 each external write. The conditional token rotation must return before both the original and
 proposed deadlines. Rotation leaves the original deadline in effect. If renewal stops there,

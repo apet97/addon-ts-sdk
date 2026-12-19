@@ -1,10 +1,14 @@
-import type { Cell, DataTable } from "./measure.js";
-import { METRICS, type DimensionName } from "./metrics.js";
+import {
+  METRICS,
+  type Cell,
+  type DataTable,
+  type DimensionName,
+} from "./measure.js";
 
 export type Format = "json" | "csv";
 
 /** Bumped when the columns or their meaning change, so a scheduled import can notice. */
-export const LAYOUT_VERSION = 1;
+export const LAYOUT_VERSION = 2;
 
 /**
  * One value per line, in both formats. The columns depend only on the feed's grouping, never on the data, so a

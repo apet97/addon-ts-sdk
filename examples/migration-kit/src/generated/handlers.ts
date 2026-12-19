@@ -19,6 +19,6 @@ export type ActionHandler<
 export type ComponentHandler<K extends "components.migrate"> = (
   ctx: Context[K],
 ) => HandlerResponse | Promise<HandlerResponse>;
-export type JobHandler<
-  K extends "jobs.import" | "jobs.reconcile" | "jobs.resume",
-> = (ctx: Context[K]) => unknown;
+export type JobHandler<K extends "jobs.import" | "jobs.resume"> = (
+  ctx: Context[K],
+) => unknown;

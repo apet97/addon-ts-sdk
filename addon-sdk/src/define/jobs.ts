@@ -6,6 +6,7 @@ import {
   jobFenceErrorOf,
   migrateJobs,
   type JobContext,
+  type JobRow,
   type JobRunner,
   type JobRunnerOptions,
   type JobStart,
@@ -46,6 +47,12 @@ export type AddonJobContext<U extends Uses = never, S = Values> = JobContext<Job
     readonly kind: string;
     /** The data that `start` stored when it created the subject. */
     readonly data: unknown;
+    /**
+     * Wait `ms` milliseconds on the add-on's clock (the `now` given to `instantiate`), checking the fence at least every
+     * quarter second. Throws as `fence` does when the run loses its job. Pass it as `sleep` to the peer's
+     * `createClockifyLag`, so read-backs wait on the same clock.
+     */
+    sleep(ms: number): Promise<void>;
   };
 
 interface JobHandler<U extends Uses, S, Id extends string = string> extends OperationList<U> {
@@ -103,6 +110,14 @@ export interface AddonJobs {
   status(subjectId: string): Promise<JobSubject | RepairingJobSubject | undefined>;
   /** The latest progress that the subject's current generation reported, or `undefined`. */
   progress(subjectId: string): Promise<JobProgress | undefined>;
+  /**
+   * Up to `limit` row outcomes (default 500, at most 1,000) of the subject's current generation, in row key order after
+   * `after`. Read them to show what a run sent, refused or left uncertain. An unknown subject has no rows.
+   */
+  rows(
+    subjectId: string,
+    options?: { readonly after?: string; readonly limit?: number },
+  ): Promise<JobRow[]>;
 }
 
 type Identity = { readonly workspaceId: string; readonly addonId: string };
@@ -115,6 +130,9 @@ export type JobOptionsOverride = Omit<JobRunnerOptions<JobStateTableSpec>, "stat
 export type JobService = Awaited<ReturnType<typeof startRunners>>;
 
 const SLOT_PAGE_SIZE = 64;
+
+/** The longest real wait between two fence checks of `ctx.sleep`. */
+export const JOB_SLEEP_TICK_MS = 250;
 
 /** How long after a lease expires a start that the lease refused tries once more. */
 export const JOB_LEASE_EXPIRY_MARGIN_MS = 1_000;
@@ -321,6 +339,13 @@ export async function startRunners(
       async status(subjectId) {
         return (await lookup(subjectId))?.subject;
       },
+      async rows(subjectId, options) {
+        const found = await lookup(subjectId);
+        if (!found) return [];
+        const store = runners.get(found.machine.table)!.store;
+        const rows = await store.listRows(scoped(subjectId), options);
+        return rows.map((row) => ({ ...row, subjectId }));
+      },
       async progress(subjectId) {
         const found = await lookup(subjectId);
         if (!found || !kit) return;
@@ -384,6 +409,19 @@ export async function startRunners(
                 kind,
                 data: context.subject.data,
                 jobs,
+                async sleep(ms) {
+                  if (!Number.isFinite(ms) || ms < 0)
+                    throw new RangeError("Sleep a finite, non-negative number of milliseconds.");
+                  const until = now() + ms;
+                  for (;;) {
+                    await context.fence();
+                    const left = until - now();
+                    if (left <= 0) return;
+                    await new Promise((done) =>
+                      setTimeout(done, Math.min(left, JOB_SLEEP_TICK_MS)),
+                    );
+                  }
+                },
                 async progress({ done, total, message }) {
                   if (
                     !Number.isSafeInteger(done) ||
@@ -475,6 +513,10 @@ function publicJobContext(
     async getSubject(id) {
       const row = await loadSubject(store, scoped(id), id === subjectId ? generation : undefined);
       return row && expose(row, id);
+    },
+    async listRows(id, options) {
+      const rows = await store.listRows(scoped(id), options);
+      return rows.map((row) => ({ ...row, subjectId: id }));
     },
     async getRow(id, rowKey) {
       const row = await store.getRow(scoped(id), rowKey);

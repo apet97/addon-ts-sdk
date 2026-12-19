@@ -12,7 +12,6 @@ import components$migrate$actions$start from "../handlers/components.migrate.act
 import components$migrate$actions$close from "../handlers/components.migrate.actions.close.js";
 import components$migrate from "../handlers/components.migrate.js";
 import jobs$import from "../handlers/jobs.import.js";
-import jobs$reconcile from "../handlers/jobs.reconcile.js";
 import jobs$resume from "../handlers/jobs.resume.js";
 export const addon = defineAddon({
   ...metadata,
@@ -61,12 +60,6 @@ export const addon = defineAddon({
       concurrency: "one-per-workspace",
       uses: operations["jobs.import"],
       run: jobs$import,
-    }),
-    reconcile: handlers.job({
-      id: "reconcile",
-      concurrency: "one-per-workspace",
-      uses: operations["jobs.reconcile"],
-      run: jobs$reconcile,
     }),
     resume: handlers.job({ id: "resume", every: "hour", run: jobs$resume }),
   },

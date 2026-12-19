@@ -1,13 +1,15 @@
 import type { WorkspaceData } from "@apet97/clockify-addon-sdk/define";
 import { startOfDayIn } from "@apet97/clockify115-sdk/dates";
 import { iterPages } from "@apet97/clockify115-sdk/iter";
-import type { DataQuery, Filters, Period } from "./measure.js";
 import {
   GROUPINGS,
   METRICS,
+  type DataQuery,
   type DimensionName,
+  type Filters,
   type MetricName,
-} from "./metrics.js";
+  type Period,
+} from "./measure.js";
 import type { Format } from "./serialize.js";
 
 /** The kit storage collection of feed definitions, keyed by feed ID. Uninstall deletes it. */

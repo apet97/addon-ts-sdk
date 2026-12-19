@@ -7,7 +7,8 @@ import {
   type SourcePerson,
   type SourceProject,
 } from "./source.js";
-import type { Blocker, Mapping, MemberRates, Receipt } from "./store.js";
+import type { Receipt } from "./rows.js";
+import type { Blocker, Mapping, MemberRates } from "./store.js";
 
 export const SKIP = "skip";
 export const CREATE = "create";

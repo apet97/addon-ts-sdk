@@ -58,6 +58,12 @@ export interface JobContext<
   readonly fencedAtomic: FencedAtomic;
   /** Send at most once for each row key. Use the stored marker for read-back. Rows past `maxConcurrentRows` wait in a queue of `maxQueuedRows`; a full queue rejects with `RangeError`. */
   processRow<V>(input: ProcessRow<V>): Promise<ProcessedRow>;
+  /**
+   * Reopen a `created` or `refused` row of this subject, so the next `processRow` with that key takes a new marker and
+   * sends once more. Use it only when the target is confirmed gone or the refusal was fixed. Returns false, and changes
+   * nothing, for a row that is missing, in progress, pending or `possibly-committed`. Throws as `fence` does.
+   */
+  releaseRow(rowKey: string): Promise<boolean>;
   /** The subject as this run started: its state, revision, generation and data. */
   readonly subject: JobSubject<T>;
   /** The SQL database that holds the job tables. */
@@ -187,7 +193,7 @@ export function runnerWithLifecycle<T extends JobStateTableSpec>(
           await fence();
         },
         fencedAtomic: fencedAtomic(store, run, fence),
-        processRow: rowProcessor(store, run, fence, rowLimit, queueLimit),
+        ...rowProcessor(store, run, fence, rowLimit, queueLimit),
       });
       const resultJson = JSON.stringify(result ?? null);
       if (!resultJson) return { status: "failed", error: "The job result must be JSON." };

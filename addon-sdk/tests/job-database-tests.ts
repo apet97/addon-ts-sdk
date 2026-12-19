@@ -1456,6 +1456,49 @@ export function jobDatabaseTests(connect: () => Connections | Promise<Connection
     expect(search).toHaveBeenCalledTimes(4);
   });
 
+  it("reopens only settled rows for one more send, and lists rows in key order", async () => {
+    const runner = createJobRunner(db, { now, autoRenew: false });
+    await runner.store.createSubject(input);
+    const send = vi.fn(async (marker: string) =>
+      marker === "lost"
+        ? ({ status: "possibly-committed", cause: "timeout" } as const)
+        : ({ status: "created", value: { id: `id-${marker}` } } as const),
+    );
+    const result = await runner.executeOnce({
+      subjectId: "task",
+      kind: "run",
+      async run({ processRow, releaseRow }) {
+        const created = await processRow({ rowKey: "b", marker: "first", send });
+        await processRow({ rowKey: "a", marker: "lost", send });
+        const uncertain = await releaseRow("a");
+        const missing = await releaseRow("none");
+        const reopened = await releaseRow("b");
+        const again = await processRow({ rowKey: "b", marker: "second", send });
+        return { created, uncertain, missing, reopened, again };
+      },
+    });
+    expect(result).toMatchObject({
+      status: "succeeded",
+      result: {
+        created: { status: "created", targetId: "id-first" },
+        uncertain: false,
+        missing: false,
+        reopened: true,
+        again: { status: "created", targetId: "id-second", marker: "second" },
+      },
+    });
+    expect(send).toHaveBeenCalledTimes(3);
+    expect((await runner.store.listRows("task")).map((row) => [row.rowKey, row.status])).toEqual([
+      ["a", "possibly-committed"],
+      ["b", "created"],
+    ]);
+    expect(await runner.store.listRows("task", { after: "a", limit: 1 })).toMatchObject([
+      { rowKey: "b" },
+    ]);
+    expect(await runner.store.listRows("no-subject")).toEqual([]);
+    await expect(runner.store.listRows("task", { limit: 0 })).rejects.toThrow(RangeError);
+  });
+
   it("leaves an expired lease for repair instead of letting the former owner interrupt", async () => {
     const runner = createJobRunner(db, { now, autoRenew: false, leaseMs: 1, shutdownWaitMs: 0 });
     await runner.store.createSubject(input);

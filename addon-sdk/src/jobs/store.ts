@@ -1,4 +1,4 @@
-import { readRow, type JobRow } from "./ledger";
+import { listRows, readRow, type JobRow } from "./ledger";
 import { loadSubject, repairInterrupted, repairOpenSlots } from "./repair";
 import { readReceipt, type JobReceipt } from "./receipts";
 import { jobLeases, type JobLeases } from "./leases";
@@ -15,6 +15,8 @@ import {
   type SubjectResult,
 } from "./subjects";
 
+const MAX_ROWS_LISTED = 1_000;
+
 export interface JobStoreOptions<T extends JobStateTableSpec = typeof STANDARD_JOB_STATES> {
   readonly states?: T;
   readonly leaseMs?: number;
@@ -28,6 +30,11 @@ export interface JobStore<T extends JobStateTableSpec = typeof STANDARD_JOB_STAT
   moveSubject(move: JobMove<T>): Promise<SubjectResult<T>>;
   getSubject(subjectId: string): Promise<JobSubject<T> | undefined>;
   getRow(subjectId: string, rowKey: string): Promise<JobRow | undefined>;
+  /** Up to `limit` rows (default 500, at most 1,000) of the subject's current generation in row key order, after `after`. */
+  listRows(
+    subjectId: string,
+    options?: { readonly after?: string; readonly limit?: number },
+  ): Promise<JobRow[]>;
   getReceipt(id: string): Promise<JobReceipt | undefined>;
   /** Returns the number of receipts interrupted by this sweep. */
   repairInterrupted(): Promise<number>;
@@ -63,6 +70,12 @@ export function createJobStore<const T extends JobStateTableSpec = typeof STANDA
   return Object.freeze<JobStore<T>>({
     ...storage,
     getRow: (id: string, rowKey: string) => readRow(db, id, rowKey),
+    async listRows(id: string, options: { readonly after?: string; readonly limit?: number } = {}) {
+      const subject = await readSubject(storage, id);
+      if (!subject) return [];
+      const limit = bounded(options.limit ?? MAX_ROWS_LISTED / 2, "limit", 1, MAX_ROWS_LISTED);
+      return listRows(db, id, subject.generation, { after: options.after, limit });
+    },
     async getReceipt(id: string) {
       const receipt = await readReceipt(db, id);
       if (receipt?.status !== "running") return receipt;

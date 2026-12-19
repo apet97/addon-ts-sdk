@@ -44,12 +44,9 @@
         "projects.create",
         "projects.list",
         "projects.updateUserHourlyRate",
-        "projects.updateUserCostRate"
+        "projects.updateUserCostRate",
+        "timeEntries.get"
       ]
-    },
-    "reconcile": {
-      "concurrency": "one-per-workspace",
-      "uses": ["users.list", "projects.list", "timeEntries.get"]
     },
     "resume": { "every": "hour", "uses": [] }
   },
