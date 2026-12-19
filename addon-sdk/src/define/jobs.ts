@@ -23,7 +23,7 @@ import { reportAddonError, type AddonErrorReporter } from "../shared/addon";
 import { firstRow, sql, sqlInt, sqlOptionalText, sqlText, type SqlDatabase } from "../stores/sql";
 import { AddonDefinitionError } from "./common";
 import type { Fence } from "./context";
-import type { JobProgress, Kit } from "./kit";
+import { boundGeneration, type JobProgress, type Kit } from "./kit";
 import { storedKind, type Machine } from "./job-machines";
 import type { HandlerContext } from "./handlers";
 import type { OperationList, Uses } from "./policy";
@@ -438,6 +438,7 @@ export async function startRunners(
                     addonId,
                     { id: context.subject.id, generation: context.subject.generation },
                     { done, total, message },
+                    boundGeneration(bound.storage),
                   );
                 },
               });

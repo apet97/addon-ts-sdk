@@ -39,6 +39,7 @@ export function registerLifecycle(router: Router, services: Services) {
       accepted && (() => installations.getStatus(workspaceId, addonId, accepted.generation));
     const ctx = await context(request, claims, typeof hook === "function" ? {} : hook, {
       acceptedSettings: accepted?.values,
+      generation: accepted?.generation,
       writeFence:
         status &&
         (async () => {

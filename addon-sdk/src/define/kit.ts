@@ -204,9 +204,18 @@ function pageSize(limit = 100) {
 
 type Identity = readonly [workspaceId: string, addonId: string];
 
+/**
+ * Bound to an installation generation, a write lands only while that generation is installed. A
+ * request, webhook or job binds its storage when it starts; if the add-on is uninstalled and
+ * installed again before it writes, the write is refused with `InstallationRemoved`, so the new
+ * installation never sees it. An empty generation matches no installation.
+ */
+type Generation = string | undefined;
+
 /** The kit's storage beside the installation stores, for SQL or memory. */
 export interface Kit {
-  data(workspaceId: string, addonId: string): WorkspaceData;
+  /** With `generation`, every write and delete is refused once that installation generation is gone. */
+  data(workspaceId: string, addonId: string, generation?: string): WorkspaceData;
   dataVersion(workspaceId: string, addonId: string): Promise<number>;
   /** Move the version only from `from`. Returns false when another process moved it. */
   setDataVersion(workspaceId: string, addonId: string, from: number, to: number): Promise<boolean>;
@@ -214,6 +223,7 @@ export interface Kit {
     workspaceId: string,
     addonId: string,
     failure: Omit<WebhookFailure, "id" | "failedAt" | "attempts">,
+    generation?: string,
   ): Promise<void>;
   failures(workspaceId: string, addonId: string): Promise<WebhookFailure[]>;
   retried(
@@ -227,6 +237,7 @@ export interface Kit {
     addonId: string,
     subject: { id: string; generation: string },
     progress: Omit<JobProgress, "updatedAt">,
+    generation?: string,
   ): Promise<void>;
   progress(
     workspaceId: string,
@@ -245,23 +256,47 @@ export interface Kit {
   installations(): Promise<Identity[]>;
 }
 
+const bound = new WeakMap<WorkspaceData, string>();
+
+/** The installation generation a `kit.data` handle was bound to, if any. */
+export function boundGeneration(storage: WorkspaceData): string | undefined {
+  return bound.get(storage);
+}
+
+/** Refuse a write from a request bound to an installation generation that is gone, and report it. */
+function refusal(report: ((error: InstallationRemoved) => void) | undefined) {
+  return () => {
+    const error = new InstallationRemoved(
+      "The installation this request was bound to was removed or reinstalled; its write was refused.",
+    );
+    report?.(error);
+    return error;
+  };
+}
+
+/**
+ * `exists` answers whether the installation is present, and with a generation, whether that
+ * generation is the installed one. `refused` hears every write refused because its generation is gone.
+ */
 export async function openKit(
   db: SqlDatabase | undefined,
   now: () => number,
-  exists: (workspaceId: string, addonId: string) => Promise<boolean>,
+  exists: (workspaceId: string, addonId: string, generation?: string) => Promise<boolean>,
+  refused?: (error: InstallationRemoved) => void,
 ): Promise<Kit> {
-  if (!db) return memoryKit(now, exists);
+  if (!db) return memoryKit(now, exists, refusal(refused));
   await migrate(db, {
     namespace: CLOCKIFY_KIT_NAMESPACE,
     migrations: CLOCKIFY_KIT_MIGRATIONS,
     now,
   });
-  return sqlKit(db, now);
+  return sqlKit(db, now, refusal(refused));
 }
 
 function memoryKit(
   now: () => number,
-  exists: (workspaceId: string, addonId: string) => Promise<boolean>,
+  exists: (workspaceId: string, addonId: string, generation?: string) => Promise<boolean>,
+  refuse: () => InstallationRemoved,
 ): Kit {
   type Slot = {
     data: Map<string, Map<string, { text: string; revision: number }>>;
@@ -271,7 +306,16 @@ function memoryKit(
   };
   const slots = new Map<string, Slot>();
   const id = (w: string, a: string) => JSON.stringify([w, a]);
-  async function slot(w: string, a: string, write = false) {
+  /**
+   * The bound generation is checked last, after every other await, so the caller's write follows it
+   * with no await in between and an uninstall and a reinstall cannot slip between check and write.
+   */
+  async function slot(w: string, a: string, write = false, generation?: Generation) {
+    const found = await lookup(w, a, write);
+    if (generation !== undefined && !(await exists(w, a, generation))) throw refuse();
+    return found;
+  }
+  async function lookup(w: string, a: string, write: boolean) {
     const current = slots.get(id(w, a));
     if (current) {
       if (write && !(await exists(w, a))) {
@@ -288,8 +332,8 @@ function memoryKit(
     slots.set(id(w, a), created);
     return created;
   }
-  function data(w: string, a: string): WorkspaceData {
-    return {
+  function data(w: string, a: string, generation?: Generation): WorkspaceData {
+    const handle: WorkspaceData = {
       async get<T>(collection: string, key: string) {
         checkPart(collection, key);
         const item = (await slot(w, a))?.data.get(collection)?.get(key);
@@ -299,7 +343,7 @@ function memoryKit(
         checkPart(collection, key);
         checkRevision(options.expectedRevision);
         const text = encode(value);
-        const current = await slot(w, a, true);
+        const current = await slot(w, a, true, generation);
         const items = current!.data.get(collection) ?? new Map();
         const existing = items.get(key);
         const expected = options.expectedRevision;
@@ -312,7 +356,7 @@ function memoryKit(
       async delete(collection, key, options = {}) {
         checkPart(collection, key);
         checkRevision(options.expectedRevision);
-        const items = (await slot(w, a))?.data.get(collection);
+        const items = (await slot(w, a, false, generation))?.data.get(collection);
         const existing = items?.get(key);
         if (!existing) return false;
         if (
@@ -344,6 +388,8 @@ function memoryKit(
         return items.length > limit ? { items: page, next: page.at(-1)!.key } : { items: page };
       },
     };
+    if (generation !== undefined) bound.set(handle, generation);
+    return handle;
   }
   return {
     data,
@@ -356,8 +402,8 @@ function memoryKit(
       current!.version = to;
       return true;
     },
-    async recordFailure(w, a, failure) {
-      const current = await slot(w, a);
+    async recordFailure(w, a, failure, generation) {
+      const current = await slot(w, a, false, generation);
       if (!current) return;
       const record = { ...failure, id: crypto.randomUUID(), attempts: 1, failedAt: now() };
       current.failures.set(record.id, record);
@@ -378,8 +424,8 @@ function memoryKit(
           failedAt: now(),
         });
     },
-    async setProgress(w, a, subject, progress) {
-      const current = await slot(w, a, true);
+    async setProgress(w, a, subject, progress, generation) {
+      const current = await slot(w, a, true, generation);
       // One entry per generation: a stale worker of an older generation cannot overwrite the current one.
       current!.progress.set(JSON.stringify([subject.id, subject.generation]), {
         ...progress,
@@ -433,6 +479,14 @@ function memoryKit(
 }
 
 const exists = `EXISTS (SELECT 1 FROM clockify_installations i WHERE i.workspace_id = ? AND i.addon_id = ?)`;
+const existsAt = `EXISTS (SELECT 1 FROM clockify_installations i WHERE i.workspace_id = ? AND i.addon_id = ? AND i.generation = ?)`;
+
+/** The installation predicate and its parameters, bound to a generation when one is given. */
+function installed(w: string, a: string, generation: Generation) {
+  return generation === undefined
+    ? { exists, params: [w, a] }
+    : { exists: existsAt, params: [w, a, generation] };
+}
 
 /** A table of the database, its columns and the tables its foreign keys reference. */
 type Table = {
@@ -503,17 +557,23 @@ function childrenFirst(tables: readonly Table[]): Table[] {
   return ordered;
 }
 
-function sqlKit(db: SqlDatabase, now: () => number): Kit {
+function sqlKit(db: SqlDatabase, now: () => number, refuse: () => InstallationRemoved): Kit {
   const where = "workspace_id = ? AND addon_id = ?";
-  async function present(w: string, a: string) {
+  async function present(w: string, a: string, generation?: Generation) {
     return !!(await firstRow(
       db,
-      sql("SELECT 1 AS present FROM clockify_installations WHERE " + where, [w, a]),
+      sql(
+        "SELECT 1 AS present FROM clockify_installations WHERE " +
+          where +
+          (generation === undefined ? "" : " AND generation = ?"),
+        generation === undefined ? [w, a] : [w, a, generation],
+      ),
     ));
   }
-  async function require(w: string, a: string) {
-    if (!(await present(w, a)))
-      throw new InstallationRemoved("The installation is no longer available.");
+  async function require(w: string, a: string, generation?: Generation) {
+    if (await present(w, a, generation)) return;
+    if (generation !== undefined) throw refuse();
+    throw new InstallationRemoved("The installation is no longer available.");
   }
   /** Every table of the database with a workspace_id column, without the installations, children first. */
   async function installationTables(): Promise<Table[]> {
@@ -537,9 +597,10 @@ function sqlKit(db: SqlDatabase, now: () => number): Kit {
   const addonScoped = (table: Table) => table.columns.includes("addon_id");
   const scoped = (table: Table) => (addonScoped(table) ? where : "workspace_id = ?");
   const params = (table: Table, w: string, a: string) => (addonScoped(table) ? [w, a] : [w]);
-  function data(w: string, a: string): WorkspaceData {
+  function data(w: string, a: string, generation?: Generation): WorkspaceData {
     const scope = [w, a];
-    return {
+    const own = installed(w, a, generation);
+    const handle: WorkspaceData = {
       async get<T>(collection: string, key: string) {
         checkPart(collection, key);
         const row = await firstRow(
@@ -564,9 +625,9 @@ function sqlKit(db: SqlDatabase, now: () => number): Kit {
         const text = encode(value);
         const insert = `INSERT INTO clockify_addon_data
             (workspace_id, addon_id, collection, item_key, value_json, revision, updated_at)
-          SELECT ?, ?, ?, ?, ?, 1, ? WHERE ${exists}
+          SELECT ?, ?, ?, ?, ?, 1, ? WHERE ${own.exists}
           ON CONFLICT (workspace_id, addon_id, collection, item_key) DO`;
-        const params = [...scope, collection, key, text, now(), ...scope];
+        const params = [...scope, collection, key, text, now(), ...own.params];
         const rows = await db.run(
           expected === 0
             ? sql(`${insert} NOTHING RETURNING revision`, params)
@@ -578,21 +639,29 @@ function sqlKit(db: SqlDatabase, now: () => number): Kit {
               ),
         );
         if (rows.length) return { ok: true, revision: sqlInt(rows[0].revision, "revision") };
-        await require(w, a);
+        await require(w, a, generation);
         return { ok: false };
       },
       async delete(collection, key, options = {}) {
         checkPart(collection, key);
         checkRevision(options.expectedRevision);
         const conditional = options.expectedRevision !== undefined;
+        const guarded = generation !== undefined;
         const rows = await db.run(
           sql(
             `DELETE FROM clockify_addon_data WHERE ${where} AND collection = ? AND item_key = ?${
               conditional ? " AND revision = ?" : ""
-            } RETURNING item_key`,
-            [...scope, collection, key, ...(conditional ? [options.expectedRevision!] : [])],
+            }${guarded ? ` AND ${own.exists}` : ""} RETURNING item_key`,
+            [
+              ...scope,
+              collection,
+              key,
+              ...(conditional ? [options.expectedRevision!] : []),
+              ...(guarded ? own.params : []),
+            ],
           ),
         );
+        if (!rows.length && guarded) await require(w, a, generation);
         return rows.length > 0;
       },
       async list<T>(
@@ -629,6 +698,8 @@ function sqlKit(db: SqlDatabase, now: () => number): Kit {
         return rows.length > limit ? { items, next: items.at(-1)!.key } : { items };
       },
     };
+    if (generation !== undefined) bound.set(handle, generation);
+    return handle;
   }
   return {
     data,
@@ -659,15 +730,17 @@ function sqlKit(db: SqlDatabase, now: () => number): Kit {
       await require(w, a);
       return false;
     },
-    async recordFailure(w, a, { path, event, payload, error }) {
-      await db.run(
+    async recordFailure(w, a, { path, event, payload, error }, generation) {
+      const own = installed(w, a, generation);
+      const rows = await db.run(
         sql(
           `INSERT INTO clockify_addon_webhook_failures
             (id, workspace_id, addon_id, path, event, payload_json, attempts, error, failed_at)
-           SELECT ?, ?, ?, ?, ?, ?, 1, ?, ? WHERE ${exists}`,
-          [crypto.randomUUID(), w, a, path, event, JSON.stringify(payload), error, now(), w, a],
+           SELECT ?, ?, ?, ?, ?, ?, 1, ?, ? WHERE ${own.exists} RETURNING id`,
+          [crypto.randomUUID(), w, a, path, event, JSON.stringify(payload), error, now(), ...own.params],
         ),
       );
+      if (!rows.length && generation !== undefined) await require(w, a, generation);
     },
     async failures(w, a) {
       const rows = await db.run(
@@ -702,19 +775,30 @@ function sqlKit(db: SqlDatabase, now: () => number): Kit {
             ),
       );
     },
-    async setProgress(w, a, subject, { done, total, message }) {
+    async setProgress(w, a, subject, { done, total, message }, generation) {
+      const own = installed(w, a, generation);
       const rows = await db.run(
         sql(
           `INSERT INTO clockify_addon_job_progress
             (subject_id, generation, workspace_id, addon_id, done, total, message, updated_at)
-           SELECT ?, ?, ?, ?, ?, ?, ?, ? WHERE ${exists}
+           SELECT ?, ?, ?, ?, ?, ?, ?, ? WHERE ${own.exists}
            ON CONFLICT (workspace_id, addon_id, subject_id, generation) DO UPDATE SET done = excluded.done,
              total = excluded.total, message = excluded.message, updated_at = excluded.updated_at
            RETURNING subject_id`,
-          [subject.id, subject.generation, w, a, done, total ?? null, message ?? null, now(), w, a],
+          [
+            subject.id,
+            subject.generation,
+            w,
+            a,
+            done,
+            total ?? null,
+            message ?? null,
+            now(),
+            ...own.params,
+          ],
         ),
       );
-      if (!rows.length) await require(w, a);
+      if (!rows.length) await require(w, a, generation);
     },
     async progress(w, a, subject) {
       const row = await firstRow(

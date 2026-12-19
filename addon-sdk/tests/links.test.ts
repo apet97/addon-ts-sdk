@@ -402,6 +402,37 @@ describe("feed links", () => {
     expect((await request(`/links/hours?key=${encodeURIComponent(key)}`)).status).toBe(401);
   });
 
+  it("refuses a feed key minted by a handler that outlives an uninstall and a reinstall (TLA-TS-01 V2)", async () => {
+    const started = Promise.withResolvers<void>();
+    const gate = Promise.withResolvers<void>();
+    const onError = vi.fn();
+    const addon = defineAddon({
+      ...base,
+      store: "sqlite",
+      links: { hours: linkPage({ feed: true, handler: () => "rows" }) },
+      actions: (action) => ({
+        mint: action({
+          async handler(ctx) {
+            started.resolve();
+            await gate.promise;
+            return json({ url: await ctx.links.url("hours", { subject: "feed-1" }) });
+          },
+        }),
+      }),
+    });
+    const { emulator } = await installed(addon, { onError });
+    const minting = emulator.sendFromComponent("/actions/mint", { method: "POST", body: {} });
+    await started.promise;
+    expect((await emulator.sendLifecycle("DELETED")).status).toBe(204);
+    expect((await emulator.sendLifecycle("INSTALLED")).status).toBe(204);
+    gate.resolve();
+    expect((await minting).status).toBe(401);
+    expect(onError).toHaveBeenCalledWith(
+      expect.objectContaining({ message: expect.stringMatching(/its write was refused/) }),
+      expect.objectContaining({ source: "storage" }),
+    );
+  });
+
   it("refuses submit on a feed", async () => {
     await expect(
       defineAddon({
