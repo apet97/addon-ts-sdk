@@ -173,6 +173,29 @@
       "pattern": "^(?:/(?!(?:\\.|%2[eE]){1,2}(?:/|$))[^/?#\\\\\\s]+)+$"
     },
     "access": { "enum": ["ADMINS", "EVERYONE"] },
+    "inputs": {
+      "type": "object",
+      "description": "Field name to type. date is a real YYYY-MM-DD day; string[] takes repeated values or one comma-separated value. Add ? for an optional field.",
+      "additionalProperties": false,
+      "patternProperties": {
+        "^[A-Za-z_][A-Za-z0-9_-]{0,63}$": {
+          "enum": [
+            "string",
+            "date",
+            "number",
+            "integer",
+            "boolean",
+            "string[]",
+            "string?",
+            "date?",
+            "number?",
+            "integer?",
+            "boolean?",
+            "string[]?"
+          ]
+        }
+      }
+    },
     "actions": {
       "type": "object",
       "additionalProperties": false,
@@ -183,7 +206,7 @@
           "properties": {
             "path": {
               "$ref": "#/definitions/path",
-              "description": "The URL path. The default is /actions/<id>."
+              "description": "The URL path. The default is /actions/<id>. A :name segment, such as /api/sweeps/:jobId/cancel, arrives in ctx.params."
             },
             "uses": {
               "$ref": "#/definitions/names",
@@ -196,6 +219,14 @@
             "start": {
               "$ref": "#/definitions/name",
               "description": "A job that the action starts. The action then has no handler file."
+            },
+            "query": {
+              "$ref": "#/definitions/inputs",
+              "description": "Query parameters that the SDK checks and converts into ctx.query. A bad request gets HTTP 400."
+            },
+            "body": {
+              "$ref": "#/definitions/inputs",
+              "description": "JSON body fields that the SDK checks and converts into ctx.body. A bad body gets HTTP 400."
             }
           }
         }
@@ -211,7 +242,7 @@
           "properties": {
             "path": {
               "$ref": "#/definitions/path",
-              "description": "The URL path. The default is /views/<id>."
+              "description": "The URL path. The default is /views/<id>. A :name segment, such as /api/sweeps/:jobId, arrives in ctx.params."
             },
             "uses": {
               "$ref": "#/definitions/names",
@@ -220,6 +251,10 @@
             "accessLevel": {
               "$ref": "#/definitions/access",
               "description": "Who can call the view."
+            },
+            "query": {
+              "$ref": "#/definitions/inputs",
+              "description": "Query parameters that the SDK checks and converts into ctx.query. A bad request gets HTTP 400."
             }
           }
         }
@@ -527,7 +562,7 @@
     "setting": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["id", "name", "type", "value"],
+      "required": ["id", "name", "type"],
       "properties": {
         "id": {
           "$ref": "#/definitions/name",
@@ -578,21 +613,21 @@
           "type": "boolean",
           "description": "Show the value without an editor."
         },
-        "value": { "description": "The default value." },
+        "value": {
+          "description": "The default value. A TXT or LINK setting may leave it out or give \"\" for an empty default."
+        },
         "allowedValues": { "description": "The choices of a dropdown." }
       },
       "allOf": [
         {
+          "if": { "properties": { "type": { "enum": ["TXT", "LINK"] } } },
+          "then": { "properties": { "value": { "type": "string" } } },
+          "else": { "required": ["value"] }
+        },
+        {
           "if": {
             "properties": {
-              "type": {
-                "enum": [
-                  "TXT",
-                  "LINK",
-                  "DROPDOWN_SINGLE",
-                  "USER_DROPDOWN_SINGLE"
-                ]
-              }
+              "type": { "enum": ["DROPDOWN_SINGLE", "USER_DROPDOWN_SINGLE"] }
             }
           },
           "then": {

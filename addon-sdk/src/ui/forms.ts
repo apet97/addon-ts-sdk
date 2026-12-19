@@ -1,6 +1,12 @@
 import type { ClockifyDropdownSetting, ClockifyTypedSetting } from "../clockify/clockify-settings";
 import type { ClockifySetting } from "../clockify/generated/v1_6";
-import { httpResponse, json, type HandlerResult, type Result } from "../define/responses";
+import {
+  HttpError,
+  httpResponse,
+  json,
+  type HandlerResult,
+  type Result,
+} from "../define/responses";
 import type { ValueFor } from "../define/settings";
 import { assertNever } from "../shared/assert-never";
 import { brandClass } from "../shared/brand";
@@ -172,6 +178,7 @@ export async function checked(run: () => Result): Promise<HandlerResult> {
     return await run();
   } catch (error) {
     if (error instanceof FormError) return rejected(error);
+    if (error instanceof HttpError) return json({ error: error.message }, error.status);
     throw error;
   }
 }

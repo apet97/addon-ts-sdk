@@ -10,7 +10,7 @@ import type {
   ClockifySettings,
   ClockifyWebhook,
 } from "../clockify/generated/v1_6";
-import { isCanonicalRequestPath } from "../shared/path";
+import { isCanonicalRequestPath, pathParameterNames, pathShape } from "../shared/path";
 import { parseVerifiedHttpUrl } from "../shared/loopback";
 import {
   AddonDefinitionError,
@@ -22,6 +22,7 @@ import {
 } from "./common";
 import { checkTarget, type ComponentAsset, type Definition } from "./definition";
 import { checkDimensions, type Route, type Webhook } from "./handlers";
+import { checkDeclaration } from "./inputs";
 import { jobMachines } from "./job-machines";
 import { linkRoutes } from "./links";
 import { compilePolicies, type OperationList, type Policy, type Uses } from "./policy";
@@ -103,11 +104,18 @@ function routes(def: Definition) {
   const subscriptions: Subscription[] = [];
   const components: ClockifyComponent[] = [];
 
-  function reserve(method: string, path: string) {
+  function reserve(method: string, path: string, parameters = false) {
     if (!isCanonicalRequestPath(path) || path.endsWith("/") || path.includes("//"))
       throw new AddonDefinitionError(`Invalid route path ${path}.`);
-    const key = `${method} ${path}`;
-    if (registered.has(key)) throw new AddonDefinitionError(`Duplicate route ${key}.`);
+    const names = pathParameterNames(path);
+    if (names.length && !parameters)
+      throw new AddonDefinitionError(
+        `${path} has a path parameter. Clockify calls this route at its exact path; only views and actions take :name segments.`,
+      );
+    if (new Set(names).size !== names.length)
+      throw new AddonDefinitionError(`${path} names a path parameter twice.`);
+    const key = `${method} ${pathShape(path)}`;
+    if (registered.has(key)) throw new AddonDefinitionError(`Duplicate route ${method} ${path}.`);
     registered.add(key);
   }
 
@@ -118,13 +126,21 @@ function routes(def: Definition) {
     subroute = false,
     method: "GET" | "POST" = "GET",
   ) {
-    reserve(method, path);
+    reserve(method, path, subroute);
     if (typeof spec.handler !== "function")
       throw new AddonDefinitionError(`Missing handler for ${path}.`);
     if (subroute && method === "GET" && spec.parseBody !== undefined)
       throw new AddonDefinitionError(`A GET view cannot declare parseBody for ${path}.`);
     if (spec.parseBody !== undefined && typeof spec.parseBody !== "function")
       throw new AddonDefinitionError(`Supply a parseBody function for ${path}.`);
+    checkDeclaration(`${path} query`, spec.query);
+    checkDeclaration(`${path} body`, spec.body);
+    if (spec.body !== undefined && method !== "POST")
+      throw new AddonDefinitionError(
+        `${path} answers GET, so it has no body. Declare query instead.`,
+      );
+    if (spec.body !== undefined && spec.parseBody !== undefined)
+      throw new AddonDefinitionError(`${path} declares both body and parseBody. Keep one of them.`);
     const access: unknown = spec.accessLevel;
     if (access !== undefined && access !== "ADMINS" && access !== "EVERYONE")
       throw new AddonDefinitionError(`Invalid access level for ${path}.`);

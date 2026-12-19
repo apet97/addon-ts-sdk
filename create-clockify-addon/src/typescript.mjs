@@ -56,7 +56,19 @@ function context({ id, type, descriptor }) {
       .flat()
       .map((e) => quote(e))
       .join("|")}, ${args}>`;
-  return `SDK.${type === "Job" ? "AddonJobContext" : "ComponentContext"}<${args}>`;
+  if (type === "Job") return `SDK.AddonJobContext<${args}>`;
+  const inputs = [
+    descriptor.path?.includes("/:") &&
+      `readonly params: SDK.PathParams<${quote(descriptor.path)}>`,
+    descriptor.query &&
+      `readonly query: SDK.InputValues<${literal(descriptor.query)}>`,
+    descriptor.body &&
+      `readonly body: SDK.InputValues<${literal(descriptor.body)}>`,
+  ].filter(Boolean);
+  return (
+    `SDK.ComponentContext<${args}>` +
+    (inputs.length ? ` & { ${inputs.join("; ")} }` : "")
+  );
 }
 
 function contexts(slots, managed) {
@@ -217,6 +229,37 @@ function addonSource({ bindings, spec, slots }, managed) {
     export const addon = defineAddon({ ...metadata, assets, ${spec.migrations ? `migrations:${literal(spec.migrations)},` : ""} ${fields} });`;
 }
 
+const sampleValues = {
+  string: "example",
+  date: "2026-12-16",
+  number: 1,
+  integer: 1,
+  boolean: true,
+  "string[]": ["example"],
+};
+
+/** A request that passes a route's declared path parameters, query and body, for the offline test. */
+function example(path, { query, body }) {
+  const required = (fields) =>
+    Object.entries(fields ?? {}).filter(([, type]) => !type.endsWith("?"));
+  const search = new URLSearchParams(
+    required(query).map(([name, type]) => [name, String(sampleValues[type])]),
+  ).toString();
+  const filled = path.replace(/\/:[A-Za-z_][A-Za-z0-9_]*/g, "/example");
+  const request = {
+    ...(filled !== path && { params: true }),
+    ...((filled !== path || search) && {
+      url: filled + (search ? "?" + search : ""),
+    }),
+    ...(body && {
+      body: Object.fromEntries(
+        required(body).map(([name, type]) => [name, sampleValues[type]]),
+      ),
+    }),
+  };
+  return request;
+}
+
 export function sources(plan) {
   const { bindings, slots, metadata } = plan;
   const managed = bindings.settings?.kind === "managed";
@@ -228,13 +271,17 @@ export function sources(plan) {
   }));
   const routes = slots
     .filter((s) => s.route)
-    .map(({ route, start }) => ({ ...route, ...(start && { start }) }));
+    .map(({ route, start, descriptor }) => ({
+      ...route,
+      ...example(route.path, descriptor),
+      ...(start && { start }),
+    }));
   const files = {
     "addon.ts": addonSource(plan, managed),
     "operations.ts": `export const metadata = ${literal(metadata)} as const;
       export const operations = ${literal(operations)} as const;`,
     "fixtures.ts": `export const webhookExamples: readonly {event:string; path:string; payload:object; once:boolean}[] = ${literal(examples)};
-      export const routes: readonly {path:string; method:"GET"|"POST"; admin:boolean; start?:{job:string; succeeded:string}}[] = ${literal(routes)};
+      export const routes: readonly {path:string; method:"GET"|"POST"; admin:boolean; url?:string; params?:boolean; body?:object; start?:{job:string; succeeded:string}}[] = ${literal(routes)};
       export const schedules: readonly string[] = ${literal(plan.schedules)};`,
     "handlers.ts": handlers(handled, managed, handled.length < slots.length),
     "pages.ts": pagesSource(plan),

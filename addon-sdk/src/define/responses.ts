@@ -4,6 +4,7 @@ import {
 } from "../clockify/clockify-security";
 import { assertNever } from "../shared/assert-never";
 import type { AddonResponse } from "../shared/response";
+import { brandClass } from "../shared/brand";
 
 export type HandlerResult =
   AddonResponse | Response | object | string | number | boolean | null | void;
@@ -44,6 +45,27 @@ export function isHtml(value: unknown): value is Html {
 /** Return a JSON value even if the object contains only HTTP response fields. */
 export function json<T>(value: T, status = 200): JsonResult<T> {
   return { [responseKind]: "json", value, status };
+}
+
+/**
+ * Throw from a view, action or link handler to answer with an HTTP error: `{ "error": message }` as
+ * JSON with this status, such as `throw new HttpError(404, "No such sweep.")`.
+ */
+export class HttpError extends Error {
+  static {
+    brandClass(this, "HttpError");
+  }
+
+  override readonly name = "HttpError";
+
+  constructor(
+    readonly status: number,
+    message: string,
+  ) {
+    super(message);
+    if (!Number.isInteger(status) || status < 400 || status > 599)
+      throw new RangeError("An HttpError status is an integer from 400 to 599.");
+  }
 }
 
 /** Return custom HTTP headers, status or a raw body. */

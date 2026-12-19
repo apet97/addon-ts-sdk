@@ -3,7 +3,7 @@ import { AddonRequest } from "./request";
 import { AddonResponse } from "./response";
 import { RequestHandler, AddonMiddleware } from "./handler";
 import { ValidationException, IllegalArgumentException } from "./errors";
-import { isCanonicalRequestPath } from "./path";
+import { compilePathPattern, isCanonicalRequestPath, type PathPattern } from "./path";
 
 function trimTrailingSlash(path: string): string {
   if (path && path.length > 0 && path.endsWith("/")) {
@@ -136,6 +136,8 @@ export abstract class Addon<M> {
   private readonly requestHandlers = new Map<string, RequestHandler>();
   private readonly middlewares: AddonMiddleware[] = [];
   private readonly allowedMethodsByPath = new Map<string, { methods: string[]; allow: string }>();
+  /** Routes with `:name` segments, fewest parameters first. An exact path always wins. */
+  private readonly patterns: PathPattern[] = [];
 
   constructor(manifest: M, manifestPath: string = Addon.PATH_MANIFEST, options: AddonOptions = {}) {
     this.manifest = manifest;
@@ -170,6 +172,11 @@ export abstract class Addon<M> {
       throw new IllegalArgumentException("Handler has already been registered.");
     }
 
+    const pattern = compilePathPattern(path);
+    if (pattern && !this.patterns.some((item) => item.path === path)) {
+      this.patterns.push(pattern);
+      this.patterns.sort((a, b) => a.names.length - b.names.length);
+    }
     this.requestHandlers.set(key, handler);
     this.updateAllowedMethods(path, [
       ...(this.allowedMethodsByPath.get(path)?.methods ?? []),
@@ -226,11 +233,20 @@ export abstract class Addon<M> {
     try {
       const method = request.method.toUpperCase();
       headRequest = method === "HEAD";
-      const path = trimTrailingSlash(request.path);
-      const key = `${method}:${path}`;
-
-      const allowed = this.allowedMethodsByPath.get(path);
+      let path = trimTrailingSlash(request.path);
+      let allowed = this.allowedMethodsByPath.get(path);
+      if (!allowed)
+        for (const pattern of this.patterns) {
+          const params = pattern.match(path);
+          if (!params) continue;
+          allowed = this.allowedMethodsByPath.get(pattern.path);
+          if (!allowed) continue;
+          path = pattern.path;
+          request = { ...request, params };
+          break;
+        }
       if (!allowed) return { status: 404, body: headRequest ? undefined : "Not Found" };
+      const key = `${method}:${path}`;
       const { allow } = allowed;
       if (method === "OPTIONS") return { status: 204, headers: { allow } };
 

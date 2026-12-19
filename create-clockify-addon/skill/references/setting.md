@@ -29,6 +29,8 @@ Pick the kind. With `managed`, Clockify shows a form from the manifest. Each set
 
 `lifecycle.settingsUpdated` runs after an admin saves the form. `npm run studio` saves managed settings from a form built from the manifest.
 
+A `TXT` or `LINK` setting may leave out `value`, or give `""`, for an empty default. Clockify needs at least one character, so the manifest carries a single space, and `ctx.settings` reads a value of exactly one space as `""`.
+
 The handler type is `LifecycleHandler<"lifecycle.settingsUpdated">`.
 
 - `workspaceId`: The workspace ID from the verified Clockify token.

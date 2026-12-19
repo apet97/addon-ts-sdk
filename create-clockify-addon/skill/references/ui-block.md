@@ -33,7 +33,20 @@ The handler type is `ComponentHandler<"components.<id>">`. An action handler has
 - `db`: The add-on's SQL database, or `undefined` with the memory store.
 - `storage`: JSON storage confined to this installation. Uninstall deletes it.
 - `userId`: The Clockify user who opened the page, from the verified token.
-- `body`: The request body, after `parseBody` when the route declares it. A throw from `parseBody` answers HTTP 400.
+- `body`: The request body, after `parseBody` or the `body` declaration when the route has one. A throw from `parseBody` answers HTTP 400.
+- `query`: The query parameters: the declared ones checked and converted (a bad one answers HTTP 400), otherwise the first value of each.
+- `params`: The `:name` segments of the route path, such as `jobId` for `/api/sweeps/:jobId`.
+- `timeZone`: The viewer's IANA time zone from the verified token, or UTC when the token has none.
+- `days`: The instants that bound the calendar days `from` through `to` (inclusive, YYYY-MM-DD) in the viewer's time zone, or in `timeZone`. A bad day or `to` before `from` throws HttpError 400.
+
+Let the SDK check the request instead of parsing it in the handler:
+
+- `"query": { "start": "date", "end": "date", "top": "integer?" }` on a view or action, and `"body": { "from": "date", "userIds": "string[]" }` on an action, check and convert each field before the handler runs. A missing or malformed field answers 400 with `{ errors: { <field>: <message> } }`; `ctx.query` and `ctx.body` hold the typed values. Types: `string`, `date` (a real YYYY-MM-DD day), `number`, `integer`, `boolean`, `string[]`; add `?` for optional.
+- A view or action path can name segments, such as `"/api/sweeps/:jobId"`. `ctx.params.jobId` holds the decoded segment. A component, settings or webhook path cannot, since Clockify calls it at its exact path.
+- `ctx.days(from, to)` gives `{ start, end }` instants for calendar days `from` through `to` in the viewer's time zone (`ctx.timeZone`, from the token), or pass a zone such as `"UTC"`. A bad day or a reversed range answers 400.
+- `throw new HttpError(404, "No such sweep.")` answers `{ "error": "No such sweep." }` with that status.
+- `accessLevel: "ADMINS"` already answers 403 to anyone else; do not check `ctx.claims.workspaceRole` again.
+- From `@apet97/clockify-addon-sdk/define`: `timeEntriesIn(ctx.clockify, window, { userId })` yields each finished entry that starts in the window, for every user when `userId` is left out (`users.list` and `timeEntries.listForUser` in `uses`); `listAll(ctx.clockify.tags.list)` reads every page or throws; `projectNames`, `workspaceCurrency`, `entryHours`, `round(value, 2)` and `csv(header, rows, { filename })` cover the rest of a report.
 
 ```ts
 import type { ComponentHandler } from "../generated/handlers.js";
