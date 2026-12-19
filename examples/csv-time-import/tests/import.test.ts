@@ -22,6 +22,9 @@ import {
   type Transport,
 } from "./lab.js";
 
+/** addon.deadline: a send claimed before its lease ended has settled this long after the lease end. */
+const ATTEMPT_DEADLINE_MS = 15_000;
+
 const UNKNOWN_USER =
   "nobody@example.com,,,,Unknown user,2026-12-09T09:00:00Z,,1:00,";
 const QUIET_POLLS = 50;
@@ -343,6 +346,9 @@ for (const store of stores) {
     held.release("forward");
     const first = run.server;
     await quiet();
+    // The first process claimed write 3 under its lease, so the new owner reads that row back only
+    // after the lease end plus the attempt deadline (15 s), when the forwarded POST has landed.
+    await run.clock.advance(ATTEMPT_DEADLINE_MS);
     const second = await run.boot();
     const [resume, ...others] = await second.addon.runSchedules();
     assert.deepEqual(others, []);
