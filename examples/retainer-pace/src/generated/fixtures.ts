@@ -148,6 +148,9 @@ export const routes: readonly {
   path: string;
   method: "GET" | "POST";
   admin: boolean;
+  url?: string;
+  params?: boolean;
+  body?: object;
   start?: { job: string; succeeded: string };
 }[] = [
   { path: "/actions/save", method: "POST", admin: true },

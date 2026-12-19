@@ -6,6 +6,8 @@ import {
 } from "../clockify/clockify-request-wire";
 import type { AddonRequest } from "../shared/request";
 import { checked, rejected } from "../ui/forms";
+import { dayWindow, queryObject, readBody, readQuery } from "./inputs";
+import type { QueryValue } from "./handlers";
 import { assetTypes } from "./compile";
 import type { Services } from "./context";
 import { response } from "./responses";
@@ -74,15 +76,28 @@ export function registerPages(router: Router, services: Services) {
         viewer: token,
       });
       let body = request.body;
-      if (spec.parseBody) {
-        try {
-          body = spec.parseBody(body);
-        } catch (error) {
-          return response(rejected(error));
-        }
+      let query: Readonly<Record<string, QueryValue | undefined>>;
+      try {
+        if (spec.parseBody) body = spec.parseBody(body);
+        else if (spec.body) body = readBody(spec.body, body);
+        query = spec.query ? readQuery(spec.query, request.query) : queryObject(request.query);
+      } catch (error) {
+        return response(rejected(error));
       }
+      const zone = result.claims.timezone;
+      const timeZone = typeof zone === "string" && zone.trim() ? zone.trim() : "UTC";
       return response(
-        checked(() => spec.handler({ ...ctx, userId: user, body })),
+        checked(() =>
+          spec.handler({
+            ...ctx,
+            userId: user,
+            body,
+            query,
+            params: request.params ?? {},
+            timeZone,
+            days: (from: string, to?: string, other = timeZone) => dayWindow(from, to, other),
+          }),
+        ),
         subroute ? "json" : "default",
       );
     });

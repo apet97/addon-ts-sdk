@@ -5,4 +5,6 @@ export interface AddonRequest {
   readonly query?: URLSearchParams;
   readonly body?: unknown;
   readonly rawBody?: Uint8Array;
+  /** The `:name` segments of the matched route path, percent-decoded. Empty for a route without them. */
+  readonly params?: Readonly<Record<string, string>>;
 }

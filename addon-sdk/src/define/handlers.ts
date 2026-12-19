@@ -11,6 +11,7 @@ import type { AddonJobs, JobOptions } from "./jobs";
 import type { AddonLinks, Link } from "./links";
 import type { OperationList, Uses } from "./policy";
 import type { ManagedSettings, SettingsValues, Values } from "./settings";
+import type { InputDeclaration, InputValues, PathParams, TimeWindow } from "./inputs";
 
 export type { HandlerResponse, HandlerResult, Result } from "./responses";
 
@@ -47,32 +48,79 @@ export type ComponentContext<U extends Uses = never, S = Values, Body = unknown>
 > & {
   /** The Clockify user who opened the page, from the verified token. */
   readonly userId: string;
-  /** The request body, after `parseBody` when the route declares it. A throw from `parseBody` answers HTTP 400. */
+  /** The request body, after `parseBody` or the `body` declaration when the route has one. A throw from `parseBody` answers HTTP 400. */
   readonly body: Body;
+  /** The query parameters: the declared ones checked and converted (a bad one answers HTTP 400), otherwise the first value of each. */
+  readonly query: Readonly<Record<string, QueryValue | undefined>>;
+  /** The `:name` segments of the route path, such as `jobId` for `/api/sweeps/:jobId`. */
+  readonly params: Readonly<Record<string, string>>;
+  /** The viewer's IANA time zone from the verified token, or UTC when the token has none. */
+  readonly timeZone: string;
+  /**
+   * The instants that bound the calendar days `from` through `to` (inclusive, YYYY-MM-DD) in the viewer's
+   * time zone, or in `timeZone`. A bad day or `to` before `from` throws HttpError 400.
+   */
+  days(from: string, to?: string, timeZone?: string): TimeWindow;
 };
 
-type RouteOptions<U extends Uses> = OperationList<U> & {
+/** One query value after a declaration converts it. */
+export type QueryValue = string | number | boolean | string[];
+
+/** What a route's `path` and `query` declaration add to the handler context. */
+export type RouteInputs<P extends string = string, Q = InputDeclaration> = (string extends P
+  ? unknown
+  : { readonly params: PathParams<P> }) &
+  (InputDeclaration extends Q ? unknown : { readonly query: InputValues<Q> });
+
+type RouteOptions<
+  U extends Uses,
+  P extends string = string,
+  Q = InputDeclaration,
+> = OperationList<U> & {
   readonly id?: string;
-  readonly path?: string;
+  /** The URL path. A view or action path can have `:name` segments, which arrive in `ctx.params`. */
+  readonly path?: P;
   readonly accessLevel?: ClockifyComponent["accessLevel"];
+  /** Declared query parameters, checked before the handler runs; a bad request gets HTTP 400. */
+  readonly query?: Q;
+  /** Declared JSON body fields of an action, checked before the handler runs; a bad body gets HTTP 400. */
+  readonly body?: InputDeclaration;
 };
-type RouteHandler<U extends Uses, S, Body, Reply extends Result> = RouteOptions<U> & {
-  readonly handler: (ctx: ComponentContext<NoInfer<U>, S, NoInfer<Body>>) => Reply;
-};
-
-export type View<U extends Uses, S, Body = unknown, Reply extends Result = Result> = RouteHandler<
-  U,
+type RouteHandler<
+  U extends Uses,
   S,
   Body,
-  Reply
-> & { readonly parseBody?: never };
+  Reply extends Result,
+  P extends string = string,
+  Q = InputDeclaration,
+> = RouteOptions<U, P, Q> & {
+  readonly handler: (
+    ctx: ComponentContext<NoInfer<U>, S, NoInfer<Body>> & RouteInputs<NoInfer<P>, NoInfer<Q>>,
+  ) => Reply;
+};
+
+export type View<
+  U extends Uses,
+  S,
+  Body = unknown,
+  Reply extends Result = Result,
+  P extends string = string,
+  Q = InputDeclaration,
+> = RouteHandler<U, S, Body, Reply, P, Q> & { readonly parseBody?: never; readonly body?: never };
 
 type ActionBody<Body, Wire> = [Wire] extends [Body]
   ? { readonly parseBody?: (input: Wire) => Body }
   : { readonly parseBody: (input: Wire) => Body };
 
-type Action<U extends Uses, S, Body, Reply extends Result, Wire> = RouteHandler<U, S, Body, Reply> &
-  ActionBody<Body, Wire>;
+type Action<
+  U extends Uses,
+  S,
+  Body,
+  Reply extends Result,
+  Wire,
+  P extends string = string,
+  Q = InputDeclaration,
+> = RouteHandler<U, S, Body, Reply, P, Q> & ActionBody<Body, Wire>;
 
 export type Route<U extends Uses, S> = RouteOptions<U> & {
   handler(ctx: ComponentContext<U, S>): Result;
@@ -231,8 +279,13 @@ export function handlersFor<const M extends ManagedSettings | undefined = undefi
     Body = unknown,
     Reply extends Result = Result,
     Wire = Body,
-  >(spec: Action<U, NoInfer<S>, Body, Reply, Wire>): Action<NoInfer<U>, S, Body, Reply, Wire> {
-    return spec;
+    const P extends string = string,
+    const Q extends InputDeclaration = InputDeclaration,
+  >(
+    spec: Action<U, NoInfer<S>, Body, Reply, Wire, P, Q>,
+  ): Action<NoInfer<U>, S, Body, Reply, Wire> {
+    // The runtime checks the path and query that typed the handler, so the route joins any collection.
+    return spec as unknown as Action<NoInfer<U>, S, Body, Reply, Wire>;
   }
 
   function view<
@@ -240,8 +293,10 @@ export function handlersFor<const M extends ManagedSettings | undefined = undefi
     S = Defaults,
     Body = unknown,
     Reply extends Result = Result,
-  >(spec: View<U, NoInfer<S>, Body, Reply>): View<NoInfer<U>, S, Body, Reply> {
-    return spec;
+    const P extends string = string,
+    const Q extends InputDeclaration = InputDeclaration,
+  >(spec: View<U, NoInfer<S>, Body, Reply, P, Q>): View<NoInfer<U>, S, Body, Reply> {
+    return spec as unknown as View<NoInfer<U>, S, Body, Reply>;
   }
 
   function webhook<const E extends WebhookEventName, const U extends Uses = never, S = Defaults>(

@@ -20,12 +20,13 @@ export const addon = defineAddon({
         start: handlers.action({
           path: "/api/billable-sweep",
           accessLevel: "ADMINS",
+          body: { from: "date", to: "date", userIds: "string[]" },
           handler: components$sweep$actions$start,
         }),
       },
       views: {
         progress: handlers.view({
-          path: "/api/billable-sweep-status",
+          path: "/api/billable-sweep/:jobId",
           accessLevel: "ADMINS",
           handler: components$sweep$views$progress,
         }),

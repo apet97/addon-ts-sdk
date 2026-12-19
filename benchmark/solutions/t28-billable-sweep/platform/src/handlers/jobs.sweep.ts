@@ -6,7 +6,7 @@ import { SWEEPS, type SweepData } from "../lib/sweeps.js";
 const complete = { pageSize: 50, maxPages: 1000 };
 
 const handler: JobHandler<"jobs.sweep"> = async (ctx) => {
-  const { from, until, userIds } = ctx.data as SweepData;
+  const { start: from, end: until, userIds } = ctx.data as SweepData;
   const { clockify } = ctx;
   let changed = 0;
   try {
@@ -20,8 +20,8 @@ const handler: JobHandler<"jobs.sweep"> = async (ctx) => {
                   ...page,
                   userId,
                   ...(ranged && {
-                    start: new Date(from).toISOString(),
-                    end: new Date(until).toISOString(),
+                    start: from,
+                    end: until,
                   }),
                 }),
               { repeatable: true },
@@ -40,7 +40,7 @@ const handler: JobHandler<"jobs.sweep"> = async (ctx) => {
       }
       for (const entry of entries) {
         const start = Date.parse(entry.timeInterval.start);
-        if (start < from || start >= until) continue;
+        if (start < Date.parse(from) || start >= Date.parse(until)) continue;
         const wanted = !/#internal/i.test(entry.description ?? "");
         if (entry.billable === wanted) continue;
         await ctx.fence();

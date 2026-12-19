@@ -164,9 +164,11 @@ export function e2e({ runtime, store }) {
         assert.equal(asset.status,200,path);
         assert.equal(await asset.text(),body,path);
       }
-      for (const {path,method,admin,start} of routes) {
-        const response = await clock.sendFromComponent(path,{method});
-        assert.equal(response.status,200,path);
+      for (const {path,method,admin,start,url=path,params,body} of routes) {
+        const response = await clock.sendFromComponent(url,{method,body});
+        // A sample path parameter may name nothing, so such a route only has to accept the caller.
+        if (params) assert.ok(response.status < 500 && ![401,403,405].includes(response.status),path+" returned "+response.status);
+        else assert.equal(response.status,200,path);
         // A view may send a file such as a CSV; only a JSON reply carries a job status.
         const json = (response.headers.get("content-type") ?? "").startsWith("application/json");
         const reply = (json ? await response.json() : {}) as {status?:unknown;subjectId?:unknown};
@@ -175,7 +177,7 @@ export function e2e({ runtime, store }) {
           assert.equal(reply.status,"started",path);
           ${local.finished ? "await finished(String(reply.subjectId),start.succeeded);" : ""}
         }
-        if (admin) assert.equal((await clock.sendFromComponent(path,{method,role:"member"})).status,403,path);
+        if (admin) assert.equal((await clock.sendFromComponent(url,{method,body,role:"member"})).status,403,path);
       }
       ${local.scheduled}
       for (const {type} of manifest.lifecycle ?? []) {

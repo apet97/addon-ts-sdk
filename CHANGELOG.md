@@ -246,11 +246,11 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   `docs/quick-start.md` is the one-page path from a request to an installed add-on.
 - Agent benchmark (`benchmark/`): 25 synthetic add-on requests with hidden acceptance tests that
   run the add-on against the testkit twin and check only its effects and answers. `npm run
-  bench:agents` runs an agent per task in a `platform` condition (SDKs, creator and skill) and a
+bench:agents` runs an agent per task in a `platform` condition (SDKs, creator and skill) and a
   `raw` condition (OpenAPI, Marketplace docs and a bare Node template) in isolated scratch folders,
   grades them and writes a results table with both baselines, cost, time and defects by category.
   The default run is a 5-task sample with Sonnet 5.5; `--tasks all` runs every task. `npm run
-  bench:agents:dry-run` validates every task and grades the reference solutions without agents.
+bench:agents:dry-run` validates every task and grades the reference solutions without agents.
 - Agent benchmark isolation and scoring: each run now gets its own sandbox profile that denies the
   whole bench work root, every checkout of both repositories, the results folder, shared temp
   folders and other agent sessions, and re-allows only the run's own scratch and temp folders and
@@ -283,6 +283,33 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 
 ### Added
 
+- Add-on authors no longer work around the kit for request input, settings defaults or reports
+  (additive; nothing changes for existing add-ons):
+  - A `TXT` or `LINK` setting can default to empty: leave out `value` (spec, `text()`, `link()`) or
+    give `""`. Clockify's schema needs one character, so the manifest carries a single space
+    (`EMPTY_TEXT_SETTING_VALUE`) and `ctx.settings` reads exactly that space as `""`.
+  - View and action paths can have `:name` segments, such as `/api/sweeps/:jobId`; the decoded
+    segments arrive in `ctx.params` (typed from the path) and in `AddonRequest.params`. The base
+    router matches them after exact paths, on Node, Express and Workers alike. Components, settings,
+    webhooks and assets keep exact paths, and two routes of the same shape are refused.
+  - Views and actions declare `query` (and actions `body`) field types: `string`, `date`, `number`,
+    `integer`, `boolean`, `string[]`, with `?` for optional. The SDK checks and converts them before
+    the handler runs and answers 400 with `{ errors }`; `ctx.query`/`ctx.body` are typed. Without a
+    declaration, `ctx.query` holds the first value of each parameter.
+  - `ctx.timeZone` (the viewer's zone from the token, or UTC) and `ctx.days(from, to?, zone?)`, the
+    instants of calendar days in a zone (`dayWindow` outside a handler). A bad day, reversed range
+    or unknown zone answers 400.
+  - `HttpError(status, message)`: throw it from a view, action or link submit to answer
+    `{ error: message }` with that status.
+  - Report helpers in `/define`: `timeEntriesIn` (every finished entry starting in a window, for
+    one user or the whole workspace, each once), `listAll` (every page or throw), `projectNames`,
+    `workspaceCurrency`, `entryHours`, `entryMilliseconds`, `round` and `csv` (RFC 4180 response).
+  - `ClockifyAddonClaims.timezone` is typed.
+  - `create-clockify-addon`: the spec schema takes `query`/`body`, path parameters and TXT/LINK
+    settings without `value`; generated contexts type `ctx.params`, `ctx.query` and `ctx.body`; the
+    signed offline test sends sample values for declared inputs; a page gets no button for an
+    action with a path parameter.
+
 - The `build-clockify-addon` skill has a `local-time.md` recipe for totals by day, week or month in
   the user's own time zone and week start. Its view takes the zone and week start from
   `users.getCurrentUser`, builds the period with `localPeriod` and reads the entries with
@@ -299,7 +326,7 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   share a subject ID share them. `ctx.releaseRow(rowKey)` on the job context reopens a `created` or
   `refused` row for one more send under a new marker, and returns false without a change for a row
   that may have been sent. `JobStore.listRows(subjectId, { after, limit })` and `ctx.jobs.rows(subjectId,
-  { after, limit })`, available in every handler, list a subject's rows in key order. `ctx.sleep(ms)`
+{ after, limit })`, available in every handler, list a subject's rows in key order. `ctx.sleep(ms)`
   on a `/define` job waits on the add-on's clock and checks the fence; pass it to the peer's
   `createClockifyLag`. Implementers must add these members (see Breaking).
 - The migration-kit example sends through `processRow` on one job subject per source account, reads
@@ -317,7 +344,7 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 
 - `create-clockify-addon --workflow <step>` takes a plain-language request to a verified add-on:
   `start --request`, `propose`, `approve --by`, `generate`, `verify`, `audit`, `preview
-  [--dry-run]`, and `run`, which runs the steps in order and reports where it stopped. `propose`
+[--dry-run]`, and `run`, which runs the steps in order and reports where it stopped. `propose`
   writes `workflow/PROPOSAL.md` with the spec, the plan of API effects from the behaviour model
   (effect, scope and retry safety with evidence labels), the invariants and the risks. `approve`
   binds the reviewer to a digest of the request, spec, invariants and proposal; any later change

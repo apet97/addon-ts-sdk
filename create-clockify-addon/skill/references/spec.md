@@ -56,12 +56,14 @@
 
 ## Action or view
 
-| Field         | Type                 | Meaning                                                            |
-| ------------- | -------------------- | ------------------------------------------------------------------ |
-| `path`        | URL path             | The URL path. The default is /actions/<id>.                        |
-| `uses`        | list of text         | The Clockify operations that the handler calls.                    |
-| `accessLevel` | `ADMINS`, `EVERYONE` | Who can call the action.                                           |
-| `start`       | text                 | A job that the action starts. The action then has no handler file. |
+| Field         | Type                                                                                                                                          | Meaning                                                                                                                |
+| ------------- | --------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| `path`        | URL path                                                                                                                                      | The URL path. The default is /actions/<id>. A :name segment, such as /api/sweeps/:jobId/cancel, arrives in ctx.params. |
+| `uses`        | list of text                                                                                                                                  | The Clockify operations that the handler calls.                                                                        |
+| `accessLevel` | `ADMINS`, `EVERYONE`                                                                                                                          | Who can call the action.                                                                                               |
+| `start`       | text                                                                                                                                          | A job that the action starts. The action then has no handler file.                                                     |
+| `query`       | map of ID to `string`, `date`, `number`, `integer`, `boolean`, `string[]`, `string?`, `date?`, `number?`, `integer?`, `boolean?`, `string[]?` | Query parameters that the SDK checks and converts into ctx.query. A bad request gets HTTP 400.                         |
+| `body`        | map of ID to `string`, `date`, `number`, `integer`, `boolean`, `string[]`, `string?`, `date?`, `number?`, `integer?`, `boolean?`, `string[]?` | JSON body fields that the SDK checks and converts into ctx.body. A bad body gets HTTP 400.                             |
 
 ## Link page
 
@@ -112,20 +114,20 @@
 
 ## Setting
 
-| Field           | Type                                                                                                                          | Meaning                                                                        |
-| --------------- | ----------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------ |
-| `id`            | text                                                                                                                          | The setting ID. It is also its key in ctx.settings. Required.                  |
-| `name`          | text                                                                                                                          | The label of the field. Required.                                              |
-| `type`          | `TXT`, `NUMBER`, `DROPDOWN_SINGLE`, `DROPDOWN_MULTIPLE`, `CHECKBOX`, `LINK`, `USER_DROPDOWN_SINGLE`, `USER_DROPDOWN_MULTIPLE` | The field type. It sets the type of value. Required.                           |
-| `accessLevel`   | `ADMINS`, `EVERYONE`                                                                                                          | Who can change the value. The default is ADMINS.                               |
-| `description`   | text                                                                                                                          | Help text for the field.                                                       |
-| `placeholder`   | text                                                                                                                          | Text in the empty field.                                                       |
-| `key`           | text                                                                                                                          | The key of a key-value setting, for example the page that a link value is for. |
-| `required`      | boolean                                                                                                                       | The field must have a value.                                                   |
-| `copyable`      | boolean                                                                                                                       | Show a copy button next to the value.                                          |
-| `readOnly`      | boolean                                                                                                                       | Show the value without an editor.                                              |
-| `value`         | JSON value                                                                                                                    | The default value. Required.                                                   |
-| `allowedValues` | JSON value                                                                                                                    | The choices of a dropdown.                                                     |
+| Field           | Type                                                                                                                          | Meaning                                                                                    |
+| --------------- | ----------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
+| `id`            | text                                                                                                                          | The setting ID. It is also its key in ctx.settings. Required.                              |
+| `name`          | text                                                                                                                          | The label of the field. Required.                                                          |
+| `type`          | `TXT`, `NUMBER`, `DROPDOWN_SINGLE`, `DROPDOWN_MULTIPLE`, `CHECKBOX`, `LINK`, `USER_DROPDOWN_SINGLE`, `USER_DROPDOWN_MULTIPLE` | The field type. It sets the type of value. Required.                                       |
+| `accessLevel`   | `ADMINS`, `EVERYONE`                                                                                                          | Who can change the value. The default is ADMINS.                                           |
+| `description`   | text                                                                                                                          | Help text for the field.                                                                   |
+| `placeholder`   | text                                                                                                                          | Text in the empty field.                                                                   |
+| `key`           | text                                                                                                                          | The key of a key-value setting, for example the page that a link value is for.             |
+| `required`      | boolean                                                                                                                       | The field must have a value.                                                               |
+| `copyable`      | boolean                                                                                                                       | Show a copy button next to the value.                                                      |
+| `readOnly`      | boolean                                                                                                                       | Show the value without an editor.                                                          |
+| `value`         | JSON value                                                                                                                    | The default value. A TXT or LINK setting may leave it out or give "" for an empty default. |
+| `allowedValues` | JSON value                                                                                                                    | The choices of a dropdown.                                                                 |
 
 ## Job
 

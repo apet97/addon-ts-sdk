@@ -55,6 +55,8 @@ export declare abstract class Addon<M> {
     private readonly requestHandlers;
     private readonly middlewares;
     private readonly allowedMethodsByPath;
+    /** Routes with `:name` segments, fewest parameters first. An exact path always wins. */
+    private readonly patterns;
     constructor(manifest: M, manifestPath?: string, options?: AddonOptions);
     getManifest(): M;
     registerHandler(path: string, method: string, handler: RequestHandler): void;
@@ -79,6 +81,8 @@ export interface AddonRequest {
     readonly query?: URLSearchParams;
     readonly body?: unknown;
     readonly rawBody?: Uint8Array;
+    /** The `:name` segments of the matched route path, percent-decoded. Empty for a route without them. */
+    readonly params?: Readonly<Record<string, string>>;
 }
 ```
 
@@ -289,6 +293,8 @@ export interface ClockifyAddonClaims {
     workspaceRole?: string;
     language?: string;
     theme?: string;
+    /** The viewer's IANA time zone, in a component token. */
+    timezone?: string;
     [claim: string]: unknown;
 }
 export declare class ClockifySignatureParser {
@@ -4148,6 +4154,8 @@ export interface InvariantEmulator {
     readonly fetch: typeof globalThis.fetch;
     /** Queue a twin fault. In checkInvariants it hits only the add-on's requests unless the fault sets `caller`. */
     inject(fault: InvariantFault): void;
+    /** Drop the queued twin faults that match and return how many were dropped. */
+    clearFaults?(match: (fault: InvariantFault) => boolean): number;
     /** Advance the twin's virtual clock and run its due deliveries. */
     advance(ms: number): Promise<void>;
     /** The twin's virtual time in epoch milliseconds. */
@@ -4557,6 +4565,8 @@ export interface ClockifyAddonClaims {
     workspaceRole?: string;
     language?: string;
     theme?: string;
+    /** The viewer's IANA time zone, in a component token. */
+    timezone?: string;
     [claim: string]: unknown;
 }
 export declare class ClockifySignatureParser {
@@ -8652,6 +8662,8 @@ export interface InvariantEmulator {
     readonly fetch: typeof globalThis.fetch;
     /** Queue a twin fault. In checkInvariants it hits only the add-on's requests unless the fault sets `caller`. */
     inject(fault: InvariantFault): void;
+    /** Drop the queued twin faults that match and return how many were dropped. */
+    clearFaults?(match: (fault: InvariantFault) => boolean): number;
     /** Advance the twin's virtual clock and run its due deliveries. */
     advance(ms: number): Promise<void>;
     /** The twin's virtual time in epoch milliseconds. */
@@ -10290,17 +10302,19 @@ import { type AddonInstance } from "./instance.js";
 import type { ManagedSettings } from "./settings.js";
 import type { Allowed, UnverifiedOperation } from "./policy.js";
 export { AddonDefinitionError, type JsonValue } from "./common.js";
-export { json, httpResponse, type JsonResult, type HttpResult } from "./responses.js";
+export { json, httpResponse, HttpError, type JsonResult, type HttpResult } from "./responses.js";
+export { dayWindow, isDay, readBody, readQuery, type InputDeclaration, type InputType, type InputValues, type PathParams, type TimeWindow, } from "./inputs.js";
+export { COMPLETE_LIST, csv, entryHours, entryMilliseconds, listAll, projectNames, round, timeEntriesIn, workspaceCurrency, type EntryOptions, } from "./reports.js";
 export type { AddonPlan, CompileOptions } from "./compile.js";
 export type { RuntimeEnv } from "./context.js";
 export type { AddonDefinition, ComponentAsset, DeletedContext, LifecycleContext, Store, } from "./definition.js";
-export { component, webhook, action, view, hostedSettings, handlersFor, job, linkPage, type ComponentContext, type HandlerContext, type HandlerResponse, type HandlerResult, type WebhookContext, } from "./handlers.js";
+export { component, webhook, action, view, hostedSettings, handlersFor, job, linkPage, type ComponentContext, type HandlerContext, type QueryValue, type RouteInputs, type HandlerResponse, type HandlerResult, type WebhookContext, } from "./handlers.js";
 export type { AddonInstance } from "./instance.js";
 export { DEFAULT_LINK_EXPIRY_SECONDS, FEED_KEY_PARAMETER, LINK_HEADER, MAX_LINK_EXPIRY_SECONDS, type AddonLinks, type Link, type LinkContext, } from "./links.js";
 export type { JobPeriod, ScheduleOutcome } from "./schedules.js";
 export { type AddonJobContext, type AddonJobs, type JobOptionsOverride, type StartOptions, } from "./jobs.js";
 export type { Uses, UnverifiedOperation } from "./policy.js";
-export { managedSettings, checkbox, dropdown, dropdownMultiple, text, number, link, userDropdown, userDropdownMultiple, tab, group, header, type ManagedSettings, type SettingsValues, } from "./settings.js";
+export { managedSettings, checkbox, dropdown, dropdownMultiple, text, number, link, userDropdown, userDropdownMultiple, tab, group, header, EMPTY_TEXT_SETTING_VALUE, type ManagedSettings, type SettingsValues, } from "./settings.js";
 export type { AddonStores } from "./storage.js";
 export type { DataItem, DataWrite, InstallMigration, InstallMigrationContext, JobProgress, WebhookFailure, WorkspaceData, } from "./kit.js";
 export type { ReplayOutcome } from "./webhooks.js";
@@ -10381,9 +10395,166 @@ export declare function unsafeHtml(markup: string): Html;
 export declare function isHtml(value: unknown): value is Html;
 /** Return a JSON value even if the object contains only HTTP response fields. */
 export declare function json<T>(value: T, status?: number): JsonResult<T>;
+/**
+ * Throw from a view, action or link handler to answer with an HTTP error: `{ "error": message }` as
+ * JSON with this status, such as `throw new HttpError(404, "No such sweep.")`.
+ */
+export declare class HttpError extends Error {
+    readonly status: number;
+    readonly name = "HttpError";
+    constructor(status: number, message: string);
+}
 /** Return custom HTTP headers, status or a raw body. */
 export declare function httpResponse(value: AddonResponse): HttpResult;
 export declare function response(result: Result, format?: "default" | "json"): Promise<AddonResponse>;
+export {};
+```
+
+### define/inputs.d.ts
+
+```ts
+/**
+ * The type of one declared query parameter or body field. `date` is a real calendar day written
+ * `YYYY-MM-DD`; `string[]` takes repeated parameters or one comma-separated value. Add `?` to make a
+ * field optional, such as `"date?"`.
+ */
+export type InputType = "string" | "date" | "number" | "integer" | "boolean" | "string[]";
+/** Declared query parameters or body fields, keyed by name. A request that breaks one gets HTTP 400. */
+export type InputDeclaration = Readonly<Record<string, InputType | `${InputType}?`>>;
+type Base<T> = T extends `${infer B}?` ? Base<B> : T extends "number" | "integer" ? number : T extends "boolean" ? boolean : T extends "string[]" ? string[] : string;
+type Optional<D> = {
+    [K in keyof D]: D[K] extends `${string}?` ? K : never;
+}[keyof D];
+/** The checked values of an {@link InputDeclaration}. */
+export type InputValues<D> = {
+    readonly [K in Exclude<keyof D, Optional<D>>]: Base<D[K]>;
+} & {
+    readonly [K in Optional<D>]?: Base<D[K]>;
+};
+/** The `:name` segments of a route path, such as `{ jobId: string }` for `/api/sweeps/:jobId`. */
+export type PathParams<P extends string> = string extends P ? Readonly<Record<string, string>> : P extends `${string}/:${infer Name}/${infer Rest}` ? {
+    readonly [K in Name]: string;
+} & PathParams<`/${Rest}`> : P extends `${string}/:${infer Name}` ? {
+    readonly [K in Name]: string;
+} : Record<never, never>;
+/** Whether `value` is a real calendar day written YYYY-MM-DD. */
+export declare function isDay(value: unknown): value is string;
+export declare function checkDeclaration(at: string, declaration: unknown): void;
+/** Check query parameters against a declaration. Throws FormError (HTTP 400) for a missing or malformed one. */
+export declare function readQuery<const D extends InputDeclaration>(declaration: D, query: URLSearchParams | undefined): InputValues<D>;
+/** Check a JSON or form body against a declaration. Throws FormError (HTTP 400) for a missing or malformed field. */
+export declare function readBody<const D extends InputDeclaration>(declaration: D, body: unknown): InputValues<D>;
+/** The first value of each query parameter. */
+export declare function queryObject(query: URLSearchParams | undefined): Readonly<Record<string, string>>;
+/** A span of time: `start` inclusive, `end` exclusive, both ISO instants. */
+export interface TimeWindow {
+    readonly start: string;
+    readonly end: string;
+}
+/**
+ * The instants that bound the calendar days `from` through `to` (both inclusive, YYYY-MM-DD) in a time
+ * zone: from local midnight at the start of `from` to local midnight after `to`. A day is 23 or 25 hours
+ * long across a daylight-saving change. Throws HttpError 400 for a day that is not in the calendar, `to`
+ * before `from`, or an unknown time zone, so a handler can pass request values straight in.
+ */
+export declare function dayWindow(from: string, to?: string, timeZone?: string): TimeWindow;
+export {};
+```
+
+### define/reports.d.ts
+
+```ts
+import { type IterOptions } from "@apet97/clockify115-sdk/iter";
+import { type HttpResult } from "./responses.js";
+import type { TimeWindow } from "./inputs.js";
+type Page<Item> = PromiseLike<(readonly Item[] & {
+    readonly page?: unknown;
+}) | {
+    readonly page: unknown;
+    readonly items: readonly Item[];
+}>;
+type Lister<Request, Item> = (request: Request) => Page<Item>;
+type Without<Request> = Omit<Request, "page" | "page-size">;
+type ItemOf<L> = L extends (request: never) => PromiseLike<infer R> ? R extends readonly (infer I)[] ? I : R extends {
+    readonly items: readonly (infer I)[];
+} ? I : never : never;
+type RequestOf<L> = L extends (request: infer R) => unknown ? R : never;
+/** Page options that make a list complete or fail: a partial page or a list past 200,000 rows throws. */
+export declare const COMPLETE_LIST: IterOptions;
+/**
+ * Every item of a paged Clockify list, such as `await listAll(ctx.clockify.tags.list)`. It reads 200 rows a
+ * page and throws rather than return a partial list. Pass the request without `page` and `page-size`.
+ */
+export declare function listAll<L extends Lister<never, unknown>>(list: L, request?: Without<RequestOf<L>>): Promise<ItemOf<L>[]>;
+type Entry = {
+    readonly id?: string;
+    readonly userId?: string;
+    readonly timeInterval?: {
+        readonly start?: string | null;
+        readonly end?: string | null;
+    } | null;
+};
+type EntryReader<E> = {
+    readonly timeEntries: {
+        listForUser(request: never): PromiseLike<readonly E[]>;
+    };
+};
+type UserReader = {
+    readonly users: {
+        list(request: never): PromiseLike<readonly {
+            readonly id: string;
+        }[]>;
+    };
+};
+export interface EntryOptions {
+    /** Only this user's entries. Without it or `userIds`, every user in the workspace, inactive ones too. */
+    readonly userId?: string;
+    /** Only these users' entries. */
+    readonly userIds?: readonly string[];
+    /** Include running timers (their `timeInterval.end` is null). Off by default. */
+    readonly running?: boolean;
+}
+/**
+ * Every time entry that starts in `window` (start inclusive, end exclusive), whatever time zone Clockify reads
+ * the bounds in, each once. By default it reads every user's entries (`users.list` and
+ * `timeEntries.listForUser` in `uses`) and skips running timers. A list that comes back incomplete throws.
+ */
+export declare function timeEntriesIn<E extends Entry>(clockify: EntryReader<E> & Partial<UserReader>, window: TimeWindow, options?: EntryOptions): AsyncGenerator<E, void, void>;
+/** The milliseconds a finished entry lasted, or 0 for a running or malformed one. */
+export declare function entryMilliseconds(entry: Entry): number;
+/** The hours a finished entry lasted, unrounded. */
+export declare function entryHours(entry: Entry): number;
+/** Round half away from zero to `digits` decimals, without binary drift: round(1.005, 2) is 1.01. */
+export declare function round(value: number, digits?: number): number;
+/**
+ * A map from project ID to project name, archived projects included (`projects.list` in `uses`). Look up a
+ * missing project as you need it, such as `names.get(id) ?? "No project"`.
+ */
+export declare function projectNames(clockify: {
+    readonly projects: {
+        list(request: never): PromiseLike<readonly {
+            id: string;
+            name?: string;
+        }[]>;
+    };
+}): Promise<Map<string, string>>;
+/**
+ * The workspace's default currency code, such as "USD" (`workspaces.get` in `uses`). Clockify amounts such as
+ * `hourlyRate.amount` are in minor units of it: 5000 is 50.00.
+ */
+export declare function workspaceCurrency(clockify: {
+    readonly workspaces: {
+        get(request?: never): PromiseLike<unknown>;
+    };
+}): Promise<string>;
+type Cell = string | number | boolean | null | undefined;
+/**
+ * A CSV file response (RFC 4180, `\n` line ends, UTF-8): the header row, then one line per row. With
+ * `filename`, browsers download it under that name.
+ */
+export declare function csv(header: readonly string[], rows: Iterable<readonly Cell[]>, { filename }?: {
+    readonly filename?: string;
+}): HttpResult;
 export {};
 ```
 
@@ -10675,6 +10846,7 @@ import type { AddonJobs, JobOptions } from "./jobs.js";
 import type { AddonLinks, Link } from "./links.js";
 import type { OperationList, Uses } from "./policy.js";
 import type { ManagedSettings, SettingsValues, Values } from "./settings.js";
+import type { InputDeclaration, InputValues, PathParams, TimeWindow } from "./inputs.js";
 export type { HandlerResponse, HandlerResult, Result } from "./responses.js";
 export interface HandlerContext<U extends Uses = never, S = Values> {
     /** The workspace ID from the verified Clockify token. */
@@ -10705,26 +10877,51 @@ export interface HandlerContext<U extends Uses = never, S = Values> {
 export type ComponentContext<U extends Uses = never, S = Values, Body = unknown> = HandlerContext<U, S> & {
     /** The Clockify user who opened the page, from the verified token. */
     readonly userId: string;
-    /** The request body, after `parseBody` when the route declares it. A throw from `parseBody` answers HTTP 400. */
+    /** The request body, after `parseBody` or the `body` declaration when the route has one. A throw from `parseBody` answers HTTP 400. */
     readonly body: Body;
+    /** The query parameters: the declared ones checked and converted (a bad one answers HTTP 400), otherwise the first value of each. */
+    readonly query: Readonly<Record<string, QueryValue | undefined>>;
+    /** The `:name` segments of the route path, such as `jobId` for `/api/sweeps/:jobId`. */
+    readonly params: Readonly<Record<string, string>>;
+    /** The viewer's IANA time zone from the verified token, or UTC when the token has none. */
+    readonly timeZone: string;
+    /**
+     * The instants that bound the calendar days `from` through `to` (inclusive, YYYY-MM-DD) in the viewer's
+     * time zone, or in `timeZone`. A bad day or `to` before `from` throws HttpError 400.
+     */
+    days(from: string, to?: string, timeZone?: string): TimeWindow;
 };
-type RouteOptions<U extends Uses> = OperationList<U> & {
+/** One query value after a declaration converts it. */
+export type QueryValue = string | number | boolean | string[];
+/** What a route's `path` and `query` declaration add to the handler context. */
+export type RouteInputs<P extends string = string, Q = InputDeclaration> = (string extends P ? unknown : {
+    readonly params: PathParams<P>;
+}) & (InputDeclaration extends Q ? unknown : {
+    readonly query: InputValues<Q>;
+});
+type RouteOptions<U extends Uses, P extends string = string, Q = InputDeclaration> = OperationList<U> & {
     readonly id?: string;
-    readonly path?: string;
+    /** The URL path. A view or action path can have `:name` segments, which arrive in `ctx.params`. */
+    readonly path?: P;
     readonly accessLevel?: ClockifyComponent["accessLevel"];
+    /** Declared query parameters, checked before the handler runs; a bad request gets HTTP 400. */
+    readonly query?: Q;
+    /** Declared JSON body fields of an action, checked before the handler runs; a bad body gets HTTP 400. */
+    readonly body?: InputDeclaration;
 };
-type RouteHandler<U extends Uses, S, Body, Reply extends Result> = RouteOptions<U> & {
-    readonly handler: (ctx: ComponentContext<NoInfer<U>, S, NoInfer<Body>>) => Reply;
+type RouteHandler<U extends Uses, S, Body, Reply extends Result, P extends string = string, Q = InputDeclaration> = RouteOptions<U, P, Q> & {
+    readonly handler: (ctx: ComponentContext<NoInfer<U>, S, NoInfer<Body>> & RouteInputs<NoInfer<P>, NoInfer<Q>>) => Reply;
 };
-export type View<U extends Uses, S, Body = unknown, Reply extends Result = Result> = RouteHandler<U, S, Body, Reply> & {
+export type View<U extends Uses, S, Body = unknown, Reply extends Result = Result, P extends string = string, Q = InputDeclaration> = RouteHandler<U, S, Body, Reply, P, Q> & {
     readonly parseBody?: never;
+    readonly body?: never;
 };
 type ActionBody<Body, Wire> = [Wire] extends [Body] ? {
     readonly parseBody?: (input: Wire) => Body;
 } : {
     readonly parseBody: (input: Wire) => Body;
 };
-type Action<U extends Uses, S, Body, Reply extends Result, Wire> = RouteHandler<U, S, Body, Reply> & ActionBody<Body, Wire>;
+type Action<U extends Uses, S, Body, Reply extends Result, Wire, P extends string = string, Q = InputDeclaration> = RouteHandler<U, S, Body, Reply, P, Q> & ActionBody<Body, Wire>;
 export type Route<U extends Uses, S> = RouteOptions<U> & {
     handler(ctx: ComponentContext<U, S>): Result;
     /** Validate input before dispatch. Throw to reject a malformed request with HTTP 400. */
@@ -10819,8 +11016,8 @@ export declare function handlersFor<const M extends ManagedSettings | undefined 
         invoicesAction: <const U extends Uses = never, S = SettingsValues<M>, const N extends object = object>(spec: ComponentOptions<"invoices.action", U, NoInfer<S>, Nested<N, Uses, NoInfer<S>>>) => ComponentDescriptor<"invoices.action", NoInfer<U>, S, ComponentChildren<N, S>>;
         timeentriesAction: <const U extends Uses = never, S = SettingsValues<M>, const N extends object = object>(spec: ComponentOptions<"timeentries.action.uiblocks", U, NoInfer<S>, Nested<N, Uses, NoInfer<S>>>) => ComponentDescriptor<"timeentries.action.uiblocks", NoInfer<U>, S, ComponentChildren<N, S>>;
     };
-    action: <const U extends Uses = never, S = SettingsValues<M>, Body = unknown, Reply extends Result = Result, Wire = Body>(spec: Action<U, NoInfer<S>, Body, Reply, Wire>) => Action<NoInfer<U>, S, Body, Reply, Wire>;
-    view: <const U extends Uses = never, S = SettingsValues<M>, Body = unknown, Reply extends Result = Result>(spec: View<U, NoInfer<S>, Body, Reply>) => View<NoInfer<U>, S, Body, Reply>;
+    action: <const U extends Uses = never, S = SettingsValues<M>, Body = unknown, Reply extends Result = Result, Wire = Body, const P extends string = string, const Q extends InputDeclaration = Readonly<Record<string, import("./inputs.js").InputType | "string?" | "number?" | "boolean?" | "integer?" | "date?" | "string[]?">>>(spec: Action<U, NoInfer<S>, Body, Reply, Wire, P, Q>) => Action<NoInfer<U>, S, Body, Reply, Wire>;
+    view: <const U extends Uses = never, S = SettingsValues<M>, Body = unknown, Reply extends Result = Result, const P extends string = string, const Q extends InputDeclaration = Readonly<Record<string, import("./inputs.js").InputType | "string?" | "number?" | "boolean?" | "integer?" | "date?" | "string[]?">>>(spec: View<U, NoInfer<S>, Body, Reply, P, Q>) => View<NoInfer<U>, S, Body, Reply>;
     webhook: <const E extends WebhookEventName, const U extends Uses = never, S = SettingsValues<M>>(spec: Webhook<E, U, S>) => Webhook<NoInfer<E>, NoInfer<U>, S>;
     job: <const U extends Uses = never, S = SettingsValues<M>, const Id extends string = string, const Slot extends NoInfer<Id> = Id>(spec: JobOptions<U, S, Id, Slot>) => JobOptions<NoInfer<U>, S, Id, Slot>;
     linkPage: <const U extends Uses = never, S = SettingsValues<M>, Body = unknown>(spec: Link<U, NoInfer<S>, Body>) => Link<NoInfer<U>, S, Body>;
@@ -10839,9 +11036,9 @@ export declare const component: {
     timeentriesAction: <const U extends Uses = never, S = Record<never, never>, const N extends object = object>(spec: ComponentOptions<"timeentries.action.uiblocks", U, NoInfer<S>, Nested<N, Uses, NoInfer<S>>>) => ComponentDescriptor<"timeentries.action.uiblocks", NoInfer<U>, S, ComponentChildren<N, S>>;
 };
 /** A same-origin POST handler authenticated with the component credential. */
-export declare const action: <const U extends Uses = never, S = Record<never, never>, Body = unknown, Reply extends Result = Result, Wire = Body>(spec: Action<U, NoInfer<S>, Body, Reply, Wire>) => Action<NoInfer<U>, S, Body, Reply, Wire>;
+export declare const action: <const U extends Uses = never, S = Record<never, never>, Body = unknown, Reply extends Result = Result, Wire = Body, const P extends string = string, const Q extends InputDeclaration = Readonly<Record<string, import("./inputs.js").InputType | "string?" | "number?" | "boolean?" | "integer?" | "date?" | "string[]?">>>(spec: Action<U, NoInfer<S>, Body, Reply, Wire, P, Q>) => Action<NoInfer<U>, S, Body, Reply, Wire, string, Readonly<Record<string, import("./inputs.js").InputType | "string?" | "number?" | "boolean?" | "integer?" | "date?" | "string[]?">>>;
 /** A same-origin GET handler authenticated with the component credential. */
-export declare const view: <const U extends Uses = never, S = Record<never, never>, Body = unknown, Reply extends Result = Result>(spec: View<U, NoInfer<S>, Body, Reply>) => View<NoInfer<U>, S, Body, Reply>;
+export declare const view: <const U extends Uses = never, S = Record<never, never>, Body = unknown, Reply extends Result = Result, const P extends string = string, const Q extends InputDeclaration = Readonly<Record<string, import("./inputs.js").InputType | "string?" | "number?" | "boolean?" | "integer?" | "date?" | "string[]?">>>(spec: View<U, NoInfer<S>, Body, Reply, P, Q>) => View<NoInfer<U>, S, Body, Reply, string, Readonly<Record<string, import("./inputs.js").InputType | "string?" | "number?" | "boolean?" | "integer?" | "date?" | "string[]?">>>;
 /** Reconcile entity notifications by default. Once-only work needs a stable business key. */
 export declare const webhook: <const E extends WebhookEventName, const U extends Uses = never, S = Record<never, never>>(spec: Webhook<E, U, S, E>) => Webhook<NoInfer<E>, NoInfer<U>, S, NoInfer<E>>;
 /** A job with a workspace client restricted to its own operations. */
@@ -11197,12 +11394,14 @@ export {};
 
 ```ts
 import type { ClockifySetting, ClockifySettings, ClockifySettingsGroup, ClockifySettingsHeader, ClockifySettingsTab } from "../clockify/generated/v1_6.js";
+import { type ClockifyBaseSettingOptions } from "../clockify/clockify-settings.js";
 import { type Collection } from "./common.js";
 export type ValueFor<T extends ClockifySetting["type"]> = T extends "CHECKBOX" ? boolean : T extends "NUMBER" ? number : T extends "DROPDOWN_MULTIPLE" | "USER_DROPDOWN_MULTIPLE" ? string[] : string;
 type SettingValue = ValueFor<ClockifySetting["type"]>;
 type Field = Omit<ClockifySetting, "id" | "value"> & {
     readonly id?: string;
-    readonly value: SettingValue;
+    /** The default value. A TXT or LINK field may leave it out for an empty default. */
+    readonly value?: SettingValue;
 };
 type Banner = ClockifySettingsHeader | string;
 type Group = Pick<ClockifySettingsGroup, "title" | "description"> & {
@@ -11236,9 +11435,14 @@ type SettingMap<F> = {
 };
 /** The settings available to handlers, keyed by the declared field IDs. */
 export type SettingsValues<S> = S extends ManagedSettings<infer T> ? SettingMap<AllFields<Items<T>>> : Record<never, never>;
-export declare const text: <const Id extends string = string>(input: Omit<import("../index.js").ClockifyTextSettingOptions, "accessLevel" | "id"> & {
+/** A text setting. Leave out `value`, or give "", for an empty default. */
+export declare const text: <const Id extends string = string>(input: Omit<Omit<ClockifyBaseSettingOptions & {
+    readonly value: string;
+}, "accessLevel" | "id"> & {
     readonly id?: Id | undefined;
     readonly accessLevel?: "ADMINS" | "EVERYONE" | undefined;
+}, "value"> & {
+    readonly value?: string;
 }) => {
     readonly accessLevel: "ADMINS" | "EVERYONE";
     readonly id: string;
@@ -11293,9 +11497,14 @@ export declare const checkbox: <const Id extends string = string>(input: Omit<im
 } & {
     readonly id: Id;
 };
-export declare const link: <const Id extends string = string>(input: Omit<import("../index.js").ClockifyLinkSettingOptions, "accessLevel" | "id"> & {
+/** A link setting. Leave out `value`, or give "", for an empty default. */
+export declare const link: <const Id extends string = string>(input: Omit<Omit<ClockifyBaseSettingOptions & {
+    readonly value: string;
+}, "accessLevel" | "id"> & {
     readonly id?: Id | undefined;
     readonly accessLevel?: "ADMINS" | "EVERYONE" | undefined;
+}, "value"> & {
+    readonly value?: string;
 }) => {
     readonly accessLevel: "ADMINS" | "EVERYONE";
     readonly id: string;
@@ -11399,6 +11608,12 @@ export declare function tab<const T extends Tab>(options: T): T;
 export declare function managedSettings<const T extends Collection<Tab>>(input: {
     readonly tabs: T;
 }): ManagedSettings<T>;
+/**
+ * Clockify's manifest schema needs a setting value of at least one character, so a text or link setting
+ * declared with the value "" goes into the manifest as this single space. Handlers never see it: a
+ * saved or default value that is exactly this space reads as "".
+ */
+export declare const EMPTY_TEXT_SETTING_VALUE = " ";
 export declare function settingsManifest(spec: ManagedSettings): ClockifySettings;
 export type Values = Readonly<Record<string, SettingValue>>;
 export declare function settingValues(spec: ClockifySettings | undefined, ...sources: readonly Readonly<Record<string, unknown>>[]): Values | undefined;
@@ -11955,6 +12170,15 @@ export declare function unsafeHtml(markup: string): Html;
 export declare function isHtml(value: unknown): value is Html;
 /** Return a JSON value even if the object contains only HTTP response fields. */
 export declare function json<T>(value: T, status?: number): JsonResult<T>;
+/**
+ * Throw from a view, action or link handler to answer with an HTTP error: `{ "error": message }` as
+ * JSON with this status, such as `throw new HttpError(404, "No such sweep.")`.
+ */
+export declare class HttpError extends Error {
+    readonly status: number;
+    readonly name = "HttpError";
+    constructor(status: number, message: string);
+}
 /** Return custom HTTP headers, status or a raw body. */
 export declare function httpResponse(value: AddonResponse): HttpResult;
 export declare function response(result: Result, format?: "default" | "json"): Promise<AddonResponse>;

@@ -36,6 +36,8 @@ export interface ClockifyAddonClaims {
   workspaceRole?: string;
   language?: string;
   theme?: string;
+  /** The viewer's IANA time zone, in a component token. */
+  timezone?: string;
   [claim: string]: unknown;
 }
 

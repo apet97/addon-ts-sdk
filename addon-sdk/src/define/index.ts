@@ -12,7 +12,30 @@ import type { ManagedSettings } from "./settings";
 import type { Allowed, UnverifiedOperation } from "./policy";
 
 export { AddonDefinitionError, type JsonValue } from "./common";
-export { json, httpResponse, type JsonResult, type HttpResult } from "./responses";
+export { json, httpResponse, HttpError, type JsonResult, type HttpResult } from "./responses";
+export {
+  dayWindow,
+  isDay,
+  readBody,
+  readQuery,
+  type InputDeclaration,
+  type InputType,
+  type InputValues,
+  type PathParams,
+  type TimeWindow,
+} from "./inputs";
+export {
+  COMPLETE_LIST,
+  csv,
+  entryHours,
+  entryMilliseconds,
+  listAll,
+  projectNames,
+  round,
+  timeEntriesIn,
+  workspaceCurrency,
+  type EntryOptions,
+} from "./reports";
 export type { AddonPlan, CompileOptions } from "./compile";
 export type { RuntimeEnv } from "./context";
 export type {
@@ -33,6 +56,8 @@ export {
   linkPage,
   type ComponentContext,
   type HandlerContext,
+  type QueryValue,
+  type RouteInputs,
   type HandlerResponse,
   type HandlerResult,
   type WebhookContext,
@@ -68,6 +93,7 @@ export {
   tab,
   group,
   header,
+  EMPTY_TEXT_SETTING_VALUE,
   type ManagedSettings,
   type SettingsValues,
 } from "./settings";

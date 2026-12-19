@@ -8,11 +8,17 @@ export interface Context {
   "components.sweep.actions.start": SDK.ComponentContext<
     Uses<"components.sweep.actions.start">,
     Settings
-  >;
+  > & {
+    readonly body: SDK.InputValues<{
+      from: "date";
+      to: "date";
+      userIds: "string[]";
+    }>;
+  };
   "components.sweep.views.progress": SDK.ComponentContext<
     Uses<"components.sweep.views.progress">,
     Settings
-  >;
+  > & { readonly params: SDK.PathParams<"/api/billable-sweep/:jobId"> };
   "components.sweep": SDK.ComponentContext<Uses<"components.sweep">, Settings>;
   "jobs.sweep": SDK.AddonJobContext<Uses<"jobs.sweep">, Settings>;
 }

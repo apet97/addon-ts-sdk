@@ -8,10 +8,10 @@ export const settings = managedSettings({
       settings: [
         {
           accessLevel: "ADMINS",
+          value: "",
           id: "extra-tags",
           name: "Extra tags (comma-separated)",
           type: "TXT",
-          value: ",",
         },
       ],
     },

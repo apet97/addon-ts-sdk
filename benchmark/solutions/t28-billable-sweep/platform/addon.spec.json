@@ -13,11 +13,15 @@
       "accessLevel": "ADMINS",
       "path": "/sweep",
       "actions": {
-        "start": { "path": "/api/billable-sweep", "accessLevel": "ADMINS" }
+        "start": {
+          "path": "/api/billable-sweep",
+          "accessLevel": "ADMINS",
+          "body": { "from": "date", "to": "date", "userIds": "string[]" }
+        }
       },
       "views": {
         "progress": {
-          "path": "/api/billable-sweep-status",
+          "path": "/api/billable-sweep/:jobId",
           "accessLevel": "ADMINS"
         }
       }

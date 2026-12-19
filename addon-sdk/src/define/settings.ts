@@ -28,7 +28,8 @@ export type ValueFor<T extends ClockifySetting["type"]> = T extends "CHECKBOX"
 type SettingValue = ValueFor<ClockifySetting["type"]>;
 type Field = Omit<ClockifySetting, "id" | "value"> & {
   readonly id?: string;
-  readonly value: SettingValue;
+  /** The default value. A TXT or LINK field may leave it out for an empty default. */
+  readonly value?: SettingValue;
 };
 type Banner = ClockifySettingsHeader | string;
 type Group = Pick<ClockifySettingsGroup, "title" | "description"> & {
@@ -79,10 +80,21 @@ function setting<I extends ClockifyBaseSettingOptions, O extends ClockifySetting
     } as I) as O & { readonly id: Id };
 }
 
-export const text = setting(createClockifyTextSetting);
+function emptyByDefault<O extends ClockifySetting>(
+  create: (input: ClockifyBaseSettingOptions & { readonly value: string }) => O,
+) {
+  const make = setting(create);
+  return <const Id extends string = string>(
+    input: Omit<Parameters<typeof make<Id>>[0], "value"> & { readonly value?: string },
+  ): O & { readonly id: Id } => make<Id>({ ...input, value: input.value ?? "" });
+}
+
+/** A text setting. Leave out `value`, or give "", for an empty default. */
+export const text = emptyByDefault(createClockifyTextSetting);
 export const number = setting(createClockifyNumberSetting);
 export const checkbox = setting(createClockifyCheckboxSetting);
-export const link = setting(createClockifyLinkSetting);
+/** A link setting. Leave out `value`, or give "", for an empty default. */
+export const link = emptyByDefault(createClockifyLinkSetting);
 export const dropdown = setting(createClockifyDropdownSingleSetting);
 export const dropdownMultiple = setting(createClockifyDropdownMultipleSetting);
 export const userDropdown = setting(createClockifyUserDropdownSingleSetting);
@@ -107,8 +119,25 @@ export function managedSettings<const T extends Collection<Tab>>(input: {
   return { kind: "managed", tabs: input.tabs };
 }
 
+/**
+ * Clockify's manifest schema needs a setting value of at least one character, so a text or link setting
+ * declared with the value "" goes into the manifest as this single space. Handlers never see it: a
+ * saved or default value that is exactly this space reads as "".
+ */
+export const EMPTY_TEXT_SETTING_VALUE = " ";
+
+const textual = (type: ClockifySetting["type"]) => type === "TXT" || type === "LINK";
+
 function settings(items: Collection<Field>): ClockifySetting[] {
-  return entries(items).map(([id, field]) => ({ ...field, id }));
+  return entries(items).map(([id, field]) => ({
+    ...field,
+    id,
+    // A missing value of another type fails the manifest check with its field path.
+    value:
+      textual(field.type) && (field.value ?? "") === ""
+        ? EMPTY_TEXT_SETTING_VALUE
+        : (field.value as SettingValue),
+  }));
 }
 
 export function settingsManifest(spec: ManagedSettings): ClockifySettings {
@@ -159,7 +188,10 @@ export function settingValues(
         return;
       if (field.allowedValues && typeof value === "string" && !field.allowedValues.includes(value))
         return;
-      values.set(field.id, value as SettingValue);
+      values.set(
+        field.id,
+        textual(field.type) && value === EMPTY_TEXT_SETTING_VALUE ? "" : (value as SettingValue),
+      );
     }
   }
   return Object.fromEntries(values);

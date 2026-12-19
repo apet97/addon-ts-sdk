@@ -44,6 +44,35 @@ function tracked(addon: CompiledAddon) {
 }
 
 describe("Worker runtime", { timeout: 20000 }, () => {
+  it("routes path parameters and bounds local days in real workerd", async () => {
+    const bundle = await build({
+      stdin: {
+        contents: `import { Addon } from "./src/shared/addon";
+          import { handleFetchRequest } from "./src/adapters/fetch";
+          import { dayWindow } from "./src/define/inputs";
+          class Router extends Addon {}
+          const router = new Router({});
+          router.registerHandler("/api/sweeps/:jobId", "GET", (request) => ({
+            status: 200,
+            body: { jobId: request.params.jobId, day: dayWindow("2026-03-29", undefined, "Europe/Berlin") },
+          }));
+          export default { fetch: (request) => handleFetchRequest(router, request) };`,
+        resolveDir: root,
+      },
+      format: "esm",
+      platform: "browser",
+      bundle: true,
+      write: false,
+    });
+    const mf = miniflare(bundle.outputFiles[0].text);
+    const response = await mf.dispatchFetch(origin + "/api/sweeps/job%201");
+    expect(await response.json()).toStrictEqual({
+      jobId: "job 1",
+      day: { start: "2026-03-28T23:00:00.000Z", end: "2026-03-29T22:00:00.000Z" },
+    });
+    expect((await mf.dispatchFetch(origin + "/api/sweeps")).status).toBe(404);
+  });
+
   it("refuses a real workerd 302 without contacting its target and accepts a later 200", async () => {
     const bundle = await build({
       stdin: {

@@ -180,7 +180,11 @@ function map(items, build) {
 
 function managed(settings) {
   const fields = (items) =>
-    items?.map((field) => ({ accessLevel: "ADMINS", ...field }));
+    items?.map((field) => ({
+      accessLevel: "ADMINS",
+      ...((field.type === "TXT" || field.type === "LINK") && { value: "" }),
+      ...field,
+    }));
   return {
     kind: "managed",
     tabs: settings.tabs.map((tab) => ({
@@ -485,7 +489,8 @@ export function compileSpec(
   const actions = {};
   for (const { id, route } of slots) {
     const [, owner, label] = /^(.+)\.actions\.([^.]+)$/.exec(id) ?? [];
-    if (owners.has(owner))
+    // A button cannot fill in a path parameter, so such an action gets none.
+    if (owners.has(owner) && !route.path.includes("/:"))
       (actions[owners.get(owner)] ??= []).push([
         label[0].toUpperCase() + label.slice(1).replace(/[-_]+/g, " "),
         route.path,
