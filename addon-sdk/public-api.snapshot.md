@@ -10697,7 +10697,7 @@ export declare function services(definition: Definition, plan: AddonPlan, stores
         readonly workspaceId: string;
         readonly addonId: string;
     }, waitUntil?: WaitUntil) => import("./jobs.js").AddonJobs;
-    links: (workspaceId: string, addonId: string) => AddonLinks;
+    links: (workspaceId: string, addonId: string, bound?: string) => AddonLinks;
     linkContext: (request: ContextRequest, route: LinkRoute, credential: string) => Promise<LinkContext<Uses> | undefined>;
     verification: {
         parser: ClockifySignatureParser;
