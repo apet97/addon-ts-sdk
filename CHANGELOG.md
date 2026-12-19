@@ -73,6 +73,10 @@ Next release: 2.0.0, because `AddonErrorSource` gains values (see Breaking).
 
 ### Fixed
 
+- The page script shows the add-on's own words for a refusal. A `{ status: "refused", message }` answer without a
+  job `reason` showed "Not started. Reason: undefined.", and a 403 or 409 JSON answer with a `message` showed only
+  "The request failed with HTTP 403". Both now show the message. Found in the live developer-workspace installs of
+  the reference apps.
 - The `migration-kit` example read a wall-clock time without an offset (CSV `start`, Harvest `started_time` and
   the 09:00 day start) with the zone's offset at midnight, so a time after a daylight-saving change on the same day
   was an hour off (New York, 1 Nov 2026 20:00 became 00:00 UTC, not 01:00). It now uses the offset in force at
