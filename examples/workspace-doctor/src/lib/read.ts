@@ -60,6 +60,12 @@ export function rate(value: unknown): Money | null {
   return { amount: minorUnits(amount), currency };
 }
 
+/** A project or member rate: Clockify sends 0 for a rate nobody set, and then falls back to the next rate. */
+function setRate(value: unknown): Money | null {
+  const money = rate(value);
+  return money && money.amount !== 0 ? money : null;
+}
+
 const ROUND_MODES: Readonly<Record<string, RoundRule["mode"]>> = {
   "Round to nearest": "nearest",
   "Round up to": "up",
@@ -125,13 +131,13 @@ function project(value: unknown, source: string): Project | undefined {
   for (const item of Array.isArray(row.memberships) ? row.memberships : []) {
     const membership = record(item);
     const userId = text(membership.userId);
-    const own = rate(membership.hourlyRate);
+    const own = setRate(membership.hourlyRate);
     if (userId && own) memberRates[userId] = own;
   }
   return {
     id,
     name: text(row.name) ?? id,
-    hourlyRate: rate(row.hourlyRate),
+    hourlyRate: setRate(row.hourlyRate),
     memberRates,
     source,
   };
@@ -161,6 +167,18 @@ export function checkDates(from: string, to: string): void {
     throw new QuestionError("to", "Enter a date on or after the first date.");
   if (days > MAX_DAYS)
     throw new QuestionError("to", `Choose at most ${MAX_DAYS} days.`);
+}
+
+/** The subject's own workspace rate, else the workspace's, as `workspaces.get` gives them; undefined when it does not. */
+function fallbackRate(
+  workspace: Readonly<Record<string, unknown>>,
+  userId: string,
+): Money | undefined {
+  if (!Array.isArray(workspace.memberships)) return undefined;
+  const own = workspace.memberships
+    .map(record)
+    .find((membership) => text(membership.userId) === userId);
+  return setRate(own?.hourlyRate) ?? rate(workspace.hourlyRate) ?? undefined;
 }
 
 /**
@@ -331,6 +349,7 @@ export async function readSnapshot(
 
   return {
     workspaceId: clockify.workspaceId,
+    fallbackRate: fallbackRate(workspace, subject.id),
     settings: {
       round: roundRule(settings.round),
       roundText: settings.round

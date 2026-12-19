@@ -170,7 +170,9 @@ function currentRate(snapshot: Snapshot, projectId: string): Money | undefined {
   const project = snapshot.projects.find((row) => row.id === projectId);
   if (!project) return undefined;
   return (
-    project.memberRates[snapshot.subject.id] ?? project.hourlyRate ?? undefined
+    project.memberRates[snapshot.subject.id] ??
+    project.hourlyRate ??
+    snapshot.fallbackRate
   );
 }
 

@@ -121,6 +121,11 @@ export interface Snapshot {
   };
   readonly entries: readonly Entry[];
   readonly projects: readonly Project[];
+  /**
+   * The rate Clockify applies when a project sets none: the subject's own workspace rate, else the workspace's.
+   * Undefined when the workspace read did not include them.
+   */
+  readonly fallbackRate: Money | undefined;
   readonly reads: readonly Read[];
   /** Reads that came back incomplete or failed. A conclusion that needs them is not drawn. */
   readonly gaps: readonly string[];

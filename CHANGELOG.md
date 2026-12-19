@@ -82,6 +82,10 @@ Next release: 2.0.0, because `AddonErrorSource` gains values (see Breaking).
   reader and was refused, and Save mapping was refused), and `approval-payroll` read plain strings and carried the
   week and its version in read-only fields (Prepare answered 400, and Approve and Confirm sent neither). Both now
   accept either shape, and `approval-payroll` posts the week and version as one preselected option each.
+- `workspace-doctor` reported "the rate changed" for new time on a project without a rate. Clockify sends such a
+  project's rate as `{ amount: 0 }` and prices the time with the member's workspace rate; the doctor compared with
+  0.00. A zero project or project-member rate is now no rate, and the current rate falls back to the member's
+  workspace rate, then the workspace's, from `workspaces.get`.
 - The `migration-kit` example read a wall-clock time without an offset (CSV `start`, Harvest `started_time` and
   the 09:00 day start) with the zone's offset at midnight, so a time after a daylight-saving change on the same day
   was an hour off (New York, 1 Nov 2026 20:00 became 00:00 UTC, not 01:00). It now uses the offset in force at

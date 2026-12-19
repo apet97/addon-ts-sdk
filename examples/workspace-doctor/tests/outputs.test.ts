@@ -146,8 +146,8 @@ for (const [why, file, original, replacement, options] of [
   [
     "the project's rate where the member has their own",
     "lib/diagnose.ts",
-    "project.memberRates[snapshot.subject.id] ?? project.hourlyRate ?? undefined",
-    "project.hourlyRate ?? undefined",
+    "project.memberRates[snapshot.subject.id] ??\n    project.hourlyRate ??",
+    "project.hourlyRate ??",
     {
       memberRate: () => true,
       // No rate changed, so reading the project's rate names a change that did not happen.
