@@ -367,9 +367,12 @@ describe("request-to-add-on workflow", { timeout: 120_000 }, () => {
       );
       expect(preview.deploy[0]).toBe("docker build -t short-entries-preview dist/preview");
       // The run verified and audited this code; only the example's unattended approval blocks a deploy.
-      const unattended =
-        "The approval by m5-workflow builder, proof run was recorded unattended (--unattended), so no person confirmed it at a terminal. Have a person run --workflow approve at a terminal before deploying.";
-      expect(preview.blockers).toEqual([unattended]);
+      // The approver's name changes whenever the example is re-approved, so only the blocker's rule is asserted.
+      expect(preview.blockers).toEqual([
+        expect.stringMatching(
+          /^The approval by .+ was recorded unattended \(--unattended\), so no person confirmed it at a terminal\. Have a person run --workflow approve at a terminal before deploying\.$/,
+        ),
+      ]);
       expect(result.steps.find(({ step }) => step === "verify")?.message).toContain(
         "The approved invariants in workflow/invariants.ts",
       );
