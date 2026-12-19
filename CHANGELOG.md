@@ -109,6 +109,14 @@ Next release: 2.0.0, because `AddonErrorSource` gains values (see Breaking).
   own policy, and the request budget never resends a write.
   `llms.txt`, the background-job recipe, the API reference and the invariants skill now say so; they
   said page, action and view handlers send each request once.
+- The short-entries example's webhook now runs in `reconcile` mode and reads the entry with
+  `timeEntries.get` (new scope `TIME_ENTRY_READ`). In `once` mode a payload equal to an earlier one was
+  dropped as a repeat, so an entry changed back to an earlier length kept the wrong length (seeds 63
+  and 146 with repeated deliveries). The proposal was approved again.
+- The data-feeds example's invariants accept a feed whose filters match no entry: the twin answers an
+  empty summary report under model decisions, and the feed serves each money metric as one line
+  without a currency or a number. CI checks 30 seeds of data-feeds, time-ledger, approval-payroll and
+  workspace-doctor, up from 12.
 - The data-feeds example's "same answer" invariant now compares every row line, for every metric and
   each grouping the twin answers (none, project, project then user), with the direct report's groups;
   before, it compared totals and one-level duration rows only. A planted test reads row money from

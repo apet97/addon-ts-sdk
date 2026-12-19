@@ -15,7 +15,7 @@ import {
 import { lab } from "./lab.js";
 import { type Bug, planted } from "./planted.js";
 
-const RUNS = Number(process.env.DOCTOR_RUNS ?? 12);
+const RUNS = Number(process.env.DOCTOR_RUNS ?? 30);
 
 test("the shipped doctor keeps every invariant across seeded runs with faults", async () => {
   const report = await checkInvariants({

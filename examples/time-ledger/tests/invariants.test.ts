@@ -11,7 +11,7 @@ test("the ledger's invariants hold across seeded runs with faults, an upgrade wi
   const report = await checkInvariants({
     addon,
     ...ledgerInvariants,
-    runs: 12,
+    runs: 30,
   });
   assert.ok(report.ok, formatInvariantReport(report));
   assert.ok(report.checks > 100, `Only ${report.checks} checks ran.`);
