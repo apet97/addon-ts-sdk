@@ -12,7 +12,6 @@ permissions:
   contents: read
 
 env:
-  CLOCKIFY_TS_SDK_REF: b2b35d3ed76ecce15983c43f58ae8b55e41807dd
   TLA2TOOLS_URL: https://github.com/tlaplus/tlaplus/releases/download/v1.7.4/tla2tools.jar
   TLA2TOOLS_SHA256: 936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88
   CLOCKIFY_TEST_POSTGRES_URL: postgres://postgres@localhost:5432/end_state_test
@@ -52,11 +51,19 @@ jobs:
         with:
           path: addon-ts-sdk
 
+      - name: Read the clockify-ts-sdk pin
+        id: sdk-pin
+        working-directory: addon-ts-sdk
+        run: |
+          ref="$(tr -d '[:space:]' < .clockify-ts-sdk-ref)"
+          [[ "$ref" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::.clockify-ts-sdk-ref must hold one 40-character commit"; exit 1; }
+          echo "ref=$ref" >> "$GITHUB_OUTPUT"
+
       - name: Checkout clockify-ts-sdk
         uses: actions/checkout@v7
         with:
           repository: apet97/clockify-ts-sdk
-          ref: ${{ env.CLOCKIFY_TS_SDK_REF }}
+          ref: ${{ steps.sdk-pin.outputs.ref }}
           path: clockify-ts-sdk
           persist-credentials: false
 

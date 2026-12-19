@@ -57,6 +57,7 @@
     "pair:build": "node scripts/pair.mjs build",
     "pair:check": "node scripts/pair.mjs check",
     "pair:test": "node --test scripts/pair.test.mjs",
+    "pin:sdk": "node scripts/sdk-pin.mjs set",
     "harness:test": "tsc -p scripts/harness && tsx --test scripts/harness/*.test.ts",
     "harness:receipt": "tsx scripts/harness/receipt.ts",
     "harness:serve": "tsx scripts/harness/serve.ts"
@@ -85,6 +86,7 @@
     "pair:build": "Rebuild the clean pinned Clockify SDK and testkit and record their file hashes.",
     "pair:check": "Check CI pins, linked packages and the recorded build without repairing them.",
     "pair:test": "Test source, link and output mismatches in a disposable checkout.",
+    "pin:sdk": "Pin .clockify-ts-sdk-ref to the clean paired clockify-ts-sdk HEAD and register its merge driver.",
     "harness:test": "Check the development harness against the vendored Clockify schema and offline testkit.",
     "harness:receipt": "Validate the redacted development installation and revision observation.",
     "bench:agents:dry-run": "Validate the 30 agent-benchmark tasks against the twin, grade the reference solutions, check the raw-twin helper and probe the per-run sandbox, without running agents.",

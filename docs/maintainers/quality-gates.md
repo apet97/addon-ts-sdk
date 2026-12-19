@@ -17,8 +17,8 @@ and drop schemas. Tests that need it fail without it. SQLite and Miniflare D1 us
 databases.
 
 To verify an exact pair, use sibling Git checkouts, Node 22.13 or newer and Make.
-Run `npm ci` in both. Check out the Clockify commit named by `CLOCKIFY_TS_SDK_REF`
-in both workflows. With the peer directory named `clockify-ts-sdk`, run these
+Run `npm ci` in both. Check out the Clockify commit named in `.clockify-ts-sdk-ref`,
+or one that contains it. With the peer directory named `clockify-ts-sdk`, run these
 commands from the add-on repository root after a fresh install.
 
 ```sh
@@ -34,11 +34,24 @@ npm run pair:check
 `pair:build` rebuilds the client and testkit from a clean checkout. It records the
 commit and hashes of the generated sources and both distributions in
 `node_modules/.clockify-pair.json`. `pair:check` reads these files without rebuilding.
-A missing Git checkout, changed source, different pin, wrong link or stale build
-fails verification. Run `npm run pair:test` to reproduce these failures safely.
-Check out the pinned SDK at `clockify-ts-sdk`. Reserve the pin for the workflow
-environment and the checkout references. Keep writes to the environment file through
-`GITHUB_ENV`, `github.env` or `github['env']` after checkout. Action names are case insensitive.
+A missing Git checkout, changed source, a pin the checkout does not contain, wrong link or
+stale build fails verification. Run `npm run pair:test` to reproduce these failures safely.
+
+The SDK pin has one source, `.clockify-ts-sdk-ref`: one 40-character clockify-ts-sdk commit.
+`npm run pin:sdk` writes it from the clean paired checkout's HEAD. Locally `pair:build`,
+`pair:check` and `verify:quick-start` accept the pin when it is the paired HEAD or one of its
+ancestors; CI checks out exactly the pin. So a branch that did not move the pin stays valid
+after the SDK merges ahead of it. When two merged branches both moved it, the
+`clockify-ts-sdk-ref` merge driver in `.gitattributes` (registered in the clone's Git config by
+`pin:sdk` and `pair:build`) resolves it with no edit: to the newer pin when one contains the
+other, otherwise to the paired SDK HEAD when that contains both (merge clockify-ts-sdk first).
+Anything else stays a conflict; resolve it with `npm run pin:sdk`. A `merge=ours` rule was
+rejected because it can keep the older commit and silently drop the other branch's SDK change.
+
+Each workflow job reads the pin in one canonical `sdk-pin` step and checks out
+`clockify-ts-sdk` at `${{ steps.sdk-pin.outputs.ref }}`. Keep the pin out of the workflow
+files, and keep writes to the environment file through `GITHUB_ENV`, `github.env` or
+`github['env']` after checkout. Action names are case insensitive.
 The local check reads the workflow declarations and cannot predict changes made
 by external actions. Inspect a directory or link at the receipt path before rebuilding.
 For a missing generated tree, rebuild the pair. Each run publishes its local
@@ -136,7 +149,7 @@ The full `npm run ci:verify` sequence runs in this order.
 
 18. **`npm run verify:quick-start`** — packs the SDK and the creator, and packs the built
     `wrapper` and `testkit` of the sibling `../clockify-ts-sdk` from disposable copies. The
-    checkout must be at `CLOCKIFY_TS_SDK_REF`, and both workflows must pin the same commit. A
+    checkout must be at the commit in `.clockify-ts-sdk-ref` or a descendant of it. A
     local registry serves each tarball as the latest version of its package, beside the versions
     on npm, so npm resolves every documented range as it will after publication. In a temporary
     folder, the gate runs each fenced block marked `quick-start=<flow>` in the README files, the

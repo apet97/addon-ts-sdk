@@ -238,6 +238,7 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 
 ### Maintainer tools
 
+- The clockify-ts-sdk pin moved from `CLOCKIFY_TS_SDK_REF` in both workflows to one file, `.clockify-ts-sdk-ref`. `npm run pin:sdk` sets it from the clean paired checkout. Each workflow reads it in an `sdk-pin` step and checks out exactly that commit; `pair:build`, `pair:check` and `verify:quick-start` accept a pin that is the paired HEAD or one of its ancestors. A merge driver (`.gitattributes`, registered by `pin:sdk` and `pair:build`) resolves two moved pins to the newer one, or to the paired SDK HEAD when it contains both.
 - `npm run docs:agents` also writes `llms.txt`: an index of the skills, recipes, guides, SDK
   entry points and example specs, and the rules an agent must follow (AM-4 write repeats, retries,
   pagination, money with currency, add-on scopes) with values read from the client's behaviour

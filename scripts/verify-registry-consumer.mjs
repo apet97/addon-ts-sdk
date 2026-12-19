@@ -19,6 +19,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { packPeer } from "../create-clockify-addon/scripts/verify-spec-scaffolds.mjs";
 import { placeholderKey } from "../create-clockify-addon/src/ready.mjs";
 import { startLocalRegistry } from "./local-registry.mjs";
+import { checkPairedPin } from "./sdk-pin.mjs";
 import {
   configuredRegistry,
   readReleasePackages,
@@ -248,18 +249,6 @@ function verifyGeneratedProject(workspace, sdkPackage) {
     "utf8",
   );
   run("npm", ["exec", "--", "tsx", "verify-runtime.mjs"], { cwd: generated });
-}
-
-/** Read CLOCKIFY_TS_SDK_REF from each workflow. All of them must pin one commit. */
-export function pinnedClockifyRef(workflows) {
-  const refs = workflows.map(
-    (text) => /^ {2}CLOCKIFY_TS_SDK_REF: ([0-9a-f]{40})$/m.exec(text)?.[1],
-  );
-  if (refs.some((ref) => !ref) || new Set(refs).size !== 1)
-    throw new Error(
-      `Pin one clockify-ts-sdk commit in every workflow, not ${refs.join(", ")}.`,
-    );
-  return refs[0];
 }
 
 /** Read the fenced blocks marked quick-start=<flow> or quick-start=<flow>:<file>, in document order. */
@@ -586,17 +575,10 @@ export async function runQuickStart(name, steps, temp, packages, report) {
 }
 
 async function verifyPacked() {
-  const workflows = ["ci.yml", "workers-compat.yml"].map((name) =>
-    readFileSync(join(repoRoot, ".github/workflows", name), "utf8"),
-  );
-  const ref = pinnedClockifyRef(workflows);
   const head = run("git", ["-C", clockifyRoot, "rev-parse", "HEAD"], {
     stdio: "pipe",
   }).trim();
-  if (head !== ref)
-    throw new Error(
-      `${clockifyRoot} is at ${head}. Check out ${ref}, the commit that the workflows pin.`,
-    );
+  checkPairedPin(head, clockifyRoot, repoRoot);
   const temp = mkdtempSync(join(tmpdir(), "clockify-addon-quick-start-"));
   const upstream = configuredRegistry();
   let registry;

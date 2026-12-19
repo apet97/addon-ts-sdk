@@ -1,0 +1,2 @@
+# The clockify-ts-sdk pin: resolved by scripts/sdk-pin.mjs (registered by npm run pin:sdk or pair:build).
+.clockify-ts-sdk-ref merge=clockify-ts-sdk-ref

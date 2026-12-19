@@ -70,17 +70,22 @@ test("pair verification binds both builds to clean sources, CI and the actual pa
   );
   const head = git("rev-parse", "HEAD");
   const step = "      - uses: actions/checkout@v7\n        with:\n";
-  const pin = (name, sha = head) =>
+  const pinStep = readFileSync(
+    fileURLToPath(new URL("../.github/workflows/ci.yml", import.meta.url)),
+    "utf8",
+  ).match(/^ {6}- name: Read the clockify-ts-sdk pin\n(?: {8}.*\n)+/m)[0];
+  const workflowFile = (name) =>
     write(
       join(a, ".github/workflows", name + ".yml"),
-      "env:\n  CLOCKIFY_TS_SDK_REF: " +
-        sha +
-        "\njobs:\n  build:\n    steps:\n" +
+      "jobs:\n  build:\n    steps:\n" +
+        pinStep +
         step +
-        "          path: clockify-ts-sdk\n          repository: apet97/clockify-ts-sdk\n          ref: ${{ env.CLOCKIFY_TS_SDK_REF }}\n",
+        "          path: clockify-ts-sdk\n          repository: apet97/clockify-ts-sdk\n          ref: ${{ steps.sdk-pin.outputs.ref }}\n",
     );
-  pin("ci");
-  pin("workers-compat");
+  const pin = (sha = head) => write(join(a, ".clockify-ts-sdk-ref"), sha + "\n");
+  workflowFile("ci");
+  workflowFile("workers-compat");
+  pin();
   const run = (failure, mode = "check") => {
     const result = spawnSync(
       process.execPath,
@@ -118,12 +123,24 @@ test("pair verification binds both builds to clean sources, CI and the actual pa
   run(/Unexpected generated source/, "build");
   rmSync(leftover);
   run(null, "build");
-  pin("ci", "0".repeat(40));
-  run(/Pin one/);
-  pin("workers-compat", "0".repeat(40));
-  run(new RegExp("Pin both workflow checkouts to clockify-ts-sdk " + head));
-  pin("workers-compat");
-  pin("ci");
+  pin("main");
+  run(/must hold one 40-character/);
+  pin("0".repeat(40));
+  run(/does not know commit 0{40}/);
+  // A pin behind the paired HEAD stays valid after the SDK moves ahead of it.
+  write(join(c, "later.txt"), "later\n");
+  git("add", "later.txt");
+  git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.com", "-c", "commit.gpgsign=false", "commit", "-qm", "later");
+  const later = git("rev-parse", "HEAD");
+  pin(head);
+  run(/does not match the recorded/);
+  // ...but not a pin the paired HEAD does not contain.
+  git("checkout", "-q", head);
+  pin(later);
+  run(new RegExp("not " + head + " or one of its ancestors"));
+  git("checkout", "-q", "-");
+  git("reset", "-q", "--hard", head);
+  pin();
   const workflow = join(a, ".github/workflows/ci.yml");
   const valid = readFileSync(workflow, "utf8");
   const stray = (repository) =>
@@ -154,21 +171,22 @@ test("pair verification binds both builds to clean sources, CI and the actual pa
     ["quoted with comment", stray("'apet97/clockify-ts-sdk' # second")],
     ["suffix", valid.replace(" }}", " }}-different")],
     [
-      "job override",
-      valid.replace(
-        "    steps:",
-        "    env: { CLOCKIFY_TS_SDK_REF: main }\n    steps:",
-      ),
+      "workflow-level ref copy",
+      "env:\n  CLOCKIFY_TS_SDK_REF: " + head + "\n" + valid,
     ],
-    ["step override", valid + "        env: { CLOCKIFY_TS_SDK_REF: main }\n"],
+    ["changed pin step", valid.replace("tr -d", "tr -cd")],
+    ["pin step in another directory", valid.replace("working-directory: addon-ts-sdk", "working-directory: .")],
+    ["pin step with env", valid.replace("        id: sdk-pin\n", "        id: sdk-pin\n        env: { X: y }\n")],
+    ["checkout before the pin", valid.replace(pinStep, "") + pinStep],
+    ["second pin step", valid.replace(pinStep, pinStep + pinStep)],
     [
       "runtime override",
       valid.replace(
         step,
-        '      - run: echo "CLOCKIFY_TS_SDK_REF=main" >> "$GITHUB_ENV"\n' +
-          step,
+        '      - run: echo "X=main" >> "$GITHUB_ENV"\n' + step,
       ),
     ],
+    ["stray sdk-pin reference", valid + "      - run: echo ${{ steps.sdk-pin.outputs.ref }}\n"],
     [
       "unrelated action",
       valid.replace("actions/checkout@v7", "unrelated/action@v1"),
@@ -186,7 +204,7 @@ test("pair verification binds both builds to clean sources, CI and the actual pa
   ]) {
     await t.test(label, () => {
       write(workflow, body);
-      run(/Use CLOCKIFY_TS_SDK_REF/);
+      run(/Read \.clockify-ts-sdk-ref in one sdk-pin step/);
     });
   }
   await t.test("a second pinned copy can use different key order", () => {
@@ -194,11 +212,11 @@ test("pair verification binds both builds to clean sources, CI and the actual pa
       workflow,
       valid +
         step +
-        "          ref: ${{ env.CLOCKIFY_TS_SDK_REF }}\n          repository: 'apet97/clockify-ts-sdk' # second\n          path: copy\n",
+        "          ref: ${{ steps.sdk-pin.outputs.ref }}\n          repository: 'apet97/clockify-ts-sdk' # second\n          path: copy\n",
     );
     run();
   });
-  pin("ci");
+  workflowFile("ci");
   write(join(c, "local.ts"), "extra");
   run(/clean/);
   rmSync(join(c, "local.ts"));

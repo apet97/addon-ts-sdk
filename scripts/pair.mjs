@@ -14,7 +14,11 @@ import {
 } from "node:fs";
 import { join, normalize, resolve } from "node:path";
 import { parse } from "yaml";
-import { pinnedClockifyRef } from "./verify-registry-consumer.mjs";
+import {
+  PIN_FILE,
+  checkPairedPin,
+  installMergeDriver,
+} from "./sdk-pin.mjs";
 
 const client = resolve("../clockify-ts-sdk");
 const attestation = "node_modules/.clockify-pair.json";
@@ -26,16 +30,42 @@ const git = (...args) =>
 
 const environmentFile = /GITHUB_ENV|github\s*(?:\.\s*env\b|\[\s*'env'\s*\])/i;
 
-function usesPinnedSdk(workflow, head) {
-  if (workflow?.env?.CLOCKIFY_TS_SDK_REF !== head) return false;
-  let references = 1;
+// Each job reads the pin file in one canonical step and checks out exactly that commit.
+const PIN_RUN = `ref="$(tr -d '[:space:]' < ${PIN_FILE})"
+[[ "$ref" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::${PIN_FILE} must hold one 40-character commit"; exit 1; }
+echo "ref=$ref" >> "$GITHUB_OUTPUT"
+`;
+const PIN_REF = "${{ steps.sdk-pin.outputs.ref }}";
+
+function isPinStep(step) {
+  const { name, ...rest } = step;
+  return (
+    (name === undefined || typeof name === "string") &&
+    Object.keys(rest).sort().join() === "id,run,working-directory" &&
+    rest.id === "sdk-pin" &&
+    rest["working-directory"] === "addon-ts-sdk" &&
+    rest.run === PIN_RUN
+  );
+}
+
+function usesPinnedSdk(workflow) {
+  // The pin lives only in the pin file; a workflow-level copy would be a second source.
+  if (/CLOCKIFY_TS_SDK_REF/i.test(JSON.stringify(workflow ?? null))) return false;
+  let references = 0;
   let installed = false;
-  for (const job of Object.values(workflow.jobs ?? {})) {
+  for (const job of Object.values(workflow?.jobs ?? {})) {
     if (!job || (job.steps !== undefined && !Array.isArray(job.steps)))
       return false;
     let environmentWrite = false;
+    let pinned = false;
     for (const step of job.steps ?? []) {
       if (!step || typeof step !== "object") return false;
+      if (step.id === "sdk-pin") {
+        if (pinned || environmentWrite || !isPinStep(step)) return false;
+        pinned = true;
+        references++;
+        continue;
+      }
       const { repository = "", path = "" } = step.with ?? {};
       if (typeof repository !== "string") return false;
       const sdk = repository.toLowerCase() === "apet97/clockify-ts-sdk";
@@ -53,19 +83,19 @@ function usesPinnedSdk(workflow, head) {
       if (
         !sdk ||
         !checkout ||
+        !pinned ||
         environmentWrite ||
-        step.with.ref !== "${{ env.CLOCKIFY_TS_SDK_REF }}"
+        step.with.ref !== PIN_REF
       )
         return false;
       installed ||= destination;
       references++;
     }
   }
-  // Count decoded references so a job, step or script cannot redeclare the pin.
+  // Count decoded references so a job, step or script cannot reuse the pin step's name.
   return (
     installed &&
-    (JSON.stringify(workflow).match(/CLOCKIFY_TS_SDK_REF/gi) ?? []).length ===
-      references
+    (JSON.stringify(workflow).match(/sdk-pin/gi) ?? []).length === references
   );
 }
 
@@ -79,16 +109,12 @@ function source() {
       "Use a clean sibling clockify-ts-sdk checkout with Git metadata.",
     );
   const head = git("rev-parse", "HEAD");
-  const workflows = ["ci", "workers-compat"].map((name) =>
-    readFileSync(`.github/workflows/${name}.yml`, "utf8"),
-  );
-  const ref = pinnedClockifyRef(workflows);
-  if (head !== ref)
-    throw new Error(`Pin both workflow checkouts to clockify-ts-sdk ${head}.`);
-  for (const text of workflows) {
-    if (!usesPinnedSdk(parse(text), head))
+  checkPairedPin(head, client, resolve("."));
+  for (const name of ["ci", "workers-compat"]) {
+    const text = readFileSync(`.github/workflows/${name}.yml`, "utf8");
+    if (!usesPinnedSdk(parse(text)))
       throw new Error(
-        "Use CLOCKIFY_TS_SDK_REF in both checkout steps at clockify-ts-sdk and in each additional SDK checkout. Check workflow steps and remove pin overrides.",
+        `Read ${PIN_FILE} in one sdk-pin step per job and check out clockify-ts-sdk at its output in ${name}.yml. Check workflow steps and remove pin overrides.`,
       );
   }
   for (const [pkg, dir] of Object.entries(packages)) {
@@ -156,6 +182,7 @@ try {
         ". Inspect it before rebuilding.",
     );
   if (build) {
+    if (existsSync(".git")) installMergeDriver(resolve("."));
     rmSync(attestation, { force: true });
     run("make", ["sdk-wrapper-build"]);
     run("npm", ["run", "build", "-w", "@apet97/clockify115-testkit"]);

@@ -9,9 +9,6 @@ on:
 permissions:
   contents: read
 
-env:
-  CLOCKIFY_TS_SDK_REF: b2b35d3ed76ecce15983c43f58ae8b55e41807dd
-
 jobs:
   workerd:
     runs-on: ubuntu-latest
@@ -23,11 +20,19 @@ jobs:
         with:
           path: addon-ts-sdk
 
+      - name: Read the clockify-ts-sdk pin
+        id: sdk-pin
+        working-directory: addon-ts-sdk
+        run: |
+          ref="$(tr -d '[:space:]' < .clockify-ts-sdk-ref)"
+          [[ "$ref" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::.clockify-ts-sdk-ref must hold one 40-character commit"; exit 1; }
+          echo "ref=$ref" >> "$GITHUB_OUTPUT"
+
       - name: Checkout clockify-ts-sdk
         uses: actions/checkout@v7
         with:
           repository: apet97/clockify-ts-sdk
-          ref: ${{ env.CLOCKIFY_TS_SDK_REF }}
+          ref: ${{ steps.sdk-pin.outputs.ref }}
           path: clockify-ts-sdk
           persist-credentials: false
 
