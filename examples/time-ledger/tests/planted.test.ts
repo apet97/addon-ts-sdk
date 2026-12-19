@@ -6,6 +6,7 @@ import { pathToFileURL } from "node:url";
 import {
   checkInvariants,
   INVARIANT_UNINSTALL_DATA,
+  type InvariantFault,
   type InvariantReport,
 } from "@apet97/clockify-addon-sdk/testing";
 import type { CompiledAddon } from "@apet97/clockify-addon-sdk/define";
@@ -14,12 +15,17 @@ import { ledgerInvariants } from "./invariants.js";
 
 const root = join(import.meta.dirname, "..");
 
+interface RateLimited {
+  readonly faults: readonly InvariantFault[];
+  readonly faultRate: number;
+}
+
 /** Copy src beside the project so packages still resolve, apply one source change, and check the copy. */
 async function planted(
   file: string,
   original: string,
   replacement: string,
-  options: Partial<typeof ledgerInvariants> = {},
+  options: RateLimited | Record<string, never> = {},
 ): Promise<InvariantReport> {
   const copy = join(root, `.planted-${crypto.randomUUID()}`);
   try {
@@ -123,7 +129,7 @@ test("a ledger that ignores the admin's minimum breaks the match with Clockify",
 });
 
 /** Six 429s in a row outlast the job's own repeats, so the 429 reaches the add-on's code. */
-const RATE_LIMITED = {
+const RATE_LIMITED: RateLimited = {
   faults: [
     {
       kind: "clockify-429",
