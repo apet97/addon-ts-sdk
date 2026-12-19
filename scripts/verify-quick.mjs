@@ -48,7 +48,7 @@ const UNITS = [
             owns: f => f.startsWith(dir + "/"),
             isTest: f => f.startsWith(dir + "/tests/") && /\.test\.ts$/.test(f),
             run: tests => ({ label: `tsx --test ${dir} (${tests.length} files)`, cwd: dir, cmd: BIN("tsx"),
-                args: [ "--test", "--test-concurrency=1", "--test-reporter=dot", ...tests.map(t => relative(dir, t))] }),
+                args: [ "--test", "--test-concurrency=1", "--test-reporter=spec", ...tests.map(t => relative(dir, t))] }),
             // An example resolves the SDK through its built dist/; without a build only its tests run.
             typecheck: existsSync(join(ROOT, "addon-sdk/dist")) ? [tsc(dir)] : [],
         };
@@ -75,7 +75,7 @@ const CHECKS = [
 function nodeTest(name, tests) {
     const tsx = tests.some(t => t.endsWith(".ts") || /from\s+["'][^"']+\.ts["']/.test(readFileSync(join(ROOT, t), "utf8")));
     return { label: `node --test ${name} (${tests.length} files)`, cwd: ".", cmd: "node",
-        args: [...(tsx ? ["--import", "tsx"] : []), "--test", "--test-reporter=dot", ...tests] };
+        args: [...(tsx ? ["--import", "tsx"] : []), "--test", "--test-reporter=spec", ...tests] };
 }
 // --------------------------------------------------------------------------
 
