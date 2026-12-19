@@ -8,3 +8,4 @@ coverage
 schemas/clockify-manifests
 src/clockify/generated
 public-api.snapshot.md
+src/generated/behavior-policy.ts
