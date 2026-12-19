@@ -40,7 +40,10 @@ function probe(bundle) {
     const generated = render(bundle);
     writeFileSync(join(root, "src/generated/behavior-policy.ts"), generated);
     writeFileSync(join(root, "probe.mts"), PROBE);
-    const out = execFileSync(join(PACKAGE, "../node_modules/.bin/tsx"), ["probe.mts"], { cwd: root, encoding: "utf8" });
+    const out = execFileSync(join(PACKAGE, "../node_modules/.bin/tsx"), ["probe.mts"], {
+      cwd: root,
+      encoding: "utf8",
+    });
     return { generated, seen: JSON.parse(out.trim().split("\n").at(-1)) };
   } finally {
     rmSync(root, { recursive: true, force: true });
@@ -49,7 +52,11 @@ function probe(bundle) {
 
 const model = JSON.parse(readFileSync(modelPath(), "utf8"));
 const before = probe(model);
-assert.equal(before.generated, readFileSync(join(PACKAGE, "src/generated/behavior-policy.ts"), "utf8"), "the committed subset is the paired model's");
+assert.equal(
+  before.generated,
+  readFileSync(join(PACKAGE, "src/generated/behavior-policy.ts"), "utf8"),
+  "the committed subset is the paired model's",
+);
 console.log("Bridge before: " + JSON.stringify(before.seen));
 const changed = structuredClone(model);
 for (const [id, value] of Object.entries(CHANGES)) {
@@ -57,11 +64,22 @@ for (const [id, value] of Object.entries(CHANGES)) {
   assert.ok(policy, id);
   policy.value = value;
 }
-console.log("Changed in the paired model only: " + Object.entries(CHANGES).map(([id, v]) => id + " = " + v).join(", "));
+console.log(
+  "Changed in the paired model only: " +
+    Object.entries(CHANGES)
+      .map(([id, v]) => id + " = " + v)
+      .join(", "),
+);
 const after = probe(changed);
 console.log("Bridge after:  " + JSON.stringify(after.seen));
 assert.deepEqual(before.seen.sends, 6, "one send and policy.addon.waits (5) repeats");
-assert.deepEqual(after.seen, { ...after.seen, status: 429, sends: 3, fences: 2 }, "one send and two repeats, each after the fence");
+assert.deepEqual(
+  after.seen,
+  { ...after.seen, status: 429, sends: 3, fences: 2 },
+  "one send and two repeats, each after the fence",
+);
 assert.ok(after.seen.elapsedMs >= 2 * CHANGES["addon.fallback"], "each wait is the new fallback");
 assert.ok(after.seen.elapsedMs < before.seen.elapsedMs, "the shorter fallback shortens the waits");
-console.log("model:single-source passed: one model edit reached the generated add-on policy and the job bridge.");
+console.log(
+  "model:single-source passed: one model edit reached the generated add-on policy and the job bridge.",
+);
