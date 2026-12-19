@@ -1,13 +1,15 @@
-export const DEFAULT_JOB_LEASE_MS = 120_000;
-export const DEFAULT_JOB_RENEW_INTERVAL_MS = 30_000;
-export const DEFAULT_JOB_SHUTDOWN_WAIT_MS = 30_000;
-export const DEFAULT_MAX_CONCURRENT_JOBS = 4;
-export const DEFAULT_MAX_CONCURRENT_ROWS = 24;
-export const MAX_CONCURRENT_ROWS = 32;
-export const DEFAULT_MAX_QUEUED_ROWS = 1024;
+import { addon } from "../generated/behavior-policy";
+
+export const DEFAULT_JOB_LEASE_MS = addon.jobLease;
+export const DEFAULT_JOB_RENEW_INTERVAL_MS = addon.jobRenewal;
+export const DEFAULT_JOB_SHUTDOWN_WAIT_MS = addon.shutdown;
+export const DEFAULT_MAX_CONCURRENT_JOBS = addon.jobs;
+export const DEFAULT_MAX_CONCURRENT_ROWS = addon.rows;
+export const MAX_CONCURRENT_ROWS = addon.maxRows;
+export const DEFAULT_MAX_QUEUED_ROWS = addon.queue;
 export const INTERRUPTED_JOB_MESSAGE = "The process running this job stopped.";
 
-export const MAX_TIMER_MS = 2_147_483_647;
+export const MAX_TIMER_MS = addon.deadlineCap;
 
 export function bounded(
   value: number,

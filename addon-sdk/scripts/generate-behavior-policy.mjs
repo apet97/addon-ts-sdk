@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
 
 export const OUTPUT = fileURLToPath(new URL("../src/generated/behavior-policy.ts", import.meta.url));
 // The policy groups and single policies the add-on SDK consumes.
-export const SUBSET = Object.freeze({ groups: ["addon"], policies: ["errors.rateStatus", "lag.uncertainCreate", "lag.absence"] });
+export const SUBSET = Object.freeze({ groups: ["addon"], policies: ["errors.match", "errors.rateStatus", "lag.uncertainCreate", "lag.absence"] });
 
 export function modelPath() {
   return createRequire(import.meta.url).resolve("@apet97/clockify115-sdk/behavior-model.json");

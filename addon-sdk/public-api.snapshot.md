@@ -8345,7 +8345,7 @@ export declare function handleFetchRequest(addon: Addon<unknown>, request: Reque
 ### adapters/body-limit.d.ts
 
 ```ts
-export declare const DEFAULT_MAX_BODY_BYTES = 1048576;
+export declare const DEFAULT_MAX_BODY_BYTES: 1048576;
 export interface BodyLimitOptions {
     readonly maxBodyBytes?: number;
 }
@@ -9740,15 +9740,15 @@ export declare function isOpenConflict(error: unknown): boolean;
 ### jobs/options.d.ts
 
 ```ts
-export declare const DEFAULT_JOB_LEASE_MS = 120000;
-export declare const DEFAULT_JOB_RENEW_INTERVAL_MS = 30000;
-export declare const DEFAULT_JOB_SHUTDOWN_WAIT_MS = 30000;
-export declare const DEFAULT_MAX_CONCURRENT_JOBS = 4;
-export declare const DEFAULT_MAX_CONCURRENT_ROWS = 24;
-export declare const MAX_CONCURRENT_ROWS = 32;
-export declare const DEFAULT_MAX_QUEUED_ROWS = 1024;
+export declare const DEFAULT_JOB_LEASE_MS: 120000;
+export declare const DEFAULT_JOB_RENEW_INTERVAL_MS: 30000;
+export declare const DEFAULT_JOB_SHUTDOWN_WAIT_MS: 30000;
+export declare const DEFAULT_MAX_CONCURRENT_JOBS: 4;
+export declare const DEFAULT_MAX_CONCURRENT_ROWS: 24;
+export declare const MAX_CONCURRENT_ROWS: 32;
+export declare const DEFAULT_MAX_QUEUED_ROWS: 1024;
 export declare const INTERRUPTED_JOB_MESSAGE = "The process running this job stopped.";
-export declare const MAX_TIMER_MS = 2147483647;
+export declare const MAX_TIMER_MS: 2147483647;
 export declare function bounded(value: number, name: string, min?: number, max?: number): number;
 ```
 
@@ -11437,7 +11437,7 @@ import { type ReconcileLeaseInput } from "../stores/schema.js";
 import type { Services } from "./context.js";
 import type { Router } from "./lifecycle.js";
 import type { AddonStores } from "./storage.js";
-export declare const MAX_RECONCILE_PASSES = 3;
+export declare const MAX_RECONCILE_PASSES: 3;
 export declare function reconcile(leases: AddonStores["reconcileLeases"], lease: ReconcileLeaseInput, work: () => Promise<AddonResponse>, report: (error: unknown) => void): Promise<AddonResponse>;
 export interface ReplayOutcome {
     readonly id: string;

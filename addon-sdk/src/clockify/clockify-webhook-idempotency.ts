@@ -1,3 +1,5 @@
+import { addon } from "../generated/behavior-policy";
+
 export type ClockifyLeaseClaimState = "acquired" | "in_progress" | "completed";
 
 export interface ClockifyIdempotencyLeaseStore {
@@ -233,7 +235,7 @@ export async function runClockifyIdempotentWebhook<T>(
   let releaseAttempted = false;
   try {
     const value = await work();
-    if (isRetryableResponse(value)) {
+    if ((addon.releaseOnRetry as boolean) && isRetryableResponse(value)) {
       releaseAttempted = true;
       return { status: "completed", value, released: await store.release(key, owner) };
     }

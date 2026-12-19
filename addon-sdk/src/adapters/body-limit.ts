@@ -1,6 +1,7 @@
+import { addon } from "../generated/behavior-policy";
 import { brandClass } from "../shared/brand";
 
-export const DEFAULT_MAX_BODY_BYTES = 1_048_576;
+export const DEFAULT_MAX_BODY_BYTES = addon.incoming;
 
 export interface BodyLimitOptions {
   readonly maxBodyBytes?: number;

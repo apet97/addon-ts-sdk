@@ -1,5 +1,6 @@
 import { brandClass } from "../shared/brand";
 import { isCanonicalLoopbackHostname } from "../shared/loopback";
+import { addon, errors } from "../generated/behavior-policy";
 import { requestedWait, sleepOrAbort } from "../shared/retry";
 import type { ClockifyInstallationRecord } from "../clockify/clockify-installation-store";
 import type { ClockifySettings } from "../clockify/clockify-models";
@@ -94,7 +95,7 @@ function requestUrl(base: URL, segments: readonly string[]): URL {
 }
 
 function retryDelay(response: Response, attempt: number): number {
-  return requestedWait(response) ?? Math.min(100 * 2 ** (attempt - 1), 2_000);
+  return requestedWait(response) ?? Math.min(addon.base * 2 ** (attempt - 1), addon.cap);
 }
 
 function snapshotBody(
@@ -112,7 +113,7 @@ function snapshotBody(
   return body;
 }
 
-const RETRYABLE_READ_STATUS_CODES = new Set([408, 500, 502, 503, 504]);
+const RETRYABLE_READ_STATUS_CODES = new Set<number>(addon.transientReads);
 
 /**
  * The client's one repeat decision (AM-4). A read may be sent again after a 429, a transient status or a lost
@@ -120,7 +121,7 @@ const RETRYABLE_READ_STATUS_CODES = new Set([408, 500, 502, 503, 504]);
  * Clockify ignored it.
  */
 function repeatsAfterFailure(method: string): boolean {
-  return method === "GET" || method === "HEAD" || method === "OPTIONS";
+  return (addon.readMethods as readonly string[]).includes(method);
 }
 
 function cancelResponseBody(response: Response): void {
@@ -190,12 +191,12 @@ export class ClockifyAddonClient {
     this.backendUrl = normalizeBackendUrl(options.backendUrl);
     this.fetch = options.fetch ?? globalThis.fetch;
     this.signal = options.signal;
-    const timeoutMs = options.timeoutMs ?? 15_000;
-    if (!Number.isInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 2_147_483_647) {
+    const timeoutMs = options.timeoutMs ?? addon.deadline;
+    if (!Number.isInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > addon.deadlineCap) {
       throw new Error("timeoutMs must be an integer between 1 and 2147483647.");
     }
     this.timeoutMs = timeoutMs;
-    this.maxAttempts = options.maxAttempts ?? 3;
+    this.maxAttempts = options.maxAttempts ?? addon.attempts;
     this.sleep = options.sleep;
     if (!Number.isSafeInteger(this.maxAttempts) || this.maxAttempts < 1)
       throw new Error("maxAttempts must be a positive integer in the safe range.");
@@ -296,9 +297,12 @@ export class ClockifyAddonClient {
           throw new Error(`Clockify add-on request rejected HTTP ${response.status} redirect.`);
         }
         const retryable =
-          safeRequest &&
+          (safeRequest ||
+            ((addon.nonRead429 as boolean) &&
+              (errors.rateStatus as readonly number[]).includes(response.status))) &&
           replayableBody &&
-          (response.status === 429 || RETRYABLE_READ_STATUS_CODES.has(response.status));
+          ((errors.rateStatus as readonly number[]).includes(response.status) ||
+            RETRYABLE_READ_STATUS_CODES.has(response.status));
         if (retryable && attempt < this.maxAttempts) {
           cancelResponseBody(response);
           return {
@@ -306,7 +310,10 @@ export class ClockifyAddonClient {
           };
         }
         if (!response.ok) {
-          throw new ClockifyAddonHttpError(response.status, await readText(response, signal, 8192));
+          throw new ClockifyAddonHttpError(
+            response.status,
+            await readText(response, signal, addon.errorBytes),
+          );
         }
         return { value: await consume(response, signal) };
       };
@@ -325,7 +332,7 @@ export class ClockifyAddonClient {
           attempt >= this.maxAttempts
         )
           throw error;
-        retry = { attempt, error, delayMs: Math.min(100 * 2 ** (attempt - 1), 2_000) };
+        retry = { attempt, error, delayMs: Math.min(addon.base * 2 ** (attempt - 1), addon.cap) };
       } finally {
         signal.removeEventListener("abort", onAbort);
         clearTimeout(timeout);

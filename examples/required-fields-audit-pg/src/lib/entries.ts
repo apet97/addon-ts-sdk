@@ -3,13 +3,14 @@ import {
   type SqlDatabase,
   type SqlStatement,
 } from "@apet97/clockify-addon-sdk/stores/sql";
+import { policy } from "@apet97/clockify115-sdk/behavior";
 import {
   entryLacks,
   type RequiredEntryField,
 } from "@apet97/clockify115-sdk/timer";
 
 /** A list read can trail a webhook. For this long after a webhook reports an entry, the report wins over a backfill read. */
-export const WEBHOOK_PRECEDENCE_MS = 60_000;
+export const WEBHOOK_PRECEDENCE_MS = policy.addon.auditPrecedence;
 
 export interface AuditedEntry {
   readonly id: string;

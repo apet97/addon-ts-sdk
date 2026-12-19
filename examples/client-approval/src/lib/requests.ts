@@ -1,3 +1,4 @@
+import { policy } from "@apet97/clockify115-sdk/behavior";
 import { classifyClockifyError } from "@apet97/clockify115-sdk/errors";
 import { iterPages, type PaginatedRequest } from "@apet97/clockify115-sdk/iter";
 import { sha256 } from "@noble/hashes/sha2.js";
@@ -9,9 +10,9 @@ type Writer = Pick<Context["links.review"]["clockify"], "approvals">;
 type Listed = Awaited<ReturnType<Reader["approvals"]["list"]>>[number];
 
 /** Approval requests on each page of a list read. */
-export const PAGE_SIZE = 50;
+export const PAGE_SIZE = policy.addon.approvalSize;
 /** Pages of pending approval requests that one look-up reads before it stops. */
-export const MAX_PAGES = 20;
+export const MAX_PAGES = policy.addon.approvalPages;
 
 /** One time entry of a submitted timesheet on a project of a client. seconds is null while the timer runs. */
 export interface Entry {

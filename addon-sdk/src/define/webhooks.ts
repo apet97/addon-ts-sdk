@@ -3,6 +3,7 @@ import { createClockifyInstallationWebhookTokenLookup } from "../clockify/clocki
 import { verifyClockifyWebhookRequest } from "../clockify/clockify-request-verifiers";
 import { ClockifyHeaders, getClockifyHeaderValues } from "../clockify/clockify-request-wire";
 import { runClockifyIdempotentWebhook } from "../clockify/clockify-webhook-idempotency";
+import { addon } from "../generated/behavior-policy";
 import { reportAddonError } from "../shared/addon";
 import type { AddonResponse } from "../shared/response";
 import { WebhookLeaseExpiredError, type ReconcileLeaseInput } from "../stores/schema";
@@ -23,7 +24,7 @@ function entity(payload: ClockifyWebhookEvent) {
   return "userId" in payload ? payload.userId : payload.event;
 }
 
-export const MAX_RECONCILE_PASSES = 3;
+export const MAX_RECONCILE_PASSES = addon.webhookReconcile;
 
 function expiredLease(error: unknown) {
   if (error instanceof WebhookLeaseExpiredError) return "expired" as const;
@@ -82,7 +83,7 @@ function failureText(error: unknown) {
 export function registerWebhooks(router: Router, services: Services) {
   const { plan, env, verification, stores, context, onError, kit, observe } = services;
   const { installations, reconcileLeases } = stores;
-  const leaseMs = env.webhookLeaseMs ?? 60_000;
+  const leaseMs = env.webhookLeaseMs ?? addon.webhookLease;
   const byPath = new Map<string, Map<string, Subscription>>();
   for (const subscription of plan.subscriptions) {
     const { path, event } = subscription;

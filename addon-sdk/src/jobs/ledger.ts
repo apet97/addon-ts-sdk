@@ -1,3 +1,4 @@
+import { addon } from "../generated/behavior-policy";
 import { assertNever } from "../shared/assert-never";
 import { firstRow, sqlInt, sql, sqlText, type SqlDatabase, type SqlRow } from "../stores/sql";
 import { JobFenceError, jobFenceErrorOf, type JobFence } from "./fence";
@@ -157,7 +158,12 @@ export function rowProcessor<T extends JobStateTableSpec>(
   }
 
   async function process<V>(input: ProcessRow<V>): Promise<ProcessedRow> {
-    const settle = bounded(input.settlementMs ?? 0, "settlementMs", 0, MAX_TIMER_MS);
+    const settle = bounded(
+      input.settlementMs ?? addon.settlementMs,
+      "settlementMs",
+      0,
+      MAX_TIMER_MS,
+    );
     let row = await claim(input.rowKey, input.marker);
     if (row.status === "pending") {
       row = await update(row, { status: "pending", attempt: "sent" });

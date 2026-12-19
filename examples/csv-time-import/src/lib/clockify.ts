@@ -2,14 +2,15 @@ import {
   classifyClockifyFailure,
   type ClockifyFailure,
 } from "@apet97/clockify-addon-sdk/clockify115";
+import { policy } from "@apet97/clockify115-sdk/behavior";
 import { entryListBounds, entryStartsIn } from "@apet97/clockify115-sdk/dates";
 import { iterPages, type IterOptions } from "@apet97/clockify115-sdk/iter";
 import { requiredEntryFields } from "@apet97/clockify115-sdk/timer";
 import type { Context } from "../generated/context.js";
 import { entryKey, type Directory, type Entry, type Named } from "./rows.js";
 
-const LIST_PAGE_SIZE = 200;
-const MAX_LIST_PAGES = 50;
+const LIST_PAGE_SIZE = policy.addon.directorySize;
+const MAX_LIST_PAGES = policy.addon.directoryPages;
 const MAX_LISTED = LIST_PAGE_SIZE * MAX_LIST_PAGES;
 
 /** A failure that the page shows to the admin as it is. */
@@ -180,7 +181,9 @@ export async function findEntries(
   const key = entryKey(entry);
   const window = {
     start: entry.start,
-    end: new Date(Date.parse(entry.start) + 1_000).toISOString(),
+    end: new Date(
+      Date.parse(entry.start) + policy.addon.csvWindow,
+    ).toISOString(),
   };
   const found: ListedEntry[] = [];
   for await (const listed of entriesIn(list, entry.userId, window))

@@ -7,7 +7,8 @@ export function requestedWait(response: Response): number | undefined {
   const header = response.headers.get("retry-after");
   if (header !== null && header.trim() !== "") {
     const value = header.trim();
-    if (/^\d+$/.test(value)) return Math.min(Number(value) * 1000, MAX_RATE_LIMIT_WAIT_MS);
+    if (((addon.fractionalHint as boolean) ? /^\d+(?:\.\d+)?$/ : /^\d+$/).test(value))
+      return Math.min(Math.ceil(Number(value) * 1000), MAX_RATE_LIMIT_WAIT_MS);
     if (/^(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun)/i.test(value)) {
       const dateMs = Date.parse(value);
       if (Number.isFinite(dateMs))

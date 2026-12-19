@@ -5,6 +5,7 @@ import {
   type SqlDatabase,
   type SqlStatement,
 } from "@apet97/clockify-addon-sdk/stores/sql";
+import { policy } from "@apet97/clockify115-sdk/behavior";
 import { iterPages, type IterOptions } from "@apet97/clockify115-sdk/iter";
 import { reportAmounts } from "@apet97/clockify115-sdk/report-query";
 import {
@@ -32,11 +33,11 @@ import {
   type Saved,
 } from "../lib/retainers.js";
 
-const PAGE_SIZE = 200;
-const MAX_PAGES = 50;
+const PAGE_SIZE = policy.addon.directorySize;
+const MAX_PAGES = policy.addon.directoryPages;
 const DAY_MS = 86_400_000;
 /** Reconciliation keeps what a webhook changed in the last 15 minutes, because a report can lag behind a change. */
-export const WEBHOOK_PRECEDENCE_MS = 15 * 60_000;
+export const WEBHOOK_PRECEDENCE_MS = policy.addon.eventPrecedence;
 const KEEP_ENTRIES_MS = 2 * MAX_PERIOD_DAYS * DAY_MS;
 
 const complete: IterOptions = {
