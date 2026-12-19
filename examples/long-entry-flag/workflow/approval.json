@@ -1,11 +1,12 @@
 {
-  "approvedBy": "Claude (acting approver, request 1 trial)",
-  "approvedAt": "2026-12-19T05:36:40.795Z",
-  "digest": "934f0c0f9b8f0f292b62f9b261fa3170f0e556d7b4fe5b5cb5913ecf0ba9060e",
+  "approvedBy": "Claude (fix-proof builder; re-approval after 60a682f varied the steps, not reviewed by a person)",
+  "approvedAt": "2026-12-19T13:07:05.549Z",
+  "mode": "unattended",
+  "digest": "d426183fec3a1e004e8ae62cae785b467c45239428e407b7c424a6ab4e87ce97",
   "files": {
     "workflow/request.md": "8400a77843e3a3ba3e30896651eba4d14ca052a9bf3af93e6dd561055ab81455",
     "addon.spec.json": "4d5ba94a0c103420e491af298caa1962a6db28a0e40556e7aa2ef96e1bdca565",
-    "workflow/invariants.ts": "16a4466083825b803f4e05f42fb80b13ad3376e07018d18b3992ff7209f6a7a0",
+    "workflow/invariants.ts": "47d576569da5aec77c17d8d2c1d41061ee22bcf1e09f69b7447e736305f897d7",
     "workflow/PROPOSAL.md": "42dd479ffeada558772170811c4749d02556c8fdec34678f9af190d94192e888"
   }
 }

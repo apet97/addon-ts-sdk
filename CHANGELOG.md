@@ -37,6 +37,18 @@ Next release: 2.0.0, because `AddonErrorSource` gains values (see Breaking).
   jobs. Before: `import { JOB_RATE_LIMIT_WAITS } from "@apet97/clockify-addon-sdk/define"`. After:
   `import { policy } from "@apet97/clockify115-sdk/behavior"` and `policy.addon.waits`, or pass
   `maxRetries` per call to set the budget.
+- `create-clockify-addon --workflow approve` (and `approveAddon`) now records a person's approval
+  only at an interactive terminal: it shows the proposal digest and asks for a one-time code, and
+  refuses with `E_WORKFLOW_APPROVAL` without a TTY or when an agent or CI variable such as
+  `CLAUDECODE`, `CODEX_SANDBOX`, `OPENCODE`, `AI_AGENT` or `CI` is set. Before, any caller, an agent
+  included, could record "Approved by <name>". `workflow/approval.json` gains `mode` (`attended` or
+  `unattended`). Migration: a script or benchmark that approves without a person passes
+  `--unattended` (`unattended: true`); the record says unattended, `--workflow run` says so, the
+  audit's new `approval` check warns and the preview lists it as a blocker.
+- `buildPreview` (`--workflow preview`) now returns `ok: false` (exit code 1) until
+  `--workflow verify` and then `--workflow audit` have passed for the approved files and the
+  current code. Before, preview right after verify skipped the audit and reported no blockers.
+  `preview.json` gains `approvedBy` and `approvalMode`.
 
 ### Changed
 
@@ -73,6 +85,16 @@ Next release: 2.0.0, because `AddonErrorSource` gains values (see Breaking).
 
 ### Fixed
 
+- `--workflow verify` no longer trusts the project's own invariants test or verify script. An add-on
+  that broke an approved invariant passed verify, audit and preview after
+  `tests/invariants.test.ts` was edited to `assert.ok(report.ok || true)`. Verify now runs the
+  approved `workflow/invariants.ts` itself, from a runner written fresh from the generator's
+  template, after checking the file's hash against the approval; it also fails when `package.json`
+  changes the generated scripts that `npm run verify` reaches. `workflow/verified.json` now covers
+  `package.json` as well as `src/` and `tests/`, and a passing audit adds an `audit` entry to it.
+- `--workflow verify` and `--workflow run` take `--no-offline`, so they work inside an outer sandbox
+  where `sandbox-exec` cannot nest, and the local host's failure names that cause and the flag when
+  `sandbox-exec` reports `sandbox_apply`.
 - The `migration-kit` example read a wall-clock time without an offset (CSV `start`, Harvest `started_time` and
   the 09:00 day start) with the zone's offset at midnight, so a time after a daylight-saving change on the same day
   was an hour off (New York, 1 Nov 2026 20:00 became 00:00 UTC, not 01:00). It now uses the offset in force at
