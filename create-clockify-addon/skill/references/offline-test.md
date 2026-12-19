@@ -13,13 +13,17 @@ It has `addonId`, `publicKeyPem`, `authToken`, `url`, `backendUrl`, `reportsUrl`
 - `now`: Epoch milliseconds on the local deterministic clock.
 - `expenses`: Role mode: the expenses recorded in the workspace.
 - `tasks`: Role mode: the tasks of the workspace, and the workspace record that GET /workspaces/{id} returns.
+- `environment`: A snapshot of the current environment.
 - `recordedSettings`: Forward with settings when replaying a built-in lock fixture in a predictor.
 - `inject`: Queue a fault on the shared workspace without changing any record.
+- `configure`: Switch plan, settings, currencies, time zone, lag, token state or plan gates on the live emulator.
+- `plans`: The plans with a modeled quota.
+- `asRole`: Bind a roster member holding this role, adding one when needed, with the primary caller's settings by default.
 - `advance`: Advance the virtual clock and run all due local deliveries in order.
 
 The emulator has its own clock. It starts at `now`, an ISO date or a timestamp with an offset. Without `now`, it starts at a fixed instant, not at the current time. It moves only with `advance(ms)`. The seeded time entries, approval requests and time-off requests are relative to the UTC day of `now`. For example, the seeded time entries are on the day before. The add-on uses the real clock. Thus, when a test examines dates, days or weeks, give `now` to `emulateAddon` and set the add-on clock to the same instant. In a `node:test` test of a Node project, `t.mock.timers.enable({ apis: ["Date"], now: Date.parse(now) })` does this. Calculate the expected dates from `now`. Do not compare seeded data with a fixed date in the test.
 
-`inject({ kind, remaining })` queues a fault for a bounded number of matching requests. The kinds: `clockify-429`, `proxy-429`, `before-write`, `after-write`, `disconnect-after-write`, `repeat-page`, `skip-page`, `not-visible`, `stale-rates`.
+`inject({ kind, remaining })` queues a fault for a bounded number of matching requests. The kinds: `clockify-429`, `proxy-429`, `before-write`, `after-write`, `server-error`, `disconnect-after-write`, `timeout-after-write`, `expired-token`, `repeat-page`, `skip-page`, `partial-page`, `not-visible`, `stale-rates`.
 
 To check business rules, declare invariants with `defineInvariants` from `@apet97/clockify-addon-sdk/testing` and pass them to `checkInvariants({ addon, invariants, steps, faults, upgrade })`. It runs seeded random steps against the emulator with faults, an upgrade from an earlier migration with stored data, and removal, and reports the first broken invariant with the seed that replays it. Steps can act as another roster member with `world.action(path, body, { user })`, restart or crash the process with `world.restart`, and let time pass with `world.advance`; `setup`, `transport` and `removed` prepare each run, stand between the add-on and Clockify, and check what removal leaves. The SDK repository's `examples/time-ledger/tests/invariants.ts` is a complete example.
 
