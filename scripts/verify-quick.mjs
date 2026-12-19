@@ -21,6 +21,10 @@ import { fileURLToPath } from "node:url";
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const CACHE = join(ROOT, "node_modules/.cache/verify-quick");
 const BIN = name => join(ROOT, "node_modules/.bin", name);
+// On a busy machine: VERIFY_MAX_WORKERS=<n> caps the test workers, and
+// --serial runs one step at a time.
+const MAX = Number(process.env.VERIFY_MAX_WORKERS) || 0;
+const WORKERS = { vitest: MAX ? [`--maxWorkers=${MAX}`] : [], node: MAX ? [`--test-concurrency=${MAX}`] : [] };
 
 // ---- repository configuration -------------------------------------------
 const tsc = (pkg, project) => ({
@@ -75,7 +79,7 @@ const CHECKS = [
 function nodeTest(name, tests) {
     const tsx = tests.some(t => t.endsWith(".ts") || /from\s+["'][^"']+\.ts["']/.test(readFileSync(join(ROOT, t), "utf8")));
     return { label: `node --test ${name} (${tests.length} files)`, cwd: ".", cmd: "node",
-        args: [...(tsx ? ["--import", "tsx"] : []), "--test", "--test-reporter=spec", ...tests] };
+        args: [...(tsx ? ["--import", "tsx"] : []), "--test", "--test-reporter=spec", ...WORKERS.node, ...tests] };
 }
 // --------------------------------------------------------------------------
 
@@ -196,8 +200,10 @@ for (const s of steps) console.log(`  - ${s.label}${s.kind === "test" ? ": " + s
 if (!steps.length) console.log("  (nothing selected: no test imports these files and no check covers them)");
 if (argv.includes("--dry-run")) process.exit(0);
 mkdirSync(CACHE, { recursive: true });
-// Tests and type-checks run concurrently; vitest and node --test parallelise inside.
-const results = await Promise.all(steps.map(runStep));
+// Tests and type-checks run concurrently unless --serial; vitest and node --test parallelise inside.
+const results = [];
+if (argv.includes("--serial")) for (const step of steps) results.push(await runStep(step));
+else results.push(...await Promise.all(steps.map(runStep)));
 let failed = 0;
 for (const r of results) {
     const ok = r.code === 0;
