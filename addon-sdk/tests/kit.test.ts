@@ -493,7 +493,7 @@ describe("request budget", () => {
 
     time = 2_000;
     const limited = budget.wrap("w", async () => new Response(null, { status: 429 }));
-    expect((await limited("not a url")).status).toBe(429);
+    expect((await limited("not a url", { method: "POST" })).status).toBe(429);
     expect(events.at(-2)).toEqual({ type: "rate-limited", workspaceId: "w", pauseMs: 1000 });
     expect(events.at(-1)).toMatchObject({ path: "", status: 429 });
 
@@ -516,6 +516,42 @@ describe("request budget", () => {
     const metrics = createMetrics();
     for (const event of events) metrics.record(event);
     expect(metrics.snapshot()).toMatchObject({ clockifyErrors: 2, rateLimited: 1 });
+  });
+
+  it("with retryReads, sends a read answered 429 again after the pause, at most twice, and never a write", async () => {
+    let time = 0;
+    const budget = createRequestBudget({ perSecond: 50 }, { now: () => (time += 250) });
+    const answers = (statuses: number[], retryReads = true) => {
+      const sent: string[] = [];
+      const transport = budget.wrap(
+        "w",
+        async (_input, init) => {
+          sent.push(init?.method ?? "GET");
+          return new Response("{}", {
+            status: statuses.shift() ?? 200,
+            headers: { "Retry-After": "0" },
+          });
+        },
+        { retryReads },
+      );
+      return { sent, transport };
+    };
+    const recovered = answers([429]);
+    expect((await recovered.transport("https://api.clockify.me/api/v1/x")).status).toBe(200);
+    expect(recovered.sent).toEqual(["GET", "GET"]);
+
+    const exhausted = answers([429, 429, 429, 429]);
+    expect((await exhausted.transport("https://api.clockify.me/api/v1/x")).status).toBe(429);
+    expect(exhausted.sent).toHaveLength(3);
+
+    const write = answers([429]);
+    const posted = await write.transport("https://api.clockify.me/api/v1/x", { method: "POST" });
+    expect(posted.status).toBe(429);
+    expect(write.sent).toEqual(["POST"]);
+
+    const once = answers([429], false);
+    expect((await once.transport("https://api.clockify.me/api/v1/x")).status).toBe(429);
+    expect(once.sent).toEqual(["GET"]);
   });
 
   it("writes one JSON line per event to stdout by default", () => {

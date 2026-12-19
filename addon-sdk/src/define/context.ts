@@ -176,6 +176,8 @@ export function services(
         fetch: budget.wrap(
           workspaceId,
           fence?.kind === "job" ? checkEachDispatch(env.fetch, fence.check) : env.fetch,
+          // A person waits for a page: a read that meets a 429 waits out the pause and is sent again.
+          { retryReads: tokenSource.kind === "viewer" },
         ),
         writeFence: fence?.check,
         repeatFence: fence?.kind === "job" ? fence.check : undefined,
