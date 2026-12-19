@@ -295,7 +295,7 @@ describe("ClockifyAddonClient", () => {
     expect(String(fetch.mock.calls[0][0])).toContain("/addon/user/user%2F1/token");
   });
 
-  it("retries safe reads and confirmed 429 mutations but not ambiguous 5xx mutations", async () => {
+  it("retries safe reads but never a mutation after a 429 or a 5xx (AM-4)", async () => {
     const readFetch = vi
       .fn<typeof globalThis.fetch>()
       .mockResolvedValueOnce(new Response("busy", { status: 503 }))
@@ -319,8 +319,10 @@ describe("ClockifyAddonClient", () => {
       fetch: rateLimitedFetch,
       sleep: async () => undefined,
     });
-    await rateLimited.updateSettings("w1", [{ id: "one", value: true }]);
-    expect(rateLimitedFetch).toHaveBeenCalledTimes(2);
+    await expect(
+      rateLimited.updateSettings("w1", [{ id: "one", value: true }]),
+    ).rejects.toMatchObject({ status: 429 });
+    expect(rateLimitedFetch).toHaveBeenCalledOnce();
 
     const mutationFetch = vi
       .fn<typeof globalThis.fetch>()
@@ -524,7 +526,7 @@ describe("ClockifyAddonClient", () => {
     });
 
     await expect(
-      client.updateSettings<{ updated: boolean }>("w1", [{ id: "one", value: true }]),
+      client.request(["v1", "workspaces", "w1"]).then((response) => response.json()),
     ).resolves.toEqual({ updated: true });
     events.push("success");
 
@@ -1014,7 +1016,7 @@ describe("ClockifyAddonClient", () => {
     ["a Uint8Array", new TextEncoder().encode("{}")],
     ["URLSearchParams", new URLSearchParams({ a: "1" })],
     ["null", null],
-  ])("still retries a 429 whose request body is replayable (%s)", async (_label, body) => {
+  ])("never repeats a PATCH answered with 429, whatever its body (%s) (AM-4)", async (_label, body) => {
     const fetch = vi
       .fn<typeof globalThis.fetch>()
       .mockResolvedValueOnce(new Response("busy", { status: 429 }))
@@ -1026,10 +1028,10 @@ describe("ClockifyAddonClient", () => {
       sleep: async () => undefined,
     });
 
-    await expect(client.request(["v1"], { method: "PATCH", body })).resolves.toBeInstanceOf(
-      Response,
-    );
-    expect(fetch).toHaveBeenCalledTimes(2);
+    await expect(client.request(["v1"], { method: "PATCH", body })).rejects.toMatchObject({
+      status: 429,
+    });
+    expect(fetch).toHaveBeenCalledOnce();
   });
 
   it("wraps a malformed JSON response body with a clear message and cause instead of an unattributed SyntaxError", async () => {
@@ -1283,7 +1285,7 @@ describe("ClockifyAddonClient", () => {
     }
   });
 
-  it("preserves DataView byte offsets and lengths across confirmed 429 replays", async () => {
+  it("sends a DataView body's own bytes once, and never again after a 429 (AM-4)", async () => {
     const bytes = new Uint8Array([10, 20, 30, 40]);
     const body = new DataView(bytes.buffer, 1, 2);
     const received: number[][] = [];
@@ -1299,11 +1301,10 @@ describe("ClockifyAddonClient", () => {
         bytes.fill(0);
       },
     });
-    await client.request(["item"], { method: "POST", body });
-    expect(received).toEqual([
-      [20, 30],
-      [20, 30],
-    ]);
+    await expect(client.request(["item"], { method: "POST", body })).rejects.toMatchObject({
+      status: 429,
+    });
+    expect(received).toEqual([[20, 30]]);
   });
 
   it.each(["1.5", "-1", "+1", "1e3", "0x10"])(

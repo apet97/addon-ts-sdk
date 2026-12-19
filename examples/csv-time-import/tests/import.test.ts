@@ -198,32 +198,37 @@ for (const store of stores) {
     assert.equal(writes, rows);
   });
 
-  test(`${store}: records a row that Clockify refuses and imports the rest`, async () => {
+  // AM-4: a 403 answer does not prove that Clockify refused the create. The row is sent once, read back and left
+  // unresolved while no lookup finds exactly one matching entry; the other rows are imported.
+  test(`${store}: sends a row that Clockify answers with 403 once, leaves it unresolved and imports the rest`, async () => {
     await using run = await lab({
       store,
       emulator: { role: "project_manager" },
     });
     const preview = await previewed(run, csv(validRows(6)));
     assert.equal((await run.action("/actions/start")).status, "started");
-    assert.equal(await run.settled(preview.importId), "completed");
+    assert.equal(await run.settled(preview.importId), "failed");
     const stored = await outcomes(run.db, preview.importId);
     assert.deepEqual(Object.fromEntries(stored), {
       2: "created",
-      3: "rejected",
-      4: "rejected",
+      3: "uncertain",
+      4: "uncertain",
       5: "created",
-      6: "rejected",
-      7: "rejected",
+      6: "uncertain",
+      7: "uncertain",
     });
+    const creates = run.clock.requests.filter(
+      ({ action }) => action === "timeEntries.createForUser",
+    );
+    assert.equal(creates.length, 6, "Each row is sent once.");
+    assert.equal(creates.filter(({ status }) => status === 403).length, 4);
     assert.equal(entriesNamed(run.clock, "Row 2").length, 0);
     assert.equal(entriesNamed(run.clock, "Row 4").length, 1);
     const page = await run.page();
     assert.match(page, /2 created/);
-    assert.match(page, /4 refused/);
-    assert.match(
-      page,
-      /<th scope="row">3<\/th>(?:(?!<\/tr>).)*Clockify does not let the add-on add time for this user\./,
-    );
+    assert.match(page, /4 unknown/);
+    assert.match(page, /Clockify may have added rows 3, 4, 6, 7/);
+    assert.match(page, /It does not send these rows again\./);
   });
 
   test(`${store}: cancellation stops the import after the rows in progress`, async () => {

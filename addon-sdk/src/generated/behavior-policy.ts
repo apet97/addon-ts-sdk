@@ -16,15 +16,15 @@ export const errors = /* @__PURE__ */ freeze({
 export const addon = /* @__PURE__ */ freeze({
   /** A replayable body is not proof that replay is harmless. Unit: methods. Policy `addon.replayAfter429`. */
   "replayAfter429": "reads-only",
-  /** Allow up to five waits per guard invocation. A retry in the full client can start another invocation. Unit: waits. Policy `addon.waits`. */
+  /** A job's read may repeat five times when the call sets no maxRetries. The guard and the SDK's retry loop spend one budget per call, so a per-call maxRetries fixes it and nothing restarts it. Unit: retries. Policy `addon.waits`. */
   "waits": 5,
   /** Give an eligible read a delay when no hint is available. Unit: milliseconds. Policy `addon.fallback`. */
   "fallback": 1000,
   /** Limit a server-directed pause. Unit: milliseconds. Policy `addon.hintCap`. */
   "hintCap": 30000,
-  /** Bound workspace calls force zero retries. For the full client and its raw fetch, maxRetries overrides the default. A GET can be sent again even after a rejected repeat check. Unit: retries. Policy `addon.peerRetries`. */
+  /** Bound workspace calls take the client's zero retries and ignore a caller's maxRetries. In a job the guard raises the call's one budget for reads. For the full client and its raw fetch, maxRetries overrides the default and fixes the budget. A failed repeat check ends the call. Unit: retries. Policy `addon.peerRetries`. */
   "peerRetries": 0,
-  /** Within the guard, only a read with a repeat check can continue after a 429. This includes a report POST. The full client can retry outside this loop. Unit: methods. Policy `addon.fencedMethods`. */
+  /** Only a read with a repeat check can be sent again in a job, after a 429 by the guard or after a transient failure by the SDK's loop, with the check before each repeat. This includes a report POST. Both spend one budget per call. Unit: methods. Policy `addon.fencedMethods`. */
   "fencedMethods": "reads-only",
   /** Limit an individual attempt. Unit: milliseconds. Policy `addon.deadline`. */
   "deadline": 15000,
@@ -64,12 +64,6 @@ export const addon = /* @__PURE__ */ freeze({
   "queue": 1024,
   /** Limit new attempts after an absent result. Rate and dispatch stops can return a row to pending before this check. Unit: attempts. Policy `addon.csvAttempts`. */
   "csvAttempts": 3,
-  /** Current rate-response loop before a terminal row decision. Unit: waits. Policy `addon.csvWaits`. */
-  "csvWaits": 5,
-  /** Current fallback delay for a rate response. Unit: milliseconds. Policy `addon.csvFallback`. */
-  "csvFallback": 1000,
-  /** Limit the current rate-response pause. Unit: milliseconds. Policy `addon.csvMaxHint`. */
-  "csvMaxHint": 30000,
   /** Check cancellation during settlement. Unit: milliseconds. Policy `addon.csvTick`. */
   "csvTick": 250,
   /** Allow extra settlement steps on top of the page allowance. Only an iteration with no pending work sleeps. Unit: attempts. Policy `addon.csvTicks`. */
@@ -98,8 +92,8 @@ export const addon = /* @__PURE__ */ freeze({
   "eventPrecedence": 900000,
   /** Safe verbs are eligible for transient responses and transport failures. The operation-aware bridge has a separate rule. Unit: http-methods. Policy `addon.readMethods`. */
   "readMethods": ["GET","HEAD","OPTIONS"],
-  /** Today a replayable request can repeat on status 429 alone even for a create, within the attempt budget. Unit: enabled. Policy `addon.nonRead429`. */
-  "nonRead429": true,
+  /** A mutation is never sent again after a 429, whatever its body (AM-4). Unit: enabled. Policy `addon.nonRead429`. */
+  "nonRead429": false,
   /** Limit the client search independently of approval status pages. Unit: pages. Policy `addon.approverPages`. */
   "approverPages": 4,
   /** Keep recent signed changes when a report read may be behind the delivery. Unit: milliseconds. Policy `addon.auditPrecedence`. */

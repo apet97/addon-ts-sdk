@@ -7,10 +7,25 @@ import type {
   OperationPolicy,
 } from "@apet97/clockify115-sdk/addon-scopes";
 import { addon, errors } from "../generated/behavior-policy";
+import { jobFenceErrorOf } from "../jobs/fence";
 import { assertNever } from "../shared/assert-never";
 import { requestedWait, sleepOrAbort } from "../shared/retry";
 import type { ServiceOrigins } from "./origins";
 
+/** The repeat budget that the Clockify SDK latches on each attempt, shared by its retry loop and this guard. */
+interface RepeatBudget {
+  readonly fixed: boolean;
+  limit: number;
+  spent: number;
+}
+const REPEAT_BUDGET = Symbol.for("@apet97/clockify115-sdk.repeatBudget");
+const fenceChecked = new WeakMap<RepeatBudget, number>();
+
+function repeatBudget(input: unknown): RepeatBudget | undefined {
+  const budget: unknown =
+    typeof input === "object" && input !== null ? Reflect.get(input, REPEAT_BUDGET) : undefined;
+  return typeof budget === "object" && budget !== null ? (budget as RepeatBudget) : undefined;
+}
 
 export class IncompleteResponseError extends Error {
   static {
@@ -237,7 +252,7 @@ export interface BridgeGuardOptions {
   readonly scopeGuard: ManifestScopeGuard;
   readonly fetch?: typeof fetch;
   readonly writeFence?: () => Promise<void> | void;
-  /** With a repeat fence, an operation whose effect is read and that Clockify answers with 429 is sent again after the wait that the 429 asks for, at most `policy.addon.hintCap`, at most `policy.addon.waits` times (generated from the paired SDK model). The fence runs before each repeat. Without one, each request is sent once. */
+  /** With a repeat fence, an operation whose effect is read and that Clockify answers with 429 is sent again after the wait that the 429 asks for, at most `policy.addon.hintCap`. Every repeat, by this guard or the SDK, spends the call's one budget: its maxRetries, or `policy.addon.waits` when it sets none (generated from the paired SDK model). The fence runs before each repeat, and a failed fence ends the call. A write is never sent again. Without a fence, the guard sends each request once. */
   readonly repeatFence?: () => Promise<void>;
 }
 
@@ -297,9 +312,30 @@ export function createBridgeGuard({
     );
     const send = async () => {
       const fence = repeatFence && (await isRead(route.operation)) ? repeatFence : undefined;
-      for (let waits = 0; ; waits++) {
+      const budget = repeatBudget(input) ?? { fixed: false, limit: 0, spent: 0 };
+      if (fence && !budget.fixed) budget.limit = Math.max(budget.limit, addon.waits);
+      const check = async (fence: () => Promise<void>) => {
+        try {
+          await fence();
+        } catch (error) {
+          // A failed check ends the call: the SDK must not send it again either.
+          budget.limit = budget.spent;
+          throw error;
+        }
+        fenceChecked.set(budget, budget.spent);
+      };
+      // A repeat that the SDK's own loop sends passes the fence too.
+      if (fence && budget.spent > (fenceChecked.get(budget) ?? 0)) await check(fence);
+      for (;;) {
         if (request.signal.aborted) throw request.signal.reason;
-        const res = await dispatch(fence ? request.clone() : request, TRANSPORT);
+        let res: Response;
+        try {
+          res = await dispatch(fence ? request.clone() : request, TRANSPORT);
+        } catch (error) {
+          // A job's transport checks ownership before each send; that refusal ends the call too.
+          if (jobFenceErrorOf(error)) budget.limit = budget.spent;
+          throw error;
+        }
         if (res.status === 206) {
           res.body?.cancel().catch(() => {});
           throw new IncompleteResponseError("Clockify returned a partial response.");
@@ -308,10 +344,16 @@ export function createBridgeGuard({
           res.body?.cancel().catch(() => {});
           throw new BridgeGuardError("The Clockify request must not follow redirects.");
         }
-        if (!fence || !(errors.rateStatus as readonly number[]).includes(res.status) || waits >= addon.waits) return res;
+        if (
+          !fence ||
+          !(errors.rateStatus as readonly number[]).includes(res.status) ||
+          budget.spent >= budget.limit
+        )
+          return res;
         res.body?.cancel().catch(() => {});
         await sleepOrAbort(requestedWait(res) ?? addon.fallback, [request.signal]);
-        await fence();
+        budget.spent++;
+        await check(fence);
       }
     };
     if (route.write && writeFence && !request.signal.aborted) {

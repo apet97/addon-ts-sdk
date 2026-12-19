@@ -12,20 +12,31 @@ Next release: 2.0.0, because `AddonErrorSource` gains values (see Breaking).
   `"health"`: `registerHealthEndpoint` now passes the error of a throwing check to `onError`, where
   1.4.0 dropped it. A `switch` over `context.source` whose default assigns it to `never` or calls an
   `assertNever` must handle the new values or keep a default that does not throw.
+- `ClockifyAddonClient` never sends a mutation again (AM-4). Before, any method with a replayable
+  body was resent after a `429`. Now only `GET`, `HEAD` and `OPTIONS` repeat after a `429`, a
+  transient status or a lost response; a mutation answered with `429` throws
+  `ClockifyAddonHttpError` with status 429 after one send. Migration: read the record back before
+  you send the mutation again.
 - `@apet97/clockify-addon-sdk/define` no longer exports `JOB_RATE_LIMIT_WAITS`. The job bridge's
-  limits now come from the paired Clockify SDK's behaviour model. Before:
-  `import { JOB_RATE_LIMIT_WAITS } from "@apet97/clockify-addon-sdk/define"`. After:
-  `import { policy } from "@apet97/clockify115-sdk/behavior"` and `policy.addon.waits`. The value
-  (5) and the bridge's behaviour are the same.
+  limits now come from the paired Clockify SDK's behaviour model, and a job's read repeats within
+  one budget per call, shared by the bridge guard and the Clockify SDK's retry loop: the call's own
+  `maxRetries`, or `policy.addon.waits` (5) when it sets none. Before, the guard's 5 waits came on
+  top of any SDK retries, and a per-call `maxRetries` could multiply them. A job read answered with
+  a 5xx is now repeated too, after the fence check; a failed fence check ends the call. Bound
+  workspace calls no longer pass an explicit `maxRetries: 0`; the client's 0 still applies outside
+  jobs. Before: `import { JOB_RATE_LIMIT_WAITS } from "@apet97/clockify-addon-sdk/define"`. After:
+  `import { policy } from "@apet97/clockify115-sdk/behavior"` and `policy.addon.waits`, or pass
+  `maxRetries` per call to set the budget.
 
 ### Changed
 
 - The bridge guard and `requestedWait` read the rate-limit status (`policy.errors.rateStatus`),
-  the most waits (`policy.addon.waits`), the default wait (`policy.addon.fallback`) and the
-  longest server-directed wait (`policy.addon.hintCap`) from `src/generated/behavior-policy.ts`.
-  `npm run generate:behavior -w @apet97/clockify-addon-sdk` writes that file from the paired SDK's
-  `behavior-model.json`, so the add-on runs without the optional SDK peer, and `verify:generated`
-  fails when it differs from the paired model. The values are the same.
+  a job read's default repeat budget (`policy.addon.waits`), the default wait
+  (`policy.addon.fallback`) and the longest server-directed wait (`policy.addon.hintCap`) from
+  `src/generated/behavior-policy.ts`. `npm run generate:behavior -w @apet97/clockify-addon-sdk`
+  writes that file from the paired SDK's `behavior-model.json`, so the add-on runs without the
+  optional SDK peer, and `verify:generated` fails when it differs from the paired model. The values
+  are the same.
 - The CSV import example reads its settle and absence waits from `policy.lag` in
   `@apet97/clockify115-sdk/behavior`. The waits are the same.
 - `npm run pair:build` accepts generated source that clockify-ts-sdk commits under

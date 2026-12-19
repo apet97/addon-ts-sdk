@@ -1,7 +1,4 @@
-import {
-  classifyClockifyError,
-  classifyWriteOutcome,
-} from "@apet97/clockify115-sdk/errors";
+import { classifyClockifyError } from "@apet97/clockify115-sdk/errors";
 import { iterPages, type PaginatedRequest } from "@apet97/clockify115-sdk/iter";
 import { sha256 } from "@noble/hashes/sha2.js";
 import { bytesToHex } from "@noble/hashes/utils.js";
@@ -168,7 +165,9 @@ export async function apply(
     const status = classifyClockifyError(error)?.statusCode;
     if (status === 401 || status === 403) return "forbidden";
     if (status === 404) return "gone";
-    if (classifyWriteOutcome(error) !== "definitely-failed")
+    // An answer is never proof that the change was not applied (AM-4). After another 4xx, read the request back;
+    // without an answer, after a 429 or after a 5xx, leave the decision unconfirmed.
+    if (status === undefined || status < 400 || status >= 500 || status === 429)
       return "unconfirmed";
   }
   try {

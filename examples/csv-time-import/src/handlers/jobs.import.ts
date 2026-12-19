@@ -59,6 +59,7 @@ function owned(ctx: Ctx): SqlDatabase {
  */
 async function create(ctx: Ctx, { entry }: WriteRow) {
   const { tagIds, ...body } = entry;
+  // AM-4: a create is sent once. A 429 leaves it possibly committed, so the row is read back, never resent here.
   const outcome = await runWrite(() =>
     ctx.clockify.timeEntries.createForUser({
       ...body,
@@ -68,8 +69,6 @@ async function create(ctx: Ctx, { entry }: WriteRow) {
   if (outcome.status !== "refused") return outcome;
   const fenced = jobFenceErrorOf(outcome.error);
   if (fenced) throw fenced;
-  if (outcome.reason.kind === "rate-limited")
-    return { status: "possibly-committed", cause: "rate-limited" } as const;
   return outcome;
 }
 

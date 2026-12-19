@@ -108,7 +108,7 @@ respecting the upstream, generated, historical, and ignored-local boundaries abo
 - Keep Node and Fetch body-limit semantics aligned for declared and streamed bodies. Express body
   limits remain the host application's responsibility. Reject malformed sizes before application
   error handling and oversized bodies before dispatch.
-- Safe reads may retry transient failures. Mutations may replay only after a confirmed `429`.
+- Safe reads may retry transient failures and a `429` within one budget per call. A mutation is never sent again after it may have reached Clockify, including after a `429` with either rate-limit message, a lost response or a timeout.
   Caller aborts are terminal, and timeout bounds stay validated. Before backoff, cancel any
   discarded retry body so it cannot replace the intended result.
 - Never hardcode Clockify service hosts. Build `/v1` entity bases from the documented verified

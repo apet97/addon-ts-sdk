@@ -8482,7 +8482,7 @@ export interface BridgeGuardOptions {
     readonly scopeGuard: ManifestScopeGuard;
     readonly fetch?: typeof fetch;
     readonly writeFence?: () => Promise<void> | void;
-    /** With a repeat fence, an operation whose effect is read and that Clockify answers with 429 is sent again after the wait that the 429 asks for, at most `policy.addon.hintCap`, at most `policy.addon.waits` times (generated from the paired SDK model). The fence runs before each repeat. Without one, each request is sent once. */
+    /** With a repeat fence, an operation whose effect is read and that Clockify answers with 429 is sent again after the wait that the 429 asks for, at most `policy.addon.hintCap`. Every repeat, by this guard or the SDK, spends the call's one budget: its maxRetries, or `policy.addon.waits` when it sets none (generated from the paired SDK model). The fence runs before each repeat, and a failed fence ends the call. A write is never sent again. Without a fence, the guard sends each request once. */
     readonly repeatFence?: () => Promise<void>;
 }
 /** Bind the compiled policy to one workspace. A refused request throws before dispatch. */

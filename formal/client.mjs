@@ -53,11 +53,11 @@ async function matrix(r, expire) {
         const steps = [method + " with " + kind, "transport returns " + status];
         const safe = ["GET", "HEAD", "OPTIONS"].includes(method);
         const replayable = !["stream", "form", "blob"].includes(kind);
+        // AM-4: only a read repeats, after a 429 or a transient failure. A write is never sent again.
         const retry =
           replayable &&
-          (status === 429 ||
-            (safe &&
-              [408, 500, 502, 503, 504, "error", "timeout"].includes(status)));
+          safe &&
+          [408, 429, 500, 502, 503, 504, "error", "timeout"].includes(status);
         const redirect = status >= 300 && status < 400;
         let calls = 0,
           cancels = 0,
@@ -435,17 +435,15 @@ export async function run(r) {
         else body[0] = 50;
       },
     });
-    await client.request(["item"], { method: "POST", body });
+    const failed = await client.request(["item"], { method: "POST", body }).then(
+      () => undefined,
+      (error) => error.status,
+    );
     r.equal(
-      kind + " replays identical bytes",
-      [
-        "POST fixture",
-        "receive 429",
-        "edit caller body in backoff",
-        "retry POST",
-      ],
-      bytes.length === 2 && bytes[0] === bytes[1],
-      true,
+      kind + " POST is sent once after a 429 (AM-4)",
+      ["POST fixture", "receive 429", "never retry POST"],
+      [bytes.length, failed],
+      [1, 429],
     );
   }
 }
