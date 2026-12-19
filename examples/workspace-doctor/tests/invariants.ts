@@ -26,6 +26,8 @@ export const PLANTABLE = [
   "deactivated-member",
   "time-zone-day",
   "running-entry",
+  "not-billable",
+  "no-rate",
 ] as const satisfies readonly Cause[];
 export type Plantable = (typeof PLANTABLE)[number];
 const FAULTS = [
@@ -61,15 +63,16 @@ const entry = (
   start: string,
   end: string | null,
   description: string,
-  cents: number,
+  cents: number | null,
   currency: string,
+  billable = true,
 ) => ({
   id,
   userId: SUBJECT,
   projectId: PROJECT,
-  billable: true,
+  billable,
   description,
-  hourlyRate: { amount: cents, currency },
+  hourlyRate: cents === null ? null : { amount: cents, currency },
   timeInterval: { start, end },
 });
 
@@ -78,9 +81,16 @@ const CURRENCIES = ["EUR", "USD"] as const;
 
 /**
  * One twin with the chosen causes planted for one member, and nothing else that would explain a symptom. Amounts
- * are in `currency`.
+ * are in `currency`. With `memberRate`, the member has their own rate on the project (the current rate) and the
+ * project's rate differs, so a doctor that reads the project's rate sees a rate change everywhere.
  */
-export function scenario(causes: ReadonlySet<Plantable>, currency = "EUR") {
+export function scenario(
+  causes: ReadonlySet<Plantable>,
+  currency = "EUR",
+  memberRate = false,
+  /** The rounding step when rounding is planted. */
+  roundMinutes = "15",
+) {
   const has = (cause: Plantable) => causes.has(cause);
   const rate = (amount: number) => ({ amount, currency });
   const entries = [
@@ -157,6 +167,31 @@ export function scenario(causes: ReadonlySet<Plantable>, currency = "EUR") {
           ),
         ]
       : []),
+    ...(has("not-billable")
+      ? [
+          entry(
+            "000000000000000000001507",
+            "2026-03-10T17:00:00Z",
+            "2026-03-10T18:00:00Z",
+            "Internal sync",
+            null,
+            currency,
+            false,
+          ),
+        ]
+      : []),
+    ...(has("no-rate")
+      ? [
+          entry(
+            "000000000000000000001508",
+            "2026-03-10T19:00:00Z",
+            "2026-03-10T20:00:00Z",
+            "Unpriced work",
+            null,
+            currency,
+          ),
+        ]
+      : []),
     ...(has("running-entry")
       ? [
           entry(
@@ -174,7 +209,7 @@ export function scenario(causes: ReadonlySet<Plantable>, currency = "EUR") {
     settings: {
       ...emulatorSettings(),
       round: has("rounding")
-        ? { round: "Round up to", minutes: "15" }
+        ? { round: "Round up to", minutes: roundMinutes }
         : { round: "Round to nearest", minutes: "15" },
     },
     currency,
@@ -188,9 +223,13 @@ export function scenario(causes: ReadonlySet<Plantable>, currency = "EUR") {
         ),
       ],
       projects: [
-        project(PROJECT, "Website", rate(8000), [
-          { userId: SUBJECT, hourlyRate: null },
-        ]),
+        memberRate
+          ? project(PROJECT, "Website", rate(6000), [
+              { userId: SUBJECT, hourlyRate: rate(8000) },
+            ])
+          : project(PROJECT, "Website", rate(8000), [
+              { userId: SUBJECT, hourlyRate: null },
+            ]),
       ],
       entries,
     },
@@ -324,15 +363,21 @@ function evidenceText(
       return `Workspace setting round: ${round ? `${round.round} ${round.minutes} minutes` : "not set"}.`;
     }
     case "project": {
+      type Rate = { amount: number; currency: string } | null;
       const row = (
         twin.state.projects as {
           id: string;
           name: string;
-          hourlyRate: { amount: number; currency: string } | null;
+          hourlyRate: Rate;
+          memberships?: { userId: string; hourlyRate: Rate }[];
         }[]
       ).find((project) => project.id === key);
+      const own = row?.memberships?.find(
+        (membership) => membership.userId === SUBJECT,
+      )?.hourlyRate;
       return row?.hourlyRate
-        ? `Project ${row.name}: project rate ${money(row.hourlyRate)}/h.`
+        ? `Project ${row.name}: project rate ${money(row.hourlyRate)}/h` +
+            (own ? `, Sam Subject's rate on it ${money(own)}/h.` : ".")
         : undefined;
     }
     case "read": {
@@ -363,7 +408,33 @@ export interface DoctorOptions {
   readonly symptoms?: readonly Symptom[];
   /** The workspace currency for a run's seed. The default picks EUR or USD. */
   readonly currency?: (seed: number) => string;
+  /** Whether the member has their own rate on the project for a run's seed. The default picks either. */
+  readonly memberRate?: (seed: number) => boolean;
+  /** The workspace's timeRoundingInReports for a run's seed. The default picks either. */
+  readonly roundingInReports?: (seed: number) => boolean;
+  /** The planted rounding rule's step in minutes for a run's seed. The default picks 15 or 10. */
+  readonly roundMinutes?: (seed: number) => string;
+  /** Which of PERIODS an admin asks about in a run. The default alternates by seed. */
+  readonly period?: (seed: number) => number;
 }
+
+/** The periods an admin asks about, and the window each is in the member's zone: PST before 8 Mar, PDT after. */
+export const PERIODS = [
+  {
+    from: "2026-03-02",
+    to: "2026-03-10",
+    start: "2026-03-02T08:00:00.000Z",
+    end: "2026-03-11T07:00:00.000Z",
+    heading: "2 Mar 2026 to 10 Mar 2026",
+  },
+  {
+    from: "2026-03-01",
+    to: "2026-03-12",
+    start: "2026-03-01T08:00:00.000Z",
+    end: "2026-03-13T07:00:00.000Z",
+    heading: "1 Mar 2026 to 12 Mar 2026",
+  },
+] as const;
 
 /** The doctor's rules for `addon`, the shipped add-on or a planted variant. */
 export function doctorInvariants(
@@ -372,14 +443,30 @@ export function doctorInvariants(
     plant = causesOf,
     symptoms = SYMPTOMS,
     currency = (seed) => random(seed ^ 0x5eed).pick(CURRENCIES),
+    memberRate = (seed) => random(seed ^ 0x4a7e).chance(0.5),
+    roundingInReports = (seed) => random(seed ^ 0x7177).chance(0.5),
+    roundMinutes = (seed) => random(seed ^ 0x3010).pick(["15", "10"]),
+    period = (seed) => seed % PERIODS.length,
   }: DoctorOptions = {},
 ) {
   return defineInvariants({
-    emulator: (seed: number) => ({
-      workspaceId: WORKSPACE,
-      userId: OWNER,
-      ...scenario(plant(seed), currency(seed)),
-    }),
+    emulator: (seed: number) => {
+      const made = scenario(
+        plant(seed),
+        currency(seed),
+        memberRate(seed),
+        roundMinutes(seed),
+      );
+      return {
+        workspaceId: WORKSPACE,
+        userId: OWNER,
+        ...made,
+        settings: {
+          ...made.settings,
+          timeRoundingInReports: roundingInReports(seed),
+        },
+      };
+    },
     env: {
       codec: tokenCodec(
         Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString(
@@ -474,7 +561,13 @@ export function doctorInvariants(
               symptom === "any" ||
               (
                 {
-                  "wrong-amounts": ["rate-change", "rounding", "dst-shift"],
+                  "wrong-amounts": [
+                    "rate-change",
+                    "no-rate",
+                    "not-billable",
+                    "rounding",
+                    "dst-shift",
+                  ],
                   "missing-entries": [
                     "deactivated-member",
                     "time-zone-day",
@@ -530,13 +623,14 @@ export function doctorInvariants(
               JSON.stringify({ id: SUBJECT, name: "Sam Subject" })
             )
               return `subject ${JSON.stringify(d.subject)}`;
-            // Calendar days in the member's zone: 2 Mar 00:00 PST to 11 Mar 00:00 PDT.
+            // Calendar days in the member's zone, instants worked out by hand.
+            const days = PERIODS[period(world.seed)]!;
             const window = {
-              from: "2026-03-02",
-              to: "2026-03-10",
+              from: days.from,
+              to: days.to,
               timeZone: ZONE,
-              start: "2026-03-02T08:00:00.000Z",
-              end: "2026-03-11T07:00:00.000Z",
+              start: days.start,
+              end: days.end,
             };
             if (JSON.stringify(d.window) !== JSON.stringify(window))
               return `window ${JSON.stringify(d.window)}`;
@@ -544,7 +638,7 @@ export function doctorInvariants(
               ? `${d.findings.length} likely cause${d.findings.length === 1 ? "" : "s"}.`
               : "the records the doctor read show none of the causes it checks.";
             const answerText = [
-              `For Sam Subject, 2 Mar 2026 to 10 Mar 2026 (${ZONE}): ${opening}`,
+              `For Sam Subject, ${days.heading} (${ZONE}): ${opening}`,
               ...d.findings.map(
                 (f) => `${f.title}. ${f.explanation} ${f.next}`,
               ),
@@ -565,6 +659,23 @@ export function doctorInvariants(
               if (item.text !== want)
                 return `${item.id} says ${JSON.stringify(item.text)}, but the record says ${JSON.stringify(want)}`;
             }
+            // The rounding figures, worked out here: the planted entry took 1 h 07 min 40 s and is the only one off
+            // the step, so a report rounding up to the step shows it as 1 h and one step.
+            const rounding = d.findings.find((f) => f.cause === "rounding");
+            const step = (twin.settings as { round?: { minutes: string } })
+              .round?.minutes;
+            if (
+              rounding &&
+              !(
+                rounding.explanation.includes(
+                  `rounds time up to ${step} minutes`,
+                ) &&
+                rounding.explanation.includes(
+                  `1 entry that took 1 h 08 min shows as 1 h ${step} min`,
+                )
+              )
+            )
+              return `rounding explanation ${JSON.stringify(rounding.explanation)}`;
             // The twin's own member list; it fits one page, and the doctor counts the pages it read.
             const listed = (await (
               await twin.fetch(
@@ -653,8 +764,8 @@ export function doctorInvariants(
           const asked = await ask(world.clock, {
             symptom,
             member: SUBJECT_EMAIL,
-            from: "2026-03-02",
-            to: "2026-03-10",
+            from: PERIODS[period(world.seed)]!.from,
+            to: PERIODS[period(world.seed)]!.to,
           });
           questions.set(world, [...askedIn(world), { symptom, asked }]);
         },

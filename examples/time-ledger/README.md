@@ -42,7 +42,7 @@ deliveries injected, an upgrade from migration 1 with stored data, and removal.
 - An upgrade keeps every stored entry.
 - Removal deletes the installation and the add-on's rows (built in).
 
-[`tests/planted.test.ts`](tests/planted.test.ts) plants eight bugs in a copy of `src` and shows that each breaks a
+[`tests/planted.test.ts`](tests/planted.test.ts) plants nine bugs in a copy of `src` and shows that each breaks a
 named invariant.
 
 ## Output coverage
@@ -56,6 +56,20 @@ named invariant.
 |              | `minutes`             | `ceil(seconds / 60)`; steps save whole seconds, not whole minutes | minutes invariant             | minutes rounded to nearest                             |
 | Totals row   | `seconds`, `entries`  | the sum and count of the rows                                     | total invariant               | removal keeps the total                                |
 | Uninstall    | every row             | none left                                                         | built-in cleanup invariant    | removal only marks inactive                            |
+
+## Input coverage
+
+Every input the app's `src` reads, the values the runs give it, and the planted change that ignores it and must
+fail.
+
+| Input                                | Values varied                                | Where                                      | Planted                                          |
+| ------------------------------------ | -------------------------------------------- | ------------------------------------------ | ------------------------------------------------ |
+| Entry `timeInterval.start`, `end`    | 1 s to 4 h in whole seconds; changed lengths | minutes and match-with-Clockify invariants | minutes rounded to nearest                       |
+| Running entry (`end` null)           | a seeded running timer                       | match-with-Clockify invariant              | running entry recorded as 0 s                    |
+| Entry `userId`, users list           | every member of the twin                     | match-with-Clockify invariant              | wrong person                                     |
+| Entry `id`, webhook event            | created, changed, deleted; delivered or lost | total and match-with-Clockify invariants   | reconcile never removes; removal keeps the total |
+| Setting `minimumMinutes`             | 0, 5, 30                                     | match-with-Clockify and page invariants    | minimum ignored                                  |
+| Workspace `name`, lifecycle `status` | stored only; no output reads them            | —                                          | —                                                |
 
 ## Commands
 

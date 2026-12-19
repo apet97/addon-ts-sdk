@@ -10,12 +10,22 @@ import {
   checkInvariants,
   formatInvariantReport,
 } from "@apet97/clockify-addon-sdk/testing";
-import { doctorInvariants, PLANTABLE } from "./invariants.js";
+import {
+  doctorInvariants,
+  PLANTABLE,
+  type DoctorOptions,
+} from "./invariants.js";
 
 const root = join(import.meta.dirname, "..");
 const RULE = "the answer and the page say what the doctor read";
 
-async function planted(file: string, original: string, replacement: string) {
+async function planted(
+  file: string,
+  original: string,
+  replacement: string,
+  rules: readonly string[] = [RULE],
+  options: DoctorOptions = {},
+) {
   const copy = join(root, `.planted-${crypto.randomUUID()}`);
   try {
     await cp(join(root, "src"), join(copy, "src"), { recursive: true });
@@ -34,14 +44,14 @@ async function planted(file: string, original: string, replacement: string) {
         plant: () => new Set(PLANTABLE),
         symptoms: ["any"],
         currency: () => "USD",
+        ...options,
       }),
       faults: [],
       runs: 1,
     });
     assert.equal(report.ok, false, "The planted change went unnoticed.");
-    assert.equal(
-      report.failures[0]?.invariant,
-      RULE,
+    assert.ok(
+      rules.includes(report.failures[0]?.invariant ?? ""),
       formatInvariantReport(report),
     );
   } finally {
@@ -113,3 +123,66 @@ for (const [why, file, original, replacement] of [
 ] as const)
   test(`a doctor that shows ${why} breaks "${RULE}"`, () =>
     planted(file, original, replacement));
+
+const NAMED = "it names each planted cause, or says what it could not read";
+
+// Inputs the doctor reads that change what it names: the billable flag, a missing entry rate, and the member's own
+// rate on a project, which is the current rate when set.
+for (const [why, file, original, replacement, options] of [
+  [
+    "every entry as billable",
+    "lib/read.ts",
+    "billable: row.billable === true,",
+    "billable: true,",
+    {},
+  ],
+  [
+    "a billable entry without a rate as priced",
+    "lib/diagnose.ts",
+    "(entry) => entry.billable && entry.hourlyRate === null,",
+    "(entry) => entry.billable && entry.hourlyRate === undefined,",
+    {},
+  ],
+  [
+    "the project's rate where the member has their own",
+    "lib/diagnose.ts",
+    "project.memberRates[snapshot.subject.id] ?? project.hourlyRate ?? undefined",
+    "project.hourlyRate ?? undefined",
+    {
+      memberRate: () => true,
+      // No rate changed, so reading the project's rate names a change that did not happen.
+      plant: () =>
+        new Set(PLANTABLE.filter((cause) => cause !== "rate-change")),
+    },
+  ],
+  [
+    "timeRoundingInReports as always true",
+    "lib/read.ts",
+    "? settings.timeRoundingInReports\n",
+    "? true\n",
+    { roundingInReports: () => false },
+  ],
+  [
+    "every rounding step as 15 minutes",
+    "lib/read.ts",
+    "const step = Number(minutes);",
+    "const step = 15;",
+    { roundMinutes: () => "10" },
+  ],
+  [
+    "the period's first day as a fixed date",
+    "lib/read.ts",
+    "start: startOfDayIn(question.from, timeZone),",
+    'start: startOfDayIn("2026-03-02", timeZone),',
+    { period: () => 1 },
+  ],
+  [
+    "the period's last day as a fixed date",
+    "lib/read.ts",
+    "end: startOfDayIn(nextDay(question.to), timeZone),",
+    'end: startOfDayIn(nextDay("2026-03-10"), timeZone),',
+    { period: () => 1 },
+  ],
+] as const)
+  test(`a doctor that reads ${why} breaks an invariant`, () =>
+    planted(file, original, replacement, [NAMED, RULE], options));

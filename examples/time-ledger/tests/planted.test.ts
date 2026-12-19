@@ -99,6 +99,22 @@ test("minutes rounded to the nearest minute break the minutes invariant", async 
   assert.equal(report.failures[0]?.invariant, "minutes round each entry up");
 });
 
+test("a ledger that ignores the admin's minimum breaks the match with Clockify", async () => {
+  const report = await planted(
+    "lib/ledger.ts",
+    "  if (entry.seconds < (await minimumSeconds(db, workspaceId)))",
+    "  if (entry.seconds < 0)",
+  );
+  assert.equal(report.ok, false);
+  assert.ok(
+    [
+      "after a reconcile the ledger matches Clockify",
+      "the page shows Clockify's finished entries and hours",
+    ].includes(report.failures[0]?.invariant ?? ""),
+    JSON.stringify(report.failures[0]),
+  );
+});
+
 test("a running entry recorded as zero seconds breaks the match with Clockify", async () => {
   const report = await planted(
     "lib/ledger.ts",

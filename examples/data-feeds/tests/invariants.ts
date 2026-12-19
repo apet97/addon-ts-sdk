@@ -19,10 +19,13 @@ import {
   METRICS,
   type DataQuery,
   type DimensionName,
+  type Filters,
   type MetricName,
 } from "../src/lib/measure.js";
 import {
+  CLIENTS,
   CREATE_DEFAULTS,
+  OTHER,
   OWNER,
   ZONES,
   entries,
@@ -61,7 +64,18 @@ function day(offset: number) {
     .slice(0, 10);
 }
 
-function scenario(r: Random) {
+/**
+ * The seed's feed filter beside an optional project filter: seeds 1, 4, 7… filter to one client, seeds 2, 5, 8… to
+ * one user, the rest to neither. Both clients and both users have entries in every run, so a feed that ignores either
+ * filter serves other totals than the direct report.
+ */
+function filterOf(seed: number, r: Random): Filters {
+  if (seed % 3 === 1) return { clients: [r.pick(CLIENTS)] };
+  if (seed % 3 === 2) return { users: [r.pick([OWNER, OTHER])] };
+  return {};
+}
+
+function scenario(r: Random, seed: number) {
   const days = 3 + r.int(8);
   const start = r.int(20);
   const [from, through] = [day(start), day(start + days - 1)];
@@ -78,9 +92,11 @@ function scenario(r: Random) {
     metrics,
     by: r.pick(GROUPINGS),
     period: { from, through, timeZone: r.pick(ZONES) },
-    where: projects.length ? { projects } : {},
+    where: { ...(projects.length ? { projects } : {}), ...filterOf(seed, r) },
   };
-  return { entries: made, query };
+  // The feed's default format, served when a pull names none.
+  const format = r.pick(["json", "csv"] as const);
+  return { entries: made, query, format };
 }
 
 function definition(query: DataQuery) {
@@ -92,6 +108,8 @@ function definition(query: DataQuery) {
     through: query.period.through,
     timeZone: query.period.timeZone,
     projects: (query.where?.projects ?? []).join(", "),
+    clients: (query.where?.clients ?? []).join(", "),
+    users: (query.where?.users ?? []).join(", "),
   };
 }
 
@@ -334,13 +352,13 @@ function envelope(
       metrics: served.metrics,
       by: served.by,
       period: served.period,
-      projects: served.where?.projects ?? [],
+      where: served.where ?? {},
     },
     {
       metrics: query.metrics,
       by: query.by,
       period: query.period,
-      projects: query.where?.projects ?? [],
+      where: query.where ?? {},
     },
     "the query the feed answers",
   );
@@ -370,7 +388,19 @@ function envelope(
   }
 }
 
-async function same(l: FeedTwin, url: string, query: DataQuery, feed?: string) {
+async function same(
+  l: FeedTwin,
+  url: string,
+  query: DataQuery,
+  feed: string | undefined,
+  format: "json" | "csv",
+) {
+  // A pull that names no format gets the feed's default format.
+  assert.match(
+    (await l.pull(url)).headers.get("content-type") ?? "",
+    format === "csv" ? /^text\/csv/ : /^application\/json/,
+    `the default format ${format}`,
+  );
   const raw = (await (await l.pull(url, "json")).json()) as Record<
     string,
     unknown
@@ -564,6 +594,7 @@ async function unknowns(l: FeedTwin, url: string, query: DataQuery, r: Random) {
 interface FeedRun {
   readonly twin: FeedTwin;
   readonly query: DataQuery;
+  readonly format: "json" | "csv";
   readonly r: Random;
   url: string;
   feed: string | undefined;
@@ -575,7 +606,7 @@ const scenarios = new Map<number, ReturnType<typeof scenario>>();
 /** The seed's entries and feed definition. The same seed gives the same scenario. */
 function scenarioOf(seed: number) {
   let made = scenarios.get(seed);
-  if (!made) scenarios.set(seed, (made = scenario(random(seed))));
+  if (!made) scenarios.set(seed, (made = scenario(random(seed), seed)));
   return made;
 }
 
@@ -613,9 +644,11 @@ async function act(world: InvariantWorld, path: string, body: unknown) {
 }
 
 async function create(world: InvariantWorld, query: DataQuery) {
+  const { format } = scenarioOf(world.seed);
   const reply = await act(world, "/actions/create", {
     ...CREATE_DEFAULTS,
     ...definition(query),
+    format,
   });
   return { url: String(reply.url), feed: String(reply.feed) };
 }
@@ -643,13 +676,14 @@ export const feedInvariants = defineInvariants({
   transport: (request, next, world) => twinOf(world).transport(request, next),
   async setup(world) {
     const twin = twinOf(world);
-    const { query } = scenarioOf(world.seed);
+    const { query, format } = scenarioOf(world.seed);
     // The checks draw from their own stream, so the steps' choices do not move them.
     const r = random(world.seed * 7919 + 1);
     const { url, feed } = await create(world, query);
     runs.set(world, {
       twin,
       query,
+      format,
       r,
       url,
       feed,
@@ -660,7 +694,9 @@ export const feedInvariants = defineInvariants({
   invariants: [
     {
       name: INVARIANTS.same,
-      check: whenServing((run) => same(run.twin, run.url, run.query, run.feed)),
+      check: whenServing((run) =>
+        same(run.twin, run.url, run.query, run.feed, run.format),
+      ),
     },
     {
       name: INVARIANTS.currencies,

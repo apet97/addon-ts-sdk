@@ -24,3 +24,19 @@ lists this week's flagged entries on an admin sidebar page. The request workflow
 | Page         | threshold, week                                                                                                   | the setting; Monday of this week, computed in the test                                                                   | `outputs.test.ts`                                                  | another threshold; week named by its Sunday                            |
 |              | each row: user, start (UTC), length                                                                               | the entry, formatted in the test                                                                                         | `outputs.test.ts`                                                  | length rounded up; start cut; user left out                            |
 |              | which rows, and their order                                                                                       | this week's entries, longest first                                                                                       | `outputs.test.ts`                                                  | next Monday included; shortest first                                   |
+
+## Input coverage
+
+Every input the app's `src` reads, the values the runs give it, and the planted change that ignores it and must
+fail.
+
+| Input                             | Values varied                                                        | Where                                   | Planted                                        |
+| --------------------------------- | -------------------------------------------------------------------- | --------------------------------------- | ---------------------------------------------- |
+| Entry `timeInterval.start`, `end` | 1 h to 26 h, at and one second over each threshold                   | tag invariant                           | length rounded to hours                        |
+| Running entry (`end` null)        | a timer without an end is never long                                 | `flags.test.ts`                         | —                                              |
+| Entry `tagIds`                    | none, other tags, the long-entry tag; a user's save that clears them | tag invariant, `outputs.test.ts`        | other tags dropped; tag left on a short entry  |
+| Entry `userId`, `id`              | every member of the twin                                             | admin-page invariant, `outputs.test.ts` | user left out                                  |
+| Webhook event                     | created, updated, deleted; repeated deliveries                       | tag and admin-page invariants           | —                                              |
+| Setting `thresholdHours`          | 8, 10, 12                                                            | tag invariant, `outputs.test.ts`        | another threshold on the page                  |
+| Existing `long-entry` tag         | absent (created once) or present                                     | at-most-one-tag invariant               | —                                              |
+| Page time (`now`)                 | this week's Monday to Sunday                                         | `outputs.test.ts`, `flags.test.ts`      | next Monday included; week named by its Sunday |

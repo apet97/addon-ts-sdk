@@ -9,9 +9,13 @@ import type {
   Destination,
   DestProject,
   EntryBody,
+  ListedEntry,
 } from "../src/lib/clockify.js";
 import type { JobRow } from "@apet97/clockify-addon-sdk/jobs";
-import { runImport, type EngineRuntime } from "../src/lib/engine.js";
+import type * as Engine from "../src/lib/engine.js";
+import type * as PlanModule from "../src/lib/plan.js";
+import { reconcile, runImport, type EngineRuntime } from "../src/lib/engine.js";
+import { plantBreaks } from "./plant.js";
 import { buildPlan, Grouper, preImportRates } from "../src/lib/plan.js";
 import type { SourceEntry } from "../src/lib/source.js";
 import type { Migration } from "../src/lib/store.js";
@@ -182,7 +186,7 @@ async function run(project: DestProject) {
   };
   const result = await runImport(runtime, model.destination, migration, plan);
   assert.equal(result.status, "imported");
-  return model;
+  return { ...model, runtime, plan, migration };
 }
 
 test("rate periods group by rate pair whatever the order, and a non-billable row joins its cost's period", () => {
@@ -232,6 +236,50 @@ test("a member without a rate before the import keeps the latest source rate", a
   assert.deepEqual(model.writes.at(-1), "5000/2000");
 });
 
+/** The preview's blockers for the rate rows on a project with these members. */
+function rateBlockers(
+  members: DestProject["members"],
+  buildPlanWith: typeof buildPlan = buildPlan,
+) {
+  return buildPlanWith({
+    entries: ENTRIES,
+    people: [{ id: "h1", name: "Harvest person" }],
+    projects: [{ id: "hp1", name: "Client work" }],
+    mapping: {
+      revision: 1,
+      people: { h1: USER },
+      projects: { hp1: PROJECT.id },
+    },
+    users: [
+      { id: USER, name: "Member", email: "m@example.com", status: "ACTIVE" },
+    ],
+    destProjects: [{ ...PROJECT, members }],
+    receipts: new Map(),
+    migrationId: "m1",
+  }).blockers.map((b) => b.code);
+}
+
+/** A member who left the project can't take rates either. */
+async function checkInactiveMember(buildPlanWith: typeof buildPlan) {
+  assert.deepEqual(
+    rateBlockers([{ ...PROJECT.members[0]!, active: false }], buildPlanWith),
+    ["RATE_MEMBER"],
+  );
+  assert.deepEqual(rateBlockers(PROJECT.members, buildPlanWith), []);
+}
+
+test("rates for a member whose project membership is inactive block the preview", () =>
+  checkInactiveMember(buildPlan));
+
+test("a preview that takes an inactive project member for an active one fails the membership check", () =>
+  plantBreaks<typeof PlanModule>(
+    "lib/plan.ts",
+    "m.userId === stream.userId && m.active)",
+    "m.userId === stream.userId)",
+    "lib/plan.ts",
+    (planted) => checkInactiveMember(planted.buildPlan),
+  ));
+
 test("rates on a project without the member block the preview", () => {
   const plan = buildPlan({
     entries: ENTRIES,
@@ -254,3 +302,95 @@ test("rates on a project without the member block the preview", () => {
     ["RATE_MEMBER"],
   );
 });
+
+/**
+ * The final check reads each written entry back from Clockify: person, times, billable flag and hourly rate. The twin
+ * only admits non-billable rows, so here the rate model's entries are read back, first as written, then with one
+ * field of the January entry changed in Clockify, against totals worked out by hand: 4 h, and 1 h each at 50, 60 and
+ * 50 per hour billable.
+ */
+async function checkFinal(reconcileWith: typeof reconcile) {
+  const done = await run(PROJECT);
+  const check = (change: (entry: ListedEntry) => ListedEntry = (e) => e) =>
+    reconcileWith(done.runtime, done.migration, done.plan, async (id) => {
+      const e = done.entries.find((item) => item.id === id)!;
+      const listed: ListedEntry = {
+        id,
+        userId: e.userId,
+        description: e.description,
+        projectId: e.projectId,
+        billable: e.billable,
+        hourlyRate: { amount: e.hourly },
+        timeInterval: { start: e.start, end: e.end },
+      };
+      return e.description === "jan" ? change(listed) : listed;
+    });
+  const asWritten = { seconds: 4 * 3_600, billableCents: 16_000 };
+  const same = await check();
+  assert.equal(same.status, "passed");
+  assert.deepEqual([same.expected, same.actual], [asWritten, asWritten]);
+  for (const [field, change, actual] of [
+    ["person", (e: ListedEntry) => ({ ...e, userId: "u2" }), asWritten],
+    [
+      "entry",
+      (e: ListedEntry) => ({
+        ...e,
+        timeInterval: { ...e.timeInterval, end: "2026-01-05T10:30:00Z" },
+      }),
+      { seconds: 4.5 * 3_600, billableCents: 18_500 },
+    ],
+    [
+      "billable",
+      (e: ListedEntry) => ({ ...e, billable: false }),
+      { ...asWritten, billableCents: 11_000 },
+    ],
+    [
+      "rate",
+      (e: ListedEntry) => ({ ...e, hourlyRate: { amount: 4_000 } }),
+      { ...asWritten, billableCents: 15_000 },
+    ],
+  ] as const) {
+    const found = await check(change);
+    assert.equal(found.status, "failed", field);
+    assert.deepEqual(
+      found.issues.map((issue) => issue.field),
+      [field],
+      field,
+    );
+    assert.deepEqual(found.actual, actual, field);
+  }
+}
+
+test("the final check compares the person, times, billable flag and hourly rate Clockify shows", () =>
+  checkFinal(reconcile));
+
+for (const [ignored, original, replacement] of [
+  [
+    "the person",
+    "    if (entry.userId && entry.userId !== row.userId)",
+    "    if (false)",
+  ],
+  [
+    "the times",
+    'const end = entry.timeInterval?.end ?? "";',
+    "const end = source.end;",
+  ],
+  [
+    "the billable flag",
+    "        entry.billable && start && end",
+    "        source.billable && start && end",
+  ],
+  [
+    "the hourly rate",
+    "    const hourly = hourlyOf(entry);",
+    "    const hourly = undefined as number | undefined;",
+  ],
+] as const)
+  test(`a final check that ignores ${ignored} Clockify shows fails the final-check test`, () =>
+    plantBreaks<typeof Engine>(
+      "lib/engine.ts",
+      original,
+      replacement,
+      "lib/engine.ts",
+      (planted) => checkFinal(planted.reconcile),
+    ));

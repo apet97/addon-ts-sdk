@@ -15,8 +15,10 @@ import {
   OUTSIDER,
   PAYROLL,
   WEEKS,
+  WORKER,
   actAs,
   configure,
+  entry,
   payrollTwin,
   stored,
   timeIn,
@@ -182,8 +184,12 @@ const exportedIsWhatWasApproved: AddonInvariant = {
       if (JSON.stringify(body.period) !== JSON.stringify(expectedPeriod))
         return `${at} has period ${JSON.stringify(body.period)}, but the week is ${JSON.stringify(expectedPeriod)}.`;
       // Once a send is attempted the stored lines never change, so they are the approved lines the batch must carry.
-      if (period.digest !== sent.digest)
+      // Only a batch the payroll system refused (and did not keep) may be followed by a re-prepared week; its lines
+      // were compared after the step that sent it, while they were still the week's.
+      if (period.digest !== sent.digest) {
+        if (!sent.committed) continue;
         return `${at} carries digest ${sent.digest}, but the week holds ${period.digest}.`;
+      }
       const expected = period.lines.map(({ userId, name, seconds }) => ({
         userId,
         name,
@@ -333,14 +339,21 @@ async function changeEntry(world: InvariantWorld, { deliver = true } = {}) {
   const lab = labOf(world);
   const candidates = lab
     .entries()
-    .filter((entry) =>
-      WEEKS.some((week) => entry.timeInterval.start.startsWith(week)),
+    .filter(
+      (entry) =>
+        WEEKS.some((week) => entry.timeInterval.start.startsWith(week)) &&
+        entry.timeInterval.end,
     );
   const target = pick(world, candidates);
   // 1.25 h leaves a week with a part hour, so a line rounded to whole hours differs from Clockify.
   const hours = pick(world, [-1, 1.25, 2]);
   const moved = world.random.chance(0.15);
-  world.note(`  ${moved ? "move" : "change"} ${target.id} by ${hours} h`);
+  // A 2 h change also flips billable, which must not change the paid seconds. It draws nothing from the run's random
+  // source, so the runs' other choices stay as they were.
+  const billable = hours === 2 ? !target.billable : target.billable;
+  world.note(
+    `  ${moved ? "move" : "change"} ${target.id} by ${hours} h, billable=${billable}`,
+  );
   const shift = moved
     ? 7 * 24 * HOUR * (target.timeInterval.start.startsWith(WEEKS[0]) ? 1 : -1)
     : 0;
@@ -348,6 +361,7 @@ async function changeEntry(world: InvariantWorld, { deliver = true } = {}) {
     target.id,
     (entry) => ({
       ...entry,
+      billable,
       timeInterval: {
         ...entry.timeInterval,
         start: new Date(
@@ -513,11 +527,20 @@ const steps: InvariantStep[] = [
   },
 ];
 
+/** A timer still running from a day of the second week: it counts 0 seconds until it stops. */
+function runningEntry() {
+  const made = entry(WORKER, WEEKS[1], 4, 1);
+  return {
+    ...made,
+    timeInterval: { start: made.timeInterval.start, end: null, duration: null },
+  } as unknown as typeof made;
+}
+
 /** The payroll suite, exporting to `sink`. Each run starts with an empty payroll system. */
 export function payrollInvariants(sink: Sink) {
   process.env[LOCAL_ORIGIN_VARIABLE] = sink.origin;
   return defineInvariants({
-    emulator: () => payrollTwin(),
+    emulator: () => payrollTwin([runningEntry()]),
     env: {
       codec: tokenCodec(
         Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString(

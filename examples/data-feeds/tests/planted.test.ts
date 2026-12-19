@@ -109,6 +109,21 @@ test("rows that serve only their first currency break the currency invariant", a
   broke(report, INVARIANTS.currencies);
 });
 
+for (const [ignored, kept] of [
+  ["client and user filters", '["projects"]'],
+  ["client filter", '["projects", "users"]'],
+  ["user filter", '["projects", "clients"]'],
+  ["project filter", '["clients", "users"]'],
+] as const)
+  test(`a feed that ignores its ${ignored} breaks the match with a direct report`, async () => {
+    const report = await planted(
+      "lib/measure.ts",
+      'const ID_FILTERS = ["projects", "clients", "users"] as const;',
+      `const ID_FILTERS = ${kept} as const;`,
+    );
+    broke(report, INVARIANTS.same);
+  });
+
 for (const [why, file, original, replacement, ...invariants] of [
   [
     "an old layout version",
@@ -158,6 +173,13 @@ for (const [why, file, original, replacement, ...invariants] of [
     "lib/serialize.ts",
     "map((name) => [name, METRICS[name]])",
     "map((name) => [name, { ...METRICS[name], label: name }])",
+    INVARIANTS.same,
+  ],
+  [
+    "one format whatever its default",
+    "handlers/links.feed.ts",
+    "?? feed.format;",
+    '?? "json";',
     INVARIANTS.same,
   ],
 ] as const)

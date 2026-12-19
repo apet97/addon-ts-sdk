@@ -71,12 +71,13 @@ function user(id: string) {
 }
 
 let entrySequence = 0;
-/** A finished entry on a day of a week, from 09:00 UTC. */
+/** A finished entry on a day of a week, from 09:00 UTC. Payroll pays billable and non-billable time alike. */
 export function entry(
   userId: string,
   week: string,
   day: number,
   hours: number,
+  billable = true,
 ) {
   const start = Date.parse(`${week}T09:00:00Z`) + day * DAY;
   entrySequence++;
@@ -85,7 +86,7 @@ export function entry(
     description: `Work ${entrySequence}`,
     userId,
     projectId: PROJECT,
-    billable: true,
+    billable,
     timeInterval: {
       start: new Date(start).toISOString(),
       end: new Date(start + hours * HOUR).toISOString(),
@@ -238,7 +239,8 @@ export function payrollTwin(extra: readonly ReturnType<typeof entry>[] = []) {
         ...WEEKS.flatMap((week) => [
           ...WORKERS.flatMap((id) => [
             entry(id, week, 0, 8),
-            entry(id, week, 2, 8),
+            // Non-billable time is paid too, so a line that counts only billable time shows.
+            entry(id, week, 2, 8, false),
           ]),
           // Sunday's time belongs to the week, so a week cut short or run on to the next Monday shows.
           entry(WORKER2, week, 6, 3),

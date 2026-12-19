@@ -16,6 +16,8 @@ import {
   payrollSink,
   WEEKS,
 } from "./lab.js";
+import type * as Settings from "../src/lib/settings.js";
+import { fromForm } from "../src/lib/settings.js";
 import { checkPage } from "./page.js";
 
 const root = join(import.meta.dirname, "..");
@@ -48,6 +50,62 @@ async function plant<T>(
     await rm(copy, { recursive: true, force: true });
   }
 }
+
+/** Run `use` on one module of a copy of src with one planted change. */
+async function plantModule<M>(
+  file: string,
+  original: string,
+  replacement: string,
+  use: (module: M) => Promise<void>,
+) {
+  const copy = join(root, `.planted-${crypto.randomUUID()}`);
+  try {
+    await cp(join(root, "src"), join(copy, "src"), { recursive: true });
+    const path = join(copy, "src", file);
+    const source = await readFile(path, "utf8");
+    assert.equal(source.split(original).length, 2, `${file}: ${original}`);
+    await writeFile(path, source.replace(original, replacement));
+    await use((await import(pathToFileURL(path).href)) as M);
+  } finally {
+    await rm(copy, { recursive: true, force: true });
+  }
+}
+
+/** The settings form keeps the ticked people and refuses an export address that is not https on a public host. */
+async function checkSettingsForm(read: typeof fromForm) {
+  for (const address of [
+    "http://payroll.example.com/batches",
+    "https://10.0.0.1/batches",
+  ])
+    assert.ok("error" in read({ destination: address }), address);
+  assert.deepEqual(
+    read({
+      destination: " https://payroll.example.com/batches ",
+      "manager-m": true,
+      "payroll-p": true,
+      "payroll-q": false,
+    }),
+    {
+      managers: ["m"],
+      payroll: ["p"],
+      destination: "https://payroll.example.com/batches",
+    },
+  );
+}
+
+test("the settings form refuses an export address that is not https on a public host", () =>
+  checkSettingsForm(fromForm));
+
+test("a settings form that accepts any export address fails the settings check", () =>
+  assert.rejects(
+    plantModule<typeof Settings>(
+      "lib/settings.ts",
+      "  if (problem) return { error: problem };",
+      "  if (problem && false) return { error: problem };",
+      (planted) => checkSettingsForm(planted.fromForm),
+    ),
+    assert.AssertionError,
+  ));
 
 /** Check the invariants against a copy of src with one planted change. */
 function planted(
@@ -160,6 +218,30 @@ test("a pay week that drops Sunday breaks an invariant whose week the add-on doe
       "lib/periods.ts",
       "export const PERIOD_MS = 7 * DAY_MS;",
       "export const PERIOD_MS = 6 * DAY_MS;",
+    ),
+    EXPORT,
+    "an approved value never changes silently",
+  );
+});
+
+test("a line that pays only billable time breaks an invariant whose seconds count every entry", async () => {
+  broke(
+    await planted(
+      "lib/time.ts",
+      "      if (end) seconds +=",
+      "      if (end && entry.billable) seconds +=",
+    ),
+    EXPORT,
+    "an approved value never changes silently",
+  );
+});
+
+test("a line that counts a running timer up to now breaks an invariant whose seconds skip it", async () => {
+  broke(
+    await planted(
+      "lib/time.ts",
+      "      if (end) seconds += Math.round((Date.parse(end) - began) / 1000);",
+      "      seconds += Math.round(((end ? Date.parse(end) : Date.now()) - began) / 1000);",
     ),
     EXPORT,
     "an approved value never changes silently",

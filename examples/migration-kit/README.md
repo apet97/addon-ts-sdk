@@ -14,6 +14,11 @@ receipts that survive restarts, historical rates and a final reconciliation. `cr
   import, with eight planted changes.
 - [`tests/rates.test.ts`](tests/rates.test.ts), [`tests/adapters.test.ts`](tests/adapters.test.ts) and
   [`tests/flow.test.ts`](tests/flow.test.ts): historical rates, the Harvest and CSV adapters, and the import flow.
+  `rates.test.ts` also runs the final check on billable entries read back with a changed person, time, billable flag
+  or rate, with five planted changes.
+- [`tests/inputs.test.ts`](tests/inputs.test.ts): source and Clockify inputs the twin runs hold fixed (CSV cost
+  rates, a person without an email, Harvest clients and project codes, the suggested mapping), with six planted
+  changes.
 
 ## Output coverage
 
@@ -33,3 +38,34 @@ receipts that survive restarts, historical rates and a final reconciliation. `cr
 |                      | `expected`, `actual` seconds and billable cents                                                                   | the source data, summed in the test                                                                                                                                  | totals invariant, `outputs.test.ts`  | a minute more per row; fraction counted twice            |
 | Page                 | stage text, lock, mapping, preview counts, blockers, final check sentence                                         | the answers above                                                                                                                                                    | `outputs.test.ts`                    | changed count; found seconds; unlocked mapping           |
 | Close answer         | `status`, `migrationId`, `reason`                                                                                 | the read's migration and a checked import                                                                                                                            | `outputs.test.ts`                    | closed as partial                                        |
+
+## Input coverage
+
+Every input the app's `src` reads, the values the tests give it, and the planted change that ignores it and must
+fail. The twin admits only the owner's own time without a project and another member's non-billable time, so
+billable rows, rates and the final check's read-back are varied against small models in unit tests.
+
+| Input                                                                        | Values varied                                                                                  | Where                                | Planted                         |
+| ---------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- | ------------------------------------ | ------------------------------- |
+| CSV `start`, `end`                                                           | with an offset, or wall clock in UTC, Europe/Belgrade or America/New_York, across a DST change | source invariant, `adapters.test.ts` | entry ends early; zone ignored  |
+| CSV `duration`                                                               | `1:30`, `1`, `0` (skipped)                                                                     | `adapters.test.ts`                   | —                               |
+| CSV `person`, `email`                                                        | with an email (matched by it), without one (known by name)                                     | invariants, `inputs.test.ts`         | people keyed by email only      |
+| CSV `project`                                                                | empty, the public project, a new project                                                       | source invariant                     | private project                 |
+| CSV `notes`                                                                  | short and long notes                                                                           | imported invariant                   | —                               |
+| CSV `id`                                                                     | given, or derived from the row                                                                 | invariants, `adapters.test.ts`       | uncertain send as absent        |
+| CSV `billable`, `billable_rate`                                              | yes with a rate, yes without one (demoted), no                                                 | `adapters.test.ts`, `rates.test.ts`  | —                               |
+| CSV `cost_rate`                                                              | 40.50, empty                                                                                   | `inputs.test.ts`                     | cost rate column ignored        |
+| Request `timeZone`                                                           | UTC, Europe/Belgrade, America/New_York                                                         | source invariant                     | zone ignored                    |
+| Harvest `rounded_hours`, `hours`                                             | 0.75 of 0.76; 1 of 1.01                                                                        | source invariant, `adapters.test.ts` | —                               |
+| Harvest `spent_date`, `started_time`                                         | days from 09:00 in the zone; `1:30pm`, `09:00`                                                 | source invariant, `adapters.test.ts` | Harvest day in UTC              |
+| Harvest `is_running`, negative hours, today, `billable` null, no project     | each skipped with its reason                                                                   | `adapters.test.ts`                   | —                               |
+| Harvest `billable`, `billable_rate`, `cost_rate`                             | false; true with 120.50 and 40; true without a rate                                            | `adapters.test.ts`                   | —                               |
+| Harvest project `client`, `code`                                             | with and without a client; a shared name with and without a code                               | `inputs.test.ts`                     | client left out; code ignored   |
+| Harvest user `first_name`, `last_name`, `email`                              | two users with emails, one without                                                             | invariants, `inputs.test.ts`         | —                               |
+| Harvest token and account                                                    | accepted, refused (401)                                                                        | invariants, `adapters.test.ts`       | —                               |
+| Clockify users `email`, `name`                                               | matched by email though the names differ; by name without an email                             | `inputs.test.ts`, `outputs.test.ts`  | people matched by name only     |
+| Clockify projects `name`, `archived`                                         | an active and an archived project of the source's name                                         | `inputs.test.ts`                     | archived project mapped         |
+| Clockify project members `hourlyRate`, `costRate`, `membershipStatus`        | a rate or none before the import; active, inactive, absent                                     | `rates.test.ts`                      | inactive member taken as active |
+| Clockify entry read back: `userId`, `timeInterval`, `billable`, `hourlyRate` | as written; another person; 30 min longer; non-billable; 40.00 instead of 50.00                | `rates.test.ts`                      | each one ignored (four plants)  |
+| Clockify entry read back: `description`, `projectId`                         | as written; an entry deleted in Clockify                                                       | `flow.test.ts`, invariants           | —                               |
+| Mapping form, preview `digest`                                               | suggested and changed mappings; a stale digest refused                                         | `flow.test.ts`, `outputs.test.ts`    | unlocked mapping                |

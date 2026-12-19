@@ -180,6 +180,13 @@ async function checkPageAndActions(target: CompiledAddon) {
       "Europe/Belgrade",
       l.clock.userId,
     ]);
+    // The create form suggests the viewer's own time zone.
+    const tokyo = await (
+      await l.clock.sendComponent("/components/feeds", {
+        timezone: "Asia/Tokyo",
+      })
+    ).text();
+    assert.match(tokyo, /value="Asia\/Tokyo"/, "the suggested time zone");
     const rotated = await l.action("/actions/rotate", { feed });
     const next = String(rotated.url);
     assert.deepEqual(rotated, {
@@ -243,6 +250,12 @@ for (const [why, file, original, replacement] of [
     "handlers/components.feeds.ts",
     'feed.by.join(", ")',
     'feed.by.slice(0, 1).join(", ")',
+  ],
+  [
+    "suggests UTC to every viewer",
+    "handlers/components.feeds.ts",
+    "? ctx.claims.timezone",
+    '? "UTC"',
   ],
   [
     "answers a create with another URL",

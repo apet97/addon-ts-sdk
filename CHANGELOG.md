@@ -77,6 +77,17 @@ Next release: 2.0.0, because `AddonErrorSource` gains values (see Breaking).
   the 09:00 day start) with the zone's offset at midnight, so a time after a daylight-saving change on the same day
   was an hour off (New York, 1 Nov 2026 20:00 became 00:00 UTC, not 01:00). It now uses the offset in force at
   that minute.
+- Each reference app's README has an "Input coverage" table: every input its `src` reads, the values the tests give
+  it and the planted change that ignores it. Inputs that no test varied are now varied, each with a planted test:
+  data-feeds filters by one client or one user on alternate seeds, pulls without `format=` for a json or csv default,
+  and suggests the viewer's zone; approval-payroll seeds non-billable entries, flips billable on a change, seeds a
+  running timer and refuses non-public export addresses; migration-kit tests CSV cost rates, people without an email,
+  Harvest clients and project codes, the suggested mapping (email before name, never an archived project), an
+  inactive project member, and the final check's read-back of person, times, billable flag and rate; workspace-doctor
+  plants non-billable time and billable time without a rate, a member rate on the project, both
+  `timeRoundingInReports` values, a 10-minute rounding step and a second period; time-ledger plants an ignored
+  minimum. approval-payroll's export invariant no longer compares a batch the payroll system refused (and did not
+  keep) with lines prepared again afterwards.
 - The reference apps' runs now vary the inputs their READMEs promise to honour, each with a planted test that must
   fail: data-feeds seeds entries either side of local midnight at both ends of the range in each zone (plant: report
   read in UTC); approval-payroll re-approves a changed week by the other manager (plant: the first approver in the
