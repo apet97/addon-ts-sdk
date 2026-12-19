@@ -1,0 +1,61 @@
+import { baseManifest, seconds, start } from "./lib.js";
+
+/** The UTC instant of local midnight on a calendar day in a time zone. */
+function midnight(day: string, timeZone: string) {
+  const guess = Date.parse(`${day}T00:00:00Z`);
+  const parts = new Intl.DateTimeFormat("en-US", {
+    timeZone,
+    hourCycle: "h23",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+  }).formatToParts(new Date(guess));
+  const get = (type: string) =>
+    Number(parts.find((part) => part.type === type)?.value);
+  const local = Date.UTC(
+    get("year"),
+    get("month") - 1,
+    get("day"),
+    get("hour"),
+    get("minute"),
+    get("second"),
+  );
+  return guess - (local - guess);
+}
+
+start({
+  manifest: (base) =>
+    baseManifest(base, "bench-my-day-local", [
+      "WORKSPACE_READ",
+      "USER_READ",
+      "TIME_ENTRY_READ",
+    ]),
+  views: {
+    async "GET /api/my-day"({ api, claims, query }) {
+      const date = query.get("date");
+      if (!date || !/^\d{4}-\d{2}-\d{2}$/.test(date))
+        return { status: 400, json: { message: "Send date as YYYY-MM-DD." } };
+      const timeZone = String(claims.timezone ?? "UTC");
+      const next = new Date(Date.parse(`${date}T00:00:00Z`) + 86_400_000)
+        .toISOString()
+        .slice(0, 10);
+      const from = midnight(date, timeZone);
+      const until = midnight(next, timeZone);
+      // The twin answers 501 to a ranged list for a user outside UTC; userEntries falls back.
+      const range = `start=${new Date(from).toISOString()}&end=${new Date(until).toISOString()}`;
+      let total = 0;
+      let count = 0;
+      for (const row of await api.userEntries(String(claims.user), range)) {
+        const begin = Date.parse(row.timeInterval.start);
+        if (row.timeInterval.end && begin >= from && begin < until) {
+          total += seconds(row);
+          count++;
+        }
+      }
+      return { json: { date, seconds: total, entries: count } };
+    },
+  },
+});

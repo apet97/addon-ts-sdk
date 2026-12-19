@@ -1,0 +1,25 @@
+{
+  "specVersion": 2,
+  "key": "overlap-finder",
+  "name": "Overlap finder",
+  "description": "Finds pairs of one person's time entries that cover the same time.",
+  "schemaVersion": "1.3",
+  "runtime": "node",
+  "store": "sqlite",
+  "components": {
+    "overlaps": {
+      "type": "sidebar",
+      "label": "Overlaps",
+      "accessLevel": "EVERYONE",
+      "path": "/overlaps",
+      "views": {
+        "overlaps": {
+          "path": "/api/overlaps",
+          "accessLevel": "EVERYONE",
+          "uses": ["users.list", "timeEntries.listForUser"]
+        }
+      }
+    }
+  },
+  "$schema": "./node_modules/create-clockify-addon/addon.spec.schema.json"
+}
