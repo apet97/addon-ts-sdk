@@ -245,19 +245,20 @@ test("reads a time without an offset in the time zone of the user", async () => 
   );
 });
 
-test("shows the wait that Clockify asks for after a 429, and stores nothing", async () => {
+test("shows the wait that Clockify asks for when 429s outlast the page retries, and stores nothing", async () => {
   await using run = await lab({ store: "sqlite" });
   run.clock.inject({
     kind: "clockify-429",
-    retryAfter: 7,
+    retryAfter: 1,
     operation: "users.list",
-    remaining: 1,
+    // A page read is sent again at most twice after a 429, so the third 429 reaches the person.
+    remaining: 3,
   });
   assert.deepEqual(await run.preview(csv(validRows(1))), {
     code: 200,
     body: {
       status: "failed",
-      message: "Clockify received too many requests. Try again in 7 s.",
+      message: "Clockify received too many requests. Try again in 1 s.",
     },
   });
   assert.deepEqual(

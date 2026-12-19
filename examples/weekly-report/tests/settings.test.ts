@@ -69,13 +69,14 @@ for (const store of stores) {
     assert.match(await run.page(), /Open the settings of the add-on/);
   });
 
-  test(`${store}: shows the wait that Clockify asks for after a 429, and saves nothing`, async () => {
+  test(`${store}: shows the wait that Clockify asks for when 429s outlast the page retries, and saves nothing`, async () => {
     await using run = await lab({ store });
     run.clock.inject({
       kind: "clockify-429",
-      retryAfter: 7,
+      retryAfter: 1,
       operation: "projects.list",
-      remaining: 1,
+      // A page read is sent again at most twice after a 429, so the third 429 reaches the person.
+      remaining: 3,
     });
     assert.deepEqual(
       await run.save({ ...TOKYO, destination: "", projects: "Joined Project" }),
@@ -83,7 +84,7 @@ for (const store of stores) {
         code: 400,
         body: {
           errors: {
-            projects: "Clockify received too many requests. Try again in 7 s.",
+            projects: "Clockify received too many requests. Try again in 1 s.",
           },
         },
       },
