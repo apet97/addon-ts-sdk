@@ -283,8 +283,9 @@ export function handlersFor<const M extends ManagedSettings | undefined = undefi
     const Q extends InputDeclaration = InputDeclaration,
   >(
     spec: Action<U, NoInfer<S>, Body, Reply, Wire, P, Q>,
-  ): Action<NoInfer<U>, S, Body, Reply, Wire, P, Q> {
-    return spec;
+  ): Action<NoInfer<U>, S, Body, Reply, Wire> {
+    // The runtime checks the path and query that typed the handler, so the route joins any collection.
+    return spec as unknown as Action<NoInfer<U>, S, Body, Reply, Wire>;
   }
 
   function view<
@@ -294,8 +295,8 @@ export function handlersFor<const M extends ManagedSettings | undefined = undefi
     Reply extends Result = Result,
     const P extends string = string,
     const Q extends InputDeclaration = InputDeclaration,
-  >(spec: View<U, NoInfer<S>, Body, Reply, P, Q>): View<NoInfer<U>, S, Body, Reply, P, Q> {
-    return spec;
+  >(spec: View<U, NoInfer<S>, Body, Reply, P, Q>): View<NoInfer<U>, S, Body, Reply> {
+    return spec as unknown as View<NoInfer<U>, S, Body, Reply>;
   }
 
   function webhook<const E extends WebhookEventName, const U extends Uses = never, S = Defaults>(

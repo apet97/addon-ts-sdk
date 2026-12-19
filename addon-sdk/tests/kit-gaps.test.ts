@@ -23,6 +23,12 @@ import {
 import { compilePathPattern } from "../src/shared/path";
 import { Addon } from "../src/shared/addon";
 
+async function collect<T>(items: AsyncIterable<T>): Promise<T[]> {
+  const all: T[] = [];
+  for await (const item of items) all.push(item);
+  return all;
+}
+
 const base = { key: "kit-gaps", name: "Kit gaps", baseUrl: "https://gaps.example" };
 const parentOrigin = "https://app.clockify.me";
 const page = () => "<p>home</p>";
@@ -216,7 +222,7 @@ describe("declared inputs", () => {
   const sweep = action({
     path: "/api/sweep",
     body: { from: "date", to: "date", userIds: "string[]", dryRun: "boolean?" },
-    handler: (ctx) => ctx.body,
+    handler: (ctx) => ctx.body as object,
   });
   const addon = defineAddon({
     ...base,
@@ -372,10 +378,10 @@ describe("report helpers", () => {
       },
     };
     const window = dayWindow("2026-12-16");
-    const found = await Array.fromAsync(timeEntriesIn(clockify as never, window));
+    const found = await collect(timeEntriesIn(clockify as never, window));
     expect(found.map((entry) => (entry as { id: string }).id)).toStrictEqual(["e1", "e3"]);
     expect(found.map(entryHours)).toStrictEqual([2, 1.5]);
-    const mine = await Array.fromAsync(
+    const mine = await collect(
       timeEntriesIn(clockify as never, window, { userId: "u1", running: true }),
     );
     expect(mine.map((entry) => (entry as { id: string }).id)).toStrictEqual(["e1", "running"]);
