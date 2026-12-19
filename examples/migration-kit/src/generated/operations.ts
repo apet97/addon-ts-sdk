@@ -33,7 +33,7 @@ export const operations = {
     "projects.list",
     "projects.updateUserHourlyRate",
     "projects.updateUserCostRate",
+    "timeEntries.get",
   ],
-  "jobs.reconcile": ["users.list", "projects.list", "timeEntries.get"],
   "jobs.resume": [],
 } as const;

@@ -1,6 +1,7 @@
 import type { ActionHandler } from "../generated/handlers.js";
 import { failureOf, readProjects, readUsers } from "../lib/clockify.js";
 import { currentPlan } from "../lib/engine.js";
+import { importSubject } from "../lib/rows.js";
 import { planDigest, preImportRates } from "../lib/plan.js";
 import {
   MigrationChanged,
@@ -46,7 +47,7 @@ const handler: ActionHandler<"components.migrate.actions.start"> = async (
       migration.preview.digest
     )
       return stale;
-    const plan = await currentPlan(ctx.storage, migration, users, projects);
+    const plan = await currentPlan(ctx, migration, users, projects);
     if (plan.blockers.length)
       return {
         status: "refused",
@@ -70,9 +71,10 @@ const handler: ActionHandler<"components.migrate.actions.start"> = async (
     if (!failure) throw error;
     return { status: "failed", ...failure };
   }
-  const started = await ctx.jobs.start("import", { subjectId: migration.id });
+  const subjectId = importSubject(migration);
+  const started = await ctx.jobs.start("import", { subjectId });
   return started.status === "started"
-    ? { status: "started", subjectId: migration.id }
+    ? { status: "started", subjectId }
     : {
         status: "refused",
         code: "IMPORT_RUNNING",

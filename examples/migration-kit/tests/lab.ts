@@ -22,7 +22,8 @@ import {
 import { addon as builtAddon } from "../src/generated/addon.js";
 import { tokenCodec } from "../src/generated/codec.js";
 import { HARVEST_API } from "../src/lib/adapters/harvest.js";
-import type { Migration, Receipt } from "../src/lib/store.js";
+import type { Receipt } from "../src/lib/rows.js";
+import type { Migration } from "../src/lib/store.js";
 import expected from "../manifest.json" with { type: "json" };
 
 const PARENT_ORIGIN = "https://app.clockify.me";
@@ -78,7 +79,8 @@ export interface Lab extends AsyncDisposable {
   boot(transport?: Transport): Promise<RunningAddon>;
   post(path: string, body?: object): Promise<Reply>;
   migration(): Promise<Migration | undefined>;
-  receipts(): Promise<Map<string, Receipt>>;
+  /** The SDK row outcome of each source entry, by row key. */
+  receipts(): Promise<Map<string, Pick<Receipt, "state"> & { marker: string }>>;
   /** Wait until a job of the migration has ended and released its lease. */
   settled(subjectId: string): Promise<Migration>;
   /** Read, preview and start, and wait for the import to end. */
@@ -284,13 +286,16 @@ export async function lab(options: LabOptions = {}): Promise<Lab> {
     async receipts() {
       const rows = await db.run(
         sql(
-          "SELECT item_key, value_json FROM clockify_addon_data WHERE collection = 'receipt'",
+          "SELECT row_key, status, marker FROM clockify_job_rows WHERE row_key LIKE 'entry:%'",
         ),
       );
       return new Map(
         rows.map((row) => [
-          String(row.item_key),
-          JSON.parse(String(row.value_json)) as Receipt,
+          String(row.row_key),
+          {
+            state: String(row.status) as Receipt["state"],
+            marker: String(row.marker),
+          },
         ]),
       );
     },
@@ -332,6 +337,24 @@ export function assertEachOnce(clock: AddonEmulator, names: readonly string[]) {
 }
 
 const DAY = Date.parse("2026-11-02T00:00:00Z");
+const MINUTE = 60_000;
+
+/**
+ * What one source row must become in Clockify, stated by the test data itself and not derived from any adapter or the
+ * engine: the person, the instants, the project by name, the billable flag and, for a billable row, the hourly rate.
+ */
+export interface SourceFact {
+  readonly name: string;
+  readonly userId: string;
+  readonly start: number;
+  readonly end: number;
+  readonly project: string | null;
+  readonly billable: boolean;
+  readonly hourlyCents: number | null;
+}
+
+const instant = (ms: number) =>
+  new Date(ms).toISOString().replace(".000Z", "Z");
 
 /**
  * Rows of the CSV adapter in the two shapes the twin admits for an owner: the owner's own time without a project, and
@@ -342,25 +365,32 @@ export function csvRows(
   prefix = "Row",
   /** Source IDs start with this. Receipts carry across migrations by source ID, so another import needs another. */
   idPrefix = "c",
-): { csv: string; names: string[] } {
+): { csv: string; names: string[]; facts: SourceFact[] } {
   const names: string[] = [];
+  const facts: SourceFact[] = [];
   const lines = ["id,person,email,project,notes,start,end,billable"];
   for (let index = 0; index < count; index++) {
-    const start = new Date(DAY + index * 3_600_000)
-      .toISOString()
-      .replace(".000Z", "Z");
-    const end = new Date(DAY + index * 3_600_000 + 45 * 60_000)
-      .toISOString()
-      .replace(".000Z", "Z");
+    const start = DAY + index * 3_600_000;
+    const end = start + (20 + 8 * (index % 5)) * MINUTE;
     const name = `${prefix} ${index + 1}`;
+    const own = index % 2 === 0;
     names.push(name);
+    facts.push({
+      name,
+      userId: own ? OWNER.id : MEMBER.id,
+      start,
+      end,
+      project: own ? null : PUBLIC_PROJECT.name,
+      billable: false,
+      hourlyCents: null,
+    });
     lines.push(
-      index % 2 === 0
-        ? `${idPrefix}${index + 1},Mock User,${OWNER.email},,${name},${start},${end},no`
-        : `${idPrefix}${index + 1},Other User,${MEMBER.email},${PUBLIC_PROJECT.name},${name},${start},${end},no`,
+      own
+        ? `${idPrefix}${index + 1},Mock User,${OWNER.email},,${name},${instant(start)},${instant(end)},no`
+        : `${idPrefix}${index + 1},Other User,${MEMBER.email},${PUBLIC_PROJECT.name},${name},${instant(start)},${instant(end)},no`,
     );
   }
-  return { csv: lines.join("\n") + "\n", names };
+  return { csv: lines.join("\n") + "\n", names, facts };
 }
 
 /** A fake Harvest account: the other member's time on a project the import creates and on the public project, plus rows the Harvest rules skip. */
@@ -369,13 +399,29 @@ export function harvestAccount(
   prefix = "Harvest",
   /** The first time entry ID. Receipts carry across migrations by source ID, so another import needs another. */
   firstId = 1000,
-): FakeHarvest & { names: string[] } {
+): FakeHarvest & { names: string[]; facts: SourceFact[] } {
   const names: string[] = [];
+  const facts: SourceFact[] = [];
   const entries: object[] = [];
   for (let index = 0; index < count; index++) {
     const name = `${prefix} ${index + 1}`;
     names.push(name);
     const internal = index % 2 === 0;
+    // The Harvest migrator's rule: rows without a start time run back to back from 09:00 in the chosen zone (UTC).
+    const start =
+      DAY +
+      Math.floor(index / 4) * 86_400_000 +
+      9 * 60 * MINUTE +
+      (index % 4) * 45 * MINUTE;
+    facts.push({
+      name,
+      userId: MEMBER.id,
+      start,
+      end: start + 45 * MINUTE,
+      project: internal ? "Internal" : PUBLIC_PROJECT.name,
+      billable: false,
+      hourlyCents: null,
+    });
     entries.push({
       id: firstId + index,
       spent_date: new Date(DAY + Math.floor(index / 4) * 86_400_000)
@@ -416,6 +462,7 @@ export function harvestAccount(
   );
   return {
     names,
+    facts,
     requests: [],
     users: [
       { id: 1, first_name: "Mock", last_name: "User", email: OWNER.email },

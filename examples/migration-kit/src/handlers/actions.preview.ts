@@ -29,7 +29,7 @@ const handler: ActionHandler<"actions.preview"> = async (ctx) => {
       readUsers(ctx.clockify),
       readProjects(ctx.clockify),
     ]);
-    const plan = await currentPlan(ctx.storage, migration, users, projects);
+    const plan = await currentPlan(ctx, migration, users, projects);
     const preview = {
       digest: planDigest(
         migration.snapshotHash,
