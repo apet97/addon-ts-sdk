@@ -68,6 +68,13 @@ Next release: 2.0.0, because `AddonErrorSource` gains values (see Breaking).
   pagination, money with currency, add-on scopes) with values read from the client's behaviour
   model. `npm run verify:docs` and the new `npm run docs:agents:check` fail when it is stale.
   `docs/quick-start.md` is the one-page path from a request to an installed add-on.
+- Agent benchmark (`benchmark/`): 25 synthetic add-on requests with hidden acceptance tests that
+  run the add-on against the testkit twin and check only its effects and answers. `npm run
+  bench:agents` runs an agent per task in a `platform` condition (SDKs, creator and skill) and a
+  `raw` condition (OpenAPI, Marketplace docs and a bare Node template) in isolated scratch folders,
+  grades them and writes a results table with both baselines, cost, time and defects by category.
+  The default run is a 5-task sample with Sonnet 5.5; `--tasks all` runs every task. `npm run
+  bench:agents:dry-run` validates every task and grades the reference solutions without agents.
 - `npm run harness:serve` starts the private loopback service. The development
   manifest covers all 1.6 scopes, locations, four lifecycle hooks and 20 events.
   Signed requests use a local build selector and encrypted installation storage.

@@ -1,0 +1,5 @@
+{
+  "id": "t09-tag-normalizer",
+  "title": "Tidy tag names",
+  "categories": ["webhook", "write"]
+}

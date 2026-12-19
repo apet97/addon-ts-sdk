@@ -1,0 +1,8 @@
+{
+  "name": "bench-addon",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "npm --prefix addon run start --silent"
+  }
+}

@@ -1,0 +1,5 @@
+{
+  "id": "t08-ticket-keys",
+  "title": "Uppercase ticket keys",
+  "categories": ["webhook", "write", "auth"]
+}

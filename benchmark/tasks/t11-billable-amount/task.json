@@ -1,0 +1,5 @@
+{
+  "id": "t11-billable-amount",
+  "title": "Billable amount in the workspace currency",
+  "categories": ["money", "read"]
+}
