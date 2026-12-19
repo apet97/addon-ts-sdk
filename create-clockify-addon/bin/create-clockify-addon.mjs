@@ -120,6 +120,7 @@ try {
   } else if (values.host) {
     const allowed = [
       "host",
+      "offline",
       "screenshots",
       "role",
       "plan",

@@ -45,6 +45,10 @@ Next release: 2.0.0, because `AddonErrorSource` gains values (see Breaking).
 
 ### Added
 
+- `examples/approval-payroll`: weekly approval by a manager, confirmation by a different payroll
+  officer, change detection after approval, and an export sent once per week through the job row
+  ledger with read-back. It declares its invariants as seeded property tests against the twin and
+  shows three planted bugs that each break one.
 - Production kit in `/define`: `ctx.storage`, JSON storage confined to the verified installation
   (`get`, `put` with `expectedRevision`, `delete`, `list` with prefix and cursor) in memory, SQLite,
   PostgreSQL and D1, in handlers, webhooks, lifecycle hooks, links and jobs.
@@ -148,6 +152,7 @@ Next release: 2.0.0, because `AddonErrorSource` gains values (see Breaking).
 
 ### Fixed
 
+- `create-clockify-addon --host --offline` no longer refuses `--offline` as an unknown option.
 - `--regenerate` does not add back a generated dependency or script that you removed.
   `clockifyAddon.generated` in `package.json` records the keys that the last generation wrote.
 - The first generation from a spec with `icon` copies the icon from beside the spec.

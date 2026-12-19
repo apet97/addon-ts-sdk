@@ -1,0 +1,314 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { batchId } from "../src/lib/destination.js";
+import {
+  lab,
+  MANAGER,
+  MANAGER2,
+  OUTSIDER,
+  PAYROLL,
+  WEEKS,
+  WORKER,
+  type Lab,
+} from "./lab.js";
+
+const [WEEK, OTHER_WEEK] = WEEKS;
+const HOUR = 3_600_000;
+
+/** Lengthen the first entry of a worker in a week by an hour. */
+async function lengthen(world: Lab, options?: { deliver?: boolean }) {
+  const target = world
+    .entries()
+    .find(
+      ({ userId, timeInterval }) =>
+        userId === WORKER && timeInterval.start.startsWith(WEEK),
+    );
+  assert.ok(target);
+  await world.edit(
+    target.id,
+    (entry) => ({
+      ...entry,
+      timeInterval: {
+        ...entry.timeInterval,
+        end: new Date(Date.parse(entry.timeInterval.end) + HOUR).toISOString(),
+      },
+    }),
+    options,
+  );
+}
+
+for (const store of ["sqlite", "postgres"] as const)
+  test(`${store}: a week goes from prepared to exported once, with the lines both people saw`, async () => {
+    await using world = await lab({ store });
+    await world.configure();
+    await world.throughConfirm(WEEK);
+    await world.idle();
+    const period = await world.period(WEEK);
+    assert.equal(period?.stage, "exported");
+    assert.equal(world.sink.commitsOf(WEEK), 1);
+    const [sent] = world.sink.received;
+    assert.ok(sent);
+    assert.equal(sent.key, batchId(world.identity.workspaceId, WEEK));
+    assert.equal(sent.digest, period.approval?.digest);
+    assert.equal(sent.digest, period.confirmation?.digest);
+    assert.deepEqual(
+      period.history.map(({ event, by }) => `${event}:${by}`),
+      [
+        `prepare:${MANAGER}`,
+        "prepared:system",
+        `approved:${MANAGER}`,
+        `confirmed:${PAYROLL}`,
+        "sending:system",
+        "exported:system",
+      ],
+    );
+    await world.hourly();
+    assert.equal(
+      world.sink.commitsOf(WEEK),
+      1,
+      "The hourly check sends nothing more.",
+    );
+    assert.deepEqual(world.errors, []);
+  });
+
+test("only the people named for a duty can do it, and an approver cannot confirm their own approval", async () => {
+  await using world = await lab();
+  await world.configure({ payroll: [PAYROLL, MANAGER] });
+  const prepare = { period: WEEK };
+  assert.equal(
+    (await world.act(OUTSIDER, "/actions/prepare", prepare)).status,
+    403,
+  );
+  assert.equal(
+    (await world.act(PAYROLL, "/actions/prepare", prepare)).status,
+    403,
+  );
+  assert.equal(
+    await world.period(WEEK),
+    undefined,
+    "A refusal changes nothing.",
+  );
+  assert.equal(
+    (await world.act(MANAGER, "/actions/prepare", prepare)).status,
+    200,
+  );
+  await world.idle();
+  const { digest } = (await world.period(WEEK))!;
+  const decision = { period: WEEK, digest };
+  assert.equal(
+    (await world.act(PAYROLL, "/actions/approve", decision)).status,
+    403,
+  );
+  assert.equal(
+    (await world.act(MANAGER, "/actions/confirm", decision)).status,
+    409,
+  );
+  assert.equal(
+    (await world.act(MANAGER, "/actions/approve", decision)).status,
+    200,
+  );
+  const own = await world.act(MANAGER, "/actions/confirm", decision);
+  assert.equal(own.status, 403);
+  assert.match(own.body.message ?? "", /approved a period cannot also confirm/);
+  assert.equal(
+    (await world.act(MANAGER2, "/actions/confirm", decision)).status,
+    403,
+  );
+  assert.equal((await world.period(WEEK))?.stage, "approved");
+  assert.equal(
+    (await world.act(PAYROLL, "/actions/confirm", decision)).status,
+    200,
+  );
+  await world.idle();
+  assert.equal((await world.period(WEEK))?.stage, "exported");
+});
+
+test("a week that has not ended, or is not a Monday, cannot be prepared", async () => {
+  await using world = await lab();
+  await world.configure();
+  for (const period of ["2026-11-24", "2999-01-04", "x", 7])
+    assert.equal(
+      (await world.act(MANAGER, "/actions/prepare", { period })).status,
+      400,
+    );
+});
+
+test("a change after approval reopens the week, and the export carries only the re-approved lines", async () => {
+  await using world = await lab();
+  await world.configure();
+  assert.equal(
+    (await world.act(MANAGER, "/actions/prepare", { period: WEEK })).status,
+    200,
+  );
+  await world.idle();
+  const before = (await world.period(WEEK))!;
+  await world.act(MANAGER, "/actions/approve", {
+    period: WEEK,
+    digest: before.digest,
+  });
+  await lengthen(world);
+  const changed = (await world.period(WEEK))!;
+  assert.equal(changed.stage, "changed");
+  assert.equal(changed.history.at(-1)?.event, "changed");
+  const stale = await world.act(PAYROLL, "/actions/confirm", {
+    period: WEEK,
+    digest: before.digest,
+  });
+  assert.equal(stale.status, 409);
+  assert.equal(world.sink.received.length, 0);
+
+  await world.throughConfirm(WEEK);
+  await world.idle();
+  const exported = (await world.period(WEEK))!;
+  assert.equal(exported.stage, "exported");
+  assert.notEqual(exported.digest, before.digest);
+  assert.equal(
+    exported.lines.find(({ userId }) => userId === WORKER)?.seconds,
+    17 * 3600,
+  );
+  assert.equal(world.sink.commitsOf(WEEK), 1);
+  assert.equal(world.sink.received[0]?.digest, exported.digest);
+});
+
+test("an approval of lines that changed before it is refused", async () => {
+  await using world = await lab();
+  await world.configure();
+  await world.act(MANAGER, "/actions/prepare", { period: WEEK });
+  await world.idle();
+  const { digest } = (await world.period(WEEK))!;
+  await lengthen(world);
+  const late = await world.act(MANAGER, "/actions/approve", {
+    period: WEEK,
+    digest,
+  });
+  assert.equal(late.status, 409);
+  assert.equal((await world.period(WEEK))?.stage, "changed");
+});
+
+test("a lost delivery is caught by the hourly check, and a change after export is flagged without a second export", async () => {
+  await using world = await lab();
+  await world.configure();
+  await world.act(MANAGER, "/actions/prepare", { period: WEEK });
+  await world.idle();
+  const { digest } = (await world.period(WEEK))!;
+  await world.act(MANAGER, "/actions/approve", { period: WEEK, digest });
+  await lengthen(world, { deliver: false });
+  assert.equal(
+    (await world.period(WEEK))?.stage,
+    "approved",
+    "No delivery arrived.",
+  );
+  await world.hourly();
+  assert.equal((await world.period(WEEK))?.stage, "changed");
+
+  await world.throughConfirm(WEEK);
+  await world.idle();
+  await lengthen(world);
+  const flagged = (await world.period(WEEK))!;
+  assert.equal(flagged.stage, "exported");
+  assert.ok(flagged.changedAfterExport);
+  await world.hourly();
+  assert.equal(world.sink.commitsOf(WEEK), 1);
+  assert.equal(
+    (await world.period(WEEK))?.history.filter(
+      ({ event }) => event === "changed-after-export",
+    ).length,
+    1,
+    "A repeated check flags the same change once.",
+  );
+});
+
+test("an answer lost after the payroll system kept the batch is read back, not sent again", async () => {
+  for (const fault of ["fail-after", "drop-after"] as const) {
+    await using world = await lab();
+    await world.configure();
+    world.sink.faults.push(fault);
+    await world.throughConfirm(WEEK);
+    await world.idle();
+    assert.equal((await world.period(WEEK))?.stage, "exported", fault);
+    assert.equal(world.sink.commitsOf(WEEK), 1, fault);
+    assert.equal(world.sink.received.length, 1, fault);
+  }
+});
+
+test("a refused export waits for payroll to try again, and then goes once", async () => {
+  for (const fault of ["fail-before", "refuse"] as const) {
+    await using world = await lab();
+    await world.configure();
+    world.sink.faults.push(fault);
+    await world.throughConfirm(WEEK);
+    await world.idle();
+    const refused = (await world.period(WEEK))!;
+    assert.equal(refused.stage, "confirmed", fault);
+    assert.equal(refused.export?.status, "refused", fault);
+    await world.hourly();
+    assert.equal(
+      world.sink.received.length,
+      1,
+      "The hourly check does not retry a refusal.",
+    );
+    assert.equal(
+      (await world.act(MANAGER, "/actions/retry", { period: WEEK })).status,
+      403,
+    );
+    assert.equal(
+      (await world.act(PAYROLL, "/actions/retry", { period: WEEK })).status,
+      200,
+    );
+    await world.idle();
+    assert.equal((await world.period(WEEK))?.stage, "exported", fault);
+    assert.equal(world.sink.commitsOf(WEEK), 1, fault);
+    assert.equal(
+      new Set(world.sink.received.map(({ key }) => key)).size,
+      1,
+      "Every attempt carries the same batch ID.",
+    );
+  }
+});
+
+test("a process that stops while the payroll system holds the answer resumes and does not send twice", async () => {
+  await using world = await lab({ leaseMs: 2_000 });
+  await world.configure();
+  world.sink.faults.push("hang-after");
+  const held = world.sink.hang();
+  assert.equal(
+    (await world.act(MANAGER, "/actions/prepare", { period: WEEK })).status,
+    200,
+  );
+  await world.idle();
+  const { digest } = (await world.period(WEEK))!;
+  await world.act(MANAGER, "/actions/approve", { period: WEEK, digest });
+  await world.act(PAYROLL, "/actions/confirm", { period: WEEK, digest });
+  await held;
+  assert.equal((await world.period(WEEK))?.export?.status, "sending");
+  await world.restart(2 * HOUR);
+  for (
+    let hour = 0;
+    hour < 3 && (await world.period(WEEK))?.stage !== "exported";
+    hour++
+  ) {
+    await world.hourly();
+    await new Promise((resolve) => setTimeout(resolve, 1_200));
+  }
+  assert.equal((await world.period(WEEK))?.stage, "exported");
+  assert.equal(world.sink.commitsOf(WEEK), 1);
+  assert.equal(world.sink.received.length, 1);
+});
+
+test("two weeks are independent, and removal leaves no data", async () => {
+  await using world = await lab();
+  await world.configure();
+  await world.throughConfirm(WEEK);
+  await world.throughConfirm(OTHER_WEEK);
+  await world.idle();
+  assert.equal(world.sink.commitsOf(WEEK), 1);
+  assert.equal(world.sink.commitsOf(OTHER_WEEK), 1);
+  const page = await world.clock.sendComponent("/components/payroll", {
+    user: OUTSIDER,
+    role: "member",
+  });
+  assert.equal(page.status, 200);
+  assert.match(await page.text(), /Exported\./);
+  assert.ok((await world.clock.sendLifecycle("DELETED")).ok);
+  assert.deepEqual(await world.app.residualData(world.identity), {});
+});
