@@ -4150,6 +4150,19 @@ export interface InvariantEmulator {
     inject(fault: InvariantFault): void;
     /** Advance the twin's virtual clock and run its due deliveries. */
     advance(ms: number): Promise<void>;
+    /** The twin's virtual time in epoch milliseconds. */
+    now?(): number;
+    /**
+     * Clockify's deliveries to the add-on and its workspace webhooks. `dueAt` is the virtual time of an attempt the
+     * twin has scheduled, such as a redelivery after the add-on answered 429 or 5xx.
+     */
+    readonly events?: readonly {
+        readonly id: string;
+        readonly eventType: string;
+        readonly status: string;
+        readonly attempts: readonly unknown[];
+        readonly dueAt?: number;
+    }[];
     /** Every request the twin answered; `kind: "unknown"` marks one it has no recording for (HTTP 501). */
     readonly requests?: readonly {
         readonly method: string;
@@ -4249,10 +4262,18 @@ export interface InvariantActor {
     /** The role in the viewer token. The default is the emulator's role for its own user and `member` for another. */
     readonly role?: string;
 }
-/** A business rule that must hold. Throw, or return false or a message, to report a violation. */
+/**
+ * A business rule that must hold. Throw, or return false or a message, to report a violation.
+ * A rule is checked once the world has settled: after every webhook redelivery Clockify would still make.
+ */
 export interface AddonInvariant {
     readonly name: string;
     readonly description?: string;
+    /**
+     * Also check the rule straight after each step, before Clockify redelivers the webhooks the add-on refused.
+     * Only a rule that must hold at once, whatever Clockify retries later, sets it.
+     */
+    readonly immediate?: boolean;
     check(world: InvariantWorld): unknown;
 }
 /** Something that happens to the add-on: a user change, a delivery, a scheduled run. */
@@ -4272,7 +4293,11 @@ export interface InvariantUpgrade {
 }
 export interface CheckInvariantsOptions {
     readonly addon: CompiledAddon;
-    /** Rules checked after installation and after every step. */
+    /**
+     * Rules checked after installation and after every step, once Clockify has made every webhook redelivery the twin
+     * has scheduled (by default one more attempt 34 s after a refused one). A rule with `immediate` is also checked
+     * before those redeliveries.
+     */
     readonly invariants: readonly AddonInvariant[];
     /** Rules checked only after `settle`, when no work is pending. */
     readonly settled?: readonly AddonInvariant[];
@@ -4350,7 +4375,10 @@ export declare function seededRandom(seed: number): InvariantRandom;
 export declare function migrationTables(migrations?: readonly SqlMigration[]): string[];
 /**
  * Run seeded property tests against the Clockify twin: install, random steps with injected faults, settle, remove.
- * Each run checks every invariant after each step, and the built-in removal rules at the end.
+ * Each run checks every invariant after each step once the world has settled, and the built-in removal rules at the end.
+ * Settling lets virtual time pass until the twin has made every webhook redelivery it scheduled, up to its last
+ * attempt, as Clockify retries a delivery the add-on answered with 429, 5xx or an error. A rule with `immediate` is also
+ * checked before that.
  * With `upgrade`, run 0 first installs the earlier release, stores its data and upgrades before the steps.
  */
 export declare function checkInvariants(options: CheckInvariantsOptions): Promise<InvariantReport>;
@@ -8626,6 +8654,19 @@ export interface InvariantEmulator {
     inject(fault: InvariantFault): void;
     /** Advance the twin's virtual clock and run its due deliveries. */
     advance(ms: number): Promise<void>;
+    /** The twin's virtual time in epoch milliseconds. */
+    now?(): number;
+    /**
+     * Clockify's deliveries to the add-on and its workspace webhooks. `dueAt` is the virtual time of an attempt the
+     * twin has scheduled, such as a redelivery after the add-on answered 429 or 5xx.
+     */
+    readonly events?: readonly {
+        readonly id: string;
+        readonly eventType: string;
+        readonly status: string;
+        readonly attempts: readonly unknown[];
+        readonly dueAt?: number;
+    }[];
     /** Every request the twin answered; `kind: "unknown"` marks one it has no recording for (HTTP 501). */
     readonly requests?: readonly {
         readonly method: string;
@@ -8725,10 +8766,18 @@ export interface InvariantActor {
     /** The role in the viewer token. The default is the emulator's role for its own user and `member` for another. */
     readonly role?: string;
 }
-/** A business rule that must hold. Throw, or return false or a message, to report a violation. */
+/**
+ * A business rule that must hold. Throw, or return false or a message, to report a violation.
+ * A rule is checked once the world has settled: after every webhook redelivery Clockify would still make.
+ */
 export interface AddonInvariant {
     readonly name: string;
     readonly description?: string;
+    /**
+     * Also check the rule straight after each step, before Clockify redelivers the webhooks the add-on refused.
+     * Only a rule that must hold at once, whatever Clockify retries later, sets it.
+     */
+    readonly immediate?: boolean;
     check(world: InvariantWorld): unknown;
 }
 /** Something that happens to the add-on: a user change, a delivery, a scheduled run. */
@@ -8748,7 +8797,11 @@ export interface InvariantUpgrade {
 }
 export interface CheckInvariantsOptions {
     readonly addon: CompiledAddon;
-    /** Rules checked after installation and after every step. */
+    /**
+     * Rules checked after installation and after every step, once Clockify has made every webhook redelivery the twin
+     * has scheduled (by default one more attempt 34 s after a refused one). A rule with `immediate` is also checked
+     * before those redeliveries.
+     */
     readonly invariants: readonly AddonInvariant[];
     /** Rules checked only after `settle`, when no work is pending. */
     readonly settled?: readonly AddonInvariant[];
@@ -8826,7 +8879,10 @@ export declare function seededRandom(seed: number): InvariantRandom;
 export declare function migrationTables(migrations?: readonly SqlMigration[]): string[];
 /**
  * Run seeded property tests against the Clockify twin: install, random steps with injected faults, settle, remove.
- * Each run checks every invariant after each step, and the built-in removal rules at the end.
+ * Each run checks every invariant after each step once the world has settled, and the built-in removal rules at the end.
+ * Settling lets virtual time pass until the twin has made every webhook redelivery it scheduled, up to its last
+ * attempt, as Clockify retries a delivery the add-on answered with 429, 5xx or an error. A rule with `immediate` is also
+ * checked before that.
  * With `upgrade`, run 0 first installs the earlier release, stores its data and upgrades before the steps.
  */
 export declare function checkInvariants(options: CheckInvariantsOptions): Promise<InvariantReport>;
