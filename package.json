@@ -35,6 +35,7 @@
     "dev:clockify-local": "npm run dev:clockify-local -w @apet97/clockify-addon-sdk --",
     "test:replay": "npm run test:replay -w @apet97/clockify-addon-sdk",
     "verify:fast": "npm run verify:fast -w @apet97/clockify-addon-sdk",
+    "verify:quick": "node scripts/verify-quick.mjs",
     "test": "npm run test -w @apet97/clockify-addon-sdk",
     "test:node": "npm run test:node -w @apet97/clockify-addon-sdk",
     "test:minimum": "npm run build && npm run test:minimum -w @apet97/clockify-addon-sdk",
@@ -72,6 +73,7 @@
     "qs": "^6.16.0"
   },
   "proofs": {
+    "verify:quick": "Run only the tests, type-checks and cheap checks that the changed files can affect (the edit loop).",
     "proofs:check": "Check the command list and detect a deleted script.",
     "verify:fast": "Check types, generation, fixtures and built imports.",
     "verify:public-api": "Compare the SDK declarations to the reviewed public surface.",
