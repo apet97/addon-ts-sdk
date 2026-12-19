@@ -20,13 +20,14 @@ import { fileURLToPath } from "node:url";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const CACHE = join(ROOT, "node_modules/.cache/verify-quick");
+const BIN = name => join(ROOT, "node_modules/.bin", name);
 
 // ---- repository configuration -------------------------------------------
 const tsc = (pkg, project) => ({
     label: `type-check ${pkg}${project ? "/" + project : ""}`,
     cwd: pkg,
-    cmd: "npx",
-    args: ["tsc", ...(project ? ["-p", project] : []), "--noEmit", "--incremental", "--tsBuildInfoFile",
+    cmd: BIN("tsc"),
+    args: [ ...(project ? ["-p", project] : []), "--noEmit", "--incremental", "--tsBuildInfoFile",
         join(CACHE, `${pkg.replace(/\//g, "_")}-${(project ?? "tsconfig").replace(/[^\w]/g, "_")}.tsbuildinfo`)],
 });
 const examples = existsSync(join(ROOT, "examples")) ? readdirSync(join(ROOT, "examples")).filter(d => existsSync(join(ROOT, "examples", d, "package.json"))) : [];
@@ -36,8 +37,8 @@ const UNITS = [
         owns: f => f.startsWith("addon-sdk/"),
         // *.built.test.ts import dist/: they run in verify:full after a build.
         isTest: f => /^addon-sdk\/tests\/.*\.test\.ts$/.test(f) && !f.endsWith(".built.test.ts"),
-        run: tests => ({ label: `vitest addon-sdk (${tests.length} files)`, cwd: "addon-sdk", cmd: "npx",
-            args: ["vitest", "run", "--reporter=dot", ...tests.map(t => relative("addon-sdk", t))] }),
+        run: tests => ({ label: `vitest addon-sdk (${tests.length} files)`, cwd: "addon-sdk", cmd: BIN("vitest"),
+            args: [ "run", "--reporter=dot", ...tests.map(t => relative("addon-sdk", t))] }),
         typecheck: [tsc("addon-sdk", "tsconfig.typecheck.json"), tsc("addon-sdk", "tsconfig.tests.json")],
     },
     ...examples.map(name => {
@@ -46,9 +47,10 @@ const UNITS = [
             name: dir,
             owns: f => f.startsWith(dir + "/"),
             isTest: f => f.startsWith(dir + "/tests/") && /\.test\.ts$/.test(f),
-            run: tests => ({ label: `tsx --test ${dir} (${tests.length} files)`, cwd: dir, cmd: "npx",
-                args: ["tsx", "--test", "--test-concurrency=1", "--test-reporter=dot", ...tests.map(t => relative(dir, t))] }),
-            typecheck: [tsc(dir)],
+            run: tests => ({ label: `tsx --test ${dir} (${tests.length} files)`, cwd: dir, cmd: BIN("tsx"),
+                args: [ "--test", "--test-concurrency=1", "--test-reporter=dot", ...tests.map(t => relative(dir, t))] }),
+            // An example resolves the SDK through its built dist/; without a build only its tests run.
+            typecheck: existsSync(join(ROOT, "addon-sdk/dist")) ? [tsc(dir)] : [],
         };
     }),
     {
@@ -120,24 +122,44 @@ function importers() {
     return rev;
 }
 
-// Breadth-first over importers. Tests within `depth` hops of a changed file
-// are selected; a barrel such as wrapper/index.ts makes nearly every test a
-// distant importer, so the rest are only counted unless --deep is given.
-function affectedTests(changed, rev, depth) {
-    const dist = new Map(changed.map(f => [f, 0])), queue = [...changed];
+// Breadth-first over importers. A file imported by more than BARREL files
+// (an index or a shared harness) would make nearly every test an importer,
+// so the walk does not continue through it unless it changed itself or
+// --deep is given; the tests beyond it are counted and left to verify:full.
+// A test that names a changed file in a string (it spawns or reads it) is
+// selected too, as is a `<name>.test.*` or `<name>.<kind>.test.*` in the same top-level
+// folder as a changed `<name>.*`.
+const BARREL = 25;
+function affectedTests(changed, rev, deep) {
+    const start = new Set(changed), near = new Set(changed), far = new Set(), queue = [...changed];
     while (queue.length) {
-        const f = queue.shift(), d = dist.get(f);
-        for (const by of rev.get(f) ?? []) if (!dist.has(by)) { dist.set(by, d + 1); queue.push(by); }
+        const f = queue.shift(), by = rev.get(f) ?? new Set();
+        const into = deep || start.has(f) || by.size <= BARREL ? near : far;
+        for (const g of by) if (!near.has(g) && !far.has(g)) { into.add(g); if (into === near) queue.push(g); }
     }
-    const live = [...dist].filter(([f]) => existsSync(join(ROOT, f)));
-    return { near: live.filter(([, d]) => d <= depth).map(([f]) => f), far: live.filter(([, d]) => d > depth).map(([f]) => f) };
+    const tracked = git("ls-files", "--cached", "--others", "--exclude-standard");
+    for (const f of changed) {
+        const stem = posix.basename(f).replace(/\.(m|c)?(j|t)sx?$/, ""), top = f.split("/")[0];
+        for (const t of tracked) {
+            const base = posix.basename(t);
+            if (t.split("/")[0] === top && base.startsWith(stem + ".") && /\.test\.(m|c)?(j|t)s$/.test(base)) near.add(t);
+        }
+        const name = posix.basename(f);
+        if (/^index\./.test(name) || !SOURCE.test(name)) continue;
+        for (const t of tracked) {
+            if (!/\.test\.(m|c)?(j|t)s$/.test(t) || near.has(t) || IGNORE.test(t)) continue;
+            if (readFileSync(join(ROOT, t), "utf8").includes(name)) near.add(t);
+        }
+    }
+    const live = set => [...set].filter(f => existsSync(join(ROOT, f)));
+    return { near: live(near), far: live(far).filter(f => !near.has(f)) };
 }
 
 function plan(changed, deep) {
     const rev = importers();
-    const { near: reach, far } = affectedTests(changed, rev, deep ? Infinity : 2);
+    const { near: reach, far } = affectedTests(changed, rev, deep);
     const farTests = far.filter(f => UNITS.some(u => u.isTest(f)));
-    if (farTests.length) console.log(`verify:quick: ${farTests.length} more test file(s) reach the change only through re-exports; --deep runs them, verify:full always does`);
+    if (farTests.length) console.log(`verify:quick: ${farTests.length} more test file(s) reach the change only through a widely imported file; --deep runs them, verify:full always does`);
     const steps = [], touched = new Set();
     for (const unit of UNITS) {
         const tests = reach.filter(f => unit.isTest(f) && !UNITS.slice(0, UNITS.indexOf(unit)).some(u => u.isTest(f)));
