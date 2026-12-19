@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
+import { cp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { setTimeout as delay } from "node:timers/promises";
 import { validateClockifyManifest } from "@apet97/clockify-addon-sdk";
 import {
@@ -60,6 +62,35 @@ export const manifest = (() => {
 })();
 
 export type Addon = typeof builtAddon;
+
+/**
+ * Copy `src` into a folder beside the example (so its packages resolve), change the one place
+ * `from` appears in `file` to `to`, and load the changed add-on. Disposing deletes the copy.
+ */
+export async function plantedAddon(
+  file: string,
+  from: string,
+  to: string,
+): Promise<{ readonly addon: Addon } & AsyncDisposable> {
+  const copy = join(import.meta.dirname, "..", ".planted", crypto.randomUUID());
+  const remove = () => rm(copy, { recursive: true, force: true });
+  try {
+    await cp(join(import.meta.dirname, "../src"), join(copy, "src"), {
+      recursive: true,
+    });
+    const path = join(copy, "src", file);
+    const source = await readFile(path, "utf8");
+    assert.equal(source.split(from).length, 2, `${file}: ${from}`);
+    await writeFile(path, source.replace(from, to));
+    const { addon } = (await import(
+      pathToFileURL(join(copy, "src/generated/addon.ts")).href
+    )) as { addon: Addon };
+    return { addon, [Symbol.asyncDispose]: remove };
+  } catch (error) {
+    await remove();
+    throw error;
+  }
+}
 /** Wrap the add-on's Clockify transport. */
 export type Transport = (clock: AddonEmulator) => typeof fetch;
 
