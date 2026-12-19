@@ -632,7 +632,10 @@ describe("signed bridge client", () => {
         const status = statuses.shift() ?? 200;
         return status === 200
           ? Response.json({ id: workspaceId })
-          : Response.json({ message: "Too many requests" }, { status, headers: { "Retry-After": "0" } });
+          : Response.json(
+              { message: "Too many requests" },
+              { status, headers: { "Retry-After": "0" } },
+            );
       });
       return fetch;
     };
@@ -643,13 +646,17 @@ describe("signed bridge client", () => {
         repeatFence,
         allowedOperations: ["workspaces.get", "tags.create"],
       });
-    const sends = async (statuses: number[], call: (bridge: Awaited<ReturnType<typeof bridgeWith>>) => Promise<unknown>) => {
+    const sends = async (
+      statuses: number[],
+      call: (bridge: Awaited<ReturnType<typeof bridgeWith>>) => Promise<unknown>,
+    ) => {
       const fetch = answer(statuses);
       const fence = vi.fn(async () => undefined);
       await call(await bridgeWith(fetch, fence)).catch(() => undefined);
       return { sends: fetch.mock.calls.length, checks: fence.mock.calls.length };
     };
-    const read = (bridge: Awaited<ReturnType<typeof bridgeWith>>) => bridge.workspace.workspaces.get();
+    const read = (bridge: Awaited<ReturnType<typeof bridgeWith>>) =>
+      bridge.workspace.workspaces.get();
     expect(await sends([429], read)).toEqual({ sends: 2, checks: 1 });
     expect(await sends(Array<number>(9).fill(429), read)).toEqual({ sends: 6, checks: 5 });
     // A 503 is repeated by the SDK's loop; the guard checks the fence first.
