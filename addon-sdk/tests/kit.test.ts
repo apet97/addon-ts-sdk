@@ -96,6 +96,11 @@ function notesAddon(installMigrations = firstMigration): CompiledAddon {
           return json(written);
         },
       }),
+      listing: action({
+        async handler(ctx) {
+          return json(await ctx.storage.list("notes"));
+        },
+      }),
       read: action({
         async handler(ctx) {
           return json({
@@ -235,6 +240,16 @@ describe("production kit", { timeout: 30_000 }, () => {
       expect((await a.call("write", { value: "again A" })).body.revision).toBe(2);
       expect((await a.call("read")).body.note).toEqual({ value: "again A" });
       expect((await b.call("read")).body.note).toEqual({ value: "from B" });
+      expect((await a.call("listing")).body).toEqual({
+        items: [{ key: "k", value: { value: "again A" }, revision: 2 }],
+      });
+      expect((await b.call("listing")).body).toEqual({
+        items: [{ key: "k", value: { value: "from B" }, revision: 1 }],
+      });
+      // A job of one workspace is invisible to the other, even under the same subject ID.
+      expect((await a.call("crawl")).body).toBe("succeeded");
+      expect((await a.call("progress")).body.crawl).toMatchObject({ done: 30, total: 30 });
+      expect((await b.call("progress")).body.crawl).toBeNull();
       expect(
         await a.emulator.sendWebhook("NEW_TIME_ENTRY", entry(a.ids.workspaceId, "e1")),
       ).toMatchObject({ status: 204 });
@@ -291,6 +306,60 @@ describe("production kit", { timeout: 30_000 }, () => {
     expect(await app.residualData(ids)).toEqual({ data: 3 });
     await emulator.sendLifecycle("DELETED");
     expect(await app.residualData(ids)).toEqual({});
+  });
+
+  it("answers DELETED with 500 when the purge fails, and removes the rows once the purge can run", async () => {
+    const db = sqlite();
+    const onError = vi.fn();
+    const addon = defineAddon({
+      ...base,
+      migrations: [
+        {
+          version: 1,
+          statements: [
+            "CREATE TABLE app_parents (workspace_id TEXT NOT NULL, id TEXT PRIMARY KEY)",
+            // A child without a workspace column and without ON DELETE CASCADE blocks the purge.
+            "CREATE TABLE app_children (id TEXT PRIMARY KEY, parent_id TEXT NOT NULL REFERENCES app_parents(id))",
+          ],
+        },
+      ],
+      actions: (action) => ({
+        seed: action({
+          async handler(ctx) {
+            await ctx.db!.run(sql("INSERT INTO app_parents VALUES (?, ?)", [ctx.workspaceId, "p"]));
+            await ctx.db!.run(sql("INSERT INTO app_children VALUES (?, ?)", ["c", "p"]));
+            return json({ ok: true });
+          },
+        }),
+      }),
+    });
+    const first = await host(addon, workspaces[0], { db, onError });
+    expect((await first.emulator.sendLifecycle("INSTALLED")).status).toBe(204);
+    await first.call("seed");
+    expect((await first.emulator.sendLifecycle("DELETED")).status).toBe(500);
+    expect(onError).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ source: "storage" }),
+    );
+    expect(await first.app.residualData(first.ids)).toEqual({ app_parents: 1 });
+    // A redelivery fails the same way while the blocking row remains.
+    expect((await first.emulator.sendLifecycle("DELETED")).status).toBe(500);
+
+    // Once nothing blocks it, a restart deletes the rows of the removed installation.
+    await db.run(sql("DELETE FROM app_children"));
+    await first.app.shutdown();
+    const second = await host(addon, workspaces[0], { db, onError });
+    expect(await second.app.residualData(second.ids)).toEqual({});
+
+    // A reinstall never sees rows that a failed uninstall left.
+    expect((await second.emulator.sendLifecycle("INSTALLED")).status).toBe(204);
+    await second.call("seed");
+    expect((await second.emulator.sendLifecycle("DELETED")).status).toBe(500);
+    await db.run(sql("DELETE FROM app_children"));
+    expect((await second.emulator.sendLifecycle("INSTALLED")).status).toBe(204);
+    expect(await second.app.residualData(second.ids)).not.toHaveProperty("app_parents");
+    expect((await second.emulator.sendLifecycle("DELETED")).status).toBe(204);
+    expect(await second.app.residualData(second.ids)).toEqual({});
   });
 
   it("runs pending install migrations at startup for existing installations, once each", async () => {
@@ -476,6 +545,17 @@ describe("request budget", () => {
     expect(maxInWindow(times.a!)).toBeLessThanOrEqual(50);
     expect(Math.max(...times.b!) - Math.min(...times.b!)).toBeLessThan(400);
     expect(() => createRequestBudget({ perSecond: 51 })).toThrow(/from 1 to 50/);
+  });
+
+  it("pauses only the workspace that got a 429", async () => {
+    const budget = createRequestBudget({ perSecond: 50 });
+    const limited = budget.wrap("a", async () => new Response(null, { status: 429 }));
+    expect((await limited("https://api.clockify.me/api/v1/x")).status).toBe(429);
+    const started = performance.now();
+    await budget.wrap("b", async () => new Response(null))("https://api.clockify.me/api/v1/x");
+    expect(performance.now() - started).toBeLessThan(300);
+    await budget.wrap("a", async () => new Response(null))("https://api.clockify.me/api/v1/x");
+    expect(performance.now() - started).toBeGreaterThanOrEqual(900);
   });
 
   it("reports failed and aborted requests, pauses on 429 and forgets idle workspaces", async () => {

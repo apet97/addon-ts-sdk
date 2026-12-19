@@ -3,12 +3,17 @@ import { convertV4MiniflareOptions, Miniflare } from "miniflare";
 import { afterAll, expect, it } from "vitest";
 import { action, defineAddon, json } from "../src/define";
 import { createD1Database, sql } from "../src/stores/d1";
+import { expectCleanupObserved, expectIsolated, threeInstallations } from "./kit-isolation";
 
 const mf = new Miniflare(
   convertV4MiniflareOptions({
     modules: true,
     script: 'export default { fetch() { return new Response("ok"); } }',
-    d1Databases: { DB: "clockify-kit-test" },
+    d1Databases: {
+      DB: "clockify-kit-test",
+      ISOLATION: "clockify-kit-isolation",
+      CLEANUP: "clockify-kit-cleanup",
+    },
   }),
 );
 afterAll(() => mf.dispose());
@@ -74,5 +79,25 @@ it(
       await app.shutdown();
       await emulator.close();
     }
+  },
+);
+
+it(
+  "keeps each installation's rows, progress, settings and failed webhooks to itself on D1",
+  { timeout: 60_000 },
+  async () => {
+    await expectIsolated(
+      await threeInstallations(createD1Database(await mf.getD1Database("ISOLATION"))),
+    );
+  },
+);
+
+it(
+  "purges child tables first and reports rows tied to the workspace by any column on D1",
+  { timeout: 60_000 },
+  async () => {
+    await expectCleanupObserved(
+      await threeInstallations(createD1Database(await mf.getD1Database("CLEANUP"))),
+    );
   },
 );

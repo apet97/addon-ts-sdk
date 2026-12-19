@@ -4297,7 +4297,7 @@ export interface CheckInvariantsOptions {
     readonly seed?: number;
     /** Also install an earlier release, store its data, upgrade and keep using the add-on. */
     readonly upgrade?: InvariantUpgrade;
-    /** Check that removal deletes the installation and every row of the add-on's tables for the workspace. The default is true. */
+    /** Check that removal deletes the installation and every row, in any table of the database, that holds the workspace's ID. The default is true. */
     readonly cleanup?: boolean;
     /** Runtime options for the add-on, such as `codec`. The harness supplies the key, fetch, database and parent origin. */
     readonly env?: Omit<RuntimeEnv, "publicKey" | "fetch" | "db" | "parentOrigin">;
@@ -8770,7 +8770,7 @@ export interface CheckInvariantsOptions {
     readonly seed?: number;
     /** Also install an earlier release, store its data, upgrade and keep using the add-on. */
     readonly upgrade?: InvariantUpgrade;
-    /** Check that removal deletes the installation and every row of the add-on's tables for the workspace. The default is true. */
+    /** Check that removal deletes the installation and every row, in any table of the database, that holds the workspace's ID. The default is true. */
     readonly cleanup?: boolean;
     /** Runtime options for the add-on, such as `codec`. The harness supplies the key, fetch, database and parent origin. */
     readonly env?: Omit<RuntimeEnv, "publicKey" | "fetch" | "db" | "parentOrigin">;
@@ -10826,7 +10826,12 @@ export declare class AddonInstance extends ClockifyAddon<AddonPlan["manifest"]> 
     constructor(runtime: Services, jobs: JobService, counters: ReturnType<typeof createMetrics>);
     /** Counters of requests, Clockify calls, rate limits, webhooks, lifecycle events, migrations and uninstall cleanup since startup. */
     metrics(): AddonMetrics;
-    /** Rows that still name the installation, by table, including the installation itself. Empty after a clean uninstall. */
+    /**
+     * Rows of every table in the database that hold the workspace's ID in any column (limited to the
+     * add-on where the table has `addon_id`), by table, including the installation itself. The tables
+     * come from the database's catalogue. Empty after a clean uninstall. Rejects when the catalogue
+     * cannot be read.
+     */
     residualData(identity: Identity): Promise<Record<string, number>>;
     /** Webhook deliveries of one installation whose handler threw or answered 5xx, kept for replay. */
     failedWebhooks(identity: Identity): Promise<WebhookFailure[]>;
@@ -11461,9 +11466,14 @@ export interface Kit {
         id: string;
         generation: string;
     }): Promise<JobProgress | undefined>;
-    /** Delete everything this installation stored. */
+    /** Delete everything this installation stored, child tables before the tables they reference. */
     purge(workspaceId: string, addonId: string): Promise<number>;
-    /** Rows that still name this installation, by table. Empty after a clean uninstall. */
+    /** Delete the rows of installations that no longer exist, left by a purge that failed. Pass an installation to sweep only its rows. */
+    sweep(workspaceId?: string, addonId?: string): Promise<number>;
+    /**
+     * Rows that still hold this workspace's ID in any column of any table, by table, read from the
+     * database's catalogue. Empty after a clean uninstall.
+     */
     residual(workspaceId: string, addonId: string): Promise<Record<string, number>>;
     installations(): Promise<Identity[]>;
 }

@@ -11,9 +11,11 @@ Next release: 2.0.0, because `AddonErrorSource` gains values (see Breaking).
 - Uninstall now deletes every row that names the installation. After `DELETED` removes the stored
   installation, the `/define` runtime deletes the rows of that workspace (and add-on, where the table
   has `addon_id`) from every SQL table with a `workspace_id` column, then calls `onDeleted`. An
-  `onDeleted` that read its own tables will find them empty; move such reads out of uninstall. A
-  failure of this sweep is reported to `onError` with source `"storage"` and the uninstall still
-  answers.
+  `onDeleted` that read its own tables will find them empty; move such reads out of uninstall. The
+  sweep deletes a table before the tables its foreign keys reference. A failure of the sweep is
+  reported to `onError` with source `"storage"`, tried again after `onDeleted`, and then answers
+  `DELETED` with 500 instead of 2xx. The rows of removed installations are deleted again at startup
+  and before the next `INSTALLED` of the same installation.
 - Every Clockify request of a `/define` instance now waits for a per-workspace budget of 40
   requests per second (`requestBudget.perSecond`, 1 to 50), shared by requests, webhooks, lifecycle
   hooks and jobs. A 429 pauses that workspace for the wait it asks for. Bursts above the budget are
@@ -79,6 +81,25 @@ Next release: 2.0.0, because `AddonErrorSource` gains values (see Breaking).
 
 ### Fixed
 
+- The readiness audit's `lifecycle.cleanup` check and `AddonInstance.residualData` (used by the
+  local host's uninstall) no longer trust the spec or the `workspace_id` convention. They read every
+  table from the database's catalogue and count the rows that hold the workspace's ID in any column,
+  so a table keyed `ws`, or one the spec does not list, fails the audit. A catalogue that cannot be
+  read fails the check instead of passing it, and the check is skipped, not passed, when the add-on
+  stored no row of the workspace before removal. `residualData` now rejects when the catalogue
+  cannot be read.
+- `tokens.stored` searches every table for the plaintext installation token, after the example
+  webhooks and jobs ran, not only `clockify_installations` after install. `auth.foreign` also sends
+  each example delivery signed for the installation but naming another workspace.
+- Uninstall no longer fails when a table references another without `ON DELETE CASCADE`: it deletes
+  child tables first. The kit gains `sweep()`, which deletes the rows of installations that no
+  longer exist; startup and `INSTALLED` call it.
+- `checkInvariants`' built-in "uninstall removes the add-on's rows" check reads the database's
+  catalogue through `residualData` instead of counting `workspace_id` rows in the tables the
+  migrations declare, and no longer skips a table it cannot query.
+- Job progress is keyed by installation and subject generation (kit migration 2). A stale run of an
+  older generation can no longer overwrite the current run's progress, and the kit's progress
+  store can no longer cross installations that pass the same subject ID.
 - The `migration-kit` example read a wall-clock time without an offset (CSV `start`, Harvest `started_time` and
   the 09:00 day start) with the zone's offset at midnight, so a time after a daylight-saving change on the same day
   was an hour off (New York, 1 Nov 2026 20:00 became 00:00 UTC, not 01:00). It now uses the offset in force at

@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, onTestFinished } from "vitest";
 import { InstallationRemoved } from "../src/define/context";
 import {
   checkInstallMigrations,
@@ -9,7 +9,19 @@ import {
   type Kit,
 } from "../src/define/kit";
 import { initializeClockifyStores } from "../src/stores/schema";
+import { createPostgresDatabase } from "../src/stores/postgres";
 import { createSqliteDatabase } from "../src/stores/sqlite";
+import { sql, type SqlDatabase } from "../src/stores/sql";
+import pg from "pg";
+import {
+  A1,
+  A2,
+  expectCleanupObserved,
+  expectIsolated,
+  threeInstallations,
+  W1,
+  W2,
+} from "./kit-isolation";
 
 const W = "0000000000000000000000c3";
 const A = "addon-1";
@@ -147,6 +159,13 @@ describe.each(["memory", "sqlite"] as const)("%s kit", (kind) => {
       message: "Halfway",
     });
     expect(await kit.progress(W, A, { ...subject, generation: "g2" })).toBeUndefined();
+    // A stale run of an older generation cannot overwrite the current generation's progress.
+    await kit.setProgress(W, A, { ...subject, generation: "g2" }, { done: 1, total: 9 });
+    await kit.setProgress(W, A, subject, { done: 3, total: 4 });
+    expect(await kit.progress(W, A, { ...subject, generation: "g2" })).toMatchObject({
+      done: 1,
+      total: 9,
+    });
     expect(await kit.progress(W, A, { id: "other", generation: "g1" })).toBeUndefined();
     expect(await kit.installations()).toEqual([[W, A]]);
   });
@@ -229,9 +248,77 @@ it("sweeps the kit tables when the database cannot list its tables", async () =>
     webhooks: [],
   });
   await kit.data(W, A).put("rows", "k", 1);
-  expect(await kit.residual(W, A)).toEqual({ clockify_installations: 1, clockify_addon_data: 1 });
+  // Residual reads the catalogue to prove cleanup; without it, it cannot, and says so.
+  await expect(kit.residual(W, A)).rejects.toThrow("no catalog");
   expect(await kit.purge(W, A)).toBe(1);
   expect(
     await upgradeInstallation(kit, [{ version: 1, run: () => undefined }], blind, W, A),
   ).toEqual([1]);
+});
+
+async function postgres(): Promise<SqlDatabase | undefined> {
+  const url = process.env.CLOCKIFY_TEST_POSTGRES_URL;
+  if (!url) return undefined;
+  const schema = "kitiso_" + crypto.randomUUID().replaceAll("-", "").slice(0, 12);
+  const admin = new pg.Client({ connectionString: url });
+  await admin.connect();
+  await admin.query(`CREATE SCHEMA ${schema}`);
+  const pool = new pg.Pool({ connectionString: url, options: `-c search_path=${schema}` });
+  onTestFinished(async () => {
+    await pool.end();
+    await admin.query(`DROP SCHEMA ${schema} CASCADE`);
+    await admin.end();
+  });
+  return createPostgresDatabase(pool);
+}
+
+const stores = {
+  memory: async () => undefined,
+  sqlite: async () => createSqliteDatabase(":memory:"),
+  postgres,
+} as const;
+
+describe.each(Object.keys(stores) as (keyof typeof stores)[])("%s kit isolation", (kind) => {
+  async function open(test: { skip: () => void }) {
+    const db = await stores[kind]();
+    if (kind === "postgres" && !db) test.skip();
+    return threeInstallations(db);
+  }
+
+  it("keeps rows, versions, progress, settings and failed webhooks to their installation", async (test) => {
+    await expectIsolated(await open(test));
+  });
+
+  it.skipIf(kind === "memory")(
+    "purges child tables first and reports rows tied to the workspace by any column",
+    async (test) => {
+      await expectCleanupObserved(await open(test));
+    },
+  );
+
+  it.skipIf(kind === "memory")(
+    "sweeps the rows of a removed installation that a failed purge left",
+    async (test) => {
+      const { kit, db, remove } = await open(test);
+      // A child without a workspace column blocks the purge of its parent.
+      await db!.run(sql("CREATE TABLE parents (workspace_id TEXT NOT NULL, id TEXT PRIMARY KEY)"));
+      await db!.run(
+        sql(
+          "CREATE TABLE children (id TEXT PRIMARY KEY, parent_id TEXT NOT NULL REFERENCES parents(id))",
+        ),
+      );
+      await db!.run(sql("INSERT INTO parents VALUES (?, ?), (?, ?)", [W1, "p1", W2, "p2"]));
+      await db!.run(sql("INSERT INTO children VALUES (?, ?)", ["c1", "p1"]));
+      await remove(W1, A1);
+      await remove(W1, A2);
+      await expect(kit.purge(W1, A1)).rejects.toThrow();
+      await expect(kit.sweep()).rejects.toThrow();
+      expect(await kit.residual(W1, A1)).toEqual({ parents: 1 });
+      await db!.run(sql("DELETE FROM children"));
+      expect(await kit.sweep(W2, A1)).toBe(0);
+      expect(await kit.sweep()).toBe(1);
+      expect(await kit.residual(W1, A1)).toEqual({});
+      expect(await kit.residual(W2, A1)).toMatchObject({ parents: 1 });
+    },
+  );
 });

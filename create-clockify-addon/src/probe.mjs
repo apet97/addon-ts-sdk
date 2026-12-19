@@ -14,21 +14,29 @@ export const stopSignals = ["SIGINT", "SIGTERM", "SIGHUP"];
 /** A local budget for one request in the emulator. Marketplace guidance asks for timely answers without a number. */
 export const responseBudgetMs = 2_000;
 
-/** The tables that the spec's migrations create. */
-export function appTables(spec) {
-  const tables = new Set();
-  for (const { statements } of spec.migrations ?? [])
-    for (const statement of statements) {
-      const text =
-        typeof statement === "string"
-          ? statement
-          : Object.values(statement).join("\n");
-      for (const match of text.matchAll(
-        /\bCREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?["`]?([A-Za-z_]\w*)/gi,
-      ))
-        tables.add(match[1]);
-    }
-  return [...tables];
+/** The rows of every table in the database, as JSON text per table. */
+async function tableTexts(db) {
+  const tables = await db.run({
+    sql:
+      db.dialect === "postgres"
+        ? "SELECT table_name AS name FROM information_schema.tables WHERE table_schema = current_schema() AND table_type = 'BASE TABLE'"
+        : "SELECT name FROM sqlite_master WHERE type = 'table' AND substr(name, 1, 7) <> 'sqlite_' AND substr(name, 1, 4) <> '_cf_'",
+    params: [],
+  });
+  const texts = [];
+  for (const { name } of tables) {
+    const rows = await db.run({
+      sql: `SELECT * FROM "${String(name).replaceAll('"', '""')}"`,
+      params: [],
+    });
+    texts.push([
+      String(name),
+      JSON.stringify(rows, (_, value) =>
+        typeof value === "bigint" ? String(value) : value,
+      ),
+    ]);
+  }
+  return texts;
 }
 
 /** Time each request that the emulator sends to the add-on. */
@@ -128,10 +136,9 @@ export async function main(load, output) {
   const file = (name) => pathToFileURL(join(directory, name)).href;
   const json = async (name) =>
     JSON.parse(await readFile(join(directory, name), "utf8"));
-  const [{ clockifyAddon: target }, manifest, spec] = await Promise.all([
+  const [{ clockifyAddon: target }, manifest] = await Promise.all([
     json("package.json"),
     json("manifest.json"),
-    json("addon.spec.json"),
   ]);
   const checks = [];
   const check = (id, failures, passed, failed, count = 1) =>
@@ -264,20 +271,6 @@ export async function main(load, output) {
       "The add-on accepts a signed installation.",
       "The installation failed:",
     );
-    if (storage.db) {
-      const rows = await storage.db.run({
-        sql: "SELECT * FROM clockify_installations",
-        params: [],
-      });
-      check(
-        "tokens.stored",
-        JSON.stringify(rows).includes(clock.authToken)
-          ? ["clockify_installations"]
-          : [],
-        "The installation token is encrypted at rest.",
-        "The installation token is stored in plain text in",
-      );
-    }
     const foreign = [];
     if (!refused.has((await stranger.sendLifecycle("INSTALLED")).status))
       foreign.push("INSTALLED");
@@ -297,11 +290,28 @@ export async function main(load, output) {
         )
       )
         foreign.push(path);
+    // Signed for this installation, but naming another workspace in the payload.
+    const elsewhere = clock.workspaceId.replace(/.$/, (last) =>
+      last === "0" ? "1" : "0",
+    );
+    for (const { event, path, payload } of fixtures.webhookExamples)
+      if (
+        !refused.has(
+          (
+            await clock.sendWebhook(
+              event,
+              { ...payload, workspaceId: elsewhere },
+              { path },
+            )
+          ).status,
+        )
+      )
+        foreign.push(`${path} (another workspace)`);
     check(
       "auth.foreign",
       foreign,
-      "Requests signed by another key are refused.",
-      "These routes accept another signing key:",
+      "Requests signed by another key, or naming another workspace, are refused.",
+      "These routes accept another signing key or workspace:",
     );
     const rendered = [];
     const headers = [];
@@ -376,6 +386,27 @@ export async function main(load, output) {
       "These scheduled jobs did not succeed:",
       fixtures.schedules?.length ?? 0,
     );
+    if (storage.db) {
+      // Every table, not only the installation store: a handler may copy the token anywhere.
+      const plain = [];
+      for (const [table, text] of await tableTexts(storage.db))
+        if (text.includes(clock.authToken)) plain.push(table);
+      check(
+        "tokens.stored",
+        plain,
+        "The installation token is encrypted at rest in every table.",
+        "The installation token is stored in plain text in",
+      );
+    }
+    const identity = { workspaceId: clock.workspaceId, addonId: clock.addonId };
+    // The SDK reads the database's catalogue and counts every row of every table that holds the
+    // workspace's ID in any column, whatever the spec declares.
+    const scan = () =>
+      app.residualData(identity).then(
+        (counts) => ({ counts }),
+        (error) => ({ error }),
+      );
+    const before = await scan();
     const deleted = await clock.sendLifecycle("DELETED");
     const removed = [];
     if (!deleted.ok) removed.push(`DELETED (${deleted.status})`);
@@ -389,28 +420,26 @@ export async function main(load, output) {
       "Removal deletes the installation and closes its pages.",
       "Removal left these in place:",
     );
-    const left = [];
-    const tables = appTables(spec);
-    for (const table of tables) {
-      let rows;
-      try {
-        rows = await storage.db.run({
-          sql: `SELECT COUNT(*) AS count FROM ${table} WHERE workspace_id = ?`,
-          params: [clock.workspaceId],
-        });
-      } catch {
-        continue;
-      }
-      const count = Number(rows[0]?.count ?? 0);
-      if (count) left.push(`${table} (${count} rows)`);
-    }
-    check(
-      "lifecycle.cleanup",
-      left,
-      "Removal deletes the workspace's rows from every add-on table.",
-      "Removal left the workspace's rows in",
-      storage.db ? tables.length : 0,
+    const after = await scan();
+    const held = Object.keys(before.counts ?? {}).filter(
+      (table) => table !== "clockify_installations",
     );
+    if (after.error)
+      checks.push({
+        id: "lifecycle.cleanup",
+        status: "fail",
+        message: `The database's tables could not be read, so removal cannot be shown to delete the workspace's rows: ${after.error.message}`,
+      });
+    else
+      check(
+        "lifecycle.cleanup",
+        Object.entries(after.counts).map(
+          ([table, count]) => `${table} (${count} rows)`,
+        ),
+        "Removal deletes every row that holds the workspace's ID, in every table.",
+        "Removal left the workspace's rows in",
+        held.length,
+      );
   } finally {
     logs.restore();
     await app?.shutdown();

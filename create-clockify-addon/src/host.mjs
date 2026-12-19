@@ -363,7 +363,7 @@ export async function startLocalHost(options) {
       );
       return { status: response.status };
     },
-    /** Uninstall, then list the rows that still name the installation. A clean uninstall leaves none. */
+    /** Uninstall, then count by table the rows of any table that still hold the workspace's ID. A clean uninstall leaves none. */
     async uninstall() {
       const response = await session.emulator.sendLifecycle("DELETED");
       return {
