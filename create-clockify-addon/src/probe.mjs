@@ -11,6 +11,38 @@ const jwt = /eyJ[\w-]{10,}\.[\w-]{10,}\.[\w-]{10,}/g;
 /** Signals after which a local add-on process closes its store before it ends. */
 export const stopSignals = ["SIGINT", "SIGTERM", "SIGHUP"];
 
+/** A local budget for one request in the emulator. Marketplace guidance asks for timely answers without a number. */
+export const responseBudgetMs = 2_000;
+
+/** The tables that the spec's migrations create. */
+export function appTables(spec) {
+  const tables = new Set();
+  for (const { statements } of spec.migrations ?? [])
+    for (const statement of statements) {
+      const text =
+        typeof statement === "string"
+          ? statement
+          : Object.values(statement).join("\n");
+      for (const match of text.matchAll(
+        /\bCREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?["`]?([A-Za-z_]\w*)/gi,
+      ))
+        tables.add(match[1]);
+    }
+  return [...tables];
+}
+
+/** Time each request that the emulator sends to the add-on. */
+function timedEmulator(emulator, timed) {
+  return Object.assign(Object.create(emulator), {
+    sendLifecycle: (type, ...rest) =>
+      timed(`lifecycle ${type}`, () => emulator.sendLifecycle(type, ...rest)),
+    sendComponent: (path, ...rest) =>
+      timed(`GET ${path}`, () => emulator.sendComponent(path, ...rest)),
+    sendWebhook: (event, ...rest) =>
+      timed(`webhook ${event}`, () => emulator.sendWebhook(event, ...rest)),
+  });
+}
+
 /** Collect console and stdout/stderr output, keeping the last max lines, until restore is called. */
 export function capture(max = Infinity) {
   const lines = [];
@@ -96,9 +128,10 @@ export async function main(load, output) {
   const file = (name) => pathToFileURL(join(directory, name)).href;
   const json = async (name) =>
     JSON.parse(await readFile(join(directory, name), "utf8"));
-  const [{ clockifyAddon: target }, manifest] = await Promise.all([
+  const [{ clockifyAddon: target }, manifest, spec] = await Promise.all([
     json("package.json"),
     json("manifest.json"),
+    json("addon.spec.json"),
   ]);
   const checks = [];
   const check = (id, failures, passed, failed, count = 1) =>
@@ -143,7 +176,19 @@ export async function main(load, output) {
   const errors = [];
   let app;
   const handler = (request) => app.fetchHandler(request);
-  const clock = emulateAddon({ manifest, role: "owner", handler });
+  const timings = [];
+  const timed = async (label, request) => {
+    const started = performance.now();
+    try {
+      return await request();
+    } finally {
+      timings.push({ label, ms: performance.now() - started });
+    }
+  };
+  const clock = timedEmulator(
+    emulateAddon({ manifest, role: "owner", handler }),
+    timed,
+  );
   const stranger = emulateAddon({ manifest, role: "owner", handler });
   const logs = capture();
   try {
@@ -160,14 +205,16 @@ export async function main(load, output) {
         }),
     });
     const send = (method, path) =>
-      app.fetchHandler(
-        new Request(manifest.baseUrl + path, {
-          method,
-          ...(method === "POST" && {
-            body: "{}",
-            headers: { "content-type": "application/json" },
+      timed(`${method} ${path}`, () =>
+        app.fetchHandler(
+          new Request(manifest.baseUrl + path, {
+            method,
+            ...(method === "POST" && {
+              body: "{}",
+              headers: { "content-type": "application/json" },
+            }),
           }),
-        }),
+        ),
       );
     const served = await send("GET", "/manifest");
     check(
@@ -217,6 +264,20 @@ export async function main(load, output) {
       "The add-on accepts a signed installation.",
       "The installation failed:",
     );
+    if (storage.db) {
+      const rows = await storage.db.run({
+        sql: "SELECT * FROM clockify_installations",
+        params: [],
+      });
+      check(
+        "tokens.stored",
+        JSON.stringify(rows).includes(clock.authToken)
+          ? ["clockify_installations"]
+          : [],
+        "The installation token is encrypted at rest.",
+        "The installation token is stored in plain text in",
+      );
+    }
     const foreign = [];
     if (!refused.has((await stranger.sendLifecycle("INSTALLED")).status))
       foreign.push("INSTALLED");
@@ -328,6 +389,28 @@ export async function main(load, output) {
       "Removal deletes the installation and closes its pages.",
       "Removal left these in place:",
     );
+    const left = [];
+    const tables = appTables(spec);
+    for (const table of tables) {
+      let rows;
+      try {
+        rows = await storage.db.run({
+          sql: `SELECT COUNT(*) AS count FROM ${table} WHERE workspace_id = ?`,
+          params: [clock.workspaceId],
+        });
+      } catch {
+        continue;
+      }
+      const count = Number(rows[0]?.count ?? 0);
+      if (count) left.push(`${table} (${count} rows)`);
+    }
+    check(
+      "lifecycle.cleanup",
+      left,
+      "Removal deletes the workspace's rows from every add-on table.",
+      "Removal left the workspace's rows in",
+      storage.db ? tables.length : 0,
+    );
   } finally {
     logs.restore();
     await app?.shutdown();
@@ -335,6 +418,15 @@ export async function main(load, output) {
     await stranger.close();
     await storage.close?.();
   }
+  const slow = timings
+    .filter(({ ms }) => ms > responseBudgetMs)
+    .map(({ label, ms }) => `${label} (${Math.round(ms)} ms)`);
+  check(
+    "performance",
+    [...new Set(slow)],
+    `Every page, lifecycle and webhook request answered within the local budget of ${responseBudgetMs} ms.`,
+    `These requests took longer than the local budget of ${responseBudgetMs} ms. Move slow work to a job:`,
+  );
   const text = [...logs.lines, ...errors.map((report) => report.text)].join(
     "\n",
   );

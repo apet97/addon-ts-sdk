@@ -149,6 +149,33 @@ Next release: 2.0.0, because `AddonErrorSource` gains values (see Breaking).
   behavior.
 - A defined add-on without `onError` writes each failure to stderr as one redacted line. An
   `onError` replaces this default.
+- `create-clockify-addon --check` and `checkAddonScopes()` compare the Clockify calls that each
+  handler reaches in `src`, through helpers, aliases, destructuring and casts, with its `uses` and
+  the manifest scopes. They report `E_CALL_UNDECLARED`, `E_OPERATION_UNUSED`, `E_CALL_DYNAMIC`,
+  `E_SCOPE_MISSING` and `E_SCOPE_UNUSED` with the file and line. A link page and its submit handler
+  share one `uses` list and are checked together. `--check` reports a finding of an untouched
+  generated stub as `pending` and still passes; any other finding makes it exit 1. When the project
+  cannot resolve the SDK types, `--check` skips the scope check and `checkAddonScopes()` refuses
+  with `E_SCOPE_CHECK_UNAVAILABLE`.
+- Readiness has new checks: `scopes` (the static scope check, which fails when it cannot run),
+  `tokens.stored` (the installation token is not stored in plain text), `lifecycle.cleanup` (after
+  `DELETED`, no table that the spec's migrations create holds a row of the workspace) and
+  `performance` (each page, lifecycle and webhook request answers within a local budget of 2000 ms;
+  the Marketplace guidance gives no number). Each check carries `guidance`, the Marketplace page it
+  enforces, also exported as `readinessGuidance`; `--ready` prints it under each failed check.
+- `@apet97/clockify-addon-sdk/testing`: `defineInvariants` and `checkInvariants` run seeded property
+  tests of an add-on's business invariants against the Clockify twin of
+  `@apet97/clockify115-testkit`. Each run installs the add-on in a fresh workspace and database,
+  takes random steps with twin faults (`clockify-429`, `repeat-page` and the others) and the
+  delivery faults `webhook-lost` and `webhook-repeat`, checks the invariants after each step and
+  after `settle`, and removes the add-on. With `upgrade: { from }`, the first run installs the
+  release with migrations up to `from`, stores its data, upgrades and goes on. Built-in invariants
+  check that an upgrade keeps the installation and that removal deletes it and every row of the
+  add-on's tables. A failure names the invariant and the seed that replays it, with the trace.
+  `formatInvariantReport`, `assertInvariants`, `seededRandom` and `migrationTables` help.
+- `examples/time-ledger` uses every spec feature: a component with a job action, managed settings,
+  two migrations, an hourly and a resumable job, webhooks and all four lifecycle handlers. Its tests
+  declare its invariants, pass them, and show that each of three planted bugs breaks one.
 
 ### Fixed
 

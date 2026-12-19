@@ -1,0 +1,533 @@
+import { defineAddon, type CompiledAddon, type RuntimeEnv } from "../define";
+import type { AddonInstance } from "../define/instance";
+import type { SqlDatabase, SqlMigration } from "../stores/sql";
+import { sql } from "../stores/sql";
+
+const PARENT_ORIGIN = "https://app.clockify.me";
+const HOUR_MS = 3_600_000;
+const JOB_WAIT_MS = 30_000;
+const JOB_POLL_MS = 5;
+const DEFAULT_RUNS = 20;
+const DEFAULT_LENGTH = 12;
+const DEFAULT_FAULT_RATE = 0.3;
+const TESTKIT = "@apet97/clockify115-testkit/addon";
+
+/**
+ * A fault the Clockify twin applies to the next matching request. See EmulatorFault in @apet97/clockify115-testkit.
+ * Two kinds act on Clockify's deliveries to the add-on instead: `webhook-lost` drops a delivery and `webhook-repeat` sends it twice.
+ */
+export type InvariantFault = { readonly kind: string; readonly remaining?: number } & Readonly<
+  Record<string, unknown>
+>;
+
+/** The part of the testkit's add-on emulator that steps and invariants use. */
+export interface InvariantEmulator {
+  readonly workspaceId: string;
+  readonly addonId: string;
+  readonly userId: string;
+  readonly url: string;
+  readonly publicKeyPem: string;
+  readonly settings: unknown;
+  readonly scope: unknown;
+  /** The twin's authoritative records, such as `entries`, `projects` and `users`. */
+  readonly state: Readonly<Record<string, unknown>>;
+  readonly fetch: typeof globalThis.fetch;
+  inject(fault: InvariantFault): void;
+  asUser(
+    userId: string,
+    options: { readonly settings: unknown; readonly scope?: unknown },
+  ): { readonly fetch: typeof globalThis.fetch };
+  sendLifecycle(type: "INSTALLED" | "DELETED"): Promise<Response>;
+  sendLifecycle(type: "STATUS_CHANGED", data: { readonly status: string }): Promise<Response>;
+  sendLifecycle(
+    type: "SETTINGS_UPDATED",
+    data: {
+      readonly settings: readonly {
+        readonly id: string;
+        readonly name: string;
+        readonly value: unknown;
+      }[];
+    },
+  ): Promise<Response>;
+  sendComponent(path?: string, options?: Record<string, unknown>): Promise<Response>;
+  sendFromComponent(
+    path: string,
+    options?: { readonly method?: "GET" | "POST"; readonly body?: unknown; readonly role?: string },
+  ): Promise<Response>;
+  sendWebhook(
+    event: string,
+    payload: unknown,
+    options?: { readonly path?: string; readonly idempotencyKey?: string },
+  ): Promise<Response>;
+  close(): Promise<void>;
+}
+
+/** A seeded random source. The same seed gives the same choices. */
+export interface InvariantRandom {
+  /** A number from 0 inclusive to 1 exclusive. */
+  next(): number;
+  /** An integer from 0 to `below - 1`. */
+  int(below: number): number;
+  /** True with probability `p`. */
+  chance(p: number): boolean;
+  /** One item, or undefined for an empty list. */
+  pick<T>(items: readonly T[]): T | undefined;
+}
+
+/** What a step or an invariant sees: the running add-on, its database and the Clockify twin. */
+export interface InvariantWorld {
+  readonly app: AddonInstance;
+  readonly clock: InvariantEmulator;
+  readonly db: SqlDatabase;
+  readonly workspaceId: string;
+  readonly addonId: string;
+  readonly random: InvariantRandom;
+  /** The seed of this run. Pass it as `seed` with `runs: 1` to replay the run. */
+  readonly seed: number;
+  /** Errors the add-on reported through onError, as text without tokens. */
+  readonly errors: readonly string[];
+  /** Add a line to the run's trace, which a failure report shows. */
+  note(text: string): void;
+  /** Fetch as a person in the workspace, the owner by default, as the Clockify web app would. */
+  userFetch(userId?: string): typeof globalThis.fetch;
+  /** Start every scheduled job that is due one virtual hour after the previous call, and wait for each to end. */
+  runSchedules(): Promise<readonly { readonly job: string; readonly status: string }[]>;
+  /** Drop the next deliveries before they reach the add-on, as if Clockify gave up on them. */
+  loseWebhooks(count?: number): void;
+  /** Deliver each of the next deliveries twice with the same idempotency key, as a Clockify retry does. */
+  repeatWebhooks(count?: number): void;
+  /** Send a page action as the owner and return its response. */
+  action(path: string, body?: unknown): Promise<Response>;
+  /** Wait for a started job subject to end and return its final state. */
+  finished(subjectId: string): Promise<string | undefined>;
+}
+
+/** A business rule that must hold. Throw, or return false or a message, to report a violation. */
+export interface AddonInvariant {
+  readonly name: string;
+  readonly description?: string;
+  check(world: InvariantWorld): unknown;
+}
+
+/** Something that happens to the add-on: a user change, a delivery, a scheduled run. */
+export interface InvariantStep {
+  readonly name: string;
+  /** The relative chance of choosing this step. The default is 1. */
+  readonly weight?: number;
+  run(world: InvariantWorld): unknown;
+}
+
+export interface InvariantUpgrade {
+  /** The last migration version of the earlier release. Its installation and data exist before the upgrade. */
+  readonly from: number;
+  /** Store the earlier release's data, with its schema, before the upgrade runs. */
+  before?(world: InvariantWorld): unknown;
+  /** Rules that compare the upgraded data with what `before` stored. */
+  readonly invariants?: readonly AddonInvariant[];
+}
+
+export interface CheckInvariantsOptions {
+  readonly addon: CompiledAddon;
+  /** Rules checked after installation and after every step. */
+  readonly invariants: readonly AddonInvariant[];
+  /** Rules checked only after `settle`, when no work is pending. */
+  readonly settled?: readonly AddonInvariant[];
+  readonly steps: readonly InvariantStep[];
+  /** Finish pending work, for example by running the scheduled jobs, before the settled rules. */
+  settle?(world: InvariantWorld): unknown;
+  /** Faults the twin may apply before a step. Each is injected for one matching request unless it sets `remaining`. */
+  readonly faults?: readonly InvariantFault[];
+  /** The chance of injecting a fault before each step. The default is 0.3. */
+  readonly faultRate?: number;
+  /** Independent runs, each in a fresh workspace and database. The default is 20. */
+  readonly runs?: number;
+  /** Steps in each run. The default is 12. */
+  readonly length?: number;
+  /** The first run's seed. Run `n` uses `seed + n`. The default is 1. */
+  readonly seed?: number;
+  /** Also install an earlier release, store its data, upgrade and keep using the add-on. */
+  readonly upgrade?: InvariantUpgrade;
+  /** Check that removal deletes the installation and every row of the add-on's tables for the workspace. The default is true. */
+  readonly cleanup?: boolean;
+  /** Runtime options for the add-on, such as `codec`. The harness supplies the key, fetch, database and parent origin. */
+  readonly env?: Omit<RuntimeEnv, "publicKey" | "fetch" | "db" | "parentOrigin">;
+  /** Options for the testkit's emulateAddon, such as `seed`, `settings` or `now`. */
+  readonly emulator?: Readonly<Record<string, unknown>>;
+  /** Open a fresh, empty database for one run. The default is SQLite in memory. */
+  database?(): Promise<{ readonly db: SqlDatabase; close?(): unknown }>;
+}
+
+export type InvariantPhase = "install" | "step" | "settled" | "upgrade" | "uninstall";
+
+export interface InvariantFailure {
+  readonly invariant: string;
+  readonly phase: InvariantPhase;
+  /** Replay with `seed` and `runs: 1`. */
+  readonly seed: number;
+  /** The step index within the run, from 0, when a step was the last thing that happened. */
+  readonly step?: number;
+  readonly message: string;
+  /** Steps, faults and notes in order, ending at the failure. */
+  readonly trace: readonly string[];
+}
+
+export interface InvariantReport {
+  readonly ok: boolean;
+  readonly seed: number;
+  readonly runs: number;
+  /** Invariant evaluations that passed or failed, across all runs. */
+  readonly checks: number;
+  /** The first failing run's first violation, if any. Property runs stop at the first counterexample. */
+  readonly failures: readonly InvariantFailure[];
+}
+
+/** Built-in rules, also reported by name. */
+export const INVARIANT_UNINSTALL_INSTALLATION = "uninstall removes the installation";
+export const INVARIANT_UNINSTALL_DATA = "uninstall removes the add-on's rows";
+export const INVARIANT_UPGRADE_INSTALLATION = "upgrade keeps the installation";
+
+/** Group rules and steps for reuse across tests. It only checks the names. */
+export function defineInvariants<const T extends Omit<CheckInvariantsOptions, "addon">>(
+  suite: T,
+): T {
+  const names = new Set<string>();
+  for (const rule of [
+    ...suite.invariants,
+    ...(suite.settled ?? []),
+    ...(suite.upgrade?.invariants ?? []),
+  ]) {
+    if (!rule.name.trim() || names.has(rule.name))
+      throw new TypeError(`Give each invariant a unique name: ${JSON.stringify(rule.name)}.`);
+    names.add(rule.name);
+  }
+  if (!suite.steps.length) throw new TypeError("Declare at least one step.");
+  return suite;
+}
+
+/** Mulberry32: small, fast and deterministic. */
+export function seededRandom(seed: number): InvariantRandom {
+  let state = seed >>> 0;
+  const next = () => {
+    state = (state + 0x6d2b79f5) >>> 0;
+    let t = state;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+  return {
+    next,
+    int: (below) => Math.floor(next() * below),
+    chance: (p) => next() < p,
+    pick: (items) => (items.length ? items[Math.floor(next() * items.length)] : undefined),
+  };
+}
+
+class Violation extends Error {}
+
+function statementText(statement: SqlMigration["statements"][number]): string {
+  if (typeof statement === "string") return statement;
+  if ("sql" in statement && typeof statement.sql === "string") return statement.sql;
+  return Object.values(statement).join("\n");
+}
+
+/** The tables that the add-on's own migrations create. */
+export function migrationTables(migrations: readonly SqlMigration[] = []): string[] {
+  const tables = new Set<string>();
+  for (const migration of migrations)
+    for (const statement of migration.statements)
+      for (const match of statementText(statement).matchAll(
+        /\bCREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?["`]?([A-Za-z_][\w]*)/gi,
+      ))
+        tables.add(match[1]!);
+  return [...tables];
+}
+
+const jwt = /eyJ[\w-]{10,}\.[\w-]{10,}\.[\w-]{10,}/g;
+const text = (error: unknown) =>
+  (error instanceof Error ? error.message : String(error)).replace(jwt, "[token]");
+
+type Emulate = (options: Record<string, unknown>) => InvariantEmulator;
+
+async function loadEmulator(): Promise<Emulate> {
+  const name: string = TESTKIT;
+  try {
+    return ((await import(name)) as { emulateAddon: Emulate }).emulateAddon;
+  } catch (error) {
+    throw new Error(`Install ${TESTKIT.split("/").slice(0, 2).join("/")} to check invariants.`, {
+      cause: error,
+    });
+  }
+}
+
+async function memoryDatabase() {
+  const { createSqliteDatabase } = await import("../stores/sqlite.js");
+  const db = createSqliteDatabase(":memory:");
+  return { db, close: () => db.close() };
+}
+
+function earlier(addon: CompiledAddon, from: number): CompiledAddon {
+  const { definition } = addon;
+  const migrations = (definition.migrations ?? []).filter(({ version }) => version <= from);
+  if (migrations.length === (definition.migrations ?? []).length)
+    throw new TypeError(`upgrade.from ${from} leaves no later migration to apply.`);
+  // The earlier release keeps today's handlers. Its schema and data are what matter for the upgrade.
+  return defineAddon({ ...definition, migrations } as unknown as Parameters<typeof defineAddon>[0]);
+}
+
+/**
+ * Run seeded property tests against the Clockify twin: install, random steps with injected faults, settle, remove.
+ * Each run checks every invariant after each step, and the built-in removal rules at the end.
+ * With `upgrade`, run 0 first installs the earlier release, stores its data and upgrades before the steps.
+ */
+export async function checkInvariants(options: CheckInvariantsOptions): Promise<InvariantReport> {
+  const emulate = await loadEmulator();
+  const runs = options.runs ?? DEFAULT_RUNS;
+  const length = options.length ?? DEFAULT_LENGTH;
+  const first = options.seed ?? 1;
+  const rate = options.faultRate ?? DEFAULT_FAULT_RATE;
+  const open = options.database ?? memoryDatabase;
+  const manifest = (await options.addon.compile()).manifest;
+  const tables = migrationTables(options.addon.definition.migrations);
+  const weights = options.steps.map((step) => step.weight ?? 1);
+  const totalWeight = weights.reduce((sum, weight) => sum + weight, 0);
+  if (!(totalWeight > 0)) throw new TypeError("Give at least one step a positive weight.");
+  let checks = 0;
+  const failures: InvariantFailure[] = [];
+
+  for (let run = 0; run < runs && !failures.length; run++) {
+    const seed = first + run;
+    const random = seededRandom(seed);
+    const trace: string[] = [];
+    const errors: string[] = [];
+    const storage = await open();
+    let app: AddonInstance | undefined;
+    const clock = emulate({
+      manifest,
+      role: "owner",
+      ...options.emulator,
+      handler: async (request: Request) => {
+        if (!app) return new Response(null, { status: 503 });
+        const event = request.headers.get("clockify-webhook-event-type");
+        if (event && inbound.lose > 0) {
+          inbound.lose--;
+          trace.push(`lost delivery of ${event}`);
+          return new Response(null, { status: 200 });
+        }
+        if (event && inbound.repeat > 0) {
+          inbound.repeat--;
+          trace.push(`repeated delivery of ${event}`);
+          await app.fetchHandler(request.clone());
+        }
+        return app.fetchHandler(request);
+      },
+    });
+    const inbound = { lose: 0, repeat: 0 };
+    let scheduleAt = Date.now();
+    const start = (addon: CompiledAddon) =>
+      addon.instantiate({
+        ...options.env,
+        parentOrigin: PARENT_ORIGIN,
+        publicKey: clock.publicKeyPem,
+        fetch: clock.fetch,
+        db: storage.db,
+        onError: (error, context) => errors.push(`${context.source}: ${text(error)}`),
+      });
+    const identity = { workspaceId: clock.workspaceId, addonId: clock.addonId };
+    const world: InvariantWorld = {
+      get app() {
+        if (!app) throw new Error("The add-on is not running.");
+        return app;
+      },
+      clock,
+      db: storage.db,
+      ...identity,
+      random,
+      seed,
+      errors,
+      note: (line) => trace.push(line),
+      userFetch: (userId = clock.userId) =>
+        clock.asUser(userId, { settings: clock.settings, scope: clock.scope }).fetch,
+      async runSchedules() {
+        scheduleAt += HOUR_MS;
+        const outcomes = await world.app.runSchedules({ now: scheduleAt });
+        const ended = [];
+        for (const outcome of outcomes)
+          ended.push({
+            job: outcome.job,
+            status:
+              outcome.status === "started" ? (await outcome.completion).status : outcome.status,
+          });
+        return ended;
+      },
+      loseWebhooks(count = 1) {
+        inbound.lose += count;
+      },
+      repeatWebhooks(count = 1) {
+        inbound.repeat += count;
+      },
+      action: (path, body) => clock.sendFromComponent(path, { method: "POST", body: body ?? {} }),
+      async finished(subjectId) {
+        const jobs = world.app.jobs.forInstallation(identity, () =>
+          Promise.reject(new Error("A status read needs no Clockify client.")),
+        );
+        const until = Date.now() + JOB_WAIT_MS;
+        let subject = await jobs.status(subjectId);
+        while (subject?.status !== "unowned" && Date.now() < until) {
+          await new Promise((resolve) => setTimeout(resolve, JOB_POLL_MS));
+          subject = await jobs.status(subjectId);
+        }
+        if (subject?.status !== "unowned")
+          throw new Error(`Job subject ${subjectId} did not end in ${JOB_WAIT_MS} ms.`);
+        return subject.state;
+      },
+    };
+
+    let step: number | undefined;
+    const fail = (invariant: string, phase: InvariantPhase, message: string): never => {
+      trace.push(`violated: ${invariant}`);
+      failures.push({
+        invariant,
+        phase,
+        seed,
+        step,
+        message,
+        trace: [...trace, ...errors.map((line) => `reported: ${line}`)],
+      });
+      throw new Violation(message);
+    };
+    const verify = async (rules: readonly AddonInvariant[], phase: InvariantPhase) => {
+      for (const rule of rules) {
+        checks++;
+        let outcome: unknown;
+        try {
+          outcome = await rule.check(world);
+        } catch (error) {
+          fail(rule.name, phase, text(error));
+        }
+        if (outcome === false) fail(rule.name, phase, `${rule.name} does not hold.`);
+        if (typeof outcome === "string" && outcome) fail(rule.name, phase, outcome);
+      }
+    };
+    const builtIn = async (
+      name: string,
+      phase: InvariantPhase,
+      check: () => Promise<string | undefined>,
+    ) => {
+      checks++;
+      const message = await check();
+      if (message) fail(name, phase, message);
+    };
+    const expect = async (response: Promise<Response>, what: string) => {
+      const { status } = await response;
+      if (status >= 300) throw new Error(`${what} returned ${status}.`);
+    };
+
+    try {
+      if (options.upgrade && run === 0) {
+        app = await start(earlier(options.addon, options.upgrade.from));
+        trace.push(`install release with migrations up to ${options.upgrade.from}`);
+        await expect(clock.sendLifecycle("INSTALLED"), "INSTALLED");
+        await options.upgrade.before?.(world);
+        await app.shutdown();
+        app = await start(options.addon);
+        trace.push("upgrade");
+        await builtIn(INVARIANT_UPGRADE_INSTALLATION, "upgrade", async () =>
+          (await world.app.stores.installations.load(clock.workspaceId, clock.addonId))
+            ? undefined
+            : "The upgraded add-on lost the installation.",
+        );
+        await verify(options.upgrade.invariants ?? [], "upgrade");
+        await verify(options.invariants, "upgrade");
+      } else {
+        app = await start(options.addon);
+        trace.push("install");
+        await expect(clock.sendLifecycle("INSTALLED"), "INSTALLED");
+        await verify(options.invariants, "install");
+      }
+      for (step = 0; step < length; step++) {
+        if (options.faults?.length && random.chance(rate)) {
+          const fault = random.pick(options.faults)!;
+          const remaining = fault.remaining ?? 1;
+          if (fault.kind === "webhook-lost") inbound.lose += remaining;
+          else if (fault.kind === "webhook-repeat") inbound.repeat += remaining;
+          else clock.inject({ remaining, ...fault });
+          trace.push(`fault ${JSON.stringify({ remaining, ...fault })}`);
+        }
+        let roll = random.next() * totalWeight;
+        const index = weights.findIndex((weight) => (roll -= weight) < 0);
+        const chosen = options.steps[index < 0 ? options.steps.length - 1 : index]!;
+        trace.push(`step ${step}: ${chosen.name}`);
+        await chosen.run(world);
+        await verify(options.invariants, "step");
+      }
+      step = undefined;
+      if (options.settle) {
+        trace.push("settle");
+        await options.settle(world);
+      }
+      await verify([...options.invariants, ...(options.settled ?? [])], "settled");
+      trace.push("uninstall");
+      await expect(clock.sendLifecycle("DELETED"), "DELETED");
+      if (options.cleanup !== false) {
+        await builtIn(INVARIANT_UNINSTALL_INSTALLATION, "uninstall", async () =>
+          (await world.app.stores.installations.load(clock.workspaceId, clock.addonId))
+            ? "The installation is still stored after DELETED."
+            : undefined,
+        );
+        await builtIn(INVARIANT_UNINSTALL_DATA, "uninstall", async () => {
+          const left: string[] = [];
+          for (const table of tables) {
+            let rows;
+            try {
+              rows = await storage.db.run(
+                sql(`SELECT COUNT(*) AS count FROM ${table} WHERE workspace_id = ?`, [
+                  clock.workspaceId,
+                ]),
+              );
+            } catch {
+              continue; // The table has no workspace_id column, or a later migration dropped it.
+            }
+            const count = Number(rows[0]?.count ?? 0);
+            if (count) left.push(`${table} (${count})`);
+          }
+          return left.length
+            ? `Rows of the removed workspace remain in ${left.join(", ")}.`
+            : undefined;
+        });
+      }
+    } catch (error) {
+      if (!(error instanceof Violation))
+        failures.push({
+          invariant: "the run completes",
+          phase: step === undefined ? "install" : "step",
+          seed,
+          step,
+          message: text(error),
+          trace: [...trace, ...errors.map((line) => `reported: ${line}`), `error: ${text(error)}`],
+        });
+    } finally {
+      await app?.shutdown();
+      await clock.close();
+      await storage.close?.();
+    }
+  }
+  return { ok: !failures.length, seed: first, runs, checks, failures };
+}
+
+/** Readable text for a report: each violation, the seed that replays it and its trace. */
+export function formatInvariantReport(report: InvariantReport): string {
+  if (report.ok) return `All invariants held: ${report.checks} checks in ${report.runs} runs.`;
+  return report.failures
+    .map(
+      (failure) =>
+        `Invariant "${failure.invariant}" failed in ${failure.phase}` +
+        (failure.step === undefined ? "" : ` after step ${failure.step}`) +
+        `: ${failure.message}\nReplay with seed ${failure.seed} and runs 1.\nTrace:\n  ${failure.trace.join("\n  ")}`,
+    )
+    .join("\n\n");
+}
+
+/** Throw with the formatted report unless every invariant held. */
+export function assertInvariants(report: InvariantReport): void {
+  if (!report.ok) throw new Error(formatInvariantReport(report));
+}

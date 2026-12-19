@@ -1,4 +1,4 @@
-import { mkdtemp, rm, symlink } from "node:fs/promises";
+import { mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { onTestFinished } from "vitest";
@@ -20,12 +20,34 @@ export const project = {
   settings: { kind: "hosted", actions: { start: { start: "backfill" } } },
 } as const;
 
+export const auditPage = "src/handlers/components.audit.ts";
+
+/** The audit page of `project`, which calls the operation its spec declares. `before` runs first in the handler. */
+export function auditHandler(before = "") {
+  return `import { html } from "@apet97/clockify-addon-sdk/ui/blocks";
+import { defineComponent } from "@apet97/clockify-addon-sdk/ui/component";
+import type { ComponentHandler } from "../generated/handlers.js";
+import { page } from "../generated/pages.js";
+
+const handler: ComponentHandler<"components.audit"> = async (ctx) => {
+  ${before}
+  const workspace = await ctx.clockify.workspaces.get();
+  return defineComponent({
+    ...page("components.audit"),
+    body: html\`<p>\${workspace.name ?? ""}</p>\`,
+  })(ctx);
+};
+export default handler;
+`;
+}
+
 export async function generated(spec: object) {
   const directory = await mkdtemp(join(tmpdir(), "ready-built-"));
   onTestFinished(() => rm(directory, { recursive: true, force: true }));
   const at = (name: string) => join(directory, name);
   await generateFromSpec({ directory, spec });
   await symlink(modules, at("node_modules"), "dir");
+  if (spec === project) await writeFile(at(auditPage), auditHandler());
   return { directory, at };
 }
 

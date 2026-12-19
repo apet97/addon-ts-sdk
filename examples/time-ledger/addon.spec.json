@@ -1,0 +1,77 @@
+{
+  "specVersion": 2,
+  "key": "time-ledger",
+  "name": "Time ledger",
+  "description": "Keeps a ledger of every finished time entry with workspace totals. Webhooks feed it, an hourly job reconciles it and an admin can start a resumable backfill.",
+  "icon": "icon.svg",
+  "runtime": "node",
+  "store": "sqlite",
+  "components": {
+    "ledger": {
+      "type": "sidebar",
+      "label": "Time ledger",
+      "accessLevel": "ADMINS",
+      "actions": {
+        "backfill": { "accessLevel": "ADMINS", "start": "backfill" }
+      }
+    }
+  },
+  "settings": {
+    "kind": "managed",
+    "tabs": [
+      {
+        "id": "general",
+        "name": "General",
+        "settings": [
+          {
+            "id": "minimumMinutes",
+            "name": "Shortest entry to keep, in minutes",
+            "type": "NUMBER",
+            "value": 0
+          }
+        ]
+      }
+    ]
+  },
+  "webhooks": {
+    "entries": {
+      "events": ["NEW_TIME_ENTRY", "TIME_ENTRY_UPDATED", "TIME_ENTRY_DELETED"],
+      "mode": "once"
+    }
+  },
+  "jobs": {
+    "reconcile": {
+      "concurrency": "one-per-workspace",
+      "every": "hour",
+      "uses": ["users.list", "timeEntries.listForUser"]
+    },
+    "backfill": {
+      "concurrency": "one-per-workspace",
+      "uses": ["users.list", "timeEntries.listForUser"]
+    }
+  },
+  "lifecycle": {
+    "installed": { "uses": ["workspaces.get"] },
+    "statusChanged": {},
+    "settingsUpdated": {},
+    "deleted": {}
+  },
+  "migrations": [
+    {
+      "version": 1,
+      "statements": [
+        "CREATE TABLE ledger_workspaces (workspace_id TEXT NOT NULL PRIMARY KEY, name TEXT NOT NULL, active INTEGER NOT NULL, minimum_minutes INTEGER NOT NULL, backfilled_users INTEGER NOT NULL, backfill_total INTEGER NOT NULL)",
+        "CREATE TABLE ledger_entries (workspace_id TEXT NOT NULL, entry_id TEXT NOT NULL, user_id TEXT NOT NULL, seconds BIGINT NOT NULL, PRIMARY KEY (workspace_id, entry_id))",
+        "CREATE TABLE ledger_totals (workspace_id TEXT NOT NULL PRIMARY KEY, seconds BIGINT NOT NULL, entries INTEGER NOT NULL)"
+      ]
+    },
+    {
+      "version": 2,
+      "statements": [
+        "ALTER TABLE ledger_entries ADD COLUMN minutes BIGINT NOT NULL DEFAULT 0",
+        "UPDATE ledger_entries SET minutes = (seconds + 59) / 60"
+      ]
+    }
+  ],
+  "$schema": "./node_modules/create-clockify-addon/addon.spec.schema.json"
+}

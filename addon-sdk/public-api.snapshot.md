@@ -4114,6 +4114,201 @@ export declare function signTestToken(privateKey: ClockifyPrivateKeyInput, addon
 }, options?: boolean | {
     readonly includeExpiration?: boolean;
 }): Promise<string>;
+export { INVARIANT_UNINSTALL_DATA, INVARIANT_UNINSTALL_INSTALLATION, INVARIANT_UPGRADE_INSTALLATION, assertInvariants, checkInvariants, defineInvariants, formatInvariantReport, migrationTables, seededRandom, type AddonInvariant, type CheckInvariantsOptions, type InvariantEmulator, type InvariantFailure, type InvariantFault, type InvariantPhase, type InvariantRandom, type InvariantReport, type InvariantStep, type InvariantUpgrade, type InvariantWorld, } from "./invariants.js";
+```
+
+### testing/invariants.d.ts
+
+```ts
+import { type CompiledAddon, type RuntimeEnv } from "../define/index.js";
+import type { AddonInstance } from "../define/instance.js";
+import type { SqlDatabase, SqlMigration } from "../stores/sql.js";
+/**
+ * A fault the Clockify twin applies to the next matching request. See EmulatorFault in @apet97/clockify115-testkit.
+ * Two kinds act on Clockify's deliveries to the add-on instead: `webhook-lost` drops a delivery and `webhook-repeat` sends it twice.
+ */
+export type InvariantFault = {
+    readonly kind: string;
+    readonly remaining?: number;
+} & Readonly<Record<string, unknown>>;
+/** The part of the testkit's add-on emulator that steps and invariants use. */
+export interface InvariantEmulator {
+    readonly workspaceId: string;
+    readonly addonId: string;
+    readonly userId: string;
+    readonly url: string;
+    readonly publicKeyPem: string;
+    readonly settings: unknown;
+    readonly scope: unknown;
+    /** The twin's authoritative records, such as `entries`, `projects` and `users`. */
+    readonly state: Readonly<Record<string, unknown>>;
+    readonly fetch: typeof globalThis.fetch;
+    inject(fault: InvariantFault): void;
+    asUser(userId: string, options: {
+        readonly settings: unknown;
+        readonly scope?: unknown;
+    }): {
+        readonly fetch: typeof globalThis.fetch;
+    };
+    sendLifecycle(type: "INSTALLED" | "DELETED"): Promise<Response>;
+    sendLifecycle(type: "STATUS_CHANGED", data: {
+        readonly status: string;
+    }): Promise<Response>;
+    sendLifecycle(type: "SETTINGS_UPDATED", data: {
+        readonly settings: readonly {
+            readonly id: string;
+            readonly name: string;
+            readonly value: unknown;
+        }[];
+    }): Promise<Response>;
+    sendComponent(path?: string, options?: Record<string, unknown>): Promise<Response>;
+    sendFromComponent(path: string, options?: {
+        readonly method?: "GET" | "POST";
+        readonly body?: unknown;
+        readonly role?: string;
+    }): Promise<Response>;
+    sendWebhook(event: string, payload: unknown, options?: {
+        readonly path?: string;
+        readonly idempotencyKey?: string;
+    }): Promise<Response>;
+    close(): Promise<void>;
+}
+/** A seeded random source. The same seed gives the same choices. */
+export interface InvariantRandom {
+    /** A number from 0 inclusive to 1 exclusive. */
+    next(): number;
+    /** An integer from 0 to `below - 1`. */
+    int(below: number): number;
+    /** True with probability `p`. */
+    chance(p: number): boolean;
+    /** One item, or undefined for an empty list. */
+    pick<T>(items: readonly T[]): T | undefined;
+}
+/** What a step or an invariant sees: the running add-on, its database and the Clockify twin. */
+export interface InvariantWorld {
+    readonly app: AddonInstance;
+    readonly clock: InvariantEmulator;
+    readonly db: SqlDatabase;
+    readonly workspaceId: string;
+    readonly addonId: string;
+    readonly random: InvariantRandom;
+    /** The seed of this run. Pass it as `seed` with `runs: 1` to replay the run. */
+    readonly seed: number;
+    /** Errors the add-on reported through onError, as text without tokens. */
+    readonly errors: readonly string[];
+    /** Add a line to the run's trace, which a failure report shows. */
+    note(text: string): void;
+    /** Fetch as a person in the workspace, the owner by default, as the Clockify web app would. */
+    userFetch(userId?: string): typeof globalThis.fetch;
+    /** Start every scheduled job that is due one virtual hour after the previous call, and wait for each to end. */
+    runSchedules(): Promise<readonly {
+        readonly job: string;
+        readonly status: string;
+    }[]>;
+    /** Drop the next deliveries before they reach the add-on, as if Clockify gave up on them. */
+    loseWebhooks(count?: number): void;
+    /** Deliver each of the next deliveries twice with the same idempotency key, as a Clockify retry does. */
+    repeatWebhooks(count?: number): void;
+    /** Send a page action as the owner and return its response. */
+    action(path: string, body?: unknown): Promise<Response>;
+    /** Wait for a started job subject to end and return its final state. */
+    finished(subjectId: string): Promise<string | undefined>;
+}
+/** A business rule that must hold. Throw, or return false or a message, to report a violation. */
+export interface AddonInvariant {
+    readonly name: string;
+    readonly description?: string;
+    check(world: InvariantWorld): unknown;
+}
+/** Something that happens to the add-on: a user change, a delivery, a scheduled run. */
+export interface InvariantStep {
+    readonly name: string;
+    /** The relative chance of choosing this step. The default is 1. */
+    readonly weight?: number;
+    run(world: InvariantWorld): unknown;
+}
+export interface InvariantUpgrade {
+    /** The last migration version of the earlier release. Its installation and data exist before the upgrade. */
+    readonly from: number;
+    /** Store the earlier release's data, with its schema, before the upgrade runs. */
+    before?(world: InvariantWorld): unknown;
+    /** Rules that compare the upgraded data with what `before` stored. */
+    readonly invariants?: readonly AddonInvariant[];
+}
+export interface CheckInvariantsOptions {
+    readonly addon: CompiledAddon;
+    /** Rules checked after installation and after every step. */
+    readonly invariants: readonly AddonInvariant[];
+    /** Rules checked only after `settle`, when no work is pending. */
+    readonly settled?: readonly AddonInvariant[];
+    readonly steps: readonly InvariantStep[];
+    /** Finish pending work, for example by running the scheduled jobs, before the settled rules. */
+    settle?(world: InvariantWorld): unknown;
+    /** Faults the twin may apply before a step. Each is injected for one matching request unless it sets `remaining`. */
+    readonly faults?: readonly InvariantFault[];
+    /** The chance of injecting a fault before each step. The default is 0.3. */
+    readonly faultRate?: number;
+    /** Independent runs, each in a fresh workspace and database. The default is 20. */
+    readonly runs?: number;
+    /** Steps in each run. The default is 12. */
+    readonly length?: number;
+    /** The first run's seed. Run `n` uses `seed + n`. The default is 1. */
+    readonly seed?: number;
+    /** Also install an earlier release, store its data, upgrade and keep using the add-on. */
+    readonly upgrade?: InvariantUpgrade;
+    /** Check that removal deletes the installation and every row of the add-on's tables for the workspace. The default is true. */
+    readonly cleanup?: boolean;
+    /** Runtime options for the add-on, such as `codec`. The harness supplies the key, fetch, database and parent origin. */
+    readonly env?: Omit<RuntimeEnv, "publicKey" | "fetch" | "db" | "parentOrigin">;
+    /** Options for the testkit's emulateAddon, such as `seed`, `settings` or `now`. */
+    readonly emulator?: Readonly<Record<string, unknown>>;
+    /** Open a fresh, empty database for one run. The default is SQLite in memory. */
+    database?(): Promise<{
+        readonly db: SqlDatabase;
+        close?(): unknown;
+    }>;
+}
+export type InvariantPhase = "install" | "step" | "settled" | "upgrade" | "uninstall";
+export interface InvariantFailure {
+    readonly invariant: string;
+    readonly phase: InvariantPhase;
+    /** Replay with `seed` and `runs: 1`. */
+    readonly seed: number;
+    /** The step index within the run, from 0, when a step was the last thing that happened. */
+    readonly step?: number;
+    readonly message: string;
+    /** Steps, faults and notes in order, ending at the failure. */
+    readonly trace: readonly string[];
+}
+export interface InvariantReport {
+    readonly ok: boolean;
+    readonly seed: number;
+    readonly runs: number;
+    /** Invariant evaluations that passed or failed, across all runs. */
+    readonly checks: number;
+    /** The first failing run's first violation, if any. Property runs stop at the first counterexample. */
+    readonly failures: readonly InvariantFailure[];
+}
+/** Built-in rules, also reported by name. */
+export declare const INVARIANT_UNINSTALL_INSTALLATION = "uninstall removes the installation";
+export declare const INVARIANT_UNINSTALL_DATA = "uninstall removes the add-on's rows";
+export declare const INVARIANT_UPGRADE_INSTALLATION = "upgrade keeps the installation";
+/** Group rules and steps for reuse across tests. It only checks the names. */
+export declare function defineInvariants<const T extends Omit<CheckInvariantsOptions, "addon">>(suite: T): T;
+/** Mulberry32: small, fast and deterministic. */
+export declare function seededRandom(seed: number): InvariantRandom;
+/** The tables that the add-on's own migrations create. */
+export declare function migrationTables(migrations?: readonly SqlMigration[]): string[];
+/**
+ * Run seeded property tests against the Clockify twin: install, random steps with injected faults, settle, remove.
+ * Each run checks every invariant after each step, and the built-in removal rules at the end.
+ * With `upgrade`, run 0 first installs the earlier release, stores its data and upgrades before the steps.
+ */
+export declare function checkInvariants(options: CheckInvariantsOptions): Promise<InvariantReport>;
+/** Readable text for a report: each violation, the seed that replays it and its trace. */
+export declare function formatInvariantReport(report: InvariantReport): string;
+/** Throw with the formatted report unless every invariant held. */
+export declare function assertInvariants(report: InvariantReport): void;
 ```
 
 ## clockify
@@ -8346,6 +8541,201 @@ export declare function signTestToken(privateKey: ClockifyPrivateKeyInput, addon
 }, options?: boolean | {
     readonly includeExpiration?: boolean;
 }): Promise<string>;
+export { INVARIANT_UNINSTALL_DATA, INVARIANT_UNINSTALL_INSTALLATION, INVARIANT_UPGRADE_INSTALLATION, assertInvariants, checkInvariants, defineInvariants, formatInvariantReport, migrationTables, seededRandom, type AddonInvariant, type CheckInvariantsOptions, type InvariantEmulator, type InvariantFailure, type InvariantFault, type InvariantPhase, type InvariantRandom, type InvariantReport, type InvariantStep, type InvariantUpgrade, type InvariantWorld, } from "./invariants.js";
+```
+
+### testing/invariants.d.ts
+
+```ts
+import { type CompiledAddon, type RuntimeEnv } from "../define/index.js";
+import type { AddonInstance } from "../define/instance.js";
+import type { SqlDatabase, SqlMigration } from "../stores/sql.js";
+/**
+ * A fault the Clockify twin applies to the next matching request. See EmulatorFault in @apet97/clockify115-testkit.
+ * Two kinds act on Clockify's deliveries to the add-on instead: `webhook-lost` drops a delivery and `webhook-repeat` sends it twice.
+ */
+export type InvariantFault = {
+    readonly kind: string;
+    readonly remaining?: number;
+} & Readonly<Record<string, unknown>>;
+/** The part of the testkit's add-on emulator that steps and invariants use. */
+export interface InvariantEmulator {
+    readonly workspaceId: string;
+    readonly addonId: string;
+    readonly userId: string;
+    readonly url: string;
+    readonly publicKeyPem: string;
+    readonly settings: unknown;
+    readonly scope: unknown;
+    /** The twin's authoritative records, such as `entries`, `projects` and `users`. */
+    readonly state: Readonly<Record<string, unknown>>;
+    readonly fetch: typeof globalThis.fetch;
+    inject(fault: InvariantFault): void;
+    asUser(userId: string, options: {
+        readonly settings: unknown;
+        readonly scope?: unknown;
+    }): {
+        readonly fetch: typeof globalThis.fetch;
+    };
+    sendLifecycle(type: "INSTALLED" | "DELETED"): Promise<Response>;
+    sendLifecycle(type: "STATUS_CHANGED", data: {
+        readonly status: string;
+    }): Promise<Response>;
+    sendLifecycle(type: "SETTINGS_UPDATED", data: {
+        readonly settings: readonly {
+            readonly id: string;
+            readonly name: string;
+            readonly value: unknown;
+        }[];
+    }): Promise<Response>;
+    sendComponent(path?: string, options?: Record<string, unknown>): Promise<Response>;
+    sendFromComponent(path: string, options?: {
+        readonly method?: "GET" | "POST";
+        readonly body?: unknown;
+        readonly role?: string;
+    }): Promise<Response>;
+    sendWebhook(event: string, payload: unknown, options?: {
+        readonly path?: string;
+        readonly idempotencyKey?: string;
+    }): Promise<Response>;
+    close(): Promise<void>;
+}
+/** A seeded random source. The same seed gives the same choices. */
+export interface InvariantRandom {
+    /** A number from 0 inclusive to 1 exclusive. */
+    next(): number;
+    /** An integer from 0 to `below - 1`. */
+    int(below: number): number;
+    /** True with probability `p`. */
+    chance(p: number): boolean;
+    /** One item, or undefined for an empty list. */
+    pick<T>(items: readonly T[]): T | undefined;
+}
+/** What a step or an invariant sees: the running add-on, its database and the Clockify twin. */
+export interface InvariantWorld {
+    readonly app: AddonInstance;
+    readonly clock: InvariantEmulator;
+    readonly db: SqlDatabase;
+    readonly workspaceId: string;
+    readonly addonId: string;
+    readonly random: InvariantRandom;
+    /** The seed of this run. Pass it as `seed` with `runs: 1` to replay the run. */
+    readonly seed: number;
+    /** Errors the add-on reported through onError, as text without tokens. */
+    readonly errors: readonly string[];
+    /** Add a line to the run's trace, which a failure report shows. */
+    note(text: string): void;
+    /** Fetch as a person in the workspace, the owner by default, as the Clockify web app would. */
+    userFetch(userId?: string): typeof globalThis.fetch;
+    /** Start every scheduled job that is due one virtual hour after the previous call, and wait for each to end. */
+    runSchedules(): Promise<readonly {
+        readonly job: string;
+        readonly status: string;
+    }[]>;
+    /** Drop the next deliveries before they reach the add-on, as if Clockify gave up on them. */
+    loseWebhooks(count?: number): void;
+    /** Deliver each of the next deliveries twice with the same idempotency key, as a Clockify retry does. */
+    repeatWebhooks(count?: number): void;
+    /** Send a page action as the owner and return its response. */
+    action(path: string, body?: unknown): Promise<Response>;
+    /** Wait for a started job subject to end and return its final state. */
+    finished(subjectId: string): Promise<string | undefined>;
+}
+/** A business rule that must hold. Throw, or return false or a message, to report a violation. */
+export interface AddonInvariant {
+    readonly name: string;
+    readonly description?: string;
+    check(world: InvariantWorld): unknown;
+}
+/** Something that happens to the add-on: a user change, a delivery, a scheduled run. */
+export interface InvariantStep {
+    readonly name: string;
+    /** The relative chance of choosing this step. The default is 1. */
+    readonly weight?: number;
+    run(world: InvariantWorld): unknown;
+}
+export interface InvariantUpgrade {
+    /** The last migration version of the earlier release. Its installation and data exist before the upgrade. */
+    readonly from: number;
+    /** Store the earlier release's data, with its schema, before the upgrade runs. */
+    before?(world: InvariantWorld): unknown;
+    /** Rules that compare the upgraded data with what `before` stored. */
+    readonly invariants?: readonly AddonInvariant[];
+}
+export interface CheckInvariantsOptions {
+    readonly addon: CompiledAddon;
+    /** Rules checked after installation and after every step. */
+    readonly invariants: readonly AddonInvariant[];
+    /** Rules checked only after `settle`, when no work is pending. */
+    readonly settled?: readonly AddonInvariant[];
+    readonly steps: readonly InvariantStep[];
+    /** Finish pending work, for example by running the scheduled jobs, before the settled rules. */
+    settle?(world: InvariantWorld): unknown;
+    /** Faults the twin may apply before a step. Each is injected for one matching request unless it sets `remaining`. */
+    readonly faults?: readonly InvariantFault[];
+    /** The chance of injecting a fault before each step. The default is 0.3. */
+    readonly faultRate?: number;
+    /** Independent runs, each in a fresh workspace and database. The default is 20. */
+    readonly runs?: number;
+    /** Steps in each run. The default is 12. */
+    readonly length?: number;
+    /** The first run's seed. Run `n` uses `seed + n`. The default is 1. */
+    readonly seed?: number;
+    /** Also install an earlier release, store its data, upgrade and keep using the add-on. */
+    readonly upgrade?: InvariantUpgrade;
+    /** Check that removal deletes the installation and every row of the add-on's tables for the workspace. The default is true. */
+    readonly cleanup?: boolean;
+    /** Runtime options for the add-on, such as `codec`. The harness supplies the key, fetch, database and parent origin. */
+    readonly env?: Omit<RuntimeEnv, "publicKey" | "fetch" | "db" | "parentOrigin">;
+    /** Options for the testkit's emulateAddon, such as `seed`, `settings` or `now`. */
+    readonly emulator?: Readonly<Record<string, unknown>>;
+    /** Open a fresh, empty database for one run. The default is SQLite in memory. */
+    database?(): Promise<{
+        readonly db: SqlDatabase;
+        close?(): unknown;
+    }>;
+}
+export type InvariantPhase = "install" | "step" | "settled" | "upgrade" | "uninstall";
+export interface InvariantFailure {
+    readonly invariant: string;
+    readonly phase: InvariantPhase;
+    /** Replay with `seed` and `runs: 1`. */
+    readonly seed: number;
+    /** The step index within the run, from 0, when a step was the last thing that happened. */
+    readonly step?: number;
+    readonly message: string;
+    /** Steps, faults and notes in order, ending at the failure. */
+    readonly trace: readonly string[];
+}
+export interface InvariantReport {
+    readonly ok: boolean;
+    readonly seed: number;
+    readonly runs: number;
+    /** Invariant evaluations that passed or failed, across all runs. */
+    readonly checks: number;
+    /** The first failing run's first violation, if any. Property runs stop at the first counterexample. */
+    readonly failures: readonly InvariantFailure[];
+}
+/** Built-in rules, also reported by name. */
+export declare const INVARIANT_UNINSTALL_INSTALLATION = "uninstall removes the installation";
+export declare const INVARIANT_UNINSTALL_DATA = "uninstall removes the add-on's rows";
+export declare const INVARIANT_UPGRADE_INSTALLATION = "upgrade keeps the installation";
+/** Group rules and steps for reuse across tests. It only checks the names. */
+export declare function defineInvariants<const T extends Omit<CheckInvariantsOptions, "addon">>(suite: T): T;
+/** Mulberry32: small, fast and deterministic. */
+export declare function seededRandom(seed: number): InvariantRandom;
+/** The tables that the add-on's own migrations create. */
+export declare function migrationTables(migrations?: readonly SqlMigration[]): string[];
+/**
+ * Run seeded property tests against the Clockify twin: install, random steps with injected faults, settle, remove.
+ * Each run checks every invariant after each step, and the built-in removal rules at the end.
+ * With `upgrade`, run 0 first installs the earlier release, stores its data and upgrades before the steps.
+ */
+export declare function checkInvariants(options: CheckInvariantsOptions): Promise<InvariantReport>;
+/** Readable text for a report: each violation, the seed that replays it and its trace. */
+export declare function formatInvariantReport(report: InvariantReport): string;
+/** Throw with the formatted report unless every invariant held. */
+export declare function assertInvariants(report: InvariantReport): void;
 ```
 
 ## clockify115

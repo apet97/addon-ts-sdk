@@ -5,6 +5,7 @@ import { dirname } from "node:path";
 import {
   AddonSpecError,
   checkAddonReadiness,
+  checkAddonScopes,
   checkGeneratedAddon,
   doctorAddonSpec,
   generateFromSpec,
@@ -21,7 +22,8 @@ const HELP = `Usage: create-clockify-addon <directory> [options]
 Options:
   --spec <file>                Generate from a v2 spec. Defaults to the spec directory.
   --regenerate                 Rebuild generated files and add missing handlers.
-  --check                      Check the spec, handlers and generated files without writing.
+  --check                      Check the spec, handlers and generated files without writing,
+                               and compare the Clockify calls in src with the declared uses and scopes.
   --doctor                     Check the spec and handler list without writing.
   --ready                      Check Marketplace readiness, with the add-on running in the emulator.
   --json                       Print the readiness report as JSON.
@@ -115,8 +117,11 @@ try {
     const report = await checkAddonReadiness({ directory: positionals[0] });
     if (values.json) console.log(JSON.stringify(report, null, 2));
     else {
-      for (const { status, id, message } of report.checks)
+      for (const { status, id, message, guidance } of report.checks) {
         console.log(`${status.padEnd(4)}  ${id.padEnd(19)} ${message}`);
+        if (status === "fail" && guidance)
+          console.log(`${" ".repeat(26)}Guidance: ${guidance}`);
+      }
       console.log(
         report.ready
           ? "\nNo check failed. In the Developer Portal, add the descriptions, privacy policy, screenshots and pricing yourself."
@@ -152,9 +157,21 @@ try {
         ? doctorAddonSpec
         : generateFromSpec;
     const result = await run({ directory, spec });
-    console.log(
-      `${values.check || values.doctor ? "Checked" : "Generated"} ${result.directory} (${result.handlers.length} handlers, ${result.scopes.length} scopes)`,
-    );
+    const scopes =
+      values.check &&
+      (await checkAddonScopes({ directory: result.directory, optional: true }));
+    const failed = scopes ? scopes.findings.filter(({ stub }) => !stub) : [];
+    for (const { code, message } of scopes ? scopes.findings : [])
+      if (!failed.some((finding) => finding.message === message))
+        console.log(`pending ${code} ${message}`);
+    if (failed.length) {
+      for (const { code, message } of failed)
+        console.error(`${code} ${message}`);
+      process.exitCode = 1;
+    } else
+      console.log(
+        `${values.check || values.doctor ? "Checked" : "Generated"} ${result.directory} (${result.handlers.length} handlers, ${result.scopes.length} scopes)`,
+      );
   } else {
     if (positionals.length !== 1) {
       throw new Error(
