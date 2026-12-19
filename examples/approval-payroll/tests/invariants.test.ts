@@ -14,7 +14,7 @@ test("the payroll invariants hold across seeded runs with people, faults, lost d
     const report = await checkInvariants({
       addon,
       ...payrollInvariants(sink),
-      runs: 12,
+      runs: 30,
     });
     assert.ok(report.ok, formatInvariantReport(report));
     assert.ok(report.checks > 400, `Only ${report.checks} checks ran.`);

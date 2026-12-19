@@ -1,12 +1,11 @@
 {
-  "approvedBy": "m5-workflow builder, proof run",
-  "approvedAt": "2026-12-19T00:48:19.186Z",
-  "mode": "unattended",
-  "digest": "d03b6b982685eb0f8b7cfcb057a4f8e20d229ae64d60eafdbb84b5be802439b3",
+  "approvedBy": "fix-seeds builder, proof run",
+  "approvedAt": "2026-12-19T15:20:09.947Z",
+  "digest": "23e96fbe8cb15b99c934709a4de774bb7472a6d83708d2ab5f4625ca09faf7d1",
   "files": {
     "workflow/request.md": "d37a197b2f6c7b22c2c73d25927ae25b21e66ce0177963895f88c2449475fff5",
-    "addon.spec.json": "65c9dea3fca7b9ca59d8d1228efe9547bffe24c93f4ffe09c0890dfd0abe7804",
+    "addon.spec.json": "ea2e179b2552feee44aa3b8dd56e15be590c26b1bfc165450b869a12527283b2",
     "workflow/invariants.ts": "81d94931e96cd4137fec957270cf260a3c2a8be550402fce9564a678b15bf023",
-    "workflow/PROPOSAL.md": "4d3353389e44483f2f75cfb9910ef1489e1ab2b4ff10127bebf6c80f300aada8"
+    "workflow/PROPOSAL.md": "52130815754bafc3793a604089304e1d4b9ae74b55a37efa7405b1b2da3270cd"
   }
 }

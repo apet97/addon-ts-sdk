@@ -8,9 +8,9 @@ export const metadata = {
   minimalSubscriptionPlan: "FREE",
   runtime: "node",
   store: "sqlite",
-  scopes: ["WORKSPACE_READ"],
+  scopes: ["TIME_ENTRY_READ", "WORKSPACE_READ"],
 } as const;
 export const operations = {
   "components.review": ["workspaces.get"],
-  "webhooks.entries": [],
+  "webhooks.entries": ["timeEntries.get"],
 } as const;

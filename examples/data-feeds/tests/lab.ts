@@ -441,12 +441,16 @@ export async function expectedTotals(
       expectations.set(metric, run.totals.seconds ?? null);
     else if (metric === "billableDuration")
       expectations.set(metric, run.totals.billableSeconds ?? null);
-    else
+    else {
       for (const { currency, amounts } of run.amounts.byCurrency) {
         const value = amounts[measure as "EARNED"];
         if (value !== undefined)
           expectations.set(`${metric}/${currency}`, roundMinorUnits(value));
       }
+      // A report with no amount, such as an empty one, gives one money line without a currency or a number.
+      if (![...expectations.keys()].some((key) => key.startsWith(`${metric}/`)))
+        expectations.set(`${metric}/null`, null);
+    }
   }
   return expectations;
 }
