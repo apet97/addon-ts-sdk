@@ -142,18 +142,20 @@ and `other`.
   and writing are denied under: the whole bench work root (every scratch folder, every condition's
   toolkit, the temp and grading folders), every checkout of this repository and `clockify-ts-sdk`
   and the folders that hold them (from `git worktree list`), their git stores, the results folder,
-  `/private/tmp` and the system temp folder, `~/.claude/projects` and `~/.codex` (other sessions'
+  `/private/tmp` and the runner's temp folder, `~/.claude/projects` and `~/.codex` (other sessions'
   transcripts), and whatever `--deny` or `BENCH_DENY` adds (comma-separated). The only exceptions
   are the run's own scratch folder, its own temp folder and its own Claude session folder (read and
   write), and its own condition's toolkit and the Node installation (read). File metadata stays
-  readable, so path lookups through a denied parent work. While it is graded, the add-on runs under
-  the same profile with only loopback network.
+  readable, so path lookups through a denied parent work. The macOS per-user temp folder
+  (`getconf DARWIN_USER_TEMP_DIR`), which `mktemp` uses whatever `TMPDIR` says, stays usable by
+  name but cannot be listed, so a run cannot find other runs' randomly named files there. While it
+  is graded, the add-on runs under the same profile with only loopback network.
 - The dry run proves this with a probe: a script, no model, run exactly as an agent is, under a
   platform run's profile while a raw run and its grading folder exist. It must fail to list `..`
   or the grading folders, to read or write the other run's folder, to read the raw toolkit, the
   other run's hidden test, the repository's hidden tests and solutions, the results folder and
-  the shared temp folder, and must succeed reading and writing its own folders and reading its
-  own toolkit.
+  a file in `/tmp`, and to list the per-user temp folder; it must succeed reading and writing its
+  own folders, creating a file in the per-user temp folder and reading its own toolkit.
 - Anything else the user account can read stays readable (other folders in the home directory,
   for example). Put copies of the hidden tests only in denied places, or add their folders with
   `--deny`.
