@@ -1,0 +1,77 @@
+# From a request to a verified add-on
+
+This workflow takes a feature request written in plain language to an add-on that passes its
+invariants, the local host and the readiness audit, with a preview bundle ready to deploy. A
+person approves what will be built before any code exists. A developer or an agent runs the same
+commands; the agent's version of this page is the skill reference
+[`request-workflow.md`](../../create-clockify-addon/skill/references/request-workflow.md).
+
+## The steps
+
+| Step     | Command                                                                        | Result                                                                          |
+| -------- | ------------------------------------------------------------------------------ | ------------------------------------------------------------------------------- |
+| Start    | `npx create-clockify-addon ./my-addon --workflow start --request "<request>"`  | `workflow/request.md`, a starter `addon.spec.json` and `workflow/invariants.ts` |
+| Describe | Edit `addon.spec.json` and `workflow/invariants.ts`                            | The spec and the business rules the request implies                             |
+| Propose  | `npx create-clockify-addon ./my-addon --workflow propose`                      | `workflow/PROPOSAL.md`                                                          |
+| Approve  | `npx create-clockify-addon ./my-addon --workflow approve --by "<reviewer>"`    | `workflow/approval.json`                                                        |
+| Generate | `npx create-clockify-addon ./my-addon --workflow generate`, then `npm install` | The project, its handler stubs and `tests/invariants.test.ts`                   |
+| Complete | Write the handlers that the previous step lists                                | Business logic in `src/handlers/` and `src/lib/`                                |
+| Verify   | `npx create-clockify-addon ./my-addon --workflow verify`                       | `npm run verify` with the invariants, then the offline local host               |
+| Audit    | `npx create-clockify-addon ./my-addon --workflow audit`                        | The readiness report, including the static scope check                          |
+| Preview  | `npx create-clockify-addon ./my-addon --workflow preview --dry-run`            | `dist/preview/` with the bundle and `preview.json`                              |
+
+`npx create-clockify-addon ./my-addon --workflow run` runs every step that a command can do, in
+order, and stops at the first one that is not done with the next thing to do: write a missing
+file, wait for approval, `npm install`, complete a handler, fix a failed check. It never approves
+and never deploys. Add `--json` to any step for a machine-readable report.
+
+## What the reviewer approves
+
+`workflow/PROPOSAL.md` is generated from the request, the spec and the invariants, so it always
+matches them. It shows:
+
+- the request, word for word
+- the add-on: pages and who can open them, routes, webhooks and their events, jobs, lifecycle
+  hooks, settings, stored tables and the manifest scopes
+- the plan of API effects: each Clockify operation the add-on calls, its request, whether it
+  reads or writes, the scope it needs, and whether a retry is safe, each claim with its evidence
+  label from the behaviour model in `@apet97/clockify115-sdk/behavior`
+- the invariants, the steps that exercise them and the faults injected between steps
+- risks: writes that a retry could apply twice, operations without evidence of add-on access,
+  and a missing description or placeholder key
+
+The approval records the reviewer's name and a digest of the request, the spec, the invariants
+and the proposal. If any of them changes afterwards, `generate`, `verify`, `audit` and `preview`
+refuse with `E_WORKFLOW_UNAPPROVED` until the new proposal is approved. An agent shows the
+proposal to a person and waits; it never approves its own proposal. When an invariant turns out
+to be wrong during the build, change it and get a new approval rather than weakening it.
+
+## Verification and the preview
+
+`verify` runs the project's `npm run verify`: type checks, the spec and scope declarations, lint,
+format, the signed offline test and `tests/invariants.test.ts`, which checks the approved
+invariants with seeded random steps against the Clockify twin, with faults and removal. It then
+runs the [local host](local-host.md) with `--offline`: install, open and screenshot every page,
+uninstall, and check that no data remains. `audit` is the readiness check (`--ready`).
+
+`preview` builds `dist/preview/`: for Node, one self-contained `server.mjs` and a Dockerfile; for
+Workers, `worker.js` and a `wrangler.toml`. `preview.json` records the approval digest, the
+bundle hash, the exact deploy commands and anything that blocks a real deploy, such as a
+placeholder key or D1 database ID, or code that has not passed `verify` since the approval. `--dry-run` starts a Node bundle offline with throwaway
+settings and checks that it serves the generated manifest. Deploying the preview and installing it
+in a developer workspace from `<preview-url>/manifest` is a separate decision for a person; see
+[Deployment and operations](deployment-and-operations.md).
+
+## Worked example
+
+[`examples/short-entries`](../../examples/short-entries/workflow/PROPOSAL.md) went through every step: its
+`workflow/` folder holds the request, the approved proposal, the approval and the invariants. Its
+first verification failed an approved invariant (raising the minimum did not list entries that
+became short), and the fix changed the spec, so the proposal was approved again before the run
+passed.
+
+Inside this repository without registry access, create the project under `examples/` or symlink
+the repository's `node_modules` into it before `--workflow start`, so the install step finds the
+linked SDK, client and testkit. In a fresh checkout, build them first: `npm run pair:build` for
+the client and testkit, then `npm run build` for the SDK. Do not run `npm install` in a project
+whose `node_modules` is that link.

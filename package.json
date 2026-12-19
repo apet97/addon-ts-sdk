@@ -27,7 +27,7 @@
     "verify:registry": "node scripts/verify-registry-consumer.mjs",
     "verify:quick-start": "node scripts/verify-registry-consumer.mjs --packed",
     "verify:scaffolds": "node create-clockify-addon/scripts/verify-scaffolds.mjs",
-    "verify:examples": "npm run verify -w required-fields-audit -w required-fields-audit-pg -w retainer-pace -w csv-time-import -w client-approval -w budget-alerts -w weekly-report -w time-ledger -w workspace-doctor -w data-feeds -w approval-payroll -w migration-kit -w examples-e2e",
+    "verify:examples": "npm run verify -w required-fields-audit -w required-fields-audit-pg -w retainer-pace -w csv-time-import -w client-approval -w budget-alerts -w weekly-report -w time-ledger -w workspace-doctor -w data-feeds -w approval-payroll -w migration-kit -w short-entries -w examples-e2e",
     "bench": "npm run bench -w addon-sdk-bench",
     "dev:clockify-local": "npm run dev:clockify-local -w @apet97/clockify-addon-sdk --",
     "test:replay": "npm run test:replay -w @apet97/clockify-addon-sdk",

@@ -19,6 +19,18 @@ export {
   runLocalHost,
 } from "./host.mjs";
 export { findChrome } from "./browser.mjs";
+export {
+  approveAddon,
+  auditAddon,
+  buildPreview,
+  generateApprovedAddon,
+  proposeAddon,
+  runWorkflow,
+  startAddonRequest,
+  verifyAddon,
+  workflowFiles,
+  workflowSteps,
+} from "./workflow.mjs";
 
 const builders = new Map([
   ["1.5", "v1_5Builder"],

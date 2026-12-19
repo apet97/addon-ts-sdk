@@ -95,6 +95,23 @@ Next release: 2.0.0, because `AddonErrorSource` gains values (see Breaking).
   installation. Run `migratePlanJournal(db)` (namespace `CLOCKIFY_PLAN_JOURNAL_NAMESPACE`) after the
   SDK migrations.
 
+- `create-clockify-addon --workflow <step>` takes a plain-language request to a verified add-on:
+  `start --request`, `propose`, `approve --by`, `generate`, `verify`, `audit`, `preview
+  [--dry-run]`, and `run`, which runs the steps in order and reports where it stopped. `propose`
+  writes `workflow/PROPOSAL.md` with the spec, the plan of API effects from the behaviour model
+  (effect, scope and retry safety with evidence labels), the invariants and the risks. `approve`
+  binds the reviewer to a digest of the request, spec, invariants and proposal; any later change
+  makes `generate`, `verify`, `audit` and `preview` refuse with the new code
+  `E_WORKFLOW_UNAPPROVED`. `generate` adds `tests/invariants.test.ts`, which checks
+  `workflow/invariants.ts` with `checkInvariants`. `preview` builds a self-contained Node bundle
+  with a Dockerfile, or a Worker bundle with its `wrangler.toml`, plus `preview.json` with the
+  exact deploy commands; it never deploys, and `--dry-run` starts a Node bundle offline and
+  compares its manifest. The same steps are exported as `startAddonRequest`, `proposeAddon`,
+  `approveAddon`, `generateApprovedAddon`, `verifyAddon`, `auditAddon`, `buildPreview` and
+  `runWorkflow`. New refusal code `E_WORKFLOW`. Skill reference `request-workflow.md`, guide
+  `docs/guides/request-to-addon.md` and the worked example `examples/short-entries`.
+- The generator leaves a top-level `workflow/` folder alone, so a new spec project may already
+  hold the workflow's files.
 - `@apet97/clockify-addon-sdk/jobs`: `JobContext.fencedAtomic(statements)` applies SQL statements in
   one transaction together with the job's ownership check. Before, a handler could only call
   `ctx.fence()` and then `ctx.db.atomic(...)`, so a lease lost or an installation deactivated
@@ -266,6 +283,22 @@ Next release: 2.0.0, because `AddonErrorSource` gains values (see Breaking).
 
 ### Fixed
 
+- `create-clockify-addon --host --offline` no longer refuses `--offline` as an unknown option.
+- `checkInvariants` moves the twin's clock one virtual second before each step and before
+  `settle`. Before, the clock never moved, so a run that made more than 50 add-on requests in all
+  was rate limited for the rest of the run and its jobs retried until they timed out. A failure
+  trace now also names each operation the twin had no recording for, such as
+  `twin has no recording for timeEntries.update (PUT /workspaces/…/time-entries/…)`, where it
+  showed only `Clockify request failed (HTTP 501)`.
+- `--workflow preview` lists a blocker when `--workflow verify` has not passed for the approved
+  files and the current `src/` and `tests/`. A passing verify records `workflow/verified.json`.
+  Before, a preview of code that failed its invariants listed no blocker.
+- `--workflow propose` lists a page's own views and actions as routes, not as pages with an
+  `undefined` type, and says `Stored tables: none.` without the uninstall sentence when there are
+  none. `--workflow start` gives the starter spec the key `clockify-addon` when the directory name
+  is shorter than the 2 characters a key needs.
+- The generated `tests/addon.e2e.test.ts` reads a route's reply as JSON only when it is JSON, so a
+  view that sends a CSV or another file passes.
 - A `/define` job checks its ownership before every Clockify request it sends, not only before
   writes and repeats. Before, a report that `runTimeReport` repeated with `HIDE_AMOUNT` after a 403
   was a new read and went out after the lease was lost or the installation deactivated. Now it is

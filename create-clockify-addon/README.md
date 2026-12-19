@@ -303,6 +303,32 @@ console.log(studio.url);
 await studio.close();
 ```
 
+### Request workflow
+
+`--workflow` takes a plain-language request to a verified add-on, one command per step:
+`start --request "<text>"`, `propose`, `approve --by "<reviewer>"`, `generate`, `verify`,
+`audit` and `preview [--dry-run]`. `--workflow run` runs them in order and reports the step where
+it stopped and what to do next; it never approves or deploys. The request, the invariants
+(`workflow/invariants.ts`), the generated proposal (`workflow/PROPOSAL.md`) and the approval
+(`workflow/approval.json`) live in `workflow/`, which the generator leaves alone.
+
+```bash
+npx create-clockify-addon ./short-entries --workflow start --request "List time entries shorter than an admin-set minimum on an admin sidebar page."
+# write addon.spec.json and workflow/invariants.ts, then:
+npx create-clockify-addon ./short-entries --workflow propose
+npx create-clockify-addon ./short-entries --workflow approve --by "Reviewer Name"
+npx create-clockify-addon ./short-entries --workflow run
+```
+
+The proposal lists the spec, the plan of API effects from the behaviour model (each operation's
+effect, scope and retry safety with its evidence label), the invariants and the risks. A change to
+the request, spec or invariants after approval makes `generate`, `verify`, `audit` and `preview`
+refuse with `E_WORKFLOW_UNAPPROVED`. `preview` writes `dist/preview/` with a self-contained bundle
+and `preview.json` holding the exact deploy commands; `--dry-run` starts a Node bundle offline and
+compares its manifest. The functions `startAddonRequest`, `proposeAddon`, `approveAddon`,
+`generateApprovedAddon`, `verifyAddon`, `auditAddon`, `buildPreview` and `runWorkflow` do the same
+from code. The [request guide](../docs/guides/request-to-addon.md) explains each step.
+
 ### Generate programmatically
 
 ```ts

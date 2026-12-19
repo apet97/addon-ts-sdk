@@ -4147,6 +4147,13 @@ export interface InvariantEmulator {
     inject(fault: InvariantFault): void;
     /** Advance the twin's virtual clock and run its due deliveries. */
     advance(ms: number): Promise<void>;
+    /** Every request the twin answered; `kind: "unknown"` marks one it has no recording for (HTTP 501). */
+    readonly requests?: readonly {
+        readonly method: string;
+        readonly path: string;
+        readonly action: string;
+        readonly kind: string;
+    }[];
     asUser(userId: string, options: {
         readonly settings: unknown;
         readonly scope?: unknown;
@@ -8608,6 +8615,13 @@ export interface InvariantEmulator {
     inject(fault: InvariantFault): void;
     /** Advance the twin's virtual clock and run its due deliveries. */
     advance(ms: number): Promise<void>;
+    /** Every request the twin answered; `kind: "unknown"` marks one it has no recording for (HTTP 501). */
+    readonly requests?: readonly {
+        readonly method: string;
+        readonly path: string;
+        readonly action: string;
+        readonly kind: string;
+    }[];
     asUser(userId: string, options: {
         readonly settings: unknown;
         readonly scope?: unknown;

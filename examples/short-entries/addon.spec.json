@@ -1,0 +1,48 @@
+{
+  "$schema": "./node_modules/create-clockify-addon/addon.spec.schema.json",
+  "specVersion": 2,
+  "key": "short-entries",
+  "name": "Short entries",
+  "description": "Lists finished time entries shorter than an admin-set minimum on an admin sidebar page. It keeps the length of each finished entry, so a changed minimum applies at once.",
+  "runtime": "node",
+  "store": "sqlite",
+  "components": {
+    "review": {
+      "type": "sidebar",
+      "label": "Short entries",
+      "accessLevel": "ADMINS",
+      "uses": ["workspaces.get"]
+    }
+  },
+  "settings": {
+    "kind": "managed",
+    "tabs": [
+      {
+        "id": "general",
+        "name": "General",
+        "settings": [
+          {
+            "id": "minimumMinutes",
+            "name": "Shortest real entry, in minutes",
+            "type": "NUMBER",
+            "value": 5
+          }
+        ]
+      }
+    ]
+  },
+  "webhooks": {
+    "entries": {
+      "events": ["NEW_TIME_ENTRY", "TIME_ENTRY_UPDATED", "TIME_ENTRY_DELETED"],
+      "mode": "once"
+    }
+  },
+  "migrations": [
+    {
+      "version": 1,
+      "statements": [
+        "CREATE TABLE entry_lengths (workspace_id TEXT NOT NULL, entry_id TEXT NOT NULL, user_id TEXT NOT NULL, seconds BIGINT NOT NULL, PRIMARY KEY (workspace_id, entry_id))"
+      ]
+    }
+  ]
+}

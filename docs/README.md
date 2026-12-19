@@ -16,6 +16,7 @@
 - [Deployment and operations](guides/deployment-and-operations.md)
 - [Production kit](guides/production-kit.md)
 - [Local Clockify host](guides/local-host.md)
+- [From a request to a verified add-on](guides/request-to-addon.md)
 - [Troubleshooting](guides/troubleshooting.md)
 
 ## Package entry points

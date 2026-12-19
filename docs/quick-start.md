@@ -9,13 +9,30 @@ is fine) for the last step only. Everything before it runs offline.
 
 ## 1. Turn the request into a spec
 
-> **Placeholder (track m5-workflow):** the request-to-spec workflow command goes here once it is on main.
+```sh
+npx -p create-clockify-addon -p @apet97/clockify-addon-sdk -p @apet97/clockify115-sdk \
+  create-clockify-addon ./my-addon --workflow start --request "<what the add-on should do>"
+```
 
-Until the request-to-spec command lands, write `addon.spec.json` by hand. It declares who sees the
-add-on (`components`), which events change its data (`webhooks`), what it stores (`store`,
-`migrations`), what runs in the background (`jobs`) and, for each handler, the Clockify operations
-it calls (`uses`). Every field is in the [spec reference](../create-clockify-addon/skill/references/spec.md),
-and the example specs listed in [`llms.txt`](../llms.txt) are complete to start from.
+This writes `workflow/request.md`, a starter `addon.spec.json` and `workflow/invariants.ts`. Fill
+in the spec: who sees the add-on (`components`), which events change its data (`webhooks`), what
+it stores (`store`, `migrations`), what runs in the background (`jobs`) and, for each handler, the
+Clockify operations it calls (`uses`). Every field is in the
+[spec reference](../create-clockify-addon/skill/references/spec.md), and the example specs listed
+in [`llms.txt`](../llms.txt) are complete to start from. Write the business rules the request
+implies as invariants, then get the plan approved:
+
+```sh
+npx create-clockify-addon ./my-addon --workflow propose
+npx create-clockify-addon ./my-addon --workflow approve --by "<reviewer>"
+```
+
+`propose` writes `workflow/PROPOSAL.md` with the spec, the plan of API effects from the behaviour
+model, the invariants and the risks; a person reviews it and approves it. After approval,
+`--workflow generate` writes the project and `--workflow run` takes every remaining step (verify,
+audit, preview) in order and stops at the first one that is not done. The
+[request workflow guide](guides/request-to-addon.md) covers each step. The steps below are the
+same checks run by hand, and the path for a spec you already have.
 
 ## 2. Generate the project
 

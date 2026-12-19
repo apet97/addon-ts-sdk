@@ -1,17 +1,26 @@
 #!/usr/bin/env node
 import { parseArgs } from "node:util";
+import { readFile } from "node:fs/promises";
 import { dirname } from "node:path";
 
 import {
   AddonSpecError,
+  approveAddon,
+  auditAddon,
+  buildPreview,
   checkAddonReadiness,
   checkAddonScopes,
   checkGeneratedAddon,
   doctorAddonSpec,
+  generateApprovedAddon,
   generateFromSpec,
+  proposeAddon,
+  runWorkflow,
   scaffoldClockifyAddon,
+  startAddonRequest,
   startAddonStudio,
   runLocalHost,
+  verifyAddon,
 } from "../src/index.mjs";
 
 const HELP = `Usage: create-clockify-addon <directory> [options]
@@ -20,6 +29,8 @@ const HELP = `Usage: create-clockify-addon <directory> [options]
        create-clockify-addon [directory] --ready [--json]
        create-clockify-addon [directory] --studio [--port <port>]
        create-clockify-addon [directory] --host [--offline] [--screenshots <dir>] [--role <role>] [--plan <plan>] [--currency <code>] [--time-zone <zone>]
+       create-clockify-addon <directory> --workflow start --request <text|@file> [--key <key>] [--name <name>]
+       create-clockify-addon [directory] --workflow <propose|approve|generate|verify|audit|preview|run> [--by <name>] [--dry-run] [--json]
 
 Options:
   --spec <file>                Generate from a v2 spec. Defaults to the spec directory.
@@ -33,6 +44,19 @@ Options:
   --host                       Offline: install the add-on in a simulated workspace, open and screenshot each
                                page, uninstall it and check that no data remains. Prints a JSON report.
   --offline                    With --host on macOS, also deny all outbound network access at the OS level.
+  --workflow <step>            The request-to-add-on workflow, one step at a time, or run for all steps in order:
+                               start     write workflow/request.md, a starter addon.spec.json and workflow/invariants.ts
+                               propose   write workflow/PROPOSAL.md: spec, plan of API effects, invariants and risks
+                               approve   record a person's approval of the current proposal (needs --by)
+                               generate  generate the approved project and its invariants test
+                               verify    npm run verify (tests and invariants), then the offline local host
+                               audit     the readiness audit, including the static scope check
+                               preview   build the deployable bundle in dist/preview and print the deploy command;
+                                         --dry-run also starts it offline. It never deploys.
+                               run       run the steps in order and report where it stopped (never approves or deploys)
+  --request <text|@file>       With --workflow start: the feature request in plain language, or @ and a file.
+  --by <name>                  With --workflow approve: the person who reviewed the proposal.
+  --dry-run                    With --workflow preview: check the bundle offline.
   --port <port>                Studio port on 127.0.0.1. Default: 4747.
   --runtime <node|worker>       Runtime bootstrap to generate. Default: node.
   --features <all|minimal>     Include lifecycle and webhook routes. Default: all.
@@ -64,6 +88,114 @@ function studioLine(event) {
   }
 }
 
+const workflowOptions = {
+  start: ["request", "key", "name"],
+  propose: ["json"],
+  approve: ["by", "json"],
+  generate: ["json"],
+  verify: ["offline", "json"],
+  audit: ["json"],
+  preview: ["dry-run", "json"],
+  run: ["offline", "json"],
+};
+
+async function workflow(values, positionals) {
+  const step = values.workflow;
+  const allowed = workflowOptions[step];
+  if (!allowed)
+    throw new Error(
+      `--workflow must be one of: ${Object.keys(workflowOptions).join(", ")}.`,
+    );
+  const extra = Object.keys(values).filter(
+    (key) => key !== "workflow" && !allowed.includes(key),
+  );
+  if (positionals.length > 1 || extra.length)
+    throw new Error(
+      `Use --workflow ${step} with at most one directory${allowed.length ? ` and ${allowed.map((key) => "--" + key).join(", ")}` : ""}.`,
+    );
+  const directory = positionals[0] ?? ".";
+  const print = (result, lines) =>
+    console.log(
+      values.json ? JSON.stringify(result, null, 2) : lines.join("\n"),
+    );
+  if (step === "start") {
+    let request = values.request;
+    if (request?.startsWith("@"))
+      request = await readFile(request.slice(1), "utf8");
+    const result = await startAddonRequest({
+      directory,
+      request,
+      key: values.key,
+      name: values.name,
+    });
+    print(result, [
+      `Started ${result.directory}: ${result.files.join(", ")}.`,
+      "Next: write addon.spec.json and workflow/invariants.ts for the request, then run --workflow propose.",
+    ]);
+  } else if (step === "propose") {
+    const result = await proposeAddon({ directory });
+    print(result, [
+      `Wrote ${result.proposal} (digest ${result.digest}).`,
+      `${result.effects.length} Clockify operations, ${result.invariants.length} invariants.`,
+      "Stop here: a person reviews the proposal and approves it with --workflow approve --by <name>.",
+    ]);
+  } else if (step === "approve") {
+    const result = await approveAddon({ directory, by: values.by });
+    print(result, [
+      `Approved ${result.digest} by ${result.approvedBy}. Next: --workflow generate.`,
+    ]);
+  } else if (step === "generate") {
+    const result = await generateApprovedAddon({ directory });
+    print(result, [
+      `Generated ${result.directory} (${result.handlers.length} handlers, ${result.scopes.length} scopes).`,
+      result.stubs.length
+        ? `Write the logic of: ${result.stubs.join(", ")}. Then run --workflow verify.`
+        : "Next: --workflow verify.",
+    ]);
+  } else if (step === "verify") {
+    const result = await verifyAddon({ directory, offline: values.offline });
+    print(
+      result,
+      result.checks.map(
+        ({ id, ok, message }) => `${ok ? "pass" : "fail"}  ${id}: ${message}`,
+      ),
+    );
+    if (!result.ok) process.exitCode = 1;
+  } else if (step === "audit") {
+    const result = await auditAddon({ directory });
+    print(
+      result,
+      result.checks.map(
+        ({ status, id, message }) =>
+          `${status.padEnd(4)}  ${id.padEnd(19)} ${message}`,
+      ),
+    );
+    if (!result.ready) process.exitCode = 1;
+  } else if (step === "preview") {
+    const result = await buildPreview({ directory, dryRun: values["dry-run"] });
+    print(result, [
+      `Built ${result.folder}/${result.bundle.file} (sha256 ${result.bundle.sha256}).`,
+      ...(result.dryRun ? [`Dry run: ${result.dryRun.message}`] : []),
+      ...result.blockers.map((line) => `Before deploying: ${line}`),
+      "Deploy command (not run):",
+      ...result.deploy.map((line) => `  ${line}`),
+    ]);
+    if (!result.ok) process.exitCode = 1;
+  } else {
+    const result = await runWorkflow({ directory, offline: values.offline });
+    print(result, [
+      ...result.steps.map(
+        ({ step: name, status, message }) =>
+          `${status.padEnd(7)}  ${name.padEnd(8)} ${message}`,
+      ),
+      result.ok
+        ? "The workflow is complete. Deploying the preview is a separate decision; the commands are in dist/preview/preview.json."
+        : `Stopped at ${result.stoppedAt}. Next: ${result.next}`,
+    ]);
+    if (!result.ok) process.exitCode = 1;
+  }
+}
+
 function choice(name, value, allowed) {
   if (allowed.includes(value)) return value;
   throw new Error(`${name} must be one of: ${allowed.join(", ")}.`);
@@ -82,6 +214,10 @@ try {
       studio: { type: "boolean" },
       host: { type: "boolean" },
       offline: { type: "boolean" },
+      workflow: { type: "string" },
+      request: { type: "string" },
+      by: { type: "string" },
+      "dry-run": { type: "boolean" },
       screenshots: { type: "string" },
       role: { type: "string" },
       currency: { type: "string" },
@@ -101,6 +237,8 @@ try {
 
   if (values.help) {
     console.log(HELP);
+  } else if (values.workflow !== undefined) {
+    await workflow(values, positionals);
   } else if (values.studio) {
     const port = values.port === undefined ? undefined : Number(values.port);
     if (
