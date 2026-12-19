@@ -1,0 +1,24 @@
+{
+  "key": "bench-admin-archive-tag",
+  "name": "Archive tags",
+  "schemaVersion": "1.6",
+  "minimalSubscriptionPlan": "FREE",
+  "baseUrl": "https://addon.invalid",
+  "scopes": ["TAG_READ", "TAG_WRITE"],
+  "lifecycle": [
+    { "type": "INSTALLED", "path": "/lifecycle/installed" },
+    { "type": "DELETED", "path": "/lifecycle/deleted" },
+    { "type": "STATUS_CHANGED", "path": "/lifecycle/status-changed" },
+    { "type": "SETTINGS_UPDATED", "path": "/lifecycle/settings-updated" }
+  ],
+  "components": [
+    {
+      "type": "sidebar",
+      "label": "Archive tags",
+      "path": "/components/tags",
+      "accessLevel": "ADMINS"
+    }
+  ],
+  "webhooks": [],
+  "description": "Lets admins archive a tag by name."
+}

@@ -28,6 +28,8 @@
     "verify:scaffolds": "node create-clockify-addon/scripts/verify-scaffolds.mjs",
     "verify:examples": "npm run verify -w required-fields-audit -w required-fields-audit-pg -w retainer-pace -w csv-time-import -w client-approval -w budget-alerts -w weekly-report -w time-ledger -w examples-e2e",
     "bench": "npm run bench -w addon-sdk-bench",
+    "bench:agents": "node benchmark/run.mjs",
+    "bench:agents:dry-run": "node benchmark/run.mjs --dry-run --jobs 4",
     "dev:clockify-local": "npm run dev:clockify-local -w @apet97/clockify-addon-sdk --",
     "test:replay": "npm run test:replay -w @apet97/clockify-addon-sdk",
     "verify:fast": "npm run verify:fast -w @apet97/clockify-addon-sdk",
@@ -82,6 +84,7 @@
     "pair:check": "Check CI pins, linked packages and the recorded build without repairing them.",
     "pair:test": "Test source, link and output mismatches in a disposable checkout.",
     "harness:test": "Check the development harness against the vendored Clockify schema and offline testkit.",
-    "harness:receipt": "Validate the redacted development installation and revision observation."
+    "harness:receipt": "Validate the redacted development installation and revision observation.",
+    "bench:agents:dry-run": "Validate the 25 agent-benchmark tasks against the twin and grade the reference solutions, without running agents."
   }
 }

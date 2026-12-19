@@ -1,0 +1,5 @@
+{
+  "id": "t07-entry-counter",
+  "title": "Count entries per person",
+  "categories": ["webhook", "read"]
+}
