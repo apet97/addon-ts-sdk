@@ -2,7 +2,6 @@ import { defineAddon, type CompiledAddon, type RuntimeEnv } from "../define";
 import type { AddonInstance } from "../define/instance";
 import type { AddonEvent } from "../define/observe";
 import type { SqlDatabase, SqlMigration } from "../stores/sql";
-import { sql } from "../stores/sql";
 
 const PARENT_ORIGIN = "https://app.clockify.me";
 const HOUR_MS = 3_600_000;
@@ -199,7 +198,7 @@ export interface CheckInvariantsOptions {
   readonly seed?: number;
   /** Also install an earlier release, store its data, upgrade and keep using the add-on. */
   readonly upgrade?: InvariantUpgrade;
-  /** Check that removal deletes the installation and every row of the add-on's tables for the workspace. The default is true. */
+  /** Check that removal deletes the installation and every row, in any table of the database, that holds the workspace's ID. The default is true. */
   readonly cleanup?: boolean;
   /** Runtime options for the add-on, such as `codec`. The harness supplies the key, fetch, database and parent origin. */
   readonly env?: Omit<RuntimeEnv, "publicKey" | "fetch" | "db" | "parentOrigin">;
@@ -355,7 +354,6 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
   const rate = options.faultRate ?? DEFAULT_FAULT_RATE;
   const open = options.database ?? memoryDatabase;
   const manifest = (await options.addon.compile()).manifest;
-  const tables = migrationTables(options.addon.definition.migrations);
   const weights = options.steps.map((step) => step.weight ?? 1);
   const totalWeight = weights.reduce((sum, weight) => sum + weight, 0);
   if (!(totalWeight > 0)) throw new TypeError("Give at least one step a positive weight.");
@@ -585,21 +583,14 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
             : undefined,
         );
         await builtIn(INVARIANT_UNINSTALL_DATA, "uninstall", async () => {
-          const left: string[] = [];
-          for (const table of tables) {
-            let rows;
-            try {
-              rows = await storage.db.run(
-                sql(`SELECT COUNT(*) AS count FROM ${table} WHERE workspace_id = ?`, [
-                  clock.workspaceId,
-                ]),
-              );
-            } catch {
-              continue; // The table has no workspace_id column, or a later migration dropped it.
-            }
-            const count = Number(rows[0]?.count ?? 0);
-            if (count) left.push(`${table} (${count})`);
-          }
+          // Every table in the database's catalogue and any column holding the workspace's ID, not
+          // only the tables the migrations declare with a workspace_id column.
+          const left = Object.entries(
+            await world.app.residualData({
+              workspaceId: clock.workspaceId,
+              addonId: clock.addonId,
+            }),
+          ).map(([table, count]) => `${table} (${count})`);
           return left.length
             ? `Rows of the removed workspace remain in ${left.join(", ")}.`
             : undefined;

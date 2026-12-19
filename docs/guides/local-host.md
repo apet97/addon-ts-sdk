@@ -12,8 +12,8 @@ npx create-clockify-addon . --host --screenshots shots --role admin --plan PRO -
 
 This installs the add-on, opens and screenshots every component and settings page in headless
 Chrome, uninstalls it and prints a JSON report. `ok` is true only when install and uninstall
-succeeded, every page answered 200 without reaching outside the host, no row still names the
-installation and nothing tried to reach the network. On macOS, `--offline` also denies all
+succeeded, every page answered 200 without reaching outside the host, no row of any table still
+holds the workspace's ID and nothing tried to reach the network. On macOS, `--offline` also denies all
 outbound connections at the operating-system level.
 
 ## From code

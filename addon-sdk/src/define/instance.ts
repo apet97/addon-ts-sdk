@@ -106,7 +106,12 @@ export class AddonInstance extends ClockifyAddon<AddonPlan["manifest"]> {
     return this.counters.snapshot();
   }
 
-  /** Rows that still name the installation, by table, including the installation itself. Empty after a clean uninstall. */
+  /**
+   * Rows of every table in the database that hold the workspace's ID in any column (limited to the
+   * add-on where the table has `addon_id`), by table, including the installation itself. The tables
+   * come from the database's catalogue. Empty after a clean uninstall. Rejects when the catalogue
+   * cannot be read.
+   */
   residualData(identity: Identity): Promise<Record<string, number>> {
     return this.runtime.kit.residual(identity.workspaceId, identity.addonId);
   }
@@ -210,6 +215,12 @@ export async function instantiate(definition: Definition, env: RuntimeEnv) {
     kit,
   );
   await migrateApplication(definition, stores.db, options.now);
+  // Finish the cleanup of uninstalls whose purge failed: delete rows of installations that no longer exist.
+  try {
+    await kit.sweep();
+  } catch (error) {
+    reportAddonError(report, error, { source: "storage" });
+  }
   await jobs.repairInterrupted();
   const instance = new AddonInstance(
     services(definition, plan, stores, jobs, options, kit, budget, observe),

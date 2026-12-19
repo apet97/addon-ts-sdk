@@ -98,6 +98,30 @@ export default handler;
     message: "Removal left the workspace's rows in notes (1 rows).",
   },
   {
+    // The red-team plant: a table keyed by ws instead of workspace_id, which the kit cannot purge,
+    // and no deletion of it on removal. The spec does not say the table holds workspace data.
+    name: "keeps rows in a table keyed by another column after removal",
+    spec: {
+      ...project,
+      migrations: [
+        {
+          version: 1,
+          statements: ["CREATE TABLE ledger (ws TEXT NOT NULL, note TEXT NOT NULL)"],
+        },
+      ],
+    },
+    change: (at) =>
+      writeFile(
+        at(installed),
+        handler(
+          'await ctx.db!.run(sql("INSERT INTO ledger (ws, note) VALUES (?, ?)", [ctx.workspaceId, "installed"]));',
+          'import { sql } from "@apet97/clockify-addon-sdk/stores/sql";\n',
+        ),
+      ),
+    check: "lifecycle.cleanup",
+    message: "Removal left the workspace's rows in ledger (1 rows).",
+  },
+  {
     name: "renders its page slowly",
     spec: project,
     change: (at) =>

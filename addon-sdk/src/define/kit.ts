@@ -150,6 +150,30 @@ export const CLOCKIFY_KIT_MIGRATIONS: readonly SqlMigration[] = [
       )`,
     ],
   },
+  {
+    version: 2,
+    description:
+      "Key job progress by installation and subject generation, so neither another installation nor a stale run can overwrite it.",
+    statements: [
+      "ALTER TABLE clockify_addon_job_progress RENAME TO clockify_addon_job_progress_v1",
+      `CREATE TABLE clockify_addon_job_progress (
+        subject_id TEXT NOT NULL,
+        generation TEXT NOT NULL,
+        workspace_id TEXT NOT NULL,
+        addon_id TEXT NOT NULL,
+        done BIGINT NOT NULL,
+        total BIGINT,
+        message TEXT,
+        updated_at BIGINT NOT NULL,
+        PRIMARY KEY (workspace_id, addon_id, subject_id, generation),
+        ${installation}
+      )`,
+      `INSERT INTO clockify_addon_job_progress
+        SELECT subject_id, generation, workspace_id, addon_id, done, total, message, updated_at
+        FROM clockify_addon_job_progress_v1`,
+      "DROP TABLE clockify_addon_job_progress_v1",
+    ],
+  },
 ];
 
 function checkPart(collection: string, key?: string) {
@@ -209,9 +233,14 @@ export interface Kit {
     addonId: string,
     subject: { id: string; generation: string },
   ): Promise<JobProgress | undefined>;
-  /** Delete everything this installation stored. */
+  /** Delete everything this installation stored, child tables before the tables they reference. */
   purge(workspaceId: string, addonId: string): Promise<number>;
-  /** Rows that still name this installation, by table. Empty after a clean uninstall. */
+  /** Delete the rows of installations that no longer exist, left by a purge that failed. Pass an installation to sweep only its rows. */
+  sweep(workspaceId?: string, addonId?: string): Promise<number>;
+  /**
+   * Rows that still hold this workspace's ID in any column of any table, by table, read from the
+   * database's catalogue. Empty after a clean uninstall.
+   */
   residual(workspaceId: string, addonId: string): Promise<Record<string, number>>;
   installations(): Promise<Identity[]>;
 }
@@ -351,15 +380,18 @@ function memoryKit(
     },
     async setProgress(w, a, subject, progress) {
       const current = await slot(w, a, true);
-      current!.progress.set(subject.id, {
+      // One entry per generation: a stale worker of an older generation cannot overwrite the current one.
+      current!.progress.set(JSON.stringify([subject.id, subject.generation]), {
         ...progress,
         generation: subject.generation,
         updatedAt: now(),
       });
     },
     async progress(w, a, subject) {
-      const found = (await slot(w, a))?.progress.get(subject.id);
-      if (!found || found.generation !== subject.generation) return;
+      const found = (await slot(w, a))?.progress.get(
+        JSON.stringify([subject.id, subject.generation]),
+      );
+      if (!found) return;
       const { generation: _, ...progress } = found;
       return progress;
     },
@@ -369,6 +401,18 @@ function memoryKit(
       if (!current) return 0;
       let rows = current.failures.size + current.progress.size;
       for (const items of current.data.values()) rows += items.size;
+      return rows;
+    },
+    async sweep(only, onlyAddon) {
+      let rows = 0;
+      for (const [key, current] of slots) {
+        const [w, a] = JSON.parse(key) as [string, string];
+        if ((only !== undefined && (w !== only || a !== onlyAddon)) || (await exists(w, a)))
+          continue;
+        slots.delete(key);
+        rows += current.failures.size + current.progress.size;
+        for (const items of current.data.values()) rows += items.size;
+      }
       return rows;
     },
     async residual(w, a) {
@@ -390,6 +434,78 @@ function memoryKit(
 
 const exists = `EXISTS (SELECT 1 FROM clockify_installations i WHERE i.workspace_id = ? AND i.addon_id = ?)`;
 
+/** A table of the database, its columns and the tables its foreign keys reference. */
+type Table = {
+  readonly name: string;
+  readonly columns: readonly string[];
+  readonly parents: readonly string[];
+};
+
+const quote = (name: string) => `"${name.replaceAll('"', '""')}"`;
+
+/** Every table of the database with its columns and foreign-key parents, from the database's own catalogue. */
+async function catalogue(db: SqlDatabase): Promise<Table[]> {
+  const [columns, keys] =
+    db.dialect === "postgres"
+      ? await Promise.all([
+          db.run(
+            sql(`SELECT c.table_name AS name, c.column_name AS col
+              FROM information_schema.columns c JOIN information_schema.tables t
+                ON t.table_schema = c.table_schema AND t.table_name = c.table_name
+              WHERE c.table_schema = current_schema() AND t.table_type = 'BASE TABLE'
+              ORDER BY c.table_name, c.ordinal_position`),
+          ),
+          db.run(
+            sql(`SELECT c.relname AS name, p.relname AS parent FROM pg_constraint k
+              JOIN pg_class c ON c.oid = k.conrelid JOIN pg_class p ON p.oid = k.confrelid
+              WHERE k.contype = 'f' AND c.relnamespace = (SELECT oid FROM pg_namespace WHERE nspname = current_schema())`),
+          ),
+        ])
+      : [
+          await db.run(
+            sql(`SELECT m.name AS name, p.name AS col
+              FROM sqlite_master m JOIN pragma_table_info(m.name) p
+              WHERE m.type = 'table' AND substr(m.name, 1, 7) <> 'sqlite_' AND substr(m.name, 1, 4) <> '_cf_'
+              ORDER BY m.name, p.cid`),
+          ),
+          await db.run(
+            sql(`SELECT m.name AS name, f."table" AS parent
+              FROM sqlite_master m JOIN pragma_foreign_key_list(m.name) f
+              WHERE m.type = 'table' AND substr(m.name, 1, 7) <> 'sqlite_' AND substr(m.name, 1, 4) <> '_cf_'`),
+          ),
+        ];
+  const tables = new Map<string, { columns: string[]; parents: string[] }>();
+  const entry = (name: string) => {
+    let found = tables.get(name);
+    if (!found) tables.set(name, (found = { columns: [], parents: [] }));
+    return found;
+  };
+  for (const row of columns) entry(sqlText(row.name, "name")).columns.push(sqlText(row.col, "col"));
+  for (const row of keys)
+    tables
+      .get(sqlText(row.name, "name"))
+      ?.parents.push(sqlText(row.parent, "parent").toLowerCase());
+  return [...tables]
+    .map(([name, table]) => ({ name, ...table }))
+    .sort((x, y) => (x.name < y.name ? -1 : x.name > y.name ? 1 : 0));
+}
+
+/** Order tables so that each comes before every table its foreign keys reference. A cycle keeps name order. */
+function childrenFirst(tables: readonly Table[]): Table[] {
+  const left = [...tables];
+  const ordered: Table[] = [];
+  while (left.length) {
+    const referenced = (table: Table) =>
+      left.some((other) => other !== table && other.parents.includes(table.name.toLowerCase()));
+    const index = Math.max(
+      0,
+      left.findIndex((table) => !referenced(table)),
+    );
+    ordered.push(...left.splice(index, 1));
+  }
+  return ordered;
+}
+
 function sqlKit(db: SqlDatabase, now: () => number): Kit {
   const where = "workspace_id = ? AND addon_id = ?";
   async function present(w: string, a: string) {
@@ -402,37 +518,28 @@ function sqlKit(db: SqlDatabase, now: () => number): Kit {
     if (!(await present(w, a)))
       throw new InstallationRemoved("The installation is no longer available.");
   }
-  type Table = { readonly name: string; readonly addon: boolean };
-  let tables: Promise<Table[]> | undefined;
-  /** Every table with a workspace_id column. One database serves one add-on, so a table without addon_id is keyed by workspace alone. */
-  function installationTables() {
-    return (tables ??= (async () => {
-      const rows =
-        db.dialect === "postgres"
-          ? await db.run(
-              sql(`SELECT c.table_name AS name, EXISTS (SELECT 1 FROM information_schema.columns a
-                  WHERE a.table_schema = c.table_schema AND a.table_name = c.table_name
-                  AND a.column_name = 'addon_id') AS addon
-                FROM information_schema.columns c
-                WHERE c.table_schema = current_schema() AND c.column_name = 'workspace_id'`),
-            )
-          : await db.run(
-              sql(`SELECT m.name AS name,
-                  EXISTS (SELECT 1 FROM pragma_table_info(m.name) p WHERE p.name = 'addon_id') AS addon
-                FROM sqlite_master m WHERE m.type = 'table'
-                AND EXISTS (SELECT 1 FROM pragma_table_info(m.name) p WHERE p.name = 'workspace_id')`),
-            );
-      return rows
-        .map((row) => ({
-          name: sqlText(row.name, "name"),
-          addon: row.addon === true || row.addon === 1 || row.addon === 1n || row.addon === "1",
-        }))
-        .filter(({ name }) => /^[a-z][a-z0-9_]*$/.test(name) && name !== "clockify_installations")
-        .sort((x, y) => (x.name < y.name ? -1 : 1));
-    })().catch(() => KIT_TABLES.map((name) => ({ name, addon: true }))));
+  /** Every table of the database with a workspace_id column, without the installations, children first. */
+  async function installationTables(): Promise<Table[]> {
+    let found: Table[];
+    try {
+      found = await catalogue(db);
+    } catch {
+      return KIT_TABLES.map((name) => ({
+        name,
+        columns: ["workspace_id", "addon_id"],
+        parents: [],
+      }));
+    }
+    return childrenFirst(
+      found.filter(
+        ({ name, columns }) =>
+          name !== "clockify_installations" && columns.includes("workspace_id"),
+      ),
+    );
   }
-  const scoped = (table: Table) => (table.addon ? where : "workspace_id = ?");
-  const params = (table: Table, w: string, a: string) => (table.addon ? [w, a] : [w]);
+  const addonScoped = (table: Table) => table.columns.includes("addon_id");
+  const scoped = (table: Table) => (addonScoped(table) ? where : "workspace_id = ?");
+  const params = (table: Table, w: string, a: string) => (addonScoped(table) ? [w, a] : [w]);
   function data(w: string, a: string): WorkspaceData {
     const scope = [w, a];
     return {
@@ -604,7 +711,7 @@ function sqlKit(db: SqlDatabase, now: () => number): Kit {
           `INSERT INTO clockify_addon_job_progress
             (subject_id, generation, workspace_id, addon_id, done, total, message, updated_at)
            SELECT ?, ?, ?, ?, ?, ?, ?, ? WHERE ${exists}
-           ON CONFLICT (subject_id) DO UPDATE SET generation = excluded.generation, done = excluded.done,
+           ON CONFLICT (workspace_id, addon_id, subject_id, generation) DO UPDATE SET done = excluded.done,
              total = excluded.total, message = excluded.message, updated_at = excluded.updated_at
            RETURNING subject_id`,
           [subject.id, subject.generation, w, a, done, total ?? null, message ?? null, now(), w, a],
@@ -632,31 +739,53 @@ function sqlKit(db: SqlDatabase, now: () => number): Kit {
       };
     },
     async purge(w, a) {
-      tables = undefined;
       const found = await installationTables();
       const results = await db.atomic(
         found.map((table) =>
           sql(
-            `DELETE FROM ${table.name} WHERE ${scoped(table)} RETURNING 1 AS removed`,
+            `DELETE FROM ${quote(table.name)} WHERE ${scoped(table)} RETURNING 1 AS removed`,
             params(table, w, a),
           ),
         ),
       );
       return results.reduce((sum, rows) => sum + rows.length, 0);
     },
+    async sweep(w, a) {
+      const found = await installationTables();
+      const results = await db.atomic(
+        found.map((table) => {
+          const name = quote(table.name);
+          const one = w === undefined ? undefined : params(table, w, a ?? "");
+          return sql(
+            `DELETE FROM ${name} WHERE ${one ? scoped(table) + " AND " : ""}NOT EXISTS (
+               SELECT 1 FROM clockify_installations i WHERE i.workspace_id = ${name}.workspace_id${
+                 addonScoped(table) ? ` AND i.addon_id = ${name}.addon_id` : ""
+               }) RETURNING 1 AS removed`,
+            one,
+          );
+        }),
+      );
+      return results.reduce((sum, rows) => sum + rows.length, 0);
+    },
     async residual(w, a) {
-      tables = undefined;
-      const found = [
-        { name: "clockify_installations", addon: true },
-        ...(await installationTables()),
-      ];
+      // Read the database's own catalogue, not the add-on's declarations: a table keyed by any
+      // column name, or one that holds the ID inside a value, still counts.
+      const found = await catalogue(db);
+      const pattern = "%" + w.replace(/[!%_]/g, "!$&") + "%";
       const counts: Record<string, number> = {};
       for (const table of found) {
+        if (!table.columns.length) continue;
+        const holds = table.columns
+          .map((column) => `CAST(${quote(column)} AS TEXT) LIKE ? ESCAPE '!'`)
+          .join(" OR ");
+        const addon = addonScoped(table);
         const row = await firstRow(
           db,
           sql(
-            `SELECT COUNT(*) AS n FROM ${table.name} WHERE ${scoped(table)}`,
-            params(table, w, a),
+            `SELECT COUNT(*) AS n FROM ${quote(table.name)} WHERE (${holds})${
+              addon ? " AND addon_id = ?" : ""
+            }`,
+            [...table.columns.map(() => pattern), ...(addon ? [a] : [])],
           ),
         );
         const n = row ? sqlInt(row.n, "n") : 0;

@@ -5,6 +5,7 @@ import {
   checkInvariants,
   defineInvariants,
   formatInvariantReport,
+  INVARIANT_UNINSTALL_DATA,
   type InvariantWorld,
 } from "../src/testing";
 
@@ -132,6 +133,42 @@ describe("checkInvariants", () => {
       length: 1,
     });
     expect(report.failures[0]).toMatchObject({ invariant: "nothing is left", phase: "uninstall" });
+  });
+
+  it("finds rows of the removed workspace in a table keyed by another column", async () => {
+    const keeper = defineAddon({
+      ...base,
+      migrations: [
+        { version: 1, statements: ["CREATE TABLE ledger (ws TEXT NOT NULL, note TEXT NOT NULL)"] },
+      ],
+      actions: (action) => ({
+        note: action({
+          async handler(ctx) {
+            await ctx.db!.run(sql("INSERT INTO ledger VALUES (?, ?)", [ctx.workspaceId, "kept"]));
+            return json({ ok: true });
+          },
+        }),
+      }),
+    });
+    const report = await checkInvariants({
+      addon: keeper,
+      invariants: [],
+      steps: [
+        {
+          name: "a note is kept",
+          async run(world) {
+            expect((await world.action("/actions/note")).status).toBe(200);
+          },
+        },
+      ],
+      runs: 1,
+      length: 1,
+    });
+    expect(report.failures[0]).toMatchObject({
+      invariant: INVARIANT_UNINSTALL_DATA,
+      phase: "uninstall",
+      message: "Rows of the removed workspace remain in ledger (1).",
+    });
   });
 });
 
