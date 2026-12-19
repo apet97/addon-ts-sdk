@@ -36,6 +36,7 @@
     "test:replay": "npm run test:replay -w @apet97/clockify-addon-sdk",
     "verify:fast": "npm run verify:fast -w @apet97/clockify-addon-sdk",
     "verify:quick": "node scripts/verify-quick.mjs",
+    "verify:full": "node scripts/verify-full.mjs",
     "test": "npm run test -w @apet97/clockify-addon-sdk",
     "test:node": "npm run test:node -w @apet97/clockify-addon-sdk",
     "test:minimum": "npm run build && npm run test:minimum -w @apet97/clockify-addon-sdk",
@@ -90,6 +91,7 @@
     "harness:test": "Check the development harness against the vendored Clockify schema and offline testkit.",
     "harness:receipt": "Validate the redacted development installation and revision observation.",
     "bench:agents:dry-run": "Validate the 30 agent-benchmark tasks against the twin, grade the reference solutions, check the raw-twin helper and probe the per-run sandbox, without running agents.",
-    "bench:agents:test": "Test the agent-benchmark statistics (pass-rate intervals, paired tests, run-to-run flips) and run scoring (grading timeouts, test counts, outages)."
+    "bench:agents:test": "Test the agent-benchmark statistics (pass-rate intervals, paired tests, run-to-run flips) and run scoring (grading timeouts, test counts, outages).",
+    "verify:full": "Run the pre-push suite (paired client, build, every test project, type-check, generated, docs and formal checks) as concurrent lanes."
   }
 }
