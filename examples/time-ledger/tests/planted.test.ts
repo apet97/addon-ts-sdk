@@ -64,8 +64,14 @@ test("a reconcile that never removes rows breaks the match with Clockify", async
   );
 });
 
-test("a removal that keeps the totals table breaks the cleanup invariant", async () => {
-  const report = await planted("lib/ledger.ts", '  "ledger_totals",\n', "");
+// The kit already deletes every workspace_id row before the removal handler runs, so the planted
+// removal writes a row back: it marks the workspace inactive instead of deleting it.
+test("a removal that only marks the workspace inactive breaks the cleanup invariant", async () => {
+  const report = await planted(
+    "lib/ledger.ts",
+    "    TABLES.map((table) =>\n      sql(`DELETE FROM ${table} WHERE workspace_id = ?`, [workspaceId]),\n    ),",
+    "    [\n      sql(\n        \"INSERT INTO ledger_workspaces (workspace_id, name, active, minimum_minutes, backfilled_users, backfill_total) VALUES (?, '', 0, 0, 0, 0) ON CONFLICT (workspace_id) DO UPDATE SET active = 0\",\n        [workspaceId],\n      ),\n    ],",
+  );
   assert.equal(report.ok, false);
   assert.equal(report.failures[0]?.invariant, INVARIANT_UNINSTALL_DATA);
 });

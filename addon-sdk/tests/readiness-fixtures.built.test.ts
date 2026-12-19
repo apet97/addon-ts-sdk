@@ -73,15 +73,26 @@ const broken: readonly {
     message: "A token or key appears in log output.",
   },
   {
+    // The kit deletes every workspace_id row before the removal handler runs. This handler writes one back:
+    // it keeps a "removed" note instead of deleting the workspace's data.
     name: "keeps the workspace's rows after removal",
     spec: withNotes,
     change: (at) =>
       writeFile(
-        at(installed),
-        handler(
-          'await ctx.db!.run(sql("INSERT INTO notes (workspace_id, note) VALUES (?, ?)", [ctx.workspaceId, "installed"]));',
-          'import { sql } from "@apet97/clockify-addon-sdk/stores/sql";\n',
-        ),
+        at("src/handlers/lifecycle.deleted.ts"),
+        `import { sql } from "@apet97/clockify-addon-sdk/stores/sql";
+import type { LifecycleHandler } from "../generated/handlers.js";
+
+const handler: LifecycleHandler<"lifecycle.deleted"> = async (ctx) => {
+  await ctx.db!.run(
+    sql(
+      "INSERT INTO notes (workspace_id, note) VALUES (?, ?) ON CONFLICT (workspace_id) DO UPDATE SET note = excluded.note",
+      [ctx.workspaceId, "removed"],
+    ),
+  );
+};
+export default handler;
+`,
       ),
     check: "lifecycle.cleanup",
     message: "Removal left the workspace's rows in notes (1 rows).",
