@@ -93,30 +93,32 @@ describe("local Clockify host", { timeout: 60_000 }, () => {
     await expect(fetch("https://example.com/")).rejects.toThrow(/blocks network access/);
     expect(host.blocked).toEqual(["https://example.com"]);
 
-    if (!findChrome()) return test.skip("Chrome or Chromium is not installed; set CHROME_PATH.");
-    const directory = await mkdtemp(join(tmpdir(), "host-shot-"));
-    onTestFinished(() => rm(directory, { recursive: true, force: true }));
-    const file = join(directory, "notes.png");
-    const shot = await host.screenshot("/components/notes", {
-      file,
-      width: 480,
-      height: 640,
-      waitFor: "document.querySelector('form')",
-      async act(page) {
-        await page.fill("[name=note]", "From the browser");
-        await page.click("button[type=submit]");
-        await page.waitFor("document.body.innerText.includes('Saved From the browser.')");
-        return page.text();
-      },
-    });
-    expect(shot.png.subarray(0, 8)).toEqual(png);
-    expect((await readFile(file)).subarray(0, 8)).toEqual(png);
-    expect(shot.acted).toContain("Saved From the browser.");
-    expect(shot.text).toContain("From the API");
-    expect(shot.outside).toEqual([]);
-    expect(shot.requests.some(({ url }) => url.endsWith("/actions/save"))).toBe(true);
-    const listed = await host.page("/components/notes");
-    expect(listed.html).toContain("From the browser");
+    const chrome = findChrome();
+    if (chrome) {
+      const directory = await mkdtemp(join(tmpdir(), "host-shot-"));
+      onTestFinished(() => rm(directory, { recursive: true, force: true }));
+      const file = join(directory, "notes.png");
+      const shot = await host.screenshot("/components/notes", {
+        file,
+        width: 480,
+        height: 640,
+        waitFor: "document.querySelector('form')",
+        async act(page) {
+          await page.fill("[name=note]", "From the browser");
+          await page.click("button[type=submit]");
+          await page.waitFor("document.body.innerText.includes('Saved From the browser.')");
+          return page.text();
+        },
+      });
+      expect(shot.png.subarray(0, 8)).toEqual(png);
+      expect((await readFile(file)).subarray(0, 8)).toEqual(png);
+      expect(shot.acted).toContain("Saved From the browser.");
+      expect(shot.text).toContain("From the API");
+      expect(shot.outside).toEqual([]);
+      expect(shot.requests.some(({ url }) => url.endsWith("/actions/save"))).toBe(true);
+      const listed = await host.page("/components/notes");
+      expect(listed.html).toContain("From the browser");
+    }
 
     const state = await host.state();
     expect(state).toMatchObject({
@@ -134,6 +136,7 @@ describe("local Clockify host", { timeout: 60_000 }, () => {
     expect(removed).toEqual({ status: 204, residual: {} });
     expect((await host.state()).installation).toBe("not installed");
     expect(host.blocked).toEqual(["https://example.com"]);
+    if (!chrome) test.skip("Chrome or Chromium is not installed; set CHROME_PATH.");
   });
 
   it("switches role, plan, currency and time zone in a fresh workspace", async () => {
