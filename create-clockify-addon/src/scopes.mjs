@@ -3,12 +3,10 @@ import { readFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import { format } from "prettier";
-import { compileSpec, peer } from "./compile.mjs";
+import { client, compileSpec, peer, sdk } from "./compile.mjs";
 import { project } from "./project.mjs";
 import { refuse } from "./schema.mjs";
 
-const client = "@apet97/clockify115-sdk";
-const sdk = "@apet97/clockify-addon-sdk";
 const handlers = "src/handlers/";
 
 /** Strip parentheses, casts and non-null assertions, so `(ctx.clockify as any).x.y` still resolves. */
