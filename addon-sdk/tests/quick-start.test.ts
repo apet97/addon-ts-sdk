@@ -4,12 +4,12 @@ import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   manifestMismatches,
-  pinnedClockifyRef,
   quickStartFlows,
   releaseLine,
   releaseLineReport,
   runQuickStart,
 } from "../../scripts/verify-registry-consumer.mjs";
+import { parsePin, readPin } from "../../scripts/sdk-pin.mjs";
 
 const repoRoot = resolve(import.meta.dirname, "../..");
 const read = (name: string) => readFileSync(resolve(repoRoot, name), "utf8");
@@ -102,21 +102,14 @@ describe("packed quick starts", () => {
       expect(quickStartFlows({ [document]: read(document) }).size).toBeGreaterThan(0);
   });
 
-  it("needs one clockify-ts-sdk commit in every workflow", () => {
+  it("reads one clockify-ts-sdk commit from the pin file", () => {
     const ref = "35814968fa168d56fb5f2db79494b6b8e1fa1ee3";
-    const workflow = (value: string) => `env:\n  CLOCKIFY_TS_SDK_REF: ${value}\n`;
-    expect(pinnedClockifyRef([workflow(ref), workflow(ref)])).toBe(ref);
-    expect(() => pinnedClockifyRef([workflow(ref), workflow("0".repeat(40))])).toThrow(
-      /Pin one clockify-ts-sdk commit/,
-    );
-    expect(() => pinnedClockifyRef([workflow(ref), "env: {}\n"])).toThrow(
-      /Pin one clockify-ts-sdk commit/,
-    );
-    expect(
-      pinnedClockifyRef(
-        [".github/workflows/ci.yml", ".github/workflows/workers-compat.yml"].map(read),
-      ),
-    ).toMatch(/^[0-9a-f]{40}$/);
+    expect(parsePin(ref + "\n")).toBe(ref);
+    for (const text of ["", "main\n", ref + "\n" + ref + "\n", ref.slice(1)])
+      expect(() => parsePin(text)).toThrow(/must hold one 40-character clockify-ts-sdk commit/);
+    expect(readPin(repoRoot)).toMatch(/^[0-9a-f]{40}$/);
+    for (const name of [".github/workflows/ci.yml", ".github/workflows/workers-compat.yml"])
+      expect(read(name)).not.toMatch(/CLOCKIFY_TS_SDK_REF:\s*[0-9a-f]/);
   });
 
   it("puts breaking changes on a new release line under the 0.x minor rule", () => {
