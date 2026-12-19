@@ -1,16 +1,39 @@
+/**
+ * The migration kit's business invariants, declared with defineInvariants and checked with checkInvariants of
+ * @apet97/clockify-addon-sdk/testing against the Clockify twin. Each run imports CSV files and Harvest accounts one
+ * after another under injected create faults, and sometimes the process dies after Clockify took a create and a new
+ * process resumes the import from the receipts.
+ */
 import assert from "node:assert/strict";
-import type { EmulatorFault } from "@apet97/clockify115-testkit/emulator";
+import {
+  defineInvariants,
+  type InvariantFault,
+  type InvariantWorld,
+} from "@apet97/clockify-addon-sdk/testing";
+import type { AddonEmulator } from "@apet97/clockify115-testkit/addon";
+import { tokenCodec } from "../src/generated/codec.js";
+import type { Migration } from "../src/lib/store.js";
 import {
   csvRows,
   entriesNamed,
+  fakeHarvestFetch,
   harvestAccount,
-  lab,
+  JOB_OPTIONS,
   LEASE_MS,
-  type Addon,
-  type Lab,
+  settledJob,
+  type Reply,
 } from "./lab.js";
 
-/** The business invariants of the migration kit, as checks that return what broke. */
+export const INVARIANTS = {
+  once: "one source row never creates two destination entries",
+  imported: "an import ends imported with every source row in Clockify",
+  totals: "the final check's expected and actual totals match",
+} as const;
+
+const ROWS = 6;
+/** The create that the dying process sends last. */
+const CRASH_AT = 3;
+const PUMP_MS = 500;
 
 export function isEntryCreate(request: Request): boolean {
   return (
@@ -19,155 +42,261 @@ export function isEntryCreate(request: Request): boolean {
   );
 }
 
+type Twin = Pick<AddonEmulator, "state">;
+
 /** Source rows with more than one destination entry. */
-export function duplicates(run: Lab, names: readonly string[]): string[] {
+export function duplicates(
+  run: { readonly clock: Twin },
+  names: readonly string[],
+): string[] {
   return names.filter((name) => entriesNamed(run.clock, name).length > 1);
 }
 
 /** Source rows with no destination entry. */
-export function absent(run: Lab, names: readonly string[]): string[] {
+export function absent(
+  run: { readonly clock: Twin },
+  names: readonly string[],
+): string[] {
   return names.filter((name) => entriesNamed(run.clock, name).length === 0);
 }
 
-/** A deterministic generator for fault schedules. */
-export function random(seed: number) {
-  let state = Math.imul(seed + 1, 2_654_435_761) >>> 0 || 1;
-  const next = () => {
-    state ^= state << 13;
-    state ^= state >>> 17;
-    state ^= state << 5;
-    return (state >>> 0) / 4_294_967_296;
+/** What one run imported, and how its last import and final check ended. */
+interface Run {
+  readonly names: string[];
+  imports: number;
+  last?: {
+    readonly names: readonly string[];
+    readonly migration: Migration;
+    readonly check: Migration;
   };
-  for (let warm = 0; warm < 4; warm++) next();
-  return next;
+  /** Set while the next import is to die after Clockify took its `at`th create. */
+  crash?: { readonly at: number; creates: number; reached: boolean };
+}
+const runs = new WeakMap<InvariantWorld, Run>();
+function runOf(world: InvariantWorld): Run {
+  let run = runs.get(world);
+  if (!run) runs.set(world, (run = { names: [], imports: 0 }));
+  return run;
+}
+const twinOf = (world: InvariantWorld) =>
+  world.clock as unknown as AddonEmulator;
+
+async function post(
+  world: InvariantWorld,
+  path: string,
+  body: object = {},
+): Promise<Reply> {
+  const response = await world.action(path, body, { role: "admin" });
+  assert.equal(response.status, 200, path);
+  return (await response.json()) as Reply;
 }
 
-const FAULTS: readonly ((remaining: number) => EmulatorFault)[] = [
-  (remaining) => ({
-    kind: "disconnect-after-write",
-    operation: "timeEntries.createForUser",
-    remaining,
-  }),
-  (remaining) => ({
-    kind: "after-write",
-    status: 502,
-    operation: "timeEntries.createForUser",
-    remaining,
-  }),
-  (remaining) => ({
-    kind: "before-write",
-    status: 503,
-    operation: "timeEntries.createForUser",
-    remaining,
-  }),
-  (remaining) => ({
-    kind: "clockify-429",
-    retryAfter: 1,
-    operation: "timeEntries.createForUser",
-    remaining,
-  }),
-];
-
-export function faultSchedule(seed: number): EmulatorFault[] {
-  const next = random(seed);
-  return Array.from({ length: 1 + Math.floor(next() * 3) }, () =>
-    FAULTS[Math.floor(next() * FAULTS.length)]!(1 + Math.floor(next() * 2)),
-  );
-}
-
-/** Import until the migration is imported, continuing after each stop as an admin would. */
-export async function importUntilDone(run: Lab, read: object, rounds = 4) {
-  let migration = await run.importAll(read);
-  for (
-    let round = 1;
-    round < rounds && migration.status === "stopped";
-    round++
-  ) {
-    const preview = await run.post("/actions/preview");
-    const started = await run.post("/actions/start", {
-      digest: preview.digest,
-    });
-    assert.equal(started.status, "started", JSON.stringify(started));
-    migration = await run.settled(String(started.subjectId));
-  }
-  return migration;
-}
-
-/** Invariant 1 under faults: one source row never creates two destination entries, for either adapter. */
-export async function faultInvariant(
-  seed: number,
-  source: "csv" | "harvest",
-  addon?: Addon,
+/** Wait for a job of the migration to end, letting virtual time pass. `until` ends the wait early with undefined. */
+async function settled(
+  world: InvariantWorld,
+  subjectId: unknown,
+): Promise<Migration>;
+async function settled(
+  world: InvariantWorld,
+  subjectId: unknown,
+  until: () => boolean,
+): Promise<Migration | undefined>;
+async function settled(
+  world: InvariantWorld,
+  subjectId: unknown,
+  until?: () => boolean,
 ) {
-  const harvest = harvestAccount(8, `Seed ${seed}`);
-  const csv = csvRows(8, `Seed ${seed}`);
-  await using run = await lab({
-    ...(addon && { addon }),
-    ...(source === "harvest" && { harvest }),
-    emulator: { faults: faultSchedule(seed) },
-  });
-  const names = source === "harvest" ? harvest.names : csv.names;
-  const migration = await importUntilDone(
-    run,
-    source === "harvest"
-      ? { token: "harvest-token", accountId: "42" }
-      : { csv: csv.csv },
-  );
-  return {
-    status: migration.status,
-    duplicates: duplicates(run, names),
-    absent: absent(run, names),
-  };
+  const early = new Error("ended early");
+  try {
+    return await settledJob(
+      {
+        db: world.db,
+        identity: { workspaceId: world.workspaceId, addonId: world.addonId },
+        addon: () => world.app,
+        async pump() {
+          if (until?.()) throw early;
+          await world.advance(PUMP_MS);
+        },
+      },
+      String(subjectId),
+    );
+  } catch (error) {
+    if (error === early) return undefined;
+    throw error;
+  }
 }
 
-/**
- * Invariant 2: the process dies after Clockify took a create and before the add-on recorded it. A new process resumes
- * the import from the receipts and finishes without a duplicate.
- */
-export async function crashInvariant(addon?: Addon, crashAt = 3) {
-  const { csv, names } = csvRows(8, "Crash");
-  let creates = 0;
-  await using run = await lab({
-    ...(addon && { addon }),
-    transport: (clock) => async (input, init) => {
-      const request = new Request(input, init);
-      if (isEntryCreate(request) && ++creates === crashAt) {
-        await clock.fetch(request);
-        return new Promise<Response>(() => undefined);
-      }
-      return clock.fetch(request);
+async function start(world: InvariantWorld) {
+  const preview = await post(world, "/actions/preview");
+  assert.equal(preview.status, "previewed", JSON.stringify(preview));
+  assert.deepEqual(preview.blockers, []);
+  const started = await post(world, "/actions/start", {
+    digest: preview.digest,
+  });
+  assert.equal(started.status, "started", JSON.stringify(started));
+  return started;
+}
+
+/** Continue a stopped import as an admin would, then run the final check and close the migration. */
+async function finish(
+  world: InvariantWorld,
+  names: readonly string[],
+  first: Migration,
+) {
+  let migration = first;
+  for (let round = 1; round < 4 && migration.status === "stopped"; round++) {
+    world.note(`stopped: ${migration.stop?.code}`);
+    migration = await settled(world, (await start(world)).subjectId);
+  }
+  const started = await post(world, "/actions/reconcile");
+  assert.equal(started.status, "started", JSON.stringify(started));
+  const check = await settled(world, started.subjectId);
+  runOf(world).last = { names, migration, check };
+  assert.equal((await post(world, "/actions/close")).status, "closed");
+}
+
+async function importCsv(world: InvariantWorld) {
+  const run = runOf(world);
+  const index = ++run.imports;
+  const { csv, names } = csvRows(
+    ROWS,
+    `S${world.seed} I${index}`,
+    `s${world.seed}i${index}r`,
+  );
+  run.names.push(...names);
+  const read = await post(world, "/actions/read", { csv });
+  assert.equal(read.status, "read", JSON.stringify(read));
+  return names;
+}
+
+export const migrationInvariants = defineInvariants({
+  env: {
+    codec: tokenCodec(
+      Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString(
+        "base64",
+      ),
+    ),
+    jobOptions: JOB_OPTIONS,
+  },
+  /** The dying process: Clockify takes the create, and its answer never arrives. */
+  async transport(request, next, world) {
+    const crash = runOf(world).crash;
+    if (!crash || !isEntryCreate(request) || ++crash.creates !== crash.at)
+      return next(request);
+    await next(request);
+    crash.reached = true;
+    return new Promise<Response>(() => undefined);
+  },
+  invariants: [
+    {
+      name: INVARIANTS.once,
+      check(world) {
+        const twice = duplicates({ clock: twinOf(world) }, runOf(world).names);
+        if (twice.length) return `Written twice: ${twice.join(", ")}.`;
+      },
     },
-  });
-  const read = await run.post("/actions/read", { csv });
-  assert.equal(read.status, "read");
-  const preview = await run.post("/actions/preview");
-  const started = await run.post("/actions/start", { digest: preview.digest });
-  assert.equal(started.status, "started");
-  for (let wait = 0; wait < 400 && creates < crashAt; wait++)
-    await new Promise((r) => setTimeout(r, 5));
-  assert.equal(creates, crashAt, "The first process reached the crash.");
-  await run.server.close();
-  const next = await run.boot();
-  await run.clock.advance(LEASE_MS * 2);
-  const resumed = (await next.addon.runSchedules()).at(0);
-  assert.ok(
-    resumed?.status === "started",
-    "The hourly resume job starts the import again.",
-  );
-  await resumed.completion;
-  const migration = await run.settled(String(started.subjectId));
-  return {
-    status: migration.status,
-    duplicates: duplicates(run, names),
-    absent: absent(run, names),
-  };
-}
-
-/** Invariant 3: after an import, the final check's expected and actual totals match and it passes. */
-export async function reconciliationInvariant(seed: number) {
-  const { csv, names } = csvRows(6, `Totals ${seed}`);
-  await using run = await lab({ emulator: { faults: faultSchedule(seed) } });
-  await importUntilDone(run, { csv });
-  const checked = await run.check();
-  return { report: checked.report, absent: absent(run, names) };
-}
+    {
+      name: INVARIANTS.imported,
+      check(world) {
+        const last = runOf(world).last;
+        if (!last) return;
+        if (last.migration.status !== "imported")
+          return `The import ended ${last.migration.status} (${last.migration.stop?.code ?? "no stop"}).`;
+        const missing = absent({ clock: twinOf(world) }, last.names);
+        if (missing.length) return `Not in Clockify: ${missing.join(", ")}.`;
+      },
+    },
+    {
+      name: INVARIANTS.totals,
+      check(world) {
+        const report = runOf(world).last?.check.report;
+        if (!report) return;
+        if (report.status !== "passed")
+          return `The final check ${report.status}: ${JSON.stringify(report)}.`;
+        assert.deepEqual(report.expected, report.actual);
+      },
+    },
+  ],
+  steps: [
+    {
+      name: "an admin imports a CSV file",
+      weight: 2,
+      async run(world) {
+        const names = await importCsv(world);
+        await finish(
+          world,
+          names,
+          await settled(world, (await start(world)).subjectId),
+        );
+      },
+    },
+    {
+      name: "an admin imports a Harvest account",
+      async run(world) {
+        const run = runOf(world);
+        const index = ++run.imports;
+        const harvest = harvestAccount(
+          ROWS,
+          `H${world.seed} I${index}`,
+          1000 * (index + 1),
+        );
+        run.names.push(...harvest.names);
+        using _harvest = fakeHarvestFetch(harvest);
+        const read = await post(world, "/actions/read", {
+          token: "harvest-token",
+          accountId: "42",
+        });
+        assert.equal(read.status, "read", JSON.stringify(read));
+        await finish(
+          world,
+          harvest.names,
+          await settled(world, (await start(world)).subjectId),
+        );
+      },
+    },
+    {
+      name: "the process dies after Clockify took a create, and a new process resumes the import",
+      async run(world) {
+        const run = runOf(world);
+        const names = await importCsv(world);
+        const crash = { at: CRASH_AT, creates: 0, reached: false };
+        run.crash = crash;
+        const started = await start(world);
+        // A fault may stop the import before it reaches the create that the process dies on.
+        const ended = await settled(
+          world,
+          started.subjectId,
+          () => crash.reached,
+        );
+        run.crash = undefined;
+        if (!crash.reached) {
+          world.note("the import ended before the crash");
+          return finish(world, names, ended!);
+        }
+        await world.restart({ crash: true, laterMs: LEASE_MS * 2 });
+        const resumed = await world.runSchedules();
+        assert.ok(
+          resumed.length,
+          "The hourly resume job starts the import again.",
+        );
+        await finish(world, names, await settled(world, started.subjectId));
+      },
+    },
+  ],
+  faults: (
+    [
+      { kind: "disconnect-after-write" },
+      { kind: "after-write", status: 502 },
+      { kind: "before-write", status: 503 },
+      { kind: "clockify-429", retryAfter: 1 },
+    ] as const
+  ).flatMap((fault): InvariantFault[] =>
+    [1, 2].map((remaining) => ({
+      ...fault,
+      operation: "timeEntries.createForUser",
+      remaining,
+    })),
+  ),
+  faultRate: 0.5,
+  length: 3,
+});

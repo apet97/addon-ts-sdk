@@ -44,8 +44,10 @@ in the URL can send the `key` value as `Authorization: Bearer <key>` instead.
 
 ## Invariants
 
-[`tests/invariants.ts`](tests/invariants.ts) declares the business invariants as seeded property tests against the
-Clockify twin, with fault injection (amounts hidden, currencies missing, a second currency, roster changes):
+[`tests/invariants.ts`](tests/invariants.ts) declares the business invariants with `defineInvariants` of
+`@apet97/clockify-addon-sdk/testing`, and `checkInvariants` runs them as seeded property tests against the Clockify
+twin, with random rotations, revocations and roster changes, and rewritten reports (amounts hidden, currencies
+missing, a second currency):
 
 1. the feed and a direct report (`reportQuery` of the SDK) give the same answer
 2. currencies never mix in a total

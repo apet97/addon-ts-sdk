@@ -1,14 +1,18 @@
 /**
- * The data feeds' business invariants, as seeded property tests against the Clockify twin with fault injection.
- * Each run makes random entries, a random feed definition and a random sequence of access changes; a failure names
- * the invariant and the seed that reproduces it (`checkFeedInvariants(addon, { seed, runs: 1 })`).
- *
- * Written as plain property tests so they can move to defineInvariants/checkInvariants of
- * @apet97/clockify-addon-sdk/testing without changing what they check.
+ * The data feeds' business invariants, declared with defineInvariants and checked with checkInvariants of
+ * @apet97/clockify-addon-sdk/testing against the Clockify twin. Each run makes random entries and a
+ * random feed definition from its seed, then random access changes: rotate, revoke, create, and the owner losing or
+ * regaining admin access or membership. After each change every serving feed must match a direct report, keep
+ * currencies apart and never serve an unknown value as a number, and a feed that should not serve must not.
  */
 import assert from "node:assert/strict";
-import type { CompiledAddon } from "@apet97/clockify-addon-sdk/define";
+import {
+  defineInvariants,
+  type InvariantWorld,
+} from "@apet97/clockify-addon-sdk/testing";
 import { roundMinorUnits } from "@apet97/clockify115-sdk/domain";
+import type { emulateAddon } from "@apet97/clockify115-testkit/addon";
+import { tokenCodec } from "../src/generated/codec.js";
 import type { DataQuery } from "../src/lib/measure.js";
 import {
   METRIC_NAMES,
@@ -16,13 +20,15 @@ import {
   type DimensionName,
 } from "../src/lib/metrics.js";
 import {
+  CREATE_DEFAULTS,
   OWNER,
   entries,
   expectedTotals,
-  lab,
+  feedTwin,
   lines,
   random,
-  type Lab,
+  twinOptions,
+  type FeedTwin,
   type Line,
   type Random,
 } from "./lab.js";
@@ -34,20 +40,6 @@ export const INVARIANTS = {
   access: "a revoked feed or an owner without admin access serves nothing",
   uninstall: "uninstall leaves no rows and no working feed",
 } as const;
-type Invariant = (typeof INVARIANTS)[keyof typeof INVARIANTS];
-
-export interface InvariantFailure {
-  readonly invariant: Invariant;
-  readonly seed: number;
-  readonly message: string;
-}
-export interface InvariantReport {
-  readonly ok: boolean;
-  readonly runs: number;
-  readonly checks: number;
-  readonly failures: readonly InvariantFailure[];
-}
-
 const ZONES = ["UTC", "Europe/Belgrade", "America/New_York"];
 const GROUPINGS: readonly (readonly DimensionName[])[] = [
   [],
@@ -131,7 +123,7 @@ function wellFormed(all: readonly Line[]) {
   }
 }
 
-async function same(l: Lab, url: string, query: DataQuery) {
+async function same(l: FeedTwin, url: string, query: DataQuery) {
   const json = await lines(await l.pull(url, "json"));
   wellFormed(json);
   const expected = await expectedTotals(l, query);
@@ -203,7 +195,12 @@ function eachList(
     visit(group);
 }
 
-async function currencies(l: Lab, url: string, query: DataQuery, r: Random) {
+async function currencies(
+  l: FeedTwin,
+  url: string,
+  query: DataQuery,
+  r: Random,
+) {
   const share = 0.1 + r.int(8) / 10;
   const reported = new Map<string, Map<string, number>>();
   l.rewrite(async (body, answer) => {
@@ -259,7 +256,7 @@ async function currencies(l: Lab, url: string, query: DataQuery, r: Random) {
   }
 }
 
-async function unknowns(l: Lab, url: string, query: DataQuery, r: Random) {
+async function unknowns(l: FeedTwin, url: string, query: DataQuery, r: Random) {
   const fault = r.pick(["hidden", "currency-missing"] as const);
   l.rewrite(async (body, answer) => {
     if (fault === "hidden")
@@ -299,149 +296,209 @@ async function unknowns(l: Lab, url: string, query: DataQuery, r: Random) {
   }
 }
 
-async function access(
-  l: Lab,
-  url: string,
-  first: string,
-  query: DataQuery,
-  r: Random,
-) {
-  let current = url;
-  let feed: string | undefined = first;
-  const stale: string[] = [];
-  const owner = { admin: true, active: true };
-  const steps = [
-    async () => {
-      if (!feed) return "rotate (none)";
-      const { url: next } = (await l.action("/actions/rotate", { feed })) as {
-        url: string;
-      };
-      stale.push(current);
-      current = next;
-      return "rotate";
-    },
-    async () => {
-      if (!feed) return "revoke (none)";
-      await l.action("/actions/revoke", { feed });
-      feed = undefined;
-      return "revoke";
-    },
-    async () => {
-      if (feed) return "create (exists)";
-      stale.push(current);
-      const made = await l.create(definition(query));
-      current = made.url;
-      feed = made.feed;
-      return "create";
-    },
-    async () => {
-      owner.admin = r.chance(0.5);
-      l.member(OWNER, { admin: owner.admin });
-      return `admin=${owner.admin}`;
-    },
-    async () => {
-      owner.active = r.chance(0.5);
-      l.member(OWNER, { active: owner.active });
-      return `active=${owner.active}`;
-    },
-  ];
-  const trace: string[] = [];
-  for (let step = 0; step < 6; step++) {
-    trace.push(await r.pick(steps)());
-    const serving: boolean = Boolean(feed) && owner.admin && owner.active;
-    const response = await l.pull(current, "json");
-    const body = await response.text();
-    assert.equal(
-      response.status === 200,
-      serving,
-      `current URL after ${trace.join(", ")}: ${response.status}`,
+/** One run's feed: what the steps did, so the rules know what must serve. */
+interface FeedRun {
+  readonly twin: FeedTwin;
+  readonly query: DataQuery;
+  readonly r: Random;
+  url: string;
+  feed: string | undefined;
+  readonly stale: string[];
+  readonly owner: { admin: boolean; active: boolean };
+}
+
+const scenarios = new Map<number, ReturnType<typeof scenario>>();
+/** The seed's entries and feed definition. The same seed gives the same scenario. */
+function scenarioOf(seed: number) {
+  let made = scenarios.get(seed);
+  if (!made) scenarios.set(seed, (made = scenario(random(seed))));
+  return made;
+}
+
+const runs = new WeakMap<InvariantWorld, FeedRun>();
+function feedRun(world: InvariantWorld): FeedRun {
+  const run = runs.get(world);
+  assert.ok(run, "The run's feed is set up.");
+  return run;
+}
+const twins = new WeakMap<InvariantWorld, FeedTwin>();
+function twinOf(world: InvariantWorld): FeedTwin {
+  let twin = twins.get(world);
+  if (!twin)
+    twins.set(
+      world,
+      (twin = feedTwin(
+        world.clock as unknown as ReturnType<typeof emulateAddon>,
+        () => world.app,
+      )),
     );
-    if (!serving) {
-      assert.ok(
-        [401, 403, 404].includes(response.status),
-        `a refused pull answered ${response.status}`,
-      );
-      assert.ok(!body.includes('"lines"'), "a refused pull leaked data");
-    }
-    for (const old of stale) {
-      const refused = await l.pull(old, "csv");
-      assert.notEqual(
-        refused.status,
-        200,
-        `a replaced URL still serves after ${trace.join(", ")}`,
-      );
-      assert.ok(
-        !(await refused.text()).includes("metric,"),
-        "a replaced URL leaked data",
-      );
-    }
-  }
-  l.member(OWNER, { admin: true, active: true });
-  return current;
+  return twin;
 }
 
-async function uninstall(l: Lab, url: string) {
-  assert.equal((await l.clock.sendLifecycle("DELETED")).status, 204);
-  assert.deepEqual(await l.app.residualData(l.ids), {});
-  assert.notEqual(
-    (await l.pull(url)).status,
+const serving = (run: FeedRun) =>
+  Boolean(run.feed) && run.owner.admin && run.owner.active;
+
+async function act(world: InvariantWorld, path: string, body: unknown) {
+  const response = await world.action(path, body);
+  assert.equal(
+    response.status,
     200,
-    "the feed serves after uninstall",
+    `${path}: ${await response.clone().text()}`,
   );
+  return (await response.json()) as Record<string, unknown>;
 }
 
-/** Run every invariant over `runs` seeded scenarios. */
-export async function checkFeedInvariants(
-  addon: CompiledAddon,
-  {
-    runs = 12,
-    seed = 1,
-  }: { readonly runs?: number; readonly seed?: number } = {},
-): Promise<InvariantReport> {
-  const failures: InvariantFailure[] = [];
-  let checks = 0;
-  for (let run = 0; run < runs; run++) {
-    const current = seed + run;
-    const r = random(current);
-    const { entries: made, query } = scenario(r);
-    const l = await lab(addon, { entries: made });
-    const check = async (
-      invariant: Invariant,
-      body: () => Promise<unknown>,
-    ) => {
-      checks++;
-      try {
-        return await body();
-      } catch (error) {
-        failures.push({
-          invariant,
-          seed: current,
-          message: error instanceof Error ? error.message : String(error),
+async function create(world: InvariantWorld, query: DataQuery) {
+  const reply = await act(world, "/actions/create", {
+    ...CREATE_DEFAULTS,
+    ...definition(query),
+  });
+  return { url: String(reply.url), feed: String(reply.feed) };
+}
+
+/** Only a serving feed is compared with Clockify; the access rule covers the rest. */
+const whenServing =
+  (check: (run: FeedRun) => Promise<unknown>) => (world: InvariantWorld) => {
+    const run = feedRun(world);
+    return serving(run) ? check(run) : undefined;
+  };
+
+export const feedInvariants = defineInvariants({
+  // Every step pulls each serving feed several times at one virtual instant, so the twin's request budget is off.
+  emulator: (seed: number) => ({
+    ...twinOptions(scenarioOf(seed)),
+    rateLimit: false,
+  }),
+  env: {
+    codec: tokenCodec(
+      Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString(
+        "base64",
+      ),
+    ),
+  },
+  transport: (request, next, world) => twinOf(world).transport(request, next),
+  async setup(world) {
+    const twin = twinOf(world);
+    const { query } = scenarioOf(world.seed);
+    // The checks draw from their own stream, so the steps' choices do not move them.
+    const r = random(world.seed * 7919 + 1);
+    const { url, feed } = await create(world, query);
+    runs.set(world, {
+      twin,
+      query,
+      r,
+      url,
+      feed,
+      stale: [],
+      owner: { admin: true, active: true },
+    });
+  },
+  invariants: [
+    {
+      name: INVARIANTS.same,
+      check: whenServing((run) => same(run.twin, run.url, run.query)),
+    },
+    {
+      name: INVARIANTS.currencies,
+      check: whenServing((run) =>
+        currencies(run.twin, run.url, run.query, run.r),
+      ),
+    },
+    {
+      name: INVARIANTS.unknown,
+      check: whenServing((run) =>
+        unknowns(run.twin, run.url, run.query, run.r),
+      ),
+    },
+    {
+      name: INVARIANTS.access,
+      async check(world) {
+        const run = feedRun(world);
+        const response = await run.twin.pull(run.url, "json");
+        const body = await response.text();
+        if ((response.status === 200) !== serving(run))
+          return `The current URL answered ${response.status} with feed=${Boolean(run.feed)}, admin=${run.owner.admin}, active=${run.owner.active}.`;
+        if (!serving(run)) {
+          if (![401, 403, 404].includes(response.status))
+            return `A refused pull answered ${response.status}.`;
+          if (body.includes('"lines"')) return "A refused pull leaked data.";
+        }
+        for (const old of run.stale) {
+          const refused = await run.twin.pull(old, "csv");
+          if (refused.status === 200) return "A replaced URL still serves.";
+          if ((await refused.text()).includes("metric,"))
+            return "A replaced URL leaked data.";
+        }
+      },
+    },
+  ],
+  removed: [
+    {
+      name: INVARIANTS.uninstall,
+      async check(world) {
+        const run = feedRun(world);
+        const left = await world.app.residualData({
+          workspaceId: world.workspaceId,
+          addonId: world.addonId,
         });
-        return undefined;
-      }
-    };
-    try {
-      const { url, feed } = await l.create(definition(query));
-      await check(INVARIANTS.same, () => same(l, url, query));
-      await check(INVARIANTS.currencies, () => currencies(l, url, query, r));
-      await check(INVARIANTS.unknown, () => unknowns(l, url, query, r));
-      const last = (await check(INVARIANTS.access, () =>
-        access(l, url, feed, query, r),
-      )) as string | undefined;
-      await check(INVARIANTS.uninstall, () => uninstall(l, last ?? url));
-    } finally {
-      await l.close();
-    }
-  }
-  return { ok: failures.length === 0, runs, checks, failures };
-}
-
-export function formatReport(report: InvariantReport) {
-  return report.failures
-    .map(
-      (failure) =>
-        `${failure.invariant} (seed ${failure.seed}): ${failure.message}`,
-    )
-    .join("\n");
-}
+        if (Object.values(left).some((count) => count > 0))
+          return `Rows remain: ${JSON.stringify(left)}.`;
+        if ((await run.twin.pull(run.url)).status === 200)
+          return "The feed serves after uninstall.";
+      },
+    },
+  ],
+  steps: [
+    {
+      name: "rotate the feed URL",
+      async run(world) {
+        const run = feedRun(world);
+        if (!run.feed) return world.note("no feed to rotate");
+        const { url } = (await act(world, "/actions/rotate", {
+          feed: run.feed,
+        })) as { url: string };
+        run.stale.push(run.url);
+        run.url = url;
+      },
+    },
+    {
+      name: "revoke the feed",
+      async run(world) {
+        const run = feedRun(world);
+        if (!run.feed) return world.note("no feed to revoke");
+        await act(world, "/actions/revoke", { feed: run.feed });
+        run.feed = undefined;
+      },
+    },
+    {
+      name: "define the feed again",
+      async run(world) {
+        const run = feedRun(world);
+        if (run.feed) return world.note("the feed exists");
+        run.stale.push(run.url);
+        const made = await create(world, run.query);
+        run.url = made.url;
+        run.feed = made.feed;
+      },
+    },
+    {
+      name: "the owner's admin access changes",
+      run(world) {
+        const run = feedRun(world);
+        run.owner.admin = world.random.chance(0.5);
+        run.twin.member(OWNER, { admin: run.owner.admin });
+        world.note(`admin=${run.owner.admin}`);
+      },
+    },
+    {
+      name: "the owner's membership changes",
+      run(world) {
+        const run = feedRun(world);
+        run.owner.active = world.random.chance(0.5);
+        run.twin.member(OWNER, { active: run.owner.active });
+        world.note(`active=${run.owner.active}`);
+      },
+    },
+  ],
+  length: 6,
+});

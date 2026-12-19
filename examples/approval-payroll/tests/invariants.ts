@@ -1,4 +1,12 @@
-import { batchId } from "../src/lib/destination.js";
+import assert from "node:assert/strict";
+import {
+  defineInvariants,
+  type AddonInvariant,
+  type InvariantStep,
+  type InvariantWorld,
+} from "@apet97/clockify-addon-sdk/testing";
+import { tokenCodec } from "../src/generated/codec.js";
+import { batchId, LOCAL_ORIGIN_VARIABLE } from "../src/lib/destination.js";
 import { bounds, type Period, type Transition } from "../src/lib/periods.js";
 import {
   MANAGER,
@@ -6,10 +14,14 @@ import {
   OUTSIDER,
   PAYROLL,
   WEEKS,
-  type Lab,
+  actAs,
+  configure,
+  payrollTwin,
+  stored,
+  timeIn,
+  type Sink,
   type SinkFault,
 } from "./lab.js";
-import type { Invariant, Step, Suite, World } from "./property.js";
 
 const HOUR = 3_600_000;
 /** MANAGER2 is both a manager and a payroll officer, so the rule that an approver may not confirm is tested. */
@@ -17,6 +29,42 @@ const MANAGERS = [MANAGER, MANAGER2];
 const OFFICERS = [PAYROLL, MANAGER2];
 const ACTORS = [MANAGER, MANAGER2, PAYROLL, OUTSIDER];
 const STALE = "0".repeat(64);
+
+/** What the rules and steps use in one run: the people, the payroll system, the stored weeks and Clockify's time. */
+function bench(world: InvariantWorld, sink: Sink) {
+  const identity = { workspaceId: world.workspaceId, addonId: world.addonId };
+  const records = stored(world.db, identity, () => world.app);
+  const clock = world.clock as unknown as Parameters<typeof timeIn>[0] &
+    Parameters<typeof actAs>[0];
+  return {
+    ...records,
+    ...timeIn(clock),
+    sink,
+    identity,
+    act: (userId: string, path: string, body?: Record<string, unknown>) =>
+      actAs(clock, userId, path, body),
+    /** Run the hourly jobs an hour later than the last run, and wait for the work they start. */
+    async hourly() {
+      await world.runSchedules();
+      await records.idle();
+    },
+  };
+}
+type Lab = ReturnType<typeof bench>;
+
+const benches = new WeakMap<InvariantWorld, Lab>();
+function labOf(world: InvariantWorld): Lab {
+  const lab = benches.get(world);
+  assert.ok(lab, "The run is set up.");
+  return lab;
+}
+
+/** One of the items, chosen by the run's seed. */
+function pick<T>(world: InvariantWorld, items: readonly T[]): T {
+  const item = world.random.pick(items);
+  assert.ok(item !== undefined, "Pick from a non-empty list.");
+  return item;
+}
 
 /** Seconds per person in a week, computed from the twin's entries: the oracle, independent of the add-on. */
 function twinSeconds(lab: Lab, start: string): Map<string, number> {
@@ -48,9 +96,10 @@ function sameTime(lab: Lab, period: Period): string | undefined {
       return `Week ${period.start} holds time for ${userId} that Clockify no longer has, and nothing flags it.`;
 }
 
-const approvedValueNeverChangesSilently: Invariant = {
+const approvedValueNeverChangesSilently: AddonInvariant = {
   name: "an approved value never changes silently",
-  async check({ lab }) {
+  async check(world) {
+    const lab = labOf(world);
     for (const period of await lab.periods()) {
       if (!["approved", "confirmed", "exported"].includes(period.stage))
         continue;
@@ -61,9 +110,10 @@ const approvedValueNeverChangesSilently: Invariant = {
   },
 };
 
-const exportedIsWhatWasApproved: Invariant = {
+const exportedIsWhatWasApproved: AddonInvariant = {
   name: "an export carries exactly the lines a manager approved and payroll confirmed",
-  async check({ lab }) {
+  async check(world) {
+    const lab = labOf(world);
     const periods = new Map(
       (await lab.periods()).map((period) => [period.start, period]),
     );
@@ -88,9 +138,10 @@ const exportedIsWhatWasApproved: Invariant = {
   },
 };
 
-const exportedOncePerPeriod: Invariant = {
+const exportedOncePerPeriod: AddonInvariant = {
   name: "an export is sent once per period",
-  async check({ lab }) {
+  async check(world) {
+    const lab = labOf(world);
     for (const start of WEEKS) {
       const commits = lab.sink.commitsOf(start);
       if (commits > 1)
@@ -177,9 +228,10 @@ function walk(period: Period): string | undefined {
     return `Week ${period.start} is ${period.stage}, but its history ends ${stage}.`;
 }
 
-const transitionsByAuthorisedPeople: Invariant = {
+const transitionsByAuthorisedPeople: AddonInvariant = {
   name: "every stage transition is by an authorised person",
-  async check({ lab }) {
+  async check(world) {
+    const lab = labOf(world);
     for (const period of await lab.periods()) {
       const problem = walk(period);
       if (problem) return problem;
@@ -187,9 +239,10 @@ const transitionsByAuthorisedPeople: Invariant = {
   },
 };
 
-const confirmedWeeksAreExported: Invariant = {
+const confirmedWeeksAreExported: AddonInvariant = {
   name: "every confirmed week whose time did not change is exported, once",
-  async check({ lab }) {
+  async check(world) {
+    const lab = labOf(world);
     for (const period of await lab.periods()) {
       if (period.stage === "confirmed")
         return `Week ${period.start} is still confirmed (${period.export?.status ?? "no export"}) after settling.`;
@@ -200,26 +253,24 @@ const confirmedWeeksAreExported: Invariant = {
 };
 
 /** Mostly someone allowed to do it, sometimes anyone, so refusals are tested too. */
-function someone(world: World, allowed: readonly string[]) {
-  return world.random.chance(0.75)
-    ? world.random.pick(allowed)
-    : world.random.pick(ACTORS);
+function someone(world: InvariantWorld, allowed: readonly string[]) {
+  return world.random.chance(0.75) ? pick(world, allowed) : pick(world, ACTORS);
 }
 
-async function current(world: World, start: string) {
-  return (await world.lab.period(start))?.digest ?? STALE;
+async function current(world: InvariantWorld, start: string) {
+  return (await labOf(world).period(start))?.digest ?? STALE;
 }
 
-async function changeEntry(world: World, { deliver = true } = {}) {
-  const { lab, random } = world;
+async function changeEntry(world: InvariantWorld, { deliver = true } = {}) {
+  const lab = labOf(world);
   const candidates = lab
     .entries()
     .filter((entry) =>
       WEEKS.some((week) => entry.timeInterval.start.startsWith(week)),
     );
-  const target = random.pick(candidates);
-  const hours = random.pick([-1, 1, 2]);
-  const moved = random.chance(0.15);
+  const target = pick(world, candidates);
+  const hours = pick(world, [-1, 1, 2]);
+  const moved = world.random.chance(0.15);
   world.note(`  ${moved ? "move" : "change"} ${target.id} by ${hours} h`);
   const shift = moved
     ? 7 * 24 * HOUR * (target.timeInterval.start.startsWith(WEEKS[0]) ? 1 : -1)
@@ -243,14 +294,14 @@ async function changeEntry(world: World, { deliver = true } = {}) {
   if (status !== undefined) world.note(`  delivery: ${status}`);
 }
 
-const steps: Step[] = [
+const steps: InvariantStep[] = [
   {
     name: "a person prepares a week",
     weight: 3,
     async run(world) {
       const who = someone(world, MANAGERS);
-      const week = world.random.pick(WEEKS);
-      const answer = await world.lab.act(who, "/actions/prepare", {
+      const week = pick(world, WEEKS);
+      const answer = await labOf(world).act(who, "/actions/prepare", {
         period: week,
       });
       world.note(`  ${who} prepare ${week}: ${answer.status}`);
@@ -261,11 +312,11 @@ const steps: Step[] = [
     weight: 4,
     async run(world) {
       const who = someone(world, MANAGERS);
-      const week = world.random.pick(WEEKS);
+      const week = pick(world, WEEKS);
       const digest = world.random.chance(0.9)
         ? await current(world, week)
         : STALE;
-      const answer = await world.lab.act(who, "/actions/approve", {
+      const answer = await labOf(world).act(who, "/actions/approve", {
         period: week,
         digest,
       });
@@ -276,14 +327,14 @@ const steps: Step[] = [
     name: "a person confirms a week",
     weight: 4,
     async run(world) {
-      const week = world.random.pick(WEEKS);
-      const period = await world.lab.period(week);
+      const week = pick(world, WEEKS);
+      const period = await labOf(world).period(week);
       // Often the approver tries to confirm their own approval.
       const who =
         period?.approval && world.random.chance(0.4)
           ? period.approval.by
           : someone(world, OFFICERS);
-      const answer = await world.lab.act(who, "/actions/confirm", {
+      const answer = await labOf(world).act(who, "/actions/confirm", {
         period: week,
         digest: await current(world, week),
       });
@@ -295,8 +346,8 @@ const steps: Step[] = [
     weight: 1,
     async run(world) {
       const who = someone(world, OFFICERS);
-      const week = world.random.pick(WEEKS);
-      const answer = await world.lab.act(who, "/actions/retry", {
+      const week = pick(world, WEEKS);
+      const answer = await labOf(world).act(who, "/actions/retry", {
         period: week,
       });
       world.note(`  ${who} retry ${week}: ${answer.status}`);
@@ -316,21 +367,21 @@ const steps: Step[] = [
     name: "the payroll system misbehaves on its next batch",
     weight: 1.5,
     run(world) {
-      const fault = world.random.pick<SinkFault>([
+      const fault = pick<SinkFault>(world, [
         "fail-before",
         "fail-after",
         "drop-after",
         "refuse",
       ]);
       world.note(`  sink: ${fault}`);
-      world.lab.sink.faults.push(fault);
+      labOf(world).sink.faults.push(fault);
     },
   },
   {
     name: "Clockify rate-limits the next read",
     weight: 0.5,
     run(world) {
-      world.lab.clock.inject({
+      world.clock.inject({
         kind: "clockify-429",
         remaining: 1,
         retryAfter: 0,
@@ -340,35 +391,67 @@ const steps: Step[] = [
   {
     name: "the hourly check runs",
     weight: 1.5,
-    run: (world) => world.lab.hourly(),
+    run: (world) => labOf(world).hourly(),
   },
   {
     name: "the process restarts",
     weight: 0.5,
-    run: (world) => world.lab.restart(2 * HOUR),
+    run: (world) => world.restart({ crash: true, laterMs: 2 * HOUR }),
   },
 ];
 
-export const payrollInvariants: Suite = {
-  invariants: [
-    transitionsByAuthorisedPeople,
-    exportedOncePerPeriod,
-    exportedIsWhatWasApproved,
-  ],
-  settled: [approvedValueNeverChangesSilently, confirmedWeeksAreExported],
-  steps,
-  async setup({ lab }) {
-    await lab.configure({ managers: MANAGERS, payroll: OFFICERS });
-  },
-  /** No more faults; the hourly check runs, and payroll retries any refused export. */
-  async settle({ lab }) {
-    lab.sink.faults.length = 0;
-    await lab.hourly();
-    for (const period of await lab.periods())
-      if (period.stage === "confirmed" && period.export?.status === "refused")
-        await lab.act(PAYROLL, "/actions/retry", { period: period.start });
-    await lab.idle();
-    await lab.hourly();
-    await lab.hourly();
-  },
-};
+/** The payroll suite, exporting to `sink`. Each run starts with an empty payroll system. */
+export function payrollInvariants(sink: Sink) {
+  process.env[LOCAL_ORIGIN_VARIABLE] = sink.origin;
+  return defineInvariants({
+    emulator: () => payrollTwin(),
+    env: {
+      codec: tokenCodec(
+        Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString(
+          "base64",
+        ),
+      ),
+    },
+    invariants: [
+      transitionsByAuthorisedPeople,
+      exportedOncePerPeriod,
+      exportedIsWhatWasApproved,
+    ],
+    settled: [approvedValueNeverChangesSilently, confirmedWeeksAreExported],
+    // Each step waits for the work it started before the rules are checked.
+    steps: steps.map((step) => ({
+      ...step,
+      async run(world: InvariantWorld) {
+        await step.run(world);
+        await labOf(world).idle();
+      },
+    })),
+    async setup(world) {
+      sink.received.length = 0;
+      sink.committed.clear();
+      sink.faults.length = 0;
+      benches.set(world, bench(world, sink));
+      await configure(
+        world.clock as unknown as Parameters<typeof configure>[0],
+        {
+          managers: MANAGERS,
+          payroll: OFFICERS,
+          destination: sink.url,
+        },
+      );
+    },
+    /** No more faults; the hourly check runs, and payroll retries any refused export. */
+    async settle(world) {
+      const lab = labOf(world);
+      lab.sink.faults.length = 0;
+      await lab.hourly();
+      for (const period of await lab.periods())
+        if (period.stage === "confirmed" && period.export?.status === "refused")
+          await lab.act(PAYROLL, "/actions/retry", { period: period.start });
+      await lab.idle();
+      await lab.hourly();
+      await lab.hourly();
+    },
+    length: 24,
+  });
+}

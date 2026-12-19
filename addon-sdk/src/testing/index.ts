@@ -112,6 +112,7 @@ export {
   migrationTables,
   seededRandom,
   type AddonInvariant,
+  type InvariantActor,
   type CheckInvariantsOptions,
   type InvariantEmulator,
   type InvariantFailure,

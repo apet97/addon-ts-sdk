@@ -173,7 +173,9 @@ export function services(
       else if (record) tokenSource = { kind: "installation", record };
       else throw new InstallationRemoved("The installation is no longer available.");
       // A person waits for a page: a read that meets a 429 waits out the pause and is sent again.
-      const budgeted = budget.wrap(workspaceId, env.fetch, { retryReads: tokenSource.kind === "viewer" });
+      const budgeted = budget.wrap(workspaceId, env.fetch, {
+        retryReads: tokenSource.kind === "viewer",
+      });
       const bridge = await createClockifyBridgeClient({
         ...origins,
         parser,

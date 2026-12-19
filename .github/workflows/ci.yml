@@ -12,7 +12,7 @@ permissions:
   contents: read
 
 env:
-  CLOCKIFY_TS_SDK_REF: dc9cb6d1c03146d8f41083d559a65ad82c8d988e
+  CLOCKIFY_TS_SDK_REF: 2305ad7b074eef8b58f10817669fd43cb01f2525
   TLA2TOOLS_URL: https://github.com/tlaplus/tlaplus/releases/download/v1.7.4/tla2tools.jar
   TLA2TOOLS_SHA256: 936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88
   CLOCKIFY_TEST_POSTGRES_URL: postgres://postgres@localhost:5432/end_state_test

@@ -70,8 +70,8 @@ webhooks, Clockify 429s, payroll system failures and process restarts:
 - every confirmed week whose time did not change is exported, once (after the work settles)
 
 [`tests/planted.test.ts`](tests/planted.test.ts) plants three bugs in a copy of `src` and shows that each breaks
-one rule. The runner in [`tests/property.ts`](tests/property.ts) has the shape of `checkInvariants`, so the rules
-can move to `@apet97/clockify-addon-sdk/testing`.
+one rule. The rules are declared in [`tests/invariants.ts`](tests/invariants.ts) with `defineInvariants` and checked
+by `checkInvariants` of `@apet97/clockify-addon-sdk/testing`, which acts as each person and restarts the process.
 
 ## Checks
 

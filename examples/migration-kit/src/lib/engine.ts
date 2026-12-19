@@ -1,8 +1,5 @@
 import type { WorkspaceData } from "@apet97/clockify-addon-sdk/define";
-import {
-  ABSENCE_CONFIRM_MS,
-  UNCERTAIN_CREATE_SETTLE_MS,
-} from "@apet97/clockify115-sdk/lag";
+import { policy } from "@apet97/clockify115-sdk/behavior";
 import {
   MigrationFailure,
   sameEntry,
@@ -39,8 +36,12 @@ import {
 export const REFUSALS_IN_A_ROW = 5;
 /** The most creates of one row. Each repeat follows a read-back that confirmed the entry is absent. */
 export const MAX_SENDS = 3;
-/** The most repeats of a request Clockify did not take (a 429 or a request that was never sent). */
+/** The most repeats of a request that never left the add-on. */
 const NOT_TAKEN_REPEATS = 5;
+/** Wait this long after an uncertain create before reading it back. */
+const UNCERTAIN_CREATE_SETTLE_MS = policy.lag.uncertainCreate;
+/** An entry still missing this long after the first read-back is absent. */
+const ABSENCE_CONFIRM_MS = policy.lag.absence;
 const SETTLE_TICK_MS = 250;
 const MAX_SETTLE_TICKS = 1_200;
 const MAX_DESCRIPTION = 3_000;
@@ -241,26 +242,19 @@ export async function runImport(
         projectIds.set(sourceId, outcome.value.id);
         return outcome.value.id;
       }
-      if (
-        outcome.status === "refused" &&
-        outcome.reason.kind !== "conflict" &&
-        outcome.reason.kind !== "rate-limited" &&
-        outcome.reason.kind !== "not-sent"
-      ) {
-        await save(
-          key,
-          { ...sending, state: "refused", reason: outcome.reason.kind },
-          revision,
-        );
+      if (outcome.status === "refused") {
+        // Only a request that never left the add-on is refused.
+        await save(key, { ...sending, state: "pending" }, revision);
+        continue;
+      }
+      // AM-4: no answer proves that Clockify did not create the project, so the receipt stays uncertain and the next
+      // start reads it back first. An error reply stops the import instead of sending the project again.
+      await save(key, { ...sending, state: "possibly-committed" }, revision);
+      if (outcome.cause === "error-reply")
         throw new Stop(
           "PROJECT_REFUSED",
           `Clockify refused to create the project ${name}.`,
         );
-      }
-      if (outcome.status === "refused" && outcome.reason.kind !== "conflict")
-        await save(key, { ...sending, state: "pending" }, revision);
-      else
-        await save(key, { ...sending, state: "possibly-committed" }, revision);
     }
     throw new Stop(
       "PROJECT_UNCONFIRMED",
@@ -319,26 +313,26 @@ export async function runImport(
           );
           refusedInARow.length = 0;
           return "written";
-        case "possibly-committed":
+        case "possibly-committed": {
           await save(key, { ...sending, state: "possibly-committed" }, current);
-          return "uncertain";
-        case "refused": {
-          const kind = outcome.reason.kind;
-          if (kind === "rate-limited" || kind === "not-sent") {
-            attempts--;
-            current = await save(
+          if (outcome.cause !== "error-reply") return "uncertain";
+          // AM-4: Clockify's error reply does not prove the entry was not stored. Read it back before the row
+          // counts as refused, and before the next row is sent, so refusals in a row stay in row order.
+          const read = await readBack(target, sending.sentAt ?? runtime.now());
+          if (read === "unconfirmed") return "uncertain";
+          const item = await readReceipt(storage, key);
+          if (!item) throw LEASE_LOST();
+          current = item.revision;
+          if (read) {
+            await save(
               key,
-              { ...sending, attempts, state: "pending" },
+              { ...sending, state: "created", targetId: read.id },
               current,
             );
-            if (repeat < NOT_TAKEN_REPEATS) continue;
-            throw new Stop(
-              kind === "rate-limited"
-                ? "CLOCKIFY_RATE_LIMITED"
-                : "CLOCKIFY_UNAVAILABLE",
-              "Clockify did not take the entries. Continue the import later.",
-            );
+            refusedInARow.length = 0;
+            return "written";
           }
+          const kind = outcome.code ?? "error-reply";
           const refused: Receipt = {
             ...sending,
             state: "refused",
@@ -360,8 +354,47 @@ export async function runImport(
           }
           return "refused";
         }
+        case "refused":
+          // The request never left the add-on: it may be sent again.
+          attempts--;
+          current = await save(
+            key,
+            { ...sending, attempts, state: "pending" },
+            current,
+          );
+          if (repeat < NOT_TAKEN_REPEATS) continue;
+          throw new Stop(
+            "CLOCKIFY_UNAVAILABLE",
+            "Clockify did not take the entries. Continue the import later.",
+          );
       }
     }
+  }
+
+  /**
+   * Read back the entry of a create that got an error reply: wait for Clockify to list it, then look until its absence
+   * is confirmed. Returns the entry, undefined when it is absent, or "unconfirmed" when neither is known in time.
+   */
+  async function readBack(
+    target: EntryBody,
+    sentAt: number,
+  ): Promise<{ id: string } | undefined | "unconfirmed"> {
+    for (let tick = 0; tick < MAX_SETTLE_TICKS; tick++) {
+      await runtime.fence();
+      const age = runtime.now() - sentAt;
+      if (age >= UNCERTAIN_CREATE_SETTLE_MS) {
+        try {
+          const found = await destination.findEntry(target);
+          if (found) return found;
+          if (age >= UNCERTAIN_CREATE_SETTLE_MS + ABSENCE_CONFIRM_MS)
+            return undefined;
+        } catch {
+          // An unreadable list proves nothing; look again.
+        }
+      }
+      await runtime.sleep(SETTLE_TICK_MS);
+    }
+    return "unconfirmed";
   }
 
   function base(row: PlannedRow, attempts: number): Omit<Receipt, "state"> {

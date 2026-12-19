@@ -4114,7 +4114,7 @@ export declare function signTestToken(privateKey: ClockifyPrivateKeyInput, addon
 }, options?: boolean | {
     readonly includeExpiration?: boolean;
 }): Promise<string>;
-export { INVARIANT_UNINSTALL_DATA, INVARIANT_UNINSTALL_INSTALLATION, INVARIANT_UPGRADE_INSTALLATION, assertInvariants, checkInvariants, defineInvariants, formatInvariantReport, migrationTables, seededRandom, type AddonInvariant, type CheckInvariantsOptions, type InvariantEmulator, type InvariantFailure, type InvariantFault, type InvariantPhase, type InvariantRandom, type InvariantReport, type InvariantStep, type InvariantUpgrade, type InvariantWorld, } from "./invariants.js";
+export { INVARIANT_UNINSTALL_DATA, INVARIANT_UNINSTALL_INSTALLATION, INVARIANT_UPGRADE_INSTALLATION, assertInvariants, checkInvariants, defineInvariants, formatInvariantReport, migrationTables, seededRandom, type AddonInvariant, type InvariantActor, type CheckInvariantsOptions, type InvariantEmulator, type InvariantFailure, type InvariantFault, type InvariantPhase, type InvariantRandom, type InvariantReport, type InvariantStep, type InvariantUpgrade, type InvariantWorld, } from "./invariants.js";
 ```
 
 ### testing/invariants.d.ts
@@ -4122,6 +4122,7 @@ export { INVARIANT_UNINSTALL_DATA, INVARIANT_UNINSTALL_INSTALLATION, INVARIANT_U
 ```ts
 import { type CompiledAddon, type RuntimeEnv } from "../define/index.js";
 import type { AddonInstance } from "../define/instance.js";
+import type { AddonEvent } from "../define/observe.js";
 import type { SqlDatabase, SqlMigration } from "../stores/sql.js";
 /**
  * A fault the Clockify twin applies to the next matching request. See EmulatorFault in @apet97/clockify115-testkit.
@@ -4144,6 +4145,8 @@ export interface InvariantEmulator {
     readonly state: Readonly<Record<string, unknown>>;
     readonly fetch: typeof globalThis.fetch;
     inject(fault: InvariantFault): void;
+    /** Advance the twin's virtual clock and run its due deliveries. */
+    advance(ms: number): Promise<void>;
     asUser(userId: string, options: {
         readonly settings: unknown;
         readonly scope?: unknown;
@@ -4166,6 +4169,8 @@ export interface InvariantEmulator {
         readonly method?: "GET" | "POST";
         readonly body?: unknown;
         readonly role?: string;
+        /** Sign the viewer token for this roster member instead of the emulator's user. */
+        readonly user?: string;
     }): Promise<Response>;
     sendWebhook(event: string, payload: unknown, options?: {
         readonly path?: string;
@@ -4196,6 +4201,8 @@ export interface InvariantWorld {
     readonly seed: number;
     /** Errors the add-on reported through onError, as text without tokens. */
     readonly errors: readonly string[];
+    /** Events the add-on reported through observe, in order. */
+    readonly events: readonly AddonEvent[];
     /** Add a line to the run's trace, which a failure report shows. */
     note(text: string): void;
     /** Fetch as a person in the workspace, the owner by default, as the Clockify web app would. */
@@ -4209,10 +4216,27 @@ export interface InvariantWorld {
     loseWebhooks(count?: number): void;
     /** Deliver each of the next deliveries twice with the same idempotency key, as a Clockify retry does. */
     repeatWebhooks(count?: number): void;
-    /** Send a page action as the owner and return its response. */
-    action(path: string, body?: unknown): Promise<Response>;
+    /** Send a page action as the owner, or as another roster member with `user` and `role`, and return its response. */
+    action(path: string, body?: unknown, as?: InvariantActor): Promise<Response>;
+    /**
+     * Stop the add-on and start a new instance on the same database, as a process restart.
+     * With `crash`, the old instance is abandoned without waiting for its work, as when a process dies.
+     * `laterMs` lets that much time pass first, as `advance` does, for example past a job lease.
+     */
+    restart(options?: {
+        readonly crash?: boolean;
+        readonly laterMs?: number;
+    }): Promise<void>;
+    /** Let virtual time pass: move the add-on's clock, the schedule and the twin's clock forward. */
+    advance(ms: number): Promise<void>;
     /** Wait for a started job subject to end and return its final state. */
     finished(subjectId: string): Promise<string | undefined>;
+}
+/** A roster member who sends a page action. */
+export interface InvariantActor {
+    readonly user?: string;
+    /** The role in the viewer token. The default is the emulator's role for its own user and `member` for another. */
+    readonly role?: string;
 }
 /** A business rule that must hold. Throw, or return false or a message, to report a violation. */
 export interface AddonInvariant {
@@ -4241,7 +4265,16 @@ export interface CheckInvariantsOptions {
     readonly invariants: readonly AddonInvariant[];
     /** Rules checked only after `settle`, when no work is pending. */
     readonly settled?: readonly AddonInvariant[];
+    /** Rules checked after removal, besides the built-in removal rules. */
+    readonly removed?: readonly AddonInvariant[];
     readonly steps: readonly InvariantStep[];
+    /** Prepare each run after INSTALLED and before the first check, for example by saving settings. */
+    setup?(world: InvariantWorld): unknown;
+    /**
+     * Stand between the add-on and the Clockify twin. Call `next` to reach the twin; rewrite its answer,
+     * or never settle, to model a lost answer or a process that dies after Clockify took a request.
+     */
+    transport?(request: Request, next: (request: Request) => Promise<Response>, world: InvariantWorld): Promise<Response>;
     /** Finish pending work, for example by running the scheduled jobs, before the settled rules. */
     settle?(world: InvariantWorld): unknown;
     /** Faults the twin may apply before a step. Each is injected for one matching request unless it sets `remaining`. */
@@ -4260,9 +4293,9 @@ export interface CheckInvariantsOptions {
     readonly cleanup?: boolean;
     /** Runtime options for the add-on, such as `codec`. The harness supplies the key, fetch, database and parent origin. */
     readonly env?: Omit<RuntimeEnv, "publicKey" | "fetch" | "db" | "parentOrigin">;
-    /** Options for the testkit's emulateAddon, such as `seed`, `settings` or `now`. */
-    readonly emulator?: Readonly<Record<string, unknown>>;
-    /** Open a fresh, empty database for one run. The default is SQLite in memory. */
+    /** Options for the testkit's emulateAddon, such as `seed`, `settings` or `now`, or a function of the run's seed that returns them. */
+    readonly emulator?: Readonly<Record<string, unknown>> | ((seed: number) => Readonly<Record<string, unknown>>);
+    /** Open a fresh, empty database for one run. The default, on Node, is SQLite in memory. */
     database?(): Promise<{
         readonly db: SqlDatabase;
         close?(): unknown;
@@ -8541,7 +8574,7 @@ export declare function signTestToken(privateKey: ClockifyPrivateKeyInput, addon
 }, options?: boolean | {
     readonly includeExpiration?: boolean;
 }): Promise<string>;
-export { INVARIANT_UNINSTALL_DATA, INVARIANT_UNINSTALL_INSTALLATION, INVARIANT_UPGRADE_INSTALLATION, assertInvariants, checkInvariants, defineInvariants, formatInvariantReport, migrationTables, seededRandom, type AddonInvariant, type CheckInvariantsOptions, type InvariantEmulator, type InvariantFailure, type InvariantFault, type InvariantPhase, type InvariantRandom, type InvariantReport, type InvariantStep, type InvariantUpgrade, type InvariantWorld, } from "./invariants.js";
+export { INVARIANT_UNINSTALL_DATA, INVARIANT_UNINSTALL_INSTALLATION, INVARIANT_UPGRADE_INSTALLATION, assertInvariants, checkInvariants, defineInvariants, formatInvariantReport, migrationTables, seededRandom, type AddonInvariant, type InvariantActor, type CheckInvariantsOptions, type InvariantEmulator, type InvariantFailure, type InvariantFault, type InvariantPhase, type InvariantRandom, type InvariantReport, type InvariantStep, type InvariantUpgrade, type InvariantWorld, } from "./invariants.js";
 ```
 
 ### testing/invariants.d.ts
@@ -8549,6 +8582,7 @@ export { INVARIANT_UNINSTALL_DATA, INVARIANT_UNINSTALL_INSTALLATION, INVARIANT_U
 ```ts
 import { type CompiledAddon, type RuntimeEnv } from "../define/index.js";
 import type { AddonInstance } from "../define/instance.js";
+import type { AddonEvent } from "../define/observe.js";
 import type { SqlDatabase, SqlMigration } from "../stores/sql.js";
 /**
  * A fault the Clockify twin applies to the next matching request. See EmulatorFault in @apet97/clockify115-testkit.
@@ -8571,6 +8605,8 @@ export interface InvariantEmulator {
     readonly state: Readonly<Record<string, unknown>>;
     readonly fetch: typeof globalThis.fetch;
     inject(fault: InvariantFault): void;
+    /** Advance the twin's virtual clock and run its due deliveries. */
+    advance(ms: number): Promise<void>;
     asUser(userId: string, options: {
         readonly settings: unknown;
         readonly scope?: unknown;
@@ -8593,6 +8629,8 @@ export interface InvariantEmulator {
         readonly method?: "GET" | "POST";
         readonly body?: unknown;
         readonly role?: string;
+        /** Sign the viewer token for this roster member instead of the emulator's user. */
+        readonly user?: string;
     }): Promise<Response>;
     sendWebhook(event: string, payload: unknown, options?: {
         readonly path?: string;
@@ -8623,6 +8661,8 @@ export interface InvariantWorld {
     readonly seed: number;
     /** Errors the add-on reported through onError, as text without tokens. */
     readonly errors: readonly string[];
+    /** Events the add-on reported through observe, in order. */
+    readonly events: readonly AddonEvent[];
     /** Add a line to the run's trace, which a failure report shows. */
     note(text: string): void;
     /** Fetch as a person in the workspace, the owner by default, as the Clockify web app would. */
@@ -8636,10 +8676,27 @@ export interface InvariantWorld {
     loseWebhooks(count?: number): void;
     /** Deliver each of the next deliveries twice with the same idempotency key, as a Clockify retry does. */
     repeatWebhooks(count?: number): void;
-    /** Send a page action as the owner and return its response. */
-    action(path: string, body?: unknown): Promise<Response>;
+    /** Send a page action as the owner, or as another roster member with `user` and `role`, and return its response. */
+    action(path: string, body?: unknown, as?: InvariantActor): Promise<Response>;
+    /**
+     * Stop the add-on and start a new instance on the same database, as a process restart.
+     * With `crash`, the old instance is abandoned without waiting for its work, as when a process dies.
+     * `laterMs` lets that much time pass first, as `advance` does, for example past a job lease.
+     */
+    restart(options?: {
+        readonly crash?: boolean;
+        readonly laterMs?: number;
+    }): Promise<void>;
+    /** Let virtual time pass: move the add-on's clock, the schedule and the twin's clock forward. */
+    advance(ms: number): Promise<void>;
     /** Wait for a started job subject to end and return its final state. */
     finished(subjectId: string): Promise<string | undefined>;
+}
+/** A roster member who sends a page action. */
+export interface InvariantActor {
+    readonly user?: string;
+    /** The role in the viewer token. The default is the emulator's role for its own user and `member` for another. */
+    readonly role?: string;
 }
 /** A business rule that must hold. Throw, or return false or a message, to report a violation. */
 export interface AddonInvariant {
@@ -8668,7 +8725,16 @@ export interface CheckInvariantsOptions {
     readonly invariants: readonly AddonInvariant[];
     /** Rules checked only after `settle`, when no work is pending. */
     readonly settled?: readonly AddonInvariant[];
+    /** Rules checked after removal, besides the built-in removal rules. */
+    readonly removed?: readonly AddonInvariant[];
     readonly steps: readonly InvariantStep[];
+    /** Prepare each run after INSTALLED and before the first check, for example by saving settings. */
+    setup?(world: InvariantWorld): unknown;
+    /**
+     * Stand between the add-on and the Clockify twin. Call `next` to reach the twin; rewrite its answer,
+     * or never settle, to model a lost answer or a process that dies after Clockify took a request.
+     */
+    transport?(request: Request, next: (request: Request) => Promise<Response>, world: InvariantWorld): Promise<Response>;
     /** Finish pending work, for example by running the scheduled jobs, before the settled rules. */
     settle?(world: InvariantWorld): unknown;
     /** Faults the twin may apply before a step. Each is injected for one matching request unless it sets `remaining`. */
@@ -8687,9 +8753,9 @@ export interface CheckInvariantsOptions {
     readonly cleanup?: boolean;
     /** Runtime options for the add-on, such as `codec`. The harness supplies the key, fetch, database and parent origin. */
     readonly env?: Omit<RuntimeEnv, "publicKey" | "fetch" | "db" | "parentOrigin">;
-    /** Options for the testkit's emulateAddon, such as `seed`, `settings` or `now`. */
-    readonly emulator?: Readonly<Record<string, unknown>>;
-    /** Open a fresh, empty database for one run. The default is SQLite in memory. */
+    /** Options for the testkit's emulateAddon, such as `seed`, `settings` or `now`, or a function of the run's seed that returns them. */
+    readonly emulator?: Readonly<Record<string, unknown>> | ((seed: number) => Readonly<Record<string, unknown>>);
+    /** Open a fresh, empty database for one run. The default, on Node, is SQLite in memory. */
     database?(): Promise<{
         readonly db: SqlDatabase;
         close?(): unknown;

@@ -32,8 +32,9 @@ each admin is kept in `ctx.storage`, which uninstall deletes.
 
 - `tests/scenarios.test.ts`: one seeded twin per planted cause (DST shift, rounding rule, rate change, deactivated
   member) and the explanation it must give.
-- `tests/invariants.test.ts`: seeded property runs with random planted causes, symptoms and 429 or page faults. The
-  invariants are: it never writes; every explanation cites records it read; it names each planted cause, or says
+- `tests/invariants.test.ts`: seeded property runs with `checkInvariants` of `@apet97/clockify-addon-sdk/testing`,
+  with random planted causes, symptoms and 429 or page faults. The invariants, declared in `tests/invariants.ts`,
+  are: it never writes; every explanation cites records it read; it names each planted cause, or says
   what it could not read, and names nothing else; no token reaches a log or an answer; uninstall leaves no rows.
   Three planted bugs in `tests/planted.ts` each break one invariant.
 - `tests/host.test.ts`: `create-clockify-addon --host --offline` installs, screenshots and removes it.

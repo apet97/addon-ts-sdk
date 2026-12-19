@@ -1,5 +1,6 @@
 import { defineAddon, type CompiledAddon, type RuntimeEnv } from "../define";
 import type { AddonInstance } from "../define/instance";
+import type { AddonEvent } from "../define/observe";
 import type { SqlDatabase, SqlMigration } from "../stores/sql";
 import { sql } from "../stores/sql";
 
@@ -36,6 +37,8 @@ export interface InvariantEmulator {
   readonly state: Readonly<Record<string, unknown>>;
   readonly fetch: typeof globalThis.fetch;
   inject(fault: InvariantFault): void;
+  /** Advance the twin's virtual clock and run its due deliveries. */
+  advance(ms: number): Promise<void>;
   asUser(
     userId: string,
     options: { readonly settings: unknown; readonly scope?: unknown },
@@ -55,7 +58,13 @@ export interface InvariantEmulator {
   sendComponent(path?: string, options?: Record<string, unknown>): Promise<Response>;
   sendFromComponent(
     path: string,
-    options?: { readonly method?: "GET" | "POST"; readonly body?: unknown; readonly role?: string },
+    options?: {
+      readonly method?: "GET" | "POST";
+      readonly body?: unknown;
+      readonly role?: string;
+      /** Sign the viewer token for this roster member instead of the emulator's user. */
+      readonly user?: string;
+    },
   ): Promise<Response>;
   sendWebhook(
     event: string,
@@ -89,6 +98,8 @@ export interface InvariantWorld {
   readonly seed: number;
   /** Errors the add-on reported through onError, as text without tokens. */
   readonly errors: readonly string[];
+  /** Events the add-on reported through observe, in order. */
+  readonly events: readonly AddonEvent[];
   /** Add a line to the run's trace, which a failure report shows. */
   note(text: string): void;
   /** Fetch as a person in the workspace, the owner by default, as the Clockify web app would. */
@@ -99,10 +110,25 @@ export interface InvariantWorld {
   loseWebhooks(count?: number): void;
   /** Deliver each of the next deliveries twice with the same idempotency key, as a Clockify retry does. */
   repeatWebhooks(count?: number): void;
-  /** Send a page action as the owner and return its response. */
-  action(path: string, body?: unknown): Promise<Response>;
+  /** Send a page action as the owner, or as another roster member with `user` and `role`, and return its response. */
+  action(path: string, body?: unknown, as?: InvariantActor): Promise<Response>;
+  /**
+   * Stop the add-on and start a new instance on the same database, as a process restart.
+   * With `crash`, the old instance is abandoned without waiting for its work, as when a process dies.
+   * `laterMs` lets that much time pass first, as `advance` does, for example past a job lease.
+   */
+  restart(options?: { readonly crash?: boolean; readonly laterMs?: number }): Promise<void>;
+  /** Let virtual time pass: move the add-on's clock, the schedule and the twin's clock forward. */
+  advance(ms: number): Promise<void>;
   /** Wait for a started job subject to end and return its final state. */
   finished(subjectId: string): Promise<string | undefined>;
+}
+
+/** A roster member who sends a page action. */
+export interface InvariantActor {
+  readonly user?: string;
+  /** The role in the viewer token. The default is the emulator's role for its own user and `member` for another. */
+  readonly role?: string;
 }
 
 /** A business rule that must hold. Throw, or return false or a message, to report a violation. */
@@ -135,7 +161,20 @@ export interface CheckInvariantsOptions {
   readonly invariants: readonly AddonInvariant[];
   /** Rules checked only after `settle`, when no work is pending. */
   readonly settled?: readonly AddonInvariant[];
+  /** Rules checked after removal, besides the built-in removal rules. */
+  readonly removed?: readonly AddonInvariant[];
   readonly steps: readonly InvariantStep[];
+  /** Prepare each run after INSTALLED and before the first check, for example by saving settings. */
+  setup?(world: InvariantWorld): unknown;
+  /**
+   * Stand between the add-on and the Clockify twin. Call `next` to reach the twin; rewrite its answer,
+   * or never settle, to model a lost answer or a process that dies after Clockify took a request.
+   */
+  transport?(
+    request: Request,
+    next: (request: Request) => Promise<Response>,
+    world: InvariantWorld,
+  ): Promise<Response>;
   /** Finish pending work, for example by running the scheduled jobs, before the settled rules. */
   settle?(world: InvariantWorld): unknown;
   /** Faults the twin may apply before a step. Each is injected for one matching request unless it sets `remaining`. */
@@ -154,8 +193,9 @@ export interface CheckInvariantsOptions {
   readonly cleanup?: boolean;
   /** Runtime options for the add-on, such as `codec`. The harness supplies the key, fetch, database and parent origin. */
   readonly env?: Omit<RuntimeEnv, "publicKey" | "fetch" | "db" | "parentOrigin">;
-  /** Options for the testkit's emulateAddon, such as `seed`, `settings` or `now`. */
-  readonly emulator?: Readonly<Record<string, unknown>>;
+  /** Options for the testkit's emulateAddon, such as `seed`, `settings` or `now`, or a function of the run's seed that returns them. */
+  readonly emulator?:
+    Readonly<Record<string, unknown>> | ((seed: number) => Readonly<Record<string, unknown>>);
   /** Open a fresh, empty database for one run. The default, on Node, is SQLite in memory. */
   database?(): Promise<{ readonly db: SqlDatabase; close?(): unknown }>;
 }
@@ -197,6 +237,7 @@ export function defineInvariants<const T extends Omit<CheckInvariantsOptions, "a
   for (const rule of [
     ...suite.invariants,
     ...(suite.settled ?? []),
+    ...(suite.removed ?? []),
     ...(suite.upgrade?.invariants ?? []),
   ]) {
     if (!rule.name.trim() || names.has(rule.name))
@@ -303,12 +344,13 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
     const random = seededRandom(seed);
     const trace: string[] = [];
     const errors: string[] = [];
+    const events: AddonEvent[] = [];
     const storage = await open();
     let app: AddonInstance | undefined;
     const clock = emulate({
       manifest,
       role: "owner",
-      ...options.emulator,
+      ...(typeof options.emulator === "function" ? options.emulator(seed) : options.emulator),
       handler: async (request: Request) => {
         if (!app) return new Response(null, { status: 503 });
         const event = request.headers.get("clockify-webhook-event-type");
@@ -327,13 +369,25 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
     });
     const inbound = { lose: 0, repeat: 0 };
     let scheduleAt = Date.now();
+    let later = 0;
+    const transport = options.transport;
+    const outbound: typeof globalThis.fetch = transport
+      ? (input, init) =>
+          transport(new Request(input, init), (request) => clock.fetch(request), world)
+      : clock.fetch;
+    const observe = options.env?.observe;
     const start = (addon: CompiledAddon) =>
       addon.instantiate({
         ...options.env,
+        ...(!options.env?.now && { now: () => Date.now() + later }),
         parentOrigin: PARENT_ORIGIN,
         publicKey: clock.publicKeyPem,
-        fetch: clock.fetch,
+        fetch: outbound,
         db: storage.db,
+        observe: (event) => {
+          events.push(event);
+          observe?.(event);
+        },
         onError: (error, context) => errors.push(`${context.source}: ${text(error)}`),
       });
     const identity = { workspaceId: clock.workspaceId, addonId: clock.addonId };
@@ -348,6 +402,7 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
       random,
       seed,
       errors,
+      events,
       note: (line) => trace.push(line),
       userFetch: (userId = clock.userId) =>
         clock.asUser(userId, { settings: clock.settings, scope: clock.scope }).fetch,
@@ -369,7 +424,28 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
       repeatWebhooks(count = 1) {
         inbound.repeat += count;
       },
-      action: (path, body) => clock.sendFromComponent(path, { method: "POST", body: body ?? {} }),
+      action: (path, body, as) =>
+        clock.sendFromComponent(path, {
+          method: "POST",
+          body: body ?? {},
+          ...(as?.user !== undefined &&
+            as.user !== clock.userId && { user: as.user, role: "member" }),
+          ...(as?.role !== undefined && { role: as.role }),
+        }),
+      async advance(ms) {
+        later += ms;
+        scheduleAt += ms;
+        await clock.advance(ms);
+      },
+      async restart({ crash = false, laterMs = 0 } = {}) {
+        const previous = world.app;
+        app = undefined;
+        if (crash) void previous.shutdown().catch(() => undefined);
+        else await previous.shutdown();
+        await world.advance(laterMs);
+        trace.push(`${crash ? "crash" : "restart"}${laterMs ? ` ${laterMs} ms later` : ""}`);
+        app = await start(options.addon);
+      },
       async finished(subjectId) {
         const jobs = world.app.jobs.forInstallation(identity, () =>
           Promise.reject(new Error("A status read needs no Clockify client.")),
@@ -435,6 +511,7 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
         await app.shutdown();
         app = await start(options.addon);
         trace.push("upgrade");
+        if (options.setup) await options.setup(world);
         await builtIn(INVARIANT_UPGRADE_INSTALLATION, "upgrade", async () =>
           (await world.app.stores.installations.load(clock.workspaceId, clock.addonId))
             ? undefined
@@ -446,6 +523,7 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
         app = await start(options.addon);
         trace.push("install");
         await expect(clock.sendLifecycle("INSTALLED"), "INSTALLED");
+        if (options.setup) await options.setup(world);
         await verify(options.invariants, "install");
       }
       for (step = 0; step < length; step++) {
@@ -499,6 +577,7 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
             : undefined;
         });
       }
+      await verify(options.removed ?? [], "uninstall");
     } catch (error) {
       if (!(error instanceof Violation))
         failures.push({

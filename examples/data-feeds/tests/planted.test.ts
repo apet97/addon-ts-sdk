@@ -5,10 +5,11 @@ import { test } from "node:test";
 import { pathToFileURL } from "node:url";
 import type { CompiledAddon } from "@apet97/clockify-addon-sdk/define";
 import {
-  checkFeedInvariants,
-  INVARIANTS,
+  checkInvariants,
+  formatInvariantReport,
   type InvariantReport,
-} from "./invariants.js";
+} from "@apet97/clockify-addon-sdk/testing";
+import { feedInvariants, INVARIANTS } from "./invariants.js";
 
 const root = join(import.meta.dirname, "..");
 
@@ -31,14 +32,20 @@ async function planted(
     const { addon } = (await import(
       pathToFileURL(join(copy, "src/generated/addon.ts")).href
     )) as { addon: CompiledAddon };
-    return await checkFeedInvariants(addon, { runs: 6 });
+    return await checkInvariants({ addon, ...feedInvariants, runs: 6 });
   } finally {
     await rm(copy, { recursive: true, force: true });
   }
 }
 
-const broken = (report: InvariantReport) =>
-  new Set(report.failures.map((failure) => failure.invariant));
+function broke(report: InvariantReport, invariant: string) {
+  assert.equal(report.ok, false, "The planted bug went unnoticed.");
+  assert.equal(
+    report.failures[0]?.invariant,
+    invariant,
+    formatInvariantReport(report),
+  );
+}
 
 test("a feed that skips the owner's access check breaks the access invariant", async () => {
   const report = await planted(
@@ -46,8 +53,7 @@ test("a feed that skips the owner's access check breaks the access invariant", a
     "    !(await ownerHasAccess(",
     "    false &&\n    !(await ownerHasAccess(",
   );
-  assert.equal(report.ok, false);
-  assert.deepEqual(broken(report), new Set([INVARIANTS.access]));
+  broke(report, INVARIANTS.access);
 });
 
 test("hidden amounts served as zero break the unknown invariant", async () => {
@@ -56,8 +62,7 @@ test("hidden amounts served as zero break the unknown invariant", async () => {
     'if (hidden) return [unknown(metric, "hidden")];',
     'if (hidden) return [{ ...unknown(metric), value: 0, status: "known" }];',
   );
-  assert.equal(report.ok, false);
-  assert.ok(broken(report).has(INVARIANTS.unknown));
+  broke(report, INVARIANTS.unknown);
 });
 
 test("labelling every amount with one currency breaks the currency invariant", async () => {
@@ -66,8 +71,7 @@ test("labelling every amount with one currency breaks the currency invariant", a
     "            currency,\n",
     '            currency: "USD",\n',
   );
-  assert.equal(report.ok, false);
-  assert.ok(broken(report).has(INVARIANTS.currencies));
+  broke(report, INVARIANTS.currencies);
 });
 
 test("a report range that drops the last day breaks the match with a direct report", async () => {
@@ -76,6 +80,5 @@ test("a report range that drops the last day breaks the match with a direct repo
     "`${period.through}T23:59:59.999Z`",
     "`${period.through}T00:00:00.000Z`",
   );
-  assert.equal(report.ok, false);
-  assert.ok(broken(report).has(INVARIANTS.same));
+  broke(report, INVARIANTS.same);
 });

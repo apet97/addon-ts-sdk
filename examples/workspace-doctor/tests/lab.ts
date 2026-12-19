@@ -112,17 +112,40 @@ export interface Asked {
   readonly errors?: Record<string, string>;
 }
 
+export interface Question {
+  readonly symptom: Symptom;
+  readonly member?: string;
+  readonly from: string;
+  readonly to: string;
+}
+
+/** Ask the doctor from its sidebar, as the admin. */
+export async function ask(
+  clock: {
+    sendFromComponent(
+      path: string,
+      options: { method: "POST"; body: unknown },
+    ): Promise<Response>;
+  },
+  { symptom, member = "", from, to }: Question,
+): Promise<Asked> {
+  const response = await clock.sendFromComponent("/actions/diagnose", {
+    method: "POST",
+    body: { symptom: LABELS[symptom], member, from, to },
+  });
+  const body = (await response.json().catch(() => ({}))) as Omit<
+    Asked,
+    "status"
+  >;
+  return { status: response.status, ...body };
+}
+
 export interface Lab {
   readonly clock: ReturnType<typeof emulateAddon>;
   readonly events: unknown[];
   readonly errors: string[];
   readonly manifestScopes: readonly string[];
-  ask(question: {
-    symptom: Symptom;
-    member?: string;
-    from: string;
-    to: string;
-  }): Promise<Asked>;
+  ask(question: Question): Promise<Asked>;
   /** Uninstall and return the rows that still name the installation. */
   uninstall(): Promise<Record<string, number>>;
   close(): Promise<void>;
@@ -176,17 +199,7 @@ export async function lab(
     events,
     errors,
     manifestScopes: manifest.scopes ?? [],
-    async ask({ symptom, member = "", from, to }) {
-      const response = await clock.sendFromComponent("/actions/diagnose", {
-        method: "POST",
-        body: { symptom: LABELS[symptom], member, from, to },
-      });
-      const body = (await response.json().catch(() => ({}))) as Omit<
-        Asked,
-        "status"
-      >;
-      return { status: response.status, ...body };
-    },
+    ask: (question) => ask(clock, question),
     async uninstall() {
       const removed = await clock.sendLifecycle("DELETED");
       if (!removed.ok) throw new Error(`Uninstall answered ${removed.status}.`);

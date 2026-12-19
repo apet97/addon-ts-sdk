@@ -246,6 +246,15 @@ Next release: 2.0.0, because `AddonErrorSource` gains values (see Breaking).
   check that an upgrade keeps the installation and that removal deletes it and every row of the
   add-on's tables. A failure names the invariant and the seed that replays it, with the trace.
   `formatInvariantReport`, `assertInvariants`, `seededRandom` and `migrationTables` help.
+- `checkInvariants` can act as other people, restart the process and stand between the add-on and
+  Clockify: `world.action(path, body, { user, role })` sends a page action as another roster member,
+  `world.restart({ crash, laterMs })` starts a new instance on the same database (with `crash`, the
+  old one is abandoned mid-work), `world.advance(ms)` lets virtual time pass for the add-on, the
+  schedule and the twin, and `world.events` holds what the add-on reported through `observe`. New
+  options: `setup(world)` runs after `INSTALLED`, `transport(request, next, world)` sees and may
+  rewrite or hold each Clockify request, `emulator` may be a function of the run's seed, and
+  `removed` rules are checked after removal. The four M4 reference apps declare their invariants
+  with it.
 - `examples/time-ledger` uses every spec feature: a component with a job action, managed settings,
   two migrations, an hourly and a resumable job, webhooks and all four lifecycle handlers. Its tests
   declare its invariants, pass them, and show that each of three planted bugs breaks one.

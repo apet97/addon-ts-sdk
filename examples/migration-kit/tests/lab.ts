@@ -8,7 +8,11 @@ import {
   serve,
   type RunningAddon,
 } from "@apet97/clockify-addon-sdk/runtime/node";
-import { firstRow, sql } from "@apet97/clockify-addon-sdk/stores/sql";
+import {
+  firstRow,
+  sql,
+  type SqlDatabase,
+} from "@apet97/clockify-addon-sdk/stores/sql";
 import { createSqliteDatabase } from "@apet97/clockify-addon-sdk/stores/sqlite";
 import {
   emulateAddon,
@@ -42,7 +46,7 @@ const PUMP_MS = 500;
 const POLLS = 4_000;
 const POLL_MS = 5;
 export const LEASE_MS = 120_000;
-const JOB_OPTIONS = {
+export const JOB_OPTIONS = {
   leaseMs: LEASE_MS,
   renewIntervalMs: 100,
   shutdownWaitMs: 200,
@@ -118,24 +122,90 @@ function harvestResponse(fake: FakeHarvest, request: Request): Response {
   });
 }
 
+/** One stored value of the add-on's `ctx.storage`. */
+export async function storedValue<T>(
+  db: SqlDatabase,
+  collection: string,
+  itemKey: string,
+) {
+  const row = await firstRow(
+    db,
+    sql(
+      "SELECT value_json FROM clockify_addon_data WHERE collection = ? AND item_key = ?",
+      [collection, itemKey],
+    ),
+  );
+  return row ? (JSON.parse(String(row.value_json)) as T) : undefined;
+}
+
+/** What waiting for a job needs: the database, the running add-on and a way to let time pass. */
+export interface JobHost {
+  readonly db: SqlDatabase;
+  readonly identity: { readonly workspaceId: string; readonly addonId: string };
+  addon(): RunningAddon["addon"];
+  /** Let a little time pass, for retries that wait. */
+  pump(): Promise<void>;
+}
+
+/** Wait until a job of the migration has ended and released its lease, and return the open migration. */
+export async function settledJob(
+  host: JobHost,
+  subjectId: string,
+): Promise<Migration> {
+  for (let poll = 0; poll < POLLS; poll++) {
+    const subject = await host
+      .addon()
+      .jobs.forInstallation(host.identity, () =>
+        Promise.reject(new Error("A status read needs no client.")),
+      )
+      .status(subjectId);
+    const released =
+      subject?.status === "unowned" &&
+      subject.state !== "idle" &&
+      !(await firstRow(
+        host.db,
+        sql("SELECT owner FROM clockify_job_leases WHERE generation = ?", [
+          subject.generation,
+        ]),
+      ));
+    if (released) {
+      const migration = await storedValue<Migration>(
+        host.db,
+        "migration",
+        "open",
+      );
+      assert.ok(migration, "The migration is open.");
+      return migration;
+    }
+    await host.pump();
+    await delay(POLL_MS);
+  }
+  assert.fail(`The job of ${subjectId} did not settle.`);
+}
+
+/** A fake Harvest on the global fetch, which the Harvest adapter uses. Dispose it to restore the real fetch. */
+export function fakeHarvestFetch(fake: FakeHarvest): Disposable {
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = (input, init) => {
+    const request = new Request(input, init);
+    return request.url.startsWith(HARVEST_API)
+      ? Promise.resolve(harvestResponse(fake, request))
+      : realFetch(request);
+  };
+  return {
+    [Symbol.dispose]() {
+      globalThis.fetch = realFetch;
+    },
+  };
+}
+
 export async function lab(options: LabOptions = {}): Promise<Lab> {
   const stack = new AsyncDisposableStack();
   const directory = mkdtempSync(join(tmpdir(), "migration-kit-"));
   stack.defer(() => rmSync(directory, { recursive: true, force: true }));
   const file = join(directory, "addon.sqlite");
   const realFetch = globalThis.fetch;
-  if (options.harvest) {
-    const fake = options.harvest;
-    globalThis.fetch = (input, init) => {
-      const request = new Request(input, init);
-      return request.url.startsWith(HARVEST_API)
-        ? Promise.resolve(harvestResponse(fake, request))
-        : realFetch(request);
-    };
-    stack.defer(() => {
-      globalThis.fetch = realFetch;
-    });
-  }
+  if (options.harvest) stack.use(fakeHarvestFetch(options.harvest));
   let running: RunningAddon | undefined;
   const clock = emulateAddon({
     manifest,
@@ -178,16 +248,8 @@ export async function lab(options: LabOptions = {}): Promise<Lab> {
     (await clock.sendLifecycle("INSTALLED")).ok,
     "INSTALLED is accepted.",
   );
-  async function value<T>(collection: string, itemKey: string) {
-    const row = await firstRow(
-      db,
-      sql(
-        "SELECT value_json FROM clockify_addon_data WHERE collection = ? AND item_key = ?",
-        [collection, itemKey],
-      ),
-    );
-    return row ? (JSON.parse(String(row.value_json)) as T) : undefined;
-  }
+  const value = <T>(collection: string, itemKey: string) =>
+    storedValue<T>(db, collection, itemKey);
   async function post(path: string, body: object = {}) {
     const response = await clock.sendFromComponent(path, {
       method: "POST",
@@ -197,34 +259,19 @@ export async function lab(options: LabOptions = {}): Promise<Lab> {
     assert.equal(response.status, 200, path);
     return (await response.json()) as Reply;
   }
-  async function settled(subjectId: string) {
-    for (let poll = 0; poll < POLLS; poll++) {
-      assert.ok(running);
-      const subject = await running.addon.jobs
-        .forInstallation(
-          { workspaceId: clock.workspaceId, addonId: clock.addonId },
-          () => Promise.reject(new Error("A status read needs no client.")),
-        )
-        .status(subjectId);
-      const released =
-        subject?.status === "unowned" &&
-        subject.state !== "idle" &&
-        !(await firstRow(
-          db,
-          sql("SELECT owner FROM clockify_job_leases WHERE generation = ?", [
-            subject.generation,
-          ]),
-        ));
-      if (released) {
-        const migration = await value<Migration>("migration", "open");
-        assert.ok(migration, "The migration is open.");
-        return migration;
-      }
-      await clock.advance(PUMP_MS);
-      await delay(POLL_MS);
-    }
-    assert.fail(`The job of ${subjectId} did not settle.`);
-  }
+  const settled = (subjectId: string) =>
+    settledJob(
+      {
+        db,
+        identity: { workspaceId: clock.workspaceId, addonId: clock.addonId },
+        addon() {
+          assert.ok(running);
+          return running.addon;
+        },
+        pump: () => clock.advance(PUMP_MS),
+      },
+      subjectId,
+    );
   const lab: Lab = {
     clock,
     get server() {
@@ -269,7 +316,10 @@ export async function lab(options: LabOptions = {}): Promise<Lab> {
 }
 
 /** The twin's entries with this description. */
-export function entriesNamed(clock: AddonEmulator, description: string) {
+export function entriesNamed(
+  clock: Pick<AddonEmulator, "state">,
+  description: string,
+) {
   return clock.state.entries.filter(
     (entry) => entry.description === description,
   );
@@ -290,6 +340,8 @@ const DAY = Date.parse("2026-11-02T00:00:00Z");
 export function csvRows(
   count: number,
   prefix = "Row",
+  /** Source IDs start with this. Receipts carry across migrations by source ID, so another import needs another. */
+  idPrefix = "c",
 ): { csv: string; names: string[] } {
   const names: string[] = [];
   const lines = ["id,person,email,project,notes,start,end,billable"];
@@ -304,8 +356,8 @@ export function csvRows(
     names.push(name);
     lines.push(
       index % 2 === 0
-        ? `c${index + 1},Mock User,${OWNER.email},,${name},${start},${end},no`
-        : `c${index + 1},Other User,${MEMBER.email},${PUBLIC_PROJECT.name},${name},${start},${end},no`,
+        ? `${idPrefix}${index + 1},Mock User,${OWNER.email},,${name},${start},${end},no`
+        : `${idPrefix}${index + 1},Other User,${MEMBER.email},${PUBLIC_PROJECT.name},${name},${start},${end},no`,
     );
   }
   return { csv: lines.join("\n") + "\n", names };
@@ -315,6 +367,8 @@ export function csvRows(
 export function harvestAccount(
   count: number,
   prefix = "Harvest",
+  /** The first time entry ID. Receipts carry across migrations by source ID, so another import needs another. */
+  firstId = 1000,
 ): FakeHarvest & { names: string[] } {
   const names: string[] = [];
   const entries: object[] = [];
@@ -323,7 +377,7 @@ export function harvestAccount(
     names.push(name);
     const internal = index % 2 === 0;
     entries.push({
-      id: 1000 + index,
+      id: firstId + index,
       spent_date: new Date(DAY + Math.floor(index / 4) * 86_400_000)
         .toISOString()
         .slice(0, 10),

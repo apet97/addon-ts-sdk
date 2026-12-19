@@ -4,8 +4,13 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { pathToFileURL } from "node:url";
 import type { CompiledAddon } from "@apet97/clockify-addon-sdk/define";
+import {
+  checkInvariants,
+  formatInvariantReport,
+  type InvariantReport,
+} from "@apet97/clockify-addon-sdk/testing";
 import { payrollInvariants } from "./invariants.js";
-import { checkInvariants, formatReport, type Report } from "./property.js";
+import { payrollSink } from "./lab.js";
 
 const root = join(import.meta.dirname, "..");
 
@@ -14,8 +19,9 @@ async function planted(
   file: string,
   original: string,
   replacement: string,
-): Promise<Report> {
+): Promise<InvariantReport> {
   const copy = join(root, `.planted-${crypto.randomUUID()}`);
+  const sink = await payrollSink();
   try {
     await cp(join(root, "src"), join(copy, "src"), { recursive: true });
     const path = join(copy, "src", file);
@@ -31,15 +37,24 @@ async function planted(
     )) as {
       addon: CompiledAddon;
     };
-    return await checkInvariants({ ...payrollInvariants, addon, runs: 12 });
+    return await checkInvariants({
+      ...payrollInvariants(sink),
+      addon,
+      runs: 12,
+    });
   } finally {
+    await sink.close();
     await rm(copy, { recursive: true, force: true });
   }
 }
 
-function broke(report: Report, invariant: string) {
+function broke(report: InvariantReport, invariant: string) {
   assert.equal(report.ok, false, "The planted bug went unnoticed.");
-  assert.equal(report.failures[0]?.invariant, invariant, formatReport(report));
+  assert.equal(
+    report.failures[0]?.invariant,
+    invariant,
+    formatInvariantReport(report),
+  );
 }
 
 test("ignoring a change to approved time breaks the approved-value invariant", async () => {

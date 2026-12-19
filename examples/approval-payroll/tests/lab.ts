@@ -213,6 +213,149 @@ async function open(
   };
 }
 
+/** The twin's options: the people, two weeks of each worker's time and any extra entries, without rate limits. */
+export function payrollTwin(extra: readonly ReturnType<typeof entry>[] = []) {
+  return {
+    role: "owner",
+    rateLimit: false,
+    seed: {
+      users: PEOPLE.filter((id) => id !== OWNER).map(user),
+      entries: [
+        ...WEEKS.flatMap((week) =>
+          WORKERS.flatMap((id) => [
+            entry(id, week, 0, 8),
+            entry(id, week, 2, 8),
+          ]),
+        ),
+        ...extra,
+      ],
+    },
+  } as const;
+}
+
+type Clock = ReturnType<typeof emulateAddon>;
+type Identity = { readonly workspaceId: string; readonly addonId: string };
+
+/** Act as a person from the add-on's page. */
+export async function actAs(
+  clock: Pick<Clock, "sendFromComponent">,
+  userId: string,
+  path: string,
+  body: Record<string, unknown> = {},
+) {
+  const response = await clock.sendFromComponent(path, {
+    method: "POST",
+    body,
+    user: userId,
+    role: userId === OWNER ? "owner" : "member",
+  });
+  return {
+    status: response.status,
+    body: (await response.json()) as { ok?: boolean; message?: string },
+  };
+}
+
+/** Save the settings as the owner, from the settings form. */
+export async function configure(
+  clock: Pick<Clock, "sendFromComponent">,
+  config: People,
+) {
+  const body: Record<string, unknown> = { destination: config.destination };
+  for (const id of PEOPLE) {
+    body[`manager-${id}`] = config.managers.includes(id);
+    body[`payroll-${id}`] = config.payroll.includes(id);
+  }
+  const response = await clock.sendFromComponent("/actions/save", {
+    method: "POST",
+    body,
+  });
+  assert.equal(response.status, 200, await response.clone().text());
+}
+
+/** The add-on's stored weeks and the job runs they started, read from its database. */
+export function stored(
+  db: SqlDatabase,
+  identity: Identity,
+  app: () => AddonInstance,
+) {
+  const data = () =>
+    app().jobs.forInstallation(identity, () =>
+      Promise.reject(new Error("A status read needs no Clockify client.")),
+    );
+  const periods = async (): Promise<Period[]> => {
+    const rows = await db.run(
+      sql(
+        "SELECT value_json FROM clockify_addon_data WHERE workspace_id = ? AND addon_id = ? AND collection = ? ORDER BY item_key",
+        [identity.workspaceId, identity.addonId, PERIODS],
+      ),
+    );
+    return rows.map((row) => JSON.parse(String(row.value_json)) as Period);
+  };
+  return {
+    /** Every stored period. */
+    periods,
+    async period(start: string): Promise<Period | undefined> {
+      return (await periods()).find((period) => period.start === start);
+    },
+    /** Wait until no job run of the installation is open. */
+    async idle(limitMs = 20_000) {
+      const until = Date.now() + limitMs;
+      for (;;) {
+        const subjects = await Promise.all(
+          (await periods()).flatMap((value) => [
+            data().status(`prepare-${value.start}-${value.preparation}`),
+            ...(value.attempts
+              ? [data().status(`export-${value.start}-${value.attempts}`)]
+              : []),
+          ]),
+        );
+        if (
+          subjects.every((subject) => !subject || subject.status === "unowned")
+        )
+          return;
+        assert.ok(Date.now() < until, "The jobs did not finish.");
+        await delay(5);
+      }
+    },
+  };
+}
+
+/** Clockify's side: change an entry and deliver the event, as Clockify would. */
+export function timeIn(clock: Pick<Clock, "state" | "sendWebhook">) {
+  const entries = () =>
+    (clock.state as unknown as { entries: ReturnType<typeof entry>[] }).entries;
+  const deliver = async (event: string, payload: object, key?: string) => {
+    const response = await clock.sendWebhook(
+      event,
+      {
+        ...payload,
+        isLocked: false,
+        hourlyRate: null,
+        costRate: null,
+        customFieldValues: [],
+      },
+      key === undefined ? {} : { idempotencyKey: key },
+    );
+    return response.status;
+  };
+  return {
+    entries,
+    deliver,
+    /** Change an entry in Clockify and tell the add-on, unless the delivery is lost. */
+    async edit(
+      entryId: string,
+      change: (current: ReturnType<typeof entry>) => ReturnType<typeof entry>,
+      { deliver: send = true } = {},
+    ) {
+      const all = entries();
+      const index = all.findIndex(({ id }) => id === entryId);
+      assert.ok(index >= 0, entryId);
+      all[index] = change(all[index]!);
+      return send ? deliver("TIME_ENTRY_UPDATED", all[index]!) : undefined;
+    },
+  };
+}
+
 export interface LabOptions {
   readonly store?: Store;
   readonly addon?: CompiledAddon;
@@ -242,20 +385,7 @@ export async function lab(options: LabOptions = {}) {
   let app: AddonInstance | undefined;
   const clock = emulateAddon({
     manifest,
-    role: "owner",
-    rateLimit: false,
-    seed: {
-      users: PEOPLE.filter((id) => id !== OWNER).map(user),
-      entries: [
-        ...WEEKS.flatMap((week) =>
-          WORKERS.flatMap((id) => [
-            entry(id, week, 0, 8),
-            entry(id, week, 2, 8),
-          ]),
-        ),
-        ...(options.entries ?? []),
-      ],
-    },
+    ...payrollTwin(options.entries),
     handler: (request) => {
       assert.ok(app, "The add-on is running.");
       return app.fetchHandler(request);
@@ -291,27 +421,10 @@ export async function lab(options: LabOptions = {}) {
     assert.ok(app);
     return app;
   };
-  const data = () =>
-    instance().jobs.forInstallation(identity, () =>
-      Promise.reject(new Error("A status read needs no Clockify client.")),
-    );
-
-  async function act(
-    userId: string,
-    path: string,
-    body: Record<string, unknown> = {},
-  ) {
-    const response = await clock.sendFromComponent(path, {
-      method: "POST",
-      body,
-      user: userId,
-      role: userId === OWNER ? "owner" : "member",
-    });
-    return {
-      status: response.status,
-      body: (await response.json()) as { ok?: boolean; message?: string },
-    };
-  }
+  const records = stored(storage.db, identity, instance);
+  const time = timeIn(clock);
+  const act = (userId: string, path: string, body?: Record<string, unknown>) =>
+    actAs(clock, userId, path, body);
 
   const lab = {
     clock,
@@ -327,58 +440,15 @@ export async function lab(options: LabOptions = {}) {
     },
     act,
     /** Save the settings as the owner, from the settings form. */
-    async configure(people: Partial<People> = {}) {
-      const config: People = {
+    configure: (people: Partial<People> = {}) =>
+      configure(clock, {
         managers: [MANAGER, MANAGER2],
         payroll: [PAYROLL],
         destination: sink.url,
         ...options.people,
         ...people,
-      };
-      const body: Record<string, unknown> = { destination: config.destination };
-      for (const id of PEOPLE) {
-        body[`manager-${id}`] = config.managers.includes(id);
-        body[`payroll-${id}`] = config.payroll.includes(id);
-      }
-      const response = await clock.sendFromComponent("/actions/save", {
-        method: "POST",
-        body,
-      });
-      assert.equal(response.status, 200, await response.clone().text());
-    },
-    async period(start: string): Promise<Period | undefined> {
-      return (await lab.periods()).find((period) => period.start === start);
-    },
-    /** Every stored period, read from the add-on's database. */
-    async periods(): Promise<Period[]> {
-      const rows = await storage.db.run(
-        sql(
-          "SELECT value_json FROM clockify_addon_data WHERE workspace_id = ? AND addon_id = ? AND collection = ? ORDER BY item_key",
-          [identity.workspaceId, identity.addonId, PERIODS],
-        ),
-      );
-      return rows.map((row) => JSON.parse(String(row.value_json)) as Period);
-    },
-    /** Wait until no job run of the installation is open. */
-    async idle(limitMs = 20_000) {
-      const until = Date.now() + limitMs;
-      for (;;) {
-        const subjects = await Promise.all(
-          (await lab.periods()).flatMap((value) => [
-            data().status(`prepare-${value.start}-${value.preparation}`),
-            ...(value.attempts
-              ? [data().status(`export-${value.start}-${value.attempts}`)]
-              : []),
-          ]),
-        );
-        if (
-          subjects.every((subject) => !subject || subject.status === "unowned")
-        )
-          return;
-        assert.ok(Date.now() < until, "The jobs did not finish.");
-        await delay(5);
-      }
-    },
+      }),
+    ...records,
     /** Run the hourly jobs an hour later than the last run, and wait for the work they start. */
     async hourly() {
       offset += HOUR;
@@ -397,40 +467,7 @@ export async function lab(options: LabOptions = {}) {
       offset += laterMs;
       app = await boot();
     },
-    /** Change an entry in Clockify and tell the add-on, as Clockify would. */
-    async edit(
-      entryId: string,
-      change: (current: ReturnType<typeof entry>) => ReturnType<typeof entry>,
-      { deliver = true } = {},
-    ) {
-      const entries = (
-        clock.state as unknown as { entries: ReturnType<typeof entry>[] }
-      ).entries;
-      const index = entries.findIndex(({ id }) => id === entryId);
-      assert.ok(index >= 0, entryId);
-      entries[index] = change(entries[index]!);
-      return deliver
-        ? lab.deliver("TIME_ENTRY_UPDATED", entries[index]!)
-        : undefined;
-    },
-    async deliver(event: string, payload: object, key?: string) {
-      const response = await clock.sendWebhook(
-        event,
-        {
-          ...payload,
-          isLocked: false,
-          hourlyRate: null,
-          costRate: null,
-          customFieldValues: [],
-        },
-        key === undefined ? {} : { idempotencyKey: key },
-      );
-      return response.status;
-    },
-    entries() {
-      return (clock.state as unknown as { entries: ReturnType<typeof entry>[] })
-        .entries;
-    },
+    ...time,
     /** Take one week from prepared to confirmed, as the people who may. */
     async throughConfirm(start: string) {
       assert.equal(

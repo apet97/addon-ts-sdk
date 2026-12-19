@@ -1,0 +1,135 @@
+import { describe, expect, it } from "vitest";
+import { defineAddon, json } from "../src/define";
+import { sql } from "../src/stores/sql";
+import {
+  checkInvariants,
+  defineInvariants,
+  formatInvariantReport,
+  type InvariantWorld,
+} from "../src/testing";
+
+const OTHER = "0000000000000000000000c7";
+const base = {
+  key: "invariant-harness",
+  name: "Invariant harness",
+  baseUrl: "https://harness.example",
+};
+
+const addon = defineAddon({
+  ...base,
+  actions: (action) => ({
+    who: action({
+      async handler(ctx) {
+        const seen =
+          ((await ctx.storage.get("people", "seen"))?.value as string[] | undefined) ?? [];
+        await ctx.storage.put("people", "seen", [...seen, ctx.userId]);
+        return json({ userId: ctx.userId });
+      },
+    }),
+    tags: action({
+      uses: ["tags.list"],
+      async handler(ctx) {
+        return json({ count: (await ctx.clockify.tags.list()).length });
+      },
+    }),
+  }),
+});
+
+/** The people the `who` action stored, read from the add-on's database. */
+async function seen(world: InvariantWorld): Promise<string[]> {
+  const rows = await world.db.run(
+    sql(
+      "SELECT value_json FROM clockify_addon_data WHERE workspace_id = ? AND collection = 'people'",
+      [world.workspaceId],
+    ),
+  );
+  return rows.length ? (JSON.parse(String(rows[0]!.value_json)) as string[]) : [];
+}
+
+describe("checkInvariants", () => {
+  it("acts as roster members, restarts on the same database, lets time pass and stands between the add-on and Clockify", async () => {
+    const calls: string[] = [];
+    const setups: number[] = [];
+    const removed: number[] = [];
+    const instances = new Set<unknown>();
+    const suite = defineInvariants({
+      emulator: (seed: number) => ({
+        seed: {
+          users: [
+            { id: OTHER, name: `Member ${seed}`, email: "member@example.com", status: "ACTIVE" },
+          ],
+        },
+      }),
+      setup(world) {
+        setups.push(world.seed);
+      },
+      async transport(request, next) {
+        calls.push(new URL(request.url).pathname);
+        return next(request);
+      },
+      invariants: [
+        {
+          name: "only the owner and the other member act",
+          async check(world) {
+            instances.add(world.app);
+            const people = await seen(world);
+            if (people.some((id) => id !== world.clock.userId && id !== OTHER))
+              return `Unknown actor in ${people.join(", ")}.`;
+          },
+        },
+      ],
+      removed: [
+        {
+          name: "removal is checked once per run",
+          check(world) {
+            removed.push(world.seed);
+          },
+        },
+      ],
+      steps: [
+        {
+          name: "the owner and another member act, the process dies and time passes",
+          async run(world) {
+            const owner = (await (await world.action("/actions/who")).json()) as { userId: string };
+            const other = (await (
+              await world.action("/actions/who", {}, { user: OTHER })
+            ).json()) as { userId: string };
+            expect(owner.userId).toBe(world.clock.userId);
+            expect(other.userId).toBe(OTHER);
+            const before = world.app;
+            await world.restart({ crash: true, laterMs: 60_000 });
+            expect(world.app).not.toBe(before);
+            await world.advance(1_000);
+            // The new process works on what the old one stored.
+            expect((await world.action("/actions/who")).status).toBe(200);
+            expect(await seen(world)).toEqual([owner.userId, OTHER, owner.userId]);
+            const tags = await world.action("/actions/tags");
+            expect(tags.status).toBe(200);
+          },
+        },
+      ],
+      runs: 2,
+      length: 1,
+    });
+    const report = await checkInvariants({ addon, ...suite });
+    expect(report.ok, formatInvariantReport(report)).toBe(true);
+    expect(setups).toEqual([1, 2]);
+    expect(removed).toEqual([1, 2]);
+    expect(calls.some((path) => path.endsWith("/tags"))).toBe(true);
+    expect(instances.size).toBeGreaterThan(2);
+  });
+
+  it("reports a rule checked after removal by name", async () => {
+    const report = await checkInvariants({
+      addon,
+      ...defineInvariants({
+        invariants: [],
+        removed: [{ name: "nothing is left", check: () => "Something is left." }],
+        steps: [{ name: "nothing happens", run() {} }],
+      }),
+      runs: 1,
+      length: 1,
+    });
+    expect(report.failures[0]).toMatchObject({ invariant: "nothing is left", phase: "uninstall" });
+  });
+});

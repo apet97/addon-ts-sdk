@@ -8,8 +8,12 @@ import {
 } from "node:fs";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
+import {
+  checkInvariants,
+  formatInvariantReport,
+} from "@apet97/clockify-addon-sdk/testing";
 import type { Addon } from "./lab.js";
-import { crashInvariant, faultInvariant } from "./invariants.js";
+import { INVARIANTS, migrationInvariants } from "./invariants.js";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 
@@ -34,7 +38,21 @@ async function planted(
   return module.addon;
 }
 
-test("planted bug: an uncertain receipt sent again without a read-back breaks the crash invariant", async (t) => {
+async function broke(addon: Addon, invariant: string) {
+  const report = await checkInvariants({
+    addon,
+    ...migrationInvariants,
+    runs: 8,
+  });
+  assert.equal(report.ok, false, "The planted bug went unnoticed.");
+  assert.equal(
+    report.failures[0]?.invariant,
+    invariant,
+    formatInvariantReport(report),
+  );
+}
+
+test("planted bug: an uncertain receipt sent again without a read-back writes a row twice after a crash", async (t) => {
   t.after(() => rmSync(`${ROOT}.planted`, { recursive: true, force: true }));
   const addon = await planted(
     "resend-uncertain",
@@ -42,26 +60,16 @@ test("planted bug: an uncertain receipt sent again without a read-back breaks th
     'receipt?.state === "sending" ||\n      receipt?.state === "possibly-committed"',
     "false",
   );
-  const result = await crashInvariant(addon);
-  assert.notDeepEqual(
-    result.duplicates,
-    [],
-    "The planted bug writes a row twice.",
-  );
+  await broke(addon, INVARIANTS.once);
 });
 
-test("planted bug: a lost answer treated as a refusal breaks the no-duplicate invariant under faults", async (t) => {
+test("planted bug: a lost answer treated as not sent writes a row twice under faults", async (t) => {
   t.after(() => rmSync(`${ROOT}.planted`, { recursive: true, force: true }));
   const addon = await planted(
     "uncertain-as-pending",
     "lib/engine.ts",
-    'await save(key, { ...sending, state: "possibly-committed" }, current);\n          return "uncertain";',
+    'await save(key, { ...sending, state: "possibly-committed" }, current);\n          if (outcome.cause !== "error-reply") return "uncertain";',
     'current = await save(key, { ...sending, attempts: attempts - 1, state: "pending" }, current);\n          continue;',
   );
-  const result = await faultInvariant(2, "csv", addon);
-  assert.notDeepEqual(
-    result.duplicates,
-    [],
-    "The planted bug writes a row twice.",
-  );
+  await broke(addon, INVARIANTS.once);
 });
