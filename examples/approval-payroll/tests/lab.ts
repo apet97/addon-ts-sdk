@@ -1,0 +1,461 @@
+import assert from "node:assert/strict";
+import { createServer, type ServerResponse } from "node:http";
+import type { AddressInfo } from "node:net";
+import { setTimeout as delay } from "node:timers/promises";
+import { validateClockifyManifest } from "@apet97/clockify-addon-sdk";
+import {
+  defineAddon,
+  type AddonInstance,
+  type CompiledAddon,
+} from "@apet97/clockify-addon-sdk/define";
+import { createPostgresDatabase } from "@apet97/clockify-addon-sdk/stores/postgres";
+import { sql, type SqlDatabase } from "@apet97/clockify-addon-sdk/stores/sql";
+import { createSqliteDatabase } from "@apet97/clockify-addon-sdk/stores/sqlite";
+import { emulateAddon } from "@apet97/clockify115-testkit/addon";
+import { Pool } from "pg";
+import expected from "../manifest.json" with { type: "json" };
+import { addon as shipped } from "../src/generated/addon.js";
+import { tokenCodec } from "../src/generated/codec.js";
+import { LOCAL_ORIGIN_VARIABLE } from "../src/lib/destination.js";
+import type { People } from "../src/lib/people.js";
+import { PERIODS, type Period } from "../src/lib/periods.js";
+
+const validated = validateClockifyManifest(expected);
+assert.ok(validated.ok);
+export const manifest = validated.value;
+const HOUR = 3_600_000;
+const DAY = 24 * HOUR;
+
+/** The emulator's own user, who installs the add-on. An admin, but no duty. */
+export const OWNER = "000000000000000000000002";
+export const MANAGER = "0000000000000000000000d1";
+export const MANAGER2 = "0000000000000000000000d2";
+export const PAYROLL = "0000000000000000000000d3";
+export const OUTSIDER = "0000000000000000000000d4";
+export const WORKER = "0000000000000000000000d5";
+export const WORKER2 = "0000000000000000000000d6";
+export const PEOPLE = [
+  OWNER,
+  MANAGER,
+  MANAGER2,
+  PAYROLL,
+  OUTSIDER,
+  WORKER,
+  WORKER2,
+];
+export const WORKERS = [WORKER, WORKER2, MANAGER];
+
+/** Two ended weeks with time. */
+export const WEEKS = ["2026-11-23", "2026-11-30"] as const;
+const PROJECT = "0000000000000000000000f1";
+
+const NAMES: Record<string, string> = {
+  [MANAGER]: "Mina Manager",
+  [MANAGER2]: "Milo Manager",
+  [PAYROLL]: "Pat Payroll",
+  [OUTSIDER]: "Oli Outsider",
+  [WORKER]: "Wes Worker",
+  [WORKER2]: "Wren Worker",
+};
+
+function user(id: string) {
+  const name = NAMES[id] ?? id;
+  return {
+    id,
+    name,
+    email: `${name.split(" ")[0]?.toLowerCase()}@example.com`,
+    status: "ACTIVE",
+    memberships: [],
+    settings: { timeZone: "UTC", weekStart: "MONDAY" },
+  };
+}
+
+let entrySequence = 0;
+/** A finished entry on a day of a week, from 09:00 UTC. */
+export function entry(
+  userId: string,
+  week: string,
+  day: number,
+  hours: number,
+) {
+  const start = Date.parse(`${week}T09:00:00Z`) + day * DAY;
+  entrySequence++;
+  return {
+    id: `0000000000000000e${String(entrySequence).padStart(7, "0")}`,
+    description: `Work ${entrySequence}`,
+    userId,
+    projectId: PROJECT,
+    billable: true,
+    timeInterval: {
+      start: new Date(start).toISOString(),
+      end: new Date(start + hours * HOUR).toISOString(),
+      duration: `PT${hours}H`,
+    },
+  };
+}
+
+/** What the payroll system did with one request. */
+export interface Received {
+  readonly key: string | undefined;
+  readonly batchId: string;
+  readonly start: string;
+  readonly digest: string;
+  readonly committed: boolean;
+}
+
+/** fail-before answers 503 without keeping the batch, fail-after keeps it and answers 503, drop-after keeps it and closes the connection, refuse answers 400, hang-after keeps it and never answers. */
+export type SinkFault =
+  "fail-before" | "fail-after" | "drop-after" | "refuse" | "hang-after";
+
+/**
+ * An isolated payroll system on a loopback port. It keeps every batch that it commits, does not deduplicate
+ * them, and answers GET /batches/<id> with 200 or 404.
+ */
+export async function payrollSink() {
+  const received: Received[] = [];
+  const committed = new Map<string, unknown>();
+  const faults: SinkFault[] = [];
+  let hung: (() => void) | undefined;
+  const held = new Set<ServerResponse>();
+  const server = createServer((request, response) => {
+    const id = /^\/batches\/([0-9a-f]+)$/.exec(request.url ?? "")?.[1];
+    if (request.method === "GET" && id) {
+      response.writeHead(committed.has(id) ? 200 : 404).end();
+      return;
+    }
+    if (request.method !== "POST" || request.url !== "/batches") {
+      response.writeHead(404).end();
+      return;
+    }
+    const chunks: Buffer[] = [];
+    request.on("data", (chunk: Buffer) => chunks.push(chunk));
+    request.on("end", () => {
+      const body = JSON.parse(Buffer.concat(chunks).toString()) as {
+        batchId: string;
+        period: { start: string };
+        digest: string;
+      };
+      const fault = faults.shift();
+      const commit = fault !== "fail-before" && fault !== "refuse";
+      received.push({
+        key: request.headers["idempotency-key"] as string | undefined,
+        batchId: body.batchId,
+        start: body.period.start,
+        digest: body.digest,
+        committed: commit,
+      });
+      if (commit) committed.set(body.batchId, body);
+      switch (fault) {
+        case "fail-before":
+        case "fail-after":
+          response.writeHead(503).end();
+          return;
+        case "refuse":
+          response.writeHead(400).end();
+          return;
+        case "drop-after":
+          request.socket.destroy();
+          return;
+        case "hang-after":
+          held.add(response);
+          hung?.();
+          return;
+        case undefined:
+          response.writeHead(201).end();
+      }
+    });
+  });
+  server.listen(0, "127.0.0.1");
+  await new Promise((resolve) => server.once("listening", resolve));
+  const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  return {
+    url: `${origin}/batches`,
+    origin,
+    received,
+    committed,
+    faults,
+    /** Resolves when a hang-after request has been kept. */
+    hang: () => new Promise<void>((resolve) => (hung = resolve)),
+    /** Committed batches by period start. The payroll system does not deduplicate. */
+    commitsOf(start: string) {
+      return received.filter((item) => item.start === start && item.committed)
+        .length;
+    },
+    async close() {
+      for (const response of held) response.socket?.destroy();
+      server.closeAllConnections();
+      await new Promise((resolve) => server.close(resolve));
+    },
+  };
+}
+export type Sink = Awaited<ReturnType<typeof payrollSink>>;
+
+export type Store = "sqlite" | "postgres";
+
+async function open(
+  store: Store,
+): Promise<{ db: SqlDatabase; close: () => Promise<void> }> {
+  if (store === "sqlite") {
+    const db = createSqliteDatabase(":memory:");
+    return { db, close: async () => db.close() };
+  }
+  const url = process.env.CLOCKIFY_TEST_POSTGRES_URL;
+  assert.ok(url, "Set CLOCKIFY_TEST_POSTGRES_URL to a test database.");
+  const pool = new Pool({ connectionString: url });
+  const schema = "approval_payroll_" + crypto.randomUUID().replaceAll("-", "");
+  await pool.query("CREATE SCHEMA " + schema);
+  return {
+    db: createPostgresDatabase(pool, { schema }),
+    close: async () => {
+      await pool.query("DROP SCHEMA " + schema + " CASCADE");
+      await pool.end();
+    },
+  };
+}
+
+export interface LabOptions {
+  readonly store?: Store;
+  readonly addon?: CompiledAddon;
+  /** Extra entries. Each worker has 8 hours on two days of each week by default. */
+  readonly entries?: readonly ReturnType<typeof entry>[];
+  readonly people?: Partial<People>;
+  /** Leases in milliseconds for the job runs. Short leases let a restarted process take over sooner. */
+  readonly leaseMs?: number;
+}
+
+/** The add-on, the Clockify twin, the payroll sink and helpers to act as each person. */
+export async function lab(options: LabOptions = {}) {
+  const store = options.store ?? "sqlite";
+  const stack = new AsyncDisposableStack();
+  const sink = await payrollSink();
+  stack.defer(() => sink.close());
+  process.env[LOCAL_ORIGIN_VARIABLE] = sink.origin;
+  const storage = await open(store);
+  stack.defer(() => storage.close());
+  const addon =
+    options.addon ??
+    (store === "sqlite"
+      ? shipped
+      : // @ts-expect-error The spec fixes the store type to SQLite. The test runs the same handlers on PostgreSQL.
+        defineAddon({ ...shipped.definition, store }));
+  const errors: string[] = [];
+  let app: AddonInstance | undefined;
+  const clock = emulateAddon({
+    manifest,
+    role: "owner",
+    rateLimit: false,
+    seed: {
+      users: PEOPLE.filter((id) => id !== OWNER).map(user),
+      entries: [
+        ...WEEKS.flatMap((week) =>
+          WORKERS.flatMap((id) => [
+            entry(id, week, 0, 8),
+            entry(id, week, 2, 8),
+          ]),
+        ),
+        ...(options.entries ?? []),
+      ],
+    },
+    handler: (request) => {
+      assert.ok(app, "The add-on is running.");
+      return app.fetchHandler(request);
+    },
+  });
+  stack.defer(() => clock.close());
+  const codec = tokenCodec(
+    Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString("base64"),
+  );
+  let offset = 0;
+  function boot(): Promise<AddonInstance> {
+    return addon.instantiate({
+      parentOrigin: "https://app.clockify.me",
+      publicKey: clock.publicKeyPem,
+      fetch: clock.fetch,
+      db: storage.db,
+      codec,
+      now: () => Date.now() + offset,
+      jobOptions: options.leaseMs
+        ? { leaseMs: options.leaseMs, renewIntervalMs: options.leaseMs / 4 }
+        : undefined,
+      onError: (error, context) =>
+        errors.push(
+          `${context.source}: ${error instanceof Error ? error.message : String(error)}`,
+        ),
+    } as Parameters<CompiledAddon["instantiate"]>[0]);
+  }
+  app = await boot();
+  stack.defer(() => app?.shutdown());
+  assert.ok((await clock.sendLifecycle("INSTALLED")).ok);
+  const identity = { workspaceId: clock.workspaceId, addonId: clock.addonId };
+  const instance = () => {
+    assert.ok(app);
+    return app;
+  };
+  const data = () =>
+    instance().jobs.forInstallation(identity, () =>
+      Promise.reject(new Error("A status read needs no Clockify client.")),
+    );
+
+  async function act(
+    userId: string,
+    path: string,
+    body: Record<string, unknown> = {},
+  ) {
+    const response = await clock.sendFromComponent(path, {
+      method: "POST",
+      body,
+      user: userId,
+      role: userId === OWNER ? "owner" : "member",
+    });
+    return {
+      status: response.status,
+      body: (await response.json()) as { ok?: boolean; message?: string },
+    };
+  }
+
+  const lab = {
+    clock,
+    sink,
+    errors,
+    db: storage.db,
+    identity,
+    get app() {
+      return instance();
+    },
+    async [Symbol.asyncDispose]() {
+      await stack.disposeAsync();
+    },
+    act,
+    /** Save the settings as the owner, from the settings form. */
+    async configure(people: Partial<People> = {}) {
+      const config: People = {
+        managers: [MANAGER, MANAGER2],
+        payroll: [PAYROLL],
+        destination: sink.url,
+        ...options.people,
+        ...people,
+      };
+      const body: Record<string, unknown> = { destination: config.destination };
+      for (const id of PEOPLE) {
+        body[`manager-${id}`] = config.managers.includes(id);
+        body[`payroll-${id}`] = config.payroll.includes(id);
+      }
+      const response = await clock.sendFromComponent("/actions/save", {
+        method: "POST",
+        body,
+      });
+      assert.equal(response.status, 200, await response.clone().text());
+    },
+    async period(start: string): Promise<Period | undefined> {
+      return (await lab.periods()).find((period) => period.start === start);
+    },
+    /** Every stored period, read from the add-on's database. */
+    async periods(): Promise<Period[]> {
+      const rows = await storage.db.run(
+        sql(
+          "SELECT value_json FROM clockify_addon_data WHERE workspace_id = ? AND addon_id = ? AND collection = ? ORDER BY item_key",
+          [identity.workspaceId, identity.addonId, PERIODS],
+        ),
+      );
+      return rows.map((row) => JSON.parse(String(row.value_json)) as Period);
+    },
+    /** Wait until no job run of the installation is open. */
+    async idle(limitMs = 20_000) {
+      const until = Date.now() + limitMs;
+      for (;;) {
+        const subjects = await Promise.all(
+          (await lab.periods()).flatMap((value) => [
+            data().status(`prepare-${value.start}-${value.preparation}`),
+            ...(value.attempts
+              ? [data().status(`export-${value.start}-${value.attempts}`)]
+              : []),
+          ]),
+        );
+        if (
+          subjects.every((subject) => !subject || subject.status === "unowned")
+        )
+          return;
+        assert.ok(Date.now() < until, "The jobs did not finish.");
+        await delay(5);
+      }
+    },
+    /** Run the hourly jobs an hour later than the last run, and wait for the work they start. */
+    async hourly() {
+      offset += HOUR;
+      const outcomes = await instance().runSchedules({
+        now: Date.now() + offset,
+      });
+      for (const outcome of outcomes)
+        if (outcome.status === "started") await outcome.completion;
+      await lab.idle();
+    },
+    /** Stop the process without waiting and start another on the same database, later by a lease. */
+    async restart(laterMs: number) {
+      const previous = app;
+      app = undefined;
+      void previous?.shutdown();
+      offset += laterMs;
+      app = await boot();
+    },
+    /** Change an entry in Clockify and tell the add-on, as Clockify would. */
+    async edit(
+      entryId: string,
+      change: (current: ReturnType<typeof entry>) => ReturnType<typeof entry>,
+      { deliver = true } = {},
+    ) {
+      const entries = (
+        clock.state as unknown as { entries: ReturnType<typeof entry>[] }
+      ).entries;
+      const index = entries.findIndex(({ id }) => id === entryId);
+      assert.ok(index >= 0, entryId);
+      entries[index] = change(entries[index]!);
+      return deliver
+        ? lab.deliver("TIME_ENTRY_UPDATED", entries[index]!)
+        : undefined;
+    },
+    async deliver(event: string, payload: object, key?: string) {
+      const response = await clock.sendWebhook(
+        event,
+        {
+          ...payload,
+          isLocked: false,
+          hourlyRate: null,
+          costRate: null,
+          customFieldValues: [],
+        },
+        key === undefined ? {} : { idempotencyKey: key },
+      );
+      return response.status;
+    },
+    entries() {
+      return (clock.state as unknown as { entries: ReturnType<typeof entry>[] })
+        .entries;
+    },
+    /** Take one week from prepared to confirmed, as the people who may. */
+    async throughConfirm(start: string) {
+      assert.equal(
+        (await act(MANAGER, "/actions/prepare", { period: start })).status,
+        200,
+      );
+      await lab.idle();
+      const prepared = await lab.period(start);
+      assert.equal(prepared?.stage, "open");
+      assert.equal(
+        (
+          await act(MANAGER, "/actions/approve", {
+            period: start,
+            digest: prepared.digest,
+          })
+        ).status,
+        200,
+      );
+      const confirmed = await act(PAYROLL, "/actions/confirm", {
+        period: start,
+        digest: prepared.digest,
+      });
+      assert.equal(confirmed.status, 200, confirmed.body.message);
+    },
+  };
+  return lab;
+}
+export type Lab = Awaited<ReturnType<typeof lab>>;

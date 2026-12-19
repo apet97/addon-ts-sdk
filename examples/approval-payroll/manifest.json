@@ -1,0 +1,32 @@
+{
+  "key": "approval-payroll",
+  "name": "Approval and payroll",
+  "schemaVersion": "1.6",
+  "minimalSubscriptionPlan": "FREE",
+  "baseUrl": "https://addon.invalid",
+  "scopes": ["TIME_ENTRY_READ", "USER_READ"],
+  "lifecycle": [
+    { "type": "INSTALLED", "path": "/lifecycle/installed" },
+    { "type": "DELETED", "path": "/lifecycle/deleted" },
+    { "type": "STATUS_CHANGED", "path": "/lifecycle/status-changed" },
+    { "type": "SETTINGS_UPDATED", "path": "/lifecycle/settings-updated" }
+  ],
+  "components": [
+    {
+      "type": "sidebar",
+      "label": "Payroll",
+      "path": "/components/payroll",
+      "accessLevel": "EVERYONE",
+      "iconPath": "/icon.svg"
+    }
+  ],
+  "webhooks": [
+    { "event": "NEW_TIME_ENTRY", "path": "/webhooks/new-time-entry" },
+    { "event": "TIME_ENTRY_UPDATED", "path": "/webhooks/time-entry-updated" },
+    { "event": "TIME_ENTRY_DELETED", "path": "/webhooks/time-entry-deleted" },
+    { "event": "TIME_ENTRY_RESTORED", "path": "/webhooks/time-entry-restored" }
+  ],
+  "settings": "/settings",
+  "description": "Takes each weekly pay period through approval by a manager and confirmation by payroll, flags any change to approved time, and exports each confirmed period once to a payroll system.",
+  "iconPath": "/icon.svg"
+}

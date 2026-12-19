@@ -111,6 +111,10 @@ Next release: 2.0.0, because `AddonErrorSource` gains values (see Breaking).
   stops it, and uninstall or reinstall ends it. A feed takes no `submit`. Page links are unchanged.
 - `examples/data-feeds`: admin-defined JSON and CSV data feeds on the report money layer, served
   with the defining admin's access, with declared invariants and planted bugs that break them.
+- `examples/approval-payroll`: weekly approval by a manager, confirmation by a different payroll
+  officer, change detection after approval, and an export sent once per week through the job row
+  ledger with read-back. It declares its invariants as seeded property tests against the twin and
+  shows three planted bugs that each break one.
 - Production kit in `/define`: `ctx.storage`, JSON storage confined to the verified installation
   (`get`, `put` with `expectedRevision`, `delete`, `list` with prefix and cursor) in memory, SQLite,
   PostgreSQL and D1, in handlers, webhooks, lifecycle hooks, links and jobs.

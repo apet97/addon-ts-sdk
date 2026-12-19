@@ -1,0 +1,52 @@
+{
+  "specVersion": 2,
+  "key": "approval-payroll",
+  "name": "Approval and payroll",
+  "description": "Takes each weekly pay period through approval by a manager and confirmation by payroll, flags any change to approved time, and exports each confirmed period once to a payroll system.",
+  "icon": "icon.svg",
+  "runtime": "node",
+  "store": "sqlite",
+  "components": {
+    "payroll": {
+      "type": "sidebar",
+      "label": "Payroll",
+      "accessLevel": "EVERYONE"
+    }
+  },
+  "settings": { "kind": "hosted", "uses": ["users.list"] },
+  "actions": {
+    "save": { "accessLevel": "ADMINS", "uses": ["users.list"] },
+    "prepare": { "accessLevel": "EVERYONE" },
+    "approve": { "accessLevel": "EVERYONE" },
+    "confirm": { "accessLevel": "EVERYONE" },
+    "retry": { "accessLevel": "EVERYONE" }
+  },
+  "webhooks": {
+    "entries": {
+      "events": [
+        "NEW_TIME_ENTRY",
+        "TIME_ENTRY_UPDATED",
+        "TIME_ENTRY_DELETED",
+        "TIME_ENTRY_RESTORED"
+      ],
+      "mode": "once",
+      "uses": ["users.list", "timeEntries.listForUser"]
+    }
+  },
+  "jobs": {
+    "prepare": {
+      "concurrency": "parallel",
+      "uses": ["users.list", "timeEntries.listForUser"]
+    },
+    "export": {
+      "concurrency": "parallel",
+      "uses": ["users.list", "timeEntries.listForUser"]
+    },
+    "reconcile": {
+      "concurrency": "one-per-job",
+      "every": "hour",
+      "uses": ["users.list", "timeEntries.listForUser"]
+    }
+  },
+  "$schema": "./node_modules/create-clockify-addon/addon.spec.schema.json"
+}

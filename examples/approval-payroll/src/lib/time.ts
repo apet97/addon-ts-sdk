@@ -1,0 +1,109 @@
+import { iterPages, type PaginatedRequest } from "@apet97/clockify115-sdk/iter";
+import { sha256 } from "@noble/hashes/sha2.js";
+import { bytesToHex } from "@noble/hashes/utils.js";
+import type { Context } from "../generated/context.js";
+import { bounds, type Line } from "./periods.js";
+
+type Clockify = Pick<
+  Context["jobs.prepare"]["clockify"],
+  "users" | "timeEntries"
+>;
+
+const PAGE_SIZE = 50;
+const MAX_PAGES = 200;
+/** A walk that meets a repeated or skipped page throws, so a partial list never looks like changed time. */
+const complete = {
+  pageSize: PAGE_SIZE,
+  maxPages: MAX_PAGES,
+  onPartialPage: ({ page }: { readonly page: number }) => {
+    throw new Error(`Page ${page} of a list came back partial.`);
+  },
+  onTruncated: () => {
+    throw new Error(`A list has more than ${MAX_PAGES} pages.`);
+  },
+};
+
+const hex = (text: string) =>
+  bytesToHex(sha256(new TextEncoder().encode(text)));
+
+/** The digest of a period: of each person's line digest, in user order. */
+export function combine(lines: readonly Line[]): string {
+  return hex(
+    [...lines]
+      .sort((a, b) => (a.userId < b.userId ? -1 : 1))
+      .map((line) => `${line.userId}:${line.digest}`)
+      .join("\n"),
+  );
+}
+
+export async function members(
+  clockify: Pick<Clockify, "users">,
+): Promise<{ id: string; name: string }[]> {
+  const people: { id: string; name: string }[] = [];
+  for await (const { items } of iterPages(
+    (page: PaginatedRequest) =>
+      clockify.users.list({ ...page, "include-roles": false, status: "ALL" }),
+    {},
+    complete,
+  ))
+    for (const user of items) people.push({ id: user.id, name: user.name });
+  return people;
+}
+
+/**
+ * One person's line for a period, from every entry that starts in it. The digest covers each entry's ID, start,
+ * end and billable flag, so any edit, deletion or new entry changes it. A running timer counts 0 seconds.
+ */
+export async function lineOf(
+  clockify: Clockify,
+  start: string,
+  user: { readonly id: string; readonly name: string },
+): Promise<Line> {
+  const { from, to } = bounds(start);
+  const facts: string[] = [];
+  let seconds = 0;
+  for await (const { items } of iterPages(
+    (page: PaginatedRequest) =>
+      clockify.timeEntries.listForUser({
+        ...page,
+        userId: user.id,
+        start: new Date(from).toISOString(),
+        end: new Date(to).toISOString(),
+      }),
+    {},
+    complete,
+  ))
+    for (const entry of items) {
+      const began = Date.parse(entry.timeInterval.start);
+      if (!(began >= from && began < to)) continue;
+      const end = entry.timeInterval.end ?? null;
+      if (end) seconds += Math.round((Date.parse(end) - began) / 1000);
+      facts.push(
+        [entry.id, entry.timeInterval.start, end ?? "running", entry.billable]
+          .map(String)
+          .join("|"),
+      );
+    }
+  return {
+    userId: user.id,
+    name: user.name,
+    seconds,
+    digest: hex(facts.sort().join("\n")),
+  };
+}
+
+/** Every person's line for a period. People without time are left out. */
+export async function linesOf(
+  clockify: Clockify,
+  start: string,
+): Promise<Line[]> {
+  const lines: Line[] = [];
+  for (const user of await members(clockify)) {
+    const line = await lineOf(clockify, start, user);
+    if (line.seconds > 0 || line.digest !== EMPTY) lines.push(line);
+  }
+  return lines;
+}
+
+/** The digest of a person without entries in the period. */
+export const EMPTY = hex("");

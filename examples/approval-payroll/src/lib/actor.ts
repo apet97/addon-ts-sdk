@@ -1,0 +1,22 @@
+import { json } from "@apet97/clockify-addon-sdk/define";
+import type { Context } from "../generated/context.js";
+import { people } from "./people.js";
+import type { Outcome } from "./workflow.js";
+
+/** The person behind a page action, from the verified token, and the settings that say what they may do. */
+export async function actor(
+  ctx: Pick<Context["actions.approve"], "storage" | "jobs" | "userId">,
+) {
+  return {
+    storage: ctx.storage,
+    jobs: ctx.jobs,
+    userId: ctx.userId,
+    config: await people(ctx.storage),
+    now: Date.now(),
+  };
+}
+
+/** 200 with what happened, or the refusal's status: 400, 403 or 409. */
+export function reply(outcome: Outcome) {
+  return json(outcome, outcome.ok ? 200 : outcome.status);
+}
