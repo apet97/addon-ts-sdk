@@ -519,15 +519,18 @@ async function currencies(
     for (const metric of MONEY) {
       if (!query.metrics.includes(metric)) continue;
       const served = totalLines(json).filter((line) => line.metric === metric);
-      const expected = reported.get(METRICS[metric].summary.amountShown)!;
+      const expected = reported.get(METRICS[metric].summary.amountShown);
       assert.deepEqual(
         new Map(served.map((line) => [line.currency, line.value])),
-        new Map(
-          [...expected].map(([currency, amount]) => [
-            currency,
-            roundMinorUnits(amount as never),
-          ]),
-        ),
+        // An empty report has no total, so the feed serves one line without a currency or a number.
+        expected
+          ? new Map(
+              [...expected].map(([currency, amount]) => [
+                currency,
+                roundMinorUnits(amount as never),
+              ]),
+            )
+          : new Map([[null, null]]),
         `${metric} must be one line per currency with that currency's amount`,
       );
     }
@@ -546,6 +549,8 @@ async function currencies(
 
 async function unknowns(l: FeedTwin, url: string, query: DataQuery, r: Random) {
   const fault = r.pick(["hidden", "missing-currency"] as const);
+  // An empty report has no amount to strip, so its money stays not reported.
+  const report = { stripped: false };
   l.rewrite(async (body, answer) => {
     if (fault === "hidden")
       return body.amountShown === "HIDE_AMOUNT"
@@ -554,6 +559,7 @@ async function unknowns(l: FeedTwin, url: string, query: DataQuery, r: Random) {
     const response = await answer();
     if (!response.ok) return response;
     const data = (await response.json()) as Record<string, unknown>;
+    if ((data.totals as unknown[] | undefined)?.length) report.stripped = true;
     eachList(data, (list) => list.map(({ amount }) => ({ amount })));
     return Response.json(data);
   });
@@ -572,7 +578,11 @@ async function unknowns(l: FeedTwin, url: string, query: DataQuery, r: Random) {
       // The reason names what made it unknown: hidden from the caller, or reported without a currency.
       assert.match(
         String(line.reasons),
-        fault === "hidden" ? /\bhidden\b/ : /\bmissing-currency\b/,
+        fault === "hidden"
+          ? /\bhidden\b/
+          : report.stripped
+            ? /\bmissing-currency\b/
+            : /\bnot-reported\b/,
         `${fault} reason: ${JSON.stringify(line)}`,
       );
       assert.ok(

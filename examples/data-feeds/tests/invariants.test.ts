@@ -8,7 +8,19 @@ import { addon } from "../src/generated/addon.js";
 import { feedInvariants } from "./invariants.js";
 
 test("the feeds' invariants hold across seeded runs with access changes, report rewrites and removal", async () => {
-  const report = await checkInvariants({ addon, ...feedInvariants, runs: 12 });
+  const runs = 30;
+  const report = await checkInvariants({ addon, ...feedInvariants, runs });
   assert.ok(report.ok, formatInvariantReport(report));
-  assert.ok(report.checks > 12 * 6 * 4, `Only ${report.checks} checks ran.`);
+  assert.ok(report.checks > runs * 6 * 4, `Only ${report.checks} checks ran.`);
+});
+
+test("a feed whose filters match no entry serves no numbers and matches the empty direct report", async () => {
+  // Seed 13 filters to a client and a project of the other client, so every report is empty.
+  const report = await checkInvariants({
+    addon,
+    ...feedInvariants,
+    runs: 1,
+    seed: 13,
+  });
+  assert.ok(report.ok, formatInvariantReport(report));
 });
