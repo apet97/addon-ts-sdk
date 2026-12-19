@@ -62,7 +62,8 @@ Values come from the client's behaviour model (`@apet97/clockify115-sdk/behavior
 
 - Never send a write again after Clockify answered it, including a 429 (AM-4): repeats after a 429 are reads-only,
   and a job repeats only reads with a repeat check. Read back before deciding to send a write again.
-- Webhook, action, page and link handlers send each request once (0 retries). In a job a rate-limited read waits at most
+- Webhook and link handlers send each request once (0 retries). Page, action and view handlers resend a read (GET or HEAD)
+  answered 429 after the workspace pause, at most twice, and never a write. In a job a rate-limited read waits at most
   30000 ms and repeats up to 5 times. Clockify allows 50 requests per 1 s per add-on and workspace.
 - Walk lists with `iterPages` or `iterAll` from `@apet97/clockify115-sdk/iter` and give every walk a page bound. The first
   page index is unknown per operation, so never treat a short or truncated walk as proof of absence.

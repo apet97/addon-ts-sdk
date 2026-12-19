@@ -430,8 +430,10 @@ request `reports.detailed`. After a 429 it waits for the time that `Retry-After`
 (1 second) when neither header names a time. It then checks the fence and sends the read again.
 After `policy.addon.waits` (5) repeats, or the call's own `maxRetries`, it returns the 429, and the
 read fails. The SDK's retry loop spends the same budget, and a failed fence check ends the call. It
-never repeats a write. Webhook, action, view and link handlers send
-each request once, so a webhook that meets a 429 answers 500 and Clockify delivers it again.
+never repeats a write. Webhook and link handlers send each request once, so a webhook that meets
+a 429 answers 500 and Clockify delivers it again. Component page, action and view handlers, which
+call with the viewer's token, send a read (GET or HEAD) answered 429 again after the workspace
+pause, at most twice, and never a write.
 
 `app.jobs.shutdown()` and `app.shutdown()` start the same drain and stop request dispatch.
 Concurrent calls share a promise. Cancellation immediately blocks pending jobs from starting

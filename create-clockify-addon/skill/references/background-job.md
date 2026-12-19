@@ -20,7 +20,7 @@ Declare the job in `jobs`. Start it from an action with `start`, from `ctx.jobs.
 
 Make each run safe to repeat. Call `ctx.fence()` before each write outside the database, write the rows of a page in one transaction, and give every loop, page walk and retry a named bound.
 
-`ctx.clockify` in a job waits out a rate-limited read, including a report, which is a POST request. It waits as long as Clockify asks, at most `policy.addon.hintCap` milliseconds, checks the fence and sends the read again. Every repeat spends one budget per call, shared with the SDK's retry loop: the call's `maxRetries`, or `policy.addon.waits` when it sets none. Read both values from `@apet97/clockify115-sdk/behavior`. It never repeats a write. Webhook, action, view and link handlers send each request once.
+`ctx.clockify` in a job waits out a rate-limited read, including a report, which is a POST request. It waits as long as Clockify asks, at most `policy.addon.hintCap` milliseconds, checks the fence and sends the read again. Every repeat spends one budget per call, shared with the SDK's retry loop: the call's `maxRetries`, or `policy.addon.waits` when it sets none. Read both values from `@apet97/clockify115-sdk/behavior`. It never repeats a write. Webhook and link handlers send each request once. Component page, action and view handlers call with the viewer's token: a read (GET or HEAD) answered 429 waits for the workspace pause and is sent again, at most twice; a write is never sent again.
 
 The handler type is `JobHandler<"jobs.<id>">`.
 

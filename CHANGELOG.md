@@ -71,6 +71,8 @@ Next release: 2.0.0, because `AddonErrorSource` gains values (see Breaking).
   waits, a Clockify read (GET or HEAD) answered 429 now waits for the workspace pause and is sent again, at most
   twice, instead of failing the handler. Webhooks still answer at once so that Clockify redelivers, jobs keep their
   own policy, and the request budget never resends a write.
+  `llms.txt`, the background-job recipe, the API reference and the invariants skill now say so; they
+  said page, action and view handlers send each request once.
 - The data-feeds example's "same answer" invariant now compares every row line, for every metric and
   each grouping the twin answers (none, project, project then user), with the direct report's groups;
   before, it compared totals and one-level duration rows only. A planted test reads row money from
