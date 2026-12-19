@@ -640,6 +640,37 @@ describe("request budget", () => {
     expect(metrics.snapshot()).toMatchObject({ clockifyErrors: 2, rateLimited: 1 });
   });
 
+  it("never sweeps a lane that has a waiter, even when its timer is late (TLA-TS-01 V3)", async () => {
+    vi.useFakeTimers();
+    onTestFinished(() => void vi.useRealTimers());
+    let time = 0;
+    const budget = createRequestBudget({ perSecond: 1 }, { now: () => time });
+    const dispatched: number[] = [];
+    const first = budget.wrap("w1", async () => {
+      dispatched.push(time);
+      return new Response(null);
+    });
+    const url = "https://api.clockify.me/api/v1/x";
+    await first(url);
+    // The second request of w1 waits for the next window; its timer runs late.
+    const waiting = first(url);
+    await vi.advanceTimersByTimeAsync(0);
+    time = 3_000;
+    // 1,000 other workspaces fill the map, so creating each new lane sweeps idle ones.
+    for (let index = 0; index < 1_000; index++)
+      await budget.wrap(`other-${index}`, async () => new Response(null))(url);
+    // A third request of w1 joins the waiting lane instead of a fresh lane with an empty window.
+    const third = first(url);
+    await vi.advanceTimersByTimeAsync(1_001);
+    await waiting;
+    time = 4_001;
+    await vi.advanceTimersByTimeAsync(1_001);
+    await third;
+    expect(dispatched).toEqual([0, 3_000, 4_001]);
+    for (let index = 1; index < dispatched.length; index++)
+      expect(dispatched[index]! - dispatched[index - 1]!).toBeGreaterThanOrEqual(1_001);
+  });
+
   it("with retryReads, sends a read answered 429 again after the pause, at most twice, and never a write", async () => {
     let time = 0;
     const budget = createRequestBudget({ perSecond: 50 }, { now: () => (time += 250) });

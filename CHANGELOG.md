@@ -118,6 +118,12 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 
 ### Fixed
 
+- The request budget no longer forgets a workspace that has requests waiting or in flight (found by TLA-ts,
+  `mission/runs/TLA-TS-01/REPORT.md` V3). In a process serving 1,000 or more workspaces, creating a lane swept every
+  lane whose last dispatch was older than the window, including one whose queued request was waiting on a late timer;
+  the next request of that workspace then started a fresh lane with an empty window, so the workspace could exceed
+  `perSecond` and meet more 429s, and a 429 pause reached only one of the two lanes. A lane now counts its waiting and
+  in-flight requests and is swept only when it has none.
 - A handler that outlives an uninstall and a reinstall can no longer write into the new installation (found by
   TLA-ts, `mission/runs/TLA-TS-01/REPORT.md` V2). `ctx.storage` is bound to the installation generation read when the
   request, webhook, link or job is bound, and each write (`put`, `delete`), job progress report and kept failed
