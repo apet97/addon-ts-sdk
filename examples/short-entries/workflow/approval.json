@@ -1,7 +1,7 @@
 {
-  "approvedBy": "fix-seeds builder, proof run",
-  "approvedAt": "2026-12-19T15:20:09.947Z",
-  "mode": "unattended",
+  "approvedBy": "Your Name",
+  "approvedAt": "2026-12-19T21:12:28.880Z",
+  "mode": "attended",
   "digest": "23e96fbe8cb15b99c934709a4de774bb7472a6d83708d2ab5f4625ca09faf7d1",
   "files": {
     "workflow/request.md": "d37a197b2f6c7b22c2c73d25927ae25b21e66ce0177963895f88c2449475fff5",
