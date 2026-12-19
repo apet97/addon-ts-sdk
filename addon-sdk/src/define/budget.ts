@@ -22,6 +22,8 @@ interface Lane {
   readonly sent: number[];
   pausedUntil: number;
   tail: Promise<unknown>;
+  /** Requests waiting in line or in flight. A lane with any is never swept. */
+  active: number;
 }
 
 /** A small margin keeps timer and clock jitter from fitting one extra request into a window. */
@@ -59,23 +61,40 @@ export function createRequestBudget(
     if (!current) {
       if (lanes.size >= IDLE_ENTRIES) {
         const time = now();
+        // A lane with waiters or requests in flight stays, or a later request would start a new
+        // lane with an empty window beside the old one and the workspace would exceed its share.
         for (const [key, item] of lanes)
-          if ((item.sent.at(-1) ?? -Infinity) < time - WINDOW_MS && item.pausedUntil < time)
+          if (
+            item.active === 0 &&
+            (item.sent.at(-1) ?? -Infinity) < time - WINDOW_MS &&
+            item.pausedUntil < time
+          )
             lanes.delete(key);
       }
-      current = { sent: [], pausedUntil: 0, tail: Promise.resolve() };
+      current = { sent: [], pausedUntil: 0, tail: Promise.resolve(), active: 0 };
       lanes.set(workspaceId, current);
     }
     return current;
   }
 
-  /** Wait in line for a dispatch slot of this workspace, then start the request in the same turn, so the recorded slot is the dispatch time. */
+  /**
+   * Wait in line for a dispatch slot of this workspace, then start the request in the same turn, so
+   * the recorded slot is the dispatch time. The lane counts the request as active until `done` is
+   * called, or until the wait fails.
+   */
   function acquire<T>(
     workspaceId: string,
     signal: AbortSignal | undefined,
     start: (waited: number) => T,
-  ): Promise<T> {
+  ): Promise<{ readonly value: T; readonly done: () => void }> {
     const current = lane(workspaceId);
+    current.active++;
+    let released = false;
+    const done = () => {
+      if (released) return;
+      released = true;
+      current.active--;
+    };
     const queued = now();
     const turn = current.tail.then(async () => {
       for (;;) {
@@ -86,12 +105,13 @@ export function createRequestBudget(
         const at = Math.max(free, current.pausedUntil);
         if (at <= time) {
           current.sent.push(time);
-          return start(time - queued);
+          return { value: start(time - queued), done };
         }
         await sleepOrAbort(Math.ceil(at - time), signal ? [signal] : []);
       }
     });
     current.tail = turn.catch(() => undefined);
+    turn.catch(done);
     return turn;
   }
 
@@ -144,9 +164,14 @@ export function createRequestBudget(
           const sending = await acquire(workspaceId, signal, (waited) => {
             wait = waited;
             started = now();
-            return { response: dispatch(input, init) };
+            return dispatch(input, init);
           });
-          const response = await sending.response;
+          let response: Response;
+          try {
+            response = await sending.value;
+          } finally {
+            sending.done();
+          }
           if (response.status === 429)
             pause(workspaceId, requestedWait(response) ?? DEFAULT_PAUSE_MS);
           report(response.status);

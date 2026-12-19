@@ -39,7 +39,10 @@ If that deletion fails, for example because a table without `workspace_id` still
 through a foreign key without `ON DELETE CASCADE`, the error goes to `onError` with source
 `"storage"`, the SDK tries again after `onDeleted`, and `DELETED` answers 500. The rows of a
 removed installation are deleted again at the next start of the add-on and before the next
-`INSTALLED` of that workspace, so a reinstall never sees them.
+`INSTALLED` of that workspace, so a reinstall never sees them. A handler still running across the
+uninstall cannot add rows afterwards either: `ctx.storage` is bound to the installation generation
+of its request, so once that installation is removed or reinstalled each of its writes throws
+`InstallationRemoved` and is reported to `onError` with source `"storage"`.
 
 `AddonInstance.residualData({ workspaceId, addonId })` counts, by table, the rows of every table
 in the database that hold the workspace's ID in any column, read from the database's catalogue (and

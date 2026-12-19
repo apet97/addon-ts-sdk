@@ -65,6 +65,11 @@ export async function readRow(
 
 const unsent = "clockify_job_rows.status = 'pending' AND clockify_job_rows.attempt = 'unsent'";
 
+/** When the send of an attempted row must have left (its sender's lease end), or undefined if unknown. */
+function sendByOf(row: SqlRow | undefined): number | undefined {
+  return row?.send_by === null || row?.send_by === undefined ? undefined : sqlInt(row.send_by, "send_by");
+}
+
 export function rowProcessor<T extends JobStateTableSpec>(
   { db, now }: Storage<T>,
   { subject, owner }: JobRun<T>,
@@ -99,7 +104,52 @@ export function rowProcessor<T extends JobStateTableSpec>(
     await fence();
     if (!result || (!row && result.status !== "created" && result.status !== "refused"))
       throw new JobFenceError("lost-lease");
-    return result;
+    return { row: result, sendBy: sendByOf(row) };
+  }
+
+  /**
+   * Check ownership and mark the row sent in one statement, recording this run's lease end as the time
+   * by which the send must leave. The send follows with no other step in between, so a worker that
+   * lost the job cannot send: either this statement saw its lease, or it changed nothing.
+   */
+  async function claimSend(row: JobRow) {
+    const time = now();
+    const lease = leaseGuard(db, subject, owner, time);
+    const saved = await firstRow(
+      db,
+      sql(
+        `UPDATE clockify_job_rows SET attempt = 'sent', updated_at = ?,
+           send_by = (SELECT confirmed_until FROM clockify_job_leases WHERE subject_id = ? AND generation = ? AND owner = ?)
+         WHERE subject_id = ? AND generation = ? AND row_key = ? AND owner = ? AND marker = ?
+           AND status = 'pending' AND attempt = 'unsent' AND ${lease.sql}
+           AND EXISTS (SELECT 1 FROM clockify_job_subjects
+             WHERE id = ? AND generation = ? AND running_owner = ? AND state = ?)
+           AND EXISTS (SELECT 1 FROM clockify_installations i WHERE i.workspace_id = clockify_job_rows.workspace_id
+             AND i.addon_id = clockify_job_rows.addon_id AND i.status = 'ACTIVE')
+         RETURNING *`,
+        [
+          time,
+          id,
+          subject.generation,
+          owner,
+          id,
+          subject.generation,
+          row.rowKey,
+          owner,
+          row.marker,
+          ...lease.params,
+          id,
+          subject.generation,
+          owner,
+          subject.state,
+        ],
+      ),
+    );
+    if (!saved) {
+      await fence();
+      throw new JobFenceError("lost-lease");
+    }
+    return { row: rowFrom(saved), sendBy: sendByOf(saved)! };
   }
 
   async function update(row: JobRow, outcome: RowResult | { status: "pending"; attempt: "sent" }) {
@@ -146,8 +196,9 @@ export function rowProcessor<T extends JobStateTableSpec>(
   async function check<V>(
     action: () => ReturnType<NonNullable<ProcessRow<V>["readBack"]>>,
     extractId: ProcessRow<V>["extractId"],
+    fenced = true,
   ): Promise<RowResult> {
-    await fence();
+    if (fenced) await fence();
     try {
       return rowResult(await action(), extractId);
     } catch (error) {
@@ -164,14 +215,38 @@ export function rowProcessor<T extends JobStateTableSpec>(
       0,
       MAX_TIMER_MS,
     );
-    let row = await claim(input.rowKey, input.marker);
+    let { row, sendBy } = await claim(input.rowKey, input.marker);
     if (row.status === "pending") {
-      row = await update(row, { status: "pending", attempt: "sent" });
-      const outcome = await check(() => input.send(row.marker), input.extractId);
+      const claimed = await claimSend(row);
+      row = claimed.row;
+      const left = claimed.sendBy - now();
+      const outcome: RowResult =
+        left > 0
+          ? await check(
+              () =>
+                input.send(row.marker, {
+                  signal: AbortSignal.timeout(Math.min(Math.ceil(left), MAX_TIMER_MS)),
+                }),
+              input.extractId,
+              false,
+            )
+          : { status: "possibly-committed", reason: "lease-ended" };
       row = await update(row, outcome);
     }
     const { readBack } = input;
-    if (row.status === "possibly-committed" && readBack && now() - row.updatedAt >= settle) {
+    // A row whose sender never recorded an answer (reason "sent", set by a takeover's claim) may
+    // still have that send in flight until the sender's lease end plus the attempt deadline.
+    const othersSettled =
+      row.status !== "possibly-committed" ||
+      row.reason !== "sent" ||
+      sendBy === undefined ||
+      now() >= sendBy + addon.deadline;
+    if (
+      row.status === "possibly-committed" &&
+      readBack &&
+      othersSettled &&
+      now() - row.updatedAt >= settle
+    ) {
       const previous = row;
       const found = await check(() => readBack(previous.marker, { ...previous }), input.extractId);
       row = await update(row, found);
@@ -217,7 +292,7 @@ export function rowProcessor<T extends JobStateTableSpec>(
       db,
       sql(
         `UPDATE clockify_job_rows SET status = 'pending', attempt = 'unsent', target_id = NULL, reason = NULL,
-           owner = ?, updated_at = ?
+           send_by = NULL, owner = ?, updated_at = ?
          WHERE subject_id = ? AND generation = ? AND row_key = ? AND status IN ('created','refused')
            AND ${lease.sql} AND EXISTS (SELECT 1 FROM clockify_job_subjects
              WHERE id = ? AND generation = ? AND running_owner = ? AND state = ?) RETURNING row_key`,

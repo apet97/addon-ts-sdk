@@ -132,6 +132,12 @@ export const CLOCKIFY_JOB_MIGRATIONS: readonly SqlMigration[] = [
       "UPDATE clockify_job_leases SET acquisition = token",
     ],
   },
+  {
+    version: 5,
+    description:
+      "Record the lease end by which a row's send must leave, so a takeover reads it back only after that send settled.",
+    statements: ["ALTER TABLE clockify_job_rows ADD COLUMN send_by BIGINT"],
+  },
 ];
 
 export function migrateJobs(db: SqlDatabase, options: { now?: () => number } = {}) {

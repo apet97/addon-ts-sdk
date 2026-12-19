@@ -149,15 +149,17 @@ export function registerWebhooks(router: Router, services: Services) {
   ): Promise<AddonResponse> {
     const { workspaceId, addonId } = claims;
     const { event, path } = target;
+    // A failure is kept for the installation that received the delivery, never for a later reinstall.
+    const generation = (await stores.settings.load(workspaceId, addonId))?.generation ?? "";
     const failed = async (error: string) => {
       if (replayed) await kit.retried(workspaceId, addonId, replayed, error);
       else
-        await kit.recordFailure(workspaceId, addonId, {
-          path,
-          event,
-          payload: { claims, payload } as unknown as JsonValue,
-          error,
-        });
+        await kit.recordFailure(
+          workspaceId,
+          addonId,
+          { path, event, payload: { claims, payload } as unknown as JsonValue, error },
+          generation,
+        );
     };
     let result: { response: AddonResponse; duplicate: boolean };
     try {

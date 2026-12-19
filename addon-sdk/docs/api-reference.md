@@ -123,7 +123,9 @@ the client. If the check sees a deletion or replacement, the handler returns HTT
 calling the hook. A deletion after the status read can still race callback dispatch. Each
 `ctx.clockify` write checks that same generation again before sending. A missing or replaced
 installation blocks the write and an uncaught removal returns HTTP 401. The check cannot be
-atomic with the external request. Apply your own ordering to database writes, job starts and
+atomic with the external request. `ctx.storage` writes are bound to the same generation inside
+the write itself, so a stale handler's `put` or `delete` throws `InstallationRemoved` instead of
+landing in a reinstalled installation. Apply your own ordering to `ctx.db` writes, job starts and
 other effects that require it.
 
 Pass the definition to `serve` on Node or `worker` on Workers. Configure `PUBLIC_BASE_URL` and the
@@ -388,7 +390,11 @@ The default `maxConcurrentJobs` is four across all state graphs of one instance.
 `maxQueuedRows` more (default 1,024). Duplicate keys share work. A full queue rejects new keys
 before any claim. Submit large imports in batches.
 
-Keep each row marker stable. A sent row is never sent again. Use `readBack(marker, row)` to find
+Keep each row marker stable. A sent row is never sent again. One statement checks that the run
+still owns the job and marks the row sent; `send(marker, { signal })` runs right after it. Pass
+`signal` to the request: it aborts when the run's lease ends. A worker that takes the job over
+reads an attempt it did not make back only after that lease end plus the 15 s attempt deadline,
+so a send still in flight is not mistaken for a refusal. Use `readBack(marker, row)` to find
 a late success. `row.updatedAt` retains the time of the uncertain write across takeovers and
 negative searches. With `settlementMs`, an early call returns `possibly-committed` without a
 search. Call `processRow` again after the interval. A single `{ status: "absent" }` keeps the

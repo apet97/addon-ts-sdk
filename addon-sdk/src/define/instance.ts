@@ -205,7 +205,8 @@ export async function instantiate(definition: Definition, env: RuntimeEnv) {
   const kit = await openKit(
     stores.db,
     options.now ?? Date.now,
-    async (w, a) => (await stores.installations.getStatus(w, a)) !== null,
+    async (w, a, generation) => (await stores.installations.getStatus(w, a, generation)) !== null,
+    (error) => reportAddonError(report, error, { source: "storage" }),
   );
   const jobs = await startRunners(
     stores.db,

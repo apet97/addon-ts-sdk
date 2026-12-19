@@ -3,7 +3,12 @@ import { convertV4MiniflareOptions, Miniflare } from "miniflare";
 import { afterAll, expect, it } from "vitest";
 import { action, defineAddon, json } from "../src/define";
 import { createD1Database, sql } from "../src/stores/d1";
-import { expectCleanupObserved, expectIsolated, threeInstallations } from "./kit-isolation";
+import {
+  expectCleanupObserved,
+  expectIsolated,
+  expectStaleWritesRefused,
+  threeInstallations,
+} from "./kit-isolation";
 
 const mf = new Miniflare(
   convertV4MiniflareOptions({
@@ -13,6 +18,7 @@ const mf = new Miniflare(
       DB: "clockify-kit-test",
       ISOLATION: "clockify-kit-isolation",
       CLEANUP: "clockify-kit-cleanup",
+      STALE: "clockify-kit-stale",
     },
   }),
 );
@@ -88,6 +94,16 @@ it(
   async () => {
     await expectIsolated(
       await threeInstallations(createD1Database(await mf.getD1Database("ISOLATION"))),
+    );
+  },
+);
+
+it(
+  "refuses a stale handler's writes after a reinstall on D1",
+  { timeout: 60_000 },
+  async () => {
+    await expectStaleWritesRefused(
+      await threeInstallations(createD1Database(await mf.getD1Database("STALE"))),
     );
   },
 );

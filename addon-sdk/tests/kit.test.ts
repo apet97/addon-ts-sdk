@@ -308,6 +308,48 @@ describe("production kit", { timeout: 30_000 }, () => {
     expect(await app.residualData(ids)).toEqual({});
   });
 
+  for (const [name, open] of [
+    ["memory", async () => undefined],
+    ["sqlite", async () => sqlite()],
+  ] as const) {
+    it(`refuses a handler's write that outlives an uninstall and a reinstall (${name})`, async () => {
+      const db = await open();
+      const onError = vi.fn();
+      const started = Promise.withResolvers<void>();
+      const gate = Promise.withResolvers<void>();
+      const addon = defineAddon({
+        ...base,
+        actions: (action) => ({
+          slow: action({
+            async handler(ctx) {
+              started.resolve();
+              await gate.promise;
+              return json(await ctx.storage.put("notes", "k", { value: "stale" }));
+            },
+          }),
+          read: action({
+            async handler(ctx) {
+              return json({ note: (await ctx.storage.get("notes", "k"))?.value ?? null });
+            },
+          }),
+        }),
+      });
+      const app = await host(addon, workspaces[0], { db, onError });
+      expect((await app.emulator.sendLifecycle("INSTALLED")).status).toBe(204);
+      const slow = app.emulator.sendFromComponent("/actions/slow", { method: "POST", body: {} });
+      await started.promise;
+      expect((await app.emulator.sendLifecycle("DELETED")).status).toBe(204);
+      expect((await app.emulator.sendLifecycle("INSTALLED")).status).toBe(204);
+      gate.resolve();
+      expect((await slow).status).toBe(401);
+      expect(await app.call("read")).toEqual({ status: 200, body: { note: null } });
+      expect(onError).toHaveBeenCalledWith(
+        expect.objectContaining({ message: expect.stringMatching(/its write was refused/) }),
+        expect.objectContaining({ source: "storage" }),
+      );
+    });
+  }
+
   it("answers DELETED with 500 when the purge fails, and removes the rows once the purge can run", async () => {
     const db = sqlite();
     const onError = vi.fn();
@@ -596,6 +638,37 @@ describe("request budget", () => {
     const metrics = createMetrics();
     for (const event of events) metrics.record(event);
     expect(metrics.snapshot()).toMatchObject({ clockifyErrors: 2, rateLimited: 1 });
+  });
+
+  it("never sweeps a lane that has a waiter, even when its timer is late (TLA-TS-01 V3)", async () => {
+    vi.useFakeTimers();
+    onTestFinished(() => void vi.useRealTimers());
+    let time = 0;
+    const budget = createRequestBudget({ perSecond: 1 }, { now: () => time });
+    const dispatched: number[] = [];
+    const first = budget.wrap("w1", async () => {
+      dispatched.push(time);
+      return new Response(null);
+    });
+    const url = "https://api.clockify.me/api/v1/x";
+    await first(url);
+    // The second request of w1 waits for the next window; its timer runs late.
+    const waiting = first(url);
+    await vi.advanceTimersByTimeAsync(0);
+    time = 3_000;
+    // 1,000 other workspaces fill the map, so creating each new lane sweeps idle ones.
+    for (let index = 0; index < 1_000; index++)
+      await budget.wrap(`other-${index}`, async () => new Response(null))(url);
+    // A third request of w1 joins the waiting lane instead of a fresh lane with an empty window.
+    const third = first(url);
+    await vi.advanceTimersByTimeAsync(1_001);
+    await waiting;
+    time = 4_001;
+    await vi.advanceTimersByTimeAsync(1_001);
+    await third;
+    expect(dispatched).toEqual([0, 3_000, 4_001]);
+    for (let index = 1; index < dispatched.length; index++)
+      expect(dispatched[index]! - dispatched[index - 1]!).toBeGreaterThanOrEqual(1_001);
   });
 
   it("with retryReads, sends a read answered 429 again after the pause, at most twice, and never a write", async () => {
