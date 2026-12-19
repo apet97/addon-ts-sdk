@@ -1,0 +1,70 @@
+# Clockify add-on SDK and create-clockify-addon
+
+> Build Clockify Marketplace add-ons: `addon.spec.json` declares the add-on, `create-clockify-addon` compiles it into the
+> manifest, exact scopes and typed handlers, and `@apet97/clockify-addon-sdk` runs it. Not affiliated with CAKE.com or Clockify.
+
+Calls to Clockify go through `@apet97/clockify115-sdk`; its own index is at https://raw.githubusercontent.com/apet97/clockify-ts-sdk/main/llms.txt.
+
+## Skills
+
+- [build-clockify-addon](https://raw.githubusercontent.com/apet97/addon-ts-sdk/main/.claude/skills/build-clockify-addon/SKILL.md): Build a Clockify Marketplace add-on with create-clockify-addon and @apet97/clockify-addon-sdk.
+- [verify-clockify-addon-invariants](https://raw.githubusercontent.com/apet97/addon-ts-sdk/main/.claude/skills/verify-clockify-addon-invariants/SKILL.md): Check bounded storage, webhook leases, SQL adapters, jobs, Clockify clients, registration, signed handlers, definitions, spec generation, and both TLA+ models.
+
+## Recipes
+
+- [background-job.md](https://raw.githubusercontent.com/apet97/addon-ts-sdk/main/create-clockify-addon/skill/references/background-job.md): Add a background job with recovery
+- [deploy.md](https://raw.githubusercontent.com/apet97/addon-ts-sdk/main/create-clockify-addon/skill/references/deploy.md): Deploy
+- [link-page.md](https://raw.githubusercontent.com/apet97/addon-ts-sdk/main/create-clockify-addon/skill/references/link-page.md): Add a link page
+- [offline-test.md](https://raw.githubusercontent.com/apet97/addon-ts-sdk/main/create-clockify-addon/skill/references/offline-test.md): Write an offline test
+- [readiness.md](https://raw.githubusercontent.com/apet97/addon-ts-sdk/main/create-clockify-addon/skill/references/readiness.md): Run the readiness check
+- [scheduled-job.md](https://raw.githubusercontent.com/apet97/addon-ts-sdk/main/create-clockify-addon/skill/references/scheduled-job.md): Add a scheduled job
+- [setting.md](https://raw.githubusercontent.com/apet97/addon-ts-sdk/main/create-clockify-addon/skill/references/setting.md): Add a setting
+- [spec.md](https://raw.githubusercontent.com/apet97/addon-ts-sdk/main/create-clockify-addon/skill/references/spec.md): Spec fields
+- [ui-block.md](https://raw.githubusercontent.com/apet97/addon-ts-sdk/main/create-clockify-addon/skill/references/ui-block.md): Add a page or UI block
+- [webhook-handler.md](https://raw.githubusercontent.com/apet97/addon-ts-sdk/main/create-clockify-addon/skill/references/webhook-handler.md): Add a webhook handler
+
+## Reference
+
+- [Quick start](https://raw.githubusercontent.com/apet97/addon-ts-sdk/main/docs/quick-start.md): the shortest path from a request to an installed add-on
+- [How an add-on works](https://raw.githubusercontent.com/apet97/addon-ts-sdk/main/docs/how-an-addon-works.md): lifecycle, signed requests and who owns what
+- [Calling Clockify](https://raw.githubusercontent.com/apet97/addon-ts-sdk/main/docs/guides/calling-clockify.md): the bound client, retries, pagination and rate limits
+- [Webhooks and idempotency](https://raw.githubusercontent.com/apet97/addon-ts-sdk/main/docs/guides/webhooks-and-idempotency.md): verification, deduplication and leases
+- [Installation and storage](https://raw.githubusercontent.com/apet97/addon-ts-sdk/main/docs/guides/installation-and-storage.md): storing tokens and installation state
+- [Production kit](https://raw.githubusercontent.com/apet97/addon-ts-sdk/main/docs/guides/production-kit.md): request budget, migrations, job progress and webhook replay
+- [Local host](https://raw.githubusercontent.com/apet97/addon-ts-sdk/main/docs/guides/local-host.md): running an add-on against the emulator
+- [Creator reference](https://raw.githubusercontent.com/apet97/addon-ts-sdk/main/create-clockify-addon/README.md): every command, spec field, readiness check and refusal code
+- [SDK README](https://raw.githubusercontent.com/apet97/addon-ts-sdk/main/addon-sdk/README.md): entry points of @apet97/clockify-addon-sdk
+
+## SDK entry points
+
+`@apet97/clockify-addon-sdk` exports the root and 19 subpaths: `clockify`, `client`, `ui`, `adapters`, `adapters/fetch`, `adapters/node`, `adapters/express`, `testing`, `clockify115`, `stores/sql`, `stores/sqlite`, `stores/postgres`, `stores/d1`, `jobs`, `define`, `runtime/node`, `runtime/worker`, `ui/component`, `ui/blocks`.
+
+## Examples
+
+- [budget-alerts](https://raw.githubusercontent.com/apet97/addon-ts-sdk/main/examples/budget-alerts/addon.spec.json): Raises one alert each time a project reaches a share of its time or money budget, lists it, and posts it signed to a webhook URL.
+- [client-approval](https://raw.githubusercontent.com/apet97/addon-ts-sdk/main/examples/client-approval/addon.spec.json): Asks an approver at each client to approve or reject a submitted timesheet through a link that works once.
+- [csv-time-import](https://raw.githubusercontent.com/apet97/addon-ts-sdk/main/examples/csv-time-import/addon.spec.json): Imports time entries from a CSV file after a preview, in a background job that resumes after a stop.
+- [required-fields-audit](https://raw.githubusercontent.com/apet97/addon-ts-sdk/main/examples/required-fields-audit/addon.spec.json): Lists time entries that miss a field the workspace requires.
+- [required-fields-audit-pg](https://raw.githubusercontent.com/apet97/addon-ts-sdk/main/examples/required-fields-audit-pg/addon.spec.json): Lists time entries that miss a field the workspace requires.
+- [retainer-pace](https://raw.githubusercontent.com/apet97/addon-ts-sdk/main/examples/retainer-pace/addon.spec.json): Shows how fast each client or project retainer uses its hours.
+- [time-ledger](https://raw.githubusercontent.com/apet97/addon-ts-sdk/main/examples/time-ledger/addon.spec.json): Keeps a ledger of every finished time entry with workspace totals. Webhooks feed it, an hourly job reconciles it and an admin can start a resumable backfill.
+- [weekly-report](https://raw.githubusercontent.com/apet97/addon-ts-sdk/main/examples/weekly-report/addon.spec.json): Builds a summary of the time and billable amounts of each week, keeps it on a page and sends it signed to a webhook URL.
+
+## Rules an agent must follow
+
+Values come from the client's behaviour model (`@apet97/clockify115-sdk/behavior-model.json`); the SDK applies them.
+
+- Never send a write again after Clockify answered it, including a 429 (AM-4): repeats after a 429 are reads-only,
+  and a job repeats only reads with a repeat check. Read back before deciding to send a write again.
+- Webhook, action, page and link handlers send each request once (0 retries). In a job a rate-limited read waits at most
+  30000 ms and repeats up to 5 times. Clockify allows 50 requests per 1 s per add-on and workspace.
+- Walk lists with `iterPages` or `iterAll` from `@apet97/clockify115-sdk/iter` and give every walk a page bound. The first
+  page index is unknown per operation, so never treat a short or truncated walk as proof of absence.
+- Keep every amount with its currency and never add amounts in different currencies. Units and cross-currency totals are
+  unknown in the model; convert with `@apet97/clockify115-sdk/money`.
+- List in a handler's `uses` exactly the operations it calls; the manifest scopes are derived from them and `npm run ready`
+  fails on a missing or extra scope. Of 175 operations, 148 have a recorded add-on scope, 5 are unverified (they
+  need `acceptUnverifiedOperations`) and 22 are unreachable with an add-on token.
+- Verify every lifecycle, component and webhook request before using it, and keep tokens out of logs and the browser.
+
+Generated by `npm run docs:agents`; `npm run verify:docs` and `node scripts/agent-docs.mjs --check` fail when it is stale.

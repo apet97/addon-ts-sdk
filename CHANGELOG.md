@@ -54,6 +54,11 @@ Next release: 2.0.0, because `AddonErrorSource` gains values (see Breaking).
 
 ### Maintainer tools
 
+- `npm run docs:agents` also writes `llms.txt`: an index of the skills, recipes, guides, SDK
+  entry points and example specs, and the rules an agent must follow (AM-4 write repeats, retries,
+  pagination, money with currency, add-on scopes) with values read from the client's behaviour
+  model. `npm run verify:docs` and the new `npm run docs:agents:check` fail when it is stale.
+  `docs/quick-start.md` is the one-page path from a request to an installed add-on.
 - `npm run harness:serve` starts the private loopback service. The development
   manifest covers all 1.6 scopes, locations, four lifecycle hooks and 20 events.
   Signed requests use a local build selector and encrypted installation storage.

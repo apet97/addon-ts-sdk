@@ -4,7 +4,14 @@ import { dirname, join } from "node:path";
 import { beforeAll, expect, it } from "vitest";
 import { compileSpec } from "../../create-clockify-addon/src/compile.mjs";
 import { project } from "../../create-clockify-addon/src/project.mjs";
-import { loadTypes, renderAgentDocs, staleAgentDocs } from "../../scripts/agent-docs.mjs";
+import { readFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import {
+  loadTypes,
+  renderAgentDocs,
+  renderLlms,
+  staleAgentDocs,
+} from "../../scripts/agent-docs.mjs";
 
 const skill = "create-clockify-addon/skill";
 const renderMs = 60_000;
@@ -67,3 +74,42 @@ it(
   },
   renderMs,
 );
+
+const model = () =>
+  JSON.parse(
+    readFileSync(
+      createRequire(import.meta.url).resolve("@apet97/clockify115-sdk/behavior-model.json"),
+      "utf8",
+    ),
+  );
+
+it("renders llms.txt from the behaviour model and fails the check when a model value changes", async () => {
+  expect(files["llms.txt"]).toContain("Of 175 operations");
+  const changed = model();
+  changed.policies.policies.find((p: { id: string }) => p.id === "addon.hintCap").value = 45000;
+  const fresh = await renderLlms(files, { model: changed });
+  expect(fresh).toContain("waits at most\n  45000 ms");
+  expect(fresh).not.toEqual(files["llms.txt"]);
+  expect(staleAgentDocs({ ...files, "llms.txt": fresh })).toEqual(["llms.txt"]);
+});
+
+it("fails the llms.txt check when a public export is removed", async () => {
+  const read = (name: string) => {
+    const text = readFileSync(new URL(`../../${name}`, import.meta.url), "utf8");
+    if (name !== "addon-sdk/package.json") return text;
+    const manifest = JSON.parse(text);
+    delete manifest.exports["./jobs"];
+    return JSON.stringify(manifest);
+  };
+  const fresh = await renderLlms(files, { read });
+  expect(fresh).not.toContain("`jobs`");
+  expect(staleAgentDocs({ ...files, "llms.txt": fresh })).toEqual(["llms.txt"]);
+});
+
+it("refuses to render llms.txt when the model lacks a policy it cites", async () => {
+  const changed = model();
+  changed.policies.policies = changed.policies.policies.filter(
+    (p: { id: string }) => p.id !== "addon.waits",
+  );
+  await expect(renderLlms(files, { model: changed })).rejects.toThrow(/no policy addon.waits/);
+});

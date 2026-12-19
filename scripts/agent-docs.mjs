@@ -6,6 +6,7 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
+import { createRequire } from "node:module";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { format } from "prettier";
@@ -600,7 +601,191 @@ Every command and refusal code is in \`node_modules/create-clockify-addon/README
 `;
 }
 
-/** Render the skill, its references and the repository copies of the skill. */
+const raw = "https://raw.githubusercontent.com/apet97/addon-ts-sdk/main/";
+const clientLlms =
+  "https://raw.githubusercontent.com/apet97/clockify-ts-sdk/main/llms.txt";
+// Hand-written pages the index links to, each with the one line an agent reads.
+const llmsReference = [
+  [
+    "Quick start",
+    "docs/quick-start.md",
+    "the shortest path from a request to an installed add-on",
+  ],
+  [
+    "How an add-on works",
+    "docs/how-an-addon-works.md",
+    "lifecycle, signed requests and who owns what",
+  ],
+  [
+    "Calling Clockify",
+    "docs/guides/calling-clockify.md",
+    "the bound client, retries, pagination and rate limits",
+  ],
+  [
+    "Webhooks and idempotency",
+    "docs/guides/webhooks-and-idempotency.md",
+    "verification, deduplication and leases",
+  ],
+  [
+    "Installation and storage",
+    "docs/guides/installation-and-storage.md",
+    "storing tokens and installation state",
+  ],
+  [
+    "Production kit",
+    "docs/guides/production-kit.md",
+    "request budget, migrations, job progress and webhook replay",
+  ],
+  [
+    "Local host",
+    "docs/guides/local-host.md",
+    "running an add-on against the emulator",
+  ],
+  [
+    "Creator reference",
+    "create-clockify-addon/README.md",
+    "every command, spec field, readiness check and refusal code",
+  ],
+  [
+    "SDK README",
+    "addon-sdk/README.md",
+    "entry points of @apet97/clockify-addon-sdk",
+  ],
+];
+
+const firstSentence = (text) =>
+  (/^(.+?[.!?])(\s|$)/.exec(text)?.[1] ?? text).replace(/\s+/g, " ");
+
+function frontMatter(text, name) {
+  const head = /^---\n([\s\S]*?)\n---/.exec(text)?.[1] ?? "";
+  const field = (key) =>
+    new RegExp(`^${key}:\\s*(.+)$`, "m").exec(head)?.[1]?.trim();
+  if (!field("name") || !field("description"))
+    fail(`${name} needs name and description front matter.`);
+  return { name: field("name"), description: field("description") };
+}
+
+/** Render llms.txt from the skills, the public API, the examples and the client's behaviour model. */
+export async function renderLlms(
+  files,
+  {
+    read = (name) => readFileSync(join(repository, name), "utf8"),
+    model = JSON.parse(
+      readFileSync(
+        createRequire(import.meta.url).resolve(
+          "@apet97/clockify115-sdk/behavior-model.json",
+        ),
+        "utf8",
+      ),
+    ),
+    scopes,
+  } = {},
+) {
+  scopes ??= (await import("@apet97/clockify115-sdk/addon-scopes"))
+    .ADDON_SCOPE_OPERATIONS;
+  const policies = new Map(model.policies.policies.map((p) => [p.id, p]));
+  const value = (id) =>
+    policies.get(id)?.value ?? fail(`The behaviour model has no policy ${id}.`);
+  const claims = new Map(
+    [model.shared.claims].flat(2).map((claim) => [claim.id, claim]),
+  );
+  const claim = (id) =>
+    claims.get(id) ?? fail(`The behaviour model has no shared claim ${id}.`);
+  const statuses = {};
+  for (const { addonScope } of scopes)
+    statuses[addonScope.status] = (statuses[addonScope.status] ?? 0) + 1;
+  const skills = readdirSync(join(repository, ".claude/skills"))
+    .sort()
+    .map((dir) => `.claude/skills/${dir}/SKILL.md`)
+    .map((path) => ({
+      path,
+      ...frontMatter(files[path] ?? read(path), path),
+    }));
+  const recipes = Object.keys(files)
+    .filter((name) => name.startsWith(`${skill}/references/`))
+    .sort()
+    .map((name) => ({
+      name,
+      title:
+        /^# (.+)$/m.exec(files[name])?.[1] ?? fail(`${name} has no title.`),
+    }));
+  for (const [, name] of llmsReference)
+    if (!existsSync(join(repository, name)))
+      fail(`llms.txt links to the missing ${name}.`);
+  const exports = Object.keys(
+    JSON.parse(read("addon-sdk/package.json")).exports,
+  ).filter((entry) => entry !== "." && !entry.startsWith("./schemas/"));
+  const examples = readdirSync(join(repository, "examples"))
+    .sort()
+    .filter((dir) =>
+      existsSync(join(repository, "examples", dir, "addon.spec.json")),
+    )
+    .map((dir) => ({
+      dir,
+      spec: JSON.parse(read(`examples/${dir}/addon.spec.json`)),
+    }));
+  const link = (title, name, description) =>
+    `- [${title}](${raw}${name}): ${description}`;
+  const limit = claim("rate.addon.limit").value;
+  return [
+    "# Clockify add-on SDK and create-clockify-addon",
+    "",
+    "> Build Clockify Marketplace add-ons: `addon.spec.json` declares the add-on, `create-clockify-addon` compiles it into the",
+    "> manifest, exact scopes and typed handlers, and `@apet97/clockify-addon-sdk` runs it. Not affiliated with CAKE.com or Clockify.",
+    "",
+    `Calls to Clockify go through \`@apet97/clockify115-sdk\`; its own index is at ${clientLlms}.`,
+    "",
+    "## Skills",
+    "",
+    ...skills.map((s) => link(s.name, s.path, firstSentence(s.description))),
+    "",
+    "## Recipes",
+    "",
+    ...recipes.map((r) => link(r.name.split("/").pop(), r.name, r.title)),
+    "",
+    "## Reference",
+    "",
+    ...llmsReference.map(([title, name, description]) =>
+      link(title, name, description),
+    ),
+    "",
+    "## SDK entry points",
+    "",
+    `\`@apet97/clockify-addon-sdk\` exports the root and ${exports.length} subpaths: ${exports.map((entry) => "`" + entry.slice(2) + "`").join(", ")}.`,
+    "",
+    "## Examples",
+    "",
+    ...examples.map(({ dir, spec }) =>
+      link(
+        dir,
+        `examples/${dir}/addon.spec.json`,
+        spec.description ?? spec.name,
+      ),
+    ),
+    "",
+    "## Rules an agent must follow",
+    "",
+    "Values come from the client's behaviour model (`@apet97/clockify115-sdk/behavior-model.json`); the SDK applies them.",
+    "",
+    `- Never send a write again after Clockify answered it, including a 429 (AM-4): repeats after a 429 are ${value("addon.replayAfter429")},`,
+    "  and a job repeats only reads with a repeat check. Read back before deciding to send a write again.",
+    `- Webhook, action, page and link handlers send each request once (${value("addon.peerRetries")} retries). In a job a rate-limited read waits at most`,
+    `  ${value("addon.hintCap")} ms and repeats up to ${value("addon.waits")} times. Clockify allows ${limit.limit} requests per ${limit.seconds} s per add-on and workspace.`,
+    "- Walk lists with `iterPages` or `iterAll` from `@apet97/clockify115-sdk/iter` and give every walk a page bound. The first",
+    `  page index is ${claim("rest.page-origin").label} per operation, so never treat a short or truncated walk as proof of absence.`,
+    "- Keep every amount with its currency and never add amounts in different currencies. Units and cross-currency totals are",
+    `  ${claim("data.currency-scalar").label} in the model; convert with \`@apet97/clockify115-sdk/money\`.`,
+    "- List in a handler's `uses` exactly the operations it calls; the manifest scopes are derived from them and `npm run ready`",
+    `  fails on a missing or extra scope. Of ${scopes.length} operations, ${statuses.recorded ?? 0} have a recorded add-on scope, ${statuses.unverified ?? 0} are unverified (they`,
+    `  need \`acceptUnverifiedOperations\`) and ${statuses.unreachable ?? 0} are unreachable with an add-on token.`,
+    "- Verify every lifecycle, component and webhook request before using it, and keep tokens out of logs and the browser.",
+    "",
+    "Generated by `npm run docs:agents`; `npm run verify:docs` and `node scripts/agent-docs.mjs --check` fail when it is stale.",
+    "",
+  ].join("\n");
+}
+
+/** Render the skill, its references, the repository copies of the skill and llms.txt. */
 export async function renderAgentDocs() {
   const projects = Object.fromEntries(
     Object.entries(specs).map(([name, spec]) => [name, compile(spec)]),
@@ -618,6 +803,7 @@ export async function renderAgentDocs() {
   for (const copy of skillFiles) files[copy] = files[`${skill}/SKILL.md`];
   for (const [name, text] of Object.entries(files))
     files[name] = await format(text, { filepath: name });
+  files["llms.txt"] = await renderLlms(files);
   return files;
 }
 
@@ -641,6 +827,14 @@ if (
   pathToFileURL(resolve(process.argv[1])).href === import.meta.url
 ) {
   const files = await renderAgentDocs();
+  if (process.argv.includes("--check")) {
+    const stale = staleAgentDocs(files);
+    for (const name of stale)
+      console.error(`${name}: stale agent doc. Run npm run docs:agents.`);
+    if (stale.length) process.exit(1);
+    console.log(`${Object.keys(files).length} agent docs match the code.`);
+    process.exit(0);
+  }
   rmSync(join(repository, skill), { recursive: true, force: true });
   for (const [name, text] of Object.entries(files)) {
     mkdirSync(dirname(join(repository, name)), { recursive: true });
