@@ -144,10 +144,10 @@ export async function readUsers(clockify: UserClient): Promise<DestUser[]> {
     "users",
   );
   return users.map((user) => ({
-    id: user.id ?? "",
-    name: user.name ?? "",
-    email: user.email ?? "",
-    status: user.status ?? "ACTIVE",
+    id: user.id,
+    name: user.name,
+    email: user.email,
+    status: user.status,
   }));
 }
 
@@ -159,8 +159,8 @@ export async function readProjects(
     "projects",
   );
   return projects.map((project) => ({
-    id: project.id ?? "",
-    name: project.name ?? "",
+    id: project.id,
+    name: project.name,
     archived: project.archived === true,
     members: (project.memberships ?? []).map((member) => ({
       userId: member.userId ?? "",
@@ -238,7 +238,7 @@ export function clockifyDestination(clockify: ImportClient): Destination {
     createEntry: (body) =>
       runWrite(async () => {
         const { id } = await clockify.timeEntries.createForUser({ ...body });
-        return { id: id ?? "" };
+        return { id };
       }),
     async findEntry(body) {
       const window = {
@@ -267,7 +267,7 @@ export function clockifyDestination(clockify: ImportClient): Destination {
     createProject: (name) =>
       runWrite(async () => {
         const { id } = await clockify.projects.create({ name, isPublic: true });
-        return { id: id ?? "" };
+        return { id };
       }),
     async findProject(name) {
       const found = (await readProjects(clockify)).find(

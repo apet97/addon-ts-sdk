@@ -115,7 +115,8 @@ export interface InvariantWorld {
   /**
    * Stop the add-on and start a new instance on the same database, as a process restart.
    * With `crash`, the old instance is abandoned without waiting for its work, as when a process dies.
-   * `laterMs` lets that much time pass first, as `advance` does, for example past a job lease.
+   * `laterMs` moves the new instance's clock and the schedule forward, for example past a job lease. The twin's
+   * clock stays, so its tokens do not expire; use `advance` to move every clock.
    */
   restart(options?: { readonly crash?: boolean; readonly laterMs?: number }): Promise<void>;
   /** Let virtual time pass: move the add-on's clock, the schedule and the twin's clock forward. */
@@ -442,7 +443,9 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
         app = undefined;
         if (crash) void previous.shutdown().catch(() => undefined);
         else await previous.shutdown();
-        await world.advance(laterMs);
+        // Only the add-on's clock and the schedule move: the twin's credentials keep their own time.
+        later += laterMs;
+        scheduleAt += laterMs;
         trace.push(`${crash ? "crash" : "restart"}${laterMs ? ` ${laterMs} ms later` : ""}`);
         app = await start(options.addon);
       },

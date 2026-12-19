@@ -241,7 +241,8 @@ export const migrationInvariants = defineInvariants({
           1000 * (index + 1),
         );
         run.names.push(...harvest.names);
-        using _harvest = fakeHarvestFetch(harvest);
+        using fake = fakeHarvestFetch(harvest);
+        void fake;
         const read = await post(world, "/actions/read", {
           token: "harvest-token",
           accountId: "42",
