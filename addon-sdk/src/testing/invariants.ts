@@ -13,6 +13,8 @@ const DEFAULT_LENGTH = 12;
 const DEFAULT_FAULT_RATE = 0.3;
 /** Virtual time between steps, so the twin's per-second rate limit applies to each step rather than to the whole run. */
 const STEP_MS = 1_000;
+/** A bound on redelivery rounds while the world settles, so a misbehaving twin cannot loop forever. */
+const MAX_REDELIVERY_ROUNDS = 1_000;
 const TESTKIT = "@apet97/clockify115-testkit/addon";
 // The default database is Node-only. It loads through the package's own Node subpath, by name,
 // so the portable `testing` entry never reaches node:sqlite or node:fs.
@@ -42,8 +44,23 @@ export interface InvariantEmulator {
   readonly fetch: typeof globalThis.fetch;
   /** Queue a twin fault. In checkInvariants it hits only the add-on's requests unless the fault sets `caller`. */
   inject(fault: InvariantFault): void;
+  /** Drop the queued twin faults that match and return how many were dropped. */
+  clearFaults?(match: (fault: InvariantFault) => boolean): number;
   /** Advance the twin's virtual clock and run its due deliveries. */
   advance(ms: number): Promise<void>;
+  /** The twin's virtual time in epoch milliseconds. */
+  now?(): number;
+  /**
+   * Clockify's deliveries to the add-on and its workspace webhooks. `dueAt` is the virtual time of an attempt the
+   * twin has scheduled, such as a redelivery after the add-on answered 429 or 5xx.
+   */
+  readonly events?: readonly {
+    readonly id: string;
+    readonly eventType: string;
+    readonly status: string;
+    readonly attempts: readonly unknown[];
+    readonly dueAt?: number;
+  }[];
   /** Every request the twin answered; `kind: "unknown"` marks one it has no recording for (HTTP 501). */
   readonly requests?: readonly {
     readonly method: string;
@@ -144,10 +161,18 @@ export interface InvariantActor {
   readonly role?: string;
 }
 
-/** A business rule that must hold. Throw, or return false or a message, to report a violation. */
+/**
+ * A business rule that must hold. Throw, or return false or a message, to report a violation.
+ * A rule is checked once the world has settled: after every webhook redelivery Clockify would still make.
+ */
 export interface AddonInvariant {
   readonly name: string;
   readonly description?: string;
+  /**
+   * Also check the rule straight after each step, before Clockify redelivers the webhooks the add-on refused.
+   * Only a rule that must hold at once, whatever Clockify retries later, sets it.
+   */
+  readonly immediate?: boolean;
   check(world: InvariantWorld): unknown;
 }
 
@@ -170,7 +195,11 @@ export interface InvariantUpgrade {
 
 export interface CheckInvariantsOptions {
   readonly addon: CompiledAddon;
-  /** Rules checked after installation and after every step. */
+  /**
+   * Rules checked after installation and after every step, once Clockify has made every webhook redelivery the twin
+   * has scheduled (by default one more attempt 34 s after a refused one). A rule with `immediate` is also checked
+   * before those redeliveries.
+   */
   readonly invariants: readonly AddonInvariant[];
   /** Rules checked only after `settle`, when no work is pending. */
   readonly settled?: readonly AddonInvariant[];
@@ -347,7 +376,10 @@ function unrecorded(clock: InvariantEmulator): string[] {
 
 /**
  * Run seeded property tests against the Clockify twin: install, random steps with injected faults, settle, remove.
- * Each run checks every invariant after each step, and the built-in removal rules at the end.
+ * Each run checks every invariant after each step once the world has settled, and the built-in removal rules at the end.
+ * Settling lets virtual time pass until the twin has made every webhook redelivery it scheduled, up to its last
+ * attempt, as Clockify retries a delivery the add-on answered with 429, 5xx or an error. A rule with `immediate` is also
+ * checked before that.
  * With `upgrade`, run 0 first installs the earlier release, stores its data and upgrades before the steps.
  */
 export async function checkInvariants(options: CheckInvariantsOptions): Promise<InvariantReport> {
@@ -520,6 +552,60 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
         if (typeof outcome === "string" && outcome) fail(rule.name, phase, outcome);
       }
     };
+    // Delivery attempts already named in the trace, so each redelivery and each abandoned delivery is listed once.
+    const traced = new Map<string, number>();
+    const describeDeliveries = () => {
+      for (const event of clock.events ?? []) {
+        const attempts = event.attempts.length;
+        if (attempts < 2 && event.status !== "FAILED") continue;
+        if (traced.get(event.id) === attempts) continue;
+        traced.set(event.id, attempts);
+        if (event.status === "FAILED")
+          trace.push(`Clockify gave up on ${event.eventType} after ${attempts} attempts`);
+        else
+          trace.push(
+            `Clockify redelivered ${event.eventType} (attempt ${attempts}, ${event.status.toLowerCase()})`,
+          );
+      }
+    };
+    /** Let virtual time pass, for every clock, until Clockify has no delivery attempt left to make. */
+    const redeliver = async () => {
+      for (let round = 0; round < MAX_REDELIVERY_ROUNDS; round++) {
+        let due: number | undefined;
+        for (const event of clock.events ?? [])
+          if (
+            event.dueAt !== undefined &&
+            (event.status === "PENDING" || event.status === "RETRYING") &&
+            (due === undefined || event.dueAt < due)
+          )
+            due = event.dueAt;
+        if (due === undefined) return describeDeliveries();
+        const elapsed = Math.max(0, due - (clock.now?.() ?? due));
+        // A rate limit lasts its quota window or its Retry-After, not the half minute before Clockify redelivers.
+        const lifted =
+          clock.clearFaults?.(
+            (fault) =>
+              (fault.kind === "clockify-429" || fault.kind === "proxy-429") &&
+              elapsed >= Math.max(STEP_MS, Number(fault.retryAfter ?? 0) * 1000),
+          ) ?? 0;
+        if (lifted)
+          trace.push(
+            `rate limit over before the redelivery: ${lifted} queued 429 fault(s) dropped`,
+          );
+        await world.advance(elapsed);
+        describeDeliveries();
+      }
+      throw new Error(
+        `Clockify's deliveries did not settle in ${MAX_REDELIVERY_ROUNDS} redelivery rounds.`,
+      );
+    };
+    const immediate = options.invariants.filter((rule) => rule.immediate);
+    /** Check the rules that opted in now, then let Clockify redeliver and check every rule. */
+    const settled = async (rules: readonly AddonInvariant[], phase: InvariantPhase) => {
+      await verify(immediate, phase);
+      await redeliver();
+      await verify(rules, phase);
+    };
     const builtIn = async (
       name: string,
       phase: InvariantPhase,
@@ -549,14 +635,13 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
             ? undefined
             : "The upgraded add-on lost the installation.",
         );
-        await verify(options.upgrade.invariants ?? [], "upgrade");
-        await verify(options.invariants, "upgrade");
+        await settled([...(options.upgrade.invariants ?? []), ...options.invariants], "upgrade");
       } else {
         app = await start(options.addon);
         trace.push("install");
         await expect(clock.sendLifecycle("INSTALLED"), "INSTALLED");
         if (options.setup) await options.setup(world);
-        await verify(options.invariants, "install");
+        await settled(options.invariants, "install");
       }
       for (step = 0; step < length; step++) {
         await clock.advance(STEP_MS);
@@ -573,7 +658,7 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
         const chosen = options.steps[index < 0 ? options.steps.length - 1 : index]!;
         trace.push(`step ${step}: ${chosen.name}`);
         await chosen.run(world);
-        await verify(options.invariants, "step");
+        await settled(options.invariants, "step");
       }
       step = undefined;
       if (options.settle) {
@@ -581,7 +666,7 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
         trace.push("settle");
         await options.settle(world);
       }
-      await verify([...options.invariants, ...(options.settled ?? [])], "settled");
+      await settled([...options.invariants, ...(options.settled ?? [])], "settled");
       trace.push("uninstall");
       await expect(clock.sendLifecycle("DELETED"), "DELETED");
       if (options.cleanup !== false) {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { defineAddon, job, json } from "../src/define";
+import { defineAddon, job, json, webhook } from "../src/define";
 import { sql } from "../src/stores/sql";
 import {
   checkInvariants,
@@ -303,6 +303,126 @@ describe("checkInvariants and the Clockify twin", { timeout: 60_000 }, () => {
     expect(report.ok).toBe(false);
     expect(report.failures[0]?.trace).toContain(
       `twin has no recording for timeEntries.update (PUT /workspaces/000000000000000000000001/time-entries/${ENTRY})`,
+    );
+  });
+
+  /**
+   * An add-on that records each new entry after reading it from Clockify. With `swallow`, a refused read is dropped
+   * with a 2xx answer, so Clockify never redelivers it.
+   */
+  const recorder = (swallow: boolean) =>
+    defineAddon({
+      key: "entry-recorder",
+      name: "Entry recorder",
+      baseUrl: "https://recorder.example",
+      store: "sqlite",
+      webhooks: {
+        entries: webhook({
+          events: "NEW_TIME_ENTRY",
+          uses: ["timeEntries.get"],
+          async handler(ctx) {
+            let entry;
+            try {
+              entry = await ctx.clockify.timeEntries.get({
+                timeEntryId: (ctx.payload as { id: string }).id,
+              });
+            } catch (error) {
+              if (swallow) return;
+              throw error;
+            }
+            await ctx.storage.put("entries", entry.id!, true);
+          },
+        }),
+      },
+    });
+  const created = new WeakMap<object, string[]>();
+  const recorded = (immediate: boolean) =>
+    defineInvariants({
+      invariants: [
+        {
+          name: "the add-on records every new entry",
+          immediate,
+          async check(world) {
+            const rows = await world.db.run(
+              sql(
+                "SELECT item_key FROM clockify_addon_data WHERE workspace_id = ? AND collection = 'entries'",
+                [world.workspaceId],
+              ),
+            );
+            const keys = new Set(rows.map((row) => String(row.item_key)));
+            const missing = (created.get(world.clock) ?? []).filter((id) => !keys.has(id));
+            return missing.length ? `Entries ${missing.join(", ")} are not recorded.` : undefined;
+          },
+        },
+      ],
+      steps: [
+        {
+          name: "a user saves an entry",
+          async run(world) {
+            const response = await world.userFetch()(
+              `${world.clock.url}/workspaces/${world.workspaceId}/time-entries`,
+              {
+                method: "POST",
+                headers: { "x-api-key": "local", "content-type": "application/json" },
+                body: JSON.stringify({
+                  start: "2026-01-05T08:00:00Z",
+                  end: "2026-01-05T09:00:00Z",
+                  description: "Support",
+                }),
+              },
+            );
+            if (!response.ok) throw new Error(`POST /time-entries returned ${response.status}.`);
+            const { id } = (await response.json()) as { id: string };
+            created.set(world.clock, [...(created.get(world.clock) ?? []), id]);
+          },
+        },
+      ],
+      faults: [{ kind: "clockify-429", operation: "timeEntries.get" }],
+      faultRate: 1,
+      runs: 2,
+      length: 3,
+    });
+
+  it("checks rules after Clockify redelivers a refused webhook, and catches a handler that drops it", async () => {
+    const report = await checkInvariants({ addon: recorder(false), ...recorded(false) });
+    expect(report.ok, formatInvariantReport(report)).toBe(true);
+
+    const dropped = await checkInvariants({ addon: recorder(true), ...recorded(false) });
+    expect(dropped.ok).toBe(false);
+    expect(dropped.failures[0]).toMatchObject({
+      invariant: "the add-on records every new entry",
+      phase: "step",
+    });
+
+    // A rule that opts in to `immediate` sees the state before the redelivery.
+    const early = await checkInvariants({ addon: recorder(false), ...recorded(true) });
+    expect(early.ok).toBe(false);
+    expect(early.failures[0]?.trace).not.toContain(
+      "Clockify redelivered NEW_TIME_ENTRY (attempt 2, succeeded)",
+    );
+  });
+
+  it("ends a queued rate limit before the redelivery, but reports a delivery Clockify gave up on", async () => {
+    const limited = await checkInvariants({
+      addon: recorder(false),
+      ...recorded(false),
+      faults: [{ kind: "clockify-429", operation: "timeEntries.get", remaining: 2 }],
+      runs: 1,
+      length: 1,
+    });
+    expect(limited.ok, formatInvariantReport(limited)).toBe(true);
+
+    const report = await checkInvariants({
+      addon: recorder(false),
+      ...recorded(false),
+      // A sustained outage outlasts the redelivery, unlike a rate limit.
+      faults: [{ kind: "server-error", operation: "timeEntries.get", remaining: 2 }],
+      runs: 1,
+      length: 1,
+    });
+    expect(report.ok).toBe(false);
+    expect(report.failures[0]?.trace).toContain(
+      "Clockify gave up on NEW_TIME_ENTRY after 2 attempts",
     );
   });
 });

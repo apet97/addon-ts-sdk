@@ -40,6 +40,22 @@ Next release: 2.0.0, because `AddonErrorSource` gains values (see Breaking).
 
 ### Changed
 
+- `checkInvariants` checks invariants once the world has settled. After installation, each step,
+  an upgrade and `settle`, it lets virtual time pass (the add-on's clock, the schedule and the
+  twin's) until the twin has made every webhook redelivery it scheduled, up to its last attempt,
+  and only then evaluates the rules. Clockify sends a refused delivery again (34 to 58 s later in
+  the three recorded cases; the twin's synthetic default is one more attempt after 34 s, set with
+  `emulator: { webhookRetryMs }`), so a handler that throws on a 429 and relies on that
+  redelivery no longer fails a run that real Clockify would converge. A handler that answers 2xx
+  and drops the work is still caught, and a delivery the twin gave up on is named in the trace
+  (`Clockify gave up on <event> after <n> attempts`). Before a redelivery, queued `clockify-429` and
+  `proxy-429` faults whose `retryAfter` (default 0) has passed are dropped, as the add-on's quota
+  window is one second: a leftover 429 no longer refuses an attempt made half a minute later. A
+  sustained fault such as `server-error` still applies. Needs the paired testkit's
+  `clearFaults`. A rule that must hold before the
+  redeliveries sets `immediate: true` on `AddonInvariant`; it is also checked straight after each
+  step. Before, every rule ran straight after the step. Needs the paired testkit's `dueAt` on
+  `events`.
 - `checkInvariants` aims each twin fault at the add-on's own requests (those that send
   `X-Addon-Token`) unless the fault sets `caller`, and so does `world.clock.inject` inside a run.
   Before, an injected fault such as `clockify-429` took the next matching request from any caller,
