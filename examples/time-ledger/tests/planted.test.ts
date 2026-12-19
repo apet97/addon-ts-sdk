@@ -75,3 +75,41 @@ test("a removal that only marks the workspace inactive breaks the cleanup invari
   assert.equal(report.ok, false);
   assert.equal(report.failures[0]?.invariant, INVARIANT_UNINSTALL_DATA);
 });
+
+test("a ledger that records the wrong person breaks the match with Clockify", async () => {
+  const report = await planted(
+    "lib/ledger.ts",
+    "        entry.userId,\n        entry.seconds,",
+    "        workspaceId,\n        entry.seconds,",
+  );
+  assert.equal(report.ok, false);
+  assert.equal(
+    report.failures[0]?.invariant,
+    "after a reconcile the ledger matches Clockify",
+  );
+});
+
+for (const [why, original, replacement] of [
+  [
+    "counts one entry too many",
+    "${String(entries)} finished",
+    "${String(entries + 1)} finished",
+  ],
+  [
+    "rounds the hours down",
+    "(seconds / 3600).toFixed(2)",
+    "Math.floor(seconds / 3600).toFixed(2)",
+  ],
+] as const)
+  test(`a page that ${why} breaks the page invariant`, async () => {
+    const report = await planted(
+      "handlers/components.ledger.ts",
+      original,
+      replacement,
+    );
+    assert.equal(report.ok, false);
+    assert.equal(
+      report.failures[0]?.invariant,
+      "the page shows Clockify's finished entries and hours",
+    );
+  });

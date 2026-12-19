@@ -22,9 +22,10 @@ const handler: ComponentHandler<"components.flagged"> = async (ctx) => {
         label: "Flagged entries",
         items: entries,
         empty: "No flagged entries this week.",
-        key: (entry) =>
-          `${entry.userId} · ${entry.start.slice(0, 16).replace("T", " ")}`,
-        value: (entry) => length(entry.seconds),
+        key: (entry) => entry.entryId,
+        order: (a, b) => b.seconds - a.seconds,
+        value: (entry) =>
+          `${entry.userId} · ${entry.start.slice(0, 16).replace("T", " ")} UTC · ${length(entry.seconds)}`,
       }),
     ],
   })(ctx);

@@ -8,6 +8,7 @@ import type {
   ReadbackOutcome,
   WriteOutcome as RowOutcome,
 } from "@apet97/clockify-addon-sdk/jobs";
+import { policy } from "@apet97/clockify115-sdk/behavior";
 import { createClockifyLag } from "@apet97/clockify115-sdk/lag";
 import {
   resolveUncertainWrite,
@@ -48,7 +49,7 @@ export const MAX_SENDS = 3;
 const MAX_DESCRIPTION = 3_000;
 const MAX_ISSUES_KEPT = 200;
 /** Wait this long after the import before reading entries back, so Clockify lists the last ones. */
-export const FINAL_CHECK_SETTLE_MS = 30_000;
+export const FINAL_CHECK_SETTLE_MS = policy.lag.final;
 
 /** The row reason of a request that never left the add-on. */
 const NOT_SENT = "not-sent";

@@ -84,3 +84,25 @@ test("planted bug: a CSV adapter that ends every entry 15 minutes early breaks t
   );
   await broke(addon, INVARIANTS.source);
 });
+
+test("planted bug: a final check that counts a minute more per row on both sides breaks the totals invariant", async (t) => {
+  const addon = await planted(
+    "totals-minute",
+    "lib/source.ts",
+    "  return Math.round((Date.parse(entry.end) - Date.parse(entry.start)) / 1_000);",
+    "  return Math.round((Date.parse(entry.end) - Date.parse(entry.start)) / 1_000) + 60;",
+  );
+  t.after(() => rmSync(`${ROOT}.planted`, { recursive: true, force: true }));
+  await broke(addon, INVARIANTS.totals);
+});
+
+test("planted bug: a project the import creates as private breaks the source invariant", async (t) => {
+  t.after(() => rmSync(`${ROOT}.planted`, { recursive: true, force: true }));
+  const addon = await planted(
+    "private-project",
+    "lib/clockify.ts",
+    "clockify.projects.create({ name, isPublic: true })",
+    "clockify.projects.create({ name, isPublic: false })",
+  );
+  await broke(addon, INVARIANTS.source);
+});

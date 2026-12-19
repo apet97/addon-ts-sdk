@@ -37,12 +37,25 @@ deliveries injected, an upgrade from migration 1 with stored data, and removal.
 - The total equals the sum of the ledger.
 - A source entry is counted once.
 - Minutes round each entry up.
-- After a reconcile, the ledger matches Clockify.
+- After a reconcile, the ledger matches Clockify: each entry's person and seconds.
+- The page shows Clockify's finished entries and hours.
 - An upgrade keeps every stored entry.
 - Removal deletes the installation and the add-on's rows (built in).
 
-[`tests/planted.test.ts`](tests/planted.test.ts) plants three bugs in a copy of `src` and shows that each breaks a
+[`tests/planted.test.ts`](tests/planted.test.ts) plants six bugs in a copy of `src` and shows that each breaks a
 named invariant.
+
+## Output coverage
+
+| Output       | Field                 | Compared with                                       | Where                         | Planted                     |
+| ------------ | --------------------- | --------------------------------------------------- | ----------------------------- | --------------------------- |
+| Sidebar page | entry count           | the twin's finished entries at or above the minimum | page invariant (settled)      | one entry too many          |
+|              | hours                 | the twin's entries' seconds, summed in the test     | page invariant (settled)      | hours rounded down          |
+| Ledger rows  | `entry_id`, `seconds` | the twin's finished entries                         | match-with-Clockify invariant | reconcile never removes     |
+|              | `user_id`             | the twin entry's user                               | match-with-Clockify invariant | wrong person                |
+|              | `minutes`             | `ceil(seconds / 60)`                                | minutes invariant             | —                           |
+| Totals row   | `seconds`, `entries`  | the sum and count of the rows                       | total invariant               | removal keeps the total     |
+| Uninstall    | every row             | none left                                           | built-in cleanup invariant    | removal only marks inactive |
 
 ## Commands
 

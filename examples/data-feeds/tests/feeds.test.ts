@@ -1,5 +1,9 @@
 import assert from "node:assert/strict";
+import { cp, readFile, rm, writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import { test } from "node:test";
+import { pathToFileURL } from "node:url";
+import type { CompiledAddon } from "@apet97/clockify-addon-sdk/define";
 import { addon } from "../src/generated/addon.js";
 import {
   FeedInputError,
@@ -10,7 +14,7 @@ import {
 } from "../src/lib/feeds.js";
 import type { DataTable } from "../src/lib/measure.js";
 import { serialize } from "../src/lib/serialize.js";
-import { entries, lab, random } from "./lab.js";
+import { CREATE_DEFAULTS, entries, lab, random } from "./lab.js";
 
 const input = {
   name: "Hours",
@@ -131,3 +135,133 @@ test("a member cannot define a feed, and a feed refuses an unknown format", asyn
     await l.close();
   }
 });
+
+/** Define, rotate and revoke a feed and compare each answer and the page's row with what the admin entered. */
+async function checkPageAndActions(target: CompiledAddon) {
+  const l = await lab(target, {
+    entries: entries(random(3), "2026-11-01", 3),
+  });
+  try {
+    const created = await l.action("/actions/create", {
+      ...CREATE_DEFAULTS,
+      name: "Billing feed",
+      metrics: "duration, earned",
+      by: "project,user",
+      from: "2026-11-01",
+      through: "2026-11-03",
+      timeZone: "Europe/Belgrade",
+    });
+    const feed = String(created.feed);
+    const url = String(created.url);
+    assert.deepEqual(created, {
+      message: `Created feed ${feed}. Its URL, shown only now: ${url}`,
+      feed,
+      url,
+    });
+    // The URL serves this feed.
+    const served = (await (await l.pull(url, "json")).json()) as {
+      feed: unknown;
+    };
+    assert.deepEqual(served.feed, { id: feed, name: "Billing feed" });
+    const html = await (
+      await l.clock.sendComponent("/components/feeds")
+    ).text();
+    const cells = [
+      ...(/<tbody><tr>[^]*?<\/tr>/.exec(html)?.[0] ?? "").matchAll(
+        /<t[hd][^>]*>([^<]*)<\/t[hd]>/g,
+      ),
+    ].map(([, text]) => text);
+    assert.deepEqual(cells, [
+      feed,
+      "Billing feed",
+      "duration, earned",
+      "project, user",
+      "2026-11-01 to 2026-11-03",
+      "Europe/Belgrade",
+      l.clock.userId,
+    ]);
+    const rotated = await l.action("/actions/rotate", { feed });
+    const next = String(rotated.url);
+    assert.deepEqual(rotated, {
+      message: `The previous URL no longer works. The new URL, shown only now: ${next}`,
+      rotated: true,
+      url: next,
+    });
+    assert.equal((await l.pull(url, "json")).status, 401);
+    assert.equal((await l.pull(next, "json")).status, 200);
+    assert.deepEqual(await l.action("/actions/revoke", { feed }), {
+      message: "Revoked the feed. Its URL no longer works.",
+      revoked: true,
+    });
+    assert.equal((await l.pull(next, "json")).status, 401);
+    assert.deepEqual(await l.action("/actions/revoke", { feed }), {
+      message: "No feed has this ID.",
+      revoked: false,
+    });
+  } finally {
+    await l.close();
+  }
+}
+
+test("the page lists a feed as defined, and create, rotate and revoke answer with working URLs", () =>
+  checkPageAndActions(addon));
+
+const root = join(import.meta.dirname, "..");
+/** The page and action check fails on a copy of src with one planted change. */
+async function pageBreaks(file: string, original: string, replacement: string) {
+  const copy = join(root, `.planted-${crypto.randomUUID()}`);
+  try {
+    await cp(join(root, "src"), join(copy, "src"), { recursive: true });
+    const path = join(copy, "src", file);
+    const source = await readFile(path, "utf8");
+    assert.equal(source.split(original).length, 2, `${file}: ${original}`);
+    await writeFile(path, source.replace(original, replacement));
+    const { addon: planted } = (await import(
+      pathToFileURL(join(copy, "src/generated/addon.ts")).href
+    )) as { addon: CompiledAddon };
+    await assert.rejects(checkPageAndActions(planted), assert.AssertionError);
+  } finally {
+    await rm(copy, { recursive: true, force: true });
+  }
+}
+
+for (const [why, file, original, replacement] of [
+  [
+    "shows the period's start twice",
+    "handlers/components.feeds.ts",
+    "`${range.from} to ${range.through}`",
+    "`${range.from} to ${range.from}`",
+  ],
+  [
+    "names the viewer as the definer",
+    "handlers/components.feeds.ts",
+    "value: (feed) => feed.owner",
+    "value: () => ctx.userId.slice(1)",
+  ],
+  [
+    "drops the grouping's inner level",
+    "handlers/components.feeds.ts",
+    'feed.by.join(", ")',
+    'feed.by.slice(0, 1).join(", ")',
+  ],
+  [
+    "answers a create with another URL",
+    "handlers/actions.create.ts",
+    "    url,\n  };",
+    '    url: url + "x",\n  };',
+  ],
+  [
+    "reports a rotation as not done",
+    "handlers/actions.rotate.ts",
+    "    rotated: true,",
+    "    rotated: false,",
+  ],
+  [
+    "reports a revoke that did nothing as done",
+    "handlers/actions.revoke.ts",
+    "revoked: revoked || removed,",
+    "revoked: true,",
+  ],
+] as const)
+  test(`a page or action that ${why} fails the page check`, () =>
+    pageBreaks(file, original, replacement));

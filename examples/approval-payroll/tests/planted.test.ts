@@ -10,18 +10,19 @@ import {
   type InvariantReport,
 } from "@apet97/clockify-addon-sdk/testing";
 import { payrollInvariants } from "./invariants.js";
-import { payrollSink } from "./lab.js";
+import { lab, payrollSink } from "./lab.js";
+import { checkPage } from "./page.js";
 
 const root = join(import.meta.dirname, "..");
 
-/** Copy src beside the project so packages still resolve, plant one source change, and check the copy. */
-async function planted(
+/** Copy src beside the project so packages still resolve, plant one source change, and run `use` on the copy. */
+async function plant<T>(
   file: string,
   original: string,
   replacement: string,
-): Promise<InvariantReport> {
+  use: (addon: CompiledAddon) => Promise<T>,
+): Promise<T> {
   const copy = join(root, `.planted-${crypto.randomUUID()}`);
-  const sink = await payrollSink();
   try {
     await cp(join(root, "src"), join(copy, "src"), { recursive: true });
     const path = join(copy, "src", file);
@@ -37,22 +38,44 @@ async function planted(
     )) as {
       addon: CompiledAddon;
     };
-    return await checkInvariants({
-      ...payrollInvariants(sink),
-      addon,
-      runs: 12,
-    });
+    return await use(addon);
   } finally {
-    await sink.close();
     await rm(copy, { recursive: true, force: true });
   }
 }
 
-function broke(report: InvariantReport, invariant: string) {
+/** Check the invariants against a copy of src with one planted change. */
+function planted(
+  file: string,
+  original: string,
+  replacement: string,
+): Promise<InvariantReport> {
+  return plant(file, original, replacement, async (addon) => {
+    const sink = await payrollSink();
+    try {
+      return await checkInvariants({
+        ...payrollInvariants(sink),
+        addon,
+        runs: 12,
+      });
+    } finally {
+      await sink.close();
+    }
+  });
+}
+
+/** The page check fails on a copy of src with one planted change. */
+async function pageBreaks(file: string, original: string, replacement: string) {
+  await plant(file, original, replacement, async (addon) => {
+    await using world = await lab({ addon });
+    await assert.rejects(checkPage(world), assert.AssertionError);
+  });
+}
+
+function broke(report: InvariantReport, ...invariants: string[]) {
   assert.equal(report.ok, false, "The planted bug went unnoticed.");
-  assert.equal(
-    report.failures[0]?.invariant,
-    invariant,
+  assert.ok(
+    invariants.includes(report.failures[0]?.invariant ?? ""),
     formatInvariantReport(report),
   );
 }
@@ -100,3 +123,82 @@ test("a batch that drops the first approved line breaks the export invariant", a
     "an export carries exactly the lines a manager approved and payroll confirmed",
   );
 });
+
+const EXPORT =
+  "an export carries exactly the lines a manager approved and payroll confirmed";
+
+test("a batch that names the payroll officer as approver and the manager as confirmer breaks the export invariant", async () => {
+  broke(
+    await planted(
+      "lib/destination.ts",
+      "    approvedBy: period.approval?.by,\n    confirmedBy: period.confirmation?.by,",
+      "    approvedBy: period.confirmation?.by,\n    confirmedBy: period.approval?.by,",
+    ),
+    EXPORT,
+  );
+});
+
+test("a batch whose week runs Monday to Monday breaks the export invariant", async () => {
+  broke(
+    await planted(
+      "lib/destination.ts",
+      "      end: new Date(to - 1).toISOString().slice(0, 10),",
+      "      end: new Date(to).toISOString().slice(0, 10),",
+    ),
+    EXPORT,
+  );
+});
+
+test("a pay week that drops Sunday breaks an invariant whose week the add-on does not compute", async () => {
+  broke(
+    await planted(
+      "lib/periods.ts",
+      "export const PERIOD_MS = 7 * DAY_MS;",
+      "export const PERIOD_MS = 6 * DAY_MS;",
+    ),
+    EXPORT,
+    "an approved value never changes silently",
+  );
+});
+
+test("a page whose hours leave out a person fails the page check", () =>
+  pageBreaks(
+    "handlers/components.payroll.ts",
+    "hours(period.lines.reduce(",
+    "hours(period.lines.slice(1).reduce(",
+  ));
+
+test("a page that names the wrong approver fails the page check", () =>
+  pageBreaks(
+    "handlers/components.payroll.ts",
+    "Approved by ${period.approval?.by",
+    "Approved by ${period.confirmation?.by",
+  ));
+
+test("a confirm form that carries another digest fails the page check", () =>
+  pageBreaks(
+    "handlers/components.payroll.ts",
+    "      value: period.digest,",
+    '      value: period.lines[0]?.digest ?? "",',
+  ));
+
+test("a prepare form that suggests the week still running fails the page check", () =>
+  pageBreaks(
+    "handlers/components.payroll.ts",
+    "periodOf(Date.now() - PERIOD_MS)",
+    "periodOf(Date.now())",
+  ));
+
+test("a history listed oldest first fails the page check", () =>
+  pageBreaks(
+    "handlers/components.payroll.ts",
+    "order: (a, b) => b.at - a.at,",
+    "order: (a, b) => a.at - b.at,",
+  ));
+
+test("an approval answer that reports another stage fails the page check", () =>
+  pageBreaks(
+    "lib/workflow.ts",
+    'return { ok: true, stage: result.stage, message: "Approved." };',
+    'return { ok: true, stage: "open", message: "Approved." };',
+  ));

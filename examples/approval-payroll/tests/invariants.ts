@@ -7,10 +7,11 @@ import {
 } from "@apet97/clockify-addon-sdk/testing";
 import { tokenCodec } from "../src/generated/codec.js";
 import { batchId, LOCAL_ORIGIN_VARIABLE } from "../src/lib/destination.js";
-import { bounds, type Period, type Transition } from "../src/lib/periods.js";
+import type { Period, Transition } from "../src/lib/periods.js";
 import {
   MANAGER,
   MANAGER2,
+  NAMES,
   OUTSIDER,
   PAYROLL,
   WEEKS,
@@ -66,9 +67,20 @@ function pick<T>(world: InvariantWorld, items: readonly T[]): T {
   return item;
 }
 
+const DAY = 24 * HOUR;
+/** A pay week, computed here rather than by the add-on: Monday 00:00 UTC to the next Monday, the last day Sunday. */
+function week(start: string) {
+  const from = Date.parse(`${start}T00:00:00Z`);
+  return {
+    from,
+    to: from + 7 * DAY,
+    end: new Date(from + 6 * DAY).toISOString().slice(0, 10),
+  };
+}
+
 /** Seconds per person in a week, computed from the twin's entries: the oracle, independent of the add-on. */
 function twinSeconds(lab: Lab, start: string): Map<string, number> {
-  const { from, to } = bounds(start);
+  const { from, to } = week(start);
   const seconds = new Map<string, number>();
   for (const entry of lab.entries()) {
     const began = Date.parse(entry.timeInterval.start);
@@ -110,6 +122,33 @@ const approvedValueNeverChangesSilently: AddonInvariant = {
   },
 };
 
+/** The approval and the confirmation that cover a digest, in that order, from the week's history. */
+function decisionsFor(period: Period, digest: string) {
+  for (const [index, item] of period.history.entries()) {
+    if (item.event !== "confirmed" || item.digest !== digest) continue;
+    const approval = period.history
+      .slice(0, index)
+      .reverse()
+      .find(
+        (before) => before.event === "approved" && before.digest === digest,
+      );
+    if (approval) return { approvedBy: approval.by, confirmedBy: item.by };
+  }
+}
+
+const BATCH_FIELDS = [
+  "approvedBy",
+  "batchId",
+  "confirmedBy",
+  "digest",
+  "lines",
+  "period",
+  "workspaceId",
+];
+const LINE_FIELDS = ["name", "seconds", "userId"];
+const keys = (value: unknown) =>
+  value && typeof value === "object" ? Object.keys(value).sort().join() : "";
+
 const exportedIsWhatWasApproved: AddonInvariant = {
   name: "an export carries exactly the lines a manager approved and payroll confirmed",
   async check(world) {
@@ -118,37 +157,50 @@ const exportedIsWhatWasApproved: AddonInvariant = {
       (await lab.periods()).map((period) => [period.start, period]),
     );
     for (const sent of lab.sink.received) {
+      const { body } = sent;
+      const at = `The batch for ${sent.start}`;
+      if (keys(body) !== BATCH_FIELDS.join())
+        return `${at} has the fields ${keys(body)}, not ${BATCH_FIELDS.join()}.`;
       const period = periods.get(sent.start);
       if (!period)
         return `A batch for ${sent.start} was sent without a stored week.`;
-      const approved = period.history.some(
-        (item, index) =>
-          item.event === "confirmed" &&
-          item.digest === sent.digest &&
-          period.history
-            .slice(0, index)
-            .some(
-              (before) =>
-                before.event === "approved" && before.digest === sent.digest,
-            ),
-      );
-      if (!approved)
-        return `The batch for ${sent.start} carries lines that were not approved and confirmed.`;
+      const decisions = decisionsFor(period, sent.digest);
+      if (!decisions)
+        return `${at} carries lines that were not approved and confirmed.`;
+      // Who approved and who confirmed is what the payroll system records for the four-eyes rule.
+      for (const field of ["approvedBy", "confirmedBy"] as const)
+        if (body[field] !== decisions[field])
+          return `${at} names ${field} ${JSON.stringify(body[field])}, but the history says ${decisions[field]}.`;
+      if (body.workspaceId !== lab.identity.workspaceId)
+        return `${at} names workspace ${JSON.stringify(body.workspaceId)}.`;
+      if (body.batchId !== sent.key)
+        return `${at} has batchId ${JSON.stringify(body.batchId)}, but its Idempotency-Key is ${sent.key}.`;
+      const expectedPeriod = {
+        start: period.start,
+        end: week(period.start).end,
+      };
+      if (JSON.stringify(body.period) !== JSON.stringify(expectedPeriod))
+        return `${at} has period ${JSON.stringify(body.period)}, but the week is ${JSON.stringify(expectedPeriod)}.`;
       // Once a send is attempted the stored lines never change, so they are the approved lines the batch must carry.
       if (period.digest !== sent.digest)
-        return `The batch for ${sent.start} carries digest ${sent.digest}, but the week holds ${period.digest}.`;
+        return `${at} carries digest ${sent.digest}, but the week holds ${period.digest}.`;
       const expected = period.lines.map(({ userId, name, seconds }) => ({
         userId,
         name,
         seconds,
       }));
       if (sent.lines.length !== expected.length)
-        return `The batch for ${sent.start} carries ${sent.lines.length} lines, but ${expected.length} were approved.`;
+        return `${at} carries ${sent.lines.length} lines, but ${expected.length} were approved.`;
       for (const [index, line] of expected.entries()) {
         const got = sent.lines[index]!;
+        if (keys(got) !== LINE_FIELDS.join())
+          return `${at} line ${index} has the fields ${keys(got)}.`;
         for (const field of ["userId", "name", "seconds"] as const)
           if (got[field] !== line[field])
-            return `The batch for ${sent.start} line ${index} has ${field} ${JSON.stringify(got[field])}, but the approved line has ${JSON.stringify(line[field])}.`;
+            return `${at} line ${index} has ${field} ${JSON.stringify(got[field])}, but the approved line has ${JSON.stringify(line[field])}.`;
+        // The name is the person's Clockify name, not one the add-on made up.
+        if (got.name !== NAMES[line.userId])
+          return `${at} line ${index} names ${JSON.stringify(got.name)}, but Clockify calls ${line.userId} ${NAMES[line.userId]}.`;
       }
     }
   },

@@ -86,6 +86,12 @@ export function differences(
     ? (projects.get(entry.projectId) ?? entry.projectId)
     : null;
   if (project !== fact.project) found.push(`project ${project}`);
+  // The kit creates a missing project public, so every member it imports can log time on it.
+  const row = run.clock.state.projects.find(
+    (candidate) => String(candidate.id) === entry.projectId,
+  ) as { public?: unknown; isPublic?: unknown } | undefined;
+  if (row && (row.public ?? row.isPublic) !== true)
+    found.push(`project ${project} not public`);
   if (Boolean(entry.billable) !== fact.billable)
     found.push(`billable ${entry.billable}`);
   if (
@@ -286,6 +292,27 @@ export const migrationInvariants = defineInvariants({
         if (report.status !== "passed")
           return `The final check ${report.status}: ${JSON.stringify(report)}.`;
         assert.deepEqual(report.expected, report.actual);
+        // The totals from the source data the test wrote, not from the kit's plan: whole seconds per row, and the
+        // billable amount Clockify computes from the hourly rate.
+        const last = runOf(world).last!;
+        const facts = last.names.map((name) => runOf(world).facts.get(name)!);
+        const expected = { seconds: 0, billableCents: 0 };
+        for (const fact of facts) {
+          const seconds = Math.round((fact.end - fact.start) / 1000);
+          expected.seconds += seconds;
+          if (fact.billable && fact.hourlyCents)
+            expected.billableCents += Math.round(
+              (fact.hourlyCents * seconds) / 3600,
+            );
+        }
+        if (JSON.stringify(report.expected) !== JSON.stringify(expected))
+          return `The final check expected ${JSON.stringify(report.expected)}, but the source holds ${JSON.stringify(expected)}.`;
+        if (
+          report.compared !== facts.length ||
+          report.missing ||
+          report.refused
+        )
+          return `The final check compared ${report.compared} of ${facts.length} rows, ${report.missing} missing, ${report.refused} refused.`;
       },
     },
   ],

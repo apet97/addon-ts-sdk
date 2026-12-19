@@ -11,6 +11,7 @@ import {
   type InvariantWorld,
 } from "@apet97/clockify-addon-sdk/testing";
 import { roundMinorUnits } from "@apet97/clockify115-sdk/domain";
+import { SEMANTIC_CATALOG } from "@apet97/clockify115-sdk/semantic";
 import type { emulateAddon } from "@apet97/clockify115-testkit/addon";
 import { tokenCodec } from "../src/generated/codec.js";
 import {
@@ -294,8 +295,87 @@ async function sameRows(
   }
 }
 
-async function same(l: FeedTwin, url: string, query: DataQuery) {
-  const json = await lines(await l.pull(url, "json"));
+/** The columns of a grouping, in order, as the README promises them. */
+const COLUMNS = (by: readonly string[]) => [
+  "level",
+  ...by.flatMap((name) => [name, `${name}_name`]),
+  "metric",
+  "unit",
+  "currency",
+  "value",
+  "status",
+  "reasons",
+];
+
+/**
+ * Everything around the lines: the feed's ID and name, the layout version, the query, each metric's catalog entry
+ * from the SDK and the columns, in the JSON and as the CSV header; and in every line, exactly those fields, the
+ * catalog's unit and reasons only on a value that is not known.
+ */
+function envelope(
+  body: Record<string, unknown>,
+  csvHeader: string,
+  query: DataQuery,
+  feed: string | undefined,
+) {
+  const columns = COLUMNS(query.by);
+  assert.deepEqual(
+    Object.keys(body).sort(),
+    ["columns", "feed", "layout", "lines", "metrics", "query"],
+    "the feed's JSON fields",
+  );
+  assert.deepEqual(body.feed, { id: feed, name: CREATE_DEFAULTS.name }, "feed");
+  assert.equal(body.layout, 2, "layout");
+  assert.deepEqual(body.columns, columns, "columns");
+  assert.equal(csvHeader, columns.join(","), "the CSV header");
+  const served = body.query as DataQuery;
+  assert.deepEqual(
+    {
+      metrics: served.metrics,
+      by: served.by,
+      period: served.period,
+      projects: served.where?.projects ?? [],
+    },
+    {
+      metrics: query.metrics,
+      by: query.by,
+      period: query.period,
+      projects: query.where?.projects ?? [],
+    },
+    "the query the feed answers",
+  );
+  assert.deepEqual(
+    body.metrics,
+    Object.fromEntries(
+      query.metrics.map((name) => [name, SEMANTIC_CATALOG.metrics[name]]),
+    ),
+    "the metrics' catalog entries",
+  );
+  for (const line of body.lines as Line[]) {
+    assert.deepEqual(
+      Object.keys(line).sort(),
+      [...columns].sort(),
+      "a line's fields",
+    );
+    assert.equal(
+      line.unit,
+      SEMANTIC_CATALOG.metrics[line.metric].unit,
+      `${line.metric} unit`,
+    );
+    assert.equal(
+      line.reasons === "",
+      line.status !== "unknown",
+      `reasons of ${JSON.stringify(line)}`,
+    );
+  }
+}
+
+async function same(l: FeedTwin, url: string, query: DataQuery, feed?: string) {
+  const raw = (await (await l.pull(url, "json")).json()) as Record<
+    string,
+    unknown
+  >;
+  const json = raw.lines as Line[];
   wellFormed(json);
   const expected = await expectedTotals(l, query);
   const served = new Map<string, number | null>();
@@ -310,7 +390,9 @@ async function same(l: FeedTwin, url: string, query: DataQuery) {
     "feed totals differ from the direct report",
   );
   await sameRows(l, json, query);
-  const csv = csvLines(await (await l.pull(url, "csv")).text());
+  const csvText = await (await l.pull(url, "csv")).text();
+  envelope(raw, csvText.split("\r\n")[0]!, query, feed);
+  const csv = csvLines(csvText);
   assert.equal(csv.length, json.length);
   // Every column of every CSV line is the JSON line's field, as CSV writes it.
   const asCsv = (value: unknown) =>
@@ -457,6 +539,12 @@ async function unknowns(l: FeedTwin, url: string, query: DataQuery, r: Random) {
       const billable = line.metric === "billableDuration";
       if (!money && !(billable && fault === "hidden")) continue;
       assert.equal(line.status, "unknown", `${fault}: ${JSON.stringify(line)}`);
+      // The reason names what made it unknown: hidden from the caller, or reported without a currency.
+      assert.match(
+        String(line.reasons),
+        fault === "hidden" ? /\bhidden\b/ : /\bmissing-currency\b/,
+        `${fault} reason: ${JSON.stringify(line)}`,
+      );
       assert.ok(
         line.value === null || line.value === "",
         `${fault}: ${JSON.stringify(line)}`,
@@ -572,7 +660,7 @@ export const feedInvariants = defineInvariants({
   invariants: [
     {
       name: INVARIANTS.same,
-      check: whenServing((run) => same(run.twin, run.url, run.query)),
+      check: whenServing((run) => same(run.twin, run.url, run.query, run.feed)),
     },
     {
       name: INVARIANTS.currencies,

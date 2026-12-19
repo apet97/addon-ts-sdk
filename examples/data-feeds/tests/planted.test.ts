@@ -38,11 +38,10 @@ async function planted(
   }
 }
 
-function broke(report: InvariantReport, invariant: string) {
+function broke(report: InvariantReport, ...invariants: string[]) {
   assert.equal(report.ok, false, "The planted bug went unnoticed.");
-  assert.equal(
-    report.failures[0]?.invariant,
-    invariant,
+  assert.ok(
+    invariants.includes(report.failures[0]?.invariant ?? ""),
     formatInvariantReport(report),
   );
 }
@@ -100,3 +99,59 @@ test("rows that serve only their first currency break the currency invariant", a
   );
   broke(report, INVARIANTS.currencies);
 });
+
+for (const [why, file, original, replacement, ...invariants] of [
+  [
+    "an old layout version",
+    "lib/serialize.ts",
+    "layout: LAYOUT_VERSION,",
+    "layout: 1,",
+    INVARIANTS.same,
+  ],
+  [
+    "value before currency in the columns",
+    "lib/serialize.ts",
+    '    "currency",\n    "value",',
+    '    "value",\n    "currency",',
+    INVARIANTS.same,
+  ],
+  [
+    "the feed's ID as its name",
+    "handlers/links.feed.ts",
+    "    name: feed.name,",
+    "    name: feed.id,",
+    INVARIANTS.same,
+  ],
+  [
+    "duration in hours",
+    "lib/serialize.ts",
+    "    unit: cell.unit,",
+    '    unit: cell.metric === "duration" ? "hours" : cell.unit,',
+    INVARIANTS.same,
+  ],
+  [
+    "unknown values without their reasons",
+    "lib/serialize.ts",
+    '    reasons: cell.reasons.join(" "),',
+    '    reasons: "",',
+    INVARIANTS.same,
+    INVARIANTS.unknown,
+  ],
+  [
+    "a query without its grouping",
+    "lib/serialize.ts",
+    "      query: table.query,",
+    "      query: { ...table.query, by: [] },",
+    INVARIANTS.same,
+  ],
+  [
+    "a metric described by its name only",
+    "lib/serialize.ts",
+    "map((name) => [name, METRICS[name]])",
+    "map((name) => [name, { ...METRICS[name], label: name }])",
+    INVARIANTS.same,
+  ],
+] as const)
+  test(`a feed that serves ${why} breaks an invariant`, async () => {
+    broke(await planted(file, original, replacement), ...invariants);
+  });

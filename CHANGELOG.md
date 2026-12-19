@@ -73,6 +73,14 @@ Next release: 2.0.0, because `AddonErrorSource` gains values (see Breaking).
 
 ### Fixed
 
+- The `long-entry-flag` example's page shows each flagged entry's user and start (UTC) with its length, longest
+  first. Before, it showed only the lengths, ordered by user and start.
+- The reference apps (`approval-payroll`, `data-feeds`, `migration-kit`, `workspace-doctor`, `long-entry-flag`,
+  `time-ledger`) compare every field of what a customer sees with an oracle the app does not compute, and each
+  README lists the fields, the check and the planted bug that proves it. Among them: the payroll batch's
+  `approvedBy`, `confirmedBy` and week end, the feed's JSON envelope, units and reasons, the doctor's evidence
+  texts and record counts, the migration's final-check totals, and each app's page and action answers. The
+  `migration-kit` final-check delay reads `policy.lag.final` from the paired SDK instead of its own 30 s.
 - In a component page, action or view of a `/define` instance, which calls with the viewer's token while a person
   waits, a Clockify read (GET or HEAD) answered 429 now waits for the workspace pause and is sent again, at most
   twice, instead of failing the handler. Webhooks still answer at once so that Clockify redelivers, jobs keep their

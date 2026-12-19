@@ -60,10 +60,31 @@ missing, a second currency):
 4. a revoked feed or an owner without admin access serves nothing
 5. uninstall leaves no rows and no working feed
 
-[`tests/planted.test.ts`](tests/planted.test.ts) plants five bugs in a copy of `src` and shows that each breaks an
+[`tests/planted.test.ts`](tests/planted.test.ts) plants bugs in a copy of `src` and shows that each breaks an
 invariant: skipping the owner's access check, serving hidden amounts as 0, labelling every amount with one currency,
-a report range that drops the last day, and rows that read money from the time report's group instead of their own
-measure's.
+a report range that drops the last day, rows that read money from the time report's group instead of their own
+measure's, and seven changes to the JSON envelope, the columns, the units and the reasons.
+[`tests/feeds.test.ts`](tests/feeds.test.ts) checks the page and the action answers, with six planted changes.
+
+## Output coverage
+
+| Output                   | Field                                                      | Compared with                                                   | Where                                 | Planted                                                    |
+| ------------------------ | ---------------------------------------------------------- | --------------------------------------------------------------- | ------------------------------------- | ---------------------------------------------------------- |
+| Feed JSON                | field set                                                  | exactly `feed, layout, query, metrics, columns, lines`          | same-answer invariant                 | —                                                          |
+|                          | `feed.id`, `feed.name`                                     | the feed the admin created and its name                         | same-answer invariant                 | ID as name                                                 |
+|                          | `layout`                                                   | 2                                                               | same-answer invariant                 | old layout                                                 |
+|                          | `query`                                                    | the scenario's metrics, grouping, period and project filter     | same-answer invariant                 | grouping dropped                                           |
+|                          | `metrics`                                                  | `SEMANTIC_CATALOG` of the SDK                                   | same-answer invariant                 | metric relabelled                                          |
+|                          | `columns`, CSV header                                      | the README's column order for the grouping                      | same-answer invariant                 | value before currency                                      |
+| Feed line (JSON and CSV) | field set                                                  | the columns                                                     | same-answer invariant                 | —                                                          |
+|                          | `level`, dimension IDs and `_name`                         | the direct report's groups and names                            | same-answer invariant                 | —                                                          |
+|                          | `metric`, `currency`, `value`, `status`                    | the direct report's totals and groups, per measure and currency | same-answer and currencies invariants | one currency; money from the time report; last day dropped |
+|                          | `unit`                                                     | the SDK catalog's unit                                          | same-answer invariant                 | duration in hours                                          |
+|                          | `reasons`                                                  | empty when known; `hidden` or `missing-currency` when unknown   | same-answer and unknown invariants    | reasons dropped; hidden as 0                               |
+|                          | every CSV cell                                             | the JSON field, as CSV writes it                                | same-answer invariant                 | —                                                          |
+| Access                   | status of each pull                                        | revoked, rotated, owner's role                                  | access invariant                      | access check skipped                                       |
+| Feeds page               | ID, name, metrics, grouping, period, time zone, defined by | the definition the admin sent                                   | `feeds.test.ts`                       | period, definer, grouping                                  |
+| Create, rotate, revoke   | `message`, `feed`, `url`, `rotated`, `revoked`             | the URL that serves, and the old one that answers 401           | `feeds.test.ts`                       | other URL; rotation not done; revoke of nothing            |
 
 ```sh
 npm run verify   # types, spec, lint, format and all tests

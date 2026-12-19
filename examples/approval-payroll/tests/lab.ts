@@ -49,7 +49,7 @@ export const WORKERS = [WORKER, WORKER2, MANAGER];
 export const WEEKS = ["2026-11-23", "2026-11-30"] as const;
 const PROJECT = "0000000000000000000000f1";
 
-const NAMES: Record<string, string> = {
+export const NAMES: Record<string, string> = {
   [MANAGER]: "Mina Manager",
   [MANAGER2]: "Milo Manager",
   [PAYROLL]: "Pat Payroll",
@@ -102,6 +102,8 @@ export interface Received {
   readonly digest: string;
   /** The lines of the batch, as the payroll system received them. */
   readonly lines: readonly SentLine[];
+  /** The whole JSON body, as the payroll system received it, so every field can be compared. */
+  readonly body: Readonly<Record<string, unknown>>;
   readonly committed: boolean;
 }
 
@@ -141,10 +143,10 @@ export async function payrollSink() {
     request.on("end", () => {
       const body = JSON.parse(Buffer.concat(chunks).toString()) as {
         batchId: string;
-        period: { start: string };
+        period: { start: string; end: string };
         digest: string;
         lines?: SentLine[];
-      };
+      } & Record<string, unknown>;
       const fault = faults.shift();
       const commit = fault !== "fail-before" && fault !== "refuse";
       received.push({
@@ -153,6 +155,7 @@ export async function payrollSink() {
         start: body.period.start,
         digest: body.digest,
         lines: body.lines ?? [],
+        body,
         committed: commit,
       });
       if (commit) committed.set(body.batchId, body);
@@ -232,12 +235,14 @@ export function payrollTwin(extra: readonly ReturnType<typeof entry>[] = []) {
     seed: {
       users: PEOPLE.filter((id) => id !== OWNER).map(user),
       entries: [
-        ...WEEKS.flatMap((week) =>
-          WORKERS.flatMap((id) => [
+        ...WEEKS.flatMap((week) => [
+          ...WORKERS.flatMap((id) => [
             entry(id, week, 0, 8),
             entry(id, week, 2, 8),
           ]),
-        ),
+          // Sunday's time belongs to the week, so a week cut short or run on to the next Monday shows.
+          entry(WORKER2, week, 6, 3),
+        ]),
         ...extra,
       ],
     },

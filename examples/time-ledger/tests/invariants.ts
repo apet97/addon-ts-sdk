@@ -38,12 +38,13 @@ async function rows(world: InvariantWorld) {
   return (
     await world.db.run(
       sql(
-        "SELECT entry_id, seconds, minutes FROM ledger_entries WHERE workspace_id = ?",
+        "SELECT entry_id, user_id, seconds, minutes FROM ledger_entries WHERE workspace_id = ?",
         [world.workspaceId],
       ),
     )
   ).map((row) => ({
     id: String(row.entry_id),
+    userId: String(row.user_id),
     seconds: Number(row.seconds),
     minutes: Number(row.minutes),
   }));
@@ -197,18 +198,46 @@ export const ledgerInvariants = defineInvariants({
         const expected = new Map(
           twinEntries(world)
             .filter((entry) => secondsOf(entry) >= minimum)
-            .map((entry) => [entry.id, secondsOf(entry)]),
+            .map((entry) => [entry.id, entry]),
         );
         const ledger = await rows(world);
         const extra = ledger.filter(({ id }) => !expected.has(id));
-        const wrong = ledger.filter(
-          ({ id, seconds }) => expected.has(id) && expected.get(id) !== seconds,
-        );
+        const wrong = ledger.filter(({ id, userId, seconds }) => {
+          const entry = expected.get(id);
+          return (
+            entry && (secondsOf(entry) !== seconds || entry.userId !== userId)
+          );
+        });
         const missing = [...expected.keys()].filter(
           (id) => !ledger.some((row) => row.id === id),
         );
         if (extra.length || wrong.length || missing.length)
-          return `Ledger differs from Clockify: ${missing.length} missing, ${extra.length} extra, ${wrong.length} with other durations.`;
+          return `Ledger differs from Clockify: ${missing.length} missing, ${extra.length} extra, ${wrong.length} with another duration or user.`;
+      },
+    },
+    {
+      name: "the page shows Clockify's finished entries and hours",
+      description:
+        "The sidebar's count and hours equal the finished entries Clockify holds at or above the minimum.",
+      async check(world) {
+        const minimum = await minimumSeconds(world);
+        const counted = twinEntries(world).filter(
+          (entry) => secondsOf(entry) >= minimum,
+        );
+        const seconds = counted.reduce(
+          (sum, entry) => sum + secondsOf(entry),
+          0,
+        );
+        const want = `${counted.length} finished entries, ${(seconds / 3600).toFixed(2)} hours in total.`;
+        const clock = world.clock as unknown as {
+          sendComponent(path: string): Promise<Response>;
+        };
+        const page = await clock.sendComponent("/components/ledger");
+        const text = (await page.text())
+          .replace(/<[^>]+>/g, " ")
+          .replace(/\s+/g, " ");
+        if (!text.includes(want))
+          return `The page says "${/\d+ finished entries[^.]*\./.exec(text)?.[0] ?? text}", but Clockify has "${want}"`;
       },
     },
   ],

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { batchId } from "../src/lib/destination.js";
+import { checkPage } from "./page.js";
 import {
   lab,
   MANAGER,
@@ -9,6 +10,7 @@ import {
   PAYROLL,
   WEEKS,
   WORKER,
+  WORKER2,
   type Lab,
 } from "./lab.js";
 
@@ -51,6 +53,28 @@ for (const store of ["sqlite", "postgres"] as const)
     assert.equal(sent.key, batchId(world.identity.workspaceId, WEEK));
     assert.equal(sent.digest, period.approval?.digest);
     assert.equal(sent.digest, period.confirmation?.digest);
+    // The payroll system receives exactly these fields; Sunday's 3 h are in the week.
+    assert.deepEqual(
+      {
+        ...sent.body,
+        lines: [...(sent.body.lines as { userId: string }[])].sort((a, b) =>
+          a.userId.localeCompare(b.userId),
+        ),
+      },
+      {
+        batchId: batchId(world.identity.workspaceId, WEEK),
+        workspaceId: world.identity.workspaceId,
+        period: { start: "2026-11-23", end: "2026-11-29" },
+        digest: period.digest,
+        approvedBy: MANAGER,
+        confirmedBy: PAYROLL,
+        lines: [
+          { userId: MANAGER, name: "Mina Manager", seconds: 16 * 3600 },
+          { userId: WORKER, name: "Wes Worker", seconds: 16 * 3600 },
+          { userId: WORKER2, name: "Wren Worker", seconds: 19 * 3600 },
+        ],
+      },
+    );
     assert.deepEqual(
       period.history.map(({ event, by }) => `${event}:${by}`),
       [
@@ -311,4 +335,9 @@ test("two weeks are independent, and removal leaves no data", async () => {
   assert.match(await page.text(), /Exported\./);
   assert.ok((await world.clock.sendLifecycle("DELETED")).ok);
   assert.deepEqual(await world.app.residualData(world.identity), {});
+});
+
+test("the page and the action answers show what was stored, checked against Clockify's time and the history", async () => {
+  await using world = await lab();
+  await checkPage(world);
 });

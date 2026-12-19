@@ -65,14 +65,39 @@ webhooks, Clockify 429s, payroll system failures and process restarts:
 
 - every stage transition is by an authorised person
 - an export is sent once per period
-- an export carries exactly the lines a manager approved and payroll confirmed (the payroll system's copy of each
-  line is compared field by field with the stored approved line)
+- an export carries exactly the lines a manager approved and payroll confirmed (the payroll system keeps the whole
+  body; every field is compared: each line with the approved line and the person's Clockify name, `approvedBy` and
+  `confirmedBy` with the history, and the week's start and end with a week computed in the test)
 - an approved value never changes silently (after the work settles)
 - every confirmed week whose time did not change is exported, once (after the work settles)
 
-[`tests/planted.test.ts`](tests/planted.test.ts) plants three bugs in a copy of `src` and shows that each breaks
-one rule. The rules are declared in [`tests/invariants.ts`](tests/invariants.ts) with `defineInvariants` and checked
+[`tests/planted.test.ts`](tests/planted.test.ts) plants bugs in a copy of `src` and shows that each breaks one rule
+or the page check: seven break an invariant (among them a swapped approver and confirmer, a Monday-to-Monday week
+and a week that drops Sunday) and six break the page check. The rules are declared in [`tests/invariants.ts`](tests/invariants.ts) with `defineInvariants` and checked
 by `checkInvariants` of `@apet97/clockify-addon-sdk/testing`, which acts as each person and restarts the process.
+
+## Output coverage
+
+Every field a customer sees, and the independent oracle it is compared with. "Planted" names the planted bug that
+proves the comparison catches a wrong value.
+
+| Output                    | Field                               | Compared with                                                                                          | Where                                | Planted                                  |
+| ------------------------- | ----------------------------------- | ------------------------------------------------------------------------------------------------------ | ------------------------------------ | ---------------------------------------- |
+| Payroll batch (POST body) | field set                           | exactly `batchId, workspaceId, period, digest, approvedBy, confirmedBy, lines`                         | export invariant                     | —                                        |
+|                           | `batchId`                           | the `Idempotency-Key` header, and the per-week ID                                                      | export and once invariants           | 5xx as refusal                           |
+|                           | `workspaceId`                       | the installation's workspace                                                                           | export invariant                     | —                                        |
+|                           | `period.start`, `period.end`        | the stored week; `end` = start + 6 days, computed in the test                                          | export invariant                     | Monday to Monday; week without Sunday    |
+|                           | `digest`                            | the digest both the approval and the confirmation name                                                 | export invariant                     | —                                        |
+|                           | `approvedBy`, `confirmedBy`         | the `approved` and `confirmed` history entries for that digest                                         | export invariant                     | swapped approver/confirmer               |
+|                           | `lines[].userId`, `name`, `seconds` | the approved lines; `name` with the twin's user name; `seconds` with the twin's entries (settled rule) | export and approved-value invariants | first line dropped; changed time ignored |
+|                           | whole body, fixed values            | literal batch for week 2026-11-23                                                                      | `workflow.test.ts`                   | —                                        |
+| Action answers            | `ok`, `stage`, `message`            | the step taken                                                                                         | `page.ts`                            | approve answers another stage            |
+| Payroll page              | Hours                               | the twin's entries in the week                                                                         | `page.ts`                            | a person left out                        |
+|                           | Status (`Approved by …`)            | the history's approver                                                                                 | `page.ts`                            | wrong approver                           |
+|                           | confirm form `period`, `digest`     | the stored week and approved digest                                                                    | `page.ts`                            | another digest                           |
+|                           | prepare form default                | the last Monday whose week ended, computed in the test                                                 | `page.ts`                            | the running week                         |
+|                           | Who did what                        | the stored history, newest first                                                                       | `page.ts`                            | oldest first                             |
+| Stage history             | `event`, `by`                       | the duty lists and the stage machine                                                                   | authorised-person invariant          | approver confirms                        |
 
 ## Checks
 

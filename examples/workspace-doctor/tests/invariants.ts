@@ -9,6 +9,7 @@ import {
 } from "@apet97/clockify-addon-sdk/testing";
 import type { emulateAddon } from "@apet97/clockify115-testkit/addon";
 import { emulatorSettings } from "@apet97/clockify115-testkit/emulator";
+import { behavior } from "@apet97/clockify115-sdk/behavior";
 import { tokenCodec } from "../src/generated/codec.js";
 import { operations } from "../src/generated/operations.js";
 import { type Cause, readOnlyProof, type Symptom } from "../src/lib/model.js";
@@ -204,6 +205,129 @@ const askedIn = (world: InvariantWorld) => questions.get(world) ?? [];
 type Twin = ReturnType<typeof emulateAddon>;
 const twinOf = (world: InvariantWorld) => world.clock as unknown as Twin;
 
+/** The twin's records, as the oracle reads them. */
+interface TwinEntry {
+  readonly id: string;
+  readonly userId: string;
+  readonly description: string;
+  readonly billable: boolean;
+  readonly hourlyRate: {
+    readonly amount: number;
+    readonly currency: string;
+  } | null;
+  readonly timeInterval: {
+    readonly start: string;
+    readonly end: string | null;
+  };
+}
+
+/** "8 Mar 2026, 01:30" in the member's zone, formatted here rather than by the add-on. */
+function at(instant: string) {
+  const parts = Object.fromEntries(
+    new Intl.DateTimeFormat("en-GB", {
+      timeZone: ZONE,
+      day: "numeric",
+      month: "short",
+      year: "numeric",
+      hour: "2-digit",
+      minute: "2-digit",
+      hourCycle: "h23",
+    })
+      .formatToParts(new Date(instant))
+      .map(({ type, value }) => [type, value]),
+  );
+  return `${parts.day} ${parts.month} ${parts.year}, ${parts.hour}:${parts.minute}`;
+}
+
+/** "2 h 05 min" or "45 min". */
+function span(ms: number) {
+  const minutes = Math.round(ms / 60_000);
+  const hours = Math.floor(minutes / 60);
+  const rest = minutes % 60;
+  return hours
+    ? `${hours} h ${String(rest).padStart(2, "0")} min`
+    : `${rest} min`;
+}
+
+const eur = (cents: number) => `${(cents / 100).toFixed(2)} EUR`;
+
+/** What a cited record must say, from the twin's own record. */
+function evidenceText(
+  world: InvariantWorld,
+  id: string,
+  reads: readonly {
+    id: string;
+    operation: string;
+    about: string;
+    records: number;
+  }[],
+): string | undefined {
+  const twin = twinOf(world);
+  const [kind, key] = id.split(":") as [string, string];
+  switch (kind) {
+    case "entry": {
+      const row = (twin.state.entries as unknown as TwinEntry[]).find(
+        (entry) => entry.id === key,
+      );
+      if (!row) return undefined;
+      const { start, end } = row.timeInterval;
+      return (
+        `Entry ${row.id} "${row.description}": ${at(start)}` +
+        (end
+          ? ` to ${at(end)}, ${span(Date.parse(end) - Date.parse(start))}`
+          : ", still running") +
+        `, ${row.billable ? "billable" : "non-billable"}, rate ${row.hourlyRate ? `${eur(row.hourlyRate.amount)}/h` : "none"}.`
+      );
+    }
+    case "member": {
+      const row = (
+        twin.state.users as {
+          id: string;
+          name: string;
+          email: string;
+          settings?: { timeZone?: string };
+        }[]
+      ).find((user) => user.id === key);
+      return (
+        row &&
+        `Member ${row.name} (${row.email}), profile time zone ${row.settings?.timeZone ?? "not set"}.`
+      );
+    }
+    case "membership":
+      return "Sam Subject's workspace membership is deactivated (status INACTIVE).";
+    case "setting": {
+      const settings = twin.settings as {
+        round?: { round: string; minutes: string };
+        timeRoundingInReports?: boolean;
+      };
+      if (key === "timeRoundingInReports")
+        return `Workspace setting timeRoundingInReports: ${String(settings.timeRoundingInReports ?? "not given")}.`;
+      const { round } = settings;
+      return `Workspace setting round: ${round ? `${round.round} ${round.minutes} minutes` : "not set"}.`;
+    }
+    case "project":
+      return key === PROJECT
+        ? "Project Website: project rate 80.00 EUR/h."
+        : undefined;
+    case "read": {
+      const read = reads.find((row) => row.id === key);
+      return (
+        read &&
+        `${read.operation}: ${read.about}, ${read.records} record${read.records === 1 ? "" : "s"}.`
+      );
+    }
+  }
+}
+
+/** The text of a page, without tags and with entities read back. */
+const pageText = (html: string) =>
+  html
+    .replace(/<[^>]+>/g, " ")
+    .replaceAll("&quot;", '"')
+    .replaceAll("&#39;", "'")
+    .replaceAll("&amp;", "&")
+    .replace(/\s+/g, " ");
+
 const JWT = /eyJ[\w-]{8,}\.[\w-]{8,}\.[\w-]{8,}/;
 
 export interface DoctorOptions {
@@ -354,6 +478,122 @@ export function doctorInvariants(
           if (text.includes(twinOf(world).authToken))
             return "the installation token leaked";
           if (JWT.test(text)) return "a token leaked";
+          return undefined;
+        },
+      },
+      {
+        name: "the answer and the page say what the doctor read",
+        async check(world) {
+          const twin = twinOf(world);
+          const asked = askedIn(world);
+          for (const { asked: answer, symptom } of asked) {
+            const d = answer.diagnosis;
+            if (!d) continue;
+            if (answer.message !== d.answer)
+              return "the message is not the diagnosis's answer";
+            if (d.symptom !== symptom)
+              return `symptom ${d.symptom}, asked ${symptom}`;
+            if (
+              JSON.stringify(d.subject) !==
+              JSON.stringify({ id: SUBJECT, name: "Sam Subject" })
+            )
+              return `subject ${JSON.stringify(d.subject)}`;
+            // Calendar days in the member's zone: 2 Mar 00:00 PST to 11 Mar 00:00 PDT.
+            const window = {
+              from: "2026-03-02",
+              to: "2026-03-10",
+              timeZone: ZONE,
+              start: "2026-03-02T08:00:00.000Z",
+              end: "2026-03-11T07:00:00.000Z",
+            };
+            if (JSON.stringify(d.window) !== JSON.stringify(window))
+              return `window ${JSON.stringify(d.window)}`;
+            const opening = d.findings.length
+              ? `${d.findings.length} likely cause${d.findings.length === 1 ? "" : "s"}.`
+              : "the records the doctor read show none of the causes it checks.";
+            const answerText = [
+              `For Sam Subject, 2 Mar 2026 to 10 Mar 2026 (${ZONE}): ${opening}`,
+              ...d.findings.map(
+                (f) => `${f.title}. ${f.explanation} ${f.next}`,
+              ),
+              ...d.gaps.map((gap) => `Not checked: ${gap}`),
+            ].join("\n\n");
+            if (d.answer !== answerText)
+              return `answer ${JSON.stringify(d.answer)}`;
+            for (const item of d.evidence) {
+              if (
+                item.kind !==
+                  ({ membership: "member" } as Record<string, string>)[
+                    item.id.split(":")[0]!
+                  ] &&
+                item.kind !== item.id.split(":")[0]
+              )
+                return `${item.id} has kind ${item.kind}`;
+              const want = evidenceText(world, item.id, d.reads);
+              if (item.text !== want)
+                return `${item.id} says ${JSON.stringify(item.text)}, but the record says ${JSON.stringify(want)}`;
+            }
+            // The twin's own member list; it fits one page, and the doctor counts the pages it read.
+            const listed = (await (
+              await twin.fetch(
+                new Request(
+                  `${twin.url}/workspaces/${WORKSPACE}/users?status=ALL&page-size=50`,
+                  { headers: { "x-api-key": "local" } },
+                ),
+              )
+            ).json()) as { id: string }[];
+            const deactivated = plant(world.seed).has("deactivated-member");
+            const subjectEntries = (
+              twin.state.entries as unknown as TwinEntry[]
+            ).filter((entry) => entry.userId === SUBJECT).length;
+            for (const read of d.reads) {
+              const want = {
+                "workspace settings": 1,
+                "the member list, for your own time zone": listed.length,
+                "members with this email": 1,
+                "deactivated members with this email": deactivated ? 1 : 0,
+                [`Sam Subject's entries around ${window.from} to ${window.to}`]:
+                  d.gaps.length ? undefined : subjectEntries,
+                [`project ${PROJECT}`]: 1,
+              }[read.about];
+              if (want !== undefined && read.records !== want)
+                return `read ${read.id} (${read.about}) counts ${read.records} records, the twin has ${want}`;
+            }
+            const claims = operations["actions.diagnose"].map((operation) => {
+              const claim = behavior(operation).effect.find(({ id }) =>
+                id.endsWith(".effect"),
+              )!;
+              return { operation, claim: claim.id, label: claim.label };
+            });
+            if (JSON.stringify(d.readOnly) !== JSON.stringify(claims))
+              return `readOnly ${JSON.stringify(d.readOnly)}`;
+          }
+          // The page shows the latest diagnosis, field by field.
+          const latest = asked.at(-1)?.asked.diagnosis;
+          if (!latest) return undefined;
+          const page = await twin.sendComponent("/components/doctor", {
+            role: "owner",
+          });
+          if (page.status !== 200) return `the page answered ${page.status}`;
+          const text = pageText(await page.text());
+          const cited = new Map(
+            latest.evidence.map((item) => [item.id, item.text]),
+          );
+          const shown = [
+            `Latest diagnosis: ${latest.subject.name}, ${latest.window.from} to ${latest.window.to}`,
+            ...latest.findings.map(
+              (f) =>
+                `${f.title}. ${f.explanation} ${f.next} Evidence: ${f.evidence.map((id) => cited.get(id)).join(" ")}`,
+            ),
+            ...latest.gaps.map((gap) => `Not checked: ${gap}`),
+            ...latest.reads.map(
+              (read) =>
+                `${read.id} ${read.operation} ${read.about} ${read.records}`,
+            ),
+          ];
+          for (const item of shown)
+            if (!text.includes(item.replace(/\s+/g, " ")))
+              return `the page does not show ${JSON.stringify(item)}`;
           return undefined;
         },
       },
