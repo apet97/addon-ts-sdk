@@ -1,0 +1,14 @@
+# Migrating to 2.0
+
+The next release of `@apet97/clockify-addon-sdk` is 2.0.0. This page collects its breaking changes and what to change. Each one is in [`CHANGELOG.md`](../CHANGELOG.md) under "Breaking", with the reason.
+
+| Change | What to do |
+|---|---|
+| Uninstall deletes every row of the installation's workspace from each SQL table with a `workspace_id` column, before `onDeleted` runs. | Move reads of your own tables out of `onDeleted`; they find the tables empty. |
+| Every Clockify request of a `/define` instance waits for a per-workspace budget of 40 requests per second (`requestBudget.perSecond`, 1 to 50). | Set `requestBudget.perSecond` if a burst must go faster, within Clockify's 50. |
+| `AddonErrorSource` gains `"job"`, `"storage"` and `"health"`. | Handle the new values in a `switch` over `context.source`, or keep a default that does not throw. |
+| `ClockifyAddonClient` never resends a mutation: only `GET`, `HEAD` and `OPTIONS` repeat. A mutation answered 429 throws `ClockifyAddonHttpError` with status 429 after one send. | Read the record back before you send the mutation again. |
+| `/define` no longer exports `JOB_RATE_LIMIT_WAITS`. | `import { policy } from "@apet97/clockify115-sdk/behavior"` and read `policy.addon.waits`, or pass `maxRetries` per call. |
+| `JobStore.listRows`, `JobContext.releaseRow`, `JobContext.fencedAtomic`, `AddonJobs.rows` and `AddonJobContext.sleep` are required members. | Code that implements these interfaces itself, such as a test double, adds them. A store double can wrap `createJobStore(db)` over an in-memory SQLite database. |
+
+The paired Clockify SDK's own breaking changes are in its [migration guide](https://github.com/apet97/clockify-ts-sdk/blob/main/docs/migration-1.0.md). The one an add-on meets most is that typed responses now say `T | null` where Clockify returns `null`: test for `null` as well as `undefined`.

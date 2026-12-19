@@ -18,6 +18,7 @@
 - [Local Clockify host](guides/local-host.md)
 - [From a request to a verified add-on](guides/request-to-addon.md)
 - [Troubleshooting](guides/troubleshooting.md)
+- [Migrating to 2.0](migration-2.0.md)
 
 ## Package entry points
 
