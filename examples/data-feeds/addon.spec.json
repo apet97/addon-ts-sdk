@@ -1,0 +1,25 @@
+{
+  "specVersion": 2,
+  "key": "data-feeds",
+  "name": "Data feeds",
+  "description": "Admins define data sets and get revocable JSON or CSV pull URLs for Excel and Power BI.",
+  "icon": "icon.svg",
+  "runtime": "node",
+  "store": "sqlite",
+  "components": {
+    "feeds": {
+      "type": "reports.tab",
+      "label": "Data feeds",
+      "accessLevel": "ADMINS"
+    }
+  },
+  "actions": {
+    "create": { "accessLevel": "ADMINS" },
+    "rotate": { "accessLevel": "ADMINS" },
+    "revoke": { "accessLevel": "ADMINS" }
+  },
+  "links": {
+    "feed": { "feed": true, "uses": ["users.list", "reports.summary"] }
+  },
+  "$schema": "./node_modules/create-clockify-addon/addon.spec.schema.json"
+}

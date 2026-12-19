@@ -1,0 +1,64 @@
+# Data feeds
+
+An admin defines a data set in a Reports tab and gets a URL that Excel, Power BI or another tool can refresh on a
+schedule. The URL serves JSON or CSV, can be rotated or revoked, and serves only while the admin who defined it is still
+an admin. Pull only: the add-on never sends data anywhere. `create-clockify-addon` generated it from
+[`addon.spec.json`](addon.spec.json).
+
+## How it is built
+
+Everything that is infrastructure comes from the SDKs; the add-on holds only the feed's business rules.
+
+| Need                                                                  | Where it comes from                                                                                                 |
+| --------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| Revocable pull URL with a credential, routing, no-store headers       | `"feed": true` link in the spec (`@apet97/clockify-addon-sdk/define` links): `ctx.links.url` and `ctx.links.revoke` |
+| Feed definitions confined to the installation, deleted at uninstall   | `ctx.storage`                                                                                                       |
+| Request pacing and 429 handling                                       | the SDK's per-workspace request budget                                                                              |
+| Report requests, currency-safe amount parsing, rounding, paging users | `@apet97/clockify115-sdk` `reports`, `report-query` (`reportAmounts`), `domain` (`roundMinorUnits`), `iter`         |
+| Twin, faults, signed requests                                         | `@apet97/clockify115-testkit`                                                                                       |
+
+[`src/lib/metrics.ts`](src/lib/metrics.ts) is the feed's metric catalog, in one place. It uses the names of the data
+layer design (`entries`, `tracked_seconds`, `billable_seconds`, `earned`, `cost`, `profit`), so it can be swapped for
+the shared catalog when that ships without changing stored definitions.
+[`src/lib/measure.ts`](src/lib/measure.ts) answers a feed's query from the summary report, and
+[`src/lib/serialize.ts`](src/lib/serialize.ts) writes the same lines as JSON or CSV.
+
+## What a feed guarantees
+
+- **Money always carries its currency.** Amounts come only from Clockify's per-currency lists. Each money value is one
+  line per currency, and no total adds two currencies together. Amounts are in minor units, rounded once.
+- **Unknown stays unknown.** A value Clockify hides from the caller (`hidden`), does not report (`not-reported`) or
+  reports without a currency (`currency-missing`) has status `unknown`, `null` in JSON and an empty cell in CSV, with
+  the reason. It is never `0`.
+- **Totals are Clockify's totals.** The total lines come from the report's totals, not from adding rows, so they match
+  a direct report for the same period, filters and time zone.
+- **The admin's access, checked at every pull.** A pull first reads the workspace roster. If the admin who defined
+  the feed is no longer an active admin or owner, the feed answers 403 and serves nothing. A revoked or replaced URL
+  answers 401. Uninstall deletes every definition and credential.
+- **Stable columns.** `level, <dimension>, <dimension>_name…, metric, unit, currency, value, status, reasons`. The
+  columns depend only on the grouping, so a scheduled refresh does not break when a second currency appears. CSV text
+  cells that start with `=`, `+`, `-`, `@`, tab or carriage return get a leading apostrophe.
+
+Add `format=json` or `format=csv` to the URL to override the feed's default format. A client that cannot keep a secret
+in the URL can send the `key` value as `Authorization: Bearer <key>` instead.
+
+## Invariants
+
+[`tests/invariants.ts`](tests/invariants.ts) declares the business invariants as seeded property tests against the
+Clockify twin, with fault injection (amounts hidden, currencies missing, a second currency, roster changes):
+
+1. the feed and a direct report (`reportQuery` of the SDK) give the same answer
+2. currencies never mix in a total
+3. an unknown value is never served as a number
+4. a revoked feed or an owner without admin access serves nothing
+5. uninstall leaves no rows and no working feed
+
+[`tests/planted.test.ts`](tests/planted.test.ts) plants four bugs in a copy of `src` and shows that each breaks an
+invariant: skipping the owner's access check, serving hidden amounts as 0, labelling every amount with one currency,
+and a report range that drops the last day.
+
+```sh
+npm run verify   # types, spec, lint, format and all tests
+npm run ready    # Marketplace readiness audit
+npx create-clockify-addon --host --offline --screenshots shots
+```

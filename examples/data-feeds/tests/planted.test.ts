@@ -1,0 +1,81 @@
+import assert from "node:assert/strict";
+import { cp, readFile, rm, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { test } from "node:test";
+import { pathToFileURL } from "node:url";
+import type { CompiledAddon } from "@apet97/clockify-addon-sdk/define";
+import {
+  checkFeedInvariants,
+  INVARIANTS,
+  type InvariantReport,
+} from "./invariants.js";
+
+const root = join(import.meta.dirname, "..");
+
+/** Copy src beside the project so packages still resolve, apply one source change, and check the copy. */
+async function planted(
+  file: string,
+  original: string,
+  replacement: string,
+): Promise<InvariantReport> {
+  const copy = join(root, `.planted-${crypto.randomUUID()}`);
+  try {
+    await cp(join(root, "src"), join(copy, "src"), { recursive: true });
+    const path = join(copy, "src", file);
+    const source = await readFile(path, "utf8");
+    assert.ok(
+      source.includes(original),
+      `${file} no longer contains the planted line.`,
+    );
+    await writeFile(path, source.replace(original, replacement));
+    const { addon } = (await import(
+      pathToFileURL(join(copy, "src/generated/addon.ts")).href
+    )) as { addon: CompiledAddon };
+    return await checkFeedInvariants(addon, { runs: 6 });
+  } finally {
+    await rm(copy, { recursive: true, force: true });
+  }
+}
+
+const broken = (report: InvariantReport) =>
+  new Set(report.failures.map((failure) => failure.invariant));
+
+test("a feed that skips the owner's access check breaks the access invariant", async () => {
+  const report = await planted(
+    "handlers/links.feed.ts",
+    "    !(await ownerHasAccess(",
+    "    false &&\n    !(await ownerHasAccess(",
+  );
+  assert.equal(report.ok, false);
+  assert.deepEqual(broken(report), new Set([INVARIANTS.access]));
+});
+
+test("hidden amounts served as zero break the unknown invariant", async () => {
+  const report = await planted(
+    "lib/measure.ts",
+    'if (hidden) return [unknown(metric, "hidden")];',
+    'if (hidden) return [{ ...unknown(metric), value: 0, status: "known" }];',
+  );
+  assert.equal(report.ok, false);
+  assert.ok(broken(report).has(INVARIANTS.unknown));
+});
+
+test("labelling every amount with one currency breaks the currency invariant", async () => {
+  const report = await planted(
+    "lib/measure.ts",
+    "            currency,\n",
+    '            currency: "USD",\n',
+  );
+  assert.equal(report.ok, false);
+  assert.ok(broken(report).has(INVARIANTS.currencies));
+});
+
+test("a report range that drops the last day breaks the match with a direct report", async () => {
+  const report = await planted(
+    "lib/measure.ts",
+    "`${period.through}T23:59:59.999Z`",
+    "`${period.through}T00:00:00.000Z`",
+  );
+  assert.equal(report.ok, false);
+  assert.ok(broken(report).has(INVARIANTS.same));
+});
