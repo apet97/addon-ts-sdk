@@ -7,6 +7,9 @@ export const CLOCKIFY_WORKSPACE_REQUEST_LIMIT = 50;
 /** The default budget leaves headroom under the limit for clock skew and other clients. */
 export const DEFAULT_REQUESTS_PER_SECOND = 40;
 const DEFAULT_PAUSE_MS = 1_000;
+/** A read answered 429 is sent again after the pause, at most this many times. */
+const READ_RETRIES_AFTER_429 = 2;
+const SAFE_METHODS = new Set(["GET", "HEAD"]);
 const IDLE_ENTRIES = 1_000;
 
 export interface RequestBudgetOptions {
@@ -102,12 +105,21 @@ export function createRequestBudget(
     }
   }
 
-  /** Wrap a transport so each request waits for its slot and a 429 pauses the workspace. */
-  function wrap(workspaceId: string, dispatch: typeof fetch = globalThis.fetch): typeof fetch {
+  /**
+   * Wrap a transport so each request waits for its slot and a 429 pauses the workspace. With
+   * `retryReads`, a read (GET or HEAD) answered 429 waits in line again for the end of the pause
+   * and is sent again, up to twice; a write is never resent here. Pages that a person waits for
+   * use it; webhooks answer at once so that Clockify redelivers, and jobs keep their own policy.
+   */
+  function wrap(
+    workspaceId: string,
+    dispatch: typeof fetch = globalThis.fetch,
+    options: { readonly retryReads?: boolean } = {},
+  ): typeof fetch {
     return async (input, init) => {
       const request = input instanceof Request ? input : undefined;
       const signal = init?.signal ?? request?.signal ?? undefined;
-      const method = init?.method ?? request?.method ?? "GET";
+      const method = (init?.method ?? request?.method ?? "GET").toUpperCase();
       const url = request?.url ?? String(input);
       let path: string;
       try {
@@ -115,38 +127,42 @@ export function createRequestBudget(
       } catch {
         path = "";
       }
-      let wait = 0;
-      let started = 0;
-      try {
-        const sending = await acquire(workspaceId, signal ?? undefined, (waited) => {
-          wait = waited;
-          started = now();
-          return { response: dispatch(input, init) };
-        });
-        const response = await sending.response;
-        if (response.status === 429)
-          pause(workspaceId, requestedWait(response) ?? DEFAULT_PAUSE_MS);
-        observe({
-          type: "clockify",
-          workspaceId,
-          method,
-          path,
-          status: response.status,
-          durationMs: Math.round(now() - started),
-          waitedMs: Math.round(wait),
-        });
-        return response;
-      } catch (error) {
-        observe({
-          type: "clockify",
-          workspaceId,
-          method,
-          path,
-          status: "error",
-          durationMs: Math.round(now() - started),
-          waitedMs: Math.round(wait),
-        });
-        throw error;
+      const retries = options.retryReads && SAFE_METHODS.has(method) ? READ_RETRIES_AFTER_429 : 0;
+      for (let attempt = 0; ; attempt++) {
+        let wait = 0;
+        let started = 0;
+        try {
+          const sending = await acquire(workspaceId, signal ?? undefined, (waited) => {
+            wait = waited;
+            started = now();
+            return { response: dispatch(input, init) };
+          });
+          const response = await sending.response;
+          if (response.status === 429)
+            pause(workspaceId, requestedWait(response) ?? DEFAULT_PAUSE_MS);
+          observe({
+            type: "clockify",
+            workspaceId,
+            method,
+            path,
+            status: response.status,
+            durationMs: Math.round(now() - started),
+            waitedMs: Math.round(wait),
+          });
+          if (response.status !== 429 || attempt >= retries) return response;
+          await response.body?.cancel().catch(() => undefined);
+        } catch (error) {
+          observe({
+            type: "clockify",
+            workspaceId,
+            method,
+            path,
+            status: "error",
+            durationMs: Math.round(now() - started),
+            waitedMs: Math.round(wait),
+          });
+          throw error;
+        }
       }
     };
   }

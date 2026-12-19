@@ -1,0 +1,39 @@
+# Workspace doctor
+
+A read-only add-on for support. An admin describes what looks wrong (wrong amounts, missing entries, a rounding or
+time-zone surprise), names a member and a period, and the doctor explains the cause in words a support agent can
+pass to the customer, citing the entries, settings and members it read. `create-clockify-addon` generated it from
+[`addon.spec.json`](addon.spec.json).
+
+## What it checks
+
+| Symptom         | Causes it names                                                                                                                   |
+| --------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| Wrong amounts   | the rate changed after the time was recorded, billable time without a rate, non-billable time, rounding, a daylight-saving change |
+| Missing entries | the member is deactivated, the entries fall on another day in the viewer's time zone, a running timer, no entries in the period   |
+| Rounding        | the workspace rounding rule moves the entries' durations                                                                          |
+| Time zone       | a daylight-saving change during an entry, entries on another day in the viewer's time zone                                        |
+
+Money always keeps its currency and amounts in different currencies are never added. A rate Clockify does not give
+stays unknown, never zero. Dates are calendar days in the member's profile time zone, at most 31 days, the audit
+window of the behaviour model. When a read comes back incomplete, the answer says what was not checked instead of
+concluding from missing records.
+
+## Read only
+
+The add-on declares only `*_READ` scopes and four read operations: `workspaces.get`, `users.list`,
+`timeEntries.listForUser` and `projects.get`. At startup it checks each against the behaviour model of
+`@apet97/clockify115-sdk/behavior` and refuses to run if the model does not record it as a read. The latest diagnosis of
+each admin is kept in `ctx.storage`, which uninstall deletes.
+
+## Tests
+
+`npm test` runs, offline against the Clockify twin:
+
+- `tests/scenarios.test.ts`: one seeded twin per planted cause (DST shift, rounding rule, rate change, deactivated
+  member) and the explanation it must give.
+- `tests/invariants.test.ts`: seeded property runs with random planted causes, symptoms and 429 or page faults. The
+  invariants are: it never writes; every explanation cites records it read; it names each planted cause, or says
+  what it could not read, and names nothing else; no token reaches a log or an answer; uninstall leaves no rows.
+  Three planted bugs in `tests/planted.ts` each break one invariant.
+- `tests/host.test.ts`: `create-clockify-addon --host --offline` installs, screenshots and removes it.

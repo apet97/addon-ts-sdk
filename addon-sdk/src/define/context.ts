@@ -166,6 +166,8 @@ export function services(
       if (componentToken) tokenSource = { kind: "viewer", componentToken };
       else if (record) tokenSource = { kind: "installation", record };
       else throw new InstallationRemoved("The installation is no longer available.");
+      // A person waits for a page: a read that meets a 429 waits out the pause and is sent again.
+      const budgeted = budget.wrap(workspaceId, env.fetch, { retryReads: tokenSource.kind === "viewer" });
       const bridge = await createClockifyBridgeClient({
         ...origins,
         parser,
@@ -174,10 +176,7 @@ export function services(
         expectedAddonId: addonId,
         scopeGuard: plan.policy.guard(spec),
         // Ownership is checked before each send, then the workspace request budget applies.
-        fetch:
-          fence?.kind === "job"
-            ? checkEachDispatch(budget.wrap(workspaceId, env.fetch), fence.check)
-            : budget.wrap(workspaceId, env.fetch),
+        fetch: fence?.kind === "job" ? checkEachDispatch(budgeted, fence.check) : budgeted,
         writeFence: fence?.check,
         repeatFence: fence?.kind === "job" ? fence.check : undefined,
       });

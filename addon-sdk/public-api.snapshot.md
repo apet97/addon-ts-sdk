@@ -11368,7 +11368,9 @@ export declare function createRequestBudget(options?: RequestBudgetOptions, hook
     readonly observe?: (event: AddonEvent) => void;
 }): {
     perSecond: number;
-    wrap: (workspaceId: string, dispatch?: typeof fetch) => typeof fetch;
+    wrap: (workspaceId: string, dispatch?: typeof fetch, options?: {
+        readonly retryReads?: boolean;
+    }) => typeof fetch;
     pause: (workspaceId: string, ms: number) => void;
 };
 export type RequestBudget = ReturnType<typeof createRequestBudget>;

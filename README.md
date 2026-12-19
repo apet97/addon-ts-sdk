@@ -101,7 +101,9 @@ from the detailed report every hour. [`examples/client-approval`](examples/clien
 at a client a one-time link to approve or reject a submitted timesheet, and keeps the decision and an audit trail
 for the managers. [`examples/budget-alerts`](examples/budget-alerts/README.md) reads the time and money
 estimates of projects, raises one alert each time use crosses a threshold in a budget period, posts it once, signed,
-to a configured webhook URL, and lists it in a sidebar where admins acknowledge it. `npm run verify:examples` checks
+to a configured webhook URL, and lists it in a sidebar where admins acknowledge it.
+[`examples/workspace-doctor`](examples/workspace-doctor/README.md) explains wrong amounts, missing entries, rounding
+and time-zone surprises from the records it reads, and never writes. `npm run verify:examples` checks
 them against their specs and runs their tests;
 `npm run bench` measures the SDK hot paths.
 

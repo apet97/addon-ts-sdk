@@ -1,0 +1,28 @@
+{
+  "specVersion": 2,
+  "key": "workspace-doctor",
+  "name": "Workspace doctor",
+  "description": "Explains wrong amounts, missing entries, rounding and time-zone surprises from the workspace's own records, without changing anything.",
+  "icon": "icon.svg",
+  "runtime": "node",
+  "store": "sqlite",
+  "components": {
+    "doctor": {
+      "type": "sidebar",
+      "label": "Workspace doctor",
+      "accessLevel": "ADMINS"
+    }
+  },
+  "actions": {
+    "diagnose": {
+      "accessLevel": "ADMINS",
+      "uses": [
+        "workspaces.get",
+        "users.list",
+        "timeEntries.listForUser",
+        "projects.get"
+      ]
+    }
+  },
+  "$schema": "./node_modules/create-clockify-addon/addon.spec.schema.json"
+}
