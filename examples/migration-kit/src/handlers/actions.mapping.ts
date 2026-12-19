@@ -1,5 +1,5 @@
 import type { ActionHandler } from "../generated/handlers.js";
-import { fields } from "../lib/body.js";
+import { formBody } from "../lib/form.js";
 import {
   MigrationChanged,
   openMigration,
@@ -20,7 +20,7 @@ function record(value: unknown): Record<string, string> | undefined {
  * one since the revision the request names (MAPPING_CHANGED). The page sends the mapping as JSON text in `mapping`.
  */
 const handler: ActionHandler<"actions.mapping"> = async (ctx) => {
-  let body = fields(ctx.body);
+  let body = formBody(ctx.body);
   if (typeof body.mapping === "string") {
     try {
       body = JSON.parse(body.mapping) as Record<string, unknown>;

@@ -41,8 +41,9 @@ Options:
   --ready                      Check Marketplace readiness, with the add-on running in the emulator.
   --json                       Print the readiness report as JSON.
   --studio                     Run the add-on in the emulator with page previews, events and checks.
-  --host                       Offline: install the add-on in a simulated workspace, open and screenshot each
-                               page, uninstall it and check that no data remains. Prints a JSON report.
+  --host                       Install the add-on in a simulated workspace, open and screenshot each page,
+                               uninstall it and check that no data remains. Prints a JSON report. Refuses
+                               non-loopback fetch and Chrome traffic; other sockets need --offline.
   --offline                    With --host on macOS, also deny all outbound network access at the OS level.
   --workflow <step>            The request-to-add-on workflow, one step at a time, or run for all steps in order:
                                start     write workflow/request.md, a starter addon.spec.json and workflow/invariants.ts

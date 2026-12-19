@@ -1538,10 +1538,21 @@ describe("spec project ownership", () => {
       ],
       [refused("new-reason"), "Not started. Reason: new-reason.", "failed"],
       [
-        json({ status: "refused", code: "MIGRATION_OPEN", message: "Close the migration first." }),
-        "Close the migration first.",
+        json({
+          status: "refused",
+          code: "MIGRATION_OPEN",
+          message: "Close the open migration first.",
+        }),
+        "Not started. Close the open migration first.",
         "failed",
       ],
+      [json({ status: "refused" }), "Not started.", "failed"],
+      [
+        json({ status: "failed", message: "Clockify refused the read." }),
+        "Clockify refused the read.",
+        "failed",
+      ],
+      [json({ status: "failed" }), "The action failed. Try again later.", "failed"],
       [json({ ok: true }), "Done.", "done"],
       [json({ message: "Checked 3 users." }), "Checked 3 users.", "done"],
       [json("Queued."), "Queued.", "done"],

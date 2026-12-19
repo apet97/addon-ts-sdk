@@ -285,8 +285,8 @@ test("a page that names the wrong approver fails the page check", () =>
 test("a confirm form that carries another digest fails the page check", () =>
   pageBreaks(
     "handlers/components.payroll.ts",
-    'only("digest", "Version", period.digest)',
-    'only("digest", "Version", period.lines[0]?.digest ?? "")',
+    "      value: period.digest,",
+    '      value: period.lines[0]?.digest ?? "",',
   ));
 
 test("a prepare form that suggests the week still running fails the page check", () =>

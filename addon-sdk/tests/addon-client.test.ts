@@ -1016,23 +1016,26 @@ describe("ClockifyAddonClient", () => {
     ["a Uint8Array", new TextEncoder().encode("{}")],
     ["URLSearchParams", new URLSearchParams({ a: "1" })],
     ["null", null],
-  ])("never repeats a PATCH answered with 429, whatever its body (%s) (AM-4)", async (_label, body) => {
-    const fetch = vi
-      .fn<typeof globalThis.fetch>()
-      .mockResolvedValueOnce(new Response("busy", { status: 429 }))
-      .mockResolvedValueOnce(new Response("{}", { status: 200 }));
-    const client = new ClockifyAddonClient({
-      token: "token",
-      backendUrl: "https://api.example/api",
-      fetch,
-      sleep: async () => undefined,
-    });
+  ])(
+    "never repeats a PATCH answered with 429, whatever its body (%s) (AM-4)",
+    async (_label, body) => {
+      const fetch = vi
+        .fn<typeof globalThis.fetch>()
+        .mockResolvedValueOnce(new Response("busy", { status: 429 }))
+        .mockResolvedValueOnce(new Response("{}", { status: 200 }));
+      const client = new ClockifyAddonClient({
+        token: "token",
+        backendUrl: "https://api.example/api",
+        fetch,
+        sleep: async () => undefined,
+      });
 
-    await expect(client.request(["v1"], { method: "PATCH", body })).rejects.toMatchObject({
-      status: 429,
-    });
-    expect(fetch).toHaveBeenCalledOnce();
-  });
+      await expect(client.request(["v1"], { method: "PATCH", body })).rejects.toMatchObject({
+        status: 429,
+      });
+      expect(fetch).toHaveBeenCalledOnce();
+    },
+  );
 
   it("wraps a malformed JSON response body with a clear message and cause instead of an unattributed SyntaxError", async () => {
     const fetch = vi

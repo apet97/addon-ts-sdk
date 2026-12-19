@@ -82,19 +82,30 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 
 ### Fixed
 
-- The page script shows the add-on's own words for a refusal. A `{ status: "refused", message }` answer without a
-  job `reason` showed "Not started. Reason: undefined.", and a 403 or 409 JSON answer with a `message` showed only
-  "The request failed with HTTP 403". Both now show the message. Found in the live developer-workspace installs of
-  the reference apps.
+- The page script shows the add-on's own words for a refusal or failure. A `{ status: "refused", message }`
+  answer without a job `reason` showed "Not started. Reason: undefined." and now shows "Not started." with the
+  message; a `{ status: "failed" }` answer shows as failed with its message instead of as done; and a 403 or 409
+  JSON answer with a `message` shows the message instead of only "The request failed with HTTP 403". Found in the
+  live developer-workspace installs and the Mac host checks of the reference apps.
 - The reference apps' pages work in a real browser. The page script posts each form field as a one-item array and
   leaves read-only fields out, but `migration-kit` read only plain strings (Read CSV fell through to the Harvest
   reader and was refused, and Save mapping was refused), and `approval-payroll` read plain strings and carried the
-  week and its version in read-only fields (Prepare answered 400, and Approve and Confirm sent neither). Both now
-  accept either shape, and `approval-payroll` posts the week and version as one preselected option each.
+  week and its version in read-only fields (Prepare answered 400, and Approve and Confirm sent neither). Their
+  actions now unwrap one-value string fields, and `approval-payroll` posts the week and version as one checked
+  option each.
 - `workspace-doctor` reported "the rate changed" for new time on a project without a rate. Clockify sends such a
   project's rate as `{ amount: 0 }` and prices the time with the member's workspace rate; the doctor compared with
   0.00. A zero project or project-member rate is now no rate, and the current rate falls back to the member's
   workspace rate, then the workspace's, from `workspaces.get`.
+- `create-clockify-addon --host` could hang after printing nothing: the host child sent its report but never
+  exited, because Chrome's helper processes inherited Chrome's stderr pipe and kept it open after Chrome closed.
+  Closing the browser now releases that pipe.
+- `create-clockify-addon --host` (and `runLocalHost`) failed every run with a role other than owner or admin:
+  an admin-only component or the settings page correctly answered 403, but the report required 200. Each page
+  in the report now has `expected` (403 for those pages when the role is neither owner nor admin, else 200),
+  and `ok` compares against it. The help, the typings and the local-host guide no longer call the host without
+  `--offline` "offline": it refuses only the global `fetch` and Chrome traffic, while `--offline` on macOS
+  denies raw sockets and `node:https` too.
 - The `migration-kit` example read a wall-clock time without an offset (CSV `start`, Harvest `started_time` and
   the 09:00 day start) with the zone's offset at midnight, so a time after a daylight-saving change on the same day
   was an hour off (New York, 1 Nov 2026 20:00 became 00:00 UTC, not 01:00). It now uses the offset in force at

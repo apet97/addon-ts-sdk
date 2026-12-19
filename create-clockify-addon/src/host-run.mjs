@@ -55,17 +55,20 @@ export async function main(load, input) {
     const { role, plan, currency, timeZone } = await host.state();
     report.switches = { role, plan, currency, timeZone };
     report.install = await host.install();
+    // Clockify shows admin-only pages to owners and admins alone; other roles must be refused.
+    const admin = role === "owner" || role === "admin";
     const pages = [
-      ...(host.manifest.components ?? []).map(({ path }) => path),
+      ...(host.manifest.components ?? []),
       ...(typeof host.manifest.settings === "string"
-        ? [host.manifest.settings]
+        ? [{ path: host.manifest.settings, accessLevel: "ADMINS" }]
         : []),
     ];
     if (options.screenshots)
       await mkdir(options.screenshots, { recursive: true });
-    for (const path of pages) {
+    for (const { path, accessLevel } of pages) {
       const opened = await host.page(path);
-      const entry = { path, status: opened.status };
+      const expected = accessLevel === "ADMINS" && !admin ? 403 : 200;
+      const entry = { path, status: opened.status, expected };
       if (options.screenshots && opened.status === 200) {
         const shot = await host.screenshot(path, {
           file: join(options.screenshots, slug(path) + ".png"),
@@ -86,7 +89,8 @@ export async function main(load, input) {
   report.ok =
     report.install.status < 300 &&
     report.pages.every(
-      ({ status, outside = [] }) => status === 200 && !outside.length,
+      ({ status, expected, outside = [] }) =>
+        status === expected && !outside.length,
     ) &&
     report.uninstall.status < 300 &&
     !Object.keys(report.uninstall.residual).length &&

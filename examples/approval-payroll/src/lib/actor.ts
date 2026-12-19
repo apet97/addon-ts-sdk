@@ -20,17 +20,3 @@ export async function actor(
 export function reply(outcome: Outcome) {
   return json(outcome, outcome.ok ? 200 : outcome.status);
 }
-
-/**
- * The fields of an action body, one value each. The page's forms post each field as a one-item array; API clients
- * and tests post plain values.
- */
-export function fields(body: unknown): Record<string, unknown> {
-  if (!body || typeof body !== "object" || Array.isArray(body)) return {};
-  return Object.fromEntries(
-    Object.entries(body).map(([name, value]) => [
-      name,
-      Array.isArray(value) && value.length === 1 ? value[0] : value,
-    ]),
-  );
-}

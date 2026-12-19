@@ -43,16 +43,26 @@ function status(period: Period): string {
   }
 }
 
-/** A field that posts its one value. */
-const only = <const Id extends string>(id: Id, name: string, value: string) =>
-  dropdown({ id, name, value, allowedValues: [value], required: true });
-
-/** One small form for each step a person can take on a period. The server checks who sends it. */
+/**
+ * One small form for each step a person can take on a period. The server checks who sends it. The week and version
+ * are one-choice fields, not read-only ones, because the page script leaves read-only fields out of what it posts.
+ */
 function steps(period: Period) {
-  // One preselected option each, not read-only fields: the page script leaves read-only fields out of the body.
   const fields = [
-    only("period", "Week", period.start),
-    only("digest", "Version", period.digest),
+    dropdown({
+      id: "period",
+      name: "Week",
+      value: period.start,
+      allowedValues: [period.start],
+      required: true,
+    }),
+    dropdown({
+      id: "digest",
+      name: "Version",
+      value: period.digest,
+      allowedValues: [period.digest],
+      required: true,
+    }),
   ];
   const id = period.start.replaceAll("-", "");
   switch (period.stage) {

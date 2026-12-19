@@ -170,6 +170,35 @@ describe("local Clockify host", { timeout: 60_000 }, () => {
     );
   });
 
+  it("leaves no Chrome pipe open after close, so a host process can exit", async (test) => {
+    if (!findChrome()) return test.skip("Chrome or Chromium is not installed; set CHROME_PATH.");
+    const pipes = () =>
+      process.getActiveResourcesInfo().filter((name) => name === "PipeWrap").length;
+    const before = pipes();
+    // Chrome's helpers inherit its stderr and sometimes outlive it, so repeat to catch a leaked pipe.
+    for (let run = 0; run < 3; run++) {
+      const db = createSqliteDatabase(":memory:");
+      const host = await startLocalHost({ addon: notes, db });
+      await host.install();
+      await host.screenshot("/components/notes");
+      await host.close();
+      db.close();
+    }
+    expect(pipes()).toBe(before);
+  });
+
+  it("expects admin-only pages and settings to refuse a member", { timeout: 180_000 }, async () => {
+    const report = await runLocalHost({
+      directory: join(import.meta.dirname, "../../examples/budget-alerts"),
+      role: "member",
+    });
+    expect(report.pages).toEqual([
+      { path: "/components/alerts", status: 403, expected: 403 },
+      { path: "/settings", status: 403, expected: 403 },
+    ]);
+    expect(report.ok).toBe(true);
+  });
+
   it("refuses an add-on without instantiate and unknown switches", async () => {
     await expect(startLocalHost({ addon: {} as never })).rejects.toThrow(/defineAddon/);
     await expect(

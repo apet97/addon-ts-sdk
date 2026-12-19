@@ -242,3 +242,19 @@ test("uninstall leaves no rows, and the Harvest token is never stored", async ()
     {},
   );
 });
+
+test("the page's forms: read and mapping take the browser's one-value arrays", async () => {
+  await using run = await lab();
+  const { csv } = csvRows(2);
+  // The page script sends FormData, so each field arrives as an array of strings.
+  const read = await run.post("/actions/read", {
+    csv: [csv],
+    timeZone: ["UTC"],
+  });
+  assert.equal(read.status, "read", JSON.stringify(read));
+  assert.equal(read.entries, 2);
+  const saved = await run.post("/actions/mapping", {
+    mapping: [JSON.stringify(read.mapping)],
+  });
+  assert.equal(saved.status, "saved", JSON.stringify(saved));
+});

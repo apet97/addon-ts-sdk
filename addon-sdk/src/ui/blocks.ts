@@ -367,12 +367,14 @@ function result(text) {
     return ["done", text];
   }
   if (typeof reply === "string") return ["done", reply];
+  const message = typeof reply?.message === "string" ? reply.message : undefined;
   if (reply?.status === "started") return ["done", "Started. The job runs in the background."];
-  if (reply?.status === "refused")
-    return typeof reply.reason !== "string" && typeof reply.message === "string"
-      ? ["failed", reply.message]
-      : ["failed", "Not started. " + (refusals[reply.reason] ?? "Reason: " + reply.reason + ".")];
-  return ["done", typeof reply?.message === "string" ? reply.message : "Done."];
+  if (reply?.status === "refused") {
+    const why = refusals[reply.reason] ?? message ?? (typeof reply.reason === "string" ? "Reason: " + reply.reason + "." : "");
+    return ["failed", ("Not started. " + why).trim()];
+  }
+  if (reply?.status === "failed") return ["failed", message ?? "The action failed. Try again later."];
+  return ["done", message ?? "Done."];
 }
 function request(path, body) {
   return fetch(path, {

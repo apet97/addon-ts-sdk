@@ -236,7 +236,7 @@ async function readBody(response) {
 }
 
 /**
- * Run an add-on inside a simulated Clockify with no network access: install it, open and use
+ * Run an add-on inside a simulated Clockify with fetch kept on loopback: install it, open and use
  * its pages, send webhooks and jobs, take screenshots in headless Chrome and uninstall it.
  * Switch role, plan, currency or time zone with `switch`, which starts a fresh workspace.
  */

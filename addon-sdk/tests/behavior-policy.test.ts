@@ -10,7 +10,10 @@ describe("the add-on policy subset", () => {
   it("equals the paired SDK's generated policy, value for value", () => {
     expect(policy.addon).toEqual(sdkPolicy.addon);
     expect(policy.errors.rateStatus).toEqual(sdkPolicy.errors.rateStatus);
-    expect(policy.lag).toEqual({ uncertainCreate: sdkPolicy.lag.uncertainCreate, absence: sdkPolicy.lag.absence });
+    expect(policy.lag).toEqual({
+      uncertainCreate: sdkPolicy.lag.uncertainCreate,
+      absence: sdkPolicy.lag.absence,
+    });
     expect(Object.isFrozen(policy.addon)).toBe(true);
   });
 
@@ -18,7 +21,11 @@ describe("the add-on policy subset", () => {
     const { render } = (await import("../scripts/generate-behavior-policy.mjs")) as {
       render: (bundle: unknown) => string;
     };
-    const bundle = JSON.parse(readFileSync(require.resolve("@apet97/clockify115-sdk/behavior-model.json"), "utf8"));
-    expect(readFileSync(new URL("../src/generated/behavior-policy.ts", import.meta.url), "utf8")).toBe(render(bundle));
+    const bundle = JSON.parse(
+      readFileSync(require.resolve("@apet97/clockify115-sdk/behavior-model.json"), "utf8"),
+    );
+    expect(
+      readFileSync(new URL("../src/generated/behavior-policy.ts", import.meta.url), "utf8"),
+    ).toBe(render(bundle));
   });
 });
