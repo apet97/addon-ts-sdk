@@ -1,0 +1,82 @@
+import type { ActionHandler } from "../generated/handlers.js";
+import { failureOf, readProjects, readUsers } from "../lib/clockify.js";
+import { currentPlan } from "../lib/engine.js";
+import { planDigest, preImportRates } from "../lib/plan.js";
+import {
+  MigrationChanged,
+  openMigration,
+  saveMigration,
+} from "../lib/store.js";
+
+/**
+ * Start or continue the import. The start is refused when the preview is not the one the admin saw, or when anything
+ * the plan uses changed since (PLAN_STALE), and when the plan has blockers (MAPPING_BLOCKED). The first start locks the
+ * mapping and records the project member rates the import restores at the end.
+ */
+const handler: ActionHandler<"components.migrate.actions.start"> = async (
+  ctx,
+) => {
+  const body = (ctx.body ?? {}) as Record<string, unknown>;
+  const item = await openMigration(ctx.storage);
+  const migration = item?.value;
+  if (!item || !migration?.preview || migration.status !== "previewed")
+    return {
+      status: "refused",
+      code: "NO_PREVIEW",
+      message: "Preview the import first.",
+    };
+  const stale = {
+    status: "refused",
+    code: "PLAN_STALE",
+    message:
+      "Something the plan uses changed since the preview. Preview again.",
+  } as const;
+  if (
+    typeof body.digest === "string" &&
+    body.digest !== migration.preview.digest
+  )
+    return stale;
+  try {
+    const [users, projects] = await Promise.all([
+      readUsers(ctx.clockify),
+      readProjects(ctx.clockify),
+    ]);
+    if (
+      planDigest(migration.snapshotHash, migration.mapping, users, projects) !==
+      migration.preview.digest
+    )
+      return stale;
+    const plan = await currentPlan(ctx.storage, migration, users, projects);
+    if (plan.blockers.length)
+      return {
+        status: "refused",
+        code: "MAPPING_BLOCKED",
+        message: plan.blockers.map((blocker) => blocker.message).join(" "),
+      };
+    await saveMigration(
+      ctx.storage,
+      {
+        ...migration,
+        status: "importing",
+        locked: true,
+        preRates: migration.preRates ?? preImportRates(plan, projects),
+        stop: undefined,
+      },
+      item.revision,
+    );
+  } catch (error) {
+    if (error instanceof MigrationChanged) return stale;
+    const failure = await failureOf(error);
+    if (!failure) throw error;
+    return { status: "failed", ...failure };
+  }
+  const started = await ctx.jobs.start("import", { subjectId: migration.id });
+  return started.status === "started"
+    ? { status: "started", subjectId: migration.id }
+    : {
+        status: "refused",
+        code: "IMPORT_RUNNING",
+        message: `The import did not start: ${started.reason}.`,
+      };
+};
+export default handler;

@@ -1,0 +1,57 @@
+{
+  "specVersion": 2,
+  "key": "migration-kit",
+  "name": "Migration kit",
+  "description": "Imports time from Harvest or a CSV file through one engine: locked mappings, a preview that must be current, receipts that survive restarts, historical rates and a final reconciliation.",
+  "icon": "icon.svg",
+  "runtime": "node",
+  "store": "sqlite",
+  "minimalSubscriptionPlan": "PRO",
+  "components": {
+    "migrate": {
+      "type": "sidebar",
+      "label": "Migration",
+      "accessLevel": "ADMINS",
+      "uses": [],
+      "actions": {
+        "start": {
+          "accessLevel": "ADMINS",
+          "uses": ["users.list", "projects.list"]
+        },
+        "close": { "accessLevel": "ADMINS", "uses": [] }
+      }
+    }
+  },
+  "actions": {
+    "read": {
+      "accessLevel": "ADMINS",
+      "uses": ["users.list", "projects.list"]
+    },
+    "mapping": { "accessLevel": "ADMINS", "uses": [] },
+    "preview": {
+      "accessLevel": "ADMINS",
+      "uses": ["users.list", "projects.list"]
+    },
+    "reconcile": { "accessLevel": "ADMINS", "uses": [] }
+  },
+  "jobs": {
+    "import": {
+      "concurrency": "one-per-workspace",
+      "uses": [
+        "users.list",
+        "timeEntries.createForUser",
+        "timeEntries.listForUser",
+        "projects.create",
+        "projects.list",
+        "projects.updateUserHourlyRate",
+        "projects.updateUserCostRate"
+      ]
+    },
+    "reconcile": {
+      "concurrency": "one-per-workspace",
+      "uses": ["users.list", "projects.list", "timeEntries.get"]
+    },
+    "resume": { "every": "hour", "uses": [] }
+  },
+  "$schema": "./node_modules/create-clockify-addon/addon.spec.schema.json"
+}

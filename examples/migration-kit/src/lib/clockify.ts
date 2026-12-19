@@ -1,0 +1,362 @@
+import {
+  classifyClockifyFailure,
+  type ClockifyFailure,
+} from "@apet97/clockify-addon-sdk/clockify115";
+import { entryListBounds, entryStartsIn } from "@apet97/clockify115-sdk/dates";
+import {
+  clockifyErrorDetail,
+  isClockifyApiError,
+} from "@apet97/clockify115-sdk/errors";
+import { iterPages, type IterOptions } from "@apet97/clockify115-sdk/iter";
+import {
+  runWrite,
+  type WriteOutcome,
+} from "@apet97/clockify115-sdk/write-outcome";
+import { fold } from "./source.js";
+
+const PAGE_SIZE = 200;
+const MAX_PAGES = 50;
+
+/** A failure the page shows to the admin as it is. */
+export class MigrationFailure extends Error {
+  constructor(
+    readonly code: string,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+const FAILURES: Readonly<Record<ClockifyFailure["kind"], string>> = {
+  expired:
+    "Clockify did not accept the credentials of the add-on. Open the page again.",
+  forbidden: "Clockify did not let the add-on read or change these records.",
+  restricted: "Clockify does not allow this operation for add-ons.",
+  "rate-limited": "Clockify received too many requests. Try again later.",
+  incomplete: "Clockify sent an incomplete list. Try again later.",
+  unavailable: "Clockify did not answer. Try again later.",
+};
+
+/** The code and text the page shows for a failure, or undefined for a failure of the add-on itself. */
+export async function failureOf(
+  error: unknown,
+): Promise<{ code: string; message: string } | undefined> {
+  if (error instanceof MigrationFailure)
+    return { code: error.code, message: error.message };
+  try {
+    const failure = await classifyClockifyFailure(error);
+    return {
+      code: `CLOCKIFY_${failure.kind.toUpperCase().replace("-", "_")}`,
+      message: FAILURES[failure.kind],
+    };
+  } catch {
+    return undefined;
+  }
+}
+
+interface Paged {
+  readonly page?: number;
+  readonly "page-size"?: number;
+}
+
+const complete = (what: string): IterOptions => ({
+  pageSize: PAGE_SIZE,
+  maxPages: MAX_PAGES,
+  onTruncated: () => {
+    throw new MigrationFailure(
+      "TOO_MANY",
+      `Clockify lists more than ${PAGE_SIZE * MAX_PAGES} ${what}.`,
+    );
+  },
+  onPartialPage: () => {
+    throw new MigrationFailure("CLOCKIFY_INCOMPLETE", FAILURES.incomplete);
+  },
+});
+
+async function all<T>(
+  list: (request: Paged) => PromiseLike<readonly T[]>,
+  what: string,
+): Promise<T[]> {
+  const items: T[] = [];
+  for await (const page of iterPages(list, {}, complete(what)))
+    items.push(...page.items);
+  return items;
+}
+
+interface Rate {
+  readonly amount?: number | null;
+}
+const amount = (rate: Rate | null | undefined) =>
+  typeof rate?.amount === "number" ? rate.amount : null;
+
+export interface DestUser {
+  readonly id: string;
+  readonly name: string;
+  readonly email: string;
+  readonly status: string;
+}
+
+export interface DestMember {
+  readonly userId: string;
+  readonly active: boolean;
+  readonly hourlyCents: number | null;
+  readonly costCents: number | null;
+}
+
+export interface DestProject {
+  readonly id: string;
+  readonly name: string;
+  readonly archived: boolean;
+  readonly members: readonly DestMember[];
+}
+
+interface UserClient {
+  users: {
+    list(request: Paged & Record<string, unknown>): PromiseLike<
+      readonly {
+        id?: string | null;
+        name?: string | null;
+        email?: string | null;
+        status?: string | null;
+      }[]
+    >;
+  };
+}
+
+interface ProjectClient {
+  projects: {
+    list(request: Paged): PromiseLike<
+      readonly {
+        id?: string | null;
+        name?: string | null;
+        archived?: boolean | null;
+        memberships?:
+          | readonly {
+              userId?: string | null;
+              membershipStatus?: string | null;
+              hourlyRate?: Rate | null;
+              costRate?: Rate | null;
+            }[]
+          | null;
+      }[]
+    >;
+  };
+}
+
+export async function readUsers(clockify: UserClient): Promise<DestUser[]> {
+  const users = await all(
+    (request) =>
+      clockify.users.list({
+        ...request,
+        status: "ALL",
+        "include-roles": false,
+      }),
+    "users",
+  );
+  return users.map((user) => ({
+    id: user.id ?? "",
+    name: user.name ?? "",
+    email: user.email ?? "",
+    status: user.status ?? "ACTIVE",
+  }));
+}
+
+export async function readProjects(
+  clockify: ProjectClient,
+): Promise<DestProject[]> {
+  const projects = await all(
+    (request) => clockify.projects.list(request),
+    "projects",
+  );
+  return projects.map((project) => ({
+    id: project.id ?? "",
+    name: project.name ?? "",
+    archived: project.archived === true,
+    members: (project.memberships ?? []).map((member) => ({
+      userId: member.userId ?? "",
+      active: (member.membershipStatus ?? "ACTIVE") === "ACTIVE",
+      hourlyCents: amount(member.hourlyRate),
+      costCents: amount(member.costRate),
+    })),
+  }));
+}
+
+/** The body of one time entry the engine creates. */
+export interface EntryBody {
+  readonly userId: string;
+  readonly start: string;
+  readonly end: string;
+  readonly description?: string;
+  readonly projectId?: string;
+  readonly billable: boolean;
+}
+
+/** A time entry as Clockify returns it. */
+export interface ListedEntry {
+  readonly id?: string | null;
+  readonly userId?: string | null;
+  readonly description?: string | null;
+  readonly projectId?: string | null;
+  readonly billable?: boolean | null;
+  readonly hourlyRate?: Rate | null;
+  readonly timeInterval?: {
+    readonly start?: string | null;
+    readonly end?: string | null;
+  } | null;
+}
+
+const second = (time: string | null | undefined) =>
+  time ? Math.floor(Date.parse(time) / 1_000) : NaN;
+
+/** Whether a listed entry is the entry of this body: same person, times, project and description. */
+export function sameEntry(body: EntryBody, entry: ListedEntry): boolean {
+  return (
+    second(entry.timeInterval?.start) === second(body.start) &&
+    second(entry.timeInterval?.end) === second(body.end) &&
+    (entry.projectId || undefined) === body.projectId &&
+    (entry.description || undefined) === body.description
+  );
+}
+
+/**
+ * The Clockify side the engine writes to. The add-on builds it from `ctx.clockify`; every call waits for the SDK's
+ * shared request budget, which also pauses the workspace after a 429.
+ */
+export interface Destination {
+  createEntry(body: EntryBody): Promise<WriteOutcome<{ id: string }>>;
+  /** One complete search for the entry of this body, for the read-back of an uncertain create. */
+  findEntry(body: EntryBody): Promise<{ id: string } | undefined>;
+  createProject(name: string): Promise<WriteOutcome<{ id: string }>>;
+  findProject(name: string): Promise<{ id: string } | undefined>;
+  projects(): Promise<DestProject[]>;
+  /** Set a project member's rates. A null leaves that rate as it is. */
+  setMemberRates(
+    projectId: string,
+    userId: string,
+    rates: MemberRateWrite,
+  ): Promise<void>;
+}
+
+export interface MemberRateWrite {
+  readonly hourlyCents: number | null;
+  readonly costCents: number | null;
+}
+
+interface ImportClient extends ProjectClient {
+  timeEntries: {
+    createForUser(request: {
+      userId: string;
+      start: string;
+      end: string;
+      description?: string;
+      projectId?: string;
+      billable: boolean;
+    }): PromiseLike<{ id?: string | null }>;
+    listForUser(
+      request: Paged & { userId: string; start: string; end: string },
+    ): PromiseLike<readonly ListedEntry[]>;
+  };
+  projects: ProjectClient["projects"] & {
+    create(request: {
+      name: string;
+      isPublic: boolean;
+    }): PromiseLike<{ id?: string | null }>;
+    updateUserHourlyRate(request: {
+      projectId: string;
+      userId: string;
+      amount: number;
+    }): PromiseLike<unknown>;
+    updateUserCostRate(request: {
+      projectId: string;
+      userId: string;
+      amount: number;
+    }): PromiseLike<unknown>;
+  };
+}
+
+/** The destination of the import job. */
+export function clockifyDestination(clockify: ImportClient): Destination {
+  return {
+    createEntry: (body) =>
+      runWrite(async () => {
+        const { id } = await clockify.timeEntries.createForUser({ ...body });
+        return { id: id ?? "" };
+      }),
+    async findEntry(body) {
+      const window = {
+        start: body.start,
+        end: new Date(Date.parse(body.start) + 1_000).toISOString(),
+      };
+      for await (const page of iterPages(
+        (request: Paged) =>
+          clockify.timeEntries.listForUser({
+            ...request,
+            userId: body.userId,
+            ...entryListBounds(window),
+          }),
+        {},
+        complete("time entries near one start"),
+      ))
+        for (const entry of page.items)
+          if (
+            entry.id &&
+            entryStartsIn(entry, window) &&
+            sameEntry(body, entry)
+          )
+            return { id: entry.id };
+      return undefined;
+    },
+    createProject: (name) =>
+      runWrite(async () => {
+        const { id } = await clockify.projects.create({ name, isPublic: true });
+        return { id: id ?? "" };
+      }),
+    async findProject(name) {
+      const found = (await readProjects(clockify)).find(
+        (project) => fold(project.name) === fold(name),
+      );
+      return found && { id: found.id };
+    },
+    projects: () => readProjects(clockify),
+    async setMemberRates(projectId, userId, rates) {
+      if (rates.hourlyCents !== null)
+        await clockify.projects.updateUserHourlyRate({
+          projectId,
+          userId,
+          amount: rates.hourlyCents,
+        });
+      if (rates.costCents !== null)
+        await clockify.projects.updateUserCostRate({
+          projectId,
+          userId,
+          amount: rates.costCents,
+        });
+    },
+  };
+}
+
+interface EntryClient {
+  timeEntries: {
+    get(request: { timeEntryId: string }): PromiseLike<ListedEntry>;
+  };
+}
+
+/** Read one entry by ID, or "missing" when Clockify does not have it. */
+export async function readEntry(
+  clockify: EntryClient,
+  id: string,
+): Promise<ListedEntry | "missing"> {
+  try {
+    return await clockify.timeEntries.get({ timeEntryId: id });
+  } catch (error) {
+    // Clockify answers 400 "doesn't belong to Workspace" for an entry ID it does not have, as for a deleted entry.
+    if (
+      isClockifyApiError(error) &&
+      (error.statusCode === 404 ||
+        (error.statusCode === 400 &&
+          clockifyErrorDetail(error).includes("doesn't belong to Workspace")))
+    )
+      return "missing";
+    throw error;
+  }
+}

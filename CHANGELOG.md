@@ -45,6 +45,13 @@ Next release: 2.0.0, because `AddonErrorSource` gains values (see Breaking).
 
 ### Added
 
+- Reference application `examples/migration-kit`: one import engine with a Harvest adapter and a CSV
+  adapter. It keeps source/account/workspace receipts with payload hashes in `ctx.storage`, writes a
+  receipt before each create so a lost answer or a crash is read back instead of sent again, locks
+  the mapping at the first start, refuses a stale preview (`PLAN_STALE`), lists row refusals and
+  stops after five in a row (`ROW_REJECTED`), sets project member rates per rate period, restores
+  the rates in effect before the import, and reconciles every written row. Its invariants run
+  against the twin under fault injection, and two planted bugs each break one of them.
 - Production kit in `/define`: `ctx.storage`, JSON storage confined to the verified installation
   (`get`, `put` with `expectedRevision`, `delete`, `list` with prefix and cursor) in memory, SQLite,
   PostgreSQL and D1, in handlers, webhooks, lifecycle hooks, links and jobs.
@@ -148,6 +155,8 @@ Next release: 2.0.0, because `AddonErrorSource` gains values (see Breaking).
 
 ### Fixed
 
+- `create-clockify-addon --host --offline` no longer refuses its own `--offline` switch on the
+  command line; the switch only worked through `runLocalHost({ offline: true })`.
 - `--regenerate` does not add back a generated dependency or script that you removed.
   `clockifyAddon.generated` in `package.json` records the keys that the last generation wrote.
 - The first generation from a spec with `icon` copies the icon from beside the spec.

@@ -1,0 +1,376 @@
+import assert from "node:assert/strict";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
+import { validateClockifyManifest } from "@apet97/clockify-addon-sdk";
+import {
+  serve,
+  type RunningAddon,
+} from "@apet97/clockify-addon-sdk/runtime/node";
+import { firstRow, sql } from "@apet97/clockify-addon-sdk/stores/sql";
+import { createSqliteDatabase } from "@apet97/clockify-addon-sdk/stores/sqlite";
+import {
+  emulateAddon,
+  type AddonEmulator,
+  type EmulateAddonOptions,
+} from "@apet97/clockify115-testkit/addon";
+import { addon as builtAddon } from "../src/generated/addon.js";
+import { tokenCodec } from "../src/generated/codec.js";
+import { HARVEST_API } from "../src/lib/adapters/harvest.js";
+import type { Migration, Receipt } from "../src/lib/store.js";
+import expected from "../manifest.json" with { type: "json" };
+
+const PARENT_ORIGIN = "https://app.clockify.me";
+/** The emulator's owner, who installs the add-on. */
+export const OWNER = {
+  id: "000000000000000000000002",
+  email: "mock@example.com",
+};
+/** The other member, whose time the twin takes on a public project. */
+export const MEMBER = {
+  id: "0000000000000000000000b2",
+  name: "Other User",
+  email: "other@example.com",
+};
+/** The twin's public project. */
+export const PUBLIC_PROJECT = {
+  id: "000000000000000000000a03",
+  name: "Public Project",
+};
+const PUMP_MS = 500;
+const POLLS = 4_000;
+const POLL_MS = 5;
+export const LEASE_MS = 120_000;
+const JOB_OPTIONS = {
+  leaseMs: LEASE_MS,
+  renewIntervalMs: 100,
+  shutdownWaitMs: 200,
+};
+
+export const manifest = (() => {
+  const validated = validateClockifyManifest(expected);
+  assert.ok(validated.ok, "The generated manifest is valid.");
+  return validated.value;
+})();
+
+export type Addon = typeof builtAddon;
+/** Wrap the add-on's Clockify transport. */
+export type Transport = (clock: AddonEmulator) => typeof fetch;
+
+export interface Reply {
+  readonly status: string;
+  readonly code?: string;
+  readonly message?: string;
+  readonly digest?: string;
+  readonly subjectId?: string;
+  readonly [key: string]: unknown;
+}
+
+export interface Lab extends AsyncDisposable {
+  readonly clock: AddonEmulator;
+  readonly server: RunningAddon;
+  /** Start another add-on process on the same database. Requests go to the newest process. */
+  boot(transport?: Transport): Promise<RunningAddon>;
+  post(path: string, body?: object): Promise<Reply>;
+  migration(): Promise<Migration | undefined>;
+  receipts(): Promise<Map<string, Receipt>>;
+  /** Wait until a job of the migration has ended and released its lease. */
+  settled(subjectId: string): Promise<Migration>;
+  /** Read, preview and start, and wait for the import to end. */
+  importAll(read: object): Promise<Migration>;
+  /** Run the final check and wait for it. */
+  check(): Promise<Migration>;
+}
+
+export interface LabOptions {
+  readonly addon?: Addon;
+  readonly emulator?: Omit<EmulateAddonOptions, "manifest" | "handler">;
+  readonly transport?: Transport;
+  /** Harvest responses by path, for the fake Harvest. */
+  readonly harvest?: FakeHarvest;
+}
+
+/** A fake Harvest API v2 that pages its lists as Harvest does. */
+export interface FakeHarvest {
+  readonly users: readonly object[];
+  readonly projects: readonly object[];
+  readonly time_entries: readonly object[];
+  /** Every request the fake received. */
+  readonly requests?: Request[];
+}
+
+function harvestResponse(fake: FakeHarvest, request: Request): Response {
+  fake.requests?.push(request);
+  if (request.headers.get("authorization") !== "Bearer harvest-token")
+    return new Response("{}", { status: 401 });
+  const url = new URL(request.url);
+  const key = url.pathname.split("/").at(-1) as
+    "users" | "projects" | "time_entries";
+  const list = fake[key];
+  if (!Array.isArray(list)) return new Response("{}", { status: 404 });
+  const page = Number(url.searchParams.get("page") ?? 1);
+  const per = Math.min(Number(url.searchParams.get("per_page") ?? 100), 3);
+  const items = list.slice((page - 1) * per, page * per);
+  return Response.json({
+    [key]: items,
+    next_page: page * per < list.length ? page + 1 : null,
+  });
+}
+
+export async function lab(options: LabOptions = {}): Promise<Lab> {
+  const stack = new AsyncDisposableStack();
+  const directory = mkdtempSync(join(tmpdir(), "migration-kit-"));
+  stack.defer(() => rmSync(directory, { recursive: true, force: true }));
+  const file = join(directory, "addon.sqlite");
+  const realFetch = globalThis.fetch;
+  if (options.harvest) {
+    const fake = options.harvest;
+    globalThis.fetch = (input, init) => {
+      const request = new Request(input, init);
+      return request.url.startsWith(HARVEST_API)
+        ? Promise.resolve(harvestResponse(fake, request))
+        : realFetch(request);
+    };
+    stack.defer(() => {
+      globalThis.fetch = realFetch;
+    });
+  }
+  let running: RunningAddon | undefined;
+  const clock = emulateAddon({
+    manifest,
+    role: "owner",
+    ...options.emulator,
+    handler: (request) => {
+      assert.ok(running, "The add-on is running.");
+      return realFetch(
+        running.url + request.url.slice(manifest.baseUrl.length),
+        request,
+      );
+    },
+  });
+  stack.defer(() => clock.close());
+  const db = createSqliteDatabase(file);
+  stack.defer(() => db.close());
+  const key = Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString(
+    "base64",
+  );
+  async function boot(transport?: Transport) {
+    running = await serve(options.addon ?? builtAddon, {
+      env: {},
+      port: 0,
+      publicOrigin: manifest.baseUrl,
+      parentOrigin: PARENT_ORIGIN,
+      publicKey: clock.publicKeyPem,
+      fetch: transport ? transport(clock) : clock.fetch,
+      databasePath: file,
+      codec: tokenCodec(key),
+      schedule: "manual",
+      now: () => clock.now(),
+      jobOptions: JOB_OPTIONS,
+    });
+    const server = running;
+    stack.defer(() => server.close());
+    return server;
+  }
+  await boot(options.transport);
+  assert.ok(
+    (await clock.sendLifecycle("INSTALLED")).ok,
+    "INSTALLED is accepted.",
+  );
+  async function value<T>(collection: string, itemKey: string) {
+    const row = await firstRow(
+      db,
+      sql(
+        "SELECT value_json FROM clockify_addon_data WHERE collection = ? AND item_key = ?",
+        [collection, itemKey],
+      ),
+    );
+    return row ? (JSON.parse(String(row.value_json)) as T) : undefined;
+  }
+  async function post(path: string, body: object = {}) {
+    const response = await clock.sendFromComponent(path, {
+      method: "POST",
+      body,
+      role: "admin",
+    });
+    assert.equal(response.status, 200, path);
+    return (await response.json()) as Reply;
+  }
+  async function settled(subjectId: string) {
+    for (let poll = 0; poll < POLLS; poll++) {
+      assert.ok(running);
+      const subject = await running.addon.jobs
+        .forInstallation(
+          { workspaceId: clock.workspaceId, addonId: clock.addonId },
+          () => Promise.reject(new Error("A status read needs no client.")),
+        )
+        .status(subjectId);
+      const released =
+        subject?.status === "unowned" &&
+        subject.state !== "idle" &&
+        !(await firstRow(
+          db,
+          sql("SELECT owner FROM clockify_job_leases WHERE generation = ?", [
+            subject.generation,
+          ]),
+        ));
+      if (released) {
+        const migration = await value<Migration>("migration", "open");
+        assert.ok(migration, "The migration is open.");
+        return migration;
+      }
+      await clock.advance(PUMP_MS);
+      await delay(POLL_MS);
+    }
+    assert.fail(`The job of ${subjectId} did not settle.`);
+  }
+  const lab: Lab = {
+    clock,
+    get server() {
+      assert.ok(running);
+      return running;
+    },
+    boot,
+    post,
+    migration: () => value<Migration>("migration", "open"),
+    async receipts() {
+      const rows = await db.run(
+        sql(
+          "SELECT item_key, value_json FROM clockify_addon_data WHERE collection = 'receipt'",
+        ),
+      );
+      return new Map(
+        rows.map((row) => [
+          String(row.item_key),
+          JSON.parse(String(row.value_json)) as Receipt,
+        ]),
+      );
+    },
+    settled,
+    async importAll(read) {
+      const reply = await post("/actions/read", read);
+      assert.equal(reply.status, "read", JSON.stringify(reply));
+      const preview = await post("/actions/preview");
+      assert.equal(preview.status, "previewed", JSON.stringify(preview));
+      assert.deepEqual(preview.blockers, []);
+      const started = await post("/actions/start", { digest: preview.digest });
+      assert.equal(started.status, "started", JSON.stringify(started));
+      return settled(String(started.subjectId));
+    },
+    async check() {
+      const started = await post("/actions/reconcile");
+      assert.equal(started.status, "started", JSON.stringify(started));
+      return settled(String(started.subjectId));
+    },
+    [Symbol.asyncDispose]: () => stack.disposeAsync(),
+  };
+  return lab;
+}
+
+/** The twin's entries with this description. */
+export function entriesNamed(clock: AddonEmulator, description: string) {
+  return clock.state.entries.filter(
+    (entry) => entry.description === description,
+  );
+}
+
+/** Each named row exists exactly once in the twin. */
+export function assertEachOnce(clock: AddonEmulator, names: readonly string[]) {
+  for (const name of names)
+    assert.equal(entriesNamed(clock, name).length, 1, name);
+}
+
+const DAY = Date.parse("2026-11-02T00:00:00Z");
+
+/**
+ * Rows of the CSV adapter in the two shapes the twin admits for an owner: the owner's own time without a project, and
+ * the other member's non-billable time on the public project.
+ */
+export function csvRows(
+  count: number,
+  prefix = "Row",
+): { csv: string; names: string[] } {
+  const names: string[] = [];
+  const lines = ["id,person,email,project,notes,start,end,billable"];
+  for (let index = 0; index < count; index++) {
+    const start = new Date(DAY + index * 3_600_000)
+      .toISOString()
+      .replace(".000Z", "Z");
+    const end = new Date(DAY + index * 3_600_000 + 45 * 60_000)
+      .toISOString()
+      .replace(".000Z", "Z");
+    const name = `${prefix} ${index + 1}`;
+    names.push(name);
+    lines.push(
+      index % 2 === 0
+        ? `c${index + 1},Mock User,${OWNER.email},,${name},${start},${end},no`
+        : `c${index + 1},Other User,${MEMBER.email},${PUBLIC_PROJECT.name},${name},${start},${end},no`,
+    );
+  }
+  return { csv: lines.join("\n") + "\n", names };
+}
+
+/** A fake Harvest account: the other member's time on a project the import creates and on the public project, plus rows the Harvest rules skip. */
+export function harvestAccount(
+  count: number,
+  prefix = "Harvest",
+): FakeHarvest & { names: string[] } {
+  const names: string[] = [];
+  const entries: object[] = [];
+  for (let index = 0; index < count; index++) {
+    const name = `${prefix} ${index + 1}`;
+    names.push(name);
+    const internal = index % 2 === 0;
+    entries.push({
+      id: 1000 + index,
+      spent_date: new Date(DAY + Math.floor(index / 4) * 86_400_000)
+        .toISOString()
+        .slice(0, 10),
+      hours: 0.76,
+      rounded_hours: 0.75,
+      notes: name,
+      is_running: false,
+      billable: false,
+      billable_rate: null,
+      cost_rate: null,
+      started_time: null,
+      user: { id: 2 },
+      project: { id: internal ? 10 : 20 },
+    });
+  }
+  entries.push(
+    {
+      id: 9001,
+      spent_date: "2026-11-02",
+      hours: -1,
+      rounded_hours: -1,
+      billable: false,
+      user: { id: 1 },
+      project: { id: 10 },
+    },
+    {
+      id: 9002,
+      spent_date: "2026-11-02",
+      hours: 1,
+      rounded_hours: 1,
+      is_running: true,
+      billable: false,
+      user: { id: 1 },
+      project: { id: 10 },
+    },
+  );
+  return {
+    names,
+    requests: [],
+    users: [
+      { id: 1, first_name: "Mock", last_name: "User", email: OWNER.email },
+      { id: 2, first_name: "Other", last_name: "User", email: MEMBER.email },
+    ],
+    projects: [
+      { id: 10, name: "Internal", code: null, client: null },
+      { id: 20, name: PUBLIC_PROJECT.name, code: null, client: null },
+    ],
+    time_entries: entries,
+  };
+}
