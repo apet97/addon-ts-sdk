@@ -300,11 +300,12 @@ Next release: 2.0.0, because `AddonErrorSource` gains values (see Breaking).
 - Readiness has a `key` check. It fails when the manifest key is the placeholder
   `replace-with-your-unique-addon-key` and tells you to set `key` in `addon.spec.json`.
 - In a job, `ctx.clockify` waits out a rate-limited read: an operation whose effect is `read`,
-  including a POST report such as `reports.detailed`. It waits as long as Clockify asks, at most 30
-  seconds, checks the job's fence and sends the read again, at most `JOB_RATE_LIMIT_WAITS` (5) times
-  from `@apet97/clockify-addon-sdk/define`. It never repeats a write. Webhook, action, view and link
-  handlers send each request once. `createClockifyBridgeClient` takes `repeatFence` for the same
-  behavior.
+  including a POST report such as `reports.detailed`. It waits as long as Clockify asks, at most
+  `policy.addon.hintCap` (30 seconds), checks the job's fence and sends the read again, within the
+  call's one budget: its `maxRetries`, or `policy.addon.waits` (5) when it sets none. It never repeats
+  a write. Page, action and view handlers (a viewer token) send a `GET` or `HEAD` answered with 429
+  again after the workspace pause, at most twice; webhook and link handlers send each request once.
+  `createClockifyBridgeClient` takes `repeatFence` for the job behavior.
 - A defined add-on without `onError` writes each failure to stderr as one redacted line. An
   `onError` replaces this default.
 - `create-clockify-addon --check` and `checkAddonScopes()` compare the Clockify calls that each
