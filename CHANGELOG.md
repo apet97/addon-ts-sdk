@@ -74,6 +74,13 @@ Next release: 2.0.0, because `AddonErrorSource` gains values (see Breaking).
 
 ### Added
 
+- `@apet97/clockify-addon-sdk/jobs` adds `sqlPlanJournal(db, { workspaceId, addonId })`, a plan
+  journal in the add-on database for `ws.apply(plan, { journal })` from
+  `@apet97/clockify115-sdk/plan`. Every worker of an installation shares it on SQLite, PostgreSQL or
+  D1, each reservation is one conditional statement, and its rows are removed with the
+  installation. Run `migratePlanJournal(db)` (namespace `CLOCKIFY_PLAN_JOURNAL_NAMESPACE`) after the
+  SDK migrations.
+
 - `@apet97/clockify-addon-sdk/jobs`: `JobContext.fencedAtomic(statements)` applies SQL statements in
   one transaction together with the job's ownership check. Before, a handler could only call
   `ctx.fence()` and then `ctx.db.atomic(...)`, so a lease lost or an installation deactivated
