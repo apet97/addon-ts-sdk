@@ -30,7 +30,7 @@
         "TIME_ENTRY_RESTORED"
       ],
       "mode": "once",
-      "uses": ["users.list", "timeEntries.listForUser"]
+      "uses": ["timeEntries.listForUser"]
     }
   },
   "jobs": {

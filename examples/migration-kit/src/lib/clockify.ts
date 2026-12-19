@@ -12,6 +12,7 @@ import {
   runWrite,
   type WriteOutcome,
 } from "@apet97/clockify115-sdk/write-outcome";
+import type { Context } from "../generated/context.js";
 import { fold } from "./source.js";
 
 const PAGE_SIZE = 200;
@@ -110,38 +111,27 @@ export interface DestProject {
   readonly members: readonly DestMember[];
 }
 
-interface UserClient {
-  users: {
-    list(request: Paged & Record<string, unknown>): PromiseLike<
-      readonly {
-        id?: string | null;
-        name?: string | null;
-        email?: string | null;
-        status?: string | null;
-      }[]
-    >;
-  };
-}
-
-interface ProjectClient {
-  projects: {
-    list(request: Paged): PromiseLike<
-      readonly {
-        id?: string | null;
-        name?: string | null;
-        archived?: boolean | null;
-        memberships?:
-          | readonly {
-              userId?: string | null;
-              membershipStatus?: string | null;
-              hourlyRate?: Rate | null;
-              costRate?: Rate | null;
-            }[]
-          | null;
-      }[]
-    >;
-  };
-}
+/** The Clockify client of the import job, which declares every operation the kit uses. */
+type Full = Context["jobs.import"]["clockify"];
+/**
+ * The resources each helper needs, typed from the SDK so the static scope check sees the calls. Each handler's own
+ * client has these operations when its `uses` lists them.
+ */
+type UserClient = { users: Pick<Full["users"], "list"> };
+type ProjectClient = { projects: Pick<Full["projects"], "list"> };
+type ImportClient = {
+  timeEntries: Pick<Full["timeEntries"], "createForUser" | "listForUser">;
+  projects: Pick<
+    Full["projects"],
+    "list" | "create" | "updateUserHourlyRate" | "updateUserCostRate"
+  >;
+};
+type EntryClient = {
+  timeEntries: Pick<
+    Context["jobs.reconcile"]["clockify"]["timeEntries"],
+    "get"
+  >;
+};
 
 export async function readUsers(clockify: UserClient): Promise<DestUser[]> {
   const users = await all(
@@ -242,38 +232,6 @@ export interface MemberRateWrite {
   readonly costCents: number | null;
 }
 
-interface ImportClient extends ProjectClient {
-  timeEntries: {
-    createForUser(request: {
-      userId: string;
-      start: string;
-      end: string;
-      description?: string;
-      projectId?: string;
-      billable: boolean;
-    }): PromiseLike<{ id?: string | null }>;
-    listForUser(
-      request: Paged & { userId: string; start: string; end: string },
-    ): PromiseLike<readonly ListedEntry[]>;
-  };
-  projects: ProjectClient["projects"] & {
-    create(request: {
-      name: string;
-      isPublic: boolean;
-    }): PromiseLike<{ id?: string | null }>;
-    updateUserHourlyRate(request: {
-      projectId: string;
-      userId: string;
-      amount: number;
-    }): PromiseLike<unknown>;
-    updateUserCostRate(request: {
-      projectId: string;
-      userId: string;
-      amount: number;
-    }): PromiseLike<unknown>;
-  };
-}
-
 /** The destination of the import job. */
 export function clockifyDestination(clockify: ImportClient): Destination {
   return {
@@ -332,12 +290,6 @@ export function clockifyDestination(clockify: ImportClient): Destination {
           amount: rates.costCents,
         });
     },
-  };
-}
-
-interface EntryClient {
-  timeEntries: {
-    get(request: { timeEntryId: string }): PromiseLike<ListedEntry>;
   };
 }
 

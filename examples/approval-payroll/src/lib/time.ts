@@ -55,7 +55,7 @@ export async function members(
  * end and billable flag, so any edit, deletion or new entry changes it. A running timer counts 0 seconds.
  */
 export async function lineOf(
-  clockify: Clockify,
+  clockify: Pick<Clockify, "timeEntries">,
   start: string,
   user: { readonly id: string; readonly name: string },
 ): Promise<Line> {
