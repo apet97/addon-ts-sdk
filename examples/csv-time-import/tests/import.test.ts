@@ -101,7 +101,7 @@ for (const store of stores) {
     assertEachOnce(run.clock, PAGE_SIZE + 1);
   });
 
-  test(`${store}: sends each create once after a 429 or 5xx, and leaves a row unresolved until its entry is found`, async () => {
+  test(`${store}: sends a create again after Clockify's own 429, once after a 5xx, and leaves a row unresolved until its entry is found`, async () => {
     const rows = 2 * PAGE_SIZE;
     const faults: Record<number, EmulatorFault> = {
       3: {
@@ -137,17 +137,22 @@ for (const store of stores) {
     });
     const preview = await previewed(run, csv(validRows(rows)));
     assert.equal((await run.action("/actions/start")).status, "started");
-    // The 429 and the 503 arrive before Clockify stores the entry, but neither proves it: those two rows stay
-    // unresolved. The 502 arrives after the entry is stored, and the job finds it.
+    // Clockify's own 429 refuses the create before storing it, so runWrite sends it again and it is stored. The
+    // 503 arrives before Clockify stores the entry, but does not prove it: that row stays unresolved. The 502
+    // arrives after the entry is stored, and the job finds it.
     assert.equal(await run.settled(preview.importId), "failed");
-    assert.equal(writes, rows, "Each row is sent once.");
+    assert.equal(
+      writes,
+      rows + 1,
+      "Each row is sent once, the refused one twice.",
+    );
     let stored = 0;
     for (let row = 1; row <= rows; row++) {
       const found = entriesNamed(run.clock, `Row ${row}`).length;
       assert.ok(found <= 1, `Row ${row}`);
       stored += found;
     }
-    assert.equal(stored, rows - 2);
+    assert.equal(stored, rows - 1);
     const answers = run.clock.requests
       .filter(({ action }) => action === "timeEntries.createForUser")
       .map(({ status }) => String(status));
@@ -156,26 +161,28 @@ for (const store of stores) {
     assert.equal(count(answers, "503"), 1);
     const shown = (await outcomes(run.db, preview.importId)).values();
     const values = [...shown];
-    assert.equal(count(values, "created"), rows - 2);
-    assert.equal(count(values, "uncertain"), 2);
-    assert.match(await run.page(), /Clockify may have added rows \d+, \d+/);
+    assert.equal(count(values, "created"), rows - 1);
+    assert.equal(count(values, "uncertain"), 1);
+    assert.match(await run.page(), /Clockify may have added row \d+,/);
     assert.equal((await run.action("/actions/start")).status, "started");
     assert.equal(await run.settled(preview.importId), "failed");
-    assert.equal(writes, rows, "Start looks again and sends nothing.");
+    assert.equal(writes, rows + 1, "Start looks again and sends nothing.");
   });
 
-  test(`${store}: a 429 on every create sends each row once and leaves every row unresolved`, async () => {
+  test(`${store}: Clockify's own 429 on every send stops the import with nothing stored, and a later run sends the row again`, async () => {
     let writes = 0;
+    let throttling = true;
     const throttled: Transport = (clock) => (input, init) => {
       const request = new Request(input, init);
       if (isEntryWrite(request)) {
         writes++;
-        clock.inject({
-          kind: "clockify-429",
-          retryAfter: 0,
-          remaining: 1,
-          operation: "timeEntries.createForUser",
-        });
+        if (throttling)
+          clock.inject({
+            kind: "clockify-429",
+            retryAfter: 0,
+            remaining: 1,
+            operation: "timeEntries.createForUser",
+          });
       }
       return clock.fetch(request);
     };
@@ -188,17 +195,18 @@ for (const store of stores) {
     const preview = await previewed(run, csv(validRows(rows)));
     assert.equal((await run.action("/actions/start")).status, "started");
     assert.equal(await run.settled(preview.importId), "failed");
-    assert.equal(writes, rows);
+    // runWrite sent each create of the first page 11 times; every send was refused, so nothing was stored and the
+    // run stopped.
+    assert.equal(writes, 11 * PAGE_SIZE);
     for (let row = 1; row <= rows; row++)
       assert.equal(entriesNamed(run.clock, `Row ${row}`).length, 0);
-    assert.equal(
-      count((await outcomes(run.db, preview.importId)).values(), "uncertain"),
-      rows,
-    );
-    assert.match(await run.page(), /It does not send these rows again\./);
+    assert.match(await run.page(), /too many requests/i);
+    throttling = false;
     assert.equal((await run.action("/actions/start")).status, "started");
-    assert.equal(await run.settled(preview.importId), "failed");
-    assert.equal(writes, rows);
+    assert.equal(await run.settled(preview.importId), "completed");
+    assert.equal(writes, 11 * PAGE_SIZE + rows);
+    for (let row = 1; row <= rows; row++)
+      assert.equal(entriesNamed(run.clock, `Row ${row}`).length, 1);
   });
 
   // AM-4: a 403 answer does not prove that Clockify refused the create. The row is sent once, read back and left
