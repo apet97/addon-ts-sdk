@@ -40,6 +40,9 @@ const creatorBin = resolve(
 );
 
 const readinessTimeoutMs = 120_000;
+// Tests that run the creator or tsc spend their time in child processes, which a loaded machine slows several
+// times over. Their limit only has to catch a hang.
+const childProcessTimeoutMs = 300_000;
 
 function runCreator(args: readonly string[]): Promise<{
   readonly exitCode: number | null;
@@ -797,161 +800,185 @@ describe("spec project ownership", () => {
     settings: { kind: "hosted", actions: { start: { start: "backfill" } } },
   } as const;
 
-  it("runs the CLI in place, repairs drift and leaves handler bytes and timestamps alone", async () => {
-    const { directory, at } = await fixture();
-    const file = at("addon.spec.json");
-    await writeFile(file, JSON.stringify(project));
-    const generate = await runCreator(["--spec", file]);
-    expect(generate.exitCode, generate.stderr).toBe(0);
-    const handler = at("src/handlers/components.audit.ts");
-    const generated = at("src/generated/addon.ts");
-    const original = await readFile(generated, "utf8");
-    const edited = "export default () => 9;\n";
-    await writeFile(handler, edited);
-    const before = await stat(handler);
-    expect((await runCreator([directory, "--check"])).exitCode).toBe(0);
-    await writeFile(generated, "drift");
-    const drift = await runCreator(["--check", "--spec", file]);
-    expect(drift.exitCode).toBe(1);
-    expect(drift.stderr).toContain("E_GENERATED_DRIFT src/generated/addon.ts");
-    expect(await readFile(generated, "utf8")).toBe("drift");
-    for (const flags of [
-      ["--spec", file],
-      [directory, "--regenerate"],
-      [directory, "--doctor"],
-    ]) {
-      const result = await runCreator(flags);
-      expect(result.exitCode, result.stderr).toBe(0);
-    }
-    expect(await readFile(handler, "utf8")).toBe(edited);
-    expect((await stat(handler)).mtimeMs).toBe(before.mtimeMs);
-    expect(await readFile(generated, "utf8")).toBe(original);
-    expect(await readFile(at("CLAUDE.md"), "utf8")).toBe("@AGENTS.md\n");
-    const { command } = JSON.parse(await readFile(at(".claude/settings.json"), "utf8")).hooks
-      .Stop[0].hooks[0];
-    const stop = async (verify: string) => {
-      const project = await mkdtemp(join(tmpdir(), "stop-hook-"));
-      onTestFinished(() => rm(project, { recursive: true, force: true }));
-      await writeFile(
-        join(project, "package.json"),
-        JSON.stringify({ scripts: { "verify:fast": verify } }),
-      );
-      return spawnSync("sh", ["-c", command], { cwd: project, encoding: "utf8" });
-    };
-    expect(await stop("echo TS2322 in src/index.ts; exit 1")).toMatchObject({
-      status: 2,
-      stderr: expect.stringContaining("TS2322 in src/index.ts"),
-    });
-    expect((await stop("true")).status).toBe(0);
-    const skill = await readFile(
-      resolve(import.meta.dirname, "../../create-clockify-addon/skill/SKILL.md"),
-      "utf8",
-    );
-    const copies = [
-      ".claude/skills/build-clockify-addon/SKILL.md",
-      ".agents/skills/build-clockify-addon/SKILL.md",
-    ];
-    for (const copy of copies) expect(await readFile(at(copy), "utf8")).toBe(skill);
-    expect(await readFile(at("AGENTS.md"), "utf8")).toContain(copies[0]);
-    await writeFile(at(copies[1]), "edited");
-    const stale = await runCreator(["--check", "--spec", file]);
-    expect(stale.stderr).toContain(`E_GENERATED_DRIFT ${copies[1]}`);
-    expect((await runCreator([directory, "--regenerate"])).exitCode).toBe(0);
-    expect(await readFile(at(copies[1]), "utf8")).toBe(skill);
-    expect(JSON.parse(await readFile(file, "utf8")).$schema).toBe(
-      "./node_modules/create-clockify-addon/addon.spec.schema.json",
-    );
-  }, 15000);
-
-  it("generates typed link page and submit handlers that build and survive regeneration", async () => {
-    const { directory, at } = await fixture();
-    const links = {
-      decide: { title: "Decide", uses: ["workspaces.get"], submit: true },
-      receipt: { path: "/links/receipt" },
-    } as const;
-    await generateFromSpec({ directory, spec: { ...project, links } });
-    await symlink(
-      resolve(import.meta.dirname, "../../node_modules"),
-      at("node_modules"),
-      "junction",
-    );
-    const tsc = resolve(import.meta.dirname, "../../node_modules/typescript/bin/tsc");
-    const build = spawnSync(process.execPath, [tsc, "-p", directory, "--pretty", "false"], { encoding: "utf8" });
-    expect(build.status, build.stdout).toBe(0);
-    const kinds = {
-      "components.audit": "ComponentHandler",
-      "lifecycle.installed": "LifecycleHandler",
-      "webhooks.count": "WebhookHandler",
-      "links.decide": "LinkHandler",
-    };
-    const stubs = new Map<string, string>();
-    for (const [id, type] of Object.entries(kinds)) {
-      const file = at(`src/handlers/${id}.ts`);
-      stubs.set(file, await readFile(file, "utf8"));
-      await writeFile(
-        file,
-        `import type { ${type} } from "../generated/handlers.js";\nconst handler: ${type}<"${id}"> = () => ({ status: 200, foo: 1 });\nexport default handler;\n`,
-      );
-    }
-    const untagged = spawnSync(process.execPath, [tsc, "-p", directory, "--pretty", "false"], { encoding: "utf8" });
-    expect(untagged.status).not.toBe(0);
-    for (const id of Object.keys(kinds))
-      expect(untagged.stdout).toContain(`src/handlers/${id}.ts(2,`);
-    for (const [file, text] of stubs) await writeFile(file, text);
-    const { addon } = (await import(at("src/generated/addon.ts"))) as {
-      addon: {
-        compile(): Promise<{
-          links: readonly {
-            id: string;
-            path: string;
-            spec: { title?: string; scriptPath?: string; stylePath?: string; submit?: unknown };
-          }[];
-        }>;
+  it(
+    "runs the CLI in place, repairs drift and leaves handler bytes and timestamps alone",
+    async () => {
+      const { directory, at } = await fixture();
+      const file = at("addon.spec.json");
+      await writeFile(file, JSON.stringify(project));
+      const generate = await runCreator(["--spec", file]);
+      expect(generate.exitCode, generate.stderr).toBe(0);
+      const handler = at("src/handlers/components.audit.ts");
+      const generated = at("src/generated/addon.ts");
+      const original = await readFile(generated, "utf8");
+      const edited = "export default () => 9;\n";
+      await writeFile(handler, edited);
+      const before = await stat(handler);
+      expect((await runCreator([directory, "--check"])).exitCode).toBe(0);
+      await writeFile(generated, "drift");
+      const drift = await runCreator(["--check", "--spec", file]);
+      expect(drift.exitCode).toBe(1);
+      expect(drift.stderr).toContain("E_GENERATED_DRIFT src/generated/addon.ts");
+      expect(await readFile(generated, "utf8")).toBe("drift");
+      for (const flags of [
+        ["--spec", file],
+        [directory, "--regenerate"],
+        [directory, "--doctor"],
+      ]) {
+        const result = await runCreator(flags);
+        expect(result.exitCode, result.stderr).toBe(0);
+      }
+      expect(await readFile(handler, "utf8")).toBe(edited);
+      expect((await stat(handler)).mtimeMs).toBe(before.mtimeMs);
+      expect(await readFile(generated, "utf8")).toBe(original);
+      expect(await readFile(at("CLAUDE.md"), "utf8")).toBe("@AGENTS.md\n");
+      const { command } = JSON.parse(await readFile(at(".claude/settings.json"), "utf8")).hooks
+        .Stop[0].hooks[0];
+      const stop = async (verify: string) => {
+        const project = await mkdtemp(join(tmpdir(), "stop-hook-"));
+        onTestFinished(() => rm(project, { recursive: true, force: true }));
+        await writeFile(
+          join(project, "package.json"),
+          JSON.stringify({ scripts: { "verify:fast": verify } }),
+        );
+        return spawnSync("sh", ["-c", command], { cwd: project, encoding: "utf8" });
       };
-    };
-    const plan = await addon.compile();
-    expect(
-      plan.links.map(({ id, path, spec }) => [
-        id,
-        path,
-        spec.title,
-        spec.scriptPath,
-        spec.stylePath,
-        typeof spec.submit,
-      ]),
-    ).toEqual([
-      ["decide", "/links/decide", "Decide", "/assets/actions.js", "/assets/page.css", "function"],
-      [
-        "receipt",
-        "/links/receipt",
-        undefined,
-        "/assets/actions.js",
-        "/assets/page.css",
-        "undefined",
-      ],
-    ]);
-    const page = at("src/handlers/links.decide.ts");
-    const receipt = at("src/handlers/links.receipt.ts");
-    const edited = "export default () => 7;\n";
-    await writeFile(page, edited);
-    const saved = await readFile(receipt, "utf8");
-    await generateFromSpec({ directory });
-    expect(await readFile(page, "utf8")).toBe(edited);
-    await generateFromSpec({ directory, spec: { ...project, links: { decide: links.decide } } });
-    expect([await readFile(page, "utf8"), await readFile(receipt, "utf8")]).toEqual([
-      edited,
-      saved,
-    ]);
-    expect(await readFile(at("src/generated/addon.ts"), "utf8")).not.toContain("receipt");
-    await expect(checkGeneratedAddon({ directory })).rejects.toMatchObject({
-      code: "E_UNUSED_HANDLER",
-      item: "src/handlers/links.receipt.ts",
-    });
-    for (const link of [{ expiresIn: 60 }, { submit: "yes" }, { oneTime: true }])
-      expect(() => compileSpec({ ...project, links: { decide: link } }, { directory })).toThrow(
-        expect.objectContaining({ code: "E_SPEC_SCHEMA" }),
+      expect(await stop("echo TS2322 in src/index.ts; exit 1")).toMatchObject({
+        status: 2,
+        stderr: expect.stringContaining("TS2322 in src/index.ts"),
+      });
+      expect((await stop("true")).status).toBe(0);
+      const skill = await readFile(
+        resolve(import.meta.dirname, "../../create-clockify-addon/skill/SKILL.md"),
+        "utf8",
       );
-  }, 60_000);
+      const copies = [
+        ".claude/skills/build-clockify-addon/SKILL.md",
+        ".agents/skills/build-clockify-addon/SKILL.md",
+      ];
+      for (const copy of copies) expect(await readFile(at(copy), "utf8")).toBe(skill);
+      expect(await readFile(at("AGENTS.md"), "utf8")).toContain(copies[0]);
+      await writeFile(at(copies[1]), "edited");
+      const stale = await runCreator(["--check", "--spec", file]);
+      expect(stale.stderr).toContain(`E_GENERATED_DRIFT ${copies[1]}`);
+      expect((await runCreator([directory, "--regenerate"])).exitCode).toBe(0);
+      expect(await readFile(at(copies[1]), "utf8")).toBe(skill);
+      expect(JSON.parse(await readFile(file, "utf8")).$schema).toBe(
+        "./node_modules/create-clockify-addon/addon.spec.schema.json",
+      );
+    },
+    childProcessTimeoutMs,
+  );
+
+  it(
+    "generates typed link page and submit handlers that build and survive regeneration",
+    async () => {
+      const { directory, at } = await fixture();
+      const links = {
+        decide: { title: "Decide", uses: ["workspaces.get"], submit: true },
+        receipt: { path: "/links/receipt" },
+      } as const;
+      await generateFromSpec({ directory, spec: { ...project, links } });
+      await symlink(
+        resolve(import.meta.dirname, "../../node_modules"),
+        at("node_modules"),
+        "junction",
+      );
+      const tsc = resolve(import.meta.dirname, "../../node_modules/typescript/bin/tsc");
+      // The second compile reuses the first one's build info and checks only the files that changed.
+      const compile = () =>
+        spawnSync(
+          process.execPath,
+          [
+            tsc,
+            "-p",
+            directory,
+            "--pretty",
+            "false",
+            "--incremental",
+            "--tsBuildInfoFile",
+            at(".tsbuildinfo"),
+          ],
+          { encoding: "utf8" },
+        );
+      const build = compile();
+      expect(build.status, build.stdout).toBe(0);
+      const kinds = {
+        "components.audit": "ComponentHandler",
+        "lifecycle.installed": "LifecycleHandler",
+        "webhooks.count": "WebhookHandler",
+        "links.decide": "LinkHandler",
+      };
+      const stubs = new Map<string, string>();
+      for (const [id, type] of Object.entries(kinds)) {
+        const file = at(`src/handlers/${id}.ts`);
+        stubs.set(file, await readFile(file, "utf8"));
+        await writeFile(
+          file,
+          `import type { ${type} } from "../generated/handlers.js";\nconst handler: ${type}<"${id}"> = () => ({ status: 200, foo: 1 });\nexport default handler;\n`,
+        );
+      }
+      const untagged = compile();
+      expect(untagged.status).not.toBe(0);
+      for (const id of Object.keys(kinds))
+        expect(untagged.stdout).toContain(`src/handlers/${id}.ts(2,`);
+      for (const [file, text] of stubs) await writeFile(file, text);
+      const { addon } = (await import(at("src/generated/addon.ts"))) as {
+        addon: {
+          compile(): Promise<{
+            links: readonly {
+              id: string;
+              path: string;
+              spec: { title?: string; scriptPath?: string; stylePath?: string; submit?: unknown };
+            }[];
+          }>;
+        };
+      };
+      const plan = await addon.compile();
+      expect(
+        plan.links.map(({ id, path, spec }) => [
+          id,
+          path,
+          spec.title,
+          spec.scriptPath,
+          spec.stylePath,
+          typeof spec.submit,
+        ]),
+      ).toEqual([
+        ["decide", "/links/decide", "Decide", "/assets/actions.js", "/assets/page.css", "function"],
+        [
+          "receipt",
+          "/links/receipt",
+          undefined,
+          "/assets/actions.js",
+          "/assets/page.css",
+          "undefined",
+        ],
+      ]);
+      const page = at("src/handlers/links.decide.ts");
+      const receipt = at("src/handlers/links.receipt.ts");
+      const edited = "export default () => 7;\n";
+      await writeFile(page, edited);
+      const saved = await readFile(receipt, "utf8");
+      await generateFromSpec({ directory });
+      expect(await readFile(page, "utf8")).toBe(edited);
+      await generateFromSpec({ directory, spec: { ...project, links: { decide: links.decide } } });
+      expect([await readFile(page, "utf8"), await readFile(receipt, "utf8")]).toEqual([
+        edited,
+        saved,
+      ]);
+      expect(await readFile(at("src/generated/addon.ts"), "utf8")).not.toContain("receipt");
+      await expect(checkGeneratedAddon({ directory })).rejects.toMatchObject({
+        code: "E_UNUSED_HANDLER",
+        item: "src/handlers/links.receipt.ts",
+      });
+      for (const link of [{ expiresIn: 60 }, { submit: "yes" }, { oneTime: true }])
+        expect(() => compileSpec({ ...project, links: { decide: link } }, { directory })).toThrow(
+          expect.objectContaining({ code: "E_SPEC_SCHEMA" }),
+        );
+    },
+    childProcessTimeoutMs,
+  );
 
   it("uses an injected catalog and checks both orphan and missing handler files", async () => {
     const { directory, at } = await fixture();
