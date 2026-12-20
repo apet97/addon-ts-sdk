@@ -144,6 +144,12 @@ const quote = (text) => "'" + String(text).replaceAll("'", "'\\''") + "'";
 
 const real = (path) => (existsSync(path) ? realpathSync(path) : resolve(path));
 
+/** Delete the folders of a finished run, unless --keep asked to keep them. */
+function discard(...dirs) {
+  if (args.keep) return;
+  for (const dir of dirs) rmSync(dir, { recursive: true, force: true });
+}
+
 function gitLines(cwd, ...gitArgs) {
   try {
     return execFileSync("git", gitArgs, { cwd, encoding: "utf8" })
@@ -342,7 +348,7 @@ function cloneTree(from, to) {
   return Promise.resolve();
 }
 
-async function prepareToolkits(root, conditions) {
+function prepareToolkits(root, conditions) {
   const result = {};
   for (const condition of conditions) {
     const dir = join(root, "toolkits", condition);
@@ -430,7 +436,7 @@ async function grade(task, run, ctx, { sandboxed = ctx.sandboxed } = {}) {
     .split("\n")
     .filter((line) => line.startsWith("{"))
     .map((line) => JSON.parse(line));
-  if (!args.keep) rmSync(gradeDir, { recursive: true, force: true });
+  discard(gradeDir);
   return {
     tests,
     declared: declaredTestCount(task.hidden),
@@ -457,7 +463,7 @@ function savedRun(logs) {
 
 async function runOne(task, condition, repeat, ctx) {
   const key = runKey(task, condition, repeat);
-  const scratch = join(ctx.scratchRoot, key);
+  const paths = runPaths(ctx, key, condition);
   const logs = join(ctx.out, "runs", key);
   if (args.resume) {
     const saved = savedRun(logs);
@@ -468,8 +474,7 @@ async function runOne(task, condition, repeat, ctx) {
   }
   rmSync(logs, { recursive: true, force: true });
   mkdirSync(logs, { recursive: true });
-  const paths = runPaths(ctx, key, condition);
-  await prepareScratch(task, condition, scratch, ctx.toolkits);
+  await prepareScratch(task, condition, paths.scratch, ctx.toolkits);
   const command = args.agent
     .replaceAll("{prompt}", quote(PROMPT))
     .replaceAll("{maxTurns}", String(Number(args["max-turns"])));
@@ -480,7 +485,7 @@ async function runOne(task, condition, repeat, ctx) {
   });
   log(`agent ${task.id} [${condition} #${repeat}]`);
   const result = await run_(invocation.command, {
-    cwd: scratch,
+    cwd: paths.scratch,
     env: invocation.env,
     timeoutMs: Number(args["timeout-min"]) * 60_000,
     stdoutFile: join(logs, "agent.stdout.json"),
@@ -492,9 +497,7 @@ async function runOne(task, condition, repeat, ctx) {
     : await grade(task, paths, ctx);
   const status = outcome(agent, graded);
   log(`${status} ${task.id} [${condition} #${repeat}]`);
-  if (!args.keep)
-    for (const dir of [scratch, paths.tmp])
-      rmSync(dir, { recursive: true, force: true });
+  discard(paths.scratch, paths.tmp);
   const problems = agent.outage ? [] : gradingProblems(graded);
   const record = {
     task: task.id,
@@ -581,9 +584,7 @@ async function dryRunOne(task, ctx) {
         .slice(0, 600),
     );
     results[kind] = graded.tests;
-    if (!args.keep)
-      for (const dir of [paths.scratch, paths.tmp])
-        rmSync(dir, { recursive: true, force: true });
+    discard(paths.scratch, paths.tmp);
   }
   log(`${checks.every((check) => check.ok) ? "ok" : "FAILED"} ${task.id}`);
   return results;
@@ -704,9 +705,7 @@ async function dryRunIsolationProbe(task, ctx) {
   rmSync(outFile, { force: true });
   rmSync(sharedTmp, { force: true });
   if (userTempFile) rmSync(userTempFile, { force: true });
-  if (!args.keep)
-    for (const dir of [a.scratch, a.tmp, b.scratch, b.tmp, b.grade])
-      rmSync(dir, { recursive: true, force: true });
+  discard(a.scratch, a.tmp, b.scratch, b.tmp, b.grade);
   let outcomes;
   try {
     outcomes = JSON.parse(result.stdout.trim().split("\n").pop());
@@ -748,7 +747,7 @@ async function dryRunTwinHelper(task, ctx) {
     env: process.env,
     timeoutMs: 180_000,
   });
-  if (!args.keep) rmSync(scratch, { recursive: true, force: true });
+  discard(scratch);
   const ok = result.code === 0 && /"install": 2\d\d/.test(result.stdout);
   log(`${ok ? "ok" : "FAILED"} raw-twin twin helper`);
   return {
@@ -770,6 +769,55 @@ async function pool(items, size, fn) {
     }),
   );
   return out;
+}
+
+/** Validate every task, grade the reference solutions and check the toolkits. */
+async function dryRun(tasks, ctx, runId, jobs) {
+  const results = await pool(tasks, jobs, (task) => dryRunOne(task, ctx));
+  const toolkitChecks = [
+    await dryRunTwinHelper(tasks[0], ctx),
+    await dryRunIsolationProbe(tasks[0], ctx),
+  ];
+  const failed = [
+    ...results.flatMap((result) =>
+      result.checks
+        .filter((check) => !check.ok)
+        .map((check) => `${result.task}: ${check.name} ${check.detail}`),
+    ),
+    ...toolkitChecks
+      .filter((check) => !check.ok)
+      .map((check) => `toolkit: ${check.name} ${check.detail}`),
+  ];
+  const solved = results.reduce(
+    (sum, result) => sum + (result.platform ? 1 : 0) + (result.raw ? 1 : 0),
+    0,
+  );
+  const lines = [
+    `# Benchmark dry run ${runId}`,
+    "",
+    `${tasks.length} tasks validated; ${solved} reference solutions graded.`,
+    "",
+    "| Task | Checks |",
+    "| --- | --- |",
+    ...results.map(
+      (result) =>
+        `| ${result.task} | ${result.checks.map((check) => `${check.ok ? "ok" : "FAIL"}: ${check.name}`).join("; ")} |`,
+    ),
+    ...toolkitChecks.map(
+      (check) => `| (toolkit) | ${check.ok ? "ok" : "FAIL"}: ${check.name} |`,
+    ),
+    "",
+    failed.length
+      ? "## Failures\n\n" + failed.map((line) => `- ${line}`).join("\n")
+      : "All checks passed.",
+  ];
+  writeFileSync(
+    join(ctx.out, "dry-run.json"),
+    JSON.stringify({ runId, results, toolkitChecks }, null, 2) + "\n",
+  );
+  writeFileSync(join(ctx.out, "dry-run.md"), lines.join("\n") + "\n");
+  console.log(lines.join("\n"));
+  process.exitCode = failed.length ? 1 : 0;
 }
 
 async function main() {
@@ -801,7 +849,7 @@ async function main() {
     workRoot,
     scratchRoot: join(workRoot, "scratch"),
     sandboxed: sandboxMode(),
-    toolkits: await prepareToolkits(
+    toolkits: prepareToolkits(
       workRoot,
       args["dry-run"] ? CONDITIONS : conditions,
     ),
@@ -810,55 +858,7 @@ async function main() {
   ctx.denied = deniedRoots(ctx);
   const jobs = Math.max(1, Number(args.jobs) || 1);
   try {
-    if (args["dry-run"]) {
-      const results = await pool(tasks, jobs, (task) => dryRunOne(task, ctx));
-      const toolkitChecks = [
-        await dryRunTwinHelper(tasks[0], ctx),
-        await dryRunIsolationProbe(tasks[0], ctx),
-      ];
-      const failed = [
-        ...results.flatMap((result) =>
-          result.checks
-            .filter((check) => !check.ok)
-            .map((check) => `${result.task}: ${check.name} ${check.detail}`),
-        ),
-        ...toolkitChecks
-          .filter((check) => !check.ok)
-          .map((check) => `toolkit: ${check.name} ${check.detail}`),
-      ];
-      const solved = results.reduce(
-        (sum, result) => sum + (result.platform ? 1 : 0) + (result.raw ? 1 : 0),
-        0,
-      );
-      const lines = [
-        `# Benchmark dry run ${runId}`,
-        "",
-        `${tasks.length} tasks validated; ${solved} reference solutions graded.`,
-        "",
-        "| Task | Checks |",
-        "| --- | --- |",
-        ...results.map(
-          (result) =>
-            `| ${result.task} | ${result.checks.map((check) => `${check.ok ? "ok" : "FAIL"}: ${check.name}`).join("; ")} |`,
-        ),
-        ...toolkitChecks.map(
-          (check) =>
-            `| (toolkit) | ${check.ok ? "ok" : "FAIL"}: ${check.name} |`,
-        ),
-        "",
-        failed.length
-          ? "## Failures\n\n" + failed.map((line) => `- ${line}`).join("\n")
-          : "All checks passed.",
-      ];
-      writeFileSync(
-        join(out, "dry-run.json"),
-        JSON.stringify({ runId, results, toolkitChecks }, null, 2) + "\n",
-      );
-      writeFileSync(join(out, "dry-run.md"), lines.join("\n") + "\n");
-      console.log(lines.join("\n"));
-      process.exitCode = failed.length ? 1 : 0;
-      return;
-    }
+    if (args["dry-run"]) return await dryRun(tasks, ctx, runId, jobs);
     // Repeat-major order, so an interrupted run has whole rounds over the tasks.
     const plan = Array.from(
       { length: repeat },
@@ -894,7 +894,7 @@ async function main() {
     console.log(markdown);
     log(`results in ${out}`);
   } finally {
-    if (!args.keep) rmSync(workRoot, { recursive: true, force: true });
+    discard(workRoot);
   }
 }
 

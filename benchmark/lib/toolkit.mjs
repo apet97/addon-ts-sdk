@@ -56,10 +56,7 @@ function copyPackage(source, target) {
   const manifest = readJson(join(source, "package.json"));
   mkdirSync(target, { recursive: true });
   // A workspace package (one with its own source tree) ships what its `files` field lists.
-  if (
-    Array.isArray(manifest.files) &&
-    !source.includes(`${"/"}node_modules${"/"}`)
-  ) {
+  if (Array.isArray(manifest.files) && !source.includes("/node_modules/")) {
     if (manifest.files.includes("dist") && !existsSync(join(source, "dist")))
       throw new Error(
         `${manifest.name} is not built; run npm run build and npm run pair:build.`,

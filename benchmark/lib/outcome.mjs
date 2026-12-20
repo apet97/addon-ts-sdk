@@ -14,7 +14,7 @@ const STRUCTURED_OUTAGE =
   /api_error|overloaded|rate_limit|usage_limit|network/i;
 
 /** The `claude -p --output-format json` result object, or undefined when stdout has none. */
-export function parseCliJson(stdout) {
+function parseCliJson(stdout) {
   try {
     const text = String(stdout ?? "").trim();
     return JSON.parse(text.slice(text.indexOf("{")));
