@@ -1,0 +1,60 @@
+import { dates } from "../generated/behavior-policy";
+
+// The peer's `startOfDayIn` (@apet97/clockify115-sdk/dates), kept here so `dayWindow` stays synchronous and the
+// `/define` entry loads without the optional peer. tests/kit-gaps.test.ts checks both agree.
+
+function wallClockFormatter(timeZone: string): Intl.DateTimeFormat {
+  return new Intl.DateTimeFormat("en-US", {
+    timeZone,
+    hourCycle: "h23",
+    era: "short",
+    year: "numeric",
+    month: "numeric",
+    day: "numeric",
+    hour: "numeric",
+    minute: "numeric",
+    second: "numeric",
+  });
+}
+
+/** The local date and time at an instant, in milliseconds as if it were UTC. */
+function localWallClock(format: Intl.DateTimeFormat, instant: number): number {
+  const parts = format.formatToParts(new Date(instant));
+  const part = (type: string) => parts.find((item) => item.type === type)?.value;
+  const year = Number(part("year"));
+  const wallClock = new Date(0);
+  wallClock.setUTCFullYear(
+    part("era") === "BC" ? 1 - year : year,
+    Number(part("month")) - 1,
+    Number(part("day")),
+  );
+  wallClock.setUTCHours(
+    Number(part("hour")),
+    Number(part("minute")),
+    Number(part("second")),
+    ((instant % 1000) + 1000) % 1000,
+  );
+  return wallClock.getTime();
+}
+
+/** The first instant of a YYYY-MM-DD day in a time zone, as an ISO string. Throws for an unknown zone. */
+export function startOfDayIn(day: string, timeZone: string): string {
+  const format = wallClockFormatter(timeZone);
+  const midnight = Date.parse(`${day}T00:00:00.000Z`);
+  if (Number.isNaN(midnight))
+    throw new RangeError(`${JSON.stringify(day)} is not a YYYY-MM-DD day`);
+  const reached = (instant: number) => localWallClock(format, instant) >= midnight;
+  let instant = midnight;
+  for (let pass = 0; pass < dates.offsetCorrections; pass += 1)
+    instant = midnight - (localWallClock(format, instant) - instant);
+  if (!reached(instant) || reached(instant - 1)) {
+    let before = midnight - dates.midnightBefore;
+    instant = midnight + dates.midnightAfter;
+    while (instant - before > 1) {
+      const middle = before + Math.floor((instant - before) / 2);
+      if (reached(middle)) instant = middle;
+      else before = middle;
+    }
+  }
+  return new Date(instant).toISOString();
+}

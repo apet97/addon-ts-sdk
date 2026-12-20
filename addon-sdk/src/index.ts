@@ -11,6 +11,7 @@ export * from "./clockify";
 export * from "./client";
 /**
  * @deprecated Import from `@apet97/clockify-addon-sdk/testing` instead. Kept here for backward
- * compatibility; scheduled for removal in a future major version.
+ * compatibility; scheduled for removal in a future major version. It holds the keys and signed test
+ * requests only: the invariant checker drives a `/define` add-on, so it is on `/testing` alone.
  */
-export * as testing from "./testing";
+export * as testing from "./testing/requests";

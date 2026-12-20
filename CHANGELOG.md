@@ -123,6 +123,12 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 
 ### Fixed
 
+- Every entry point loads again without the optional `@apet97/clockify115-sdk` peer. `/define`'s
+  report and write helpers (`listAll`, `timeEntriesIn`, `writeOnce`) import the peer when called,
+  and `dayWindow` computes local midnight itself from the paired model's date policy, so the root
+  entry, `/testing` and `/define` no longer fail with `Cannot find module` in a consumer without
+  the peer. The root entry's deprecated `testing` namespace holds the test keys and signed requests
+  only; the invariant checker, which drives a `/define` add-on, stays on `/testing`.
 - `--host` exercised nothing for a webhook-only add-on and still reported `ok`. It now makes the twin
   send every declared webhook event from a state change, as a user's change in Clockify would (a new
   entry for `NEW_TIME_ENTRY`, a created and deleted one for `TIME_ENTRY_DELETED`, and so on), and

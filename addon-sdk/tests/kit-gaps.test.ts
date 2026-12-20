@@ -20,6 +20,8 @@ import {
   view,
   type CompiledAddon,
 } from "../src/define";
+import { startOfDayIn as peerStartOfDayIn } from "@apet97/clockify115-sdk/dates";
+import { startOfDayIn } from "../src/define/days";
 import { compilePathPattern } from "../src/shared/path";
 import { Addon } from "../src/shared/addon";
 
@@ -312,6 +314,40 @@ describe("report helpers", () => {
     });
     expect(() => dayWindow("2026-12-16", "2026-12-15")).toThrow(HttpError);
     expect(() => dayWindow("2026-12-16", undefined, "Mars/Olympus")).toThrow(/time zone/);
+  });
+
+  it("finds each day's first instant as the SDK's startOfDayIn does", () => {
+    const zones = [
+      "UTC",
+      "Europe/Berlin",
+      "America/Sao_Paulo",
+      "America/Havana",
+      "Asia/Beirut",
+      "Pacific/Apia",
+      "Pacific/Chatham",
+      "Australia/Lord_Howe",
+      "America/St_Johns",
+      "Asia/Kathmandu",
+    ];
+    const days = [
+      "2011-12-30",
+      "2024-02-29",
+      "2026-03-08",
+      "2026-03-29",
+      "2026-04-05",
+      "2026-10-25",
+      "2026-11-01",
+      "2018-11-04",
+      "0001-01-01",
+      "9999-12-31",
+    ];
+    for (const zone of zones)
+      for (const day of days)
+        expect([zone, day, startOfDayIn(day, zone)]).toStrictEqual([
+          zone,
+          day,
+          peerStartOfDayIn(day, zone),
+        ]);
   });
 
   it("rounds without binary drift", () => {

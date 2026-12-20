@@ -1,9 +1,5 @@
-import { createClockifyLag, type ClockifyLag } from "@apet97/clockify115-sdk/lag";
-import {
-  resolveUncertainWrite,
-  runWrite,
-  type PossiblyCommittedCause,
-} from "@apet97/clockify115-sdk/write-outcome";
+import type { ClockifyLag } from "@apet97/clockify115-sdk/lag";
+import type { PossiblyCommittedCause } from "@apet97/clockify115-sdk/write-outcome";
 import { BridgeGuardError } from "../clockify115/guard";
 import { jobFenceErrorOf } from "../jobs/fence";
 import { findCause } from "../shared/cause";
@@ -92,6 +88,11 @@ export async function writeOnce<T>(
   const attempts = options.attempts ?? DEFAULT_ATTEMPTS;
   if (!Number.isSafeInteger(attempts) || attempts < 1)
     throw new RangeError("attempts must be a whole number of at least 1.");
+  // The optional peer loads here, not at import, so `/define` starts without it.
+  const [{ createClockifyLag }, { resolveUncertainWrite, runWrite }] = await Promise.all([
+    import("@apet97/clockify115-sdk/lag"),
+    import("@apet97/clockify115-sdk/write-outcome"),
+  ]);
   for (let attempt = 1; ; attempt++) {
     signal?.throwIfAborted();
     const outcome = await runWrite(write, extractId === undefined ? {} : { extractId });

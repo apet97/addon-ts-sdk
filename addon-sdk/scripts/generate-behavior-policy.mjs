@@ -11,7 +11,15 @@ const OUTPUT = fileURLToPath(new URL("../src/generated/behavior-policy.ts", impo
 // The policy groups and single policies the add-on SDK consumes.
 const SUBSET = Object.freeze({
   groups: ["addon"],
-  policies: ["errors.match", "errors.rateStatus", "lag.uncertainCreate", "lag.absence"],
+  policies: [
+    "errors.match",
+    "errors.rateStatus",
+    "lag.uncertainCreate",
+    "lag.absence",
+    "dates.midnightBefore",
+    "dates.midnightAfter",
+    "dates.offsetCorrections",
+  ],
 });
 
 export function modelPath() {
