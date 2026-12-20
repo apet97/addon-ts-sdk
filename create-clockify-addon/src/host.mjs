@@ -154,6 +154,7 @@ export async function openHostSession({
     currency: currency ?? "USD",
     timeZone: zone,
     capabilities,
+    canPerform,
     emulator,
     app,
     identity,
@@ -278,31 +279,383 @@ const triggers = {
     });
     await api.call("DELETE", `/projects/${project.id}/tasks/${task.id}`);
   },
+  ...ratesGroupsAndProfiles(),
+  ...expensesAndSchedule(),
+  ...invoicesAndApprovals(),
+  ...timeOff(),
+  ...workspaceUsers(),
+  TIME_ENTRY_SPLIT: async (api) =>
+    api.act("timeEntries.split", { timeEntryId: (await api.entry()).id }),
+  TIME_ENTRY_RESTORED: async (api) => {
+    const { id } = await api.entry();
+    await api.call("DELETE", `/time-entries/${id}`);
+    await api.act("timeEntries.restore", { timeEntryId: id });
+  },
 };
+
+/** Operations whose plan and role gates decide whether Clockify lets the user make each event's change. */
+const gates = {
+  BILLABLE_RATE_UPDATED: ["projects.updateUserHourlyRate"],
+  COST_RATE_UPDATED: ["projects.updateUserCostRate"],
+  USER_GROUP_CREATED: ["userGroups.create"],
+  USER_GROUP_UPDATED: ["userGroups.create", "userGroups.update"],
+  USER_GROUP_DELETED: ["userGroups.create", "userGroups.delete"],
+  USER_UPDATED: ["users.updateUserCustomFieldValue"],
+  EXPENSE_CREATED: ["expenses.create"],
+  EXPENSE_UPDATED: ["expenses.create", "expenses.update"],
+  EXPENSE_DELETED: ["expenses.create", "expenses.delete"],
+  EXPENSE_RESTORED: ["expenses.create", "expenses.delete"],
+  ASSIGNMENT_CREATED: ["scheduling.createRecurring"],
+  ASSIGNMENT_UPDATED: ["scheduling.createRecurring", "scheduling.updateRecurring"],
+  ASSIGNMENT_DELETED: ["scheduling.createRecurring", "scheduling.deleteRecurring"],
+  ASSIGNMENT_PUBLISHED: ["scheduling.createRecurring", "scheduling.publish"],
+  NEW_INVOICE: ["invoices.create"],
+  INVOICE_UPDATED: ["invoices.create", "invoices.update"],
+  NEW_APPROVAL_REQUEST: ["approvals.submit"],
+  APPROVAL_REQUEST_STATUS_UPDATED: ["approvals.submit", "approvals.updateStatus"],
+  TIME_OFF_REQUESTED: ["timeOff.submit"],
+  TIME_OFF_REQUEST_UPDATED: ["timeOff.submit"],
+  TIME_OFF_REQUEST_APPROVED: ["timeOff.submit", "timeOff.changeTimeOffRequestStatus"],
+  TIME_OFF_REQUEST_REJECTED: ["timeOff.submit", "timeOff.changeTimeOffRequestStatus"],
+  TIME_OFF_REQUEST_STARTED: ["timeOff.submit", "timeOff.changeTimeOffRequestStatus"],
+  TIME_OFF_REQUEST_WITHDRAWN: ["timeOff.submit", "timeOff.withdraw"],
+  BALANCE_UPDATED: ["balances.update"],
+  USERS_INVITED_TO_WORKSPACE: ["workspaces.addUser"],
+  LIMITED_USERS_ADDED_TO_WORKSPACE: ["workspaces.addUser"],
+  USER_JOINED_WORKSPACE: ["workspaces.addUser"],
+  USER_ACTIVATED_ON_WORKSPACE: ["workspaces.updateUserStatus"],
+  USER_DEACTIVATED_ON_WORKSPACE: ["workspaces.updateUserStatus"],
+  USER_DELETED_FROM_WORKSPACE: ["workspaces.removeMember"],
+  USER_EMAIL_CHANGED: ["workspaces.updateUserStatus"],
+};
+/** Changes only an administrator makes: managing members, and approving time or time off. */
+const administered = new Set([
+  "APPROVAL_REQUEST_STATUS_UPDATED",
+  "TIME_OFF_REQUEST_APPROVED",
+  "TIME_OFF_REQUEST_REJECTED",
+  "TIME_OFF_REQUEST_STARTED",
+  "BALANCE_UPDATED",
+  "USERS_INVITED_TO_WORKSPACE",
+  "LIMITED_USERS_ADDED_TO_WORKSPACE",
+  "USER_JOINED_WORKSPACE",
+  "USER_ACTIVATED_ON_WORKSPACE",
+  "USER_DEACTIVATED_ON_WORKSPACE",
+  "USER_DELETED_FROM_WORKSPACE",
+  "USER_EMAIL_CHANGED",
+]);
+
+function ratesGroupsAndProfiles() {
+  const rate = (kind) => async (api) => {
+    const project = await api.named("projects", { isPublic: true });
+    await api.call(
+      "PUT",
+      `/projects/${project.id}/users/${api.userId}/${kind}`,
+      { amount: 7500 },
+    );
+  };
+  const group = () => async (api) => api.named("user-groups");
+  return {
+    BILLABLE_RATE_UPDATED: rate("hourly-rate"),
+    COST_RATE_UPDATED: rate("cost-rate"),
+    USER_GROUP_CREATED: group(),
+    USER_GROUP_UPDATED: async (api) => {
+      const { id } = await api.named("user-groups");
+      await api.call("PUT", `/user-groups/${id}`, { name: api.name() });
+    },
+    USER_GROUP_DELETED: async (api) =>
+      api.call("DELETE", `/user-groups/${(await api.named("user-groups")).id}`),
+    USER_UPDATED: async (api) => {
+      const field = await api.call("POST", "/custom-fields", {
+        name: api.name(),
+        type: "TXT",
+        entityType: "USER",
+        status: "VISIBLE",
+        required: false,
+        onlyAdminCanEdit: false,
+      });
+      await api.call(
+        "PUT",
+        `/users/${api.otherUserId}/custom-field/${field.id}/value`,
+        { value: "Set by the local host" },
+      );
+    },
+  };
+}
+
+function expensesAndSchedule() {
+  const expense = async (api) => api.expense("POST", "/expenses");
+  const assignment = async (api) => {
+    const project = await api.named("projects", { isPublic: true });
+    const [row] = await api.call(
+      "POST",
+      "/scheduling/assignments/recurring",
+      {
+        ...api.future,
+        note: project.name,
+        userId: api.userId,
+        projectId: project.id,
+        recurringAssignment: { repeat: false, weeks: 1 },
+        hoursPerDay: 1,
+      },
+    );
+    return row;
+  };
+  return {
+    EXPENSE_CREATED: expense,
+    EXPENSE_UPDATED: async (api) => {
+      const { id } = await expense(api);
+      await api.expense("PUT", `/expenses/${id}`);
+    },
+    EXPENSE_DELETED: async (api) =>
+      api.call("DELETE", `/expenses/${(await expense(api)).id}`),
+    EXPENSE_RESTORED: async (api) => {
+      const { id } = await expense(api);
+      await api.call("DELETE", `/expenses/${id}`);
+      await api.act("expenses.restore", { expenseId: id });
+    },
+    ASSIGNMENT_CREATED: assignment,
+    ASSIGNMENT_UPDATED: async (api) => {
+      const { id } = await assignment(api);
+      await api.call("PATCH", `/scheduling/assignments/recurring/${id}`, {
+        ...api.future,
+        seriesUpdateOption: "THIS_ONE",
+        hoursPerDay: 2,
+      });
+    },
+    ASSIGNMENT_DELETED: async (api) => {
+      const { id } = await assignment(api);
+      await api.call(
+        "DELETE",
+        `/scheduling/assignments/recurring/${id}?seriesUpdateOption=THIS_ONE`,
+      );
+    },
+    ASSIGNMENT_PUBLISHED: async (api) => {
+      await assignment(api);
+      await api.call("PUT", "/scheduling/assignments/publish", {
+        start: api.future.start,
+        end: api.future.end,
+      });
+    },
+  };
+}
+
+function invoicesAndApprovals() {
+  const invoice = async (api) => {
+    const client = await api.named("clients");
+    const body = {
+      clientId: client.id,
+      currency: api.currency,
+      number: api.name().slice(-8),
+      issuedDate: second(api.now()),
+      dueDate: second(api.now() + 7 * 86_400_000),
+    };
+    return { body, invoice: await api.call("POST", "/invoices", body) };
+  };
+  return {
+    NEW_INVOICE: invoice,
+    INVOICE_UPDATED: async (api) => {
+      const { body, invoice: created } = await invoice(api);
+      await api.call("PUT", `/invoices/${created.id}`, {
+        ...body,
+        note: "Updated by the local host",
+      });
+    },
+    NEW_APPROVAL_REQUEST: (api) => api.act("approvals.submit"),
+    APPROVAL_REQUEST_STATUS_UPDATED: async (api) => {
+      const { record } = await api.act("approvals.submit");
+      await api.act("approvals.updateStatus", {
+        approvalRequestId: record.id,
+        state: "APPROVED",
+      });
+    },
+  };
+}
+
+function timeOff() {
+  const request = async (api) => {
+    const policy = await api.call("POST", "/time-off/policies", {
+      name: api.name(),
+      approve: { requiresApproval: true },
+      everyoneIncludingNew: true,
+    });
+    // A request for today, so that an approved one starts without moving the clock.
+    const day = new Date(api.now()).toISOString().slice(0, 10);
+    const created = await api.call(
+      "POST",
+      `/time-off/policies/${policy.id}/requests`,
+      {
+        timeOffPeriod: {
+          period: { start: `${day}T00:00:00Z`, end: `${day}T00:00:00Z` },
+        },
+      },
+    );
+    return { policy, request: created };
+  };
+  const decide = (status) => async (api) => {
+    const { request: created } = await request(api);
+    await api.act("timeOff.changeTimeOffRequestStatus", {
+      requestId: created.id,
+      status,
+    });
+    return created;
+  };
+  return {
+    TIME_OFF_REQUESTED: request,
+    TIME_OFF_REQUEST_UPDATED: async (api) => {
+      const { request: created } = await request(api);
+      await api.act("timeOff.update", {
+        requestId: created.id,
+        note: "Updated by the local host",
+      });
+    },
+    TIME_OFF_REQUEST_APPROVED: decide("APPROVED"),
+    TIME_OFF_REQUEST_REJECTED: decide("REJECTED"),
+    TIME_OFF_REQUEST_STARTED: async (api) => {
+      const { id } = await decide("APPROVED")(api);
+      await api.act("timeOff.start", { requestId: id });
+    },
+    TIME_OFF_REQUEST_WITHDRAWN: async (api) => {
+      const { policy, request: created } = await request(api);
+      await api.call(
+        "DELETE",
+        `/time-off/policies/${policy.id}/requests/${created.id}`,
+      );
+    },
+    BALANCE_UPDATED: async (api) => {
+      const { policy } = await request(api);
+      await api.call("PATCH", `/time-off/balance/policy/${policy.id}`, {
+        userIds: [api.userId],
+        value: 2,
+        note: "Updated by the local host",
+      });
+    },
+  };
+}
+
+function workspaceUsers() {
+  const invite = async (api) => {
+    const {
+      record: [user],
+    } = await api.act("workspaces.addUser", {
+      emails: [`${crypto.randomUUID().slice(0, 8)}@example.invalid`],
+    });
+    return user;
+  };
+  const member = async (api) => {
+    const user = await invite(api);
+    await api.act("workspaces.joinUser", { userId: user.id });
+    return user;
+  };
+  const status = (value) => async (api) => {
+    const { id } = await member(api);
+    if (value === "ACTIVE")
+      await api.act("workspaces.updateUserStatus", {
+        userId: id,
+        status: "INACTIVE",
+      });
+    await api.act("workspaces.updateUserStatus", { userId: id, status: value });
+  };
+  return {
+    USERS_INVITED_TO_WORKSPACE: invite,
+    LIMITED_USERS_ADDED_TO_WORKSPACE: (api) =>
+      api.act("workspaces.addLimitedUsers", { names: [api.name()] }),
+    USER_JOINED_WORKSPACE: member,
+    USER_ACTIVATED_ON_WORKSPACE: status("ACTIVE"),
+    USER_DEACTIVATED_ON_WORKSPACE: status("INACTIVE"),
+    USER_DELETED_FROM_WORKSPACE: async (api) =>
+      api.act("workspaces.removeMember", { userId: (await member(api)).id }),
+    USER_EMAIL_CHANGED: async (api) =>
+      api.act("workspaces.changeUserEmail", {
+        userId: (await member(api)).id,
+        email: `${crypto.randomUUID().slice(0, 8)}@example.invalid`,
+      }),
+  };
+}
 
 /** The webhook events the host can make the twin send by changing its state. */
 export const HOST_TRIGGERS = Object.freeze(Object.keys(triggers));
 
+/** Why Clockify would not let this role on this plan make the event's change, if it would not. */
+function gateReason(event, canPerform, { role, plan, settings }) {
+  if (administered.has(event) && !["owner", "admin"].includes(role))
+    return `Only an owner or admin makes the change behind ${event}; switch the role to owner or admin.`;
+  const caller = role.includes("+") ? { roles: role.split("+") } : { role };
+  for (const operation of gates[event] ?? []) {
+    const { status, requiredPlan, reason } = canPerform(operation, {
+      ...caller,
+      plan,
+      tokenType: "apiKey",
+      settings,
+    });
+    if (status !== "restricted") continue;
+    return requiredPlan
+      ? `${event} needs the ${requiredPlan} plan or higher (${operation}); this workspace is on ${plan}.`
+      : `The ${role} role cannot make the change behind ${event} (${operation}${reason ? `: ${reason}` : ""}).`;
+  }
+}
+
 class TriggerRefused extends Error {}
 
-function twinUser(emulator) {
+function twinUser(emulator, currency) {
   const prefix = `/workspaces/${emulator.workspaceId}`;
   const api = {
     now: () => emulator.now(),
+    userId: emulator.userId,
+    otherUserId: emulator.state.users.find(
+      (user) => user.id !== emulator.userId && user.status === "ACTIVE",
+    )?.id,
+    currency,
+    // Assignments are planned ahead of the twin's clock.
+    future: { start: "2099-06-15T00:00:00Z", end: "2099-06-17T00:00:00Z" },
+    /** Make a change as the user does in Clockify's app, which the REST API does not offer. */
+    async act(change, input) {
+      try {
+        return await emulator.act(change, input);
+      } catch (error) {
+        if (error instanceof TypeError)
+          throw new TriggerRefused(`The twin refused ${change}: ${error.message}`);
+        throw error;
+      }
+    },
+    /** Send an expense as the multipart form Clockify's expense API takes. */
+    async expense(method, path) {
+      const body = new FormData();
+      const category = emulator.state.expenseCategories[0];
+      if (!category)
+        throw new TriggerRefused("The twin has no expense category to use.");
+      const fields = {
+        amount: 1,
+        billable: false,
+        userId: emulator.userId,
+        categoryId: category.id,
+        date: second(emulator.now()),
+        notes: "Created by the local host",
+      };
+      for (const [key, value] of Object.entries(fields))
+        body.append(key, String(value));
+      if (method === "PUT") body.append("changeFields", "NOTES");
+      return api.raw(method, path, { body });
+    },
     name: () => `Local host ${crypto.randomUUID().slice(0, 8)}`,
     interval() {
       const now = emulator.now();
       return { start: second(now - 7_200_000), end: second(now - 3_600_000) };
     },
     /** Call the twin's REST API as the workspace user, not as the add-on. */
-    async call(method, path, body) {
-      const response = await emulator.fetch(prefix + path, {
+    call(method, path, body) {
+      return api.raw(
         method,
-        ...(body !== undefined && {
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify(body),
-        }),
-      });
+        path,
+        body === undefined
+          ? {}
+          : {
+              headers: { "content-type": "application/json" },
+              body: JSON.stringify(body),
+            },
+      );
+    },
+    async raw(method, path, init) {
+      const response = await emulator.fetch(prefix + path, { method, ...init });
       const result = await readBody(response);
       if (!response.ok)
         throw new TriggerRefused(
@@ -564,10 +917,16 @@ export async function startLocalHost(options) {
           deliveries: [],
         };
       const { emulator } = session;
+      const gate = gateReason(event, session.canPerform, {
+        ...switches,
+        settings: emulator.settings,
+      });
+      if (gate)
+        return { event, paths, status: "not-triggered", reason: gate, deliveries: [] };
       const seen = new Set(emulator.events.map(({ id }) => id));
       const errorCount = errors.length;
       try {
-        await recipe(twinUser(emulator));
+        await recipe(twinUser(emulator, session.currency));
       } catch (error) {
         if (!(error instanceof TriggerRefused)) throw error;
         return {
