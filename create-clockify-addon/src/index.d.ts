@@ -668,6 +668,36 @@ export function startAddonTunnel(options: {
   close(): Promise<void>;
 }>;
 
+export interface DeployResult {
+  readonly directory: string;
+  /** The Worker name from wrangler.toml. */
+  readonly worker: string;
+  /** The deployed public origin, kept as PUBLIC_BASE_URL in wrangler.toml. */
+  readonly url: string;
+  /** The D1 database name, when the project binds one. */
+  readonly database?: string;
+  /** The URL to paste into Clockify's install by URL. */
+  readonly manifestUrl: string;
+  /** The HTTP status of the deployed /manifest, when it answered 200. */
+  readonly status?: number;
+  readonly message: string;
+  /** True when the deployed /manifest answered 200, validates and matches the key and URL. */
+  readonly ok: boolean;
+}
+
+/**
+ * Deploy a Workers spec project with wrangler to the Worker named in wrangler.toml, then check that its
+ * /manifest answers 200 and validates. It runs npm run verify first and refuses (E_DEPLOY) when it
+ * fails, unless `force`. It creates the D1 database on the first deploy, sets ADDON_KEY as a Worker
+ * secret when the Worker has none, and never prints a secret.
+ */
+export function deployAddon(options?: {
+  readonly directory?: string;
+  readonly force?: boolean;
+  /** Each progress line. */
+  readonly log?: (line: string) => void;
+}): Promise<DeployResult>;
+
 /** The installed Chrome or Chromium, or undefined. */
 export function findChrome(
   env?: Record<string, string | undefined>,

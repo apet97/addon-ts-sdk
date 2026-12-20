@@ -80,6 +80,7 @@ function packageJson({ name, worker, postgres, once, store }, options) {
       "verify:fast": "npm run typecheck && npm run spec:check",
       verify:
         "npm run verify:fast && npm test && npm run lint && npm run format:check",
+      ...(worker && { deploy: "create-clockify-addon --deploy" }),
     },
     dependencies: {
       [sdk]: options.sdkSpec ?? pkg.peerDependencies[sdk],
