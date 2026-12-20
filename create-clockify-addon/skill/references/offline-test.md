@@ -1,5 +1,39 @@
 # Write an offline test
 
+## Test a view or action with a signed token
+
+A Node project gets `tests/routes.test.ts`, one test per view and action, and `tests/twin.ts`. `startTwin(t)` starts the add-on in the test process against the local Clockify emulator, installs it and returns:
+
+- `call(path, { method, body, role })`: calls the route as the add-on's page does, with a fresh signed viewer token in `x-addon-token` and the same-origin headers. `role: "member"` or `"admin"` signs it for another role.
+- `user(method, path, body)`: acts as the workspace owner on the emulated Clockify API, under `/workspaces/{id}`, to seed what the handler reads and to read back what it changed.
+- `anonymous(path)`: calls without a token or page headers. Expect 401.
+- `clock`: the emulator, with `clock.state` and the options of `emulateAddon` below.
+
+No Clockify account, API key or running server is needed, and `npm test` runs it. Fill in each test: seed, call, then check the exact reply, the workspace and the failure cases.
+
+```ts
+test("POST /api/archive-tag", async (t) => {
+  const twin = await startTwin(t);
+  const tag = (await twin.user("POST", "/tags", { name: "Old" })).body;
+  const { status, body } = await twin.call("/api/archive-tag", {
+    method: "POST",
+    body: { name: "Old" },
+  });
+  assert.equal(status, 200, JSON.stringify(body));
+  assert.deepEqual(body, { archived: true, tagId: tag.id });
+  assert.equal((await twin.user("GET", "/tags/" + tag.id)).body.archived, true);
+  const missing = await twin.call("/api/archive-tag", {
+    method: "POST",
+    body: { name: "No such tag" },
+  });
+  assert.equal(missing.status, 404);
+});
+```
+
+A view is a GET: `twin.call("/api/budget?projectId=" + project.id)`. The emulator's workspace already holds users, projects, clients, tags and entries; `twin.user("GET", "/projects")` lists them. A handler that throws prints a `[clockify-addon]` line with the cause, and the reply is 500.
+
+## The generated end-to-end test
+
 The generator writes `tests/addon.e2e.test.ts`. It starts the add-on, connects it to the Clockify emulator from `@apet97/clockify115-testkit/addon` and sends signed lifecycle, page, action and webhook requests. It needs no Clockify account. Put more tests beside it. `npm test` runs `tests/*.test.ts`.
 
 The generated test checks that each request succeeds, not what the add-on does. To check a behaviour, act as a person in the emulator inside that test, after `INSTALLED`, then read the result. `clock.advance(0)` delivers the webhooks that the change triggered. A failing handler prints a `[clockify-addon]` line with the cause.

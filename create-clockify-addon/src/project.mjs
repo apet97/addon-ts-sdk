@@ -126,7 +126,7 @@ function packageJson({ name, worker, postgres, once, store }, options) {
   };
 }
 
-function instructions({ runtime, store }) {
+function instructions({ runtime, store }, routes) {
   const config = {
     memory: "Memory storage is for local use only.",
     sqlite: "Set DATABASE_PATH to the SQLite file.",
@@ -139,7 +139,7 @@ function instructions({ runtime, store }) {
 Use the build-clockify-addon skill in .claude/skills/build-clockify-addon/SKILL.md, also in .agents/skills. It covers the spec, the handlers, offline tests, readiness and deployment. Its recipes are in node_modules/create-clockify-addon/skill/references.
 
 Edit addon.spec.json, run npm run regenerate and write the new files in src/handlers. Keep shared code in src/lib. The generator owns src/generated, manifest.json and the skill copies. After each change, run npm run verify. Before you submit a version for review, run npm run ready.
-
+${routes ? "\nTest each view and action in tests/routes.test.ts: seed the emulated workspace with twin.user, call the route with a signed token with twin.call and check the reply and the workspace. npm test runs it with no Clockify account.\n" : ""}
 This project runs on ${runtime} with the ${store} store. For npm start set PUBLIC_BASE_URL and CLOCKIFY_PARENT_ORIGIN in ${runtime === "node" ? ".env" : ".dev.vars"} or the host environment. Use exact HTTPS origins. Add DEVELOPER_MODE=true for the parent origin https://developer.clockify.me. ${config[store]} ${store === "memory" ? "" : "Keep ADDON_KEY stable in the host secret store. Use 32 random bytes encoded as base64."}
 
 Keep credentials and tokens out of logs and browser responses.
@@ -165,6 +165,7 @@ export function project(plan, options, previous) {
       .replace(/^-|-$/g, "") ||
       "clockify-addon");
   const start = worker ? "worker" : "serve";
+  const routeTested = !worker && !postgres && routeSamples(slots).length > 0;
   const modules = [
     sdk + "/define",
     sdk + "/runtime/" + spec.runtime,
@@ -214,7 +215,7 @@ export function project(plan, options, previous) {
     ".gitignore":
       "node_modules/\n.env*\n.dev.vars*\n.wrangler*/\n*.sqlite*\ncoverage/\ndist/\nworkflow/verified.json\n",
     ".prettierignore": "package-lock.json\n",
-    "AGENTS.md": instructions(spec),
+    "AGENTS.md": instructions(spec, routeTested),
     "CLAUDE.md": "@AGENTS.md\n",
     "llms.txt": modules.join("\n") + "\n",
     ...Object.fromEntries(
@@ -249,12 +250,10 @@ crons = ["*/5 * * * *"]
       ${worker ? "export default" : "await"} ${start}(addon${memory ? "" : `, {codec:tokenCodec(${d1 ? 'Reflect.get(env,"ADDON_KEY")' : "process.env.ADDON_KEY"})}`});`,
     ...(!memory && { "src/generated/codec.ts": header + codec }),
     "tests/addon.e2e.test.ts": e2e(spec),
-    ...(!worker &&
-      !postgres &&
-      routeSamples(slots).length && {
-        "tests/twin.ts": twinHelper(spec),
-        "tests/routes.test.ts": routeTests(routeSamples(slots)),
-      }),
+    ...(routeTested && {
+      "tests/twin.ts": twinHelper(spec),
+      "tests/routes.test.ts": routeTests(routeSamples(slots)),
+    }),
     ...(plan.icon && { [plan.icon.file]: plan.icon.body }),
     ...sources(plan),
   };

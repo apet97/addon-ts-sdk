@@ -564,6 +564,9 @@ function references(types, scripts, projects) {
         '- A view or action path can name segments, such as `"/api/sweeps/:jobId"`. `ctx.params.jobId` holds the decoded segment. A component, settings or webhook path cannot, since Clockify calls it at its exact path.',
         '- `ctx.days(from, to)` gives `{ start, end }` instants for calendar days `from` through `to` in the viewer\'s time zone (`ctx.timeZone`, from the token), or pass a zone such as `"UTC"`. A bad day or a reversed range answers 400.',
         '- `throw new HttpError(404, "No such sweep.")` answers `{ "error": "No such sweep." }` with that status.',
+        '- A Clockify call that fails because the record does not exist answers 404 `{ "error": … }` by itself. Clockify answers an unknown or malformed ID with HTTP 400 code 501, such as `Project doesn\'t belong to Workspace`, and only rarely 404; the SDK treats both as not found. So `await ctx.clockify.projects.get({ projectId })` needs no `try`. To answer with your own message, catch and test `classifyClockifyError(error)?.code === "not_found"` from `@apet97/clockify115-sdk/errors`. The error has `statusCode`, not `status`.',
+        "- An update such as `tags.update` or `projects.update` is a PUT: it replaces the record, and Clockify refuses a tag without its name. Build the body from the record you read with the helper the stub names: `ctx.clockify.tags.update({ tagId: tag.id, body: tagUpdate.body(tag, { archived: true }) })`, with `tagUpdate` from `@apet97/clockify115-sdk/updates`.",
+        "- A request without a token answers 401. A request with a token but from another origin, or without the page's same-origin headers (`Origin` on a POST, `Sec-Fetch-Site: same-origin` on a GET), answers 403. A plain `curl` with a token therefore gets 403: test the route as `offline-test.md` shows, which sends what the page sends.",
         '- `accessLevel: "ADMINS"` already answers 403 to anyone else; do not check `ctx.claims.workspaceRole` again.',
         "- From `@apet97/clockify-addon-sdk/define`: `timeEntriesIn(ctx.clockify, window, { userId })` yields each finished entry that starts in the window, for every user when `userId` is left out (`users.list` and `timeEntries.listForUser` in `uses`); `listAll(ctx.clockify.tags.list)` reads every page or throws; `projectNames`, `workspaceCurrency`, `entryHours`, `round(value, 2)` and `csv(header, rows, { filename })` cover the rest of a report.",
       ].join("\n"),
@@ -598,6 +601,33 @@ function references(types, scripts, projects) {
       "The signed test starts each job and, on Node SQL stores, waits until it succeeds. The SDK repository's `examples/e2e` tests stop a job during a run and check the repair.",
     ]),
     "offline-test.md": recipe("Write an offline test", [
+      [
+        "## Test a view or action with a signed token",
+        "",
+        "A Node project gets `tests/routes.test.ts`, one test per view and action, and `tests/twin.ts`. `startTwin(t)` starts the add-on in the test process against the local Clockify emulator, installs it and returns:",
+        "",
+        '- `call(path, { method, body, role })`: calls the route as the add-on\'s page does, with a fresh signed viewer token in `x-addon-token` and the same-origin headers. `role: "member"` or `"admin"` signs it for another role.',
+        "- `user(method, path, body)`: acts as the workspace owner on the emulated Clockify API, under `/workspaces/{id}`, to seed what the handler reads and to read back what it changed.",
+        "- `anonymous(path)`: calls without a token or page headers. Expect 401.",
+        "- `clock`: the emulator, with `clock.state` and the options of `emulateAddon` below.",
+        "",
+        "No Clockify account, API key or running server is needed, and `npm test` runs it. Fill in each test: seed, call, then check the exact reply, the workspace and the failure cases.",
+      ].join("\n"),
+      block(
+        "ts",
+        `test("POST /api/archive-tag", async (t) => {
+  const twin = await startTwin(t);
+  const tag = (await twin.user("POST", "/tags", { name: "Old" })).body;
+  const { status, body } = await twin.call("/api/archive-tag", { method: "POST", body: { name: "Old" } });
+  assert.equal(status, 200, JSON.stringify(body));
+  assert.deepEqual(body, { archived: true, tagId: tag.id });
+  assert.equal((await twin.user("GET", "/tags/" + tag.id)).body.archived, true);
+  const missing = await twin.call("/api/archive-tag", { method: "POST", body: { name: "No such tag" } });
+  assert.equal(missing.status, 404);
+});`,
+      ),
+      'A view is a GET: `twin.call("/api/budget?projectId=" + project.id)`. The emulator\'s workspace already holds users, projects, clients, tags and entries; `twin.user("GET", "/projects")` lists them. A handler that throws prints a `[clockify-addon]` line with the cause, and the reply is 500.',
+      "## The generated end-to-end test",
       "The generator writes `tests/addon.e2e.test.ts`. It starts the add-on, connects it to the Clockify emulator from `@apet97/clockify115-testkit/addon` and sends signed lifecycle, page, action and webhook requests. It needs no Clockify account. Put more tests beside it. `npm test` runs `tests/*.test.ts`.",
       "The generated test checks that each request succeeds, not what the add-on does. To check a behaviour, act as a person in the emulator inside that test, after `INSTALLED`, then read the result. `clock.advance(0)` delivers the webhooks that the change triggered. A failing handler prints a `[clockify-addon]` line with the cause.",
       block(
@@ -613,7 +643,7 @@ await clock.advance(0);
 const entry = (await (await clock.fetch(\`\${entries}/\${id}\`)).json()) as { description: string };
 assert.equal(entry.description, "General work");`,
       ),
-      "For a view or an action, call it as the page's script does: `clock.sendFromComponent(\"/api/report?from=2026-11-01\")` for a GET, or with `{ method: \"POST\", body }`, and read the JSON reply.",
+      'For a view or an action, call it as the page\'s script does: `clock.sendFromComponent("/api/report?from=2026-11-01")` for a GET, or with `{ method: "POST", body }`, and read the JSON reply.',
       `\`emulateAddon({ manifest, role, handler, now })\` returns the emulator.\n\n${members(emulator, "It has")}`,
       'The emulator has its own clock. It starts at `now`, an ISO date or a timestamp with an offset. Without `now`, it starts at a fixed instant, not at the current time. Only `advance(ms)` moves it. Seeded time entries, approval requests and time-off requests are relative to the UTC day of `now`. For example, the seeded time entries are on the day before. The add-on uses the real clock. When a test checks dates, days or weeks, give `now` to `emulateAddon` and set the add-on clock to the same instant. In a `node:test` test of a Node project, use `t.mock.timers.enable({ apis: ["Date"], now: Date.parse(now) })`. Calculate the expected dates from `now`. Do not compare seeded data with a fixed date.',
       `\`inject({ kind, remaining })\` queues a fault for a bounded number of matching requests. The kinds: ${list(faults)}. By default, a fault takes the next matching request from any caller. Set \`caller: "addon"\` to hit only the add-on's own requests, which send \`X-Addon-Token\`. Set \`caller: "user"\` to hit only a person's requests. Then the simulated users of a test never get a fault meant for the add-on. \`checkInvariants\` aims its faults at the add-on unless a fault sets \`caller\`.`,
@@ -717,7 +747,7 @@ For a plain-language request that a person must approve, follow \`request-workfl
 2. Write \`addon.spec.json\`. \`spec.md\` lists each field. In the \`uses\` list of a handler, put each Clockify operation that it calls, by its name in \`@apet97/clockify115-sdk\`.
 3. Generate. For a new project, run \`npx -p create-clockify-addon -p @apet97/clockify-addon-sdk -p @apet97/clockify115-sdk create-clockify-addon ./my-addon --spec ./addon.spec.json\`, then \`npm install\` in \`my-addon\`. In a project, run \`npm run regenerate\`, then \`npm run doctor\`, and \`npm install\` if \`package.json\` changed.
 4. Write each new handler file. Its stub lists how to call each operation in \`uses\` on \`ctx.clockify\`. Recipes: \`webhook-handler.md\`, \`scheduled-job.md\`, \`setting.md\`, \`link-page.md\`, \`ui-block.md\`, \`background-job.md\`. For totals by day, week or month in the user's time zone, \`local-time.md\`.
-5. Test offline: \`npm test\` runs the signed test against the emulator in seconds. Add a check of what the add-on does to it, then run \`npm run verify\`. \`npm run dev\` and \`npm run studio\` help too. Recipe: \`offline-test.md\`.
+5. Test offline: \`npm test\` runs the signed tests against the emulator in seconds. For each view and action, fill in its test in \`tests/routes.test.ts\`: seed the workspace with \`twin.user\`, call the route with a signed token with \`twin.call\`, and check the reply and the workspace, including the success path. Then run \`npm run verify\`. \`npm run dev\` and \`npm run studio\` help too. Recipe: \`offline-test.md\`.
 6. Check readiness with \`npm run ready\`. Recipe: \`readiness.md\`.
 7. Deploy to Node or Workers. Recipe: \`deploy.md\`.
 

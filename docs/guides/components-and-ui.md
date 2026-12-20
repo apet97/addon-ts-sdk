@@ -116,6 +116,16 @@ apply. Projects from `create-clockify-addon` serve them as `/assets/actions.js` 
 - `401 Unauthorized` means component verification failed; the handler did not run. Check the
   missing/duplicate `auth_token`, expiration, manifest key, and any expected workspace/add-on
   context.
+- A view or action (`defineAddon` `views` and `actions`) answers `401` to a request that carries no
+  credential at all, and `403` to one that carries a token but comes from another origin or lacks the
+  page's same-origin metadata (`Origin` on a POST, `Sec-Fetch-Site: same-origin` on a GET). Call
+  one in a test with `emulateAddon(...).sendFromComponent(path, { method, body })`, which sends what
+  the page sends; a generated Node project wraps it as `twin.call` in `tests/twin.ts`.
+- A view, action or page handler that lets a Clockify call fail because the record does not exist
+  answers `404 { "error": … }`. Clockify answers an unknown or malformed ID with HTTP 400 code 501
+  (`Project doesn't belong to Workspace`) more often than 404; both count, through
+  `classifyClockifyError(error)?.code === "not_found"` from `@apet97/clockify115-sdk/errors`. Any
+  other error still answers `500`.
 - `503 Service Unavailable` in the generated route means verification succeeded but
   `CLOCKIFY_PARENT_ORIGIN` was not configured. It is a setup failure, not an authentication result.
 - A syntactically invalid, path-bearing, wildcard, or insecure non-loopback parent origin is
