@@ -1017,7 +1017,7 @@ describe("ClockifyAddonClient", () => {
     ["URLSearchParams", new URLSearchParams({ a: "1" })],
     ["null", null],
   ])(
-    "never repeats a PATCH answered with 429, whatever its body (%s) (AM-4)",
+    "never repeats a PATCH answered with a 429 that is not Clockify's own, whatever its body (%s) (AM-4)",
     async (_label, body) => {
       const fetch = vi
         .fn<typeof globalThis.fetch>()
@@ -1036,6 +1036,66 @@ describe("ClockifyAddonClient", () => {
       expect(fetch).toHaveBeenCalledOnce();
     },
   );
+
+  it.each(["Too many requests!", "Too many requests"])(
+    "sends a PATCH again after Clockify's own 429 (%s), which applied nothing, through the peer SDK",
+    async (message) => {
+      const refusal = () =>
+        Response.json({ message, code: 429 }, { status: 429, headers: { "retry-after": "0" } });
+      const fetch = vi
+        .fn<typeof globalThis.fetch>()
+        .mockResolvedValueOnce(refusal())
+        .mockResolvedValueOnce(refusal())
+        .mockResolvedValueOnce(new Response("{}", { status: 200 }));
+      const client = new ClockifyAddonClient({
+        token: "token",
+        backendUrl: "https://api.example/api",
+        fetch,
+        sleep: async () => undefined,
+      });
+
+      await expect(client.request(["v1"], { method: "PATCH", body: "{}" })).resolves.toMatchObject({
+        status: 200,
+      });
+      expect(fetch).toHaveBeenCalledTimes(3);
+      for (const [, init] of fetch.mock.calls) expect(init?.body).toBe("{}");
+    },
+  );
+
+  it("gives up a write Clockify refused on every send after ten resends, and sends a stream body once", async () => {
+    const fetch = vi
+      .fn<typeof globalThis.fetch>()
+      .mockImplementation(async () =>
+        Response.json(
+          { message: "Too many requests" },
+          { status: 429, headers: { "retry-after": "0" } },
+        ),
+      );
+    const client = new ClockifyAddonClient({
+      token: "token",
+      backendUrl: "https://api.example/api",
+      fetch,
+      sleep: async () => undefined,
+    });
+
+    await expect(client.request(["v1"], { method: "POST", body: "{}" })).rejects.toMatchObject({
+      status: 429,
+      retryAfterMs: 0,
+    });
+    expect(fetch).toHaveBeenCalledTimes(11);
+
+    fetch.mockClear();
+    const stream = new ReadableStream({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode("{}"));
+        controller.close();
+      },
+    });
+    await expect(
+      client.request(["v1"], { method: "POST", body: stream, duplex: "half" } as RequestInit),
+    ).rejects.toMatchObject({ status: 429 });
+    expect(fetch).toHaveBeenCalledOnce();
+  });
 
   it("wraps a malformed JSON response body with a clear message and cause instead of an unattributed SyntaxError", async () => {
     const fetch = vi
