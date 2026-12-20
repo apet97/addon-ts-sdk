@@ -161,8 +161,16 @@ function boundWorkspace<Name extends AddonScopeOperationName>(
             if (!policy.allows(key + "." + method))
               throw new BridgeGuardError("The handler cannot use this Clockify operation.");
             return (request?: { workspaceId?: string }, options?: object) => {
-              if (request?.workspaceId !== undefined)
-                throw new BridgeGuardError("The Clockify workspace is already bound.");
+              // The client is bound to the verified workspace. Naming that same workspace is harmless
+              // (the Clockify SDK's own scoped client accepts it too); naming another one is refused.
+              if (request?.workspaceId !== undefined) {
+                if (request.workspaceId !== workspaceId)
+                  throw new BridgeGuardError(
+                    "The Clockify client is bound to the verified workspace; leave out workspaceId.",
+                  );
+                const { workspaceId: _bound, ...rest } = request;
+                request = rest;
+              }
               // The client's maxRetries of 0 applies; a job's guard may raise this call's one budget.
               return resource[method](request, { ...options, maxRetries: undefined });
             };
