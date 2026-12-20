@@ -27,7 +27,7 @@ import {
 const HELP = `Usage: create-clockify-addon <directory> [options]
        create-clockify-addon [directory] --spec <file> [--regenerate | --check | --doctor]
        create-clockify-addon [directory] --regenerate | --check | --doctor
-       create-clockify-addon [directory] --ready [--json]
+       create-clockify-addon [directory] --ready [--plan PLAN] [--json]
        create-clockify-addon [directory] --studio [--port <port>]
        create-clockify-addon [directory] --tunnel <hostname> [--tunnel-name <name>] [--port <port>]
        create-clockify-addon [directory] --host [--offline] [--screenshots <dir>] [--trigger <event>]... [--role <role>] [--plan <plan>] [--currency <code>] [--time-zone <zone>]
@@ -41,6 +41,7 @@ Options:
                                and compare the Clockify calls in src with the declared uses and scopes.
   --doctor                     Check the spec and handler list without writing.
   --ready                      Check Marketplace readiness, with the add-on running in the emulator.
+  --plan PLAN                  With --ready, check the operations against PLAN instead of minimalSubscriptionPlan.
   --json                       Print the readiness report as JSON.
   --studio                     Run the add-on in the emulator with page previews, events and checks.
   --host                       Install the add-on in a simulated workspace, open and screenshot each page,
@@ -362,10 +363,17 @@ try {
   } else if (values.ready) {
     if (
       positionals.length > 1 ||
-      Object.keys(values).some((key) => !["ready", "json"].includes(key))
+      Object.keys(values).some(
+        (key) => !["ready", "json", "plan"].includes(key),
+      )
     )
-      throw new Error("Use --ready with at most one directory and --json.");
-    const report = await checkAddonReadiness({ directory: positionals[0] });
+      throw new Error(
+        "Use --ready with at most one directory, --plan and --json.",
+      );
+    const report = await checkAddonReadiness({
+      directory: positionals[0],
+      ...(values.plan && { plan: values.plan }),
+    });
     if (values.json) console.log(JSON.stringify(report, null, 2));
     else {
       for (const { status, id, message, guidance } of report.checks) {

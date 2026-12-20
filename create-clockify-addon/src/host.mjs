@@ -80,9 +80,10 @@ export async function openHostSession({
   jobOptions,
 }) {
   checkSwitches({ role, plan, currency, timeZone });
-  const [{ emulateAddon }, { canPerform }] = await Promise.all([
+  const [{ emulateAddon }, { canPerform }, sdk] = await Promise.all([
     load("@apet97/clockify115-testkit/addon"),
     load("@apet97/clockify115-sdk/capabilities"),
+    load("@apet97/clockify115-sdk"),
   ]);
   let app;
   let claim;
@@ -143,6 +144,9 @@ export async function openHostSession({
       reason: requiredPlan ? `needs ${requiredPlan}` : (reason ?? ""),
     };
   });
+  // The plan's Feature flags from the shared plan matrix (spec/model/plans.json in the SDK).
+  const tier = sdk.normalizePlan?.(plan);
+  const features = tier ? [...sdk.planFeatureFlags(tier)] : [];
   const zone = timeZone ?? "UTC";
   const identity = {
     workspaceId: emulator.workspaceId,
@@ -153,6 +157,7 @@ export async function openHostSession({
     plan,
     currency: currency ?? "USD",
     timeZone: zone,
+    features,
     capabilities,
     emulator,
     app,
@@ -658,6 +663,7 @@ export async function startLocalHost(options) {
         ...switches,
         identity,
         installation: installation ?? "not installed",
+        features: session.features,
         capabilities: session.capabilities,
         requests: emulator.requests.map(({ method, path, status, action }) => ({
           method,

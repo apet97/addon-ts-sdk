@@ -342,6 +342,11 @@ bench:agents:dry-run` validates every task and grades the reference solutions wi
 
 ### Added
 
+- The local host and the readiness audit use the paired SDK's plan matrix. A host session and `state()` carry
+  `features`, the Feature flags of the chosen plan; `switch({ plan })` starts a workspace whose settings and
+  answers follow that plan (a feature the plan lacks answers as Clockify does, and a setting it lacks is off).
+  `--ready --plan PLAN` (`checkAddonReadiness({ plan })`) checks the add-on's operations against another plan
+  than `minimalSubscriptionPlan`, and each gap names the missing features.
 - `create-clockify-addon . --tunnel <hostname>` serves a spec project's add-on from this machine at a
   named Cloudflare Tunnel's stable hostname, in developer mode, so an add-on installed by link in a
   Clockify developer workspace receives its real lifecycle calls and webhooks. It prints one line
