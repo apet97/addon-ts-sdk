@@ -2022,11 +2022,8 @@ describe.each(["memory", "sqlite"] as const)("%s webhook delivery", (store) => {
     const { workspaceId, addonId } = ids;
     const member = { workspaceId, userId: "person" };
     const assignment = () =>
-      emulator.sendWebhook("ASSIGNMENT_UPDATED", {
-        ...member,
-        projectId: "p",
-        assignmentId: "slot",
-      });
+      // The recorded shape: the assignment's own id names it.
+      emulator.sendWebhook("ASSIGNMENT_UPDATED", { ...member, id: "slot", projectId: "p" });
     expect((await assignment()).status).toBe(503);
     expect((await assignment()).status).toBe(204);
     expect(
@@ -2310,7 +2307,7 @@ describe.each(["memory", "sqlite"] as const)("%s webhook delivery", (store) => {
         webhook({
           events: "EXPENSE_UPDATED",
           handler: (ctx) => {
-            expectTypeOf(ctx.payload.expenseId).toBeString();
+            expectTypeOf(ctx.payload.id).toBeString();
           },
         }),
       ],
@@ -2340,12 +2337,21 @@ describe.each(["memory", "sqlite"] as const)("%s webhook delivery", (store) => {
     expect(values).toEqual([defaults, { ...defaults, title: "Changed" }]);
     expect(
       (
+        // The recorded shape: an expense update carries the whole expense.
         await emulator.sendWebhook("EXPENSE_UPDATED", {
+          id: "e",
           workspaceId: ids.workspaceId,
           userId: "u",
           projectId: "p",
+          taskId: null,
           categoryId: "c",
-          expenseId: "e",
+          date: "2025-03-05T00:00:00Z",
+          notes: "",
+          quantity: 1,
+          billable: true,
+          fileId: "",
+          fileUrl: "",
+          total: 1,
         })
       ).status,
     ).toBe(204);

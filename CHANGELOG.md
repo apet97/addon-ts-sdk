@@ -76,6 +76,8 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 - `/define` add-ons accept Clockify's invoice and user deliveries (`NEW_INVOICE`, `INVOICE_UPDATED`,
   `USER_*`), which carry no `workspaceId`, on the signed token's workspace; they answered 401
   before. The rule is the pinned SDK codec's: other events still need a matching `workspaceId`.
+- Webhook deduplication keys an expense or assignment delivery by its `id`, as recorded live, when
+  it has no `expenseId` or `assignmentId`; before, the key was read from the missing field.
 - A `/define` view, action or page handler that lets a Clockify call fail because the record does
   not exist now answers 404 `{ "error": "Clockify has no record with that ID." }` instead of 500.
   It covers HTTP 404 and HTTP 400 code 501 "... doesn't belong to Workspace", which Clockify answers
