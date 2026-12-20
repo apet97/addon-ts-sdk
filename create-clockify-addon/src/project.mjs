@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import pkg from "../package.json" with { type: "json" };
-import { e2e } from "./e2e.mjs";
-import { header, sources } from "./typescript.mjs";
+import { e2e, routeTests, twinHelper } from "./e2e.mjs";
+import { header, routeSamples, sources } from "./typescript.mjs";
 import { WRANGLER_COMPATIBILITY_DATE } from "./wrangler-date.mjs";
 
 const sdk = "@apet97/clockify-addon-sdk";
@@ -249,6 +249,12 @@ crons = ["*/5 * * * *"]
       ${worker ? "export default" : "await"} ${start}(addon${memory ? "" : `, {codec:tokenCodec(${d1 ? 'Reflect.get(env,"ADDON_KEY")' : "process.env.ADDON_KEY"})}`});`,
     ...(!memory && { "src/generated/codec.ts": header + codec }),
     "tests/addon.e2e.test.ts": e2e(spec),
+    ...(!worker &&
+      !postgres &&
+      routeSamples(slots).length && {
+        "tests/twin.ts": twinHelper(spec),
+        "tests/routes.test.ts": routeTests(routeSamples(slots)),
+      }),
     ...(plan.icon && { [plan.icon.file]: plan.icon.body }),
     ...sources(plan),
   };

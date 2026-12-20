@@ -269,6 +269,17 @@ function example(path, { query, body }) {
   return request;
 }
 
+/** Each view and action route with a sample URL and body, as the generated tests call it. */
+export function routeSamples(slots) {
+  return slots
+    .filter((s) => s.route)
+    .map(({ route, start, descriptor }) => ({
+      ...route,
+      ...example(route.path, descriptor),
+      ...(start && { start }),
+    }));
+}
+
 export function sources(plan) {
   const { bindings, slots, metadata } = plan;
   const managed = bindings.settings?.kind === "managed";
@@ -278,13 +289,7 @@ export function sources(plan) {
     ...delivery,
     payload: webhookExample(delivery.event),
   }));
-  const routes = slots
-    .filter((s) => s.route)
-    .map(({ route, start, descriptor }) => ({
-      ...route,
-      ...example(route.path, descriptor),
-      ...(start && { start }),
-    }));
+  const routes = routeSamples(slots);
   const files = {
     "addon.ts": addonSource(plan, managed),
     "operations.ts": `export const metadata = ${literal(metadata)} as const;

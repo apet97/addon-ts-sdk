@@ -401,10 +401,7 @@ function callSheet(names, directory) {
     const operation = find(name);
     if (!operation) continue;
     const { path, query, body } = operation.input?.properties ?? {};
-    const fields = [
-      ...parameters(path, ["workspaceId"]),
-      ...parameters(query),
-    ];
+    const fields = [...parameters(path, ["workspaceId"]), ...parameters(query)];
     if (body)
       fields.push(
         body.type === "array"
@@ -414,8 +411,16 @@ function callSheet(names, directory) {
             : "body",
       );
     const call = `${name}(${fields.length ? `{ ${fields.join(", ")} }` : ""})`;
+    // A PUT replaces the record, and Clockify refuses one that leaves out a field it needs (a tag
+    // without its name), so the stub shows the update helper as the way to build the body.
     calls[name] = operation.replacedBy
-      ? `${call}; to keep the fields you do not change, pass body: ${operation.replacedBy}.body(current, { ...changes }) from "${client}/updates"`
+      ? `${name}({ ${fields
+          .filter((field) => !field.startsWith("body"))
+          .concat(`body: ${operation.replacedBy}.body(current, { ...changes })`)
+          .join(", ")} })
+//     A PUT replaces the whole record: read it first (current) and build the body with
+//     ${operation.replacedBy} from "${client}/updates", so the fields you do not change keep their values.
+//     The body alone, ${call.slice(name.length + 1, -1)}, sends only what you list.`
       : call;
   }
   return calls;

@@ -166,8 +166,9 @@ export function e2e({ runtime, store }) {
       }
       for (const {path,method,admin,start,url=path,params,body} of routes) {
         const response = await clock.sendFromComponent(url,{method,body});
-        // A sample path parameter may name nothing, so such a route only has to accept the caller.
-        if (params) assert.ok(response.status < 500 && ![401,403,405].includes(response.status),path+" returned "+response.status);
+        // A sample path parameter or body may name nothing (a 404 is a fine answer), so a route only has to
+        // accept the caller and not fail. tests/routes.test.ts checks what each route answers.
+        if (params || !start) assert.ok(response.status < 500 && ![401,403,405].includes(response.status),path+" returned "+response.status);
         else assert.equal(response.status,200,path);
         // A view may send a file such as a CSV; only a JSON reply carries a job status.
         const json = (response.headers.get("content-type") ?? "").startsWith("application/json");
@@ -200,4 +201,113 @@ export function e2e({ runtime, store }) {
       assert.ok((await clock.sendLifecycle("DELETED")).ok);
       assert.equal((await clock.sendLifecycle("STATUS_CHANGED",{status:"ACTIVE"})).status,401);
     });`;
+}
+
+/**
+ * tests/twin.ts for a Node project: start the add-on against the Clockify emulator, install it and
+ * return helpers that call a view or action with a signed viewer token and act as a workspace user.
+ */
+export function twinHelper({ store }) {
+  const memory = store === "memory";
+  return `import type {TestContext} from "node:test";
+    import {validateClockifyManifest} from "@apet97/clockify-addon-sdk";
+    import {serve} from "@apet97/clockify-addon-sdk/runtime/node";
+    import {emulateAddon} from "@apet97/clockify115-testkit/addon";
+    import expected from "../manifest.json" with {type:"json"};
+    import {addon} from "../src/generated/addon.js";
+    ${memory ? "" : 'import {tokenCodec} from "../src/generated/codec.js";'}
+
+    type Emulator = ReturnType<typeof emulateAddon>;
+    type CallOptions = NonNullable<Parameters<Emulator["sendFromComponent"]>[1]>;
+    export interface Reply {
+      status:number;
+      // A test reads the reply's fields freely; a wrong guess fails the test, which is what it is for.
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      body:any;
+    }
+
+    async function reply(response:Response):Promise<Reply> {
+      const text = await response.text();
+      let body: unknown = text;
+      try { body = text ? JSON.parse(text) : undefined; } catch { /* not JSON */ }
+      return {status:response.status, body};
+    }
+
+    /**
+     * Start the add-on in this process against the local Clockify emulator (one workspace with seeded
+     * users, projects, clients, tags and entries) and install it. The emulator signs every token, so
+     * no Clockify account or API key is needed. Options pass to emulateAddon, such as role or now.
+     */
+    export async function startTwin(t:TestContext, options:Partial<Parameters<typeof emulateAddon>[0]> = {}) {
+      const validated = validateClockifyManifest(expected);
+      if (!validated.ok) throw new Error("manifest.json is invalid: run npm run regenerate.");
+      const manifest = validated.value;
+      const clock = emulateAddon({manifest, role:"owner", handler:request=>dispatch(request), ...options});
+      t.after(()=>clock.close());
+      const server = await serve(addon, {
+        env:{}, port:0, publicOrigin:manifest.baseUrl, parentOrigin:"https://app.clockify.me",
+        publicKey:clock.publicKeyPem, fetch:clock.fetch,
+        ${memory ? "" : 'databasePath:":memory:", allowEphemeralStorage:true, codec:tokenCodec(Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString("base64")), schedule:"manual",'}
+      });
+      t.after(()=>server.close());
+      function dispatch(request:Request):Promise<Response> {
+        return fetch(server.url + request.url.slice(manifest.baseUrl.length), request);
+      }
+      const installed = await clock.sendLifecycle("INSTALLED");
+      if (!installed.ok) throw new Error("INSTALLED answered " + installed.status);
+      const workspace = clock.backendUrl + "/workspaces/" + clock.workspaceId;
+      return {
+        clock,
+        server,
+        /**
+         * Call a view (GET) or action (POST) as the add-on's page script does: a fresh signed viewer
+         * token in x-addon-token and same-origin headers. options.role signs it for another role,
+         * such as "member" or "admin".
+         */
+        call: async (path:string, options:CallOptions = {}) => reply(await clock.sendFromComponent(path, options)),
+        /** Call the add-on with no token and no page headers, as a stranger does: expect 401. */
+        anonymous: async (path:string, init:RequestInit = {}) => reply(await fetch(server.url + path, init)),
+        /**
+         * Act as the workspace owner on the emulated Clockify REST API, to seed or read back what the
+         * handler uses: user("POST", "/tags", {name:"Old"}), user("GET", "/projects").
+         */
+        user: async (method:string, path:string, body?:unknown) => reply(await clock.fetch(workspace + path, {
+          method, headers:{"content-type":"application/json"},
+          ...(body !== undefined && {body:JSON.stringify(body)}),
+        })),
+      };
+    }`;
+}
+
+/** tests/routes.test.ts: one test per view and action, which the developer extends. */
+export function routeTests(routes) {
+  const cases = routes.map(({ path, method, admin, url = path, body }) => {
+    const options =
+      method === "POST"
+        ? `{method:"POST", body:${JSON.stringify(body ?? {})}}`
+        : "";
+    const comma = options ? ", " : "";
+    return `test(${JSON.stringify(method + " " + path)}, async t => {
+      const twin = await startTwin(t);
+      // Seed what the handler reads first, as a workspace user, for example:
+      //   const tag = (await twin.user("POST", "/tags", {name:"Example"})).body;
+      //   const project = (await twin.user("POST", "/projects", {name:"Example"})).body;
+      const {status, body} = await twin.call(${JSON.stringify(url)}${comma}${options});
+      assert.ok(status < 500, "answered " + status + " " + JSON.stringify(body));
+      // Then check the exact reply and the workspace, for example:
+      //   assert.equal(status, 200); assert.deepEqual(body, {...});
+      //   assert.equal((await twin.user("GET", "/tags/" + tag.id)).body.archived, true);
+      // and the failures: an unknown ID answers 404, and Clockify's own "doesn't belong" 400 becomes 404 too.
+      ${admin ? `assert.equal((await twin.call(${JSON.stringify(url)}${comma}${options ? options.replace(/}$/, ', role:"member"}') : '{role:"member"}'})).status, 403);` : ""}
+      assert.equal((await twin.anonymous(${JSON.stringify(url)}${options ? ', {method:"POST"}' : ""})).status, 401);
+    });`;
+  });
+  return `import assert from "node:assert/strict";
+    import {test} from "node:test";
+    import {startTwin} from "./twin.js";
+
+    // Each test starts the add-on against the local Clockify emulator and calls a view or action the
+    // way Clockify's page does, with a signed token. Run them with npm test. A failing handler prints a
+    // [clockify-addon] line with the cause.
+    ${cases.join("\n\n")}`;
 }
