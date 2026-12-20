@@ -876,7 +876,7 @@ describe("spec project ownership", () => {
       "junction",
     );
     const tsc = resolve(import.meta.dirname, "../../node_modules/typescript/bin/tsc");
-    const build = spawnSync(process.execPath, [tsc, "-p", directory], { encoding: "utf8" });
+    const build = spawnSync(process.execPath, [tsc, "-p", directory, "--pretty", "false"], { encoding: "utf8" });
     expect(build.status, build.stdout).toBe(0);
     const kinds = {
       "components.audit": "ComponentHandler",
@@ -893,7 +893,7 @@ describe("spec project ownership", () => {
         `import type { ${type} } from "../generated/handlers.js";\nconst handler: ${type}<"${id}"> = () => ({ status: 200, foo: 1 });\nexport default handler;\n`,
       );
     }
-    const untagged = spawnSync(process.execPath, [tsc, "-p", directory], { encoding: "utf8" });
+    const untagged = spawnSync(process.execPath, [tsc, "-p", directory, "--pretty", "false"], { encoding: "utf8" });
     expect(untagged.status).not.toBe(0);
     for (const id of Object.keys(kinds))
       expect(untagged.stdout).toContain(`src/handlers/${id}.ts(2,`);
