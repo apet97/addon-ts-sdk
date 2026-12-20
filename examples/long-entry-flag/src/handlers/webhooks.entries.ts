@@ -3,6 +3,7 @@ import {
   isClockifyApiError,
 } from "@apet97/clockify115-sdk/errors";
 import { timeEntryUpdate } from "@apet97/clockify115-sdk/updates";
+import { resendRefusedWrite } from "@apet97/clockify115-sdk/write-outcome";
 import type { WebhookHandler } from "../generated/handlers.js";
 import { TAG, database, forget, isLong, remember } from "../lib/flags.js";
 
@@ -24,7 +25,10 @@ async function tagId(ctx: Context): Promise<string> {
   const found = await find();
   if (found) return found;
   try {
-    const created = await ctx.clockify.tags.create({ name: TAG });
+    // Clockify's own rate-limit refusal applied nothing, so a write here is sent again after a pause, at most 10 times.
+    const created = await resendRefusedWrite(() =>
+      ctx.clockify.tags.create({ name: TAG }),
+    );
     if (created.id) return created.id;
   } catch (error) {
     // Another delivery may have created it first, or the create may have applied without an answer: read it back.
@@ -59,10 +63,13 @@ const handler: WebhookHandler<"webhooks.entries"> = async (ctx) => {
   const tagged = known !== undefined && tags.includes(known);
   if (long !== tagged) {
     const tagIds = long ? [...tags, known!] : tags.filter((id) => id !== known);
-    entry = await ctx.clockify.timeEntries.update({
+    const update = {
       timeEntryId: entry.id!,
       body: timeEntryUpdate.body(entry, { tagIds }),
-    });
+    };
+    entry = await resendRefusedWrite(() =>
+      ctx.clockify.timeEntries.update(update),
+    );
   }
   if (long)
     await remember(db, ctx.workspaceId, {

@@ -9,6 +9,7 @@ import {
 } from "@apet97/clockify115-sdk/errors";
 import { iterPages, type IterOptions } from "@apet97/clockify115-sdk/iter";
 import {
+  resendRefusedWrite,
   runWrite,
   type WriteOutcome,
 } from "@apet97/clockify115-sdk/write-outcome";
@@ -225,7 +226,7 @@ export interface Destination {
   ): Promise<WriteOutcome<{ id: string }>>;
   findProject(name: string): Promise<{ id: string } | undefined>;
   projects(): Promise<DestProject[]>;
-  /** Set a project member's rates. A null leaves that rate as it is. */
+  /** Set a project member's rates. A null leaves that rate as it is. Clockify's own 429 is sent again, as for a create. */
   setMemberRates(
     projectId: string,
     userId: string,
@@ -294,19 +295,20 @@ export function clockifyDestination(clockify: ImportClient): Destination {
       return found && { id: found.id };
     },
     projects: () => readProjects(clockify),
+    // Each rate is sent again only while Clockify refuses it for its own rate limit, which applied nothing.
     async setMemberRates(projectId, userId, rates) {
-      if (rates.hourlyCents !== null)
-        await clockify.projects.updateUserHourlyRate({
-          projectId,
-          userId,
-          amount: rates.hourlyCents,
-        });
-      if (rates.costCents !== null)
-        await clockify.projects.updateUserCostRate({
-          projectId,
-          userId,
-          amount: rates.costCents,
-        });
+      if (rates.hourlyCents !== null) {
+        const amount = rates.hourlyCents;
+        await resendRefusedWrite(() =>
+          clockify.projects.updateUserHourlyRate({ projectId, userId, amount }),
+        );
+      }
+      if (rates.costCents !== null) {
+        const amount = rates.costCents;
+        await resendRefusedWrite(() =>
+          clockify.projects.updateUserCostRate({ projectId, userId, amount }),
+        );
+      }
     },
   };
 }

@@ -67,3 +67,25 @@ test("an aborted job signal ends the pause before a resend", async () => {
   assert.equal(outcome.status, "refused");
   assert.equal(sends(), 1);
 });
+
+test("a member rate Clockify refused for its own rate limit is sent again and lands once", async () => {
+  const sent: string[] = [];
+  const answer = (kind: string) => async () => {
+    sent.push(kind);
+    if (sent.filter((name) => name === kind).length === 1)
+      return refusal("Too many requests!")();
+    return {};
+  };
+  const destination = clockifyDestination({
+    timeEntries: {},
+    projects: {
+      updateUserHourlyRate: answer("hourly"),
+      updateUserCostRate: answer("cost"),
+    },
+  } as unknown as Parameters<typeof clockifyDestination>[0]);
+  await destination.setMemberRates("p1", "u1", {
+    hourlyCents: 5000,
+    costCents: 2000,
+  });
+  assert.deepEqual(sent, ["hourly", "hourly", "cost", "cost"]);
+});
