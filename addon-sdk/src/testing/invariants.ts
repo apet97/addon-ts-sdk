@@ -196,7 +196,8 @@ export interface CheckInvariantsOptions {
   readonly addon: CompiledAddon;
   /**
    * Rules checked after installation and after every step, once Clockify has made every webhook redelivery the twin
-   * has scheduled (by default one more attempt 34 s after a refused one). A rule with `immediate` is also checked
+   * has scheduled (by default the measured schedule: 60 s, 11 min and 31 min after a refused attempt, then every
+   * 31 min until 24 hours after the first). A rule with `immediate` is also checked
    * before those redeliveries.
    */
   readonly invariants: readonly AddonInvariant[];

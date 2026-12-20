@@ -452,14 +452,15 @@ describe("checkInvariants and the Clockify twin", { timeout: 60_000 }, () => {
     const report = await checkInvariants({
       addon: recorder(false),
       ...recorded(false),
-      // A sustained outage outlasts the redelivery, unlike a rate limit.
-      faults: [{ kind: "server-error", operation: "timeEntries.get", remaining: 2 }],
+      // A sustained outage outlasts the redeliveries, unlike a rate limit. On the measured schedule
+      // (60 s, 11 min, 31 min, then every 31 min for 24 hours) Clockify makes 49 attempts.
+      faults: [{ kind: "server-error", operation: "timeEntries.get", remaining: 49 }],
       runs: 1,
       length: 1,
     });
     expect(report.ok).toBe(false);
     expect(report.failures[0]?.trace).toContain(
-      "Clockify gave up on NEW_TIME_ENTRY after 2 attempts",
+      "Clockify gave up on NEW_TIME_ENTRY after 49 attempts",
     );
   });
 });

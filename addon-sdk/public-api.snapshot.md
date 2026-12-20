@@ -4303,7 +4303,8 @@ export interface CheckInvariantsOptions {
     readonly addon: CompiledAddon;
     /**
      * Rules checked after installation and after every step, once Clockify has made every webhook redelivery the twin
-     * has scheduled (by default one more attempt 34 s after a refused one). A rule with `immediate` is also checked
+     * has scheduled (by default the measured schedule: 60 s, 11 min and 31 min after a refused attempt, then every
+     * 31 min until 24 hours after the first). A rule with `immediate` is also checked
      * before those redeliveries.
      */
     readonly invariants: readonly AddonInvariant[];
@@ -8811,7 +8812,8 @@ export interface CheckInvariantsOptions {
     readonly addon: CompiledAddon;
     /**
      * Rules checked after installation and after every step, once Clockify has made every webhook redelivery the twin
-     * has scheduled (by default one more attempt 34 s after a refused one). A rule with `immediate` is also checked
+     * has scheduled (by default the measured schedule: 60 s, 11 min and 31 min after a refused attempt, then every
+     * 31 min until 24 hours after the first). A rule with `immediate` is also checked
      * before those redeliveries.
      */
     readonly invariants: readonly AddonInvariant[];
@@ -10316,8 +10318,8 @@ import type { ManagedSettings } from "./settings.js";
 import type { Allowed, UnverifiedOperation } from "./policy.js";
 export { AddonDefinitionError, type JsonValue } from "./common.js";
 export { json, httpResponse, HttpError, type JsonResult, type HttpResult } from "./responses.js";
-export { dayWindow, isDay, readBody, readQuery, type InputDeclaration, type InputType, type InputValues, type PathParams, type TimeWindow, } from "./inputs.js";
-export { COMPLETE_LIST, csv, entryHours, entryMilliseconds, listAll, projectNames, round, timeEntriesIn, workspaceCurrency, type EntryOptions, } from "./reports.js";
+export { isDay, readBody, readQuery, type InputDeclaration, type InputType, type InputValues, type PathParams, type TimeWindow, } from "./inputs.js";
+export { COMPLETE_LIST, csv, dayWindow, entryHours, entryMilliseconds, listAll, projectNames, round, timeEntriesIn, workspaceCurrency, type EntryOptions, } from "./reports.js";
 export type { AddonPlan, CompileOptions } from "./compile.js";
 export type { RuntimeEnv } from "./context.js";
 export type { AddonDefinition, ComponentAsset, DeletedContext, LifecycleContext, Store, } from "./definition.js";
@@ -10465,12 +10467,10 @@ export interface TimeWindow {
     readonly end: string;
 }
 /**
- * The instants that bound the calendar days `from` through `to` (both inclusive, YYYY-MM-DD) in a time
- * zone: from local midnight at the start of `from` to local midnight after `to`. A day is 23 or 25 hours
- * long across a daylight-saving change. Throws HttpError 400 for a day that is not in the calendar, `to`
- * before `from`, or an unknown time zone, so a handler can pass request values straight in.
+ * `dayWindow` with the peer's `startOfDayIn` passed in, so a page route can load the peer lazily and a
+ * Worker bundle without it still starts.
  */
-export declare function dayWindow(from: string, to?: string, timeZone?: string): TimeWindow;
+export declare function windowOfDays(startOfDay: (day: string, timeZone: string) => string, from: string, to?: string, timeZone?: string): TimeWindow;
 export {};
 ```
 
@@ -10479,7 +10479,7 @@ export {};
 ```ts
 import { type IterOptions } from "@apet97/clockify115-sdk/iter";
 import { type HttpResult } from "./responses.js";
-import type { TimeWindow } from "./inputs.js";
+import { type TimeWindow } from "./inputs.js";
 type Page<Item> = PromiseLike<(readonly Item[] & {
     readonly page?: unknown;
 }) | {
@@ -10492,6 +10492,13 @@ type ItemOf<L> = L extends (request: never) => PromiseLike<infer R> ? R extends 
     readonly items: readonly (infer I)[];
 } ? I : never : never;
 type RequestOf<L> = L extends (request: infer R) => unknown ? R : never;
+/**
+ * The instants that bound the calendar days `from` through `to` (both inclusive, YYYY-MM-DD) in a time
+ * zone: from local midnight at the start of `from` to local midnight after `to`. A day is 23 or 25 hours
+ * long across a daylight-saving change. Throws HttpError 400 for a day that is not in the calendar, `to`
+ * before `from`, or an unknown time zone, so a handler can pass request values straight in.
+ */
+export declare function dayWindow(from: string, to?: string, timeZone?: string): TimeWindow;
 /** Page options that make a list complete or fail: a partial page or a list past 200,000 rows throws. */
 export declare const COMPLETE_LIST: IterOptions;
 /**

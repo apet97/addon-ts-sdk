@@ -71,8 +71,9 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   an upgrade and `settle`, it lets virtual time pass (the add-on's clock, the schedule and the
   twin's) until the twin has made every webhook redelivery it scheduled, up to its last attempt,
   and only then evaluates the rules. Clockify sends a refused delivery again (34 to 58 s later in
-  the three recorded cases; the twin's synthetic default is one more attempt after 34 s, set with
-  `emulator: { webhookRetryMs }`), so a handler that throws on a 429 and relies on that
+  the three recorded cases; the twin's default follows the schedule measured live, 60 s, 11 min
+  and 31 min after a refused attempt, then every 31 min until 24 hours after the first, and
+  `emulator: { webhookRetryMs }` sets another), so a handler that throws on a 429 and relies on that
   redelivery no longer fails a run that real Clockify would converge. A handler that answers 2xx
   and drops the work is still caught, and a delivery the twin gave up on is named in the trace
   (`Clockify gave up on <event> after <n> attempts`). Before a redelivery, queued `clockify-429` and
