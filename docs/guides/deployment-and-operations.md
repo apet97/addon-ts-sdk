@@ -58,6 +58,56 @@ and a non-secret correlation ID. Never log query strings, full request URLs, bod
 Expose host-owned liveness and readiness checks. Monitor sustained 401/413/5xx/503 rates, storage
 and token-lookup failures, lease contention/loss, webhook latency, and installation cleanup results.
 
+## Deploy a Workers project
+
+A spec project on the Worker runtime has `npm run deploy` (`create-clockify-addon --deploy`). It
+deploys to the Cloudflare account that `wrangler login` signed in to, as the Worker named in
+`wrangler.toml`, so every deploy replaces the same Worker at the same URL:
+
+1. It runs `npm run verify` and refuses to deploy when it fails. `npm run deploy -- --force`
+   deploys anyway and says so.
+2. On the first deploy it finds or creates the D1 database named in `wrangler.toml` and writes its
+   ID over the placeholder. When the project has a `migrations/` folder of SQL files, it runs
+   `wrangler d1 migrations apply <database> --remote`. The SDK tables and the spec's `migrations`
+   are applied by the Worker itself on its first request, which step 5 makes.
+3. When the Worker has no `ADDON_KEY` secret, it sends one with the deploy: `ADDON_KEY` from the
+   environment, or 32 new random bytes. The key goes to Cloudflare through a private temporary file
+   that is deleted afterwards. It is never printed or written to the project. A redeploy keeps the
+   existing secret.
+4. It bundles `src/index.ts` into `dist/deploy` with the same build as the workflow preview and runs
+   `wrangler deploy`. Without `PUBLIC_BASE_URL` under `[vars]` in `wrangler.toml`, the first deploy
+   learns the `workers.dev` URL, writes it there and deploys again with it. Without
+   `CLOCKIFY_PARENT_ORIGIN` there, the Worker runs for a developer workspace
+   (`https://developer.clockify.me`, `DEVELOPER_MODE=true`). For the production app, set
+   `CLOCKIFY_PARENT_ORIGIN = "https://app.clockify.me"` under `[vars]`.
+5. It requests the deployed `/manifest`, checks that it answers 200, validates, and has the
+   project's key and the deployed URL as `baseUrl`, and prints the URL to paste into Clockify's
+   install by URL. The command exits with code 1 when the check fails.
+
+Output from Wrangler and `npm run verify` appears only on a failure, with tokens and the key
+replaced. `.dev.vars` still overrides `wrangler.toml` for `npm start`.
+
+To remove a deployed add-on, uninstall it in Clockify, then run `wrangler delete --name <worker>`
+and `wrangler d1 delete <database>`.
+
+### Node recipe
+
+A Node project has no deploy command, because the host is yours. The same steps by hand:
+
+```bash
+npm run verify                                     # stop here if it fails
+npx esbuild src/index.ts --bundle --platform=node --target=node22 --format=esm \
+  --external:pg --external:pg-native --outfile=dist/server.mjs \
+  --banner:js='import { createRequire as __createRequire } from "node:module"; const require = __createRequire(import.meta.url);'
+# On the host, with ADDON_KEY from its secret store and DATABASE_PATH or DATABASE_URL set:
+PUBLIC_BASE_URL=https://addon.example.com CLOCKIFY_PARENT_ORIGIN=https://app.clockify.me \
+  NODE_ENV=production node dist/server.mjs
+curl --fail-with-body https://addon.example.com/manifest   # then install that URL in Clockify
+```
+
+For PostgreSQL, leave out `--external:pg --external:pg-native` so the driver is bundled. The
+workflow's `--workflow preview` writes the same bundle with a Dockerfile.
+
 ## Startup, health, and shutdown
 
 The generated Node entry point loads an optional local `.env` when started directly.
