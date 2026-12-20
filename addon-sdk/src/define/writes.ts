@@ -89,7 +89,7 @@ function rethrowOwn(error: unknown, unsafeUpdate: typeof UnsafeUpdateError): voi
  * The write goes through `ctx.clockify`, so it waits in the workspace request budget, and a 429 pauses every later
  * call of the workspace for the wait it asks for. Clockify's own rate-limit refusal (a 429 whose `message` is "Too many
  * requests!" or "Too many requests") is answered before the write is applied, so the peer SDK's `runWrite` sends the
- * write again after the refusal's `Retry-After` or a pause of 1 s doubling up to 10 s, at most 10 times, checking
+ * write again after the refusal's `Retry-After` or a pause of 1 s doubling up to 10 s, plus jitter, at most 10 times, checking
  * `beforeResend` (and, through a job's `ctx.clockify`, the job's fence) before each resend; refused every time, the
  * outcome is `rate-limited`. A request that provably never left the add-on is sent again at most `attempts` times with
  * a growing pause. Any other answer that does not settle the write, a 429 with another body included, runs

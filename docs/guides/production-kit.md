@@ -88,7 +88,7 @@ rate-limit refusal, a 429 whose `message` is "Too many requests!" or "Too many r
 before the write is applied (measured on app.clockify.me on 2026-11-18 and 2026-11-19: none of the
 refused creates landed). Send writes with `writeOnce` from `@apet97/clockify-addon-sdk/define`
 instead of a retry loop. After Clockify's own refusal it sends the write again after the
-`Retry-After` it names, or 1 s doubling up to 10 s, at most 10 times, checking `beforeResend` and, in
+`Retry-After` it names, or 1 s doubling up to 10 s, plus a random jitter of up to half that pause, at most 10 times, checking `beforeResend` and, in
 a job, the job's fence before each resend; refused every time, it returns `rate-limited`, which is
 safe to send later. It also sends again a request that provably never left the add-on (at most
 `attempts` times, default 3). After a 429 with any other body (something in front of Clockify may
