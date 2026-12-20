@@ -19,7 +19,10 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 - Every Clockify request of a `/define` instance now waits for a per-workspace budget of 40
   requests per second (`requestBudget.perSecond`, 1 to 50), shared by requests, webhooks, lifecycle
   hooks and jobs. A 429 pauses that workspace for the wait it asks for. Bursts above the budget are
-  slower than in 1.4.0.
+  slower than in 1.4.0. On D1 and PostgreSQL the budget is shared by every isolate and process
+  through a new kit table, `clockify_addon_request_budget` (kit migration 3), because Clockify's
+  limit counts the add-on's calls in a workspace together: each call reserves its slot with one
+  upsert. `requestBudget.shared` turns this off, or on for SQLite; memory stays per process.
 - `AddonErrorSource` gains `"job"` and `"storage"`, which the `/define` runtime reports, and
   `"health"`: `registerHealthEndpoint` now passes the error of a throwing check to `onError`, where
   1.4.0 dropped it. A `switch` over `context.source` whose default assigns it to `never` or calls an

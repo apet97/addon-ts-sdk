@@ -8544,8 +8544,9 @@ export interface CheckInvariantsOptions {
     readonly addon: CompiledAddon;
     /**
      * Rules checked after installation and after every step, once Clockify has made every webhook redelivery the twin
-     * has scheduled (by default the measured schedule: 60 s, 11 min and 31 min after a refused attempt, then every
-     * 31 min until 24 hours after the first). A rule with `immediate` is also checked
+     * has scheduled (by default the measured gaps of 60 s, 11 min and 31 min after a refused attempt, then every 31 min
+     * as the twin's own choice until the owner-stated 24-hour window after the first attempt closes). A rule with
+     * `immediate` is also checked
      * before those redeliveries.
      */
     readonly invariants: readonly AddonInvariant[];
@@ -11701,6 +11702,7 @@ export declare function registerWebhooks(router: Router, services: Services): (w
 
 ```ts
 import type { AddonEvent } from "./observe.js";
+import type { SharedRequestBudget } from "./shared-budget.js";
 /** Clockify's documented limit for add-on calls is 50 requests per second per workspace. */
 export declare const CLOCKIFY_WORKSPACE_REQUEST_LIMIT = 50;
 /** The default budget leaves headroom under the limit for clock skew and other clients. */
@@ -11708,17 +11710,24 @@ export declare const DEFAULT_REQUESTS_PER_SECOND = 40;
 export interface RequestBudgetOptions {
     /** Requests per second for each workspace, from 1 to 50. Defaults to 40. */
     readonly perSecond?: number;
+    /**
+     * Share the budget with every process and isolate that uses the same database, so together they
+     * stay under it. Defaults to true on D1 and PostgreSQL, false on SQLite and memory.
+     */
+    readonly shared?: boolean;
 }
 /**
  * One budget for every Clockify request an instance sends for a workspace: requests, webhooks,
  * lifecycle hooks and jobs share it. No window of one second holds more than `perSecond`
  * dispatches, and waiting requests go out in arrival order. A 429 pauses the whole workspace for
- * the wait it asks for. The budget is per process: give each of several processes serving the
- * same workspaces a share.
+ * the wait it asks for. With `shared`, each dispatch also reserves a slot in the database, at
+ * least 1001/`perSecond` ms after the workspace's previous one from any process; the pause after a
+ * 429 stays per process.
  */
 export declare function createRequestBudget(options?: RequestBudgetOptions, hooks?: {
     readonly now?: () => number;
     readonly observe?: (event: AddonEvent) => void;
+    readonly shared?: SharedRequestBudget;
 }): {
     perSecond: number;
     wrap: (workspaceId: string, dispatch?: typeof fetch, options?: {

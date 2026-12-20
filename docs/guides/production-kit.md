@@ -66,11 +66,22 @@ migration is reported to `onError` and retried at the next startup or install.
 
 ## Request budget and 429 recovery
 
-Clockify allows 50 requests per second per workspace for an add-on. Every Clockify call an
-instance makes for a workspace, from requests, webhooks, lifecycle hooks and jobs alike, waits for
-one shared budget, 40 per second by default (`requestBudget: { perSecond }`, 1 to 50). A 429 pauses
-that workspace for the wait it asks for. A job's reads wait out a 429 and try again. The budget is per process: give each of several
-processes serving the same workspaces a share.
+Clockify allows 50 requests per second for one add-on in one workspace when it calls with
+`X-Addon-Token` ([Clockify API, Rate limiting](https://docs.clockify.me/#section/Rate-limiting);
+model claim `rate.addon.limit`). Every Clockify call an instance makes for a workspace, from
+requests, webhooks, lifecycle hooks and jobs alike, waits for one shared budget, 40 per second by
+default (`requestBudget: { perSecond }`, 1 to 50). A 429 pauses that workspace for the wait it asks
+for. A job's reads wait out a 429 and try again.
+
+The limit counts every isolate and process of the add-on together, so on D1 and PostgreSQL the
+budget is shared through the database by default (`requestBudget: { shared }`). Before each call,
+one atomic upsert on the `clockify_addon_request_budget` row of the workspace reserves the next
+slot, at least 1001/`perSecond` ms after the previous one from any isolate or process, so
+together they stay at `perSecond`. Each Clockify call costs one database write more, and the
+servers' clocks must agree to within a few milliseconds. On SQLite and the memory store the
+budget is per process: set `shared: true` when several processes use one SQLite file, and give
+each memory-store process a share of `perSecond`. The pause after a 429 stays per process. Uninstall
+deletes the workspace's row with its other rows.
 
 A write is never sent again after Clockify answered it (AM-4), with one exception: Clockify's own
 rate-limit refusal, a 429 whose `message` is "Too many requests!" or "Too many requests", is answered
