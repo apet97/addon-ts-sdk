@@ -223,7 +223,7 @@ export async function runImport(
   async function send(
     key: string,
     value: Marker,
-    write: () => Promise<WriteOutcome<{ id: string }>>,
+    write: (signal: AbortSignal) => Promise<WriteOutcome<{ id: string }>>,
     search: (sent: Marker) => Promise<{ id: string } | undefined>,
   ) {
     for (let sends = 1; ; sends++) {
@@ -231,7 +231,8 @@ export async function runImport(
       const row = await runtime.processRow({
         rowKey: key,
         marker: marker(value),
-        send: async () => rowOutcome(await write()),
+        // The signal ends the send when the lease ends, so a worker that lost the job sends nothing.
+        send: async (_, { signal }) => rowOutcome(await write(signal)),
         readBack: (stored, prior) =>
           settle(prior.reason, () => search(markerOf(stored))),
       });
@@ -264,7 +265,7 @@ export async function runImport(
     const result = await send(
       rowKey("project", sourceId),
       { migrationId: migration.id, hash: name, name },
-      () => destination.createProject(name),
+      (signal) => destination.createProject(name, signal),
       (sent) => destination.findProject(sent.name ?? name),
     );
     switch (result.status) {
@@ -298,7 +299,7 @@ export async function runImport(
     const result = await send(
       key,
       { migrationId: migration.id, hash: row.hash, body: target },
-      () => destination.createEntry(target),
+      (signal) => destination.createEntry(target, signal),
       (sent) => destination.findEntry(sent.body ?? target),
     );
     done++;

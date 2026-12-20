@@ -210,10 +210,17 @@ export function sameEntry(body: EntryBody, entry: ListedEntry): boolean {
  * shared request budget, which also pauses the workspace after a 429.
  */
 export interface Destination {
-  createEntry(body: EntryBody): Promise<WriteOutcome<{ id: string }>>;
+  /** `signal` ends the send when the job's lease ends, before the request leaves if it is still waiting. */
+  createEntry(
+    body: EntryBody,
+    signal?: AbortSignal,
+  ): Promise<WriteOutcome<{ id: string }>>;
   /** One complete search for the entry of this body, for the read-back of an uncertain create. */
   findEntry(body: EntryBody): Promise<{ id: string } | undefined>;
-  createProject(name: string): Promise<WriteOutcome<{ id: string }>>;
+  createProject(
+    name: string,
+    signal?: AbortSignal,
+  ): Promise<WriteOutcome<{ id: string }>>;
   findProject(name: string): Promise<{ id: string } | undefined>;
   projects(): Promise<DestProject[]>;
   /** Set a project member's rates. A null leaves that rate as it is. */
@@ -232,9 +239,12 @@ export interface MemberRateWrite {
 /** The destination of the import job. */
 export function clockifyDestination(clockify: ImportClient): Destination {
   return {
-    createEntry: (body) =>
+    createEntry: (body, signal) =>
       runWrite(async () => {
-        const { id } = await clockify.timeEntries.createForUser({ ...body });
+        const { id } = await clockify.timeEntries.createForUser(
+          { ...body },
+          { abortSignal: signal },
+        );
         return { id };
       }),
     async findEntry(body) {
@@ -261,9 +271,12 @@ export function clockifyDestination(clockify: ImportClient): Destination {
             return { id: entry.id };
       return undefined;
     },
-    createProject: (name) =>
+    createProject: (name, signal) =>
       runWrite(async () => {
-        const { id } = await clockify.projects.create({ name, isPublic: true });
+        const { id } = await clockify.projects.create(
+          { name, isPublic: true },
+          { abortSignal: signal },
+        );
         return { id };
       }),
     async findProject(name) {

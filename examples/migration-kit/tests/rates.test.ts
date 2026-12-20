@@ -30,8 +30,10 @@ function rateModel(project: DestProject) {
   const entries: (EntryBody & { id: string; hourly: number; cost: number })[] =
     [];
   const writes: string[] = [];
+  const signals: (AbortSignal | undefined)[] = [];
   const destination: Destination = {
-    async createEntry(body) {
+    async createEntry(body, signal) {
+      signals.push(signal);
       const member = members.get(body.userId);
       const id = `e${entries.length + 1}`;
       entries.push({
@@ -54,7 +56,7 @@ function rateModel(project: DestProject) {
       writes.push(`${rates.hourlyCents}/${rates.costCents}`);
     },
   };
-  return { destination, entries, writes, members };
+  return { destination, entries, writes, members, signals };
 }
 
 function memoryData(): WorkspaceData {
@@ -156,6 +158,7 @@ async function run(project: DestProject) {
   } as Migration;
   // A stand-in for the job context: each row key is sent once and its outcome kept.
   const outcomes = new Map<string, JobRow>();
+  const given: AbortSignal[] = [];
   const runtime: EngineRuntime = {
     storage: memoryData(),
     jobs: { rows: async () => [...outcomes.values()] },
@@ -166,7 +169,9 @@ async function run(project: DestProject) {
     async processRow({ rowKey, marker, send }) {
       const known = outcomes.get(rowKey);
       if (known?.status === "created") return known;
-      const sent = await send(marker, { signal: new AbortController().signal });
+      const { signal } = new AbortController();
+      given.push(signal);
+      const sent = await send(marker, { signal });
       assert.equal(sent.status, "created", "The rate model creates every row.");
       const row = {
         subjectId: "s",
@@ -186,7 +191,7 @@ async function run(project: DestProject) {
   };
   const result = await runImport(runtime, model.destination, migration, plan);
   assert.equal(result.status, "imported");
-  return { ...model, runtime, plan, migration };
+  return { ...model, runtime, plan, migration, given };
 }
 
 test("rate periods group by rate pair whatever the order, and a non-billable row joins its cost's period", () => {
@@ -223,6 +228,12 @@ test("each entry carries its historical rate, and the member's rate before the i
     2_000,
     "Without an earlier cost rate, the latest source cost stays.",
   );
+});
+
+test("each create gets the send signal of its row, so a lost lease ends the write", async () => {
+  const model = await run(PROJECT);
+  assert.equal(model.signals.length, ENTRIES.length);
+  assert.deepEqual(model.signals, model.given);
 });
 
 test("a member without a rate before the import keeps the latest source rate", async () => {
