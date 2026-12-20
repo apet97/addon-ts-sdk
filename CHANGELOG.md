@@ -123,6 +123,12 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 
 ### Fixed
 
+- `--host` exercised nothing for a webhook-only add-on and still reported `ok`. It now makes the twin
+  send every declared webhook event from a state change, as a user's change in Clockify would (a new
+  entry for `NEW_TIME_ENTRY`, a created and deleted one for `TIME_ENTRY_DELETED`, and so on), and
+  reports each in `report.webhooks`. `ok` is false when a delivery answers other than 2xx, the add-on
+  reports an error, or no declared webhook was delivered. `--trigger <event>` picks events, and
+  `host.trigger(event)` does the same from code.
 - The request budget no longer forgets a workspace that has requests waiting or in flight (found by TLA-ts,
   `mission/runs/TLA-TS-01/REPORT.md` V3). In a process serving 1,000 or more workspaces, creating a lane swept every
   lane whose last dispatch was older than the window, including one whose queued request was waiting on a late timer;
@@ -309,6 +315,11 @@ bench:agents:dry-run` validates every task and grades the reference solutions wi
 - List repository checks with `npm run proofs`. CI checks that each listed command exists.
 
 ### Added
+
+- `create-clockify-addon . --tunnel <hostname>` serves a spec project's add-on from this machine at a
+  named Cloudflare Tunnel's stable hostname, in developer mode, so an add-on installed by link in a
+  Clockify developer workspace receives its real lifecycle calls and webhooks. It prints one line
+  per signed call, without tokens. See the [local host guide](docs/guides/local-host.md).
 
 - Add-on authors no longer work around the kit for request input, settings defaults or reports
   (additive; nothing changes for existing add-ons):

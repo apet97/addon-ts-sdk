@@ -191,6 +191,151 @@ export async function openHostSession({
   };
 }
 
+const second = (ms) =>
+  new Date(Math.floor(ms / 1000) * 1000).toISOString().replace(".000Z", "Z");
+
+/**
+ * What a workspace user does in Clockify to make it send each webhook event. Each recipe changes
+ * the twin through its REST API as that user, so the twin delivers the signed webhook to every
+ * subscribed add-on path exactly as for any other write, with the payload it builds from state.
+ */
+const triggers = {
+  NEW_TIME_ENTRY: (api) => api.entry(),
+  TIME_ENTRY_UPDATED: async (api) => {
+    const entry = await api.entry();
+    await api.call("PUT", `/time-entries/${entry.id}`, {
+      ...api.interval(),
+      description: "Updated by the local host",
+      billable: false,
+    });
+  },
+  TIME_ENTRY_DELETED: async (api) =>
+    api.call("DELETE", `/time-entries/${(await api.entry()).id}`),
+  NEW_TIMER_STARTED: async (api) => {
+    await api.call("POST", "/time-entries", { start: second(api.now()) });
+    await api.stopTimer();
+  },
+  TIMER_STOPPED: async (api) => {
+    await api.call("POST", "/time-entries", { start: second(api.now()) });
+    await api.stopTimer();
+  },
+  NEW_TAG: (api) => api.named("tags"),
+  TAG_UPDATED: async (api) => {
+    const tag = await api.named("tags");
+    await api.call("PUT", `/tags/${tag.id}`, {
+      name: api.name(),
+      archived: false,
+    });
+  },
+  TAG_DELETED: async (api) =>
+    api.call("DELETE", `/tags/${(await api.named("tags")).id}`),
+  NEW_CLIENT: (api) => api.named("clients"),
+  CLIENT_UPDATED: async (api) => {
+    const client = await api.named("clients");
+    await api.call("PUT", `/clients/${client.id}`, { name: api.name() });
+  },
+  CLIENT_DELETED: async (api) => {
+    const client = await api.named("clients");
+    // Clockify deletes only an archived client.
+    await api.call("PUT", `/clients/${client.id}`, {
+      name: client.name,
+      archived: true,
+    });
+    await api.call("DELETE", `/clients/${client.id}`);
+  },
+  NEW_PROJECT: (api) => api.named("projects", { isPublic: true }),
+  PROJECT_UPDATED: async (api) => {
+    const project = await api.named("projects", { isPublic: true });
+    await api.call("PUT", `/projects/${project.id}`, {
+      name: api.name(),
+      isPublic: true,
+    });
+  },
+  PROJECT_DELETED: async (api) => {
+    const project = await api.named("projects", { isPublic: true });
+    // Clockify deletes only an archived project.
+    await api.call("PUT", `/projects/${project.id}`, {
+      name: project.name,
+      isPublic: true,
+      archived: true,
+    });
+    await api.call("DELETE", `/projects/${project.id}`);
+  },
+  NEW_TASK: async (api) => api.task(),
+  TASK_UPDATED: async (api) => {
+    const { project, task } = await api.task();
+    await api.call("PUT", `/projects/${project.id}/tasks/${task.id}`, {
+      name: api.name(),
+      status: "DONE",
+    });
+  },
+  TASK_DELETED: async (api) => {
+    const { project, task } = await api.task();
+    // Clockify deletes only a done task.
+    await api.call("PUT", `/projects/${project.id}/tasks/${task.id}`, {
+      name: task.name,
+      status: "DONE",
+    });
+    await api.call("DELETE", `/projects/${project.id}/tasks/${task.id}`);
+  },
+};
+
+/** The webhook events the host can make the twin send by changing its state. */
+export const HOST_TRIGGERS = Object.freeze(Object.keys(triggers));
+
+class TriggerRefused extends Error {}
+
+function twinUser(emulator) {
+  const prefix = `/workspaces/${emulator.workspaceId}`;
+  const api = {
+    now: () => emulator.now(),
+    name: () => `Local host ${crypto.randomUUID().slice(0, 8)}`,
+    interval() {
+      const now = emulator.now();
+      return { start: second(now - 7_200_000), end: second(now - 3_600_000) };
+    },
+    /** Call the twin's REST API as the workspace user, not as the add-on. */
+    async call(method, path, body) {
+      const response = await emulator.fetch(prefix + path, {
+        method,
+        ...(body !== undefined && {
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(body),
+        }),
+      });
+      const result = await readBody(response);
+      if (!response.ok)
+        throw new TriggerRefused(
+          `The twin answered ${method} ${path} with ${response.status}${
+            result?.message
+              ? `: ${String(result.message).replace(/\.$/, "")}`
+              : ""
+          }.`,
+        );
+      return result;
+    },
+    entry: () =>
+      api.call("POST", "/time-entries", {
+        ...api.interval(),
+        description: "Created by the local host",
+      }),
+    stopTimer: () =>
+      api.call("PATCH", `/user/${emulator.userId}/time-entries`, {
+        end: second(emulator.now() + 60_000),
+      }),
+    named: (table, extra = {}) =>
+      api.call("POST", `/${table}`, { name: api.name(), ...extra }),
+    async task() {
+      const project = await api.named("projects", { isPublic: true });
+      const task = await api.call("POST", `/projects/${project.id}/tasks`, {
+        name: api.name(),
+      });
+      return { project, task };
+    },
+  };
+  return api;
+}
+
 export function toRequest(incoming, origin) {
   const { method } = incoming;
   return new Request(origin + incoming.url, {
@@ -396,6 +541,66 @@ export async function startLocalHost(options) {
       });
       return { status: response.status, body: await readBody(response) };
     },
+    /**
+     * Make the twin send a webhook event as Clockify would: change its state as the workspace user,
+     * then report each signed delivery to the add-on that the change caused. `status` is
+     * `delivered` when every delivery answered 2xx and the add-on reported no error, `failed`
+     * otherwise, and `not-triggered` when the twin cannot produce the event for this role and plan.
+     */
+    async trigger(event) {
+      const declared = (manifest.webhooks ?? []).filter(
+        (hook) => hook.event === event,
+      );
+      if (!declared.length)
+        throw new TypeError(`The manifest declares no ${event} webhook.`);
+      const paths = declared.map((hook) => hook.path);
+      const recipe = triggers[event];
+      if (!recipe)
+        return {
+          event,
+          paths,
+          status: "not-triggered",
+          reason: `The local host cannot produce ${event} from twin state. Send a payload with webhook().`,
+          deliveries: [],
+        };
+      const { emulator } = session;
+      const seen = new Set(emulator.events.map(({ id }) => id));
+      const errorCount = errors.length;
+      try {
+        await recipe(twinUser(emulator));
+      } catch (error) {
+        if (!(error instanceof TriggerRefused)) throw error;
+        return {
+          event,
+          paths,
+          status: "not-triggered",
+          reason: error.message,
+          deliveries: [],
+        };
+      }
+      const deliveries = emulator.events
+        .filter(({ id }) => !seen.has(id))
+        .map(({ eventType, attempts, status }) => ({
+          event: eventType,
+          status: attempts[0]?.statusCode ?? 0,
+          ...(status !== "SUCCEEDED" && { delivery: status }),
+        }));
+      const own = deliveries.filter((row) => row.event === event);
+      const failed =
+        errors.length > errorCount ||
+        deliveries.some(({ status }) => status < 200 || status >= 300);
+      return {
+        event,
+        paths,
+        status: failed ? "failed" : own.length ? "delivered" : "not-triggered",
+        ...(!failed &&
+          !own.length && {
+            reason:
+              "The twin changed state but sent no delivery for this event.",
+          }),
+        deliveries,
+      };
+    },
     async webhook(event, payload, options) {
       const response = await session.emulator.sendWebhook(
         event,
@@ -503,18 +708,21 @@ const bootstrap =
 
 /**
  * Run a spec project's add-on in the local host in a child process: install it, open and
- * screenshot each page, uninstall it and check that no data or network access remains.
+ * screenshot each page, make the twin send each declared webhook event (or only `triggers`),
+ * uninstall it and check that no data or network access remains.
  */
 export async function runLocalHost({
   directory = ".",
   screenshots,
   offline = false,
+  triggers,
   ...switches
 } = {}) {
   const cwd = resolve(directory);
   const entry = new URL("./host-run.mjs", import.meta.url).href;
   const input = JSON.stringify({
     ...switches,
+    ...(triggers?.length && { triggers }),
     ...(screenshots && { screenshots: resolve(screenshots) }),
   });
   const args = ["--import", "tsx", "-e", bootstrap, entry, input];
