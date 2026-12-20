@@ -39,6 +39,31 @@ error: `--host` then exits 1. `not-triggered` means the twin cannot produce the 
 `reason` says which. Send such an event yourself with `host.webhook(event, payload)`. Pick events
 with `--trigger NEW_TIME_ENTRY --trigger TIME_ENTRY_DELETED`; by default every declared event runs.
 
+## Real webhooks through a Cloudflare Tunnel
+
+To receive Clockify's own lifecycle calls and webhooks on this machine, serve the add-on at a named
+Cloudflare Tunnel's stable hostname:
+
+```sh
+npx create-clockify-addon . --tunnel addons.example.com
+```
+
+It needs `cloudflared` logged in, a named tunnel (the hostname's first label, or
+`--tunnel-name`) with its credentials in `~/.cloudflared` and a DNS route from the hostname to it
+(`cloudflared tunnel route dns <name> <hostname>`). It refuses a tunnel that already has a
+connector. The add-on runs as `npm start` would, in developer mode for `developer.clockify.me`, with
+`PUBLIC_BASE_URL` set to the hostname. Unless `.env` sets them, the token key and a SQLite store
+are kept in `~/.clockify-addon-tunnel/<key>/`, so an installation survives restarts.
+
+When the public manifest answers, the command prints its URL. Install the add-on by link in the
+developer workspace (Settings, Integrations and add-ons, Link). Each signed call then prints one
+JSON line without tokens, for example
+`{"kind":"webhook","method":"POST","path":"/webhooks/new-time-entry","event":"NEW_TIME_ENTRY","status":200,"verified":true}`.
+`verified` is true when the add-on SDK verified the signature and false when it answered 401 or
+403; a call to a path the add-on does not serve (404) has no `verified`. Code changes take effect on
+restart without reinstalling. A manifest change needs uninstall and install, because Clockify reads
+the manifest only at install. Stop with Ctrl+C.
+
 ## From code
 
 ```ts

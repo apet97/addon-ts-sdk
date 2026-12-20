@@ -20,6 +20,7 @@ import {
   startAddonRequest,
   startAddonStudio,
   runLocalHost,
+  startAddonTunnel,
   verifyAddon,
 } from "../src/index.mjs";
 
@@ -28,6 +29,7 @@ const HELP = `Usage: create-clockify-addon <directory> [options]
        create-clockify-addon [directory] --regenerate | --check | --doctor
        create-clockify-addon [directory] --ready [--json]
        create-clockify-addon [directory] --studio [--port <port>]
+       create-clockify-addon [directory] --tunnel <hostname> [--tunnel-name <name>] [--port <port>]
        create-clockify-addon [directory] --host [--offline] [--screenshots <dir>] [--trigger <event>]... [--role <role>] [--plan <plan>] [--currency <code>] [--time-zone <zone>]
        create-clockify-addon <directory> --workflow start --request <text|@file> [--key <key>] [--name <name>]
        create-clockify-addon [directory] --workflow <propose|approve|generate|verify|audit|preview|run> [--by <name>] [--unattended] [--dry-run] [--no-offline] [--json]
@@ -45,6 +47,10 @@ Options:
                                deliver each declared webhook from a twin change, uninstall it and check
                                that no data remains. Prints a JSON report. Refuses non-loopback fetch
                                and Chrome traffic; other sockets need --offline.
+  --tunnel <hostname>          Serve the add-on from this machine at a named Cloudflare Tunnel's hostname, in
+                               developer mode, and print each lifecycle call and webhook that arrives. Install
+                               it by link from <hostname>/manifest in a Clockify developer workspace.
+  --tunnel-name <name>         With --tunnel: the named tunnel. Default: the hostname's first label.
   --trigger <event>            With --host: make the twin send only this declared webhook event (repeatable).
                                By default the host triggers every declared event, as a user's change in
                                Clockify would, and fails if a handler errors or none is delivered.
@@ -70,7 +76,8 @@ Options:
   --unattended                 With --workflow approve: record the approval without the terminal confirmation, for
                                runs with no person present. The record says unattended; audit and preview report it.
   --dry-run                    With --workflow preview: check the bundle offline.
-  --port <port>                Studio port on 127.0.0.1. Default: 4747.
+  --port <port>                Studio port on 127.0.0.1. Default: 4747. With --tunnel, the local port the
+                               tunnel serves (default 8788); the add-on listens on the next one.
   --runtime <node|worker>       Runtime bootstrap to generate. Default: node.
   --features <all|minimal>     Include lifecycle and webhook routes. Default: all.
   --schema-version <1.5|1.5.1|1.6>  Manifest schema. Default: 1.5.
@@ -241,6 +248,8 @@ try {
       "dry-run": { type: "boolean" },
       screenshots: { type: "string" },
       trigger: { type: "string", multiple: true },
+      tunnel: { type: "string" },
+      "tunnel-name": { type: "string" },
       role: { type: "string" },
       currency: { type: "string" },
       "time-zone": { type: "string" },
@@ -285,6 +294,41 @@ try {
     });
     console.log(`Add-on Studio: ${studio.url}\nPress Ctrl+C to stop.`);
     process.once("SIGINT", () => studio.close());
+  } else if (values.tunnel !== undefined) {
+    const port = values.port === undefined ? undefined : Number(values.port);
+    if (
+      positionals.length > 1 ||
+      Object.keys(values).some(
+        (key) => !["tunnel", "tunnel-name", "port"].includes(key),
+      )
+    )
+      throw new Error(
+        "Use --tunnel with at most one directory, --tunnel-name and --port.",
+      );
+    const served = await startAddonTunnel({
+      directory: positionals[0],
+      hostname: values.tunnel,
+      tunnel: values["tunnel-name"],
+      port,
+      onRequest: (line) => console.log(JSON.stringify(line)),
+    });
+    console.log(
+      `Add-on ${served.key} is live at ${served.url} through tunnel ${served.tunnel}.\n` +
+        `Install it by link in the developer workspace: ${served.manifestUrl}\nPress Ctrl+C to stop.`,
+    );
+    let stopping = false;
+    const stop = () => {
+      stopping = true;
+      return served.close().then(() => process.exit(0));
+    };
+    process.once("SIGINT", stop);
+    process.once("SIGTERM", stop);
+    const ended = await served.stopped;
+    // Ctrl+C reaches the add-on and cloudflared too; only an exit on its own is an error.
+    if (!stopping) {
+      await served.close();
+      throw new Error(`The ${ended.child} stopped (${ended.code}).`);
+    }
   } else if (values.host) {
     const allowed = [
       "host",

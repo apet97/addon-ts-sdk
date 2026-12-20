@@ -20,6 +20,7 @@ export {
   HOST_TRIGGERS,
 } from "./host.mjs";
 export { findChrome } from "./browser.mjs";
+export { startAddonTunnel } from "./tunnel.mjs";
 export {
   approveAddon,
   auditAddon,

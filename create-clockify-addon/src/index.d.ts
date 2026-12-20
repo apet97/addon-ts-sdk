@@ -629,6 +629,45 @@ export function hideSecrets(
   text: string,
   secrets?: readonly (string | undefined)[],
 ): string;
+export interface TunnelRequest {
+  readonly at: string;
+  readonly kind: "lifecycle" | "webhook" | "manifest" | "request";
+  readonly method: string;
+  /** The path without its query, which can carry a token. */
+  readonly path: string;
+  readonly event?: string;
+  readonly status: number;
+  /** For a signed call the add-on routes: true when the SDK verified it (2xx), false on 401 or 403. Absent otherwise, such as for a 404. */
+  readonly verified?: boolean;
+}
+
+/**
+ * Serve a spec project's add-on from this machine at a named Cloudflare Tunnel's stable hostname, in
+ * developer mode, so it can be installed by link in a Clockify developer workspace and receive real
+ * lifecycle calls and webhooks. Needs cloudflared logged in, the named tunnel and its DNS route.
+ */
+export function startAddonTunnel(options: {
+  readonly hostname: string;
+  /** Default: the hostname's first label. */
+  readonly tunnel?: string;
+  readonly directory?: string;
+  /** The loopback port the tunnel serves. The add-on listens on the next one. Default: 8788. */
+  readonly port?: number;
+  readonly timeoutMs?: number;
+  readonly onRequest?: (request: TunnelRequest) => void;
+  readonly env?: Record<string, string | undefined>;
+}): Promise<{
+  readonly key: string;
+  readonly url: string;
+  readonly manifestUrl: string;
+  readonly tunnel: string;
+  readonly stopped: Promise<{
+    readonly child: "add-on" | "cloudflared";
+    readonly code: number | null;
+  }>;
+  close(): Promise<void>;
+}>;
+
 /** The installed Chrome or Chromium, or undefined. */
 export function findChrome(
   env?: Record<string, string | undefined>,
