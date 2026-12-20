@@ -17,8 +17,9 @@ import type { JsonValue } from "./common";
 import type { AddonStores } from "./storage";
 
 function entity(payload: ClockifyWebhookEvent) {
-  if ("expenseId" in payload) return payload.expenseId;
-  if ("assignmentId" in payload) return payload.assignmentId;
+  // Recorded expense and assignment deliveries name the record by id; older shapes used these fields.
+  if ("expenseId" in payload && payload.expenseId) return payload.expenseId;
+  if ("assignmentId" in payload && payload.assignmentId) return payload.assignmentId;
   if ("modifiedEntity" in payload) return payload.modifiedEntity.targetId;
   if ("id" in payload && payload.id) return payload.id;
   return "userId" in payload ? payload.userId : payload.event;
