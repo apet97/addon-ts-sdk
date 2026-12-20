@@ -60,8 +60,8 @@ test("planted bug: a final check that counts a minute more per row on both sides
 test("planted bug: a project the import creates as private breaks the source invariant", async () => {
   await using planted = await plantedAddon(
     "lib/clockify.ts",
-    "clockify.projects.create({ name, isPublic: true })",
-    "clockify.projects.create({ name, isPublic: false })",
+    "{ name, isPublic: true }",
+    "{ name, isPublic: false }",
   );
   await broke(planted.addon, INVARIANTS.source);
 });
