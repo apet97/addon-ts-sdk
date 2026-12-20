@@ -90,7 +90,10 @@ function command(directory, step, extra = "") {
   return `create-clockify-addon ${where.includes(" ") ? JSON.stringify(where) : where} --workflow ${step}${extra}`;
 }
 
-const starterInvariants = `import { defineInvariants } from "@apet97/clockify-addon-sdk/testing";
+const starterInvariants = `import {
+  defineInvariants,
+  type InvariantWorld,
+} from "@apet97/clockify-addon-sdk/testing";
 
 /**
  * The business rules of this add-on, as the reviewer approves them in workflow/PROPOSAL.md.
@@ -98,16 +101,102 @@ const starterInvariants = `import { defineInvariants } from "@apet97/clockify-ad
  * Clockify and the schedule do to the add-on; the twin injects the faults between them.
  * A twin fault such as { kind: "clockify-429" } hits only the add-on's own requests, so a step
  * that calls world.userFetch may treat any error as a broken test.
- * See node_modules/create-clockify-addon/skill/references/request-workflow.md.
+ * See node_modules/create-clockify-addon/skill/references/request-workflow.md, and
+ * examples/long-entry-flag/workflow/invariants.ts in the repository for a complete suite.
  */
+
+const HOUR = 3_600_000;
+
+/** A time entry as the twin stores it. */
+interface TwinEntry {
+  readonly id: string;
+  readonly userId: string;
+  readonly workspaceId: string;
+  readonly projectId?: string | null;
+  readonly description?: string | null;
+  readonly tagIds?: readonly string[] | null;
+  readonly timeInterval: { readonly start: string; readonly end?: string | null };
+}
+
+/** The twin's entries in this workspace, by ID. Checks read Clockify's state from here. */
+const twinEntries = (world: InvariantWorld) =>
+  new Map(
+    (world.clock.state.entries as TwinEntry[])
+      .filter((entry) => entry.workspaceId === world.workspaceId)
+      .map((entry) => [entry.id, entry]),
+  );
+
+/** What the steps did in one run. Keyed by world.clock, so each seeded run starts empty. */
+const runs = new WeakMap<object, { saved: Set<string> }>();
+const run = (world: InvariantWorld) => {
+  let state = runs.get(world.clock);
+  if (!state) runs.set(world.clock, (state = { saved: new Set() }));
+  return state;
+};
+
+/** Send a request to the twin as a user would, and fail the run with the twin's answer on an error. */
+async function asUser(
+  world: InvariantWorld,
+  userId: string,
+  method: string,
+  path: string,
+  body?: unknown,
+) {
+  const response = await world.userFetch(userId)(
+    new Request(\`\${world.clock.url}/workspaces/\${world.workspaceId}\${path}\`, {
+      method,
+      headers: { "x-api-key": "local", "content-type": "application/json" },
+      ...(body !== undefined && { body: JSON.stringify(body) }),
+    }),
+  );
+  if (!response.ok)
+    throw new Error(
+      \`\${method} \${path} returned \${response.status}: \${await response.text()}\`,
+    );
+  return response;
+}
+
 export const invariants = defineInvariants({
   // The twin answers a request no recording covers from the behaviour model (decisions: "model", the default).
   // emulator: { decisions: "recorded" } allows only recorded answers.
   invariants: [
-    // { name: "a source entry is counted once", async check(world) { ... } },
+    // Write the rules the request implies. For example:
+    // {
+    //   name: "every saved entry carries the tag",
+    //   check(world) {
+    //     const entries = twinEntries(world);
+    //     for (const id of run(world).saved) {
+    //       const entry = entries.get(id);
+    //       if (entry && !(entry.tagIds ?? []).length) return \`Entry \${id} has no tag.\`;
+    //     }
+    //   },
+    // },
   ],
   steps: [
-    // { name: "a user adds an entry", async run(world) { ... } },
+    {
+      name: "a user saves a finished entry",
+      async run(world) {
+        const users = world.clock.state.users as { id: string }[];
+        const userId = world.random.pick(users.map(({ id }) => id))!;
+        // One slot per entry, so entries never overlap.
+        const start = Date.UTC(2026, 0, 1) + run(world).saved.size * 2 * HOUR;
+        // The twin answers a create only with a description, as its recordings have one.
+        const response = await asUser(world, userId, "POST", "/time-entries", {
+          start: new Date(start).toISOString(),
+          end: new Date(start + HOUR).toISOString(),
+          description: "Support",
+        });
+        const created = (await response.json()) as TwinEntry;
+        run(world).saved.add(created.id);
+        world.note(\`\${userId} saved \${created.id}\`);
+      },
+    },
+    {
+      name: "a delivery arrives twice",
+      async run(world) {
+        world.repeatWebhooks();
+      },
+    },
   ],
 });
 `;

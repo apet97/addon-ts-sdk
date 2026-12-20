@@ -20,12 +20,21 @@ components, webhooks and Marketplace API calls.
 
 ## Build your first add-on
 
-1. Run `npm create clockify-addon@latest my-addon -- --key team-time`. Replace `team-time` with the key of your add-on in the Developer Portal.
-2. Set the public origin and the iframe parent origin in the environment or in a local `.env` file.
-3. Run the generated project and open `GET /manifest`.
-4. Add the manifest URL in the Clockify developer workspace.
+Version 1.4 of the creator and the Clockify packages it uses are not on npm yet (npm still has
+1.3.1), so build them from source. You need Node 24.15 or newer, Git and Make.
 
-[Full getting-started guide](docs/getting-started.md)
+```sh
+git clone https://github.com/apet97/clockify-ts-sdk
+git clone https://github.com/apet97/addon-ts-sdk
+cd addon-ts-sdk
+npm run local:setup   # install, build and link both checkouts (a few minutes)
+npm run local:new -- ../my-addon --request "Tag time entries that have no project"
+```
+
+`local:new` writes a starter spec and invariants in `../my-addon` and links its `node_modules` to
+this checkout, so never run `npm install` there. Continue with the [quick start](docs/quick-start.md):
+fill in the spec, then run each step as `npx create-clockify-addon . --workflow <step>` inside
+`../my-addon`. For a template project without a spec, see [Getting started](docs/getting-started.md).
 
 ## How a Clockify add-on works
 

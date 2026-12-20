@@ -4,8 +4,14 @@ The shortest path from "I need an add-on that does X" to that add-on installed i
 developer workspace. Each step names the command that proves it before you move on. For the
 template-only path without a spec, see [Getting started](getting-started.md).
 
-You need Node 22.13.0 or newer, a Clockify developer workspace and a public HTTPS URL (a tunnel
-is fine) for the last step only. Everything before it runs offline.
+You need Node 24.15.0 or newer (generated projects require it), a Clockify developer workspace
+and a public HTTPS URL (a tunnel is fine) for the last step only. Everything before it runs offline.
+
+> **From source, until version 1.4 is on npm.** The `npx -p ...` commands below fetch 1.3.1, which
+> has no `--workflow` or `--spec`. Use the [README setup](../README.md#build-your-first-add-on)
+> instead: `npm run local:setup`, then `npm run local:new -- ../my-addon --request "..."` for step 1
+> and `npx create-clockify-addon . <options>` inside the project for every later command. Skip
+> `npm install`: the project's `node_modules` links to the checkout.
 
 ## 1. Turn the request into a spec
 

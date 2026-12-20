@@ -19,6 +19,10 @@ npm create clockify-addon@latest my-addon -- --key team-time
 cd my-addon
 ```
 
+> Until version 1.4 is on npm, `npm create` fetches 1.3.1, which has no `--key`. From a source
+> checkout, run `npm run local:setup`, then `npm run local:new -- ../my-addon --key team-time`
+> ([README](../README.md#build-your-first-add-on)) and skip `npm install` in the project.
+
 Put the creator options after the npm `--` separator. Both `--option value` and `--option=value` work:
 
 ```bash quick-start=worker

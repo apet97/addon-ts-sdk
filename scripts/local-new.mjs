@@ -1,0 +1,46 @@
+// Start an add-on project that uses this checkout's packages: link its node_modules here, then run
+// create-clockify-addon in it, with --workflow start when the arguments give a --request. Run npm run local:setup first.
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdirSync, symlinkSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+const [target, ...rest] = process.argv.slice(2);
+if (!target || target.startsWith("-")) {
+  console.error(
+    'Usage: npm run local:new -- <directory> --request "<what the add-on should do>" (or creator options such as --key <key>)',
+  );
+  process.exit(1);
+}
+const directory = resolve(process.env.INIT_CWD ?? process.cwd(), target);
+mkdirSync(directory, { recursive: true });
+// A request starts the spec workflow; other options create a template project, which needs an empty directory.
+const workflow = rest.includes("--request") || rest.includes("--workflow");
+const args =
+  rest.includes("--request") && !rest.includes("--workflow")
+    ? ["--workflow", "start", ...rest]
+    : rest;
+const modules = join(directory, "node_modules");
+const link = () => {
+  if (existsSync(modules)) return;
+  symlinkSync(join(root, "node_modules"), modules);
+  console.log(`Linked ${modules} -> ${join(root, "node_modules")}`);
+};
+if (workflow) link();
+execFileSync(
+  process.execPath,
+  [
+    join(root, "create-clockify-addon/bin/create-clockify-addon.mjs"),
+    ".",
+    ...args,
+  ],
+  { cwd: directory, stdio: "inherit" },
+);
+link();
+console.log(
+  `Do not run npm install in ${directory}: its node_modules links to this checkout.` +
+    (workflow
+      ? " Run the next steps there with npx create-clockify-addon . --workflow <step>."
+      : ""),
+);
