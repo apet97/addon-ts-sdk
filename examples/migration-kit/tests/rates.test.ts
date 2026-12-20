@@ -166,7 +166,7 @@ async function run(project: DestProject) {
     async processRow({ rowKey, marker, send }) {
       const known = outcomes.get(rowKey);
       if (known?.status === "created") return known;
-      const sent = await send(marker);
+      const sent = await send(marker, { signal: new AbortController().signal });
       assert.equal(sent.status, "created", "The rate model creates every row.");
       const row = {
         subjectId: "s",
