@@ -4,11 +4,14 @@ import { join } from "node:path";
 import { describe, expect, it, onTestFinished } from "vitest";
 import { existsSync } from "node:fs";
 import { spawnSync } from "node:child_process";
-import { findChrome, openHostSession, runLocalHost, startLocalHost } from "create-clockify-addon";
+import { decodeWebhookPayload } from "@apet97/clockify115-sdk/webhook-codecs";
+import { findChrome, HOST_TRIGGERS, openHostSession, runLocalHost, startLocalHost } from "create-clockify-addon";
+import { CLOCKIFY_WEBHOOK_EVENT_NAMES } from "@apet97/clockify115-sdk/webhook-events";
 import { action, component, defineAddon, text, webhook } from "../src/define";
 import { createSqliteDatabase } from "../src/stores/sqlite";
 import { form, html, list, pageScript, pageStyle, parseForm } from "../src/ui/blocks";
 import { defineComponent } from "../src/ui/component";
+
 
 const scriptPath = "/assets/page.js";
 const stylePath = "/assets/page.css";
@@ -227,10 +230,14 @@ describe("local Clockify host", { timeout: 60_000 }, () => {
       ]);
       expect(seen).toHaveLength(3);
       expect(seen[2]).toMatch(/^TIME_ENTRY_DELETED:/);
-      expect(await host.trigger("TIME_ENTRY_RESTORED")).toMatchObject({
-        status: "not-triggered",
-        deliveries: [],
-      });
+      const restored = await host.trigger("TIME_ENTRY_RESTORED");
+      expect(restored.status).toBe("delivered");
+      expect(restored.deliveries.map(({ event }) => event)).toEqual([
+        "NEW_TIME_ENTRY",
+        "TIME_ENTRY_DELETED",
+        "TIME_ENTRY_RESTORED",
+      ]);
+      expect(seen.at(-1)).toBe(`TIME_ENTRY_RESTORED:${seen.at(-2)!.split(":")[1]}`);
       await expect(host.trigger("NEW_TAG")).rejects.toThrow(/declares no NEW_TAG/);
       fail = true;
       const broken = await host.trigger("NEW_TIME_ENTRY");
@@ -238,6 +245,76 @@ describe("local Clockify host", { timeout: 60_000 }, () => {
       expect(broken.deliveries[0]!.status).toBeGreaterThanOrEqual(500);
     },
   );
+
+  it.each([...CLOCKIFY_WEBHOOK_EVENT_NAMES])(
+    "makes the twin send %s to a declared handler with a verified, decodable payload",
+    { timeout: 60_000 },
+    async (event) => {
+      const received: Record<string, unknown>[] = [];
+      const addon = defineAddon({
+        key: `host-${event.toLowerCase().replaceAll("_", "-")}`,
+        name: "Host events",
+        store: "sqlite",
+        webhooks: {
+          // Each event is the twin's only subscription, so every delivery reaching the handler is this one.
+          received: webhook({
+            events: [event],
+            handler(ctx) {
+              received.push({ ...ctx.payload, signedWorkspace: ctx.claims.workspaceId });
+              return "ok";
+            },
+          }),
+        },
+      });
+      const host = await started({ addon });
+      await host.install();
+      const run = await host.trigger(event);
+      expect(run, JSON.stringify(run)).toMatchObject({ event, status: "delivered" });
+      expect(run.deliveries.filter((row) => row.event === event)).toEqual([
+        { event, status: 200 },
+      ]);
+      expect(host.errors).toEqual([]);
+      // The SDK verified the signature and decoded the payload against the SDK codec before the handler ran.
+      expect(received).toHaveLength(1);
+      // Recorded invoice and user deliveries name no workspace; the signed token does.
+      const [payload] = received as [Record<string, unknown>];
+      expect(payload).toMatchObject({ event, signedWorkspace: host.identity.workspaceId });
+      if ("workspaceId" in payload) expect(payload.workspaceId).toBe(host.identity.workspaceId);
+      const { event: _event, signedWorkspace: _signed, ...body } = payload;
+      expect(decodeWebhookPayload(event, body).ok).toBe(true);
+    },
+  );
+
+  it("has a trigger recipe for every webhook event Clockify sends", () => {
+    expect([...HOST_TRIGGERS].sort()).toEqual([...CLOCKIFY_WEBHOOK_EVENT_NAMES].sort());
+  });
+
+  it("answers not-triggered with a reason when the plan or role cannot make the change", async () => {
+    const addon = defineAddon({
+      key: "host-gates",
+      name: "Host gates",
+      store: "sqlite",
+      webhooks: {
+        gated: webhook({
+          events: ["NEW_INVOICE", "TIME_OFF_REQUESTED", "USER_DEACTIVATED_ON_WORKSPACE"],
+          handler: () => "ok",
+        }),
+      },
+    });
+    const host = await started({ addon, plan: "FREE" });
+    await host.install();
+    expect(await host.trigger("NEW_INVOICE")).toMatchObject({
+      status: "not-triggered",
+      reason: expect.stringMatching(/NEW_INVOICE needs the STANDARD plan or higher.*FREE/),
+      deliveries: [],
+    });
+    expect((await host.trigger("TIME_OFF_REQUESTED")).reason).toMatch(/STANDARD plan/);
+    await host.switch({ plan: "PRO", role: "member" });
+    await host.install();
+    expect((await host.trigger("USER_DEACTIVATED_ON_WORKSPACE")).reason).toMatch(/owner or admin/);
+    expect((await host.trigger("NEW_INVOICE")).reason).toMatch(/member role cannot/);
+    expect((await host.trigger("TIME_OFF_REQUESTED")).status).toBe("delivered");
+  });
 
   it(
     "fails --host when a spec project's webhook is not delivered",

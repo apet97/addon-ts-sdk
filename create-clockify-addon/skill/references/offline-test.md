@@ -66,6 +66,7 @@ It has `addonId`, `publicKeyPem`, `authToken`, `url`, `backendUrl`, `reportsUrl`
 - `jwksUrl`: Use with the emulator fetch, or with HTTP after listen().
 - `listen`: Bind 127.0.0.1 and issue credentials with local service URLs.
 - `sendFromComponent`: Send a view GET or action POST as the component's script does: same-origin metadata, a fresh x-addon-token, and Origin on POST only.
+- `act`: Make a change as the workspace user does in Clockify's app, change twin state and deliver the signed webhooks it causes to subscribed manifest paths. Plan and role are not checked: ask canPerform first.
 - `asUser`: Bind a local roster member using the settings visible to that caller.
 - `now`: Epoch milliseconds on the local deterministic clock.
 - `expenses`: Role mode: the expenses recorded in the workspace.

@@ -67,6 +67,16 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 ### Changed
 
 - `writeOnce` sends a write again when Clockify refuses it for its own rate limit: a 429 whose `message` is "Too many requests!" or "Too many requests", which Clockify answers before applying the write (measured on app.clockify.me on 2026-11-18 and 2026-11-19; the peer SDK's model records `rate.apiKey.applied` and `rate.addon.applied` as owner-stated `no`, from the owner production measurement, app.clockify.me). The peer SDK's `runWrite` waits the refusal's `Retry-After` (at most 60 s) or 1 s doubling up to 10 s, plus a random jitter of up to half that pause, at most 10 times, and runs the new `beforeResend` option before each resend; a job's `ctx.clockify` checks the job's fence before every send, so a worker that lost the job sends nothing more. A write refused on every send returns the new status `rate-limited` (`sends`, `retryAfterMs`), safe to send later. A 429 with any other body, a timeout and a 5xx still read back and are never resent. The migration kit stops with `CLOCKIFY_RATE_LIMITED` and releases the row when Clockify refused a create on every send, and passes the job's signal so a lost lease ends the pause. `ClockifyAddonClient` sends a write again after the same refusal through the peer SDK's shared `resendRefusedWrite` (without the peer SDK, or with a stream body, it still sends once), and `ClockifyAddonHttpError` carries the refusal's `retryAfterMs`. The CSV time import sends a row Clockify refused on every send again in a later run, under its next attempt key, instead of rejecting it. The request budget still never resends a write itself; agent docs, the skill and the benchmark contract say when a 429 write may be sent again.
+- The local host (`--host`, `--trigger <event>`, `host.trigger(event)`) now makes the twin send every
+  webhook event in the manifest schema, not only entry, timer, tag, client, project and task events:
+  rates, user groups, user profiles, expenses, assignments, invoices, approval requests, time-off
+  requests and balances, workspace users, and split or restored entries. App-only changes go
+  through the testkit's `act()`. A plan without the feature, or a role that cannot make the change,
+  answers `not-triggered` with a reason naming the plan or role; before, these events answered
+  `not-triggered` on every plan.
+- `/define` add-ons accept Clockify's invoice and user deliveries (`NEW_INVOICE`, `INVOICE_UPDATED`,
+  `USER_*`), which carry no `workspaceId`, on the signed token's workspace; they answered 401
+  before. The rule is the pinned SDK codec's: other events still need a matching `workspaceId`.
 - A `/define` view, action or page handler that lets a Clockify call fail because the record does
   not exist now answers 404 `{ "error": "Clockify has no record with that ID." }` instead of 500.
   It covers HTTP 404 and HTTP 400 code 501 "... doesn't belong to Workspace", which Clockify answers
@@ -342,6 +352,16 @@ bench:agents:dry-run` validates every task and grades the reference solutions wi
 - List repository checks with `npm run proofs`. CI checks that each listed command exists.
 
 ### Added
+
+- Worker spec projects have `npm run deploy` (`create-clockify-addon --deploy`). It runs
+  `npm run verify` and refuses to deploy when it fails, unless `--force`. Then it creates the D1
+  database on the first deploy and writes its ID to `wrangler.toml`, applies a `migrations/` folder,
+  sets `ADDON_KEY` as a Worker secret when the Worker has none, deploys the same bundle as the
+  workflow preview with `wrangler deploy` to the Worker named in `wrangler.toml`, and checks that the
+  deployed `/manifest` answers 200 and validates. It prints the URL to install by URL in Clockify and
+  never prints a secret. `deployAddon()` is the same in code. The
+  [deployment guide](docs/guides/deployment-and-operations.md#deploy-a-workers-project) has the
+  steps and a Node recipe. Regenerating a Worker project adds the script.
 
 - `create-clockify-addon . --tunnel <hostname>` serves a spec project's add-on from this machine at a
   named Cloudflare Tunnel's stable hostname, in developer mode, so an add-on installed by link in a

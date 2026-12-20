@@ -842,7 +842,7 @@ async function stubHandlers(directory) {
   return found;
 }
 
-function run(cmd, args, cwd, env = {}) {
+export function run(cmd, args, cwd, env = {}) {
   return new Promise((done) => {
     const child = spawn(cmd, args, {
       cwd,
@@ -857,7 +857,8 @@ function run(cmd, args, cwd, env = {}) {
   });
 }
 
-const tail = (text) => text.trim().split("\n").slice(-outputTail).join("\n");
+export const tail = (text) =>
+  text.trim().split("\n").slice(-outputTail).join("\n");
 
 /** A digest of the code that verification ran: package.json and every file under src/ and tests/, by path and content. */
 async function codeDigest(directory) {
@@ -1111,7 +1112,7 @@ function freePort() {
   });
 }
 
-const placeholderD1 = "00000000-0000-0000-0000-000000000000";
+export const placeholderD1 = "00000000-0000-0000-0000-000000000000";
 
 /** Start the Node bundle offline with throwaway settings and compare its served manifest with manifest.json. */
 async function tryNodeBundle(bundle, manifest, store) {
@@ -1175,17 +1176,10 @@ async function tryNodeBundle(bundle, manifest, store) {
 }
 
 /**
- * Build the deployable preview bundle in dist/preview and return the exact deploy command.
- * It never deploys. With dryRun it also starts the bundle offline and checks what it serves.
+ * Bundle src/index.ts into one file in `out` for the runtime and store of `spec`, and return its name.
+ * The preview and `--deploy` both deploy this bundle.
  */
-export async function buildPreview({ directory = ".", dryRun = false } = {}) {
-  const target = resolve(directory);
-  const state = await requireApproval(target);
-  const { spec } = state.current;
-  const manifest = JSON.parse(await read(target, "manifest.json"));
-  const out = join(target, previewFolder);
-  await rm(out, { recursive: true, force: true });
-  await mkdir(out, { recursive: true });
+export async function bundleAddon(target, out, spec) {
   const esbuild = loadEsbuild(target);
   const worker = spec.runtime === "worker";
   const entry = worker ? "worker.js" : "server.mjs";
@@ -1210,6 +1204,42 @@ export async function buildPreview({ directory = ".", dryRun = false } = {}) {
           },
         }),
   });
+  return entry;
+}
+
+/**
+ * The project's wrangler.toml, pointed at the built bundle, with `vars` added to its one [vars] table.
+ */
+export function workerConfig(wrangler, entry, vars = {}) {
+  const lines = Object.entries(vars)
+    .map(([name, value]) => `${name} = ${JSON.stringify(value)}\n`)
+    .join("");
+  // Top-level keys must come before the first table, so no_bundle goes right after main.
+  const bundled = wrangler.replace(
+    /^main = .*$/m,
+    `main = "${entry}"\n# The bundle is already built; deploy it as is.\nno_bundle = true`,
+  );
+  if (!lines) return bundled;
+  // TOML allows one [vars] table, so join the project's own when it has one.
+  return /^\[vars\][ \t]*$/m.test(bundled)
+    ? bundled.replace(/^\[vars\][ \t]*$/m, `[vars]\n${lines.trimEnd()}`)
+    : `${bundled}\n[vars]\n${lines}`;
+}
+
+/**
+ * Build the deployable preview bundle in dist/preview and return the exact deploy command.
+ * It never deploys. With dryRun it also starts the bundle offline and checks what it serves.
+ */
+export async function buildPreview({ directory = ".", dryRun = false } = {}) {
+  const target = resolve(directory);
+  const state = await requireApproval(target);
+  const { spec } = state.current;
+  const manifest = JSON.parse(await read(target, "manifest.json"));
+  const out = join(target, previewFolder);
+  await rm(out, { recursive: true, force: true });
+  await mkdir(out, { recursive: true });
+  const worker = spec.runtime === "worker";
+  const entry = await bundleAddon(target, out, spec);
   const bundleHash = sha256(await readFile(join(out, entry)));
   const blockers = [];
   if (spec.key === placeholderKey)
@@ -1244,19 +1274,12 @@ export async function buildPreview({ directory = ".", dryRun = false } = {}) {
       blockers.push(
         'Set PUBLIC_BASE_URL = "https://<preview URL>" under [vars] in wrangler.toml. The preview URL is https://preview-<name>.<workers.dev subdomain>.workers.dev.',
       );
-    const vars =
-      'CLOCKIFY_PARENT_ORIGIN = "https://developer.clockify.me"\nDEVELOPER_MODE = "true"\n';
-    // Top-level keys must come before the first table, so no_bundle goes right after main.
-    const bundled = wrangler.replace(
-      /^main = .*$/m,
-      `main = "${entry}"\n# The bundle is already built; deploy it as is.\nno_bundle = true`,
-    );
-    // TOML allows one [vars] table, so join the project's own when it has one.
     await writeFile(
       join(out, "wrangler.toml"),
-      /^\[vars\][ \t]*$/m.test(bundled)
-        ? bundled.replace(/^\[vars\][ \t]*$/m, `[vars]\n${vars.trimEnd()}`)
-        : `${bundled}\n[vars]\n${vars}`,
+      workerConfig(wrangler, entry, {
+        CLOCKIFY_PARENT_ORIGIN: "https://developer.clockify.me",
+        DEVELOPER_MODE: "true",
+      }),
     );
     files.push("wrangler.toml");
     deploy = [

@@ -1,0 +1,124 @@
+import { spawnSync } from "node:child_process";
+import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { describe, expect, it, onTestFinished } from "vitest";
+import { AddonSpecError, deployAddon } from "create-clockify-addon";
+
+const creatorBin = resolve(
+  import.meta.dirname,
+  "../../create-clockify-addon/bin/create-clockify-addon.mjs",
+);
+const placeholder = "00000000-0000-0000-0000-000000000000";
+const databaseId = "11111111-2222-3333-4444-555555555555";
+
+/**
+ * A stand-in wrangler on the project's PATH. It logs each call, knows the D1 database, finds no
+ * Worker, and fails the deploy after echoing the secrets file, so the test can see what leaks.
+ */
+const fakeWrangler = `#!/bin/sh
+dir=$(cd "$(dirname "$0")/../.." && pwd)
+echo "$*" >> "$dir/wrangler.log"
+case "$1 $2" in
+  "d1 info") echo '{"uuid":"${databaseId}","name":"deploy-test"}' ;;
+  "secret list") echo "workers.api.error.script_not_found [code: 10007]" >&2; exit 1 ;;
+  deploy*)
+    while [ $# -gt 0 ]; do
+      if [ "$1" = --secrets-file ]; then cat "$2" | tee "$dir/secret.seen"; fi
+      shift
+    done
+    echo "deploy refused by the fake" >&2; exit 1 ;;
+esac
+`;
+
+async function project({
+  runtime = "worker",
+  verify = "exit 1",
+}: { runtime?: string; verify?: string } = {}) {
+  const directory = await mkdtemp(join(tmpdir(), "deploy-"));
+  onTestFinished(() => rm(directory, { recursive: true, force: true }));
+  const at = (name: string) => join(directory, name);
+  await mkdir(at("src"));
+  await mkdir(at("node_modules/.bin"), { recursive: true });
+  await writeFile(
+    at("package.json"),
+    JSON.stringify({
+      name: "deploy-test",
+      private: true,
+      type: "module",
+      clockifyAddon: { runtime, store: "d1" },
+      scripts: { verify: `echo verify ran; ${verify}` },
+    }),
+  );
+  await writeFile(at("manifest.json"), JSON.stringify({ key: "deploy-test" }));
+  await writeFile(
+    at("wrangler.toml"),
+    `name = "deploy-test"\nmain = "src/index.ts"\ncompatibility_date = "2026-01-01"\n\n[[d1_databases]]\nbinding = "DB"\ndatabase_name = "deploy-test"\ndatabase_id = "${placeholder}"\n`,
+  );
+  await writeFile(at("src/index.ts"), 'export default { fetch: () => new Response("ok") };\n');
+  await writeFile(at("node_modules/.bin/wrangler"), fakeWrangler);
+  await chmod(at("node_modules/.bin/wrangler"), 0o755);
+  const calls = async () => (await readFile(at("wrangler.log"), "utf8").catch(() => "")).trim();
+  return { directory, at, calls };
+}
+
+async function refusal(promise: Promise<unknown>) {
+  const error = await promise.then(
+    () => undefined,
+    (reason: unknown) => reason,
+  );
+  expect(error).toBeInstanceOf(AddonSpecError);
+  expect((error as AddonSpecError).code).toBe("E_DEPLOY");
+  return (error as AddonSpecError).reason;
+}
+
+describe("create-clockify-addon --deploy", { timeout: 60_000 }, () => {
+  it("refuses a Node project and points to the Node recipe, before running anything", async () => {
+    const { directory, calls } = await project({ runtime: "node", verify: "exit 0" });
+    expect(await refusal(deployAddon({ directory }))).toContain("Node recipe");
+    expect(await calls()).toBe("");
+  });
+
+  it("refuses to deploy when npm run verify fails, and never calls wrangler", async () => {
+    const { directory, at, calls } = await project();
+    const reason = await refusal(deployAddon({ directory }));
+    expect(reason).toContain("npm run verify failed, so nothing was deployed");
+    expect(reason).toContain("--force");
+    expect(reason).toContain("verify ran");
+    expect(await calls()).toBe("");
+    expect(await readFile(at("wrangler.toml"), "utf8")).toContain(placeholder);
+
+    const cli = spawnSync(process.execPath, [creatorBin, directory, "--deploy"], {
+      encoding: "utf8",
+    });
+    expect(cli.status).toBe(1);
+    expect(cli.stderr).toContain("npm run verify failed");
+    expect(await calls()).toBe("");
+  });
+
+  it("deploys past a failed verify only with --force, and keeps the new ADDON_KEY out of every message", async () => {
+    const { directory, at, calls } = await project();
+    const lines: string[] = [];
+    const reason = await refusal(
+      deployAddon({ directory, force: true, log: (line) => lines.push(line) }),
+    );
+    expect(lines[0]).toContain("--force");
+    expect(reason).toContain("wrangler deploy failed");
+    // The fake echoed the secrets file; the message shows it redacted.
+    const seen = JSON.parse(await readFile(at("secret.seen"), "utf8")) as { ADDON_KEY: string };
+    expect(Buffer.from(seen.ADDON_KEY, "base64")).toHaveLength(32);
+    expect(reason).toContain("[secret]");
+    expect([reason, ...lines].join("\n")).not.toContain(seen.ADDON_KEY);
+    // The existing D1 database was found and its ID kept in wrangler.toml.
+    expect(await readFile(at("wrangler.toml"), "utf8")).toContain(`database_id = "${databaseId}"`);
+    expect((await calls()).split("\n")).toEqual([
+      "d1 info deploy-test --json",
+      "secret list --name deploy-test --format json",
+      expect.stringMatching(
+        /^deploy --config dist\/deploy\/wrangler.toml --secrets-file \S+ --var CLOCKIFY_PARENT_ORIGIN:https:\/\/developer.clockify.me --var DEVELOPER_MODE:true$/,
+      ),
+    ]);
+    // The bundle is built and its config points at it.
+    expect(await readFile(at("dist/deploy/wrangler.toml"), "utf8")).toContain('main = "worker.js"');
+  });
+});
