@@ -41,7 +41,10 @@ export interface WorkspaceData {
     key: string,
     options?: { readonly expectedRevision?: number },
   ): Promise<boolean>;
-  /** Values in key order. Pass the returned `next` as `after` for the following page. */
+  /**
+   * One page of values in key order: `limit` is 1 to 500 (default 100), and a larger value throws.
+   * When the result has `next`, more values follow: pass it as `after` to read the next page.
+   */
   list<T = JsonValue>(
     collection: string,
     options?: { readonly prefix?: string; readonly after?: string; readonly limit?: number },
