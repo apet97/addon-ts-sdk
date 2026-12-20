@@ -8,7 +8,7 @@ export interface People {
   readonly destination: string;
 }
 
-export const NOBODY: People = { managers: [], payroll: [], destination: "" };
+const NOBODY: People = { managers: [], payroll: [], destination: "" };
 
 export async function people(storage: WorkspaceData): Promise<People> {
   return (await storage.get<People>(CONFIG, PEOPLE))?.value ?? NOBODY;

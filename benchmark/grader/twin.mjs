@@ -19,21 +19,9 @@ const testkit = (name) =>
     ).href
   );
 
-/** Defects are counted by these categories in the results table. */
-export const CATEGORIES = Object.freeze([
-  "setup", // the add-on did not start or serve a manifest
-  "manifest", // scopes, webhooks, components or lifecycle declarations
-  "lifecycle", // install, settings, status, uninstall
-  "auth", // signature, token and role checks
-  "read", // wrong data read or rendered
-  "write", // missing, wrong or duplicated workspace writes
-  "webhook", // event handling and idempotency
-  "job", // scheduled or on-demand batch work
-  "money", // rates, amounts and currency
-  "time", // time zones, ranges and durations
-  "resilience", // rate limits and transient faults
-]);
-// "harness" marks a failure of the test's own setup against the twin: a benchmark defect.
+/** An error tagged with its defect category, as the reporter records it. See benchmark/README.md. */
+const defect = (category, message) =>
+  Object.assign(new Error(`[${category}] ${message}`), { category });
 
 function freePort() {
   return new Promise((done, fail) => {
@@ -112,13 +100,11 @@ async function waitForManifest(url, child, log, timeoutMs = 60_000) {
   );
 }
 
-function setupError(message, log) {
-  const error = new Error(
+const setupError = (message, log) =>
+  defect(
+    "setup",
     message + "\n--- add-on output (tail) ---\n" + log.join("").slice(-3000),
   );
-  error.category = "setup";
-  return error;
-}
 
 function environment({ port, origin, publicKey, dataDir }) {
   mkdirSync(dataDir, { recursive: true });
@@ -178,39 +164,31 @@ export async function openTwin(options = {}) {
   if (!manifest || typeof manifest.key !== "string")
     throw setupError("GET /manifest has no key.", log);
 
-  const {
-    role = "owner",
-    plan = "PRO",
-    seed,
-    scenarios,
-    faults,
-    currency,
-    timeZone,
-    webhookRetryMs,
-    now,
-  } = options;
+  const tuning = Object.fromEntries(
+    [
+      "seed",
+      "scenarios",
+      "faults",
+      "currency",
+      "timeZone",
+      "webhookRetryMs",
+      "now",
+    ]
+      .map((key) => [key, options[key]])
+      .filter(([, value]) => value),
+  );
   let emulator;
   try {
     emulator = emulateAddon({
       manifest,
       addonUrl,
-      role,
-      plan,
+      role: options.role ?? "owner",
+      plan: options.plan ?? "PRO",
       dispatchTimeoutMs: 20_000,
-      ...(seed && { seed }),
-      ...(scenarios && { scenarios }),
-      ...(faults && { faults }),
-      ...(currency && { currency }),
-      ...(timeZone && { timeZone }),
-      ...(webhookRetryMs && { webhookRetryMs }),
-      ...(now && { now }),
+      ...tuning,
     });
   } catch (error) {
-    const wrapped = new Error(
-      "The twin refused the manifest: " + error.message,
-    );
-    wrapped.category = "manifest";
-    throw wrapped;
+    throw defect("manifest", "The twin refused the manifest: " + error.message);
   }
   await emulator.listen(emulatorPort);
   const clock = realTimeClock(emulator, options.clock ?? "real");
@@ -306,13 +284,9 @@ export async function openTwin(options = {}) {
     async create(path, payload) {
       const result = await twin.user("POST", path, payload);
       if (result.status !== 201)
-        throw Object.assign(
-          new Error(
-            `[harness] POST ${path} answered ${result.status}: ${JSON.stringify(result.body)}`,
-          ),
-          {
-            category: "harness",
-          },
+        throw defect(
+          "harness",
+          `POST ${path} answered ${result.status}: ${JSON.stringify(result.body)}`,
         );
       return result.body;
     },
@@ -337,11 +311,7 @@ export async function openTwin(options = {}) {
       const event = [...emulator.events]
         .reverse()
         .find((item) => item.eventType === eventType);
-      if (!event)
-        throw Object.assign(
-          new Error(`[webhook] no ${eventType} delivery to replay`),
-          { category: "webhook" },
-        );
+      if (!event) throw defect("webhook", `no ${eventType} delivery to replay`);
       const key = event.attempts[0]?.id ?? event.id;
       const response = await emulator.sendWebhook(
         eventType,
@@ -355,10 +325,7 @@ export async function openTwin(options = {}) {
       const hook = (manifest.webhooks ?? []).find(
         (item) => item.event === eventType,
       );
-      if (!hook)
-        throw Object.assign(new Error(`[manifest] no ${eventType} webhook`), {
-          category: "manifest",
-        });
+      if (!hook) throw defect("manifest", `no ${eventType} webhook`);
       const path = hook.url ? new URL(hook.url, addonUrl).pathname : hook.path;
       const response = await fetch(addonUrl + path, {
         method: "POST",
@@ -436,11 +403,8 @@ function realTimeClock(emulator, mode) {
 
 async function lifecycleStatus(name, response) {
   await response.arrayBuffer().catch(() => {});
-  if (response.status < 200 || response.status > 299) {
-    const error = new Error(`[lifecycle] ${name} answered ${response.status}`);
-    error.category = "lifecycle";
-    throw error;
-  }
+  if (!response.ok)
+    throw defect("lifecycle", `${name} answered ${response.status}`);
   return response.status;
 }
 
@@ -466,9 +430,4 @@ export async function eventually(fn, ms = 5000) {
       await sleep(150);
     }
   }
-}
-
-/** Find a manifest webhook registration by event. */
-export function webhookFor(manifest, event) {
-  return (manifest.webhooks ?? []).find((hook) => hook.event === event);
 }

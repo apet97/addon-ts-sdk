@@ -9,7 +9,7 @@ import { bytesToHex } from "@noble/hashes/utils.js";
 import { bounds, type Period } from "./periods.js";
 
 /** The header with the batch ID. The payroll system can drop a second copy by it. */
-export const KEY_HEADER = "idempotency-key";
+const KEY_HEADER = "idempotency-key";
 /** One local origin that may receive exports over http, for tests and local runs. Never set it in production. */
 export const LOCAL_ORIGIN_VARIABLE = "APPROVAL_PAYROLL_LOCAL_ORIGIN";
 const DEADLINE_MS = 10_000;

@@ -1,5 +1,5 @@
 import { dropdown, text } from "@apet97/clockify-addon-sdk/define";
-import { FormError, parseForm } from "@apet97/clockify-addon-sdk/ui/blocks";
+import { parseForm } from "@apet97/clockify-addon-sdk/ui/blocks";
 import type { Symptom } from "./model.js";
 import { MAX_DAYS } from "./model.js";
 import type { Question } from "./read.js";
@@ -60,5 +60,3 @@ export function parseQuestion(
       : to);
   return { symptom, member: values.member, from, to };
 }
-
-export { FormError };

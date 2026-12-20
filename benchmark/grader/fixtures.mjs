@@ -62,12 +62,6 @@ export const northwind = {
   ],
 };
 
-/** Round like the requests say: half away from zero, to `places` decimals. */
-export function round(value, places = 2) {
-  const factor = 10 ** places;
-  return Math.round((value + Number.EPSILON) * factor) / factor;
-}
-
 /** Compare numbers to the cent, so float noise is not a defect. */
 export function near(actual, expected, tolerance = 0.005) {
   return typeof actual === "number" && Math.abs(actual - expected) <= tolerance;

@@ -53,7 +53,7 @@ const text = (value: unknown): string | undefined =>
   typeof value === "string" ? value : undefined;
 
 /** A rate as Clockify sends it: minor units and a currency code. Anything else is unknown, never zero. */
-export function rate(value: unknown): Money | null {
+function rate(value: unknown): Money | null {
   const { amount, currency } = record(value);
   if (typeof amount !== "number" || !Number.isSafeInteger(amount)) return null;
   if (typeof currency !== "string" || !/^[A-Z]{3}$/.test(currency)) return null;
@@ -152,7 +152,7 @@ function nextDay(day: string): string {
 }
 
 /** Check the dates: real days, from before to, at most MAX_DAYS days. */
-export function checkDates(from: string, to: string): void {
+function checkDates(from: string, to: string): void {
   for (const [field, day] of [
     ["from", from],
     ["to", to],
@@ -302,13 +302,11 @@ export async function readSnapshot(
     end: startOfDayIn(nextDay(question.to), timeZone),
   };
   type Entries = Parameters<typeof clockify.timeEntries.listForUser>[0];
-  const listEntries = (request: Entries) =>
-    clockify.timeEntries.listForUser(request);
   const listed: unknown[] = [];
   let entriesComplete = true;
   try {
     for await (const page of iterPages(
-      listEntries,
+      (request: Entries) => clockify.timeEntries.listForUser(request),
       { userId: subject.id, ...entryListBounds(window) },
       complete(`${subject.name}'s entries`),
     ))

@@ -2,6 +2,7 @@ import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { parseArgs } from "node:util";
 import { createNodeHttpAddonServer } from "../src/adapters";
 import {
   createInMemorySecureServerStore,
@@ -56,37 +57,20 @@ interface TokenSet {
   wrongWorkspaceToken: string;
 }
 
-function parseArgs(argv: string[]): CliOptions {
-  const options: CliOptions = { once: false, port: DEFAULT_PORT, host: DEFAULT_HOST };
-
-  for (let index = 0; index < argv.length; index += 1) {
-    const arg = argv[index];
-    if (arg === "--once") {
-      options.once = true;
-      continue;
-    }
-    if (arg === "--port") {
-      const value = argv[index + 1];
-      if (!value) throw new Error("--port requires a value");
-      const port = Number(value);
-      if (!Number.isInteger(port) || port < 0 || port > 65535) {
-        throw new Error("--port must be an integer between 0 and 65535");
-      }
-      options.port = port;
-      index += 1;
-      continue;
-    }
-    if (arg === "--host") {
-      const value = argv[index + 1];
-      if (!value) throw new Error("--host requires a value");
-      options.host = value;
-      index += 1;
-      continue;
-    }
-    throw new Error(`Unknown argument: ${arg}`);
+function readOptions(argv: string[]): CliOptions {
+  const { values } = parseArgs({
+    args: argv,
+    options: {
+      once: { type: "boolean", default: false },
+      port: { type: "string", default: String(DEFAULT_PORT) },
+      host: { type: "string", default: DEFAULT_HOST },
+    },
+  });
+  const port = Number(values.port);
+  if (!Number.isInteger(port) || port < 0 || port > 65535) {
+    throw new Error("--port must be an integer between 0 and 65535");
   }
-
-  return options;
+  return { once: values.once, port, host: values.host };
 }
 
 function loadFixture(): ReplayFixture {
@@ -235,7 +219,7 @@ async function replayCase(
 }
 
 async function main(): Promise<void> {
-  const options = parseArgs(process.argv.slice(2));
+  const options = readOptions(process.argv.slice(2));
   const { publicKey, tokens } = await createTokens();
   const addon = createSecureServerAddon({
     key: ADDON_KEY,

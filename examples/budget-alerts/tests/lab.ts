@@ -36,7 +36,7 @@ assert.ok(validated.ok);
 const manifest = validated.value;
 
 /** A project with an optional manual time estimate in hours and money estimate in cents, both without a reset. */
-export function project(
+function project(
   id: string,
   name: string,
   estimates: { readonly hours?: number; readonly cents?: number } = {},

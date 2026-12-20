@@ -10,7 +10,7 @@ import {
 } from "@apet97/clockify115-sdk/timer";
 
 /** A list read can trail a webhook. For this long after a webhook reports an entry, the report wins over a backfill read. */
-export const WEBHOOK_PRECEDENCE_MS = policy.addon.auditPrecedence;
+const WEBHOOK_PRECEDENCE_MS = policy.addon.auditPrecedence;
 
 export interface AuditedEntry {
   readonly id: string;

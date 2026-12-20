@@ -116,31 +116,26 @@ const scoredRun = (run) =>
   run && run.status !== "outage" && run.status !== "harness-error";
 
 /** Per (task, condition): scored runs, passes, pass fraction and whether a majority passed. */
-export function taskOutcomes(runs) {
+function taskOutcomes(runs) {
   const table = new Map();
   for (const run of runs) {
     const key = `${run.task}\u0000${run.condition}`;
-    if (!table.has(key))
-      table.set(key, {
-        task: run.task,
-        condition: run.condition,
-        runs: [],
-      });
-    table.get(key).runs.push(run);
+    if (!table.has(key)) table.set(key, []);
+    table.get(key).push(run);
   }
-  return [...table.values()].map((entry) => {
-    const scored = entry.runs.filter(scoredRun);
+  return [...table.values()].map((group) => {
+    const scored = group.filter(scoredRun);
     const passed = scored.filter((run) => run.status === "passed");
     return {
-      task: entry.task,
-      condition: entry.condition,
-      runs: entry.runs.length,
+      task: group[0].task,
+      condition: group[0].condition,
+      runs: group.length,
       scored: scored.length,
       passed: passed.length,
       fraction: scored.length ? passed.length / scored.length : null,
       majority: scored.length ? passed.length > scored.length / 2 : null,
       flipped: passed.length > 0 && passed.length < scored.length,
-      statuses: [...entry.runs]
+      statuses: [...group]
         .sort((a, b) => (a.repeat ?? 1) - (b.repeat ?? 1))
         .map((run) => run.status),
       passedMs: passed.map((run) => run.agent?.ms).filter(Number.isFinite),
@@ -216,11 +211,14 @@ export function summarize(runs, conditions) {
     const costs = mine
       .map((run) => run.agent?.costUsd)
       .filter((value) => typeof value === "number");
+    const costUsd = costs.reduce((sum, value) => sum + value, 0);
     const defects = {};
     for (const run of scored)
-      for (const test of run.tests.filter((item) => !item.passed))
-        defects[test.category ?? "other"] =
-          (defects[test.category ?? "other"] ?? 0) + 1;
+      for (const test of run.tests) {
+        if (test.passed) continue;
+        const category = test.category ?? "other";
+        defects[category] = (defects[category] ?? 0) + 1;
+      }
     const tokens = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
     for (const run of mine)
       for (const key of Object.keys(tokens))
@@ -246,10 +244,8 @@ export function summarize(runs, conditions) {
         (sum, run) => sum + run.tests.filter((test) => test.passed).length,
         0,
       ),
-      costUsd: costs.reduce((sum, value) => sum + value, 0),
-      costPerPass: passed.length
-        ? costs.reduce((sum, value) => sum + value, 0) / passed.length
-        : null,
+      costUsd,
+      costPerPass: passed.length ? costUsd / passed.length : null,
       tokens,
       medianMinutes: median(
         mine.map((run) => run.agent?.ms / 60000).filter(Number.isFinite),

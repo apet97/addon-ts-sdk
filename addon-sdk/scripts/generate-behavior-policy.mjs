@@ -7,11 +7,9 @@ import { createRequire } from "node:module";
 import { readFileSync, writeFileSync, existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
-export const OUTPUT = fileURLToPath(
-  new URL("../src/generated/behavior-policy.ts", import.meta.url),
-);
+const OUTPUT = fileURLToPath(new URL("../src/generated/behavior-policy.ts", import.meta.url));
 // The policy groups and single policies the add-on SDK consumes.
-export const SUBSET = Object.freeze({
+const SUBSET = Object.freeze({
   groups: ["addon"],
   policies: ["errors.match", "errors.rateStatus", "lag.uncertainCreate", "lag.absence"],
 });

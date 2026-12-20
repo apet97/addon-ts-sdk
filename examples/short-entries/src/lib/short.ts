@@ -22,7 +22,7 @@ export function database(db: SqlDatabase | undefined): SqlDatabase {
 }
 
 /** The finished duration in seconds, or undefined while the timer runs. */
-export function secondsOf(entry: EntryFields): number | undefined {
+function secondsOf(entry: EntryFields): number | undefined {
   const interval = entry.timeInterval;
   if (!interval?.end) return undefined;
   return Math.max(

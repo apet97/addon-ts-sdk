@@ -317,7 +317,7 @@ export async function previewed(run: Lab, text: string): Promise<Preview> {
 }
 
 /** How long a test waits for the add-on to reach a held write or statement. */
-export const HOLD_WAIT_MS = 20_000;
+const HOLD_WAIT_MS = 20_000;
 
 /** Wait until the add-on reaches `stage`. After `HOLD_WAIT_MS`, fail with a message that names the stage. */
 export async function reached<T>(held: Promise<T>, stage: string): Promise<T> {

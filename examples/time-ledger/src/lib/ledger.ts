@@ -3,11 +3,10 @@ import {
   sql,
   sqlInt,
   type SqlDatabase,
-  type SqlStatement,
 } from "@apet97/clockify-addon-sdk/stores/sql";
 
 /** The add-on's own tables. Uninstall deletes the workspace's rows from each one. */
-export const TABLES = [
+const TABLES = [
   "ledger_entries",
   "ledger_totals",
   "ledger_workspaces",
@@ -49,7 +48,7 @@ export function finished(fields: EntryFields): Entry | undefined {
   };
 }
 
-export const minutesOf = (seconds: number) => Math.ceil(seconds / 60);
+const minutesOf = (seconds: number) => Math.ceil(seconds / 60);
 
 /** Create the workspace's rows once. A repeated installation keeps its ledger. */
 export function open(
@@ -70,7 +69,7 @@ export function open(
   ]);
 }
 
-export async function minimumSeconds(
+async function minimumSeconds(
   db: SqlDatabase,
   workspaceId: string,
 ): Promise<number> {
@@ -89,20 +88,6 @@ const STORED_SECONDS =
   "COALESCE((SELECT seconds FROM ledger_entries WHERE workspace_id = ? AND entry_id = ?), 0)";
 const STORED_COUNT =
   "(SELECT COUNT(*) FROM ledger_entries WHERE workspace_id = ? AND entry_id = ?)";
-
-function removal(workspaceId: string, entryId: string): SqlStatement[] {
-  const ids = [workspaceId, entryId];
-  return [
-    sql(
-      `UPDATE ledger_totals SET seconds = seconds - ${STORED_SECONDS}, entries = entries - ${STORED_COUNT} WHERE workspace_id = ?`,
-      [...ids, ...ids, workspaceId],
-    ),
-    sql(
-      "DELETE FROM ledger_entries WHERE workspace_id = ? AND entry_id = ?",
-      ids,
-    ),
-  ];
-}
 
 /**
  * Record a finished entry, or drop it when it is shorter than the minimum.
@@ -139,7 +124,17 @@ export async function remove(
   workspaceId: string,
   entryId: string,
 ): Promise<void> {
-  await db.atomic(removal(workspaceId, entryId));
+  const ids = [workspaceId, entryId];
+  await db.atomic([
+    sql(
+      `UPDATE ledger_totals SET seconds = seconds - ${STORED_SECONDS}, entries = entries - ${STORED_COUNT} WHERE workspace_id = ?`,
+      [...ids, ...ids, workspaceId],
+    ),
+    sql(
+      "DELETE FROM ledger_entries WHERE workspace_id = ? AND entry_id = ?",
+      ids,
+    ),
+  ]);
 }
 
 /** Make one user's ledger rows equal a complete list of their finished entries. */

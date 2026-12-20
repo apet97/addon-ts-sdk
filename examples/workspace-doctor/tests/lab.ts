@@ -216,7 +216,7 @@ export async function lab(
 }
 
 /** The twin's default workspace settings with a different rounding rule. */
-export function roundedSettings(round: string, minutes: number) {
+function roundedSettings(round: string, minutes: number) {
   return { ...emulatorSettings(), round: { round, minutes: String(minutes) } };
 }
 

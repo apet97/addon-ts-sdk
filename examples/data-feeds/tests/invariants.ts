@@ -156,46 +156,31 @@ type ReportGroup = {
   [field: string]: unknown;
 };
 
+/** A leaf group of the direct report and the group names on the path to it, outermost first. */
+type Leaf = { group: ReportGroup; names: (string | null)[] };
+
 /** The direct report's leaf groups, keyed by the grouping's IDs from the outermost level in. */
 function directLeaves(
   groups: readonly ReportGroup[] | null | undefined,
   depth: number,
   prefix: readonly (string | null)[] = [],
-): Map<string, ReportGroup> {
-  const found = new Map<string, ReportGroup>();
-  for (const group of groups ?? []) {
-    const id = group._id ?? group.id;
-    const key = [...prefix, typeof id === "string" && id ? id : null];
-    if (depth > 1)
-      for (const [inner, leaf] of directLeaves(group.children, depth - 1, key))
-        found.set(inner, leaf);
-    else found.set(JSON.stringify(key), group);
-  }
-  return found;
-}
-
-/** The direct report's group names on the path to each leaf, keyed like directLeaves. */
-function directNames(
-  groups: readonly ReportGroup[] | null | undefined,
-  depth: number,
-  prefix: readonly (string | null)[] = [],
   names: readonly (string | null)[] = [],
-): Map<string, (string | null)[]> {
-  const found = new Map<string, (string | null)[]>();
+): Map<string, Leaf> {
   const text = (value: unknown) =>
     typeof value === "string" && value ? value : null;
+  const found = new Map<string, Leaf>();
   for (const group of groups ?? []) {
     const key = [...prefix, text(group._id ?? group.id)];
     const path = [...names, text(group.name)];
     if (depth > 1)
-      for (const [inner, leaf] of directNames(
+      for (const [inner, leaf] of directLeaves(
         group.children,
         depth - 1,
         key,
         path,
       ))
         found.set(inner, leaf);
-    else found.set(JSON.stringify(key), path);
+    else found.set(JSON.stringify(key), { group, names: path });
   }
   return found;
 }
@@ -276,15 +261,15 @@ async function sameRows(
       const key = `${rowKey(line)}/${line.metric}`;
       served.set(key, [...(served.get(key) ?? []), line]);
     }
-  const reports = new Map<string, Map<string, ReportGroup>>();
+  const reports = new Map<string, Map<string, Leaf>>();
   // Each row's names are the direct report's group names at every level.
-  const named = directNames(await report("EARNED"), query.by.length);
+  const named = directLeaves(await report("EARNED"), query.by.length);
   for (const line of json)
     if (line.level === "row")
       query.by.forEach((name, index) =>
         assert.equal(
           line[`${name}_name`] ?? null,
-          named.get(rowKey(line))?.[index] ?? null,
+          named.get(rowKey(line))?.names[index] ?? null,
           `row ${rowKey(line)} ${name}_name differs from the report group`,
         ),
       );
@@ -307,7 +292,7 @@ async function sameRows(
     for (const key of rows)
       assert.deepEqual(
         servedCell(served.get(`${key}/${metric}`) ?? []),
-        expectedCell(metric, leaves.get(key)),
+        expectedCell(metric, leaves.get(key)?.group),
         `row ${key} ${metric} differs from the report group`,
       );
   }

@@ -34,7 +34,7 @@ interface Paged {
 }
 
 /** A problem with a read that the add-on finds itself. A later read can succeed. */
-export class ReadProblem extends Error {}
+class ReadProblem extends Error {}
 
 /** Why Clockify refused a report: the plan of the workspace, the permissions of the add-on, or a reason it did not give. */
 export type Refusal = "plan" | "permission" | "unknown";

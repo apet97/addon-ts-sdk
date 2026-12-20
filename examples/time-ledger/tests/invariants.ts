@@ -71,10 +71,6 @@ async function minimumSeconds(world: InvariantWorld) {
   return Number(row?.minimum_minutes ?? 0) * 60;
 }
 
-function api(world: InvariantWorld, path: string) {
-  return `${world.clock.url}/workspaces/${world.workspaceId}${path}`;
-}
-
 async function send(
   world: InvariantWorld,
   userId: string,
@@ -83,7 +79,7 @@ async function send(
   body?: unknown,
 ): Promise<Response> {
   const response = await world.userFetch(userId)(
-    new Request(api(world, path), {
+    new Request(`${world.clock.url}/workspaces/${world.workspaceId}${path}`, {
       method,
       headers: { "x-api-key": "local", "content-type": "application/json" },
       ...(body !== undefined && { body: JSON.stringify(body) }),
@@ -113,6 +109,15 @@ async function createEntry(world: InvariantWorld, notify: boolean) {
   });
   const created = (await response.json()) as TwinEntry;
   world.note(`${userId} created ${created.id} (${seconds} s)`);
+}
+
+/** Delete a finished entry at random, with or without the webhook that reports it. */
+async function deleteEntry(world: InvariantWorld, notify: boolean) {
+  const entry = world.random.pick(twinEntries(world));
+  if (!entry) return;
+  if (!notify) world.loseWebhooks();
+  await send(world, entry.userId, "DELETE", `/time-entries/${entry.id}`);
+  world.note(`deleted ${entry.id}${notify ? "" : " without a webhook"}`);
 }
 
 async function reconcileUntilDone(world: InvariantWorld) {
@@ -279,22 +284,11 @@ export const ledgerInvariants = defineInvariants({
     },
     {
       name: "a user deletes an entry",
-      async run(world) {
-        const entry = world.random.pick(twinEntries(world));
-        if (!entry) return;
-        await send(world, entry.userId, "DELETE", `/time-entries/${entry.id}`);
-        world.note(`deleted ${entry.id}`);
-      },
+      run: (world) => deleteEntry(world, true),
     },
     {
       name: "a user deletes an entry and the webhook is lost",
-      async run(world) {
-        const entry = world.random.pick(twinEntries(world));
-        if (!entry) return;
-        world.loseWebhooks();
-        await send(world, entry.userId, "DELETE", `/time-entries/${entry.id}`);
-        world.note(`deleted ${entry.id} without a webhook`);
-      },
+      run: (world) => deleteEntry(world, false),
     },
     {
       name: "the hourly reconcile runs",

@@ -15,7 +15,7 @@ import type { Format } from "./serialize.js";
 /** The kit storage collection of feed definitions, keyed by feed ID. Uninstall deletes it. */
 export const FEEDS = "feeds";
 export const MAX_FEEDS = 100;
-export const MAX_DAYS = 366;
+const MAX_DAYS = 366;
 const DAY_MS = 86_400_000;
 const ID = /^[0-9a-f]{24}$/;
 const DAY = /^\d{4}-\d{2}-\d{2}$/;

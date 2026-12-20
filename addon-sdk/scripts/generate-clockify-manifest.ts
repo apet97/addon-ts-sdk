@@ -104,16 +104,20 @@ const clockifyStandaloneFormats = {
 };
 `;
 
+function expectExactlyOne(source: string, target: string, description: string): void {
+  const occurrences = source.split(target).length - 1;
+  if (occurrences !== 1) {
+    throw new Error(`Expected exactly one ${description}; found ${occurrences}.`);
+  }
+}
+
 function replaceExactlyOnce(
   source: string,
   target: string,
   replacement: string,
   description: string,
 ): string {
-  const occurrences = source.split(target).length - 1;
-  if (occurrences !== 1) {
-    throw new Error(`Expected exactly one ${description}; found ${occurrences}.`);
-  }
+  expectExactlyOne(source, target, description);
   return source.replace(target, replacement);
 }
 
@@ -167,12 +171,7 @@ function generateManifestValidators(schemas: readonly VersionedSchema[]): string
     "clockifyJsonDeepEqual",
     "AJV deep-equality helper import",
   );
-  const formatReferences = generated.split("clockifyStandaloneFormats").length - 1;
-  if (formatReferences !== 1) {
-    throw new Error(
-      `Expected exactly one standalone URI-format reference; found ${formatReferences}.`,
-    );
-  }
+  expectExactlyOne(generated, "clockifyStandaloneFormats", "standalone URI-format reference");
   const output = `${STANDALONE_VALIDATOR_HELPERS}\n${generated.trimEnd()}\n`;
   assertStandaloneValidatorSafety(output);
   return output;
@@ -187,36 +186,22 @@ function getDefinitionSimpleClassName(defName: string): string {
   return toClassName("Clockify_" + suffix);
 }
 
+/** How an enum value becomes a shortcut method name, by "<definition>.<property>". */
+const ENUM_SETTER_NAMES: Partial<Record<string, (value: string) => string>> = {
+  "component.accessLevel": (value) => "allow_" + value,
+  "lifecycle.type": (value) => "on_" + value,
+  "webhook.event": (value) => "on_" + value,
+  "setting.type": (value) => "as_" + value,
+  "setting.accessLevel": (value) => "allow_" + value,
+  "null.minimalSubscriptionPlan": (value) => `require_${value}_plan`,
+};
+
 function getEnumSetterMethodName(
   definition: string | null,
   property: string,
   value: string,
 ): string {
-  let val = value;
-  if (definition === "component") {
-    if (property === "accessLevel") {
-      val = "allow_" + val;
-    }
-  } else if (definition === "lifecycle") {
-    if (property === "type") {
-      val = "on_" + val;
-    }
-  } else if (definition === "webhook") {
-    if (property === "event") {
-      val = "on_" + val;
-    }
-  } else if (definition === "setting") {
-    if (property === "type") {
-      val = "as_" + val;
-    } else if (property === "accessLevel") {
-      val = "allow_" + val;
-    }
-  } else if (definition === null) {
-    if (property === "minimalSubscriptionPlan") {
-      val = "require_" + val + "_plan";
-    }
-  }
-  const name = toMethodName(val);
+  const name = toMethodName(ENUM_SETTER_NAMES[`${definition}.${property}`]?.(value) ?? value);
   return /^[$_\p{ID_Start}][$\p{ID_Continue}]*$/u.test(name) ? name : JSON.stringify(name);
 }
 
@@ -232,6 +217,13 @@ function getEnumValues(
   return resolved?.enum ?? [];
 }
 
+/** How a JSON Schema type reads inside a union of types, where items are not resolved. */
+const TYPE_IN_UNION: Record<string, string> = {
+  integer: "number",
+  array: "any[]",
+  object: "Record<string, unknown>",
+};
+
 function getTSType(node: SchemaNode, definitions: Record<string, SchemaNode>): string {
   if (node.anyOf) {
     return node.anyOf.map((n) => getTSType(n, definitions)).join(" | ");
@@ -245,14 +237,7 @@ function getTSType(node: SchemaNode, definitions: Record<string, SchemaNode>): s
   }
   const type = node.type;
   if (Array.isArray(type)) {
-    return type
-      .map((t) => {
-        if (t === "integer") return "number";
-        if (t === "array") return "any[]";
-        if (t === "object") return "Record<string, unknown>";
-        return t;
-      })
-      .join(" | ");
+    return type.map((t) => TYPE_IN_UNION[t] ?? t).join(" | ");
   }
   if (type === "number" || type === "integer") {
     return "number";

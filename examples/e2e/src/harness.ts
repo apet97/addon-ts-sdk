@@ -28,11 +28,11 @@ import { addon as postgresAddon } from "../../required-fields-audit-pg/src/gener
 import { tokenCodec as postgresCodec } from "../../required-fields-audit-pg/src/generated/codec.js";
 import postgresManifest from "../../required-fields-audit-pg/manifest.json" with { type: "json" };
 
-export const PARENT_ORIGIN = "https://app.clockify.me";
-export const BACKFILL_ACTION = "/actions/backfill";
-export const JOINED_PROJECT = "000000000000000000000a01";
+const PARENT_ORIGIN = "https://app.clockify.me";
+const BACKFILL_ACTION = "/actions/backfill";
+const JOINED_PROJECT = "000000000000000000000a01";
 /** The emulator's default owner. */
-export const OWNER_ID = "000000000000000000000002";
+const OWNER_ID = "000000000000000000000002";
 /** The emulator's own finished owner entry without a project. The emulator records deletions of its own entries only. */
 export const FIXTURE_ENTRY_ID = "000000000000000000001201";
 const SEEDED_ENTRIES = 450;
@@ -105,7 +105,7 @@ export const seededLacks: ReadonlyMap<string, string> = new Map(
     ]),
 );
 
-export function postgresUrl(): string {
+function postgresUrl(): string {
   const url = process.env.CLOCKIFY_TEST_POSTGRES_URL;
   assert.ok(
     url,

@@ -15,7 +15,7 @@ import { operations } from "../src/generated/operations.js";
 import { type Cause, readOnlyProof, type Symptom } from "../src/lib/model.js";
 import { ask, type Asked, member, OWNER, project, WORKSPACE } from "./lab.js";
 
-export const SUBJECT = "0000000000000000000000e1";
+const SUBJECT = "0000000000000000000000e1";
 export const SUBJECT_EMAIL = "sam.subject@example.com";
 const PROJECT = "000000000000000000000a31";
 const ZONE = "America/Los_Angeles";
@@ -43,7 +43,7 @@ const FAULTS = [
 ] as const;
 
 /** A small seeded random source, so a failing seed replays. */
-export function random(seed: number) {
+function random(seed: number) {
   let state = seed >>> 0 || 1;
   const next = () => {
     state ^= state << 13;
@@ -57,24 +57,6 @@ export function random(seed: number) {
       items[Math.floor(next() * items.length)] as T,
   };
 }
-
-const entry = (
-  id: string,
-  start: string,
-  end: string | null,
-  description: string,
-  cents: number | null,
-  currency: string,
-  billable = true,
-) => ({
-  id,
-  userId: SUBJECT,
-  projectId: PROJECT,
-  billable,
-  description,
-  hourlyRate: cents === null ? null : { amount: cents, currency },
-  timeInterval: { start, end },
-});
 
 /** The workspace currencies a run may use, so an add-on that names one currency for every amount is caught. */
 const CURRENCIES = ["EUR", "USD"] as const;
@@ -93,6 +75,28 @@ export function scenario(
 ) {
   const has = (cause: Plantable) => causes.has(cause);
   const rate = (amount: number) => ({ amount, currency });
+  const entry = (
+    id: string,
+    start: string,
+    end: string | null,
+    description: string,
+    cents: number | null,
+    billable = true,
+  ) => ({
+    id,
+    userId: SUBJECT,
+    projectId: PROJECT,
+    billable,
+    description,
+    hourlyRate: cents === null ? null : rate(cents),
+    timeInterval: { start, end },
+  });
+  const shift: readonly [string, string, string] = has("dst-shift")
+    ? ["2026-03-08T09:30:00Z", "2026-03-08T11:30:00Z", "Night shift"]
+    : ["2026-03-07T17:00:00Z", "2026-03-07T18:00:00Z", "Day shift"];
+  /** The entry, only when its cause is planted. */
+  const when = (cause: Plantable, made: ReturnType<typeof entry>) =>
+    has(cause) ? [made] : [];
   const entries = [
     // Whole hours, the current rate, same day in both zones: explains nothing on its own.
     entry(
@@ -101,109 +105,66 @@ export function scenario(
       "2026-03-03T19:00:00Z",
       "Planning",
       8000,
-      currency,
     ),
-    has("dst-shift")
-      ? entry(
-          "000000000000000000001502",
-          "2026-03-08T09:30:00Z",
-          "2026-03-08T11:30:00Z",
-          "Night shift",
-          8000,
-          currency,
-        )
-      : entry(
-          "000000000000000000001502",
-          "2026-03-07T17:00:00Z",
-          "2026-03-07T18:00:00Z",
-          "Day shift",
-          8000,
-          currency,
-        ),
-    has("rate-change")
-      ? entry(
-          "000000000000000000001503",
-          "2026-03-04T17:00:00Z",
-          "2026-03-04T20:00:00Z",
-          "Design review",
-          5000,
-          currency,
-        )
-      : entry(
-          "000000000000000000001503",
-          "2026-03-04T17:00:00Z",
-          "2026-03-04T20:00:00Z",
-          "Design review",
-          8000,
-          currency,
-        ),
-    has("rounding")
-      ? entry(
-          "000000000000000000001504",
-          "2026-03-05T17:00:00Z",
-          // Seconds within the minute: 1 h 07 min 40 s reads as 1 h 08 min, so a truncated duration is caught.
-          "2026-03-05T18:07:40Z",
-          "Client call",
-          8000,
-          currency,
-        )
-      : entry(
-          "000000000000000000001504",
-          "2026-03-05T17:00:00Z",
-          "2026-03-05T18:15:00Z",
-          "Client call",
-          8000,
-          currency,
-        ),
-    ...(has("time-zone-day")
-      ? [
-          entry(
-            "000000000000000000001505",
-            "2026-03-06T03:00:00Z",
-            "2026-03-06T04:00:00Z",
-            "Late fix",
-            8000,
-            currency,
-          ),
-        ]
-      : []),
-    ...(has("not-billable")
-      ? [
-          entry(
-            "000000000000000000001507",
-            "2026-03-10T17:00:00Z",
-            "2026-03-10T18:00:00Z",
-            "Internal sync",
-            null,
-            currency,
-            false,
-          ),
-        ]
-      : []),
-    ...(has("no-rate")
-      ? [
-          entry(
-            "000000000000000000001508",
-            "2026-03-10T19:00:00Z",
-            "2026-03-10T20:00:00Z",
-            "Unpriced work",
-            null,
-            currency,
-          ),
-        ]
-      : []),
-    ...(has("running-entry")
-      ? [
-          entry(
-            "000000000000000000001506",
-            "2026-03-09T17:00:00Z",
-            null,
-            "Still going",
-            8000,
-            currency,
-          ),
-        ]
-      : []),
+    // Planted, the shift crosses the DST change in the member's zone; otherwise it is an ordinary day.
+    entry("000000000000000000001502", ...shift, 8000),
+    // Planted, this entry's rate is below the current one.
+    entry(
+      "000000000000000000001503",
+      "2026-03-04T17:00:00Z",
+      "2026-03-04T20:00:00Z",
+      "Design review",
+      has("rate-change") ? 5000 : 8000,
+    ),
+    entry(
+      "000000000000000000001504",
+      "2026-03-05T17:00:00Z",
+      // Planted, seconds within the minute: 1 h 07 min 40 s reads as 1 h 08 min, so a truncated duration is caught.
+      has("rounding") ? "2026-03-05T18:07:40Z" : "2026-03-05T18:15:00Z",
+      "Client call",
+      8000,
+    ),
+    ...when(
+      "time-zone-day",
+      entry(
+        "000000000000000000001505",
+        "2026-03-06T03:00:00Z",
+        "2026-03-06T04:00:00Z",
+        "Late fix",
+        8000,
+      ),
+    ),
+    ...when(
+      "not-billable",
+      entry(
+        "000000000000000000001507",
+        "2026-03-10T17:00:00Z",
+        "2026-03-10T18:00:00Z",
+        "Internal sync",
+        null,
+        false,
+      ),
+    ),
+    ...when(
+      "no-rate",
+      entry(
+        "000000000000000000001508",
+        "2026-03-10T19:00:00Z",
+        "2026-03-10T20:00:00Z",
+        "Unpriced work",
+        null,
+      ),
+    ),
+    ...when(
+      "running-entry",
+      entry(
+        "000000000000000000001506",
+        "2026-03-09T17:00:00Z",
+        null,
+        "Still going",
+        8000,
+      ),
+    ),
   ];
   return {
     settings: {
@@ -245,7 +206,7 @@ const SYMPTOMS: readonly Symptom[] = [
 ];
 
 /** The causes planted for a seed: each with even chance. */
-export function causesOf(seed: number): ReadonlySet<Plantable> {
+function causesOf(seed: number): ReadonlySet<Plantable> {
   const pick = random(seed);
   return new Set(PLANTABLE.filter(() => pick.chance(0.5)));
 }
@@ -419,7 +380,7 @@ export interface DoctorOptions {
 }
 
 /** The periods an admin asks about, and the window each is in the member's zone: PST before 8 Mar, PDT after. */
-export const PERIODS = [
+const PERIODS = [
   {
     from: "2026-03-02",
     to: "2026-03-10",
