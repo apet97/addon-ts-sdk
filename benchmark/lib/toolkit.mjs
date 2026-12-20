@@ -25,6 +25,9 @@ export const CONDITION_PACKAGES = Object.freeze({
     "tsx",
     "typescript",
     "@types/node",
+    // The generated project's lint step (npm run verify), as its devDependencies install them.
+    "eslint",
+    "typescript-eslint",
   ],
   raw: ["tsx", "typescript", "@types/node"],
   "raw-twin": [
