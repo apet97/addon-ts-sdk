@@ -207,10 +207,12 @@ export function sameEntry(body: EntryBody, entry: ListedEntry): boolean {
 
 /**
  * The Clockify side the engine writes to. The add-on builds it from `ctx.clockify`; every call waits for the SDK's
- * shared request budget, which also pauses the workspace after a 429.
+ * shared request budget, which also pauses the workspace after a 429. A create that Clockify refuses for its own rate
+ * limit ("Too many requests!") is sent again by `runWrite` after a pause, up to 10 times; the job's `ctx.clockify`
+ * checks the job's fence before each send, and `signal` ends the pause when the lease ends.
  */
 export interface Destination {
-  /** `signal` ends the send when the job's lease ends, before the request leaves if it is still waiting. */
+  /** `signal` ends the send, or the pause before a resend, when the job's lease ends. */
   createEntry(
     body: EntryBody,
     signal?: AbortSignal,
@@ -240,13 +242,16 @@ export interface MemberRateWrite {
 export function clockifyDestination(clockify: ImportClient): Destination {
   return {
     createEntry: (body, signal) =>
-      runWrite(async () => {
-        const { id } = await clockify.timeEntries.createForUser(
-          { ...body },
-          { abortSignal: signal },
-        );
-        return { id };
-      }),
+      runWrite(
+        async () => {
+          const { id } = await clockify.timeEntries.createForUser(
+            { ...body },
+            { abortSignal: signal },
+          );
+          return { id };
+        },
+        signal ? { signal } : {},
+      ),
     async findEntry(body) {
       const window = {
         start: body.start,
@@ -272,13 +277,16 @@ export function clockifyDestination(clockify: ImportClient): Destination {
       return undefined;
     },
     createProject: (name, signal) =>
-      runWrite(async () => {
-        const { id } = await clockify.projects.create(
-          { name, isPublic: true },
-          { abortSignal: signal },
-        );
-        return { id };
-      }),
+      runWrite(
+        async () => {
+          const { id } = await clockify.projects.create(
+            { name, isPublic: true },
+            { abortSignal: signal },
+          );
+          return { id };
+        },
+        signal ? { signal } : {},
+      ),
     async findProject(name) {
       const found = (await readProjects(clockify)).find(
         (project) => fold(project.name) === fold(name),
