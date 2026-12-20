@@ -46,7 +46,7 @@
     "node": ">=24.15.0"
   },
   "scripts": {
-    "dev": "tsx --watch --test tests/addon.e2e.test.ts",
+    "dev": "node --import tsx --watch --test tests/addon.e2e.test.ts",
     "start": "node --env-file-if-exists=.env --import tsx src/index.ts",
     "typecheck": "tsc --noEmit",
     "spec:check": "create-clockify-addon --check",
@@ -56,9 +56,9 @@
     "regenerate": "create-clockify-addon --regenerate",
     "lint": "eslint src tests --max-warnings=0",
     "format:check": "prettier --check .",
-    "test": "tsx --test --test-concurrency=1 tests/*.test.ts",
+    "test": "node --import tsx --test --test-concurrency=1 tests/*.test.ts",
     "verify:fast": "npm run typecheck && npm run spec:check",
-    "verify": "npm run verify:fast && npm run lint && npm run format:check && npm test"
+    "verify": "npm run verify:fast && npm test && npm run lint && npm run format:check"
   },
   "dependencies": {
     "@apet97/clockify-addon-sdk": "^1.4.0"
