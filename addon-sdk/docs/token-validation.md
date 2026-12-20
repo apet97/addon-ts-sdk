@@ -63,6 +63,30 @@ signing key. The SDK also exports `CLOCKIFY_PLATFORM_PUBLIC_KEY_PEM` and
 `CLOCKIFY_PLATFORM_PUBLIC_KEY_SHA256` (the SHA-256 of the key's DER/SPKI encoding) for applications
 that need to pin or inspect the key directly.
 
+## Measured Claims
+
+Measured on developer.clockify.me on 2026-12-20 with an add-on installed by link by the workspace owner
+(clockify-ts-sdk `spec/evidence/recordings/addon-token.json`):
+
+| Token | Claims | Lifetime (`exp - iat`) |
+| --- | --- | --- |
+| Installation token (`INSTALLED` body `authToken`, sent as `X-Addon-Token`) | `addonId`, `backendUrl`, `exp`, `iat`, `iss`, `jti`, `locationsUrl`, `ptoUrl`, `reportsUrl`, `screenshotsUrl`, `sub`, `type`, `user`, `workspaceId` | 3,153,600,000 s (100 years) |
+| Component token (`auth_token` query parameter, owner) | the same, plus `language`, `theme`, `workspaceRole` (`OWNER`) | 1,800 s (30 minutes) |
+
+- The installation token's `user` is the `addonUserId` of the `INSTALLED` body: the add-on's own user, not `asUser`
+  (the installer), and not a member in the workspace's user list. The kit's `INSTALLED` handler rejects a token whose
+  `user` differs from `addonUserId`.
+- The component token's `user` equals the iframe's `userId` query parameter. The iframe URL carries `auth_token`,
+  `userId` and `initialUrl`.
+- Neither token carried `timezone`, a plan or `apiUrl`. Without `timezone`, `ctx.timeZone` is `UTC`; read the
+  viewer's zone from Clockify (for example the user's settings) when a handler needs it.
+- The developer host signs `backendUrl` as `https://developer.clockify.me/api` and `reportsUrl` as
+  `https://developer.clockify.me/report`, without `/v1`; `serviceOrigins` accepts both forms.
+- Uninstalling revokes the installation token at once: calls answer 401 with code 4017 (`Token is not valid`). A
+  reinstall sends a new token with a new `addonId` and the same `user`; store the new one from `INSTALLED` and never
+  key data by `addonId`.
+- Other roles' component tokens were not measured: opening the component as another role needs that user's login.
+
 ## Documented Token Locations
 
 The SDK exports constants for the Marketplace wire names so routes do not hardcode subtly different

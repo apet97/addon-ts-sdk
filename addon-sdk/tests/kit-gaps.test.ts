@@ -266,6 +266,16 @@ describe("declared inputs", () => {
     expect((await call("/api/raw?a=1&a=2&b=x")).body).toStrictEqual({ a: "1", b: "x" });
   });
 
+  // Measured on developer.clockify.me (clockify-ts-sdk spec/evidence/recordings/addon-token.json): the owner's
+  // component token has no timezone claim, so the day windows fall back to UTC.
+  it("uses UTC when the component token carries no time zone, as Clockify's does", async () => {
+    const { call } = await emulate(addon);
+    expect((await call("/api/totals?start=2026-12-01&end=2026-12-01")).body).toMatchObject({
+      window: { start: "2026-12-01T00:00:00.000Z", end: "2026-12-02T00:00:00.000Z" },
+      zone: "UTC",
+    });
+  });
+
   it("checks a declared action body", async () => {
     const { call } = await emulate(addon);
     const body = { from: "2026-12-01", to: "2026-12-31", userIds: ["u1"], extra: 1 };
