@@ -82,7 +82,10 @@ Measured on developer.clockify.me on 2026-12-20 with an add-on installed by link
   viewer's zone from Clockify (for example the user's settings) when a handler needs it.
 - The developer host signs `backendUrl` as `https://developer.clockify.me/api` and `reportsUrl` as
   `https://developer.clockify.me/report`, without `/v1`; `serviceOrigins` accepts both forms.
-- Other roles' component tokens were not measured.
+- Uninstalling revokes the installation token at once: calls answer 401 with code 4017 (`Token is not valid`). A
+  reinstall sends a new token with a new `addonId` and the same `user`; store the new one from `INSTALLED` and never
+  key data by `addonId`.
+- Other roles' component tokens were not measured: opening the component as another role needs that user's login.
 
 ## Documented Token Locations
 
