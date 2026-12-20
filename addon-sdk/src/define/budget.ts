@@ -127,8 +127,10 @@ export function createRequestBudget(
   /**
    * Wrap a transport so each request waits for its slot and a 429 pauses the workspace. With
    * `retryReads`, a read (GET or HEAD) answered 429 waits in line again for the end of the pause
-   * and is sent again, up to twice; a write is never resent here. Pages that a person waits for
-   * use it; webhooks answer at once so that Clockify redelivers, and jobs keep their own policy.
+   * and is sent again, up to twice; a write is never resent here. A write Clockify refused for its
+   * own rate limit is resent above this layer, by `runWrite` and `writeOnce`, so each resend waits
+   * in line again and, in a job, passes the job's fence first. Pages that a person waits for use
+   * it; webhooks answer at once so that Clockify redelivers, and jobs keep their own policy.
    */
   function wrap(
     workspaceId: string,
