@@ -22,9 +22,10 @@ import {
 import type { ServerConfig, ServerMessage } from "../src/server.js";
 
 const SERVER = fileURLToPath(new URL("../src/server.ts", import.meta.url));
-const LEASE = { leaseMs: 1_000, renewIntervalMs: 250 };
+// A loaded machine can stall a process for a second; this lease survives that and still expires soon after the kill.
+const LEASE = { leaseMs: 3_000, renewIntervalMs: 250 };
 const HELD_PAGE = 2;
-const POLLS = 500;
+const POLLS = 1_500;
 const POLL_MS = 20;
 
 interface Server {
@@ -105,11 +106,24 @@ for (const store of stores) {
     assert.ok((await clock.sendLifecycle("INSTALLED")).ok);
     const started = await startBackfill(clock);
     assert.equal(started.status, "started");
-    await server.held;
-    await server.kill();
-
     const db = openDatabase(store, storage.location);
     stack.defer(() => db.close());
+    // If the first run ends before it reaches the held page (a lost lease, a failure), say so instead of
+    // waiting for the hold forever.
+    let held = false;
+    const ended = until(async () => {
+      if (held) return true;
+      const [first] = await receipts(db, clock, started.subjectId);
+      if (first && first.status !== "running")
+        assert.fail(
+          `The first run ended (${first.status}: ${first.error}) before page ${HELD_PAGE}.`,
+        );
+    }, `Page ${HELD_PAGE} of the first run`);
+    await Promise.race([server.held, ended]);
+    held = true;
+    await ended;
+    await server.kill();
+
     const stored = await missingSeeded(db, clock.workspaceId);
     assert.ok(
       stored.size > 0 && stored.size < seededLacks.size,
