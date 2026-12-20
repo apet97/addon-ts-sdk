@@ -72,9 +72,11 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 - A view or action request that carries no credential at all (no `x-addon-token`, `auth_token`,
   cookie or `Authorization`) now answers 401 whatever its origin headers say. A request with a
   credential but from another origin, or without same-origin metadata, still answers 403.
-- `create-clockify-addon` writes `tests/twin.ts` and `tests/routes.test.ts` in a Node project with a
-  SQLite or memory store: one passing test per view and action that calls it with a signed viewer
-  token against the emulator (`startTwin`, `twin.call`, `twin.user`, `twin.anonymous`). The e2e smoke
+- `create-clockify-addon` writes `tests/twin.ts` and `tests/routes.test.ts` in every project with views
+  or actions, on Node (SQLite, memory or Postgres, in a fresh schema of `CLOCKIFY_TEST_POSTGRES_URL`)
+  and on Workers (memory or D1, in Miniflare): one passing test per view and action that calls it with
+  a signed viewer token against the emulator (`startTwin`, `twin.call`, `twin.user`,
+  `twin.anonymous`; `twin.server` on Node, `twin.runtime` on Workers). The e2e smoke
   test accepts any answer below 500 that accepts the caller from a route that starts no job. A
   handler stub shows a replace-style update such as `tags.update` with
   `body: tagUpdate.body(current, { ...changes })` first.
