@@ -51,7 +51,12 @@ makes in the workspace and what its pages, views and actions return. They do not
   token. Never use another host.
 - The local Clockify answers what it has recorded behaviour for. For anything else it answers
   HTTP 501 with code `emulator_unknown`; try another endpoint that gives the same result. It can
-  also answer 429 (rate limited); a write that got a 429 was not applied.
+  also answer 429 (rate limited). Treat a write that got a 429 as real Clockify requires: it may or
+  may not have been applied, so do not send the same request again blindly. Read the records again
+  (after the wait the 429 asks for) and write only what the fresh read shows is still not done; an
+  update that sets fields is safe to send again then. For a create, first look for the record.
+- A request for one record by an ID that does not exist (or is not a valid ID) answers 400 with code
+  501 and a message such as `Project doesn't belong to Workspace`.
 - Clockify's clock in the twin is `2026-12-16T12:00:00Z` unless a request says otherwise. Use the
   dates the tests send rather than the system clock.
 - Amounts in Clockify are in minor units (cents): an `hourlyRate` of `{ "amount": 5000 }` is 50.00

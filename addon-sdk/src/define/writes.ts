@@ -1,4 +1,5 @@
 import { createClockifyLag, type ClockifyLag } from "@apet97/clockify115-sdk/lag";
+import { UnsafeUpdateError } from "@apet97/clockify115-sdk/updates";
 import {
   resolveUncertainWrite,
   runWrite,
@@ -53,15 +54,19 @@ export type WriteOnceResult<T> =
       readonly error: unknown;
     };
 
-/** Errors that end the handler or job instead of becoming an outcome: a lost job lease and a call outside `uses`. */
+/**
+ * Errors that end the handler or job instead of becoming an outcome: a lost job lease, a call outside `uses`, and an
+ * update body that could not be built from the record (`UnsafeUpdateError`, thrown before anything was sent).
+ */
 function rethrowOwn(error: unknown): void {
   const fenced = jobFenceErrorOf(error);
   if (fenced) throw fenced;
-  const guard = findCause(
+  const own = findCause(
     error,
-    (value): value is BridgeGuardError => value instanceof BridgeGuardError,
+    (value): value is BridgeGuardError | UnsafeUpdateError =>
+      value instanceof BridgeGuardError || value instanceof UnsafeUpdateError,
   );
-  if (guard) throw guard;
+  if (own) throw own;
 }
 
 /**

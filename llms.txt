@@ -64,6 +64,10 @@ Values come from the client's behaviour model (`@apet97/clockify115-sdk/behavior
 
 - Never send a write again after Clockify answered it, including a 429 (AM-4): repeats after a 429 are reads-only,
   and a job repeats only reads with a repeat check. Send writes with `writeOnce` (`@apet97/clockify-addon-sdk/define`): it resends only a request that never left the add-on and reads back the rest.
+- To leave every record right when some writes get a 429, reconcile in passes instead of resending: read the records, send
+  each change still missing with `writeOnce`, then read again and send only what the fresh read still shows missing (bound
+  the passes). An update that sets fields is safe to send again once a fresh read shows it missing; for a create, search for
+  its marker first. Build an update body (`timeEntryUpdate.body`) outside the write: it throws `UnsafeUpdateError` before sending.
 - Webhook and link handlers send each request once (0 retries). Page, action and view handlers resend a read (GET or HEAD)
   answered 429 after the workspace pause, at most twice, and never a write. In a job a rate-limited read waits at most
   30000 ms and repeats up to 5 times. Clockify allows 50 requests per 1 s per add-on and workspace.

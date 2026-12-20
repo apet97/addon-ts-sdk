@@ -1,67 +1,42 @@
-import { iterPages, type PaginatedRequest } from "@apet97/clockify115-sdk/iter";
+import { timeEntriesIn, writeOnce } from "@apet97/clockify-addon-sdk/define";
+import { timeEntryUpdate } from "@apet97/clockify115-sdk/updates";
 import type { JobHandler } from "../generated/handlers.js";
-import { retrying } from "../lib/retry.js";
 import { SWEEPS, type SweepData } from "../lib/sweeps.js";
 
-const complete = { pageSize: 50, maxPages: 1000 };
+const PASSES = 5;
+const wanted = (entry: { description?: string | null }) =>
+  !/#internal/i.test(entry.description ?? "");
 
 const handler: JobHandler<"jobs.sweep"> = async (ctx) => {
-  const { start: from, end: until, userIds } = ctx.data as SweepData;
-  const { clockify } = ctx;
+  const { start, end, userIds } = ctx.data as SweepData;
+  const wrong = async () => {
+    const found = [];
+    for await (const entry of timeEntriesIn(
+      ctx.clockify,
+      { start, end },
+      { userIds, running: true },
+    ))
+      if (entry.billable !== wanted(entry)) found.push(entry);
+    return found;
+  };
   let changed = 0;
   try {
-    for (const userId of userIds) {
-      const list = (ranged: boolean) =>
-        iterPages(
-          (page: PaginatedRequest) =>
-            retrying(
-              () =>
-                clockify.timeEntries.listForUser({
-                  ...page,
-                  userId,
-                  ...(ranged && {
-                    start: from,
-                    end: until,
-                  }),
-                }),
-              { repeatable: true },
-            ),
-          {},
-          complete,
-        );
-      const entries: any[] = [];
-      try {
-        for await (const { items } of list(true)) entries.push(...items);
-      } catch (error) {
-        // The twin cannot filter every range; read every entry instead.
-        if ((error as { statusCode?: number }).statusCode !== 501) throw error;
-        entries.length = 0;
-        for await (const { items } of list(false)) entries.push(...items);
-      }
-      for (const entry of entries) {
-        const start = Date.parse(entry.timeInterval.start);
-        if (start < Date.parse(from) || start >= Date.parse(until)) continue;
-        const wanted = !/#internal/i.test(entry.description ?? "");
-        if (entry.billable === wanted) continue;
+    // A write answered 429 or 5xx may or may not be applied (AM-4), so it is never resent as such.
+    // Each pass reads again and writes only what is still wrong; setting the flag again is harmless.
+    const todo = await wrong();
+    let left = todo;
+    for (let pass = 1; left.length && pass <= PASSES; pass++) {
+      for (const entry of left) {
+        const body = timeEntryUpdate.body(entry, { billable: wanted(entry) });
         await ctx.fence();
-        await retrying(
-          () =>
-            clockify.timeEntries.update({
-              timeEntryId: entry.id,
-              start: entry.timeInterval.start,
-              ...(entry.timeInterval.end && { end: entry.timeInterval.end }),
-              billable: wanted,
-              description: entry.description ?? "",
-              ...(entry.projectId && { projectId: entry.projectId }),
-              ...(entry.taskId && { taskId: entry.taskId }),
-              ...(entry.tagIds?.length && { tagIds: entry.tagIds }),
-              ...(entry.type && { type: entry.type }),
-            } as never),
-          { repeatable: true },
+        await writeOnce(() =>
+          ctx.clockify.timeEntries.update({ timeEntryId: entry.id, body }),
         );
-        changed++;
       }
+      left = await wrong();
     }
+    changed = todo.length - left.length;
+    if (left.length) throw new Error(`${left.length} entries are still not right.`);
   } catch (error) {
     await ctx.storage.put(SWEEPS, ctx.subjectId, { status: "failed", changed });
     throw error;

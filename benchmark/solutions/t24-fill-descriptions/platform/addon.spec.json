@@ -1,0 +1,30 @@
+{
+  "specVersion": 2,
+  "key": "fill-descriptions",
+  "name": "Fill descriptions",
+  "description": "Fills the viewer's blank time-entry descriptions in a date range.",
+  "schemaVersion": "1.3",
+  "runtime": "node",
+  "store": "sqlite",
+  "components": {
+    "fill": {
+      "type": "sidebar",
+      "label": "Fill descriptions",
+      "accessLevel": "EVERYONE",
+      "path": "/fill",
+      "actions": {
+        "fill": {
+          "path": "/api/fill-descriptions",
+          "accessLevel": "EVERYONE",
+          "body": { "start": "date", "end": "date", "text": "string" },
+          "uses": [
+            "timeEntries.listForUser",
+            "timeEntries.get",
+            "timeEntries.update"
+          ]
+        }
+      }
+    }
+  },
+  "$schema": "./node_modules/create-clockify-addon/addon.spec.schema.json"
+}

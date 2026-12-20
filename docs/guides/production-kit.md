@@ -102,7 +102,15 @@ if (result.status !== "applied") unresolved.push(entry.id); // reconcile later; 
 ```
 
 Its reads and resends go through `ctx.clockify`, so they wait for the workspace budget and its
-429 pause. A lost job lease and a call outside `uses` still throw.
+429 pause. A lost job lease, a call outside `uses` and an update body that could not be built
+(`UnsafeUpdateError`, before anything was sent) still throw.
+
+To finish with every record right while some writes get a 429, reconcile in bounded passes rather
+than resending: list the records, send each change still missing with `writeOnce`, then list again
+and send only what the fresh read still shows missing. The fresh read decides each new write, so an
+update that sets fields is safe to send again when it is still missing; for a create, search for its
+marker first. On 2026-12-20 the developer workspace gave no 429 at all under bursts above the
+documented limit, so whether Clockify applies a write it answers with 429 remains unmeasured.
 
 ## Durable jobs with progress
 

@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { ClockifyConnectionError, RateLimitError } from "@apet97/clockify115-sdk/errors";
 import { createClockifyLag } from "@apet97/clockify115-sdk/lag";
+import { timeEntryUpdate, UnsafeUpdateError } from "@apet97/clockify115-sdk/updates";
 import { billableAmount, isAdmin, userNames, writeOnce } from "../src/define";
 import { BridgeGuardError } from "../src/clockify115";
 import { JobFenceError } from "../src/jobs/fence";
@@ -49,6 +50,14 @@ describe("writeOnce", () => {
     const write = vi.fn().mockRejectedValue(rateLimited());
     const result = await writeOnce(write, { readBack: async () => tag, lag: now });
     expect(result).toEqual({ status: "applied", value: tag, readBack: true });
+    expect(write).toHaveBeenCalledOnce();
+  });
+
+  it("rethrows an update body that could not be built, since nothing was sent", async () => {
+    const write = vi.fn(async () =>
+      timeEntryUpdate.body({ timeInterval: { start: "2026-11-02T09:00:00Z" } }, { description: "x" }),
+    );
+    await expect(writeOnce(write)).rejects.toBeInstanceOf(UnsafeUpdateError);
     expect(write).toHaveBeenCalledOnce();
   });
 

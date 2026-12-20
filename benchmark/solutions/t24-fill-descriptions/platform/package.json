@@ -1,0 +1,77 @@
+{
+  "name": "fill-descriptions",
+  "private": true,
+  "type": "module",
+  "clockifyAddon": {
+    "runtime": "node",
+    "store": "sqlite",
+    "once": false,
+    "name": "fill-descriptions",
+    "generated": {
+      "engines": [
+        "node"
+      ],
+      "scripts": [
+        "dev",
+        "start",
+        "typecheck",
+        "spec:check",
+        "doctor",
+        "ready",
+        "studio",
+        "regenerate",
+        "lint",
+        "format:check",
+        "test",
+        "verify:fast",
+        "verify"
+      ],
+      "dependencies": [
+        "@apet97/clockify-addon-sdk",
+        "@apet97/clockify115-sdk"
+      ],
+      "devDependencies": [
+        "create-clockify-addon",
+        "@apet97/clockify115-testkit",
+        "@types/node",
+        "eslint",
+        "prettier",
+        "tsx",
+        "typescript",
+        "typescript-eslint"
+      ]
+    }
+  },
+  "engines": {
+    "node": ">=24.15.0"
+  },
+  "scripts": {
+    "dev": "node --import tsx --watch --test tests/addon.e2e.test.ts",
+    "start": "node --env-file-if-exists=.env --import tsx src/index.ts",
+    "typecheck": "tsc --noEmit",
+    "spec:check": "create-clockify-addon --check",
+    "doctor": "create-clockify-addon --doctor",
+    "ready": "create-clockify-addon --ready",
+    "studio": "create-clockify-addon --studio",
+    "regenerate": "create-clockify-addon --regenerate",
+    "lint": "eslint src tests --max-warnings=0",
+    "format:check": "prettier --check .",
+    "test": "node --import tsx --test tests/*.test.ts",
+    "verify:fast": "npm run typecheck && npm run spec:check",
+    "verify": "npm run verify:fast && npm test && npm run lint && npm run format:check"
+  },
+  "dependencies": {
+    "@apet97/clockify-addon-sdk": "^1.4.0",
+    "@apet97/clockify115-sdk": "^0.15.0"
+  },
+  "devDependencies": {
+    "create-clockify-addon": "^1.4.0",
+    "@apet97/clockify115-testkit": "^0.5.0",
+    "@types/node": "^24.0.0",
+    "eslint": "^10.8.1",
+    "prettier": "3.10.1",
+    "tsx": "^4.23.12",
+    "typescript": "^6.0.3",
+    "typescript-eslint": "^8.67.0"
+  }
+}
