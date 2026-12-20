@@ -12,43 +12,6 @@ import { createSqliteDatabase } from "../src/stores/sqlite";
 import { form, html, list, pageScript, pageStyle, parseForm } from "../src/ui/blocks";
 import { defineComponent } from "../src/ui/component";
 
-/** Events whose change Clockify's app or the newer APIs make; the host drives each through the twin. */
-const appEvents = [
-  "BILLABLE_RATE_UPDATED",
-  "COST_RATE_UPDATED",
-  "USER_GROUP_CREATED",
-  "USER_GROUP_UPDATED",
-  "USER_GROUP_DELETED",
-  "USER_UPDATED",
-  "EXPENSE_CREATED",
-  "EXPENSE_UPDATED",
-  "EXPENSE_DELETED",
-  "EXPENSE_RESTORED",
-  "ASSIGNMENT_CREATED",
-  "ASSIGNMENT_UPDATED",
-  "ASSIGNMENT_DELETED",
-  "ASSIGNMENT_PUBLISHED",
-  "NEW_INVOICE",
-  "INVOICE_UPDATED",
-  "NEW_APPROVAL_REQUEST",
-  "APPROVAL_REQUEST_STATUS_UPDATED",
-  "TIME_OFF_REQUESTED",
-  "TIME_OFF_REQUEST_UPDATED",
-  "TIME_OFF_REQUEST_APPROVED",
-  "TIME_OFF_REQUEST_REJECTED",
-  "TIME_OFF_REQUEST_STARTED",
-  "TIME_OFF_REQUEST_WITHDRAWN",
-  "BALANCE_UPDATED",
-  "USERS_INVITED_TO_WORKSPACE",
-  "LIMITED_USERS_ADDED_TO_WORKSPACE",
-  "USER_JOINED_WORKSPACE",
-  "USER_ACTIVATED_ON_WORKSPACE",
-  "USER_DEACTIVATED_ON_WORKSPACE",
-  "USER_DELETED_FROM_WORKSPACE",
-  "USER_EMAIL_CHANGED",
-  "TIME_ENTRY_SPLIT",
-  "TIME_ENTRY_RESTORED",
-] as const;
 
 const scriptPath = "/assets/page.js";
 const stylePath = "/assets/page.css";
@@ -283,7 +246,7 @@ describe("local Clockify host", { timeout: 60_000 }, () => {
     },
   );
 
-  it.each(appEvents)(
+  it.each([...CLOCKIFY_WEBHOOK_EVENT_NAMES])(
     "makes the twin send %s to a declared handler with a verified, decodable payload",
     { timeout: 60_000 },
     async (event) => {
@@ -313,12 +276,12 @@ describe("local Clockify host", { timeout: 60_000 }, () => {
       expect(host.errors).toEqual([]);
       // The SDK verified the signature and decoded the payload against the SDK codec before the handler ran.
       expect(received).toHaveLength(1);
-      expect(received[0]).toMatchObject({
-        event,
-        workspaceId: host.identity.workspaceId,
-        signedWorkspace: host.identity.workspaceId,
-      });
-      expect(decodeWebhookPayload(event, received[0], { workspaceId: host.identity.workspaceId }).ok).toBe(true);
+      // Recorded invoice and user deliveries name no workspace; the signed token does.
+      const [payload] = received as [Record<string, unknown>];
+      expect(payload).toMatchObject({ event, signedWorkspace: host.identity.workspaceId });
+      if ("workspaceId" in payload) expect(payload.workspaceId).toBe(host.identity.workspaceId);
+      const { event: _event, signedWorkspace: _signed, ...body } = payload;
+      expect(decodeWebhookPayload(event, body).ok).toBe(true);
     },
   );
 

@@ -31,9 +31,12 @@ request, approves, rejects, edits or starts a time-off request (submit, withdraw
 update use the REST API), invites, joins, adds limited, activates, deactivates or removes a user or
 changes their email, and splits or restores an entry or an expense. The twin then sends the signed
 webhook to every subscribed path, with the payload it builds from its state, exactly as for any
-other write. Those payloads follow the SDK's webhook codecs; only `NEW_TAG` and `NEW_TIME_ENTRY`
-are recorded from Clockify, so check a payload field your handler depends on against a real
-delivery through the tunnel below.
+other write. Payloads follow the live deliveries recorded in `clockify-ts-sdk`
+(`spec/evidence/webhook-deliveries`) where one exists; the events no public API can drive (invites,
+joins, email changes, removals, splits, restores, time-off start and edit) are built to the SDK's
+webhook codecs, so check a field your handler depends on against a real delivery through the
+tunnel below. Invoice and user deliveries carry no `workspaceId`, as recorded; the SDK codec
+accepts that for those events only, on the workspace of the signed token.
 `report.webhooks` has one row per event:
 
 ```json
