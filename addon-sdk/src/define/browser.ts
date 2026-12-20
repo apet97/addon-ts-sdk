@@ -10,7 +10,8 @@ import { queryObject, readBody, readQuery, windowOfDays } from "./inputs";
 import type { QueryValue } from "./handlers";
 import { assetTypes } from "./compile";
 import type { Services } from "./context";
-import { response } from "./responses";
+import { json, response, type HandlerResult, type Result } from "./responses";
+import { isClockifyNotFound } from "../clockify115/failures";
 import type { Router } from "./lifecycle";
 
 function headers(request: AddonRequest, name: string) {
@@ -28,6 +29,16 @@ async function viewer(request: AddonRequest, subroute: boolean, { env }: Service
   return tokens.length === 1 ? tokens[0] : undefined;
 }
 
+/** Whether the request carries any credential a viewer or session check could read. */
+function credentials(request: AddonRequest): boolean {
+  return (
+    (request.query?.getAll(ClockifyQueryParams.AUTH_TOKEN).length ?? 0) > 0 ||
+    [ClockifyHeaders.ADDON_TOKEN, "authorization", "cookie"].some(
+      (name) => headers(request, name).length > 0,
+    )
+  );
+}
+
 function sameOrigin(request: AddonRequest, publicOrigin: string, method: "POST" | "GET") {
   const origins = headers(request, "origin");
   const sites = headers(request, "sec-fetch-site");
@@ -38,6 +49,21 @@ function sameOrigin(request: AddonRequest, publicOrigin: string, method: "POST" 
     return false;
   if (origins.length) return origins.length === 1 && origins[0] === publicOrigin;
   return method === "GET" && sites[0] === "same-origin";
+}
+
+/**
+ * Run a view, action or page handler. A Clockify read or write it lets fail because a record does
+ * not exist answers 404 `{ "error": … }`: Clockify answers HTTP 404, or HTTP 400 code 501 such as
+ * "Project doesn't belong to Workspace" for an unknown or malformed ID.
+ */
+async function notFoundIn(run: () => Result): Promise<HandlerResult> {
+  try {
+    return await checked(run);
+  } catch (error) {
+    if (await isClockifyNotFound(error))
+      return json({ error: "Clockify has no record with that ID." }, 404);
+    throw error;
+  }
 }
 
 export function registerPages(router: Router, services: Services) {
@@ -58,7 +84,10 @@ export function registerPages(router: Router, services: Services) {
   }
   for (const { method, path, admin, subroute, spec } of plan.pages) {
     router.registerHandler(path, method, async (request) => {
-      if (subroute && !sameOrigin(request, publicOrigin, method)) return { status: 403 };
+      // A request with no credential at all is unauthenticated (401) whatever its origin headers say;
+      // one with a credential from another origin, or without same-origin metadata, is refused (403).
+      if (subroute && !sameOrigin(request, publicOrigin, method))
+        return { status: credentials(request) ? 403 : 401 };
       const token = await viewer(request, subroute, services);
       if (!token) return { status: 401 };
       const result = await verifyClockifyToken(verification.parser, token, {
@@ -89,7 +118,7 @@ export function registerPages(router: Router, services: Services) {
       // The peer stays behind a lazy import, so a Worker bundle without it still starts.
       const dates = await import("@apet97/clockify115-sdk/dates").catch(() => undefined);
       return response(
-        checked(() =>
+        notFoundIn(() =>
           spec.handler({
             ...ctx,
             userId: user,

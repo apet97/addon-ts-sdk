@@ -2,7 +2,7 @@ import type { AddonTokenRestrictionError } from "@apet97/clockify115-sdk/errors"
 import { errors } from "../generated/behavior-policy";
 import { jobFenceErrorOf } from "../jobs/fence";
 import { findCause } from "../shared/cause";
-import { BridgeGuardError, IncompleteResponseError } from "./guard";
+import { BridgeGuardError, IncompleteResponseError, MalformedClockifyIdError } from "./guard";
 
 export type ClockifyFailure =
   | { readonly kind: "expired" }
@@ -123,4 +123,21 @@ export async function classifyClockifyFailure(error: unknown): Promise<ClockifyF
   if (failure) return failure;
   if (error instanceof Error) throw error;
   return { kind: "unavailable" };
+}
+
+/**
+ * Whether `error`, or an error in its cause chain, is Clockify saying the record does not exist:
+ * HTTP 404, or HTTP 400 such as "Project doesn't belong to Workspace" for an unknown or malformed ID.
+ * An ID the bridge refused to send because it cannot name a record counts too.
+ */
+export async function isClockifyNotFound(error: unknown): Promise<boolean> {
+  if (findCause(error, (value) => value instanceof MalformedClockifyIdError)) return true;
+  const sdk = await import("@apet97/clockify115-sdk/errors").catch(() => undefined);
+  if (!sdk) return false;
+  return (
+    findCause(
+      error,
+      (value): value is unknown => sdk.classifyClockifyError(value)?.code === "not_found",
+    ) !== undefined
+  );
 }

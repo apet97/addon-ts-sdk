@@ -43,6 +43,17 @@ export class BridgeGuardError extends Error {
   override readonly name = "BridgeGuardError";
 }
 
+/**
+ * The guard refused a request because an ID in its path cannot name a Clockify record. Clockify
+ * itself answers such an ID with HTTP 400 "… doesn't belong to Workspace", so a view or action
+ * answers it as not found.
+ */
+export class MalformedClockifyIdError extends BridgeGuardError {
+  constructor() {
+    super("A Clockify ID in the request path is malformed, so no record has it.");
+  }
+}
+
 export type OperationsForScopes<Scope extends AddonScopeName> = {
   [K in AddonScopeOperationName]: OperationPolicy[K] extends { readonly scope: Scope } ? K : never;
 }[AddonScopeOperationName];
@@ -170,6 +181,7 @@ function manifestGuard(
     { route: Route; checks: ReturnType<typeof compilePath>["checks"] }
   >();
   const allowed = new Set<AddonScopeOperationName>();
+  const literals = new Set<string>();
   for (const row of operations) {
     const { operation, method, service, addonScope } = row;
     if (requested && !requested.has(operation)) continue;
@@ -183,6 +195,7 @@ function manifestGuard(
     const { key, checks } = compilePath(row);
     if (routes.has(key)) throw new BridgeGuardError("Ambiguous Clockify operation path.");
     routes.set(key, { route, checks });
+    for (const part of row.path.split("/")) if (!part.startsWith("{")) literals.add(part);
     allowed.add(operation);
   }
   if (requested && requested.size !== allowed.size)
@@ -192,9 +205,17 @@ function manifestGuard(
     allows: (operation: string) => allowed.has(operation as AddonScopeOperationName),
     match(service: "regular" | "reports", method: string, path: string, workspaceId: string) {
       const parts = path.split("/");
-      const match = routes.get(service + " " + method + " " + routePath(parts, workspaceId));
-      if (!match || !match.checks.every(({ index, test }) => test(parts[index])))
+      const prefix = service + " " + method + " ";
+      const match = routes.get(prefix + routePath(parts, workspaceId));
+      if (!match || !match.checks.every(({ index, test }) => test(parts[index]))) {
+        // A permitted route whose ID segments do not have the form of an ID names no record.
+        const relaxed = parts.map((part, index) =>
+          index === 2 || (index > 2 && !literals.has(part)) ? "{}" : part,
+        );
+        if (match || (parts[1] === "workspaces" && routes.has(prefix + relaxed.join("/"))))
+          throw new MalformedClockifyIdError();
         throw new BridgeGuardError("The Clockify operation is not permitted.");
+      }
       return match.route;
     },
   });

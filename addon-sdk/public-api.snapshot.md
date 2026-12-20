@@ -8722,6 +8722,12 @@ export type ClockifyFailure = {
 };
 /** Sanitize provider failures. Guard refusals, job fence refusals and unrecognized application errors propagate to the caller. */
 export declare function classifyClockifyFailure(error: unknown): Promise<ClockifyFailure>;
+/**
+ * Whether `error`, or an error in its cause chain, is Clockify saying the record does not exist:
+ * HTTP 404, or HTTP 400 such as "Project doesn't belong to Workspace" for an unknown or malformed ID.
+ * An ID the bridge refused to send because it cannot name a record counts too.
+ */
+export declare function isClockifyNotFound(error: unknown): Promise<boolean>;
 ```
 
 ### clockify115/guard.d.ts
@@ -8734,6 +8740,14 @@ export declare class IncompleteResponseError extends Error {
 }
 export declare class BridgeGuardError extends Error {
     readonly name = "BridgeGuardError";
+}
+/**
+ * The guard refused a request because an ID in its path cannot name a Clockify record. Clockify
+ * itself answers such an ID with HTTP 400 "… doesn't belong to Workspace", so a view or action
+ * answers it as not found.
+ */
+export declare class MalformedClockifyIdError extends BridgeGuardError {
+    constructor();
 }
 export type OperationsForScopes<Scope extends AddonScopeName> = {
     [K in AddonScopeOperationName]: OperationPolicy[K] extends {

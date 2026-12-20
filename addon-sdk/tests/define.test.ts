@@ -1170,6 +1170,57 @@ describe("signed lifecycle", { timeout: 20000 }, () => {
 });
 
 describe("verified browser and application routes", () => {
+  it("answers 404 when Clockify has no such record and 401 to a request with no credential", async () => {
+    const addon = defineAddon({
+      ...base,
+      components: { home: component.sidebar({ handler }) },
+      actions: { save: action({ path: "/api/save", handler: () => ({ ok: true }) }) },
+      views: {
+        project: view({
+          path: "/api/project",
+          query: { projectId: "string" },
+          uses: ["projects.get"],
+          async handler(ctx) {
+            const { projectId } = ctx.query;
+            return { name: (await ctx.clockify.projects.get({ projectId })).name };
+          },
+        }),
+        broken: view({
+          path: "/api/broken",
+          handler() {
+            throw new Error("bug");
+          },
+        }),
+      },
+    });
+    const { emulator, app } = await emulate(addon, { onError: () => undefined });
+    await emulator.sendLifecycle("INSTALLED");
+    const [project] = emulator.state.projects;
+    const known = await emulator.sendFromComponent("/api/project?projectId=" + project!.id);
+    expect(known.status).toBe(200);
+    for (const id of ["5eedf00000000000000000ff", "not-an-id", "z".repeat(24)]) {
+      const missing = await emulator.sendFromComponent("/api/project?projectId=" + id);
+      expect(missing.status, id).toBe(404);
+      expect(await missing.json()).toEqual({ error: "Clockify has no record with that ID." });
+    }
+    expect((await emulator.sendFromComponent("/api/broken")).status).toBe(500);
+    for (const [method, path] of [
+      ["GET", "/api/project"],
+      ["POST", "/api/save"],
+    ])
+      expect(
+        (await app.fetchHandler(new Request(base.baseUrl + path, { method }))).status,
+        method,
+      ).toBe(401);
+    expect(
+      (
+        await app.fetchHandler(
+          new Request(base.baseUrl + "/api/project", { headers: { "x-addon-token": "forged" } }),
+        )
+      ).status,
+    ).toBe(403);
+  });
+
   it("bounds viewer operations, supports exact-origin POST and GET, and handles hosted settings", async () => {
     const addon = defineAddon({
       ...base,
