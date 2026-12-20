@@ -80,9 +80,10 @@ export async function openHostSession({
   jobOptions,
 }) {
   checkSwitches({ role, plan, currency, timeZone });
-  const [{ emulateAddon }, { canPerform }] = await Promise.all([
+  const [{ emulateAddon }, { canPerform }, { checkRole }] = await Promise.all([
     load("@apet97/clockify115-testkit/addon"),
     load("@apet97/clockify115-sdk/capabilities"),
+    load("@apet97/clockify115-sdk"),
   ]);
   let app;
   let claim;
@@ -129,6 +130,8 @@ export async function openHostSession({
     throw error;
   }
   const caller = role.includes("+") ? { roles: role.split("+") } : { role };
+  // The plan check runs first; the role answer comes from the measured role x setting
+  // table (clockify-ts-sdk spec/model/roles.json), never from a hand-written role list.
   const capabilities = operations.map((operation) => {
     const { status, evidence, reason, requiredPlan } = canPerform(operation, {
       ...caller,
@@ -136,11 +139,27 @@ export async function openHostSession({
       tokenType: "apiKey",
       settings: emulator.settings,
     });
+    if (requiredPlan)
+      return { operation, status, evidence, reason: `needs ${requiredPlan}` };
+    const measured = checkRole(operation, role, emulator.settings);
+    if (measured.decision === "deny") {
+      const { status: http, code } = measured.denial ?? {};
+      return {
+        operation,
+        status: "restricted",
+        evidence: "observed",
+        reason: `measured ${http}${code === undefined ? "" : ` code ${code}`}`,
+        source: measured.source,
+      };
+    }
+    if (measured.decision === "unknown")
+      return { operation, status, evidence, reason: reason ?? "", warning: measured.warning };
     return {
       operation,
-      status,
-      evidence,
-      reason: requiredPlan ? `needs ${requiredPlan}` : (reason ?? ""),
+      status: measured.decision === "allow" ? "supported" : status,
+      evidence: "observed",
+      reason: measured.decision === "varies" ? "depends on the entity" : "",
+      source: measured.source,
     };
   });
   const zone = timeZone ?? "UTC";
