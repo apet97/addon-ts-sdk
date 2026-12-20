@@ -97,13 +97,14 @@ function usesPinnedSdk(workflow) {
 }
 
 function source() {
-  if (
-    !existsSync(join(client, ".git")) ||
-    git("rev-parse", "--show-toplevel") !== client ||
-    git("status", "--porcelain", "--untracked-files=all")
-  )
+  const dirty =
+    existsSync(join(client, ".git")) &&
+    git("rev-parse", "--show-toplevel") === client
+      ? git("status", "--porcelain", "--untracked-files=all")
+      : "no Git checkout";
+  if (dirty)
     throw new Error(
-      "Use a clean sibling clockify-ts-sdk checkout with Git metadata.",
+      `Use a clean sibling clockify-ts-sdk checkout with Git metadata (found: ${dirty.split("\n").slice(0, 3).join("; ")}). For local development without the pin check, run npm run local:setup.`,
     );
   const head = git("rev-parse", "HEAD");
   checkPairedPin(head, client, resolve("."));

@@ -102,8 +102,7 @@ recording covers; the invariants pass because `checkInvariants` answers it from 
 (`decisions: "model"`, the default). Its first proposal's steps saved entries without a description,
 which the twin cannot answer, so the steps changed and the proposal was approved again.
 
-Inside this repository without registry access, create the project under `examples/` or symlink
-the repository's `node_modules` into it before `--workflow start`, so the install step finds the
-linked SDK, client and testkit. In a fresh checkout, build them first: `npm run pair:build` for
-the client and testkit, then `npm run build` for the SDK. Do not run `npm install` in a project
-whose `node_modules` is that link.
+Until version 1.4 is on npm, work from source: `npm run local:setup` builds and links this checkout
+and a sibling `clockify-ts-sdk`, and `npm run local:new -- ../my-addon --request "..."` runs
+`--workflow start` in a project whose `node_modules` links to the checkout, so the install step
+finds the linked SDK, client and testkit. Do not run `npm install` in that project.

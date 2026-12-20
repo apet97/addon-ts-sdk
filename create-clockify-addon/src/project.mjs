@@ -75,6 +75,7 @@ function packageJson({ name, worker, postgres, once, store }, options) {
       studio: "create-clockify-addon --studio",
       regenerate: "create-clockify-addon --regenerate",
       lint: "eslint src tests --max-warnings=0",
+      format: "prettier --write .",
       "format:check": "prettier --check .",
       test: "tsx --test tests/*.test.ts",
       "verify:fast": "npm run typecheck && npm run spec:check",
