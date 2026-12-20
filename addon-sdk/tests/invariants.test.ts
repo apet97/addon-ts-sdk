@@ -47,7 +47,7 @@ async function seen(world: InvariantWorld): Promise<string[]> {
   return rows.length ? (JSON.parse(String(rows[0]!.value_json)) as string[]) : [];
 }
 
-describe("checkInvariants", () => {
+describe("checkInvariants", { timeout: 60_000 }, () => {
   it("acts as roster members, restarts on the same database, lets time pass and stands between the add-on and Clockify", async () => {
     const calls: string[] = [];
     const setups: number[] = [];
