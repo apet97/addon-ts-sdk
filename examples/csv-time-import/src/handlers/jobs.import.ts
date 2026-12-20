@@ -27,7 +27,7 @@ import { MAX_ROWS, PAGE_SIZE } from "../lib/rows.js";
 const MAX_SENDS_PER_ROW = policy.addon.csvAttempts;
 const MAX_PAGES = Math.ceil((MAX_ROWS * MAX_SENDS_PER_ROW) / PAGE_SIZE);
 const SETTLE_TICK_MS = policy.addon.csvTick;
-/** The add-on sends at most one page of creates per second, well below Clockify's limit of 50 requests per second, because a create that gets a 429 is not sent again. */
+/** The add-on sends at most one page of creates per second, well below Clockify's limit of 50 requests per second, because a create that gets a 429 with another body than Clockify's own is not sent again. */
 const PAGE_INTERVAL_MS = 1_000;
 const WAIT_TICK_MS = 20;
 const MAX_SETTLE_TICKS = policy.addon.csvTicks;
@@ -41,6 +41,8 @@ const REFUSALS: Readonly<Record<string, string>> = {
 };
 /** The one refusal that proves the add-on sent nothing: the request failed before it left the add-on. */
 const NOT_SENT = "not-sent";
+/** Clockify refused every send for its own rate limit, which it answers before applying a write: nothing was applied. */
+const RATE_LIMITED = "rate-limited";
 
 type Ctx = Context["jobs.import"];
 
@@ -54,12 +56,14 @@ function owned(ctx: Ctx): SqlDatabase {
 }
 
 /**
- * Send the create once. No answer after dispatch proves that Clockify did not apply it: a 429 can come after the
- * entry is stored, so it is uncertain like a lost answer. Only a failure before dispatch is a refusal to send again.
+ * Send the create. Clockify's own rate-limit refusal ("Too many requests") comes before the entry is stored, so
+ * `runWrite` sends it again after a pause, up to 10 times, and `ctx.clockify` checks the job's fence before each send.
+ * No other answer after dispatch proves that Clockify did not apply it: a 429 with another body is uncertain like a lost
+ * answer. Only a failure before dispatch or that refusal is a refusal to send again.
  */
 async function create(ctx: Ctx, { entry }: WriteRow) {
   const { tagIds, ...body } = entry;
-  // AM-4: a create is sent once. A 429 leaves it possibly committed, so the row is read back, never resent here.
+  // AM-4: only Clockify's own rate-limit refusal is resent. Another 429 leaves it possibly committed: read back, never resent.
   const outcome = await runWrite(() =>
     ctx.clockify.timeEntries.createForUser({
       ...body,
@@ -74,7 +78,7 @@ async function create(ctx: Ctx, { entry }: WriteRow) {
 
 /**
  * The ledger key of the row's next send. Each attempt has its own key, and a later attempt may send only when every
- * earlier attempt of the row is known never to have left the add-on. Otherwise the job keeps working on the earliest
+ * earlier attempt of the row is known not applied (never sent, or refused by Clockify's rate limit on every send). Otherwise the job keeps working on the earliest
  * other attempt: it reads back an uncertain one and never sends it again.
  */
 async function sendKey(ctx: Ctx, row: WriteRow): Promise<string> {
@@ -83,7 +87,10 @@ async function sendKey(ctx: Ctx, row: WriteRow): Promise<string> {
     const earlier = await ctx.store.getRow(ctx.subjectId, key);
     if (
       earlier &&
-      !(earlier.status === "refused" && earlier.reason === NOT_SENT)
+      !(
+        earlier.status === "refused" &&
+        (earlier.reason === NOT_SENT || earlier.reason === RATE_LIMITED)
+      )
     )
       return key;
   }
@@ -146,6 +153,11 @@ async function attempt(
         ),
       };
     case "refused":
+      if (result.reason === RATE_LIMITED) {
+        // Nothing was applied: a later run sends the row again under its next attempt key.
+        await recordRow(db, ref, row, "pending", { attempt: row.attempt + 1 });
+        return { kind: "stop", message: FAILURES["rate-limited"] };
+      }
       if (result.reason === NOT_SENT) {
         if (row.attempt < MAX_SENDS_PER_ROW) {
           await recordRow(db, ref, row, "pending", {
