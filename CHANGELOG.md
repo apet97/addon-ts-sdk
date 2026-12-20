@@ -342,6 +342,16 @@ bench:agents:dry-run` validates every task and grades the reference solutions wi
 
 ### Added
 
+- Worker spec projects have `npm run deploy` (`create-clockify-addon --deploy`). It runs
+  `npm run verify` and refuses to deploy when it fails, unless `--force`. Then it creates the D1
+  database on the first deploy and writes its ID to `wrangler.toml`, applies a `migrations/` folder,
+  sets `ADDON_KEY` as a Worker secret when the Worker has none, deploys the same bundle as the
+  workflow preview with `wrangler deploy` to the Worker named in `wrangler.toml`, and checks that the
+  deployed `/manifest` answers 200 and validates. It prints the URL to install by URL in Clockify and
+  never prints a secret. `deployAddon()` is the same in code. The
+  [deployment guide](docs/guides/deployment-and-operations.md#deploy-a-workers-project) has the
+  steps and a Node recipe. Regenerating a Worker project adds the script.
+
 - `create-clockify-addon . --tunnel <hostname>` serves a spec project's add-on from this machine at a
   named Cloudflare Tunnel's stable hostname, in developer mode, so an add-on installed by link in a
   Clockify developer workspace receives its real lifecycle calls and webhooks. It prints one line

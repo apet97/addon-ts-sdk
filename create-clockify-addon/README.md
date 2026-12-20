@@ -111,16 +111,17 @@ After you change the spec, run `npm run regenerate`, implement the new handler
 files, review the files that `npm run doctor` reports as unused, run
 `npm install` if `package.json` changed, then run `npm run verify`.
 
-| Command               | Behavior                                                                                                     |
-| --------------------- | ------------------------------------------------------------------------------------------------------------ |
-| `npm run regenerate`  | Rebuilds `src/generated/` and `manifest.json` and creates missing handler files. It keeps existing handlers. |
-| `npm run doctor`      | Validates the spec and reports missing or unused handler files.                                              |
-| `npm run spec:check`  | Also reports missing, extra or edited generated files. Both checks are read-only.                            |
-| `npm run verify:fast` | Type-checks the project and checks generated files. The Claude Stop hook runs it until it passes.            |
-| `npm run verify`      | Adds ESLint, Prettier and the signed end-to-end test.                                                        |
-| `npm run dev`         | Reruns the offline test on changes using the local Clockify emulator.                                        |
-| `npm run ready`       | Checks Marketplace readiness. See [Readiness](#readiness).                                                   |
-| `npm run studio`      | Serves the add-on with page previews, events, state and checks at a local URL. See [Studio](#studio).        |
+| Command               | Behavior                                                                                                          |
+| --------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| `npm run regenerate`  | Rebuilds `src/generated/` and `manifest.json` and creates missing handler files. It keeps existing handlers.      |
+| `npm run doctor`      | Validates the spec and reports missing or unused handler files.                                                   |
+| `npm run spec:check`  | Also reports missing, extra or edited generated files. Both checks are read-only.                                 |
+| `npm run verify:fast` | Type-checks the project and checks generated files. The Claude Stop hook runs it until it passes.                 |
+| `npm run verify`      | Adds ESLint, Prettier and the signed end-to-end test.                                                             |
+| `npm run dev`         | Reruns the offline test on changes using the local Clockify emulator.                                             |
+| `npm run ready`       | Checks Marketplace readiness. See [Readiness](#readiness).                                                        |
+| `npm run studio`      | Serves the add-on with page previews, events, state and checks at a local URL. See [Studio](#studio).             |
+| `npm run deploy`      | Worker projects only: verifies, deploys with Wrangler and checks the deployed `/manifest`. See [Deploy](#deploy). |
 
 The generator owns `src/generated/`, `manifest.json` and the
 `build-clockify-addon` skill in `.claude/skills` and `.agents/skills`. The skill
@@ -176,7 +177,7 @@ Keep it in a secret store. Offline tests use a fresh key.
 | Node or Worker | `memory`   | Local development only. Jobs and migrations require SQL.                                                                                    |
 | Node           | `sqlite`   | Set `DATABASE_PATH` to a file. Tests use a temporary in-memory SQLite database.                                                             |
 | Node           | `postgres` | Set `DATABASE_URL` for the service. Export `CLOCKIFY_TEST_POSTGRES_URL` for tests to create and drop an isolated schema in a test database. |
-| Worker         | `d1`       | Replace the placeholder database ID in `wrangler.toml`. Miniflare supplies a local `DB` in tests.                                           |
+| Worker         | `d1`       | `npm run deploy` creates the database and writes its ID over the placeholder in `wrangler.toml`. Miniflare supplies a local `DB` in tests.  |
 
 The default `reconcile` webhook mode handles changes to an entity. Use `once`
 when identical decoded payloads represent the same event. The generator hashes
@@ -202,6 +203,19 @@ derive the exact sorted set from all handlers. If supplied, it must match.
 | `E_GENERATED_DRIFT`                                | Run `npm run regenerate` to restore the generated files.                                                                              |
 | `E_SPEC_PEER`                                      | Install compatible builds of both SDK peers.                                                                                          |
 | `E_SPEC_TARGET`                                    | Choose an empty directory or an existing spec project. The message names the file or folder to move.                                  |
+
+### Deploy
+
+`npm run deploy` runs `create-clockify-addon --deploy` in a Worker project. It
+runs `npm run verify` and refuses to deploy when it fails, unless you add
+`-- --force`. Then it creates the D1 database on the first deploy, applies a
+`migrations/` folder if the project has one, sets `ADDON_KEY` as a Worker secret
+when the Worker has none, deploys with `wrangler deploy` to the Worker named in
+`wrangler.toml`, and checks that the deployed `/manifest` answers 200 and
+validates. It prints the URL to install by URL in Clockify and never prints a
+secret. Wrangler must be logged in (`wrangler login`). The steps, and the same
+recipe for Node, are in the
+[deployment guide](https://github.com/apet97/addon-ts-sdk/blob/main/docs/guides/deployment-and-operations.md#deploy-a-workers-project).
 
 ### Readiness
 

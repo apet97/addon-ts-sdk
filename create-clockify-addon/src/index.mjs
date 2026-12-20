@@ -21,6 +21,7 @@ export {
 } from "./host.mjs";
 export { findChrome } from "./browser.mjs";
 export { startAddonTunnel } from "./tunnel.mjs";
+export { deployAddon } from "./deploy.mjs";
 export {
   approveAddon,
   auditAddon,
@@ -387,6 +388,7 @@ ${
       : ""
   }
 ${node ? "- Monitor `/healthz` and allow ten seconds for shutdown after SIGTERM or SIGINT." : ""}
+- To deploy, follow [Deployment and operations](https://github.com/apet97/addon-ts-sdk/blob/main/docs/guides/deployment-and-operations.md#${node ? "node-recipe" : "deploy-a-workers-project"}).${node ? "" : " A spec project with the `d1` store (`--spec`) has `npm run deploy`, which verifies, creates the D1 database, deploys with Wrangler and checks the deployed `/manifest`."}
 
 ## Learn more
 

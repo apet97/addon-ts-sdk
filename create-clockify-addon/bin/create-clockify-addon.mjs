@@ -11,6 +11,7 @@ import {
   checkAddonReadiness,
   checkAddonScopes,
   checkGeneratedAddon,
+  deployAddon,
   doctorAddonSpec,
   generateApprovedAddon,
   generateFromSpec,
@@ -28,6 +29,7 @@ const HELP = `Usage: create-clockify-addon <directory> [options]
        create-clockify-addon [directory] --spec <file> [--regenerate | --check | --doctor]
        create-clockify-addon [directory] --regenerate | --check | --doctor
        create-clockify-addon [directory] --ready [--json]
+       create-clockify-addon [directory] --deploy [--force]
        create-clockify-addon [directory] --studio [--port <port>]
        create-clockify-addon [directory] --tunnel <hostname> [--tunnel-name <name>] [--port <port>]
        create-clockify-addon [directory] --host [--offline] [--screenshots <dir>] [--trigger <event>]... [--role <role>] [--plan <plan>] [--currency <code>] [--time-zone <zone>]
@@ -42,6 +44,10 @@ Options:
   --doctor                     Check the spec and handler list without writing.
   --ready                      Check Marketplace readiness, with the add-on running in the emulator.
   --json                       Print the readiness report as JSON.
+  --deploy                     Worker projects: run npm run verify, build, create the D1 database on the
+                               first deploy, deploy with wrangler as the Worker named in wrangler.toml,
+                               then check that the deployed /manifest answers 200 and validates.
+  --force                      With --deploy: deploy even when npm run verify fails.
   --studio                     Run the add-on in the emulator with page previews, events and checks.
   --host                       Install the add-on in a simulated workspace, open and screenshot each page,
                                deliver each declared webhook from a twin change, uninstall it and check
@@ -236,6 +242,8 @@ try {
       check: { type: "boolean" },
       doctor: { type: "boolean" },
       ready: { type: "boolean" },
+      deploy: { type: "boolean" },
+      force: { type: "boolean" },
       json: { type: "boolean" },
       studio: { type: "boolean" },
       host: { type: "boolean" },
@@ -359,6 +367,18 @@ try {
     });
     console.log(JSON.stringify(report, null, 2));
     if (!report.ok) process.exitCode = 1;
+  } else if (values.deploy) {
+    if (
+      positionals.length > 1 ||
+      Object.keys(values).some((key) => !["deploy", "force"].includes(key))
+    )
+      throw new Error("Use --deploy with at most one directory and --force.");
+    const result = await deployAddon({
+      directory: positionals[0],
+      force: values.force,
+      log: (line) => console.log(line),
+    });
+    if (!result.ok) process.exitCode = 1;
   } else if (values.ready) {
     if (
       positionals.length > 1 ||

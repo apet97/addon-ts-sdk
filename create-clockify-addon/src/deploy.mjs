@@ -1,0 +1,287 @@
+import { randomBytes } from "node:crypto";
+import {
+  mkdir,
+  mkdtemp,
+  readFile,
+  readdir,
+  rm,
+  writeFile,
+} from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { delimiter, join, resolve } from "node:path";
+import { peer } from "./compile.mjs";
+import { hideSecrets } from "./host.mjs";
+import { placeholderKey } from "./ready.mjs";
+import { refuse } from "./schema.mjs";
+import {
+  bundleAddon,
+  placeholderD1,
+  run,
+  tail,
+  workerConfig,
+} from "./workflow.mjs";
+
+const deployFolder = "dist/deploy";
+const developerOrigin = "https://developer.clockify.me";
+const nodeRecipe =
+  "npm run deploy deploys Cloudflare Workers projects. For a Node project, follow the Node recipe in docs/guides/deployment-and-operations.md.";
+
+const fail = (reason) => refuse("E_DEPLOY", "deploy", reason);
+
+async function read(directory, name) {
+  try {
+    return await readFile(join(directory, name), "utf8");
+  } catch (error) {
+    if (error.code === "ENOENT") return undefined;
+    throw error;
+  }
+}
+
+/** The value of `name = "value"` in wrangler.toml, if set. */
+function tomlValue(text, name) {
+  return new RegExp(`^${name}\\s*=\\s*"([^"]*)"`, "m").exec(text)?.[1];
+}
+
+/** Add or replace one line in the [vars] table of wrangler.toml. */
+function setVar(text, name, value) {
+  const line = `${name} = ${JSON.stringify(value)}`;
+  const existing = new RegExp(`^${name}\\s*=.*$`, "m");
+  if (existing.test(text)) return text.replace(existing, line);
+  return /^\[vars\][ \t]*$/m.test(text)
+    ? text.replace(/^\[vars\][ \t]*$/m, `[vars]\n${line}`)
+    : `${text.trimEnd()}\n\n[vars]\n${line}\n`;
+}
+
+async function hasMigrations(target) {
+  const names = await readdir(join(target, "migrations")).catch(() => []);
+  return names.some((name) => name.endsWith(".sql"));
+}
+
+async function checkManifest(url, expected, sdk, { attempts = 20 } = {}) {
+  const manifestUrl = `${url}/manifest`;
+  let last = "no answer";
+  for (let attempt = 0; attempt < attempts; attempt++) {
+    if (attempt) await new Promise((next) => setTimeout(next, 3000));
+    try {
+      const reply = await fetch(manifestUrl, {
+        cache: "no-store",
+        signal: AbortSignal.timeout(10_000),
+      });
+      if (!reply.ok) {
+        last = `HTTP ${reply.status}`;
+        continue;
+      }
+      const served = await reply.json();
+      const validated = sdk.validateClockifyManifest(served);
+      const problems = [
+        !validated.ok && "it does not validate",
+        served.key !== expected.key &&
+          `its key is ${served.key}, not ${expected.key}`,
+        served.baseUrl !== url &&
+          `its baseUrl is ${served.baseUrl}, not ${url}`,
+      ].filter(Boolean);
+      return {
+        ok: !problems.length,
+        status: reply.status,
+        manifestUrl,
+        message: problems.length
+          ? `GET ${manifestUrl} answered ${reply.status}, but ${problems.join(" and ")}.`
+          : `GET ${manifestUrl} answered ${reply.status} with a valid schema ${served.schemaVersion} manifest for ${served.key}.`,
+      };
+    } catch (error) {
+      last = error.message;
+    }
+  }
+  return {
+    ok: false,
+    manifestUrl,
+    message: `GET ${manifestUrl} did not answer 200 (${last}). Read the Worker's logs with wrangler tail.`,
+  };
+}
+
+/**
+ * Deploy a Workers spec project to the Cloudflare account wrangler is logged in to, as the Worker
+ * named in wrangler.toml. It runs `npm run verify` (skipped only with `force`), creates the D1
+ * database on the first deploy and writes its ID to wrangler.toml, applies migrations/ when the
+ * project has one, sets ADDON_KEY as a Worker secret when the Worker has none, deploys the bundle
+ * and checks that the deployed /manifest answers 200 and validates. It never prints a secret.
+ */
+export async function deployAddon({
+  directory = ".",
+  force = false,
+  log = () => {},
+} = {}) {
+  const target = resolve(directory);
+  const pkg = JSON.parse((await read(target, "package.json")) ?? "null");
+  if (!pkg?.clockifyAddon) fail(`No spec project in ${target}. ${nodeRecipe}`);
+  const { runtime, store } = pkg.clockifyAddon;
+  if (runtime !== "worker") fail(nodeRecipe);
+  const manifest = JSON.parse((await read(target, "manifest.json")) ?? "{}");
+  if (!manifest.key || manifest.key === placeholderKey)
+    fail(
+      "Set key in addon.spec.json to the add-on's own key and run npm run regenerate. Clockify tells add-ons apart by key.",
+    );
+  let wrangler = await read(target, "wrangler.toml");
+  const name = wrangler && tomlValue(wrangler, "name");
+  if (!name) fail("wrangler.toml must name the Worker (name = ...).");
+
+  if (force)
+    log(
+      "--force: deploying without npm run verify. Run it before the next deploy.",
+    );
+  else {
+    const verify = await run("npm", ["run", "--silent", "verify"], target);
+    if (verify.code !== 0)
+      fail(
+        `npm run verify failed, so nothing was deployed. Fix it, or pass --force to deploy anyway:\n${hideSecrets(tail(verify.output))}`,
+      );
+    log("npm run verify passed.");
+  }
+
+  const secrets = [];
+  const env = {
+    PATH: [join(target, "node_modules/.bin"), process.env.PATH].join(delimiter),
+  };
+  const wranglerRun = async (args, what) => {
+    const result = await run("wrangler", args, target, env);
+    if (result.code === -1)
+      fail(
+        "wrangler is not installed. Run npm install in the project, then wrangler login.",
+      );
+    return {
+      ...result,
+      output: hideSecrets(result.output, secrets),
+      failed: (reason = "") =>
+        fail(
+          `${what} failed${reason}:\n${hideSecrets(tail(result.output), secrets)}`,
+        ),
+    };
+  };
+
+  // D1: reuse the database named in wrangler.toml, or create it, and keep its ID in wrangler.toml.
+  const database = wrangler && tomlValue(wrangler, "database_name");
+  if (database && wrangler.includes(placeholderD1)) {
+    const info = await wranglerRun(
+      ["d1", "info", database, "--json"],
+      `wrangler d1 info ${database}`,
+    );
+    let id =
+      info.code === 0 &&
+      /"uuid"\s*:\s*"([0-9a-f-]{36})"/.exec(info.output)?.[1];
+    if (!id) {
+      const created = await wranglerRun(
+        ["d1", "create", database],
+        `wrangler d1 create ${database}`,
+      );
+      id =
+        created.code === 0 &&
+        /database_id["\s=:]+"([0-9a-f-]{36})"/.exec(created.output)?.[1];
+      if (!id) created.failed();
+      log(`Created the D1 database ${database} (${id}).`);
+    } else log(`Using the D1 database ${database} (${id}).`);
+    wrangler = wrangler.replace(placeholderD1, id);
+    await writeFile(join(target, "wrangler.toml"), wrangler);
+    log("Wrote its database_id to wrangler.toml.");
+  }
+  if (database && (await hasMigrations(target))) {
+    const applied = await wranglerRun(
+      ["d1", "migrations", "apply", database, "--remote"],
+      "wrangler d1 migrations apply",
+    );
+    if (applied.code !== 0) applied.failed();
+    log(`Applied the migrations in migrations/ to ${database}.`);
+  }
+
+  const out = join(target, deployFolder);
+  await rm(out, { recursive: true, force: true });
+  await mkdir(out, { recursive: true });
+  const entry = await bundleAddon(target, out, { runtime, store });
+  const config = join(deployFolder, "wrangler.toml");
+  await writeFile(join(target, config), workerConfig(wrangler, entry));
+  log(`Built ${deployFolder}/${entry}.`);
+
+  // Without a parent origin in wrangler.toml, the add-on is for a developer workspace.
+  const vars = [];
+  if (!tomlValue(wrangler, "CLOCKIFY_PARENT_ORIGIN"))
+    vars.push(
+      `CLOCKIFY_PARENT_ORIGIN:${developerOrigin}`,
+      "DEVELOPER_MODE:true",
+    );
+
+  // ADDON_KEY encrypts stored tokens. Set it only when the Worker has none, so a redeploy keeps it.
+  const scratch = await mkdtemp(join(tmpdir(), "clockify-deploy-"));
+  try {
+    const secretArgs = [];
+    if (store !== "memory") {
+      const listed = await wranglerRun(
+        ["secret", "list", "--name", name, "--format", "json"],
+        "wrangler secret list",
+      );
+      // A Worker that does not exist yet has no secrets; any other failure must not replace the key.
+      if (listed.code !== 0 && !/not found|10007/i.test(listed.output))
+        listed.failed();
+      if (
+        listed.code !== 0 ||
+        !/"name"\s*:\s*"ADDON_KEY"/.test(listed.output)
+      ) {
+        const key = process.env.ADDON_KEY || randomBytes(32).toString("base64");
+        if (Buffer.from(key, "base64").length !== 32)
+          fail("ADDON_KEY must be 32 random bytes in base64.");
+        secrets.push(key);
+        const file = join(scratch, "secrets.json");
+        await writeFile(file, JSON.stringify({ ADDON_KEY: key }), {
+          mode: 0o600,
+        });
+        secretArgs.push("--secrets-file", file);
+        log(
+          `Setting ADDON_KEY as a Worker secret (${process.env.ADDON_KEY ? "from the environment" : "new random key"}; never printed or saved here).`,
+        );
+      }
+    }
+    const deploy = async (extra) => {
+      const result = await wranglerRun(
+        [
+          "deploy",
+          "--config",
+          config,
+          ...extra,
+          ...vars.flatMap((pair) => ["--var", pair]),
+        ],
+        "wrangler deploy",
+      );
+      if (result.code !== 0) result.failed();
+      return result.output;
+    };
+    let url = tomlValue(wrangler, "PUBLIC_BASE_URL")?.replace(/\/+$/, "");
+    if (url && !url.startsWith("https://"))
+      fail("PUBLIC_BASE_URL in wrangler.toml must be an https URL.");
+    const output = await deploy(secretArgs);
+    if (!url) {
+      // The first deploy tells the workers.dev URL; deploy again with it and keep it in wrangler.toml.
+      url = new RegExp(`https://${name}\\.[a-z0-9-]+\\.workers\\.dev`).exec(
+        output,
+      )?.[0];
+      if (!url)
+        fail(
+          `wrangler deploy printed no workers.dev URL for ${name}. Set PUBLIC_BASE_URL under [vars] in wrangler.toml and deploy again.`,
+        );
+      wrangler = setVar(wrangler, "PUBLIC_BASE_URL", url);
+      await writeFile(join(target, "wrangler.toml"), wrangler);
+      await writeFile(join(target, config), workerConfig(wrangler, entry));
+      log(`Wrote PUBLIC_BASE_URL = "${url}" to wrangler.toml.`);
+      await deploy([]);
+    }
+    log(`Deployed the Worker ${name} to ${url}.`);
+    // The first request starts the add-on, which applies the SDK's and the spec's migrations to D1.
+    const check = await checkManifest(
+      url,
+      manifest,
+      peer("@apet97/clockify-addon-sdk", target),
+    );
+    log(check.message);
+    if (check.ok) log(`Install it in Clockify by URL: ${check.manifestUrl}`);
+    return { directory: target, worker: name, url, database, ...check };
+  } finally {
+    await rm(scratch, { recursive: true, force: true });
+  }
+}
