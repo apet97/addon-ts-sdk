@@ -1,8 +1,6 @@
 import { toMajor } from "@apet97/clockify115-sdk/money";
 import type { Money } from "./model.js";
 
-const MINUTE_MS = 60_000;
-
 /** "80.00 EUR". The currency is always shown. */
 export function money({ amount, currency }: Money): string {
   return `${toMajor(amount).toFixed(2)} ${currency}`;
@@ -77,9 +75,4 @@ export function offsetMinutes(instant: string, timeZone: string): number {
 /** Elapsed whole seconds between two instants. */
 export function elapsedSeconds(start: string, end: string): number {
   return Math.round((Date.parse(end) - Date.parse(start)) / 1000);
-}
-
-/** Whole minutes in a span of milliseconds. */
-export function minutes(ms: number): number {
-  return Math.round(ms / MINUTE_MS);
 }

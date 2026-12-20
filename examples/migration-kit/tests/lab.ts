@@ -55,7 +55,7 @@ export const JOB_OPTIONS = {
   shutdownWaitMs: 200,
 };
 
-export const manifest = (() => {
+const manifest = (() => {
   const validated = validateClockifyManifest(expected);
   assert.ok(validated.ok, "The generated manifest is valid.");
   return validated.value;
@@ -156,7 +156,7 @@ function harvestResponse(fake: FakeHarvest, request: Request): Response {
 }
 
 /** One stored value of the add-on's `ctx.storage`. */
-export async function storedValue<T>(
+async function storedValue<T>(
   db: SqlDatabase,
   collection: string,
   itemKey: string,
@@ -281,8 +281,6 @@ export async function lab(options: LabOptions = {}): Promise<Lab> {
     (await clock.sendLifecycle("INSTALLED")).ok,
     "INSTALLED is accepted.",
   );
-  const value = <T>(collection: string, itemKey: string) =>
-    storedValue<T>(db, collection, itemKey);
   async function post(path: string, body: object = {}) {
     const response = await clock.sendFromComponent(path, {
       method: "POST",
@@ -305,7 +303,7 @@ export async function lab(options: LabOptions = {}): Promise<Lab> {
       },
       subjectId,
     );
-  const lab: Lab = {
+  return {
     clock,
     get server() {
       assert.ok(running);
@@ -313,7 +311,7 @@ export async function lab(options: LabOptions = {}): Promise<Lab> {
     },
     boot,
     post,
-    migration: () => value<Migration>("migration", "open"),
+    migration: () => storedValue<Migration>(db, "migration", "open"),
     async receipts() {
       const rows = await db.run(
         sql(
@@ -348,7 +346,6 @@ export async function lab(options: LabOptions = {}): Promise<Lab> {
     },
     [Symbol.asyncDispose]: () => stack.disposeAsync(),
   };
-  return lab;
 }
 
 /** The twin's entries with this description. */

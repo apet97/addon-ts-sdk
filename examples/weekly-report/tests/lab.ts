@@ -38,7 +38,7 @@ const TOKEN_TTL_S = 60 * 86_400;
 /** The owner of the emulated workspace, who installs the add-on. */
 export const OWNER = "000000000000000000000002";
 /** The other member of the emulated workspace. */
-export const MEMBER = "0000000000000000000000b2";
+const MEMBER = "0000000000000000000000b2";
 /** The projects of the emulated workspace. */
 export const PROJECTS = {
   joined: "000000000000000000000a01",
@@ -48,7 +48,7 @@ export const PROJECTS = {
 /** One hour in milliseconds. */
 export const HOUR_MS = 3_600_000;
 /** Monday 2026-12-14 at 10:00 in Tokyo: one hour after the report of the week from Sunday 2026-12-06 is due. */
-export const MONDAY = "2026-12-14T01:00:00Z";
+const MONDAY = "2026-12-14T01:00:00Z";
 /** The settings that send the report each Monday at 09:00 in Tokyo. */
 export const TOKYO = {
   day: "Monday",
@@ -57,7 +57,7 @@ export const TOKYO = {
   projects: "",
 };
 
-export const manifest = (() => {
+const manifest = (() => {
   const validated = validateClockifyManifest(expected);
   assert.ok(validated.ok, "The generated manifest is valid.");
   return validated.value;

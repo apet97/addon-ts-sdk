@@ -33,10 +33,7 @@ export async function userIds(clockify: Clockify): Promise<string[]> {
 }
 
 /** Every finished entry of one user, from a complete walk of their entries. */
-export async function entriesOf(
-  clockify: Clockify,
-  userId: string,
-): Promise<Entry[]> {
+async function entriesOf(clockify: Clockify, userId: string): Promise<Entry[]> {
   const entries: Entry[] = [];
   for await (const { items } of iterPages(
     (page: PaginatedRequest) =>

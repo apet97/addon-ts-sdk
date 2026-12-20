@@ -65,7 +65,7 @@ interface TwinEntry {
  * How a Clockify entry differs from its source row. It reads the twin's stored entries and projects directly, so it
  * does not depend on the adapters, the engine or the kit's own final check.
  */
-export function differences(
+function differences(
   run: { readonly clock: Twin },
   fact: SourceFact,
   entry: TwinEntry,
@@ -106,7 +106,7 @@ export function differences(
 }
 
 /** Source rows with more than one destination entry. */
-export function duplicates(
+function duplicates(
   run: { readonly clock: Twin },
   names: readonly string[],
 ): string[] {
