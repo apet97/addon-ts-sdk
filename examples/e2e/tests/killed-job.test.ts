@@ -113,7 +113,7 @@ for (const store of stores) {
     let held = false;
     const ended = until(async () => {
       if (held) return true;
-      const [first] = await receipts(db, clock, started.subjectId);
+      const first = (await receipts(db, clock, started.subjectId)).at(0);
       if (first && first.status !== "running")
         assert.fail(
           `The first run ended (${first.status}: ${first.error}) before page ${HELD_PAGE}.`,
