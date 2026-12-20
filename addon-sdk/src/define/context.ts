@@ -198,9 +198,10 @@ export function services(
       saved?: Values,
       generation?: string,
     ) {
+      // A caller that passes both the accepted settings and the checked generation needs no read.
       const [clockify, current] = await Promise.all([
         client(spec, fence ? undefined : viewer, fence),
-        stores.settings.load(workspaceId, addonId),
+        saved && generation !== undefined ? null : stores.settings.load(workspaceId, addonId),
       ]);
       // An empty generation matches no installation: without one, every write is refused.
       const bound = generation ?? current?.generation ?? "";
