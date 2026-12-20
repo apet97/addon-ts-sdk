@@ -149,21 +149,26 @@ export async function find(
 /**
  * Change an approval request to the decision. Returns applied, also when the request already has that state,
  * or why the decision is not applied. Clockify does not list rejected requests, so only an approval can match.
+ * `deadline` (epoch ms) ends the resends after Clockify's own 429; it defaults to the add-on attempt limit.
  */
 export async function apply(
   clockify: Writer,
   requestId: string,
   state: "APPROVED" | "REJECTED",
   note: string,
+  deadline = Date.now() + policy.addon.deadline,
 ): Promise<Exclude<Outcome, "waiting" | "partial"> | "applied"> {
   try {
-    // Clockify's own rate-limit refusal applied nothing, so the decision is sent again after a pause, at most 10 times.
-    await resendRefusedWrite(() =>
-      clockify.approvals.updateStatus({
-        approvalRequestId: requestId,
-        state,
-        note,
-      }),
+    // Clockify's own rate-limit refusal applied nothing, so the decision is sent again after a pause, at most 10
+    // times, and never past the deadline: a refused decision is left unconfirmed instead of outliving the request.
+    await resendRefusedWrite(
+      () =>
+        clockify.approvals.updateStatus({
+          approvalRequestId: requestId,
+          state,
+          note,
+        }),
+      { deadline },
     );
     return "applied";
   } catch (error) {

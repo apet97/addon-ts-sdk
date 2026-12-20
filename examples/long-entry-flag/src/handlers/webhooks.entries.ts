@@ -2,6 +2,7 @@ import {
   clockifyErrorDetail,
   isClockifyApiError,
 } from "@apet97/clockify115-sdk/errors";
+import { policy } from "@apet97/clockify115-sdk/behavior";
 import { timeEntryUpdate } from "@apet97/clockify115-sdk/updates";
 import { resendRefusedWrite } from "@apet97/clockify115-sdk/write-outcome";
 import type { WebhookHandler } from "../generated/handlers.js";
@@ -17,7 +18,7 @@ const missing = (error: unknown) =>
       clockifyErrorDetail(error).includes("doesn't belong to Workspace")));
 
 /** The ID of the workspace's long-entry tag, created when it does not exist yet. */
-async function tagId(ctx: Context): Promise<string> {
+async function tagId(ctx: Context, deadline: number): Promise<string> {
   const find = async () =>
     (
       await ctx.clockify.tags.list({ name: TAG, "strict-name-search": true })
@@ -25,9 +26,11 @@ async function tagId(ctx: Context): Promise<string> {
   const found = await find();
   if (found) return found;
   try {
-    // Clockify's own rate-limit refusal applied nothing, so a write here is sent again after a pause, at most 10 times.
-    const created = await resendRefusedWrite(() =>
-      ctx.clockify.tags.create({ name: TAG }),
+    // Clockify's own rate-limit refusal applied nothing, so a write here is sent again after a pause, at most 10 times
+    // and never past the delivery's deadline; a write still refused then fails the delivery, which Clockify redelivers.
+    const created = await resendRefusedWrite(
+      () => ctx.clockify.tags.create({ name: TAG }),
+      { deadline },
     );
     if (created.id) return created.id;
   } catch (error) {
@@ -47,6 +50,8 @@ async function tagId(ctx: Context): Promise<string> {
  * any other entry does not carry it and is not listed. A repeated or late delivery finds nothing to change.
  */
 const handler: WebhookHandler<"webhooks.entries"> = async (ctx) => {
+  // The add-on's attempt limit (addon.deadline) bounds every resend after Clockify's own 429.
+  const deadline = Date.now() + policy.addon.deadline;
   const db = database(ctx.db);
   if (ctx.event === "TIME_ENTRY_DELETED")
     return forget(db, ctx.workspaceId, ctx.payload.id);
@@ -59,7 +64,7 @@ const handler: WebhookHandler<"webhooks.entries"> = async (ctx) => {
   }
   const long = isLong(entry, ctx.settings.thresholdHours);
   const tags = entry.tagIds ?? [];
-  const known = long || tags.length ? await tagId(ctx) : undefined;
+  const known = long || tags.length ? await tagId(ctx, deadline) : undefined;
   const tagged = known !== undefined && tags.includes(known);
   if (long !== tagged) {
     const tagIds = long ? [...tags, known!] : tags.filter((id) => id !== known);
@@ -67,8 +72,9 @@ const handler: WebhookHandler<"webhooks.entries"> = async (ctx) => {
       timeEntryId: entry.id!,
       body: timeEntryUpdate.body(entry, { tagIds }),
     };
-    entry = await resendRefusedWrite(() =>
-      ctx.clockify.timeEntries.update(update),
+    entry = await resendRefusedWrite(
+      () => ctx.clockify.timeEntries.update(update),
+      { deadline },
     );
   }
   if (long)

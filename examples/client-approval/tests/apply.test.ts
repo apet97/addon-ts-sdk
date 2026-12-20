@@ -36,3 +36,16 @@ test("a proxy's 429 is never resent and leaves the decision unconfirmed", async 
   assert.equal(await apply(clockify, "r1", "APPROVED", "ok"), "unconfirmed");
   assert.equal(sends(), 1);
 });
+
+test("a refusal whose pause would pass the deadline ends the resends", async () => {
+  const slow = new RateLimitError({
+    statusCode: 429,
+    body: { message: "Too many requests!", code: 429 },
+    rawResponse: new Response(null, { status: 429, headers: { "Retry-After": "30" } }),
+  });
+  const { clockify, sends } = writer([slow, undefined]);
+  const started = Date.now();
+  assert.equal(await apply(clockify, "r1", "APPROVED", "ok", Date.now() + 5_000), "unconfirmed");
+  assert.equal(sends(), 1);
+  assert.ok(Date.now() - started < 5_000);
+});

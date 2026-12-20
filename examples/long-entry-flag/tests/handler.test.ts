@@ -61,3 +61,45 @@ test("the tag create and the entry update Clockify refused for its own rate limi
   assert.deepEqual(sent, ["tags.create", "tags.create", "timeEntries.update", "timeEntries.update"]);
   await db.close();
 });
+
+test("a refusal whose pause would outlive the delivery's deadline fails the delivery", async () => {
+  const db = createSqliteDatabase(":memory:");
+  for (const statement of spec.migrations[0]!.statements) await db.run(sql(statement, []));
+  let creates = 0;
+  const clockify = {
+    tags: {
+      list: async () => [],
+      create: async () => {
+        creates++;
+        throw new RateLimitError({
+          statusCode: 429,
+          body: { message: "Too many requests!", code: 429 },
+          rawResponse: new Response(null, { status: 429, headers: { "Retry-After": "60" } }),
+        });
+      },
+    },
+    timeEntries: {
+      get: async () => ({
+        id: "e1",
+        userId: "u1",
+        tagIds: [],
+        timeInterval: { start: "2026-12-14T08:00:00Z", end: "2026-12-14T20:00:00Z" },
+      }),
+    },
+  };
+  const started = Date.now();
+  await assert.rejects(
+    async () => handler({
+      db,
+      clockify,
+      event: "TIME_ENTRY_UPDATED",
+      workspaceId: "w1",
+      payload: { id: "e1" },
+      settings: { thresholdHours: 10 },
+    } as unknown as Parameters<typeof handler>[0]),
+    RateLimitError,
+  );
+  assert.equal(creates, 1);
+  assert.ok(Date.now() - started < 15_000);
+  await db.close();
+});
