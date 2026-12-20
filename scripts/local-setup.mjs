@@ -27,7 +27,7 @@ const missing = Object.keys(links).filter(
 if (process.argv.includes("--check")) {
   if (missing.length) {
     console.error(
-      `${missing.join(" and ")} not found in node_modules. They come from a clockify-ts-sdk checkout next to this one: run npm run local:setup (README, "Build your first add-on").`,
+      `Missing from node_modules: ${missing.join(", ")}. The Clockify SDK and testkit come from a clockify-ts-sdk checkout next to this one: run npm run local:setup (README, "Build your first add-on").`,
     );
     process.exit(1);
   }
