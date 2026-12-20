@@ -88,6 +88,34 @@ function errorList(error: object): unknown {
   return key && data(error, key);
 }
 
+const ROUTE_WORD = /^(?:v\d{1,2}|[a-z][a-z-]{0,40})$/i;
+
+/**
+ * The Clockify route that answered, without values: path segments other than plain route words (IDs) become `{}`,
+ * and the query keeps its parameter names only. The local emulator also marks a request it has no recorded answer for.
+ */
+function clockifyRoute(response: unknown): string {
+  if (!response || typeof response !== "object") return "";
+  const url = data(response, "url");
+  let parsed: URL;
+  try {
+    parsed = new URL(typeof url === "string" ? url : "");
+  } catch {
+    return "";
+  }
+  const path = parsed.pathname
+    .split("/")
+    .map((part) => (part === "" || ROUTE_WORD.test(part) ? part : "{}"))
+    .join("/");
+  const names = [...new Set(parsed.searchParams.keys())].filter((name) => ROUTE_WORD.test(name));
+  const headers = data(response, "headers");
+  const unknown =
+    headers instanceof Headers && headers.get("x-clockify-emulator") === "unknown"
+      ? " The Clockify emulator has no recorded answer for this request: try other parameters or another operation."
+      : "";
+  return ": " + path + (names.length ? "?" + names.join("&") : "") + "." + unknown;
+}
+
 export interface RedactedClockifyError extends Error {
   readonly cause?: RedactedClockifyError;
   readonly errors?: readonly RedactedClockifyError[];
@@ -127,9 +155,9 @@ export function redactClockifyError(error: unknown): RedactedClockifyError {
       );
     const described = !provider && value instanceof AddonStorageError;
     const message = provider
-      ? typeof status === "number" && Number.isInteger(status) && status >= 100 && status < 600
-        ? "Clockify request failed (HTTP " + status + ")."
-        : "Clockify request failed."
+      ? (typeof status === "number" && Number.isInteger(status) && status >= 100 && status < 600
+          ? "Clockify request failed (HTTP " + status + ")"
+          : "Clockify request failed") + (clockifyRoute(data(value, "rawResponse")) || ".")
       : described
         ? value.message
         : safeText(data(value, "message"));

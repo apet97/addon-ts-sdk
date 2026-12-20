@@ -215,6 +215,24 @@ describe("Clockify error redaction", () => {
     expect(copy.cause?.message).not.toContain("private");
   });
 
+  it("names the Clockify route without values and marks a request the emulator has no answer for", () => {
+    const id = "0123456789abcdef01234567";
+    const upstream = Object.assign(new Error("private answer"), {
+      statusCode: 501,
+      body: { message: "private body" },
+      rawResponse: {
+        url: `https://api.clockify.me/api/v1/workspaces/${id}/users?status=private&page=1`,
+        headers: new Headers({ "x-clockify-emulator": "unknown" }),
+      },
+    });
+    const copy = redactClockifyError(upstream);
+    expect(copy.message).toBe(
+      "Clockify request failed (HTTP 501): /api/v1/workspaces/{}/users?status&page. The Clockify emulator has no recorded answer for this request: try other parameters or another operation.",
+    );
+    expect(JSON.stringify(copy) + copy.message).not.toContain("private");
+    expect(copy.message).not.toContain(id);
+  });
+
   it("preserves the local chain and removes provider text, contents, query and original stack", () => {
     const upstream = Object.assign(
       new Error("private answer", { cause: new Error("private transport detail") }),
