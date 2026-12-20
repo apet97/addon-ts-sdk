@@ -150,6 +150,13 @@ describe("local Clockify host", { timeout: 60_000 }, () => {
     expect((await host.state()).installation).toBe("not installed");
     await host.install();
     expect((await host.page("/components/notes")).html).toMatch(/MEMBER · GBP · Asia\/Tokyo/);
+    // The plan switch uses the SDK's plan matrix: the Feature flags follow the plan.
+    expect((await host.state()).features).toContain("DISABLE_MANUAL_MODE");
+    await host.switch({ plan: "BASIC" });
+    const basic = (await host.state()).features;
+    expect(basic).toContain("REQUIRED_FIELDS");
+    expect(basic).not.toContain("APPROVAL");
+    expect(basic).not.toContain("DISABLE_MANUAL_MODE");
     await expect(host.switch({ role: "guest" as never })).rejects.toThrow(/Choose a role/);
     await expect(host.switch({ timeZone: "Mars/Olympus" })).rejects.toThrow(/IANA/);
   });

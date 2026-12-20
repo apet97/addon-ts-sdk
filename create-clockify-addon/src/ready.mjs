@@ -149,7 +149,7 @@ function capabilities(directory) {
   }
 }
 
-function plan(directory, manifest, spec) {
+function plan(directory, manifest, spec, chosen) {
   const sdk = capabilities(directory);
   if (!sdk)
     return {
@@ -157,20 +157,26 @@ function plan(directory, manifest, spec) {
       status: "skip",
       message: "Run npm install to check plan requirements.",
     };
+  // A plan switch audits against another plan; the add-on's own minimum is the default.
+  const target = chosen ?? manifest.minimalSubscriptionPlan;
   const gaps = [];
   for (const operation of new Set(uses(spec))) {
     const capability = sdk.canPerform(operation, {
-      plan: manifest.minimalSubscriptionPlan,
+      plan: target,
       tokenType: "addonToken",
     });
     if (capability.reason === "plan_feature_unavailable")
-      gaps.push(`${operation} needs ${capability.requiredPlan}`);
+      gaps.push(
+        `${operation} needs ${capability.requiredPlan} (${capability.requiredFeatures.join(", ")})`,
+      );
   }
   return result(
     "plan",
     gaps,
-    `Every operation is available on the ${manifest.minimalSubscriptionPlan} plan.`,
-    "Raise minimalSubscriptionPlan in addon.spec.json or remove the operation:",
+    `Every operation is available on the ${target} plan.`,
+    chosen
+      ? `These operations are unavailable on the ${target} plan:`
+      : "Raise minimalSubscriptionPlan in addon.spec.json or remove the operation:",
   );
 }
 
@@ -448,7 +454,7 @@ export async function checkAddonReadiness(options = {}) {
   const target = JSON.parse(pkg).clockifyAddon;
   const compiled = JSON.parse(manifest);
   checks.push(
-    plan(directory, compiled, parsed),
+    plan(directory, compiled, parsed, options.plan),
     ...deployment(target, { wrangler, ignore }, schedules),
     compiled.key === placeholderKey
       ? {
