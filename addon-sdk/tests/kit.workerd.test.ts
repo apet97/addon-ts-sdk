@@ -2,6 +2,7 @@ import { emulateAddon } from "@apet97/clockify115-testkit/addon";
 import { convertV4MiniflareOptions, Miniflare } from "miniflare";
 import { afterAll, expect, it } from "vitest";
 import { action, defineAddon, json } from "../src/define";
+import { REQUEST_BUDGET_TABLE_SQL, sqlRequestBudget } from "../src/define/shared-budget";
 import { createD1Database, sql } from "../src/stores/d1";
 import {
   expectCleanupObserved,
@@ -19,6 +20,7 @@ const mf = new Miniflare(
       ISOLATION: "clockify-kit-isolation",
       CLEANUP: "clockify-kit-cleanup",
       STALE: "clockify-kit-stale",
+      BUDGET: "clockify-kit-budget",
     },
   }),
 );
@@ -119,3 +121,18 @@ it(
     );
   },
 );
+
+it("gives one request slot to one of two budgets sharing a D1 database", async () => {
+  const binding = await mf.getD1Database("BUDGET");
+  const [a, b] = [createD1Database(binding), createD1Database(binding)];
+  await a.run(sql(REQUEST_BUDGET_TABLE_SQL));
+  const now = () => 1_000;
+  const takes = await Promise.all(
+    Array.from({ length: 10 }, (_, index) =>
+      sqlRequestBudget(index % 2 ? a : b, now).take("w", 50),
+    ),
+  );
+  expect(takes.filter((wait) => wait === 0)).toHaveLength(1);
+  expect(takes.filter((wait) => wait === 50)).toHaveLength(9);
+  expect(await sqlRequestBudget(a, () => 1_050).take("w", 50)).toBe(0);
+});

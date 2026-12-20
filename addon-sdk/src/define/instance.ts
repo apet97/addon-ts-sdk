@@ -25,6 +25,7 @@ import { registerLifecycle, type Router } from "./lifecycle";
 import { migrateApplication, openStores, type AddonStores } from "./storage";
 import { registerWebhooks, type ReplayOutcome } from "./webhooks";
 import { createRequestBudget } from "./budget";
+import { sharedRequestBudget } from "./shared-budget";
 import { checkInstallMigrations, openKit, upgradeInstallation, type WebhookFailure } from "./kit";
 import { bare, createMetrics, type AddonEvent, type AddonMetrics } from "./observe";
 import { runSchedules, type JobPeriod, type ScheduleOutcome } from "./schedules";
@@ -200,7 +201,6 @@ export async function instantiate(definition: Definition, env: RuntimeEnv) {
       reportAddonError(report, error, { source: "router" });
     }
   };
-  const budget = createRequestBudget(options.requestBudget, { observe });
   const stores = await openStores(definition, options, report);
   const kit = await openKit(
     stores.db,
@@ -208,6 +208,11 @@ export async function instantiate(definition: Definition, env: RuntimeEnv) {
     async (w, a, generation) => (await stores.installations.getStatus(w, a, generation)) !== null,
     (error) => reportAddonError(report, error, { source: "storage" }),
   );
+  // After openKit, whose migrations create the shared budget table.
+  const budget = createRequestBudget(options.requestBudget, {
+    observe,
+    shared: sharedRequestBudget(stores.db, options.requestBudget?.shared),
+  });
   const jobs = await startRunners(
     stores.db,
     plan.machines,

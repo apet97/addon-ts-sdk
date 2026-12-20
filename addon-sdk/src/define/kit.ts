@@ -11,6 +11,7 @@ import {
 } from "../stores/sql";
 import { AddonDefinitionError, type JsonValue } from "./common";
 import { InstallationRemoved } from "./context";
+import { REQUEST_BUDGET_TABLE_SQL } from "./shared-budget";
 
 /** One stored value with the revision that a conditional write compares. */
 export interface DataItem<T = JsonValue> {
@@ -176,6 +177,12 @@ export const CLOCKIFY_KIT_MIGRATIONS: readonly SqlMigration[] = [
         FROM clockify_addon_job_progress_v1`,
       "DROP TABLE clockify_addon_job_progress_v1",
     ],
+  },
+  {
+    version: 3,
+    description:
+      "Share each workspace's Clockify request budget across processes. Uninstall clears its row with the other workspace_id tables.",
+    statements: [REQUEST_BUDGET_TABLE_SQL],
   },
 ];
 

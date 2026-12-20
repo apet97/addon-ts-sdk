@@ -1,5 +1,7 @@
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { emulateAddon } from "@apet97/clockify115-testkit/addon";
+import { rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import pg from "pg";
 import {
   defineAddon,
@@ -11,6 +13,11 @@ import {
   type RuntimeEnv,
 } from "../src/define";
 import { createRequestBudget } from "../src/define/budget";
+import {
+  REQUEST_BUDGET_TABLE_SQL,
+  sharedRequestBudget,
+  sqlRequestBudget,
+} from "../src/define/shared-budget";
 import { createMetrics } from "../src/define/observe";
 import { createPostgresDatabase } from "../src/stores/postgres";
 import { createSqliteDatabase } from "../src/stores/sqlite";
@@ -38,19 +45,27 @@ function sqlite() {
 }
 
 async function postgres() {
+  return (await postgresPools(1))?.[0];
+}
+
+/** Databases on separate pools over one fresh schema, like processes sharing one database. */
+async function postgresPools(count: number) {
   const url = process.env.CLOCKIFY_TEST_POSTGRES_URL;
   if (!url) return undefined;
   const schema = "kit_" + crypto.randomUUID().replaceAll("-", "").slice(0, 12);
   const admin = new pg.Client({ connectionString: url });
   await admin.connect();
   await admin.query(`CREATE SCHEMA ${schema}`);
-  const pool = new pg.Pool({ connectionString: url, options: `-c search_path=${schema}` });
+  const pools = Array.from(
+    { length: count },
+    () => new pg.Pool({ connectionString: url, options: `-c search_path=${schema}` }),
+  );
   onTestFinished(async () => {
-    await pool.end();
+    await Promise.all(pools.map((pool) => pool.end()));
     await admin.query(`DROP SCHEMA ${schema} CASCADE`);
     await admin.end();
   });
-  return createPostgresDatabase(pool);
+  return pools.map((pool) => createPostgresDatabase(pool));
 }
 
 const failing = { count: 0 };
@@ -254,7 +269,13 @@ describe("production kit", { timeout: 30_000 }, () => {
         await a.emulator.sendWebhook("NEW_TIME_ENTRY", entry(a.ids.workspaceId, "e1")),
       ).toMatchObject({ status: 204 });
       expect(Object.keys(await a.app.residualData(a.ids))).toEqual(
-        expect.arrayContaining(["clockify_installations", "clockify_addon_data", "app_notes"]),
+        expect.arrayContaining([
+          "clockify_installations",
+          "clockify_addon_data",
+          "app_notes",
+          // PostgreSQL shares the request budget by default, so the kit's calls reserved slots.
+          ...(name === "postgres" ? ["clockify_addon_request_budget"] : []),
+        ]),
       );
 
       expect((await a.emulator.sendLifecycle("DELETED")).status).toBe(204);
@@ -705,6 +726,62 @@ describe("request budget", () => {
     const once = answers([429], false);
     expect((await once.transport("https://api.clockify.me/api/v1/x")).status).toBe(429);
     expect(once.sent).toEqual(["GET"]);
+  });
+
+  for (const [name, open] of [
+    [
+      "sqlite",
+      async () => {
+        const file = `${tmpdir()}/budget-${crypto.randomUUID()}.db`;
+        const dbs = [createSqliteDatabase(file), createSqliteDatabase(file)];
+        onTestFinished(() => {
+          for (const db of dbs) db.close();
+          rmSync(file, { force: true });
+        });
+        return dbs;
+      },
+    ],
+    ["postgres", () => postgresPools(2)],
+  ] as const) {
+    it(`keeps two budgets on one shared store under the limit together (${name})`, async (test) => {
+      const dbs = await open();
+      if (!dbs) return test.skip();
+      await dbs[0]!.run(sql(REQUEST_BUDGET_TABLE_SQL));
+      const perSecond = 20;
+      const url = "https://api.clockify.me/api/v1/x";
+      const sent: number[] = [];
+      const send = async () => {
+        sent.push(performance.now());
+        return new Response(null);
+      };
+      const burst = (budgets: ReturnType<typeof createRequestBudget>[]) =>
+        Promise.all(
+          budgets.flatMap((budget) =>
+            Array.from({ length: perSecond }, () => budget.wrap("w", send)(url)),
+          ),
+        );
+      // Two per-process budgets together send twice the limit in one window.
+      await burst([createRequestBudget({ perSecond }), createRequestBudget({ perSecond })]);
+      expect(maxInWindow(sent)).toBe(2 * perSecond);
+      sent.length = 0;
+      const shared = dbs.map((db) =>
+        createRequestBudget({ perSecond }, { shared: sqlRequestBudget(db) }),
+      );
+      await burst(shared);
+      expect(sent).toHaveLength(2 * perSecond);
+      expect(maxInWindow(sent)).toBeLessThanOrEqual(perSecond);
+    });
+  }
+
+  it("shares the budget by default on D1 and PostgreSQL only, and needs a database to share", () => {
+    const db = (dialect: SqlDatabase["dialect"]) => ({ dialect }) as SqlDatabase;
+    expect(sharedRequestBudget(db("postgres"), undefined)).toBeDefined();
+    expect(sharedRequestBudget(db("d1"), undefined)).toBeDefined();
+    expect(sharedRequestBudget(db("sqlite"), undefined)).toBeUndefined();
+    expect(sharedRequestBudget(db("sqlite"), true)).toBeDefined();
+    expect(sharedRequestBudget(db("postgres"), false)).toBeUndefined();
+    expect(sharedRequestBudget(undefined, undefined)).toBeUndefined();
+    expect(() => sharedRequestBudget(undefined, true)).toThrow(/needs a database store/);
   });
 
   it("writes one JSON line per event to stdout by default", () => {
