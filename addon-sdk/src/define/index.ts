@@ -14,7 +14,6 @@ import type { Allowed, UnverifiedOperation } from "./policy";
 export { AddonDefinitionError, type JsonValue } from "./common";
 export { json, httpResponse, HttpError, type JsonResult, type HttpResult } from "./responses";
 export {
-  dayWindow,
   isDay,
   readBody,
   readQuery,
@@ -27,6 +26,7 @@ export {
 export {
   COMPLETE_LIST,
   csv,
+  dayWindow,
   entryHours,
   entryMilliseconds,
   listAll,

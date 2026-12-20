@@ -1,4 +1,3 @@
-import { startOfDayIn } from "@apet97/clockify115-sdk/dates";
 import { FormError } from "../ui/forms";
 import { AddonDefinitionError } from "./common";
 import { HttpError } from "./responses";
@@ -153,16 +152,19 @@ function nextDay(day: string) {
 }
 
 /**
- * The instants that bound the calendar days `from` through `to` (both inclusive, YYYY-MM-DD) in a time
- * zone: from local midnight at the start of `from` to local midnight after `to`. A day is 23 or 25 hours
- * long across a daylight-saving change. Throws HttpError 400 for a day that is not in the calendar, `to`
- * before `from`, or an unknown time zone, so a handler can pass request values straight in.
+ * `dayWindow` with the peer's `startOfDayIn` passed in, so a page route can load the peer lazily and a
+ * Worker bundle without it still starts.
  */
-export function dayWindow(from: string, to: string = from, timeZone = "UTC"): TimeWindow {
+export function windowOfDays(
+  startOfDay: (day: string, timeZone: string) => string,
+  from: string,
+  to: string = from,
+  timeZone = "UTC",
+): TimeWindow {
   if (!isDay(from) || !isDay(to)) throw new HttpError(400, "Send dates as YYYY-MM-DD.");
   if (to < from) throw new HttpError(400, "The end date is before the start date.");
   try {
-    return { start: startOfDayIn(from, timeZone), end: startOfDayIn(nextDay(to), timeZone) };
+    return { start: startOfDay(from, timeZone), end: startOfDay(nextDay(to), timeZone) };
   } catch {
     throw new HttpError(400, `Unknown time zone ${timeZone}.`);
   }

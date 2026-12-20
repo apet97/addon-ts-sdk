@@ -6,7 +6,7 @@ import {
 } from "../clockify/clockify-request-wire";
 import type { AddonRequest } from "../shared/request";
 import { checked, rejected } from "../ui/forms";
-import { dayWindow, queryObject, readBody, readQuery } from "./inputs";
+import { queryObject, readBody, readQuery, windowOfDays } from "./inputs";
 import type { QueryValue } from "./handlers";
 import { assetTypes } from "./compile";
 import type { Services } from "./context";
@@ -86,6 +86,8 @@ export function registerPages(router: Router, services: Services) {
       }
       const zone = result.claims.timezone;
       const timeZone = typeof zone === "string" && zone.trim() ? zone.trim() : "UTC";
+      // The peer stays behind a lazy import, so a Worker bundle without it still starts.
+      const dates = await import("@apet97/clockify115-sdk/dates").catch(() => undefined);
       return response(
         checked(() =>
           spec.handler({
@@ -95,7 +97,10 @@ export function registerPages(router: Router, services: Services) {
             query,
             params: request.params ?? {},
             timeZone,
-            days: (from: string, to?: string, other = timeZone) => dayWindow(from, to, other),
+            days(from: string, to?: string, other = timeZone) {
+              if (!dates) throw new Error("ctx.days needs @apet97/clockify115-sdk installed.");
+              return windowOfDays(dates.startOfDayIn, from, to, other);
+            },
           }),
         ),
         subroute ? "json" : "default",

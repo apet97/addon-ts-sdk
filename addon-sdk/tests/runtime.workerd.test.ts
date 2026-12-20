@@ -49,7 +49,7 @@ describe("Worker runtime", { timeout: 20000 }, () => {
       stdin: {
         contents: `import { Addon } from "./src/shared/addon";
           import { handleFetchRequest } from "./src/adapters/fetch";
-          import { dayWindow } from "./src/define/inputs";
+          import { dayWindow } from "./src/define/reports";
           class Router extends Addon {}
           const router = new Router({});
           router.registerHandler("/api/sweeps/:jobId", "GET", (request) => ({

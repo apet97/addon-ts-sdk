@@ -1,7 +1,7 @@
-import { entriesStartingIn } from "@apet97/clockify115-sdk/dates";
+import { entriesStartingIn, startOfDayIn } from "@apet97/clockify115-sdk/dates";
 import { iterAll, type IterOptions } from "@apet97/clockify115-sdk/iter";
 import { httpResponse, type HttpResult } from "./responses";
-import type { TimeWindow } from "./inputs";
+import { windowOfDays, type TimeWindow } from "./inputs";
 
 type Page<Item> = PromiseLike<
   | (readonly Item[] & { readonly page?: unknown })
@@ -17,6 +17,16 @@ type ItemOf<L> = L extends (request: never) => PromiseLike<infer R>
       : never
   : never;
 type RequestOf<L> = L extends (request: infer R) => unknown ? R : never;
+
+/**
+ * The instants that bound the calendar days `from` through `to` (both inclusive, YYYY-MM-DD) in a time
+ * zone: from local midnight at the start of `from` to local midnight after `to`. A day is 23 or 25 hours
+ * long across a daylight-saving change. Throws HttpError 400 for a day that is not in the calendar, `to`
+ * before `from`, or an unknown time zone, so a handler can pass request values straight in.
+ */
+export function dayWindow(from: string, to: string = from, timeZone = "UTC"): TimeWindow {
+  return windowOfDays(startOfDayIn, from, to, timeZone);
+}
 
 const PAGE_SIZE = 200;
 const MAX_PAGES = 1000;
