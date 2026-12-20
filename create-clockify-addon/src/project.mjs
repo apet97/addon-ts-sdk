@@ -166,7 +166,7 @@ export function project(plan, options, previous) {
       .replace(/^-|-$/g, "") ||
       "clockify-addon");
   const start = worker ? "worker" : "serve";
-  const routeTested = !worker && !postgres && routeSamples(slots).length > 0;
+  const routeTested = routeSamples(slots).length > 0;
   const modules = [
     sdk + "/define",
     sdk + "/runtime/" + spec.runtime,
