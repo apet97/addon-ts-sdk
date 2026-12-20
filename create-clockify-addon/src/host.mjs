@@ -473,11 +473,18 @@ function invoicesAndApprovals() {
 
 function timeOff() {
   const request = async (api) => {
-    const policy = await api.call("POST", "/time-off/policies", {
-      name: api.name(),
-      approve: { requiresApproval: true },
-      everyoneIncludingNew: true,
-    });
+    // Only an administrator creates a policy; anyone else requests under one that covers everyone.
+    const policy = await api
+      .call("POST", "/time-off/policies", {
+        name: api.name(),
+        approve: { requiresApproval: true },
+        everyoneIncludingNew: true,
+      })
+      .catch((error) => {
+        const shared = api.policy();
+        if (error instanceof TriggerRefused && shared) return shared;
+        throw error;
+      });
     // A request for today, so that an approved one starts without moving the clock.
     const day = new Date(api.now()).toISOString().slice(0, 10);
     const created = await api.call(
@@ -605,6 +612,10 @@ function twinUser(emulator, currency) {
       (user) => user.id !== emulator.userId && user.status === "ACTIVE",
     )?.id,
     currency,
+    policy: () =>
+      emulator.state.policies.find(
+        (row) => row.everyoneIncludingNew && !row.archived,
+      ),
     // Assignments are planned ahead of the twin's clock.
     future: { start: "2099-06-15T00:00:00Z", end: "2099-06-17T00:00:00Z" },
     /** Make a change as the user does in Clockify's app, which the REST API does not offer. */
@@ -629,7 +640,8 @@ function twinUser(emulator, currency) {
         userId: emulator.userId,
         categoryId: category.id,
         date: second(emulator.now()),
-        notes: "Created by the local host",
+        // Clockify's expense edit changes the notes it names in changeFields.
+        notes: `${method === "PUT" ? "Updated" : "Created"} by the local host`,
       };
       for (const [key, value] of Object.entries(fields))
         body.append(key, String(value));
