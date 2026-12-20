@@ -16,6 +16,8 @@ On Node, `npm start` runs `node --env-file-if-exists=.env --import tsx src/index
 
 A Worker project uses `wrangler deploy`. Replace the placeholder D1 database ID in `wrangler.toml`, keep the cron trigger for scheduled jobs and put `ADDON_KEY` in a Worker secret, not in `wrangler.toml`.
 
+Clockify allows an add-on 50 requests per second in one workspace, counting every isolate and process together. On D1 and PostgreSQL the request budget (`requestBudget`, 40 per second by default) is shared through the database, so any number of Worker isolates or Node processes stay under it. On SQLite it is per process: run one process per database file, or set `requestBudget: { shared: true }` when several share it.
+
 Failure reports:
 
 - `logAddonError`: Write an add-on failure to stderr as one redacted line. The runtime uses it when the application passes no onError.

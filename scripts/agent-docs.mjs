@@ -670,6 +670,7 @@ assert.equal(entry.description, "General work");`,
         "| `ADDON_KEY` | Node, Worker | 32 random bytes in base64. It encrypts the stored tokens of SQL stores. Keep it stable, in a secret store. |",
       ].join("\n"),
       "A Worker project uses `wrangler deploy`. Replace the placeholder D1 database ID in `wrangler.toml`, keep the cron trigger for scheduled jobs and put `ADDON_KEY` in a Worker secret, not in `wrangler.toml`.",
+      "Clockify allows an add-on 50 requests per second in one workspace, counting every isolate and process together. On D1 and PostgreSQL the request budget (`requestBudget`, 40 per second by default) is shared through the database, so any number of Worker isolates or Node processes stay under it. On SQLite it is per process: run one process per database file, or set `requestBudget: { shared: true }` when several share it.",
       `Failure reports:\n${members(
         [
           [observability, "logAddonError"],

@@ -5,7 +5,7 @@ The next release of `@apet97/clockify-addon-sdk` is 2.0.0. This page collects it
 | Change | What to do |
 |---|---|
 | Uninstall deletes every row of the installation's workspace from each SQL table with a `workspace_id` column, before `onDeleted` runs. | Move reads of your own tables out of `onDeleted`; they find the tables empty. |
-| Every Clockify request of a `/define` instance waits for a per-workspace budget of 40 requests per second (`requestBudget.perSecond`, 1 to 50). | Set `requestBudget.perSecond` if a burst must go faster, within Clockify's 50. |
+| Every Clockify request of a `/define` instance waits for a per-workspace budget of 40 requests per second (`requestBudget.perSecond`, 1 to 50), shared through the database on D1 and PostgreSQL. | Set `requestBudget.perSecond` if a burst must go faster, within Clockify's 50. Set `requestBudget.shared: false` only if one process serves the database. |
 | `AddonErrorSource` gains `"job"`, `"storage"` and `"health"`. | Handle the new values in a `switch` over `context.source`, or keep a default that does not throw. |
 | `ClockifyAddonClient` never resends a mutation: only `GET`, `HEAD` and `OPTIONS` repeat. A mutation answered 429 throws `ClockifyAddonHttpError` with status 429 after one send. | Read the record back before you send the mutation again. |
 | `/define` no longer exports `JOB_RATE_LIMIT_WAITS`. | `import { policy } from "@apet97/clockify115-sdk/behavior"` and read `policy.addon.waits`, or pass `maxRetries` per call. |
