@@ -52,6 +52,8 @@ Let the SDK check the request instead of parsing it in the handler:
 import type { ComponentHandler } from "../generated/handlers.js";
 import { defineComponent } from "@apet97/clockify-addon-sdk/ui/component";
 import { page } from "../generated/pages.js";
+// ctx.clockify is bound to this workspace, so leave out workspaceId. Parameters, `?` when optional:
+//   ctx.clockify.workspaces.get()
 const handler: ComponentHandler<"components.panel"> = defineComponent(
   page("components.panel"),
 );

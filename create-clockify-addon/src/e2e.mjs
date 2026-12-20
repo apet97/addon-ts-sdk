@@ -184,8 +184,15 @@ export function e2e({ runtime, store }) {
         if (type==="STATUS_CHANGED") assert.ok((await clock.sendLifecycle(type,{status:"ACTIVE"})).ok,type);
         if (type==="SETTINGS_UPDATED") assert.ok((await clock.sendLifecycle(type,{settings:[]})).ok,type);
       }
+      // Each example names a record the emulator holds, so a handler that reads the entity again finds it.
+      const tables=[[/TIMER|TIME_ENTRY/,"entries"],[/PROJECT/,"projects"],[/CLIENT/,"clients"],[/TAG/,"tags"]] as const;
+      const seeded=(event:string)=>{
+        const table=tables.find(([pattern])=>pattern.test(event))?.[1];
+        const record=table?clock.state[table][0]:undefined;
+        return record?{id:record.id,...(typeof record.userId==="string"&&{userId:record.userId})}:{};
+      };
       for (const {event,path,payload,once} of webhookExamples) {
-        const send=()=>clock.sendWebhook(event,{...payload,workspaceId:clock.workspaceId},{path});
+        const send=()=>clock.sendWebhook(event,{...payload,...seeded(event),workspaceId:clock.workspaceId},{path});
         const delivery = await send();
         assert.ok(delivery.ok,event+" returned "+delivery.status);
         if (once) assert.equal((await send()).status,204,event);

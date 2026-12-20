@@ -366,6 +366,61 @@ function readIcon(directory, file, source = directory) {
   };
 }
 
+const identifier = /^[A-Za-z_$][\w$]*$/;
+const MAX_LISTED = 8;
+
+/** The parameter names of one part of an operation's input, required ones first, optional ones marked with `?`. */
+function parameters(schema, skip = []) {
+  const required = new Set(schema?.required ?? []);
+  const names = Object.keys(schema?.properties ?? {})
+    .filter((name) => !skip.includes(name))
+    .sort((a, b) => Number(required.has(b)) - Number(required.has(a)));
+  const shown = names
+    .slice(0, MAX_LISTED)
+    .map(
+      (name) =>
+        (identifier.test(name) ? name : JSON.stringify(name)) +
+        (required.has(name) ? "" : "?"),
+    );
+  return names.length > MAX_LISTED ? [...shown, "…"] : shown;
+}
+
+/**
+ * How a handler calls each operation in its `uses` list on `ctx.clockify`: the parameter names, flat in one object,
+ * without `workspaceId`. The handler stubs show it, so a handler needs no search through the SDK's type files.
+ */
+function callSheet(names, directory) {
+  let find;
+  try {
+    ({ findOperation: find } = peer(client + "/operations", directory));
+  } catch {
+    return {};
+  }
+  const calls = {};
+  for (const name of new Set(names)) {
+    const operation = find(name);
+    if (!operation) continue;
+    const { path, query, body } = operation.input?.properties ?? {};
+    const fields = [
+      ...parameters(path, ["workspaceId"]),
+      ...parameters(query),
+    ];
+    if (body)
+      fields.push(
+        body.type === "array"
+          ? "body: [ … ]"
+          : body.properties
+            ? `body: { ${parameters(body).join(", ")} }`
+            : "body",
+      );
+    const call = `${name}(${fields.length ? `{ ${fields.join(", ")} }` : ""})`;
+    calls[name] = operation.replacedBy
+      ? `${call}; to keep the fields you do not change, pass body: ${operation.replacedBy}.body(current, { ...changes }) from "${client}/updates"`
+      : call;
+  }
+  return calls;
+}
+
 /** source is the folder of the spec file. A first generation copies the icon from there. */
 export function compileSpec(
   input,
@@ -504,6 +559,10 @@ export function compileSpec(
   metadata.schemaVersion = manifest.schemaVersion;
   metadata.minimalSubscriptionPlan = manifest.minimalSubscriptionPlan;
   return {
+    calls: callSheet(
+      slots.flatMap((slot) => slot.uses ?? []),
+      directory,
+    ),
     spec,
     manifest,
     metadata,

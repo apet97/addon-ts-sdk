@@ -431,11 +431,10 @@ function fieldTable(node, path) {
       value.default !== undefined ? `Default: ${code(value.default)}.` : "",
       limits(value),
     ].filter(Boolean);
-    return `| ${code(field)} | ${typeOf(value)} | ${notes.join(" ")} |`;
+    // A list, not a table: padded table columns made this file too wide to read in one pass.
+    return `- ${code(field)} (${typeOf(value)}): ${notes.join(" ")}`;
   });
-  return ["| Field | Type | Meaning |", "| --- | --- | --- |", ...rows].join(
-    "\n",
-  );
+  return rows.join("\n");
 }
 
 function specReference() {
@@ -518,6 +517,7 @@ function references(types, scripts, projects) {
       json("webhook"),
       `Treat each delivery as a notification that an entity changed. It can arrive late, twice or out of order. Pick the mode. With \`reconcile\`, the default, a delivery for an entity that the handler is still working on makes the SDK run the handler again with the first payload, at most ${passes.value} runs in all. So when the result depends on the order of the changes, read the entity again with an operation in \`uses\`, such as \`timeEntries.get\`, and keep what the read returns, not the payload. With \`once\`, identical payloads are one business event and the handler runs once for them.`,
       `The handler type is \`WebhookHandler<"webhooks.<id>">\`. Each operation in \`uses\` is on \`ctx.clockify\`, bound to the workspace.\n\n${members(context("WebhookContext"))}`,
+      "Call an operation with its parameters by name and without `workspaceId`, such as `ctx.clockify.timeEntries.get({ timeEntryId: ctx.payload.id })`. The new handler stub lists the parameters of each operation in `uses`. A PUT replaces the whole entity, so build the body from what you read: `timeEntries.update({ timeEntryId, body: timeEntryUpdate.body(entry, { description }) })`, with `timeEntryUpdate` from `@apet97/clockify115-sdk/updates`, keeps every field you do not change. Do not cast a request with `as never`: a cast hides a wrong parameter name until the call fails.",
       exampleFile("src/handlers/webhooks.changes.ts"),
       "Run `npm run regenerate`, write the handler, then `npm run verify`. The signed test sends each event example and expects success. `npm run studio` sends an example again with the same idempotency key, to show how the add-on handles a repeated delivery.",
     ]),
@@ -599,6 +599,21 @@ function references(types, scripts, projects) {
     ]),
     "offline-test.md": recipe("Write an offline test", [
       "The generator writes `tests/addon.e2e.test.ts`. It starts the add-on, connects it to the Clockify emulator from `@apet97/clockify115-testkit/addon` and sends signed lifecycle, page, action and webhook requests. It needs no Clockify account. Put more tests beside it. `npm test` runs `tests/*.test.ts`.",
+      "The generated test checks that each request succeeds, not what the add-on does. To check a behaviour, act as a person in the emulator inside that test, after `INSTALLED`, then read the result. `clock.advance(0)` delivers the webhooks that the change triggered. A failing handler prints a `[clockify-addon]` line with the cause.",
+      block(
+        "ts",
+        `const entries = \`\${clock.backendUrl}/workspaces/\${clock.workspaceId}/time-entries\`;
+const created = await clock.fetch(entries, {
+  method: "POST",
+  headers: { "content-type": "application/json" },
+  body: JSON.stringify({ start: "2026-11-02T09:00:00Z", end: "2026-11-02T10:00:00Z", description: "todo" }),
+});
+const { id } = (await created.json()) as { id: string };
+await clock.advance(0);
+const entry = (await (await clock.fetch(\`\${entries}/\${id}\`)).json()) as { description: string };
+assert.equal(entry.description, "General work");`,
+      ),
+      "For a view or an action, call it as the page's script does: `clock.sendFromComponent(\"/api/report?from=2026-11-01\")` for a GET, or with `{ method: \"POST\", body }`, and read the JSON reply.",
       `\`emulateAddon({ manifest, role, handler, now })\` returns the emulator.\n\n${members(emulator, "It has")}`,
       'The emulator has its own clock. It starts at `now`, an ISO date or a timestamp with an offset. Without `now`, it starts at a fixed instant, not at the current time. Only `advance(ms)` moves it. Seeded time entries, approval requests and time-off requests are relative to the UTC day of `now`. For example, the seeded time entries are on the day before. The add-on uses the real clock. When a test checks dates, days or weeks, give `now` to `emulateAddon` and set the add-on clock to the same instant. In a `node:test` test of a Node project, use `t.mock.timers.enable({ apis: ["Date"], now: Date.parse(now) })`. Calculate the expected dates from `now`. Do not compare seeded data with a fixed date.',
       `\`inject({ kind, remaining })\` queues a fault for a bounded number of matching requests. The kinds: ${list(faults)}. By default, a fault takes the next matching request from any caller. Set \`caller: "addon"\` to hit only the add-on's own requests, which send \`X-Addon-Token\`. Set \`caller: "user"\` to hit only a person's requests. Then the simulated users of a test never get a fault meant for the add-on. \`checkInvariants\` aims its faults at the add-on unless a fault sets \`caller\`.`,
@@ -701,8 +716,8 @@ For a plain-language request that a person must approve, follow \`request-workfl
 1. Describe the add-on: who uses it, where Clockify shows it, which events change its data, what it stores and what runs in the background. Pick \`runtime\` and \`store\` from \`deploy.md\`.
 2. Write \`addon.spec.json\`. \`spec.md\` lists each field. In the \`uses\` list of a handler, put each Clockify operation that it calls, by its name in \`@apet97/clockify115-sdk\`.
 3. Generate. For a new project, run \`npx -p create-clockify-addon -p @apet97/clockify-addon-sdk -p @apet97/clockify115-sdk create-clockify-addon ./my-addon --spec ./addon.spec.json\`, then \`npm install\` in \`my-addon\`. In a project, run \`npm run regenerate\`, then \`npm run doctor\`, and \`npm install\` if \`package.json\` changed.
-4. Write each new handler file. Recipes: \`webhook-handler.md\`, \`scheduled-job.md\`, \`setting.md\`, \`link-page.md\`, \`ui-block.md\`, \`background-job.md\`. For totals by day, week or month in the user's time zone, \`local-time.md\`.
-5. Test offline with \`npm run verify\`, \`npm run dev\` and \`npm run studio\`. Recipe: \`offline-test.md\`.
+4. Write each new handler file. Its stub lists how to call each operation in \`uses\` on \`ctx.clockify\`. Recipes: \`webhook-handler.md\`, \`scheduled-job.md\`, \`setting.md\`, \`link-page.md\`, \`ui-block.md\`, \`background-job.md\`. For totals by day, week or month in the user's time zone, \`local-time.md\`.
+5. Test offline: \`npm test\` runs the signed test against the emulator in seconds. Add a check of what the add-on does to it, then run \`npm run verify\`. \`npm run dev\` and \`npm run studio\` help too. Recipe: \`offline-test.md\`.
 6. Check readiness with \`npm run ready\`. Recipe: \`readiness.md\`.
 7. Deploy to Node or Workers. Recipe: \`deploy.md\`.
 

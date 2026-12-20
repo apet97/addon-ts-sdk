@@ -126,7 +126,16 @@ function handlers(slots, managed, starts) {
   ${groups.map(([type, items]) => `export type ${type}Handler<K extends ${items.map((s) => quote(s.id)).join("|")}> = (ctx:Context[K]) => ${resultType(type) ? `${resultType(type)} | Promise<${resultType(type)}>` : "unknown"};`).join("\n")}`;
 }
 
-function stub({ id, type, descriptor }) {
+/** A comment that shows how the handler calls each operation in its `uses` list. */
+function callComment(uses = [], calls = {}) {
+  const lines = uses.filter((name) => calls[name]).map((name) => calls[name]);
+  if (!lines.length) return "";
+  return `// ctx.clockify is bound to this workspace, so leave out workspaceId. Parameters, \`?\` when optional:
+${lines.map((line) => `//   ctx.clockify.${line}`).join("\n")}
+`;
+}
+
+function stub({ id, type, descriptor, uses }, calls) {
   const signature = type + "Handler";
   let extra = "";
   let body = "() => undefined";
@@ -143,7 +152,7 @@ function stub({ id, type, descriptor }) {
   } else if (jsonReplies.includes(type)) body = "() => ({ok:true})";
   return `import type {${signature}} from "../generated/handlers.js";
     ${extra}
-    const handler: ${signature}<${quote(id)}> = ${body};
+    ${callComment(uses, calls)}const handler: ${signature}<${quote(id)}> = ${body};
     export default handler;`;
 }
 
@@ -299,7 +308,10 @@ export function sources(plan) {
       ]),
     ),
     ...Object.fromEntries(
-      handled.map((slot) => ["src/handlers/" + slot.id + ".ts", stub(slot)]),
+      handled.map((slot) => [
+        "src/handlers/" + slot.id + ".ts",
+        stub(slot, plan.calls),
+      ]),
     ),
   };
 }

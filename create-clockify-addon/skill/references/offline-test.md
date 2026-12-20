@@ -2,6 +2,29 @@
 
 The generator writes `tests/addon.e2e.test.ts`. It starts the add-on, connects it to the Clockify emulator from `@apet97/clockify115-testkit/addon` and sends signed lifecycle, page, action and webhook requests. It needs no Clockify account. Put more tests beside it. `npm test` runs `tests/*.test.ts`.
 
+The generated test checks that each request succeeds, not what the add-on does. To check a behaviour, act as a person in the emulator inside that test, after `INSTALLED`, then read the result. `clock.advance(0)` delivers the webhooks that the change triggered. A failing handler prints a `[clockify-addon]` line with the cause.
+
+```ts
+const entries = `${clock.backendUrl}/workspaces/${clock.workspaceId}/time-entries`;
+const created = await clock.fetch(entries, {
+  method: "POST",
+  headers: { "content-type": "application/json" },
+  body: JSON.stringify({
+    start: "2026-11-02T09:00:00Z",
+    end: "2026-11-02T10:00:00Z",
+    description: "todo",
+  }),
+});
+const { id } = (await created.json()) as { id: string };
+await clock.advance(0);
+const entry = (await (await clock.fetch(`${entries}/${id}`)).json()) as {
+  description: string;
+};
+assert.equal(entry.description, "General work");
+```
+
+For a view or an action, call it as the page's script does: `clock.sendFromComponent("/api/report?from=2026-11-01")` for a GET, or with `{ method: "POST", body }`, and read the JSON reply.
+
 `emulateAddon({ manifest, role, handler, now })` returns the emulator.
 
 It has `addonId`, `publicKeyPem`, `authToken`, `url`, `backendUrl`, `reportsUrl`, `ptoUrl`, `sendLifecycle`, `sendComponent`, `sendWebhook`, `settings`, `workspaceId`, `close`, `fetch`, `state`, `scope`, `workspace`, `userId`, `events`, `role`, `server`, `requests`, `fixtures`, `rateLimit`.

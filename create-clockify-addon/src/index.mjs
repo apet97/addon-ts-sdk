@@ -481,7 +481,7 @@ export async function scaffoldClockifyAddon(options) {
     type: "module",
     scripts: {
       typecheck: "tsc --noEmit",
-      start: worker ? "wrangler dev" : "tsx src/index.ts",
+      start: worker ? "wrangler dev" : "node --import tsx src/index.ts",
     },
     dependencies: { "@apet97/clockify-addon-sdk": sdkSpec },
     devDependencies: {

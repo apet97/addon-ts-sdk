@@ -43,6 +43,8 @@ The handler type is `JobHandler<"jobs.<id>">`. Return a JSON value; the SDK stor
 ```ts
 import type { JobHandler } from "../generated/handlers.js";
 
+// ctx.clockify is bound to this workspace, so leave out workspaceId. Parameters, `?` when optional:
+//   ctx.clockify.users.list({ "include-roles", email?, "project-id"?, status?, "account-statuses"?, name?, "sort-column"?, "sort-order"?, … })
 const handler: JobHandler<"jobs.digest"> = () => undefined;
 export default handler;
 ```

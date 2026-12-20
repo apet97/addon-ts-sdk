@@ -64,7 +64,7 @@ function packageJson({ name, worker, postgres, once, store }, options) {
   const fields = {
     ...(!worker && { engines: { node: ">=24.15.0" } }),
     scripts: {
-      dev: "tsx --watch --test tests/addon.e2e.test.ts",
+      dev: "node --import tsx --watch --test tests/addon.e2e.test.ts",
       start: worker
         ? "wrangler dev"
         : "node --env-file-if-exists=.env --import tsx src/index.ts",
@@ -76,10 +76,10 @@ function packageJson({ name, worker, postgres, once, store }, options) {
       regenerate: "create-clockify-addon --regenerate",
       lint: "eslint src tests --max-warnings=0",
       "format:check": "prettier --check .",
-      test: "tsx --test tests/*.test.ts",
+      test: "node --import tsx --test tests/*.test.ts",
       "verify:fast": "npm run typecheck && npm run spec:check",
       verify:
-        "npm run verify:fast && npm run lint && npm run format:check && npm test",
+        "npm run verify:fast && npm test && npm run lint && npm run format:check",
     },
     dependencies: {
       [sdk]: options.sdkSpec ?? pkg.peerDependencies[sdk],
