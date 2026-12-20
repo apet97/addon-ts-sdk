@@ -72,6 +72,38 @@ one shared budget, 40 per second by default (`requestBudget: { perSecond }`, 1 t
 that workspace for the wait it asks for. A job's reads wait out a 429 and try again. The budget is per process: give each of several
 processes serving the same workspaces a share.
 
+A write is never sent again after Clockify answered it, a 429 included (AM-4): the behaviour model
+has no evidence that Clockify drops a rate-limited write. Send writes with `writeOnce` from
+`@apet97/clockify-addon-sdk/define` instead of a retry loop. It sends again only a request that
+provably never left the add-on (at most `attempts` times, default 3). After a 429, a 5xx, another
+error reply or a lost answer, it runs your `readBack` after the model's settle wait (5 s, then 30 s
+more if the first look finds nothing) and returns `applied` or `unresolved`; leave an unresolved
+write to the next reconcile run or report it. In a page or view, pass
+`lag: createClockifyLag({ scale: 0 })` (`@apet97/clockify115-sdk/lag`) to look once at once.
+
+```ts
+import { writeOnce } from "@apet97/clockify-addon-sdk/define";
+
+const result = await writeOnce(
+  () =>
+    ctx.clockify.timeEntries.update({
+      timeEntryId: entry.id,
+      ...body,
+      billable: true,
+    }),
+  {
+    readBack: async () => {
+      const now = await ctx.clockify.timeEntries.get({ timeEntryId: entry.id });
+      return now.billable ? now : undefined;
+    },
+  },
+);
+if (result.status !== "applied") unresolved.push(entry.id); // reconcile later; never resend here
+```
+
+Its reads and resends go through `ctx.clockify`, so they wait for the workspace budget and its
+429 pause. A lost job lease and a call outside `uses` still throw.
+
 ## Durable jobs with progress
 
 Declare jobs with `jobs`; they need SQL storage. Inside a run, report progress:
