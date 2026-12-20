@@ -11,12 +11,33 @@ npx create-clockify-addon . --host --screenshots shots --role admin --plan PRO -
 ```
 
 This installs the add-on, opens and screenshots every component and settings page in headless
-Chrome, uninstalls it and prints a JSON report. `ok` is true only when install and uninstall
-succeeded, every page answered as expected without reaching outside the host, no row of any
-table still holds the workspace's ID and nothing tried to reach the network. A page answers 200,
+Chrome, delivers each declared webhook, uninstalls it and prints a JSON report. `ok` is true only
+when install and uninstall succeeded, every page answered as expected without reaching outside the
+host, no triggered webhook failed, at least one declared webhook was delivered, no row of any table
+still holds the workspace's ID and nothing tried to reach the network. A page answers 200,
 except that an admin-only component and the settings page must answer 403 when the role is neither
 owner nor admin, since Clockify shows them only to those two. On macOS, `--offline` also denies all
 outbound connections at the operating-system level, including raw sockets and `node:http(s)`.
+
+## Webhooks
+
+For each event the manifest subscribes to, the host changes the twin as a workspace user would in
+Clockify: it creates an entry for `NEW_TIME_ENTRY`, creates and deletes one for
+`TIME_ENTRY_DELETED`, starts and stops a timer for `TIMER_STOPPED`, and so on for tags, clients,
+projects and tasks (`HOST_TRIGGERS` lists them). The twin then sends the signed webhook to every
+subscribed path, with the payload it builds from its state, exactly as for any other write.
+`report.webhooks` has one row per event:
+
+```json
+{ "event": "TIME_ENTRY_DELETED", "paths": ["/webhooks/time-entry-deleted"], "status": "delivered",
+  "deliveries": [{ "event": "NEW_TIME_ENTRY", "status": 200 }, { "event": "TIME_ENTRY_DELETED", "status": 200 }] }
+```
+
+`failed` means a delivery the change caused answered other than 2xx, or the add-on reported an
+error: `--host` then exits 1. `not-triggered` means the twin cannot produce the event, such as
+`TIME_ENTRY_RESTORED` or an approval event, or refused the change for the chosen role and plan; its
+`reason` says which. Send such an event yourself with `host.webhook(event, payload)`. Pick events
+with `--trigger NEW_TIME_ENTRY --trigger TIME_ENTRY_DELETED`; by default every declared event runs.
 
 ## From code
 
@@ -45,8 +66,9 @@ const { residual } = await host.uninstall(); // {} after a clean uninstall
 await host.close();
 ```
 
-`page`, `call`, `webhook`, `runSchedules`, `setStatus` and `updateSettings` drive the add-on as
-Clockify would. `switch({ role, plan, currency, timeZone })` starts a fresh workspace. `state()`
+`page`, `call`, `trigger`, `webhook`, `runSchedules`, `setStatus` and `updateSettings` drive the
+add-on as Clockify would. `trigger(event)` makes the twin send a declared webhook from a state change;
+`webhook(event, payload)` sends a payload you supply. `switch({ role, plan, currency, timeZone })` starts a fresh workspace. `state()`
 summarises the installation, the Clockify requests, metrics and refused network attempts, without
 secrets.
 

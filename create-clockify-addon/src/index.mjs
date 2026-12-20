@@ -17,6 +17,7 @@ export {
   openHostSession,
   hideSecrets,
   runLocalHost,
+  HOST_TRIGGERS,
 } from "./host.mjs";
 export { findChrome } from "./browser.mjs";
 export {

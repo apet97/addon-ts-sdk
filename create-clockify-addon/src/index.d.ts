@@ -590,6 +590,11 @@ export interface LocalHost {
     path: string,
     options?: { readonly method?: "GET" | "POST"; readonly body?: unknown },
   ): Promise<{ readonly status: number; readonly body: unknown }>;
+  /**
+   * Make the twin send a webhook event as Clockify would: change its state as the workspace user,
+   * so it delivers a signed webhook to each subscribed path. See {@link HOST_TRIGGERS}.
+   */
+  trigger(event: string): Promise<HostWebhookRun>;
   webhook(
     event: string,
     payload: object,
@@ -629,8 +634,30 @@ export function findChrome(
   env?: Record<string, string | undefined>,
 ): string | undefined;
 
+/** The webhook events the local host can make the twin send by changing its state. */
+export const HOST_TRIGGERS: readonly string[];
+
+export interface HostWebhookRun {
+  readonly event: string;
+  /** The manifest paths subscribed to the event. */
+  readonly paths: readonly string[];
+  /**
+   * `delivered`: the twin sent the event and every delivery the change caused answered 2xx with no
+   * add-on error. `failed`: a delivery answered otherwise or the add-on reported an error.
+   * `not-triggered`: the twin cannot produce the event for this role and plan (see `reason`).
+   */
+  readonly status: "delivered" | "failed" | "not-triggered";
+  readonly reason?: string;
+  /** Every signed delivery the change caused, with the add-on's HTTP status. */
+  readonly deliveries: readonly {
+    readonly event: string;
+    readonly status: number;
+    readonly delivery?: string;
+  }[];
+}
+
 export interface LocalHostReport {
-  /** True when install and uninstall succeeded, every page answered its expected status and stayed local, no data remained and nothing reached the network. */
+  /** True when install and uninstall succeeded, every page answered its expected status and stayed local, no triggered webhook failed, at least one declared webhook was delivered, no data remained and nothing reached the network. */
   readonly ok: boolean;
   readonly switches: HostSwitches;
   readonly install: { readonly status: number };
@@ -642,6 +669,8 @@ export interface LocalHostReport {
     readonly file?: string;
     readonly outside?: readonly string[];
   }[];
+  /** One run per declared webhook event, or per `triggers` entry. */
+  readonly webhooks: readonly HostWebhookRun[];
   readonly clockifyRequests: number;
   readonly errors: readonly {
     readonly source: string;
@@ -656,13 +685,15 @@ export interface LocalHostReport {
   readonly isolation: "os-sandbox" | "process";
 }
 
-/** Run a spec project's add-on in the local host: install, open and screenshot each page, uninstall and check for leftovers. */
+/** Run a spec project's add-on in the local host: install, open and screenshot each page, trigger each declared webhook, uninstall and check for leftovers. */
 export function runLocalHost(
   options?: HostSwitches & {
     readonly directory?: string;
     readonly screenshots?: string;
     /** On macOS, deny all outbound network at the OS level with sandbox-exec. Throws elsewhere. */
     readonly offline?: boolean;
+    /** Trigger only these declared webhook events. Default: every declared event. */
+    readonly triggers?: readonly string[];
   },
 ): Promise<LocalHostReport>;
 

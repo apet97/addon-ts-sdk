@@ -17,7 +17,8 @@ function slug(path) {
 
 /**
  * Child process entry: run the project's add-on in the local host, install it, open and
- * screenshot each page, uninstall it and send a JSON report to the parent.
+ * screenshot each page, trigger each declared webhook event, uninstall it and send a JSON report
+ * to the parent.
  */
 export async function main(load, input) {
   const options = JSON.parse(input);
@@ -77,6 +78,13 @@ export async function main(load, input) {
       }
       report.pages.push(entry);
     }
+    // Make the twin send each declared webhook event as Clockify would, unless --trigger picked some.
+    const declared = [
+      ...new Set((host.manifest.webhooks ?? []).map(({ event }) => event)),
+    ];
+    report.webhooks = [];
+    for (const event of options.triggers ?? declared)
+      report.webhooks.push(await host.trigger(event));
     const state = await host.state();
     report.clockifyRequests = state.requests.length;
     report.errors = state.errors;
@@ -92,6 +100,10 @@ export async function main(load, input) {
       ({ status, expected, outside = [] }) =>
         status === expected && !outside.length,
     ) &&
+    report.webhooks.every(({ status }) => status !== "failed") &&
+    // A declared webhook must really be exercised: at least one delivery that the add-on accepted.
+    (!report.webhooks.length ||
+      report.webhooks.some(({ status }) => status === "delivered")) &&
     report.uninstall.status < 300 &&
     !Object.keys(report.uninstall.residual).length &&
     !report.blocked.length &&

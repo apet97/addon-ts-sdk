@@ -28,7 +28,7 @@ const HELP = `Usage: create-clockify-addon <directory> [options]
        create-clockify-addon [directory] --regenerate | --check | --doctor
        create-clockify-addon [directory] --ready [--json]
        create-clockify-addon [directory] --studio [--port <port>]
-       create-clockify-addon [directory] --host [--offline] [--screenshots <dir>] [--role <role>] [--plan <plan>] [--currency <code>] [--time-zone <zone>]
+       create-clockify-addon [directory] --host [--offline] [--screenshots <dir>] [--trigger <event>]... [--role <role>] [--plan <plan>] [--currency <code>] [--time-zone <zone>]
        create-clockify-addon <directory> --workflow start --request <text|@file> [--key <key>] [--name <name>]
        create-clockify-addon [directory] --workflow <propose|approve|generate|verify|audit|preview|run> [--by <name>] [--unattended] [--dry-run] [--no-offline] [--json]
 
@@ -42,8 +42,12 @@ Options:
   --json                       Print the readiness report as JSON.
   --studio                     Run the add-on in the emulator with page previews, events and checks.
   --host                       Install the add-on in a simulated workspace, open and screenshot each page,
-                               uninstall it and check that no data remains. Prints a JSON report. Refuses
-                               non-loopback fetch and Chrome traffic; other sockets need --offline.
+                               deliver each declared webhook from a twin change, uninstall it and check
+                               that no data remains. Prints a JSON report. Refuses non-loopback fetch
+                               and Chrome traffic; other sockets need --offline.
+  --trigger <event>            With --host: make the twin send only this declared webhook event (repeatable).
+                               By default the host triggers every declared event, as a user's change in
+                               Clockify would, and fails if a handler errors or none is delivered.
   --offline                    With --host on macOS, also deny all outbound network access at the OS level.
   --no-offline                 With --workflow verify or run: skip the OS-level sandbox, which is the default on
                                macOS. Use it when the command already runs inside a sandbox that sandbox-exec
@@ -236,6 +240,7 @@ try {
       unattended: { type: "boolean" },
       "dry-run": { type: "boolean" },
       screenshots: { type: "string" },
+      trigger: { type: "string", multiple: true },
       role: { type: "string" },
       currency: { type: "string" },
       "time-zone": { type: "string" },
@@ -285,6 +290,7 @@ try {
       "host",
       "offline",
       "screenshots",
+      "trigger",
       "role",
       "plan",
       "currency",
@@ -295,11 +301,12 @@ try {
       Object.keys(values).some((key) => !allowed.includes(key))
     )
       throw new Error(
-        "Use --host with at most one directory, --offline, --screenshots, --role, --plan, --currency and --time-zone.",
+        "Use --host with at most one directory, --offline, --screenshots, --trigger, --role, --plan, --currency and --time-zone.",
       );
     const report = await runLocalHost({
       directory: positionals[0],
       screenshots: values.screenshots,
+      triggers: values.trigger,
       offline: values.offline,
       role: values.role,
       plan: values.plan,

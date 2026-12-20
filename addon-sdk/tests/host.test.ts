@@ -5,7 +5,7 @@ import { describe, expect, it, onTestFinished } from "vitest";
 import { existsSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { findChrome, openHostSession, runLocalHost, startLocalHost } from "create-clockify-addon";
-import { action, component, defineAddon, text } from "../src/define";
+import { action, component, defineAddon, text, webhook } from "../src/define";
 import { createSqliteDatabase } from "../src/stores/sqlite";
 import { form, html, list, pageScript, pageStyle, parseForm } from "../src/ui/blocks";
 import { defineComponent } from "../src/ui/component";
@@ -189,6 +189,76 @@ describe("local Clockify host", { timeout: 60_000 }, () => {
     }
     expect(pipes()).toBe(before);
   });
+
+  it(
+    "drives a webhook-only add-on from twin changes and reports a failing handler",
+    { timeout: 180_000 },
+    async () => {
+      const seen: string[] = [];
+      let fail = false;
+      const hooks = defineAddon({
+        key: "host-hooks",
+        name: "Host hooks",
+        store: "sqlite",
+        webhooks: {
+          entries: webhook({
+            events: ["NEW_TIME_ENTRY", "TIME_ENTRY_DELETED", "TIME_ENTRY_RESTORED"],
+            handler(ctx) {
+              if (fail) throw new Error("handler broke");
+              seen.push(`${ctx.payload.event}:${String((ctx.payload as { id?: string }).id)}`);
+              return "ok";
+            },
+          }),
+        },
+      });
+      const host = await started({ addon: hooks });
+      await host.install();
+      const created = await host.trigger("NEW_TIME_ENTRY");
+      expect(created).toMatchObject({
+        event: "NEW_TIME_ENTRY",
+        status: "delivered",
+        deliveries: [{ event: "NEW_TIME_ENTRY", status: 200 }],
+      });
+      const deleted = await host.trigger("TIME_ENTRY_DELETED");
+      expect(deleted.status).toBe("delivered");
+      expect(deleted.deliveries.map(({ event }) => event)).toEqual([
+        "NEW_TIME_ENTRY",
+        "TIME_ENTRY_DELETED",
+      ]);
+      expect(seen).toHaveLength(3);
+      expect(seen[2]).toMatch(/^TIME_ENTRY_DELETED:/);
+      expect(await host.trigger("TIME_ENTRY_RESTORED")).toMatchObject({
+        status: "not-triggered",
+        deliveries: [],
+      });
+      await expect(host.trigger("NEW_TAG")).rejects.toThrow(/declares no NEW_TAG/);
+      fail = true;
+      const broken = await host.trigger("NEW_TIME_ENTRY");
+      expect(broken.status).toBe("failed");
+      expect(broken.deliveries[0]!.status).toBeGreaterThanOrEqual(500);
+    },
+  );
+
+  it(
+    "fails --host when a spec project's webhook is not delivered",
+    { timeout: 180_000 },
+    async () => {
+      const report = await runLocalHost({
+        directory: join(import.meta.dirname, "../../examples/short-entries"),
+      });
+      expect(report.webhooks.map(({ event, status }) => [event, status])).toEqual([
+        ["NEW_TIME_ENTRY", "delivered"],
+        ["TIME_ENTRY_UPDATED", "delivered"],
+        ["TIME_ENTRY_DELETED", "delivered"],
+      ]);
+      expect(report.ok).toBe(true);
+      const only = await runLocalHost({
+        directory: join(import.meta.dirname, "../../examples/short-entries"),
+        triggers: ["TIME_ENTRY_DELETED"],
+      });
+      expect(only.webhooks.map(({ event }) => event)).toEqual(["TIME_ENTRY_DELETED"]);
+    },
+  );
 
   it("expects admin-only pages and settings to refuse a member", { timeout: 180_000 }, async () => {
     const report = await runLocalHost({
