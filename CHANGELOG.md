@@ -63,6 +63,21 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 
 ### Changed
 
+- A `/define` view, action or page handler that lets a Clockify call fail because the record does
+  not exist now answers 404 `{ "error": "Clockify has no record with that ID." }` instead of 500.
+  It covers HTTP 404 and HTTP 400 code 501 "... doesn't belong to Workspace", which Clockify answers
+  for an unknown or malformed ID (`classifyClockifyError(error)?.code === "not_found"`), and an ID
+  the bridge refuses to send because it cannot name a record, now `MalformedClockifyIdError`, a
+  `BridgeGuardError`. Other errors still answer 500.
+- A view or action request that carries no credential at all (no `x-addon-token`, `auth_token`,
+  cookie or `Authorization`) now answers 401 whatever its origin headers say. A request with a
+  credential but from another origin, or without same-origin metadata, still answers 403.
+- `create-clockify-addon` writes `tests/twin.ts` and `tests/routes.test.ts` in a Node project with a
+  SQLite or memory store: one passing test per view and action that calls it with a signed viewer
+  token against the emulator (`startTwin`, `twin.call`, `twin.user`, `twin.anonymous`). The e2e smoke
+  test accepts any answer below 500 that accepts the caller from a route that starts no job. A
+  handler stub shows a replace-style update such as `tags.update` with
+  `body: tagUpdate.body(current, { ...changes })` first.
 - `PlanJournalRecord` lists the fields the paired SDK now stores in a plan journal record:
   `reservedAt`, `baseline` (a create's matching IDs when it was reserved) and `candidate` (the one new
   match a create waits on until it is adopted or rejected). `sqlPlanJournal` already stored the whole
