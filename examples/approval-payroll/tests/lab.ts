@@ -22,28 +22,20 @@ import { PERIODS, type Period } from "../src/lib/periods.js";
 
 const validated = validateClockifyManifest(expected);
 assert.ok(validated.ok);
-export const manifest = validated.value;
+const manifest = validated.value;
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
 
 /** The emulator's own user, who installs the add-on. An admin, but no duty. */
-export const OWNER = "000000000000000000000002";
+const OWNER = "000000000000000000000002";
 export const MANAGER = "0000000000000000000000d1";
 export const MANAGER2 = "0000000000000000000000d2";
 export const PAYROLL = "0000000000000000000000d3";
 export const OUTSIDER = "0000000000000000000000d4";
 export const WORKER = "0000000000000000000000d5";
 export const WORKER2 = "0000000000000000000000d6";
-export const PEOPLE = [
-  OWNER,
-  MANAGER,
-  MANAGER2,
-  PAYROLL,
-  OUTSIDER,
-  WORKER,
-  WORKER2,
-];
-export const WORKERS = [WORKER, WORKER2, MANAGER];
+const PEOPLE = [OWNER, MANAGER, MANAGER2, PAYROLL, OUTSIDER, WORKER, WORKER2];
+const WORKERS = [WORKER, WORKER2, MANAGER];
 
 /** Two ended weeks with time. */
 export const WEEKS = ["2026-11-23", "2026-11-30"] as const;

@@ -17,14 +17,14 @@ import {
 
 const validated = validateClockifyManifest(expected);
 assert.ok(validated.ok);
-export const manifest = validated.value;
+const manifest = validated.value;
 const parentOrigin = "https://app.clockify.me";
 const HOUR = 3_600_000;
 
 export const OWNER = "000000000000000000000002";
 export const OTHER = "0000000000000000000000b2";
 export const CLIENTS = ["00000000000000000000c001", "00000000000000000000c002"];
-export const PROJECTS = [
+const PROJECTS = [
   "00000000000000000000a001",
   "00000000000000000000a002",
   "00000000000000000000a003",
@@ -59,7 +59,7 @@ const second = (instant: number) =>
     .replace(".000Z", "Z");
 
 /** A finished entry as Clockify records it. Rates are in cents per hour; an unbilled entry has hourly rate 0. */
-export function entry(
+function entry(
   id: string,
   userId: string,
   projectId: string,
@@ -93,7 +93,7 @@ export type Entry = ReturnType<typeof entry>;
 export const ZONES = ["UTC", "Europe/Belgrade", "America/New_York"] as const;
 
 /** The instant `date` begins in `zone`. */
-export function localMidnight(date: string, zone: string): number {
+function localMidnight(date: string, zone: string): number {
   const utc = Date.parse(date + "T00:00:00Z");
   const offset = (instant: number) => {
     const name = new Intl.DateTimeFormat("en-US", {

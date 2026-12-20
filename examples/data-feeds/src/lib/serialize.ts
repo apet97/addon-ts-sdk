@@ -8,14 +8,14 @@ import {
 export type Format = "json" | "csv";
 
 /** Bumped when the columns or their meaning change, so a scheduled import can notice. */
-export const LAYOUT_VERSION = 2;
+const LAYOUT_VERSION = 2;
 
 /**
  * One value per line, in both formats. The columns depend only on the feed's grouping, never on the data, so a
  * scheduled refresh does not break when a second currency appears. A multi-currency value is one line per currency.
  * An unknown value is `null` in JSON and empty in CSV, never 0.
  */
-export function columns(by: readonly DimensionName[]) {
+function columns(by: readonly DimensionName[]) {
   return [
     "level",
     ...by.flatMap((name) => [name, `${name}_name`]),

@@ -30,7 +30,7 @@ export const GROUPINGS: readonly (readonly DimensionName[])[] = [
 ];
 
 /** The measures to request for a set of metrics: at most one report each. */
-export function measuresFor(metrics: readonly MetricName[]): Measure[] {
+function measuresFor(metrics: readonly MetricName[]): Measure[] {
   const money = new Set<Measure>(
     metrics
       .map((name) => METRICS[name].summary.amountShown)
@@ -175,27 +175,28 @@ async function runs(query: DataQuery, send: SendSummary): Promise<Run[]> {
   return done;
 }
 
-function unknown(metric: MetricName, ...reasons: UnknownReason[]): Cell {
+/** A cell of a metric, with the catalog's unit and no currency, number or reasons unless given. */
+function cell(
+  metric: MetricName,
+  rest: Partial<Cell> & Pick<Cell, "status">,
+): Cell {
   return {
     metric,
     unit: METRICS[metric].unit,
     currency: null,
     value: null,
-    status: "unknown",
-    reasons,
+    reasons: [],
+    ...rest,
   };
+}
+
+function unknown(metric: MetricName, ...reasons: UnknownReason[]): Cell {
+  return cell(metric, { status: "unknown", reasons });
 }
 
 function count(metric: MetricName, value: unknown): Cell {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 0
-    ? {
-        metric,
-        unit: METRICS[metric].unit,
-        currency: null,
-        value,
-        status: "known",
-        reasons: [],
-      }
+    ? cell(metric, { status: "known", value })
     : unknown(metric, value === undefined ? "not-reported" : "invalid");
 }
 
@@ -239,28 +240,16 @@ function money(
     return value === undefined
       ? []
       : [
-          {
-            metric,
-            unit: "money" as const,
+          cell(metric, {
+            status: "known",
             currency,
             value: roundMinorUnits(value),
-            status: "known" as const,
-            reasons: [],
-          },
+          }),
         ];
   });
   return cells.length
     ? cells.sort((a, b) => (a.currency! < b.currency! ? -1 : 1))
-    : [
-        {
-          metric,
-          unit: "money",
-          currency: null,
-          value: null,
-          status: "none",
-          reasons: [],
-        },
-      ];
+    : [cell(metric, { status: "none" })];
 }
 
 type Field = NonNullable<Summary["group"]> | Summary["total"];

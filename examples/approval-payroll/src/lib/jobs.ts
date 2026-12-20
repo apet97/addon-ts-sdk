@@ -18,7 +18,7 @@ type Job = Context["jobs.export"];
 type Reader = Pick<Context["webhooks.entries"], "clockify" | "storage">;
 
 /** Periods older than this many weeks are not checked again. */
-export const WATCHED_PERIODS = 26;
+const WATCHED_PERIODS = 26;
 
 /** Compare a period with the time in Clockify now, and flag it if they differ. */
 async function recheck(

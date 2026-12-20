@@ -24,7 +24,7 @@ import {
 } from "./requests.js";
 
 /** A link with less time left than this is expired. The SDK does not make a link for less, in seconds. */
-export const MIN_LEFT_SECONDS = 60;
+const MIN_LEFT_SECONDS = 60;
 
 /** The Clockify states that end a review. */
 export const END_STATES = [

@@ -27,7 +27,7 @@ export function database(db: SqlDatabase | undefined): SqlDatabase {
 }
 
 /** The finished duration in seconds, or undefined while the timer runs. */
-export function secondsOf(entry: EntryFields): number | undefined {
+function secondsOf(entry: EntryFields): number | undefined {
   const start = entry.timeInterval?.start;
   const end = entry.timeInterval?.end;
   if (!start || !end) return undefined;
