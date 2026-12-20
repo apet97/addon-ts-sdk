@@ -16,9 +16,7 @@ export function toMethodName(value: string): string {
     for (const word of words) parts.push(word.toLowerCase());
   }
   if (parts.length <= 1) return normalizeUppercaseOnlyValue(value);
-  let result = parts[0].toLowerCase();
-  for (let i = 1; i < parts.length; i++) result += capitalize(parts[i]);
-  return result;
+  return parts[0].toLowerCase() + parts.slice(1).map(capitalize).join("");
 }
 
 export function toClassName(value: string): string {

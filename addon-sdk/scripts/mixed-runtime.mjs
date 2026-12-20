@@ -8,26 +8,25 @@ import {
 } from "@apet97/clockify-addon-sdk/testing";
 
 const require = createRequire(import.meta.url);
-const common = {
-  core: require("@apet97/clockify-addon-sdk"),
-  adapters: require("@apet97/clockify-addon-sdk/adapters"),
-  bridge: require("@apet97/clockify-addon-sdk/clockify115"),
-  define: require("@apet97/clockify-addon-sdk/define"),
-  jobs: require("@apet97/clockify-addon-sdk/jobs"),
-  node: require("@apet97/clockify-addon-sdk/runtime/node"),
-  sqlite: require("@apet97/clockify-addon-sdk/stores/sqlite"),
-  peer: require("@apet97/clockify115-sdk/errors"),
+/** The entry points each runtime loads, so both builds always cover the same surface. */
+const ENTRIES = {
+  core: "@apet97/clockify-addon-sdk",
+  adapters: "@apet97/clockify-addon-sdk/adapters",
+  bridge: "@apet97/clockify-addon-sdk/clockify115",
+  define: "@apet97/clockify-addon-sdk/define",
+  jobs: "@apet97/clockify-addon-sdk/jobs",
+  node: "@apet97/clockify-addon-sdk/runtime/node",
+  sqlite: "@apet97/clockify-addon-sdk/stores/sqlite",
+  peer: "@apet97/clockify115-sdk/errors",
 };
-const esm = {
-  core: await import("@apet97/clockify-addon-sdk"),
-  adapters: await import("@apet97/clockify-addon-sdk/adapters"),
-  bridge: await import("@apet97/clockify-addon-sdk/clockify115"),
-  define: await import("@apet97/clockify-addon-sdk/define"),
-  jobs: await import("@apet97/clockify-addon-sdk/jobs"),
-  node: await import("@apet97/clockify-addon-sdk/runtime/node"),
-  sqlite: await import("@apet97/clockify-addon-sdk/stores/sqlite"),
-  peer: await import("@apet97/clockify115-sdk/errors"),
-};
+const load = async (loader) =>
+  Object.fromEntries(
+    await Promise.all(
+      Object.entries(ENTRIES).map(async ([name, specifier]) => [name, await loader(specifier)]),
+    ),
+  );
+const common = await load((specifier) => require(specifier));
+const esm = await load((specifier) => import(specifier));
 
 const definition = { key: "mixed", name: "Mixed runtime" };
 const ids = { workspaceId: "a12345678901234567890123", addonId: "addon" };

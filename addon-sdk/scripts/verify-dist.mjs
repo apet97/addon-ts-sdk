@@ -152,19 +152,15 @@ for (const [subpath, functions] of Object.entries(subpaths)) {
   }
 }
 
-const esm = await import(path.join(dist, "esm", "index.js")).catch((e) =>
-  fail("ESM import threw: " + e.message),
-);
-const esmAdapters = await import(path.join(dist, "esm", "adapters", "index.js")).catch((e) =>
-  fail("ESM /adapters import threw: " + e.message),
-);
-const esmClient = await import(path.join(dist, "esm", "client", "index.js")).catch((e) =>
-  fail("ESM /client import threw: " + e.message),
-);
-const esmUi = await import(path.join(dist, "esm", "ui", "index.js")).catch((e) =>
-  fail("ESM /ui import threw: " + e.message),
-);
-for (const name of [
+/** Load one entry of both builds: ESM by URL (the CJS one stays `require`). */
+const loadEntry = async (format, ...parts) => {
+  const file = path.join(dist, format, ...parts, "index.js");
+  const label = parts.length ? " /" + parts.join("/") : "";
+  if (format === "cjs") return require(file);
+  return import(file).catch((e) => fail(`ESM${label} import threw: ` + e.message));
+};
+
+const ROOT_EXPORTS = [
   "ClockifyAddon",
   "ClockifyManifest",
   "ClockifyComponent",
@@ -172,57 +168,54 @@ for (const name of [
   "ClockifySignatureParser",
   "createClockifyNumberSetting",
   "withClockifyVerifiedComponentRequest",
-]) {
-  if (!(name in esm)) fail(`ESM build is missing named export '${name}'`);
+];
+
+const builds = {};
+for (const format of ["esm", "cjs"]) {
+  const root = await loadEntry(format);
+  const entries = {
+    adapters: await loadEntry(format, "adapters"),
+    clockify: await loadEntry(format, "clockify"),
+    client: await loadEntry(format, "client"),
+    ui: await loadEntry(format, "ui"),
+  };
+  for (const name of ROOT_EXPORTS)
+    if (!(name in root)) fail(`${format} build is missing named export '${name}'`);
+  expectFn(`${format}.ClockifyAddon`, root.ClockifyAddon);
+  expectFn(`${format}.createClockifyNumberSetting`, root.createClockifyNumberSetting);
+  expectFn(
+    `${format}.withClockifyVerifiedComponentRequest`,
+    root.withClockifyVerifiedComponentRequest,
+  );
+  expectFn(
+    `${format} /adapters createNodeHttpAddonServer`,
+    entries.adapters.createNodeHttpAddonServer,
+  );
+  expectFn(`${format} /clockify ClockifyAddon`, entries.clockify.ClockifyAddon);
+  expectFn(
+    `${format} /clockify createClockifyTextSetting`,
+    entries.clockify.createClockifyTextSetting,
+  );
+  expectFn(`${format} /client ClockifyAddonClient`, entries.client.ClockifyAddonClient);
+  expectFn(`${format} /ui createClockifyBridge`, entries.ui.createClockifyBridge);
+  builds[format] = root;
 }
-expectFn("esm.ClockifyAddon", esm.ClockifyAddon);
+
+const esm = builds.esm;
 expectFn("esm.ClockifyManifest.v1_4Builder", esm.ClockifyManifest.v1_4Builder);
 expectFn("esm.ClockifyComponent.v1_4Builder", esm.ClockifyComponent.v1_4Builder);
 expectObj("esm.ClockifyScope", esm.ClockifyScope);
 if (esm.ClockifyScope.PROJECT_READ !== "PROJECT_READ")
   fail("esm.ClockifyScope.PROJECT_READ missing");
-expectFn("esm.createClockifyNumberSetting", esm.createClockifyNumberSetting);
-expectFn("esm.withClockifyVerifiedComponentRequest", esm.withClockifyVerifiedComponentRequest);
-expectFn("esm /adapters createNodeHttpAddonServer", esmAdapters.createNodeHttpAddonServer);
-expectFn("esm /client ClockifyAddonClient", esmClient.ClockifyAddonClient);
-expectFn("esm /ui createClockifyBridge", esmUi.createClockifyBridge);
-
-const esmClockify = await import(path.join(dist, "esm", "clockify", "index.js")).catch((e) =>
-  fail("ESM /clockify import threw: " + e.message),
-);
-const esmTesting = await import("@apet97/clockify-addon-sdk/testing");
-const { generateTestKeys, signTestToken } = esmTesting;
-expectFn("esm /clockify ClockifyAddon", esmClockify.ClockifyAddon);
-expectFn("esm /clockify createClockifyTextSetting", esmClockify.createClockifyTextSetting);
-expectFn("esm /testing generateTestKeys", esmTesting.generateTestKeys);
 expectFn("esm root testing.signTestToken", esm.testing && esm.testing.signTestToken);
 
-const cjs = require(path.join(dist, "cjs", "index.js"));
-const cjsAdapters = require(path.join(dist, "cjs", "adapters", "index.js"));
-const cjsClockify = require(path.join(dist, "cjs", "clockify", "index.js"));
-const cjsTesting = require(path.join(dist, "cjs", "testing", "index.js"));
-const cjsClient = require(path.join(dist, "cjs", "client", "index.js"));
-const cjsUi = require(path.join(dist, "cjs", "ui", "index.js"));
-for (const name of [
-  "ClockifyAddon",
-  "ClockifyManifest",
-  "ClockifyComponent",
-  "ClockifyScope",
-  "ClockifySignatureParser",
-  "createClockifyNumberSetting",
-  "withClockifyVerifiedComponentRequest",
-]) {
-  if (!(name in cjs)) fail(`CJS build is missing export '${name}'`);
-}
-expectFn("cjs.ClockifyAddon", cjs.ClockifyAddon);
-expectFn("cjs.createClockifyNumberSetting", cjs.createClockifyNumberSetting);
-expectFn("cjs.withClockifyVerifiedComponentRequest", cjs.withClockifyVerifiedComponentRequest);
-expectFn("cjs /adapters createNodeHttpAddonServer", cjsAdapters.createNodeHttpAddonServer);
-expectFn("cjs /clockify ClockifyAddon", cjsClockify.ClockifyAddon);
-expectFn("cjs /clockify createClockifyTextSetting", cjsClockify.createClockifyTextSetting);
-expectFn("cjs /testing generateTestKeys", cjsTesting.generateTestKeys);
-expectFn("cjs /client ClockifyAddonClient", cjsClient.ClockifyAddonClient);
-expectFn("cjs /ui createClockifyBridge", cjsUi.createClockifyBridge);
+const esmTesting = await import("@apet97/clockify-addon-sdk/testing");
+const { generateTestKeys, signTestToken } = esmTesting;
+expectFn("esm /testing generateTestKeys", esmTesting.generateTestKeys);
+expectFn(
+  "cjs /testing generateTestKeys",
+  require(path.join(dist, "cjs", "testing", "index.js")).generateTestKeys,
+);
 
 const {
   ClockifyAddon,
