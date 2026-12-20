@@ -66,6 +66,16 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 
 ### Changed
 
+- The local host (`--host`, `--trigger <event>`, `host.trigger(event)`) now makes the twin send every
+  webhook event in the manifest schema, not only entry, timer, tag, client, project and task events:
+  rates, user groups, user profiles, expenses, assignments, invoices, approval requests, time-off
+  requests and balances, workspace users, and split or restored entries. App-only changes go
+  through the testkit's `act()`. A plan without the feature, or a role that cannot make the change,
+  answers `not-triggered` with a reason naming the plan or role; before, these events answered
+  `not-triggered` on every plan.
+- `/define` add-ons accept Clockify's invoice and user deliveries (`NEW_INVOICE`, `INVOICE_UPDATED`,
+  `USER_*`), which carry no `workspaceId`, on the signed token's workspace; they answered 401
+  before. The rule is the pinned SDK codec's: other events still need a matching `workspaceId`.
 - A `/define` view, action or page handler that lets a Clockify call fail because the record does
   not exist now answers 404 `{ "error": "Clockify has no record with that ID." }` instead of 500.
   It covers HTTP 404 and HTTP 400 code 501 "... doesn't belong to Workspace", which Clockify answers

@@ -1768,6 +1768,12 @@ describe("verified browser and application routes", () => {
     expect(decode).not.toHaveBeenCalled();
     expect((await send(hook, "NEW_TAG")).status).toBe(204);
     expect(decode).toHaveBeenCalledWith("NEW_TAG", { workspaceId, id: "1" }, { workspaceId });
+    // Another workspace is refused, and so is none for a tag: only the recorded invoice and user
+    // deliveries may omit it (the local-host tests deliver those through the same runtime).
+    const deliver = (body: object) =>
+      app.handle(createTestWebhookRequest(hook, "NEW_TAG", body, { path }));
+    expect((await deliver({ workspaceId: "other", id: "2" })).status).toBe(401);
+    expect((await deliver({ id: "3" })).status).toBe(401);
     expect(
       (await componentRequest(await sign({ ...service, workspaceRole: "ADMIN" }))).status,
     ).toBe(204);

@@ -24,8 +24,19 @@ outbound connections at the operating-system level, including raw sockets and `n
 For each event the manifest subscribes to, the host changes the twin as a workspace user would in
 Clockify: it creates an entry for `NEW_TIME_ENTRY`, creates and deletes one for
 `TIME_ENTRY_DELETED`, starts and stops a timer for `TIMER_STOPPED`, and so on for tags, clients,
-projects and tasks (`HOST_TRIGGERS` lists them). The twin then sends the signed webhook to every
-subscribed path, with the payload it builds from its state, exactly as for any other write.
+projects, tasks, rates, user groups, expenses, assignments and invoices. Every event in the manifest
+schema has a recipe (`HOST_TRIGGERS` lists them). Changes Clockify's app makes, or that the twin
+does not answer over REST, go through the testkit's `act()`: it submits and approves an approval
+request, approves, rejects, edits or starts a time-off request (submit, withdraw and the balance
+update use the REST API), invites, joins, adds limited, activates, deactivates or removes a user or
+changes their email, and splits or restores an entry or an expense. The twin then sends the signed
+webhook to every subscribed path, with the payload it builds from its state, exactly as for any
+other write. Payloads follow the live deliveries recorded in `clockify-ts-sdk`
+(`spec/evidence/webhook-deliveries`) where one exists; the events no public API can drive (invites,
+joins, email changes, removals, splits, restores, time-off start and edit) are built to the SDK's
+webhook codecs, so check a field your handler depends on against a real delivery through the
+tunnel below. Invoice and user deliveries carry no `workspaceId`, as recorded; the SDK codec
+accepts that for those events only, on the workspace of the signed token.
 `report.webhooks` has one row per event:
 
 ```json
@@ -34,9 +45,10 @@ subscribed path, with the payload it builds from its state, exactly as for any o
 ```
 
 `failed` means a delivery the change caused answered other than 2xx, or the add-on reported an
-error: `--host` then exits 1. `not-triggered` means the twin cannot produce the event, such as
-`TIME_ENTRY_RESTORED` or an approval event, or refused the change for the chosen role and plan; its
-`reason` says which. Send such an event yourself with `host.webhook(event, payload)`. Pick events
+error: `--host` then exits 1. `not-triggered` means the chosen plan or role cannot make the change
+(for example `NEW_INVOICE` on `FREE` needs `STANDARD`, and only an owner or admin deactivates a
+user), or the twin refused it; its `reason` says which. Send a payload of your own with
+`host.webhook(event, payload)`. Pick events
 with `--trigger NEW_TIME_ENTRY --trigger TIME_ENTRY_DELETED`; by default every declared event runs.
 
 ## Real webhooks through a Cloudflare Tunnel
