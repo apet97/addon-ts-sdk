@@ -16,8 +16,8 @@ For a plain-language request that a person must approve, follow `request-workflo
 1. Describe the add-on: who uses it, where Clockify shows it, which events change its data, what it stores and what runs in the background. Pick `runtime` and `store` from `deploy.md`.
 2. Write `addon.spec.json`. `spec.md` lists each field. In the `uses` list of a handler, put each Clockify operation that it calls, by its name in `@apet97/clockify115-sdk`.
 3. Generate. For a new project, run `npx -p create-clockify-addon -p @apet97/clockify-addon-sdk -p @apet97/clockify115-sdk create-clockify-addon ./my-addon --spec ./addon.spec.json`, then `npm install` in `my-addon`. In a project, run `npm run regenerate`, then `npm run doctor`, and `npm install` if `package.json` changed.
-4. Write each new handler file. Recipes: `webhook-handler.md`, `scheduled-job.md`, `setting.md`, `link-page.md`, `ui-block.md`, `background-job.md`. For totals by day, week or month in the user's time zone, `local-time.md`.
-5. Test offline with `npm run verify`, `npm run dev` and `npm run studio`. Recipe: `offline-test.md`.
+4. Write each new handler file. Its stub lists how to call each operation in `uses` on `ctx.clockify`. Recipes: `webhook-handler.md`, `scheduled-job.md`, `setting.md`, `link-page.md`, `ui-block.md`, `background-job.md`. For totals by day, week or month in the user's time zone, `local-time.md`.
+5. Test offline: `npm test` runs the signed test against the emulator in seconds. Add a check of what the add-on does to it, then run `npm run verify`. `npm run dev` and `npm run studio` help too. Recipe: `offline-test.md`.
 6. Check readiness with `npm run ready`. Recipe: `readiness.md`.
 7. Deploy to Node or Workers. Recipe: `deploy.md`.
 

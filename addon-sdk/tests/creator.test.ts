@@ -354,7 +354,7 @@ describe("create-clockify-addon", () => {
         const bootstrap = await readFile(join(directory, "src", "index.ts"), "utf8");
         const readme = await readFile(join(directory, "README.md"), "utf8");
         expect(packageJson.scripts.start).toBe(
-          runtime === "node" ? "tsx src/index.ts" : "wrangler dev",
+          runtime === "node" ? "node --import tsx src/index.ts" : "wrangler dev",
         );
         expect(bootstrap).toContain(
           `@apet97/clockify-addon-sdk/adapters/${runtime === "node" ? "node" : "fetch"}`,

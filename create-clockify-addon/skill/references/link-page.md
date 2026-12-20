@@ -41,6 +41,8 @@ The handler types are `LinkHandler<"links.<id>">` and `LinkSubmitHandler<"links.
 ```ts
 import type { LinkHandler } from "../generated/handlers.js";
 import { html } from "@apet97/clockify-addon-sdk/ui/blocks";
+// ctx.clockify is bound to this workspace, so leave out workspaceId. Parameters, `?` when optional:
+//   ctx.clockify.workspaces.get()
 const handler: LinkHandler<"links.decide"> = (ctx) =>
   html`<p>${ctx.subject}</p>`;
 export default handler;
@@ -49,6 +51,8 @@ export default handler;
 ```ts
 import type { LinkSubmitHandler } from "../generated/handlers.js";
 
+// ctx.clockify is bound to this workspace, so leave out workspaceId. Parameters, `?` when optional:
+//   ctx.clockify.workspaces.get()
 const handler: LinkSubmitHandler<"links.decide.submit"> = () => ({ ok: true });
 export default handler;
 ```

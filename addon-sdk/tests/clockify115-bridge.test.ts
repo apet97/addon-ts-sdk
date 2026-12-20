@@ -767,6 +767,9 @@ describe("signed bridge client", () => {
     expect(() => bridge.workspace.timeOff.list({ workspaceId: entityId } as never)).toThrow(
       BridgeGuardError,
     );
+    // Naming the bound workspace itself is harmless and goes to the same path.
+    await bridge.workspace.timeOff.list({ workspaceId } as never);
+    expect((fetch.mock.calls[3]?.[0] as Request).url).toBe(workspaceApi + "/time-off/requests");
     const unrestricted = bridge.client.workspace(entityId);
     await expect(unrestricted.timeOff.list({})).rejects.toMatchObject({
       cause: expect.any(BridgeGuardError),
@@ -777,7 +780,7 @@ describe("signed bridge client", () => {
     expect(() =>
       (bridge.workspace as unknown as typeof unrestricted).users.list({ "include-roles": false }),
     ).toThrow(BridgeGuardError);
-    expect(fetch).toHaveBeenCalledTimes(3);
+    expect(fetch).toHaveBeenCalledTimes(4);
   });
 
   it("waits for the write fence and does not retry or dispatch a refused write", async () => {

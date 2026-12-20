@@ -441,7 +441,7 @@ Use `https://developer.clockify.me` as the parent origin for a developer workspa
 
 After installing dependencies and supplying the environment:
 
-- Node projects run `npm start`, which executes `tsx src/index.ts` and listens on `PORT` or `8080`.
+- Node projects run `npm start`, which executes `node --import tsx src/index.ts` and listens on `PORT` or `8080`.
   `PORT` must be a decimal integer from `0` through `65535`; `0` asks the OS for an available port.
 - Worker projects run `npm start`, which executes `wrangler dev` using the generated `wrangler.toml`.
   Put local Worker bindings in `.dev.vars`.
