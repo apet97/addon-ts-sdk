@@ -35,7 +35,9 @@ if (process.argv.includes("--check")) {
 }
 
 const run = (cwd, command, ...args) => {
-  console.log(`\n> (${relative(process.cwd(), cwd) || "."}) ${command} ${args.join(" ")}`);
+  console.log(
+    `\n> (${relative(process.cwd(), cwd) || "."}) ${command} ${args.join(" ")}`,
+  );
   execFileSync(command, args, { cwd, stdio: "inherit" });
 };
 
