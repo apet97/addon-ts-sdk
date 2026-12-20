@@ -102,8 +102,11 @@ Keep the client and its credentials server-side.
 - Safe `GET`, `HEAD`, and `OPTIONS` requests may retry network errors, attempt timeouts, and HTTP
   `408`, `429`, `500`, `502`, `503`, or `504` responses up to `maxAttempts`. The body must be
   replayable.
-- A mutation is never sent again. A `429` with either Clockify rate-limit message, a network error,
-  a timeout or a 5xx response does not prove that Clockify ignored it.
+- This client never sends a mutation again. A network error, a timeout, a 5xx response or a `429`
+  with another body does not prove that Clockify ignored it. A `429` with either Clockify rate-limit
+  message ("Too many requests!" or "Too many requests") does: Clockify refuses before applying the
+  write. Send writes through `writeOnce` or the SDK's `runWrite` to have such a write sent again after
+  a pause.
 - A client or per-request abort is terminal. Response-body cancellation starts before backoff.
   A failed or pending cancellation does not delay or replace the intended retry.
 - A 3xx response is terminal and is not retried. The client never follows it with the add-on token.
