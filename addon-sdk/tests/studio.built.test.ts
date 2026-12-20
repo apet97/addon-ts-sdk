@@ -16,6 +16,15 @@ const stuckHandler = "await new Promise(() => undefined);\nexport default () => 
 const hangingHandler = `import { writeFileSync } from "node:fs";\nimport type { WebhookHandler } from "../generated/handlers.js";\n\nconst handler: WebhookHandler<"webhooks.count"> = async ({ payload }) => {\n  if (payload.description !== "hang") return;\n  writeFileSync("hanging", "");\n  await new Promise(() => undefined);\n};\nexport default handler;\n`;
 const postgres = process.env.CLOCKIFY_TEST_POSTGRES_URL;
 
+// Each restart starts a new Studio process that closes the old one's connections. A kept-alive socket
+// to the old process could take the next request before this process read the close, and that request
+// failed (EPIPE). Every request here uses its own connection instead.
+const fetch: typeof globalThis.fetch = (input, init) => {
+  const headers = new Headers(init?.headers);
+  headers.set("connection", "close");
+  return globalThis.fetch(input, { ...init, headers });
+};
+
 function statusFor(origin: string, host: string) {
   return new Promise<number | undefined>((done, fail) =>
     request(`${origin}/__studio/state`, { headers: { host } }, (response) => {
