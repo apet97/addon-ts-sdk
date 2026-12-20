@@ -117,5 +117,14 @@ export const lag = /* @__PURE__ */ freeze({
   "absence": 30000,
 } as const);
 
+export const dates = /* @__PURE__ */ freeze({
+  /** Search backward through the zone offset window. Unit: milliseconds. Policy `dates.midnightBefore`. */
+  "midnightBefore": 61200000,
+  /** Include the next local day when midnight is missing. Unit: milliseconds. Policy `dates.midnightAfter`. */
+  "midnightAfter": 147600000,
+  /** Correct for an offset change before searching. Unit: attempts. Policy `dates.offsetCorrections`. */
+  "offsetCorrections": 2,
+} as const);
+
 /** The add-on's subset of the SDK policy. */
-export const policy = /* @__PURE__ */ freeze({ errors, addon, lag } as const);
+export const policy = /* @__PURE__ */ freeze({ errors, addon, lag, dates } as const);

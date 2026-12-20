@@ -1,10 +1,6 @@
-import { createClockifyLag, type ClockifyLag } from "@apet97/clockify115-sdk/lag";
-import { UnsafeUpdateError } from "@apet97/clockify115-sdk/updates";
-import {
-  resolveUncertainWrite,
-  runWrite,
-  type PossiblyCommittedCause,
-} from "@apet97/clockify115-sdk/write-outcome";
+import type { ClockifyLag } from "@apet97/clockify115-sdk/lag";
+import type { UnsafeUpdateError } from "@apet97/clockify115-sdk/updates";
+import type { PossiblyCommittedCause } from "@apet97/clockify115-sdk/write-outcome";
 import { BridgeGuardError } from "../clockify115/guard";
 import { jobFenceErrorOf } from "../jobs/fence";
 import { findCause } from "../shared/cause";
@@ -58,13 +54,13 @@ export type WriteOnceResult<T> =
  * Errors that end the handler or job instead of becoming an outcome: a lost job lease, a call outside `uses`, and an
  * update body that could not be built from the record (`UnsafeUpdateError`, thrown before anything was sent).
  */
-function rethrowOwn(error: unknown): void {
+function rethrowOwn(error: unknown, unsafeUpdate: typeof UnsafeUpdateError): void {
   const fenced = jobFenceErrorOf(error);
   if (fenced) throw fenced;
   const own = findCause(
     error,
     (value): value is BridgeGuardError | UnsafeUpdateError =>
-      value instanceof BridgeGuardError || value instanceof UnsafeUpdateError,
+      value instanceof BridgeGuardError || value instanceof unsafeUpdate,
   );
   if (own) throw own;
 }
@@ -97,12 +93,19 @@ export async function writeOnce<T>(
   const attempts = options.attempts ?? DEFAULT_ATTEMPTS;
   if (!Number.isSafeInteger(attempts) || attempts < 1)
     throw new RangeError("attempts must be a whole number of at least 1.");
+  // The optional peer loads here, not at import, so `/define` starts without it.
+  const [{ createClockifyLag }, { resolveUncertainWrite, runWrite }, { UnsafeUpdateError }] =
+    await Promise.all([
+      import("@apet97/clockify115-sdk/lag"),
+      import("@apet97/clockify115-sdk/write-outcome"),
+      import("@apet97/clockify115-sdk/updates"),
+    ]);
   for (let attempt = 1; ; attempt++) {
     signal?.throwIfAborted();
     const outcome = await runWrite(write, extractId === undefined ? {} : { extractId });
     if (outcome.status === "created")
       return { status: "applied", value: outcome.value, readBack: false };
-    rethrowOwn(outcome.error);
+    rethrowOwn(outcome.error, UnsafeUpdateError);
     if (outcome.status === "refused") {
       if (attempt >= attempts)
         return { status: "not-sent", attempts: attempt, error: outcome.error };
@@ -134,7 +137,7 @@ export async function writeOnce<T>(
       },
     );
     if (found.status === "found") return { status: "applied", value: found.value, readBack: true };
-    if (found.status === "unreadable") rethrowOwn(found.error);
+    if (found.status === "unreadable") rethrowOwn(found.error, UnsafeUpdateError);
     return unresolved(found.status);
   }
 }

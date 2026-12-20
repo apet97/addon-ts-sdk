@@ -210,7 +210,12 @@ async function open(
   assert.ok(url, "Set CLOCKIFY_TEST_POSTGRES_URL to a test database.");
   const pool = new Pool({ connectionString: url });
   const schema = "approval_payroll_" + crypto.randomUUID().replaceAll("-", "");
-  await pool.query("CREATE SCHEMA " + schema);
+  try {
+    await pool.query("CREATE SCHEMA " + schema);
+  } catch (error) {
+    await pool.end();
+    throw error;
+  }
   return {
     db: createPostgresDatabase(pool, { schema }),
     close: async () => {
@@ -378,8 +383,18 @@ export interface LabOptions {
 
 /** The add-on, the Clockify twin, the payroll sink and helpers to act as each person. */
 export async function lab(options: LabOptions = {}) {
-  const store = options.store ?? "sqlite";
   const stack = new AsyncDisposableStack();
+  try {
+    return await assemble(stack, options);
+  } catch (error) {
+    // A setup step that throws (no test database, say) must not leave the sink or the twin listening.
+    await stack.disposeAsync();
+    throw error;
+  }
+}
+
+async function assemble(stack: AsyncDisposableStack, options: LabOptions) {
+  const store = options.store ?? "sqlite";
   const sink = await payrollSink();
   stack.defer(() => sink.close());
   process.env[LOCAL_ORIGIN_VARIABLE] = sink.origin;

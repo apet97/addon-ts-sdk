@@ -227,30 +227,33 @@ describe("checkInvariants and the Clockify twin", { timeout: 60_000 }, () => {
   });
 
   /** A job that adds the workspace's first tag to an untagged entry: a write no recording covers. */
-  const tagger = defineAddon({
-    ...busy,
-    store: "sqlite",
-    jobs: {
-      tag: job({
-        every: "hour",
-        concurrency: "one-per-job",
-        uses: ["tags.list", "timeEntries.get", "timeEntries.update"],
-        async run(ctx) {
-          const [tag] = await ctx.clockify.tags.list({});
-          const entry = await ctx.clockify.timeEntries.get({ timeEntryId: ENTRY });
-          await ctx.clockify.timeEntries.update({
-            timeEntryId: ENTRY,
-            body: {
-              start: entry.timeInterval.start!,
-              end: entry.timeInterval.end!,
-              tagIds: [tag!.id!],
-            },
-          });
-          return "tagged";
-        },
-      }),
-    },
-  });
+  /** Tags the entry. `stamp` rewrites the times it sends back. */
+  const taggerWith = (stamp: (instant: string) => string) =>
+    defineAddon({
+      ...busy,
+      store: "sqlite",
+      jobs: {
+        tag: job({
+          every: "hour",
+          concurrency: "one-per-job",
+          uses: ["tags.list", "timeEntries.get", "timeEntries.update"],
+          async run(ctx) {
+            const [tag] = await ctx.clockify.tags.list({});
+            const entry = await ctx.clockify.timeEntries.get({ timeEntryId: ENTRY });
+            await ctx.clockify.timeEntries.update({
+              timeEntryId: ENTRY,
+              body: {
+                start: stamp(entry.timeInterval.start!),
+                end: stamp(entry.timeInterval.end!),
+                tagIds: [tag!.id!],
+              },
+            });
+            return "tagged";
+          },
+        }),
+      },
+    });
+  const tagger = taggerWith((instant) => instant);
 
   it("answers a write no recording covers from the behaviour model by default", async () => {
     const tagged: string[][] = [];
@@ -331,8 +334,10 @@ describe("checkInvariants and the Clockify twin", { timeout: 60_000 }, () => {
   });
 
   it('names the operation the twin has no recording for in the failure trace with decisions: "recorded"', async () => {
+    // Recorded decisions answer an entry update from the model only for whole-second times, as every recorded
+    // update sends; a sub-second time stays outside every recording.
     const report = await checkInvariants({
-      addon: tagger,
+      addon: taggerWith((instant) => instant.replace(/(\.\d+)?Z$/, ".5Z")),
       ...schedules,
       emulator: { decisions: "recorded" },
       length: 1,

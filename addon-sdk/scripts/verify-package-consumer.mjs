@@ -312,7 +312,6 @@ function runTypeScriptConsumer(dir, typesRoot, tscBin) {
 } from "@apet97/clockify-addon-sdk";
 import * as clockify from "@apet97/clockify-addon-sdk/clockify";
 import { createNodeHttpAddonServer, handleFetchRequest } from "@apet97/clockify-addon-sdk/adapters";
-import { generateTestKeys } from "@apet97/clockify-addon-sdk/testing";
 import schema15 from "@apet97/clockify-addon-sdk/schemas/clockify-manifests/1.5.json" with { type: "json" };
 import schemaProvenance from "@apet97/clockify-addon-sdk/schemas/clockify-manifests/provenance.json" with { type: "json" };
 
@@ -351,7 +350,7 @@ const ambiguousWebhookOptions: ClockifyVerifiedWebhookRequestOptions = {
 void createClockifyNumberSetting({ id: "n", name: "Number", accessLevel: "ADMINS", value: 1 });
 void generated.v1_5.ClockifyManifestBuilder;
 void testing.signTestToken;
-void generateTestKeys;
+void testing.generateTestKeys;
 void createNodeHttpAddonServer(addon);
 void handleFetchRequest;
 void schema15.version;
@@ -376,14 +375,13 @@ function runCommonJsTypeScriptConsumer(dir, typesRoot, tscBin) {
     `import sdk = require("@apet97/clockify-addon-sdk");
 import clockify = require("@apet97/clockify-addon-sdk/clockify");
 import adapters = require("@apet97/clockify-addon-sdk/adapters");
-import testing = require("@apet97/clockify-addon-sdk/testing");
 
 void sdk.ClockifyAddon;
 void sdk.ClockifyManifest.v1_5Builder;
 void sdk.generated.v1_5.ClockifyManifestBuilder;
 void clockify.verifyClockifyLifecycleRequest;
 void adapters.createNodeHttpAddonServer;
-void testing.generateTestKeys;
+void sdk.testing.generateTestKeys;
 ${standaloneProbe()}
 `,
     "utf8",

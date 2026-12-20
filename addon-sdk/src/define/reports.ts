@@ -1,5 +1,5 @@
-import { entriesStartingIn, startOfDayIn } from "@apet97/clockify115-sdk/dates";
-import { iterAll, type IterOptions } from "@apet97/clockify115-sdk/iter";
+import type { IterOptions } from "@apet97/clockify115-sdk/iter";
+import { startOfDayIn } from "./days";
 import { httpResponse, type HttpResult } from "./responses";
 import { windowOfDays, type TimeWindow } from "./inputs";
 
@@ -52,6 +52,8 @@ export async function listAll<L extends Lister<never, unknown>>(
   request?: Without<RequestOf<L>>,
 ): Promise<ItemOf<L>[]> {
   const items: ItemOf<L>[] = [];
+  // The optional peer loads here, not at import, so `/define` starts without it.
+  const { iterAll } = await import("@apet97/clockify115-sdk/iter");
   for await (const item of iterAll(
     list as unknown as Lister<object, ItemOf<L>>,
     (request ?? {}) as object,
@@ -108,6 +110,7 @@ export async function* timeEntriesIn<E extends Entry>(
       )
     ).map((user) => user.id);
   }
+  const { entriesStartingIn } = await import("@apet97/clockify115-sdk/dates");
   const seen = new Set<string>();
   for (const userId of new Set(users))
     for await (const entry of entriesStartingIn(

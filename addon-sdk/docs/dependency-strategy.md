@@ -60,7 +60,8 @@ contract:
 
 - Install `@apet97/clockify115-sdk` in the range `>=0.15.0 <2.0.0` for the entity client, operation
   catalog, and webhook codecs. Strict TypeScript consumers of `/clockify115`, `/define`,
-  `/runtime/node`, and `/runtime/worker` also use its declarations.
+  `/runtime/node`, `/runtime/worker`, and `/testing` (whose invariant checker drives a `/define`
+  add-on) also use its declarations. Every entry point loads at run time without it.
 - Install `pg` in the range `^8.11.0` when the Node runtime constructs a pool from a database URL.
   The `/stores/postgres` adapter accepts an injected pool through a structural interface.
 - The SQL store, jobs, and component UI entry points can be used without either peer. Importing a
