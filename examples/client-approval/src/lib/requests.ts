@@ -1,6 +1,7 @@
 import { policy } from "@apet97/clockify115-sdk/behavior";
 import { classifyClockifyError } from "@apet97/clockify115-sdk/errors";
 import { iterPages, type PaginatedRequest } from "@apet97/clockify115-sdk/iter";
+import { resendRefusedWrite } from "@apet97/clockify115-sdk/write-outcome";
 import { sha256 } from "@noble/hashes/sha2.js";
 import { bytesToHex } from "@noble/hashes/utils.js";
 import type { Context } from "../generated/context.js";
@@ -148,26 +149,35 @@ export async function find(
 /**
  * Change an approval request to the decision. Returns applied, also when the request already has that state,
  * or why the decision is not applied. Clockify does not list rejected requests, so only an approval can match.
+ * `deadline` (epoch ms) ends the resends after Clockify's own 429; it defaults to the add-on attempt limit.
  */
 export async function apply(
   clockify: Writer,
   requestId: string,
   state: "APPROVED" | "REJECTED",
   note: string,
+  deadline = Date.now() + policy.addon.deadline,
 ): Promise<Exclude<Outcome, "waiting" | "partial"> | "applied"> {
   try {
-    await clockify.approvals.updateStatus({
-      approvalRequestId: requestId,
-      state,
-      note,
-    });
+    // Clockify's own rate-limit refusal applied nothing, so the decision is sent again after a pause, at most 10
+    // times, and never past the deadline: a refused decision is left unconfirmed instead of outliving the request.
+    await resendRefusedWrite(
+      () =>
+        clockify.approvals.updateStatus({
+          approvalRequestId: requestId,
+          state,
+          note,
+        }),
+      { deadline },
+    );
     return "applied";
   } catch (error) {
     const status = classifyClockifyError(error)?.statusCode;
     if (status === 401 || status === 403) return "forbidden";
     if (status === 404) return "gone";
     // An answer is never proof that the change was not applied (AM-4). After another 4xx, read the request back;
-    // without an answer, after a 429 or after a 5xx, leave the decision unconfirmed.
+    // without an answer, after a 429 (also Clockify's own, refused on every send) or after a 5xx, leave the decision
+    // unconfirmed.
     if (status === undefined || status < 400 || status >= 500 || status === 429)
       return "unconfirmed";
   }

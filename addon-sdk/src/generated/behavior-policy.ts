@@ -16,7 +16,7 @@ export const errors = /* @__PURE__ */ freeze({
 } as const);
 
 export const addon = /* @__PURE__ */ freeze({
-  /** A replayable body is not proof that replay is harmless. Unit: methods. Policy `addon.replayAfter429`. */
+  /** A replayable body is not proof that replay is harmless: the transport loop resends only a read after a 429. A write that Clockify refused with its own rate-limit message is sent again by the outer send() or runWrite (retry.refusedWrites), never by the transport loop. Unit: methods. Policy `addon.replayAfter429`. */
   "replayAfter429": "reads-only",
   /** A job's read may repeat five times when the call sets no maxRetries. The guard and the SDK's retry loop spend one budget per call, so a per-call maxRetries fixes it and nothing restarts it. Unit: retries. Policy `addon.waits`. */
   "waits": 5,
@@ -94,7 +94,7 @@ export const addon = /* @__PURE__ */ freeze({
   "eventPrecedence": 900000,
   /** Safe verbs are eligible for transient responses and transport failures. The operation-aware bridge has a separate rule. Unit: http-methods. Policy `addon.readMethods`. */
   "readMethods": ["GET","HEAD","OPTIONS"],
-  /** A mutation is never sent again after a 429, whatever its body (AM-4). Unit: enabled. Policy `addon.nonRead429`. */
+  /** The client's transport loop never sends a mutation again after a 429, whatever its body (AM-4). A write that Clockify refused with its own rate-limit message is sent again by the outer send() through the SDK's resendRefusedWrite (retry.refusedWrites), never by this loop. Unit: enabled. Policy `addon.nonRead429`. */
   "nonRead429": false,
   /** Limit the client search independently of approval status pages. Unit: pages. Policy `addon.approverPages`. */
   "approverPages": 4,

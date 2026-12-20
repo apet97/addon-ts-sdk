@@ -8,11 +8,19 @@ import { JobFenceError } from "../src/jobs/fence";
 
 const tag = { id: "tag-1", name: "marker" };
 const now = createClockifyLag({ scale: 0 });
+/** A 429 from something in front of Clockify: it may follow an applied write. */
 const rateLimited = () =>
   new RateLimitError({
     statusCode: 429,
-    body: { message: "Too many requests" },
+    body: { message: "Rate exceeded" },
     rawResponse: new Response(null, { headers: { "Retry-After": "2" } }),
+  });
+/** Clockify's own refusal, answered before the write is applied. */
+const refused = (message = "Too many requests") =>
+  new RateLimitError({
+    statusCode: 429,
+    body: { message, code: 429 },
+    rawResponse: new Response(null, { headers: { "Retry-After": "0" } }),
   });
 const neverSent = () =>
   new ClockifyConnectionError({
@@ -30,7 +38,7 @@ describe("writeOnce", () => {
     expect(write).toHaveBeenCalledOnce();
   });
 
-  it("never sends a write answered 429 again, and reads it back instead (AM-4)", async () => {
+  it("never sends a write answered with another 429 again, and reads it back instead (AM-4)", async () => {
     const write = vi.fn().mockRejectedValue(rateLimited());
     const readBack = vi.fn().mockResolvedValue(undefined);
     const result = await writeOnce(write, { readBack, lag: now, attempts: 5 });
@@ -55,9 +63,56 @@ describe("writeOnce", () => {
 
   it("rethrows an update body that could not be built, since nothing was sent", async () => {
     const write = vi.fn(async () =>
-      timeEntryUpdate.body({ timeInterval: { start: "2026-11-02T09:00:00Z" } }, { description: "x" }),
+      timeEntryUpdate.body(
+        { timeInterval: { start: "2026-11-02T09:00:00Z" } },
+        { description: "x" },
+      ),
     );
     await expect(writeOnce(write)).rejects.toBeInstanceOf(UnsafeUpdateError);
+    expect(write).toHaveBeenCalledOnce();
+  });
+
+  it.each(["Too many requests", "Too many requests!"])(
+    "sends a write Clockify refused for its rate limit (%s) again, checking beforeResend each time",
+    async (message) => {
+      const write = vi
+        .fn()
+        .mockRejectedValueOnce(refused(message))
+        .mockRejectedValueOnce(refused(message))
+        .mockResolvedValueOnce(tag);
+      const beforeResend = vi.fn();
+      await expect(writeOnce(write, { beforeResend })).resolves.toEqual({
+        status: "applied",
+        value: tag,
+        readBack: false,
+      });
+      expect(write).toHaveBeenCalledTimes(3);
+      expect(beforeResend).toHaveBeenCalledTimes(2);
+    },
+  );
+
+  it("reports a write Clockify refused on every send as rate-limited, never read back", async () => {
+    const write = vi.fn().mockRejectedValue(refused());
+    const readBack = vi.fn();
+    await expect(writeOnce(write, { readBack, lag: now })).resolves.toMatchObject({
+      status: "rate-limited",
+      sends: 11,
+      retryAfterMs: 0,
+    });
+    expect(write).toHaveBeenCalledTimes(11);
+    expect(readBack).not.toHaveBeenCalled();
+  });
+
+  it("stops at a lost fence between resends without sending again", async () => {
+    const fenced = new JobFenceError("lost-lease");
+    const write = vi.fn().mockRejectedValue(refused());
+    await expect(
+      writeOnce(write, {
+        beforeResend: () => {
+          throw fenced;
+        },
+      }),
+    ).rejects.toBe(fenced);
     expect(write).toHaveBeenCalledOnce();
   });
 

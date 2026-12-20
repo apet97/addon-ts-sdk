@@ -83,13 +83,18 @@ budget is per process: set `shared: true` when several processes use one SQLite 
 each memory-store process a share of `perSecond`. The pause after a 429 stays per process. Uninstall
 deletes the workspace's row with its other rows.
 
-A write is never sent again after Clockify answered it, a 429 included (AM-4): the behaviour model
-has no evidence that Clockify drops a rate-limited write. Send writes with `writeOnce` from
-`@apet97/clockify-addon-sdk/define` instead of a retry loop. It sends again only a request that
-provably never left the add-on (at most `attempts` times, default 3). After a 429, a 5xx, another
-error reply or a lost answer, it runs your `readBack` after the model's settle wait (5 s, then 30 s
-more if the first look finds nothing) and returns `applied` or `unresolved`; leave an unresolved
-write to the next reconcile run or report it. In a page or view, pass
+A write is never sent again after Clockify answered it (AM-4), with one exception: Clockify's own
+rate-limit refusal, a 429 whose `message` is "Too many requests!" or "Too many requests", is answered
+before the write is applied (measured on app.clockify.me on 2026-11-18 and 2026-11-19: none of the
+refused creates landed). Send writes with `writeOnce` from `@apet97/clockify-addon-sdk/define`
+instead of a retry loop. After Clockify's own refusal it sends the write again after the
+`Retry-After` it names, or 1 s doubling up to 10 s, plus a random jitter of up to half that pause, at most 10 times, checking `beforeResend` and, in
+a job, the job's fence before each resend; refused every time, it returns `rate-limited`, which is
+safe to send later. It also sends again a request that provably never left the add-on (at most
+`attempts` times, default 3). After a 429 with any other body (something in front of Clockify may
+answer it after the write was applied), a 5xx, another error reply or a lost answer, it runs your
+`readBack` after the model's settle wait (5 s, then 30 s more if the first look finds nothing) and
+returns `applied` or `unresolved`; leave an unresolved write to the next reconcile run or report it. In a page or view, pass
 `lag: createClockifyLag({ scale: 0 })` (`@apet97/clockify115-sdk/lag`) to look once at once.
 
 ```ts
@@ -116,7 +121,7 @@ Its reads and resends go through `ctx.clockify`, so they wait for the workspace 
 429 pause. A lost job lease, a call outside `uses` and an update body that could not be built
 (`UnsafeUpdateError`, before anything was sent) still throw.
 
-To finish with every record right while some writes get a 429, reconcile in bounded passes rather
+To finish with every record right while some writes stay unresolved, reconcile in bounded passes rather
 than resending: list the records, send each change still missing with `writeOnce`, then list again
 and send only what the fresh read still shows missing. The fresh read decides each new write, so an
 update that sets fields is safe to send again when it is still missing; for a create, search for its

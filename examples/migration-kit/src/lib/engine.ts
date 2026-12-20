@@ -53,6 +53,8 @@ export const FINAL_CHECK_SETTLE_MS = policy.lag.final;
 
 /** The row reason of a request that never left the add-on. */
 const NOT_SENT = "not-sent";
+/** The row reason of a create Clockify refused for its own rate limit on every send: nothing was applied. */
+const RATE_LIMITED = "rate-limited";
 /** The row reason of a confirmed absence: Clockify does not have what was sent. */
 const ABSENT = "absent";
 /** An error reply's row reason starts with this, then the reply's code. */
@@ -154,13 +156,19 @@ export async function projectOf(
   return created?.status === "created" ? created.targetId : undefined;
 }
 
-/** The SDK row outcome of a Clockify write. Only a request that never left the add-on is refused. */
+/**
+ * The SDK row outcome of a Clockify write. Only a request that never left the add-on, or one Clockify refused for its
+ * own rate limit on every send, is refused.
+ */
 function rowOutcome(
   outcome: WriteOutcome<{ id: string }>,
 ): RowOutcome<{ id: string }> {
   if (outcome.status === "created") return outcome;
   if (outcome.status === "refused")
-    return { status: "refused", reason: NOT_SENT };
+    return {
+      status: "refused",
+      reason: outcome.reason.kind === "rate-limited" ? RATE_LIMITED : NOT_SENT,
+    };
   return {
     status: "possibly-committed",
     cause:
@@ -218,7 +226,8 @@ export async function runImport(
 
   /**
    * Send one row through processRow until Clockify has it or refused it. A confirmed absence is sent again, at most
-   * MAX_SENDS times in this run; a request that never left the add-on stops the import so a later run sends it.
+   * MAX_SENDS times in this run; a request that never left the add-on, or that Clockify refused for its rate limit
+   * on every send, stops the import so a later run sends it.
    */
   async function send(
     key: string,
@@ -241,6 +250,13 @@ export async function runImport(
         throw new Stop(
           "CLOCKIFY_UNAVAILABLE",
           "Clockify did not take the entries. Continue the import later.",
+        );
+      }
+      if (row.status === "refused" && row.reason === RATE_LIMITED) {
+        await runtime.releaseRow(key);
+        throw new Stop(
+          "CLOCKIFY_RATE_LIMITED",
+          "Clockify kept refusing entries for its rate limit. Continue the import later; nothing was written twice.",
         );
       }
       if (

@@ -4077,7 +4077,9 @@ export interface ClockifyAddonRequestOptions extends RequestInit {
 export declare class ClockifyAddonHttpError extends Error {
     readonly status: number;
     readonly responseBody: string;
-    constructor(status: number, responseBody: string);
+    /** For a 429: the wait the answer asked for in Retry-After or X-RateLimit-Reset. */
+    readonly retryAfterMs?: number;
+    constructor(status: number, responseBody: string, retryAfterMs?: number);
 }
 export declare class ClockifyAddonClient {
     private readonly token;
@@ -4091,7 +4093,14 @@ export declare class ClockifyAddonClient {
     constructor(options: ClockifyAddonClientOptions);
     static fromInstallation(record: ClockifyInstallationRecord, options?: Omit<ClockifyAddonClientOptions, "token" | "backendUrl">): ClockifyAddonClient;
     private notifyRetry;
+    /**
+     * Sends a request. A write that Clockify refused for its own rate limit (a 429 whose `message` is "Too many
+     * requests!" or "Too many requests") was not applied, so it is sent again through the peer SDK's
+     * `resendRefusedWrite`: after the refusal's wait, or 1 s doubling to 10 s, plus jitter, at most 10 times. Without the
+     * peer SDK, or with a body that cannot be sent twice, the refusal is thrown as it is.
+     */
     private send;
+    private sendOnce;
     exchangeUserToken(userId: string): Promise<string>;
     getSettings<T = ClockifyStructuredSettingsResponse>(workspaceId: string): Promise<T>;
     updateSettings<T = unknown>(workspaceId: string, updates: readonly ClockifySettingUpdate[]): Promise<T>;
@@ -8236,7 +8245,9 @@ export interface ClockifyAddonRequestOptions extends RequestInit {
 export declare class ClockifyAddonHttpError extends Error {
     readonly status: number;
     readonly responseBody: string;
-    constructor(status: number, responseBody: string);
+    /** For a 429: the wait the answer asked for in Retry-After or X-RateLimit-Reset. */
+    readonly retryAfterMs?: number;
+    constructor(status: number, responseBody: string, retryAfterMs?: number);
 }
 export declare class ClockifyAddonClient {
     private readonly token;
@@ -8250,7 +8261,14 @@ export declare class ClockifyAddonClient {
     constructor(options: ClockifyAddonClientOptions);
     static fromInstallation(record: ClockifyInstallationRecord, options?: Omit<ClockifyAddonClientOptions, "token" | "backendUrl">): ClockifyAddonClient;
     private notifyRetry;
+    /**
+     * Sends a request. A write that Clockify refused for its own rate limit (a 429 whose `message` is "Too many
+     * requests!" or "Too many requests") was not applied, so it is sent again through the peer SDK's
+     * `resendRefusedWrite`: after the refusal's wait, or 1 s doubling to 10 s, plus jitter, at most 10 times. Without the
+     * peer SDK, or with a body that cannot be sent twice, the refusal is thrown as it is.
+     */
     private send;
+    private sendOnce;
     exchangeUserToken(userId: string): Promise<string>;
     getSettings<T = ClockifyStructuredSettingsResponse>(workspaceId: string): Promise<T>;
     updateSettings<T = unknown>(workspaceId: string, updates: readonly ClockifySettingUpdate[]): Promise<T>;
@@ -10374,13 +10392,20 @@ import type { ClockifyLag } from "@apet97/clockify115-sdk/lag";
 import type { PossiblyCommittedCause } from "@apet97/clockify115-sdk/write-outcome";
 export interface WriteOnceOptions<T> {
     /**
-     * Look for the write's effect after an answer that does not settle it: a 429, a 5xx, another error reply, a
+     * Look for the write's effect after an answer that does not settle it: a 429 with another body than Clockify's own
+     * rate-limit message, a 5xx, another error reply, a
      * timeout or a lost answer. Return the record when Clockify has it (for an update: when the record shows the new
      * value), or `undefined`. It only decides whether the write is known to be applied; it never starts a resend.
      */
     readonly readBack?: () => Promise<T | undefined>;
     /** Sends in all for a request that provably never left the add-on. Defaults to 3. */
     readonly attempts?: number;
+    /**
+     * Runs before each resend of a write Clockify refused for its own rate limit. A write through a job's
+     * `ctx.clockify` already checks the job's fence before every send; pass the check here for a write sent another way.
+     * What it throws ends the helper; nothing was applied, because Clockify refused the earlier send.
+     */
+    readonly beforeResend?: () => void | Promise<void>;
     /** Ends the waits between sends and the read-back. Pass it to the write call too, to end the send. */
     readonly signal?: AbortSignal;
     /**
@@ -10406,6 +10431,17 @@ export type WriteOnceResult<T> =
     readonly error: unknown;
 }
 /**
+ * Clockify refused every send for its own rate limit (a 429 whose `message` is "Too many requests!" or "Too many
+ * requests"), which it answers before applying a write, so nothing was applied. Sending it later is safe.
+ */
+ | {
+    readonly status: "rate-limited";
+    readonly sends: number;
+    /** The wait the last refusal asked for. The workspace request budget already holds later calls for it. */
+    readonly retryAfterMs?: number;
+    readonly error: unknown;
+}
+/**
  * Clockify may have applied the write, and the read-back did not find it, could not read, or was not given. Do not
  * send it again: reconcile later from what Clockify then shows, or tell the person to check.
  */
@@ -10413,19 +10449,22 @@ export type WriteOnceResult<T> =
     readonly status: "unresolved";
     readonly cause: PossiblyCommittedCause;
     readonly statusCode?: number;
-    /** For a 429: the wait the answer asked for. The workspace request budget already holds later calls for it. */
+    /** For a 429 with another body: the wait the answer asked for. The workspace request budget already holds later calls for it. */
     readonly retryAfterMs?: number;
     readonly readBack: "absent" | "unreadable" | "skipped";
     readonly error: unknown;
 };
 /**
- * Send one Clockify write under rate limiting without ever resending a write that may have reached Clockify (AM-4).
+ * Send one Clockify write under rate limiting without ever resending a write that may have been applied (AM-4).
  *
  * The write goes through `ctx.clockify`, so it waits in the workspace request budget, and a 429 pauses every later
- * call of the workspace for the wait it asks for. The helper sends again only a request that provably never left the
- * add-on (the peer SDK's `runWrite` decides that from the behaviour model, which today proves no answered write
- * unapplied, including a 429), at most `attempts` times with a growing pause. Any other answer that does not settle
- * the write runs `readBack` after the model's settle wait, and the outcome is `applied` or `unresolved`.
+ * call of the workspace for the wait it asks for. Clockify's own rate-limit refusal (a 429 whose `message` is "Too many
+ * requests!" or "Too many requests") is answered before the write is applied, so the peer SDK's `runWrite` sends the
+ * write again after the refusal's `Retry-After` or a pause of 1 s doubling up to 10 s, plus jitter, at most 10 times, checking
+ * `beforeResend` (and, through a job's `ctx.clockify`, the job's fence) before each resend; refused every time, the
+ * outcome is `rate-limited`. A request that provably never left the add-on is sent again at most `attempts` times with
+ * a growing pause. Any other answer that does not settle the write, a 429 with another body included, runs
+ * `readBack` after the model's settle wait, and the outcome is `applied` or `unresolved`.
  *
  * ```ts
  * const result = await writeOnce(

@@ -54,7 +54,7 @@ Reports come from recordings. Seed them as they were recorded:
 - integer USD `hourlyRate` and `costRate`, 0 when not billable
 - no entry that crosses the report range
 
-One virtual second passes before each step, so the per-second rate limit of the twin applies to each step. A page, view or action sends a read answered 429 again at most twice, and never sends a write again. So a page under repeated `clockify-429` faults, or a page whose write gets one, answers an error unless it handles it.
+One virtual second passes before each step, so the per-second rate limit of the twin applies to each step. A page, view or action sends a read answered 429 again at most twice. Its transport never sends a write again; `writeOnce` sends a write again only after Clockify's own refusal (`clockify-429`), never after a `proxy-429`. So a page under repeated `clockify-429` faults, or a page whose write gets a `proxy-429`, answers an error unless it handles it.
 
 The approved invariants of the short-entries example in the SDK repository:
 

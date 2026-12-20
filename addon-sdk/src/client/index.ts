@@ -41,12 +41,23 @@ export class ClockifyAddonHttpError extends Error {
 
   readonly status: number;
   readonly responseBody: string;
+  /** For a 429: the wait the answer asked for in Retry-After or X-RateLimit-Reset. */
+  readonly retryAfterMs?: number;
 
-  constructor(status: number, responseBody: string) {
+  constructor(status: number, responseBody: string, retryAfterMs?: number) {
     super(`Clockify add-on request failed with HTTP ${status}.`);
     this.name = "ClockifyAddonHttpError";
     this.status = status;
     this.responseBody = responseBody;
+    if (retryAfterMs !== undefined) this.retryAfterMs = retryAfterMs;
+  }
+}
+
+function parsedBody(text: string): unknown {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return undefined;
   }
 }
 
@@ -117,8 +128,8 @@ const RETRYABLE_READ_STATUS_CODES = new Set<number>(addon.transientReads);
 
 /**
  * The client's one repeat decision (AM-4). A read may be sent again after a 429, a transient status or a lost
- * response. A write never is: a 429 with either Clockify message, a lost response or a timeout does not prove that
- * Clockify ignored it.
+ * response. A write is not sent again here: a lost response, a timeout or a 429 with another body does not prove that
+ * Clockify ignored it. Only Clockify's own rate-limit refusal does, and `send` resends that through the SDK.
  */
 function repeatsAfterFailure(method: string): boolean {
   return (addon.readMethods as readonly string[]).includes(method);
@@ -230,7 +241,49 @@ export class ClockifyAddonClient {
     }
   }
 
+  /**
+   * Sends a request. A write that Clockify refused for its own rate limit (a 429 whose `message` is "Too many
+   * requests!" or "Too many requests") was not applied, so it is sent again through the peer SDK's
+   * `resendRefusedWrite`: after the refusal's wait, or 1 s doubling to 10 s, plus jitter, at most 10 times. Without the
+   * peer SDK, or with a body that cannot be sent twice, the refusal is thrown as it is.
+   */
   private async send<T>(
+    segments: readonly string[],
+    options: ClockifyAddonRequestOptions,
+    consume: (response: Response, signal: AbortSignal) => T | Promise<T>,
+  ): Promise<T> {
+    const body = options.body;
+    const resendable =
+      body == null ||
+      typeof body === "string" ||
+      body instanceof URLSearchParams ||
+      body instanceof ArrayBuffer ||
+      ArrayBuffer.isView(body);
+    if (repeatsAfterFailure((options.method ?? "GET").toUpperCase()) || !resendable)
+      return this.sendOnce(segments, options, consume);
+    const [resend, sdkErrors] = await Promise.all([
+      import("@apet97/clockify115-sdk/write-outcome").catch(() => undefined),
+      import("@apet97/clockify115-sdk/errors").catch(() => undefined),
+    ]);
+    if (!resend || !sdkErrors) return this.sendOnce(segments, options, consume);
+    const signals = [this.signal, options.signal].filter(
+      (signal): signal is AbortSignal => signal !== undefined && signal !== null,
+    );
+    const signal = signals.length > 1 ? AbortSignal.any(signals) : signals[0];
+    return resend.resendRefusedWrite(() => this.sendOnce(segments, options, consume), {
+      ...(signal && { signal }),
+      refusal: (error) =>
+        error instanceof ClockifyAddonHttpError &&
+        error.status === 429 &&
+        sdkErrors.isClockifyRateLimitBody(parsedBody(error.responseBody))
+          ? error.retryAfterMs === undefined
+            ? {}
+            : { retryAfterMs: error.retryAfterMs }
+          : undefined,
+    });
+  }
+
+  private async sendOnce<T>(
     segments: readonly string[],
     options: ClockifyAddonRequestOptions,
     consume: (response: Response, signal: AbortSignal) => T | Promise<T>,
@@ -310,9 +363,13 @@ export class ClockifyAddonClient {
           };
         }
         if (!response.ok) {
+          const wait = (errors.rateStatus as readonly number[]).includes(response.status)
+            ? requestedWait(response)
+            : undefined;
           throw new ClockifyAddonHttpError(
             response.status,
             await readText(response, signal, addon.errorBytes),
+            wait,
           );
         }
         return { value: await consume(response, signal) };

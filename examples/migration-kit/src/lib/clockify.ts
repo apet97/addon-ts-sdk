@@ -9,6 +9,7 @@ import {
 } from "@apet97/clockify115-sdk/errors";
 import { iterPages, type IterOptions } from "@apet97/clockify115-sdk/iter";
 import {
+  resendRefusedWrite,
   runWrite,
   type WriteOutcome,
 } from "@apet97/clockify115-sdk/write-outcome";
@@ -207,10 +208,12 @@ export function sameEntry(body: EntryBody, entry: ListedEntry): boolean {
 
 /**
  * The Clockify side the engine writes to. The add-on builds it from `ctx.clockify`; every call waits for the SDK's
- * shared request budget, which also pauses the workspace after a 429.
+ * shared request budget, which also pauses the workspace after a 429. A create that Clockify refuses for its own rate
+ * limit ("Too many requests!") is sent again by `runWrite` after a pause, up to 10 times; the job's `ctx.clockify`
+ * checks the job's fence before each send, and `signal` ends the pause when the lease ends.
  */
 export interface Destination {
-  /** `signal` ends the send when the job's lease ends, before the request leaves if it is still waiting. */
+  /** `signal` ends the send, or the pause before a resend, when the job's lease ends. */
   createEntry(
     body: EntryBody,
     signal?: AbortSignal,
@@ -223,7 +226,7 @@ export interface Destination {
   ): Promise<WriteOutcome<{ id: string }>>;
   findProject(name: string): Promise<{ id: string } | undefined>;
   projects(): Promise<DestProject[]>;
-  /** Set a project member's rates. A null leaves that rate as it is. */
+  /** Set a project member's rates. A null leaves that rate as it is. Clockify's own 429 is sent again, as for a create. */
   setMemberRates(
     projectId: string,
     userId: string,
@@ -240,13 +243,16 @@ export interface MemberRateWrite {
 export function clockifyDestination(clockify: ImportClient): Destination {
   return {
     createEntry: (body, signal) =>
-      runWrite(async () => {
-        const { id } = await clockify.timeEntries.createForUser(
-          { ...body },
-          { abortSignal: signal },
-        );
-        return { id };
-      }),
+      runWrite(
+        async () => {
+          const { id } = await clockify.timeEntries.createForUser(
+            { ...body },
+            { abortSignal: signal },
+          );
+          return { id };
+        },
+        signal ? { signal } : {},
+      ),
     async findEntry(body) {
       const window = {
         start: body.start,
@@ -272,13 +278,16 @@ export function clockifyDestination(clockify: ImportClient): Destination {
       return undefined;
     },
     createProject: (name, signal) =>
-      runWrite(async () => {
-        const { id } = await clockify.projects.create(
-          { name, isPublic: true },
-          { abortSignal: signal },
-        );
-        return { id };
-      }),
+      runWrite(
+        async () => {
+          const { id } = await clockify.projects.create(
+            { name, isPublic: true },
+            { abortSignal: signal },
+          );
+          return { id };
+        },
+        signal ? { signal } : {},
+      ),
     async findProject(name) {
       const found = (await readProjects(clockify)).find(
         (project) => fold(project.name) === fold(name),
@@ -286,19 +295,20 @@ export function clockifyDestination(clockify: ImportClient): Destination {
       return found && { id: found.id };
     },
     projects: () => readProjects(clockify),
+    // Each rate is sent again only while Clockify refuses it for its own rate limit, which applied nothing.
     async setMemberRates(projectId, userId, rates) {
-      if (rates.hourlyCents !== null)
-        await clockify.projects.updateUserHourlyRate({
-          projectId,
-          userId,
-          amount: rates.hourlyCents,
-        });
-      if (rates.costCents !== null)
-        await clockify.projects.updateUserCostRate({
-          projectId,
-          userId,
-          amount: rates.costCents,
-        });
+      if (rates.hourlyCents !== null) {
+        const amount = rates.hourlyCents;
+        await resendRefusedWrite(() =>
+          clockify.projects.updateUserHourlyRate({ projectId, userId, amount }),
+        );
+      }
+      if (rates.costCents !== null) {
+        const amount = rates.costCents;
+        await resendRefusedWrite(() =>
+          clockify.projects.updateUserCostRate({ projectId, userId, amount }),
+        );
+      }
     },
   };
 }

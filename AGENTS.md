@@ -93,7 +93,7 @@ Keep the tested default SDK dependency range in the creator README equal to its 
 - Keep installation and webhook credentials on the server and encrypted at rest. Use ephemeral stores only for local development. Never expose installation credentials to generated UI or to logs.
 - Keep the Node and Fetch body-limit semantics the same for declared and streamed bodies. The host application owns Express body limits. Reject a malformed size before application error handling. Reject an oversized body before dispatch.
 - A safe read can retry transient failures and a `429` within one budget per call.
-- Never send a mutation again after it could have reached Clockify. This includes a `429` with either rate-limit message, a lost response and a timeout.
+- Never send a mutation again after it could have been applied: a lost response, a timeout, a 5xx and a `429` with another body included. Clockify's own rate-limit refusal (a `429` whose `message` is "Too many requests!" or "Too many requests") comes before the write is applied: `writeOnce` and the SDK's `runWrite` send it again after a pause, at most 10 times, with the fence check before each resend.
 - A caller abort is terminal. Keep the timeout bounds validated. Before backoff, cancel each discarded retry body, so that it cannot replace the intended result.
 - Never hardcode Clockify service hosts. Build `/v1` entity bases from the documented verified inputs. Keep the signed `backendUrl` for Marketplace `/addon/...` calls.
 - Encode every dynamic path segment. Reject empty and dot-only segments before transport.
