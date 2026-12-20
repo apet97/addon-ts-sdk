@@ -1,0 +1,26 @@
+{
+  "specVersion": 2,
+  "key": "billable-amount",
+  "name": "Billable amount",
+  "description": "Shows how much a date range can be invoiced, in the workspace currency.",
+  "schemaVersion": "1.3",
+  "runtime": "node",
+  "store": "sqlite",
+  "components": {
+    "billing": {
+      "type": "sidebar",
+      "label": "Billable amount",
+      "accessLevel": "ADMINS",
+      "path": "/billing",
+      "views": {
+        "amount": {
+          "path": "/api/billable-amount",
+          "accessLevel": "ADMINS",
+          "query": { "start": "date", "end": "date" },
+          "uses": ["workspaces.get", "users.list", "timeEntries.listForUser"]
+        }
+      }
+    }
+  },
+  "$schema": "./node_modules/create-clockify-addon/addon.spec.schema.json"
+}

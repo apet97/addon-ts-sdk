@@ -1,0 +1,26 @@
+{
+  "specVersion": 2,
+  "key": "csv-export",
+  "name": "CSV export",
+  "description": "Downloads every user's finished time entries for a date range as CSV for payroll.",
+  "schemaVersion": "1.3",
+  "runtime": "node",
+  "store": "sqlite",
+  "components": {
+    "export": {
+      "type": "sidebar",
+      "label": "CSV export",
+      "accessLevel": "ADMINS",
+      "path": "/export",
+      "views": {
+        "csv": {
+          "path": "/api/export.csv",
+          "accessLevel": "ADMINS",
+          "query": { "start": "date", "end": "date" },
+          "uses": ["users.list", "projects.list", "timeEntries.listForUser"]
+        }
+      }
+    }
+  },
+  "$schema": "./node_modules/create-clockify-addon/addon.spec.schema.json"
+}

@@ -8,7 +8,13 @@ export interface Context {
   "components.preview.views.invoicePreview": SDK.ComponentContext<
     Uses<"components.preview.views.invoicePreview">,
     Settings
-  >;
+  > & {
+    readonly query: SDK.InputValues<{
+      clientId: "string";
+      from: "date";
+      to: "date";
+    }>;
+  };
   "components.preview": SDK.ComponentContext<
     Uses<"components.preview">,
     Settings

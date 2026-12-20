@@ -16,6 +16,7 @@
         "overlaps": {
           "path": "/api/overlaps",
           "accessLevel": "EVERYONE",
+          "query": { "from": "date", "to": "date" },
           "uses": ["users.list", "timeEntries.listForUser"]
         }
       }

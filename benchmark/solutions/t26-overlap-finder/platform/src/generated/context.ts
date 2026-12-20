@@ -8,7 +8,7 @@ export interface Context {
   "components.overlaps.views.overlaps": SDK.ComponentContext<
     Uses<"components.overlaps.views.overlaps">,
     Settings
-  >;
+  > & { readonly query: SDK.InputValues<{ from: "date"; to: "date" }> };
   "components.overlaps": SDK.ComponentContext<
     Uses<"components.overlaps">,
     Settings

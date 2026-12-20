@@ -18,6 +18,7 @@ export const addon = defineAddon({
         overlaps: handlers.view({
           path: "/api/overlaps",
           accessLevel: "EVERYONE",
+          query: { from: "date", to: "date" },
           uses: operations["components.overlaps.views.overlaps"],
           handler: components$overlaps$views$overlaps,
         }),

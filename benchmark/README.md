@@ -201,7 +201,7 @@ and `other`.
 - grades the stub add-on: the hidden tests must run against the twin without a harness error, and must fail;
 - grades every reference solution, which must pass under the run sandbox, and the wrong one, which must fail.
 
-Reference solutions exist for t01, t10, t20 and t26–t30 (platform) and for t11, t12, t17, t19, t23
+Reference solutions exist for t01, t10, t11, t13, t20 and t26–t30 (platform) and for t11, t12, t17, t19, t23
 and t26–t30 (raw). So the dry run shows that both conditions can pass. This includes t12 and t19,
 which depend most on twin gaps: the ranged entry list for a user outside UTC, and a 404 for an
 unknown project. The dry run also runs the isolation probe above. It builds the raw-twin toolkit

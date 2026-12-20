@@ -11,12 +11,12 @@ The recipes are in the installed creator package, in `node_modules/create-clocki
 
 ## Workflow
 
-For a request in plain language that a person must approve, follow `request-workflow.md`: it wraps the steps below with a reviewed proposal (spec, invariants and plan of API effects), an approval, verification in the twin and the local host, the audit and a preview bundle. `create-clockify-addon <dir> --workflow run` reports where it stopped.
+For a plain-language request that a person must approve, follow `request-workflow.md`. It adds to the steps below a reviewed proposal (spec, invariants and plan of API effects), an approval, verification in the twin and the local host, the audit and a preview bundle. `create-clockify-addon <dir> --workflow run` reports where it stopped.
 
 1. Describe the add-on: who uses it, where Clockify shows it, which events change its data, what it stores and what runs in the background. Pick `runtime` and `store` from `deploy.md`.
-2. Write `addon.spec.json`. `spec.md` lists each field. Add to the `uses` list of a handler each Clockify operation that it calls, by its name in `@apet97/clockify115-sdk`.
+2. Write `addon.spec.json`. `spec.md` lists each field. In the `uses` list of a handler, put each Clockify operation that it calls, by its name in `@apet97/clockify115-sdk`.
 3. Generate. For a new project, run `npx -p create-clockify-addon -p @apet97/clockify-addon-sdk -p @apet97/clockify115-sdk create-clockify-addon ./my-addon --spec ./addon.spec.json`, then `npm install` in `my-addon`. In a project, run `npm run regenerate`, then `npm run doctor`, and `npm install` if `package.json` changed.
-4. Write each new handler file. Recipes: `webhook-handler.md`, `scheduled-job.md`, `setting.md`, `link-page.md`, `ui-block.md`, `background-job.md`.
+4. Write each new handler file. Recipes: `webhook-handler.md`, `scheduled-job.md`, `setting.md`, `link-page.md`, `ui-block.md`, `background-job.md`. For totals by day, week or month in the user's time zone, `local-time.md`.
 5. Test offline with `npm run verify`, `npm run dev` and `npm run studio`. Recipe: `offline-test.md`.
 6. Check readiness with `npm run ready`. Recipe: `readiness.md`.
 7. Deploy to Node or Workers. Recipe: `deploy.md`.

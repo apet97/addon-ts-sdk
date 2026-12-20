@@ -18,6 +18,7 @@ export const addon = defineAddon({
         invoicePreview: handlers.view({
           path: "/api/invoice-preview",
           accessLevel: "ADMINS",
+          query: { clientId: "string", from: "date", to: "date" },
           uses: operations["components.preview.views.invoicePreview"],
           handler: components$preview$views$invoicePreview,
         }),

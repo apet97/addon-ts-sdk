@@ -16,6 +16,7 @@
         "invoicePreview": {
           "path": "/api/invoice-preview",
           "accessLevel": "ADMINS",
+          "query": { "clientId": "string", "from": "date", "to": "date" },
           "uses": [
             "workspaces.get",
             "projects.list",

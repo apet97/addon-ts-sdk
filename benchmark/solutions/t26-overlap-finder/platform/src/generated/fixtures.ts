@@ -9,6 +9,16 @@ export const routes: readonly {
   path: string;
   method: "GET" | "POST";
   admin: boolean;
+  url?: string;
+  params?: boolean;
+  body?: object;
   start?: { job: string; succeeded: string };
-}[] = [{ path: "/api/overlaps", method: "GET", admin: false }];
+}[] = [
+  {
+    path: "/api/overlaps",
+    method: "GET",
+    admin: false,
+    url: "/api/overlaps?from=2026-12-16&to=2026-12-16",
+  },
+];
 export const schedules: readonly string[] = [];
