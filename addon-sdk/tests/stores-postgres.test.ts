@@ -193,6 +193,11 @@ describe("PostgreSQL with independent sessions", () => {
               if (!codes.length && /^SELECT 1 FROM clockify_job_subjects/.test(text)) {
                 pause();
                 await gate;
+                // PostgreSQL ends the session whose deadlock check runs first after the cycle closes. The
+                // uninstall waits first, so with equal timeouts a loaded machine can let its single check
+                // pass before the lease holder waits; then the lease holder is ended. A longer check here
+                // and a much longer one for the lease holder make the uninstall the session ended.
+                await client.query("SET LOCAL deadlock_timeout = '3s'");
               }
               return client.query(text, values).catch((error: { code?: unknown }) => {
                 codes.push(error.code);
@@ -214,6 +219,7 @@ describe("PostgreSQL with independent sessions", () => {
     try {
       await start.query(`SET search_path TO ${schema}`);
       await start.query("BEGIN");
+      await start.query("SET LOCAL deadlock_timeout = '20s'");
       const lease = leaseGuard(db, subject, "owner", epoch);
       await start.query(translatePostgresPlaceholders(`SELECT ${lease.sql}`), [...lease.params]);
       const [{ pid }] = (await start.query("SELECT pg_backend_pid() AS pid")).rows;
@@ -239,7 +245,7 @@ describe("PostgreSQL with independent sessions", () => {
     expect(codes).toEqual(["40P01"]);
     for (const table of ["installations", "job_subjects", "job_leases"])
       expect(await db.run(sql(`SELECT 1 FROM clockify_${table}`))).toEqual([]);
-  });
+  }, 30_000);
 
   it("uses distinct server connections, translates parameters, and keeps the search path local", async () => {
     const identity = sql(
