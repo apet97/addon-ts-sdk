@@ -1,0 +1,122 @@
+import { describe, expect, it, vi } from "vitest";
+import { ClockifyConnectionError, RateLimitError } from "@apet97/clockify115-sdk/errors";
+import { createClockifyLag } from "@apet97/clockify115-sdk/lag";
+import { billableAmount, isAdmin, userNames, writeOnce } from "../src/define";
+import { BridgeGuardError } from "../src/clockify115";
+import { JobFenceError } from "../src/jobs/fence";
+
+const tag = { id: "tag-1", name: "marker" };
+const now = createClockifyLag({ scale: 0 });
+const rateLimited = () =>
+  new RateLimitError({
+    statusCode: 429,
+    body: { message: "Too many requests" },
+    rawResponse: new Response(null, { headers: { "Retry-After": "2" } }),
+  });
+const neverSent = () =>
+  new ClockifyConnectionError({
+    cause: Object.assign(new Error("connect ECONNREFUSED"), { code: "ECONNREFUSED" }),
+  });
+
+describe("writeOnce", () => {
+  it("returns an answered write as applied", async () => {
+    const write = vi.fn().mockResolvedValue(tag);
+    await expect(writeOnce(write)).resolves.toEqual({
+      status: "applied",
+      value: tag,
+      readBack: false,
+    });
+    expect(write).toHaveBeenCalledOnce();
+  });
+
+  it("never sends a write answered 429 again, and reads it back instead (AM-4)", async () => {
+    const write = vi.fn().mockRejectedValue(rateLimited());
+    const readBack = vi.fn().mockResolvedValue(undefined);
+    const result = await writeOnce(write, { readBack, lag: now, attempts: 5 });
+    expect(result).toMatchObject({
+      status: "unresolved",
+      cause: "rate-limited",
+      statusCode: 429,
+      retryAfterMs: 2000,
+      readBack: "absent",
+    });
+    expect(write).toHaveBeenCalledOnce();
+    // The first look found nothing, so it looked once more after the absence wait.
+    expect(readBack).toHaveBeenCalledTimes(2);
+  });
+
+  it("settles a 429 as applied when the read-back finds the record", async () => {
+    const write = vi.fn().mockRejectedValue(rateLimited());
+    const result = await writeOnce(write, { readBack: async () => tag, lag: now });
+    expect(result).toEqual({ status: "applied", value: tag, readBack: true });
+    expect(write).toHaveBeenCalledOnce();
+  });
+
+  it("reports a 429 without a read-back as unresolved, sent once", async () => {
+    const write = vi.fn().mockRejectedValue(rateLimited());
+    await expect(writeOnce(write)).resolves.toMatchObject({
+      status: "unresolved",
+      readBack: "skipped",
+    });
+    expect(write).toHaveBeenCalledOnce();
+  });
+
+  it("sends again only a request that never left the add-on, up to attempts", async () => {
+    vi.useFakeTimers();
+    try {
+      const write = vi.fn().mockRejectedValueOnce(neverSent()).mockResolvedValueOnce(tag);
+      const pending = writeOnce(write, { attempts: 2 });
+      await vi.runAllTimersAsync();
+      await expect(pending).resolves.toEqual({ status: "applied", value: tag, readBack: false });
+      expect(write).toHaveBeenCalledTimes(2);
+
+      const never = vi.fn().mockRejectedValue(neverSent());
+      const stopped = writeOnce(never, { attempts: 2 });
+      await vi.runAllTimersAsync();
+      await expect(stopped).resolves.toMatchObject({ status: "not-sent", attempts: 2 });
+      expect(never).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("throws a lost job lease and a call outside uses instead of returning an outcome", async () => {
+    const fenced = new JobFenceError("lost-lease");
+    await expect(writeOnce(() => Promise.reject(fenced))).rejects.toBe(fenced);
+    const guard = new BridgeGuardError("The handler cannot use this Clockify operation.");
+    await expect(writeOnce(() => Promise.reject(guard))).rejects.toBe(guard);
+  });
+
+  it("stops before a send when the signal has aborted", async () => {
+    const write = vi.fn().mockResolvedValue(tag);
+    await expect(writeOnce(write, { signal: AbortSignal.abort() })).rejects.toThrow();
+    expect(write).not.toHaveBeenCalled();
+  });
+});
+
+describe("entry helpers", () => {
+  it("bills hours at the entry's own rate in major units", () => {
+    const entry = {
+      billable: true,
+      hourlyRate: { amount: 5000 },
+      timeInterval: { start: "2026-11-02T09:00:00Z", end: "2026-11-02T11:00:00Z" },
+    };
+    expect(billableAmount(entry)).toBe(100);
+    expect(billableAmount(entry, 0.25)).toBe(12.5);
+    expect(billableAmount({ ...entry, billable: false })).toBe(0);
+    expect(billableAmount({ ...entry, hourlyRate: null })).toBe(0);
+  });
+
+  it("maps every user to a name and reads the viewer's role", async () => {
+    const list = vi.fn().mockResolvedValue([{ id: "u1", name: "Ann" }, { id: "u2" }]);
+    await expect(userNames({ users: { list } })).resolves.toEqual(
+      new Map([
+        ["u1", "Ann"],
+        ["u2", ""],
+      ]),
+    );
+    expect(list.mock.calls[0]?.[0]).toMatchObject({ status: "ALL" });
+    expect(isAdmin({ claims: { workspaceRole: "OWNER" } })).toBe(true);
+    expect(isAdmin({ claims: { workspaceRole: "MEMBER" } })).toBe(false);
+  });
+});

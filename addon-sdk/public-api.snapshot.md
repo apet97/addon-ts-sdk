@@ -10320,6 +10320,8 @@ export { AddonDefinitionError, type JsonValue } from "./common.js";
 export { json, httpResponse, HttpError, type JsonResult, type HttpResult } from "./responses.js";
 export { isDay, readBody, readQuery, type InputDeclaration, type InputType, type InputValues, type PathParams, type TimeWindow, } from "./inputs.js";
 export { COMPLETE_LIST, csv, dayWindow, entryHours, entryMilliseconds, listAll, projectNames, round, timeEntriesIn, workspaceCurrency, type EntryOptions, } from "./reports.js";
+export { billableAmount, isAdmin, userNames } from "./helpers.js";
+export { writeOnce, type WriteOnceOptions, type WriteOnceResult } from "./writes.js";
 export type { AddonPlan, CompileOptions } from "./compile.js";
 export type { RuntimeEnv } from "./context.js";
 export type { AddonDefinition, ComponentAsset, DeletedContext, LifecycleContext, Store, } from "./definition.js";
@@ -10576,6 +10578,120 @@ export declare function csv(header: readonly string[], rows: Iterable<readonly C
     readonly filename?: string;
 }): HttpResult;
 export {};
+```
+
+### define/helpers.d.ts
+
+```ts
+type Billable = {
+    readonly billable?: boolean | null;
+    readonly hourlyRate?: {
+        readonly amount?: number | null;
+    } | null;
+    readonly timeInterval?: {
+        readonly start?: string | null;
+        readonly end?: string | null;
+    } | null;
+};
+/**
+ * What a finished entry bills, in major units of the workspace currency: `hours` (by default its duration) times its
+ * own `hourlyRate`, which Clockify gives in minor units (5000 is 50.00 an hour). 0 for a non-billable entry or one
+ * without a rate. Pass rounded hours to bill a rounded duration. Round the total, not each entry, with `round`.
+ */
+export declare function billableAmount(entry: Billable, hours?: number): number;
+/**
+ * A map from user ID to name for every user in the workspace, inactive ones too (`users.list` in `uses`). Look up a
+ * missing user as you need it, such as `names.get(id) ?? ""`.
+ */
+export declare function userNames(clockify: {
+    readonly users: {
+        list(request: never): PromiseLike<readonly {
+            id: string;
+            name?: string | null;
+        }[]>;
+    };
+}): Promise<Map<string, string>>;
+/** Whether the viewer is a workspace owner or admin, from the verified token: `isAdmin(ctx)` in a page or view. */
+export declare function isAdmin(ctx: {
+    readonly claims: {
+        readonly workspaceRole?: unknown;
+    };
+}): boolean;
+export {};
+```
+
+### define/writes.d.ts
+
+```ts
+import { type ClockifyLag } from "@apet97/clockify115-sdk/lag";
+import { type PossiblyCommittedCause } from "@apet97/clockify115-sdk/write-outcome";
+export interface WriteOnceOptions<T> {
+    /**
+     * Look for the write's effect after an answer that does not settle it: a 429, a 5xx, another error reply, a
+     * timeout or a lost answer. Return the record when Clockify has it (for an update: when the record shows the new
+     * value), or `undefined`. It only decides whether the write is known to be applied; it never starts a resend.
+     */
+    readonly readBack?: () => Promise<T | undefined>;
+    /** Sends in all for a request that provably never left the add-on. Defaults to 3. */
+    readonly attempts?: number;
+    /** Ends the waits between sends and the read-back. Pass it to the write call too, to end the send. */
+    readonly signal?: AbortSignal;
+    /**
+     * The waits before and between looks, from `createClockifyLag` in `@apet97/clockify115-sdk/lag`. By default the
+     * read-back waits 5 s, and 30 s more before a second look when the first finds nothing. In a page or view, pass
+     * `createClockifyLag({ scale: 0 })` to look once at once.
+     */
+    readonly lag?: ClockifyLag;
+    /** The ID of the answer. Defaults to its `id` string; `false` for a write that answers without a record. */
+    readonly extractId?: ((value: T) => string | null | undefined) | false;
+}
+export type WriteOnceResult<T> = 
+/** Clockify answered with the record, or the read-back found it. */
+{
+    readonly status: "applied";
+    readonly value: T;
+    readonly readBack: boolean;
+}
+/** The request never left the add-on, in any attempt. Sending it later is safe. */
+ | {
+    readonly status: "not-sent";
+    readonly attempts: number;
+    readonly error: unknown;
+}
+/**
+ * Clockify may have applied the write, and the read-back did not find it, could not read, or was not given. Do not
+ * send it again: reconcile later from what Clockify then shows, or tell the person to check.
+ */
+ | {
+    readonly status: "unresolved";
+    readonly cause: PossiblyCommittedCause;
+    readonly statusCode?: number;
+    /** For a 429: the wait the answer asked for. The workspace request budget already holds later calls for it. */
+    readonly retryAfterMs?: number;
+    readonly readBack: "absent" | "unreadable" | "skipped";
+    readonly error: unknown;
+};
+/**
+ * Send one Clockify write under rate limiting without ever resending a write that may have reached Clockify (AM-4).
+ *
+ * The write goes through `ctx.clockify`, so it waits in the workspace request budget, and a 429 pauses every later
+ * call of the workspace for the wait it asks for. The helper sends again only a request that provably never left the
+ * add-on (the peer SDK's `runWrite` decides that from the behaviour model, which today proves no answered write
+ * unapplied, including a 429), at most `attempts` times with a growing pause. Any other answer that does not settle
+ * the write runs `readBack` after the model's settle wait, and the outcome is `applied` or `unresolved`.
+ *
+ * ```ts
+ * const result = await writeOnce(
+ *   () => ctx.clockify.timeEntries.update({ timeEntryId: entry.id, ...body, billable: true }),
+ *   { readBack: async () => {
+ *       const now = await ctx.clockify.timeEntries.get({ timeEntryId: entry.id });
+ *       return now.billable ? now : undefined;
+ *     } },
+ * );
+ * if (result.status !== "applied") unresolved.push(entry.id); // reconcile on the next run; never resend here
+ * ```
+ */
+export declare function writeOnce<T>(write: () => Promise<T>, options?: WriteOnceOptions<T>): Promise<WriteOnceResult<T>>;
 ```
 
 ### define/compile.d.ts

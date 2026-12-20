@@ -1,0 +1,135 @@
+import { createClockifyLag, type ClockifyLag } from "@apet97/clockify115-sdk/lag";
+import {
+  resolveUncertainWrite,
+  runWrite,
+  type PossiblyCommittedCause,
+} from "@apet97/clockify115-sdk/write-outcome";
+import { BridgeGuardError } from "../clockify115/guard";
+import { jobFenceErrorOf } from "../jobs/fence";
+import { findCause } from "../shared/cause";
+import { sleepOrAbort } from "../shared/retry";
+
+const DEFAULT_ATTEMPTS = 3;
+const FIRST_PAUSE_MS = 1_000;
+const MAX_PAUSE_MS = 10_000;
+
+export interface WriteOnceOptions<T> {
+  /**
+   * Look for the write's effect after an answer that does not settle it: a 429, a 5xx, another error reply, a
+   * timeout or a lost answer. Return the record when Clockify has it (for an update: when the record shows the new
+   * value), or `undefined`. It only decides whether the write is known to be applied; it never starts a resend.
+   */
+  readonly readBack?: () => Promise<T | undefined>;
+  /** Sends in all for a request that provably never left the add-on. Defaults to 3. */
+  readonly attempts?: number;
+  /** Ends the waits between sends and the read-back. Pass it to the write call too, to end the send. */
+  readonly signal?: AbortSignal;
+  /**
+   * The waits before and between looks, from `createClockifyLag` in `@apet97/clockify115-sdk/lag`. By default the
+   * read-back waits 5 s, and 30 s more before a second look when the first finds nothing. In a page or view, pass
+   * `createClockifyLag({ scale: 0 })` to look once at once.
+   */
+  readonly lag?: ClockifyLag;
+  /** The ID of the answer. Defaults to its `id` string; `false` for a write that answers without a record. */
+  readonly extractId?: ((value: T) => string | null | undefined) | false;
+}
+
+export type WriteOnceResult<T> =
+  /** Clockify answered with the record, or the read-back found it. */
+  | { readonly status: "applied"; readonly value: T; readonly readBack: boolean }
+  /** The request never left the add-on, in any attempt. Sending it later is safe. */
+  | { readonly status: "not-sent"; readonly attempts: number; readonly error: unknown }
+  /**
+   * Clockify may have applied the write, and the read-back did not find it, could not read, or was not given. Do not
+   * send it again: reconcile later from what Clockify then shows, or tell the person to check.
+   */
+  | {
+      readonly status: "unresolved";
+      readonly cause: PossiblyCommittedCause;
+      readonly statusCode?: number;
+      /** For a 429: the wait the answer asked for. The workspace request budget already holds later calls for it. */
+      readonly retryAfterMs?: number;
+      readonly readBack: "absent" | "unreadable" | "skipped";
+      readonly error: unknown;
+    };
+
+/** Errors that end the handler or job instead of becoming an outcome: a lost job lease and a call outside `uses`. */
+function rethrowOwn(error: unknown): void {
+  const fenced = jobFenceErrorOf(error);
+  if (fenced) throw fenced;
+  const guard = findCause(
+    error,
+    (value): value is BridgeGuardError => value instanceof BridgeGuardError,
+  );
+  if (guard) throw guard;
+}
+
+/**
+ * Send one Clockify write under rate limiting without ever resending a write that may have reached Clockify (AM-4).
+ *
+ * The write goes through `ctx.clockify`, so it waits in the workspace request budget, and a 429 pauses every later
+ * call of the workspace for the wait it asks for. The helper sends again only a request that provably never left the
+ * add-on (the peer SDK's `runWrite` decides that from the behaviour model, which today proves no answered write
+ * unapplied, including a 429), at most `attempts` times with a growing pause. Any other answer that does not settle
+ * the write runs `readBack` after the model's settle wait, and the outcome is `applied` or `unresolved`.
+ *
+ * ```ts
+ * const result = await writeOnce(
+ *   () => ctx.clockify.timeEntries.update({ timeEntryId: entry.id, ...body, billable: true }),
+ *   { readBack: async () => {
+ *       const now = await ctx.clockify.timeEntries.get({ timeEntryId: entry.id });
+ *       return now.billable ? now : undefined;
+ *     } },
+ * );
+ * if (result.status !== "applied") unresolved.push(entry.id); // reconcile on the next run; never resend here
+ * ```
+ */
+export async function writeOnce<T>(
+  write: () => Promise<T>,
+  options: WriteOnceOptions<T> = {},
+): Promise<WriteOnceResult<T>> {
+  const { readBack, signal, lag, extractId } = options;
+  const attempts = options.attempts ?? DEFAULT_ATTEMPTS;
+  if (!Number.isSafeInteger(attempts) || attempts < 1)
+    throw new RangeError("attempts must be a whole number of at least 1.");
+  for (let attempt = 1; ; attempt++) {
+    signal?.throwIfAborted();
+    const outcome = await runWrite(write, extractId === undefined ? {} : { extractId });
+    if (outcome.status === "created")
+      return { status: "applied", value: outcome.value, readBack: false };
+    rethrowOwn(outcome.error);
+    if (outcome.status === "refused") {
+      if (attempt >= attempts)
+        return { status: "not-sent", attempts: attempt, error: outcome.error };
+      await sleepOrAbort(
+        Math.min(FIRST_PAUSE_MS * 2 ** (attempt - 1), MAX_PAUSE_MS),
+        signal ? [signal] : [],
+      );
+      continue;
+    }
+    const { cause, statusCode, retryAfterMs, error } = outcome;
+    const unresolved = (look: "absent" | "unreadable" | "skipped") =>
+      ({
+        status: "unresolved",
+        cause,
+        ...(statusCode === undefined ? {} : { statusCode }),
+        ...(retryAfterMs === undefined ? {} : { retryAfterMs }),
+        readBack: look,
+        error,
+      }) as const;
+    if (!readBack) return unresolved("skipped");
+    const found = await resolveUncertainWrite<T>(
+      async () => {
+        const value = await readBack();
+        return value === undefined ? { status: "absent" } : { status: "found", value };
+      },
+      {
+        lag: lag ?? createClockifyLag(signal ? { signal } : {}),
+        ...(extractId === undefined ? {} : { extractId }),
+      },
+    );
+    if (found.status === "found") return { status: "applied", value: found.value, readBack: true };
+    if (found.status === "unreadable") rethrowOwn(found.error);
+    return unresolved(found.status);
+  }
+}
