@@ -95,7 +95,11 @@ export function send(
 
 const sleep = (ms: number) => new Promise((done) => setTimeout(done, ms));
 
-/** Call Clockify with the installation token. Retries 429 and 5xx answers. */
+/**
+ * Call Clockify with the installation token. A read is sent again after a 429 or 5xx. A write is
+ * sent once: after a 429 or 5xx it may or may not be applied, so it throws an `unsettled` error
+ * after the wait. Read again and write only what is still missing (see `writeOnce`).
+ */
 export async function api(
   install: Install,
   method: string,
@@ -115,24 +119,38 @@ export async function api(
       ...(body !== undefined && { body: JSON.stringify(body) }),
     });
     const text = await response.text();
-    if (
+    const busy =
       (response.status === 429 || response.status >= 500) &&
-      response.status !== 501 &&
-      attempt < 8
-    ) {
+      response.status !== 501;
+    if (busy) {
       const retryAfter = Number(response.headers.get("retry-after"));
       await sleep(retryAfter > 0 ? retryAfter * 1000 : 200 * 2 ** attempt);
-      continue;
+      if (method === "GET" && attempt < 8) continue;
     }
     let parsed: any = text;
     try {
       parsed = text ? JSON.parse(text) : undefined;
     } catch {}
     if (response.status >= 400)
-      throw new Error(
-        `${method} ${path} answered ${response.status}: ${text.slice(0, 300)}`,
+      throw Object.assign(
+        new Error(
+          `${method} ${path} answered ${response.status}: ${text.slice(0, 300)}`,
+        ),
+        { unsettled: busy && method !== "GET" },
       );
     return { status: response.status, headers: response.headers, body: parsed };
+  }
+}
+
+/**
+ * Send a write once. If Clockify's answer leaves it unsettled (429 or 5xx), return normally: the
+ * caller reads again and writes only what is still missing. Other errors are thrown.
+ */
+export async function writeOnce(send: () => Promise<unknown>): Promise<void> {
+  try {
+    await send();
+  } catch (error) {
+    if (!(error as { unsettled?: boolean }).unsettled) throw error;
   }
 }
 

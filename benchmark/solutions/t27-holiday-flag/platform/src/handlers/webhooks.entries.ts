@@ -1,9 +1,10 @@
+import { writeOnce } from "@apet97/clockify-addon-sdk/define";
 import { iterPages, type PaginatedRequest } from "@apet97/clockify115-sdk/iter";
 import type { WebhookHandler } from "../generated/handlers.js";
 import { localDay } from "../lib/days.js";
-import { retrying } from "../lib/retry.js";
 
 const PREFIX = "[Holiday] ";
+const PASSES = 4;
 
 type Holiday = {
   datePeriod?: { startDate?: string; endDate?: string };
@@ -32,33 +33,26 @@ function covers(holiday: Holiday, day: string) {
 const handler: WebhookHandler<"webhooks.entries"> = async (ctx) => {
   const id = (ctx.payload as { id?: string }).id;
   if (!id) return;
-  const entry = (await retrying(
-    () => ctx.clockify.timeEntries.get({ timeEntryId: id }),
-    { repeatable: true },
-  )) as any;
+  const read = async () =>
+    (await ctx.clockify.timeEntries.get({ timeEntryId: id })) as any;
+  let entry = await read();
   const userId: string | undefined = entry.userId;
   if (!userId || !entry.timeInterval?.end) return;
   let timeZone = "UTC";
   for await (const { items } of iterPages(
     (page: PaginatedRequest) =>
-      retrying(
-        () =>
-          ctx.clockify.users.list({
-            ...page,
-            "include-roles": false,
-            status: "ALL",
-          }),
-        { repeatable: true },
-      ),
+      ctx.clockify.users.list({
+        ...page,
+        "include-roles": false,
+        status: "ALL",
+      }),
     {},
     { pageSize: 50, maxPages: 1000 },
   ))
     for (const user of items as any[])
       if (user.id === userId) timeZone = user.settings?.timeZone || "UTC";
   const day = localDay(entry.timeInterval.start, timeZone);
-  const holidays = (await retrying(() => ctx.clockify.holidays.list({}), {
-    repeatable: true,
-  })) as Holiday[];
+  const holidays = (await ctx.clockify.holidays.list({})) as Holiday[];
   const applies = holidays.some(
     (holiday) =>
       (holiday.everyoneIncludingNew ||
@@ -66,22 +60,28 @@ const handler: WebhookHandler<"webhooks.entries"> = async (ctx) => {
       covers(holiday, day),
   );
   if (!applies) return;
-  const description: string = entry.description ?? "";
-  if (description.startsWith(PREFIX) && entry.billable === false) return;
-  await retrying(() =>
-    ctx.clockify.timeEntries.update({
-      timeEntryId: id,
-      start: entry.timeInterval.start,
-      end: entry.timeInterval.end,
-      billable: false,
-      description: description.startsWith(PREFIX)
-        ? description
-        : PREFIX + description,
-      ...(entry.projectId && { projectId: entry.projectId }),
-      ...(entry.taskId && { taskId: entry.taskId }),
-      ...(entry.tagIds?.length && { tagIds: entry.tagIds }),
-      ...(entry.type && { type: entry.type }),
-    } as never),
-  );
+  // A write answered 429 or 5xx may have been applied (AM-4), so it is never resent as such. Each
+  // pass reads the entry again and writes only if it is still not flagged: the prefix never doubles.
+  for (let pass = 1; pass <= PASSES; pass++) {
+    const description: string = entry.description ?? "";
+    if (description.startsWith(PREFIX) && entry.billable === false) return;
+    await writeOnce(() =>
+      ctx.clockify.timeEntries.update({
+        timeEntryId: id,
+        start: entry.timeInterval.start,
+        end: entry.timeInterval.end,
+        billable: false,
+        description: description.startsWith(PREFIX)
+          ? description
+          : PREFIX + description,
+        ...(entry.projectId && { projectId: entry.projectId }),
+        ...(entry.taskId && { taskId: entry.taskId }),
+        ...(entry.tagIds?.length && { tagIds: entry.tagIds }),
+        ...(entry.type && { type: entry.type }),
+      } as never),
+    );
+    entry = await read();
+  }
+  throw new Error(`Entry ${id} is still not flagged.`);
 };
 export default handler;

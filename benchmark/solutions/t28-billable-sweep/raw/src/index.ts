@@ -15,6 +15,7 @@ import {
   serve,
   startOfDay,
   verifyToken,
+  writeOnce,
 } from "./lib.js";
 
 const KEY = "billable-sweep";
@@ -70,6 +71,13 @@ document.getElementById("f").onsubmit = async (e) => {
 };
 </script>`;
 
+const PASSES = 5;
+const wanted = (entry: any) => !/#internal/i.test(entry.description ?? "");
+
+/**
+ * A write answered 429 or 5xx may have been applied, so it is never resent as such. Each pass reads
+ * the entries again and writes only what is still wrong; setting the flag again is harmless.
+ */
 async function sweep(
   install: Install,
   jobId: string,
@@ -78,28 +86,37 @@ async function sweep(
   upper: number,
 ) {
   const job = jobs.get(jobId)!;
-  try {
-    for (const userId of userIds) {
-      const entries = await all(install, `{ws}/user/${userId}/time-entries`);
-      for (const entry of entries) {
+  const wrong = async () => {
+    const found = [];
+    for (const userId of userIds)
+      for (const entry of await all(install, `{ws}/user/${userId}/time-entries`)) {
         const start = Date.parse(entry.timeInterval?.start ?? "");
-        if (!(start >= lower && start < upper) || !entry.timeInterval.end)
-          continue;
-        const target = !/#internal/i.test(entry.description ?? "");
-        if (entry.billable === target) continue;
-        await api(install, "PUT", `{ws}/time-entries/${entry.id}`, {
-          start: entry.timeInterval.start,
-          end: entry.timeInterval.end,
-          billable: target,
-          description: entry.description ?? "",
-          projectId: entry.projectId ?? undefined,
-          taskId: entry.taskId ?? undefined,
-          tagIds: entry.tagIds ?? undefined,
-          type: entry.type ?? undefined,
-        });
-        job.changed++;
+        if (start >= lower && start < upper && entry.timeInterval.end)
+          if (entry.billable !== wanted(entry)) found.push(entry);
       }
+    return found;
+  };
+  try {
+    const todo = await wrong();
+    let left = todo;
+    for (let pass = 1; left.length && pass <= PASSES; pass++) {
+      for (const entry of left)
+        await writeOnce(() =>
+          api(install, "PUT", `{ws}/time-entries/${entry.id}`, {
+            start: entry.timeInterval.start,
+            end: entry.timeInterval.end,
+            billable: wanted(entry),
+            description: entry.description ?? "",
+            projectId: entry.projectId ?? undefined,
+            taskId: entry.taskId ?? undefined,
+            tagIds: entry.tagIds ?? undefined,
+            type: entry.type ?? undefined,
+          }),
+        );
+      left = await wrong();
     }
+    job.changed = todo.length - left.length;
+    if (left.length) throw new Error(`${left.length} entries are still not right.`);
     job.status = "done";
   } catch (error) {
     job.status = "failed";

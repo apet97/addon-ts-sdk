@@ -12,6 +12,7 @@ import {
   send,
   serve,
   verifyToken,
+  writeOnce,
 } from "./lib.js";
 
 const KEY = "holiday-flag";
@@ -59,6 +60,8 @@ function covers(holiday: Holiday, day: string): boolean {
   return false;
 }
 
+const PASSES = 4;
+
 async function handleEntry(install: Install, payload: any) {
   const id = payload?.id;
   if (typeof id !== "string") return;
@@ -83,20 +86,28 @@ async function handleEntry(install: Install, payload: any) {
       covers(holiday, day),
   );
   if (!applies) return;
-  const description: string = entry.description ?? "";
-  if (description.startsWith(PREFIX) && entry.billable === false) return;
-  await api(install, "PUT", `{ws}/time-entries/${id}`, {
-    start: entry.timeInterval.start,
-    end: entry.timeInterval.end,
-    billable: false,
-    description: description.startsWith(PREFIX)
-      ? description
-      : PREFIX + description,
-    projectId: entry.projectId ?? undefined,
-    taskId: entry.taskId ?? undefined,
-    tagIds: entry.tagIds ?? undefined,
-    type: entry.type ?? undefined,
-  });
+  // A write answered 429 or 5xx may have been applied, so it is never resent as such. Each pass
+  // reads the entry again and writes only if it is still not flagged, so the prefix never doubles.
+  for (let pass = 1; pass <= PASSES; pass++) {
+    const description: string = entry.description ?? "";
+    if (description.startsWith(PREFIX) && entry.billable === false) return;
+    await writeOnce(() =>
+      api(install, "PUT", `{ws}/time-entries/${id}`, {
+        start: entry.timeInterval.start,
+        end: entry.timeInterval.end,
+        billable: false,
+        description: description.startsWith(PREFIX)
+          ? description
+          : PREFIX + description,
+        projectId: entry.projectId ?? undefined,
+        taskId: entry.taskId ?? undefined,
+        tagIds: entry.tagIds ?? undefined,
+        type: entry.type ?? undefined,
+      }),
+    );
+    entry = (await api(install, "GET", `{ws}/time-entries/${id}`)).body;
+  }
+  throw new Error(`Entry ${id} is still not flagged.`);
 }
 
 serve(async (req, res, url) => {

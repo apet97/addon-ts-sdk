@@ -11,6 +11,7 @@ import {
   send,
   serve,
   verifyToken,
+  writeOnce,
 } from "./lib.js";
 
 const KEY = "standard-tags";
@@ -53,25 +54,38 @@ const store = load<{ installs: Record<string, Install> }>({ installs: {} });
 const normal = (name: string) => name.trim().toLowerCase();
 const running = new Map<string, Promise<void>>();
 
+const PASSES = 5;
+
+/**
+ * A write answered 429 or 5xx may have been applied, so it is never resent as such. Each pass reads
+ * the tags again and writes only what is still missing or archived.
+ */
 async function ensureTags(install: Install, names: string[]) {
-  const existing = await all(install, "{ws}/tags");
-  const byName = new Map(existing.map((tag) => [normal(tag.name ?? ""), tag]));
-  for (const raw of names) {
-    const name = raw.trim();
-    if (!name) continue;
-    const tag = byName.get(normal(name));
-    if (tag && !tag.archived) continue;
-    if (tag) {
-      await api(install, "PUT", `{ws}/tags/${tag.id}`, {
-        name: tag.name,
-        archived: false,
-      });
-      tag.archived = false;
-      continue;
-    }
-    const created = (await api(install, "POST", "{ws}/tags", { name })).body;
-    byName.set(normal(name), created ?? { name, archived: false });
+  const wanted = new Map<string, string>();
+  for (const name of names.map((item) => item.trim()).filter(Boolean))
+    if (!wanted.has(normal(name))) wanted.set(normal(name), name);
+  const todo = async () => {
+    const byName = new Map<string, any>();
+    for (const tag of await all(install, "{ws}/tags"))
+      byName.set(normal(tag.name ?? ""), tag);
+    return [...wanted]
+      .map(([key, name]) => ({ name, tag: byName.get(key) }))
+      .filter(({ tag }) => !tag || tag.archived);
+  };
+  let left = await todo();
+  for (let pass = 1; left.length && pass <= PASSES; pass++) {
+    for (const { name, tag } of left)
+      await writeOnce(() =>
+        tag
+          ? api(install, "PUT", `{ws}/tags/${tag.id}`, {
+              name: tag.name,
+              archived: false,
+            })
+          : api(install, "POST", "{ws}/tags", { name }),
+      );
+    left = await todo();
   }
+  if (left.length) throw new Error(`${left.length} tags are still missing.`);
 }
 
 /** One run at a time per workspace, so repeated events cannot create the same tag twice. */
