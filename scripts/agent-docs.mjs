@@ -171,7 +171,6 @@ const commands = {
   regenerate:
     "Rebuild `src/generated/`, `manifest.json` and the skill, and add missing handler files.",
   lint: "Run ESLint.",
-  format: "Fix formatting with Prettier.",
   "format:check": "Run Prettier in check mode.",
   test: "Run the tests in `tests/`.",
   "verify:fast":
