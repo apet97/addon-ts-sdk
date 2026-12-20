@@ -2171,13 +2171,15 @@ describe.each(["memory", "sqlite"] as const)("%s webhook delivery", (store) => {
         { db: store === "sqlite" ? sqlite() : undefined, now: () => 1000, fetch: dispatch },
       );
       const { installations, settings: saved } = app.stores;
-      const current = () => saved.load(ids.workspaceId, ids.addonId);
+      // A reinstall gets a new addonId (measured on developer.clockify.me, clockify-ts-sdk addon-token.json).
+      const current = () => saved.load(ids.workspaceId, emulator.addonId);
       const update = () =>
         emulator.sendLifecycle("SETTINGS_UPDATED", {
           settings: [{ id: "days", name: "Days", value: 24 }],
         });
       expect((await emulator.sendLifecycle("INSTALLED")).status).toBe(204);
       const first = await current();
+      const firstAddonId = emulator.addonId;
       const status = vi.spyOn(installations, "getStatus");
       const pending = update();
       try {
@@ -2190,7 +2192,8 @@ describe.each(["memory", "sqlite"] as const)("%s webhook delivery", (store) => {
       }
       expect((await pending).status).toBe(401);
       expect(dispatch).toHaveBeenCalledOnce();
-      expect(status).toHaveBeenLastCalledWith(ids.workspaceId, ids.addonId, first?.generation);
+      expect(status).toHaveBeenLastCalledWith(ids.workspaceId, firstAddonId, first?.generation);
+      expect(emulator.addonId).not.toBe(firstAddonId);
       const replacement = await current();
       expect(replacement?.generation).not.toBe(first?.generation);
       expect((await update()).status).toBe(204);
@@ -2198,7 +2201,7 @@ describe.each(["memory", "sqlite"] as const)("%s webhook delivery", (store) => {
       expect(dispatch).toHaveBeenCalledTimes(2);
       expect(status).toHaveBeenLastCalledWith(
         ids.workspaceId,
-        ids.addonId,
+        emulator.addonId,
         replacement?.generation,
       );
     },
@@ -2249,7 +2252,7 @@ describe.each(["memory", "sqlite"] as const)("%s webhook delivery", (store) => {
         },
       );
       const saved = app.stores.settings;
-      const read = () => saved.load(ids.workspaceId, ids.addonId);
+      const read = () => saved.load(ids.workspaceId, emulator.addonId);
       expect((await emulator.sendLifecycle("INSTALLED")).status).toBe(204);
       const first = await read();
       const paused = latch(),
@@ -2273,7 +2276,9 @@ describe.each(["memory", "sqlite"] as const)("%s webhook delivery", (store) => {
       } finally {
         resume.release();
       }
-      expect((await pending).status).toBe(409);
+      // The reinstall has a new addonId, so a save paused before it lands belongs to a deleted installation (401);
+      // one already saved loses the race to the new installation's generation (409).
+      expect((await pending).status).toBe(side === "before" ? 401 : 409);
       expect(callback).not.toHaveBeenCalled();
       const current = await read();
       expect(current).toMatchObject({ revision: 1, values: defaults });
@@ -2347,6 +2352,43 @@ describe.each(["memory", "sqlite"] as const)("%s webhook delivery", (store) => {
     expect(await app.stores.installations.getStatus(ids.workspaceId, ids.addonId)).toBe("INACTIVE");
     await emulator.sendLifecycle("DELETED");
     expect(await app.stores.settings.load(ids.workspaceId, ids.addonId)).toBeNull();
+  });
+});
+
+describe("reinstall", () => {
+  // Measured on developer.clockify.me (clockify-ts-sdk spec/evidence/recordings/addon-token.json): the INSTALLED
+  // body and token carry no separate installation ID; a reinstall gets a new addonId for the same add-on user.
+  it("ignores a late uninstall of the previous installation after a reinstall", async () => {
+    const addon = defineAddon({ ...base });
+    const real = (request: Request) => addon.fetchHandler(request);
+    let hold = false;
+    let held: Request | undefined;
+    // Hold the first uninstall delivery, as a slow network would, and replay it after the reinstall.
+    const delayed = {
+      ...addon,
+      fetchHandler: (request: Request) => {
+        if (hold && !held) {
+          held = request.clone();
+          return Promise.resolve(new Response(null, { status: 204 }));
+        }
+        return real(request);
+      },
+    } as typeof addon;
+    const { app, emulator, ids } = await emulate(delayed);
+    const { installations } = app.stores;
+    expect((await emulator.sendLifecycle("INSTALLED")).status).toBe(204);
+    const first = emulator.addonId;
+    hold = true;
+    expect((await emulator.sendLifecycle("DELETED")).status).toBe(204);
+    hold = false;
+    expect((await emulator.sendLifecycle("INSTALLED")).status).toBe(204);
+    expect(emulator.addonId).not.toBe(first);
+    expect(await installations.getStatus(ids.workspaceId, emulator.addonId)).toBe("ACTIVE");
+    expect(held).toBeDefined();
+    expect((await real(held!)).status).toBeLessThan(500);
+    expect(await installations.getStatus(ids.workspaceId, emulator.addonId)).toBe("ACTIVE");
+    expect((await installations.load(ids.workspaceId, emulator.addonId))?.addonId).toBe(emulator.addonId);
+    expect(await installations.load(ids.workspaceId, first)).toBeNull();
   });
 });
 
