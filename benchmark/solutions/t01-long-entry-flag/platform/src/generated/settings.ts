@@ -9,7 +9,7 @@ export const settings = managedSettings({
         {
           accessLevel: "ADMINS",
           id: "thresholdHours",
-          name: "Tag entries at least this many hours long",
+          name: "Flag entries at least this many hours long",
           type: "NUMBER",
           value: 8,
         },

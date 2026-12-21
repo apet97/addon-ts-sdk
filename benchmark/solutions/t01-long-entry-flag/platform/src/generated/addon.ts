@@ -4,16 +4,10 @@ import { metadata, operations } from "./operations.js";
 import { deliveryKey, handlers } from "./handlers.js";
 import { settings } from "./settings.js";
 import { assets } from "./pages.js";
-import lifecycle$installed from "../handlers/lifecycle.installed.js";
-import lifecycle$settingsUpdated from "../handlers/lifecycle.settingsUpdated.js";
-import lifecycle$deleted from "../handlers/lifecycle.deleted.js";
 import webhooks$entries from "../handlers/webhooks.entries.js";
 export const addon = defineAddon({
   ...metadata,
   assets,
-  onInstalled: { handler: lifecycle$installed },
-  onSettingsUpdated: { handler: lifecycle$settingsUpdated },
-  onDeleted: lifecycle$deleted,
   webhooks: {
     entries: handlers.webhook({
       events: ["NEW_TIME_ENTRY"],
