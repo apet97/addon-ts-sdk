@@ -1,0 +1,41 @@
+{
+  "key": "overtime-run",
+  "name": "Weekly overtime run",
+  "schemaVersion": "1.3",
+  "minimalSubscriptionPlan": "FREE",
+  "baseUrl": "https://addon.invalid",
+  "scopes": ["TIME_ENTRY_READ", "USER_READ"],
+  "lifecycle": [
+    { "type": "INSTALLED", "path": "/lifecycle/installed" },
+    { "type": "DELETED", "path": "/lifecycle/deleted" },
+    { "type": "STATUS_CHANGED", "path": "/lifecycle/status-changed" },
+    { "type": "SETTINGS_UPDATED", "path": "/lifecycle/settings-updated" }
+  ],
+  "components": [
+    {
+      "type": "sidebar",
+      "label": "Overtime",
+      "path": "/overtime",
+      "accessLevel": "ADMINS"
+    }
+  ],
+  "webhooks": [],
+  "settings": {
+    "tabs": [
+      {
+        "id": "general",
+        "name": "General",
+        "settings": [
+          {
+            "accessLevel": "ADMINS",
+            "id": "weeklyLimitHours",
+            "name": "Weekly limit, in hours",
+            "type": "NUMBER",
+            "value": 40
+          }
+        ]
+      }
+    ]
+  },
+  "description": "Checks in the background who logged more than the weekly limit, and keeps the result."
+}

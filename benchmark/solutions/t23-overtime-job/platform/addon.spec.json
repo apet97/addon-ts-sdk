@@ -1,0 +1,51 @@
+{
+  "specVersion": 2,
+  "key": "overtime-run",
+  "name": "Weekly overtime run",
+  "description": "Checks in the background who logged more than the weekly limit, and keeps the result.",
+  "schemaVersion": "1.3",
+  "runtime": "node",
+  "store": "sqlite",
+  "settings": {
+    "kind": "managed",
+    "tabs": [
+      {
+        "id": "general",
+        "name": "General",
+        "settings": [
+          {
+            "id": "weeklyLimitHours",
+            "name": "Weekly limit, in hours",
+            "type": "NUMBER",
+            "value": 40
+          }
+        ]
+      }
+    ]
+  },
+  "components": {
+    "overtime": {
+      "type": "sidebar",
+      "label": "Overtime",
+      "accessLevel": "ADMINS",
+      "path": "/overtime",
+      "actions": {
+        "run": { "path": "/api/overtime/run", "accessLevel": "ADMINS" }
+      },
+      "views": {
+        "result": {
+          "path": "/api/overtime",
+          "accessLevel": "ADMINS",
+          "query": { "weekStart": "date" }
+        }
+      }
+    }
+  },
+  "jobs": {
+    "overtime": {
+      "concurrency": "parallel",
+      "uses": ["users.list", "timeEntries.listForUser"]
+    }
+  },
+  "$schema": "./node_modules/create-clockify-addon/addon.spec.schema.json"
+}

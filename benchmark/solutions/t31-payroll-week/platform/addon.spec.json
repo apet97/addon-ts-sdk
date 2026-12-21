@@ -1,0 +1,26 @@
+{
+  "specVersion": 2,
+  "key": "payroll-week",
+  "name": "Payroll week",
+  "description": "Lists every user's hours for one week.",
+  "schemaVersion": "1.3",
+  "runtime": "node",
+  "store": "sqlite",
+  "components": {
+    "payroll": {
+      "type": "sidebar",
+      "label": "Payroll week",
+      "accessLevel": "ADMINS",
+      "path": "/payroll",
+      "views": {
+        "payroll": {
+          "path": "/api/payroll",
+          "accessLevel": "ADMINS",
+          "query": { "weekStart": "date" },
+          "uses": ["users.list", "timeEntries.listForUser"]
+        }
+      }
+    }
+  },
+  "$schema": "./node_modules/create-clockify-addon/addon.spec.schema.json"
+}
