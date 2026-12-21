@@ -25,12 +25,12 @@ When someone logs a time entry longer than 10 hours in a single entry, flag it: 
 
 Clockify operations the add-on calls: 4 (2 read, 2 write). Effects and retry safety come from the behaviour model in `@apet97/clockify115-sdk/behavior`, with its evidence label.
 
-| Operation            | Request                                                    | Effect              | Scope                       | Repeat on retry   | Called by          |
-| -------------------- | ---------------------------------------------------------- | ------------------- | --------------------------- | ----------------- | ------------------ |
-| `tags.create`        | `POST /workspaces/{workspaceId}/tags`                      | create (documented) | TAG_WRITE (recorded)        | unknown (unknown) | `webhooks.entries` |
-| `tags.list`          | `GET /workspaces/{workspaceId}/tags`                       | read (documented)   | TAG_READ (recorded)         | safe (inferred)   | `webhooks.entries` |
-| `timeEntries.get`    | `GET /workspaces/{workspaceId}/time-entries/{timeEntryId}` | read (documented)   | TIME_ENTRY_READ (recorded)  | safe (inferred)   | `webhooks.entries` |
-| `timeEntries.update` | `PUT /workspaces/{workspaceId}/time-entries/{timeEntryId}` | update (documented) | TIME_ENTRY_WRITE (recorded) | unknown (unknown) | `webhooks.entries` |
+| Operation            | Request                                                    | Effect              | Scope                       | Repeat on retry | Called by          |
+| -------------------- | ---------------------------------------------------------- | ------------------- | --------------------------- | --------------- | ------------------ |
+| `tags.create`        | `POST /workspaces/{workspaceId}/tags`                      | create (documented) | TAG_WRITE (recorded)        | safe (observed) | `webhooks.entries` |
+| `tags.list`          | `GET /workspaces/{workspaceId}/tags`                       | read (documented)   | TAG_READ (recorded)         | safe (inferred) | `webhooks.entries` |
+| `timeEntries.get`    | `GET /workspaces/{workspaceId}/time-entries/{timeEntryId}` | read (documented)   | TIME_ENTRY_READ (recorded)  | safe (inferred) | `webhooks.entries` |
+| `timeEntries.update` | `PUT /workspaces/{workspaceId}/time-entries/{timeEntryId}` | update (documented) | TIME_ENTRY_WRITE (recorded) | safe (observed) | `webhooks.entries` |
 
 Clockify sends: NEW_TIME_ENTRY, TIME_ENTRY_UPDATED, TIME_ENTRY_DELETED.
 
@@ -51,5 +51,4 @@ Built in: uninstall removes the installation and every row of the add-on's table
 
 ## Risks to review
 
-- `tags.create` writes to Clockify and the behaviour model does not show a repeat as safe (unknown, unknown). A retry after a lost reply could apply it twice, so `webhooks.entries` must make it idempotent.
-- `timeEntries.update` writes to Clockify and the behaviour model does not show a repeat as safe (unknown, unknown). A retry after a lost reply could apply it twice, so `webhooks.entries` must make it idempotent.
+- None found.

@@ -61,8 +61,10 @@ For a view or an action, call it as the page's script does: `clock.sendFromCompo
 
 `emulateAddon({ manifest, role, handler, now })` returns the emulator.
 
-It has `addonId`, `publicKeyPem`, `authToken`, `url`, `backendUrl`, `reportsUrl`, `ptoUrl`, `sendLifecycle`, `sendComponent`, `sendWebhook`, `settings`, `workspaceId`, `close`, `fetch`, `state`, `scope`, `workspace`, `userId`, `events`, `role`, `server`, `requests`, `fixtures`, `rateLimit`.
+It has `publicKeyPem`, `authToken`, `url`, `backendUrl`, `reportsUrl`, `ptoUrl`, `sendLifecycle`, `sendComponent`, `sendWebhook`, `settings`, `workspaceId`, `close`, `fetch`, `state`, `scope`, `workspace`, `userId`, `events`, `role`, `server`, `requests`, `fixtures`, `rateLimit`.
 
+- `addonId`: Changes when INSTALLED follows DELETED, as a reinstall does on Clockify; the add-on user stays.
+- `addonUserId`: The add-on's own user: the installation token's `user` claim and the INSTALLED payload's `addonUserId`.
 - `jwksUrl`: Use with the emulator fetch, or with HTTP after listen().
 - `listen`: Bind 127.0.0.1 and issue credentials with local service URLs.
 - `sendFromComponent`: Send a view GET or action POST as the component's script does: same-origin metadata, a fresh x-addon-token, and Origin on POST only.

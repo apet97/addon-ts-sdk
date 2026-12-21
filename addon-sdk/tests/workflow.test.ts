@@ -114,7 +114,10 @@ describe("request-to-add-on workflow", { timeout: 120_000 }, () => {
     expect(proposal).toContain("`POST /workspaces/{workspaceId}/tags`");
     expect(proposal).toContain("TAG_WRITE");
     expect(proposal).toContain("calls: 3 (2 read, 1 write)");
-    expect(proposal).toMatch(/`tags.create` writes to Clockify .* must make it idempotent/);
+    // Measured on 2026-12-20: a repeated tag create is refused ("already exists"), so the plan
+    // marks it safe and raises no idempotency risk for it.
+    expect(proposal).toMatch(/\| `tags.create` .*\| safe \(observed\) \|/);
+    expect(proposal).not.toMatch(/`tags.create` writes to Clockify .* must make it idempotent/);
     expect(proposal).toContain("- a short entry is tagged once: No entry gets two tags.");
     expect(proposal).toContain("Faults: clockify-429 on tags.create.");
     expect(proposal).toContain("- Stored tables: none.\n");
