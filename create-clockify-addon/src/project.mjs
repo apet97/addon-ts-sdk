@@ -17,6 +17,45 @@ export const dependencyOptions = {
   testkitSpec: kit,
   creatorSpec: pkg.name,
 };
+export const settingsFile = ".claude/settings.json";
+/** The Stop hooks of the generated Claude settings. Exit code 2 sends the output back to the agent. */
+const stopHooks = [
+  {
+    hooks: [
+      {
+        type: "command",
+        command: "npm run --silent verify:fast 1>&2 || exit 2",
+      },
+    ],
+  },
+];
+
+/** The npm scripts that a command runs, with the scripts that those run, by name in the order reached. */
+export function reachedScripts(scripts, command, found = new Map()) {
+  for (const [, name] of command.matchAll(
+    /\bnpm (?:run )?(?:-\S+ )*([\w:-]+)/g,
+  )) {
+    if (found.has(name) || scripts[name] === undefined) continue;
+    found.set(name, scripts[name]);
+    reachedScripts(scripts, scripts[name], found);
+  }
+  return found;
+}
+
+/**
+ * The names of the generated scripts that a project keeps as written: each script that `npm run verify` or the
+ * Stop hook runs. `test` is not one of them, because a project can add flags to its test command.
+ */
+export function pinnedScripts(scripts) {
+  const reached = reachedScripts(
+    scripts,
+    [
+      "npm run verify",
+      ...stopHooks[0].hooks.map(({ command }) => command),
+    ].join("\n"),
+  );
+  return [...reached.keys()].filter((name) => name !== "test");
+}
 
 const codec = `import {createClockifyAesGcmTokenCodec, type ClockifyTokenCodec} from "${sdk}";
 
@@ -179,20 +218,6 @@ export function project(plan, options, previous) {
     client + "/webhook-codecs",
     kit + "/addon",
   ];
-  const agent = {
-    hooks: {
-      Stop: [
-        {
-          hooks: [
-            {
-              type: "command",
-              command: "npm run --silent verify:fast 1>&2 || exit 2",
-            },
-          ],
-        },
-      ],
-    },
-  };
   return {
     "addon.spec.json": JSON.stringify({
       ...spec,
@@ -226,7 +251,7 @@ export function project(plan, options, previous) {
         readFileSync(new URL("../skill/SKILL.md", import.meta.url), "utf8"),
       ]),
     ),
-    ".claude/settings.json": JSON.stringify(agent),
+    [settingsFile]: JSON.stringify({ hooks: { Stop: stopHooks } }),
     ...(worker && {
       "wrangler.toml": `name = "${name}"
 main = "src/index.ts"

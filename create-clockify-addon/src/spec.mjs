@@ -8,9 +8,16 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { dirname, join, relative, resolve } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import { format } from "prettier";
 import { compileSpec, targets } from "./compile.mjs";
-import { dependencyOptions, project, skillFiles } from "./project.mjs";
+import {
+  dependencyOptions,
+  pinnedScripts,
+  project,
+  settingsFile,
+  skillFiles,
+} from "./project.mjs";
 import { refuse } from "./schema.mjs";
 
 const specName = "addon.spec.json";
@@ -23,6 +30,14 @@ const owned = (name) =>
 // The request workflow keeps its request, proposal, approval and invariants in workflow/.
 const kept = new Set([".git", ".gitignore", "node_modules", "workflow"]);
 const foreignListed = 5;
+const ignoreFiles = [".gitignore", ".prettierignore"];
+/** Files that hold project content beside generated content. The generator updates its part and keeps the rest. */
+const merged = new Set([
+  specName,
+  "package.json",
+  settingsFile,
+  ...ignoreFiles,
+]);
 
 async function readJson(path) {
   try {
@@ -155,11 +170,27 @@ export async function checkGeneratedAddon(options = {}) {
     )
       changed.push(name);
   }
+  // The project owns the rest of package.json and of the Claude settings. The generator owns these parts.
+  if (!changed.includes("package.json")) {
+    const { scripts } = JSON.parse(expected["package.json"]);
+    const current = (await readJson(join(directory, "package.json"))).scripts;
+    for (const name of pinnedScripts(scripts))
+      if (current?.[name] !== scripts[name])
+        changed.push(`package.json script ${name}`);
+  }
+  if (
+    !changed.includes(settingsFile) &&
+    !isDeepStrictEqual(
+      (await readJson(join(directory, settingsFile))).hooks?.Stop,
+      JSON.parse(expected[settingsFile]).hooks.Stop,
+    )
+  )
+    changed.push(`${settingsFile} Stop hook`);
   if (changed.length)
     refuse(
       "E_GENERATED_DRIFT",
       changed.join(", "),
-      "Run the generator to restore the files for this spec.",
+      "Run create-clockify-addon --regenerate (npm run regenerate) to restore what the generator writes for this spec.",
     );
   return result;
 }
@@ -218,10 +249,22 @@ function marker(value) {
   return value;
 }
 
+/** An ignore file of the project, then each generated line that it lacks. */
+function mergeLines(text, source) {
+  const lines = text.split("\n");
+  const missing = source
+    .split("\n")
+    .filter((line) => line && !lines.includes(line));
+  if (!missing.length) return text;
+  const end = text && !text.endsWith("\n") ? "\n" : "";
+  return text + end + missing.join("\n") + "\n";
+}
+
 function mergePackage(current, next, previous, forced) {
   const result = { ...current, clockifyAddon: next.clockifyAddon };
   if (current.name === previous.name) result.name = next.name;
   const { generated } = current.clockifyAddon;
+  const pinned = new Set(pinnedScripts(next.scripts));
   for (const field of [
     "scripts",
     "dependencies",
@@ -237,6 +280,7 @@ function mergePackage(current, next, previous, forced) {
     for (const [key, value] of Object.entries(next[field] ?? {}))
       if (
         forced.has(key) ||
+        (field === "scripts" && pinned.has(key)) ||
         (values[key] === undefined
           ? !written.has(key)
           : values[key] === previous[field]?.[key])
@@ -343,6 +387,15 @@ export async function generateFromSpec(options = {}) {
         JSON.parse(previous[name]),
         forced,
       );
+    } else if (present && name === settingsFile) {
+      const settings = await readJson(at(name));
+      const { Stop } = JSON.parse(source).hooks;
+      next = JSON.stringify({
+        ...settings,
+        hooks: { ...settings.hooks, Stop },
+      });
+    } else if (present && ignoreFiles.includes(name)) {
+      next = mergeLines(await readFile(at(name), "utf8"), source);
     } else if (
       present &&
       !owned(name) &&
@@ -353,7 +406,7 @@ export async function generateFromSpec(options = {}) {
     const content = await formatted(name, next);
     const text = present && (await readFile(at(name), "utf8"));
     if (text === content) continue;
-    if (present && !owned(name) && name !== specName && name !== "package.json")
+    if (present && !owned(name) && !merged.has(name))
       if (!previous[name] || text !== (await formatted(name, previous[name]))) {
         if (!switched) continue;
         refuse(

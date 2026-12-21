@@ -36,6 +36,12 @@ dependency specs that you changed. It does not add back a generated dependency
 or script that you removed. `clockifyAddon.generated` in `package.json` records
 the keys that the last generation wrote.
 
+The generator owns the scripts that `npm run verify` and the Claude Stop hook
+run, except `test`, and the Stop hook in `.claude/settings.json`.
+`npm run spec:check` fails with `E_GENERATED_DRIFT` when one of them differs,
+and regeneration restores them. It keeps your other scripts and settings, and
+it adds each generated line that `.gitignore` or `.prettierignore` lacks.
+
 Save this as `addon.spec.json`.
 
 ```json quick-start=spec:addon.spec.json
@@ -115,7 +121,7 @@ files, review the files that `npm run doctor` reports as unused, run
 | --------------------- | ----------------------------------------------------------------------------------------------------------------- |
 | `npm run regenerate`  | Rebuilds `src/generated/` and `manifest.json` and creates missing handler files. It keeps existing handlers.      |
 | `npm run doctor`      | Validates the spec and reports missing or unused handler files.                                                   |
-| `npm run spec:check`  | Also reports missing, extra or edited generated files. Both checks are read-only.                                 |
+| `npm run spec:check`  | Also reports missing, extra or edited generated files, verify scripts and Stop hook. Both checks are read-only.   |
 | `npm run verify:fast` | Type-checks the project and checks generated files. The Claude Stop hook runs it until it passes.                 |
 | `npm run verify`      | Adds ESLint, Prettier and the signed end-to-end test.                                                             |
 | `npm run dev`         | Reruns the offline test on changes using the local Clockify emulator.                                             |
@@ -201,7 +207,7 @@ derive the exact sorted set from all handlers. If supplied, it must match.
 | `E_RAW_TIME_WINDOW`                                | Read time entries with the helper the message names. Clockify reads a direct call's `start` and `end` on the caller's clock.          |
 | `E_MISSING_HANDLER`                                | Run `npm run regenerate` to create the handler files.                                                                                 |
 | `E_UNUSED_HANDLER`                                 | No slot uses the file. Move shared code to `src/lib/` or delete the file. Regeneration keeps it.                                      |
-| `E_GENERATED_DRIFT`                                | Run `npm run regenerate` to restore the generated files.                                                                              |
+| `E_GENERATED_DRIFT`                                | Run `npm run regenerate` to restore the generated files, the verify scripts and the Stop hook.                                        |
 | `E_SPEC_PEER`                                      | Install compatible builds of both SDK peers.                                                                                          |
 | `E_SPEC_TARGET`                                    | Choose an empty directory or an existing spec project. The message names the file or folder to move.                                  |
 

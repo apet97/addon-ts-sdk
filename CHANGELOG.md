@@ -189,6 +189,12 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 
 ### Fixed
 
+- `create-clockify-addon --check` reports `E_GENERATED_DRIFT` when a spec project changes a script
+  that `npm run verify` or the Claude Stop hook runs, or the Stop hook in `.claude/settings.json`.
+  The message names each script. `--regenerate` restores them, keeps the other scripts and
+  settings of the project, and adds each generated line that `.gitignore` or `.prettierignore`
+  lacks. The `test` script stays the project's own. Before, a project could drop a check from
+  `verify` and still pass.
 - `create-clockify-addon --check` no longer reports `E_OPERATION_UNUSED` and `E_SCOPE_UNUSED` for a
   handler that reads through a kit or SDK helper, such as `timeEntriesIn` or `entriesStartingIn`.
   Each package now exports a `helper-operations.json` that lists the operations its helpers call
