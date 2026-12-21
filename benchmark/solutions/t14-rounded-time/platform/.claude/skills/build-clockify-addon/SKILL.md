@@ -17,27 +17,29 @@ For a plain-language request that a person must approve, follow `request-workflo
 2. Write `addon.spec.json`. `spec.md` lists each field. In the `uses` list of a handler, put each Clockify operation that it calls, by its name in `@apet97/clockify115-sdk`.
 3. Generate. For a new project, run `npx -p create-clockify-addon -p @apet97/clockify-addon-sdk -p @apet97/clockify115-sdk create-clockify-addon ./my-addon --spec ./addon.spec.json`, then `npm install` in `my-addon`. In a project, run `npm run regenerate`, then `npm run doctor`, and `npm install` if `package.json` changed.
 4. Write each new handler file. Its stub lists how to call each operation in `uses` on `ctx.clockify`, and the helper to use instead where the SDK has one. Recipes: `webhook-handler.md`, `scheduled-job.md`, `setting.md`, `link-page.md`, `ui-block.md`, `background-job.md`. For totals by day, week or month in the user's time zone, `local-time.md`.
-5. Test offline: `npm test` runs the signed tests against the emulator in seconds. For each view and action, fill in its test in `tests/routes.test.ts`: seed the workspace with `twin.user`, call the route with a signed token with `twin.call`, and check the reply and the workspace, including the success path. Then run `npm run verify`. `npm run dev` and `npm run studio` help too. Recipe: `offline-test.md`.
-6. Check readiness with `npm run ready`. Recipe: `readiness.md`.
-7. Deploy to Node or Workers. Recipe: `deploy.md`.
+5. Test offline: `npm test` runs the signed tests against the emulator in seconds. For each view and action, fill in its test in `tests/routes.test.ts`: seed the workspace with `twin.user`, call the route with a signed token with `twin.call`, and check the reply and the workspace, including the success path. `npm run dev` and `npm run studio` help too. Recipe: `offline-test.md`.
+6. Finish: run `npm run format`, then `npm run verify`. The add-on is done only when `npm run verify` passes. It fails while a handler that lists operations in `uses` is still the generated stub. When it fails, fix the code. Do not change the generated scripts: `npm run spec:check` fails on a changed one.
+7. Check readiness with `npm run ready`. Recipe: `readiness.md`.
+8. Deploy to Node or Workers. Recipe: `deploy.md`.
 
 ## Commands
 
-| Command                | Purpose                                                                                   |
-| ---------------------- | ----------------------------------------------------------------------------------------- |
-| `npm run dev`          | Rerun the signed offline test on each change.                                             |
-| `npm run start`        | Start the add-on. It needs the variables in `deploy.md`.                                  |
-| `npm run typecheck`    | Type-check the project.                                                                   |
-| `npm run spec:check`   | Check that the spec, handlers and generated files agree. Read-only.                       |
-| `npm run doctor`       | Check the spec and list missing or unused handler files. Read-only.                       |
-| `npm run ready`        | Check Marketplace readiness, with the add-on running in the emulator.                     |
-| `npm run studio`       | Serve the add-on, its pages and the emulator at a local URL, with state, logs and checks. |
-| `npm run regenerate`   | Rebuild `src/generated/`, `manifest.json` and the skill, and add missing handler files.   |
-| `npm run lint`         | Run ESLint.                                                                               |
-| `npm run format:check` | Run Prettier in check mode.                                                               |
-| `npm run test`         | Run the tests in `tests/`.                                                                |
-| `npm run verify:fast`  | Type-check and check the generated files. The Claude Stop hook runs it.                   |
-| `npm run verify`       | Run all checks and the signed offline test.                                               |
+| Command                | Purpose                                                                                                                                  |
+| ---------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| `npm run dev`          | Rerun the signed offline test on each change.                                                                                            |
+| `npm run start`        | Start the add-on. It needs the variables in `deploy.md`.                                                                                 |
+| `npm run typecheck`    | Type-check the project.                                                                                                                  |
+| `npm run spec:check`   | Check that the spec, handlers and generated files agree. Read-only.                                                                      |
+| `npm run doctor`       | Check the spec and list missing or unused handler files. Read-only.                                                                      |
+| `npm run ready`        | Check Marketplace readiness, with the add-on running in the emulator.                                                                    |
+| `npm run studio`       | Serve the add-on, its pages and the emulator at a local URL, with state, logs and checks.                                                |
+| `npm run regenerate`   | Rebuild `src/generated/`, `manifest.json` and the skill, and add missing handler files.                                                  |
+| `npm run lint`         | Run ESLint.                                                                                                                              |
+| `npm run format`       | Format every file with Prettier. The Claude Stop hook runs it first.                                                                     |
+| `npm run format:check` | Check the format with Prettier. When it fails, run `npm run format`.                                                                     |
+| `npm run test`         | Run the tests in `tests/`.                                                                                                               |
+| `npm run verify:fast`  | Type-check and check the generated files. It lists an unwritten handler as `pending`. The Claude Stop hook runs it, then `npm run lint`. |
+| `npm run verify`       | Run all checks and the signed offline test. It fails while a handler that lists `uses` is still the generated stub.                      |
 
 Every command and refusal code is in `node_modules/create-clockify-addon/README.md`.
 
