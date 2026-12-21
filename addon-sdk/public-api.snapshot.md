@@ -294,7 +294,10 @@ export interface ClockifyAddonClaims {
     workspaceRole?: string;
     language?: string;
     theme?: string;
-    /** The viewer's IANA time zone, in a component token. */
+    /**
+     * The viewer's IANA time zone, if a component token carries it. The owner's component token on
+     * developer.clockify.me had no such claim (measured 2026-12-20), so handlers fall back to UTC.
+     */
     timezone?: string;
     [claim: string]: unknown;
 }
@@ -4301,7 +4304,10 @@ export interface ClockifyAddonClaims {
     workspaceRole?: string;
     language?: string;
     theme?: string;
-    /** The viewer's IANA time zone, in a component token. */
+    /**
+     * The viewer's IANA time zone, if a component token carries it. The owner's component token on
+     * developer.clockify.me had no such claim (measured 2026-12-20), so handlers fall back to UTC.
+     */
     timezone?: string;
     [claim: string]: unknown;
 }
