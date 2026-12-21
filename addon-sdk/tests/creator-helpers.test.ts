@@ -1,6 +1,6 @@
 import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
-import { mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -196,6 +196,31 @@ describe("the format of a generated project", () => {
       expect(script(directory, "format:check")).toMatchObject({ status: 0 });
       const passed = script(directory, "verify");
       expect(passed.status, passed.output).toBe(0);
+    },
+    timeoutMs,
+  );
+});
+
+describe("temporary folders in a generated project", () => {
+  it(
+    "passes the format check and lint when a killed run left its folder behind",
+    async () => {
+      const directory = await addon(
+        [entryList],
+        await format(withKitHelper(", { userId: ctx.userId }"), { parser: "typescript" }),
+      );
+      // A killed --workflow verify and a killed planted-bug test each leave a folder of TypeScript files in the
+      // project root. Neither Prettier nor ESLint accepts this file.
+      for (const folder of [".workflow-invariants-Ab12Cd", `.planted-${crypto.randomUUID()}`]) {
+        await mkdir(join(directory, folder, "src"), { recursive: true });
+        await writeFile(join(directory, folder, "src/left.ts"), "const   unused = 1\n");
+      }
+      const checked = script(directory, "format:check");
+      expect(checked.status, checked.output).toBe(0);
+      const linted = script(directory, "lint");
+      expect(linted.status, linted.output).toBe(0);
+      const ignored = (await readFile(join(directory, ".gitignore"), "utf8")).split("\n");
+      expect(ignored).toEqual(expect.arrayContaining([".workflow-invariants-*/", ".planted-*/"]));
     },
     timeoutMs,
   );

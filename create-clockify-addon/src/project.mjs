@@ -19,6 +19,11 @@ export const dependencyOptions = {
 };
 export const settingsFile = ".claude/settings.json";
 /**
+ * Ignore lines for the folders that a run writes into the project root and removes when it ends: the invariants
+ * run of --workflow verify, and the copies of src that a planted-bug test makes. A killed run leaves its folder.
+ */
+const temporaryFolders = ".workflow-invariants-*/\n.planted-*/\n";
+/**
  * The Stop hooks of the generated Claude settings. The hook formats the files that the agent wrote, then checks
  * them. Exit code 2 sends the output back to the agent. Prettier lists every file unless it logs warnings only.
  */
@@ -246,9 +251,8 @@ export function project(plan, options, previous) {
         : tsconfig,
     ),
     "eslint.config.mjs": lint,
-    ".gitignore":
-      "node_modules/\n.env*\n.dev.vars*\n.wrangler*/\n*.sqlite*\ncoverage/\ndist/\nworkflow/verified.json\n",
-    ".prettierignore": "package-lock.json\n",
+    ".gitignore": `node_modules/\n.env*\n.dev.vars*\n.wrangler*/\n*.sqlite*\ncoverage/\ndist/\nworkflow/verified.json\n${temporaryFolders}`,
+    ".prettierignore": `package-lock.json\n${temporaryFolders}`,
     "AGENTS.md": instructions(spec, !worker && !postgres),
     "CLAUDE.md": "@AGENTS.md\n",
     "llms.txt": modules.join("\n") + "\n",

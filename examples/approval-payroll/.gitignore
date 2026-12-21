@@ -7,3 +7,4 @@ coverage/
 dist/
 .planted-*/
 workflow/verified.json
+.workflow-invariants-*/

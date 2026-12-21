@@ -189,6 +189,10 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 
 ### Fixed
 
+- A folder that a killed run leaves in a spec project no longer fails `npm run format:check`.
+  `.workflow-invariants-*/` (the invariants run of `--workflow verify`) and `.planted-*/` (the
+  copies that a planted-bug test makes) are in the generated `.prettierignore` and `.gitignore`.
+  `--workflow verify` also removes its folder when SIGINT, SIGTERM or SIGHUP ends it.
 - The Claude Stop hook of a spec project runs `npm run format`, then `npm run verify:fast`, then
   `npm run lint`. Before, it ran only `verify:fast`, so an agent could stop with code that failed
   `npm run verify` on format or lint. The hook took 4.7 to 5.8 seconds on the largest example

@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
-import { existsSync } from "node:fs";
+import { existsSync, rmSync } from "node:fs";
 import {
   mkdir,
   mkdtemp,
@@ -944,6 +944,13 @@ async function approvedInvariants(directory, state) {
     };
   // One level below the project, like tests/, so the template's ../src and ../workflow imports resolve.
   const folder = await mkdtemp(join(directory, ".workflow-invariants-"));
+  // A signal ends the process before the finally block runs, so remove the folder when one arrives.
+  const signals = ["SIGINT", "SIGTERM", "SIGHUP"];
+  const interrupted = (signal) => {
+    rmSync(folder, { recursive: true, force: true });
+    if (!process.listenerCount(signal)) process.kill(process.pid, signal);
+  };
+  for (const signal of signals) process.once(signal, interrupted);
   try {
     const file = join(folder, "approved.invariants.ts");
     await writeFile(file, invariantsTestSource(state.current.spec.store));
@@ -961,6 +968,7 @@ async function approvedInvariants(directory, state) {
           : `The approved invariants in ${name} failed, run by the workflow itself:\n${tail(result.output)}`,
     };
   } finally {
+    for (const signal of signals) process.off(signal, interrupted);
     await rm(folder, { recursive: true, force: true });
   }
 }
