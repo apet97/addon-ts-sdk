@@ -244,10 +244,58 @@ describe("a direct call of an operation whose time window Clockify reads on the 
   );
 
   it(
+    "accepts the paging forms and request options when the request sends no start or end",
+    async () => {
+      const sum = "\n  for (const entry of entries) hours += entryHours(entry);";
+      for (const source of [
+        // The kit's listAll and the SDK's pagers get the operation as a value, and the request after it.
+        handler(
+          define("listAll"),
+          `  const entries = await listAll(ctx.clockify.timeEntries.listForUser, { userId: ctx.userId });${sum}`,
+        ),
+        handler(
+          `${define()}\nimport { iterAll } from "@apet97/clockify115-sdk/iter";`,
+          `  for await (const entry of iterAll(ctx.clockify.timeEntries.listForUser, { userId: ctx.userId }))
+    hours += entryHours(entry);`,
+        ),
+        // A second argument holds request options, not the request.
+        direct("{ userId: ctx.userId }, { timeoutInSeconds: 5 }"),
+        // A spread adds the keys of its type, and this type has neither start nor end.
+        direct("{ ...page, userId: ctx.userId }", '  const page = { page: 1, "page-size": 50 };\n'),
+      ]) {
+        const directory = await addon([entryList], source);
+        const result = verify(directory);
+        expect(result.status, source + result.stdout + result.stderr).toBe(0);
+        expect(await findings(directory)).toEqual([]);
+      }
+    },
+    timeoutMs * 2,
+  );
+
+  it(
+    "rejects a raw window that goes through a pager or a spread",
+    async () => {
+      for (const source of [
+        handler(
+          define("listAll"),
+          `  const entries = await listAll(ctx.clockify.timeEntries.listForUser, { userId: ctx.userId, start: week.start, end: week.end });
+  for (const entry of entries) hours += entryHours(entry);`,
+        ),
+        direct("{ userId: ctx.userId, ...week }"),
+      ]) {
+        const report = await checkAddonScopes({ directory: await addon([entryList], source) });
+        expect(report.findings.map(({ code }) => code)).toEqual(["E_RAW_TIME_WINDOW"]);
+        expect(report.findings[0]?.message).not.toContain("object literal without them");
+      }
+    },
+    timeoutMs,
+  );
+
+  it(
     "rejects a call when the request does not show what it sends",
     async () => {
       for (const source of [
-        direct("{ userId: ctx.userId, ...week }"),
+        direct("{ userId: ctx.userId, ...(week as object) }"),
         direct("request", "  const request = { userId: ctx.userId };\n"),
         direct('{ userId: ctx.userId, ["start"]: week.start }'),
       ]) {

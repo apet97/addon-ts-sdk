@@ -208,27 +208,51 @@ function analyse(ts, directory, catalog, library = false) {
     }
     return false;
   }
+  /** The keys that a spread adds: those of its type, or `undefined` when the type can hold any key. */
+  function spreadKeys(expression) {
+    const type = checker.getTypeAtLocation(expression);
+    const keys = [];
+    for (const part of type.isUnion() ? type.types : [type]) {
+      if (part.flags & (ts.TypeFlags.Undefined | ts.TypeFlags.Null)) continue;
+      if (
+        !(part.flags & (ts.TypeFlags.Object | ts.TypeFlags.Intersection)) ||
+        checker.getIndexInfosOfType(part).length
+      )
+        return [undefined];
+      for (const property of checker.getPropertiesOfType(part))
+        keys.push(property.name);
+    }
+    return keys;
+  }
   /**
-   * The request keys of a direct call whose argument is one object literal, or undefined. A spread or a computed
-   * key is `undefined` in the list, since it can add any key.
+   * The request keys of a direct call, or undefined when the code does not show the request. The request is the
+   * call's first argument. When a pager of the kit or the SDK gets the operation as a value, as in
+   * `listAll(ctx.clockify.timeEntries.listForUser, { userId })`, the request is the argument after it. A call
+   * without a request has no keys. A computed key is `undefined` in the list, since it can be any key.
    */
   function requestKeys(access) {
     let callee = access;
     while (wraps(ts, callee.parent)) callee = callee.parent;
     const call = callee.parent;
-    if (
-      !ts.isCallExpression(call) ||
-      call.expression !== callee ||
-      call.arguments.length !== 1
-    )
-      return;
-    const request = bare(ts, call.arguments[0]);
+    if (!ts.isCallExpression(call)) return;
+    let argument = call.arguments[0];
+    if (call.expression !== callee) {
+      const pager = checker.getResolvedSignature(call)?.declaration;
+      const from = pager && packageOf(pager.getSourceFile().fileName);
+      if (!from || !manifestOf(from)) return;
+      argument = call.arguments[call.arguments.indexOf(callee) + 1];
+    }
+    if (!argument) return [];
+    const request = bare(ts, argument);
     if (!ts.isObjectLiteralExpression(request)) return;
-    return request.properties.map((property) =>
-      property.name &&
-      (ts.isIdentifier(property.name) || ts.isStringLiteralLike(property.name))
-        ? property.name.text
-        : undefined,
+    return request.properties.flatMap((property) =>
+      ts.isSpreadAssignment(property)
+        ? spreadKeys(property.expression)
+        : property.name &&
+            (ts.isIdentifier(property.name) ||
+              ts.isStringLiteralLike(property.name))
+          ? [property.name.text]
+          : [undefined],
     );
   }
   /** The reason in a `// raw-time-window: <reason>` comment on the line above a call or above its statement. */

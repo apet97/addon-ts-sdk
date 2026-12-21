@@ -70,8 +70,9 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   zone, so a UTC window is shifted by the installing user's offset. The operations come from
   `wallClockWindows` in the `helper-operations.json` that `@apet97/clockify115-sdk` exports; a build
   without that file fails the check with `E_SPEC_PEER`. Migration: read entries with `timeEntriesIn`
-  (`/define`) or `entriesStartingIn` (`@apet97/clockify115-sdk/dates`). A call whose argument is an
-  object literal without `start`, `end` and a spread passes. A call under a
+  (`/define`) or `entriesStartingIn` (`@apet97/clockify115-sdk/dates`). A call whose request is an
+  object literal without `start` and `end` passes, directly or through `listAll` or an SDK pager; a
+  spread counts with the keys of its type. A call under a
   `// raw-time-window: <reason>` comment passes too, and the check prints it with the reason.
 
 ### Changed
