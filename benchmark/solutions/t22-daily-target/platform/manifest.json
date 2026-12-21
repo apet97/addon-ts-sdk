@@ -1,0 +1,41 @@
+{
+  "key": "daily-target",
+  "name": "Daily target",
+  "schemaVersion": "1.3",
+  "minimalSubscriptionPlan": "FREE",
+  "baseUrl": "https://addon.invalid",
+  "scopes": ["TIME_ENTRY_READ"],
+  "lifecycle": [
+    { "type": "INSTALLED", "path": "/lifecycle/installed" },
+    { "type": "DELETED", "path": "/lifecycle/deleted" },
+    { "type": "STATUS_CHANGED", "path": "/lifecycle/status-changed" },
+    { "type": "SETTINGS_UPDATED", "path": "/lifecycle/settings-updated" }
+  ],
+  "components": [
+    {
+      "type": "sidebar",
+      "label": "Daily target",
+      "path": "/target",
+      "accessLevel": "EVERYONE"
+    }
+  ],
+  "webhooks": [],
+  "settings": {
+    "tabs": [
+      {
+        "id": "general",
+        "name": "General",
+        "settings": [
+          {
+            "accessLevel": "ADMINS",
+            "id": "dailyTargetHours",
+            "name": "Daily target, in hours",
+            "type": "NUMBER",
+            "value": 8
+          }
+        ]
+      }
+    ]
+  },
+  "description": "Shows the viewer how far a day's logged hours are from the daily target."
+}

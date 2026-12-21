@@ -1,0 +1,26 @@
+{
+  "specVersion": 2,
+  "key": "rounded-time",
+  "name": "Rounded time",
+  "description": "Shows each of the viewer's time entries rounded up to a quarter hour.",
+  "schemaVersion": "1.3",
+  "runtime": "node",
+  "store": "sqlite",
+  "components": {
+    "rounded": {
+      "type": "sidebar",
+      "label": "Rounded time",
+      "accessLevel": "EVERYONE",
+      "path": "/rounded",
+      "views": {
+        "rounded": {
+          "path": "/api/rounded",
+          "accessLevel": "EVERYONE",
+          "query": { "start": "date", "end": "date" },
+          "uses": ["timeEntries.listForUser"]
+        }
+      }
+    }
+  },
+  "$schema": "./node_modules/create-clockify-addon/addon.spec.schema.json"
+}
