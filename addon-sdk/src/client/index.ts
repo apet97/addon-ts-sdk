@@ -269,7 +269,7 @@ export class ClockifyAddonClient {
     const signals = [this.signal, options.signal].filter(
       (signal): signal is AbortSignal => signal !== undefined && signal !== null,
     );
-    const signal = signals.length > 1 ? AbortSignal.any(signals) : signals[0];
+    const signal = signals.length > 1 ? AbortSignal.any(signals) : signals.at(0);
     return resend.resendRefusedWrite(() => this.sendOnce(segments, options, consume), {
       ...(signal && { signal }),
       refusal: (error) =>

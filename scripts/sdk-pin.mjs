@@ -56,6 +56,7 @@ export function contains(client, commit, ancestor) {
     if (error.status === 1) return false;
     throw new Error(
       `clockify-ts-sdk does not know commit ${ancestor}. Fetch it, or run npm run pin:sdk.`,
+      { cause: error },
     );
   }
 }

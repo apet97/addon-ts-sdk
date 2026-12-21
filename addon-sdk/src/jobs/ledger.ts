@@ -217,7 +217,9 @@ export function rowProcessor<T extends JobStateTableSpec>(
       0,
       MAX_TIMER_MS,
     );
-    let { row, sendBy } = await claim(input.rowKey, input.marker);
+    const claimedRow = await claim(input.rowKey, input.marker);
+    const { sendBy } = claimedRow;
+    let { row } = claimedRow;
     if (row.status === "pending") {
       const claimed = await claimSend(row);
       row = claimed.row;
