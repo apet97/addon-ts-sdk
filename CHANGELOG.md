@@ -189,6 +189,10 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 
 ### Fixed
 
+- The Claude Stop hook of a spec project runs `npm run format`, then `npm run verify:fast`, then
+  `npm run lint`. Before, it ran only `verify:fast`, so an agent could stop with code that failed
+  `npm run verify` on format or lint. The hook took 4.7 to 5.8 seconds on the largest example
+  of this repository.
 - Spec projects have `npm run format` (`prettier --write .`). When `npm run format:check` fails, in
   `npm run verify` too, its last line says to run it. Before, a project had only the check, and
   code that passed its tests failed `npm run verify` on format alone.

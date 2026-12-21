@@ -839,7 +839,7 @@ describe("spec project ownership", () => {
         onTestFinished(() => rm(project, { recursive: true, force: true }));
         await writeFile(
           join(project, "package.json"),
-          JSON.stringify({ scripts: { "verify:fast": verify } }),
+          JSON.stringify({ scripts: { format: "true", "verify:fast": verify, lint: "true" } }),
         );
         return spawnSync("sh", ["-c", command], { cwd: project, encoding: "utf8" });
       };

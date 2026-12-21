@@ -18,13 +18,17 @@ export const dependencyOptions = {
   creatorSpec: pkg.name,
 };
 export const settingsFile = ".claude/settings.json";
-/** The Stop hooks of the generated Claude settings. Exit code 2 sends the output back to the agent. */
+/**
+ * The Stop hooks of the generated Claude settings. The hook formats the files that the agent wrote, then checks
+ * them. Exit code 2 sends the output back to the agent. Prettier lists every file unless it logs warnings only.
+ */
 const stopHooks = [
   {
     hooks: [
       {
         type: "command",
-        command: "npm run --silent verify:fast 1>&2 || exit 2",
+        command:
+          "(npm run --silent format -- --log-level warn && npm run --silent verify:fast && npm run --silent lint) 1>&2 || exit 2",
       },
     ],
   },

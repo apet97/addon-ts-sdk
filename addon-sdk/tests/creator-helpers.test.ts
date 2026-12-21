@@ -201,6 +201,38 @@ describe("the format of a generated project", () => {
   );
 });
 
+describe("the Stop hook of a generated project", () => {
+  it(
+    "formats the project, then reports a lint error on stderr with exit code 2",
+    async () => {
+      // This handler passes the type check. Prettier wraps its long import line, and ESLint rejects the unused variable.
+      const source = withKitHelper(", { userId: ctx.userId }").replace(
+        "  let hours = 0;\n",
+        "  let hours = 0;\n  const unused = 1;\n",
+      );
+      expect(source).toContain("const unused = 1;");
+      const directory = await addon([entryList], source);
+      const file = join(directory, `src/handlers/${view}.ts`);
+      const settings = JSON.parse(await readFile(join(directory, ".claude/settings.json"), "utf8"));
+      const { command } = settings.hooks.Stop[0].hooks[0] as { command: string };
+      const stop = () => spawnSync("sh", ["-c", command], { cwd: directory, encoding: "utf8" });
+
+      const blocked = stop();
+      expect(blocked.status, blocked.stderr).toBe(2);
+      expect(blocked.stdout).toBe("");
+      expect(blocked.stderr).toContain(`src/handlers/${view}.ts`);
+      expect(blocked.stderr).toContain("@typescript-eslint/no-unused-vars");
+      const formatted = await format(source, { parser: "typescript" });
+      expect(formatted).not.toBe(source);
+      expect(await readFile(file, "utf8")).toBe(formatted);
+
+      await writeFile(file, formatted.replace("  const unused = 1;\n", ""));
+      expect(stop()).toMatchObject({ status: 0, stdout: "" });
+    },
+    timeoutMs,
+  );
+});
+
 describe("the kit's helper-operations.json", () => {
   it("lists each helper of define that calls Clockify, with what it always calls and what it may call", () => {
     // From the helpers' own documentation in src/define: timeEntriesIn reads users only without userId or userIds.
