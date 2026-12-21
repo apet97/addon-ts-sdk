@@ -397,10 +397,6 @@ function localPeer() {
   const candidates = [
     join(packageRoot, "node_modules/@apet97/clockify115-sdk"),
     join(repo, "node_modules/@apet97/clockify115-sdk"),
-    resolve(repo, "../clockify-ts-sdk/wrapper"),
-    resolve(repo, "../../.end-state/clockify-ts-sdk/wrapper"),
-    resolve(repo, "../../clockify-ts-sdk/wrapper"),
-    resolve(repo, "../../../clockify-ts-sdk/wrapper"),
   ];
   return candidates.find((dir) => existsSync(join(dir, "package.json")));
 }

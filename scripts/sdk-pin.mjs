@@ -18,7 +18,7 @@
 //   node scripts/sdk-pin.mjs set                  (npm run pin:sdk)
 //   node scripts/sdk-pin.mjs merge %O %A %B       (git merge driver, installed by pin:sdk and pair:build)
 import { execFileSync } from "node:child_process";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -81,6 +81,19 @@ export function locateSdk(root = repoRoot, env = process.env) {
     dir: join(home, "clockify-ts-sdk"),
     record: join(home, "build.json"),
   };
+}
+
+/**
+ * The clockify-ts-sdk checkout that the install of the repository at `root` links to. This
+ * is what its tests run against, so a script that packs or reads the SDK starts here.
+ */
+export function linkedSdk(root = repoRoot) {
+  const link = join(root, "node_modules/@apet97/clockify115-sdk");
+  if (!existsSync(link))
+    throw new Error(
+      `${root} has no linked @apet97/clockify115-sdk. Run npm ci, then npm run local:setup.`,
+    );
+  return dirname(realpathSync(link));
 }
 
 const git = (cwd, ...args) =>

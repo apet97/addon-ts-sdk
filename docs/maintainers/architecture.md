@@ -52,6 +52,23 @@ The root entrypoint must continue to bundle for browser/Worker targets without `
 Persistent implementations may adapt the store and lease interfaces, but distributed claims must be
 atomic; an unguarded read-then-write is not a valid distributed adapter.
 
+## The Clockify SDK and testkit in a checkout
+
+`@apet97/clockify115-sdk` and `@apet97/clockify115-testkit` are built from `clockify-ts-sdk`.
+A checkout does not install them from npm. `.clockify-ts-sdk-ref` pins the commit.
+
+- `scripts/sdk-pin.mjs` owns the pin and `locateSdk()`, the one place that says which checkout
+  this repository uses. The order is: the folder in `CLOCKIFY_TS_SDK_DIR`, a sibling
+  `../clockify-ts-sdk` (both are the paired mode, for work on both repositories), then
+  `.sdk/<pin>/clockify-ts-sdk` (the fetched mode).
+- `scripts/pair.mjs` owns `npm run local:setup`, which fetches and builds the pinned commit in
+  the fetched mode and links both packages into `node_modules`. It also owns the build record
+  and `pair:check`.
+- A script that packs or reads the SDK (`verify:scaffolds`, `verify:quick-start`, the benchmark)
+  follows the link in `node_modules`, so it uses what the tests use.
+
+[Quality gates](quality-gates.md) describes both modes and their checks.
+
 ## Validator bundle contract
 
 `clockify-manifest-validation.ts` statically imports the six generated validators for schemas 1.2 through 1.6,

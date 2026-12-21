@@ -12,7 +12,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { createRequire } from "node:module";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { format } from "prettier";
 import schema from "../addon.spec.schema.json" with { type: "json" };
 import { WRANGLER_COMPATIBILITY_DATE } from "../src/wrangler-date.mjs";
@@ -34,8 +34,8 @@ const install = [
 ];
 
 /** Pack a built package of the clockify-ts-sdk checkout from a disposable copy into temp. */
-export function packPeer(sibling, temp, folder) {
-  const source = join(sibling, folder);
+export function packPeer(sdk, temp, folder) {
+  const source = join(sdk, folder);
   const stage = join(temp, folder);
   const pkg = JSON.parse(read(join(source, "package.json")));
   mkdirSync(stage);
@@ -310,18 +310,20 @@ export async function verifySpecScaffolds({
   creatorTarball,
   verifyWrangler,
 }) {
-  const sibling = join(root, "../clockify-ts-sdk");
+  const linked = join(root, "node_modules/@apet97/clockify115-sdk");
   assert.ok(
-    existsSync(sibling),
-    "Spec scaffolds need a sibling clockify-ts-sdk checkout with built wrapper and testkit.",
+    existsSync(linked),
+    "Spec scaffolds need the built Clockify SDK and testkit. Run npm run local:setup.",
   );
+  // The clockify-ts-sdk checkout that local:setup linked: a sibling, or the fetched .sdk/<pin>.
+  const sdk = dirname(realpathSync(linked));
   const url = process.env.CLOCKIFY_TEST_POSTGRES_URL;
   assert.ok(
     url,
     "Set CLOCKIFY_TEST_POSTGRES_URL to an isolated PostgreSQL 16 test database.",
   );
-  const client = packPeer(sibling, temp, "wrapper");
-  const testkit = packPeer(sibling, temp, "testkit");
+  const client = packPeer(sdk, temp, "wrapper");
+  const testkit = packPeer(sdk, temp, "testkit");
   const runner = join(temp, "creator-runner");
   execFileSync("npm", [...install, tarball, client], {
     cwd: runner,

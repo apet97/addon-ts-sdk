@@ -19,7 +19,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { packPeer } from "../create-clockify-addon/scripts/verify-spec-scaffolds.mjs";
 import { placeholderKey } from "../create-clockify-addon/src/ready.mjs";
 import { startLocalRegistry } from "./local-registry.mjs";
-import { checkPairedPin } from "./sdk-pin.mjs";
+import { checkPairedPin, linkedSdk } from "./sdk-pin.mjs";
 import {
   configuredRegistry,
   readReleasePackages,
@@ -27,7 +27,6 @@ import {
 } from "./release-preflight.mjs";
 
 const repoRoot = fileURLToPath(new URL("..", import.meta.url));
-const clockifyRoot = resolve(repoRoot, "../clockify-ts-sdk");
 const quickStartDocs = [
   "README.md",
   "addon-sdk/README.md",
@@ -352,7 +351,7 @@ export function manifestMismatches(manifest, baseUrl, spec) {
     .map(([label, actual, expected]) => `${label} ${actual}, not ${expected}.`);
 }
 
-function packedPackages(temp) {
+function packedPackages(temp, clockifyRoot) {
   const output = run(
     "npm",
     [
@@ -575,6 +574,7 @@ export async function runQuickStart(name, steps, temp, packages, report) {
 }
 
 async function verifyPacked() {
+  const clockifyRoot = linkedSdk(repoRoot);
   const head = run("git", ["-C", clockifyRoot, "rev-parse", "HEAD"], {
     stdio: "pipe",
   }).trim();
@@ -583,7 +583,7 @@ async function verifyPacked() {
   const upstream = configuredRegistry();
   let registry;
   try {
-    const packages = packedPackages(temp);
+    const packages = packedPackages(temp, clockifyRoot);
     registry = await startLocalRegistry(packages, upstream);
     Object.assign(process.env, {
       npm_config_registry: registry.url,
@@ -656,8 +656,9 @@ registry, exercise ESM/CommonJS/TypeScript consumers, and execute a generated
 Node minimal add-on. This command performs registry network requests.
 
 With --packed (npm run verify:quick-start), pack the SDK, the creator and the
-built client and testkit of ../clockify-ts-sdk at the commit that the workflows
-pin. Serve them from a local registry as the latest versions, run each
+built client and testkit of the clockify-ts-sdk checkout that npm run
+local:setup linked, at the commit in .clockify-ts-sdk-ref or a descendant of
+it. Serve them from a local registry as the latest versions, run each
 documented quick start and the consumer checks in a temporary folder, and
 report the release line of the client.`);
 }

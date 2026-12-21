@@ -3,8 +3,12 @@
 //
 //   node scripts/pair.mjs setup    (npm run local:setup) make the SDK and testkit importable
 //   node scripts/pair.mjs linked   (npm run build) fail early when they are not
-//   node scripts/pair.mjs build    (npm run pair:build) rebuild the paired checkout and record it
-//   node scripts/pair.mjs check    (npm run pair:check) check that record without a repair
+//   node scripts/pair.mjs build    (npm run pair:build) rebuild the paired checkout and record it;
+//                                  in the fetched mode, do what setup does
+//   node scripts/pair.mjs check    (npm run pair:check) check the checkout, the links and the
+//                                  build record without a repair
+//
+// setup, build and check print the mode.
 import { execFileSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import {
@@ -21,14 +25,7 @@ import {
   symlinkSync,
   writeFileSync,
 } from "node:fs";
-import {
-  basename,
-  dirname,
-  join,
-  normalize,
-  relative,
-  resolve,
-} from "node:path";
+import { basename, dirname, join, normalize, relative } from "node:path";
 import { parse } from "yaml";
 import {
   PIN_FILE,
@@ -52,20 +49,18 @@ const TREES = [
   "testkit/dist",
 ];
 
-const client = resolve("../clockify-ts-sdk");
-const attestation = "node_modules/.clockify-pair.json";
 const run = (cwd, command, ...args) => {
   console.log(
     `\n> (${relative(root, cwd) || "."}) ${command} ${args.join(" ")}`,
   );
   execFileSync(command, args, { cwd, stdio: "inherit" });
 };
-const gitIn = (cwd, ...args) =>
+// A check must not change the checkout: git status would otherwise refresh the index file.
+const git = (cwd, ...args) =>
   execFileSync("git", ["--no-optional-locks", ...args], {
     cwd,
     encoding: "utf8",
   }).trim();
-const git = (...args) => gitIn(client, ...args);
 
 const environmentFile = /GITHUB_ENV|github\s*(?:\.\s*env\b|\[\s*'env'\s*\])/i;
 
@@ -139,35 +134,50 @@ function usesPinnedSdk(workflow) {
   );
 }
 
-function source() {
+/** The HEAD of a clean checkout that has its own Git metadata. */
+function cleanHead(dir) {
   const dirty =
-    existsSync(join(client, ".git")) &&
-    git("rev-parse", "--show-toplevel") === client
-      ? git("status", "--porcelain", "--untracked-files=all")
+    existsSync(join(dir, ".git")) &&
+    git(dir, "rev-parse", "--show-toplevel") === realpathSync(dir)
+      ? git(dir, "status", "--porcelain", "--untracked-files=all")
       : "no Git checkout";
   if (dirty)
     throw new Error(
-      `Use a clean sibling clockify-ts-sdk checkout with Git metadata (found: ${dirty.split("\n").slice(0, 3).join("; ")}). For local development without the pin check, run npm run local:setup.`,
+      `Use a clean clockify-ts-sdk checkout with Git metadata at ${dir} (found: ${dirty.split("\n").slice(0, 3).join("; ")}).`,
     );
-  const head = git("rev-parse", "HEAD");
-  checkPairedPin(head, client, resolve("."));
+  return git(dir, "rev-parse", "HEAD");
+}
+
+/** The HEAD of the checkout, when its commit, the workflows and the links are as its mode requires. */
+function source(sdk) {
+  const head = cleanHead(sdk.dir);
+  // A paired checkout may be ahead of the pin. A fetched one is the pin.
+  if (sdk.mode === "paired") checkPairedPin(head, sdk.dir, root);
+  else if (head !== readPin(root))
+    throw new Error(
+      `The fetched clockify-ts-sdk is at ${head}, not at the pin ${readPin(root)}.`,
+    );
   for (const name of ["ci", "workers-compat"]) {
-    const text = readFileSync(`.github/workflows/${name}.yml`, "utf8");
+    const text = readFileSync(
+      join(root, `.github/workflows/${name}.yml`),
+      "utf8",
+    );
     if (!usesPinnedSdk(parse(text)))
       throw new Error(
         `Read ${PIN_FILE} in one sdk-pin step per job and check out clockify-ts-sdk at its output in ${name}.yml. Check workflow steps and remove pin overrides.`,
       );
   }
-  for (const [name, dir] of Object.entries(PACKAGES)) {
-    const linked = join("node_modules", name);
+  for (const [name, folder] of Object.entries(PACKAGES)) {
+    const linked = join(root, "node_modules", name);
+    const target = join(sdk.dir, folder);
     if (
       !existsSync(linked) ||
-      realpathSync(linked) !== join(client, dir) ||
+      realpathSync(linked) !== realpathSync(target) ||
       JSON.parse(readFileSync(join(linked, "package.json"), "utf8")).name !==
         name
     )
       throw new Error(
-        `Link ${linked} to ${join(client, dir)} as in the CI workflow.`,
+        `node_modules/${name} is not a link to ${target}. Run npm run local:setup.`,
       );
   }
   return head;
@@ -204,20 +214,6 @@ function buildSdk(dir) {
   if (!existsSync(join(dir, "node_modules"))) run(dir, "npm", "ci");
   run(dir, "make", "sdk-wrapper-build");
   run(dir, "npm", "run", "build", "-w", "@apet97/clockify115-testkit");
-}
-
-/** The HEAD of a clean checkout that has its own Git metadata. */
-function cleanHead(dir) {
-  const dirty =
-    existsSync(join(dir, ".git")) &&
-    gitIn(dir, "rev-parse", "--show-toplevel") === realpathSync(dir)
-      ? gitIn(dir, "status", "--porcelain", "--untracked-files=all")
-      : "no Git checkout";
-  if (dirty)
-    throw new Error(
-      `Use a clean clockify-ts-sdk checkout with Git metadata at ${dir} (found: ${dirty.split("\n").slice(0, 3).join("; ")}).`,
-    );
-  return gitIn(dir, "rev-parse", "HEAD");
 }
 
 /** Why the fetched SDK must be fetched and built again. Undefined when it is current. */
@@ -271,15 +267,12 @@ function link(sdk) {
   }
 }
 
-function setup() {
+/** Make both packages importable from the checkout. Change only what is not current. */
+function setup(sdk) {
   if (!existsSync(join(root, "node_modules")))
     throw new Error(
       "Run npm ci first: local:setup links the Clockify SDK into node_modules.",
     );
-  const sdk = locateSdk(root);
-  console.log(
-    `Clockify SDK: ${sdk.mode} mode, because ${sdk.why}. Its checkout is ${relative(root, sdk.dir)}.`,
-  );
   if (sdk.mode === "fetched") {
     const pin = readPin(root);
     const store = join(root, ".sdk");
@@ -301,9 +294,6 @@ function setup() {
   )
     buildSdk(sdk.dir);
   link(sdk);
-  console.log(
-    'Ready. Run npm run build. Then create an add-on next to this checkout (its node_modules links to this one, so skip npm install):\n  npm run local:new -- ../my-addon --request "<what the add-on should do>"',
-  );
 }
 
 /** `npm run build` needs both packages. Say how to get them when they are missing. */
@@ -317,11 +307,12 @@ function linked() {
     );
 }
 
-function attest(build) {
-  const head = source();
-  const versions = join(client, "wrapper/generated");
+/** Check the checkout against its build record. With `build`, rebuild it and write the record first. */
+function attest(sdk, build) {
+  const head = source(sdk);
+  const versions = join(sdk.dir, "wrapper/generated");
   const committed = new Set(
-    git("ls-files", "--", "wrapper/generated")
+    git(sdk.dir, "ls-files", "--", "wrapper/generated")
       .split("\n")
       .filter(Boolean)
       .map((file) => file.slice("wrapper/generated/".length)),
@@ -338,23 +329,21 @@ function attest(build) {
     throw new Error(
       "Unexpected generated source under wrapper/generated. Inspect it before rebuilding.",
     );
-  const prior = lstatSync(attestation, { throwIfNoEntry: false });
+  const prior = lstatSync(sdk.record, { throwIfNoEntry: false });
   if (prior && !prior.isFile())
     throw new Error(
-      "Expected an attestation file at " +
-        attestation +
-        ". Inspect it before rebuilding.",
+      `Expected an attestation file at ${relative(root, sdk.record)}. Inspect it before rebuilding.`,
     );
   if (build) {
-    if (existsSync(".git")) installMergeDriver(resolve("."));
-    rmSync(attestation, { force: true });
-    buildSdk(client);
+    if (existsSync(join(root, ".git"))) installMergeDriver(root);
+    rmSync(sdk.record, { force: true });
+    buildSdk(sdk.dir);
   }
-  const proof = proofOf(client, head);
-  if (source() !== head)
+  const proof = proofOf(sdk.dir, head);
+  if (source(sdk) !== head)
     throw new Error("Clockify source changed during verification.");
   if (build) {
-    const tmp = attestation + "." + randomUUID();
+    const tmp = sdk.record + "." + randomUUID();
     const fd = openSync(tmp, "wx");
     try {
       try {
@@ -362,13 +351,13 @@ function attest(build) {
       } finally {
         closeSync(fd);
       }
-      renameSync(tmp, attestation);
+      renameSync(tmp, sdk.record);
     } finally {
       rmSync(tmp, { force: true });
     }
-  } else if (!existsSync(attestation))
+  } else if (!existsSync(sdk.record))
     throw new Error("No build attestation found for this checkout.");
-  else if (readFileSync(attestation, "utf8") !== proof)
+  else if (readFileSync(sdk.record, "utf8") !== proof)
     throw new Error(
       "The build does not match the recorded sources and outputs.",
     );
@@ -378,10 +367,23 @@ function attest(build) {
 const command = process.argv[2];
 const attesting = command === "build" || command === "check";
 try {
-  if (command === "setup") setup();
-  else if (command === "linked") linked();
-  else if (attesting) attest(command === "build");
-  else throw new Error("Usage: node scripts/pair.mjs setup|linked|build|check");
+  if (command === "linked") linked();
+  else if (command !== "setup" && !attesting)
+    throw new Error("Usage: node scripts/pair.mjs setup|linked|build|check");
+  else {
+    const sdk = locateSdk(root);
+    console.log(
+      `Clockify SDK: ${sdk.mode} mode, because ${sdk.why}. Its checkout is ${relative(root, sdk.dir)}.`,
+    );
+    // The fetched checkout is built only by the setup, so there pair:build repairs as the setup does.
+    const fetched = sdk.mode === "fetched";
+    if (command === "setup" || (command === "build" && fetched)) setup(sdk);
+    if (attesting) attest(sdk, command === "build" && !fetched);
+    else
+      console.log(
+        'Ready. Run npm run build. Then create an add-on next to this checkout (its node_modules links to this one, so skip npm install):\n  npm run local:new -- ../my-addon --request "<what the add-on should do>"',
+      );
+  }
 } catch (error) {
   console.error(
     error.message,

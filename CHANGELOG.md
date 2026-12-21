@@ -375,6 +375,11 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 
 ### Maintainer tools
 
+- `npm run pair:check`, `pair:build` and `verify:full` work in both SDK modes and print the mode.
+  In the fetched mode `pair:check` requires the checkout in `.sdk/<commit>/` to be clean, at the
+  pin and equal to its build record, and `pair:build` does what `local:setup` does. A sibling
+  `../clockify-ts-sdk` that is a link is accepted. `verify:scaffolds`, `verify:quick-start` and
+  the benchmark read the SDK checkout that `node_modules` links to, not `../clockify-ts-sdk`.
 - `npm run local:setup` needs no second checkout. Without `CLOCKIFY_TS_SDK_DIR` and without a
   sibling `../clockify-ts-sdk`, it fetches exactly the commit in `.clockify-ts-sdk-ref` from GitHub
   into `.sdk/<commit>/`, builds the SDK and testkit there and links them. A second run changes

@@ -25,9 +25,9 @@ Run commands from the repository root. The packages support Node 22.13. The exam
 
 | Command | Purpose |
 | --- | --- |
-| `npm ci` | Install the locked workspace dependencies. |
-| `npm run local:setup` | Install, build and link this checkout and the `clockify-ts-sdk` checkout next to it. |
-| `npm run pair:build` and `npm run pair:check` | Build the pinned client and testkit, and verify the linked outputs. See [Quality gates](docs/maintainers/quality-gates.md). |
+| `npm ci` | Install the locked workspace dependencies. It removes the links that `local:setup` made. |
+| `npm run local:setup` | Make the Clockify SDK and testkit importable. Run it after each `npm ci`. It links the checkout that `CLOCKIFY_TS_SDK_DIR` names, else a sibling `../clockify-ts-sdk` (the paired mode, for work on both repositories). Without one it fetches the commit in `.clockify-ts-sdk-ref` into `.sdk/` and builds it (the fetched mode). A second run changes nothing. |
+| `npm run pair:check` and `npm run pair:build` | Print the mode. Check the SDK checkout, its commit, the links and the build record. `pair:build` rebuilds a paired checkout and writes the record; in the fetched mode it does what `local:setup` does. See [Quality gates](docs/maintainers/quality-gates.md). |
 | `npm run verify:quick` | The edit loop. It runs only the tests, type checks and gates that the changed files can affect. `-- --dry-run` prints the plan. `-- --base <ref>` compares with a branch. `-- --deep` also follows imports through `src/index.ts` and `src/clockify/index.ts`. On a busy machine, add `VERIFY_MAX_WORKERS=2` and `-- --serial`. |
 | `npm test -w @apet97/clockify-addon-sdk -- tests/<file>.test.ts` | Run one Vitest file. |
 | `npm run test:node` | Run the tests that need no workerd and no build. Use it on Node 22.13 to 22.18 ([DECISIONS.md](DECISIONS.md)). |
@@ -130,7 +130,8 @@ Keep the tested default SDK dependency range in the creator README equal to its 
 | `formal/` | The bounded models that `npm run verify:formal` checks. |
 | `docs/` | Builder and maintainer documentation. |
 | `MARKETPLACE_DOCS/` | Captured upstream sources. |
-| `scripts/` | Documentation, release, registry and Marketplace verification tools. `scripts/harness/` is the development add-on. |
+| `scripts/` | Documentation, release, registry and Marketplace verification tools. `scripts/harness/` is the development add-on. `sdk-pin.mjs` and `pair.mjs` own the Clockify SDK pin, setup and checks. |
+| `.sdk/` | The fetched and built `clockify-ts-sdk` commit of `.clockify-ts-sdk-ref`. git ignores it and `npm run local:setup` owns it. |
 | `.github/workflows/` | SDK and Workers CI, and the scheduled or manual live-schema checks. |
 
 ## Delivery

@@ -62,7 +62,7 @@ function copyPackage(source, target) {
   if (Array.isArray(manifest.files) && !source.includes("/node_modules/")) {
     if (manifest.files.includes("dist") && !existsSync(join(source, "dist")))
       throw new Error(
-        `${manifest.name} is not built; run npm run build and npm run pair:build.`,
+        `${manifest.name} is not built; run npm run local:setup and npm run build.`,
       );
     for (const entry of [
       "package.json",
@@ -102,7 +102,7 @@ export function buildToolkit(root, names, destination) {
     const source = locate(name, from);
     if (!source)
       throw new Error(
-        `Cannot find ${name} from ${from}; run npm ci and npm run pair:build.`,
+        `Cannot find ${name} from ${from}; run npm ci and npm run local:setup.`,
       );
     const key = source + "->" + into;
     if (seen.has(key)) continue;

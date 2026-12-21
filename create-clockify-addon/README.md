@@ -556,6 +556,6 @@ four variants, installs the packed SDK, executes the Node scaffolds and real loc
 and separately Wrangler-dry-runs both Worker entry points. Generated projects do not rely on
 monorepo source imports.
 
-With the built client and testkit in a sibling `clockify-ts-sdk` checkout, the
+With the built client and testkit that `npm run local:setup` links, the
 same gate also packs both peers and exercises all five spec targets. The
 PostgreSQL run requires a PostgreSQL 16 test database.

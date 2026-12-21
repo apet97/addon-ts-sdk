@@ -25,7 +25,7 @@ and pages return. They never read its code.
 ## Run it
 
 ```sh
-npm run pair:build && npm run build      # once: the SDK, the Clockify SDK and the testkit
+npm run local:setup && npm run build     # once: the Clockify SDK and the testkit, then the SDK
 npm run bench:agents                     # the default 5-task sample, platform and raw
 npm run bench:agents -- --tasks all --jobs 4
 npm run bench:agents -- --tasks all --conditions all --repeat 3 --jobs 4 --out benchmark/results/r3
@@ -61,8 +61,8 @@ claude -p {prompt} --model claude-sonnet-5-5 --effort medium --permission-mode b
 
 ### Measuring an older kit
 
-`BENCH_TOOLKIT_FROM=<checkout>` copies each toolkit from another built checkout of this repository, with its
-own paired `clockify-ts-sdk` beside it, in place of this one. The tasks, the hidden tests and the grader's twin
+`BENCH_TOOLKIT_FROM=<checkout>` copies each toolkit from another built checkout of this repository, set up
+with its own `clockify-ts-sdk` (`npm run local:setup`), in place of this one. The tasks, the hidden tests and the grader's twin
 stay those of this checkout, so two runs differ only in what the agent was given. `results.md` names the
 commits in its "Toolkit built from" line.
 

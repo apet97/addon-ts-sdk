@@ -466,6 +466,39 @@ test("local:setup fetches, builds and links the pinned SDK in a fresh clone with
   assert.match(setup(), /current/);
   assert.deepEqual(state(), before);
 
+  // pair:check names the mode. In the fetched mode it checks the links, the commit and the record.
+  const check = (failure, extra) => {
+    const result = npm(["run", "pair:check"], extra);
+    assert.equal(result.status, failure ? 1 : 0, result.stderr);
+    assert.match(failure ? result.stderr : result.stdout, failure ?? /mode/);
+    return result.stdout;
+  };
+  assert.match(check(), new RegExp("fetched mode[^]*" + first));
+  assert.deepEqual(state(), before);
+  const link = join(clone, "node_modules/@apet97/clockify115-sdk");
+  const target = readlinkSync(link);
+  rmSync(link);
+  symlinkSync(target.replace(/wrapper$/, "testkit"), link);
+  check(/link/i);
+  rmSync(link);
+  symlinkSync(target, link);
+  const record = join(clone, ".sdk", first, "build.json");
+  const recorded = readFileSync(record, "utf8");
+  write(record, recorded.replace(first, second));
+  check(/does not match the recorded/);
+  write(record, recorded);
+  check();
+  const checkout = dirname(linked("sdk"));
+  git(checkout, "fetch", "-q", remote, second);
+  git(checkout, "checkout", "-q", "--detach", "FETCH_HEAD");
+  check(/not at the pin/);
+  // pair:build repairs the fetched SDK as local:setup does.
+  const repair = npm(["run", "pair:build"]);
+  assert.equal(repair.status, 0, repair.stderr);
+  assert.match(repair.stdout, /fetched mode/);
+  fetchedAt(first);
+  check();
+
   // A fetch or build that stopped leaves a temporary folder. A failed build leaves nothing to link.
   write(join(clone, ".sdk/tmp-abandoned/Makefile"), "stopped");
   pin(broken);
@@ -503,4 +536,13 @@ test("local:setup fetches, builds and links the pinned SDK in a fresh clone with
   );
   assert.equal(linked("sdk"), join(named, "wrapper"));
   assert.equal(linked("testkit"), join(named, "testkit"));
+
+  // The paired checks hold for either paired checkout, and for a sibling that is a link.
+  const paired = { CLOCKIFY_TS_SDK_DIR: named };
+  check(/No build attestation/, paired);
+  assert.equal(npm(["run", "pair:build"], paired).status, 0);
+  assert.match(check(null, paired), new RegExp("paired mode[^]*" + second));
+  rmSync(sibling, { recursive: true });
+  symlinkSync(named, sibling);
+  assert.match(check(), /paired mode.*sibling checkout/s);
 });
