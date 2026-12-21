@@ -30,7 +30,7 @@ npm run bench:agents                     # the default 5-task sample, platform a
 npm run bench:agents -- --tasks all --jobs 4
 npm run bench:agents -- --tasks all --conditions all --repeat 3 --jobs 4 --out benchmark/results/r3
 npm run bench:agents -- --tasks all --conditions all --repeat 3 --jobs 4 --out benchmark/results/r3 --resume
-npm run bench:agents -- --dry-run        # no agents: validate all 30 tasks and grade the reference solutions
+npm run bench:agents -- --dry-run        # no agents: validate all 32 tasks and grade the reference solutions
 npm run bench:agents:test                # unit tests for the statistics
 ```
 
@@ -61,7 +61,7 @@ claude -p {prompt} --model claude-sonnet-5-5 --effort medium --permission-mode b
 
 ### The default sample
 
-A run without `--tasks` covers one task for each kind of work, at a fifth of the cost of all 30:
+A run without `--tasks` covers one task for each kind of work, at about a sixth of the cost of all 32:
 
 | Task | Kind of work |
 | --- | --- |
@@ -71,7 +71,7 @@ A run without `--tasks` covers one task for each kind of work, at a fifth of the
 | `t17-week-total` | Time zones and week start |
 | `t23-overtime-job` | A background job |
 
-The dry run grades a reference solution for each task in the sample. Use `--tasks all` for all 30.
+The dry run grades a reference solution for each task in the sample. Use `--tasks all` for all 32.
 With 5 tasks, one task moves the pass rate of a condition by 20 points. Read the sample as a smoke
 run, not a measurement.
 
