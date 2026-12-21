@@ -102,6 +102,18 @@ Keep the tested default SDK dependency range in the creator README equal to its 
 - Runtime manifest validation uses generated static Draft-04 validators. Do not add a runtime AJV compiler or string code generation. When validator generation changes, keep `addon-sdk/THIRD_PARTY_NOTICES.md` and its packed consumer check.
 - Never edit generated models, validators or the public API snapshot by hand. Change the schema, generator or source. Update the schema provenance on purpose. Include focused regression tests and the generated diff.
 
+## Clockify facts the SDK relies on
+
+Measured on developer.clockify.me unless marked. Details: [token validation](addon-sdk/docs/token-validation.md#measured-claims), [calling Clockify](docs/guides/calling-clockify.md), [local host](docs/guides/local-host.md).
+
+- A call outside the manifest's scopes answers 401 `Addon with id <id> does not have permission <SCOPE>.`, not the documented 403.
+- The owner's component (iframe) token lives 30 minutes and has no time zone claim. The installation token lives 100 years.
+- Uninstall revokes the installation token at once (401, code 4017). A reinstall issues a new token with a new `addonId` and the same `user`. Store the token from every `INSTALLED`; never key data by `addonId`.
+- Clockify's own 429 (`message` "Too many requests!" or "Too many requests") refuses a write before applying it (owner-stated, from a production measurement). `writeOnce` and `ClockifyAddonClient` resend only that, through the peer SDK's `resendRefusedWrite`.
+- The plan and the caller's role change answers. The local host and `--ready --plan PLAN` use the peer SDK's plan matrix (`spec/model/plans.json`) and measured role table (`spec/model/roles.json`). Owner and admin answer the same, except that an admin cannot deactivate other admins or the owner.
+- The local host can make the twin send all 51 webhook events of the manifest schema. Events no public API can drive are built to the SDK codecs; check fields your handler needs against a real delivery through the tunnel.
+- Workers spec projects deploy with `npm run deploy` (`create-clockify-addon --deploy`), which refuses to deploy when `npm run verify` fails.
+
 ## Layout
 
 | Path | Contents |
