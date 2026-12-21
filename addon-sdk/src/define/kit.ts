@@ -321,7 +321,14 @@ function memoryKit(
    * with no await in between and an uninstall and a reinstall cannot slip between check and write.
    */
   async function slot(w: string, a: string, write = false, generation?: Generation) {
-    const found = await lookup(w, a, write);
+    let found: Slot | undefined;
+    try {
+      found = await lookup(w, a, write);
+    } catch (error) {
+      // A bound request whose installation is gone is refused and reported, as the SQL kit does.
+      if (generation !== undefined && error instanceof InstallationRemoved) throw refuse();
+      throw error;
+    }
     if (generation !== undefined && !(await exists(w, a, generation))) throw refuse();
     return found;
   }

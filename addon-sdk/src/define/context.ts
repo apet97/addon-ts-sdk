@@ -224,10 +224,12 @@ export function services(
   function links(workspaceId: string, addonId: string, bound?: string): AddonLinks {
     return {
       async url(id, { subject, expiresIn }) {
-        const current = await stores.settings.load(workspaceId, addonId);
-        if (!current) throw new InstallationRemoved("The installation is no longer available.");
-        const generation = bound ?? current.generation;
         const nonce = isFeed(id) ? crypto.randomUUID() : undefined;
+        const current = await stores.settings.load(workspaceId, addonId);
+        // A feed bound to a generation that is gone goes on to the kit, which refuses and reports its write.
+        if (!current && (nonce === undefined || bound === undefined))
+          throw new InstallationRemoved("The installation is no longer available.");
+        const generation = bound ?? current!.generation;
         const path = await credentials.seal({
           id,
           workspaceId,

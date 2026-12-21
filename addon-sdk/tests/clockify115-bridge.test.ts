@@ -888,7 +888,7 @@ describe("signed bridge client", () => {
         ...installation(emulator.authToken),
         workspaceId: emulator.workspaceId,
         addonId: emulator.addonId,
-        addonUserId: emulator.userId,
+        addonUserId: emulator.addonUserId,
       };
       const server = await createClockifyBridgeClient({
         parser,

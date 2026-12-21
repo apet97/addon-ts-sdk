@@ -45,16 +45,18 @@ jobs:
             addon-ts-sdk/workers-compat/package-lock.json
             clockify-ts-sdk/package-lock.json
 
-      - name: Build the Clockify SDK
+      - name: Build the Clockify SDK and testkit
         working-directory: clockify-ts-sdk
         run: |
           npm ci
           make sdk-wrapper-build
+          npm run build -w @apet97/clockify115-testkit
 
       - name: Build SDK
         run: |
           npm ci
           ln -sfn ../../../clockify-ts-sdk/wrapper node_modules/@apet97/clockify115-sdk
+          ln -sfn ../../../clockify-ts-sdk/testkit node_modules/@apet97/clockify115-testkit
           npm run build
 
       - name: Run workerd tests
