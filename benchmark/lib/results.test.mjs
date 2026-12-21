@@ -103,10 +103,15 @@ test("repeats give per-task fractions, majorities, flips and paired comparisons"
       timeoutMinutes: 1,
       maxTurns: 1,
       sandbox: "none",
+      toolkit: "addon-ts-sdk abc1234, clockify-ts-sdk def5678",
       tasks: ["t1", "t2", "t3"],
     },
     summary,
     runs,
+  );
+  assert.match(
+    markdown,
+    /^Toolkit built from: addon-ts-sdk abc1234, clockify-ts-sdk def5678\.$/m,
   );
   assert.match(markdown, /## Run-to-run flips/);
   assert.match(

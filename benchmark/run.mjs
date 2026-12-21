@@ -32,6 +32,12 @@ import {
 const here = import.meta.dirname;
 const repo = resolve(here, "..");
 const sibling = resolve(repo, "..", "clockify-ts-sdk");
+/**
+ * The checkout whose install the toolkits are copied from. BENCH_TOOLKIT_FROM names another built checkout of
+ * this repository (with its own paired clockify-ts-sdk beside it), to measure an older kit with today's tasks,
+ * hidden tests and grader.
+ */
+const toolkitRepo = resolve(process.env.BENCH_TOOLKIT_FROM ?? repo);
 /** Every condition; `--conditions all` selects them, the default is platform and raw. */
 const CONDITIONS = ["platform", "raw", "raw-twin"];
 const DEFAULT_CONDITIONS = ["platform", "raw"];
@@ -148,6 +154,16 @@ const real = (path) => (existsSync(path) ? realpathSync(path) : resolve(path));
 function discard(...dirs) {
   if (args.keep) return;
   for (const dir of dirs) rmSync(dir, { recursive: true, force: true });
+}
+
+/** The commit a checkout is at, marked when its tracked or untracked files differ from it. */
+function commitOf(dir) {
+  const [head] = gitLines(dir, "rev-parse", "--short", "HEAD");
+  if (!head) return "unknown";
+  return (
+    head +
+    (gitLines(dir, "status", "--porcelain").length ? " with local changes" : "")
+  );
 }
 
 function gitLines(cwd, ...gitArgs) {
@@ -353,7 +369,7 @@ function prepareToolkits(root, conditions) {
   for (const condition of conditions) {
     const dir = join(root, "toolkits", condition);
     if (!existsSync(join(dir, "node_modules")))
-      buildToolkit(repo, CONDITION_PACKAGES[condition], dir);
+      buildToolkit(toolkitRepo, CONDITION_PACKAGES[condition], dir);
     result[condition] = dir;
   }
   return result;
@@ -880,6 +896,7 @@ async function main() {
       sandbox: ctx.sandboxed
         ? "sandbox-exec per run (only its own folder, temp and toolkit readable; add-on offline while graded)"
         : "none",
+      toolkit: `addon-ts-sdk ${commitOf(toolkitRepo)}, clockify-ts-sdk ${commitOf(resolve(toolkitRepo, "..", "clockify-ts-sdk"))}`,
       tasks: tasks.map((task) => task.id),
       conditions,
       repeat,

@@ -325,6 +325,7 @@ export function renderMarkdown(meta, summary, runs) {
     `# Agent benchmark results ${meta.runId}`,
     "",
     `Agent: \`${meta.agent}\`. Time cap ${meta.timeoutMinutes} min, turn cap ${meta.maxTurns}. Isolation: ${meta.sandbox}.`,
+    `Toolkit built from: ${meta.toolkit}.`,
     `Tasks (${meta.tasks.length}): ${meta.tasks.join(", ")}.`,
     `Conditions: ${conditions.join(", ")}. Repeats per task and condition: ${repeats}.`,
     "",

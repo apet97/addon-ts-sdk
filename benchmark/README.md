@@ -59,6 +59,13 @@ The default agent command is
 claude -p {prompt} --model claude-sonnet-5-5 --effort medium --permission-mode bypassPermissions --output-format json --max-turns {maxTurns}
 ```
 
+### Measuring an older kit
+
+`BENCH_TOOLKIT_FROM=<checkout>` copies each toolkit from another built checkout of this repository, with its
+own paired `clockify-ts-sdk` beside it, in place of this one. The tasks, the hidden tests and the grader's twin
+stay those of this checkout, so two runs differ only in what the agent was given. `results.md` names the
+commits in its "Toolkit built from" line.
+
 ### The default sample
 
 A run without `--tasks` covers one task for each kind of work, at about a sixth of the cost of all 32:
