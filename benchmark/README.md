@@ -183,7 +183,8 @@ and `other`.
   a file in `/tmp`, and to list the per-user temp folder; it must succeed reading and writing its
   own folders, creating a file in the per-user temp folder and reading its own toolkit. It must
   fail to signal the runner and a process under the other run's profile, and must end a process
-  that it started.
+  that it started and write a here-document in zsh (the run's `TMPPREFIX` points into its own
+  temp folder; zsh's default is under `/tmp`).
 - Anything else the user account can read stays readable (other folders in the home directory,
   for example). Put copies of the hidden tests only in denied places, or add their folders with
   `--deny`.

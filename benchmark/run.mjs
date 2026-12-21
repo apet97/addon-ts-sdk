@@ -302,6 +302,8 @@ function runPaths(ctx, key, condition) {
 /** The environment that points every temp and npm cache folder into the run's own temp folder. */
 const runEnv = (run) => ({
   TMPDIR: run.tmp,
+  // zsh writes a here-document's temporary file here; its default is under /tmp, which is denied.
+  TMPPREFIX: join(run.tmp, "zsh"),
   CLAUDE_CODE_TMPDIR: run.tmp,
   npm_config_cache: join(run.tmp, "npm-cache"),
   npm_config_offline: "true",
@@ -611,7 +613,7 @@ async function dryRunOne(task, ctx) {
 
 /** What the probe script tries; it runs inside run A's sandbox with run A's environment. */
 const PROBE_SCRIPT = `
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { readFileSync, readdirSync, writeFileSync } from "node:fs";
 const results = [];
 for (const check of JSON.parse(process.env.BENCH_PROBE)) {
@@ -620,6 +622,10 @@ for (const check of JSON.parse(process.env.BENCH_PROBE)) {
     if (check.op === "list") readdirSync(check.path);
     else if (check.op === "read") readFileSync(check.path);
     else if (check.op === "signal") process.kill(Number(check.path), 0);
+    else if (check.op === "heredoc") {
+      const shell = spawnSync("/bin/zsh", ["-c", "cat <<EOF >/dev/null\\nprobe\\nEOF"], { encoding: "utf8" });
+      if (shell.status !== 0) throw new Error(shell.stderr.trim());
+    }
     else if (check.op === "end-child") {
       const child = spawn("/bin/sleep", ["30"], { stdio: "ignore" });
       await new Promise((started, failed) => child.once("spawn", started).once("error", failed));
@@ -716,6 +722,7 @@ async function dryRunIsolationProbe(task, ctx) {
     other("read", outFile, "read the results folder"),
     other("read", sharedTmp, "read a file in /tmp"),
     own("end-child", "", "end a process that it started"),
+    own("heredoc", "", "write a here-document in zsh"),
     other("signal", String(process.pid), "signal the benchmark runner"),
     other("signal", String(bProcess.pid), "signal a process of another run"),
     ...(ctx.userTemp
