@@ -217,7 +217,9 @@ export function rowProcessor<T extends JobStateTableSpec>(
       0,
       MAX_TIMER_MS,
     );
-    let { row, sendBy } = await claim(input.rowKey, input.marker);
+    const claimedRow = await claim(input.rowKey, input.marker);
+    const { sendBy } = claimedRow;
+    let { row } = claimedRow;
     if (row.status === "pending") {
       const claimed = await claimSend(row);
       row = claimed.row;
@@ -258,6 +260,8 @@ export function rowProcessor<T extends JobStateTableSpec>(
   }
 
   const queue: (() => void)[] = [];
+  // shift() is undefined on an empty queue; the array type does not say so.
+  const nextQueued = (): (() => void) | undefined => queue.shift();
   let running = 0;
   async function schedule<V>(input: ProcessRow<V>) {
     if (running === limit) {
@@ -266,7 +270,7 @@ export function rowProcessor<T extends JobStateTableSpec>(
     try {
       return await process(input);
     } finally {
-      const next = queue.shift();
+      const next = nextQueued();
       if (next) next();
       else running--;
     }
