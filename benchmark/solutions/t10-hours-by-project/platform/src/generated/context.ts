@@ -5,15 +5,9 @@ import type { operations } from "./operations.js";
 type Uses<K extends keyof typeof operations> = (typeof operations)[K][number];
 type Settings = SDK.SettingsValues<undefined>;
 export interface Context {
-  "lifecycle.installed": SDK.LifecycleContext<
-    import("@apet97/clockify-addon-sdk").ClockifyInstalledLifecyclePayload,
-    Uses<"lifecycle.installed">,
-    Settings
-  >;
-  "lifecycle.deleted": SDK.DeletedContext;
   "components.hours.views.hoursByProject": SDK.ComponentContext<
     Uses<"components.hours.views.hoursByProject">,
     Settings
-  >;
+  > & { readonly query: SDK.InputValues<{ start: "date"; end: "date" }> };
   "components.hours": SDK.ComponentContext<Uses<"components.hours">, Settings>;
 }
