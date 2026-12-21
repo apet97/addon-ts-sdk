@@ -49,10 +49,7 @@ test("a create refused on every send is a rate-limit refusal; a proxy's 429 is n
   const refused = client([refusal("Too many requests!")]);
   const outcome = await refused.destination.createEntry(body);
   assert.equal(outcome.status, "refused");
-  assert.equal(
-    outcome.status === "refused" && outcome.reason.kind,
-    "rate-limited",
-  );
+  assert.equal(outcome.reason.kind, "rate-limited");
   assert.equal(refused.sends(), 11);
 
   const proxy = client([refusal("Rate exceeded")]);

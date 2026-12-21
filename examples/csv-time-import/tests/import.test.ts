@@ -29,6 +29,8 @@ const UNKNOWN_USER =
   "nobody@example.com,,,,Unknown user,2026-12-09T09:00:00Z,,1:00,";
 const QUIET_POLLS = 50;
 const POLL_MS = 10;
+/** The longest wait for writes that must happen: 10 s. A slow store on a loaded machine needs more than the quiet time. */
+const EXPECTED_POLLS = 1_000;
 
 function count(values: Iterable<string>, outcome: string) {
   return [...values].filter((value) => value === outcome).length;
@@ -275,7 +277,11 @@ for (const store of stores) {
     assert.equal((await run.action("/actions/start")).status, "started");
     await reached(held.held, "time entry write 3");
     let created = 0;
-    for (let poll = 0; poll < QUIET_POLLS && created < PAGE_SIZE - 1; poll++) {
+    for (
+      let poll = 0;
+      poll < EXPECTED_POLLS && created < PAGE_SIZE - 1;
+      poll++
+    ) {
       await delay(POLL_MS);
       created = count(
         (await outcomes(run.db, preview.importId)).values(),

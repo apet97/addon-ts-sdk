@@ -43,6 +43,8 @@ interface Probe {
   extra: "none" | "duplicate" | "billable";
   /** The create that Clockify did not store, to apply later. */
   unapplied?: Request;
+  /** Clockify stopped refusing: it takes every create from now on. */
+  open?: boolean;
 }
 
 function transport(fault: Fault, probe: Probe) {
@@ -51,6 +53,7 @@ function transport(fault: Fault, probe: Probe) {
       const request = new Request(input, init);
       if (isEntryWrite(request)) {
         probe.sends++;
+        if (probe.open) return clock.fetch(request);
         if (fault.endsWith("before store")) {
           probe.unapplied = request.clone();
           return ANSWERS[fault]();
@@ -100,7 +103,36 @@ async function message(run: Lab, importId: string) {
 }
 
 for (const store of stores) {
-  for (const fault of ["429 before store", "proxy 429 before store"] as const)
+  test(`${store}: a create Clockify refuses for its own rate limit on every send was not applied, and a later run sends it`, async () => {
+    const probe: Probe = { sends: 0, lookups: 0, hide: 0, extra: "none" };
+    await using run = await lab({
+      store,
+      transport: transport("429 before store", probe),
+      emulator: { rateLimit: false },
+    });
+    const preview = await previewed(run, csv(validRows(1)));
+    assert.equal((await run.action("/actions/start")).status, "started");
+    assert.equal(await run.settled(preview.importId), "failed");
+    assert.equal(probe.sends, 11, "One send and the SDK's 10 resends.");
+    assert.equal(entriesNamed(run.clock, "Row 1").length, 0);
+    assert.equal((await row(run, preview.importId)).outcome, "pending");
+    assert.match(
+      await message(run, preview.importId),
+      /Clockify received too many requests/,
+    );
+
+    probe.open = true;
+    assert.equal((await run.action("/actions/start")).status, "started");
+    assert.equal(await run.settled(preview.importId), "completed");
+    assert.equal(probe.sends, 12);
+    const [entry] = entriesNamed(run.clock, "Row 1");
+    const stored = await row(run, preview.importId);
+    assert.equal(stored.outcome, "created");
+    assert.equal(stored.entry_id, entry.id);
+    assert.equal(entriesNamed(run.clock, "Row 1").length, 1);
+  });
+
+  for (const fault of ["proxy 429 before store"] as const)
     test(`${store}: a create with a ${fault} is sent once and stays unresolved until its entry appears`, async () => {
       const probe: Probe = { sends: 0, lookups: 0, hide: 0, extra: "none" };
       await using run = await lab({

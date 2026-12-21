@@ -8,7 +8,10 @@ const refusal = (message: string) =>
   new RateLimitError({
     statusCode: 429,
     body: { message, code: 429 },
-    rawResponse: new Response(null, { status: 429, headers: { "Retry-After": "0" } }),
+    rawResponse: new Response(null, {
+      status: 429,
+      headers: { "Retry-After": "0" },
+    }),
   });
 
 function writer(answers: (Error | undefined)[]) {
@@ -26,7 +29,10 @@ function writer(answers: (Error | undefined)[]) {
 }
 
 test("a decision Clockify refused for its own rate limit is sent again and applied", async () => {
-  const { clockify, sends } = writer([refusal("Too many requests!"), undefined]);
+  const { clockify, sends } = writer([
+    refusal("Too many requests!"),
+    undefined,
+  ]);
   assert.equal(await apply(clockify, "r1", "APPROVED", "ok"), "applied");
   assert.equal(sends(), 2);
 });
@@ -41,11 +47,17 @@ test("a refusal whose pause would pass the deadline ends the resends", async () 
   const slow = new RateLimitError({
     statusCode: 429,
     body: { message: "Too many requests!", code: 429 },
-    rawResponse: new Response(null, { status: 429, headers: { "Retry-After": "30" } }),
+    rawResponse: new Response(null, {
+      status: 429,
+      headers: { "Retry-After": "30" },
+    }),
   });
   const { clockify, sends } = writer([slow, undefined]);
   const started = Date.now();
-  assert.equal(await apply(clockify, "r1", "APPROVED", "ok", Date.now() + 5_000), "unconfirmed");
+  assert.equal(
+    await apply(clockify, "r1", "APPROVED", "ok", Date.now() + 5_000),
+    "unconfirmed",
+  );
   assert.equal(sends(), 1);
   assert.ok(Date.now() - started < 5_000);
 });
