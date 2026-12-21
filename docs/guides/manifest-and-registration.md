@@ -34,8 +34,10 @@ Registration is atomic with respect to the manifest and router:
 - A different descriptor already using the same path is rejected before either the route or the
   manifest is mutated.
 
-The router matches concrete paths, not prefixes or parameter patterns. It trims one trailing slash
-from an incoming request, but `/hooks/item` does not match a handler registered at `/hooks`.
+The router matches registered paths, not prefixes or wildcards. A registered path can name
+segments, such as `/api/sweeps/:jobId`, and an exact path wins over it. The router trims one
+trailing slash from an incoming request, but `/hooks/item` does not match a handler registered at
+`/hooks`.
 
 ## What your application must do
 

@@ -103,7 +103,7 @@ The full `npm run ci:verify` sequence runs in this order.
     `create-clockify-addon/`, and `workers-compat/`. Vendored
     Marketplace docs, manifest schemas, generated Clockify models, build output, coverage, and
     tarballs are ignored.
-13. **`npm run verify:public-api`** — compares the built ESM declarations for all 19
+13. **`npm run verify:public-api`** — compares the built ESM declarations for all 20
     [JavaScript entry points](../../addon-sdk/docs/api-reference.md#entry-points) against
     `addon-sdk/public-api.snapshot.md`. The snapshot follows relative re-exports and imported
     base interfaces, including inherited runtime options. Intentional public API changes must run
@@ -114,7 +114,7 @@ The full `npm run ci:verify` sequence runs in this order.
     green `build` alone does not prove the package imports.
 15. **`npm run pack:dry-run`** — lists the package contents for inspection. The expected SDK contents include its built output, docs, vendored
     schemas, third-party notices, license, and README, while the creator tarball contains its bin, typed source export,
-    add-on spec schema, license, and README.
+    add-on spec schema, the `skill` folder, license, and README.
 16. **`npm run verify:package-lint`** — packs both artifacts with `--ignore-scripts`, then runs
     `publint --strict` and Are The Types Wrong against each tarball. The dual-format SDK uses the
     Node16 profile; the ESM-only creator uses the `esm-only` profile. Node10 findings are not release
@@ -291,7 +291,8 @@ request and an active installation. Webhooks require the matching stored credent
 and event. Neither the selector nor the private storage directory has a public route.
 
 Run `npm run harness:receipt` to validate the redacted installation and refresh
-observation under the mission's runs directory. An accepted observation returns
+observation. The receipt is the file that `scripts/harness/receipt.ts` names: it is
+outside this repository, in a `mission/runs/` folder next to the checkout. An accepted observation returns
 0, missing or invalid evidence returns 1 and an explicit blocker returns 2.
 The check requires a signed install and component, encrypted readback, a logged
 manifest fetch, a reload and at least one minute before checking the label.
@@ -308,8 +309,9 @@ The local adapter binds 127.0.0.1. GET and HEAD on either manifest path use no-s
 revision is selected locally. The HTTP test checks signature and event rejection,
 deletion, the checkbox and the hashes of the responses actually served.
 
-Start `npm run harness:serve` in the mission checkout with
-`CLOCKIFY_DEV_WORKSPACE_ID` set to the authorized developer workspace. It verifies
+Start `npm run harness:serve` from the repository root, in a checkout that has that
+`mission/` folder next to it, with `CLOCKIFY_DEV_WORKSPACE_ID` set to the authorized
+developer workspace. It verifies
 the configured ID against the pinned hash before opening private storage. Only this
 entry point writes a live receipt. Keep the process running through the observation.
 

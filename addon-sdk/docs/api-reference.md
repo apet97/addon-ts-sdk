@@ -662,7 +662,7 @@ ignoring case and surrounding whitespace.
   client encodes the query and does not forward the custom `query` field to `fetch`.
 - `ClockifyAddonClient` uses `X-Addon-Token`, encoded path segments and query parameters, caller
   aborts, timeouts, manual redirect handling, transient safe-request retries, and mutation replay
-  only after confirmed HTTP 429. It does not retry a body that it cannot replay. Its public
+  only after Clockify's own rate-limit 429. It does not retry a body that it cannot replay. Its public
   operations are `exchangeUserToken()`, `getSettings()`, `updateSettings()`, and generic
   `request()`.
 - `ClockifyAddonClient.fromInstallation(record, options?)` takes the token and signed

@@ -207,13 +207,13 @@ and `other`.
 
 | Path                                                        | Contents                                                                                           |
 | ----------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
-| `tasks/<id>/request.md`, `task.json`                        | The 30 requests and their categories. This is all the agent sees of a task.                        |
+| `tasks/<id>/request.md`, `task.json`                        | The 32 requests and their categories. This is all the agent sees of a task.                        |
 | `CONTRACT.md`                                               | How the add-on is started and called. Appended to every request.                                   |
 | `hidden/<id>.test.mjs`                                      | The hidden acceptance tests.                                                                       |
 | `grader/`                                                   | The twin harness (`twin.mjs`), synthetic fixtures, the test reporter and a do-nothing stub add-on. |
 | `templates/platform`, `templates/raw`, `templates/raw-twin` | What each scratch folder starts from. `templates/raw-twin/twin/twin.mjs` is the twin helper.       |
 | `solutions/<id>/platform`, `raw`, `wrong`                   | Reference solutions, and a deliberately wrong one for `t10`.                                       |
-| `lib/`                                                      | Toolkit builder, results table and statistics (with `results.test.mjs`) and a fake agent.          |
+| `lib/`                                                      | Toolkit builder, results table, statistics, run outcomes, process cleanup, tests and a fake agent. |
 
 ## The dry run
 
@@ -244,9 +244,11 @@ those gaps, and `CONTRACT.md` tells agents to try another endpoint on a 501. Mea
 building the tasks: creating a time entry without a description, with a project or tags, or as a
 running timer answers 501, as does changing an entry's project or tags and creating a project with
 a client or a rate. Detailed and summary reports answer 501 for a workspace whose currency is not
-USD, and listing a user's entries with a `start`/`end` filter answers 501 when the user's profile
-time zone is not UTC. Updating an entry's description, billable flag or times, creating tags,
-clients, projects and tasks, archiving and renaming tags, deleting entries and paged reads work.
+USD. Updating an entry's description, billable flag or times, creating tags, clients, projects and
+tasks, archiving and renaming tags, deleting entries and paged reads work. Since then the twin
+reads the `start` and `end` of an entry list in the caller's time zone, as Clockify does. It
+answers 501 there only when the caller has no known zone and an entry starts within 14 hours of a
+bound.
 
 ## The twin's clock while grading
 

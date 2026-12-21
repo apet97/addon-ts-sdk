@@ -126,7 +126,7 @@ than resending: list the records, send each change still missing with `writeOnce
 and send only what the fresh read still shows missing. The fresh read decides each new write, so an
 update that sets fields is safe to send again when it is still missing; for a create, search for its
 marker first. On 2026-12-20 the developer workspace gave no 429 at all under bursts above the
-documented limit, so whether Clockify applies a write it answers with 429 remains unmeasured.
+documented limit, so the refusal rule above rests on the production measurement only.
 
 ## Durable jobs with progress
 

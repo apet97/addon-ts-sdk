@@ -59,7 +59,7 @@ test destination; never set it in production.
 ## Invariants
 
 [`tests/invariants.ts`](tests/invariants.ts) declares the rules, and
-[`tests/invariants.test.ts`](tests/invariants.test.ts) checks them in 12 seeded runs against the Clockify twin,
+[`tests/invariants.test.ts`](tests/invariants.test.ts) checks them in 30 seeded runs against the Clockify twin,
 with random steps by managers, payroll officers and others, time changes with delivered, repeated and lost
 webhooks, Clockify 429s, payroll system failures and process restarts. The user who installs the add-on is in
 another time zone in each run (`checkInvariants` takes six in turn), and both weeks hold time from Monday 00:30
