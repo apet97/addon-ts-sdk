@@ -84,7 +84,12 @@ const verify = (directory: string) =>
 
 /** One of the project's npm scripts, with its output. */
 const script = (directory: string, name: string) => {
-  const result = spawnSync("npm", ["run", "--silent", name], { cwd: directory, encoding: "utf8" });
+  // Prettier and ESLint colour their output when CI is set. The assertions read the plain text.
+  const result = spawnSync("npm", ["run", "--silent", name], {
+    cwd: directory,
+    encoding: "utf8",
+    env: { ...process.env, NO_COLOR: "1", FORCE_COLOR: undefined },
+  });
   return { status: result.status, output: result.stdout + result.stderr };
 };
 
