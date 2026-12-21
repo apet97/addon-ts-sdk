@@ -7,6 +7,7 @@ import { assertNever, decide, settle, waiting } from "../lib/reviews.js";
 
 const handler: LinkSubmitHandler<"links.review.submit"> = async (ctx) => {
   // A resend after Clockify's own 429 must not outlive the add-on's attempt limit (addon.deadline).
+  // raw-clock: the Clockify SDK compares this deadline with the real clock
   const deadline = Date.now() + policy.addon.deadline;
   const values = parseForm(decisionFields, ctx.body);
   const note = values.note.trim();
@@ -25,7 +26,7 @@ const handler: LinkSubmitHandler<"links.review.submit"> = async (ctx) => {
         "The entries changed after you opened this page. Reload the page and check them again.",
     });
   const { db, review } = found;
-  const recorded = await decide(db, ctx.workspaceId, review, {
+  const recorded = await decide(db, ctx.workspaceId, ctx.now(), review, {
     decision,
     note,
     digest: found.seen,
@@ -34,13 +35,14 @@ const handler: LinkSubmitHandler<"links.review.submit"> = async (ctx) => {
     case "gone":
       return gone();
     case "waiting":
-      await waiting(db, ctx.workspaceId, review);
+      await waiting(db, ctx.workspaceId, ctx.now(), review);
       break;
     case "complete": {
       const state = decision === "approved" ? "APPROVED" : "REJECTED";
       await settle(
         db,
         ctx.workspaceId,
+        ctx.now(),
         review.requestId,
         state,
         found.partial

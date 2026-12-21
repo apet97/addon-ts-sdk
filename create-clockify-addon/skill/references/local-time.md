@@ -5,7 +5,7 @@ Clockify shows each user their days in their own time zone and starts their week
 | Helper                                                                                     | What it gives                                                                                                                                                                                                                                                                                                          |
 | ------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `localPeriod(day, { timeZone, period, weekStart })`                                        | The local `day`, `week` or `month` that contains `day` (YYYY-MM-DD) as `{ from, through, timeZone, start, end }`: the first and last local day, and the UTC instants of the first day's start and of the next day's start. A week starts on `weekStart` (default `MONDAY`), so a date on that day starts its own week. |
-| `dayIn(instant, timeZone)`                                                                 | The local day of an instant, such as today: `dayIn(Date.now(), timeZone)`.                                                                                                                                                                                                                                             |
+| `dayIn(instant, timeZone)`                                                                 | The local day of an instant, such as today: `dayIn(ctx.now(), timeZone)`.                                                                                                                                                                                                                                              |
 | `entriesStartingIn(ctx.clockify.timeEntries, userId, period)`                              | Each time entry of the user that starts in the period, running ones too (`timeInterval.end` is null). It needs `timeEntries.listForUser` in `uses`.                                                                                                                                                                    |
 | `timeEntriesIn(ctx.clockify, period, { userId })` from `@apet97/clockify-addon-sdk/define` | The same read for one user, or for every user without `userId` (then `users.list` in `uses` too). It skips running timers unless you pass `running: true`.                                                                                                                                                             |
 
@@ -41,7 +41,7 @@ const handler: ViewHandler<"components.week.views.total"> = async (ctx) => {
   const { settings } = await ctx.clockify.users.getCurrentUser();
   if (!settings) throw new Error("Clockify returned no user settings.");
   const { timeZone, weekStart } = settings;
-  const day = ctx.request.query?.get("date") ?? dayIn(Date.now(), timeZone);
+  const day = ctx.request.query?.get("date") ?? dayIn(ctx.now(), timeZone);
   let week;
   try {
     week = localPeriod(day, { timeZone, period: "week", weekStart });

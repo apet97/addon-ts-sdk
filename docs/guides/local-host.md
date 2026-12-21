@@ -104,7 +104,8 @@ await host.close();
 ```
 
 `page`, `call`, `trigger`, `webhook`, `runSchedules`, `setStatus` and `updateSettings` drive the
-add-on as Clockify would. `trigger(event)` makes the twin send a declared webhook from a state change;
+add-on as Clockify would. A handler's `ctx.now()` is the twin's clock, which moves when
+`host.emulator.advance(ms)` passes time. `trigger(event)` makes the twin send a declared webhook from a state change;
 `webhook(event, payload)` sends a payload you supply. `switch({ role, plan, currency, timeZone })` starts a fresh workspace. `state()`
 summarises the installation, the Clockify requests, metrics and refused network attempts, without
 secrets.

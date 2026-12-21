@@ -29,6 +29,7 @@ The handler type is `WebhookHandler<"webhooks.<id>">`. Each operation in `uses` 
 - `links`: Signed links to this installation's public link pages.
 - `db`: The add-on's SQL database, or `undefined` with the memory store.
 - `storage`: JSON storage confined to this installation. Uninstall deletes it.
+- `now`: The time in milliseconds since the epoch, on the add-on's clock (the `now` given to `instantiate`): the real time in production, Clockify's time under `checkInvariants` and the local host. Read the time here, not from `Date.now()` or `new Date()`, so that tests run the handler at the dates they choose.
 - `payload`: The delivery body, decoded for this event. A body that does not decode gets HTTP 400 before the handler runs.
 - `event`: The event from the verified `clockify-webhook-event-type` header.
 
@@ -42,7 +43,7 @@ import type { WebhookHandler } from "../generated/handlers.js";
 import { database, pruneReports, recordEntry } from "../lib/entries.js";
 
 const handler: WebhookHandler<"webhooks.changes"> = async (ctx) => {
-  const now = Date.now();
+  const now = ctx.now();
   const deleted = ctx.event === "TIME_ENTRY_DELETED";
   const required = deleted
     ? []

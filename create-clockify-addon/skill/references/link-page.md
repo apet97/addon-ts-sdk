@@ -32,6 +32,7 @@ The handler types are `LinkHandler<"links.<id>">` and `LinkSubmitHandler<"links.
 - `storage`: JSON storage confined to this installation. Uninstall deletes it.
 - `request`: The request: method, path, headers, query and body.
 - `db`: The add-on's SQL database, or `undefined` with the memory store.
+- `now`: The time in milliseconds since the epoch, on the add-on's clock (the `now` given to `instantiate`): the real time in production, Clockify's time under `checkInvariants` and the local host. Read the time here, not from `Date.now()` or `new Date()`, so that tests run the handler at the dates they choose.
 - `jobs`: Start this installation's declared jobs and read their subjects.
 - `links`: Signed links to this installation's public link pages.
 - `publicOrigin`: The add-on's public base URL, which the manifest gives as `baseUrl`.

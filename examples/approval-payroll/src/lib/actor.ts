@@ -5,14 +5,14 @@ import type { Outcome } from "./workflow.js";
 
 /** The person behind a page action, from the verified token, and the settings that say what they may do. */
 export async function actor(
-  ctx: Pick<Context["actions.approve"], "storage" | "jobs" | "userId">,
+  ctx: Pick<Context["actions.approve"], "storage" | "jobs" | "userId" | "now">,
 ) {
   return {
     storage: ctx.storage,
     jobs: ctx.jobs,
     userId: ctx.userId,
     config: await people(ctx.storage),
-    now: Date.now(),
+    now: ctx.now(),
   };
 }
 

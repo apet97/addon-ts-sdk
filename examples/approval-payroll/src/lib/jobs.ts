@@ -15,7 +15,7 @@ import { combine, EMPTY, lineOf, linesOf } from "./time.js";
 import { startExport, startPrepare } from "./workflow.js";
 
 type Job = Context["jobs.export"];
-type Reader = Pick<Context["webhooks.entries"], "clockify" | "storage">;
+type Reader = Pick<Context["webhooks.entries"], "clockify" | "storage" | "now">;
 
 /** Periods older than this many weeks are not checked again. */
 const WATCHED_PERIODS = 26;
@@ -51,7 +51,7 @@ export async function prepareJob(ctx: Context["jobs.prepare"]) {
       digest,
       history: [
         ...current.history,
-        { event: "prepared", by: SYSTEM, at: Date.now(), digest },
+        { event: "prepared", by: SYSTEM, at: ctx.now(), digest },
       ],
     };
   });
@@ -72,7 +72,7 @@ export async function exportJob(ctx: Job) {
     const digest = combine(await linesOf(ctx.clockify, start));
     await ctx.fence();
     if (digest !== period.digest) {
-      await recheck(ctx.storage, start, digest, Date.now());
+      await recheck(ctx.storage, start, digest, ctx.now());
       return "changed";
     }
     const marked = await update(ctx.storage, start, (current) =>
@@ -81,10 +81,10 @@ export async function exportJob(ctx: Job) {
       current.export.status === "queued"
         ? {
             ...current,
-            export: { attempt, status: "sending", at: Date.now() },
+            export: { attempt, status: "sending", at: ctx.now() },
             history: [
               ...current.history,
-              { event: "sending", by: SYSTEM, at: Date.now() },
+              { event: "sending", by: SYSTEM, at: ctx.now() },
             ],
           }
         : "stale",
@@ -107,7 +107,7 @@ export async function exportJob(ctx: Job) {
     readBack: (marker) => readBack(destination, marker),
   });
   await ctx.fence();
-  const at = Date.now();
+  const at = ctx.now();
   const result = await update(ctx.storage, start, (current) => {
     if (current?.export?.attempt !== attempt) return "stale";
     switch (row.status) {
@@ -156,7 +156,7 @@ export async function entryChanged(ctx: Reader, start: string, userId: string) {
   const line = await lineOf(ctx.clockify, start, { id: userId, name: "" });
   const others = period.lines.filter((item) => item.userId !== userId);
   const lines: Line[] = line.digest === EMPTY ? others : [...others, line];
-  await recheck(ctx.storage, start, combine(lines), Date.now());
+  await recheck(ctx.storage, start, combine(lines), ctx.now());
 }
 
 /**
@@ -179,12 +179,7 @@ export async function reconcileJob(ctx: Context["jobs.reconcile"]) {
     if (period.stage === "changed") continue;
     const digest = combine(await linesOf(ctx.clockify, period.start));
     await ctx.fence();
-    const checked = await recheck(
-      ctx.storage,
-      period.start,
-      digest,
-      Date.now(),
-    );
+    const checked = await recheck(ctx.storage, period.start, digest, ctx.now());
     if (typeof checked !== "string") flagged++;
     const current: Period | undefined =
       typeof checked === "string" ? period : checked;

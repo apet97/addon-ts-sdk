@@ -156,6 +156,7 @@ export async function apply(
   requestId: string,
   state: "APPROVED" | "REJECTED",
   note: string,
+  // raw-clock: the Clockify SDK compares this deadline with the real clock
   deadline = Date.now() + policy.addon.deadline,
 ): Promise<Exclude<Outcome, "waiting" | "partial"> | "applied"> {
   try {

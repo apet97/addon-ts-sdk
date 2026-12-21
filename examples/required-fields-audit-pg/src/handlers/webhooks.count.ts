@@ -6,7 +6,7 @@ import { database, pruneReports, recordEntry } from "../lib/entries.js";
 const handler: WebhookHandler<"webhooks.count"> = async (ctx) => {
   const { payload, workspaceId } = ctx;
   const { workspaceSettings } = await ctx.clockify.workspaces.get();
-  const now = Date.now();
+  const now = ctx.now();
   await database(ctx.db).atomic([
     sql(
       "INSERT INTO entry_counts (workspace_id, user_id, received) VALUES (?, ?, 1) ON CONFLICT (workspace_id, user_id) DO UPDATE SET received = entry_counts.received + 1",

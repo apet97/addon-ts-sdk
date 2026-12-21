@@ -400,7 +400,7 @@ async function scopes(directory) {
         message: [
           `The code calls an operation for each requested scope and declares each call: ${report.scopes.declared.join(", ") || "no scopes"}.`,
           ...report.escapes.map(
-            ({ message }) => `Accepted E_RAW_TIME_WINDOW: ${message}`,
+            ({ code, message }) => `Accepted ${code}: ${message}`,
           ),
         ].join(" "),
       }

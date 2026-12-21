@@ -40,7 +40,7 @@ async function observe(ctx: Context): Promise<Observed | undefined> {
 
 const handler: WebhookHandler<"webhooks.entries"> = async (ctx) => {
   const { payload, workspaceId } = ctx;
-  const readAt = Date.now();
+  const readAt = ctx.now();
   const entry = await observe(ctx);
   const statements = entry
     ? [

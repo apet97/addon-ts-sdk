@@ -26,7 +26,7 @@ const handler: ActionHandler<"actions.create"> = async (ctx) => {
     ...parsed,
     id: crypto.randomUUID(),
     owner: ctx.userId,
-    createdAt: Date.now(),
+    createdAt: ctx.now(),
   };
   await ctx.storage.put(FEEDS, feed.id, feed as never, { expectedRevision: 0 });
   const url = await ctx.links.url("feed", { subject: feed.id });

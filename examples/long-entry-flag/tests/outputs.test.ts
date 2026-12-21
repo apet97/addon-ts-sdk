@@ -37,7 +37,10 @@ function monday(now: number) {
 type Clock = ReturnType<typeof emulateAddon>;
 type Seed = NonNullable<Parameters<typeof emulateAddon>[0]["seed"]>;
 
-/** Run the add-on against the twin with its own SQLite database, installed with the default threshold. */
+/**
+ * Run the add-on against the twin with its own SQLite database, installed with the default threshold. With `now`,
+ * the add-on's clock stands at that instant instead of the real time.
+ */
 async function withAddon(
   addon: CompiledAddon,
   seed: Seed,
@@ -46,6 +49,7 @@ async function withAddon(
     db: ReturnType<typeof createSqliteDatabase>,
     errors: readonly string[],
   ) => Promise<void>,
+  now?: number,
 ) {
   const db = createSqliteDatabase(":memory:");
   const errors: string[] = [];
@@ -63,6 +67,7 @@ async function withAddon(
     fetch: clock.fetch,
     db,
     onError: (error: unknown) => errors.push(String(error)),
+    ...(now !== undefined && { now: () => now }),
     codec: tokenCodec(
       Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString(
         "base64",
@@ -81,68 +86,79 @@ async function withAddon(
 
 /**
  * Store flagged rows in and around this week, render the admin page and compare every field it shows with the
- * entries behind the rows: the threshold, the week, each entry's user, start and length, and the order.
+ * entries behind the rows: the threshold, the week, each entry's user, start and length, and the order. "This week"
+ * is the week of the real time, or of `now` when the add-on's clock stands there.
  */
-function checkPage(addon: CompiledAddon) {
-  return withAddon(addon, {}, async (clock, db) => {
-    const week = monday(Date.now());
-    const entry = (id: string, userId: string, start: number, ms: number) => ({
-      id,
-      userId,
-      timeInterval: {
-        start: new Date(start).toISOString(),
-        end: new Date(start + ms).toISOString(),
-      },
-    });
-    const shown = [
-      entry(
-        "e-2",
-        "u-ana",
-        week + 9 * HOUR + 30 * 60_000,
-        13 * HOUR + 5 * 60_000,
-      ),
-      entry(
-        "e-1",
-        "u-bo",
-        week + 6 * DAY + 23 * HOUR,
-        11 * HOUR + 59 * 60_000 + 59_000,
-      ),
-    ];
-    const hidden = [
-      entry("e-last-week", "u-ana", week - 1, 20 * HOUR),
-      entry("e-next-week", "u-bo", week + 7 * DAY, 20 * HOUR),
-    ];
-    for (const item of [...shown, ...hidden])
-      await remember(db, clock.workspaceId, item);
-    const html = await (
-      await clock.sendComponent("/components/flagged")
-    ).text();
-    const text = html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
-    assert.match(
-      text,
-      new RegExp(
-        `Entries longer than 10 hours, tagged long-entry, that start in the week of ${new Date(week).toISOString().slice(0, 10)} \\(UTC\\)\\.`,
-      ),
-    );
-    // Longest first; each row names the user and start minute, and the length in whole hours and minutes.
-    const rows = [
-      ...text.matchAll(
-        /(\S+) · (\d{4}-\d\d-\d\d \d\d:\d\d) UTC · (\d+) h (\d+) min/g,
-      ),
-    ].map(([, user, start, h, min]) => [user, start, Number(h), Number(min)]);
-    assert.deepEqual(
-      rows,
-      shown.map(({ userId, timeInterval: { start, end } }) => {
-        const ms = Date.parse(end) - Date.parse(start);
-        return [
-          userId,
-          start.slice(0, 16).replace("T", " "),
-          Math.floor(ms / HOUR),
-          Math.floor((ms % HOUR) / 60_000),
-        ];
-      }),
-    );
-  });
+function checkPage(addon: CompiledAddon, now?: number) {
+  return withAddon(
+    addon,
+    {},
+    async (clock, db) => {
+      const week = monday(now ?? Date.now());
+      const entry = (
+        id: string,
+        userId: string,
+        start: number,
+        ms: number,
+      ) => ({
+        id,
+        userId,
+        timeInterval: {
+          start: new Date(start).toISOString(),
+          end: new Date(start + ms).toISOString(),
+        },
+      });
+      const shown = [
+        entry(
+          "e-2",
+          "u-ana",
+          week + 9 * HOUR + 30 * 60_000,
+          13 * HOUR + 5 * 60_000,
+        ),
+        entry(
+          "e-1",
+          "u-bo",
+          week + 6 * DAY + 23 * HOUR,
+          11 * HOUR + 59 * 60_000 + 59_000,
+        ),
+      ];
+      const hidden = [
+        entry("e-last-week", "u-ana", week - 1, 20 * HOUR),
+        entry("e-next-week", "u-bo", week + 7 * DAY, 20 * HOUR),
+      ];
+      for (const item of [...shown, ...hidden])
+        await remember(db, clock.workspaceId, item);
+      const html = await (
+        await clock.sendComponent("/components/flagged")
+      ).text();
+      const text = html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
+      assert.match(
+        text,
+        new RegExp(
+          `Entries longer than 10 hours, tagged long-entry, that start in the week of ${new Date(week).toISOString().slice(0, 10)} \\(UTC\\)\\.`,
+        ),
+      );
+      // Longest first; each row names the user and start minute, and the length in whole hours and minutes.
+      const rows = [
+        ...text.matchAll(
+          /(\S+) · (\d{4}-\d\d-\d\d \d\d:\d\d) UTC · (\d+) h (\d+) min/g,
+        ),
+      ].map(([, user, start, h, min]) => [user, start, Number(h), Number(min)]);
+      assert.deepEqual(
+        rows,
+        shown.map(({ userId, timeInterval: { start, end } }) => {
+          const ms = Date.parse(end) - Date.parse(start);
+          return [
+            userId,
+            start.slice(0, 16).replace("T", " "),
+            Math.floor(ms / HOUR),
+            Math.floor((ms % HOUR) / 60_000),
+          ];
+        }),
+      );
+    },
+    now,
+  );
 }
 
 const KEEP = "0000000000000000000000a1";
@@ -267,11 +283,12 @@ test("flagging adds or removes only the long-entry tag and leaves every other fi
 test("the admin page shows this week's flagged entries with their user, start and length, longest first", () =>
   checkPage(shipped));
 
-async function planted(
+/** Copy src beside the project so packages still resolve, apply one source change, and use the changed add-on. */
+async function plant(
   file: string,
   original: string,
   replacement: string,
-  check: (addon: CompiledAddon) => Promise<void> = checkPage,
+  use: (addon: CompiledAddon) => Promise<void>,
 ) {
   const copy = join(root, `.planted-${crypto.randomUUID()}`);
   try {
@@ -287,11 +304,22 @@ async function planted(
     const { addon } = (await import(
       pathToFileURL(join(copy, "src/generated/addon.ts")).href
     )) as { addon: CompiledAddon };
-    await assert.rejects(check(addon), assert.AssertionError);
+    await use(addon);
   } finally {
     await rm(copy, { recursive: true, force: true });
   }
 }
+
+/** The check fails for the add-on with one source change. */
+const planted = (
+  file: string,
+  original: string,
+  replacement: string,
+  check: (addon: CompiledAddon) => Promise<void> = checkPage,
+) =>
+  plant(file, original, replacement, (addon) =>
+    assert.rejects(check(addon), assert.AssertionError),
+  );
 
 const PAGE = "handlers/components.flagged.ts";
 test("a page that rounds a length up fails the page check", () =>
@@ -391,3 +419,42 @@ test("a threshold check that rounds the length to whole hours breaks the tag inv
     "Math.round(seconds / 3600) > thresholdHours",
     invariantsHold,
   ));
+
+/**
+ * "This week" that is wrong only on a Sunday: a Monday found as `day - (getUTCDay() - 1)` is the next Monday when
+ * getUTCDay() is 0. A page check that runs on the day's own clock passes on the other six days.
+ */
+const SUNDAY_WEEK = [
+  "lib/flags.ts",
+  "day.getUTCDate() - ((day.getUTCDay() + 6) % 7)",
+  "day.getUTCDate() - (day.getUTCDay() - 1)",
+] as const;
+const WEEK_RULE =
+  "the admin page shows the flagged entries of the current week";
+/** 2026-12-16 is a Wednesday and 2026-12-20 a Sunday of a week without a clock change. */
+const WEDNESDAY = Date.parse("2026-12-16T12:00:00Z");
+const SUNDAY = Date.parse("2026-12-20T12:00:00Z");
+
+test("a week start that is wrong only on a Sunday breaks the week invariant, at a seed whose clock starts on a Sunday", () =>
+  plant(...SUNDAY_WEEK, async (addon) => {
+    const report = await checkInvariants({ addon, ...invariants });
+    assert.equal(report.ok, false);
+    const [failure] = report.failures;
+    assert.equal(failure?.invariant, WEEK_RULE, formatInvariantReport(report));
+    assert.equal(new Date(failure.startedAt).getUTCDay(), 0, failure.startedAt);
+    // The same run on a clock held at a Wednesday passes: only the date the seed chose shows the mistake.
+    const midweek = await checkInvariants({
+      addon,
+      ...invariants,
+      seed: failure.seed,
+      runs: 1,
+      emulator: { now: new Date(WEDNESDAY).toISOString() },
+    });
+    assert.ok(midweek.ok, formatInvariantReport(midweek));
+  }));
+
+test("the same week start passes the page check on a Wednesday's clock and fails it on a Sunday's", () =>
+  plant(...SUNDAY_WEEK, async (addon) => {
+    await checkPage(addon, WEDNESDAY);
+    await assert.rejects(checkPage(addon, SUNDAY), assert.AssertionError);
+  }));

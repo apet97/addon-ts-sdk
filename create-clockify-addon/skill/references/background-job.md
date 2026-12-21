@@ -39,6 +39,7 @@ The handler type is `JobHandler<"jobs.<id>">`.
 - `addonId`: The add-on ID from the verified Clockify token.
 - `clockify`: The Clockify operations in `uses`, for this workspace. A component calls with the viewer's token, other handlers with the installation token. Another operation throws `BridgeGuardError`.
 - `storage`: JSON storage confined to this installation. Uninstall deletes it.
+- `now`: The time in milliseconds since the epoch, on the add-on's clock (the `now` given to `instantiate`): the real time in production, Clockify's time under `checkInvariants` and the local host. Read the time here, not from `Date.now()` or `new Date()`, so that tests run the handler at the dates they choose.
 - `jobs`: Start this installation's declared jobs and read their subjects.
 - `links`: Signed links to this installation's public link pages.
 - `progress`: Record how far this run has come. `jobs.progress(subjectId)` reads the latest report of the current run.
@@ -74,7 +75,7 @@ const complete: IterOptions = {
 };
 
 const handler: JobHandler<"jobs.backfill"> = async (ctx) => {
-  const startedAt = Date.now();
+  const startedAt = ctx.now();
   const db = database(ctx.db);
   const { clockify } = ctx;
   const { workspaceSettings } = await clockify.workspaces.get();

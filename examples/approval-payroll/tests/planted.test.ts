@@ -304,8 +304,8 @@ test("a confirm form that carries another digest fails the page check", () =>
 test("a prepare form that suggests the week still running fails the page check", () =>
   pageBreaks(
     "handlers/components.payroll.ts",
-    "periodOf(Date.now() - PERIOD_MS)",
-    "periodOf(Date.now())",
+    "periodOf(ctx.now() - PERIOD_MS)",
+    "periodOf(ctx.now())",
   ));
 
 test("a history listed oldest first fails the page check", () =>

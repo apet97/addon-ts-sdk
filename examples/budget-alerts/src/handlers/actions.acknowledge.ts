@@ -12,7 +12,7 @@ const handler: ActionHandler<"actions.acknowledge"> = async (ctx) => {
   const chosen = new Set(
     parseForm([acknowledgeField(recent)], ctx.body).alerts,
   );
-  const now = Date.now();
+  const now = ctx.now();
   const changed = await db.atomic(
     recent
       .filter((alert) => chosen.has(alertLabel(alert)))

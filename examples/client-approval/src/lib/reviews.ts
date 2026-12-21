@@ -178,19 +178,21 @@ export function expired(review: Base, now: number) {
 
 function logged(
   workspaceId: string,
+  now: number,
   op: string,
   event: AuditEvent,
   detail: string,
 ) {
   return sql(
     "INSERT INTO audit (workspace_id, audit_id, at, review_id, event, detail) SELECT workspace_id, CAST(? AS TEXT) || review_id, ?, review_id, ?, ? FROM reviews WHERE workspace_id = ? AND op = ? RETURNING review_id",
-    [op + ":", Date.now(), event, detail, workspaceId, op],
+    [op + ":", now, event, detail, workspaceId, op],
   );
 }
 
 async function audited(
   db: SqlDatabase,
   workspaceId: string,
+  now: number,
   event: AuditEvent,
   detail: string,
   changes: (op: string) => readonly SqlStatement[],
@@ -200,7 +202,7 @@ async function audited(
   if (!statements.length) return [];
   const results = await db.atomic([
     ...statements,
-    logged(workspaceId, op, event, detail),
+    logged(workspaceId, now, op, event, detail),
   ]);
   return (results.at(-1) ?? []).map((row) =>
     sqlText(row.review_id, "review_id"),
@@ -274,7 +276,10 @@ export async function trail(db: SqlDatabase, workspaceId: string) {
  * no client or for a client without one.
  */
 export async function sync(
-  ctx: Pick<Context["webhooks.approvals"], "db" | "workspaceId" | "clockify">,
+  ctx: Pick<
+    Context["webhooks.approvals"],
+    "db" | "workspaceId" | "clockify" | "now"
+  >,
   requestId: string,
   ended: EndState,
 ): Promise<
@@ -282,13 +287,14 @@ export async function sync(
 > {
   const db = database(ctx.db);
   const { workspaceId } = ctx;
+  const now = ctx.now();
   const found = await find(ctx.clockify, requestId, "PENDING");
   if (found.kind === "unknown")
     throw new Error(
       `Clockify lists more than ${MAX_PAGES * PAGE_SIZE} pending approval requests.`,
     );
   if (found.kind === "unlisted") {
-    await audited(db, workspaceId, "closed", ENDINGS[ended], (op) => [
+    await audited(db, workspaceId, now, "closed", ENDINGS[ended], (op) => [
       sql(
         "UPDATE reviews SET phase = 'closed', state = ?, op = ? WHERE workspace_id = ? AND request_id = ? AND phase IN ('open', 'decided', 'changed')",
         [ended, op, workspaceId, requestId],
@@ -298,7 +304,7 @@ export async function sync(
   }
   const submission = pending(found.item);
   const { submittedAt, ownerId, periodStart } = submission;
-  await audited(db, workspaceId, "superseded", "", (op) => [
+  await audited(db, workspaceId, now, "superseded", "", (op) => [
     sql(
       "UPDATE reviews SET phase = 'superseded', op = ? WHERE workspace_id = ? AND owner_id = ? AND period_start = ? AND submitted_at < ? AND phase IN ('open', 'decided', 'changed')",
       [op, workspaceId, ownerId, periodStart, submittedAt],
@@ -311,8 +317,8 @@ export async function sync(
       return approver ? [[clientId, { clientName, approver }] as const] : [];
     }),
   );
-  const expiresAt = Date.now() + DEFAULT_LINK_EXPIRY_SECONDS * 1000;
-  await audited(db, workspaceId, "prepared", "", (op) =>
+  const expiresAt = now + DEFAULT_LINK_EXPIRY_SECONDS * 1000;
+  await audited(db, workspaceId, now, "prepared", "", (op) =>
     [...clients].map(([clientId, { clientName, approver }]) =>
       sql(
         "INSERT INTO reviews (workspace_id, review_id, request_id, submitted_at, owner_id, owner_name, time_zone, period_start, period_end, client_id, client_name, approver, phase, subject, expires_at, note, op) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', ?, ?, '', ?) ON CONFLICT (workspace_id, request_id, submitted_at, client_id) DO NOTHING",
@@ -342,7 +348,7 @@ export async function sync(
       [workspaceId, requestId],
     ),
   );
-  await audited(db, workspaceId, "changed", "", (op) =>
+  await audited(db, workspaceId, now, "changed", "", (op) =>
     rows
       .map(review)
       .flatMap((item) =>
@@ -369,10 +375,11 @@ export async function sync(
 export async function view(
   db: SqlDatabase,
   workspaceId: string,
+  now: number,
   review: Review,
   seen: string,
 ) {
-  await audited(db, workspaceId, "viewed", "", (op) => [
+  await audited(db, workspaceId, now, "viewed", "", (op) => [
     sql(
       "UPDATE reviews SET viewed = ?, op = ? WHERE workspace_id = ? AND review_id = ? AND subject = ? AND phase = 'open' AND (viewed IS NULL OR viewed <> ?)",
       [seen, op, workspaceId, review.reviewId, review.subject, seen],
@@ -390,6 +397,7 @@ export async function view(
 export async function decide(
   db: SqlDatabase,
   workspaceId: string,
+  now: number,
   review: Review,
   verdict: Omit<Verdict, "decidedAt" | "outcome">,
 ): Promise<"complete" | "waiting" | "gone"> {
@@ -410,7 +418,7 @@ export async function decide(
         verdict.decision,
         verdict.note,
         verdict.digest,
-        Date.now(),
+        now,
         approved ? "waiting" : "unconfirmed",
         op,
         workspaceId,
@@ -428,8 +436,8 @@ export async function decide(
           `UPDATE reviews SET phase = 'stopped', op = ? WHERE workspace_id = ? AND request_id = ? AND review_id <> ? AND phase IN ('open', 'decided', 'changed') AND ${decided} RETURNING review_id`,
           [others, ...request, review.reviewId, workspaceId, op],
         ),
-    logged(workspaceId, op, verdict.decision, verdict.note),
-    logged(workspaceId, others, "stopped", review.clientName),
+    logged(workspaceId, now, op, verdict.decision, verdict.note),
+    logged(workspaceId, now, others, "stopped", review.clientName),
   ]);
   if (!recorded.length) return "gone";
   return approved && !completed.length ? "waiting" : "complete";
@@ -448,12 +456,13 @@ export function tally(reviews: readonly Current[]) {
 export async function waiting(
   db: SqlDatabase,
   workspaceId: string,
+  now: number,
   review: Review,
 ) {
   const request = (await current(db, workspaceId)).filter(
     ({ requestId }) => requestId === review.requestId,
   );
-  await audited(db, workspaceId, "waiting", tally(request), (op) => [
+  await audited(db, workspaceId, now, "waiting", tally(request), (op) => [
     sql(
       "UPDATE reviews SET op = ? WHERE workspace_id = ? AND review_id = ? AND phase = 'decided' AND outcome = 'waiting'",
       [op, workspaceId, review.reviewId],
@@ -465,6 +474,7 @@ export async function waiting(
 export async function settle(
   db: SqlDatabase,
   workspaceId: string,
+  now: number,
   requestId: string,
   state: "APPROVED" | "REJECTED",
   result: Exclude<Outcome, "waiting"> | "applied",
@@ -473,7 +483,7 @@ export async function settle(
   const [event, detail] = applied
     ? (["applied", state] as const)
     : (["not-applied", NOT_APPLIED[result]] as const);
-  await audited(db, workspaceId, event, detail, (op) => [
+  await audited(db, workspaceId, now, event, detail, (op) => [
     sql(
       `UPDATE reviews SET ${applied ? "phase = 'closed', state" : "outcome"} = ?, op = ? WHERE workspace_id = ? AND request_id = ? AND phase IN ('decided', 'changed') AND outcome = 'unconfirmed'`,
       [applied ? state : result, op, workspaceId, requestId],
@@ -485,14 +495,14 @@ export async function settle(
 export async function renew(
   db: SqlDatabase,
   workspaceId: string,
+  now: number,
   userId: string,
 ) {
-  const now = Date.now();
   const due = (await current(db, workspaceId)).filter(
     (item) =>
       item.phase === "changed" || (item.phase === "open" && expired(item, now)),
   );
-  const renewed = await audited(db, workspaceId, "renewed", userId, (op) =>
+  const renewed = await audited(db, workspaceId, now, "renewed", userId, (op) =>
     due.map((item) =>
       sql(
         "UPDATE reviews SET phase = 'open', subject = ?, expires_at = ?, viewed = NULL, outcome = NULL, op = ? WHERE workspace_id = ? AND review_id = ? AND subject = ? AND phase = ?",

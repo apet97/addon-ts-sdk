@@ -68,7 +68,7 @@ export interface InvariantEmulator {
   /** Advance the twin's virtual clock and run its due deliveries. */
   advance(ms: number): Promise<void>;
   /** The twin's virtual time in epoch milliseconds. */
-  now?(): number;
+  now(): number;
   /**
    * Clockify's deliveries to the add-on and its workspace webhooks. `dueAt` is the virtual time of an attempt the
    * twin has scheduled, such as a redelivery after the add-on answered 429 or 5xx.
@@ -149,6 +149,12 @@ export interface InvariantWorld {
    * of a time-entry list in it, whoever the listed user is.
    */
   readonly timeZone: string;
+  /**
+   * The add-on's clock: what a handler reads from `ctx.now()` at this instant. It is the twin's clock (`clock.now()`)
+   * plus the real time the run has taken, since the add-on's clock also ticks, plus each `laterMs` of a restart. A
+   * rule about "today" or "this week" takes the day from here.
+   */
+  now(): number;
   /** Errors the add-on reported through onError, as text without tokens. */
   readonly errors: readonly string[];
   /** Events the add-on reported through observe, in order. */
@@ -157,7 +163,7 @@ export interface InvariantWorld {
   note(text: string): void;
   /** Fetch as a person in the workspace, the owner by default, as the Clockify web app would. */
   userFetch(userId?: string): typeof globalThis.fetch;
-  /** Start every scheduled job that is due one virtual hour after the previous call, and wait for each to end. */
+  /** Let one virtual hour pass, as `advance` does, then start every scheduled job that is due and wait for each to end. */
   runSchedules(): Promise<readonly { readonly job: string; readonly status: string }[]>;
   /** Drop the next deliveries before they reach the add-on, as if Clockify gave up on them. */
   loseWebhooks(count?: number): void;
@@ -168,11 +174,11 @@ export interface InvariantWorld {
   /**
    * Stop the add-on and start a new instance on the same database, as a process restart.
    * With `crash`, the old instance is abandoned without waiting for its work, as when a process dies.
-   * `laterMs` moves the new instance's clock and the schedule forward, for example past a job lease. The twin's
-   * clock stays, so its tokens do not expire; use `advance` to move every clock.
+   * `laterMs` moves only the add-on's clock forward, for example past a job lease. The twin's clock stays, so its
+   * tokens do not expire; use `advance` to move both.
    */
   restart(options?: { readonly crash?: boolean; readonly laterMs?: number }): Promise<void>;
-  /** Let virtual time pass: move the add-on's clock, the schedule and the twin's clock forward. */
+  /** Let virtual time pass: move the twin's clock, and with it the add-on's, forward. */
   advance(ms: number): Promise<void>;
   /** Wait for a started job subject to end and return its final state. */
   finished(subjectId: string): Promise<string | undefined>;
@@ -262,8 +268,9 @@ export interface CheckInvariantsOptions {
   /** Runtime options for the add-on, such as `codec`. The harness supplies the key, fetch, database and parent origin. */
   readonly env?: Omit<RuntimeEnv, "publicKey" | "fetch" | "db" | "parentOrigin">;
   /**
-   * Options for the testkit's emulateAddon, such as `seed`, `settings` or `now`, or a function of the run's seed that
-   * returns them. `decisions` defaults to `"model"`: a request no recording covers, such as adding a tag to an entry,
+   * Options for the testkit's emulateAddon, such as `seed`, `settings` or `now`, or a function of the run's seed and
+   * of what the seed chose (`timeZone` and `now`) that returns them, for example records dated around `now`.
+   * `decisions` defaults to `"model"`: a request no recording covers, such as adding a tag to an entry,
    * is answered from the behaviour model's observed outcomes instead of a local 501. Set `decisions: "recorded"` to
    * allow only recorded answers.
    *
@@ -274,9 +281,18 @@ export interface CheckInvariantsOptions {
    * wrong in every zone but UTC; `timeEntriesIn` is right in all. Set `timeZone` or `now` here to pin one.
    */
   readonly emulator?:
-    Readonly<Record<string, unknown>> | ((seed: number) => Readonly<Record<string, unknown>>);
+    | Readonly<Record<string, unknown>>
+    | ((seed: number, drawn: InvariantSetting) => Readonly<Record<string, unknown>>);
   /** Open a fresh, empty database for one run. The default, on Node, is SQLite in memory. */
   database?(): Promise<{ readonly db: SqlDatabase; close?(): unknown }>;
+}
+
+/** What a run's seed chooses for the Clockify twin. */
+export interface InvariantSetting {
+  /** The installing user's IANA time zone. */
+  readonly timeZone: string;
+  /** Where the twin's clock starts, as an ISO instant. */
+  readonly now: string;
 }
 
 export type InvariantPhase = "install" | "step" | "settled" | "upgrade" | "uninstall";
@@ -354,7 +370,7 @@ export function seededRandom(seed: number): InvariantRandom {
  * the zones in turn. The clock starts near the Monday 00:00 UTC of a plain week, near a change of the zone's clocks,
  * or near the Monday 00:00 UTC that ends the week of such a change.
  */
-function setting(seed: number): { readonly timeZone: string; readonly now: string } {
+function setting(seed: number): InvariantSetting {
   // Its own random source, so the steps a seed chooses do not depend on the setting.
   const random = seededRandom(seed ^ 0x7a6f6e65);
   const { timeZone, changes } = ZONES[(seed >>> 0) % ZONES.length]!;
@@ -467,7 +483,9 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
       role: "owner",
       decisions: "model",
       ...drawn,
-      ...(typeof options.emulator === "function" ? options.emulator(seed) : options.emulator),
+      ...(typeof options.emulator === "function"
+        ? options.emulator(seed, drawn)
+        : options.emulator),
       handler: async (request: Request) => {
         if (!app) return new Response(null, { status: 503 });
         const event = request.headers.get("clockify-webhook-event-type");
@@ -489,12 +507,15 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
       clock.state.users as readonly { id: string; settings?: { timeZone?: string } }[] | undefined
     )?.find((user) => user.id === clock.userId);
     const timeZone = installer?.settings?.timeZone ?? drawn.timeZone;
-    const startedAt = clock.now ? new Date(clock.now()).toISOString() : drawn.now;
+    const startedAt = new Date(clock.now()).toISOString();
     // A twin fault is aimed at the add-on unless it names a caller, so the steps' own requests never receive it.
     const injectAny = clock.inject.bind(clock);
     clock.inject = (fault: InvariantFault) => injectAny({ caller: "addon", ...fault });
-    let scheduleAt = Date.now();
+    // The add-on reads the twin's clock. It also ticks while the run executes, so a wait on it ends, and a restart
+    // may shift it.
+    const began = Date.now();
     let later = 0;
+    const now = options.env?.now ?? (() => clock.now() + later + (Date.now() - began));
     const transport = options.transport;
     const outbound: typeof globalThis.fetch = transport
       ? (input, init) =>
@@ -504,7 +525,7 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
     const start = (addon: CompiledAddon) =>
       addon.instantiate({
         ...options.env,
-        ...(!options.env?.now && { now: () => Date.now() + later }),
+        now,
         parentOrigin: PARENT_ORIGIN,
         publicKey: clock.publicKeyPem,
         fetch: outbound,
@@ -527,14 +548,15 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
       random,
       seed,
       timeZone,
+      now,
       errors,
       events,
       note: (line) => trace.push(line),
       userFetch: (userId = clock.userId) =>
         clock.asUser(userId, { settings: clock.settings, scope: clock.scope }).fetch,
       async runSchedules() {
-        scheduleAt += HOUR_MS;
-        const outcomes = await world.app.runSchedules({ now: scheduleAt });
+        await clock.advance(HOUR_MS);
+        const outcomes = await world.app.runSchedules();
         const ended = [];
         for (const outcome of outcomes)
           ended.push({
@@ -558,19 +580,14 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
             as.user !== clock.userId && { user: as.user, role: "member" }),
           ...(as?.role !== undefined && { role: as.role }),
         }),
-      async advance(ms) {
-        later += ms;
-        scheduleAt += ms;
-        await clock.advance(ms);
-      },
+      advance: (ms) => clock.advance(ms),
       async restart({ crash = false, laterMs = 0 } = {}) {
         const previous = world.app;
         app = undefined;
         if (crash) void previous.shutdown().catch(() => undefined);
         else await previous.shutdown();
-        // Only the add-on's clock and the schedule move: the twin's credentials keep their own time.
+        // Only the add-on's clock moves: the twin's credentials keep their own time.
         later += laterMs;
-        scheduleAt += laterMs;
         trace.push(`${crash ? "crash" : "restart"}${laterMs ? ` ${laterMs} ms later` : ""}`);
         app = await start(options.addon);
       },
@@ -652,7 +669,7 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
           )
             due = event.dueAt;
         if (due === undefined) return describeDeliveries();
-        const elapsed = Math.max(0, due - (clock.now?.() ?? due));
+        const elapsed = Math.max(0, due - clock.now());
         // A rate limit lasts its quota window or its Retry-After, not the half minute before Clockify redelivers.
         const lifted =
           clock.clearFaults?.(

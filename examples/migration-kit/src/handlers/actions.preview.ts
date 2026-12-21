@@ -37,7 +37,7 @@ const handler: ActionHandler<"actions.preview"> = async (ctx) => {
         users,
         projects,
       ),
-      at: Date.now(),
+      at: ctx.now(),
       write: rows(plan).length,
       writtenEarlier: plan.writtenEarlier,
       changedSinceImport: plan.changedSinceImport,

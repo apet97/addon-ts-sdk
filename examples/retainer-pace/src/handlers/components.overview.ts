@@ -11,7 +11,7 @@ const handler: ComponentHandler<"components.overview"> = async (ctx) => {
     database(ctx.db),
     ctx.workspaceId,
     calendarOf(workspaceSettings),
-    Date.now(),
+    ctx.now(),
   );
   return defineComponent({
     ...page("components.overview"),

@@ -321,9 +321,9 @@ export async function main(load, port) {
         );
       }
       case "schedules": {
-        const outcomes = await app.runSchedules(
-          input.ahead ? { now: Date.now() + periodAheadMs } : {},
-        );
+        // The add-on reads the twin's clock, so a period passes for both.
+        if (input.ahead) await emulator.advance(periodAheadMs);
+        const outcomes = await app.runSchedules();
         for (const outcome of outcomes) {
           const label = `Job ${outcome.job}`;
           if (outcome.status !== "started") {

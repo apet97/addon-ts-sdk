@@ -8,7 +8,7 @@ const length = (seconds: number) =>
   `${Math.floor(seconds / 3600)} h ${Math.floor((seconds % 3600) / 60)} min`;
 
 const handler: ComponentHandler<"components.flagged"> = async (ctx) => {
-  const now = Date.now();
+  const now = ctx.now();
   const entries = await flaggedThisWeek(database(ctx.db), ctx.workspaceId, now);
   return defineComponent({
     ...page("components.flagged"),

@@ -364,7 +364,12 @@ export function assertEachOnce(clock: AddonEmulator, names: readonly string[]) {
     assert.equal(entriesNamed(clock, name).length, 1, name);
 }
 
-const DAY = Date.parse("2026-11-02T00:00:00Z");
+/**
+ * The first day of the source data. The Harvest rules skip a row dated the day of the read or later, and the read's
+ * clock is Clockify's, so the day lies before every date a checkInvariants seed chooses (the earliest is 2026-03-08).
+ */
+const DAY = Date.parse("2026-02-02T00:00:00Z");
+const FIRST_DAY = new Date(DAY).toISOString().slice(0, 10);
 const MINUTE = 60_000;
 
 /**
@@ -405,7 +410,7 @@ function offsetIn(ms: number, timeZone: string) {
   );
 }
 
-/** "2026-11-02 09:00": the wall clock of an instant in a zone, without an offset. */
+/** "2026-02-02 09:00": the wall clock of an instant in a zone, without an offset. */
 function wallText(ms: number, timeZone: string) {
   return new Date(ms + offsetIn(ms, timeZone))
     .toISOString()
@@ -508,7 +513,7 @@ export function harvestAccount(
   entries.push(
     {
       id: 9001,
-      spent_date: "2026-11-02",
+      spent_date: FIRST_DAY,
       hours: -1,
       rounded_hours: -1,
       billable: false,
@@ -517,7 +522,7 @@ export function harvestAccount(
     },
     {
       id: 9002,
-      spent_date: "2026-11-02",
+      spent_date: FIRST_DAY,
       hours: 1,
       rounded_hours: 1,
       is_running: true,

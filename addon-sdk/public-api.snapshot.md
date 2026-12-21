@@ -8361,7 +8361,7 @@ export declare function formatClockifyDate(value: Date | number, locale: string,
 
 ```ts
 export * from "./requests.js";
-export { INVARIANT_UNINSTALL_DATA, INVARIANT_UNINSTALL_INSTALLATION, INVARIANT_UPGRADE_INSTALLATION, assertInvariants, checkInvariants, defineInvariants, formatInvariantReport, migrationTables, seededRandom, type AddonInvariant, type InvariantActor, type CheckInvariantsOptions, type InvariantEmulator, type InvariantFailure, type InvariantFault, type InvariantPhase, type InvariantRandom, type InvariantReport, type InvariantStep, type InvariantUpgrade, type InvariantWorld, } from "./invariants.js";
+export { INVARIANT_UNINSTALL_DATA, INVARIANT_UNINSTALL_INSTALLATION, INVARIANT_UPGRADE_INSTALLATION, assertInvariants, checkInvariants, defineInvariants, formatInvariantReport, migrationTables, seededRandom, type AddonInvariant, type InvariantActor, type CheckInvariantsOptions, type InvariantEmulator, type InvariantFailure, type InvariantFault, type InvariantPhase, type InvariantRandom, type InvariantReport, type InvariantSetting, type InvariantStep, type InvariantUpgrade, type InvariantWorld, } from "./invariants.js";
 ```
 
 ### testing/requests.d.ts
@@ -8424,7 +8424,7 @@ export interface InvariantEmulator {
     /** Advance the twin's virtual clock and run its due deliveries. */
     advance(ms: number): Promise<void>;
     /** The twin's virtual time in epoch milliseconds. */
-    now?(): number;
+    now(): number;
     /**
      * Clockify's deliveries to the add-on and its workspace webhooks. `dueAt` is the virtual time of an attempt the
      * twin has scheduled, such as a redelivery after the add-on answered 429 or 5xx.
@@ -8500,6 +8500,12 @@ export interface InvariantWorld {
      * of a time-entry list in it, whoever the listed user is.
      */
     readonly timeZone: string;
+    /**
+     * The add-on's clock: what a handler reads from `ctx.now()` at this instant. It is the twin's clock (`clock.now()`)
+     * plus the real time the run has taken, since the add-on's clock also ticks, plus each `laterMs` of a restart. A
+     * rule about "today" or "this week" takes the day from here.
+     */
+    now(): number;
     /** Errors the add-on reported through onError, as text without tokens. */
     readonly errors: readonly string[];
     /** Events the add-on reported through observe, in order. */
@@ -8508,7 +8514,7 @@ export interface InvariantWorld {
     note(text: string): void;
     /** Fetch as a person in the workspace, the owner by default, as the Clockify web app would. */
     userFetch(userId?: string): typeof globalThis.fetch;
-    /** Start every scheduled job that is due one virtual hour after the previous call, and wait for each to end. */
+    /** Let one virtual hour pass, as `advance` does, then start every scheduled job that is due and wait for each to end. */
     runSchedules(): Promise<readonly {
         readonly job: string;
         readonly status: string;
@@ -8522,14 +8528,14 @@ export interface InvariantWorld {
     /**
      * Stop the add-on and start a new instance on the same database, as a process restart.
      * With `crash`, the old instance is abandoned without waiting for its work, as when a process dies.
-     * `laterMs` moves the new instance's clock and the schedule forward, for example past a job lease. The twin's
-     * clock stays, so its tokens do not expire; use `advance` to move every clock.
+     * `laterMs` moves only the add-on's clock forward, for example past a job lease. The twin's clock stays, so its
+     * tokens do not expire; use `advance` to move both.
      */
     restart(options?: {
         readonly crash?: boolean;
         readonly laterMs?: number;
     }): Promise<void>;
-    /** Let virtual time pass: move the add-on's clock, the schedule and the twin's clock forward. */
+    /** Let virtual time pass: move the twin's clock, and with it the add-on's, forward. */
     advance(ms: number): Promise<void>;
     /** Wait for a started job subject to end and return its final state. */
     finished(subjectId: string): Promise<string | undefined>;
@@ -8610,8 +8616,9 @@ export interface CheckInvariantsOptions {
     /** Runtime options for the add-on, such as `codec`. The harness supplies the key, fetch, database and parent origin. */
     readonly env?: Omit<RuntimeEnv, "publicKey" | "fetch" | "db" | "parentOrigin">;
     /**
-     * Options for the testkit's emulateAddon, such as `seed`, `settings` or `now`, or a function of the run's seed that
-     * returns them. `decisions` defaults to `"model"`: a request no recording covers, such as adding a tag to an entry,
+     * Options for the testkit's emulateAddon, such as `seed`, `settings` or `now`, or a function of the run's seed and
+     * of what the seed chose (`timeZone` and `now`) that returns them, for example records dated around `now`.
+     * `decisions` defaults to `"model"`: a request no recording covers, such as adding a tag to an entry,
      * is answered from the behaviour model's observed outcomes instead of a local 501. Set `decisions: "recorded"` to
      * allow only recorded answers.
      *
@@ -8621,12 +8628,19 @@ export interface CheckInvariantsOptions {
      * the `start` and `end` of a time-entry list in the installing user's zone, so a window sent as UTC instants is
      * wrong in every zone but UTC; `timeEntriesIn` is right in all. Set `timeZone` or `now` here to pin one.
      */
-    readonly emulator?: Readonly<Record<string, unknown>> | ((seed: number) => Readonly<Record<string, unknown>>);
+    readonly emulator?: Readonly<Record<string, unknown>> | ((seed: number, drawn: InvariantSetting) => Readonly<Record<string, unknown>>);
     /** Open a fresh, empty database for one run. The default, on Node, is SQLite in memory. */
     database?(): Promise<{
         readonly db: SqlDatabase;
         close?(): unknown;
     }>;
+}
+/** What a run's seed chooses for the Clockify twin. */
+export interface InvariantSetting {
+    /** The installing user's IANA time zone. */
+    readonly timeZone: string;
+    /** Where the twin's clock starts, as an ISO instant. */
+    readonly now: string;
 }
 export type InvariantPhase = "install" | "step" | "settled" | "upgrade" | "uninstall";
 export interface InvariantFailure {
@@ -10819,6 +10833,12 @@ export interface HandlerContext<U extends Uses = never, S = Values> {
     readonly db: SqlDatabase | undefined;
     /** JSON storage confined to this installation. Uninstall deletes it. */
     readonly storage: WorkspaceData;
+    /**
+     * The time in milliseconds since the epoch, on the add-on's clock (the `now` given to `instantiate`): the real time
+     * in production, Clockify's time under `checkInvariants` and the local host. Read the time here, not from
+     * `Date.now()` or `new Date()`, so that tests run the handler at the dates they choose.
+     */
+    now(): number;
 }
 export type ComponentContext<U extends Uses = never, S = Values, Body = unknown> = HandlerContext<U, S> & {
     /** The Clockify user who opened the page, from the verified token. */
@@ -11106,7 +11126,7 @@ export interface AddonLinks {
     }): Promise<boolean>;
 }
 /** What a link page handler can use. The Clockify client uses the installation token. */
-export type LinkContext<U extends Uses = never, S = Values> = Pick<HandlerContext<U, S>, "workspaceId" | "addonId" | "publicOrigin" | "request" | "clockify" | "settings" | "jobs" | "links" | "db" | "storage"> & {
+export type LinkContext<U extends Uses = never, S = Values> = Pick<HandlerContext<U, S>, "workspaceId" | "addonId" | "publicOrigin" | "request" | "clockify" | "settings" | "jobs" | "links" | "db" | "storage" | "now"> & {
     /** The one subject that the link acts on. */
     readonly subject: string;
     /** When the link stops working, in milliseconds since the epoch. `Infinity` for a feed link, which works until revoked. */
@@ -11219,7 +11239,7 @@ import type { HandlerContext } from "./handlers.js";
 import type { OperationList, Uses } from "./policy.js";
 import type { JobPeriod } from "./schedules.js";
 import type { Values } from "./settings.js";
-export type AddonJobContext<U extends Uses = never, S = Values> = JobContext<JobStateTableSpec> & Pick<HandlerContext<U, S>, "addonId" | "workspaceId" | "settings" | "clockify" | "jobs" | "links" | "storage"> & {
+export type AddonJobContext<U extends Uses = never, S = Values> = JobContext<JobStateTableSpec> & Pick<HandlerContext<U, S>, "addonId" | "workspaceId" | "settings" | "clockify" | "jobs" | "links" | "storage" | "now"> & {
     /** Record how far this run has come. `jobs.progress(subjectId)` reads the latest report of the current run. */
     progress(report: {
         readonly done: number;
@@ -11294,7 +11314,7 @@ type Identity = {
     readonly workspaceId: string;
     readonly addonId: string;
 };
-type Bind = (spec: OperationList, fence: Fence) => Promise<Pick<AddonJobContext<Uses>, "settings" | "clockify" | "links" | "storage">>;
+type Bind = (spec: OperationList, fence: Fence) => Promise<Pick<AddonJobContext<Uses>, "settings" | "clockify" | "links" | "storage" | "now">>;
 export type JobOptionsOverride = Omit<JobRunnerOptions<JobStateTableSpec>, "states">;
 export type JobService = Awaited<ReturnType<typeof startRunners>>;
 /** The longest real wait between two fence checks of `ctx.sleep`. */

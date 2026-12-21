@@ -51,6 +51,7 @@ async function tagId(ctx: Context, deadline: number): Promise<string> {
  */
 const handler: WebhookHandler<"webhooks.entries"> = async (ctx) => {
   // The add-on's attempt limit (addon.deadline) bounds every resend after Clockify's own 429.
+  // raw-clock: the Clockify SDK compares this deadline with the real clock
   const deadline = Date.now() + policy.addon.deadline;
   const db = database(ctx.db);
   if (ctx.event === "TIME_ENTRY_DELETED")

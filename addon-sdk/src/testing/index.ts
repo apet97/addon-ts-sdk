@@ -18,6 +18,7 @@ export {
   type InvariantPhase,
   type InvariantRandom,
   type InvariantReport,
+  type InvariantSetting,
   type InvariantStep,
   type InvariantUpgrade,
   type InvariantWorld,

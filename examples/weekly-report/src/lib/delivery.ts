@@ -53,6 +53,7 @@ export async function send(
           problem: `${problem} The add-on stopped after ${MAX_SENDS} sends.`,
         };
   const body = JSON.stringify({ reportId: report.reportId, ...report.summary });
+  // raw-clock: the receiver compares the signature's time with the real clock
   const timestamp = Math.floor(Date.now() / 1000);
   const mac = createHmac("sha256", secret)
     .update(`${timestamp}.${body}`)

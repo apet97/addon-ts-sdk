@@ -45,7 +45,7 @@ const handler: ActionHandler<"actions.read"> = async (ctx) => {
             timeZone,
             ...(text(body.from) && { from: text(body.from) }),
             ...(text(body.to) && { to: text(body.to) }),
-            now: Date.now(),
+            now: ctx.now(),
           });
     if (isRefusal(read))
       return { status: "refused", code: read.refused, message: read.message };
@@ -83,7 +83,7 @@ const handler: ActionHandler<"actions.read"> = async (ctx) => {
         id,
         source: snapshot.source,
         accountId: snapshot.accountId,
-        createdAt: Date.now(),
+        createdAt: ctx.now(),
         snapshotHash: stored.hash,
         chunks: stored.chunks,
         status: "read",

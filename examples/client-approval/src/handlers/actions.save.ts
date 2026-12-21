@@ -28,7 +28,7 @@ const handler: ActionHandler<"actions.save"> = async (ctx) => {
       approver
         ? sql(
             "INSERT INTO approvers (workspace_id, client_id, approver, updated_at) VALUES (?, ?, ?, ?) ON CONFLICT (workspace_id, client_id) DO UPDATE SET approver = excluded.approver, updated_at = excluded.updated_at",
-            [ctx.workspaceId, clientId, approver, Date.now()],
+            [ctx.workspaceId, clientId, approver, ctx.now()],
           )
         : sql(
             "DELETE FROM approvers WHERE workspace_id = ? AND client_id = ?",
