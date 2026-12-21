@@ -77,6 +77,12 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 
 ### Changed
 
+- `npm run verify` of a spec project fails while a handler that lists operations in `uses` is still
+  the generated stub, and names the handler. It runs `create-clockify-addon --check --strict`.
+  `npm run verify:fast` and the Stop hook still pass and print the handler as `pending`, so work in
+  steps is not blocked. Before, a project with unwritten handlers passed `npm run verify`. A new
+  project therefore fails `npm run verify` until its handlers are written; the creator README now
+  starts with `npm run verify:fast`.
 - A generated handler stub shows the helper to use for an operation, where a package's
   `helper-operations.json` names one. For `timeEntries.listForUser` it shows `timeEntriesIn` with
   `dayWindow` in place of the direct call and its `start` and `end` parameters.

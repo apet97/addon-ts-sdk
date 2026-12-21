@@ -405,7 +405,19 @@ export async function verifySpecScaffolds({
       rmSync(at("owned"), { recursive: true });
     }
     const before = store === "postgres" && (await postgresCheck(url));
-    run("npm", ["run", "verify"]);
+    // Most handlers of the fixture are still generated stubs. npm run verify must fail on them, and each of its
+    // other checks must pass.
+    assert.throws(
+      () =>
+        execFileSync("npm", ["run", "verify"], {
+          cwd: directory,
+          stdio: "pipe",
+          env: { ...process.env, CLOCKIFY_TEST_POSTGRES_URL: url },
+        }),
+      /its handler is still the generated stub/,
+    );
+    for (const script of ["verify:fast", "test", "lint", "format:check"])
+      run("npm", ["run", script]);
     if (store === "postgres") {
       assert.deepEqual(await postgresCheck(url), before);
       console.log("PostgreSQL 16 temporary schema removed.");

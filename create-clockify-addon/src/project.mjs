@@ -129,8 +129,10 @@ function packageJson({ name, worker, postgres, once, store }, options) {
         "prettier --check . || (echo Run npm run format to fix the formatting. >&2 && exit 1)",
       test: "node --import tsx --test tests/*.test.ts",
       "verify:fast": "npm run typecheck && npm run spec:check",
+      // verify:fast lists an unwritten handler as pending, so that the Stop hook passes while the work goes on.
+      // verify runs the same checks and fails on it.
       verify:
-        "npm run verify:fast && npm test && npm run lint && npm run format:check",
+        "npm run typecheck && npm run spec:check -- --strict && npm test && npm run lint && npm run format:check",
       ...(worker && { deploy: "create-clockify-addon --deploy" }),
     },
     dependencies: {

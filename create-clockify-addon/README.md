@@ -74,9 +74,13 @@ Save this as `addon.spec.json`.
 npx -p create-clockify-addon -p @apet97/clockify-addon-sdk -p @apet97/clockify115-sdk create-clockify-addon ./entry-audit --spec ./addon.spec.json
 cd entry-audit
 npm install
-npm run verify
+npm run verify:fast
 npm run studio
 ```
+
+A new project passes `npm run verify:fast`. It prints a `pending` line for each
+handler that lists operations in `uses` and is still the generated stub.
+`npm run verify` fails on those handlers until you write them.
 
 With no directory argument, `--spec` generates beside the input file. A spec
 inside the target directory must be named `addon.spec.json`. The project
@@ -124,7 +128,7 @@ files, review the files that `npm run doctor` reports as unused, run
 | `npm run doctor`      | Validates the spec and reports missing or unused handler files.                                                                          |
 | `npm run spec:check`  | Also reports missing, extra or edited generated files, verify scripts and Stop hook. Both checks are read-only.                          |
 | `npm run verify:fast` | Type-checks the project and checks generated files. The Claude Stop hook formats the project, then runs this and ESLint until they pass. |
-| `npm run verify`      | Adds ESLint, Prettier and the signed end-to-end test.                                                                                    |
+| `npm run verify`      | Adds ESLint, Prettier and the signed end-to-end test. Fails while a handler that lists `uses` is still the generated stub.               |
 | `npm run format`      | Formats every file with Prettier. Run it when `npm run verify` fails on the format check.                                                |
 | `npm run dev`         | Reruns the offline test on changes using the local Clockify emulator.                                                                    |
 | `npm run ready`       | Checks Marketplace readiness. See [Readiness](#readiness).                                                                               |

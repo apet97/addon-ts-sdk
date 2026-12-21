@@ -138,7 +138,9 @@ The full `npm run ci:verify` sequence runs in this order.
     With a sibling `../clockify-ts-sdk` checkout, the gate also packs the built `wrapper` and
     `testkit` from disposable copies. It generates and installs five spec projects covering
     Node with memory, SQLite or PostgreSQL and Workers with memory or D1. It regenerates after
-    edits, checks handlers, resolves installed exports and runs each project's `npm run verify`.
+    edits, checks handlers and resolves installed exports. Most handlers of these projects stay
+    generated stubs, so the gate requires `npm run verify` to fail on them, and then runs each
+    project's `verify:fast`, `test`, `lint` and `format:check`.
     Signed tests exercise all component types and webhook events across the projects.
     Both Worker bundles pass a Wrangler dry-run, AST inspection and a real `workerd` startup.
     PostgreSQL requires version 16 and a clean temporary schema. The gate fails without the

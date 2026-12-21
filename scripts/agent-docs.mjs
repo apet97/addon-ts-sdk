@@ -177,8 +177,9 @@ const commands = {
     "Check the format with Prettier. When it fails, run `npm run format`.",
   test: "Run the tests in `tests/`.",
   "verify:fast":
-    "Type-check and check the generated files. The Claude Stop hook runs it, then `npm run lint`.",
-  verify: "Run all checks and the signed offline test.",
+    "Type-check and check the generated files. It lists an unwritten handler as `pending`. The Claude Stop hook runs it, then `npm run lint`.",
+  verify:
+    "Run all checks and the signed offline test. It fails while a handler that lists `uses` is still the generated stub.",
 };
 
 const variables = {
@@ -755,7 +756,7 @@ For a plain-language request that a person must approve, follow \`request-workfl
 3. Generate. For a new project, run \`npx -p create-clockify-addon -p @apet97/clockify-addon-sdk -p @apet97/clockify115-sdk create-clockify-addon ./my-addon --spec ./addon.spec.json\`, then \`npm install\` in \`my-addon\`. In a project, run \`npm run regenerate\`, then \`npm run doctor\`, and \`npm install\` if \`package.json\` changed.
 4. Write each new handler file. Its stub lists how to call each operation in \`uses\` on \`ctx.clockify\`, and the helper to use instead where the SDK has one. Recipes: \`webhook-handler.md\`, \`scheduled-job.md\`, \`setting.md\`, \`link-page.md\`, \`ui-block.md\`, \`background-job.md\`. For totals by day, week or month in the user's time zone, \`local-time.md\`.
 5. Test offline: \`npm test\` runs the signed tests against the emulator in seconds. For each view and action, fill in its test in \`tests/routes.test.ts\`: seed the workspace with \`twin.user\`, call the route with a signed token with \`twin.call\`, and check the reply and the workspace, including the success path. \`npm run dev\` and \`npm run studio\` help too. Recipe: \`offline-test.md\`.
-6. Finish: run \`npm run format\`, then \`npm run verify\`. The add-on is done only when \`npm run verify\` passes. When it fails, fix the code. Do not change the generated scripts: \`npm run spec:check\` fails on a changed one.
+6. Finish: run \`npm run format\`, then \`npm run verify\`. The add-on is done only when \`npm run verify\` passes. It fails while a handler that lists operations in \`uses\` is still the generated stub. When it fails, fix the code. Do not change the generated scripts: \`npm run spec:check\` fails on a changed one.
 7. Check readiness with \`npm run ready\`. Recipe: \`readiness.md\`.
 8. Deploy to Node or Workers. Recipe: \`deploy.md\`.
 

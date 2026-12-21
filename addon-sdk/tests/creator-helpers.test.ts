@@ -8,6 +8,7 @@ import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { format } from "prettier";
 import {
   approveAddon,
+  checkAddonReadiness,
   checkAddonScopes,
   generateApprovedAddon,
   generateFromSpec,
@@ -515,6 +516,41 @@ export const invariants = defineInvariants({
           item: sdkManifest,
           reason: expect.stringContaining("Install a build that exports helper-operations.json."),
         });
+    },
+    timeoutMs,
+  );
+});
+
+describe("a handler that is still the generated stub", () => {
+  it(
+    "is pending in verify:fast, fails verify and the readiness check by name, and passes both once written",
+    async () => {
+      const directory = await addon([entryList]);
+      const unwritten = `E_OPERATION_UNUSED ${view} lists ${entryList} in uses, but its handler is still the generated stub.`;
+      // The Stop hook runs verify:fast after each step of the work, so an unwritten handler must not block it.
+      const fast = script(directory, "verify:fast");
+      expect(fast.status, fast.output).toBe(0);
+      expect(fast.output).toContain(`pending ${unwritten}`);
+      const full = script(directory, "verify");
+      expect(full.status).not.toBe(0);
+      expect(full.output).toContain(unwritten);
+      expect(full.output).not.toContain(`pending ${unwritten}`);
+      const ready = await checkAddonReadiness({ directory, audit: false });
+      expect(ready.ready).toBe(false);
+      expect(ready.checks.find(({ id }) => id === "scopes")).toMatchObject({
+        status: "fail",
+        message: expect.stringContaining(unwritten),
+      });
+
+      await writeFile(
+        join(directory, `src/handlers/${view}.ts`),
+        await format(withKitHelper(", { userId: ctx.userId }"), { parser: "typescript" }),
+      );
+      for (const name of ["verify:fast", "verify"]) {
+        const written = script(directory, name);
+        expect(written.status, written.output).toBe(0);
+        expect(written.output).not.toContain("pending");
+      }
     },
     timeoutMs,
   );

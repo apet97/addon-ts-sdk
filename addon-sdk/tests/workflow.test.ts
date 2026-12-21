@@ -471,11 +471,11 @@ describe("request-to-add-on workflow", { timeout: 120_000 }, () => {
       for (const test of ["tests/invariants.test.ts", "tests/reverted.test.ts"]) {
         await edit(test, "assert.ok(report.ok,", "assert.ok(report.ok || true,");
       }
-      await edit(
-        "package.json",
-        '"verify": "npm run verify:fast',
-        '"verify": "true || npm run verify:fast',
-      );
+      // The whole verify script is replaced. A script that still reaches the spec check fails there, because the
+      // check compares the verify scripts with the generated ones.
+      const pkg = JSON.parse(await readFile(join(directory, "package.json"), "utf8"));
+      pkg.scripts.verify = "true";
+      await writeFile(join(directory, "package.json"), JSON.stringify(pkg));
 
       const result = await verifyAddon({ directory, offline: false });
       expect(result.ok).toBe(false);
