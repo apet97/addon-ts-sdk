@@ -218,7 +218,6 @@ export interface Lab extends FeedTwin {
 /** The twin's options: cost rates on, two clients, three projects and the given entries. */
 export function twinOptions(seed: { readonly entries: readonly Entry[] }) {
   return {
-    role: "owner",
     settings: { ...emulatorSettings(), isCostRateActive: true },
     seed: {
       clients: [
@@ -338,7 +337,21 @@ export function feedTwin(
       const where = query.where ?? {};
       if (Object.values(where).some((ids) => ids?.length))
         built = built.where(where as never);
-      return (measure === "EARNED" ? built : built.amounts(measure)).summary();
+      const report = (asked: typeof measure) =>
+        (asked === "EARNED" ? built : built.amounts(asked)).summary();
+      // A plan without the measure's feature refuses the report (403). The feed must then serve the time and no
+      // money, which is what the report without amounts holds. Its billable time is no evidence either, as when
+      // the amounts are hidden from the caller.
+      return report(measure).catch(async (error: unknown) => {
+        if (
+          measure === "HIDE_AMOUNT" ||
+          (error as { statusCode?: unknown } | null)?.statusCode !== 403
+        )
+          throw error;
+        const run = await report("HIDE_AMOUNT");
+        const { billableSeconds: _hidden, ...totals } = run.totals;
+        return { ...run, totals };
+      });
     },
     rewrite(change) {
       rewriting = change;

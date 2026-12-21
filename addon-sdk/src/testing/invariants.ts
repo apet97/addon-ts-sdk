@@ -34,6 +34,14 @@ const ZONES: readonly { readonly timeZone: string; readonly changes: readonly st
   { timeZone: "Asia/Kolkata", changes: [] },
   { timeZone: "Pacific/Chatham", changes: ["2026-04-04T14:00:00Z", "2026-09-26T14:00:00Z"] },
 ];
+/** The plan tiers in rising order. A trial has the features of PRO. */
+const PLANS = ["FREE", "BASIC", "STANDARD", "PRO", "ENTERPRISE"];
+const ROLES = ["owner", "admin"] as const;
+/** The yen has no decimals. */
+const CURRENCIES = ["USD", "EUR", "JPY"];
+const WEEK_STARTS = ["MONDAY", "SUNDAY", "SATURDAY"] as const;
+/** Zones behind UTC, ahead of it with a clock change, and ahead by a part of an hour. */
+const PROCESS_ZONES = ["UTC", "America/Los_Angeles", "Europe/Belgrade", "Asia/Kolkata"];
 const TESTKIT = "@apet97/clockify115-testkit/addon";
 // The default database is Node-only. It loads through the package's own Node subpath, by name,
 // so the portable `testing` entry never reaches node:sqlite or node:fs.
@@ -61,6 +69,13 @@ export interface InvariantEmulator {
   /** The twin's authoritative records, such as `entries`, `projects` and `users`. */
   readonly state: Readonly<Record<string, unknown>>;
   readonly fetch: typeof globalThis.fetch;
+  /** What the twin holds now: the caller's role and zone, the plan and the currencies. */
+  environment(): {
+    readonly role: string;
+    readonly plan: string;
+    readonly timeZone: string | null;
+    readonly currencies: readonly { readonly code: string; readonly isDefault: boolean }[];
+  };
   /** Queue a twin fault. In checkInvariants it hits only the add-on's requests unless the fault sets `caller`. */
   inject(fault: InvariantFault): void;
   /** Drop the queued twin faults that match and return how many were dropped. */
@@ -145,10 +160,11 @@ export interface InvariantWorld {
   /** The seed of this run. Pass it as `seed` with `runs: 1` to replay the run. */
   readonly seed: number;
   /**
-   * The time zone of the user who installed the add-on, which the seed chooses. Clockify reads the `start` and `end`
-   * of a time-entry list in it, whoever the listed user is.
+   * The world of this run, as the twin and the process hold it: what the seed chose, unless the suite's `setting` or
+   * `emulator` options replaced it. Clockify reads the `start` and `end` of a time-entry list in `timeZone`, the
+   * installing user's zone, whoever the listed user is.
    */
-  readonly timeZone: string;
+  readonly setting: InvariantSetting;
   /**
    * The add-on's clock: what a handler reads from `ctx.now()` at this instant. It is the twin's clock (`clock.now()`)
    * plus the real time the run has taken, since the add-on's clock also ticks, plus each `laterMs` of a restart. A
@@ -268,31 +284,64 @@ export interface CheckInvariantsOptions {
   /** Runtime options for the add-on, such as `codec`. The harness supplies the key, fetch, database and parent origin. */
   readonly env?: Omit<RuntimeEnv, "publicKey" | "fetch" | "db" | "parentOrigin">;
   /**
-   * Options for the testkit's emulateAddon, such as `seed`, `settings` or `now`, or a function of the run's seed and
-   * of what the seed chose (`timeZone` and `now`) that returns them, for example records dated around `now`.
+   * Options for the testkit's emulateAddon, such as `seed` or `settings`, or a function of the run's seed and of the
+   * run's world (see `setting`) that returns them, for example records dated around `drawn.now`. They are given to
+   * the twin after the world, so `role`, `plan`, `currency`, `timeZone` or `now` here replaces the world's.
    * `decisions` defaults to `"model"`: a request no recording covers, such as adding a tag to an entry,
    * is answered from the behaviour model's observed outcomes instead of a local 501. Set `decisions: "recorded"` to
    * allow only recorded answers.
-   *
-   * Each run's seed also chooses `timeZone`, the installing user's time zone (UTC, America/New_York,
-   * America/Los_Angeles, Europe/Belgrade, Asia/Kolkata or Pacific/Chatham, in turn), and `now`, where the twin's
-   * clock starts: within three hours of a Monday 00:00 UTC or of a daylight-saving change of that zone. Clockify reads
-   * the `start` and `end` of a time-entry list in the installing user's zone, so a window sent as UTC instants is
-   * wrong in every zone but UTC; `timeEntriesIn` is right in all. Set `timeZone` or `now` here to pin one.
    */
   readonly emulator?:
     | Readonly<Record<string, unknown>>
     | ((seed: number, drawn: InvariantSetting) => Readonly<Record<string, unknown>>);
+  /**
+   * Hold a part of the world at one value in every run. Without it, each run's seed chooses the whole
+   * {@link InvariantSetting}, and a failure names it. Hold a value only when the add-on does not claim to support
+   * the others, or to replay one world.
+   */
+  readonly setting?: Partial<InvariantSetting>;
   /** Open a fresh, empty database for one run. The default, on Node, is SQLite in memory. */
   database?(): Promise<{ readonly db: SqlDatabase; close?(): unknown }>;
 }
 
-/** What a run's seed chooses for the Clockify twin. */
+/**
+ * The world of one run, which the run's seed chooses. Consecutive seeds take the values of each part in turn, each
+ * part in its own order, so a mistake that shows for one value only is found within as many runs as the part has
+ * values.
+ */
 export interface InvariantSetting {
-  /** The installing user's IANA time zone. */
+  /**
+   * The installing user's IANA time zone: UTC, America/New_York, America/Los_Angeles, Europe/Belgrade, Asia/Kolkata
+   * or Pacific/Chatham. Clockify reads the `start` and `end` of a time-entry list in it, so a window sent as UTC
+   * instants is wrong in every zone but UTC; `timeEntriesIn` is right in all.
+   */
   readonly timeZone: string;
-  /** Where the twin's clock starts, as an ISO instant. */
+  /**
+   * Where the twin's clock starts, as an ISO instant: within three hours of a Monday 00:00 UTC or of a
+   * daylight-saving change of `timeZone`.
+   */
   readonly now: string;
+  /** The role of the installing user, who is the workspace owner or an admin. Only they can install an add-on. */
+  readonly role: "owner" | "admin";
+  /**
+   * The workspace's plan: FREE, BASIC, STANDARD, PRO or ENTERPRISE, or TRIAL, which has the features of PRO. Only
+   * plans at or above the manifest's `minimalSubscriptionPlan` are chosen.
+   */
+  readonly plan: string;
+  /** The code of the workspace's default currency: USD, EUR or JPY, which has no decimals. */
+  readonly currency: string;
+  /**
+   * The installing user's first day of the week (`settings.weekStart` of `users.getCurrentUser`): MONDAY, SUNDAY or
+   * SATURDAY. The workspace's own `weekStart` setting stays as the twin has it.
+   */
+  readonly weekStart: "MONDAY" | "SUNDAY" | "SATURDAY";
+  /**
+   * The time zone of the process that runs the add-on (`TZ`): UTC, America/Los_Angeles, Europe/Belgrade or
+   * Asia/Kolkata. It decides what `getHours()`, `getDay()` and `toLocaleDateString()` answer. The harness sets it
+   * for the run and restores it. A worker thread cannot change its zone; there this is the zone the process has.
+   * Run one `checkInvariants` at a time in a process.
+   */
+  readonly processTimeZone: string;
 }
 
 export type InvariantPhase = "install" | "step" | "settled" | "upgrade" | "uninstall";
@@ -302,10 +351,8 @@ export interface InvariantFailure {
   readonly phase: InvariantPhase;
   /** Replay with `seed` and `runs: 1`. */
   readonly seed: number;
-  /** The installing user's time zone in the failing run. */
-  readonly timeZone: string;
-  /** Where the twin's clock started in the failing run, as an ISO instant. */
-  readonly startedAt: string;
+  /** The world of the failing run. */
+  readonly setting: InvariantSetting;
   /** The step index within the run, from 0, when a step was the last thing that happened. */
   readonly step?: number;
   readonly message: string;
@@ -366,11 +413,26 @@ export function seededRandom(seed: number): InvariantRandom {
 }
 
 /**
- * The time zone of the installing user and the start of the twin's clock that a seed chooses. Consecutive seeds take
- * the zones in turn. The clock starts near the Monday 00:00 UTC of a plain week, near a change of the zone's clocks,
- * or near the Monday 00:00 UTC that ends the week of such a change.
+ * One of `values` for a seed. Each round of `values.length` consecutive seeds takes every value once, in an order
+ * that changes from round to round and differs between the parts of the world, so the parts do not move in step.
  */
-function setting(seed: number): InvariantSetting {
+function inTurn<T>(values: readonly T[], seed: number, part: number): T {
+  const at = seed >>> 0;
+  const random = seededRandom((Math.floor(at / values.length) * 31 + part) ^ 0x776f726c);
+  const order = values.map((_, index) => index);
+  for (let last = order.length - 1; last > 0; last--) {
+    const other = random.int(last + 1);
+    [order[last], order[other]] = [order[other]!, order[last]!];
+  }
+  return values[order[at % values.length]!]!;
+}
+
+/**
+ * The world a seed chooses. Consecutive seeds take the installing user's zones in turn. The clock starts near the
+ * Monday 00:00 UTC of a plain week, near a change of the zone's clocks, or near the Monday 00:00 UTC that ends the
+ * week of such a change. The plans are those at or above `minimalPlan`.
+ */
+function setting(seed: number, minimalPlan: string): InvariantSetting {
   // Its own random source, so the steps a seed chooses do not depend on the setting.
   const random = seededRandom(seed ^ 0x7a6f6e65);
   const { timeZone, changes } = ZONES[(seed >>> 0) % ZONES.length]!;
@@ -381,7 +443,41 @@ function setting(seed: number): InvariantSetting {
     anchors.push(change, (day - ((day + 3) % 7) + 7) * DAY_MS);
   }
   const start = random.pick(anchors)! + (random.int(2 * NEAR_MINUTES) - NEAR_MINUTES) * MINUTE_MS;
-  return { timeZone, now: new Date(start).toISOString() };
+  const lowest = Math.max(0, PLANS.indexOf(minimalPlan));
+  const plans = PLANS.slice(lowest);
+  if (lowest <= PLANS.indexOf("PRO")) plans.push("TRIAL");
+  return {
+    timeZone,
+    now: new Date(start).toISOString(),
+    role: inTurn(ROLES, seed, 1),
+    plan: inTurn(plans, seed, 2),
+    currency: inTurn(CURRENCIES, seed, 3),
+    weekStart: inTurn(WEEK_STARTS, seed, 4),
+    processTimeZone: inTurn(PROCESS_ZONES, seed, 5),
+  };
+}
+
+/** The name the runtime gives a zone, or the process's own zone, so an alias compares equal. */
+const zoneName = (timeZone?: string) =>
+  new Intl.DateTimeFormat("en-GB", { timeZone }).resolvedOptions().timeZone;
+
+/**
+ * Put the process in a time zone, where the runtime lets a running process change it: Node's main thread does, a
+ * worker thread and other runtimes do not. Returns the zone the process then has and how to restore the earlier one.
+ */
+function enterZone(timeZone: string): { readonly timeZone: string; leave(): void } {
+  const env = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process
+    ?.env;
+  const earlier = env?.TZ;
+  if (env) env.TZ = timeZone;
+  return {
+    timeZone: zoneName() === zoneName(timeZone) ? timeZone : zoneName(),
+    leave() {
+      if (!env) return;
+      if (earlier === undefined) delete env.TZ;
+      else env.TZ = earlier;
+    },
+  };
 }
 
 class Violation extends Error {}
@@ -447,7 +543,8 @@ function unrecorded(clock: InvariantEmulator): string[] {
 
 /**
  * Run seeded property tests against the Clockify twin: install, random steps with injected faults, settle, remove.
- * Each run's seed also chooses the installing user's time zone and where the twin's clock starts; see `emulator`.
+ * Each run's seed also chooses the run's world: the installing user's role, time zone and week start, the plan, the
+ * currency, where the twin's clock starts and the process's time zone; see {@link InvariantSetting}.
  * Each run checks every invariant after each step once the world has settled, and the built-in removal rules at the end.
  * Settling lets virtual time pass until the twin has made every webhook redelivery it scheduled, up to its last
  * attempt, as Clockify retries a delivery the add-on answered with 429, 5xx or an error. A rule with `immediate` is also
@@ -462,6 +559,7 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
   const rate = options.faultRate ?? DEFAULT_FAULT_RATE;
   const open = options.database ?? memoryDatabase;
   const manifest = (await options.addon.compile()).manifest;
+  const minimalPlan = manifest.minimalSubscriptionPlan ?? "FREE";
   const weights = options.steps.map((step) => step.weight ?? 1);
   const totalWeight = weights.reduce((sum, weight) => sum + weight, 0);
   if (!(totalWeight > 0)) throw new TypeError("Give at least one step a positive weight.");
@@ -477,12 +575,12 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
     const storage = await open();
     let app: AddonInstance | undefined;
     const inbound = { lose: 0, repeat: 0 };
-    const drawn = setting(seed);
+    const drawn = { ...setting(seed, minimalPlan), ...options.setting };
+    const { weekStart, processTimeZone, ...twin } = drawn;
     const clock = emulate({
       manifest,
-      role: "owner",
       decisions: "model",
-      ...drawn,
+      ...twin,
       ...(typeof options.emulator === "function"
         ? options.emulator(seed, drawn)
         : options.emulator),
@@ -502,12 +600,24 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
         return app.fetchHandler(request);
       },
     });
-    // What the twin holds, which is the seed's choice unless the caller's emulator options replaced it.
-    const installer = (
-      clock.state.users as readonly { id: string; settings?: { timeZone?: string } }[] | undefined
-    )?.find((user) => user.id === clock.userId);
-    const timeZone = installer?.settings?.timeZone ?? drawn.timeZone;
-    const startedAt = new Date(clock.now()).toISOString();
+    // The twin has no option for a user's week start: the record of the installing user takes it.
+    const installer = (clock.state.users as { id: string; settings: { weekStart: string } }[]).find(
+      (user) => user.id === clock.userId,
+    )!;
+    installer.settings = { ...installer.settings, weekStart };
+    // What the twin and the process hold, which is the world above unless the caller's emulator options replaced it.
+    const environment = clock.environment();
+    const zone = enterZone(processTimeZone);
+    const held: InvariantSetting = {
+      timeZone: environment.timeZone ?? drawn.timeZone,
+      now: new Date(clock.now()).toISOString(),
+      role: environment.role as InvariantSetting["role"],
+      plan: environment.plan,
+      currency:
+        environment.currencies.find((currency) => currency.isDefault)?.code ?? drawn.currency,
+      weekStart,
+      processTimeZone: zone.timeZone,
+    };
     // A twin fault is aimed at the add-on unless it names a caller, so the steps' own requests never receive it.
     const injectAny = clock.inject.bind(clock);
     clock.inject = (fault: InvariantFault) => injectAny({ caller: "addon", ...fault });
@@ -547,7 +657,7 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
       ...identity,
       random,
       seed,
-      timeZone,
+      setting: held,
       now,
       errors,
       events,
@@ -620,8 +730,7 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
         invariant,
         phase,
         seed,
-        timeZone,
-        startedAt,
+        setting: held,
         step,
         message,
         trace: failureTrace(),
@@ -785,8 +894,7 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
           invariant: "the run completes",
           phase: step === undefined ? "install" : "step",
           seed,
-          timeZone,
-          startedAt,
+          setting: held,
           step,
           message: text(error),
           trace: failureTrace(`error: ${text(error)}`),
@@ -795,12 +903,23 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
       await app?.shutdown();
       await clock.close();
       await storage.close?.();
+      zone.leave();
     }
   }
   return { ok: !failures.length, seed: first, runs, checks, failures };
 }
 
-/** Readable text for a report: each violation, the seed that replays it and its trace. */
+/** The world of a run as a sentence. */
+function worldInWords(world: InvariantSetting): string {
+  return (
+    `In that run the installing user is ${world.role === "owner" ? "the owner" : `an ${world.role}`}, in the time zone ` +
+    `${world.timeZone}, whose week starts on ${world.weekStart}; the workspace is on the ${world.plan} plan and ` +
+    `its currency is ${world.currency}; Clockify's clock starts at ${world.now}; and the add-on's process is in ` +
+    `the time zone ${world.processTimeZone}.`
+  );
+}
+
+/** Readable text for a report: each violation, the seed that replays it with the run's world in words, and its trace. */
 export function formatInvariantReport(report: InvariantReport): string {
   if (report.ok) return `All invariants held: ${report.checks} checks in ${report.runs} runs.`;
   return report.failures
@@ -808,8 +927,7 @@ export function formatInvariantReport(report: InvariantReport): string {
       (failure) =>
         `Invariant "${failure.invariant}" failed in ${failure.phase}` +
         (failure.step === undefined ? "" : ` after step ${failure.step}`) +
-        `: ${failure.message}\nReplay with seed ${failure.seed} and runs 1: the installing user is in ` +
-        `${failure.timeZone} and Clockify's clock starts at ${failure.startedAt}.\n` +
+        `: ${failure.message}\nReplay with seed ${failure.seed} and runs 1. ${worldInWords(failure.setting)}\n` +
         `Trace:\n  ${failure.trace.join("\n  ")}`,
     )
     .join("\n\n");

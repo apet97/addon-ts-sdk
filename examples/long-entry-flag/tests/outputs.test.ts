@@ -441,7 +441,7 @@ test("a week start that is wrong only on a Sunday breaks the week invariant, at 
     assert.equal(report.ok, false);
     const [failure] = report.failures;
     assert.equal(failure?.invariant, WEEK_RULE, formatInvariantReport(report));
-    assert.equal(new Date(failure.startedAt).getUTCDay(), 0, failure.startedAt);
+    assert.equal(new Date(failure.setting.now).getUTCDay(), 0, failure.setting.now);
     // The same run on a clock held at a Wednesday passes: only the date the seed chose shows the mistake.
     const midweek = await checkInvariants({
       addon,

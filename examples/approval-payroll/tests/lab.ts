@@ -233,7 +233,6 @@ export function payrollTwin(
   weeks: readonly string[] = WEEKS,
 ) {
   return {
-    role: "owner",
     rateLimit: false,
     seed: {
       users: PEOPLE.filter((id) => id !== OWNER).map(user),
