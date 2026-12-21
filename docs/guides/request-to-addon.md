@@ -102,7 +102,8 @@ recording covers; the invariants pass because `checkInvariants` answers it from 
 (`decisions: "model"`, the default). Its first proposal's steps saved entries without a description,
 which the twin cannot answer, so the steps changed and the proposal was approved again.
 
-Until version 1.4 is on npm, work from source: `npm run local:setup` builds and links this checkout
-and a sibling `clockify-ts-sdk`, and `npm run local:new -- ../my-addon --request "..."` runs
+Until version 1.4 is on npm, work from source. Set up a checkout as the
+[README](../../README.md#build-your-first-add-on) shows: `npm run local:setup` fetches, builds and
+links the pinned `clockify-ts-sdk`. Then `npm run local:new -- ../my-addon --request "..."` runs
 `--workflow start` in a project whose `node_modules` links to the checkout, so the install step
 finds the linked SDK, client and testkit. Do not run `npm install` in that project.

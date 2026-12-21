@@ -1,3 +1,10 @@
+// This repository and the clockify-ts-sdk checkout it builds against. scripts/sdk-pin.mjs says
+// which checkout that is.
+//
+//   node scripts/pair.mjs setup    (npm run local:setup) make the SDK and testkit importable
+//   node scripts/pair.mjs linked   (npm run build) fail early when they are not
+//   node scripts/pair.mjs build    (npm run pair:build) rebuild the paired checkout and record it
+//   node scripts/pair.mjs check    (npm run pair:check) check that record without a repair
 import { execFileSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import {
@@ -5,24 +12,60 @@ import {
   existsSync,
   openSync,
   lstatSync,
+  mkdirSync,
   readFileSync,
   readdirSync,
   realpathSync,
   renameSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
-import { join, normalize, resolve } from "node:path";
+import {
+  basename,
+  dirname,
+  join,
+  normalize,
+  relative,
+  resolve,
+} from "node:path";
 import { parse } from "yaml";
-import { PIN_FILE, checkPairedPin, installMergeDriver } from "./sdk-pin.mjs";
+import {
+  PIN_FILE,
+  checkPairedPin,
+  installMergeDriver,
+  locateSdk,
+  readPin,
+} from "./sdk-pin.mjs";
+
+const root = process.cwd();
+const SDK_URL = "https://github.com/apet97/clockify-ts-sdk";
+const PACKAGES = {
+  "@apet97/clockify115-sdk": "wrapper",
+  "@apet97/clockify115-testkit": "testkit",
+};
+// A build record holds the commit and a hash of each of these folders.
+const TREES = [
+  "wrapper/src",
+  "wrapper/generated",
+  "wrapper/dist",
+  "testkit/dist",
+];
 
 const client = resolve("../clockify-ts-sdk");
 const attestation = "node_modules/.clockify-pair.json";
-const packages = { sdk: "wrapper", testkit: "testkit" };
-const run = (command, args) =>
-  execFileSync(command, args, { cwd: client, stdio: "inherit" });
-const git = (...args) =>
-  execFileSync("git", args, { cwd: client, encoding: "utf8" }).trim();
+const run = (cwd, command, ...args) => {
+  console.log(
+    `\n> (${relative(root, cwd) || "."}) ${command} ${args.join(" ")}`,
+  );
+  execFileSync(command, args, { cwd, stdio: "inherit" });
+};
+const gitIn = (cwd, ...args) =>
+  execFileSync("git", ["--no-optional-locks", ...args], {
+    cwd,
+    encoding: "utf8",
+  }).trim();
+const git = (...args) => gitIn(client, ...args);
 
 const environmentFile = /GITHUB_ENV|github\s*(?:\.\s*env\b|\[\s*'env'\s*\])/i;
 
@@ -115,8 +158,7 @@ function source() {
         `Read ${PIN_FILE} in one sdk-pin step per job and check out clockify-ts-sdk at its output in ${name}.yml. Check workflow steps and remove pin overrides.`,
       );
   }
-  for (const [pkg, dir] of Object.entries(packages)) {
-    const name = "@apet97/clockify115-" + pkg;
+  for (const [name, dir] of Object.entries(PACKAGES)) {
     const linked = join("node_modules", name);
     if (
       !existsSync(linked) ||
@@ -131,14 +173,14 @@ function source() {
   return head;
 }
 
-function digest(tree) {
-  const root = join(client, tree);
-  if (!existsSync(root) || !lstatSync(root).isDirectory())
+function digest(dir, tree) {
+  const folder = join(dir, tree);
+  if (!existsSync(folder) || !lstatSync(folder).isDirectory())
     throw new Error(`Missing tree ${tree}`);
   const hash = createHash("sha256");
   let files = 0;
-  for (const name of readdirSync(root, { recursive: true }).sort()) {
-    const file = join(root, name);
+  for (const name of readdirSync(folder, { recursive: true }).sort()) {
+    const file = join(folder, name);
     const info = lstatSync(file);
     if (info.isDirectory()) continue;
     if (!info.isFile())
@@ -150,8 +192,132 @@ function digest(tree) {
   return hash.digest("hex");
 }
 
-try {
-  const build = process.argv[2] === "build";
+/** What a build record holds: the commit, and the sources and outputs built from it. */
+const proofOf = (dir, head) =>
+  JSON.stringify({
+    head,
+    trees: Object.fromEntries(TREES.map((tree) => [tree, digest(dir, tree)])),
+  });
+
+/** Install and build both packages with the commands of the SDK repository. */
+function buildSdk(dir) {
+  if (!existsSync(join(dir, "node_modules"))) run(dir, "npm", "ci");
+  run(dir, "make", "sdk-wrapper-build");
+  run(dir, "npm", "run", "build", "-w", "@apet97/clockify115-testkit");
+}
+
+/** The HEAD of a clean checkout that has its own Git metadata. */
+function cleanHead(dir) {
+  const dirty =
+    existsSync(join(dir, ".git")) &&
+    gitIn(dir, "rev-parse", "--show-toplevel") === realpathSync(dir)
+      ? gitIn(dir, "status", "--porcelain", "--untracked-files=all")
+      : "no Git checkout";
+  if (dirty)
+    throw new Error(
+      `Use a clean clockify-ts-sdk checkout with Git metadata at ${dir} (found: ${dirty.split("\n").slice(0, 3).join("; ")}).`,
+    );
+  return gitIn(dir, "rev-parse", "HEAD");
+}
+
+/** Why the fetched SDK must be fetched and built again. Undefined when it is current. */
+function staleFetch(sdk, pin) {
+  if (!existsSync(dirname(sdk.record))) return "it is not there";
+  try {
+    if (cleanHead(sdk.dir) !== pin) return "its checkout is not at the pin";
+    if (readFileSync(sdk.record, "utf8") !== proofOf(sdk.dir, pin))
+      return "its files do not match its build record";
+  } catch (error) {
+    return error.message;
+  }
+}
+
+/**
+ * Fetch exactly the pin and build it in a temporary folder, then rename the folder. So
+ * .sdk/<pin>/ exists only with a complete build and its record, wherever a run stops.
+ */
+function fetchSdk(sdk, pin) {
+  const home = dirname(sdk.record);
+  const temporary = join(dirname(home), "tmp-" + randomUUID());
+  const checkout = join(temporary, basename(sdk.dir));
+  rmSync(home, { recursive: true, force: true });
+  mkdirSync(checkout, { recursive: true });
+  try {
+    run(checkout, "git", "init", "-q");
+    run(checkout, "git", "fetch", "-q", "--depth", "1", SDK_URL, pin);
+    run(checkout, "git", "checkout", "-q", "--detach", "FETCH_HEAD");
+    buildSdk(checkout);
+    writeFileSync(
+      join(temporary, basename(sdk.record)),
+      proofOf(checkout, cleanHead(checkout)),
+    );
+    renameSync(temporary, home);
+  } finally {
+    rmSync(temporary, { recursive: true, force: true });
+  }
+}
+
+/** Point node_modules at both packages of the checkout. A link that resolves there stays. */
+function link(sdk) {
+  for (const [name, folder] of Object.entries(PACKAGES)) {
+    const path = join(root, "node_modules", name);
+    const target = join(sdk.dir, folder);
+    if (existsSync(path) && realpathSync(path) === realpathSync(target))
+      continue;
+    rmSync(path, { recursive: true, force: true });
+    mkdirSync(dirname(path), { recursive: true });
+    symlinkSync(relative(dirname(path), target), path);
+    console.log(`Linked node_modules/${name} -> ${relative(root, target)}`);
+  }
+}
+
+function setup() {
+  if (!existsSync(join(root, "node_modules")))
+    throw new Error(
+      "Run npm ci first: local:setup links the Clockify SDK into node_modules.",
+    );
+  const sdk = locateSdk(root);
+  console.log(
+    `Clockify SDK: ${sdk.mode} mode, because ${sdk.why}. Its checkout is ${relative(root, sdk.dir)}.`,
+  );
+  if (sdk.mode === "fetched") {
+    const pin = readPin(root);
+    const store = join(root, ".sdk");
+    // Only the build of the pin belongs here. The rest is the build of an earlier pin, or a run that stopped.
+    for (const name of existsSync(store) ? readdirSync(store) : []) {
+      if (name === pin) continue;
+      rmSync(join(store, name), { recursive: true, force: true });
+      console.log(`Removed the stale .sdk/${name}`);
+    }
+    const stale = staleFetch(sdk, pin);
+    if (stale) {
+      console.log(`Fetching and building ${SDK_URL} at ${pin}: ${stale}.`);
+      fetchSdk(sdk, pin);
+    } else console.log("Its build is current.");
+  } else if (
+    Object.values(PACKAGES).some(
+      (folder) => !existsSync(join(sdk.dir, folder, "dist")),
+    )
+  )
+    buildSdk(sdk.dir);
+  link(sdk);
+  console.log(
+    'Ready. Run npm run build. Then create an add-on next to this checkout (its node_modules links to this one, so skip npm install):\n  npm run local:new -- ../my-addon --request "<what the add-on should do>"',
+  );
+}
+
+/** `npm run build` needs both packages. Say how to get them when they are missing. */
+function linked() {
+  const missing = Object.keys(PACKAGES).filter(
+    (name) => !existsSync(join(root, "node_modules", name, "package.json")),
+  );
+  if (missing.length)
+    throw new Error(
+      `Missing from node_modules: ${missing.join(", ")}. Run npm ci, then npm run local:setup: it fetches, builds and links the Clockify SDK and testkit (README, "Build your first add-on").`,
+    );
+}
+
+function attest(build) {
   const head = source();
   const versions = join(client, "wrapper/generated");
   const committed = new Set(
@@ -182,19 +348,9 @@ try {
   if (build) {
     if (existsSync(".git")) installMergeDriver(resolve("."));
     rmSync(attestation, { force: true });
-    run("make", ["sdk-wrapper-build"]);
-    run("npm", ["run", "build", "-w", "@apet97/clockify115-testkit"]);
+    buildSdk(client);
   }
-  const trees = [
-    "wrapper/src",
-    "wrapper/generated",
-    "wrapper/dist",
-    "testkit/dist",
-  ];
-  const proof = JSON.stringify({
-    head,
-    trees: Object.fromEntries(trees.map((tree) => [tree, digest(tree)])),
-  });
+  const proof = proofOf(client, head);
   if (source() !== head)
     throw new Error("Clockify source changed during verification.");
   if (build) {
@@ -217,10 +373,21 @@ try {
       "The build does not match the recorded sources and outputs.",
     );
   console.log(`Verified SDK and testkit at ${head}`);
+}
+
+const command = process.argv[2];
+const attesting = command === "build" || command === "check";
+try {
+  if (command === "setup") setup();
+  else if (command === "linked") linked();
+  else if (attesting) attest(command === "build");
+  else throw new Error("Usage: node scripts/pair.mjs setup|linked|build|check");
 } catch (error) {
   console.error(
     error.message,
-    "Correct the sources and links, then run npm run pair:build.",
+    ...(attesting
+      ? ["Correct the sources and links, then run npm run pair:build."]
+      : []),
   );
   process.exitCode = 1;
 }

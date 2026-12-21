@@ -375,6 +375,12 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 
 ### Maintainer tools
 
+- `npm run local:setup` needs no second checkout. Without `CLOCKIFY_TS_SDK_DIR` and without a
+  sibling `../clockify-ts-sdk`, it fetches exactly the commit in `.clockify-ts-sdk-ref` from GitHub
+  into `.sdk/<commit>/`, builds the SDK and testkit there and links them. A second run changes
+  nothing, a build that stopped or no longer matches its record is done again, and the build of an
+  earlier pin is removed. `local:setup` no longer runs `npm ci` or `npm run build` in this
+  repository: a fresh clone runs `npm ci`, `npm run local:setup` and `npm run build`.
 - The clockify-ts-sdk pin moved from `CLOCKIFY_TS_SDK_REF` in both workflows to one file, `.clockify-ts-sdk-ref`. `npm run pin:sdk` sets it from the clean paired checkout. Each workflow reads it in an `sdk-pin` step and checks out exactly that commit; `pair:build`, `pair:check` and `verify:quick-start` accept a pin that is the paired HEAD or one of its ancestors. A merge driver (`.gitattributes`, registered by `pin:sdk` and `pair:build`) resolves two moved pins to the newer one, or to the paired SDK HEAD when it contains both.
 - `npm run docs:agents` also writes `llms.txt`: an index of the skills, recipes, guides, SDK
   entry points and example specs, and the rules an agent must follow (AM-4 write repeats, retries,

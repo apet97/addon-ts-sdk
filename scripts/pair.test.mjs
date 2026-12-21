@@ -2,8 +2,12 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import {
+  copyFileSync,
+  existsSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
+  realpathSync,
   rmSync,
   writeFileSync,
   symlinkSync,
@@ -12,7 +16,7 @@ import {
   readlinkSync,
   renameSync,
 } from "node:fs";
-import { join, dirname } from "node:path";
+import { join, dirname, sep } from "node:path";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 
@@ -38,6 +42,8 @@ test("pair verification binds both builds to clean sources, CI and the actual pa
   );
   const deps = join(a, "node_modules/@apet97");
   mkdirSync(deps, { recursive: true });
+  // The paired checkout is installed: a build does not run npm ci in it.
+  mkdirSync(join(c, "node_modules"));
   for (const [pkg, dir] of [
     ["sdk", "wrapper"],
     ["testkit", "testkit"],
@@ -290,4 +296,211 @@ test("pair verification binds both builds to clean sources, CI and the actual pa
   rmSync(linked);
   symlinkSync(join(c, "testkit"), linked, "dir");
   run(/link/i);
+});
+
+test("local:setup fetches, builds and links the pinned SDK in a fresh clone with no sibling", (t) => {
+  const repo = fileURLToPath(new URL("..", import.meta.url));
+  const home = realpathSync(mkdtempSync(join(tmpdir(), "sdk-setup-")));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const clone = join(home, "work/addon-ts-sdk");
+  const remote = join(home, "remote");
+  const write = (name, data) => {
+    mkdirSync(dirname(name), { recursive: true });
+    writeFileSync(name, data);
+  };
+  const git = (cwd, ...args) =>
+    execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
+
+  // The clone holds what a fresh clone of this working tree holds: no node_modules, no build.
+  for (const file of git(
+    repo,
+    "ls-files",
+    "-co",
+    "--exclude-standard",
+    "-z",
+  ).split("\0")) {
+    if (!file || !existsSync(join(repo, file))) continue;
+    mkdirSync(dirname(join(clone, file)), { recursive: true });
+    copyFileSync(join(repo, file), join(clone, file));
+  }
+
+  // A stand-in for the SDK repository on GitHub: the same commands build it, in a second.
+  const makefile = (label, recipe = "") =>
+    "sdk-wrapper-build:\n\tmkdir -p wrapper/src wrapper/generated wrapper/dist/esm\n" +
+    "\techo source >wrapper/src/index.ts\n\techo version >wrapper/generated/version.ts\n" +
+    `\techo 'export const built = "${label}";' >wrapper/dist/esm/index.js\n${recipe}`;
+  write(
+    join(remote, ".gitignore"),
+    "node_modules/\ndist/\n/wrapper/src/\n/wrapper/generated/\n",
+  );
+  write(
+    join(remote, "package.json"),
+    JSON.stringify({ private: true, workspaces: ["wrapper", "testkit"] }),
+  );
+  write(
+    join(remote, "wrapper/package.json"),
+    JSON.stringify({
+      name: "@apet97/clockify115-sdk",
+      version: "1.0.0",
+      type: "module",
+      exports: "./dist/esm/index.js",
+    }),
+  );
+  write(
+    join(remote, "testkit/package.json"),
+    JSON.stringify({
+      name: "@apet97/clockify115-testkit",
+      version: "1.0.0",
+      type: "module",
+      exports: "./dist/index.mjs",
+      scripts: {
+        build:
+          "mkdir -p dist && echo 'export const built = true;' >dist/index.mjs",
+      },
+    }),
+  );
+  execFileSync(
+    "npm",
+    ["install", "--package-lock-only", "--ignore-scripts", "--offline"],
+    { cwd: remote, stdio: "ignore" },
+  );
+  git(remote, "init", "-q");
+  git(remote, "config", "uploadpack.allowReachableSHA1InWant", "true");
+  const commit = (label, recipe) => {
+    write(join(remote, "Makefile"), makefile(label, recipe));
+    git(remote, "add", "-A");
+    git(
+      remote,
+      "-c",
+      "user.name=Fixture",
+      "-c",
+      "user.email=fixture@example.com",
+      "-c",
+      "commit.gpgsign=false",
+      "commit",
+      "-qm",
+      label,
+    );
+    return git(remote, "rev-parse", "HEAD");
+  };
+  const first = commit("first");
+  const broken = commit("broken", "\tfalse\n");
+  const second = commit("second");
+
+  const env = {
+    ...process.env,
+    // Git reads the stand-in wherever a command names the SDK repository on GitHub.
+    GIT_CONFIG_COUNT: "1",
+    GIT_CONFIG_KEY_0: `url.${remote}.insteadOf`,
+    GIT_CONFIG_VALUE_0: "https://github.com/apet97/clockify-ts-sdk",
+    npm_config_prefer_offline: "true",
+    npm_config_audit: "false",
+    npm_config_fund: "false",
+  };
+  delete env.CLOCKIFY_TS_SDK_DIR;
+  const npm = (args, extra = {}) =>
+    spawnSync("npm", args, {
+      cwd: clone,
+      encoding: "utf8",
+      env: { ...env, ...extra },
+    });
+  const pin = (sha) => write(join(clone, ".clockify-ts-sdk-ref"), sha + "\n");
+  const setup = (extra) => {
+    const result = npm(["run", "local:setup"], extra);
+    assert.equal(result.status, 0, result.stdout + result.stderr);
+    return result.stdout;
+  };
+  const linked = (pkg) =>
+    realpathSync(join(clone, "node_modules/@apet97/clockify115-" + pkg));
+  const imported = () =>
+    JSON.parse(
+      execFileSync(
+        process.execPath,
+        [
+          "--input-type=module",
+          "-e",
+          'const [sdk, testkit] = await Promise.all([import("@apet97/clockify115-sdk"), import("@apet97/clockify115-testkit")]); console.log(JSON.stringify([sdk.built, testkit.built]));',
+        ],
+        { cwd: clone, encoding: "utf8" },
+      ),
+    );
+  const fetchedAt = (sha) => {
+    const store = join(clone, ".sdk", sha) + sep;
+    for (const [pkg, folder] of [
+      ["sdk", "wrapper"],
+      ["testkit", "testkit"],
+    ]) {
+      const target = linked(pkg);
+      assert.ok(target.startsWith(store), `${pkg} resolves to ${target}`);
+      assert.equal(target.split(sep).pop(), folder);
+      assert.equal(git(dirname(target), "rev-parse", "HEAD"), sha);
+    }
+    assert.deepEqual(readdirSync(join(clone, ".sdk")), [sha]);
+  };
+  const state = () =>
+    [".sdk", "node_modules/@apet97"].flatMap((base) =>
+      readdirSync(join(clone, base), { recursive: true })
+        .sort()
+        .map((name) => {
+          const info = lstatSync(join(clone, base, name));
+          return [
+            join(base, name),
+            info.ino,
+            info.mtimeMs,
+            info.size,
+            info.isSymbolicLink() ? readlinkSync(join(clone, base, name)) : "",
+          ].join(" ");
+        }),
+    );
+
+  pin(first);
+  const install = npm(["ci"]);
+  assert.equal(install.status, 0, install.stderr);
+  assert.match(setup(), /fetched mode.*no sibling checkout/s);
+  fetchedAt(first);
+  assert.deepEqual(imported(), ["first", true]);
+  // Git does not see the fetched SDK.
+  git(repo, "check-ignore", "-q", ".sdk/" + first);
+
+  const before = state();
+  assert.match(setup(), /current/);
+  assert.deepEqual(state(), before);
+
+  // A fetch or build that stopped leaves a temporary folder. A failed build leaves nothing to link.
+  write(join(clone, ".sdk/tmp-abandoned/Makefile"), "stopped");
+  pin(broken);
+  assert.equal(npm(["run", "local:setup"]).status, 1);
+  assert.deepEqual(readdirSync(join(clone, ".sdk")), []);
+
+  // The pin moved: the build of the old pin is gone and the new one is linked.
+  pin(second);
+  setup();
+  fetchedAt(second);
+  assert.deepEqual(imported(), ["second", true]);
+
+  // A build that no longer matches its record is fetched and built again.
+  const output = join(linked("sdk"), "dist/esm/index.js");
+  write(output, 'export const built = "edited";');
+  assert.match(setup(), /record/);
+  fetchedAt(second);
+  assert.deepEqual(imported(), ["second", true]);
+  rmSync(join(linked("testkit"), "dist"), { recursive: true });
+  setup();
+  assert.deepEqual(imported(), ["second", true]);
+
+  // A sibling checkout comes before the fetch, and CLOCKIFY_TS_SDK_DIR before the sibling.
+  const sibling = join(home, "work/clockify-ts-sdk");
+  const named = join(home, "named");
+  for (const checkout of [sibling, named])
+    git(home, "clone", "-q", remote, checkout);
+  assert.match(setup(), /paired mode.*sibling checkout/s);
+  assert.equal(linked("sdk"), join(sibling, "wrapper"));
+  assert.equal(linked("testkit"), join(sibling, "testkit"));
+  assert.deepEqual(imported(), ["second", true]);
+  assert.match(
+    setup({ CLOCKIFY_TS_SDK_DIR: named }),
+    /paired mode.*CLOCKIFY_TS_SDK_DIR/s,
+  );
+  assert.equal(linked("sdk"), join(named, "wrapper"));
+  assert.equal(linked("testkit"), join(named, "testkit"));
 });

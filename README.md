@@ -24,12 +24,19 @@ Version 1.4 of the creator and the Clockify packages it uses are not on npm yet 
 1.3.1), so build them from source. You need Node 24.15 or newer, Git and Make.
 
 ```sh
-git clone https://github.com/apet97/clockify-ts-sdk
 git clone https://github.com/apet97/addon-ts-sdk
 cd addon-ts-sdk
-npm run local:setup   # install, build and link both checkouts (a few minutes)
+npm ci
+npm run local:setup   # fetch, build and link the pinned Clockify SDK (a minute or more the first time)
+npm run build
 npm run local:new -- ../my-addon --request "Tag time entries that have no project"
 ```
+
+`local:setup` fetches the `clockify-ts-sdk` commit that `.clockify-ts-sdk-ref` names into `.sdk/`,
+builds its SDK and testkit there and links them into `node_modules`. A second run changes nothing.
+Run it again after each `npm ci`, because `npm ci` removes the links. To work on both repositories
+at once, clone `clockify-ts-sdk` next to this checkout, or set `CLOCKIFY_TS_SDK_DIR` to its path:
+`local:setup` then links that checkout and fetches nothing.
 
 `local:new` writes a starter spec and invariants in `../my-addon` and links its `node_modules` to
 this checkout, so never run `npm install` there. Continue with the [quick start](docs/quick-start.md):

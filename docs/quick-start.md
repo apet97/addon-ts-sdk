@@ -8,8 +8,9 @@ You need Node 24.15.0 or newer (generated projects require it), a Clockify devel
 and a public HTTPS URL (a tunnel is fine) for the last step only. Everything before it runs offline.
 
 > **From source, until version 1.4 is on npm.** The `npx -p ...` commands below fetch 1.3.1, which
-> has no `--workflow` or `--spec`. Use the [README setup](../README.md#build-your-first-add-on)
-> instead: `npm run local:setup`, then `npm run local:new -- ../my-addon --request "..."` for step 1
+> has no `--workflow` or `--spec`. Set up a source checkout as the
+> [README](../README.md#build-your-first-add-on) shows instead. Then use
+> `npm run local:new -- ../my-addon --request "..."` for step 1
 > and `npx create-clockify-addon . <options>` inside the project for every later command. Skip
 > `npm install`: the project's `node_modules` links to the checkout.
 

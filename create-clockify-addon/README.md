@@ -29,8 +29,8 @@ handler together. The compiler reads the add-on definition API from
 The original templates do not need them.
 
 Until the versions that the generator writes to `package.json` are on npm, build
-them from source with `npm run local:setup` and start a project with
-`npm run local:new` (see the [repository README](https://github.com/apet97/addon-ts-sdk#build-your-first-add-on)).
+them from source as the [repository README](https://github.com/apet97/addon-ts-sdk#build-your-first-add-on)
+shows (`npm run local:setup`, then `npm run build`) and start a project with `npm run local:new`.
 Regeneration keeps
 dependency specs that you changed. It does not add back a generated dependency
 or script that you removed. `clockifyAddon.generated` in `package.json` records
