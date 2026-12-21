@@ -141,10 +141,6 @@ Measured on developer.clockify.me unless marked. Details: [token validation](add
   2. Run `release:preflight`, then `release:verify`.
   3. Push the exact source. Wait for green CI before you publish.
   4. Record the post-registry receipt in `docs/maintainers/release-readiness.md`.
-- Before a direct `main` push:
-  1. Fetch `origin`.
-  2. Confirm that `origin/main` is an ancestor of the commit.
-  3. Push without force.
-  4. Verify that the remote and local tips match.
+- For a direct `main` push, run `scripts/ship.sh`. It fetches `origin`, refuses when `origin/main` is not an ancestor of the commit, pushes without force, confirms that the remote tip is the commit, then waits for every CI run of the commit and prints the jobs and steps that failed. Run it again on the same commit to follow a rerun.
 - Never force-push or amend a pushed commit. Never point this repository's history at a project with a similar name.
 - This is an independent, unofficial project. It is not affiliated with Clockify or CAKE.com.
