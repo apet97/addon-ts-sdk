@@ -34,7 +34,8 @@ For a plain-language request that a person must approve, follow `request-workflo
 | `npm run studio`       | Serve the add-on, its pages and the emulator at a local URL, with state, logs and checks. |
 | `npm run regenerate`   | Rebuild `src/generated/`, `manifest.json` and the skill, and add missing handler files.   |
 | `npm run lint`         | Run ESLint.                                                                               |
-| `npm run format:check` | Run Prettier in check mode.                                                               |
+| `npm run format`       | Format every file with Prettier.                                                          |
+| `npm run format:check` | Check the format with Prettier. When it fails, run `npm run format`.                      |
 | `npm run test`         | Run the tests in `tests/`.                                                                |
 | `npm run verify:fast`  | Type-check and check the generated files. The Claude Stop hook runs it.                   |
 | `npm run verify`       | Run all checks and the signed offline test.                                               |

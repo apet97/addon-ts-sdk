@@ -81,6 +81,12 @@ const addon = (uses: readonly string[], handler?: string) =>
 const verify = (directory: string) =>
   spawnSync("npm", ["run", "--silent", "verify:fast"], { cwd: directory, encoding: "utf8" });
 
+/** One of the project's npm scripts, with its output. */
+const script = (directory: string, name: string) => {
+  const result = spawnSync("npm", ["run", "--silent", name], { cwd: directory, encoding: "utf8" });
+  return { status: result.status, output: result.stdout + result.stderr };
+};
+
 const findings = async (directory: string) =>
   (await checkAddonScopes({ directory })).findings.map(({ code, item }) => [code, item]);
 
@@ -166,6 +172,30 @@ describe("operations that a kit or SDK helper calls", () => {
         ["E_OPERATION_UNUSED", view],
         ["E_SCOPE_UNUSED", "TIME_ENTRY_READ"],
       ]);
+    },
+    timeoutMs,
+  );
+});
+
+describe("the format of a generated project", () => {
+  it(
+    "fails verify on a badly formatted handler, names npm run format, and passes after it",
+    async () => {
+      // This handler is correct, but Prettier wraps its long import line.
+      const source = withKitHelper(", { userId: ctx.userId }");
+      const directory = await addon([entryList], source);
+      const failed = script(directory, "verify");
+      expect(failed.status).not.toBe(0);
+      expect(failed.output).toContain(`[warn] src/handlers/${view}.ts`);
+      expect(failed.output).toContain("npm run format");
+
+      expect(script(directory, "format")).toMatchObject({ status: 0 });
+      expect(await readFile(join(directory, `src/handlers/${view}.ts`), "utf8")).toBe(
+        await format(source, { parser: "typescript" }),
+      );
+      expect(script(directory, "format:check")).toMatchObject({ status: 0 });
+      const passed = script(directory, "verify");
+      expect(passed.status, passed.output).toBe(0);
     },
     timeoutMs,
   );

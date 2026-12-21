@@ -189,6 +189,9 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 
 ### Fixed
 
+- Spec projects have `npm run format` (`prettier --write .`). When `npm run format:check` fails, in
+  `npm run verify` too, its last line says to run it. Before, a project had only the check, and
+  code that passed its tests failed `npm run verify` on format alone.
 - `create-clockify-addon --check` reports `E_GENERATED_DRIFT` when a spec project changes a script
   that `npm run verify` or the Claude Stop hook runs, or the Stop hook in `.claude/settings.json`.
   The message names each script. `--regenerate` restores them, keeps the other scripts and

@@ -114,7 +114,10 @@ function packageJson({ name, worker, postgres, once, store }, options) {
       studio: "create-clockify-addon --studio",
       regenerate: "create-clockify-addon --regenerate",
       lint: "eslint src tests --max-warnings=0",
-      "format:check": "prettier --check .",
+      format: "prettier --write .",
+      // The hint has no quotes, so that sh and cmd.exe print the same line.
+      "format:check":
+        "prettier --check . || (echo Run npm run format to fix the formatting. >&2 && exit 1)",
       test: "node --import tsx --test tests/*.test.ts",
       "verify:fast": "npm run typecheck && npm run spec:check",
       verify:

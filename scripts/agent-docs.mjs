@@ -171,7 +171,9 @@ const commands = {
   regenerate:
     "Rebuild `src/generated/`, `manifest.json` and the skill, and add missing handler files.",
   lint: "Run ESLint.",
-  "format:check": "Run Prettier in check mode.",
+  format: "Format every file with Prettier.",
+  "format:check":
+    "Check the format with Prettier. When it fails, run `npm run format`.",
   test: "Run the tests in `tests/`.",
   "verify:fast":
     "Type-check and check the generated files. The Claude Stop hook runs it.",
