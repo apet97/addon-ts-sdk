@@ -991,10 +991,12 @@ export async function verifyAddon({ directory = ".", offline } = {}) {
       verify.code === 0
         ? [
             "npm run verify passed: types, spec, scope declarations, lint, format and the project's tests.",
-            // The spec check prints each direct time-window call that a comment accepts. A reviewer must see them.
+            // The spec check prints each direct time-window call and clock read that a comment accepts. A reviewer must see them.
             ...verify.output
               .split("\n")
-              .filter((line) => line.startsWith("accepted E_RAW_TIME_WINDOW ")),
+              .filter((line) =>
+                /^accepted E_RAW_(?:TIME_WINDOW|CLOCK) /.test(line),
+              ),
           ].join("\n")
         : `npm run verify failed:\n${tail(verify.output)}`,
   });

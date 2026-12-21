@@ -13,7 +13,7 @@ const handler: LinkHandler<"links.review"> = async (ctx) => {
   const found = await opened(ctx);
   if (!found) return gone();
   const { db, review, entries, seen } = found;
-  await view(db, ctx.workspaceId, review, seen);
+  await view(db, ctx.workspaceId, ctx.now(), review, seen);
   const day = new Intl.DateTimeFormat("en-US", {
     timeZone: review.timeZone,
     weekday: "short",

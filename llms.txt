@@ -81,6 +81,9 @@ Values come from the client's behaviour model (`@apet97/clockify115-sdk/behavior
   and `settings.weekStart`): build the period with `localPeriod` and read entries with `entriesStartingIn` from
   `@apet97/clockify115-sdk/dates` (recipe `local-time.md`). Never send a local period's own instants as list bounds:
   `npm run verify` rejects a direct `timeEntries.listForUser` call that can send `start` or `end` (`E_RAW_TIME_WINDOW`).
+- Read the time from `ctx.now()` and give it to library code as an argument. Never call `Date.now()` or `new Date()`
+  without an argument: `checkInvariants` and the local host run the add-on on Clockify's clock, at week starts and
+  daylight-saving changes, and only `ctx.now()` follows it. `npm run verify` rejects a raw clock read (`E_RAW_CLOCK`).
 - Keep every amount with its currency and never add amounts in different currencies. Units and cross-currency totals are
   unknown in the model; convert with `@apet97/clockify115-sdk/money`.
 - List in a handler's `uses` exactly the operations it calls; the manifest scopes are derived from them and `npm run ready`

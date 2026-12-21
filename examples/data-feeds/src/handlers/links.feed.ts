@@ -34,7 +34,7 @@ const handler: LinkHandler<"links.feed"> = async (ctx) => {
       403,
       "The admin who defined this feed is no longer an admin of the workspace. Ask an admin to define it again.",
     );
-  const table = await measureReport(queryOf(feed, Date.now()), (request) =>
+  const table = await measureReport(queryOf(feed, ctx.now()), (request) =>
     ctx.clockify.reports.summary(request),
   );
   const { contentType, body } = serialize(table, asked as Format, {

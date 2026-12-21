@@ -11,10 +11,8 @@ import type { Period, Transition } from "../src/lib/periods.js";
 import {
   MANAGER,
   MANAGER2,
-  NAMES,
   OUTSIDER,
   PAYROLL,
-  WEEKS,
   WORKER,
   WORKER2,
   actAs,
@@ -28,6 +26,21 @@ import {
 } from "./lab.js";
 
 const HOUR = 3_600_000;
+const DAY = 24 * HOUR;
+type Weeks = readonly [string, string];
+
+/**
+ * The two pay weeks that ended last before an instant. A person can prepare only a week that has ended, and the
+ * add-on reads Clockify's clock, which each run's seed sets, so the weeks with time follow that clock.
+ */
+function endedWeeks(now: number): Weeks {
+  const day = Math.floor(now / DAY);
+  // 1970-01-01 was a Thursday: day 0 is three days after a Monday.
+  const monday = (day - ((day + 3) % 7)) * DAY;
+  const named = (start: number) => new Date(start).toISOString().slice(0, 10);
+  return [named(monday - 14 * DAY), named(monday - 7 * DAY)];
+}
+
 /** MANAGER2 is both a manager and a payroll officer, so the rule that an approver may not confirm is tested. */
 const MANAGERS = [MANAGER, MANAGER2];
 const OFFICERS = [PAYROLL, MANAGER2];
@@ -45,6 +58,12 @@ function bench(world: InvariantWorld, sink: Sink) {
     ...timeIn(clock),
     sink,
     identity,
+    weeks: endedWeeks(world.clock.now()),
+    /** A person's name in Clockify. Clockify's own records near its clock add the owner's time to a week. */
+    nameOf: (userId: string) =>
+      (world.clock.state.users as { id: string; name: string }[]).find(
+        (user) => user.id === userId,
+      )?.name,
     act: (userId: string, path: string, body?: Record<string, unknown>) =>
       actAs(clock, userId, path, body),
     /** Run the hourly jobs an hour later than the last run, and wait for the work they start. */
@@ -70,7 +89,6 @@ function pick<T>(world: InvariantWorld, items: readonly T[]): T {
   return item;
 }
 
-const DAY = 24 * HOUR;
 /** A pay week, computed here rather than by the add-on: Monday 00:00 UTC to the next Monday, the last day Sunday. */
 function week(start: string) {
   const from = Date.parse(`${start}T00:00:00Z`);
@@ -206,8 +224,8 @@ const exportedIsWhatWasApproved: AddonInvariant = {
           if (got[field] !== line[field])
             return `${at} line ${index} has ${field} ${JSON.stringify(got[field])}, but the approved line has ${JSON.stringify(line[field])}.`;
         // The name is the person's Clockify name, not one the add-on made up.
-        if (got.name !== NAMES[line.userId])
-          return `${at} line ${index} names ${JSON.stringify(got.name)}, but Clockify calls ${line.userId} ${NAMES[line.userId]}.`;
+        if (got.name !== lab.nameOf(line.userId))
+          return `${at} line ${index} names ${JSON.stringify(got.name)}, but Clockify calls ${line.userId} ${lab.nameOf(line.userId)}.`;
       }
     }
   },
@@ -217,7 +235,7 @@ const exportedOncePerPeriod: AddonInvariant = {
   name: "an export is sent once per period",
   async check(world) {
     const lab = labOf(world);
-    for (const start of WEEKS) {
+    for (const start of lab.weeks) {
       const commits = lab.sink.commitsOf(start);
       if (commits > 1)
         return `The payroll system kept ${commits} batches for the week of ${start}.`;
@@ -342,7 +360,7 @@ async function changeEntry(world: InvariantWorld, { deliver = true } = {}) {
     .entries()
     .filter(
       (entry) =>
-        WEEKS.some((week) => entry.timeInterval.start.startsWith(week)) &&
+        lab.weeks.some((week) => entry.timeInterval.start.startsWith(week)) &&
         entry.timeInterval.end,
     );
   const target = pick(world, candidates);
@@ -356,7 +374,7 @@ async function changeEntry(world: InvariantWorld, { deliver = true } = {}) {
     `  ${moved ? "move" : "change"} ${target.id} by ${hours} h, billable=${billable}`,
   );
   const shift = moved
-    ? 7 * 24 * HOUR * (target.timeInterval.start.startsWith(WEEKS[0]) ? 1 : -1)
+    ? 7 * DAY * (target.timeInterval.start.startsWith(lab.weeks[0]) ? 1 : -1)
     : 0;
   const status = await lab.edit(
     target.id,
@@ -384,7 +402,7 @@ const steps: InvariantStep[] = [
     weight: 3,
     async run(world) {
       const who = someone(world, MANAGERS);
-      const week = pick(world, WEEKS);
+      const week = pick(world, labOf(world).weeks);
       const answer = await labOf(world).act(who, "/actions/prepare", {
         period: week,
       });
@@ -396,7 +414,7 @@ const steps: InvariantStep[] = [
     weight: 4,
     async run(world) {
       const who = someone(world, MANAGERS);
-      const week = pick(world, WEEKS);
+      const week = pick(world, labOf(world).weeks);
       const digest = world.random.chance(0.9)
         ? await current(world, week)
         : STALE;
@@ -411,7 +429,7 @@ const steps: InvariantStep[] = [
     name: "a person confirms a week",
     weight: 4,
     async run(world) {
-      const week = pick(world, WEEKS);
+      const week = pick(world, labOf(world).weeks);
       const period = await labOf(world).period(week);
       // Often the approver tries to confirm their own approval.
       const who =
@@ -431,7 +449,7 @@ const steps: InvariantStep[] = [
     weight: 1,
     async run(world) {
       const lab = labOf(world);
-      const week = pick(world, WEEKS);
+      const week = pick(world, labOf(world).weeks);
       const [first, second] = world.random.chance(0.5)
         ? [MANAGER, MANAGER2]
         : [MANAGER2, MANAGER];
@@ -474,7 +492,7 @@ const steps: InvariantStep[] = [
     weight: 1,
     async run(world) {
       const who = someone(world, OFFICERS);
-      const week = pick(world, WEEKS);
+      const week = pick(world, labOf(world).weeks);
       const answer = await labOf(world).act(who, "/actions/retry", {
         period: week,
       });
@@ -529,8 +547,8 @@ const steps: InvariantStep[] = [
 ];
 
 /** A timer still running from a day of the second week: it counts 0 seconds until it stops. */
-function runningEntry() {
-  const made = entry(WORKER, WEEKS[1], 4, 1);
+function runningEntry(weeks: Weeks) {
+  const made = entry(WORKER, weeks[1], 4, 1);
   return {
     ...made,
     timeInterval: { start: made.timeInterval.start, end: null, duration: null },
@@ -542,8 +560,8 @@ function runningEntry() {
  * of an entry list in the installing user's time zone, so a week sent as two UTC instants loses the Monday entry west
  * of UTC and the Sunday entry east of it.
  */
-function edgeEntries() {
-  return WEEKS.flatMap((week) => [
+function edgeEntries(weeks: Weeks) {
+  return weeks.flatMap((week) => [
     entry(WORKER, week, 0, 6, true, 0.5),
     entry(WORKER2, week, 6, 0.5, true, 23.5),
   ]);
@@ -553,7 +571,10 @@ function edgeEntries() {
 export function payrollInvariants(sink: Sink) {
   process.env[LOCAL_ORIGIN_VARIABLE] = sink.origin;
   return defineInvariants({
-    emulator: () => payrollTwin([runningEntry(), ...edgeEntries()]),
+    emulator: (_seed, drawn) => {
+      const weeks = endedWeeks(Date.parse(drawn.now));
+      return payrollTwin([runningEntry(weeks), ...edgeEntries(weeks)], weeks);
+    },
     env: {
       codec: tokenCodec(
         Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString(

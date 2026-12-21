@@ -112,7 +112,10 @@ export async function openHostSession({
           ? claim(request)
           : app.fetchHandler(request),
     });
+    // The add-on reads the twin's clock, as under checkInvariants. It also ticks, so a wait on it ends.
+    const began = Date.now();
     app = await addon.instantiate({
+      now: () => emulator.now() + (Date.now() - began),
       parentOrigin: origin,
       developer: true,
       localEmulatorOrigin: origin,

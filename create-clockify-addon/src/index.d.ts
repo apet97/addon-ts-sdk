@@ -351,6 +351,7 @@ export interface ScopeFinding {
     | "E_OPERATION_UNUSED"
     | "E_CALL_DYNAMIC"
     | "E_RAW_TIME_WINDOW"
+    | "E_RAW_CLOCK"
     | "E_SCOPE_MISSING"
     | "E_SCOPE_UNUSED";
   /** The handler slot, or the scope for a scope finding. */
@@ -383,10 +384,15 @@ export interface ScopeReport {
     >
   >;
   readonly findings: readonly ScopeFinding[];
-  /** Each direct time-window call that a `// raw-time-window: <reason>` comment above it accepts. */
+  /**
+   * Each direct time-window call that a `// raw-time-window: <reason>` comment above it accepts, and each read of the
+   * process's clock that a `// raw-clock: <reason>` comment accepts.
+   */
   readonly escapes: readonly {
+    readonly code: "E_RAW_TIME_WINDOW" | "E_RAW_CLOCK";
     readonly item: string;
-    readonly operation: string;
+    /** The operation of a time-window call. */
+    readonly operation?: string;
     readonly at: string;
     readonly reason: string;
     readonly message: string;
@@ -397,7 +403,9 @@ export interface ScopeReport {
  * Compare the Clockify calls that the code in src reaches from each handler, through helpers, aliases and casts,
  * with the operations its spec declares, and the scopes those calls need with the manifest scopes. An operation
  * that a called kit or SDK helper uses counts, as that package's helper-operations.json lists it. A direct call
- * of an operation whose time window Clockify reads on the caller's clock is the finding E_RAW_TIME_WINDOW.
+ * of an operation whose time window Clockify reads on the caller's clock is the finding E_RAW_TIME_WINDOW. A read of
+ * the process's own clock (`Date.now()`, `new Date()` without an argument, `performance.timeOrigin`) in that code is
+ * the finding E_RAW_CLOCK: a handler reads the time from `ctx.now()`.
  */
 export function checkAddonScopes(
   options: ScopeCheckOptions & { readonly optional: true },
@@ -574,6 +582,10 @@ export interface LocalHost {
     readonly addonId: string;
     readonly authToken: string;
     readonly requests: readonly object[];
+    /** The twin's virtual time in epoch milliseconds, which a handler reads from `ctx.now()`. */
+    now(): number;
+    /** Let virtual time pass: the twin's clock, and with it the add-on's, moves forward. */
+    advance(ms: number): Promise<void>;
   };
   install(): Promise<{ readonly status: number }>;
   setStatus(

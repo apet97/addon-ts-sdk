@@ -450,8 +450,8 @@ try {
     const failed = findings.filter((finding) => !pending.includes(finding));
     for (const { code, message } of pending)
       console.log(`pending ${code} ${message}`);
-    for (const { message } of scopes ? scopes.escapes : [])
-      console.log(`accepted E_RAW_TIME_WINDOW ${message}`);
+    for (const { code, message } of scopes ? scopes.escapes : [])
+      console.log(`accepted ${code} ${message}`);
     if (failed.length) {
       for (const { code, message } of failed)
         console.error(`${code} ${message}`);

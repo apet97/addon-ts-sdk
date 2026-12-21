@@ -359,6 +359,26 @@ describe("local Clockify host", { timeout: 60_000 }, () => {
     expect(report.ok).toBe(true);
   });
 
+  it("gives the add-on's handlers the twin's clock, which moves when the twin's time passes", async () => {
+    const timed = defineAddon({
+      key: "host-clock",
+      name: "Host clock",
+      store: "sqlite",
+      actions: { now: action({ handler: (ctx) => ({ now: ctx.now() }) }) },
+    });
+    const host = await started({ addon: timed });
+    await host.install();
+    /** How far a handler's clock is ahead of the twin's. It ticks while the host runs. */
+    const ahead = async () =>
+      ((await host.call("/actions/now")).body as { now: number }).now - host.emulator.now();
+    expect(await ahead()).toBeGreaterThanOrEqual(0);
+    expect(await ahead()).toBeLessThan(60_000);
+    // A day passes for the twin only if the handlers read its clock: the real clock cannot follow.
+    await host.emulator.advance(86_400_000);
+    expect(await ahead()).toBeGreaterThanOrEqual(0);
+    expect(await ahead()).toBeLessThan(60_000);
+  });
+
   it("runs the twin with the invariants' model decisions unless told otherwise", async () => {
     const seen: unknown[] = [];
     const open = (decisions?: string) =>

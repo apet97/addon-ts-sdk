@@ -12,7 +12,7 @@ import { DIAGNOSES } from "../lib/store.js";
 const READ_ONLY = readOnlyProof(operations["actions.diagnose"]);
 
 const handler: ActionHandler<"actions.diagnose"> = async (ctx) => {
-  const question = parseQuestion(ctx.body, Date.now());
+  const question = parseQuestion(ctx.body, ctx.now());
   let snapshot;
   try {
     snapshot = await readSnapshot(ctx.clockify, ctx.userId, question);

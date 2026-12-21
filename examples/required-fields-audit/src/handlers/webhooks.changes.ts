@@ -3,7 +3,7 @@ import type { WebhookHandler } from "../generated/handlers.js";
 import { database, pruneReports, recordEntry } from "../lib/entries.js";
 
 const handler: WebhookHandler<"webhooks.changes"> = async (ctx) => {
-  const now = Date.now();
+  const now = ctx.now();
   const deleted = ctx.event === "TIME_ENTRY_DELETED";
   const required = deleted
     ? []

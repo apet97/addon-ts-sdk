@@ -12,7 +12,7 @@ const handler: ComponentHandler<"components.retainers"> = async (ctx) => {
     database(ctx.db),
     ctx.workspaceId,
     calendar,
-    Date.now(),
+    ctx.now(),
   );
   return defineComponent({
     ...page("components.retainers"),

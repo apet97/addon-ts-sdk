@@ -53,7 +53,7 @@ async function observe(ctx: Context): Promise<Observed | undefined> {
 const handler: WebhookHandler<"webhooks.entries"> = async (ctx) => {
   const { workspaceId } = ctx;
   const db = database(ctx.db);
-  const now = Date.now();
+  const now = ctx.now();
   const entry = await observe(ctx);
   if (!entry) return;
   const before = (

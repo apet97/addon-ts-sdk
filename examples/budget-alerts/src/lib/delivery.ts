@@ -56,6 +56,7 @@ export async function send(
     crossing: alert.crossing,
     raisedAt: new Date(alert.raisedAt).toISOString(),
   });
+  // raw-clock: the receiver compares the signature's time with the real clock
   const timestamp = Math.floor(Date.now() / 1000);
   const mac = hmac(
     sha256,

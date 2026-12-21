@@ -212,7 +212,7 @@ async function reconcile(
 
 const handler: JobHandler<"jobs.reconcile"> = async (ctx) => {
   const db = database(ctx.db);
-  const now = Date.now();
+  const now = ctx.now();
   const { clockify, workspaceId } = ctx;
   const calendar = calendarOf(
     (await clockify.workspaces.get()).workspaceSettings,

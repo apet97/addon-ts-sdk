@@ -227,14 +227,18 @@ async function open(
 }
 
 /** The twin's options: the people, two weeks of each worker's time and any extra entries, without rate limits. */
-export function payrollTwin(extra: readonly ReturnType<typeof entry>[] = []) {
+export function payrollTwin(
+  extra: readonly ReturnType<typeof entry>[] = [],
+  /** The weeks that hold the time. They must have ended on Clockify's clock, or nobody can prepare them. */
+  weeks: readonly string[] = WEEKS,
+) {
   return {
     role: "owner",
     rateLimit: false,
     seed: {
       users: PEOPLE.filter((id) => id !== OWNER).map(user),
       entries: [
-        ...WEEKS.flatMap((week) => [
+        ...weeks.flatMap((week) => [
           ...WORKERS.flatMap((id) => [
             entry(id, week, 0, 8),
             // Non-billable time is paid too, so a line that counts only billable time shows.

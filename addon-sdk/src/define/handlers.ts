@@ -40,6 +40,12 @@ export interface HandlerContext<U extends Uses = never, S = Values> {
   readonly db: SqlDatabase | undefined;
   /** JSON storage confined to this installation. Uninstall deletes it. */
   readonly storage: WorkspaceData;
+  /**
+   * The time in milliseconds since the epoch, on the add-on's clock (the `now` given to `instantiate`): the real time
+   * in production, Clockify's time under `checkInvariants` and the local host. Read the time here, not from
+   * `Date.now()` or `new Date()`, so that tests run the handler at the dates they choose.
+   */
+  now(): number;
 }
 
 export type ComponentContext<U extends Uses = never, S = Values, Body = unknown> = HandlerContext<

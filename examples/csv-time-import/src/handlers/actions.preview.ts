@@ -76,7 +76,7 @@ const handler: ActionHandler<"actions.preview"> = async (ctx) => {
   await db.atomic(
     storePreview(
       { workspaceId: ctx.workspaceId, addonId: ctx.addonId, importId },
-      Date.now(),
+      ctx.now(),
       rows,
     ),
   );

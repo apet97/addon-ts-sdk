@@ -420,7 +420,13 @@ describe("a direct call of an operation whose time window Clockify reads on the 
       const report = await checkAddonScopes({ directory });
       expect(report.findings).toEqual([]);
       expect(report.escapes).toEqual([
-        expect.objectContaining({ item: view, operation: entryList, at: place(source), reason }),
+        expect.objectContaining({
+          code: "E_RAW_TIME_WINDOW",
+          item: view,
+          operation: entryList,
+          at: place(source),
+          reason,
+        }),
       ]);
       const result = verify(directory);
       expect(result.status, result.stdout + result.stderr).toBe(0);
@@ -564,6 +570,109 @@ describe("a handler that is still the generated stub", () => {
         expect(written.status, written.output).toBe(0);
         expect(written.output).not.toContain("pending");
       }
+    },
+    timeoutMs,
+  );
+});
+
+describe("a read of the process's own clock in the code a handler reaches", () => {
+  /** A view that answers `at`, which `body` declares. */
+  const clocked = (
+    body: string,
+    imports = "",
+  ) => `import { json } from "@apet97/clockify-addon-sdk/define";
+${imports}import type { ViewHandler } from "../generated/handlers.js";
+
+const handler: ViewHandler<"${view}"> = async (ctx) => {
+${body}
+  return json({ at });
+};
+export default handler;
+`;
+  const lineOf = (source: string, text: string) =>
+    source.split("\n").findIndex((line) => line.includes(text)) + 1;
+  const at = (source: string, text: string) => `src/handlers/${view}.ts:${lineOf(source, text)}`;
+
+  it(
+    "rejects Date.now(), new Date() without an argument and performance.timeOrigin, in a handler and in its library code",
+    async () => {
+      const source = clocked(
+        `  const started = Date.now();
+  const today = new Date().toISOString().slice(0, 10);
+  const wall = performance.timeOrigin + performance.now();
+  const at = [started, today, wall, stamp()];`,
+        'import { stamp } from "../lib/stamp.js";\n',
+      );
+      const directory = await addon([], source);
+      await mkdir(join(directory, "src/lib"), { recursive: true });
+      await writeFile(
+        join(directory, "src/lib/stamp.ts"),
+        "const read = Date.now;\nexport const stamp = () => read();\n",
+      );
+      const report = await checkAddonScopes({ directory });
+      expect(report.ok).toBe(false);
+      expect(report.findings.map(({ code, item, at }) => [code, item, at])).toEqual([
+        ["E_RAW_CLOCK", view, at(source, "Date.now()")],
+        ["E_RAW_CLOCK", view, at(source, "new Date()")],
+        ["E_RAW_CLOCK", view, at(source, "performance.timeOrigin")],
+        ["E_RAW_CLOCK", view, "src/lib/stamp.ts:1"],
+      ]);
+      const { message } = report.findings[0]!;
+      expect(message).toContain("Date.now()");
+      expect(message).toContain(at(source, "Date.now()"));
+      expect(message).toContain("ctx.now()");
+      const result = verify(directory);
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain(`E_RAW_CLOCK ${message}`);
+    },
+    timeoutMs,
+  );
+
+  it(
+    "accepts the handler's clock, a date made from a given time and a duration from performance.now()",
+    async () => {
+      const directory = await addon(
+        [],
+        clocked(`  const began = performance.now();
+  const today = new Date(ctx.now()).toISOString().slice(0, 10);
+  const at = [ctx.now(), today, Date.parse("2026-03-08T07:00:00Z"), performance.now() - began];`),
+      );
+      const result = verify(directory);
+      expect(result.status, result.stdout + result.stderr).toBe(0);
+      expect(await findings(directory)).toEqual([]);
+    },
+    timeoutMs,
+  );
+
+  it(
+    "accepts a read under a raw-clock comment that gives a reason, lists it, and rejects a comment without one",
+    async () => {
+      const reason = "the request timeout runs on the real clock";
+      const source = clocked(`  // raw-clock: ${reason}
+  const at = Date.now();`);
+      const directory = await addon([], source);
+      const report = await checkAddonScopes({ directory });
+      expect(report.findings).toEqual([]);
+      expect(report.escapes).toEqual([
+        expect.objectContaining({
+          code: "E_RAW_CLOCK",
+          item: view,
+          at: at(source, "Date.now()"),
+          reason,
+        }),
+      ]);
+      const result = verify(directory);
+      expect(result.status, result.stdout + result.stderr).toBe(0);
+      expect(result.stdout).toContain(
+        `accepted E_RAW_CLOCK ${view} reads the process's clock with Date.now() at ${at(source, "Date.now()")}. Reason given: ${reason}`,
+      );
+
+      const empty = await checkAddonScopes({
+        directory: await addon([], clocked("  // raw-clock:\n  const at = Date.now();")),
+      });
+      expect(empty.findings.map(({ code }) => code)).toEqual(["E_RAW_CLOCK"]);
+      expect(empty.findings[0]?.message).toContain("gives no reason");
+      expect(empty.escapes).toEqual([]);
     },
     timeoutMs,
   );

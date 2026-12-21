@@ -1,12 +1,12 @@
 {
   "approvedBy": "owner standing approval 2026-12-19, recorded by agent",
-  "approvedAt": "2026-12-20T23:55:39.670Z",
+  "approvedAt": "2026-12-21T20:50:13.407Z",
   "mode": "unattended",
-  "digest": "287547b44d35f334af327e56071cc4ed6b871224fefa84416de4e77b7273f4fe",
+  "digest": "712e9fcd16a7f4f325f51b6a4112edcbe8f5752a78b0b6c99551ca98386d820a",
   "files": {
     "workflow/request.md": "8400a77843e3a3ba3e30896651eba4d14ca052a9bf3af93e6dd561055ab81455",
     "addon.spec.json": "4d5ba94a0c103420e491af298caa1962a6db28a0e40556e7aa2ef96e1bdca565",
-    "workflow/invariants.ts": "47d576569da5aec77c17d8d2c1d41061ee22bcf1e09f69b7447e736305f897d7",
-    "workflow/PROPOSAL.md": "09af36f0fe88ee289bd500f4756986dbcd91e6e778c9ac6057ec76efc3819bac"
+    "workflow/invariants.ts": "c4b01ebf89d46cf5fad97fbad9285a07c8c081cdd2edf5cd12beb5cafa5b50ae",
+    "workflow/PROPOSAL.md": "76c6130032086dfcab4dfe5f4b2cef3435649a0dcdcb7e9c951fdd5fe87ad06e"
   }
 }

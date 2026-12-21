@@ -74,6 +74,17 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   object literal without `start` and `end` passes, directly or through `listAll` or an SDK pager; a
   spread counts with the keys of its type. A call under a
   `// raw-time-window: <reason>` comment passes too, and the check prints it with the reason.
+- Every handler, job and link context has `now()`, the add-on's clock: the `now` given to
+  `instantiate`, by default the real time. `checkInvariants` and the local host now give the add-on
+  the Clockify twin's clock, where before the add-on read the real time while the twin's clock stood
+  at the date the seed chose. `InvariantWorld.runSchedules` lets an hour pass for the twin too, and
+  `restart({ laterMs })` moves only the add-on's clock. `create-clockify-addon --check` reports
+  `E_RAW_CLOCK` for `Date.now()`, `new Date()` without an argument and `performance.timeOrigin` in
+  the code a handler reaches. Migration: read the time from `ctx.now()` and give it to library code
+  as an argument; a test that seeds records around a date takes the date from `world.now()`,
+  or from the second argument of an `emulator` function, `(seed, drawn) => options`, whose
+  `drawn.now` is where the twin's clock starts. A read under a `// raw-clock: <reason>` comment passes, and the check prints
+  it with the reason. `ScopeReport.escapes` entries gain `code`, and `operation` is now optional.
 
 ### Changed
 

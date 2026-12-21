@@ -211,6 +211,7 @@ derive the exact sorted set from all handlers. If supplied, it must match.
 | `E_AUDIT_BRIDGE`, `E_HANDLER_DELETE_CLOCKIFY`      | Audit operations and Clockify calls from `lifecycle.deleted` are unavailable even with opt-in.                                        |
 | `E_SCOPE_MISSING`, `E_SCOPE_UNUSED`                | Add the scope required by the named operation or remove the unused scope.                                                             |
 | `E_RAW_TIME_WINDOW`                                | Read time entries with the helper the message names. Clockify reads a direct call's `start` and `end` on the caller's clock.          |
+| `E_RAW_CLOCK`                                      | Read the time from `ctx.now()` and pass it to library code. The tests run the add-on on Clockify's clock, not the process's.          |
 | `E_MISSING_HANDLER`                                | Run `npm run regenerate` to create the handler files.                                                                                 |
 | `E_UNUSED_HANDLER`                                 | No slot uses the file. Move shared code to `src/lib/` or delete the file. Regeneration keeps it.                                      |
 | `E_GENERATED_DRIFT`                                | Run `npm run regenerate` to restore the generated files, the verify scripts and the Stop hook.                                        |
@@ -251,8 +252,11 @@ that a tool can read. The checks are:
   operations that the package's `helper-operations.json` lists for the helper.
   A direct `timeEntries.listForUser` call that can send `start` or `end` fails
   with `E_RAW_TIME_WINDOW`, unless a `// raw-time-window: <reason>` comment
-  above it accepts it; the check prints each accepted call. It fails when it
-  cannot run.
+  above it accepts it; the check prints each accepted call. A read of the
+  process's own clock in the code a handler reaches (`Date.now()`, `new Date()`
+  without an argument, `performance.timeOrigin`) fails with `E_RAW_CLOCK`,
+  unless a `// raw-clock: <reason>` comment above it accepts it: a handler
+  reads the time from `ctx.now()`. It fails when it cannot run.
 - `key`: the manifest key is not the placeholder `replace-with-your-unique-addon-key`.
 - `listing`: the manifest has a description and an icon.
 - Runtime checks: the add-on runs in the local emulator. It must serve its

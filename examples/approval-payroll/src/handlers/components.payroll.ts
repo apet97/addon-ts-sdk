@@ -119,7 +119,7 @@ const handler: ComponentHandler<"components.payroll"> = async (ctx) => {
     config.managers.includes(ctx.userId) && "manager",
     config.payroll.includes(ctx.userId) && "payroll officer",
   ].filter(Boolean);
-  const lastWeek = periodOf(Date.now() - PERIOD_MS);
+  const lastWeek = periodOf(ctx.now() - PERIOD_MS);
   return defineComponent({
     ...page("components.payroll"),
     body: [

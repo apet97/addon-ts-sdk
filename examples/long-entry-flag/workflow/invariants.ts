@@ -5,6 +5,7 @@ import {
 import { sql } from "@apet97/clockify-addon-sdk/stores/sql";
 
 const HOUR = 3_600_000;
+const DAY = 24 * HOUR;
 const TAG = "long-entry";
 const DEFAULT_THRESHOLD = 10;
 
@@ -28,20 +29,36 @@ interface Saved {
   readonly end: string;
 }
 
-/** What the steps did in one run: the threshold the admin set and what users last saved. */
+/** What the steps did in one run: the threshold the admin set, what users last saved and the day the run began. */
 const runs = new WeakMap<
   object,
-  { threshold: number; saved: Map<string, Saved>; slots: number }
+  { threshold: number; saved: Map<string, Saved>; slots: number; day: number }
 >();
 function run(world: InvariantWorld) {
   let state = runs.get(world.clock);
   if (!state)
     runs.set(
       world.clock,
-      (state = { threshold: DEFAULT_THRESHOLD, saved: new Map(), slots: 0 }),
+      (state = {
+        threshold: DEFAULT_THRESHOLD,
+        saved: new Map(),
+        slots: 0,
+        day: Math.floor(world.now() / DAY) * DAY,
+      }),
     );
   return state;
 }
+
+/** Monday 00:00 UTC of the week that holds an instant, computed here rather than by the add-on. */
+function weekOf(instant: number) {
+  const day = Math.floor(instant / DAY);
+  // 1970-01-01 was a Thursday: day 0 is three days after a Monday.
+  return (day - ((day + 3) % 7)) * DAY;
+}
+
+/** An instant as the page shows it: the UTC date and minute. */
+const minute = (instant: string) =>
+  new Date(Date.parse(instant)).toISOString().slice(0, 16).replace("T", " ");
 
 const secondsOf = ({ timeInterval: { start, end } }: TwinEntry) =>
   Math.round((Date.parse(end!) - Date.parse(start)) / 1000);
@@ -218,6 +235,43 @@ export const invariants = defineInvariants({
         }
       },
     },
+    {
+      name: "the admin page shows the flagged entries of the current week",
+      description:
+        "The page names the week (Monday to Sunday, UTC) that holds the current time, and lists exactly the flagged entries that start in that week.",
+      async check(world) {
+        const week = weekOf(world.now());
+        const response = await world.clock.sendComponent("/components/flagged");
+        // The week changed while the page was made: the next check compares it.
+        if (weekOf(world.now()) !== week) return;
+        if (!response.ok) return `The page answered ${response.status}.`;
+        const text = (await response.text())
+          .replace(/<[^>]+>/g, " ")
+          .replace(/\s+/g, " ");
+        const monday = new Date(week).toISOString().slice(0, 10);
+        const named = /start in the week of (\S+) \(UTC\)/.exec(text)?.[1];
+        if (named !== monday)
+          return `The page names the week of ${named}, but the current time is in the week of ${monday}.`;
+        const shown = [
+          ...text.matchAll(/(\S+) · (\d{4}-\d\d-\d\d \d\d:\d\d) UTC · /g),
+        ]
+          .map(([, userId, start]) => `${userId} at ${start}`)
+          .sort();
+        const expected = [...twinEntries(world).values()]
+          .filter((entry) => {
+            const start = Date.parse(entry.timeInterval.start);
+            return (
+              flagged(world, entry) && start >= week && start < week + 7 * DAY
+            );
+          })
+          .map(
+            (entry) => `${entry.userId} at ${minute(entry.timeInterval.start)}`,
+          )
+          .sort();
+        if (shown.join("; ") !== expected.join("; "))
+          return `The page of the week of ${monday} shows [${shown.join("; ")}], but the flagged entries that start in it are [${expected.join("; ")}].`;
+      },
+    },
   ],
   steps: [
     {
@@ -227,10 +281,12 @@ export const invariants = defineInvariants({
         const userId = world.random.pick(
           (world.clock.state.users as { id: string }[]).map(({ id }) => id),
         )!;
-        // Each new entry gets its own two-day slot, so no two entries overlap, whatever their lengths.
+        // Each new entry gets its own two-day slot, so no two entries overlap, whatever their lengths. The slots
+        // lie around the day the run began (0, -2, +2, -4, +4 days and so on), so some entries start in the
+        // current week and some in the weeks beside it.
         const slot = run(world).slots++;
-        const start =
-          Date.UTC(2026, 0, 1) + slot * 48 * HOUR + world.random.int(12) * HOUR;
+        const days = (slot % 2 ? -1 : 1) * Math.ceil(slot / 2) * 2;
+        const start = run(world).day + days * DAY + world.random.int(12) * HOUR;
         const length = hours(world);
         // The twin answers a create only with a description, as its recordings have one.
         const description = world.random.pick([

@@ -22,7 +22,7 @@ const complete: IterOptions = {
 };
 
 const handler: JobHandler<"jobs.backfill"> = async (ctx) => {
-  const startedAt = Date.now();
+  const startedAt = ctx.now();
   const db = database(ctx.db);
   const { clockify } = ctx;
   const { workspaceSettings } = await clockify.workspaces.get();

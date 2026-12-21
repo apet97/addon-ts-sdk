@@ -213,6 +213,102 @@ const schedules = defineInvariants({
   length: 4,
 });
 
+describe("checkInvariants and the add-on's clock", { timeout: 60_000 }, () => {
+  const MINUTE = 60_000;
+  /** The add-on's clock also ticks while a run executes, so it is at most this far ahead of Clockify's. */
+  const SLACK = MINUTE;
+  const timed = defineAddon({
+    ...busy,
+    store: "sqlite",
+    actions: (action) => ({
+      now: action({ handler: (ctx) => json({ now: ctx.now() }) }),
+    }),
+    jobs: {
+      stamp: job({
+        every: "hour",
+        concurrency: "one-per-job",
+        async run(ctx) {
+          await ctx.storage.put("clock", "job", { now: ctx.now() });
+          return "stamped";
+        },
+      }),
+    },
+  });
+
+  it("gives every handler Clockify's clock: the seed's start, the hour a scheduled run takes and the time that passes", async () => {
+    const report = await checkInvariants({
+      addon: timed,
+      invariants: [],
+      steps: [
+        {
+          name: "a page reads the clock, the hourly job runs, time passes and the process restarts later",
+          async run(world) {
+            /** How far a handler's clock is ahead of Clockify's. */
+            const ahead = async () => {
+              const response = await world.action("/actions/now");
+              return ((await response.json()) as { now: number }).now - world.clock.now();
+            };
+            expect(await ahead()).toBeGreaterThanOrEqual(0);
+            expect(await ahead()).toBeLessThan(SLACK);
+            // A rule reads the same clock from the world.
+            const read = world.now();
+            const response = await world.action("/actions/now");
+            const handled = ((await response.json()) as { now: number }).now;
+            expect(handled).toBeGreaterThanOrEqual(read);
+            expect(handled).toBeLessThanOrEqual(world.now());
+
+            // A scheduled run is an hour later for Clockify and for the job alike.
+            const before = world.clock.now();
+            expect(await world.runSchedules()).toEqual([{ job: "stamp", status: "succeeded" }]);
+            expect(world.clock.now() - before).toBe(60 * MINUTE);
+            const [row] = await world.db.run(
+              sql(
+                "SELECT value_json FROM clockify_addon_data WHERE workspace_id = ? AND collection = 'clock'",
+                [world.workspaceId],
+              ),
+            );
+            const stamped = (JSON.parse(String(row!.value_json)) as { now: number }).now;
+            expect(stamped - world.clock.now()).toBeGreaterThanOrEqual(0);
+            expect(stamped - world.clock.now()).toBeLessThan(SLACK);
+
+            await world.advance(90 * MINUTE);
+            expect(await ahead()).toBeLessThan(SLACK);
+
+            // Only a restart's own shift moves the add-on's clock away from Clockify's.
+            await world.restart({ laterMs: 5 * MINUTE });
+            expect(await ahead()).toBeGreaterThanOrEqual(5 * MINUTE);
+            expect(await ahead()).toBeLessThan(5 * MINUTE + SLACK);
+          },
+        },
+      ],
+      runs: 3,
+      length: 1,
+    });
+    expect(report.ok, formatInvariantReport(report)).toBe(true);
+  });
+
+  it("keeps a clock the caller gives in env.now", async () => {
+    const fixed = Date.parse("2031-05-06T07:08:09Z");
+    const report = await checkInvariants({
+      addon: timed,
+      env: { now: () => fixed },
+      invariants: [
+        {
+          name: "a handler reads the given clock",
+          async check(world) {
+            const { now } = (await (await world.action("/actions/now")).json()) as { now: number };
+            return now === fixed ? undefined : `The handler read ${now}.`;
+          },
+        },
+      ],
+      steps: [{ name: "nothing happens", run() {} }],
+      runs: 1,
+      length: 1,
+    });
+    expect(report.ok, formatInvariantReport(report)).toBe(true);
+  });
+});
+
 describe("checkInvariants and the Clockify twin", { timeout: 60_000 }, () => {
   it("lets virtual time pass between steps, so the twin's per-second rate limit applies per step", async () => {
     const addon = defineAddon({
@@ -499,7 +595,7 @@ describe("checkInvariants and the installing user's time zone", { timeout: 120_0
     ).find((user) => user.id === world.clock.userId)!;
     // The world names the zone the twin holds.
     expect(world.timeZone).toBe(installer.settings.timeZone);
-    return { timeZone: installer.settings.timeZone, now: world.clock.now!() };
+    return { timeZone: installer.settings.timeZone, now: world.clock.now() };
   }
 
   /** What each run of an idle suite starts with. */
@@ -561,6 +657,19 @@ describe("checkInvariants and the installing user's time zone", { timeout: 120_0
     // Whole minutes, so an entry a step logs "now" has a time Clockify stores as sent.
     expect(first.every(({ now }) => now % MINUTE === 0)).toBe(true);
 
+    // The emulator options may be made from what the seed chose, such as records dated around the start.
+    const drawn: unknown[] = [];
+    const told = await settings({
+      emulator: (_seed, setting) => {
+        drawn.push(setting);
+        return {};
+      },
+      runs: 6,
+    });
+    expect(drawn).toEqual(
+      told.map(({ timeZone, now }) => ({ timeZone, now: new Date(now).toISOString() })),
+    );
+
     // A caller pins either one through the emulator's own options.
     const pinned = await settings({
       emulator: { timeZone: "Europe/Belgrade", now: "2026-07-01T10:00:00Z" },
@@ -604,7 +713,7 @@ describe("checkInvariants and the installing user's time zone", { timeout: 120_0
         name: "a day's hours are the hours of the entries that start in that UTC day",
         async check(world) {
           const userId = world.clock.userId;
-          const today = Math.floor(world.clock.now!() / DAY) * DAY;
+          const today = Math.floor(world.clock.now() / DAY) * DAY;
           for (const from of [today - DAY, today, today + DAY]) {
             const day = new Date(from).toISOString().slice(0, 10);
             let expected = 0;
@@ -628,7 +737,7 @@ describe("checkInvariants and the installing user's time zone", { timeout: 120_0
       {
         name: "the owner logs half an hour within four hours of now",
         async run(world) {
-          const start = world.clock.now!() + (world.random.int(480) - 240) * MINUTE;
+          const start = world.clock.now() + (world.random.int(480) - 240) * MINUTE;
           const response = await world.userFetch()(
             `${world.clock.url}/workspaces/${world.workspaceId}/time-entries`,
             {

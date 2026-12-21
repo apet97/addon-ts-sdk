@@ -2,7 +2,12 @@ import type { ActionHandler } from "../generated/handlers.js";
 import { database, renew } from "../lib/reviews.js";
 
 const handler: ActionHandler<"actions.renew"> = async (ctx) => {
-  const renewed = await renew(database(ctx.db), ctx.workspaceId, ctx.userId);
+  const renewed = await renew(
+    database(ctx.db),
+    ctx.workspaceId,
+    ctx.now(),
+    ctx.userId,
+  );
   return {
     message: !renewed
       ? "No link needs a renewal."

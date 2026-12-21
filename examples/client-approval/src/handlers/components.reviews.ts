@@ -40,7 +40,7 @@ const handler: ComponentHandler<"components.reviews"> = async (ctx) => {
   const zone =
     typeof ctx.claims.timezone === "string" ? ctx.claims.timezone : "UTC";
   const when = (at: number) => moment(at, zone);
-  const now = Date.now();
+  const now = ctx.now();
   const [reviews, events] = await Promise.all([
     current(db, ctx.workspaceId),
     trail(db, ctx.workspaceId),

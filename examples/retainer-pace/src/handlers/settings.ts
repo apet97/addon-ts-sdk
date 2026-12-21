@@ -25,7 +25,7 @@ const handler: ComponentHandler<"settings"> = async (ctx) => {
         fields: retainerFields,
         submit: "Save retainer",
         values: {
-          startDay: new Date().toISOString().slice(0, 10),
+          startDay: new Date(ctx.now()).toISOString().slice(0, 10),
           timeZone:
             typeof ctx.claims.timezone === "string"
               ? ctx.claims.timezone

@@ -255,8 +255,8 @@ function analyse(ts, directory, catalog, library = false) {
           : [undefined],
     );
   }
-  /** The reason in a `// raw-time-window: <reason>` comment on the line above a call or above its statement. */
-  function escapeReason(node) {
+  /** The reason in a `// <tag>: <reason>` comment on the line above a node or above its statement. */
+  function escapeReason(node, tag) {
     const file = node.getSourceFile();
     const starts = file.getLineStarts();
     let statement = node;
@@ -265,9 +265,30 @@ function analyse(ts, directory, catalog, library = false) {
     for (const start of [node.getStart(), statement.getStart()]) {
       const { line } = file.getLineAndCharacterOfPosition(start);
       const above = file.text.slice(starts[line - 1] ?? 0, starts[line]);
-      const found = /^\s*\/\/\s*raw-time-window:(.*)$/.exec(above.trimEnd());
-      if (found) return found[1].trim();
+      const found = /^\s*\/\/\s*([\w-]+):(.*)$/.exec(above.trimEnd());
+      if (found?.[1] === tag) return found[2].trim();
     }
+  }
+  /** Whether a name is the built-in one, not a declaration of the project. */
+  const builtIn = (node, name) =>
+    ts.isIdentifier(node) &&
+    node.text === name &&
+    !(checker.getSymbolAtLocation(node)?.declarations ?? []).some(own);
+  /** How a node reads the process's own clock, if it does: `Date.now`, `new Date()` or `performance.timeOrigin`. */
+  function clockRead(node) {
+    if (ts.isNewExpression(node))
+      return builtIn(node.expression, "Date") && !node.arguments?.length
+        ? "new Date()"
+        : undefined;
+    if (!ts.isPropertyAccessExpression(node)) return;
+    if (builtIn(node.expression, "Date") && node.name.text === "now")
+      return "Date.now()";
+    // A duration from performance.now() alone is no date. Its origin makes it one.
+    if (
+      builtIn(node.expression, "performance") &&
+      node.name.text === "timeOrigin"
+    )
+      return "performance.timeOrigin";
   }
 
   const memo = new Map();
@@ -275,6 +296,7 @@ function analyse(ts, directory, catalog, library = false) {
     const calls = [];
     const dynamic = [];
     const raw = [];
+    const clocks = [];
     /** Each walked declaration, and whether it was reached only inside a branch. */
     const visited = new Map();
     const queue = [[root, false]];
@@ -298,7 +320,7 @@ function analyse(ts, directory, catalog, library = false) {
         operation,
         at: where(node),
         window: Boolean(window),
-        reason: escapeReason(node),
+        reason: escapeReason(node, "raw-time-window"),
       });
     };
     const follow = (identifier) => {
@@ -319,6 +341,13 @@ function analyse(ts, directory, catalog, library = false) {
       }
     };
     const visit = (node) => {
+      const read = clockRead(node);
+      if (read)
+        clocks.push({
+          read,
+          at: where(node),
+          reason: escapeReason(node, "raw-clock"),
+        });
       if (ts.isPropertyAccessExpression(node)) {
         const resource = resourceOf(node.expression);
         if (
@@ -367,7 +396,7 @@ function analyse(ts, directory, catalog, library = false) {
       branch = optional;
       visit(node);
     }
-    return { calls, dynamic, raw };
+    return { calls, dynamic, raw, clocks };
   }
   return {
     program,
@@ -389,7 +418,9 @@ function analyse(ts, directory, catalog, library = false) {
  * Compare the Clockify calls that the code makes with the operations and scopes that the spec declares.
  * The result proves the scopes minimal and complete, or lists each finding with a code and a location.
  * A direct call of an operation whose time window Clockify reads on the caller's clock is a finding too,
- * unless a `// raw-time-window: <reason>` comment above it accepts it. The result lists those as escapes.
+ * unless a `// raw-time-window: <reason>` comment above it accepts it. So is a read of the process's own clock
+ * (`Date.now()`, `new Date()` without an argument, `performance.timeOrigin`) in the code a handler reaches, unless a
+ * `// raw-clock: <reason>` comment above it accepts it. The result lists the accepted ones as escapes.
  */
 export async function checkAddonScopes(options = {}) {
   const directory = resolve(options.directory ?? ".");
@@ -427,7 +458,7 @@ export async function checkAddonScopes(options = {}) {
   const escapes = [];
   const slots = {};
   const used = new Map();
-  /** The places of the direct time-window calls already reported, since handlers share code. */
+  /** The places of the direct time-window calls and clock reads already reported, since handlers share code. */
   const reported = new Set();
   /** A link page and its submit handler share one uses list, so they are checked together. */
   const groups = new Map();
@@ -458,6 +489,7 @@ export async function checkAddonScopes(options = {}) {
     const optional = new Map();
     const dynamic = new Set();
     const raw = [];
+    const clocks = [];
     for (const file of group.files) {
       const found = analysis.reach(file);
       for (const { operation, at, may } of found?.calls ?? []) {
@@ -469,6 +501,11 @@ export async function checkAddonScopes(options = {}) {
         if (reported.has(call.at)) continue;
         reported.add(call.at);
         raw.push(call);
+      }
+      for (const clock of found?.clocks ?? []) {
+        if (reported.has(clock.at + clock.read)) continue;
+        reported.add(clock.at + clock.read);
+        clocks.push(clock);
       }
     }
     // Such an operation counts as called when the spec lists it, and is not asked for when it does not.
@@ -507,6 +544,7 @@ export async function checkAddonScopes(options = {}) {
     for (const { operation, at, window, reason } of raw) {
       if (reason) {
         escapes.push({
+          code: "E_RAW_TIME_WINDOW",
           item: id,
           operation,
           at,
@@ -533,6 +571,28 @@ export async function checkAddonScopes(options = {}) {
               ? ""
               : " If the call sends no start or end, write its argument as an object literal without them."),
       });
+    }
+    for (const { read, at, reason } of clocks) {
+      const message = `${id} reads the process's clock with ${read} at ${at}.`;
+      if (reason)
+        escapes.push({
+          code: "E_RAW_CLOCK",
+          item: id,
+          at,
+          reason,
+          message: `${message} Reason given: ${reason}`,
+        });
+      else
+        findings.push({
+          code: "E_RAW_CLOCK",
+          item: id,
+          at,
+          message:
+            `${message} The tests run the add-on at the dates they choose, such as a week start or a daylight-saving change, only through the handler's clock. Use ctx.now() instead, and give library code the time as an argument.` +
+            (reason === ""
+              ? " The raw-clock comment above the read gives no reason. Write one after the colon."
+              : ""),
+        });
     }
     if (stub) for (const operation of declared) pending.add(operation);
     slots[id] = {

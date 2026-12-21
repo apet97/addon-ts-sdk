@@ -126,12 +126,8 @@ export function services(
   const publicOrigin = plan.manifest.baseUrl;
   const origins = { parentOrigin, developer, developerWorkspaceId, localEmulatorOrigin };
   const onError = errorReporter(env.onError);
-  const credentials = linkCredentials(
-    plan.links,
-    env.codec,
-    stores.db !== undefined,
-    env.now ?? (() => Date.now()),
-  );
+  const now = env.now ?? (() => Date.now());
+  const credentials = linkCredentials(plan.links, env.codec, stores.db !== undefined, now);
 
   function verifyOrigins(claims: ClockifyAddonClaims, request: AddonRequest) {
     const { workspaceId, addonId, backendUrl, reportsUrl, ptoUrl } = claims;
@@ -210,6 +206,7 @@ export function services(
         settings: saved ?? settings(current),
         links: links(workspaceId, addonId, bound),
         storage: kit.data(workspaceId, addonId, bound),
+        now,
       };
     };
   }

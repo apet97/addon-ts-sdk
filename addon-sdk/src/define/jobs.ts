@@ -33,7 +33,7 @@ import type { Values } from "./settings";
 export type AddonJobContext<U extends Uses = never, S = Values> = JobContext<JobStateTableSpec> &
   Pick<
     HandlerContext<U, S>,
-    "addonId" | "workspaceId" | "settings" | "clockify" | "jobs" | "links" | "storage"
+    "addonId" | "workspaceId" | "settings" | "clockify" | "jobs" | "links" | "storage" | "now"
   > & {
     /** Record how far this run has come. `jobs.progress(subjectId)` reads the latest report of the current run. */
     progress(report: {
@@ -124,7 +124,7 @@ type Identity = { readonly workspaceId: string; readonly addonId: string };
 type Bind = (
   spec: OperationList,
   fence: Fence,
-) => Promise<Pick<AddonJobContext<Uses>, "settings" | "clockify" | "links" | "storage">>;
+) => Promise<Pick<AddonJobContext<Uses>, "settings" | "clockify" | "links" | "storage" | "now">>;
 
 export type JobOptionsOverride = Omit<JobRunnerOptions<JobStateTableSpec>, "states">;
 export type JobService = Awaited<ReturnType<typeof startRunners>>;

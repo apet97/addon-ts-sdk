@@ -89,12 +89,12 @@ for (const store of stores) {
     assert.equal((await it.view(await only(it.links()))).status, 200);
     const { review, digest } = await opened(it, ACME);
     const recorded = await Promise.all([
-      decide(it.db, it.clock.workspaceId, review, {
+      decide(it.db, it.clock.workspaceId, Date.now(), review, {
         decision: "approved",
         note: "",
         digest,
       }),
-      decide(it.db, it.clock.workspaceId, review, {
+      decide(it.db, it.clock.workspaceId, Date.now(), review, {
         decision: "rejected",
         note: "No.",
         digest,
@@ -104,13 +104,14 @@ for (const store of stores) {
     await settle(
       it.db,
       it.clock.workspaceId,
+      Date.now(),
       review.requestId,
       "APPROVED",
       "forbidden",
     );
     const late = { decision: "approved", note: "", digest } as const;
     assert.equal(
-      await decide(it.db, it.clock.workspaceId, review, late),
+      await decide(it.db, it.clock.workspaceId, Date.now(), review, late),
       "gone",
     );
     const outcomes = await it.db.run(sql("SELECT outcome FROM reviews"));
@@ -269,12 +270,12 @@ for (const store of stores) {
         opened(it, BETA),
       ]);
       const results = await Promise.all([
-        decide(it.db, it.clock.workspaceId, first.review, {
+        decide(it.db, it.clock.workspaceId, Date.now(), first.review, {
           decision: acme,
           note: "No.",
           digest: first.digest,
         }),
-        decide(it.db, it.clock.workspaceId, second.review, {
+        decide(it.db, it.clock.workspaceId, Date.now(), second.review, {
           decision: "approved",
           note: "",
           digest: second.digest,
@@ -283,7 +284,7 @@ for (const store of stores) {
       if (acme === "approved") {
         assert.deepEqual([...results].sort(), ["complete", "waiting"]);
         for (const { review } of [first, second])
-          await waiting(it.db, it.clock.workspaceId, review);
+          await waiting(it.db, it.clock.workspaceId, Date.now(), review);
         assert.equal((await it.trail()).waiting, undefined);
         const stale = {
           decision: "rejected",
@@ -291,7 +292,13 @@ for (const store of stores) {
           digest: first.digest,
         } as const;
         assert.equal(
-          await decide(it.db, it.clock.workspaceId, first.review, stale),
+          await decide(
+            it.db,
+            it.clock.workspaceId,
+            Date.now(),
+            first.review,
+            stale,
+          ),
           "gone",
         );
       } else

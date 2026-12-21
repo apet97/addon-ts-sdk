@@ -69,7 +69,7 @@ const handler: ActionHandler<"actions.save"> = async (ctx) => {
         retainer.startDay,
         retainer.timeZone,
         retainer.rollover,
-        Date.now(),
+        ctx.now(),
       ],
     ),
   );
