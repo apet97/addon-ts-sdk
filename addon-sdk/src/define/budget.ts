@@ -34,6 +34,11 @@ interface Lane {
 
 /** A small margin keeps timer and clock jitter from fitting one extra request into a window. */
 const WINDOW_MS = 1_001;
+/**
+ * A shared slot is reserved before the database round trip and used after it, and that delay
+ * differs per process, so shared slots leave room for it within each window.
+ */
+const SHARED_SLACK_MS = 50;
 
 /**
  * One budget for every Clockify request an instance sends for a workspace: requests, webhooks,
@@ -63,7 +68,7 @@ export function createRequestBudget(
   const now = hooks.now ?? (() => performance.now());
   const observe = hooks.observe ?? (() => undefined);
   const { shared } = hooks;
-  const interval = Math.ceil(WINDOW_MS / perSecond);
+  const interval = Math.ceil((WINDOW_MS + SHARED_SLACK_MS) / perSecond);
   const lanes = new Map<string, Lane>();
 
   function lane(workspaceId: string) {
