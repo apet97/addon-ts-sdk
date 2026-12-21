@@ -225,10 +225,11 @@ and `other`.
   agent does. It must pass, so a correct add-on made with the kit passes the kit's own checks;
 - grades every reference solution, which must pass under the run sandbox, and the wrong one, which must fail.
 
-Reference solutions exist for t01, t10, t11, t13, t20, t24 and t26–t30 (platform) and for t11, t12, t17, t19, t23
-and t26–t30 (raw). So the dry run shows that both conditions can pass. This includes t12 and t19,
+A platform reference solution exists for each of the 32 tasks, and a raw one for t11, t12, t17, t19, t23 and
+t26–t32. So the dry run shows that both conditions can pass. This includes t12 and t19,
 which depend most on twin gaps: the ranged entry list for a user outside UTC, and a 404 for an
-unknown project. The dry run also runs the isolation probe above. It builds the raw-twin toolkit
+unknown project. One hidden test of t09 cannot pass at the pinned twin: it expects a tag name with a space in
+front, and the twin stores a tag name trimmed. The dry run also runs the isolation probe above. It builds the raw-twin toolkit
 and checks that its twin helper starts the stub add-on, installs it and opens its page. It writes
 `dry-run.md` and `dry-run.json`. It exits non-zero when a check fails.
 
