@@ -619,3 +619,24 @@ defineAddon({
   actions: { save: plain.action({ handler: untagged }) },
   views: { read: plain.view({ handler: untagged }) },
 });
+
+// A declared body types ctx.body, as a declared query types ctx.query. The creator generates a handler
+// whose context has the declared fields, and that handler must fit the action.
+const declaredBody = { start: "date", text: "string", note: "string?" } as const;
+type DeclaredBodyContext = ComponentContext<never, Values> & {
+  readonly body: { readonly start: string; readonly text: string; readonly note?: string };
+};
+const generatedHandler = (ctx: DeclaredBodyContext) => ({ text: ctx.body.text });
+action({ path: "/api/fill", body: declaredBody, handler: generatedHandler });
+action({
+  body: declaredBody,
+  handler: (ctx) => {
+    expectTypeOf(ctx.body.start).toEqualTypeOf<string>();
+    expectTypeOf(ctx.body.note).toEqualTypeOf<string | undefined>();
+    // @ts-expect-error A field that the body does not declare is not on ctx.body.
+    void ctx.body.missing;
+    return {};
+  },
+});
+// @ts-expect-error Without a declared body, a handler cannot require body fields.
+action({ path: "/api/fill", handler: generatedHandler });
