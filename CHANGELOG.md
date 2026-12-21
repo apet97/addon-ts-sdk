@@ -375,6 +375,11 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 
 ### Maintainer tools
 
+- Both CI workflows get the Clockify SDK with `npm run local:setup`, as a fresh clone does. The
+  `sdk-pin` step, the checkout of `clockify-ts-sdk`, the inline SDK build and the `ln -sfn` lines
+  are gone. Each job restores `.sdk/` from a cache keyed on the runner OS and the hash of
+  `.clockify-ts-sdk-ref` and saves it right after the setup, so only the first run after a pin
+  move builds the SDK. `pair:check` fails when a job differs from these steps.
 - `npm run pair:check`, `pair:build` and `verify:full` work in both SDK modes and print the mode.
   In the fetched mode `pair:check` requires the checkout in `.sdk/<commit>/` to be clean, at the
   pin and equal to its build record, and `pair:build` does what `local:setup` does. A sibling

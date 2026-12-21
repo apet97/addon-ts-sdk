@@ -26,6 +26,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { basename, dirname, join, normalize, relative } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import { parse } from "yaml";
 import {
   PIN_FILE,
@@ -64,73 +65,74 @@ const git = (cwd, ...args) =>
 
 const environmentFile = /GITHUB_ENV|github\s*(?:\.\s*env\b|\[\s*'env'\s*\])/i;
 
-// Each job reads the pin file in one canonical step and checks out exactly that commit.
-const PIN_RUN = `ref="$(tr -d '[:space:]' < ${PIN_FILE})"
-[[ "$ref" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::${PIN_FILE} must hold one 40-character commit"; exit 1; }
-echo "ref=$ref" >> "$GITHUB_OUTPUT"
-`;
-const PIN_REF = "${{ steps.sdk-pin.outputs.ref }}";
+// A CI job gets the SDK as a fresh clone does. It restores .sdk/ from a cache keyed on the
+// runner OS and the pin, runs local:setup, and saves the cache when the key was new.
+const CACHE = "addon-ts-sdk/.sdk";
+const RESTORE = {
+  id: "sdk-cache",
+  uses: "actions/cache/restore",
+  with: {
+    path: CACHE,
+    key: `clockify-sdk-\${{ runner.os }}-\${{ hashFiles('addon-ts-sdk/${PIN_FILE}') }}`,
+  },
+};
+const SAVE = {
+  if: "steps.sdk-cache.outputs.cache-hit != 'true'",
+  uses: "actions/cache/save",
+  with: {
+    path: CACHE,
+    key: "${{ steps.sdk-cache.outputs.cache-primary-key }}",
+  },
+};
+const SETUP = /^\s*npm run local:setup\s*$/m;
 
-function isPinStep(step) {
-  const { name, ...rest } = step;
+/** Whether the step is `wanted`, under any name and at any version of its action. */
+function isStep(step, { uses: action, ...fields }) {
+  const { name, uses, ...rest } = step;
   return (
     (name === undefined || typeof name === "string") &&
-    Object.keys(rest).sort().join() === "id,run,working-directory" &&
-    rest.id === "sdk-pin" &&
-    rest["working-directory"] === "addon-ts-sdk" &&
-    rest.run === PIN_RUN
+    typeof uses === "string" &&
+    uses.split("@")[0] === action &&
+    isDeepStrictEqual(rest, fields)
   );
 }
 
-function usesPinnedSdk(workflow) {
-  // The pin lives only in the pin file; a workflow-level copy would be a second source.
-  if (/CLOCKIFY_TS_SDK_REF/i.test(JSON.stringify(workflow ?? null)))
+function usesLocalSetup(workflow) {
+  // The pin and the place of the checkout have one source each: the pin file and locateSdk().
+  if (/CLOCKIFY_TS_SDK_(REF|DIR)/i.test(JSON.stringify(workflow ?? null)))
     return false;
-  let references = 0;
-  let installed = false;
-  for (const job of Object.values(workflow?.jobs ?? {})) {
-    if (!job || (job.steps !== undefined && !Array.isArray(job.steps)))
-      return false;
-    let environmentWrite = false;
-    let pinned = false;
-    for (const step of job.steps ?? []) {
-      if (!step || typeof step !== "object") return false;
-      if (step.id === "sdk-pin") {
-        if (pinned || environmentWrite || !isPinStep(step)) return false;
-        pinned = true;
-        references++;
-        continue;
-      }
-      const { repository = "", path = "" } = step.with ?? {};
-      if (typeof repository !== "string") return false;
-      const sdk = repository.toLowerCase() === "apet97/clockify-ts-sdk";
-      const checkout =
-        typeof step.uses === "string" &&
-        step.uses.toLowerCase().startsWith("actions/checkout@");
-      if (!sdk && !checkout) {
-        if (environmentFile.test(step.run)) environmentWrite = true;
-        continue;
-      }
-      if (typeof path !== "string") return false;
-      const destination =
-        normalize(path).replace(/\/$/, "") === "clockify-ts-sdk";
-      if (!sdk && !destination) continue;
-      if (
-        !sdk ||
-        !checkout ||
-        !pinned ||
-        environmentWrite ||
-        step.with.ref !== PIN_REF
-      )
-        return false;
-      installed ||= destination;
-      references++;
-    }
-  }
-  // Count decoded references so a job, step or script cannot reuse the pin step's name.
+  const jobs = Object.values(workflow?.jobs ?? {});
   return (
-    installed &&
-    (JSON.stringify(workflow).match(/sdk-pin/gi) ?? []).length === references
+    jobs.length > 0 &&
+    jobs.every((job) => {
+      if (!job || !Array.isArray(job.steps)) return false;
+      // The steps of a job seen so far: 1 after the restore, 2 after the setup, 3 after the save.
+      let seen = 0;
+      for (const step of job.steps) {
+        if (!step || typeof step !== "object") return false;
+        const { repository = "", path = "" } = step.with ?? {};
+        if (typeof repository !== "string") return false;
+        // A checkout beside this one would switch the setup to the paired mode, off the pin.
+        if (
+          repository.toLowerCase() === "apet97/clockify-ts-sdk" ||
+          (typeof step.uses === "string" &&
+            step.uses.toLowerCase().startsWith("actions/checkout@") &&
+            (typeof path !== "string" ||
+              normalize(path).replace(/\/$/, "") === "clockify-ts-sdk"))
+        )
+          return false;
+        const order = [
+          isStep(step, RESTORE),
+          SETUP.test(step.run),
+          isStep(step, SAVE),
+        ].indexOf(true);
+        if (order === seen) seen++;
+        else if (order !== -1) return false;
+        // Before the setup, a write to the environment file could name another checkout.
+        else if (seen < 2 && environmentFile.test(step.run)) return false;
+      }
+      return seen === 3;
+    })
   );
 }
 
@@ -162,9 +164,9 @@ function source(sdk) {
       join(root, `.github/workflows/${name}.yml`),
       "utf8",
     );
-    if (!usesPinnedSdk(parse(text)))
+    if (!usesLocalSetup(parse(text)))
       throw new Error(
-        `Read ${PIN_FILE} in one sdk-pin step per job and check out clockify-ts-sdk at its output in ${name}.yml. Check workflow steps and remove pin overrides.`,
+        `In each job of ${name}.yml, restore the SDK cache (id sdk-cache, keyed on the runner OS and ${PIN_FILE}), run npm run local:setup and save the cache, as scripts/pair.mjs expects. Remove a checkout of clockify-ts-sdk, CLOCKIFY_TS_SDK_DIR and an earlier write to the environment file.`,
       );
   }
   for (const [name, folder] of Object.entries(PACKAGES)) {

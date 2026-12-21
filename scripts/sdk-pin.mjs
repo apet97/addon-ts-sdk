@@ -1,6 +1,7 @@
 // The clockify-ts-sdk commit this repository is built against lives in one file,
-// .clockify-ts-sdk-ref. Both CI workflows read it, pair:build and pair:check read it,
-// and `npm run pin:sdk` writes it from the paired checkout.
+// .clockify-ts-sdk-ref. `npm run local:setup` fetches that commit when no checkout is
+// paired, in CI too. pair:build and pair:check read it, and `npm run pin:sdk` writes it
+// from the paired checkout.
 //
 // locateSdk() says where the checkout of that SDK is. A checkout that the developer
 // owns (CLOCKIFY_TS_SDK_DIR, else the sibling ../clockify-ts-sdk) is the paired mode.
@@ -8,7 +9,7 @@
 // fetched mode.
 //
 // Merge rule: locally the pin must be an ancestor of, or equal to, the paired
-// clockify-ts-sdk HEAD; CI checks out exactly the pin. A branch that did not move the
+// clockify-ts-sdk HEAD; CI fetches exactly the pin. A branch that did not move the
 // pin therefore stays valid after the SDK merges ahead of it. When two branches both
 // moved it, the merge driver below resolves the pin without an edit: to the newer of
 // the two when one contains the other, else to the paired HEAD when it contains both

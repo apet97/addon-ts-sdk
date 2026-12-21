@@ -67,7 +67,9 @@ A checkout does not install them from npm. `.clockify-ts-sdk-ref` pins the commi
 - A script that packs or reads the SDK (`verify:scaffolds`, `verify:quick-start`, the benchmark)
   follows the link in `node_modules`, so it uses what the tests use.
 
-[Quality gates](quality-gates.md) describes both modes and their checks.
+CI runs the same `npm run local:setup` in the fetched mode and caches `.sdk/` under a key made
+of the runner OS and the pin. [Quality gates](quality-gates.md) describes both modes and their
+checks.
 
 ## Validator bundle contract
 

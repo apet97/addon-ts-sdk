@@ -76,17 +76,24 @@ test("pair verification binds both builds to clean sources, CI and the actual pa
   );
   const head = git("rev-parse", "HEAD");
   const step = "      - uses: actions/checkout@v7\n        with:\n";
-  const pinStep = readFileSync(
+  // The steps of the real workflow that give a job its SDK.
+  const ci = readFileSync(
     fileURLToPath(new URL("../.github/workflows/ci.yml", import.meta.url)),
     "utf8",
-  ).match(/^ {6}- name: Read the clockify-ts-sdk pin\n(?: {8}.*\n)+/m)[0];
+  );
+  const [restore, install, save] = [
+    "Restore the built Clockify SDK",
+    "Install dependencies and the pinned Clockify SDK",
+    "Save the built Clockify SDK",
+  ].map(
+    (name) =>
+      ci.match(new RegExp(`^ {6}- name: ${name}\\n(?: {8}.*\\n)+`, "m"))[0],
+  );
+  const job = (...steps) => "jobs:\n  build:\n    steps:\n" + steps.join("");
   const workflowFile = (name) =>
     write(
       join(a, ".github/workflows", name + ".yml"),
-      "jobs:\n  build:\n    steps:\n" +
-        pinStep +
-        step +
-        "          path: clockify-ts-sdk\n          repository: apet97/clockify-ts-sdk\n          ref: ${{ steps.sdk-pin.outputs.ref }}\n",
+      job(restore, install, save),
     );
   const pin = (sha = head) =>
     write(join(a, ".clockify-ts-sdk-ref"), sha + "\n");
@@ -160,88 +167,79 @@ test("pair verification binds both builds to clean sources, CI and the actual pa
   pin();
   const workflow = join(a, ".github/workflows/ci.yml");
   const valid = readFileSync(workflow, "utf8");
-  const stray = (repository) =>
-    valid +
-    step +
-    "          repository: " +
-    repository +
-    "\n          ref: main\n";
+  const checkout = (repository, path = "") =>
+    valid + step + "          repository: " + repository + "\n" + path;
+  const refused = /run npm run local:setup and save the cache/;
   for (const [label, body] of [
     ...["$GITHUB_ENV", "${{ github.env }}", "${{ github[ 'env' ] }}"].map(
       (file) => [
-        "environment write through " + file,
+        "environment write before the setup through " + file,
         valid.replace(
-          step,
-          `      - run: echo "CLOCKIFY_TS""_SDK_REF=main" >> "${file}"\n` +
-            step,
+          install,
+          `      - run: echo "CLOCKIFY_TS""_SDK_DIR=/elsewhere" >> "${file}"\n` +
+            install,
         ),
       ],
     ),
     [
-      "mixed-case checkout at same path",
+      "workflow-level checkout folder",
+      "env:\n  CLOCKIFY_TS_SDK_DIR: /elsewhere\n" + valid,
+    ],
+    [
+      "workflow-level copy of the pin",
+      "env:\n  CLOCKIFY_TS_SDK_REF: " + head + "\n" + valid,
+    ],
+    ["checkout of the SDK", checkout("apet97/clockify-ts-sdk")],
+    [
+      "quoted with comment",
+      checkout("'apet97/clockify-ts-sdk' # beside this one"),
+    ],
+    [
+      "mixed-case checkout of another repository at the sibling path",
       valid +
         step.replace("actions/checkout@", "Actions/Checkout@") +
         "          repository: fork/other\n          path: ./clockify-ts-sdk/\n",
     ],
-    ["missing ref", valid.replace("ref:", "other:")],
-    ["second checkout", stray("apet97/clockify-ts-sdk")],
-    ["quoted with comment", stray("'apet97/clockify-ts-sdk' # second")],
-    ["suffix", valid.replace(" }}", " }}-different")],
+    ["non-string repository", checkout("2")],
+    ["no setup", valid.replace("npm run local:setup", "npm run build")],
+    ["setup before the restore", job(install, restore, save)],
+    ["setup after the save", job(restore, save, install)],
+    ["second setup", job(restore, install, install, save)],
+    ["no save", job(restore, install)],
+    ["save without its condition", valid.replace(/^ {8}if: .*\n/m, "")],
     [
-      "workflow-level ref copy",
-      "env:\n  CLOCKIFY_TS_SDK_REF: " + head + "\n" + valid,
-    ],
-    ["changed pin step", valid.replace("tr -d", "tr -cd")],
-    [
-      "pin step in another directory",
-      valid.replace("working-directory: addon-ts-sdk", "working-directory: ."),
-    ],
-    [
-      "pin step with env",
+      "cache key without the pin",
       valid.replace(
-        "        id: sdk-pin\n",
-        "        id: sdk-pin\n        env: { X: y }\n",
-      ),
-    ],
-    ["checkout before the pin", valid.replace(pinStep, "") + pinStep],
-    ["second pin step", valid.replace(pinStep, pinStep + pinStep)],
-    [
-      "runtime override",
-      valid.replace(
-        step,
-        '      - run: echo "X=main" >> "$GITHUB_ENV"\n' + step,
+        "hashFiles('addon-ts-sdk/.clockify-ts-sdk-ref')",
+        "github.sha",
       ),
     ],
     [
-      "stray sdk-pin reference",
-      valid + "      - run: echo ${{ steps.sdk-pin.outputs.ref }}\n",
+      "cache key without the runner OS",
+      valid.replace("${{ runner.os }}", "any"),
     ],
     [
-      "unrelated action",
-      valid.replace("actions/checkout@v7", "unrelated/action@v1"),
+      "cache of another folder",
+      valid.replace("path: addon-ts-sdk/.sdk\n", "path: addon-ts-sdk\n"),
     ],
     [
-      "different repository at same path",
-      stray("fork/other") + "          path: ./clockify-ts-sdk/\n",
-    ],
-    [
-      "missing checkout at path",
-      valid.replace("path: clockify-ts-sdk", "path: other"),
+      "second job without the setup",
+      valid + "  other:\n    steps:\n      - run: npm test\n",
     ],
     ["null step", valid + "      - null\n"],
-    ["non-string repository", stray("2")],
+    ["no jobs", "on: push\n"],
   ]) {
     await t.test(label, () => {
+      assert.notEqual(body, valid);
       write(workflow, body);
-      run(/Read \.clockify-ts-sdk-ref in one sdk-pin step/);
+      run(refused);
     });
   }
-  await t.test("a second pinned copy can use different key order", () => {
+  await t.test("later steps are free", () => {
     write(
       workflow,
-      valid +
-        step +
-        "          ref: ${{ steps.sdk-pin.outputs.ref }}\n          repository: 'apet97/clockify-ts-sdk' # second\n          path: copy\n",
+      checkout("fork/other", "          path: other\n") +
+        '      - run: echo "X=y" >> "$GITHUB_ENV"\n',
     );
     run();
   });

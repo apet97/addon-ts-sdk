@@ -76,15 +76,25 @@ driver and `pin:sdk` need the paired mode, because a fetched checkout has no his
 `merge=ours` rule was rejected because it can keep the older commit and silently drop the other
 branch's SDK change.
 
-Each workflow job reads the pin in one canonical `sdk-pin` step and checks out
-`clockify-ts-sdk` at `${{ steps.sdk-pin.outputs.ref }}`. Keep the pin out of the workflow
-files, and keep writes to the environment file through `GITHUB_ENV`, `github.env` or
-`github['env']` after checkout. Action names are case insensitive.
-The local check reads the workflow declarations and cannot predict changes made
-by external actions. Inspect a directory or link at the receipt path before rebuilding.
-For a missing generated tree, rebuild the pair. Each run publishes its local
+Each workflow job gets the SDK as a fresh clone does: it runs `npm ci` and
+`npm run local:setup`. No job checks out `clockify-ts-sdk`, so CI runs in the fetched mode, at
+exactly the pin. Around the setup, an `actions/cache/restore` step with the id `sdk-cache`
+restores `addon-ts-sdk/.sdk`, and an `actions/cache/save` step saves it when the key was new.
+The key holds the runner OS and the hash of `.clockify-ts-sdk-ref`. So the first run after the
+pin moves builds the SDK, and later runs restore it. `local:setup` checks a restored build
+against its record, as it checks any build. The save step comes right after the setup, so a job
+that fails later still leaves the build for the next run.
+
+`pair:check` reads both workflow files and fails when a job differs from this. Keep the pin and
+`CLOCKIFY_TS_SDK_DIR` out of the workflow files. Keep a checkout of `clockify-ts-sdk` out of
+them: a checkout beside this one would switch the setup to the paired mode. Keep writes to the
+environment file through `GITHUB_ENV`, `github.env` or `github['env']` after the setup. Action
+names are case insensitive. The check reads the workflow declarations and cannot predict
+changes made by external actions.
+
+In the paired mode, inspect a directory or link at the receipt path before rebuilding.
+For a missing generated tree, rebuild the pair. Each paired `pair:build` publishes its
 attestation by renaming a unique temporary file after the build checks pass.
-The ordinary CI build does not by itself attest a local pairing.
 
 For day-to-day SDK hacking, use **`npm run verify:fast`** from the repo root. It runs type-check,
 generated drift, the local Clockify replay tests, build, and `verify:dist` without pack, package
