@@ -23,7 +23,8 @@ const PLAIN_MONDAY = Date.parse("2026-12-14T00:00:00Z");
 /**
  * Where the user who installs the add-on may live, with the instants at which that zone's clocks change in 2026.
  * Clockify reads the `start` and `end` of a time-entry list as wall-clock time in the caller's zone, and an add-on's
- * installation token calls as the installing user (measured 2026-12-21). Other users' zones change no answer.
+ * installation token calls as the installing user (measured 2026-12-21 for callers in Europe/Belgrade and UTC, and
+ * for one add-on, which the workspace owner installed). Other users' zones change no answer.
  */
 const ZONES: readonly { readonly timeZone: string; readonly changes: readonly string[] }[] = [
   { timeZone: "UTC", changes: [] },
