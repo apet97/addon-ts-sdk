@@ -50,12 +50,6 @@ const WRITE_ATTEMPTS = 3;
 const BATCH = 50;
 const NAME = /^[a-z][a-z0-9_]{0,47}$/;
 
-/**
- * The clock that orders observations and bounds `since`. It is the only place a projection reads the time, so it is the
- * one line to change when the handler context offers the add-on's clock.
- */
-const clock = () => Date.now();
-
 export interface ProjectionSpec<F extends ProjectionField = ProjectionField> {
   /** The projection name, which is also its table name: lower-case letters, digits and `_`. */
   readonly name: string;
@@ -275,12 +269,16 @@ const selectStored = (projection: DeclaredProjection) =>
 // The functions below take the context and not its client. scripts/generate-helper-operations.mjs reads a call on a
 // client parameter as a helper's own call, and would list defineAddon as a helper that calls Clockify.
 interface DeliveryContext extends ProjectionReader {
+  /** The add-on's clock. It orders observations and bounds `since`. */
+  now(): number;
   readonly clockify: {
     readonly timeEntries: { get(request: { timeEntryId: string }): PromiseLike<unknown> };
   };
 }
 type Page<Item> = PromiseLike<readonly Item[]>;
 interface ReconcileContext extends ProjectionReader {
+  /** The add-on's clock. It orders observations and bounds `since`. */
+  now(): number;
   readonly clockify: {
     readonly users: { list(request: never): Page<{ readonly id: string }> };
     readonly timeEntries: { listForUser(request: never): Page<unknown> };
@@ -320,8 +318,11 @@ function scopeAt(projection: DeclaredProjection, at: number): ProjectionScope {
   };
 }
 
-/** Which entries a projection keeps now. The rule that `checkInvariants` adds reads the window through it. */
-export const scopeNow = (projection: DeclaredProjection) => scopeAt(projection, clock());
+/**
+ * Which entries a projection keeps at `now`, a reading of the add-on's clock (`ctx.now()`, or `world.now()` under
+ * `checkInvariants`). The rule that `checkInvariants` adds reads the window through it.
+ */
+export const scopeNow = (projection: DeclaredProjection, now: number) => scopeAt(projection, now);
 
 /**
  * Apply one webhook delivery: learn what it says about the entry, decide against the stored row and write the
@@ -334,7 +335,7 @@ export async function applyDelivery(
   id: string,
 ): Promise<ProjectionChange<ProjectionField>> {
   const db = database(ctx.db);
-  const at = clock();
+  const at = ctx.now();
   const read = await readEntry(projection, ctx, event, id);
   const seen = observe(read, scopeAt(projection, at), at);
   const select = sql(`${selectStored(projection)} WHERE workspace_id = ? AND id = ?`, [
@@ -392,7 +393,7 @@ export async function reconcileProjection(
 ): Promise<ProjectionReconciled> {
   const db = database(ctx.db);
   const { workspaceId } = ctx;
-  const startedAt = clock();
+  const startedAt = ctx.now();
   const users = await listAll(
     (sent: { status: string; "include-roles": boolean }) => ctx.clockify.users.list(sent as never),
     { status: "ALL", "include-roles": false },
@@ -400,7 +401,7 @@ export async function reconcileProjection(
   let listedEntries = 0;
   let corrected = 0;
   for (const [index, { id: userId }] of users.entries()) {
-    const at = clock();
+    const at = ctx.now();
     const listed = await listEntries(projection, ctx, userId, scopeAt(projection, at));
     // A tombstone stored without a row has no user, so each user's pass also reads those: a listed entry replaces one.
     const rows = await db.run(

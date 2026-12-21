@@ -214,6 +214,7 @@ async function workspace(projection = entries) {
   const at = (workspaceId: string) => ({
     db: watched,
     workspaceId,
+    now: () => clock,
     clockify,
     async fencedAtomic(statements: readonly SqlStatement[]) {
       await race();
@@ -237,9 +238,11 @@ async function workspace(projection = entries) {
 }
 
 const NOW = Date.parse("2026-03-10T12:00:00Z");
+/** The add-on's clock in these tests: what the context's `now()` answers. */
+let clock = NOW;
 /** Set the clock a projection reads. */
 function clockAt(ms: number) {
-  vi.spyOn(Date, "now").mockReturnValue(ms);
+  clock = ms;
 }
 
 afterEach(() => {

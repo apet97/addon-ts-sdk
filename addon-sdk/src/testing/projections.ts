@@ -78,7 +78,7 @@ export async function projectionDifference(
   projection: DeclaredProjection,
 ): Promise<string | undefined> {
   const members = new Set((world.clock.state.users as { id: string }[]).map(({ id }) => id));
-  const scope = scopeNow(projection);
+  const scope = scopeNow(projection, world.now());
   // Every entry that the projection may hold. With a window, an older row can stay until the next reconcile.
   const allowed = new Map(
     (world.clock.state.entries as TwinEntry[])
