@@ -20,6 +20,11 @@ import { homedir, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { buildToolkit, CONDITION_PACKAGES } from "./lib/toolkit.mjs";
+import {
+  endProcessesIn,
+  endRunsOnSignal,
+  runCommand,
+} from "./lib/processes.mjs";
 import { renderMarkdown, summarize } from "./lib/results.mjs";
 import {
   agentReport,
@@ -320,48 +325,11 @@ function agentInvocation(command, ctx, run, extraEnv = {}) {
   };
 }
 
-function run_(command, { cwd, env, timeoutMs, stdoutFile, stderrFile }) {
-  return new Promise((done) => {
-    const started = Date.now();
-    const child = spawn(command, {
-      cwd,
-      env,
-      shell: true,
-      detached: true,
-      stdio: ["ignore", "pipe", "pipe"],
-    });
-    let stdout = "";
-    let stderr = "";
-    let timedOut = false;
-    child.stdout.on("data", (chunk) => (stdout += chunk));
-    child.stderr.on(
-      "data",
-      (chunk) => (stderr = (stderr + chunk).slice(-200_000)),
-    );
-    const timer = setTimeout(() => {
-      timedOut = true;
-      try {
-        process.kill(-child.pid, "SIGKILL");
-      } catch {}
-    }, timeoutMs);
-    child.on("close", (code) => {
-      clearTimeout(timer);
-      try {
-        if (stdoutFile) writeFileSync(stdoutFile, stdout);
-        if (stderrFile) writeFileSync(stderrFile, stderr);
-      } catch {
-        // The run folder is gone when the benchmark is stopping.
-      }
-      done({ code, stdout, stderr, timedOut, ms: Date.now() - started });
-    });
-  });
-}
-
 function cloneTree(from, to) {
   // APFS clones on macOS make the 90 MB toolkit copy nearly free; elsewhere, a plain copy.
   if (process.platform === "darwin") {
     mkdirSync(to, { recursive: true });
-    return run_(`cp -cR ${quote(from + "/.")} ${quote(to)}`, {
+    return runCommand(`cp -cR ${quote(from + "/.")} ${quote(to)}`, {
       timeoutMs: 300_000,
     });
   }
@@ -438,7 +406,7 @@ async function grade(task, run, ctx, { sandboxed = ctx.sandboxed } = {}) {
   const start = sandboxed
     ? `${SANDBOX_EXEC} -p ${quote(runProfile(ctx, run).replace("(allow default)", "(allow default)" + OFFLINE_RULES))} npm start --silent`
     : "npm start --silent";
-  const result = await run_(
+  const result = await runCommand(
     `${quote(process.execPath)} --test --test-concurrency=1 --test-reporter=${quote(join(gradeDir, "grader/reporter.mjs"))} ${quote(file)}`,
     {
       cwd: gradeDir,
@@ -453,6 +421,8 @@ async function grade(task, run, ctx, { sandboxed = ctx.sandboxed } = {}) {
       stderrFile: join(gradeDir, "grade.stderr.log"),
     },
   );
+  // The grader starts the add-on in a process group of its own. A grader that timed out did not stop it.
+  endProcessesIn(run.scratch, run.tmp, gradeDir);
   const tests = result.stdout
     .split("\n")
     .filter((line) => line.startsWith("{"))
@@ -505,13 +475,15 @@ async function runOne(task, condition, repeat, ctx) {
     CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
   });
   log(`agent ${task.id} [${condition} #${repeat}]`);
-  const result = await run_(invocation.command, {
+  const result = await runCommand(invocation.command, {
     cwd: paths.scratch,
     env: invocation.env,
     timeoutMs: Number(args["timeout-min"]) * 60_000,
     stdoutFile: join(logs, "agent.stdout.json"),
     stderrFile: join(logs, "agent.stderr.log"),
   });
+  // What the agent left running (a server it started to try the add-on) must not reach the grading.
+  endProcessesIn(paths.scratch, paths.tmp);
   const agent = agentReport(result);
   const graded = agent.outage
     ? { tests: [], ms: 0 }
@@ -742,7 +714,7 @@ async function dryRunIsolationProbe(task, ctx) {
     a,
     { BENCH_PROBE: JSON.stringify(probe) },
   );
-  const result = await run_(invocation.command, {
+  const result = await runCommand(invocation.command, {
     cwd: a.scratch,
     env: invocation.env,
     timeoutMs: 60_000,
@@ -788,7 +760,7 @@ async function dryRunTwinHelper(task, ctx) {
   await prepareScratch(task, "raw-twin", scratch, ctx.toolkits);
   for (const file of ["server.mjs", "package.json"])
     cpSync(join(here, "grader", "stub-addon", file), join(scratch, file));
-  const result = await run_(`${quote(process.execPath)} twin/twin.mjs`, {
+  const result = await runCommand(`${quote(process.execPath)} twin/twin.mjs`, {
     cwd: scratch,
     env: process.env,
     timeoutMs: 180_000,
@@ -903,6 +875,7 @@ async function main() {
   ctx.userTemp = userTempDir();
   ctx.denied = deniedRoots(ctx);
   const jobs = Math.max(1, Number(args.jobs) || 1);
+  endRunsOnSignal([workRoot], () => discard(workRoot));
   try {
     if (args["dry-run"]) return await dryRun(tasks, ctx, runId, jobs);
     // Repeat-major order, so an interrupted run has whole rounds over the tasks.
@@ -941,6 +914,7 @@ async function main() {
     console.log(markdown);
     log(`results in ${out}`);
   } finally {
+    endProcessesIn(workRoot);
     discard(workRoot);
   }
 }

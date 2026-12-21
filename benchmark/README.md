@@ -176,6 +176,12 @@ and `other`.
   such as `pkill -f "src/index.ts"` and `pkill -f addon`. Before this rule (added 2026-12-21) such
   a command also ended the add-on that a parallel run was grading, and the second one ended the
   other run's runner, whose command line holds the repository path.
+- A run leaves no process behind. Every process of a run has its working directory inside the
+  run's folders, so the runner ends what it finds there: after the agent ends (a server the agent
+  left running does not reach the grading), after the grading (the grader starts the add-on in a
+  process group of its own, and a grader that times out does not stop it), and when the runner
+  ends or is interrupted with Ctrl-C or `kill`. Before 2026-12-21 an interrupted run left its
+  add-on servers running.
 - The dry run proves this with a probe: a script, no model, run exactly as an agent is, under a
   platform run's profile while a raw run and its grading folder exist. It must fail to list `..`
   or the grading folders, to read or write the other run's folder, to read the raw toolkit, the

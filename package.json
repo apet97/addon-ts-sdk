@@ -54,7 +54,7 @@
     "verify:deps": "npm ls --workspaces --depth=0",
     "audit:prod": "npm audit --omit=dev --json",
     "audit:all": "npm audit --json",
-    "ci:verify": "npm run proofs:check && npm run ship:test && npm run verify:deps && npm run type-check && npm run verify:generated && npm run verify:marketplace-docs && npm run verify:docs && npm run build && npm run test:coverage && npm run lint && npm run format:check && npm run verify:public-api && npm run verify:dist && npm run pack:dry-run && npm run verify:package-lint && npm run verify:package-consumer && npm run verify:scaffolds && npm run verify:examples && npm run verify:quick-start && npm run audit:prod && npm run audit:all",
+    "ci:verify": "npm run proofs:check && npm run ship:test && npm run bench:agents:test && npm run verify:deps && npm run type-check && npm run verify:generated && npm run verify:marketplace-docs && npm run verify:docs && npm run build && npm run test:coverage && npm run lint && npm run format:check && npm run verify:public-api && npm run verify:dist && npm run pack:dry-run && npm run verify:package-lint && npm run verify:package-consumer && npm run verify:scaffolds && npm run verify:examples && npm run verify:quick-start && npm run audit:prod && npm run audit:all",
     "proofs": "node scripts/proofs.mjs",
     "proofs:check": "node scripts/proofs.mjs && node --test scripts/proofs.test.mjs",
     "model:single-source": "node addon-sdk/scripts/single-source.mjs",
@@ -97,7 +97,7 @@
     "harness:test": "Check the development harness against the vendored Clockify schema and offline testkit.",
     "harness:receipt": "Validate the redacted development installation and revision observation.",
     "bench:agents:dry-run": "Validate the 32 agent-benchmark tasks against the twin, grade the reference solutions, check the raw-twin helper and probe the per-run sandbox, without running agents.",
-    "bench:agents:test": "Test the agent-benchmark statistics (pass-rate intervals, paired tests, run-to-run flips) and run scoring (grading timeouts, test counts, outages).",
+    "bench:agents:test": "Test the agent-benchmark statistics (pass-rate intervals, paired tests, run-to-run flips) and run scoring (grading timeouts, test counts, outages), and that a run that times out or is interrupted leaves no process.",
     "verify:full": "Run the pre-push suite (paired client, build, every test project, type-check, generated, docs and formal checks) as concurrent lanes."
   }
 }
