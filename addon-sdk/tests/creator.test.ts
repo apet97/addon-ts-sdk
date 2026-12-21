@@ -1300,7 +1300,9 @@ describe("spec project ownership", () => {
       expect(drifted.found("manifest")).toBeUndefined();
       const refused = await runCreator(["--ready", "--check"]);
       expect(refused.exitCode).toBe(1);
-      expect(refused.stderr).toContain("Use --ready with at most one directory, --plan and --json.");
+      expect(refused.stderr).toContain(
+        "Use --ready with at most one directory, --plan and --json.",
+      );
     },
     readinessTimeoutMs,
   );

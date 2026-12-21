@@ -5,13 +5,18 @@ import { describe, expect, it, onTestFinished } from "vitest";
 import { existsSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { decodeWebhookPayload } from "@apet97/clockify115-sdk/webhook-codecs";
-import { findChrome, HOST_TRIGGERS, openHostSession, runLocalHost, startLocalHost } from "create-clockify-addon";
+import {
+  findChrome,
+  HOST_TRIGGERS,
+  openHostSession,
+  runLocalHost,
+  startLocalHost,
+} from "create-clockify-addon";
 import { CLOCKIFY_WEBHOOK_EVENT_NAMES } from "@apet97/clockify115-sdk/webhook-events";
 import { action, component, defineAddon, text, webhook } from "../src/define";
 import { createSqliteDatabase } from "../src/stores/sqlite";
 import { form, html, list, pageScript, pageStyle, parseForm } from "../src/ui/blocks";
 import { defineComponent } from "../src/ui/component";
-
 
 const scriptPath = "/assets/page.js";
 const stylePath = "/assets/page.css";
@@ -277,9 +282,7 @@ describe("local Clockify host", { timeout: 60_000 }, () => {
       await host.install();
       const run = await host.trigger(event);
       expect(run, JSON.stringify(run)).toMatchObject({ event, status: "delivered" });
-      expect(run.deliveries.filter((row) => row.event === event)).toEqual([
-        { event, status: 200 },
-      ]);
+      expect(run.deliveries.filter((row) => row.event === event)).toEqual([{ event, status: 200 }]);
       expect(host.errors).toEqual([]);
       // The SDK verified the signature and decoded the payload against the SDK codec before the handler ran.
       expect(received).toHaveLength(1);

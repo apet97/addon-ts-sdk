@@ -68,10 +68,10 @@ that need to pin or inspect the key directly.
 Measured on developer.clockify.me on 2026-12-20 with an add-on installed by link by the workspace owner
 (clockify-ts-sdk `spec/evidence/recordings/addon-token.json`):
 
-| Token | Claims | Lifetime (`exp - iat`) |
-| --- | --- | --- |
+| Token                                                                      | Claims                                                                                                                                              | Lifetime (`exp - iat`)      |
+| -------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------- |
 | Installation token (`INSTALLED` body `authToken`, sent as `X-Addon-Token`) | `addonId`, `backendUrl`, `exp`, `iat`, `iss`, `jti`, `locationsUrl`, `ptoUrl`, `reportsUrl`, `screenshotsUrl`, `sub`, `type`, `user`, `workspaceId` | 3,153,600,000 s (100 years) |
-| Component token (`auth_token` query parameter, owner) | the same, plus `language`, `theme`, `workspaceRole` (`OWNER`) | 1,800 s (30 minutes) |
+| Component token (`auth_token` query parameter, owner)                      | the same, plus `language`, `theme`, `workspaceRole` (`OWNER`)                                                                                       | 1,800 s (30 minutes)        |
 
 - The installation token's `user` is the `addonUserId` of the `INSTALLED` body: the add-on's own user, not `asUser`
   (the installer), and not a member in the workspace's user list. The kit's `INSTALLED` handler rejects a token whose

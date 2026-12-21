@@ -153,7 +153,13 @@ export async function openHostSession({
       };
     }
     if (measured.decision === "unknown")
-      return { operation, status, evidence, reason: reason ?? "", warning: measured.warning };
+      return {
+        operation,
+        status,
+        evidence,
+        reason: reason ?? "",
+        warning: measured.warning,
+      };
     return {
       operation,
       status: measured.decision === "allow" ? "supported" : status,
@@ -329,18 +335,36 @@ const gates = {
   EXPENSE_DELETED: ["expenses.create", "expenses.delete"],
   EXPENSE_RESTORED: ["expenses.create", "expenses.delete"],
   ASSIGNMENT_CREATED: ["scheduling.createRecurring"],
-  ASSIGNMENT_UPDATED: ["scheduling.createRecurring", "scheduling.updateRecurring"],
-  ASSIGNMENT_DELETED: ["scheduling.createRecurring", "scheduling.deleteRecurring"],
+  ASSIGNMENT_UPDATED: [
+    "scheduling.createRecurring",
+    "scheduling.updateRecurring",
+  ],
+  ASSIGNMENT_DELETED: [
+    "scheduling.createRecurring",
+    "scheduling.deleteRecurring",
+  ],
   ASSIGNMENT_PUBLISHED: ["scheduling.createRecurring", "scheduling.publish"],
   NEW_INVOICE: ["invoices.create"],
   INVOICE_UPDATED: ["invoices.create", "invoices.update"],
   NEW_APPROVAL_REQUEST: ["approvals.submit"],
-  APPROVAL_REQUEST_STATUS_UPDATED: ["approvals.submit", "approvals.updateStatus"],
+  APPROVAL_REQUEST_STATUS_UPDATED: [
+    "approvals.submit",
+    "approvals.updateStatus",
+  ],
   TIME_OFF_REQUESTED: ["timeOff.submit"],
   TIME_OFF_REQUEST_UPDATED: ["timeOff.submit"],
-  TIME_OFF_REQUEST_APPROVED: ["timeOff.submit", "timeOff.changeTimeOffRequestStatus"],
-  TIME_OFF_REQUEST_REJECTED: ["timeOff.submit", "timeOff.changeTimeOffRequestStatus"],
-  TIME_OFF_REQUEST_STARTED: ["timeOff.submit", "timeOff.changeTimeOffRequestStatus"],
+  TIME_OFF_REQUEST_APPROVED: [
+    "timeOff.submit",
+    "timeOff.changeTimeOffRequestStatus",
+  ],
+  TIME_OFF_REQUEST_REJECTED: [
+    "timeOff.submit",
+    "timeOff.changeTimeOffRequestStatus",
+  ],
+  TIME_OFF_REQUEST_STARTED: [
+    "timeOff.submit",
+    "timeOff.changeTimeOffRequestStatus",
+  ],
   TIME_OFF_REQUEST_WITHDRAWN: ["timeOff.submit", "timeOff.withdraw"],
   BALANCE_UPDATED: ["balances.update"],
   USERS_INVITED_TO_WORKSPACE: ["workspaces.addUser"],
@@ -409,18 +433,14 @@ function expensesAndSchedule() {
   const expense = async (api) => api.expense("POST", "/expenses");
   const assignment = async (api) => {
     const project = await api.named("projects", { isPublic: true });
-    const [row] = await api.call(
-      "POST",
-      "/scheduling/assignments/recurring",
-      {
-        ...api.future,
-        note: project.name,
-        userId: api.userId,
-        projectId: project.id,
-        recurringAssignment: { repeat: false, weeks: 1 },
-        hoursPerDay: 1,
-      },
-    );
+    const [row] = await api.call("POST", "/scheduling/assignments/recurring", {
+      ...api.future,
+      note: project.name,
+      userId: api.userId,
+      projectId: project.id,
+      recurringAssignment: { repeat: false, weeks: 1 },
+      hoursPerDay: 1,
+    });
     return row;
   };
   return {
@@ -647,7 +667,9 @@ function twinUser(emulator, currency) {
         return await emulator.act(change, input);
       } catch (error) {
         if (error instanceof TypeError)
-          throw new TriggerRefused(`The twin refused ${change}: ${error.message}`);
+          throw new TriggerRefused(
+            `The twin refused ${change}: ${error.message}`,
+          );
         throw error;
       }
     },
@@ -957,7 +979,13 @@ export async function startLocalHost(options) {
         settings: emulator.settings,
       });
       if (gate)
-        return { event, paths, status: "not-triggered", reason: gate, deliveries: [] };
+        return {
+          event,
+          paths,
+          status: "not-triggered",
+          reason: gate,
+          deliveries: [],
+        };
       const seen = new Set(emulator.events.map(({ id }) => id));
       const errorCount = errors.length;
       try {

@@ -2341,8 +2341,8 @@ describe.each(["memory", "sqlite"] as const)("%s webhook delivery", (store) => {
     ).toBe(false);
     expect(values).toEqual([defaults, { ...defaults, title: "Changed" }]);
     expect(
+      // The recorded shape: an expense update carries the whole expense.
       (
-        // The recorded shape: an expense update carries the whole expense.
         await emulator.sendWebhook("EXPENSE_UPDATED", {
           id: "e",
           workspaceId: ids.workspaceId,
@@ -2399,7 +2399,9 @@ describe("reinstall", () => {
     expect(held).toBeDefined();
     expect((await real(held!)).status).toBeLessThan(500);
     expect(await installations.getStatus(ids.workspaceId, emulator.addonId)).toBe("ACTIVE");
-    expect((await installations.load(ids.workspaceId, emulator.addonId))?.addonId).toBe(emulator.addonId);
+    expect((await installations.load(ids.workspaceId, emulator.addonId))?.addonId).toBe(
+      emulator.addonId,
+    );
     expect(await installations.load(ids.workspaceId, first)).toBeNull();
   });
 });

@@ -889,10 +889,13 @@ export async function renderLlms(
   const exports = Object.keys(
     JSON.parse(read("addon-sdk/package.json")).exports,
   ).filter((entry) => entry !== "." && !entry.startsWith("./schemas/"));
+  // Hidden folders are scratch copies (tests make them beside the examples), not examples.
   const examples = readdirSync(join(repository, "examples"))
     .sort()
-    .filter((dir) =>
-      existsSync(join(repository, "examples", dir, "addon.spec.json")),
+    .filter(
+      (dir) =>
+        !dir.startsWith(".") &&
+        existsSync(join(repository, "examples", dir, "addon.spec.json")),
     )
     .map((dir) => ({
       dir,
@@ -943,7 +946,7 @@ export async function renderLlms(
     "",
     `- Never send a write again after Clockify may have applied it (AM-4): transport repeats after a 429 are ${value("addon.replayAfter429")}.`,
     "  Send writes with `writeOnce` (`@apet97/clockify-addon-sdk/define`). It resends a request that never left the add-on, and a",
-    "  write Clockify refused with its own 429 (`message` \"Too many requests!\" or \"Too many requests\"), which applies nothing:",
+    '  write Clockify refused with its own 429 (`message` "Too many requests!" or "Too many requests"), which applies nothing:',
     `  after \`Retry-After\` or ${value("retry.refusedWritePause")} ms doubling to ${value("retry.refusedWritePause") * value("retry.refusedWriteCap")} ms with jitter, at most ${value("retry.refusedWrites")} times, with the job's fence (or`,
     "  `beforeResend`) checked before each resend. Refused every time, it returns `rate-limited`, safe to send later. After any other",
     "  429, a timeout or a 5xx it reads back and returns `applied` or `unresolved`; never resend those.",
@@ -968,7 +971,9 @@ export async function renderLlms(
     "- Add-on tokens, as measured on developer.clockify.me: a call outside the manifest's scopes answers 401 (not 403) `Addon with id",
     "  <id> does not have permission <SCOPE>.`; the component (iframe) token lives 30 minutes and carries no time zone; uninstall",
     "  revokes the installation token at once; a reinstall issues a new token with a new `addonId`. Store the token from every",
-    "  `INSTALLED` and never key data by `addonId` ([token facts](" + raw + "addon-sdk/docs/token-validation.md)).",
+    "  `INSTALLED` and never key data by `addonId` ([token facts](" +
+      raw +
+      "addon-sdk/docs/token-validation.md)).",
     "- Plans and roles change what Clockify answers. `npm run ready -- --plan PLAN` checks the operations against a plan; in code,",
     "  `planGuard` from `@apet97/clockify115-sdk` refuses a call the plan or a setting would refuse, and `checkRole` gives the measured role answer. A timer",
     "  started without a required project, task, tag or description cannot be stopped later, so supply them when you start it.",
@@ -1044,6 +1049,7 @@ if (
     writeFileSync(join(repository, name), text);
   }
   const examples = readdirSync(join(repository, "examples"))
+    .filter((name) => !name.startsWith("."))
     .map((name) => join(repository, "examples", name))
     .filter((directory) => existsSync(join(directory, "addon.spec.json")));
   for (const directory of examples) await generateFromSpec({ directory });
