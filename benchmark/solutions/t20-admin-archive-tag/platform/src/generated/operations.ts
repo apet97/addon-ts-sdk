@@ -3,15 +3,13 @@ export const metadata = {
   key: "bench-admin-archive-tag",
   name: "Archive tags",
   description: "Lets admins archive a tag by name.",
-  schemaVersion: "1.6",
+  schemaVersion: "1.3",
   minimalSubscriptionPlan: "FREE",
   runtime: "node",
   store: "sqlite",
   scopes: ["TAG_READ", "TAG_WRITE"],
 } as const;
 export const operations = {
-  "lifecycle.installed": [],
-  "lifecycle.deleted": [],
   "components.tags.actions.archiveTag": ["tags.list", "tags.update"],
   "components.tags": [],
 } as const;

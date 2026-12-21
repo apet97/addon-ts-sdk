@@ -9,6 +9,16 @@ export const routes: readonly {
   path: string;
   method: "GET" | "POST";
   admin: boolean;
+  url?: string;
+  params?: boolean;
+  body?: object;
   start?: { job: string; succeeded: string };
-}[] = [{ path: "/api/archive-tag", method: "POST", admin: true }];
+}[] = [
+  {
+    path: "/api/archive-tag",
+    method: "POST",
+    admin: true,
+    body: { name: "example" },
+  },
+];
 export const schedules: readonly string[] = [];
