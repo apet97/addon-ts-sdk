@@ -292,7 +292,7 @@ function twinTarget({ runtime, store }) {
 /**
  * tests/twin.ts: start the add-on against the Clockify emulator on the project's own runtime and
  * store, install it and return helpers that call a view or action with a signed viewer token and
- * act as a workspace user.
+ * act as a workspace user, whose changes reach the add-on's webhooks.
  */
 export function twinHelper(spec) {
   const memory = spec.store === "memory";
@@ -352,7 +352,9 @@ export function twinHelper(spec) {
         anonymous: async (path:string, init:RequestInit = {}) => reply(await dispatch(new Request(manifest.baseUrl + path, init))),
         /**
          * Act as the workspace owner on the emulated Clockify REST API, to seed or read back what the
-         * handler uses: user("POST", "/tags", {name:"Old"}), user("GET", "/projects").
+         * handler uses: user("POST", "/tags", {name:"Old"}), user("GET", "/projects"). The emulator sends
+         * the webhooks of a change to the add-on before it answers, so the next line can check what a
+         * webhook handler did.
          */
         user: async (method:string, path:string, body?:unknown) => reply(await clock.fetch(workspace + path, {
           method, headers:{"content-type":"application/json"},

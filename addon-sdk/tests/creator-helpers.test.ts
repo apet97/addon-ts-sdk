@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
@@ -752,6 +752,61 @@ describe("the recipes", () => {
       const result = verify(directory);
       expect(result.status, result.stdout + result.stderr).toBe(0);
       expect(await findings(directory)).toEqual([]);
+    },
+    timeoutMs,
+  );
+});
+
+describe("the test harness of a project that has only webhooks", () => {
+  const entries = "webhooks.entries";
+  const mark = `import { timeEntryUpdate } from "@apet97/clockify115-sdk/updates";
+import type { WebhookHandler } from "../generated/handlers.js";
+const handler: WebhookHandler<"${entries}"> = async (ctx) => {
+  const timeEntryId = ctx.payload.id;
+  const entry = await ctx.clockify.timeEntries.get({ timeEntryId });
+  if (entry.description === "seen") return;
+  const body = timeEntryUpdate.body(entry, { description: "seen" });
+  await ctx.clockify.timeEntries.update({ timeEntryId, body });
+};
+export default handler;
+`;
+  // The test acts as a person and reads the result on the next line. It does not touch the emulator's clock.
+  const test = `import assert from "node:assert/strict";
+import { test } from "node:test";
+import { startTwin } from "./twin.js";
+test("the add-on marks a new entry", async (t) => {
+  const twin = await startTwin(t);
+  const entry = { start: "2026-11-02T09:00:00Z", end: "2026-11-02T10:00:00Z", description: "todo" };
+  const created = await twin.user("POST", "/time-entries", entry);
+  const read = await twin.user("GET", "/time-entries/" + created.body.id);
+  assert.equal(read.body.description, "seen");
+});
+`;
+
+  it(
+    "starts the add-on, and its user helper returns after the add-on handled the webhooks of the change",
+    async () => {
+      const directory = await project(
+        {
+          webhooks: {
+            entries: {
+              events: ["NEW_TIME_ENTRY"],
+              uses: ["timeEntries.get", "timeEntries.update"],
+            },
+          },
+        },
+        { [entries]: mark },
+      );
+      expect(existsSync(join(directory, "tests/routes.test.ts"))).toBe(false);
+      await writeFile(join(directory, "tests/webhook.test.ts"), test);
+      const run = spawnSync(
+        process.execPath,
+        ["--import", "tsx", "--test", "tests/webhook.test.ts"],
+        { cwd: directory, encoding: "utf8" },
+      );
+      expect(run.status, run.stdout + run.stderr).toBe(0);
+      const checked = verify(directory);
+      expect(checked.status, checked.stdout + checked.stderr).toBe(0);
     },
     timeoutMs,
   );

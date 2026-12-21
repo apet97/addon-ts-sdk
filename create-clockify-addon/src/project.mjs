@@ -221,6 +221,8 @@ export function project(plan, options, previous) {
       "clockify-addon");
   const start = worker ? "worker" : "serve";
   const routeTested = routeSamples(slots).length > 0;
+  // A webhook test needs the same harness as a route test: tests/twin.ts starts the add-on and acts as a user.
+  const harness = routeTested || slots.some((s) => s.type === "Webhook");
   const modules = [
     sdk + "/define",
     sdk + "/runtime/" + spec.runtime,
@@ -290,8 +292,8 @@ crons = ["*/5 * * * *"]
       ${worker ? "export default" : "await"} ${start}(addon${memory ? "" : `, {codec:tokenCodec(${d1 ? 'Reflect.get(env,"ADDON_KEY")' : "process.env.ADDON_KEY"})}`});`,
     ...(!memory && { "src/generated/codec.ts": header + codec }),
     "tests/addon.e2e.test.ts": e2e(spec),
+    ...(harness && { "tests/twin.ts": twinHelper(spec) }),
     ...(routeTested && {
-      "tests/twin.ts": twinHelper(spec),
       "tests/routes.test.ts": routeTests(routeSamples(slots)),
     }),
     ...(plan.icon && { [plan.icon.file]: plan.icon.body }),

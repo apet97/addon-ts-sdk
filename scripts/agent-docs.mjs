@@ -610,10 +610,10 @@ function references(types, scripts, projects) {
       [
         "## Test a view or action with a signed token",
         "",
-        "A project with views or actions gets `tests/routes.test.ts`, one test per view and action, and `tests/twin.ts`, on every runtime and store. `startTwin(t)` starts the add-on against the local Clockify emulator (in the test process on Node, in Miniflare on Workers, in a fresh schema of `CLOCKIFY_TEST_POSTGRES_URL` on Postgres), installs it and returns:",
+        "A project with views or actions gets `tests/routes.test.ts`, one test per view and action. That project, and a project that has only webhooks, gets `tests/twin.ts`, on every runtime and store. `startTwin(t)` starts the add-on against the local Clockify emulator (in the test process on Node, in Miniflare on Workers, in a fresh schema of `CLOCKIFY_TEST_POSTGRES_URL` on Postgres), installs it and returns:",
         "",
         '- `call(path, { method, body, role })`: calls the route as the add-on\'s page does, with a fresh signed viewer token in `x-addon-token` and the same-origin headers. `role: "member"` or `"admin"` signs it for another role.',
-        "- `user(method, path, body)`: acts as the workspace owner on the emulated Clockify API, under `/workspaces/{id}`, to seed what the handler reads and to read back what it changed.",
+        "- `user(method, path, body)`: acts as the workspace owner on the emulated Clockify API, under `/workspaces/{id}`, to seed what the handler reads and to read back what it changed. The emulator sends the webhooks of a change to the add-on before it answers, so the next line can check what a webhook handler did.",
         "- `anonymous(path)`: calls without a token or page headers. Expect 401.",
         "- `clock`: the emulator, with `clock.state` and the options of `emulateAddon` below.",
         "",
