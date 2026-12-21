@@ -58,10 +58,11 @@ signatures, a signed offline test and the agent skill. Write the handlers in `sr
 ## 3. Check it offline
 
 ```sh
+npm run format
 npm run verify
 ```
 
-This type-checks, checks that the spec, handlers and generated files agree, and runs the signed
+`npm run format` formats the files you wrote. `npm run verify` type-checks, checks that the spec, handlers and generated files agree, and runs the signed
 offline test against the Clockify emulator.
 
 ## 4. Run it in the local host

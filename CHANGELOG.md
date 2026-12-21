@@ -189,6 +189,9 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 
 ### Fixed
 
+- The skill, the request-workflow recipe and the generated `AGENTS.md` of a spec project say how to
+  finish: run `npm run format`, then `npm run verify`, and the work is done only when
+  `npm run verify` passes. Before, no document named a command that fixes the format.
 - A folder that a killed run leaves in a spec project no longer fails `npm run format:check`.
   `.workflow-invariants-*/` (the invariants run of `--workflow verify`) and `.planted-*/` (the
   copies that a planted-bug test makes) are in the generated `.prettierignore` and `.gitignore`.

@@ -858,6 +858,13 @@ describe("spec project ownership", () => {
       ];
       for (const copy of copies) expect(await readFile(at(copy), "utf8")).toBe(skill);
       expect(await readFile(at("AGENTS.md"), "utf8")).toContain(copies[0]);
+      // The instructions and the skill say how to finish: format, then verify.
+      expect(await readFile(at("AGENTS.md"), "utf8")).toContain(
+        "After each change, run npm run format, then npm run verify. The work is done only when npm run verify passes.",
+      );
+      expect(skill).toContain(
+        "6. Finish: run `npm run format`, then `npm run verify`. The add-on is done only when `npm run verify` passes.",
+      );
       await writeFile(at(copies[1]), "edited");
       const stale = await runCreator(["--check", "--spec", file]);
       expect(stale.stderr).toContain(`E_GENERATED_DRIFT ${copies[1]}`);

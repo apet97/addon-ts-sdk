@@ -115,7 +115,8 @@ handlers run after those steps. The deletion hook has no Clockify client.
 
 After you change the spec, run `npm run regenerate`, implement the new handler
 files, review the files that `npm run doctor` reports as unused, run
-`npm install` if `package.json` changed, then run `npm run verify`.
+`npm install` if `package.json` changed, then run `npm run format` and
+`npm run verify`.
 
 | Command               | Behavior                                                                                                                                 |
 | --------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
