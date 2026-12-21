@@ -1,6 +1,6 @@
 # AGENTS.md
 
-Instructions for an agent that works in this repository. [CONTRIBUTING.md](CONTRIBUTING.md) is the guide for people: it owns the detail of the edit-verify loop.
+Instructions for an agent that works in this repository. [README.md](README.md) is the guide for people.
 
 ## What this repository is
 
@@ -12,7 +12,7 @@ This is an independent, unofficial project. It is not affiliated with Clockify o
 
 ## Hard limits
 
-- **Secrets.** Never print, log or commit a key, a token, a signature or a private key.
+- **Secrets.** Never print, log or commit a key, a token, a signature, a private key or a live Clockify payload.
 - **Network and cost.** The checks in "Commands" run offline. `npm run verify:schema-live` reads Clockify's live schema, `npm run harness:serve` serves a live installation, and `npm run bench:agents` without `--dry-run` starts paid agent runs. Run one of these only when your task says so.
 - **Generated files.** Never edit one by hand. "Documentation ownership" names each generator.
 - **History.** Commit only when you are asked to. Push only when you are asked to. Never force-push or amend a pushed commit. Never point this repository's history at a project with a similar name.
@@ -28,7 +28,7 @@ Run commands from the repository root. The packages support Node 22.13. The exam
 | `npm ci` | Install the locked workspace dependencies. |
 | `npm run local:setup` | Install, build and link this checkout and the `clockify-ts-sdk` checkout next to it. |
 | `npm run pair:build` and `npm run pair:check` | Build the pinned client and testkit, and verify the linked outputs. See [Quality gates](docs/maintainers/quality-gates.md). |
-| `npm run verify:quick` | The edit loop. It runs only the tests, type checks and gates that the changed files can affect. `-- --dry-run` prints the plan. `-- --base <ref>` compares with a branch. `-- --deep` also follows imports through `src/index.ts` and `src/clockify/index.ts`. |
+| `npm run verify:quick` | The edit loop. It runs only the tests, type checks and gates that the changed files can affect. `-- --dry-run` prints the plan. `-- --base <ref>` compares with a branch. `-- --deep` also follows imports through `src/index.ts` and `src/clockify/index.ts`. On a busy machine, add `VERIFY_MAX_WORKERS=2` and `-- --serial`. |
 | `npm test -w @apet97/clockify-addon-sdk -- tests/<file>.test.ts` | Run one Vitest file. |
 | `npm run test:node` | Run the tests that need no workerd and no build. Use it on Node 22.13 to 22.18 ([DECISIONS.md](DECISIONS.md)). |
 | `npm run lint` and `npm run format:check` | Lint and check the format of `addon-sdk/`, `scripts/`, `create-clockify-addon/` and `workers-compat/`. |
@@ -135,7 +135,7 @@ Keep the tested default SDK dependency range in the creator README equal to its 
 
 ## Delivery
 
-- Keep unrelated working-tree changes. Limit each commit to the requested task.
+- Keep unrelated working-tree changes. Limit each commit to the requested task. The title names the area and the effect, in the style of `git log`. The body says what was wrong, what changed and how the test proves it.
 - Write the failing test first. Run focused tests while you edit. Before handoff, run the docs, generated and public-API checks that apply.
 - Update user-visible docs when behavior changes.
 - A green local gate does not prove a fresh npm publish, an authenticated Clockify check or a Marketplace submission. Record that evidence only in the canonical maintainer documents, and only after the live check.

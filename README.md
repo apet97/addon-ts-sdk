@@ -138,16 +138,20 @@ npm run ci:verify
 
 For a new version, maintainers run `npm run release:verify` before publication and `npm run verify:registry` after it. [Quality gates](docs/maintainers/quality-gates.md), [Release evidence](docs/maintainers/release-readiness.md) and [Marketplace coverage](docs/maintainers/marketplace-coverage.md) give the proof boundaries.
 
-## Contributing
+## Development
 
-Source development needs Node 22.13.0 or newer. Start with:
+The packages support Node 22.13.0 or newer. The examples and `npm run ci:verify` need Node 24.15 or newer. The Clockify client and the testkit come from a `clockify-ts-sdk` checkout next to this one: clone both as [Build your first add-on](#build-your-first-add-on) shows.
 
 ```bash
-npm ci
-npm run verify:fast
+npm run local:setup     # install, build and link both checkouts
+npm run verify:quick    # while you edit: only what the changed files can affect
+npm test -w @apet97/clockify-addon-sdk -- tests/<file>.test.ts   # one test file
+npm run verify:full     # before a push: every test project and the docs, generated and formal checks
 ```
 
-Read [CONTRIBUTING.md](CONTRIBUTING.md) before you change generated models or the public API. Report vulnerabilities privately as [SECURITY.md](SECURITY.md) describes.
+`npm run proofs` lists the checks with their purposes. [AGENTS.md](AGENTS.md) has the rules: the hard limits, the generated files and how a change is delivered.
+
+Issues and pull requests are welcome. Report vulnerabilities privately as [SECURITY.md](SECURITY.md) describes.
 
 ## License and project status
 
