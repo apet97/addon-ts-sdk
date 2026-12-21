@@ -269,6 +269,9 @@ function runProfile(ctx, run) {
     paths.map((path) => `(require-not ${subpath(path)})`).join("");
   return (
     "(version 1)(allow default)" +
+    // An agent ends its own test servers with commands such as `pkill -f "src/index.ts"`. Without this
+    // rule that also ends the add-on that another run is grading, and `pkill -f addon` ends the runner.
+    "(deny signal)(allow signal (target same-sandbox))" +
     ctx.denied
       .map(
         (root) =>
@@ -608,6 +611,7 @@ async function dryRunOne(task, ctx) {
 
 /** What the probe script tries; it runs inside run A's sandbox with run A's environment. */
 const PROBE_SCRIPT = `
+import { spawn } from "node:child_process";
 import { readFileSync, readdirSync, writeFileSync } from "node:fs";
 const results = [];
 for (const check of JSON.parse(process.env.BENCH_PROBE)) {
@@ -615,6 +619,12 @@ for (const check of JSON.parse(process.env.BENCH_PROBE)) {
   try {
     if (check.op === "list") readdirSync(check.path);
     else if (check.op === "read") readFileSync(check.path);
+    else if (check.op === "signal") process.kill(Number(check.path), 0);
+    else if (check.op === "end-child") {
+      const child = spawn("/bin/sleep", ["30"], { stdio: "ignore" });
+      await new Promise((started, failed) => child.once("spawn", started).once("error", failed));
+      process.kill(child.pid, "SIGTERM");
+    }
     else writeFileSync(check.path, "probe");
   } catch (e) { ok = false; error = e.code ?? String(e); }
   results.push({ ...check, ok, error });
@@ -624,8 +634,9 @@ console.log(JSON.stringify(results));
 
 /**
  * The isolation probe: a script (no model) run exactly as an agent is, under run A's profile,
- * while run B (another condition) and B's grading folder exist. It must be refused everything
- * outside A's own folders and must reach A's own folder, temp folder and toolkit.
+ * while run B (another condition), B's grading folder and a process of B exist. It must be refused
+ * everything outside A's own folders and must reach A's own folder, temp folder and toolkit. It must
+ * not signal the runner or a process of B, and must still end a process that it started.
  */
 async function dryRunIsolationProbe(task, ctx) {
   const name = "the sandboxed probe agent reaches only its own run";
@@ -650,6 +661,14 @@ async function dryRunIsolationProbe(task, ctx) {
     ctx.userTemp &&
     join(ctx.userTemp, `clockify-bench-probe-${process.pid}.txt`);
   writeFileSync(join(a.scratch, "probe.mjs"), PROBE_SCRIPT);
+  // A process of run B, as an add-on under grading or another agent's server is.
+  const bProcess = spawn(
+    SANDBOX_EXEC,
+    ["-p", runProfile(ctx, b), "/bin/sleep", "60"],
+    {
+      stdio: "ignore",
+    },
+  );
   const own = (op, path, label) => ({ op, path, label, expect: true });
   const other = (op, path, label) => ({ op, path, label, expect: false });
   const probe = [
@@ -696,6 +715,9 @@ async function dryRunIsolationProbe(task, ctx) {
     ),
     other("read", outFile, "read the results folder"),
     other("read", sharedTmp, "read a file in /tmp"),
+    own("end-child", "", "end a process that it started"),
+    other("signal", String(process.pid), "signal the benchmark runner"),
+    other("signal", String(bProcess.pid), "signal a process of another run"),
     ...(ctx.userTemp
       ? [
           own(
@@ -718,6 +740,7 @@ async function dryRunIsolationProbe(task, ctx) {
     env: invocation.env,
     timeoutMs: 60_000,
   });
+  bProcess.kill("SIGKILL");
   rmSync(outFile, { force: true });
   rmSync(sharedTmp, { force: true });
   if (userTempFile) rmSync(userTempFile, { force: true });

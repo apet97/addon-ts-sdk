@@ -172,12 +172,18 @@ and `other`.
   (`getconf DARWIN_USER_TEMP_DIR`), which `mktemp` uses whatever `TMPDIR` says, stays usable by
   name but cannot be listed, so a run cannot find other runs' randomly named files there. While it
   is graded, the add-on runs under the same profile with only loopback network.
+- A run can signal only processes of its own sandbox. Agents end their test servers with commands
+  such as `pkill -f "src/index.ts"` and `pkill -f addon`. Before this rule (added 2026-12-21) such
+  a command also ended the add-on that a parallel run was grading, and the second one ended the
+  other run's runner, whose command line holds the repository path.
 - The dry run proves this with a probe: a script, no model, run exactly as an agent is, under a
   platform run's profile while a raw run and its grading folder exist. It must fail to list `..`
   or the grading folders, to read or write the other run's folder, to read the raw toolkit, the
   other run's hidden test, the repository's hidden tests and solutions, the results folder and
   a file in `/tmp`, and to list the per-user temp folder; it must succeed reading and writing its
-  own folders, creating a file in the per-user temp folder and reading its own toolkit.
+  own folders, creating a file in the per-user temp folder and reading its own toolkit. It must
+  fail to signal the runner and a process under the other run's profile, and must end a process
+  that it started.
 - Anything else the user account can read stays readable (other folders in the home directory,
   for example). Put copies of the hidden tests only in denied places, or add their folders with
   `--deny`.

@@ -103,9 +103,33 @@ passing, or a failure that names the time-window check or a time window, means a
 Neither happened. So these runs give no sign that the time-window work made other tasks harder.
 With the first repeat of each of the six time tasks above, 30 of the 32 tasks pass.
 
-The two runs were stopped five times in all by a signal from outside the benchmark while an agent
-worked, and resumed with `--resume`. The cause is not known. A task that was in progress started again; no
-finished result was lost.
+### Why the runs were stopped, and one failure that is probably false
+
+The two runs were stopped five times in all while an agent worked, and resumed with `--resume`. No
+finished result was lost. The cause (measured from the agents' transcripts): agents end their test
+servers with `pkill`, and five times an agent ran `pkill -f "addon"`. Four of the stops came 5 to
+6 seconds after such a command; the time of the fifth is known only to within four minutes, and
+one such command falls in it. The runner's command line holds the path of this repository, so the
+pattern matches it, and `pkill` spares only its own ancestors. So an agent ended the runner of the
+other run, and an agent whose own runner was already stopped ended both. The sandbox profile had
+no rule for signals.
+
+The same gap can hurt a result. Agents ran `pkill -f "src/index.ts"` 177 times that night, and that
+pattern matches the add-on that a parallel run is grading. Such a kill can only turn a pass into a
+failure. Every failed hidden test of the night was read again:
+
+- All failures of the comparison above (2 runs "before", 4 runs "raw with twin") and of `t09` are
+  wrong values. They are real. "After" has no failure. The table above stands.
+- `t02-default-description` is different. Its add-on "exited with code 0 before serving
+  /manifest", and that result was written 8 seconds after the other run's agent ran
+  `pkill -f "src/index.ts"`. The agent's own report says that the add-on served `/manifest`. This failure is probably false (inferred).
+
+The sandbox now lets a run signal only its own processes, and the dry run's isolation probe checks
+it (the probe failed before the rule: "could signal the benchmark runner", "could signal a process
+of another run"). With the rule, two runners in parallel ran `t02`, `t05`, `t16` and `t20` once
+each: both runners ended by themselves, all four runs pass (`t02` 4 of 4 hidden tests), and no
+agent was refused when it stopped its own server. One run of `t02` does not prove that the first
+failure was false, so the count above stays 24 of 26.
 
 ## What to do next (from these runs)
 
