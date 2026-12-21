@@ -86,11 +86,26 @@ export interface EntryOptions {
   readonly running?: boolean;
 }
 
+/** Entry options that name the users, so that `timeEntriesIn` does not list them. */
+type NamedUsers = EntryOptions &
+  ({ readonly userId: string } | { readonly userIds: readonly string[] });
+
 /**
  * Every time entry that starts in `window` (start inclusive, end exclusive), whatever time zone Clockify reads
- * the bounds in, each once. By default it reads every user's entries (`users.list` and
- * `timeEntries.listForUser` in `uses`) and skips running timers. A list that comes back incomplete throws.
+ * the bounds in, each once. It skips running timers by default. With `userId` or `userIds` it needs only
+ * `timeEntries.listForUser` in `uses`. Without them it reads every user's entries, which also needs
+ * `users.list`. A list that comes back incomplete throws.
  */
+export function timeEntriesIn<E extends Entry>(
+  clockify: EntryReader<E>,
+  window: TimeWindow,
+  options: NamedUsers,
+): AsyncGenerator<E, void, void>;
+export function timeEntriesIn<E extends Entry>(
+  clockify: EntryReader<E> & UserReader,
+  window: TimeWindow,
+  options?: EntryOptions,
+): AsyncGenerator<E, void, void>;
 export async function* timeEntriesIn<E extends Entry>(
   clockify: EntryReader<E> & Partial<UserReader>,
   window: TimeWindow,

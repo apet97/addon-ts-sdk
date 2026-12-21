@@ -10351,12 +10351,20 @@ export interface EntryOptions {
     /** Include running timers (their `timeInterval.end` is null). Off by default. */
     readonly running?: boolean;
 }
+/** Entry options that name the users, so that `timeEntriesIn` does not list them. */
+type NamedUsers = EntryOptions & ({
+    readonly userId: string;
+} | {
+    readonly userIds: readonly string[];
+});
 /**
  * Every time entry that starts in `window` (start inclusive, end exclusive), whatever time zone Clockify reads
- * the bounds in, each once. By default it reads every user's entries (`users.list` and
- * `timeEntries.listForUser` in `uses`) and skips running timers. A list that comes back incomplete throws.
+ * the bounds in, each once. It skips running timers by default. With `userId` or `userIds` it needs only
+ * `timeEntries.listForUser` in `uses`. Without them it reads every user's entries, which also needs
+ * `users.list`. A list that comes back incomplete throws.
  */
-export declare function timeEntriesIn<E extends Entry>(clockify: EntryReader<E> & Partial<UserReader>, window: TimeWindow, options?: EntryOptions): AsyncGenerator<E, void, void>;
+export declare function timeEntriesIn<E extends Entry>(clockify: EntryReader<E>, window: TimeWindow, options: NamedUsers): AsyncGenerator<E, void, void>;
+export declare function timeEntriesIn<E extends Entry>(clockify: EntryReader<E> & UserReader, window: TimeWindow, options?: EntryOptions): AsyncGenerator<E, void, void>;
 /** The milliseconds a finished entry lasted, or 0 for a running or malformed one. */
 export declare function entryMilliseconds(entry: Entry): number;
 /** The hours a finished entry lasted, unrounded. */

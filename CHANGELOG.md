@@ -206,6 +206,17 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 
 ### Fixed
 
+- `timeEntriesIn` with `userId` or `userIds` type-checks for a handler whose `uses` has another
+  `users` operation and not `users.list`, such as `users.getCurrentUser`. Before, the call failed
+  with TS2345, because the client type asked for `users.list` whenever `users` was there. The helper
+  now has two signatures: with the users named it needs only `timeEntries.listForUser`, and without
+  them it needs `users.list` too. A call that names no user on a client without `users.list` is now
+  a type error; before, it threw a `TypeError` when it ran.
+- An action with a declared `body` type-checks, and the declaration types `ctx.body`, as a declared
+  `query` types `ctx.query`. Before, `handlers.action({ body: {...}, handler })` typed `ctx.body` as
+  `unknown`, so the project that the creator generates for a spec with an action `body` failed
+  `tsc` with TS2322 in `src/generated/addon.ts`. `RouteInputs` takes the body declaration as its
+  third type argument.
 - The skill, the request-workflow recipe and the generated `AGENTS.md` of a spec project say how to
   finish: run `npm run format`, then `npm run verify`, and the work is done only when
   `npm run verify` passes. Before, no document named a command that fixes the format.
