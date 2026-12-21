@@ -36,7 +36,8 @@ const handler: JobHandler<"jobs.sweep"> = async (ctx) => {
       left = await wrong();
     }
     changed = todo.length - left.length;
-    if (left.length) throw new Error(`${left.length} entries are still not right.`);
+    if (left.length)
+      throw new Error(`${left.length} entries are still not right.`);
   } catch (error) {
     await ctx.storage.put(SWEEPS, ctx.subjectId, { status: "failed", changed });
     throw error;
