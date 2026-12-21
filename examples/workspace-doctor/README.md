@@ -42,7 +42,7 @@ each admin is kept in `ctx.storage`, which uninstall deletes.
   what it could not read, and names nothing else; no token reaches a log or an answer; the answer and the page say
   what the doctor read; uninstall leaves no rows. Three planted bugs in `tests/planted.ts` each break one invariant.
 - `tests/outputs.test.ts`: ten planted changes to the answer or the page, each breaking "the answer and the page
-  say what the doctor read", and seven that ignore an input, each breaking that rule or "it names each planted
+  say what the doctor read", and eight that ignore an input, each breaking that rule or "it names each planted
   cause".
 - `tests/host.test.ts`: `create-clockify-addon --host --offline` installs, screenshots and removes it.
 
@@ -74,7 +74,7 @@ fail.
 | Question `member`                                                                           | the member's email; an unknown email (form error)                                                                         | invariants, `invariants.test.ts`            | —                                                         |
 | Question `from`, `to`                                                                       | 2 to 10 March, 1 to 12 March                                                                                              | answer-and-page invariant (window, heading) | first day fixed; last day fixed                           |
 | Question `symptom`                                                                          | any, wrong amounts, missing entries, rounding, time zone                                                                  | named-cause invariant                       | —                                                         |
-| Member `settings.timeZone`                                                                  | America/Los_Angeles; the viewer's own zone                                                                                | named-cause invariant                       | zone ignored                                              |
+| Member `settings.timeZone`                                                                  | America/Los_Angeles; the viewer's zone is the installing user's, one of six by seed                                       | named-cause invariant                       | zone ignored; viewer's zone as UTC                        |
 | Member `name`, `email`, workspace membership status                                         | active or INACTIVE                                                                                                        | named-cause and answer invariants           | —                                                         |
 | Entry `timeInterval.start`, `end`                                                           | whole hours, 1 h 07 min 40 s, across the DST change, early UTC morning, running                                           | named-cause and answer invariants           | UTC start; durations truncated                            |
 | Entry `billable`                                                                            | billable, non-billable                                                                                                    | named-cause invariant                       | every entry billable                                      |

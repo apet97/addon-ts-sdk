@@ -49,7 +49,7 @@ Let the SDK check the request instead of parsing it in the handler:
 - An update such as `tags.update` or `projects.update` is a PUT: it replaces the record, and Clockify refuses a tag without its name. Build the body from the record you read with the helper the stub names: `ctx.clockify.tags.update({ tagId: tag.id, body: tagUpdate.body(tag, { archived: true }) })`, with `tagUpdate` from `@apet97/clockify115-sdk/updates`.
 - A request without a token answers 401. A request with a token but from another origin, or without the page's same-origin headers (`Origin` on a POST, `Sec-Fetch-Site: same-origin` on a GET), answers 403. A plain `curl` with a token therefore gets 403: test the route as `offline-test.md` shows, which sends what the page sends.
 - `accessLevel: "ADMINS"` already answers 403 to anyone else; do not check `ctx.claims.workspaceRole` again.
-- From `@apet97/clockify-addon-sdk/define`: `timeEntriesIn(ctx.clockify, window, { userId })` yields each finished entry that starts in the window, for every user when `userId` is left out (`users.list` and `timeEntries.listForUser` in `uses`); `listAll(ctx.clockify.tags.list)` reads every page or throws; `projectNames`, `workspaceCurrency`, `entryHours`, `round(value, 2)` and `csv(header, rows, { filename })` cover the rest of a report.
+- From `@apet97/clockify-addon-sdk/define`: `timeEntriesIn(ctx.clockify, window, { userId })` yields each finished entry that starts in the window (`timeEntries.listForUser` in `uses`), for every user when `userId` is left out (then `users.list` in `uses` too). Build the window with `ctx.days(from, to)` or `dayWindow(from, to, timeZone)`. Read entries this way, not with a direct `ctx.clockify.timeEntries.listForUser` call that sends `start` and `end`: `npm run verify` rejects that call (`local-time.md` says why). `listAll(ctx.clockify.tags.list)` reads every page or throws; `projectNames`, `workspaceCurrency`, `entryHours`, `round(value, 2)` and `csv(header, rows, { filename })` cover the rest of a report.
 
 ```ts
 import type { ComponentHandler } from "../generated/handlers.js";
@@ -57,6 +57,8 @@ import { defineComponent } from "@apet97/clockify-addon-sdk/ui/component";
 import { page } from "../generated/pages.js";
 // ctx.clockify is bound to this workspace, so leave out workspaceId. Parameters, `?` when optional:
 //   ctx.clockify.workspaces.get()
+//     Helper: const currency = await workspaceCurrency(ctx.clockify);
+//     workspaceCurrency comes from "@apet97/clockify-addon-sdk/define". It gives the default currency code, such as "USD". Clockify amounts are in its minor units.
 const handler: ComponentHandler<"components.panel"> = defineComponent(
   page("components.panel"),
 );

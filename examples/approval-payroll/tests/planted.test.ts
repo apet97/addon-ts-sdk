@@ -228,8 +228,8 @@ test("a line that pays only billable time breaks an invariant whose seconds coun
   broke(
     await planted(
       "lib/time.ts",
-      "      if (end) seconds +=",
-      "      if (end && entry.billable) seconds +=",
+      "    if (end) seconds +=",
+      "    if (end && entry.billable) seconds +=",
     ),
     EXPORT,
     "an approved value never changes silently",
@@ -240,12 +240,24 @@ test("a line that counts a running timer up to now breaks an invariant whose sec
   broke(
     await planted(
       "lib/time.ts",
-      "      if (end) seconds += Math.round((Date.parse(end) - began) / 1000);",
-      "      seconds += Math.round(((end ? Date.parse(end) : Date.now()) - began) / 1000);",
+      "    if (end) seconds += Math.round((Date.parse(end) - began) / 1000);",
+      "    seconds += Math.round(((end ? Date.parse(end) : Date.now()) - began) / 1000);",
     ),
     EXPORT,
     "an approved value never changes silently",
   );
+});
+
+test("a line that sends the week's two instants to the entry list as they are breaks the approved-value invariant outside UTC", async () => {
+  // Clockify reads those bounds in the installing user's time zone. The line still keeps only entries that start in
+  // the week, as it did before it used timeEntriesIn, so in UTC nothing shows.
+  const report = await planted(
+    "lib/time.ts",
+    "  for await (const entry of timeEntriesIn(\n    clockify,\n    { start: new Date(from).toISOString(), end: new Date(to).toISOString() },\n    { userId: user.id, running: true },\n  )) {",
+    "  for (const entry of (await clockify.timeEntries.listForUser({ userId: user.id, start: new Date(from).toISOString(), end: new Date(to).toISOString(), 'page-size': 200 })).filter((item) => Date.parse(item.timeInterval.start) >= from && Date.parse(item.timeInterval.start) < to)) {",
+  );
+  broke(report, "an approved value never changes silently");
+  assert.notEqual(report.failures[0]?.timeZone, "UTC");
 });
 
 const FIRST_APPROVER = [

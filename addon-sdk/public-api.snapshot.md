@@ -8495,6 +8495,11 @@ export interface InvariantWorld {
     readonly random: InvariantRandom;
     /** The seed of this run. Pass it as `seed` with `runs: 1` to replay the run. */
     readonly seed: number;
+    /**
+     * The time zone of the user who installed the add-on, which the seed chooses. Clockify reads the `start` and `end`
+     * of a time-entry list in it, whoever the listed user is.
+     */
+    readonly timeZone: string;
     /** Errors the add-on reported through onError, as text without tokens. */
     readonly errors: readonly string[];
     /** Events the add-on reported through observe, in order. */
@@ -8609,6 +8614,12 @@ export interface CheckInvariantsOptions {
      * returns them. `decisions` defaults to `"model"`: a request no recording covers, such as adding a tag to an entry,
      * is answered from the behaviour model's observed outcomes instead of a local 501. Set `decisions: "recorded"` to
      * allow only recorded answers.
+     *
+     * Each run's seed also chooses `timeZone`, the installing user's time zone (UTC, America/New_York,
+     * America/Los_Angeles, Europe/Belgrade, Asia/Kolkata or Pacific/Chatham, in turn), and `now`, where the twin's
+     * clock starts: within three hours of a Monday 00:00 UTC or of a daylight-saving change of that zone. Clockify reads
+     * the `start` and `end` of a time-entry list in the installing user's zone, so a window sent as UTC instants is
+     * wrong in every zone but UTC; `timeEntriesIn` is right in all. Set `timeZone` or `now` here to pin one.
      */
     readonly emulator?: Readonly<Record<string, unknown>> | ((seed: number) => Readonly<Record<string, unknown>>);
     /** Open a fresh, empty database for one run. The default, on Node, is SQLite in memory. */
@@ -8623,6 +8634,10 @@ export interface InvariantFailure {
     readonly phase: InvariantPhase;
     /** Replay with `seed` and `runs: 1`. */
     readonly seed: number;
+    /** The installing user's time zone in the failing run. */
+    readonly timeZone: string;
+    /** Where the twin's clock started in the failing run, as an ISO instant. */
+    readonly startedAt: string;
     /** The step index within the run, from 0, when a step was the last thing that happened. */
     readonly step?: number;
     readonly message: string;
@@ -8650,6 +8665,7 @@ export declare function seededRandom(seed: number): InvariantRandom;
 export declare function migrationTables(migrations?: readonly SqlMigration[]): string[];
 /**
  * Run seeded property tests against the Clockify twin: install, random steps with injected faults, settle, remove.
+ * Each run's seed also chooses the installing user's time zone and where the twin's clock starts; see `emulator`.
  * Each run checks every invariant after each step once the world has settled, and the built-in removal rules at the end.
  * Settling lets virtual time pass until the twin has made every webhook redelivery it scheduled, up to its last
  * attempt, as Clockify retries a delivery the add-on answered with 429, 5xx or an error. A rule with `immediate` is also

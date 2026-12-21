@@ -120,10 +120,7 @@ async function attempt(
     settlementMs: policy.lag.uncertainCreate,
     readBack: async () => {
       const found = sameEntry(
-        await findEntries(
-          (request) => ctx.clockify.timeEntries.listForUser(request),
-          row.entry,
-        ),
+        await findEntries(ctx.clockify.timeEntries, row.entry),
         row.entry,
       );
       switch (found.kind) {

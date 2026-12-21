@@ -350,6 +350,7 @@ export interface ScopeFinding {
     | "E_CALL_UNDECLARED"
     | "E_OPERATION_UNUSED"
     | "E_CALL_DYNAMIC"
+    | "E_RAW_TIME_WINDOW"
     | "E_SCOPE_MISSING"
     | "E_SCOPE_UNUSED";
   /** The handler slot, or the scope for a scope finding. */
@@ -382,11 +383,21 @@ export interface ScopeReport {
     >
   >;
   readonly findings: readonly ScopeFinding[];
+  /** Each direct time-window call that a `// raw-time-window: <reason>` comment above it accepts. */
+  readonly escapes: readonly {
+    readonly item: string;
+    readonly operation: string;
+    readonly at: string;
+    readonly reason: string;
+    readonly message: string;
+  }[];
 }
 
 /**
  * Compare the Clockify calls that the code in src reaches from each handler, through helpers, aliases and casts,
- * with the operations its spec declares, and the scopes those calls need with the manifest scopes.
+ * with the operations its spec declares, and the scopes those calls need with the manifest scopes. An operation
+ * that a called kit or SDK helper uses counts, as that package's helper-operations.json lists it. A direct call
+ * of an operation whose time window Clockify reads on the caller's clock is the finding E_RAW_TIME_WINDOW.
  */
 export function checkAddonScopes(
   options: ScopeCheckOptions & { readonly optional: true },

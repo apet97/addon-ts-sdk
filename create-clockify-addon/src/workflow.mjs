@@ -988,7 +988,13 @@ export async function verifyAddon({ directory = ".", offline } = {}) {
     ok: verify.code === 0,
     message:
       verify.code === 0
-        ? "npm run verify passed: types, spec, scope declarations, lint, format and the project's tests."
+        ? [
+            "npm run verify passed: types, spec, scope declarations, lint, format and the project's tests.",
+            // The spec check prints each direct time-window call that a comment accepts. A reviewer must see them.
+            ...verify.output
+              .split("\n")
+              .filter((line) => line.startsWith("accepted E_RAW_TIME_WINDOW ")),
+          ].join("\n")
         : `npm run verify failed:\n${tail(verify.output)}`,
   });
   // npm scripts run project code, so read the approval again before trusting the files it covers.

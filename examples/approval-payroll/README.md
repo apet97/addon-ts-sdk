@@ -61,7 +61,10 @@ test destination; never set it in production.
 [`tests/invariants.ts`](tests/invariants.ts) declares the rules, and
 [`tests/invariants.test.ts`](tests/invariants.test.ts) checks them in 12 seeded runs against the Clockify twin,
 with random steps by managers, payroll officers and others, time changes with delivered, repeated and lost
-webhooks, Clockify 429s, payroll system failures and process restarts:
+webhooks, Clockify 429s, payroll system failures and process restarts. The user who installs the add-on is in
+another time zone in each run (`checkInvariants` takes six in turn), and both weeks hold time from Monday 00:30
+and from Sunday 23:30 UTC: Clockify reads the bounds of an entry list in that user's zone, so a week that is not
+read through `timeEntriesIn` loses one of the two:
 
 - every stage transition is by an authorised person
 - an export is sent once per period
@@ -72,8 +75,9 @@ webhooks, Clockify 429s, payroll system failures and process restarts:
 - every confirmed week whose time did not change is exported, once (after the work settles)
 
 [`tests/planted.test.ts`](tests/planted.test.ts) plants bugs in a copy of `src` and shows that each breaks one rule
-or a fixed check: ten break an invariant (among them a swapped approver and confirmer, a Monday-to-Monday week,
-a week that drops Sunday, a line that pays only billable time and one that counts a running timer), one breaks the
+or a fixed check: eleven break an invariant (among them a swapped approver and confirmer, a Monday-to-Monday week,
+a week that drops Sunday, a line that pays only billable time, one that counts a running timer and one that sends
+the week to Clockify's entry list as two UTC instants), one breaks the
 re-approval check, one the settings check and six the page check. The rules are declared in [`tests/invariants.ts`](tests/invariants.ts) with `defineInvariants` and checked
 by `checkInvariants` of `@apet97/clockify-addon-sdk/testing`, which acts as each person and restarts the process.
 
@@ -107,7 +111,8 @@ fail.
 
 | Input                                  | Values varied                                                          | Where                                                      | Planted                                |
 | -------------------------------------- | ---------------------------------------------------------------------- | ---------------------------------------------------------- | -------------------------------------- |
-| Entry `timeInterval.start`             | Monday, Wednesday and Sunday of two weeks; moved a week                | approved-value and export invariants                       | week without Sunday; Monday to Monday  |
+| Entry `timeInterval.start`             | Mon, Wed and Sun of two weeks; Mon 00:30, Sun 23:30 UTC; moved a week  | approved-value and export invariants                       | week without Sunday; Monday to Monday  |
+| The installing user's time zone        | six zones by seed; America/New_York in `workflow.test.ts`              | approved-value invariant, `workflow.test.ts`               | week sent as two UTC instants          |
 | Entry `timeInterval.end`               | 3 h and 8 h; changed by −1, +1.25 or +2 h                              | approved-value invariant (seconds from the twin's entries) | changed time ignored                   |
 | Running entry (`end` null)             | a timer running since Friday of the second week; it counts 0 s         | approved-value and export invariants                       | running timer counted up to now        |
 | Entry `billable`                       | Wednesday's entries non-billable; a 2 h change flips it                | approved-value and export invariants                       | only billable time paid                |

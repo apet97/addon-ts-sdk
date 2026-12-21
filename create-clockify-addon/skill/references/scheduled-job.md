@@ -45,6 +45,8 @@ import type { JobHandler } from "../generated/handlers.js";
 
 // ctx.clockify is bound to this workspace, so leave out workspaceId. Parameters, `?` when optional:
 //   ctx.clockify.users.list({ "include-roles", email?, "project-id"?, status?, "account-statuses"?, name?, "sort-column"?, "sort-order"?, … })
+//     Helper: const names = await userNames(ctx.clockify);
+//     userNames comes from "@apet97/clockify-addon-sdk/define". It gives a Map from user ID to name and reads every page.
 const handler: JobHandler<"jobs.digest"> = () => undefined;
 export default handler;
 ```

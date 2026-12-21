@@ -14,6 +14,25 @@ const DEFAULT_FAULT_RATE = 0.3;
 const STEP_MS = 1_000;
 /** A bound on redelivery rounds while the world settles, so a misbehaving twin cannot loop forever. */
 const MAX_REDELIVERY_ROUNDS = 1_000;
+const MINUTE_MS = 60_000;
+const DAY_MS = 24 * HOUR_MS;
+/** A run's clock starts at most this far from the day or week boundary, or the clock change, that the seed chose. */
+const NEAR_MINUTES = 180;
+/** The Monday of a week in which none of the zones below changes its clocks. */
+const PLAIN_MONDAY = Date.parse("2026-12-14T00:00:00Z");
+/**
+ * Where the user who installs the add-on may live, with the instants at which that zone's clocks change in 2026.
+ * Clockify reads the `start` and `end` of a time-entry list as wall-clock time in the caller's zone, and an add-on's
+ * installation token calls as the installing user (measured 2026-12-21). Other users' zones change no answer.
+ */
+const ZONES: readonly { readonly timeZone: string; readonly changes: readonly string[] }[] = [
+  { timeZone: "UTC", changes: [] },
+  { timeZone: "America/New_York", changes: ["2026-03-08T07:00:00Z", "2026-11-01T06:00:00Z"] },
+  { timeZone: "America/Los_Angeles", changes: ["2026-03-08T10:00:00Z", "2026-11-01T09:00:00Z"] },
+  { timeZone: "Europe/Belgrade", changes: ["2026-03-29T01:00:00Z", "2026-10-25T01:00:00Z"] },
+  { timeZone: "Asia/Kolkata", changes: [] },
+  { timeZone: "Pacific/Chatham", changes: ["2026-04-04T14:00:00Z", "2026-09-26T14:00:00Z"] },
+];
 const TESTKIT = "@apet97/clockify115-testkit/addon";
 // The default database is Node-only. It loads through the package's own Node subpath, by name,
 // so the portable `testing` entry never reaches node:sqlite or node:fs.
@@ -124,6 +143,11 @@ export interface InvariantWorld {
   readonly random: InvariantRandom;
   /** The seed of this run. Pass it as `seed` with `runs: 1` to replay the run. */
   readonly seed: number;
+  /**
+   * The time zone of the user who installed the add-on, which the seed chooses. Clockify reads the `start` and `end`
+   * of a time-entry list in it, whoever the listed user is.
+   */
+  readonly timeZone: string;
   /** Errors the add-on reported through onError, as text without tokens. */
   readonly errors: readonly string[];
   /** Events the add-on reported through observe, in order. */
@@ -241,6 +265,12 @@ export interface CheckInvariantsOptions {
    * returns them. `decisions` defaults to `"model"`: a request no recording covers, such as adding a tag to an entry,
    * is answered from the behaviour model's observed outcomes instead of a local 501. Set `decisions: "recorded"` to
    * allow only recorded answers.
+   *
+   * Each run's seed also chooses `timeZone`, the installing user's time zone (UTC, America/New_York,
+   * America/Los_Angeles, Europe/Belgrade, Asia/Kolkata or Pacific/Chatham, in turn), and `now`, where the twin's
+   * clock starts: within three hours of a Monday 00:00 UTC or of a daylight-saving change of that zone. Clockify reads
+   * the `start` and `end` of a time-entry list in the installing user's zone, so a window sent as UTC instants is
+   * wrong in every zone but UTC; `timeEntriesIn` is right in all. Set `timeZone` or `now` here to pin one.
    */
   readonly emulator?:
     Readonly<Record<string, unknown>> | ((seed: number) => Readonly<Record<string, unknown>>);
@@ -255,6 +285,10 @@ export interface InvariantFailure {
   readonly phase: InvariantPhase;
   /** Replay with `seed` and `runs: 1`. */
   readonly seed: number;
+  /** The installing user's time zone in the failing run. */
+  readonly timeZone: string;
+  /** Where the twin's clock started in the failing run, as an ISO instant. */
+  readonly startedAt: string;
   /** The step index within the run, from 0, when a step was the last thing that happened. */
   readonly step?: number;
   readonly message: string;
@@ -312,6 +346,25 @@ export function seededRandom(seed: number): InvariantRandom {
     chance: (p) => next() < p,
     pick: (items) => (items.length ? items[Math.floor(next() * items.length)] : undefined),
   };
+}
+
+/**
+ * The time zone of the installing user and the start of the twin's clock that a seed chooses. Consecutive seeds take
+ * the zones in turn. The clock starts near the Monday 00:00 UTC of a plain week, near a change of the zone's clocks,
+ * or near the Monday 00:00 UTC that ends the week of such a change.
+ */
+function setting(seed: number): { readonly timeZone: string; readonly now: string } {
+  // Its own random source, so the steps a seed chooses do not depend on the setting.
+  const random = seededRandom(seed ^ 0x7a6f6e65);
+  const { timeZone, changes } = ZONES[(seed >>> 0) % ZONES.length]!;
+  const anchors = [PLAIN_MONDAY];
+  for (const change of changes.map((instant) => Date.parse(instant))) {
+    const day = Math.floor(change / DAY_MS);
+    // 1970-01-01 was a Thursday: day 0 is three days after a Monday.
+    anchors.push(change, (day - ((day + 3) % 7) + 7) * DAY_MS);
+  }
+  const start = random.pick(anchors)! + (random.int(2 * NEAR_MINUTES) - NEAR_MINUTES) * MINUTE_MS;
+  return { timeZone, now: new Date(start).toISOString() };
 }
 
 class Violation extends Error {}
@@ -377,6 +430,7 @@ function unrecorded(clock: InvariantEmulator): string[] {
 
 /**
  * Run seeded property tests against the Clockify twin: install, random steps with injected faults, settle, remove.
+ * Each run's seed also chooses the installing user's time zone and where the twin's clock starts; see `emulator`.
  * Each run checks every invariant after each step once the world has settled, and the built-in removal rules at the end.
  * Settling lets virtual time pass until the twin has made every webhook redelivery it scheduled, up to its last
  * attempt, as Clockify retries a delivery the add-on answered with 429, 5xx or an error. A rule with `immediate` is also
@@ -406,10 +460,12 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
     const storage = await open();
     let app: AddonInstance | undefined;
     const inbound = { lose: 0, repeat: 0 };
+    const drawn = setting(seed);
     const clock = emulate({
       manifest,
       role: "owner",
       decisions: "model",
+      ...drawn,
       ...(typeof options.emulator === "function" ? options.emulator(seed) : options.emulator),
       handler: async (request: Request) => {
         if (!app) return new Response(null, { status: 503 });
@@ -427,6 +483,12 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
         return app.fetchHandler(request);
       },
     });
+    // What the twin holds, which is the seed's choice unless the caller's emulator options replaced it.
+    const installer = (
+      clock.state.users as readonly { id: string; settings?: { timeZone?: string } }[] | undefined
+    )?.find((user) => user.id === clock.userId);
+    const timeZone = installer?.settings?.timeZone ?? drawn.timeZone;
+    const startedAt = clock.now ? new Date(clock.now()).toISOString() : drawn.now;
     // A twin fault is aimed at the add-on unless it names a caller, so the steps' own requests never receive it.
     const injectAny = clock.inject.bind(clock);
     clock.inject = (fault: InvariantFault) => injectAny({ caller: "addon", ...fault });
@@ -463,6 +525,7 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
       ...identity,
       random,
       seed,
+      timeZone,
       errors,
       events,
       note: (line) => trace.push(line),
@@ -539,6 +602,8 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
         invariant,
         phase,
         seed,
+        timeZone,
+        startedAt,
         step,
         message,
         trace: failureTrace(),
@@ -702,6 +767,8 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
           invariant: "the run completes",
           phase: step === undefined ? "install" : "step",
           seed,
+          timeZone,
+          startedAt,
           step,
           message: text(error),
           trace: failureTrace(`error: ${text(error)}`),
@@ -723,7 +790,9 @@ export function formatInvariantReport(report: InvariantReport): string {
       (failure) =>
         `Invariant "${failure.invariant}" failed in ${failure.phase}` +
         (failure.step === undefined ? "" : ` after step ${failure.step}`) +
-        `: ${failure.message}\nReplay with seed ${failure.seed} and runs 1.\nTrace:\n  ${failure.trace.join("\n  ")}`,
+        `: ${failure.message}\nReplay with seed ${failure.seed} and runs 1: the installing user is in ` +
+        `${failure.timeZone} and Clockify's clock starts at ${failure.startedAt}.\n` +
+        `Trace:\n  ${failure.trace.join("\n  ")}`,
     )
     .join("\n\n");
 }

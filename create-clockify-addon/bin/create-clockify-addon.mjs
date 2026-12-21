@@ -443,6 +443,8 @@ try {
     const failed = findings.filter(({ stub }) => !stub);
     for (const { code, message } of findings.filter(({ stub }) => stub))
       console.log(`pending ${code} ${message}`);
+    for (const { message } of scopes ? scopes.escapes : [])
+      console.log(`accepted E_RAW_TIME_WINDOW ${message}`);
     if (failed.length) {
       for (const { code, message } of failed)
         console.error(`${code} ${message}`);

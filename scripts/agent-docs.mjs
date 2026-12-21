@@ -568,7 +568,7 @@ function references(types, scripts, projects) {
         "- An update such as `tags.update` or `projects.update` is a PUT: it replaces the record, and Clockify refuses a tag without its name. Build the body from the record you read with the helper the stub names: `ctx.clockify.tags.update({ tagId: tag.id, body: tagUpdate.body(tag, { archived: true }) })`, with `tagUpdate` from `@apet97/clockify115-sdk/updates`.",
         "- A request without a token answers 401. A request with a token but from another origin, or without the page's same-origin headers (`Origin` on a POST, `Sec-Fetch-Site: same-origin` on a GET), answers 403. A plain `curl` with a token therefore gets 403: test the route as `offline-test.md` shows, which sends what the page sends.",
         '- `accessLevel: "ADMINS"` already answers 403 to anyone else; do not check `ctx.claims.workspaceRole` again.',
-        "- From `@apet97/clockify-addon-sdk/define`: `timeEntriesIn(ctx.clockify, window, { userId })` yields each finished entry that starts in the window, for every user when `userId` is left out (`users.list` and `timeEntries.listForUser` in `uses`); `listAll(ctx.clockify.tags.list)` reads every page or throws; `projectNames`, `workspaceCurrency`, `entryHours`, `round(value, 2)` and `csv(header, rows, { filename })` cover the rest of a report.",
+        "- From `@apet97/clockify-addon-sdk/define`: `timeEntriesIn(ctx.clockify, window, { userId })` yields each finished entry that starts in the window (`timeEntries.listForUser` in `uses`), for every user when `userId` is left out (then `users.list` in `uses` too). Build the window with `ctx.days(from, to)` or `dayWindow(from, to, timeZone)`. Read entries this way, not with a direct `ctx.clockify.timeEntries.listForUser` call that sends `start` and `end`: `npm run verify` rejects that call (`local-time.md` says why). `listAll(ctx.clockify.tags.list)` reads every page or throws; `projectNames`, `workspaceCurrency`, `entryHours`, `round(value, 2)` and `csv(header, rows, { filename })` cover the rest of a report.",
       ].join("\n"),
       stub("page", "components.panel"),
       stub("page", "components.panel.actions.refresh"),
@@ -583,11 +583,13 @@ function references(types, scripts, projects) {
         "| `localPeriod(day, { timeZone, period, weekStart })` | The local `day`, `week` or `month` that contains `day` (YYYY-MM-DD) as `{ from, through, timeZone, start, end }`: the first and last local day, and the UTC instants of the first day's start and of the next day's start. A week starts on `weekStart` (default `MONDAY`), so a date on that day starts its own week. |",
         "| `dayIn(instant, timeZone)` | The local day of an instant, such as today: `dayIn(Date.now(), timeZone)`. |",
         "| `entriesStartingIn(ctx.clockify.timeEntries, userId, period)` | Each time entry of the user that starts in the period, running ones too (`timeInterval.end` is null). It needs `timeEntries.listForUser` in `uses`. |",
+        "| `timeEntriesIn(ctx.clockify, period, { userId })` from `@apet97/clockify-addon-sdk/define` | The same read for one user, or for every user without `userId` (then `users.list` in `uses` too). It skips running timers unless you pass `running: true`. |",
       ].join("\n"),
       "Take the zone and the week start from the user's Clockify profile: in a page, view or action, `ctx.clockify.users.getCurrentUser()` returns the viewer, with `settings.timeZone` and `settings.weekStart`. Use a zone the request names instead when it names one. In a job or webhook handler there is no viewer, so read the user's `settings` from `users.list`.",
       json("local"),
       stub("local", "components.week.views.total"),
       "Do not send a period's own `start` and `end` to `timeEntries.listForUser`: Clockify reads those bounds as wall-clock time on the user's clock, so the rows it returns are shifted by the zone's offset. `entriesStartingIn` asks for 14 hours more on each side and keeps the entries that start in the period. Do not build days with `new Date(day)`, `getDay()` or `setHours()`, which use the server's zone, and do not assume a week starts on Monday or a day lasts 24 hours. An entry belongs to the day its start falls on.",
+      "`npm run verify` enforces this. `create-clockify-addon --check` reports `E_RAW_TIME_WINDOW` for each direct `timeEntries.listForUser` call in `src`, with its file and line. A call through `entriesStartingIn` or `timeEntriesIn` passes, and the operation still counts as used. A direct call that sends no window also passes when its argument is an object literal without `start`, `end` and a spread, such as `listForUser({ userId })`. If a direct call must send its own bounds, write `// raw-time-window: <reason>` on the line above it. The check then accepts the call and prints it with the reason, so a reviewer sees it.",
       "A report reads `dateRangeStart` and `dateRangeEnd` as wall-clock time in the request's `timeZone`: send `period.from` at `T00:00:00.000Z` and `period.through` at `T23:59:59.999Z` with `timeZone: period.timeZone`, as `reportQuery(ws, period)` does for a scoped client.",
       "To test it, give the emulator the zone and entries near local midnights: `emulateAddon({ manifest, timeZone: \"America/New_York\", seed: { entries } })`, and set `settings.weekStart` of the user in `emulator.state.users`. The emulator reads a user's own list bounds on that user's clock as Clockify does, so a handler that sends the period's own instants gets the shifted rows there too.",
     ]),
@@ -748,7 +750,7 @@ For a plain-language request that a person must approve, follow \`request-workfl
 1. Describe the add-on: who uses it, where Clockify shows it, which events change its data, what it stores and what runs in the background. Pick \`runtime\` and \`store\` from \`deploy.md\`.
 2. Write \`addon.spec.json\`. \`spec.md\` lists each field. In the \`uses\` list of a handler, put each Clockify operation that it calls, by its name in \`@apet97/clockify115-sdk\`.
 3. Generate. For a new project, run \`npx -p create-clockify-addon -p @apet97/clockify-addon-sdk -p @apet97/clockify115-sdk create-clockify-addon ./my-addon --spec ./addon.spec.json\`, then \`npm install\` in \`my-addon\`. In a project, run \`npm run regenerate\`, then \`npm run doctor\`, and \`npm install\` if \`package.json\` changed.
-4. Write each new handler file. Its stub lists how to call each operation in \`uses\` on \`ctx.clockify\`. Recipes: \`webhook-handler.md\`, \`scheduled-job.md\`, \`setting.md\`, \`link-page.md\`, \`ui-block.md\`, \`background-job.md\`. For totals by day, week or month in the user's time zone, \`local-time.md\`.
+4. Write each new handler file. Its stub lists how to call each operation in \`uses\` on \`ctx.clockify\`, and the helper to use instead where the SDK has one. Recipes: \`webhook-handler.md\`, \`scheduled-job.md\`, \`setting.md\`, \`link-page.md\`, \`ui-block.md\`, \`background-job.md\`. For totals by day, week or month in the user's time zone, \`local-time.md\`.
 5. Test offline: \`npm test\` runs the signed tests against the emulator in seconds. For each view and action, fill in its test in \`tests/routes.test.ts\`: seed the workspace with \`twin.user\`, call the route with a signed token with \`twin.call\`, and check the reply and the workspace, including the success path. Then run \`npm run verify\`. \`npm run dev\` and \`npm run studio\` help too. Recipe: \`offline-test.md\`.
 6. Check readiness with \`npm run ready\`. Recipe: \`readiness.md\`.
 7. Deploy to Node or Workers. Recipe: \`deploy.md\`.
@@ -888,7 +890,7 @@ export async function renderLlms(
       fail(`llms.txt links to the missing ${name}.`);
   const exports = Object.keys(
     JSON.parse(read("addon-sdk/package.json")).exports,
-  ).filter((entry) => entry !== "." && !entry.startsWith("./schemas/"));
+  ).filter((entry) => entry !== "." && !entry.endsWith(".json"));
   // Hidden folders are scratch copies (tests make them beside the examples), not examples.
   const examples = readdirSync(join(repository, "examples"))
     .sort()
@@ -961,7 +963,8 @@ export async function renderLlms(
     `  page index is ${claim("rest.page-origin").label} per operation, so never treat a short or truncated walk as proof of absence.`,
     "- Count days, weeks and months in the user's own time zone and week start (`users.getCurrentUser` gives `settings.timeZone`",
     "  and `settings.weekStart`): build the period with `localPeriod` and read entries with `entriesStartingIn` from",
-    "  `@apet97/clockify115-sdk/dates` (recipe `local-time.md`). Never send a local period's own instants as list bounds.",
+    "  `@apet97/clockify115-sdk/dates` (recipe `local-time.md`). Never send a local period's own instants as list bounds:",
+    "  `npm run verify` rejects a direct `timeEntries.listForUser` call that can send `start` or `end` (`E_RAW_TIME_WINDOW`).",
     "- Keep every amount with its currency and never add amounts in different currencies. Units and cross-currency totals are",
     `  ${claim("data.currency-scalar").label} in the model; convert with \`@apet97/clockify115-sdk/money\`.`,
     "- List in a handler's `uses` exactly the operations it calls; the manifest scopes are derived from them and `npm run ready`",

@@ -3,7 +3,7 @@ import {
   type ClockifyFailure,
 } from "@apet97/clockify-addon-sdk/clockify115";
 import { policy } from "@apet97/clockify115-sdk/behavior";
-import { entryListBounds, entryStartsIn } from "@apet97/clockify115-sdk/dates";
+import { entriesStartingIn } from "@apet97/clockify115-sdk/dates";
 import { iterPages, type IterOptions } from "@apet97/clockify115-sdk/iter";
 import { requiredEntryFields } from "@apet97/clockify115-sdk/timer";
 import type { Context } from "../generated/context.js";
@@ -137,12 +137,8 @@ export interface ListedEntry {
   } | null;
 }
 
-/** A request of timeEntries.listForUser. */
-export interface EntriesRequest extends Paged {
-  readonly userId: string;
-  readonly start: string;
-  readonly end: string;
-}
+/** The time-entry list of a handler's Clockify client (`timeEntries.listForUser` in its `uses`). */
+type EntryList = Parameters<typeof entriesStartingIn>[0];
 
 /** The key of a listed entry, comparable with entryKey of an import row. */
 export function listedKey(userId: string, entry: ListedEntry): string {
@@ -156,26 +152,28 @@ export function listedKey(userId: string, entry: ListedEntry): string {
   });
 }
 
-/** Every entry of a user that starts in the window. The list bounds are wider, as entryListBounds explains. */
-export async function* entriesIn(
-  list: (request: EntriesRequest) => PromiseLike<readonly ListedEntry[]>,
+/**
+ * Every entry of a user that starts in the window. Clockify reads the bounds of the list in the installing user's time
+ * zone, so entriesStartingIn asks for a wider span and keeps the entries that start in the window.
+ */
+export function entriesIn(
+  timeEntries: EntryList,
   userId: string,
   window: { readonly start: string; readonly end: string },
 ): AsyncGenerator<ListedEntry> {
-  for await (const page of iterPages(
-    list,
-    { userId, ...entryListBounds(window) },
+  return entriesStartingIn(
+    timeEntries,
+    userId,
+    window,
     complete(
       `A user has more than ${MAX_LISTED} time entries near the times of the file. Split the file by period.`,
     ),
-  ))
-    for (const entry of page.items)
-      if (entryStartsIn(entry, window)) yield entry;
+  );
 }
 
 /** One complete search for the entries with the key of an import row. An incomplete list throws. */
 export async function findEntries(
-  list: (request: EntriesRequest) => PromiseLike<readonly ListedEntry[]>,
+  timeEntries: EntryList,
   entry: Entry,
 ): Promise<ListedEntry[]> {
   const key = entryKey(entry);
@@ -186,7 +184,7 @@ export async function findEntries(
     ).toISOString(),
   };
   const found: ListedEntry[] = [];
-  for await (const listed of entriesIn(list, entry.userId, window))
+  for await (const listed of entriesIn(timeEntries, entry.userId, window))
     if (listedKey(entry.userId, listed) === key) found.push(listed);
   return found;
 }

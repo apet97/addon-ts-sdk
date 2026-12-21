@@ -1,3 +1,4 @@
+import { timeEntriesIn } from "@apet97/clockify-addon-sdk/define";
 import { iterPages, type PaginatedRequest } from "@apet97/clockify115-sdk/iter";
 import { sha256 } from "@noble/hashes/sha2.js";
 import { bytesToHex } from "@noble/hashes/utils.js";
@@ -62,28 +63,23 @@ export async function lineOf(
   const { from, to } = bounds(start);
   const facts: string[] = [];
   let seconds = 0;
-  for await (const { items } of iterPages(
-    (page: PaginatedRequest) =>
-      clockify.timeEntries.listForUser({
-        ...page,
-        userId: user.id,
-        start: new Date(from).toISOString(),
-        end: new Date(to).toISOString(),
-      }),
-    {},
-    complete,
-  ))
-    for (const entry of items) {
-      const began = Date.parse(entry.timeInterval.start);
-      if (!(began >= from && began < to)) continue;
-      const end = entry.timeInterval.end ?? null;
-      if (end) seconds += Math.round((Date.parse(end) - began) / 1000);
-      facts.push(
-        [entry.id, entry.timeInterval.start, end ?? "running", entry.billable]
-          .map(String)
-          .join("|"),
-      );
-    }
+  // Clockify reads the bounds of an entry list as wall-clock time in the installing user's time zone, so the two
+  // instants of the week sent as they are would lose or gain hours at each end. timeEntriesIn asks for a wider span
+  // and keeps the entries that start in the week.
+  for await (const entry of timeEntriesIn(
+    clockify,
+    { start: new Date(from).toISOString(), end: new Date(to).toISOString() },
+    { userId: user.id, running: true },
+  )) {
+    const began = Date.parse(entry.timeInterval.start);
+    const end = entry.timeInterval.end ?? null;
+    if (end) seconds += Math.round((Date.parse(end) - began) / 1000);
+    facts.push(
+      [entry.id, entry.timeInterval.start, end ?? "running", entry.billable]
+        .map(String)
+        .join("|"),
+    );
+  }
   return {
     userId: user.id,
     name: user.name,

@@ -1,6 +1,6 @@
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { createRequire } from "node:module";
-import { relative, resolve, sep } from "node:path";
+import { dirname, join, relative, resolve, sep } from "node:path";
 import { refuse, validateSpec } from "./schema.mjs";
 
 export const sdk = "@apet97/clockify-addon-sdk";
@@ -13,16 +13,16 @@ export const targets = {
   worker: ["memory", "d1"],
 };
 
-export function peer(name, directory) {
+/** Where a module of a peer package is, seen from the project, the creator or the current folder. */
+function locate(name, directory) {
   for (const base of [
     resolve(directory, "package.json"),
     import.meta.url,
     resolve("package.json"),
   ]) {
     const load = createRequire(base);
-    let file;
     try {
-      file = load.resolve(name);
+      return { load, file: load.resolve(name) };
     } catch (error) {
       if (
         !["MODULE_NOT_FOUND", "ERR_PACKAGE_PATH_NOT_EXPORTED"].includes(
@@ -30,10 +30,13 @@ export function peer(name, directory) {
         )
       )
         throw error;
-      continue;
     }
-    return load(file);
   }
+}
+
+export function peer(name, directory) {
+  const found = locate(name, directory);
+  if (found) return found.load(found.file);
   const local = createRequire(import.meta.url);
   if (
     name.startsWith(sdk + "/") &&
@@ -49,6 +52,44 @@ export function peer(name, directory) {
     name,
     `Install a build of ${name.split("/").slice(0, 2).join("/")} that exports this module.`,
   );
+}
+
+/** The folder and the name of the nearest package around a file, or of the package with this name. */
+export function packageAround(file, name) {
+  for (
+    let folder = dirname(file);
+    folder !== dirname(folder);
+    folder = dirname(folder)
+  ) {
+    const manifest = join(folder, "package.json");
+    if (!existsSync(manifest)) continue;
+    const found = JSON.parse(readFileSync(manifest, "utf8")).name;
+    if (name ? found === name : found) return { folder, name: found };
+  }
+}
+
+/**
+ * What a package declares in the `helper-operations.json` that it exports: the Clockify operations that each
+ * exported helper calls on the client it is given, and the operations whose time window only a helper
+ * sends correctly. Undefined when the package exports none.
+ */
+export function helperManifest(name, directory) {
+  const found = locate(`${name}/helper-operations.json`, directory);
+  return found && JSON.parse(readFileSync(found.file, "utf8"));
+}
+
+/** The helpers that call an operation for their caller, by name, from each manifest in turn. */
+export function helpersFor(operation, manifests) {
+  const found = new Map();
+  for (const manifest of manifests)
+    for (const name of [
+      ...Object.entries(manifest?.helpers ?? {})
+        .filter(([, helper]) => helper.uses.includes(operation))
+        .map(([name]) => name),
+      ...(manifest?.wallClockWindows?.[operation]?.helpers ?? []),
+    ])
+      if (!found.has(name)) found.set(name, manifest.package);
+  return [...found].map(([name, from]) => ({ name, package: from }));
 }
 
 export function checkOperation(row, accepted, slot) {
@@ -385,9 +426,63 @@ function parameters(schema, skip = []) {
   return names.length > MAX_LISTED ? [...shown, "…"] : shown;
 }
 
+/** A short working call of each kit helper that its helper-operations.json names, and what the call gives. */
+const helperExamples = {
+  timeEntriesIn: [
+    'for await (const entry of timeEntriesIn(ctx.clockify, dayWindow("2026-01-05", "2026-01-11", "Europe/Belgrade"), { userId })) …',
+    `timeEntriesIn and dayWindow come from "${sdk}/define". The loop gets each finished entry that starts in those days of that time zone. Without { userId } it reads every user, which needs users.list in uses.`,
+  ],
+  userNames: [
+    "const names = await userNames(ctx.clockify);",
+    `userNames comes from "${sdk}/define". It gives a Map from user ID to name and reads every page.`,
+  ],
+  projectNames: [
+    "const names = await projectNames(ctx.clockify);",
+    `projectNames comes from "${sdk}/define". It gives a Map from project ID to name, archived projects included.`,
+  ],
+  workspaceCurrency: [
+    "const currency = await workspaceCurrency(ctx.clockify);",
+    `workspaceCurrency comes from "${sdk}/define". It gives the default currency code, such as "USD". Clockify amounts are in its minor units.`,
+  ],
+};
+
 /**
- * How a handler calls each operation in its `uses` list on `ctx.clockify`: the parameter names, flat in one object,
- * without `workspaceId`. The handler stubs show it, so a handler needs no search through the SDK's type files.
+ * The lines that show a handler how to run one operation. A helper that a helper-operations.json names for it
+ * comes with a working call. When Clockify reads the operation's time window on the caller's clock, the helper
+ * replaces the direct call, because a direct call with a window is wrong.
+ */
+function taught(name, direct, manifests) {
+  const helpers = helpersFor(name, manifests);
+  const shown = helpers.filter((helper) =>
+    Object.hasOwn(helperExamples, helper.name),
+  );
+  const window = manifests.some(
+    (manifest) => manifest?.wallClockWindows?.[name],
+  );
+  const lines = window && shown.length ? [] : [...direct];
+  for (const helper of shown) {
+    const [call, gives] = helperExamples[helper.name];
+    lines.push(lines.length ? `  Helper: ${call}` : call, `  ${gives}`);
+  }
+  if (window)
+    lines.push(
+      `  Do not send start and end to ctx.clockify.${name}: Clockify reads them as wall-clock time in the caller's time zone, so a UTC window is shifted by hours.`,
+    );
+  const others = Object.groupBy(
+    helpers.filter((helper) => !shown.includes(helper)),
+    (helper) => helper.package,
+  );
+  for (const [from, named] of Object.entries(others))
+    lines.push(
+      `  Other helpers in ${from}: ${named.map((helper) => helper.name).join(", ")}.`,
+    );
+  return lines.join("\n");
+}
+
+/**
+ * How a handler runs each operation in its `uses` list: the call on `ctx.clockify` with the parameter names, flat
+ * in one object, without `workspaceId`, and the helper to use where a package names one. The handler stubs show
+ * it, so a handler needs no search through the SDK's type files.
  */
 function callSheet(names, directory) {
   let find;
@@ -396,6 +491,9 @@ function callSheet(names, directory) {
   } catch {
     return {};
   }
+  const manifests = [sdk, client].map((from) =>
+    helperManifest(from, directory),
+  );
   const calls = {};
   for (const name of new Set(names)) {
     const operation = find(name);
@@ -413,15 +511,21 @@ function callSheet(names, directory) {
     const call = `${name}(${fields.length ? `{ ${fields.join(", ")} }` : ""})`;
     // A PUT replaces the record, and Clockify refuses one that leaves out a field it needs (a tag
     // without its name), so the stub shows the update helper as the way to build the body.
-    calls[name] = operation.replacedBy
-      ? `${name}({ ${fields
-          .filter((field) => !field.startsWith("body"))
-          .concat(`body: ${operation.replacedBy}.body(current, { ...changes })`)
-          .join(", ")} })
-//     A PUT replaces the whole record: read it first (current) and build the body with
-//     ${operation.replacedBy} from "${client}/updates", so the fields you do not change keep their values.
-//     The body alone, ${call.slice(name.length + 1, -1)}, sends only what you list.`
-      : call;
+    const direct = operation.replacedBy
+      ? [
+          `${name}({ ${fields
+            .filter((field) => !field.startsWith("body"))
+            .concat(
+              `body: ${operation.replacedBy}.body(current, { ...changes })`,
+            )
+            .join(", ")} })`,
+          "  A PUT replaces the whole record: read it first (current) and build the body with",
+          `  ${operation.replacedBy} from "${client}/updates", so the fields you do not change keep their values.`,
+          `  The body alone, ${call.slice(name.length + 1, -1)}, sends only what you list.`,
+        ]
+      : [call];
+    direct[0] = "ctx.clockify." + direct[0];
+    calls[name] = taught(name, direct, manifests);
   }
   return calls;
 }

@@ -43,6 +43,8 @@ import type { LinkHandler } from "../generated/handlers.js";
 import { html } from "@apet97/clockify-addon-sdk/ui/blocks";
 // ctx.clockify is bound to this workspace, so leave out workspaceId. Parameters, `?` when optional:
 //   ctx.clockify.workspaces.get()
+//     Helper: const currency = await workspaceCurrency(ctx.clockify);
+//     workspaceCurrency comes from "@apet97/clockify-addon-sdk/define". It gives the default currency code, such as "USD". Clockify amounts are in its minor units.
 const handler: LinkHandler<"links.decide"> = (ctx) =>
   html`<p>${ctx.subject}</p>`;
 export default handler;
@@ -53,6 +55,8 @@ import type { LinkSubmitHandler } from "../generated/handlers.js";
 
 // ctx.clockify is bound to this workspace, so leave out workspaceId. Parameters, `?` when optional:
 //   ctx.clockify.workspaces.get()
+//     Helper: const currency = await workspaceCurrency(ctx.clockify);
+//     workspaceCurrency comes from "@apet97/clockify-addon-sdk/define". It gives the default currency code, such as "USD". Clockify amounts are in its minor units.
 const handler: LinkSubmitHandler<"links.decide.submit"> = () => ({ ok: true });
 export default handler;
 ```

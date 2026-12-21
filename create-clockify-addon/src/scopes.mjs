@@ -1,42 +1,34 @@
-import { existsSync, readFileSync, realpathSync } from "node:fs";
+import { realpathSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import { format } from "prettier";
-import { client, compileSpec, peer, sdk } from "./compile.mjs";
+import {
+  client,
+  compileSpec,
+  helperManifest,
+  helpersFor,
+  packageAround,
+  peer,
+  sdk,
+} from "./compile.mjs";
 import { project } from "./project.mjs";
 import { refuse } from "./schema.mjs";
 
 const handlers = "src/handlers/";
 
+/** Parentheses, a cast or a non-null assertion around an expression. */
+const wraps = (ts, node) =>
+  ts.isParenthesizedExpression(node) ||
+  ts.isAsExpression(node) ||
+  ts.isTypeAssertionExpression(node) ||
+  ts.isNonNullExpression(node) ||
+  (ts.isSatisfiesExpression && ts.isSatisfiesExpression(node));
+
 /** Strip parentheses, casts and non-null assertions, so `(ctx.clockify as any).x.y` still resolves. */
 function bare(ts, node) {
-  while (
-    ts.isParenthesizedExpression(node) ||
-    ts.isAsExpression(node) ||
-    ts.isTypeAssertionExpression(node) ||
-    ts.isNonNullExpression(node) ||
-    (ts.isSatisfiesExpression && ts.isSatisfiesExpression(node))
-  )
-    node = node.expression;
+  while (wraps(ts, node)) node = node.expression;
   return node;
-}
-
-/** The folder of the Clockify client package, whose declarations type the handler's client. */
-function packageRoot(file) {
-  for (
-    let folder = dirname(file);
-    folder !== dirname(folder);
-    folder = dirname(folder)
-  ) {
-    const manifest = join(folder, "package.json");
-    if (
-      existsSync(manifest) &&
-      JSON.parse(readFileSync(manifest, "utf8")).name === client
-    )
-      return folder + sep;
-  }
-  refuse("E_SPEC_PEER", client, `Install ${client} in the project.`);
 }
 
 function loadTypeScript(directory) {
@@ -50,10 +42,13 @@ function loadTypeScript(directory) {
 }
 
 /**
- * Find the Clockify operations that each handler reaches, through helpers, aliases and casts.
- * Walks the TypeScript program from every handler file and follows each project declaration it references.
+ * Find the Clockify operations that code in src reaches, through helpers, aliases and casts.
+ * Walks the TypeScript program from a node and follows each declaration in src that it references. A call of
+ * a function from a package counts as the operations that the package's helper-operations.json lists for it.
+ * With `library`, src is a helper package itself: a function parameter can hold the client, typed by shape,
+ * and an operation reached only inside a branch is one the code may call.
  */
-function analyse(ts, directory, catalog) {
+function analyse(ts, directory, catalog, library = false) {
   const config = ts.getParsedCommandLineOfConfigFile(
     join(directory, "tsconfig.json"),
     {},
@@ -61,14 +56,36 @@ function analyse(ts, directory, catalog) {
   );
   const src = resolve(directory, "src") + sep;
   const options = { ...config?.options, noEmit: true };
+  const located = (name) =>
+    ts.resolveModuleName(name, join(src, "index.ts"), options, ts.sys)
+      .resolvedModule;
   // Without the SDK's types every client call is untyped, so the check could prove nothing.
-  const [types, scopes] = [sdk + "/define", client + "/addon-scopes"].map(
-    (name) =>
-      ts.resolveModuleName(name, join(src, "index.ts"), options, ts.sys)
-        .resolvedModule,
-  );
+  const types = library || located(sdk + "/define");
+  const scopes = located(client + "/addon-scopes");
   if (!types || !scopes) return;
-  const sdkRoot = packageRoot(realpathSync(scopes.resolvedFileName));
+  const sdkPackage = packageAround(
+    realpathSync(scopes.resolvedFileName),
+    client,
+  );
+  if (!sdkPackage)
+    refuse("E_SPEC_PEER", client, `Install ${client} in the project.`);
+  const sdkRoot = sdkPackage.folder + sep;
+  const manifests = new Map();
+  /** The helper manifest that a package exports, found as the project resolves the package. */
+  const manifestOf = (name) => {
+    if (!manifests.has(name))
+      manifests.set(name, helperManifest(name, directory));
+    return manifests.get(name);
+  };
+  // Without it a helper's calls are invisible, and so is the list of operations with a wall-clock window.
+  const sdkManifest =
+    manifestOf(client) ??
+    refuse(
+      "E_SPEC_PEER",
+      `${client}/helper-operations.json`,
+      `This build of ${client} does not say which operations its helpers call. Install a build that exports helper-operations.json.`,
+    );
+  const windows = library ? {} : (sdkManifest.wallClockWindows ?? {});
   const program = ts.createProgram({
     rootNames: (config?.fileNames ?? []).filter((name) =>
       resolve(name).startsWith(src),
@@ -137,32 +154,135 @@ function analyse(ts, directory, catalog) {
     }
   }
   function isWorkspace(node) {
-    const type = checker.getTypeAtLocation(bare(ts, node));
+    const target = bare(ts, node);
+    const type = checker.getTypeAtLocation(target);
     return (
       /\bBridgeWorkspace</.test(checker.typeToString(type)) ||
       type
         .getProperties()
         .some((property) =>
           isResource(checker.getTypeOfSymbolAtLocation(property, node), node),
-        )
+        ) ||
+      (library &&
+        ts.isIdentifier(target) &&
+        (checker.getSymbolAtLocation(target)?.declarations ?? []).some(
+          ts.isParameter,
+        ))
     );
+  }
+  const packages = new Map();
+  /** The name of the package that holds a file. */
+  const packageOf = (file) => {
+    const folder = dirname(file);
+    if (!packages.has(folder)) packages.set(folder, packageAround(file)?.name);
+    return packages.get(folder);
+  };
+  /** What the manifest of a function's package lists for it, or undefined. */
+  function helper(declaration) {
+    const name = declaration.name ?? declaration.parent?.name;
+    if (!name || !ts.isIdentifier(name)) return;
+    const from = packageOf(declaration.getSourceFile().fileName);
+    const helpers = from && manifestOf(from)?.helpers;
+    return helpers && Object.hasOwn(helpers, name.text)
+      ? helpers[name.text]
+      : undefined;
+  }
+  /** Whether a node runs only for some inputs: inside a branch of `if`, `switch`, `?:`, `&&`, `||` or `??`. */
+  function inBranch(node) {
+    for (let child = node; child.parent; child = child.parent) {
+      const parent = child.parent;
+      if (
+        (ts.isIfStatement(parent) && child !== parent.expression) ||
+        (ts.isConditionalExpression(parent) && child !== parent.condition) ||
+        ts.isCaseClause(parent) ||
+        ts.isDefaultClause(parent) ||
+        (ts.isBinaryExpression(parent) &&
+          child === parent.right &&
+          [
+            ts.SyntaxKind.AmpersandAmpersandToken,
+            ts.SyntaxKind.BarBarToken,
+            ts.SyntaxKind.QuestionQuestionToken,
+          ].includes(parent.operatorToken.kind))
+      )
+        return true;
+    }
+    return false;
+  }
+  /**
+   * The request keys of a direct call whose argument is one object literal, or undefined. A spread or a computed
+   * key is `undefined` in the list, since it can add any key.
+   */
+  function requestKeys(access) {
+    let callee = access;
+    while (wraps(ts, callee.parent)) callee = callee.parent;
+    const call = callee.parent;
+    if (
+      !ts.isCallExpression(call) ||
+      call.expression !== callee ||
+      call.arguments.length !== 1
+    )
+      return;
+    const request = bare(ts, call.arguments[0]);
+    if (!ts.isObjectLiteralExpression(request)) return;
+    return request.properties.map((property) =>
+      property.name &&
+      (ts.isIdentifier(property.name) || ts.isStringLiteralLike(property.name))
+        ? property.name.text
+        : undefined,
+    );
+  }
+  /** The reason in a `// raw-time-window: <reason>` comment on the line above a call or above its statement. */
+  function escapeReason(node) {
+    const file = node.getSourceFile();
+    const starts = file.getLineStarts();
+    let statement = node;
+    while (statement.parent && !ts.isStatement(statement))
+      statement = statement.parent;
+    for (const start of [node.getStart(), statement.getStart()]) {
+      const { line } = file.getLineAndCharacterOfPosition(start);
+      const above = file.text.slice(starts[line - 1] ?? 0, starts[line]);
+      const found = /^\s*\/\/\s*raw-time-window:(.*)$/.exec(above.trimEnd());
+      if (found) return found[1].trim();
+    }
   }
 
   const memo = new Map();
-  function walkSlot(file) {
+  function walk(root) {
     const calls = [];
     const dynamic = [];
-    const visited = new Set();
-    const queue = [file];
-    const add = (operation, node) => {
-      if (known.has(operation)) calls.push({ operation, at: where(node) });
+    const raw = [];
+    /** Each walked declaration, and whether it was reached only inside a branch. */
+    const visited = new Map();
+    const queue = [[root, false]];
+    let branch = false;
+    const add = (operation, node, may = false) => {
+      if (known.has(operation))
+        calls.push({
+          operation,
+          at: where(node),
+          may: may || (library && (branch || inBranch(node))),
+        });
+    };
+    /** A call that project code makes itself, which sends a time window unless its request shows none. */
+    const direct = (operation, node) => {
+      add(operation, node);
+      if (!Object.hasOwn(windows, operation)) return;
+      const keys = requestKeys(node);
+      const window = keys?.includes("start") || keys?.includes("end");
+      if (keys && !window && !keys.includes(undefined)) return;
+      raw.push({
+        operation,
+        at: where(node),
+        window: Boolean(window),
+        reason: escapeReason(node),
+      });
     };
     const follow = (identifier) => {
       let symbol = checker.getSymbolAtLocation(identifier);
       if (symbol && symbol.flags & ts.SymbolFlags.Alias)
         symbol = checker.getAliasedSymbol(symbol);
       for (const declaration of symbol?.declarations ?? []) {
-        if (!own(declaration) || visited.has(declaration)) continue;
+        if (!own(declaration) || visited.get(declaration) === false) continue;
         const target =
           ts.isBindingElement(declaration) ||
           ts.isParameter(declaration) ||
@@ -170,7 +290,8 @@ function analyse(ts, directory, catalog) {
           ts.isImportClause(declaration)
             ? undefined
             : declaration;
-        if (target) queue.push(target);
+        if (target)
+          queue.push([target, library && (branch || inBranch(identifier))]);
       }
     };
     const visit = (node) => {
@@ -183,7 +304,7 @@ function analyse(ts, directory, catalog) {
               member(resource.type, node.name.text, node) ?? resource.type,
             ))
         )
-          add(`${resource.name}.${node.name.text}`, node);
+          direct(`${resource.name}.${node.name.text}`, node);
       } else if (ts.isElementAccessExpression(node)) {
         const target = bare(ts, node.expression);
         if (
@@ -199,34 +320,52 @@ function analyse(ts, directory, catalog) {
         const resource = resourceOf(node.initializer);
         if (resource)
           for (const element of node.name.elements)
-            add(
+            direct(
               `${resource.name}.${(element.propertyName ?? element.name).getText()}`,
               element,
             );
+      } else if (ts.isCallExpression(node)) {
+        const declaration = checker.getResolvedSignature(node)?.declaration;
+        const called = declaration && !own(declaration) && helper(declaration);
+        if (called) {
+          for (const operation of called.uses) add(operation, node);
+          for (const operation of called.mayUse ?? [])
+            add(operation, node, true);
+        }
       }
       if (ts.isIdentifier(node)) follow(node);
       ts.forEachChild(node, visit);
     };
     while (queue.length) {
-      const node = queue.pop();
-      if (visited.has(node)) continue;
-      visited.add(node);
+      const [node, optional] = queue.pop();
+      if (visited.has(node) && (optional || !visited.get(node))) continue;
+      visited.set(node, optional);
+      branch = optional;
       visit(node);
     }
-    return { calls, dynamic };
+    return { calls, dynamic, raw };
   }
-  return (name) => {
-    if (!memo.has(name)) {
-      const file = program.getSourceFile(join(directory, name));
-      memo.set(name, file ? walkSlot(file) : undefined);
-    }
-    return memo.get(name);
+  return {
+    program,
+    checker,
+    walk,
+    /** The helper manifests that name a helper for an operation: the kit's, then the client's. */
+    manifests: [!library && manifestOf(sdk), sdkManifest],
+    reach(name) {
+      if (!memo.has(name)) {
+        const file = program.getSourceFile(join(directory, name));
+        memo.set(name, file ? walk(file) : undefined);
+      }
+      return memo.get(name);
+    },
   };
 }
 
 /**
  * Compare the Clockify calls that the code makes with the operations and scopes that the spec declares.
  * The result proves the scopes minimal and complete, or lists each finding with a code and a location.
+ * A direct call of an operation whose time window Clockify reads on the caller's clock is a finding too,
+ * unless a `// raw-time-window: <reason>` comment above it accepts it. The result lists those as escapes.
  */
 export async function checkAddonScopes(options = {}) {
   const directory = resolve(options.directory ?? ".");
@@ -251,8 +390,8 @@ export async function checkAddonScopes(options = {}) {
     operations: catalog,
   });
   const rows = new Map(catalog.map((row) => [row.operation, row]));
-  const reach = analyse(ts, directory, catalog);
-  if (!reach) {
+  const analysis = analyse(ts, directory, catalog);
+  if (!analysis) {
     if (options.optional) return;
     refuse(
       "E_SCOPE_CHECK_UNAVAILABLE",
@@ -261,8 +400,11 @@ export async function checkAddonScopes(options = {}) {
     );
   }
   const findings = [];
+  const escapes = [];
   const slots = {};
   const used = new Map();
+  /** The places of the direct time-window calls already reported, since handlers share code. */
+  const reported = new Set();
   /** A link page and its submit handler share one uses list, so they are checked together. */
   const groups = new Map();
   /** Operations that only unimplemented generated stubs declare. */
@@ -288,13 +430,27 @@ export async function checkAddonScopes(options = {}) {
     const declared = [...group.declared].sort();
     const stub = (await Promise.all(group.files.map(isStub))).every(Boolean);
     const called = new Map();
+    /** Operations that a called helper uses only for some arguments. */
+    const optional = new Map();
     const dynamic = new Set();
+    const raw = [];
     for (const file of group.files) {
-      const found = reach(file);
-      for (const { operation, at } of found?.calls ?? [])
-        if (!called.has(operation)) called.set(operation, at);
+      const found = analysis.reach(file);
+      for (const { operation, at, may } of found?.calls ?? []) {
+        const calls = may ? optional : called;
+        if (!calls.has(operation)) calls.set(operation, at);
+      }
       for (const at of found?.dynamic ?? []) dynamic.add(at);
+      for (const call of found?.raw ?? []) {
+        if (reported.has(call.at)) continue;
+        reported.add(call.at);
+        raw.push(call);
+      }
     }
+    // Such an operation counts as called when the spec lists it, and is not asked for when it does not.
+    for (const [operation, at] of optional)
+      if (declared.includes(operation) && !called.has(operation))
+        called.set(operation, at);
     for (const [operation, at] of called) {
       if (!used.has(operation)) used.set(operation, at);
       if (!declared.includes(operation))
@@ -324,6 +480,36 @@ export async function checkAddonScopes(options = {}) {
         at,
         message: `${id} picks a Clockify operation by a computed name at ${at}. Call each operation by name so the scope check can prove it.`,
       });
+    for (const { operation, at, window, reason } of raw) {
+      if (reason) {
+        escapes.push({
+          item: id,
+          operation,
+          at,
+          reason,
+          message: `${id} calls ${operation} directly at ${at}. Reason given: ${reason}`,
+        });
+        continue;
+      }
+      const helpers = new Intl.ListFormat("en-GB", {
+        type: "disjunction",
+      }).format(
+        helpersFor(operation, analysis.manifests).map(({ name }) => name),
+      );
+      findings.push({
+        code: "E_RAW_TIME_WINDOW",
+        item: id,
+        operation,
+        at,
+        message:
+          `${id} calls ${operation} directly at ${at}. Clockify reads its start and end as wall-clock time in the caller's time zone, so a UTC window is shifted by the installing user's offset. Use ${helpers} instead.` +
+          (reason === ""
+            ? " The raw-time-window comment above the call gives no reason. Write one after the colon."
+            : window
+              ? ""
+              : " If the call sends no start or end, write its argument as an object literal without them."),
+      });
+    }
     if (stub) for (const operation of declared) pending.add(operation);
     slots[id] = {
       files: group.files,
@@ -361,5 +547,57 @@ export async function checkAddonScopes(options = {}) {
     scopes: { declared: declaredScopes, required: [...required.keys()].sort() },
     slots,
     findings,
+    escapes,
+  };
+}
+
+/**
+ * The helper-operations.json of a helper package: each function that `entry` exports and that calls a Clockify
+ * operation on a client it is given. `uses` lists the operations it always calls. `mayUse` lists those it calls
+ * only inside a branch, and those that a helper it calls may use.
+ */
+export function helperOperations({ directory, entry }) {
+  const folder = resolve(directory);
+  const ts = loadTypeScript(folder);
+  const catalog = peer(client + "/addon-scopes", folder).ADDON_SCOPE_OPERATIONS;
+  const analysis = analyse(ts, folder, catalog, true);
+  if (!analysis)
+    refuse(
+      "E_SPEC_PEER",
+      client,
+      `TypeScript cannot resolve ${client} from ${entry}. Build the paired client first.`,
+    );
+  const { program, checker, walk } = analysis;
+  const module = checker.getSymbolAtLocation(
+    program.getSourceFile(join(folder, entry)),
+  );
+  const helpers = {};
+  for (const exported of checker.getExportsOfModule(module)) {
+    const symbol =
+      exported.flags & ts.SymbolFlags.Alias
+        ? checker.getAliasedSymbol(exported)
+        : exported;
+    const declaration = symbol.valueDeclaration;
+    if (
+      !declaration ||
+      !checker.getTypeOfSymbol(symbol).getCallSignatures().length
+    )
+      continue;
+    const required = new Set();
+    const optional = new Set();
+    for (const { operation, may } of walk(declaration).calls)
+      (may ? optional : required).add(operation);
+    if (!required.size && !optional.size) continue;
+    const mayUse = [...optional].filter((name) => !required.has(name)).sort();
+    helpers[exported.name] = {
+      uses: [...required].sort(),
+      ...(mayUse.length && { mayUse }),
+    };
+  }
+  return {
+    package: packageAround(join(folder, entry)).name,
+    helpers: Object.fromEntries(
+      Object.entries(helpers).sort(([a], [b]) => (a < b ? -1 : 1)),
+    ),
   };
 }

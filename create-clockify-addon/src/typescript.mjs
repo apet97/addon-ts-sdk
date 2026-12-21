@@ -126,12 +126,14 @@ function handlers(slots, managed, starts) {
   ${groups.map(([type, items]) => `export type ${type}Handler<K extends ${items.map((s) => quote(s.id)).join("|")}> = (ctx:Context[K]) => ${resultType(type) ? `${resultType(type)} | Promise<${resultType(type)}>` : "unknown"};`).join("\n")}`;
 }
 
-/** A comment that shows how the handler calls each operation in its `uses` list. */
+/** A comment that shows how the handler runs each operation in its `uses` list. */
 function callComment(uses = [], calls = {}) {
-  const lines = uses.filter((name) => calls[name]).map((name) => calls[name]);
+  const lines = uses
+    .filter((name) => calls[name])
+    .flatMap((name) => calls[name].split("\n"));
   if (!lines.length) return "";
   return `// ctx.clockify is bound to this workspace, so leave out workspaceId. Parameters, \`?\` when optional:
-${lines.map((line) => `//   ctx.clockify.${line}`).join("\n")}
+${lines.map((line) => `//   ${line}`).join("\n")}
 `;
 }
 

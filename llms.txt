@@ -79,7 +79,8 @@ Values come from the client's behaviour model (`@apet97/clockify115-sdk/behavior
   page index is unknown per operation, so never treat a short or truncated walk as proof of absence.
 - Count days, weeks and months in the user's own time zone and week start (`users.getCurrentUser` gives `settings.timeZone`
   and `settings.weekStart`): build the period with `localPeriod` and read entries with `entriesStartingIn` from
-  `@apet97/clockify115-sdk/dates` (recipe `local-time.md`). Never send a local period's own instants as list bounds.
+  `@apet97/clockify115-sdk/dates` (recipe `local-time.md`). Never send a local period's own instants as list bounds:
+  `npm run verify` rejects a direct `timeEntries.listForUser` call that can send `start` or `end` (`E_RAW_TIME_WINDOW`).
 - Keep every amount with its currency and never add amounts in different currencies. Units and cross-currency totals are
   unknown in the model; convert with `@apet97/clockify115-sdk/money`.
 - List in a handler's `uses` exactly the operations it calls; the manifest scopes are derived from them and `npm run ready`

@@ -256,6 +256,34 @@ function at(instant: string) {
   return `${parts.day} ${parts.month} ${parts.year}, ${parts.hour}:${parts.minute}`;
 }
 
+/** The calendar day of an instant in a zone, worked out here rather than by the add-on. */
+function dayIn(instant: string, timeZone: string) {
+  return new Intl.DateTimeFormat("en-CA", {
+    timeZone,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(new Date(instant));
+}
+
+/**
+ * Whether one of the member's entries in the asked period starts on another day for the admin who asks than for the
+ * member. The admin is the installing user, whose time zone each run chooses: in UTC only the planted late entry
+ * does, in the member's own zone none does, and far to the east ordinary afternoon entries do too.
+ */
+function onAnotherDay(
+  world: InvariantWorld,
+  period: { readonly start: string; readonly end: string },
+): boolean {
+  return (twinOf(world).state.entries as unknown as TwinEntry[]).some(
+    ({ userId, timeInterval: { start } }) =>
+      userId === SUBJECT &&
+      Date.parse(start) >= Date.parse(period.start) &&
+      Date.parse(start) < Date.parse(period.end) &&
+      dayIn(start, ZONE) !== dayIn(start, world.timeZone),
+  );
+}
+
 /** "2 h 05 min" or "45 min". */
 function span(ms: number) {
   const minutes = Math.round(ms / 60_000);
@@ -511,7 +539,11 @@ export function doctorInvariants(
       {
         name: "it names each planted cause, or says what it could not read",
         check(world) {
-          const causes = plant(world.seed);
+          // Every planted cause is there whoever asks, but the day an entry falls on depends on the admin's zone.
+          const causes = new Set(plant(world.seed));
+          causes.delete("time-zone-day");
+          if (onAnotherDay(world, PERIODS[period(world.seed)]!))
+            causes.add("time-zone-day");
           for (const { asked, symptom } of askedIn(world)) {
             if (asked.status !== 200 || !asked.diagnosis)
               return `answered ${asked.status}`;
@@ -656,8 +688,10 @@ export function doctorInvariants(
                 "the member list, for your own time zone": listed.length,
                 "members with this email": 1,
                 "deactivated members with this email": deactivated ? 1 : 0,
-                [`Sam Subject's entries around ${window.from} to ${window.to}`]:
-                  d.gaps.length ? undefined : subjectEntries,
+                [`Sam Subject's entries from ${window.from} to ${window.to}`]: d
+                  .gaps.length
+                  ? undefined
+                  : subjectEntries,
                 [`project ${PROJECT}`]: 1,
               }[read.about];
               if (want !== undefined && read.records !== want)

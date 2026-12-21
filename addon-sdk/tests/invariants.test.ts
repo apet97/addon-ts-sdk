@@ -1,11 +1,20 @@
 import { describe, expect, it } from "vitest";
-import { defineAddon, job, json, webhook } from "../src/define";
+import {
+  dayWindow,
+  defineAddon,
+  entryHours,
+  job,
+  json,
+  timeEntriesIn,
+  webhook,
+} from "../src/define";
 import { sql } from "../src/stores/sql";
 import {
   checkInvariants,
   defineInvariants,
   formatInvariantReport,
   INVARIANT_UNINSTALL_DATA,
+  type CheckInvariantsOptions,
   type InvariantWorld,
 } from "../src/testing";
 
@@ -467,5 +476,215 @@ describe("checkInvariants and the Clockify twin", { timeout: 60_000 }, () => {
     expect(report.failures[0]?.trace).toContain(
       "Clockify gave up on NEW_TIME_ENTRY after 49 attempts",
     );
+  });
+});
+
+describe("checkInvariants and the installing user's time zone", { timeout: 120_000 }, () => {
+  const ZONES = [
+    "UTC",
+    "America/New_York",
+    "America/Los_Angeles",
+    "Europe/Belgrade",
+    "Asia/Kolkata",
+    "Pacific/Chatham",
+  ];
+  const MINUTE = 60_000;
+  const DAY = 1440 * MINUTE;
+  type Entry = { userId: string; timeInterval: { start: string; end: string | null } };
+
+  /** The zone of the installing user and the time of the twin's clock, read from the twin. */
+  function settingOf(world: InvariantWorld) {
+    const installer = (
+      world.clock.state.users as { id: string; settings: { timeZone: string } }[]
+    ).find((user) => user.id === world.clock.userId)!;
+    // The world names the zone the twin holds.
+    expect(world.timeZone).toBe(installer.settings.timeZone);
+    return { timeZone: installer.settings.timeZone, now: world.clock.now!() };
+  }
+
+  /** What each run of an idle suite starts with. */
+  async function settings(options: Partial<CheckInvariantsOptions> = {}) {
+    const seen: (ReturnType<typeof settingOf> & { seed: number })[] = [];
+    const report = await checkInvariants({
+      addon,
+      invariants: [],
+      steps: [{ name: "nothing happens", run() {} }],
+      setup: (world) => void seen.push({ seed: world.seed, ...settingOf(world) }),
+      length: 1,
+      ...options,
+    });
+    expect(report.ok, formatInvariantReport(report)).toBe(true);
+    return seen;
+  }
+
+  /** The minutes a zone's wall clock is ahead of UTC at an instant. */
+  function offsetMinutes(timeZone: string, instant: number): number {
+    const part = Object.fromEntries(
+      new Intl.DateTimeFormat("en-US", {
+        timeZone,
+        hourCycle: "h23",
+        year: "numeric",
+        month: "numeric",
+        day: "numeric",
+        hour: "numeric",
+        minute: "numeric",
+      })
+        .formatToParts(instant)
+        .map(({ type, value }) => [type, Number(value)]),
+    );
+    const wall = Date.UTC(part.year!, part.month! - 1, part.day, part.hour, part.minute);
+    return (wall - Math.floor(instant / MINUTE) * MINUTE) / MINUTE;
+  }
+
+  it("chooses the zone and the start of Clockify's clock from the seed, near a week boundary or a clock change", async () => {
+    const first = await settings();
+    expect(await settings()).toEqual(first);
+    expect(first.map(({ seed }) => seed)).toEqual(Array.from({ length: 20 }, (_, run) => run + 1));
+    expect(new Set(first.map(({ timeZone }) => timeZone))).toEqual(new Set(ZONES));
+
+    const near = 180 * MINUTE;
+    const nearMonday = first.filter(({ now }) => {
+      // 1970-01-05 was a Monday.
+      const sinceMonday = (((now - 4 * DAY) % (7 * DAY)) + 7 * DAY) % (7 * DAY);
+      return Math.min(sinceMonday, 7 * DAY - sinceMonday) <= near;
+    });
+    const nearChange = first.filter(
+      ({ timeZone, now }) =>
+        offsetMinutes(timeZone, now - near - MINUTE) !== offsetMinutes(timeZone, now + near),
+    );
+    expect(nearMonday.length).toBeGreaterThan(0);
+    expect(nearChange.length).toBeGreaterThan(0);
+    expect(nearChange.every(({ timeZone }) => !["UTC", "Asia/Kolkata"].includes(timeZone))).toBe(
+      true,
+    );
+    expect(new Set([...nearMonday, ...nearChange]).size).toBe(first.length);
+    // Whole minutes, so an entry a step logs "now" has a time Clockify stores as sent.
+    expect(first.every(({ now }) => now % MINUTE === 0)).toBe(true);
+
+    // A caller pins either one through the emulator's own options.
+    const pinned = await settings({
+      emulator: { timeZone: "Europe/Belgrade", now: "2026-07-01T10:00:00Z" },
+      runs: 3,
+    });
+    expect(pinned.map(({ timeZone, now }) => [timeZone, new Date(now).toISOString()])).toEqual(
+      Array.from({ length: 3 }, () => ["Europe/Belgrade", "2026-07-01T10:00:00.000Z"]),
+    );
+  });
+
+  /**
+   * An add-on that sums a user's finished hours on a UTC day. With `raw` it sends the day's two instants to the
+   * time-entry list as they are; without, it reads through timeEntriesIn.
+   */
+  const dayHours = (raw: boolean) =>
+    defineAddon({
+      ...base,
+      actions: (action) => ({
+        hours: action({
+          uses: ["timeEntries.listForUser"],
+          async handler(ctx) {
+            const { userId, day } = ctx.body as { userId: string; day: string };
+            const window = dayWindow(day);
+            let hours = 0;
+            if (raw)
+              for (const entry of await ctx.clockify.timeEntries.listForUser({ userId, ...window }))
+                hours += entryHours(entry);
+            else
+              for await (const entry of timeEntriesIn(ctx.clockify, window, { userId }))
+                hours += entryHours(entry);
+            return json({ hours });
+          },
+        }),
+      }),
+    });
+
+  /** The owner logs half hours around the twin's time; the add-on's sum for each UTC day nearby is checked. */
+  const logged = defineInvariants({
+    invariants: [
+      {
+        name: "a day's hours are the hours of the entries that start in that UTC day",
+        async check(world) {
+          const userId = world.clock.userId;
+          const today = Math.floor(world.clock.now!() / DAY) * DAY;
+          for (const from of [today - DAY, today, today + DAY]) {
+            const day = new Date(from).toISOString().slice(0, 10);
+            let expected = 0;
+            for (const entry of world.clock.state.entries as Entry[]) {
+              const start = Date.parse(entry.timeInterval.start);
+              if (entry.userId !== userId || !entry.timeInterval.end) continue;
+              if (start >= from && start < from + DAY)
+                expected += (Date.parse(entry.timeInterval.end) - start) / (60 * MINUTE);
+            }
+            const response = await world.action("/actions/hours", { userId, day });
+            if (!response.ok) return `The hours of ${day} answered ${response.status}.`;
+            const { hours } = (await response.json()) as { hours: number };
+            if (hours !== expected)
+              return `The add-on counts ${hours} h on ${day}, but the entries that start then have ${expected} h.`;
+          }
+          return undefined;
+        },
+      },
+    ],
+    steps: [
+      {
+        name: "the owner logs half an hour within four hours of now",
+        async run(world) {
+          const start = world.clock.now!() + (world.random.int(480) - 240) * MINUTE;
+          const response = await world.userFetch()(
+            `${world.clock.url}/workspaces/${world.workspaceId}/time-entries`,
+            {
+              method: "POST",
+              headers: { "x-api-key": "local", "content-type": "application/json" },
+              body: JSON.stringify({
+                start: new Date(start).toISOString(),
+                end: new Date(start + 30 * MINUTE).toISOString(),
+                description: "Support",
+              }),
+            },
+          );
+          if (!response.ok) throw new Error(`POST /time-entries returned ${response.status}.`);
+          world.note(`  logged from ${new Date(start).toISOString()}`);
+        },
+      },
+    ],
+    length: 6,
+  });
+
+  it("fails an add-on that sends a UTC day's bounds to the time-entry list, and names the zone and the start", async () => {
+    const report = await checkInvariants({ addon: dayHours(true), ...logged });
+    expect(report.ok).toBe(false);
+    const [failure] = report.failures;
+    expect(failure).toMatchObject({
+      invariant: "a day's hours are the hours of the entries that start in that UTC day",
+      phase: "step",
+    });
+    expect(ZONES.slice(1)).toContain(failure!.timeZone);
+    expect(Number.isFinite(Date.parse(failure!.startedAt))).toBe(true);
+    expect(formatInvariantReport(report)).toContain(
+      `Replay with seed ${failure!.seed} and runs 1: the installing user is in ${failure!.timeZone} ` +
+        `and Clockify's clock starts at ${failure!.startedAt}.`,
+    );
+
+    // The seed alone replays the run, zone and start included.
+    const replayed = await checkInvariants({
+      addon: dayHours(true),
+      ...logged,
+      seed: failure!.seed,
+      runs: 1,
+    });
+    expect(replayed.failures).toEqual(report.failures);
+    // The same steps with the installing user in UTC hide the mistake.
+    const inUtc = await checkInvariants({
+      addon: dayHours(true),
+      ...logged,
+      seed: failure!.seed,
+      runs: 1,
+      emulator: { timeZone: "UTC" },
+    });
+    expect(inUtc.ok, formatInvariantReport(inUtc)).toBe(true);
+  });
+
+  it("passes the same add-on once it reads through timeEntriesIn", async () => {
+    const report = await checkInvariants({ addon: dayHours(false), ...logged });
+    expect(report.ok, formatInvariantReport(report)).toBe(true);
   });
 });

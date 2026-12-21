@@ -36,8 +36,13 @@ export async function userIds(clockify: Clockify): Promise<string[]> {
 async function entriesOf(clockify: Clockify, userId: string): Promise<Entry[]> {
   const entries: Entry[] = [];
   for await (const { items } of iterPages(
+    // Every entry, whenever it started: the request names no start or end.
     (page: PaginatedRequest) =>
-      clockify.timeEntries.listForUser({ ...page, userId }),
+      clockify.timeEntries.listForUser({
+        userId,
+        page: page.page,
+        "page-size": page["page-size"],
+      }),
     {},
     complete,
   ))

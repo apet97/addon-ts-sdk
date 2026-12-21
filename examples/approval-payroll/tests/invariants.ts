@@ -16,6 +16,7 @@ import {
   PAYROLL,
   WEEKS,
   WORKER,
+  WORKER2,
   actAs,
   configure,
   entry,
@@ -536,11 +537,23 @@ function runningEntry() {
   } as unknown as typeof made;
 }
 
+/**
+ * Time just inside each end of both weeks: from Monday 00:30 UTC and from Sunday 23:30 UTC. Clockify reads the bounds
+ * of an entry list in the installing user's time zone, so a week sent as two UTC instants loses the Monday entry west
+ * of UTC and the Sunday entry east of it.
+ */
+function edgeEntries() {
+  return WEEKS.flatMap((week) => [
+    entry(WORKER, week, 0, 6, true, 0.5),
+    entry(WORKER2, week, 6, 0.5, true, 23.5),
+  ]);
+}
+
 /** The payroll suite, exporting to `sink`. Each run starts with an empty payroll system. */
 export function payrollInvariants(sink: Sink) {
   process.env[LOCAL_ORIGIN_VARIABLE] = sink.origin;
   return defineInvariants({
-    emulator: () => payrollTwin([runningEntry()]),
+    emulator: () => payrollTwin([runningEntry(), ...edgeEntries()]),
     env: {
       codec: tokenCodec(
         Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString(

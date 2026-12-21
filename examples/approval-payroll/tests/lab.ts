@@ -63,15 +63,16 @@ function user(id: string) {
 }
 
 let entrySequence = 0;
-/** A finished entry on a day of a week, from 09:00 UTC. Payroll pays billable and non-billable time alike. */
+/** A finished entry on a day of a week, from 09:00 UTC unless `from` names another hour. Payroll pays billable and non-billable time alike. */
 export function entry(
   userId: string,
   week: string,
   day: number,
   hours: number,
   billable = true,
+  from = 9,
 ) {
-  const start = Date.parse(`${week}T09:00:00Z`) + day * DAY;
+  const start = Date.parse(`${week}T00:00:00Z`) + day * DAY + from * HOUR;
   entrySequence++;
   return {
     id: `0000000000000000e${String(entrySequence).padStart(7, "0")}`,
@@ -82,7 +83,7 @@ export function entry(
     timeInterval: {
       start: new Date(start).toISOString(),
       end: new Date(start + hours * HOUR).toISOString(),
-      duration: `PT${hours}H`,
+      duration: Number.isInteger(hours) ? `PT${hours}H` : `PT${hours * 60}M`,
     },
   };
 }
@@ -379,6 +380,8 @@ export interface LabOptions {
   readonly people?: Partial<People>;
   /** Leases in milliseconds for the job runs. Short leases let a restarted process take over sooner. */
   readonly leaseMs?: number;
+  /** The time zone of the owner, who installs the add-on. UTC by default. */
+  readonly timeZone?: string;
 }
 
 /** The add-on, the Clockify twin, the payroll sink and helpers to act as each person. */
@@ -411,6 +414,7 @@ async function assemble(stack: AsyncDisposableStack, options: LabOptions) {
   const clock = emulateAddon({
     manifest,
     ...payrollTwin(options.entries),
+    ...(options.timeZone && { timeZone: options.timeZone }),
     handler: (request) => {
       assert.ok(app, "The add-on is running.");
       return app.fetchHandler(request);

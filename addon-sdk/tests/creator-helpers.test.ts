@@ -1,0 +1,465 @@
+import { spawnSync } from "node:child_process";
+import { readFileSync } from "node:fs";
+import { mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
+import { format } from "prettier";
+import {
+  approveAddon,
+  checkAddonScopes,
+  generateApprovedAddon,
+  generateFromSpec,
+  proposeAddon,
+  startAddonRequest,
+  verifyAddon,
+} from "create-clockify-addon";
+import { helperOperations } from "../../create-clockify-addon/src/scopes.mjs";
+
+// One test hides a package export from the creator, to stand for a package that does not export it.
+const hidden = vi.hoisted(() => ({ module: "" }));
+vi.mock("node:module", async (importOriginal) => {
+  const module = await importOriginal<typeof import("node:module")>();
+  return {
+    ...module,
+    createRequire(base: string | URL) {
+      const load = module.createRequire(base);
+      const resolveModule = (name: string) => {
+        if (name === hidden.module)
+          throw Object.assign(new Error(`${name} is not exported`), {
+            code: "ERR_PACKAGE_PATH_NOT_EXPORTED",
+          });
+        return load.resolve(name);
+      };
+      return Object.assign((name: string) => load(name) as unknown, { resolve: resolveModule });
+    },
+  };
+});
+
+const kit = resolve(import.meta.dirname, "..");
+const sdkManifest = "@apet97/clockify115-sdk/helper-operations.json";
+const entryList = "timeEntries.listForUser";
+
+// Each test type-checks a generated project in a child process, which a loaded machine slows several times over.
+const timeoutMs = 300_000;
+const view = "components.hours.views.week";
+
+/** A new add-on from these spec fields, with these handler files in place of their generated stubs. */
+async function project(fields: object, handlers: Readonly<Record<string, string>> = {}) {
+  const directory = await mkdtemp(join(tmpdir(), "creator-helpers-"));
+  onTestFinished(() => rm(directory, { recursive: true, force: true }));
+  await generateFromSpec({
+    directory,
+    spec: {
+      specVersion: 2,
+      key: "week-hours",
+      name: "Week hours",
+      runtime: "node",
+      store: "sqlite",
+      ...fields,
+    },
+  });
+  await symlink(
+    resolve(import.meta.dirname, "../../node_modules"),
+    join(directory, "node_modules"),
+    "junction",
+  );
+  for (const [id, source] of Object.entries(handlers))
+    await writeFile(join(directory, `src/handlers/${id}.ts`), source);
+  return directory;
+}
+
+/** A new add-on with one view that declares `uses`. Without a handler, the view keeps its generated stub. */
+const addon = (uses: readonly string[], handler?: string) =>
+  project(
+    { components: { hours: { type: "sidebar", views: { week: { uses } } } } },
+    handler === undefined ? {} : { [view]: handler },
+  );
+
+/** The project's own `npm run verify:fast`: the type check, then `create-clockify-addon --check`. */
+const verify = (directory: string) =>
+  spawnSync("npm", ["run", "--silent", "verify:fast"], { cwd: directory, encoding: "utf8" });
+
+const findings = async (directory: string) =>
+  (await checkAddonScopes({ directory })).findings.map(({ code, item }) => [code, item]);
+
+const handler = (imports: string, body: string) => `${imports}
+import type { ViewHandler } from "../generated/handlers.js";
+
+const handler: ViewHandler<"${view}"> = async (ctx) => {
+  const week = dayWindow("2026-01-05", "2026-01-11", ctx.timeZone);
+  let hours = 0;
+${body}
+  return json({ hours });
+};
+export default handler;
+`;
+
+const define = (...names: string[]) =>
+  `import { ${["dayWindow", "entryHours", "json", ...names].join(", ")} } from "@apet97/clockify-addon-sdk/define";`;
+
+const withKitHelper = (options: string) =>
+  handler(
+    define("timeEntriesIn"),
+    `  for await (const entry of timeEntriesIn(ctx.clockify, week${options})) hours += entryHours(entry);`,
+  );
+
+const withSdkHelper = handler(
+  `${define()}\nimport { entriesStartingIn } from "@apet97/clockify115-sdk/dates";`,
+  `  for await (const entry of entriesStartingIn(ctx.clockify.timeEntries, ctx.userId, week))
+    hours += entryHours(entry);`,
+);
+
+describe("operations that a kit or SDK helper calls", () => {
+  it(
+    "counts timeEntries.listForUser as used when the handler reads entries with timeEntriesIn",
+    async () => {
+      const directory = await addon(
+        ["timeEntries.listForUser"],
+        withKitHelper(", { userId: ctx.userId }"),
+      );
+      const result = verify(directory);
+      expect(result.status, result.stdout + result.stderr).toBe(0);
+      const report = await checkAddonScopes({ directory });
+      expect(report.findings).toEqual([]);
+      expect(report.slots[view].calls).toEqual(["timeEntries.listForUser"]);
+      expect(report.scopes.required).toEqual(["TIME_ENTRY_READ"]);
+    },
+    timeoutMs,
+  );
+
+  it(
+    "counts timeEntries.listForUser as used when the handler reads entries with entriesStartingIn",
+    async () => {
+      const directory = await addon(["timeEntries.listForUser"], withSdkHelper);
+      const result = verify(directory);
+      expect(result.status, result.stdout + result.stderr).toBe(0);
+      expect(await findings(directory)).toEqual([]);
+    },
+    timeoutMs,
+  );
+
+  it(
+    "counts an operation that a helper may call as used when the spec lists it, and does not ask for it otherwise",
+    async () => {
+      // Without userId or userIds, timeEntriesIn reads the users first.
+      const everyone = await addon(["timeEntries.listForUser", "users.list"], withKitHelper(""));
+      const report = await checkAddonScopes({ directory: everyone });
+      expect(report.findings).toEqual([]);
+      expect(report.scopes.required).toEqual(["TIME_ENTRY_READ", "USER_READ"]);
+    },
+    timeoutMs,
+  );
+
+  it(
+    "still reports an operation in uses that neither the code nor a called helper uses",
+    async () => {
+      // entriesStartingIn never reads users, and the kit helper without the SDK call reads no entries.
+      const unused = await addon(["timeEntries.listForUser", "users.list"], withSdkHelper);
+      expect(await findings(unused)).toEqual([
+        ["E_OPERATION_UNUSED", view],
+        ["E_SCOPE_UNUSED", "USER_READ"],
+      ]);
+      const none = await addon(["timeEntries.listForUser"], handler(define(), ""));
+      expect(await findings(none)).toEqual([
+        ["E_OPERATION_UNUSED", view],
+        ["E_SCOPE_UNUSED", "TIME_ENTRY_READ"],
+      ]);
+    },
+    timeoutMs,
+  );
+});
+
+describe("the kit's helper-operations.json", () => {
+  it("lists each helper of define that calls Clockify, with what it always calls and what it may call", () => {
+    // From the helpers' own documentation in src/define: timeEntriesIn reads users only without userId or userIds.
+    const expected = {
+      package: "@apet97/clockify-addon-sdk",
+      helpers: {
+        projectNames: { uses: ["projects.list"] },
+        timeEntriesIn: { uses: [entryList], mayUse: ["users.list"] },
+        userNames: { uses: ["users.list"] },
+        workspaceCurrency: { uses: ["workspaces.get"] },
+      },
+    };
+    expect(helperOperations({ directory: kit, entry: "src/define/index.ts" })).toEqual(expected);
+    expect(JSON.parse(readFileSync(join(kit, "helper-operations.json"), "utf8"))).toEqual(expected);
+  }, 60_000);
+});
+
+describe("a direct call of an operation whose time window Clockify reads on the caller's clock", () => {
+  const direct = (request: string, above = "", call = "await ctx.clockify") =>
+    handler(
+      define(),
+      `${above}  const entries = ${call}.timeEntries.listForUser(${request});
+  for (const entry of entries) hours += entryHours(entry);`,
+    );
+  const window = "{ userId: ctx.userId, start: week.start, end: week.end }";
+  /** The file and line of the direct call in a handler. */
+  const place = (source: string) =>
+    `src/handlers/${view}.ts:${source.split("\n").findIndex((line) => line.includes(".listForUser(")) + 1}`;
+
+  it(
+    "rejects a call that sends start and end, and names the place, the cause and the helpers",
+    async () => {
+      const source = direct(window);
+      const directory = await addon([entryList], source);
+      const report = await checkAddonScopes({ directory });
+      expect(report.ok).toBe(false);
+      expect(report.findings).toEqual([
+        expect.objectContaining({
+          code: "E_RAW_TIME_WINDOW",
+          item: view,
+          operation: entryList,
+          at: place(source),
+        }),
+      ]);
+      const { message } = report.findings[0]!;
+      expect(message).toContain(place(source));
+      expect(message).toContain("wall-clock time in the caller's time zone");
+      expect(message).toContain("installing user's offset");
+      // The helpers come from the manifests: the kit's helper that uses the operation, then the SDK's own list.
+      const sdkHelpers = JSON.parse(
+        readFileSync(createRequire(import.meta.url).resolve(sdkManifest), "utf8"),
+      ).wallClockWindows[entryList].helpers as string[];
+      expect(sdkHelpers).toContain("entriesStartingIn");
+      for (const name of ["timeEntriesIn", ...sdkHelpers]) expect(message).toContain(name);
+      const result = verify(directory);
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain(`E_RAW_TIME_WINDOW ${message}`);
+    },
+    timeoutMs,
+  );
+
+  it(
+    "accepts a call whose request is an object literal without start, end and spread",
+    async () => {
+      const directory = await addon([entryList], direct('{ userId: ctx.userId, "page-size": 50 }'));
+      const result = verify(directory);
+      expect(result.status, result.stdout + result.stderr).toBe(0);
+      expect(await findings(directory)).toEqual([]);
+    },
+    timeoutMs,
+  );
+
+  it(
+    "rejects a call when the request does not show what it sends",
+    async () => {
+      for (const source of [
+        direct("{ userId: ctx.userId, ...week }"),
+        direct("request", "  const request = { userId: ctx.userId };\n"),
+        direct('{ userId: ctx.userId, ["start"]: week.start }'),
+      ]) {
+        const report = await checkAddonScopes({ directory: await addon([entryList], source) });
+        expect(report.findings.map(({ code, at }) => [code, at])).toEqual([
+          ["E_RAW_TIME_WINDOW", place(source)],
+        ]);
+        expect(report.findings[0]?.message).toContain("object literal without them");
+      }
+      // A spread beside a named start or end hides nothing: the call sends a window.
+      const named = await checkAddonScopes({
+        directory: await addon(
+          [entryList],
+          direct("{ ...{ userId: ctx.userId }, start: week.start, end: week.end }"),
+        ),
+      });
+      expect(named.findings.map(({ code }) => code)).toEqual(["E_RAW_TIME_WINDOW"]);
+      expect(named.findings[0]?.message).not.toContain("object literal without them");
+    },
+    timeoutMs,
+  );
+
+  it(
+    "accepts a call under a raw-time-window comment that gives a reason, and lists it",
+    async () => {
+      const reason = "the import replays a recorded request as it was sent";
+      const source = direct(window, `  // raw-time-window: ${reason}\n`);
+      const directory = await addon([entryList], source);
+      const report = await checkAddonScopes({ directory });
+      expect(report.findings).toEqual([]);
+      expect(report.escapes).toEqual([
+        expect.objectContaining({ item: view, operation: entryList, at: place(source), reason }),
+      ]);
+      const result = verify(directory);
+      expect(result.status, result.stdout + result.stderr).toBe(0);
+      expect(result.stdout).toContain(
+        `accepted E_RAW_TIME_WINDOW ${view} calls ${entryList} directly at ${place(source)}. Reason given: ${reason}`,
+      );
+      // The comment also counts above the statement when the call starts on a later line.
+      const wrapped = direct(
+        window,
+        `  // raw-time-window: ${reason}\n`,
+        "\n    await ctx.clockify",
+      );
+      const second = await checkAddonScopes({ directory: await addon([entryList], wrapped) });
+      expect(second.findings).toEqual([]);
+      expect(second.escapes.map(({ at }) => at)).toEqual([place(wrapped)]);
+    },
+    timeoutMs,
+  );
+
+  it(
+    "shows each accepted call and its reason in the verify step of the request workflow",
+    async () => {
+      const directory = await mkdtemp(join(tmpdir(), "creator-helpers-workflow-"));
+      onTestFinished(() => rm(directory, { recursive: true, force: true }));
+      await startAddonRequest({ directory, request: "Show the hours I logged in one week." });
+      await writeFile(
+        join(directory, "addon.spec.json"),
+        JSON.stringify({
+          specVersion: 2,
+          key: "week-hours",
+          name: "Week hours",
+          description: "Shows the hours a user logged in one week.",
+          runtime: "node",
+          store: "sqlite",
+          components: { hours: { type: "sidebar", views: { week: { uses: [entryList] } } } },
+        }),
+      );
+      await writeFile(
+        join(directory, "workflow/invariants.ts"),
+        `import { defineInvariants } from "@apet97/clockify-addon-sdk/testing";
+export const invariants = defineInvariants({
+  invariants: [{ name: "the view answers", description: "The view never fails.", check: () => undefined }],
+  steps: [{ name: "a user opens the page", run: () => undefined }],
+});
+`,
+      );
+      await proposeAddon({ directory });
+      await approveAddon({ directory, by: "creator-helpers test", unattended: true });
+      await generateApprovedAddon({ directory });
+      await symlink(resolve(kit, "../node_modules"), join(directory, "node_modules"), "junction");
+      const reason = "the import replays a recorded request as it was sent";
+      const source = await format(direct(window, `  // raw-time-window: ${reason}\n`), {
+        parser: "typescript",
+      });
+      await writeFile(join(directory, `src/handlers/${view}.ts`), source);
+
+      const result = await verifyAddon({ directory, offline: false });
+      const step = result.checks.find(({ id }) => id === "verify");
+      expect(step?.ok, step?.message).toBe(true);
+      expect(step?.message).toContain(
+        `accepted E_RAW_TIME_WINDOW ${view} calls ${entryList} directly at ${place(source)}. Reason given: ${reason}`,
+      );
+    },
+    timeoutMs,
+  );
+
+  it(
+    "rejects a raw-time-window comment without a reason, or one that is not directly above",
+    async () => {
+      const empty = await checkAddonScopes({
+        directory: await addon([entryList], direct(window, "  // raw-time-window:  \n")),
+      });
+      expect(empty.findings.map(({ code }) => code)).toEqual(["E_RAW_TIME_WINDOW"]);
+      expect(empty.findings[0]?.message).toContain("gives no reason");
+      expect(empty.escapes).toEqual([]);
+      const apart = await checkAddonScopes({
+        directory: await addon(
+          [entryList],
+          direct(window, "  // raw-time-window: stale comment\n  hours += 0;\n"),
+        ),
+      });
+      expect(apart.findings.map(({ code }) => code)).toEqual(["E_RAW_TIME_WINDOW"]);
+    },
+    timeoutMs,
+  );
+
+  it(
+    "refuses to check when the SDK exports no helper-operations.json, instead of skipping the check",
+    async () => {
+      const directory = await addon([entryList], direct(window));
+      hidden.module = sdkManifest;
+      onTestFinished(() => {
+        hidden.module = "";
+      });
+      for (const optional of [false, true])
+        await expect(checkAddonScopes({ directory, optional })).rejects.toMatchObject({
+          code: "E_SPEC_PEER",
+          item: sdkManifest,
+          reason: expect.stringContaining("Install a build that exports helper-operations.json."),
+        });
+    },
+    timeoutMs,
+  );
+});
+
+describe("the generated handler stub", () => {
+  const stubOf = async (uses: readonly string[]) =>
+    readFile(join(await addon(uses), `src/handlers/${view}.ts`), "utf8");
+  const manifestOf = (name: string) =>
+    JSON.parse(
+      readFileSync(
+        createRequire(import.meta.url).resolve(`${name}/helper-operations.json`),
+        "utf8",
+      ),
+    ) as {
+      helpers: Record<string, { uses: string[] }>;
+      wallClockWindows?: Record<string, { helpers: string[] }>;
+    };
+
+  it(
+    "starts a time-entry read from timeEntriesIn and dayWindow, says why, and its example passes verify",
+    async () => {
+      const stub = await stubOf([entryList]);
+      expect(stub).toContain("timeEntriesIn(ctx.clockify, dayWindow(");
+      expect(stub).toContain('"@apet97/clockify-addon-sdk/define"');
+      const why = stub.split("\n").filter((line) => line.includes("wall-clock time"));
+      expect(why).toHaveLength(1);
+      expect(why[0]).toContain("caller's time zone");
+      // The direct call with its parameter list is not offered as the way to read entries.
+      expect(stub).not.toContain("listForUser(");
+      expect(stub).not.toContain("start?");
+      expect(stub).not.toContain("end?");
+      for (const name of manifestOf("@apet97/clockify115-sdk").wallClockWindows![entryList]!
+        .helpers)
+        expect(stub).toContain(name);
+
+      // The example is a working call: put into a handler as it stands, it passes the project's checks.
+      const example = stub
+        .split("\n")
+        .find((line) => line.includes("timeEntriesIn(ctx.clockify"))!
+        .replace(/^\/\/\s*/, "")
+        .replace("…", "hours += entryHours(entry);");
+      const directory = await addon(
+        [entryList],
+        handler(define("timeEntriesIn"), `  const userId = ctx.userId;\n  ${example}`),
+      );
+      const result = verify(directory);
+      expect(result.status, result.stdout + result.stderr).toBe(0);
+    },
+    timeoutMs,
+  );
+
+  it("shows each kit helper with a call, and keeps the direct call where it sends no time window", async () => {
+    const { helpers } = manifestOf("@apet97/clockify-addon-sdk");
+    const stub = await stubOf([...new Set(Object.values(helpers).flatMap(({ uses }) => uses))]);
+    for (const name of Object.keys(helpers)) expect(stub).toContain(`${name}(ctx.clockify`);
+    expect(stub).toContain("ctx.clockify.users.list({");
+    expect(stub).toContain("ctx.clockify.workspaces.get()");
+  });
+});
+
+describe("the recipes", () => {
+  it(
+    "local-time.md recommends a spec and a handler that pass verify",
+    async () => {
+      const recipe = await readFile(
+        resolve(kit, "../create-clockify-addon/skill/references/local-time.md"),
+        "utf8",
+      );
+      const block = (language: string) =>
+        new RegExp("```" + language + "\\n([\\s\\S]*?)```").exec(recipe)![1]!;
+      const source = block("ts");
+      expect(source).toContain("entriesStartingIn(");
+      const directory = await project(JSON.parse(block("json")) as object, {
+        [/ViewHandler<"([^"]+)">/.exec(source)![1]!]: source,
+      });
+      const result = verify(directory);
+      expect(result.status, result.stdout + result.stderr).toBe(0);
+      expect(await findings(directory)).toEqual([]);
+    },
+    timeoutMs,
+  );
+});

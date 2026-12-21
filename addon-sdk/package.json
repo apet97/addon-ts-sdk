@@ -30,6 +30,7 @@
     "dist",
     "docs",
     "schemas/clockify-manifests",
+    "helper-operations.json",
     "LICENSE",
     "THIRD_PARTY_NOTICES.md",
     "README.md"
@@ -240,17 +241,19 @@
         "default": "./dist/cjs/ui/blocks.js"
       }
     },
+    "./helper-operations.json": "./helper-operations.json",
     "./schemas/clockify-manifests/provenance.json": "./schemas/clockify-manifests/provenance.json",
     "./schemas/clockify-manifests/*.json": "./schemas/clockify-manifests/*.json"
   },
   "scripts": {
     "generate": "tsx scripts/generate-clockify-manifest.ts",
     "type-check": "tsc -p tsconfig.typecheck.json && tsc -p tsconfig.tests.json",
-    "verify:generated": "node scripts/verify-schema-provenance.cjs && node scripts/verify-generated.cjs && node scripts/generate-behavior-policy.mjs --check",
+    "verify:generated": "node scripts/verify-schema-provenance.cjs && node scripts/verify-generated.cjs && node scripts/generate-behavior-policy.mjs --check && node scripts/generate-helper-operations.mjs --check",
     "generate:behavior": "node scripts/generate-behavior-policy.mjs",
+    "generate:helpers": "node scripts/generate-helper-operations.mjs",
     "verify:schema-live": "node scripts/verify-live-schemas.mjs",
     "clean": "node -e \"require('node:fs').rmSync('dist', { recursive: true, force: true })\"",
-    "build": "npm run clean && npm run generate && tsc -p tsconfig.esm.json && node scripts/fix-esm-extensions.cjs && tsc -p tsconfig.cjs.json && node scripts/finalize-cjs.js && node scripts/fix-cjs-declarations.cjs",
+    "build": "npm run clean && npm run generate && npm run generate:helpers && tsc -p tsconfig.esm.json && node scripts/fix-esm-extensions.cjs && tsc -p tsconfig.cjs.json && node scripts/finalize-cjs.js && node scripts/fix-cjs-declarations.cjs",
     "verify:public-api": "node scripts/verify-public-api.cjs",
     "verify:dist": "node scripts/verify-dist.mjs",
     "verify:package-lint": "node scripts/verify-package-lint.mjs",

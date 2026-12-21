@@ -155,10 +155,10 @@ test("the shipped ledger survives 429s that outlast the job's repeats", async ()
 test("a list walk that takes a rate-limited page for the end of the list breaks the match with Clockify", async () => {
   const report = await planted(
     "lib/sync.ts",
-    "      clockify.timeEntries.listForUser({ ...page, userId }),",
-    `      clockify.timeEntries
-        .listForUser({ ...page, userId })
-        .catch((error: { statusCode?: number }) => {
+    `        "page-size": page["page-size"],
+      }),`,
+    `        "page-size": page["page-size"],
+      }).catch((error: { statusCode?: number }) => {
           if (error.statusCode === 429) return [];
           throw error;
         }),`,

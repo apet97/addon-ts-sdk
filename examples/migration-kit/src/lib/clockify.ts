@@ -2,7 +2,7 @@ import {
   classifyClockifyFailure,
   type ClockifyFailure,
 } from "@apet97/clockify-addon-sdk/clockify115";
-import { entryListBounds, entryStartsIn } from "@apet97/clockify115-sdk/dates";
+import { entriesStartingIn } from "@apet97/clockify115-sdk/dates";
 import {
   clockifyErrorDetail,
   isClockifyApiError,
@@ -258,23 +258,15 @@ export function clockifyDestination(clockify: ImportClient): Destination {
         start: body.start,
         end: new Date(Date.parse(body.start) + 1_000).toISOString(),
       };
-      for await (const page of iterPages(
-        (request: Paged) =>
-          clockify.timeEntries.listForUser({
-            ...request,
-            userId: body.userId,
-            ...entryListBounds(window),
-          }),
-        {},
+      // Clockify reads the bounds of the list in the installing user's time zone; entriesStartingIn asks for a wider
+      // span and keeps the entries that start in the window.
+      for await (const entry of entriesStartingIn(
+        clockify.timeEntries,
+        body.userId,
+        window,
         complete("time entries near one start"),
       ))
-        for (const entry of page.items)
-          if (
-            entry.id &&
-            entryStartsIn(entry, window) &&
-            sameEntry(body, entry)
-          )
-            return { id: entry.id };
+        if (entry.id && sameEntry(body, entry)) return { id: entry.id };
       return undefined;
     },
     createProject: (name, signal) =>

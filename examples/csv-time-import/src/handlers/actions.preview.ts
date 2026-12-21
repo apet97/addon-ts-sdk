@@ -55,14 +55,10 @@ const handler: ActionHandler<"actions.preview"> = async (ctx) => {
       });
     }
     for (const [userId, { first, last }] of spans)
-      for await (const entry of entriesIn(
-        (request) => ctx.clockify.timeEntries.listForUser(request),
-        userId,
-        {
-          start: new Date(first).toISOString(),
-          end: new Date(last + 1_000).toISOString(),
-        },
-      ))
+      for await (const entry of entriesIn(ctx.clockify.timeEntries, userId, {
+        start: new Date(first).toISOString(),
+        end: new Date(last + 1_000).toISOString(),
+      }))
         existing.set(listedKey(userId, entry), entry.id);
   } catch (error) {
     const message = await failureText(error);

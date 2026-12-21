@@ -397,7 +397,12 @@ async function scopes(directory) {
     ? {
         id: "scopes",
         status: "pass",
-        message: `The code calls an operation for each requested scope and declares each call: ${report.scopes.declared.join(", ") || "no scopes"}.`,
+        message: [
+          `The code calls an operation for each requested scope and declares each call: ${report.scopes.declared.join(", ") || "no scopes"}.`,
+          ...report.escapes.map(
+            ({ message }) => `Accepted E_RAW_TIME_WINDOW: ${message}`,
+          ),
+        ].join(" "),
       }
     : {
         id: "scopes",

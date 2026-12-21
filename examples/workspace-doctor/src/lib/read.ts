@@ -1,8 +1,4 @@
-import {
-  entryListBounds,
-  entryStartsIn,
-  startOfDayIn,
-} from "@apet97/clockify115-sdk/dates";
+import { entriesStartingIn, startOfDayIn } from "@apet97/clockify115-sdk/dates";
 import { minorUnits } from "@apet97/clockify115-sdk/domain";
 import { iterPages, type IterOptions } from "@apet97/clockify115-sdk/iter";
 import type { Context } from "../generated/context.js";
@@ -301,16 +297,18 @@ export async function readSnapshot(
     start: startOfDayIn(question.from, timeZone),
     end: startOfDayIn(nextDay(question.to), timeZone),
   };
-  type Entries = Parameters<typeof clockify.timeEntries.listForUser>[0];
   const listed: unknown[] = [];
   let entriesComplete = true;
   try {
-    for await (const page of iterPages(
-      (request: Entries) => clockify.timeEntries.listForUser(request),
-      { userId: subject.id, ...entryListBounds(window) },
+    // Clockify reads the bounds of an entry list as wall-clock time in the installing user's time zone, so
+    // entriesStartingIn asks for a wider span and keeps the entries that start in the window.
+    for await (const row of entriesStartingIn(
+      clockify.timeEntries,
+      subject.id,
+      window,
       complete(`${subject.name}'s entries`),
     ))
-      listed.push(...page.items);
+      listed.push(row);
   } catch (error) {
     if (!(error instanceof Incomplete)) throw error;
     entriesComplete = false;
@@ -318,12 +316,10 @@ export async function readSnapshot(
   }
   const entriesSource = log(
     "timeEntries.listForUser",
-    `${subject.name}'s entries around ${window.from} to ${window.to}`,
+    `${subject.name}'s entries from ${window.from} to ${window.to}`,
     listed.length,
   );
-  const entries = listed
-    .filter((row) => entryStartsIn(record(row) as never, window))
-    .flatMap((row) => entry(row, entriesSource) ?? []);
+  const entries = listed.flatMap((row) => entry(row, entriesSource) ?? []);
 
   const projectIds = [
     ...new Set(

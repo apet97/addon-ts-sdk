@@ -1,0 +1,28 @@
+{
+  "package": "@apet97/clockify-addon-sdk",
+  "helpers": {
+    "projectNames": {
+      "uses": [
+        "projects.list"
+      ]
+    },
+    "timeEntriesIn": {
+      "uses": [
+        "timeEntries.listForUser"
+      ],
+      "mayUse": [
+        "users.list"
+      ]
+    },
+    "userNames": {
+      "uses": [
+        "users.list"
+      ]
+    },
+    "workspaceCurrency": {
+      "uses": [
+        "workspaces.get"
+      ]
+    }
+  }
+}

@@ -155,6 +155,15 @@ for (const [why, file, original, replacement, options] of [
         new Set(PLANTABLE.filter((cause) => cause !== "rate-change")),
     },
   ],
+  // Seed 1 installs the add-on as an admin in America/New_York, where none of the member's entries starts on another
+  // day than in the member's America/Los_Angeles; read as UTC, the late entry does.
+  [
+    "the asking admin's time zone as UTC",
+    "lib/diagnose.ts",
+    "const theirs = viewer?.timeZone;",
+    'const theirs = viewer?.timeZone && "UTC";',
+    {},
+  ],
   [
     "timeRoundingInReports as always true",
     "lib/read.ts",

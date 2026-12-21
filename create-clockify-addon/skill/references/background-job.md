@@ -51,7 +51,7 @@ From the required-fields-audit example, `src/handlers/jobs.backfill.ts`:
 
 ```ts
 import { policy } from "@apet97/clockify115-sdk/behavior";
-import { entryListBounds } from "@apet97/clockify115-sdk/dates";
+import { entriesStartingIn } from "@apet97/clockify115-sdk/dates";
 import { iterPages, type IterOptions } from "@apet97/clockify115-sdk/iter";
 import { requiredEntryFields } from "@apet97/clockify115-sdk/timer";
 import type { JobHandler } from "../generated/handlers.js";
@@ -79,17 +79,25 @@ const handler: JobHandler<"jobs.backfill"> = async (ctx) => {
   const { clockify } = ctx;
   const { workspaceSettings } = await clockify.workspaces.get();
   const required = requiredEntryFields(workspaceSettings);
-  const window = entryListBounds({
+  // The entries that start in the last BACKFILL_DAYS days. Clockify reads the bounds of an entry list as wall-clock
+  // time in the installing user's time zone, so entriesStartingIn asks for a wider span and keeps these entries.
+  const window = {
     start: new Date(startedAt - BACKFILL_DAYS * DAY_MS).toISOString(),
     end: new Date(startedAt).toISOString(),
-  });
+  };
   type Users = Parameters<typeof clockify.users.list>[0];
-  type Entries = Parameters<typeof clockify.timeEntries.listForUser>[0];
   const listUsers = (request: Users) => clockify.users.list(request);
-  const listEntries = (request: Entries) =>
-    clockify.timeEntries.listForUser(request);
   let users = 0;
   let entries = 0;
+  let batch: ReturnType<typeof recordEntry>[] = [];
+  /** Write the rows read so far in one transaction. */
+  const store = async () => {
+    if (!batch.length) return;
+    await ctx.fence();
+    await db.atomic(batch);
+    entries += batch.length;
+    batch = [];
+  };
   for await (const userPage of iterPages(
     listUsers,
     { status: "ALL", "include-roles": false },
@@ -97,25 +105,23 @@ const handler: JobHandler<"jobs.backfill"> = async (ctx) => {
   )) {
     for (const user of userPage.items) {
       users++;
-      for await (const entryPage of iterPages(
-        listEntries,
-        { userId: user.id, ...window },
+      for await (const entry of entriesStartingIn(
+        clockify.timeEntries,
+        user.id,
+        window,
         complete,
       )) {
-        if (!entryPage.items.length) continue;
-        await ctx.fence();
-        await db.atomic(
-          entryPage.items.map((entry) =>
-            recordEntry(
-              ctx.workspaceId,
-              required,
-              { ...entry, userId: user.id },
-              { kind: "listed", startedAt },
-            ),
+        batch.push(
+          recordEntry(
+            ctx.workspaceId,
+            required,
+            { ...entry, userId: user.id },
+            { kind: "listed", startedAt },
           ),
         );
-        entries += entryPage.items.length;
+        if (batch.length === PAGE_SIZE) await store();
       }
+      await store();
     }
   }
   return { users, entries };

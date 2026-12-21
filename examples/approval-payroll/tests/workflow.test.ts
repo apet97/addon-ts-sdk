@@ -4,6 +4,7 @@ import { batchId } from "../src/lib/destination.js";
 import { checkPage } from "./page.js";
 import {
   checkReapprovalByAnotherManager,
+  entry,
   lab,
   MANAGER,
   MANAGER2,
@@ -39,6 +40,36 @@ async function lengthen(world: Lab, options?: { deliver?: boolean }) {
     options,
   );
 }
+
+test("with the installing owner in America/New_York, each week pays the time that starts in its UTC week", async () => {
+  // Four half hours around Monday 00:00 UTC, where the two weeks meet: an hour on each side.
+  await using world = await lab({
+    timeZone: "America/New_York",
+    entries: [
+      entry(WORKER, WEEK, 6, 0.5, true, 22),
+      entry(WORKER, WEEK, 6, 0.5, true, 23.5),
+      entry(WORKER, OTHER_WEEK, 0, 0.5, true, 0),
+      entry(WORKER, OTHER_WEEK, 0, 0.5, true, 1.5),
+    ],
+  });
+  await world.configure();
+  for (const week of WEEKS) {
+    const answer = await world.act(MANAGER, "/actions/prepare", {
+      period: week,
+    });
+    assert.equal(answer.status, 200, answer.body.message);
+    await world.idle();
+    const period = await world.period(week);
+    assert.equal(period?.stage, "open");
+    // The worker's two 8 h days of the week, and the hour on this week's side of the boundary.
+    assert.equal(
+      period.lines.find(({ userId }) => userId === WORKER)?.seconds,
+      17 * 3600,
+      week,
+    );
+  }
+  assert.deepEqual(world.errors, []);
+});
 
 for (const store of ["sqlite", "postgres"] as const)
   test(`${store}: a week goes from prepared to exported once, with the lines both people saw`, async () => {
