@@ -14,17 +14,18 @@ export function database(db: SqlDatabase | undefined): SqlDatabase {
   return db;
 }
 
-/** Save a note of the workspace. The table has a workspace_id column, so uninstall removes its rows. */
+/** Save a note of the workspace at `now`, the handler's clock. The table has a workspace_id column, so uninstall removes its rows. */
 export async function addNote(
   db: SqlDatabase,
   workspaceId: string,
   text: string,
+  now: number,
 ): Promise<Note> {
   const id = crypto.randomUUID();
   await db.run(
     sql(
       "INSERT INTO notes (workspace_id, id, text, created_at) VALUES (?, ?, ?, ?)",
-      [workspaceId, id, text, Date.now()],
+      [workspaceId, id, text, now],
     ),
   );
   return { id, text };

@@ -8,6 +8,9 @@ const handler: ActionHandler<"components.notes.actions.addNote"> = async (
   // The handler checks the body itself: a `body` declaration in the spec does not type-check in the
   // generated code. A missing or empty text answers 400.
   const { text } = readBody({ text: "string" }, ctx.body);
-  return json(await addNote(database(ctx.db), ctx.workspaceId, text), 201);
+  return json(
+    await addNote(database(ctx.db), ctx.workspaceId, text, ctx.now()),
+    201,
+  );
 };
 export default handler;
