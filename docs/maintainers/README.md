@@ -8,6 +8,7 @@ Builders should start with [How an add-on works](../how-an-addon-works.md) and t
 
 - [Architecture](architecture.md)
 - [Product surface](product-surface.md)
+- [Projections](projections.md)
 
 ## Verification and release
 
