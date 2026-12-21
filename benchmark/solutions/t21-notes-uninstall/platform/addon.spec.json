@@ -1,0 +1,31 @@
+{
+  "specVersion": 2,
+  "key": "workspace-notes",
+  "name": "Workspace notes",
+  "description": "A shared notepad for the workspace. Uninstalling the add-on deletes the notes.",
+  "schemaVersion": "1.3",
+  "runtime": "node",
+  "store": "sqlite",
+  "components": {
+    "notes": {
+      "type": "sidebar",
+      "label": "Notes",
+      "accessLevel": "EVERYONE",
+      "path": "/notes",
+      "views": { "notes": { "path": "/api/notes", "accessLevel": "EVERYONE" } },
+      "actions": {
+        "addNote": { "path": "/api/notes", "accessLevel": "EVERYONE" }
+      }
+    }
+  },
+  "migrations": [
+    {
+      "version": 1,
+      "description": "The notes of each workspace.",
+      "statements": [
+        "CREATE TABLE notes (workspace_id TEXT NOT NULL, id TEXT NOT NULL, text TEXT NOT NULL, created_at BIGINT NOT NULL, PRIMARY KEY (workspace_id, id))"
+      ]
+    }
+  ],
+  "$schema": "./node_modules/create-clockify-addon/addon.spec.schema.json"
+}
