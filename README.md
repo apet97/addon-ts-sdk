@@ -147,10 +147,10 @@ For a new version, maintainers run `npm run release:verify` before publication a
 
 ## Development
 
-The packages support Node 22.13.0 or newer. The examples and `npm run ci:verify` need Node 24.15 or newer. The Clockify client and the testkit come from a `clockify-ts-sdk` checkout next to this one: clone both as [Build your first add-on](#build-your-first-add-on) shows.
+The packages support Node 22.13.0 or newer. The examples and `npm run ci:verify` need Node 24.15 or newer. The Clockify client and the testkit come from the `clockify-ts-sdk` commit that `.clockify-ts-sdk-ref` names; [Build your first add-on](#build-your-first-add-on) shows the setup.
 
 ```bash
-npm run local:setup     # install, build and link both checkouts
+npm run local:setup     # link the Clockify SDK: a checkout next to this one, else the pinned commit, fetched and built
 npm run verify:quick    # while you edit: only what the changed files can affect
 npm test -w @apet97/clockify-addon-sdk -- tests/<file>.test.ts   # one test file
 npm run verify:full     # before a push: every test project and the docs, generated and formal checks
