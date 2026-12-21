@@ -14,11 +14,20 @@ const { sql } = source("stores/sql");
 const { readSubject } = source("jobs/subjects");
 const { createBridgeGuard, compileManifestScopeGuard } =
   source("clockify115/guard");
+const { addon: policy } = source("generated/behavior-policy");
+
+const LEASE_MS = 1;
+/**
+ * A worker that takes a row over from a sender that recorded no answer searches for it only from
+ * this long after that sender's lease began: the lease, then the limit of one attempt. Until then
+ * the first send may still land.
+ */
+const OLD_SEND_MS = LEASE_MS + policy.deadline;
 
 const options = (clock) => ({
   now: clock.now,
   autoRenew: false,
-  leaseMs: 1,
+  leaseMs: LEASE_MS,
   shutdownWaitMs: 0,
 });
 const makeJob = (subjectId, run) => ({ subjectId, kind: "run", run });
@@ -681,6 +690,7 @@ async function ledgerHistory(r, pair, phase, readback, resumeFirst) {
     options(clock),
   );
   await create(a.store, subjectId);
+  const leased = clock.time;
   const rowKey = "item";
   const observeSend = async (marker) => {
     const row = await b.store.getRow(subjectId, rowKey);
@@ -762,6 +772,17 @@ async function ledgerHistory(r, pair, phase, readback, resumeFirst) {
           return one;
         }),
       );
+    if (phase === "sent" || phase === "sending") {
+      clock.time = leased + OLD_SEND_MS - 1;
+      const early = (await restart()).result;
+      r.equal(
+        "a takeover does not search while the old send can land",
+        steps,
+        [early?.status, early?.marker, early?.reason, searches],
+        ["possibly-committed", "original", "sent", []],
+      );
+      clock.time++;
+    }
     const attempt = await restart();
     resume.resolve();
     const old = await start.completion;
@@ -1334,6 +1355,8 @@ async function rowBounds(r, { dialect, first, second, clock }) {
     await waitForPause(a, started);
     clock.time++;
     const early = await recover();
+    clock.time = at + OLD_SEND_MS - 1;
+    const waiting = await recover();
     clock.time++;
     const absent = await recover();
     land.resolve();
@@ -1342,23 +1365,34 @@ async function rowBounds(r, { dialect, first, second, clock }) {
     const retained = await recover();
     r.equal(
       "late success survives an empty search after settlement",
-      [dialect, "send", "repair", "wait", "absent", "land", "found"],
+      [
+        dialect,
+        "send",
+        "repair",
+        "unsettled",
+        "old send",
+        "absent",
+        "land",
+        "found",
+      ],
       [
         sends,
         reads,
-        early.status,
-        absent.status,
+        [early.status, early.reason],
+        [waiting.status, waiting.reason],
+        [absent.status, absent.reason],
         found.targetId,
         retained.targetId,
       ],
       [
         1,
         [
-          ["stored", at, at + 2],
-          ["stored", at, at + 2],
+          ["stored", at, at + OLD_SEND_MS],
+          ["stored", at, at + OLD_SEND_MS],
         ],
-        "possibly-committed",
-        "possibly-committed",
+        ["possibly-committed", "sent"],
+        ["possibly-committed", "sent"],
+        ["possibly-committed", "absent"],
         "late-id",
         "late-id",
       ],

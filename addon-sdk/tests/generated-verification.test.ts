@@ -29,7 +29,8 @@ describe("generated verification", () => {
     });
 
     expect(generatedFileMtimes()).toEqual(before);
-  }, 15_000);
+    // The helper-operations check type-checks the SDK source: 3 s alone, more than 15 s beside the other test files on CI.
+  }, 60_000);
 });
 
 it.each(["generator failure", "content drift"])(

@@ -139,13 +139,18 @@ function parameter(operation: AddonScopeOperationName, name: string): SegmentChe
 
 function compilePath({ operation, path, service, method }: AddonScopeOperation) {
   const checks: { index: number; test: SegmentCheck }[] = [];
-  const template = path.split("/").map((part, index) => {
+  const parts = path.split("/");
+  const template = parts.map((part, index) => {
     const name = /^\{(\w+)\}$/.exec(part)?.[1];
     if (!name) return part;
     if (name !== "workspaceId") checks.push({ index, test: parameter(operation, name) });
     return "{}";
   });
-  return { key: service + " " + method + " " + template.join("/"), checks };
+  return {
+    key: service + " " + method + " " + template.join("/"),
+    checks,
+    literals: parts.filter((part) => !part.startsWith("{")),
+  };
 }
 
 function routePath(parts: string[], workspaceId: string) {
@@ -192,10 +197,10 @@ function manifestGuard(
     const write =
       method !== "GET" && !("scope" in addonScope && addonScope.scope.endsWith("_READ"));
     const route = Object.freeze({ operation, write });
-    const { key, checks } = compilePath(row);
+    const { key, checks, literals: fixed } = compilePath(row);
     if (routes.has(key)) throw new BridgeGuardError("Ambiguous Clockify operation path.");
     routes.set(key, { route, checks });
-    for (const part of row.path.split("/")) if (!part.startsWith("{")) literals.add(part);
+    for (const part of fixed) literals.add(part);
     allowed.add(operation);
   }
   if (requested && requested.size !== allowed.size)
