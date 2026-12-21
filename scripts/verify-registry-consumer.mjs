@@ -609,7 +609,7 @@ async function verifyPacked() {
       ({ manifest }) => manifest.name === "@apet97/clockify115-sdk",
     ).manifest;
     console.log(
-      `\nQuick starts and consumers OK with packed packages from ${upstream} and clockify-ts-sdk ${ref}:\n${[
+      `\nQuick starts and consumers OK with packed packages from ${upstream} and clockify-ts-sdk ${head}:\n${[
         ...packages
           .filter(({ manifest }) => manifest !== client)
           .map(
