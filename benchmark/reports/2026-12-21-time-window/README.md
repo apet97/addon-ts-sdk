@@ -82,6 +82,31 @@ which the benchmark runner wrote. The project rows come from `projects.md`: afte
   `timezone` claim, so every add-on failed it (`0b4710b`). The numbers above are from runs after
   that fix. A first start of both runs, before the fix, is not counted.
 
+## Regression check on the other 26 tasks
+
+The six tasks above are time tasks. To see whether the new check or the twin's new rules made
+other work harder, the final code (addon-ts-sdk `a7e07ec`, clockify-ts-sdk `d25d6c9e`) ran the other
+26 tasks once, with the kit.
+
+| Measure | Result |
+| --- | --- |
+| Runs that pass every hidden test | 24 of 26 |
+| Failed: `t02-default-description` | The add-on stopped before it served `/manifest` (category `setup`). |
+| Failed: `t09-tag-normalizer` | 3 of 4 hidden tests; a tag name kept a leading space (category `write`). |
+| Agent reports that name `E_RAW_TIME_WINDOW` | 0 of 26 |
+| Cost of the 26 counted runs (USD) | 11.66 |
+
+The last full run before this work (2026-12-20, a kit two days older, an older twin) passed 19 of
+the same 26 tasks, with `t02` among its failures. That run is not a pair for this one: the kit and
+the twin both differ, and each task ran once. The rule written before the run was: fewer than 16
+passing, or a failure that names the time-window check or a time window, means a regression.
+Neither happened. So these runs give no sign that the time-window work made other tasks harder.
+With the first repeat of each of the six time tasks above, 30 of the 32 tasks pass.
+
+The two runs were stopped five times in all by a signal from outside the benchmark while an agent
+worked, and resumed with `--resume`. The cause is not known. A task that was in progress started again; no
+finished result was lost.
+
 ## What to do next (from these runs)
 
 - 7 of 18 "after" projects fail their own format check and 2 fail lint, so the full `npm run verify`
@@ -94,4 +119,5 @@ which the benchmark runner wrote. The project rows come from `projects.md`: afte
 | --- | --- |
 | `before.md`, `after.md`, `raw-twin.md` | The runner's result tables for each run, with every run's cost, time and failed categories. |
 | `projects.md` | For each kit and task: which helper the projects use, and whether their own checks pass. |
+| `other-tasks-1.md`, `other-tasks-2.md` | The runner's result tables for the regression check on the other 26 tasks. |
 | `analyse.mjs` | The script that wrote `projects.md` from the kept projects of a `--keep` run. |
