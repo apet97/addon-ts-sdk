@@ -44,8 +44,11 @@ start({
         .slice(0, 10);
       const from = midnight(date, timeZone);
       const until = midnight(next, timeZone);
-      // The twin answers 501 to a ranged list for a user outside UTC; userEntries falls back.
-      const range = `start=${new Date(from).toISOString()}&end=${new Date(until).toISOString()}`;
+      // Clockify reads the list bounds as wall-clock times in the caller's time zone, so the day's own instants
+      // would shift the rows by that zone's offset. Ask for a day more on each side and keep the entries whose
+      // start instant falls in the day.
+      const DAY = 86_400_000;
+      const range = `start=${new Date(from - DAY).toISOString()}&end=${new Date(until + DAY).toISOString()}`;
       let total = 0;
       let count = 0;
       for (const row of await api.userEntries(String(claims.user), range)) {
