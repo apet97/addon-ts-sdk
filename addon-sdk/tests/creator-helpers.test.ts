@@ -422,6 +422,14 @@ describe("a direct call of an operation whose time window Clockify reads on the 
       expect(result.stdout).toContain(
         `accepted E_RAW_TIME_WINDOW ${view} calls ${entryList} directly at ${place(source)}. Reason given: ${reason}`,
       );
+      // The readiness report passes the scope check and shows the accepted call to the person who reads it.
+      const ready = await checkAddonReadiness({ directory, audit: false });
+      expect(ready.checks.find(({ id }) => id === "scopes")).toMatchObject({
+        status: "pass",
+        message: expect.stringContaining(
+          `Accepted E_RAW_TIME_WINDOW: ${view} calls ${entryList} directly at ${place(source)}. Reason given: ${reason}`,
+        ),
+      });
       // The comment also counts above the statement when the call starts on a later line.
       const wrapped = direct(
         window,
