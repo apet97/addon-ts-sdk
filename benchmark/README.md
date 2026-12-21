@@ -221,6 +221,8 @@ and `other`.
 
 - checks the files;
 - grades the stub add-on: the hidden tests must run against the twin without a harness error, and must fail;
+- runs `npm run verify` in every platform reference solution, in its scratch folder under the run sandbox, as an
+  agent does. It must pass, so a correct add-on made with the kit passes the kit's own checks;
 - grades every reference solution, which must pass under the run sandbox, and the wrong one, which must fail.
 
 Reference solutions exist for t01, t10, t11, t13, t20, t24 and t26–t30 (platform) and for t11, t12, t17, t19, t23

@@ -33,6 +33,7 @@ import {
   declaredTestCount,
   gradingProblems,
   outcome,
+  verifyCheck,
 } from "./lib/outcome.mjs";
 
 const here = import.meta.dirname;
@@ -552,6 +553,23 @@ async function dryRunOne(task, ctx) {
       condition === "platform" ? join(paths.scratch, "addon") : paths.scratch,
       { recursive: true },
     );
+    // Before the grading, so that verify sees the solution as it is committed, as an agent's last step does.
+    if (kind === "platform") {
+      const invocation = agentInvocation("npm run verify", ctx, paths);
+      const verified = verifyCheck(
+        await runCommand(invocation.command, {
+          cwd: join(paths.scratch, "addon"),
+          env: invocation.env,
+          timeoutMs: 10 * 60_000,
+        }),
+      );
+      endProcessesIn(paths.scratch, paths.tmp);
+      record(
+        "the platform reference solution passes its own verify",
+        verified.ok,
+        verified.detail,
+      );
+    }
     const graded = await grade(task, paths, ctx);
     record(
       kind === "wrong"

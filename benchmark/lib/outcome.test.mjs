@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { agentReport, isOutage, outcome } from "./outcome.mjs";
+import { agentReport, isOutage, outcome, verifyCheck } from "./outcome.mjs";
 
 const cli = (fields) =>
   JSON.stringify({
@@ -121,4 +121,33 @@ test("fewer reported tests than the file declares fail the run", () => {
     outcome(agent, { tests: [pass, pass, pass], declared: 3 }),
     "passed",
   );
+});
+
+test("a solution passes its own verify only when the command ends by itself with exit code 0", () => {
+  assert.deepEqual(verifyCheck(finished("ok", { code: 0 })), {
+    ok: true,
+    detail: "",
+  });
+  const failed = verifyCheck(
+    finished("> format:check\n[warn] src/index.ts\n", {
+      code: 1,
+      stderr:
+        "Code style issues found in the above file.\n" +
+        "npm notice\nnpm notice New major version of npm available!\n".repeat(
+          40,
+        ),
+    }),
+  );
+  assert.equal(failed.ok, false);
+  assert.match(failed.detail, /exited with code 1/);
+  assert.match(failed.detail, /\[warn\] src\/index\.ts/);
+  assert.match(failed.detail, /Code style issues found/);
+  // npm's own notices come last and say nothing about the failure.
+  assert.doesNotMatch(failed.detail, /npm notice/);
+  // The time cap ends the command, and npm then reports no exit code or 0 from a step that passed.
+  const late = verifyCheck(finished("", { code: 0, timedOut: true }));
+  assert.equal(late.ok, false);
+  assert.match(late.detail, /timed out/);
+  // A signal leaves no exit code.
+  assert.equal(verifyCheck(finished("", { code: null })).ok, false);
 });
