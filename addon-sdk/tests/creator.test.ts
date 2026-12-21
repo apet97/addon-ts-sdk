@@ -1014,6 +1014,29 @@ describe("spec project ownership", () => {
       });
   });
 
+  it("writes a route test that parses for an admin-only view and an admin-only action", async () => {
+    const { directory, at } = await fixture();
+    await generateFromSpec({
+      directory,
+      spec: {
+        ...project,
+        components: {
+          audit: {
+            type: "sidebar",
+            accessLevel: "ADMINS",
+            uses: ["workspaces.get"],
+            views: { rows: { uses: ["users.list"] } },
+          },
+        },
+      },
+    });
+    const routes = (await readFile(at("tests/routes.test.ts"), "utf8")).replace(/\s+/g, " ");
+    expect(routes).toContain('await twin.call("/views/rows", { role: "member" })');
+    expect(routes).toContain(
+      'await twin.call("/actions/start", { method: "POST", body: {}, role: "member", })',
+    );
+  });
+
   it("regenerates a different target and prunes obsolete generated files", async () => {
     const { directory, at } = await fixture();
     await generateFromSpec({ directory, spec: { ...project, settings } });

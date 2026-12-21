@@ -381,7 +381,7 @@ export function routeTests(routes) {
       //   assert.equal(status, 200); assert.deepEqual(body, {...});
       //   assert.equal((await twin.user("GET", "/tags/" + tag.id)).body.archived, true);
       // and the failures: an unknown ID answers 404, and Clockify's own "doesn't belong" 400 becomes 404 too.
-      ${admin ? `assert.equal((await twin.call(${JSON.stringify(url)}${comma}${options ? options.replace(/}$/, ', role:"member"}') : '{role:"member"}'})).status, 403);` : ""}
+      ${admin ? `assert.equal((await twin.call(${JSON.stringify(url)}${options ? ", " + options.replace(/}$/, ', role:"member"}') : ', {role:"member"}'})).status, 403);` : ""}
       assert.equal((await twin.anonymous(${JSON.stringify(url)}${options ? ', {method:"POST"}' : ""})).status, 401);
     });`;
   });
