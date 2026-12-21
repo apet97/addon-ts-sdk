@@ -1252,7 +1252,7 @@ describe("spec project ownership", () => {
         runtime: "fail",
       });
       expect(memory.found("plan")?.message).toBe(
-        "Raise minimalSubscriptionPlan in addon.spec.json or remove the operation: invoices.list needs STANDARD.",
+        "Raise minimalSubscriptionPlan in addon.spec.json or remove the operation: invoices.list needs STANDARD (invoicing).",
       );
       expect(memory.found("source.hosts")?.message).toContain("src/lib/api.ts:1.");
       expect(memory.found("runtime")?.message).toBe(
@@ -1300,7 +1300,7 @@ describe("spec project ownership", () => {
       expect(drifted.found("manifest")).toBeUndefined();
       const refused = await runCreator(["--ready", "--check"]);
       expect(refused.exitCode).toBe(1);
-      expect(refused.stderr).toContain("Use --ready with at most one directory and --json.");
+      expect(refused.stderr).toContain("Use --ready with at most one directory, --plan and --json.");
     },
     readinessTimeoutMs,
   );
