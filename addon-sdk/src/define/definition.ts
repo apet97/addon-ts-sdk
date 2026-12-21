@@ -34,6 +34,7 @@ import type { Preset } from "../jobs/preset";
 import { type JobDefinition } from "./jobs";
 import type { Link } from "./links";
 import type { Allowed, OperationList, PolicyInput, UnverifiedOperation, Uses } from "./policy";
+import { withProjections, type DeclaredProjection } from "./projections";
 import type { ManagedSettings, SettingsValues, Values } from "./settings";
 
 export type Store = "memory" | SqlDialect;
@@ -107,6 +108,8 @@ interface Metadata extends PolicyInput {
   readonly migrations?: readonly SqlMigration[];
   /** Data migrations that each installation runs once, in version order: at install, and at startup for existing installations. */
   readonly installMigrations?: readonly InstallMigration[];
+  /** Local copies of Clockify records that the SDK keeps correct. Make each with `defineProjection`. They need an SQL store. */
+  readonly projections?: readonly DeclaredProjection[];
   /** Runs after the SDK deleted the installation and every row that names it. Clean up outside systems here. */
   onDeleted?(ctx: DeletedContext): Result<HandlerResponse>;
 }
@@ -247,10 +250,12 @@ export function resolveDefinition(input: AddonDefinition): Definition {
   return snapshot({
     ...input,
     components: typeof components === "function" ? components(component) : components,
-    webhooks: typeof webhooks === "function" ? webhooks(webhook) : webhooks,
     actions: typeof actions === "function" ? actions(action) : actions,
     views: typeof views === "function" ? views(view) : views,
-    jobs: typeof jobs === "function" ? jobs(job) : jobs,
     links: typeof links === "function" ? links(linkPage) : links,
+    ...withProjections(input.projections, {
+      webhooks: typeof webhooks === "function" ? webhooks(webhook) : webhooks,
+      jobs: typeof jobs === "function" ? jobs(job) : jobs,
+    } as Parameters<typeof withProjections>[1]),
   }) as Definition;
 }

@@ -19,6 +19,7 @@ import type { AddonErrorReporter } from "../shared/addon";
 import { AddonStorageError } from "../shared/errors";
 import { AddonDefinitionError } from "./common";
 import { checkTarget, type Definition, type Store } from "./definition";
+import { migrateProjections } from "./projections";
 
 type Reconcile = ClockifyStores["reconcileLeases"];
 export interface AddonStores extends Pick<ClockifyStores, "installations" | "settings"> {
@@ -212,6 +213,7 @@ export async function migrateApplication(
   db: SqlDatabase | undefined,
   now?: () => number,
 ) {
+  await migrateProjections(db, def.key, def.projections, now);
   if (db && def.migrations?.length)
     await migrate(db, { namespace: "addon:" + def.key, migrations: def.migrations, now });
 }

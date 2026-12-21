@@ -4,8 +4,10 @@ A projection is a local copy of Clockify records that the kit keeps correct. An 
 the table, the webhook, the order of changes, the reconcile job and the deletes. The add-on reads the table and
 computes its own values from it.
 
-Status: design. The kit part and the invariant are not built yet. The creator and the three examples come after
-them: [what the design implies for them](#what-changes-next) is at the end.
+Status: the kit part is built. `addon-sdk/src/define/projection-rules.ts` holds the pure rules and
+`addon-sdk/src/define/projections.ts` holds the storage, the webhook application, the reconcile and the read API.
+`addon-sdk/tests/projections.test.ts` tests them. The invariant is not built yet. The creator and the three examples
+come after it: [what the design implies for them](#what-changes-next) is at the end.
 
 ## The declaration
 
@@ -61,10 +63,12 @@ The declaration adds these parts to the add-on. The add-on declares none of them
 - Six webhook subscriptions, one path each (`/projections/<name>/<event>`): `NEW_TIME_ENTRY`, `NEW_TIMER_STARTED`,
   `TIMER_STOPPED`, `TIME_ENTRY_UPDATED`, `TIME_ENTRY_DELETED`, `TIME_ENTRY_RESTORED`. They use `timeEntries.get`.
 - One job, `projection.<name>`, that runs each hour for each installation. It uses `users.list` and
-  `timeEntries.listForUser`. `ctx.jobs.start("projection.<name>")` starts it by hand.
+  `timeEntries.listForUser`. `ctx.jobs.start(entries.job)` starts it by hand.
 - One table and its migration.
 
-An add-on with a projection does not subscribe to these six events itself. It reacts in `changed`.
+An add-on with a projection does not subscribe to these six events itself: `defineAddon` refuses that. It reacts in
+`changed`. `defineAddon` takes one projection in this version. Each call of `with` adds to the handlers of the one
+before.
 
 ## The table
 
@@ -105,10 +109,16 @@ again after about 1, 11 and 31 minutes, so an old delivery can arrive after a ne
 
 | Input | The kit does | Observation |
 | --- | --- | --- |
-| Webhook payload | Takes `id` and the event name. Reads the entry with `timeEntries.get`. | See the next two rows. |
+| Webhook payload of `TIME_ENTRY_DELETED` | Takes `id`. It does not read the entry. | Absent. `at` is the clock when the delivery is handled. |
+| Webhook payload of another event | Takes `id`. Reads the entry with `timeEntries.get`. | See the next three rows. |
 | Fetched entity | Parses it. | Present, with the row. Absent when the entry is out of scope. |
-| Fetch answers "not found" | Looks at the event. | Absent for `TIME_ENTRY_DELETED`. For another event: nothing is written. |
+| Fetch refused, and a later attempt cannot pass | Nothing. | None: nothing is written. The next reconcile decides. |
+| Fetch failed, and a later attempt can pass (a 429, a 5xx, no answer) | Fails the delivery. | None. Clockify sends the delivery again. |
 | List row of a complete list | Parses it. | Present. A stored row that the list does not have: absent. |
+
+A delete is the one event that the kit takes from the payload. No recording shows what Clockify answers for the read
+of a deleted entry, and the twin refuses that read (HTTP 501, `emulator_unknown`, `testkit/emulator.mjs`). A delete
+also needs no field of the record.
 
 One pure function decides each write (`decide` in `projection-rules.ts`):
 
@@ -117,17 +127,20 @@ One pure function decides each write (`decide` in `projection-rules.ts`):
 3. Another present observation replaces the row, or a tombstone.
 4. An absent observation turns a row into a tombstone. With nothing stored, it stores a tombstone.
 
-The shell writes the decision with a compare-and-set on the stored `observed_at`. When another writer was faster, a
-delivery reads and decides again. A reconcile leaves that row to the next run.
+The shell writes the decision with a compare-and-set on the stored `observed_at` and `gone`. When another writer was
+faster, a delivery reads the table and decides again, at most three times. A reconcile leaves that row to the next
+run.
 
-- **Reordering.** Every delivery reads the entry as it is now. The order of deliveries does not matter.
+- **Reordering.** Every delivery but a delete reads the entry as it is now. The order of those deliveries does not
+  matter. A delete has no read to order it by: see [Delete and restore](#delete-and-restore).
 - **Repeats.** The same delivery twice gives the same read. Rule 2 makes the second one write nothing.
 - **Two reads at the same time.** The one that started later wins (rule 1). Two reads that overlap can still be
-  stored in the wrong order, because Clockify gives nothing better than the add-on's clock. The next reconcile
-  repairs it. Processes with different clocks widen this window.
+  stored in the wrong order, because Clockify gives nothing better than the add-on's clock. Of two reads in the same
+  millisecond, the one written last wins. The next reconcile repairs both. Processes with different clocks widen
+  this window.
 - **"Not found" on a new entry.** A read just after a create can answer "not found" (17 of about 6,600 reads,
-  `docs/api-behavior.md`, lag after a write). So "not found" proves a delete only for `TIME_ENTRY_DELETED`.
-  For another event the kit writes nothing, and the next reconcile adds the entry.
+  `docs/api-behavior.md`, lag after a write). So a refused read proves nothing. The kit writes nothing, and the next
+  reconcile adds the entry.
 
 The examples use two more rules that this design drops. Their `version()` text is rule 2. Their 15-minute "a webhook
 row wins over a report row" window exists because they reconcile from a report. The kit reconciles from the entry
@@ -135,12 +148,18 @@ list, so `observed_at` alone orders a webhook and a list row.
 
 ## Delete and restore
 
-- A delete keeps a tombstone: the row with `gone = 1` and the time of the read. A reconcile that listed the entry
-  before the delete has an older `at`, so it cannot bring the entry back (rule 1).
+- A delete keeps a tombstone: the row with `gone = 1` and the time of the delivery. A reconcile that listed the entry
+  before the delete has an older `at`, so it cannot bring the entry back (rule 1). So does a delivery whose read
+  started before the delete.
 - A restore is a present observation that is newer than the tombstone. It replaces it (rule 3).
-- A late delivery for a deleted entry reads "not found". It is not `TIME_ENTRY_DELETED`, so nothing is written.
-- A late `TIME_ENTRY_DELETED` for a restored entry reads the entry and stores it as present.
+- A late delivery for a deleted entry reads the entry. Clockify refuses the read, so nothing is written.
+- A late `TIME_ENTRY_DELETED` for a restored entry stores a tombstone, because a delete carries nothing to order it
+  by. The row is absent until the next reconcile, which lists the entry and stores it again. This is the one case
+  where a delivery makes the table wrong. It needs a delete that Clockify sends again after the user restored the
+  entry.
 - Each complete reconcile deletes the tombstones that are older than its start.
+- A tombstone of an entry that the table never held has no user and no start. A listed entry of any user replaces
+  it.
 
 ## Running timers
 
@@ -158,7 +177,8 @@ For each user of `users.list` (every status):
 2. Only after the whole list arrived: decide each listed entry and each stored row of that user, and write the
    changes in transactions that check the job's ownership (`fencedAtomic`).
 
-After every user: delete old tombstones and rows that started before the window. Then run `reconciled`.
+After every user: delete the tombstones that are older than the start of the run, and the rows that started before
+the window. Then run `reconciled`.
 
 - **A failed or short page** ends the run as failed. The rows of that user are not changed, nothing is deleted for
   later users, and no tombstone is pruned. Earlier users keep their changes: each came from a complete list.
@@ -172,9 +192,9 @@ After every user: delete old tombstones and rows that started before the window.
 - **Derived values.** "Spent this month", a pace, a total: the add-on computes them from `rows()` or with SQL.
 - **Narrower scope.** The table holds every project's entries in the window. An add-on that needs one project filters.
 - **Money.** An entry row has no amount. The add-on reads report totals in `reconciled`, as the examples do today.
-- **Reactions.** `changed(ctx, { event, payload, before, after })` runs after each delivery, when the table is
-  already right. It also runs for a repeat, so it must be safe to run twice. `reconciled(ctx, { users, entries,
-  corrected })` runs inside the job.
+- **Reactions.** `changed(ctx, { before, after })` runs after each delivery, when the table is already right.
+  `ctx.event` and `ctx.payload` are the delivery. It also runs for a repeat, so it must be safe to run twice.
+  `reconciled(ctx, { users, entries, corrected })` runs inside the job.
 
 ## The invariant every projection gets
 
@@ -206,6 +226,7 @@ rule to catch both.
 | Delete: keep a tombstone | retainer-pace, budget-alerts | Declaration. |
 | Delete: remove the row | time-ledger | Declaration. `rows()` hides the tombstone. |
 | Restore | retainer-pace, budget-alerts | Declaration. time-ledger does not subscribe to it today and gains it. |
+| A delete delivery that comes again after the restore | none handles it today | Not handled by the delivery: a delete carries nothing to order it by. The next reconcile stores the entry again. |
 | Repeated delivery (`mode: once`, payload hash) | all three | Declaration. The read makes a repeat harmless. |
 | Old delivery after a new one | all three | Declaration. time-ledger stores the payload today and waits for its reconcile. |
 | Webhook row against reconcile row (15-minute window) | retainer-pace, budget-alerts | Declaration: `observed_at`. The window goes. |
@@ -260,7 +281,9 @@ Creator:
 3. Generate `src/handlers/projections.<name>.changed.ts` and `.reconciled.ts` when the block declares them, with their
    context types.
 4. Refuse a spec that declares a projection and a webhook on one of the six events.
-5. `--ready`: require the `TIME_ENTRY_READ` and `USER_READ` scopes that the kit's operations need.
+5. Scopes: the kit's handlers are not in the project's source, so the creator's walk over the handlers does not see
+   `timeEntries.get`, `users.list` and `timeEntries.listForUser`. The creator adds them for a declared projection, so
+   that the manifest requests `TIME_ENTRY_READ` and `USER_READ` and `--ready` does not report them as unused.
 6. The generated test runs `checkInvariants`, so each projection gets its rule.
 7. The skill and `llms.txt`: one recipe, "keep a copy of time entries".
 

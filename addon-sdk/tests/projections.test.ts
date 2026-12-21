@@ -1,0 +1,844 @@
+import { BadRequestError, InternalServerError } from "@apet97/clockify115-sdk/errors";
+import { emulateAddon } from "@apet97/clockify115-testkit/addon";
+import { afterEach, describe, expect, expectTypeOf, it, onTestFinished, vi } from "vitest";
+import { AddonDefinitionError, defineAddon, defineProjection, webhook } from "../src/define";
+import {
+  decide,
+  entryRow,
+  observe,
+  type EntryRow,
+  type Observation,
+  type StoredEntry,
+} from "../src/define/projection-rules";
+import { applyDelivery, migrateProjections, reconcileProjection } from "../src/define/projections";
+import { sql, type SqlDatabase, type SqlStatement } from "../src/stores/sql";
+import { createSqliteDatabase } from "../src/stores/sqlite";
+
+const USER = "0000000000000000000000a1";
+const OTHER_USER = "0000000000000000000000a2";
+const PROJECT = "0000000000000000000000b1";
+const ENTRY = "0000000000000000000000e1";
+
+/** A time entry as `timeEntries.get` and the entry list return it. */
+function entry(id: string, change: Record<string, unknown> = {}) {
+  return {
+    id,
+    userId: USER,
+    projectId: PROJECT,
+    billable: true,
+    description: "Work",
+    timeInterval: { start: "2026-03-02T09:00:00Z", end: "2026-03-02T10:00:00Z" },
+    ...change,
+  };
+}
+
+const row = (change: Partial<EntryRow> = {}): EntryRow => ({
+  id: ENTRY,
+  userId: USER,
+  startedAt: Date.parse("2026-03-02T09:00:00Z"),
+  endedAt: Date.parse("2026-03-02T10:00:00Z"),
+  projectId: PROJECT,
+  billable: true,
+  ...change,
+});
+const stored = (at: number, change?: Partial<EntryRow>): StoredEntry => ({
+  at,
+  gone: false,
+  row: row(change),
+});
+const present = (at: number, change?: Partial<EntryRow>): Observation => ({
+  at,
+  kind: "present",
+  row: row(change),
+});
+
+describe("the rule that decides each projection write", () => {
+  it("keeps the stored row when an older observation arrives after a newer one", () => {
+    expect(decide(stored(20, { billable: false }), present(10))).toEqual({ kind: "keep" });
+  });
+
+  it("replaces the stored row with a newer observation that differs", () => {
+    expect(decide(stored(10), present(20, { billable: false }))).toEqual({
+      kind: "put",
+      at: 20,
+      row: row({ billable: false }),
+    });
+  });
+
+  it("writes nothing for the same observation twice", () => {
+    expect(decide(undefined, present(10))).toEqual({ kind: "put", at: 10, row: row() });
+    expect(decide(stored(10), present(10))).toEqual({ kind: "keep" });
+    expect(decide(stored(10), present(12))).toEqual({ kind: "keep" });
+  });
+
+  it("turns a row into a tombstone, and keeps the tombstone against an older read of the entry", () => {
+    expect(decide(stored(10), { at: 20, kind: "absent" })).toEqual({ kind: "tombstone", at: 20 });
+    expect(decide({ at: 20, gone: true }, present(10))).toEqual({ kind: "keep" });
+  });
+
+  it("stores a tombstone for an entry it never held, so an older list cannot add it", () => {
+    expect(decide(undefined, { at: 20, kind: "absent" })).toEqual({ kind: "tombstone", at: 20 });
+  });
+
+  it("brings a restored entry back over its tombstone", () => {
+    expect(decide({ at: 20, gone: true }, present(30))).toEqual({
+      kind: "put",
+      at: 30,
+      row: row(),
+    });
+  });
+
+  it("stores the end of a running timer that stopped", () => {
+    const end = Date.parse("2026-03-02T11:30:00Z");
+    expect(decide(stored(10, { endedAt: null }), present(20, { endedAt: end }))).toEqual({
+      kind: "put",
+      at: 20,
+      row: row({ endedAt: end }),
+    });
+  });
+});
+
+describe("what a delivery says about its entry", () => {
+  const scope = { running: true };
+
+  it("takes a delete delivery as absent, and a refused read as no statement", () => {
+    expect(observe("deleted", scope, 5)).toEqual({ at: 5, kind: "absent" });
+    expect(observe("refused", scope, 5)).toBeUndefined();
+  });
+
+  it("takes the entry it read as present", () => {
+    expect(observe(row(), scope, 5)).toEqual(present(5));
+  });
+
+  it("treats a running timer and an entry before the window as absent when the scope leaves them out", () => {
+    expect(observe(row({ endedAt: null }), { running: false }, 5)).toEqual({
+      at: 5,
+      kind: "absent",
+    });
+    expect(observe(row(), { running: true, from: row().startedAt + 1 }, 5)).toEqual({
+      at: 5,
+      kind: "absent",
+    });
+    expect(observe(row(), { running: true, from: row().startedAt }, 5)).toEqual(present(5));
+  });
+});
+
+describe("a time entry as a row", () => {
+  it("keeps the declared fields only, with epoch milliseconds and null for a running timer", () => {
+    expect(
+      entryRow(entry(ENTRY, { timeInterval: { start: "2026-03-02T09:00:00Z", end: null } }), [
+        "billable",
+      ]),
+    ).toEqual({
+      id: ENTRY,
+      userId: USER,
+      startedAt: Date.parse("2026-03-02T09:00:00Z"),
+      endedAt: null,
+      billable: true,
+    });
+  });
+
+  it("reads a missing project, task and description as null and empty text", () => {
+    expect(
+      entryRow({ id: ENTRY, userId: USER, timeInterval: { start: "2026-03-02T09:00:00Z" } }, [
+        "projectId",
+        "taskId",
+        "billable",
+        "description",
+      ]),
+    ).toMatchObject({ projectId: null, taskId: null, billable: false, description: "" });
+  });
+
+  it("refuses a record without its ID, user or start", () => {
+    expect(() => entryRow({ id: ENTRY, userId: USER, timeInterval: {} }, [])).toThrow(TypeError);
+    expect(() =>
+      entryRow({ userId: USER, timeInterval: { start: "2026-03-02T09:00:00Z" } }, []),
+    ).toThrow(TypeError);
+  });
+});
+
+const entries = defineProjection({
+  name: "entries",
+  source: "timeEntries",
+  fields: ["projectId", "billable"],
+  running: true,
+});
+
+/** A workspace of Clockify entries behind the three operations a projection calls, and the add-on's database. */
+async function workspace(projection = entries) {
+  const db = createSqliteDatabase(":memory:");
+  onTestFinished(() => db.close());
+  await migrateProjections(db, "projection-test", [projection]);
+  const held = new Map<string, ReturnType<typeof entry>>();
+  const users = [USER, OTHER_USER];
+  const failing: { page?: number } = {};
+  const clockify = {
+    users: {
+      list: async () => users.map((id) => ({ id })),
+    },
+    timeEntries: {
+      async get({ timeEntryId }: { timeEntryId: string }) {
+        const found = held.get(timeEntryId);
+        if (!found)
+          throw new BadRequestError({
+            code: 501,
+            message: "Time entry doesn't belong to Workspace",
+          });
+        return structuredClone(found);
+      },
+      async listForUser(request: { userId: string; page: number; "page-size": number }) {
+        if (request.page === failing.page) throw new Error("The page failed.");
+        const size = request["page-size"];
+        return [...held.values()]
+          .filter((item) => item.userId === request.userId)
+          .slice((request.page - 1) * size, request.page * size)
+          .map((item) => structuredClone(item));
+      },
+    },
+  };
+  // A test sets `racing.write` to make another change land just before the next write of the code under test.
+  const racing: { write?: () => Promise<unknown> } = {};
+  const race = async () => {
+    const { write } = racing;
+    racing.write = undefined;
+    await write?.();
+  };
+  const watched: SqlDatabase = {
+    dialect: db.dialect,
+    async run(statement) {
+      if (/^(INSERT|UPDATE)/.test(statement.sql)) await race();
+      return db.run(statement);
+    },
+    atomic: (statements) => db.atomic(statements),
+  };
+  const at = (workspaceId: string) => ({
+    db: watched,
+    workspaceId,
+    clockify,
+    async fencedAtomic(statements: readonly SqlStatement[]) {
+      await race();
+      return db.atomic(statements);
+    },
+    progress: async () => {},
+  });
+  const ctx = at("workspace-a");
+  return {
+    db,
+    held,
+    failing,
+    racing,
+    clockify,
+    ctx,
+    at,
+    deliver: (event: string, id = ENTRY) => applyDelivery(projection, ctx, event, id),
+    reconcile: () => reconcileProjection(projection, ctx as never),
+    rows: () => projection.rows(ctx),
+  };
+}
+
+const NOW = Date.parse("2026-03-10T12:00:00Z");
+/** Set the clock a projection reads. */
+function clockAt(ms: number) {
+  vi.spyOn(Date, "now").mockReturnValue(ms);
+}
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
+describe("a projection applies webhook deliveries", () => {
+  it("stores the entry as Clockify holds it when a delivery arrives", async () => {
+    const { held, deliver, rows } = await workspace();
+    clockAt(NOW);
+    held.set(ENTRY, entry(ENTRY));
+    const change = await deliver("NEW_TIME_ENTRY");
+    const expected = {
+      id: ENTRY,
+      userId: USER,
+      startedAt: Date.parse("2026-03-02T09:00:00Z"),
+      endedAt: Date.parse("2026-03-02T10:00:00Z"),
+      projectId: PROJECT,
+      billable: true,
+    };
+    expect(await rows()).toEqual([expected]);
+    expect(change).toEqual({ before: undefined, after: expected });
+  });
+
+  it("keeps the newer state when the older of two reads is written last", async () => {
+    const { held, clockify, deliver, rows } = await workspace();
+    held.set(ENTRY, entry(ENTRY, { billable: true }));
+    // The first delivery reads the old state and then waits before it writes.
+    const read = clockify.timeEntries.get;
+    let release = () => {};
+    const waiting = new Promise<void>((resolve) => (release = resolve));
+    clockify.timeEntries.get = async (request) => {
+      const old = await read(request);
+      await waiting;
+      return old;
+    };
+    clockAt(NOW);
+    const first = deliver("TIME_ENTRY_UPDATED");
+    // The entry changes, and a second delivery reads and stores the new state.
+    clockify.timeEntries.get = read;
+    held.set(ENTRY, entry(ENTRY, { billable: false }));
+    clockAt(NOW + 1_000);
+    await deliver("TIME_ENTRY_UPDATED");
+    release();
+    await first;
+    expect(await rows()).toMatchObject([{ id: ENTRY, billable: false }]);
+  });
+
+  it("decides again when another delivery changed the row between its read of the table and its write", async () => {
+    const { held, racing, deliver, rows } = await workspace();
+    held.set(ENTRY, entry(ENTRY, { billable: true }));
+    clockAt(NOW);
+    await deliver("NEW_TIME_ENTRY");
+    // The first delivery read Clockify at NOW + 1 s. A second one, read at NOW + 2 s, is stored before the first writes.
+    held.set(ENTRY, entry(ENTRY, { billable: false }));
+    racing.write = async () => {
+      held.set(ENTRY, entry(ENTRY, { billable: true, projectId: null }));
+      clockAt(NOW + 2_000);
+      await deliver("TIME_ENTRY_UPDATED");
+    };
+    clockAt(NOW + 1_000);
+    const change = await deliver("TIME_ENTRY_UPDATED");
+    expect(await rows()).toMatchObject([{ id: ENTRY, billable: true, projectId: null }]);
+    expect(change.after).toMatchObject({ billable: true, projectId: null });
+  });
+
+  it("writes nothing for the same delivery twice", async () => {
+    const { db, held, deliver, rows } = await workspace();
+    held.set(ENTRY, entry(ENTRY));
+    clockAt(NOW);
+    await deliver("NEW_TIME_ENTRY");
+    clockAt(NOW + 5_000);
+    const repeat = await deliver("NEW_TIME_ENTRY");
+    expect(await rows()).toHaveLength(1);
+    expect(repeat.before).toEqual(repeat.after);
+    // The row still carries the time of the first read: the repeat did not write.
+    expect(await db.run(sql("SELECT observed_at FROM entries"))).toEqual([{ observed_at: NOW }]);
+  });
+
+  it("keeps a deleted entry deleted when a late update of it arrives", async () => {
+    const { held, deliver, rows } = await workspace();
+    held.set(ENTRY, entry(ENTRY));
+    clockAt(NOW);
+    await deliver("NEW_TIME_ENTRY");
+    held.delete(ENTRY);
+    clockAt(NOW + 1_000);
+    const deleted = await deliver("TIME_ENTRY_DELETED");
+    expect(deleted.before).toMatchObject({ id: ENTRY });
+    expect(deleted.after).toBeUndefined();
+    expect(await rows()).toEqual([]);
+    clockAt(NOW + 2_000);
+    await deliver("TIME_ENTRY_UPDATED");
+    expect(await rows()).toEqual([]);
+  });
+
+  it("does not delete an entry when Clockify refuses the read of another event", async () => {
+    const { held, deliver, rows } = await workspace();
+    held.set(ENTRY, entry(ENTRY));
+    clockAt(NOW);
+    await deliver("NEW_TIME_ENTRY");
+    // Clockify can answer "not found" for a short time after a write.
+    held.delete(ENTRY);
+    clockAt(NOW + 1_000);
+    await deliver("TIME_ENTRY_UPDATED");
+    expect(await rows()).toHaveLength(1);
+  });
+
+  it("takes a delete from the event, without a read", async () => {
+    const { held, clockify, deliver, rows } = await workspace();
+    held.set(ENTRY, entry(ENTRY));
+    clockAt(NOW);
+    await deliver("NEW_TIME_ENTRY");
+    held.delete(ENTRY);
+    clockify.timeEntries.get = async () => {
+      throw new Error("A delete delivery must not read the entry.");
+    };
+    await deliver("TIME_ENTRY_DELETED");
+    expect(await rows()).toEqual([]);
+  });
+
+  it("brings a restored entry back", async () => {
+    const { held, deliver, rows } = await workspace();
+    held.set(ENTRY, entry(ENTRY));
+    clockAt(NOW);
+    await deliver("NEW_TIME_ENTRY");
+    held.delete(ENTRY);
+    clockAt(NOW + 1_000);
+    await deliver("TIME_ENTRY_DELETED");
+    expect(await rows()).toEqual([]);
+    held.set(ENTRY, entry(ENTRY));
+    clockAt(NOW + 2_000);
+    await deliver("TIME_ENTRY_RESTORED");
+    expect(await rows()).toMatchObject([{ id: ENTRY }]);
+  });
+
+  it("loses a restored entry to a late delete delivery only until the next reconcile", async () => {
+    const { held, deliver, reconcile, rows } = await workspace();
+    held.set(ENTRY, entry(ENTRY));
+    clockAt(NOW);
+    await deliver("TIME_ENTRY_RESTORED");
+    // Clockify sends the refused delete again after the restore. A delete carries nothing to order it by.
+    clockAt(NOW + 60_000);
+    await deliver("TIME_ENTRY_DELETED");
+    expect(await rows()).toEqual([]);
+    clockAt(NOW + 120_000);
+    await reconcile();
+    expect(await rows()).toMatchObject([{ id: ENTRY }]);
+  });
+
+  it("stores a running timer without an end, and its end when it stops", async () => {
+    const { held, deliver, rows } = await workspace();
+    held.set(ENTRY, entry(ENTRY, { timeInterval: { start: "2026-03-10T09:00:00Z", end: null } }));
+    clockAt(NOW);
+    await deliver("NEW_TIMER_STARTED");
+    expect(await rows()).toMatchObject([{ id: ENTRY, endedAt: null }]);
+    held.set(
+      ENTRY,
+      entry(ENTRY, {
+        timeInterval: { start: "2026-03-10T09:00:00Z", end: "2026-03-10T09:45:00Z" },
+      }),
+    );
+    clockAt(NOW + 1_000);
+    await deliver("TIMER_STOPPED");
+    expect(await rows()).toMatchObject([
+      { id: ENTRY, endedAt: Date.parse("2026-03-10T09:45:00Z") },
+    ]);
+  });
+
+  it("keeps a running timer out of a projection of finished entries until it stops", async () => {
+    const finished = defineProjection({ name: "finished", source: "timeEntries", running: false });
+    const { held, deliver, rows } = await workspace(finished as never);
+    held.set(ENTRY, entry(ENTRY, { timeInterval: { start: "2026-03-10T09:00:00Z", end: null } }));
+    clockAt(NOW);
+    await deliver("NEW_TIMER_STARTED");
+    expect(await rows()).toEqual([]);
+    held.set(ENTRY, entry(ENTRY));
+    clockAt(NOW + 1_000);
+    await deliver("TIMER_STOPPED");
+    expect(await rows()).toMatchObject([{ id: ENTRY }]);
+  });
+
+  it("fails the delivery on a read that a later attempt can pass, so that Clockify sends it again", async () => {
+    const { held, clockify, deliver, rows } = await workspace();
+    held.set(ENTRY, entry(ENTRY));
+    clockify.timeEntries.get = async () => {
+      throw new InternalServerError({ statusCode: 500, message: "Clockify is down." });
+    };
+    await expect(deliver("TIME_ENTRY_UPDATED")).rejects.toThrow(InternalServerError);
+    clockify.timeEntries.get = async () => {
+      throw new TypeError("fetch failed");
+    };
+    await expect(deliver("TIME_ENTRY_UPDATED")).rejects.toThrow("fetch failed");
+    expect(await rows()).toEqual([]);
+  });
+});
+
+/** IDs that sort in creation order, so the list pages are stable. */
+const idOf = (index: number) => (0xe000 + index).toString(16).padStart(24, "0");
+
+describe("a projection reconciles with complete lists", () => {
+  it("adds missed entries, corrects changed ones and removes deleted ones", async () => {
+    const { held, deliver, reconcile, rows } = await workspace();
+    held.set(idOf(1), entry(idOf(1)));
+    held.set(idOf(2), entry(idOf(2)));
+    clockAt(NOW);
+    await deliver("NEW_TIME_ENTRY", idOf(1));
+    await deliver("NEW_TIME_ENTRY", idOf(2));
+    // Three changes without a delivery: one entry more, one changed, one deleted.
+    held.set(idOf(3), entry(idOf(3), { userId: OTHER_USER }));
+    held.set(idOf(1), entry(idOf(1), { billable: false }));
+    held.delete(idOf(2));
+    clockAt(NOW + 60_000);
+    expect(await reconcile()).toEqual({ users: 2, entries: 2, corrected: 3 });
+    expect(await rows()).toMatchObject([
+      { id: idOf(1), billable: false },
+      { id: idOf(3), userId: OTHER_USER },
+    ]);
+    clockAt(NOW + 120_000);
+    expect(await reconcile()).toMatchObject({ corrected: 0 });
+  });
+
+  it("deletes nothing when a page of the list fails", async () => {
+    const { db, held, failing, reconcile, rows } = await workspace();
+    // More than one page of 200, so the list has a second page that can fail.
+    for (let index = 0; index < 205; index++) held.set(idOf(index), entry(idOf(index)));
+    clockAt(NOW);
+    await reconcile();
+    expect(await rows()).toHaveLength(205);
+    const before = await db.run(sql("SELECT * FROM entries ORDER BY id"));
+    // Three entries of the first page are deleted in Clockify, and the second page fails.
+    for (const index of [0, 1, 2]) held.delete(idOf(index));
+    failing.page = 2;
+    clockAt(NOW + 60_000);
+    await expect(reconcile()).rejects.toThrow("The page failed.");
+    expect(await db.run(sql("SELECT * FROM entries ORDER BY id"))).toEqual(before);
+    // The next complete list removes them.
+    failing.page = undefined;
+    clockAt(NOW + 120_000);
+    expect(await reconcile()).toMatchObject({ entries: 202, corrected: 3 });
+    expect(await rows()).toHaveLength(202);
+  });
+
+  it("does not bring back an entry that was deleted after the list was read", async () => {
+    const { held, clockify, deliver, reconcile, rows } = await workspace();
+    held.set(ENTRY, entry(ENTRY));
+    const list = clockify.timeEntries.listForUser;
+    clockify.timeEntries.listForUser = async (request) => {
+      const page = await list(request);
+      // The entry is deleted, and its delivery applied, between the list answer and the reconcile's write.
+      if (held.delete(ENTRY)) {
+        clockAt(NOW + 1_000);
+        await deliver("TIME_ENTRY_DELETED");
+      }
+      return page;
+    };
+    clockAt(NOW);
+    await reconcile();
+    expect(await rows()).toEqual([]);
+  });
+
+  it("does not write over a delivery that changed the row after the reconcile read the table", async () => {
+    const { held, racing, deliver, reconcile, rows } = await workspace();
+    held.set(ENTRY, entry(ENTRY, { billable: true }));
+    clockAt(NOW);
+    await deliver("NEW_TIME_ENTRY");
+    // The reconcile lists this state. A delivery stores a newer one before the reconcile writes.
+    held.set(ENTRY, entry(ENTRY, { billable: false }));
+    racing.write = async () => {
+      held.set(ENTRY, entry(ENTRY, { billable: true, projectId: null }));
+      clockAt(NOW + 61_000);
+      await deliver("TIME_ENTRY_UPDATED");
+    };
+    clockAt(NOW + 60_000);
+    expect(await reconcile()).toMatchObject({ corrected: 0 });
+    expect(await rows()).toMatchObject([{ id: ENTRY, billable: true, projectId: null }]);
+  });
+
+  it("drops a tombstone at the next reconcile after the delete", async () => {
+    const { db, held, deliver, reconcile } = await workspace();
+    held.set(ENTRY, entry(ENTRY));
+    clockAt(NOW);
+    await deliver("NEW_TIME_ENTRY");
+    held.delete(ENTRY);
+    clockAt(NOW + 1_000);
+    await deliver("TIME_ENTRY_DELETED");
+    expect(await db.run(sql("SELECT gone FROM entries"))).toEqual([{ gone: 1 }]);
+    clockAt(NOW + 60_000);
+    await reconcile();
+    expect(await db.run(sql("SELECT gone FROM entries"))).toEqual([]);
+  });
+
+  it("keeps the last days of a projection with a window, and lists only from its start", async () => {
+    const recent = defineProjection({
+      name: "recent",
+      source: "timeEntries",
+      running: true,
+      since: { days: 7 },
+    });
+    const { held, clockify, deliver, reconcile, rows } = await workspace(recent as never);
+    const starts: (string | undefined)[] = [];
+    const list = clockify.timeEntries.listForUser;
+    clockify.timeEntries.listForUser = async (request) => {
+      starts.push((request as { start?: string }).start);
+      return list(request);
+    };
+    const at = (day: string) => ({
+      timeInterval: { start: `${day}T09:00:00Z`, end: `${day}T10:00:00Z` },
+    });
+    held.set(idOf(1), entry(idOf(1), at("2026-03-09")));
+    held.set(idOf(2), entry(idOf(2), at("2026-03-01")));
+    clockAt(NOW);
+    await deliver("NEW_TIME_ENTRY", idOf(1));
+    await deliver("NEW_TIME_ENTRY", idOf(2));
+    expect(await rows()).toMatchObject([{ id: idOf(1) }]);
+    await reconcile();
+    expect(await rows()).toMatchObject([{ id: idOf(1) }]);
+    // The bound is 14 hours before the window's start, because Clockify reads it in the installing user's zone.
+    expect(starts).toEqual(["2026-03-02T22:00:00.000Z", "2026-03-02T22:00:00.000Z"]);
+    // Eight days later the first entry is older than the window.
+    clockAt(NOW + 8 * 86_400_000);
+    await reconcile();
+    expect(await rows()).toEqual([]);
+  });
+});
+
+describe("a projection with a window", () => {
+  it("keeps the tombstone of a delete that came while the reconcile ran", async () => {
+    const recent = defineProjection({
+      name: "recent",
+      source: "timeEntries",
+      running: true,
+      since: { days: 7 },
+    });
+    const { db, clockify, deliver, reconcile } = await workspace(recent as never);
+    const list = clockify.timeEntries.listForUser;
+    let delivered = false;
+    clockify.timeEntries.listForUser = async (request) => {
+      if (!delivered) {
+        delivered = true;
+        clockAt(NOW + 1_000);
+        // The table never held this entry, so its tombstone has no start.
+        await deliver("TIME_ENTRY_DELETED");
+        clockAt(NOW);
+      }
+      return list(request);
+    };
+    clockAt(NOW);
+    await reconcile();
+    expect(await db.run(sql("SELECT id, gone FROM recent"))).toEqual([{ id: ENTRY, gone: 1 }]);
+  });
+});
+
+describe("a projection keeps workspaces apart", () => {
+  it("stores, reads and reconciles each workspace's rows alone", async () => {
+    const { db, held, at, deliver, reconcile, rows } = await workspace();
+    const other = at("workspace-b");
+    held.set(ENTRY, entry(ENTRY, { billable: true }));
+    clockAt(NOW);
+    await deliver("NEW_TIME_ENTRY");
+    // The other workspace holds an entry with the same ID and another value.
+    held.set(ENTRY, entry(ENTRY, { billable: false }));
+    await applyDelivery(entries, other, "NEW_TIME_ENTRY", ENTRY);
+    expect(await rows()).toMatchObject([{ id: ENTRY, billable: true }]);
+    expect(await entries.rows(other)).toMatchObject([{ id: ENTRY, billable: false }]);
+    // The other workspace also holds the tombstone of a deleted entry.
+    await applyDelivery(entries, other, "TIME_ENTRY_DELETED", idOf(9));
+    // The first workspace loses the entry. Its reconcile must not touch the other workspace's rows.
+    held.delete(ENTRY);
+    clockAt(NOW + 60_000);
+    await reconcile();
+    expect(await rows()).toEqual([]);
+    expect(await entries.rows(other)).toMatchObject([{ id: ENTRY, billable: false }]);
+    // The first workspace keeps its new tombstone until its next reconcile.
+    expect(
+      await db.run(sql("SELECT workspace_id, id, gone FROM entries ORDER BY workspace_id, id")),
+    ).toEqual([
+      { workspace_id: "workspace-a", id: ENTRY, gone: 1 },
+      { workspace_id: "workspace-b", id: ENTRY, gone: 0 },
+      { workspace_id: "workspace-b", id: idOf(9), gone: 1 },
+    ]);
+  });
+});
+
+describe("reading a projection", () => {
+  it("filters by start, user and declared field, in start order", async () => {
+    const { held, reconcile, at, ctx } = await workspace();
+    const on = (day: string) => ({
+      timeInterval: { start: `${day}T09:00:00Z`, end: `${day}T10:00:00Z` },
+    });
+    held.set(idOf(1), entry(idOf(1), on("2026-03-03")));
+    held.set(idOf(2), entry(idOf(2), { ...on("2026-03-01"), projectId: null }));
+    held.set(idOf(3), entry(idOf(3), { ...on("2026-03-02"), userId: OTHER_USER, billable: false }));
+    clockAt(NOW);
+    await reconcile();
+    const ids = async (filter: Parameters<typeof entries.rows>[1]) =>
+      (await entries.rows(ctx, filter)).map((item) => item.id);
+    expect(await ids({})).toEqual([idOf(2), idOf(3), idOf(1)]);
+    expect(await ids({ startedFrom: Date.parse("2026-03-02T09:00:00Z") })).toEqual([
+      idOf(3),
+      idOf(1),
+    ]);
+    expect(await ids({ startedBefore: Date.parse("2026-03-02T09:00:00Z") })).toEqual([idOf(2)]);
+    expect(await ids({ where: { userId: OTHER_USER } })).toEqual([idOf(3)]);
+    expect(await ids({ where: { billable: true } })).toEqual([idOf(2), idOf(1)]);
+    expect(await ids({ where: { projectId: null } })).toEqual([idOf(2)]);
+    expect(await ids({ where: { projectId: [PROJECT, null] } })).toEqual([
+      idOf(2),
+      idOf(3),
+      idOf(1),
+    ]);
+    expect(await ids({ where: { projectId: [] } })).toEqual([]);
+    expect(await entries.rows(at("workspace-b"))).toEqual([]);
+  });
+
+  it("types a row by the declared fields", () => {
+    type Row = Awaited<ReturnType<typeof entries.rows>>[number];
+    expectTypeOf<Row["endedAt"]>().toEqualTypeOf<number | null>();
+    expectTypeOf<Row["projectId"]>().toEqualTypeOf<string | null>();
+    expectTypeOf<Row["billable"]>().toEqualTypeOf<boolean>();
+    expectTypeOf<Row>().not.toHaveProperty("description");
+    type Where = NonNullable<NonNullable<Parameters<typeof entries.rows>[1]>["where"]>;
+    expectTypeOf<keyof Where>().toEqualTypeOf<"userId" | "projectId" | "billable">();
+  });
+});
+
+describe("declaring a projection", () => {
+  const base = { key: "projected", name: "Projected", baseUrl: "https://projected.example" };
+
+  it("adds one subscription for each time-entry event and one hourly job", async () => {
+    const addon = defineAddon({ ...base, store: "sqlite", projections: [entries] });
+    const plan = await addon.compile();
+    expect(plan.manifest.webhooks).toEqual([
+      { event: "NEW_TIME_ENTRY", path: "/projections/entries/new-time-entry" },
+      { event: "NEW_TIMER_STARTED", path: "/projections/entries/new-timer-started" },
+      { event: "TIMER_STOPPED", path: "/projections/entries/timer-stopped" },
+      { event: "TIME_ENTRY_UPDATED", path: "/projections/entries/time-entry-updated" },
+      { event: "TIME_ENTRY_DELETED", path: "/projections/entries/time-entry-deleted" },
+      { event: "TIME_ENTRY_RESTORED", path: "/projections/entries/time-entry-restored" },
+    ]);
+    expect(plan.machines.map(({ name, spec }) => [name, spec.every])).toEqual([
+      [entries.job, "hour"],
+    ]);
+    expect(entries.job).toBe("projection.entries");
+    // Each call of with() adds to the handlers of the one before.
+    const both = entries.with({ changed: { handler() {} } }).with({ reconciled: { handler() {} } });
+    expect([typeof both.changed?.handler, typeof both.reconciled?.handler]).toEqual([
+      "function",
+      "function",
+    ]);
+    expect(plan.manifest.scopes).toEqual(expect.arrayContaining(["TIME_ENTRY_READ", "USER_READ"]));
+  });
+
+  it("refuses a name that is not a table name, an unknown field and a bad window", () => {
+    const declare = (change: object) => () =>
+      defineProjection({
+        name: "entries",
+        source: "timeEntries",
+        running: true,
+        ...change,
+      } as never);
+    expect(declare({ name: "Time Entries" })).toThrow(AddonDefinitionError);
+    expect(declare({ name: "clockify_entries" })).toThrow(AddonDefinitionError);
+    expect(declare({ fields: ["tagIds"] })).toThrow(/cannot keep tagIds/);
+    expect(declare({ since: { days: 0 } })).toThrow(/whole number of days/);
+    expect(declare({ source: "projects" })).toThrow(/timeEntries/);
+  });
+
+  it("refuses an add-on webhook on an event the projection receives", () => {
+    expect(() =>
+      defineAddon({
+        ...base,
+        store: "sqlite",
+        projections: [entries],
+        webhooks: [webhook({ events: "TIME_ENTRY_UPDATED", handler: () => {} })],
+      }),
+    ).toThrow(/Projection entries receives TIME_ENTRY_UPDATED/);
+  });
+});
+
+describe("an add-on with a projection, against the Clockify twin", { timeout: 60_000 }, () => {
+  const base = { key: "projected", name: "Projected", baseUrl: "https://projected.example" };
+
+  it("keeps the table through its webhooks and its hourly job, and runs the add-on's handlers", async () => {
+    const changes: unknown[] = [];
+    const reconciled: unknown[] = [];
+    const kept = entries.with({
+      changed: {
+        uses: ["workspaces.get"],
+        async handler(ctx, change) {
+          // The handler's own operation is allowed, and the table already holds the change.
+          await ctx.clockify.workspaces.get();
+          changes.push({
+            event: ctx.event,
+            before: change.before?.billable,
+            after: change.after?.billable,
+            stored: (await entries.rows(ctx, { where: { userId: ctx.payload.userId } })).length,
+          });
+        },
+      },
+      reconciled: {
+        handler(ctx, result) {
+          reconciled.push({ ...result, workspaceId: ctx.workspaceId });
+        },
+      },
+    });
+    const addon = defineAddon({ ...base, store: "sqlite", projections: [kept] });
+    const db = createSqliteDatabase(":memory:");
+    onTestFinished(() => db.close());
+    const { manifest } = await addon.compile();
+    const errors: unknown[] = [];
+    const twin = emulateAddon({
+      manifest,
+      role: "owner",
+      handler: (request) => app.fetchHandler(request),
+    });
+    onTestFinished(() => twin.close());
+    const app = await addon.instantiate({
+      parentOrigin: "https://app.clockify.me",
+      publicKey: twin.publicKeyPem,
+      fetch: twin.fetch,
+      db,
+      onError: (error) => errors.push(error),
+    });
+    onTestFinished(() => app.shutdown());
+    expect((await twin.sendLifecycle("INSTALLED")).ok).toBe(true);
+    const ctx = { db, workspaceId: twin.workspaceId };
+    const user = twin.asUser(twin.userId, { settings: twin.settings, scope: twin.scope });
+    const send = async (method: string, path: string, body?: unknown) => {
+      const response = await user.fetch(
+        new Request(`${twin.url}/workspaces/${twin.workspaceId}${path}`, {
+          method,
+          headers: { "x-api-key": "local", "content-type": "application/json" },
+          ...(body !== undefined && { body: JSON.stringify(body) }),
+        }),
+      );
+      expect(response.ok, `${method} ${path} answered ${response.status}`).toBe(true);
+      await twin.advance(1_000);
+      return response;
+    };
+
+    const created = (await (
+      await send("POST", "/time-entries", {
+        start: "2026-03-02T09:00:00Z",
+        end: "2026-03-02T10:00:00Z",
+        billable: true,
+        description: "Work",
+      })
+    ).json()) as { id: string };
+    expect(await entries.rows(ctx)).toMatchObject([
+      {
+        id: created.id,
+        userId: twin.userId,
+        startedAt: Date.parse("2026-03-02T09:00:00Z"),
+        endedAt: Date.parse("2026-03-02T10:00:00Z"),
+        billable: true,
+      },
+    ]);
+    await send("DELETE", `/time-entries/${created.id}`);
+    expect(await entries.rows(ctx)).toEqual([]);
+    expect(changes).toEqual([
+      { event: "NEW_TIME_ENTRY", before: undefined, after: true, stored: 1 },
+      { event: "TIME_ENTRY_DELETED", before: true, after: undefined, stored: 0 },
+    ]);
+
+    // An entry that no delivery reported: the hourly job adds it.
+    (twin.state.entries as unknown[]).push({
+      id: "0000000000000000000000ee",
+      workspaceId: twin.workspaceId,
+      userId: twin.userId,
+      description: "Missed",
+      billable: false,
+      projectId: null,
+      timeInterval: { start: "2026-03-03T09:00:00Z", end: "2026-03-03T09:30:00Z" },
+    });
+    const outcomes = await app.runSchedules({ now: Date.now() + 3_600_000 });
+    expect(outcomes.map(({ job, status }) => [job, status])).toEqual([[entries.job, "started"]]);
+    for (const outcome of outcomes)
+      if (outcome.status === "started")
+        expect(await outcome.completion).toMatchObject({ status: "succeeded" });
+    // The table now holds each entry of the twin: the missed one and the ones the twin started with.
+    const held = twin.state.entries as { id: string }[];
+    const rows = await entries.rows(ctx);
+    expect(rows.map((row) => row.id).sort()).toEqual(held.map((item) => item.id).sort());
+    expect(rows).toContainEqual({
+      id: "0000000000000000000000ee",
+      userId: twin.userId,
+      startedAt: Date.parse("2026-03-03T09:00:00Z"),
+      endedAt: Date.parse("2026-03-03T09:30:00Z"),
+      projectId: null,
+      billable: false,
+    });
+    const users = (twin.state.users as unknown[]).length;
+    expect(reconciled).toEqual([
+      { users, entries: held.length, corrected: held.length, workspaceId: twin.workspaceId },
+    ]);
+    expect(errors).toEqual([]);
+
+    // Uninstall deletes the rows with the rest of the workspace's data.
+    expect((await twin.sendLifecycle("DELETED")).ok).toBe(true);
+    expect(await db.run(sql("SELECT id FROM entries"))).toEqual([]);
+  });
+});

@@ -10129,6 +10129,8 @@ export type { AddonDefinition, ComponentAsset, DeletedContext, LifecycleContext,
 export { component, webhook, action, view, hostedSettings, handlersFor, job, linkPage, type ComponentContext, type HandlerContext, type QueryValue, type RouteInputs, type HandlerResponse, type HandlerResult, type WebhookContext, } from "./handlers.js";
 export type { AddonInstance } from "./instance.js";
 export { DEFAULT_LINK_EXPIRY_SECONDS, FEED_KEY_PARAMETER, LINK_HEADER, MAX_LINK_EXPIRY_SECONDS, type AddonLinks, type Link, type LinkContext, } from "./links.js";
+export { defineProjection, type Projection, type ProjectionChange, type ProjectionFilter, type ProjectionReconciled, type ProjectionSpec, } from "./projections.js";
+export type { ProjectedEntry, ProjectionField } from "./projection-rules.js";
 export type { JobPeriod, ScheduleOutcome } from "./schedules.js";
 export { type AddonJobContext, type AddonJobs, type JobOptionsOverride, type StartOptions, } from "./jobs.js";
 export type { Uses, UnverifiedOperation } from "./policy.js";
@@ -10680,6 +10682,7 @@ import type { Preset } from "../jobs/preset.js";
 import { type JobDefinition } from "./jobs.js";
 import type { Link } from "./links.js";
 import type { Allowed, OperationList, PolicyInput, UnverifiedOperation, Uses } from "./policy.js";
+import { type DeclaredProjection } from "./projections.js";
 import type { ManagedSettings, SettingsValues, Values } from "./settings.js";
 export type Store = "memory" | SqlDialect;
 export declare function checkTarget(runtime?: unknown, store?: Store): void;
@@ -10727,6 +10730,8 @@ interface Metadata extends PolicyInput {
     readonly migrations?: readonly SqlMigration[];
     /** Data migrations that each installation runs once, in version order: at install, and at startup for existing installations. */
     readonly installMigrations?: readonly InstallMigration[];
+    /** Local copies of Clockify records that the SDK keeps correct. Make each with `defineProjection`. They need an SQL store. */
+    readonly projections?: readonly DeclaredProjection[];
     /** Runs after the SDK deleted the installation and every row that names it. Clean up outside systems here. */
     onDeleted?(ctx: DeletedContext): Result<HandlerResponse>;
 }
@@ -11183,6 +11188,253 @@ export declare function linkCredentials(routes: readonly LinkRoute[], codec: Clo
 /** Serve each link page: a static document without a credential, the content with one. Serve each feed to its current credential. */
 export declare function registerLinks(router: Router, services: Services): void;
 export {};
+```
+
+### define/projections.d.ts
+
+```ts
+import type { WebhookEventName } from "@apet97/clockify115-sdk/webhook-events";
+import type { FencedAtomic } from "../jobs/fence.js";
+import { type SqlDatabase } from "../stores/sql.js";
+import { type Collection } from "./common.js";
+import type { WebhookContext, Webhook } from "./handlers.js";
+import type { AddonJobContext, JobDefinition } from "./jobs.js";
+import type { Uses } from "./policy.js";
+import { type ProjectedEntry, type ProjectionField, type ProjectionFieldValues } from "./projection-rules.js";
+import type { Values } from "./settings.js";
+/** The deliveries that tell a time-entry projection to read one entry again. */
+export declare const PROJECTION_EVENTS: readonly ["NEW_TIME_ENTRY", "NEW_TIMER_STARTED", "TIMER_STOPPED", "TIME_ENTRY_UPDATED", "TIME_ENTRY_DELETED", "TIME_ENTRY_RESTORED"];
+export type ProjectionEvent = (typeof PROJECTION_EVENTS)[number];
+export interface ProjectionSpec<F extends ProjectionField = ProjectionField> {
+    /** The projection name, which is also its table name: lower-case letters, digits and `_`. */
+    readonly name: string;
+    readonly source: "timeEntries";
+    /** Columns to keep besides the entry's ID, user, start and end. */
+    readonly fields?: readonly F[];
+    /** Keep a running timer as a row without an end. Without it, the table holds finished entries only. */
+    readonly running: boolean;
+    /** Keep entries that started in the last `days` days. Without it, every entry. */
+    readonly since?: {
+        readonly days: number;
+    };
+}
+/** What `changed` gets after a delivery: the stored row before and after it. A deleted or absent entry is undefined. */
+export interface ProjectionChange<F extends ProjectionField = never> {
+    readonly before: ProjectedEntry<F> | undefined;
+    readonly after: ProjectedEntry<F> | undefined;
+}
+/** What one complete reconcile did. `corrected` counts the rows it added, changed or marked deleted. */
+export interface ProjectionReconciled {
+    readonly users: number;
+    readonly entries: number;
+    readonly corrected: number;
+}
+/** What the read API needs from a handler context: a webhook, component, action, link or job context has both. */
+export interface ProjectionReader {
+    readonly db: SqlDatabase | undefined;
+    readonly workspaceId: string;
+}
+type FilterValues = ProjectionFieldValues & {
+    readonly userId: string;
+};
+export interface ProjectionFilter<F extends ProjectionField = never> {
+    /** Only entries that started at or after this instant, in epoch milliseconds. */
+    readonly startedFrom?: number;
+    /** Only entries that started before this instant, in epoch milliseconds. */
+    readonly startedBefore?: number;
+    /** Only entries whose user or declared field has this value, or one of these values. */
+    readonly where?: {
+        readonly [K in F | "userId"]?: FilterValues[K] | readonly FilterValues[K][];
+    };
+}
+interface ProjectionHooks<F extends ProjectionField, C extends Uses, R extends Uses> {
+    /**
+     * Runs after each delivery, when the table is already right. It also runs for a repeated delivery, so it must be safe
+     * to run twice. `ctx.clockify` has the operations in `uses`.
+     */
+    readonly changed?: {
+        readonly uses?: readonly C[];
+        handler(ctx: WebhookContext<ProjectionEvent, C>, change: ProjectionChange<F>): unknown;
+    };
+    /** Runs in the reconcile job after each complete reconcile. `ctx.clockify` has the operations in `uses`. */
+    readonly reconciled?: {
+        readonly uses?: readonly R[];
+        handler(ctx: AddonJobContext<R>, result: ProjectionReconciled): unknown;
+    };
+}
+/** A projection as `defineAddon` reads it. `defineProjection` makes one. */
+export interface DeclaredProjection {
+    readonly name: string;
+    /** The name of the hourly job that reconciles the table. `ctx.jobs.start(projection.job)` starts it now. */
+    readonly job: string;
+    readonly source: "timeEntries";
+    readonly fields: readonly ProjectionField[];
+    readonly running: boolean;
+    readonly since?: {
+        readonly days: number;
+    };
+    readonly changed?: {
+        readonly uses?: readonly Uses[];
+        handler(ctx: never, change: never): unknown;
+    };
+    readonly reconciled?: {
+        readonly uses?: readonly Uses[];
+        handler(ctx: never, result: ProjectionReconciled): unknown;
+    };
+}
+export interface Projection<F extends ProjectionField = never> extends DeclaredProjection {
+    readonly fields: readonly F[];
+    /** The rows of this workspace, by start and ID. A deleted entry is never among them. */
+    rows(ctx: ProjectionReader, filter?: ProjectionFilter<F>): Promise<ProjectedEntry<F>[]>;
+    /** The same projection with add-on code that runs after a delivery or after a reconcile. */
+    with<const C extends Uses = never, const R extends Uses = never>(hooks: ProjectionHooks<F, C, R>): Projection<F>;
+}
+/** Create each projection's table once. It runs before the add-on's own migrations, so they can add an index. */
+export declare function migrateProjections(db: SqlDatabase | undefined, key: string, projections?: readonly DeclaredProjection[], now?: () => number): Promise<void>;
+interface DeliveryContext extends ProjectionReader {
+    readonly clockify: {
+        readonly timeEntries: {
+            get(request: {
+                timeEntryId: string;
+            }): PromiseLike<unknown>;
+        };
+    };
+}
+type Page<Item> = PromiseLike<readonly Item[]>;
+interface ReconcileContext extends ProjectionReader {
+    readonly clockify: {
+        readonly users: {
+            list(request: never): Page<{
+                readonly id: string;
+            }>;
+        };
+        readonly timeEntries: {
+            listForUser(request: never): Page<unknown>;
+        };
+    };
+    readonly fencedAtomic: FencedAtomic;
+    progress(report: {
+        readonly done: number;
+        readonly total: number;
+    }): Promise<void>;
+}
+/**
+ * Apply one webhook delivery: learn what it says about the entry, decide against the stored row and write the
+ * decision. Returns the stored row before and after.
+ */
+export declare function applyDelivery(projection: DeclaredProjection, ctx: DeliveryContext, event: string, id: string): Promise<ProjectionChange<ProjectionField>>;
+/**
+ * Make the table equal to Clockify's entries, one user at a time. A user's rows change only after that user's whole
+ * list arrived: a failed or partial page throws first. Every write commits only while the run owns its job.
+ */
+export declare function reconcileProjection(projection: DeclaredProjection, ctx: ReconcileContext): Promise<ProjectionReconciled>;
+/**
+ * Declare a local copy of the workspace's time entries that the kit keeps correct: it owns the table, the webhooks, the
+ * order of changes, the hourly reconcile and the deletes. Pass it to `defineAddon` in `projections` and read it with
+ * `rows(ctx)`. The add-on needs an SQL store and does not subscribe to the time-entry events itself.
+ */
+export declare function defineProjection<const F extends ProjectionField = never>(spec: ProjectionSpec<F>): Projection<F>;
+type AnyWebhook = Webhook<WebhookEventName, Uses, Values>;
+type AnyJob = JobDefinition<Uses, Values>;
+/**
+ * Add what each projection needs to the add-on's own webhooks and jobs: one subscription for each event, on its own
+ * path, and one hourly job.
+ */
+export declare function withProjections(projections: readonly DeclaredProjection[] | undefined, own: {
+    readonly webhooks?: Collection<AnyWebhook>;
+    readonly jobs?: Readonly<Record<string, AnyJob>>;
+}): {
+    webhooks?: Collection<AnyWebhook>;
+    jobs?: Readonly<Record<string, AnyJob>>;
+};
+export {};
+```
+
+### define/projection-rules.d.ts
+
+```ts
+/**
+ * The pure rules of a projection of time entries: how a Clockify record becomes a row, and what one observation
+ * writes over the stored row. Nothing here calls Clockify or the database. See docs/maintainers/projections.md.
+ */
+/** The columns a projection can keep besides the entry's ID, user, start and end. */
+export declare const PROJECTION_FIELDS: readonly ["projectId", "taskId", "billable", "description"];
+export type ProjectionField = (typeof PROJECTION_FIELDS)[number];
+export interface ProjectionFieldValues {
+    /** The entry's project, or null without one. */
+    readonly projectId: string | null;
+    /** The entry's task, or null without one. */
+    readonly taskId: string | null;
+    readonly billable: boolean;
+    /** The description, or "" without one. */
+    readonly description: string;
+}
+/** One time entry as a projection keeps it, with the declared fields `F`. */
+export type ProjectedEntry<F extends ProjectionField = never> = {
+    readonly id: string;
+    readonly userId: string;
+    /** When the entry started, in epoch milliseconds. */
+    readonly startedAt: number;
+    /** When the entry ended, in epoch milliseconds, or null while its timer runs. */
+    readonly endedAt: number | null;
+} & {
+    readonly [K in F]: ProjectionFieldValues[K];
+};
+/** A row with any of the declared fields: the shape the rules work on. */
+export type EntryRow = ProjectedEntry & Partial<ProjectionFieldValues>;
+/** Which entries a projection keeps at one moment. */
+export interface ProjectionScope {
+    /** Keep a running timer. Without it, only finished entries. */
+    readonly running: boolean;
+    /** Keep entries that started at or after this instant, in epoch milliseconds. */
+    readonly from?: number;
+}
+/** What the table holds for one entry: a row or a tombstone, and when the read that gave it started. */
+export type StoredEntry = {
+    readonly at: number;
+    readonly gone: false;
+    readonly row: EntryRow;
+} | {
+    readonly at: number;
+    readonly gone: true;
+};
+/** What one read of Clockify said about an entry, and when that read started. */
+export type Observation = {
+    readonly at: number;
+    readonly kind: "present";
+    readonly row: EntryRow;
+} | {
+    readonly at: number;
+    readonly kind: "absent";
+};
+/** What to write for one observation. */
+export type ProjectionWrite = {
+    readonly kind: "keep";
+} | {
+    readonly kind: "put";
+    readonly at: number;
+    readonly row: EntryRow;
+} | {
+    readonly kind: "tombstone";
+    readonly at: number;
+};
+/** Parse a time entry that `timeEntries.get` or a list returned. Throws a TypeError for a record without ID, user or start. */
+export declare function entryRow(entry: unknown, fields: readonly ProjectionField[]): EntryRow;
+export declare function inScope(row: EntryRow, scope: ProjectionScope): boolean;
+/** Two rows parsed with the same fields hold the same values. */
+export declare function sameRow(a: EntryRow, b: EntryRow): boolean;
+/** What a webhook delivery learned: the entry it read, that the delivery reports a delete, or that Clockify refused the read. */
+export type DeliveryRead = EntryRow | "deleted" | "refused";
+/**
+ * What a webhook delivery says about its entry. A refused read says nothing, so the result is undefined: Clockify
+ * also refuses the read of an entry it has just created, so a refusal does not prove a delete.
+ */
+export declare function observe(read: DeliveryRead, scope: ProjectionScope, at: number): Observation | undefined;
+/**
+ * The one rule for every write. An observation that is older than the stored one changes nothing, so a late read
+ * never replaces a newer one and a tombstone keeps a deleted entry from coming back.
+ */
+export declare function decide(stored: StoredEntry | undefined, seen: Observation): ProjectionWrite;
 ```
 
 ### define/schedules.d.ts
