@@ -23,3 +23,4 @@ export {
   type InvariantUpgrade,
   type InvariantWorld,
 } from "./invariants";
+export { INVARIANT_PROJECTION } from "./projections";

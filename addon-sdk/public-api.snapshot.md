@@ -8361,7 +8361,8 @@ export declare function formatClockifyDate(value: Date | number, locale: string,
 
 ```ts
 export * from "./requests.js";
-export { INVARIANT_UNINSTALL_DATA, INVARIANT_UNINSTALL_INSTALLATION, INVARIANT_UPGRADE_INSTALLATION, assertInvariants, checkInvariants, defineInvariants, formatInvariantReport, migrationTables, seededRandom, type AddonInvariant, type InvariantActor, type CheckInvariantsOptions, type InvariantEmulator, type InvariantFailure, type InvariantFault, type InvariantPhase, type InvariantRandom, type InvariantReport, type InvariantSetting, type InvariantStep, type InvariantUpgrade, type InvariantWorld, } from "./invariants.js";
+export { INVARIANT_UNINSTALL_DATA, INVARIANT_UNINSTALL_INSTALLATION, INVARIANT_UPGRADE_INSTALLATION, assertInvariants, checkInvariants, defineInvariants, formatInvariantReport, migrationTables, seededRandom, type AddonInvariant, type InvariantActor, type CheckInvariantsOptions, type InvariantEmulator, type InvariantFailure, type InvariantFault, type InvariantPhase, type InvariantRandom, type InvariantReport, type InvariantStep, type InvariantUpgrade, type InvariantWorld, } from "./invariants.js";
+export { INVARIANT_PROJECTION } from "./projections.js";
 ```
 
 ### testing/requests.d.ts
@@ -8424,7 +8425,7 @@ export interface InvariantEmulator {
     /** Advance the twin's virtual clock and run its due deliveries. */
     advance(ms: number): Promise<void>;
     /** The twin's virtual time in epoch milliseconds. */
-    now(): number;
+    now?(): number;
     /**
      * Clockify's deliveries to the add-on and its workspace webhooks. `dueAt` is the virtual time of an attempt the
      * twin has scheduled, such as a redelivery after the add-on answered 429 or 5xx.
@@ -8500,12 +8501,6 @@ export interface InvariantWorld {
      * of a time-entry list in it, whoever the listed user is.
      */
     readonly timeZone: string;
-    /**
-     * The add-on's clock: what a handler reads from `ctx.now()` at this instant. It is the twin's clock (`clock.now()`)
-     * plus the real time the run has taken, since the add-on's clock also ticks, plus each `laterMs` of a restart. A
-     * rule about "today" or "this week" takes the day from here.
-     */
-    now(): number;
     /** Errors the add-on reported through onError, as text without tokens. */
     readonly errors: readonly string[];
     /** Events the add-on reported through observe, in order. */
@@ -8514,7 +8509,7 @@ export interface InvariantWorld {
     note(text: string): void;
     /** Fetch as a person in the workspace, the owner by default, as the Clockify web app would. */
     userFetch(userId?: string): typeof globalThis.fetch;
-    /** Let one virtual hour pass, as `advance` does, then start every scheduled job that is due and wait for each to end. */
+    /** Start every scheduled job that is due one virtual hour after the previous call, and wait for each to end. */
     runSchedules(): Promise<readonly {
         readonly job: string;
         readonly status: string;
@@ -8528,14 +8523,14 @@ export interface InvariantWorld {
     /**
      * Stop the add-on and start a new instance on the same database, as a process restart.
      * With `crash`, the old instance is abandoned without waiting for its work, as when a process dies.
-     * `laterMs` moves only the add-on's clock forward, for example past a job lease. The twin's clock stays, so its
-     * tokens do not expire; use `advance` to move both.
+     * `laterMs` moves the new instance's clock and the schedule forward, for example past a job lease. The twin's
+     * clock stays, so its tokens do not expire; use `advance` to move every clock.
      */
     restart(options?: {
         readonly crash?: boolean;
         readonly laterMs?: number;
     }): Promise<void>;
-    /** Let virtual time pass: move the twin's clock, and with it the add-on's, forward. */
+    /** Let virtual time pass: move the add-on's clock, the schedule and the twin's clock forward. */
     advance(ms: number): Promise<void>;
     /** Wait for a started job subject to end and return its final state. */
     finished(subjectId: string): Promise<string | undefined>;
@@ -8616,9 +8611,8 @@ export interface CheckInvariantsOptions {
     /** Runtime options for the add-on, such as `codec`. The harness supplies the key, fetch, database and parent origin. */
     readonly env?: Omit<RuntimeEnv, "publicKey" | "fetch" | "db" | "parentOrigin">;
     /**
-     * Options for the testkit's emulateAddon, such as `seed`, `settings` or `now`, or a function of the run's seed and
-     * of what the seed chose (`timeZone` and `now`) that returns them, for example records dated around `now`.
-     * `decisions` defaults to `"model"`: a request no recording covers, such as adding a tag to an entry,
+     * Options for the testkit's emulateAddon, such as `seed`, `settings` or `now`, or a function of the run's seed that
+     * returns them. `decisions` defaults to `"model"`: a request no recording covers, such as adding a tag to an entry,
      * is answered from the behaviour model's observed outcomes instead of a local 501. Set `decisions: "recorded"` to
      * allow only recorded answers.
      *
@@ -8628,19 +8622,12 @@ export interface CheckInvariantsOptions {
      * the `start` and `end` of a time-entry list in the installing user's zone, so a window sent as UTC instants is
      * wrong in every zone but UTC; `timeEntriesIn` is right in all. Set `timeZone` or `now` here to pin one.
      */
-    readonly emulator?: Readonly<Record<string, unknown>> | ((seed: number, drawn: InvariantSetting) => Readonly<Record<string, unknown>>);
+    readonly emulator?: Readonly<Record<string, unknown>> | ((seed: number) => Readonly<Record<string, unknown>>);
     /** Open a fresh, empty database for one run. The default, on Node, is SQLite in memory. */
     database?(): Promise<{
         readonly db: SqlDatabase;
         close?(): unknown;
     }>;
-}
-/** What a run's seed chooses for the Clockify twin. */
-export interface InvariantSetting {
-    /** The installing user's IANA time zone. */
-    readonly timeZone: string;
-    /** Where the twin's clock starts, as an ISO instant. */
-    readonly now: string;
 }
 export type InvariantPhase = "install" | "step" | "settled" | "upgrade" | "uninstall";
 export interface InvariantFailure {
@@ -8691,6 +8678,31 @@ export declare function checkInvariants(options: CheckInvariantsOptions): Promis
 export declare function formatInvariantReport(report: InvariantReport): string;
 /** Throw with the formatted report unless every invariant held. */
 export declare function assertInvariants(report: InvariantReport): void;
+```
+
+### testing/projections.d.ts
+
+```ts
+import { type DeclaredProjection } from "../define/projections.js";
+import type { InvariantWorld } from "./invariants.js";
+/**
+ * The rule that `checkInvariants` adds for each projection the add-on declares: once the world is quiet and the
+ * reconcile job has run, the projection's table equals the time entries that Clockify holds.
+ */
+export declare const INVARIANT_PROJECTION = "a projection equals Clockify's time entries";
+/**
+ * Make the world quiet for the projections: drop the faults that are still queued, then let scheduled hours pass until
+ * the reconcile job of each projection has succeeded once. Returns a message when one did not.
+ *
+ * The faults go first because the rule is about a quiet world. A fault that the add-on cannot see, such as a short
+ * page that loses rows, makes one reconcile wrong and the next one right.
+ */
+export declare function reconcileProjections(world: InvariantWorld, projections: readonly DeclaredProjection[]): Promise<string | undefined>;
+/**
+ * Compare a projection's table with the twin's entries. Returns a message that names the first differences, or
+ * undefined when the two are equal. An entry of a user who left the workspace is not compared: no list names it.
+ */
+export declare function projectionDifference(world: InvariantWorld, projection: DeclaredProjection): Promise<string | undefined>;
 ```
 
 ## clockify115
@@ -10838,12 +10850,6 @@ export interface HandlerContext<U extends Uses = never, S = Values> {
     readonly db: SqlDatabase | undefined;
     /** JSON storage confined to this installation. Uninstall deletes it. */
     readonly storage: WorkspaceData;
-    /**
-     * The time in milliseconds since the epoch, on the add-on's clock (the `now` given to `instantiate`): the real time
-     * in production, Clockify's time under `checkInvariants` and the local host. Read the time here, not from
-     * `Date.now()` or `new Date()`, so that tests run the handler at the dates they choose.
-     */
-    now(): number;
 }
 export type ComponentContext<U extends Uses = never, S = Values, Body = unknown> = HandlerContext<U, S> & {
     /** The Clockify user who opened the page, from the verified token. */
@@ -11131,7 +11137,7 @@ export interface AddonLinks {
     }): Promise<boolean>;
 }
 /** What a link page handler can use. The Clockify client uses the installation token. */
-export type LinkContext<U extends Uses = never, S = Values> = Pick<HandlerContext<U, S>, "workspaceId" | "addonId" | "publicOrigin" | "request" | "clockify" | "settings" | "jobs" | "links" | "db" | "storage" | "now"> & {
+export type LinkContext<U extends Uses = never, S = Values> = Pick<HandlerContext<U, S>, "workspaceId" | "addonId" | "publicOrigin" | "request" | "clockify" | "settings" | "jobs" | "links" | "db" | "storage"> & {
     /** The one subject that the link acts on. */
     readonly subject: string;
     /** When the link stops working, in milliseconds since the epoch. `Infinity` for a feed link, which works until revoked. */
@@ -11200,7 +11206,7 @@ import { type Collection } from "./common.js";
 import type { WebhookContext, Webhook } from "./handlers.js";
 import type { AddonJobContext, JobDefinition } from "./jobs.js";
 import type { Uses } from "./policy.js";
-import { type ProjectedEntry, type ProjectionField, type ProjectionFieldValues } from "./projection-rules.js";
+import { type EntryRow, type ProjectedEntry, type ProjectionField, type ProjectionFieldValues, type ProjectionScope } from "./projection-rules.js";
 import type { Values } from "./settings.js";
 /** The deliveries that tell a time-entry projection to read one entry again. */
 export declare const PROJECTION_EVENTS: readonly ["NEW_TIME_ENTRY", "NEW_TIMER_STARTED", "TIMER_STOPPED", "TIME_ENTRY_UPDATED", "TIME_ENTRY_DELETED", "TIME_ENTRY_RESTORED"];
@@ -11273,6 +11279,8 @@ export interface DeclaredProjection {
     readonly since?: {
         readonly days: number;
     };
+    /** The rows of this workspace, by start and ID. A deleted entry is never among them. */
+    rows(ctx: ProjectionReader): Promise<EntryRow[]>;
     readonly changed?: {
         readonly uses?: readonly Uses[];
         handler(ctx: never, change: never): unknown;
@@ -11284,7 +11292,7 @@ export interface DeclaredProjection {
 }
 export interface Projection<F extends ProjectionField = never> extends DeclaredProjection {
     readonly fields: readonly F[];
-    /** The rows of this workspace, by start and ID. A deleted entry is never among them. */
+    /** The rows of this workspace that pass the filter, by start and ID. A deleted entry is never among them. */
     rows(ctx: ProjectionReader, filter?: ProjectionFilter<F>): Promise<ProjectedEntry<F>[]>;
     /** The same projection with add-on code that runs after a delivery or after a reconcile. */
     with<const C extends Uses = never, const R extends Uses = never>(hooks: ProjectionHooks<F, C, R>): Projection<F>;
@@ -11318,6 +11326,8 @@ interface ReconcileContext extends ProjectionReader {
         readonly total: number;
     }): Promise<void>;
 }
+/** Which entries a projection keeps now. The rule that `checkInvariants` adds reads the window through it. */
+export declare const scopeNow: (projection: DeclaredProjection) => ProjectionScope;
 /**
  * Apply one webhook delivery: learn what it says about the entry, decide against the stored row and write the
  * decision. Returns the stored row before and after.
@@ -11491,7 +11501,7 @@ import type { HandlerContext } from "./handlers.js";
 import type { OperationList, Uses } from "./policy.js";
 import type { JobPeriod } from "./schedules.js";
 import type { Values } from "./settings.js";
-export type AddonJobContext<U extends Uses = never, S = Values> = JobContext<JobStateTableSpec> & Pick<HandlerContext<U, S>, "addonId" | "workspaceId" | "settings" | "clockify" | "jobs" | "links" | "storage" | "now"> & {
+export type AddonJobContext<U extends Uses = never, S = Values> = JobContext<JobStateTableSpec> & Pick<HandlerContext<U, S>, "addonId" | "workspaceId" | "settings" | "clockify" | "jobs" | "links" | "storage"> & {
     /** Record how far this run has come. `jobs.progress(subjectId)` reads the latest report of the current run. */
     progress(report: {
         readonly done: number;
@@ -11566,7 +11576,7 @@ type Identity = {
     readonly workspaceId: string;
     readonly addonId: string;
 };
-type Bind = (spec: OperationList, fence: Fence) => Promise<Pick<AddonJobContext<Uses>, "settings" | "clockify" | "links" | "storage" | "now">>;
+type Bind = (spec: OperationList, fence: Fence) => Promise<Pick<AddonJobContext<Uses>, "settings" | "clockify" | "links" | "storage">>;
 export type JobOptionsOverride = Omit<JobRunnerOptions<JobStateTableSpec>, "states">;
 export type JobService = Awaited<ReturnType<typeof startRunners>>;
 /** The longest real wait between two fence checks of `ctx.sleep`. */

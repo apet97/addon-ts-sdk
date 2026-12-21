@@ -125,6 +125,8 @@ export interface DeclaredProjection {
   readonly fields: readonly ProjectionField[];
   readonly running: boolean;
   readonly since?: { readonly days: number };
+  /** The rows of this workspace, by start and ID. A deleted entry is never among them. */
+  rows(ctx: ProjectionReader): Promise<EntryRow[]>;
   readonly changed?: {
     readonly uses?: readonly Uses[];
     handler(ctx: never, change: never): unknown;
@@ -137,7 +139,7 @@ export interface DeclaredProjection {
 
 export interface Projection<F extends ProjectionField = never> extends DeclaredProjection {
   readonly fields: readonly F[];
-  /** The rows of this workspace, by start and ID. A deleted entry is never among them. */
+  /** The rows of this workspace that pass the filter, by start and ID. A deleted entry is never among them. */
   rows(ctx: ProjectionReader, filter?: ProjectionFilter<F>): Promise<ProjectedEntry<F>[]>;
   /** The same projection with add-on code that runs after a delivery or after a reconcile. */
   with<const C extends Uses = never, const R extends Uses = never>(
@@ -317,6 +319,9 @@ function scopeAt(projection: DeclaredProjection, at: number): ProjectionScope {
     ...(projection.since && { from: at - projection.since.days * DAY_MS }),
   };
 }
+
+/** Which entries a projection keeps now. The rule that `checkInvariants` adds reads the window through it. */
+export const scopeNow = (projection: DeclaredProjection) => scopeAt(projection, clock());
 
 /**
  * Apply one webhook delivery: learn what it says about the entry, decide against the stored row and write the

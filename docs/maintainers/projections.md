@@ -6,8 +6,9 @@ computes its own values from it.
 
 Status: the kit part is built. `addon-sdk/src/define/projection-rules.ts` holds the pure rules and
 `addon-sdk/src/define/projections.ts` holds the storage, the webhook application, the reconcile and the read API.
-`addon-sdk/tests/projections.test.ts` tests them. The invariant is not built yet. The creator and the three examples
-come after it: [what the design implies for them](#what-changes-next) is at the end.
+`addon-sdk/tests/projections.test.ts` tests them. The invariant is built in `addon-sdk/src/testing/projections.ts`,
+and `addon-sdk/tests/projection-invariant.test.ts` tests it. The creator and the three examples come next:
+[what the design implies for them](#what-changes-next) is at the end.
 
 ## The declaration
 
@@ -198,11 +199,23 @@ the window. Then run `reconciled`.
 
 ## The invariant every projection gets
 
-`checkInvariants` adds one rule for each declared projection, with no test code in the add-on. After the steps and the
-add-on's own `settle`, the harness runs the schedules until each projection job succeeds. Then it compares
-`rows()` with the twin's entries: no row that the twin does not have, no row with another value, no missing entry
-of the window. A test of the rule plants two bugs in `decide` (deletes dropped, an old version wins) and requires the
-rule to catch both.
+`checkInvariants` adds one rule for each declared projection, with no test code in the add-on. Its name is
+`INVARIANT_PROJECTION`. After the steps, the add-on's own `settle` and the add-on's own settled rules, the harness
+makes the world quiet: it drops the faults that are still queued and runs the schedules until each projection job
+succeeds. Then it compares `rows()` with the twin's entries: no row that the twin does not have, no row with another
+value, no missing entry of the window. The harness computes the expected row from the twin's record with its own
+code, not with the kit's parser. It does not compare an entry of a user who left the workspace.
+
+The test of the rule uses an add-on that only declares a projection. A switch in the test plants two bugs in `decide`
+(deletes dropped, an old version wins). The rule catches both, and the kit without a planted bug passes.
+
+**A limit that the rule showed.** The twin's `partial-page` fault returns a short page with `Last-Page: false` and
+loses the rows after it. Clockify also sends short middle pages that lose nothing, so no check of a page can tell
+the two apart (`docs/api-behavior.md`, "Page integrity"). A reconcile that gets such a list marks the lost entries as
+deleted. The next reconcile stores them again. A row that moves to an earlier page during the walk, because another
+entry was deleted, has the same effect. So "never delete from an incomplete list" holds for each failure that the
+list reports, and not for one that it cannot see. This is why the harness drops queued faults before the last
+reconcile. A remedy is in [Out of scope](#out-of-scope-for-the-first-version).
 
 ## Out of scope for the first version
 
@@ -217,6 +230,8 @@ rule to catch both.
 | A resumable reconcile | A rerun writes only differences, so only list requests repeat. |
 | Entries of a user who left the workspace | `users.list` does not name the user, so no list can confirm the rows. They stay as last seen. Not measured. |
 | `TIME_ENTRY_SPLIT` | Its payload is not recorded. The reconcile adds the new half. |
+| A second proof before a reconcile deletes | A stored entry that a list does not have could be read again (`timeEntries.getMultipleTimeEntries` leaves unknown IDs out), or deleted only after two lists agree. Neither is measured for an add-on token. |
+| A read that confirms a delete delivery | No recording shows the read of a deleted entry, and the twin refuses it. |
 
 ## The examples, case by case
 
