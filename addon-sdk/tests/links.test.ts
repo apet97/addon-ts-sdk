@@ -209,7 +209,13 @@ describe("signed links", () => {
     );
     expect((await emulator.sendLifecycle("INSTALLED")).status).toBe(204);
     expect((await open(fresh)).status).toBe(401);
-    const renewed = credential(await links.url("review", { subject: "request-1" }));
+    // A reinstall gets a new addonId, as on Clockify.
+    expect(emulator.addonId).not.toBe(ids.addonId);
+    const renewed = credential(
+      await app
+        .links({ ...ids, addonId: emulator.addonId })
+        .url("review", { subject: "request-1" }),
+    );
     expect((await open(renewed)).status).toBe(200);
   });
 

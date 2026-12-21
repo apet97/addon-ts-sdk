@@ -527,6 +527,8 @@ export interface HostState extends HostSwitches {
   readonly origin: string;
   readonly identity: HostIdentity;
   readonly installation: "ACTIVE" | "INACTIVE" | "not installed";
+  /** The plan's Feature flags, from the Clockify SDK plan matrix. */
+  readonly features: readonly string[];
   readonly capabilities: readonly object[];
   /** Clockify requests the add-on made, without query strings. */
   readonly requests: readonly {
