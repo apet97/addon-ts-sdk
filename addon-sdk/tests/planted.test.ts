@@ -347,6 +347,7 @@ describe("the list of helpers that get a bug", () => {
           stored: [],
           current: new Map(),
           fingerprint: (entry) => entry,
+          seriesOf: () => null,
         }).create.map(({ occurrence }) => occurrence),
       ["standup", "review"],
       ["standup"],

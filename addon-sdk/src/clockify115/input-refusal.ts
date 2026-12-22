@@ -2,15 +2,16 @@ import { JobFenceError } from "../jobs/fence";
 import { findCause } from "../shared/cause";
 import { cloneOf } from "../shared/clone";
 import { once } from "../shared/once";
+import { markUnnamed, readFirst, type UnnamedRecord } from "../shared/unnamed-record";
 
 const loadErrors = /* @__PURE__ */ once(() => import("@apet97/clockify115-sdk/errors"));
 const loadInputLimits = /* @__PURE__ */ once(() => import("@apet97/clockify115-sdk/input-limits"));
 
 const INPUT_REFUSAL = Symbol.for("@apet97/clockify-addon-sdk/inputRefusal");
-/** The Clockify SDK's mark on a call that was never sent, which its `runWrite` and `classifyWriteOutcome` read. */
+/** The Clockify SDK's mark on a write that was not applied, which its `runWrite` and `classifyWriteOutcome` read. */
 const NOT_SENT = Symbol.for("@apet97/clockify115-sdk.notSent");
 
-async function sentBody(request: Request): Promise<unknown> {
+export async function sentBody(request: Request): Promise<unknown> {
   const type = request.headers.get("content-type") ?? "";
   try {
     return type.startsWith("multipart/form-data")
@@ -51,6 +52,23 @@ export async function stoppedWrite({ reason }: JobFenceError): Promise<Error> {
   return Object.defineProperty(new ClockifyConnectionError({ message: reason, cause }), NOT_SENT, {
     value: true,
   });
+}
+
+/**
+ * Clockify's rate-limit refusal of a write that does not name the record that it changes. No helper of the Clockify SDK
+ * sends the write again, because the message is not Clockify's own and the mark says that nothing was applied.
+ */
+export async function refusedOnce(record: UnnamedRecord, response: Response): Promise<Error> {
+  const { RateLimitError } = await loadErrors();
+  const { headers, redirected, status, statusText, type, url } = response;
+  void response.body?.cancel().catch(() => undefined);
+  const error = new RateLimitError({
+    statusCode: status,
+    message: `Clockify refused this write for its rate limit. ${readFirst(record)}`,
+    body: { code: status, message: "Too many requests. Nothing was changed." },
+    rawResponse: { headers, redirected, status, statusText, type, url },
+  });
+  return markUnnamed(Object.defineProperty(error, NOT_SENT, { value: true }), record);
 }
 
 /** Clockify's message about an input that the client refused to send, or undefined for another error. */

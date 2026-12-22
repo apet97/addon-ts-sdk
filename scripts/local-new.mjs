@@ -23,7 +23,8 @@ if (!isBuilt()) {
 }
 const directory = resolve(process.env.INIT_CWD ?? process.cwd(), target);
 mkdirSync(directory, { recursive: true });
-// A request starts the spec workflow; other options create a template project, which needs an empty directory.
+// A request starts the spec workflow; other options create a template project, which needs an empty directory. A spec
+// does not, and with the packages there the creator does not ask for npm install.
 const shape = rest.includes("--shape");
 const workflow =
   shape || rest.includes("--request") || rest.includes("--workflow");
@@ -37,7 +38,7 @@ const link = () => {
   symlinkSync(join(root, "node_modules"), modules);
   console.log(`Linked ${modules} -> ${join(root, "node_modules")}`);
 };
-if (workflow) link();
+if (workflow || rest.includes("--spec")) link();
 execFileSync(
   process.execPath,
   [
@@ -51,6 +52,6 @@ link();
 console.log(
   `Do not run npm install in ${directory}: its node_modules links to this checkout.` +
     (workflow
-      ? " Run the next steps there with npx create-clockify-addon . --workflow <step>."
+      ? " Run the steps of the request workflow there with npx create-clockify-addon . --workflow <step>."
       : ""),
 );

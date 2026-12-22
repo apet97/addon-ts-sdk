@@ -1062,6 +1062,67 @@ describe("ClockifyAddonClient", () => {
     },
   );
 
+  it.each([
+    ["the start of a timer", "POST", ["time-entries"], { start: "2026-11-02T08:00:00Z" }],
+    [
+      "the start of a person's timer",
+      "POST",
+      ["user", "u1", "time-entries"],
+      { start: "2026-11-02T08:00:00Z", end: null },
+    ],
+    [
+      "the stop of a timer",
+      "PATCH",
+      ["user", "u1", "time-entries"],
+      { end: "2026-11-02T09:00:00Z" },
+    ],
+    ["the delete of an invoice line", "DELETE", ["invoices", "i1", "items", "2"], undefined],
+    // It names its place in time, so it is the same entry after a pause.
+    [
+      "an entry with an end",
+      "POST",
+      ["time-entries"],
+      { start: "2026-11-02T08:00:00Z", end: "2026-11-02T09:00:00Z" },
+    ],
+  ])(
+    "sends a write once when Clockify's rate limit refuses it and it does not name its record: %s",
+    async (label, method, path, body) => {
+      const refusal = Response.json(
+        { message: "Too many requests", code: 429 },
+        { status: 429, headers: { "retry-after": "0" } },
+      );
+      const fetch = vi
+        .fn<typeof globalThis.fetch>()
+        .mockResolvedValueOnce(refusal)
+        .mockImplementation(async () => Response.json({ id: "e1" }));
+      const client = new ClockifyAddonClient({
+        token: "token",
+        backendUrl: "https://api.example/api",
+        fetch,
+      });
+
+      const sent = client.request(["v1", "workspaces", "w1", ...path], {
+        method,
+        ...(body && { body: JSON.stringify(body) }),
+      });
+      if (label === "an entry with an end") {
+        await expect(sent).resolves.toMatchObject({ status: 200 });
+        expect(fetch).toHaveBeenCalledTimes(2);
+        return;
+      }
+      const record = method === "DELETE" ? "invoice line" : "running timer";
+      await expect(sent).rejects.toMatchObject({
+        name: "ClockifyAddonHttpError",
+        status: 429,
+        retryAfterMs: 0,
+        message: expect.stringContaining(
+          `Nothing was applied. The ${record} can be another one now: read it before you send the write again`,
+        ),
+      });
+      expect(fetch).toHaveBeenCalledOnce();
+    },
+  );
+
   it("gives up a write Clockify refused on every send after ten resends, and sends a stream body once", async () => {
     const fetch = vi
       .fn<typeof globalThis.fetch>()

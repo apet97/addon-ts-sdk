@@ -43,6 +43,9 @@ const stopHooks = [
   },
 ];
 
+/** The last line of the generator, of the type check and of the tests. Agents stopped after one of these. */
+export const finish = "The add-on is done only when npm run verify passes.";
+
 /** The npm scripts that a command runs, with the scripts that those run, by name in the order reached. */
 export function reachedScripts(scripts, command, found = new Map()) {
   for (const [, name] of command.matchAll(
@@ -133,6 +136,9 @@ function packageJson(
         ? "wrangler dev"
         : "node --env-file-if-exists=.env --import tsx src/index.ts",
       typecheck: "tsc --noEmit",
+      // npm runs it after a type check that passed, and posttest after tests that passed. verify and verify:fast leave
+      // both out with --ignore-scripts. The line has no quotes, as the hint of format:check.
+      posttypecheck: `echo ${finish}`,
       "spec:check": "create-clockify-addon --check",
       doctor: "create-clockify-addon --doctor",
       ready: "create-clockify-addon --ready",
@@ -145,11 +151,12 @@ function packageJson(
         "prettier --check . || (echo Run npm run format to fix the formatting. >&2 && exit 1)",
       planted: "create-clockify-addon --planted",
       test: "node --import tsx --test tests/*.test.ts",
-      "verify:fast": "npm run typecheck && npm run spec:check",
+      posttest: `echo ${finish}`,
+      "verify:fast": "npm run typecheck --ignore-scripts && npm run spec:check",
       // verify:fast lists an unwritten handler as pending, so that the Stop hook passes while the work goes on.
       // verify runs the same checks and fails on it.
       verify:
-        "npm run typecheck && npm run spec:check -- --strict && npm test && npm run lint && npm run format:check && npm run planted -- --within 60",
+        "npm run typecheck --ignore-scripts && npm run spec:check -- --strict && npm test --ignore-scripts && npm run lint && npm run format:check && npm run planted -- --within 60",
       ...(worker && { deploy: "create-clockify-addon --deploy" }),
     },
     dependencies: {
