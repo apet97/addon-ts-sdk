@@ -26,7 +26,7 @@ import { isChoice, resourceFlow } from "./resource-flow.mjs";
 import { rowFindings } from "./row-scope.mjs";
 import { clientless, givesReason, refuse } from "./schema.mjs";
 import { storedTables } from "./stored-tables.mjs";
-import { handlerStubs } from "./stubs.mjs";
+import { handlerStubs, logicSlots } from "./stubs.mjs";
 import { bare, elementName, memberName, returned, wraps } from "./syntax.mjs";
 import { timeChecks } from "./time-checks.mjs";
 import { valueReader } from "./values.mjs";
@@ -1336,6 +1336,28 @@ export async function checkAddonScopes(options = {}) {
         slots: written,
       })),
   };
+  /**
+   * What to do about an operation that a stub lists. A page and a lifecycle hook may stay a stub when they list none. The
+   * work of a page is often in a view or an action, its own or one of no page. Then only the list of the page is wrong.
+   */
+  const repairOf = (id, operation) => {
+    const { type } = written.find((slot) => slot.id === id);
+    if (logicSlots.has(type)) return "Implement it.";
+    const caller =
+      type === "Component" &&
+      written.find(
+        (slot) =>
+          ["Action", "View"].includes(slot.type) &&
+          (slot.id.startsWith(id + ".") ||
+            /^(?:actions|views)\./.test(slot.id)) &&
+          analysis
+            .reach(handlerFile(slot))
+            ?.calls.some((call) => call.operation === operation),
+      );
+    return caller
+      ? `${caller.id} calls it already. Remove it from the uses of ${id}.`
+      : "Implement it, or remove the operation from uses.";
+  };
   for (const [id, group] of groups) {
     const declared = [...group.declared].sort();
     const stub = group.files.every((file) => stubs.untouched.has(file));
@@ -1474,7 +1496,7 @@ export async function checkAddonScopes(options = {}) {
           operation,
           ...(stub && { stub }),
           message: stub
-            ? `${id} lists ${operation} in uses, but its handler is still the generated stub. Implement it.`
+            ? `${id} lists ${operation} in uses, but its handler is still the generated stub. ${repairOf(id, operation)}`
             : `${id} lists ${operation} in uses, but the check finds no call of it. Remove it from uses. If the code does call it, write the call as ctx.clockify.${operation}(...) so that the check can see it.`,
         });
     }
