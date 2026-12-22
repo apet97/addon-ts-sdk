@@ -5,6 +5,7 @@ import { createClockifyAesGcmTokenCodec } from "../src/clockify/clockify-install
 import { BridgeGuardError } from "../src/clockify115";
 import {
   component,
+  dayWindow,
   defineAddon,
   entryMilliseconds,
   hoursToMilliseconds,
@@ -19,6 +20,7 @@ import {
   writeOnce,
 } from "../src/define";
 import { createSqliteDatabase } from "../src/stores/sqlite";
+import { openTwin } from "../src/testing";
 
 const HOUR = 3_600_000;
 const span = (start: string, end: string | null) => ({ timeInterval: { start, end } });
@@ -257,31 +259,102 @@ describe("the calendar of the viewer", () => {
   });
   const failing = (error: Error) => ({ users: { getCurrentUser: () => Promise.reject(error) } });
   const profile = { timeZone: "Europe/Belgrade", weekStart: "SUNDAY" };
+  const usual = { timeZone: "UTC", weekStart: "MONDAY" };
 
   it("takes the zone from the token, or from the profile when the token names none", async () => {
-    expect(await viewerCalendar(clockify(profile), { timezone: "Asia/Tokyo" })).toEqual({
+    expect(await viewerCalendar(clockify(profile), { timezone: "Asia/Tokyo" })).toStrictEqual({
       timeZone: "Asia/Tokyo",
       weekStart: "SUNDAY",
-      assumed: [],
     });
-    expect(await viewerCalendar(clockify(profile), {})).toEqual({ ...profile, assumed: [] });
+    expect(await viewerCalendar(clockify(profile), {})).toStrictEqual(profile);
+    expect(await viewerCalendar(clockify(null), {})).toStrictEqual(usual);
   });
 
-  it("opens the page when Clockify does not answer, and names what it assumed", async () => {
+  it("throws when Clockify does not give the profile, also with a zone in the token", async () => {
+    const lost = new Error("Clockify request failed (HTTP 500).");
+    await expect(viewerCalendar(failing(lost), {})).rejects.toBe(lost);
+    await expect(viewerCalendar(failing(lost), { timezone: "Asia/Tokyo" })).rejects.toBe(lost);
+  });
+
+  it("guesses only for a page that asks for it, and says so", async () => {
     const lost = failing(new Error("Clockify request failed (HTTP 500)."));
-    expect(await viewerCalendar(lost, { timezone: "Asia/Tokyo" })).toEqual({
+    const guess = { assumeUtc: true } as const;
+    expect(await viewerCalendar(lost, {}, guess)).toStrictEqual({ ...usual, assumed: true });
+    expect(await viewerCalendar(lost, { timezone: "Asia/Tokyo" }, guess)).toStrictEqual({
       timeZone: "Asia/Tokyo",
       weekStart: "MONDAY",
-      assumed: ["weekStart"],
+      assumed: true,
     });
-    const nothing = { timeZone: "UTC", weekStart: "MONDAY", assumed: ["timeZone", "weekStart"] };
-    expect(await viewerCalendar(lost, {})).toEqual(nothing);
-    expect(await viewerCalendar(clockify(null), {})).toEqual(nothing);
+    expect(await viewerCalendar(clockify(null), {}, guess)).toStrictEqual({
+      ...usual,
+      assumed: true,
+    });
+    expect(await viewerCalendar(clockify(profile), {}, guess)).toStrictEqual({
+      ...profile,
+      assumed: false,
+    });
   });
 
   it("does not hide a call that the handler did not declare", async () => {
     const undeclared = new BridgeGuardError("Declare this Clockify operation.");
-    await expect(viewerCalendar(failing(undeclared), {})).rejects.toBe(undeclared);
+    await expect(viewerCalendar(failing(undeclared), {}, { assumeUtc: true })).rejects.toBe(
+      undeclared,
+    );
+  });
+
+  it("writes nothing for the viewer's day while Clockify does not give the profile", async () => {
+    let status = 500;
+    const addon = defineAddon({
+      key: "lunch",
+      name: "Lunch",
+      baseUrl: "https://lunch.example",
+      store: "memory",
+      components: {
+        day: component.sidebar({
+          uses: ["users.getCurrentUser"],
+          handler: async (ctx) => (await viewerCalendar(ctx.clockify, ctx.claims)).timeZone,
+        }),
+      },
+      actions: (action) => ({
+        lunch: action({
+          uses: ["users.getCurrentUser", "timeEntries.create"],
+          async handler(ctx) {
+            const { timeZone } = await viewerCalendar(ctx.clockify, ctx.claims);
+            const { start } = dayWindow("2026-11-02", "2026-11-02", timeZone);
+            const noon = Date.parse(start) + 12 * 3_600_000;
+            await ctx.clockify.timeEntries.create({
+              start: new Date(noon).toISOString(),
+              end: new Date(noon + 3_600_000).toISOString(),
+              description: "Lunch",
+            });
+            return json({ timeZone });
+          },
+        }),
+      }),
+    });
+    const twin = await openTwin({
+      addon,
+      emulate: emulateAddon,
+      emulator: { now: "2026-11-02T08:00:00.000Z", timeZone: "Asia/Tokyo" },
+      transport: (request, next) =>
+        status !== 200 && new URL(request.url).pathname.endsWith("/user")
+          ? Promise.resolve(Response.json({ message: "Unknown failure" }, { status }))
+          : next(request),
+    });
+    onTestFinished(() => twin.close());
+    const lunches = () =>
+      twin.clock.state.entries.filter(({ description }) => description === "Lunch");
+    const act = () => twin.call("/actions/lunch", { method: "POST" });
+    for (status of [500, 429]) {
+      expect((await act()).status).toBe(503);
+      expect((await twin.call("/components/day")).status).toBe(503);
+      expect(lunches()).toEqual([]);
+    }
+    status = 200;
+    expect(await act()).toMatchObject({ status: 200, body: { timeZone: "Asia/Tokyo" } });
+    expect(lunches().map(({ timeInterval }) => timeInterval.start)).toEqual([
+      "2026-11-02T03:00:00Z",
+    ]);
   });
 });
 
