@@ -5,6 +5,7 @@ import { test } from "node:test";
 import { validateClockifyManifest } from "@apet97/clockify-addon-sdk";
 import type { CompiledAddon } from "@apet97/clockify-addon-sdk/define";
 import { createSqliteDatabase } from "@apet97/clockify-addon-sdk/stores/sqlite";
+import { refusalLog } from "@apet97/clockify-addon-sdk/testing";
 import { emulateAddon } from "@apet97/clockify115-testkit/addon";
 import {
   createClockifyEmulator,
@@ -83,9 +84,10 @@ test("a backfill reports the finished entries of the last 30 days that miss a re
     },
     handler: (request) => app.fetchHandler(request),
   });
+  const watched = refusalLog().watch(clock.fetch);
   /** A list can trail a change: this one still shows entries 8 and 9 without their description. */
   const trailing: typeof clock.fetch = async (...sent) => {
-    const response = await clock.fetch(...sent);
+    const response = await watched(...sent);
     if (!new Request(...sent).url.includes(`/user/${MEMBER}/time-entries`))
       return response;
     const rows = (await response.json()) as { readonly id: string }[];
