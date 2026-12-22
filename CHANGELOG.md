@@ -1084,6 +1084,10 @@ bench:agents:dry-run` validates every task and grades the reference solutions wi
 
 ### Added
 
+- `npm run ready` (`settings.limited`) and the generated end-to-end test save other values of the managed settings while
+  Clockify refuses the first write of each kind for its rate limit, and name each write that never comes again. A loop of
+  the add-on's own often looks right and never waits, for example because it reads `status` of an error that has
+  `statusCode`. `limitedSettings` from `@apet97/clockify-addon-sdk/testing` does this in a test of your own.
 - An installation can start a job: `"lifecycle": { "installed": { "start": "<job>" } }` in the spec, or
   `onInstalled: { start: "<job>" }` in `defineAddon`. It needs no handler file. One run is open at a time when Clockify
   sends `INSTALLED` again. The generated signed test and `checkInvariants` wait for the job. A set-up without a free

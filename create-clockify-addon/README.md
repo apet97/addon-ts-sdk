@@ -610,6 +610,10 @@ that a tool can read. The checks are:
   while it answers 429. The kit answers for a page that lets Clockify's error
   through, with a page that says what happened. A page that answers HTTP 500
   without a document, or nothing, fails.
+- `settings.limited`: an admin saves other values of the managed settings while
+  Clockify refuses the first write of each kind for its rate limit, and each
+  refused write comes again. The generated end-to-end test checks it too, unless
+  the add-on has a scheduled job, which may repair the write later.
 - `tokens.stored`: no table of the database holds the installation token in
   plain text, read just before removal.
 - `secrets.stored`: no table holds a secret that a person types in plain text.

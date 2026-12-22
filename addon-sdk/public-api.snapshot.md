@@ -8379,6 +8379,7 @@ export { INVARIANT_PROJECTION } from "./projections.js";
 export { watchMessages, type FirstMessage, type JobMessage, type MessageAnswer, type MessageSender, type WatchedMessages, } from "./messages.js";
 export { outsideReceiver, type OutsideAnswer, type OutsideCall, type OutsideReceiver, } from "./outside.js";
 export { formatRefusal, refusalLog, type RefusalLog, type TwinRefusal } from "./refusals.js";
+export { limitedSettings, type LimitedSettings } from "./limited-writes.js";
 export { updateBody, watchUpdates, type UpdateLog } from "./updates.js";
 export { openTwin, type OpenTwinOptions, type Twin, type TwinReply, type TwinRun } from "./twin.js";
 export type { TwinEmulator } from "./emulator.js";
@@ -9118,6 +9119,34 @@ export declare function refusalLog(): RefusalLog;
  * tests: `npm run verify` shows it, and `--ready` and `--workflow verify` fail.
  */
 export declare function formatRefusal({ operation, method, path, reason }: TwinRefusal): string;
+```
+
+### testing/limited-writes.d.ts
+
+```ts
+/**
+ * A write that Clockify refuses for its rate limit and that nobody sends again. The code often looks as if it did: its
+ * loop reads a field that the error does not have, and a cast hides that from the compiler and from `--check`. So a
+ * test refuses a write once and looks whether it comes again.
+ */
+import type { TwinEmulator } from "./emulator.js";
+/** A write of the add-on to Clockify. A report is read with POST. */
+export declare const isWrite: ({ method, url }: Request) => boolean;
+export interface LimitedSettings {
+    /** Whether Clockify refused a write. Otherwise `lost` says nothing about the add-on. */
+    readonly refused: boolean;
+    /**
+     * Save the managed settings as an admin who changes each field, once as usual and once while Clockify refuses the
+     * first write of each kind. Then save the declared values again. Returns each refused write that never came through.
+     * `settled` waits for the jobs that the event started, and `later` runs the scheduled jobs, which may repair it.
+     */
+    lost(options?: {
+        settled?(): Promise<unknown>;
+        later?(): Promise<unknown>;
+    }): Promise<string[]>;
+}
+/** Stand between the add-on and the emulator. Call it before the add-on starts. */
+export declare function limitedSettings(clock: TwinEmulator, settings: unknown): LimitedSettings;
 ```
 
 ### testing/updates.d.ts
