@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import type { TestContext } from "node:test";
 import { validateClockifyManifest } from "@apet97/clockify-addon-sdk";
-import { LINK_HEADER, defineAddon } from "@apet97/clockify-addon-sdk/define";
+import { LINK_HEADER, redefineAddon } from "@apet97/clockify-addon-sdk/define";
 import { serve } from "@apet97/clockify-addon-sdk/runtime/node";
 import { createPostgresDatabase } from "@apet97/clockify-addon-sdk/stores/postgres";
 import { createSqliteDatabase } from "@apet97/clockify-addon-sdk/stores/sqlite";
@@ -171,10 +171,7 @@ export async function lab(
   Object.assign(clock, { fetch: refusalLog().watch(clock.fetch) });
   const standIn = approvalsStandIn(clock);
   const server = await serve(
-    store === "sqlite"
-      ? addon
-      : // @ts-expect-error The spec fixes the store type to SQLite. The test runs the same handlers on PostgreSQL.
-        defineAddon({ ...addon.definition, store }),
+    store === "sqlite" ? addon : redefineAddon(addon, { store }),
     {
       env: {},
       port: 0,
