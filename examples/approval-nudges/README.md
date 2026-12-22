@@ -25,8 +25,9 @@ off on every day of last week gets no reminder for it. For a person whom an admi
 the tab, each day is one without a reminder.
 
 **Managers** are the team managers of the person and the project managers of the projects in the timesheet, if the
-approval settings of the workspace let them approve. When there is none, or each of them is off or switched off on this
-Wednesday, the owner and the admins get the message.
+approval settings of the workspace let them approve. When there is none, or each of them has a reason for no reminder on
+this Wednesday, the owner and the admins get the message. A manager whose profile the add-on has not read yet is not away:
+the timesheet waits for the next run.
 
 A workspace that approves time by the month or by half a month has no timesheet of last week. Then nobody gets a
 reminder on Monday, and the tab says so. The one on Wednesday works for each period.
@@ -49,11 +50,14 @@ that the add-on has not read their profile yet.
 The job runs every five minutes, and does nothing when it is no Monday and no Wednesday morning anywhere. It finds the
 person in Slack by the email address in Clockify, and sends a direct message from your Slack app with `ctx.deliver`:
 
-- After an answer 429, or when nobody can reach Slack, the message waits for a later run.
-- When Slack refuses the token or the person, the tab shows Slack's answer, and the other people get their messages. After
-  an admin saves a new token, the next run tries again.
-- When the answer is lost, nobody knows whether Slack has the message. The add-on does not send it again, and the tab says
-  so (`delivery.lostAnswer` in the spec).
+- When Slack does not take the message, a later run sends it again: after 5 minutes, then after 10, 20, 40 and 80. So a
+  short fault of Slack costs nobody the reminder. The tab shows Slack's answer, and the other people get their messages.
+  After an admin saves a new token, the next run tries again at once.
+- Slack names a failure with a code. The add-on treats each code in this way, also one that it does not know: Slack then
+  does not have the message, so a repeat brings nobody two. The two exceptions are `internal_error` and `fatal_error`,
+  because Slack can answer them after it posted the message.
+- After these two, and when the answer is lost, nobody knows whether Slack has the message. The add-on does not send it
+  again, and the tab says so (`delivery.lostAnswer` in the spec).
 
 The message to a person names the week, and the one to a manager names nobody. Slack also gets the email address.
 
@@ -101,12 +105,12 @@ To remove the add-on, uninstall it in Clockify, which deletes everything that it
 ## Tests
 
 - [`tests/reminders.test.ts`](tests/reminders.test.ts) has what went wrong in earlier add-ons of this kind: many holidays,
-  a lost or broken answer, a 429, people whose data fails, no token.
+  a lost or broken answer, a short fault of Slack, people whose data fails, no token.
 - [`tests/days.test.ts`](tests/days.test.ts) has recorded weeks of approval requests, and the table of days off.
 - [`tests/worker.test.ts`](tests/worker.test.ts) runs the built Worker in workerd on a Monday and a Wednesday with 300
   people, and counts the queries and requests of each run.
 - [`tests/invariants.test.ts`](tests/invariants.test.ts) runs the rules against the Clockify emulator with lost events, a
-  Slack that fails, and people in four time zones. [`tests/planted.json`](tests/planted.json) lists mistakes that the rules
+  Slack that fails, and people in four time zones. [`tests/planted.json`](tests/planted.json) lists mistakes that the tests
   must find.
 - [`tests/addon.e2e.test.ts`](tests/addon.e2e.test.ts), which the creator writes, installs the built Worker in workerd, sends
   each event and removes it.

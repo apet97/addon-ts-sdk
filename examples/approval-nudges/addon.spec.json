@@ -162,7 +162,7 @@
       },
       "choice": "admins",
       "by": "defaulted",
-      "reason": "Only an admin can approve the timesheet then."
+      "reason": "An admin can approve each timesheet, and otherwise nobody hears that it waits."
     },
     "longerPeriods": {
       "question": "What does the add-on do where people submit a month or half a month?",

@@ -66,6 +66,18 @@
     "to": "if (!managers.size)"
   },
   {
+    "bug": "a manager whose profile nobody has read yet counts as away",
+    "file": "src/lib/due.ts",
+    "from": "(!reason || reason === UNREAD)",
+    "to": "!reason"
+  },
+  {
+    "bug": "a short fault of Slack costs a person the reminder",
+    "file": "src/lib/slack.ts",
+    "from": "{ later: reason }",
+    "to": "{ refused: reason }"
+  },
+  {
     "bug": "a message whose answer was lost goes out again",
     "file": "src/lib/slack.ts",
     "from": "return {\n      outcome: \"unknown\",\n      reason: `Perhaps not sent to Slack. ${result.reason}`,\n    };",

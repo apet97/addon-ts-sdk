@@ -23,12 +23,15 @@ const IVAN = "0000000000000000000000c2";
 const LEA = "0000000000000000000000c3";
 const NIA = "0000000000000000000000c4";
 const OMAR = "0000000000000000000000c5";
+/** She is deactivated, and she still has the role of a manager. */
+const PIA = "0000000000000000000000c6";
 
 interface User {
   readonly id: string;
   readonly name: string;
   readonly email: string;
   readonly status: string;
+  readonly memberships?: readonly { readonly membershipStatus: string }[];
   readonly settings: { readonly timeZone: string };
   readonly roles?: readonly {
     readonly role: string;
@@ -81,7 +84,7 @@ interface Post {
   readonly kept: boolean;
 }
 /** What only Slack does. An outage, a 429, a refusal by status and a lost answer come from `checkInvariants`. */
-type Trouble = "broken-body" | "internal_error" | "restricted_action";
+type Trouble = "broken-body" | "internal_error" | "service_unavailable";
 type Rule = "once" | "morning" | "day off" | "receiver";
 
 /** What happened in one run. */
@@ -139,7 +142,10 @@ function instant(day: string, time: string, timeZone: string) {
 const iso = (at: number) => new Date(at).toISOString().replace(".000Z", "Z");
 
 const active = (world: InvariantWorld) =>
-  records(world).users.filter(({ status }) => status === "ACTIVE");
+  records(world).users.filter(
+    ({ status, memberships }) =>
+      (memberships?.[0]?.membershipStatus ?? status) === "ACTIVE",
+  );
 /** The people whose zone and profile the add-on can read. */
 const readable = (world: InvariantWorld) =>
   active(world).filter(({ id }) => id !== NIA && id !== OMAR);
@@ -273,7 +279,7 @@ function slack(world: InvariantWorld) {
       state.posts.push({
         userId: user.id,
         day,
-        kept: trouble !== "restricted_action",
+        kept: trouble !== "service_unavailable",
       });
       if (
         !["MONDAY", "WEDNESDAY"].includes(weekday(day)) ||
@@ -531,9 +537,13 @@ export const invariants = defineInvariants({
     {
       name: "the tab names everybody without a reminder, and why",
       description:
-        "For the Monday and the Wednesday of this week, until the morning is over: exactly the people whom the rules above leave out, each with the reason. On Wednesday only the people with a role that can approve timesheets.",
+        "For the Monday and the Wednesday of this week, until the morning is over: exactly the people whom the rules above leave out, each with the reason. On Wednesday only the people with a role that can approve timesheets. A deactivated person is not in the tab.",
       async check(world) {
         const { rows } = await tab(world);
+        const stranger = rows.find(
+          ([, name]) => !active(world).some((user) => user.name === name),
+        );
+        if (stranger) return `The tab names ${stranger[1]}.`;
         const { posts } = run(world);
         // It is already Monday in the first time zone when the add-on turns to the next week.
         const monday = mondayOf(wall(world.now(), "Etc/GMT-14").slice(0, 10));
@@ -580,7 +590,7 @@ export const invariants = defineInvariants({
     {
       name: "everybody who has something to do gets the reminder",
       description:
-        "In a week in which nothing changes, each person has exactly one message for each morning with something to do. One person whose profile Clockify refuses, or whose time zone nobody knows, keeps nobody else from it.",
+        "In a week in which nothing changes, each person has exactly one message for each morning with something to do. One person whose profile Clockify refuses, or whose time zone nobody knows, keeps nobody else from it. A short fault of Slack costs nobody the reminder.",
       check(world) {
         const { quiet, posts } = run(world);
         for (const day of [quiet!, plus(quiet!, 2)])
@@ -591,7 +601,8 @@ export const invariants = defineInvariants({
                 ? !submitted(world, user, day)
                 : toApprove(world, user, day));
             const got = posts.filter(
-              (post) => post.userId === user.id && post.day === day,
+              (post) =>
+                post.kept && post.userId === user.id && post.day === day,
             ).length;
             if (got !== Number(due))
               return `${user.name} got ${got} messages on ${weekday(day)} ${day}, not ${Number(due)}.`;
@@ -608,7 +619,8 @@ export const invariants = defineInvariants({
   async settle(world) {
     world.clock.clearFaults?.(() => true);
     const state = run(world);
-    state.troubles.length = 0;
+    // Slack does not take the first message of this week. The next run sends it again.
+    state.troubles.splice(0, state.troubles.length, "service_unavailable");
     await connect(world);
     const zones = [
       ...new Set(readable(world).map(({ settings }) => settings.timeZone)),
@@ -618,14 +630,20 @@ export const invariants = defineInvariants({
       mondayOf(wall(world.now(), "Etc/GMT-14").slice(0, 10)),
       7,
     );
-    const days = [state.quiet, plus(state.quiet, 2)] as const;
-    // One person has a day off or a holiday in this week. Often one timesheet waits and one is approved.
+    const [monday, wednesday] = [state.quiet, plus(state.quiet, 2)] as const;
+    // One person has a day off or a holiday in this week. Often one timesheet waits and one is approved. When the
+    // manager is off on Wednesday, the admins get the reminder about her team.
     const { pick, chance } = world.random;
     const [ana, ivan, lea] = [ANA, IVAN, LEA].map((id) =>
       active(world).find((user) => user.id === id)!,
     ) as [User, User, User];
-    const off = pick(days)!;
-    const away = pick([ana, ana, ivan, lea])!;
+    const [away, off] = pick<readonly [User, string]>([
+      [ana, wednesday],
+      [ana, wednesday],
+      [ana, monday],
+      [ivan, monday],
+      [lea, monday],
+    ])!;
     if (chance(0.5)) await addHoliday(world, [off, off], away);
     else book(world, away, "days", [off, off], "APPROVED");
     if (chance(0.7)) {
@@ -636,7 +654,7 @@ export const invariants = defineInvariants({
       submit(world, one, state.quiet, "TIMESHEET", "PENDING");
       submit(world, other, state.quiet, "TIMESHEET", "APPROVED");
     }
-    for (const day of days)
+    for (const day of [monday, wednesday])
       for (const at of zones
         .flatMap((zone) =>
           ["09:00:00", "10:30:00"].map((time) => instant(day, time, zone)),
@@ -826,6 +844,7 @@ export const invariants = defineInvariants({
           [LEA, "Lea Moss", "Pacific/Auckland", []],
           [NIA, "Nia Cole", "Mars/Olympus", []],
           [OMAR, "Omar Diaz", "UTC", []],
+          [PIA, "Pia Holt", "UTC", [ANA]],
         ] as const
       ).map(([id, name, timeZone, team]) => ({
         id,
@@ -837,7 +856,7 @@ export const invariants = defineInvariants({
           {
             targetId: "000000000000000000000001",
             membershipType: "WORKSPACE",
-            membershipStatus: "ACTIVE",
+            membershipStatus: id === PIA ? "INACTIVE" : "ACTIVE",
           },
         ],
         roles: team.length

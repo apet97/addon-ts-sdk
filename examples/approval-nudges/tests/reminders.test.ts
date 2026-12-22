@@ -19,6 +19,14 @@ const WEDNESDAY = "2026-12-23T09:00:00Z";
 const people = (count: number) =>
   Array.from({ length: count }, (_, index) => person(index + 1));
 const ids = (...numbers: number[]) => numbers.map(id);
+const manager = (number: number, ...team: number[]) =>
+  person(number, {
+    roles: [
+      { role: "TEAM_MANAGER", entities: ids(...team).map((id) => ({ id })) },
+    ],
+  });
+const ofLastWeek = (...numbers: number[]) =>
+  numbers.map((n) => timesheet(n, id(n), "2026-12-14", "2026-12-20"));
 
 test("250 holidays stop nothing, and the one of today counts", async (t) => {
   const holidays = Array.from({ length: 250 }, (_, index) => ({
@@ -66,18 +74,25 @@ test("a message whose answer broke is not sent again, and the tab says that nobo
   );
 });
 
-test("a message that Slack put off goes out in a later run, once", async (t) => {
+test("a message that Slack does not take goes out in a later run, once, without a new token", async (t) => {
   const { runs, slack } = await startOffice(t, { seed: { users: people(2) } });
-  const later = [{ status: 429, retryAfter: 30 }];
-  slack.answer = () => later.pop() ?? Response.json({ ok: true });
+  const failures = [
+    { status: 429, retryAfter: 30 },
+    Response.json({ ok: false, error: "service_unavailable" }),
+    Response.json({ ok: false, error: "a_code_that_slack_adds_next_year" }),
+  ];
+  const taken: string[] = [];
+  slack.answer = (to) => {
+    const failure = failures.shift();
+    if (failure) return failure;
+    taken.push(to);
+    return Response.json({ ok: true });
+  };
   await runs(MORNING[0]!);
   assert.equal(slack.messages.length, 1);
-  await runs(...MORNING.slice(1));
-  assert.deepEqual(slack.messages.map(({ to }) => to).sort(), [
-    OWNER,
-    OWNER,
-    ...ids(1, 2),
-  ]);
+  await runs(...MORNING.slice(1), "2026-12-21T09:15:00Z", "2026-12-21T09:20:00Z");
+  assert.deepEqual(taken.sort(), [OWNER, ...ids(1, 2)]);
+  assert.equal(slack.messages.length, 6);
 });
 
 test("people whose data fails hold up nobody", async (t) => {
@@ -98,7 +113,7 @@ test("people whose data fails hold up nobody", async (t) => {
   // The first three always fail, each in another way.
   const failures: Record<string, () => Response | number> = {
     [id(3)]: () => Response.json({ ok: false, error: "channel_not_found" }),
-    [id(4)]: () => Response.json({ ok: false, error: "msg_blocked" }),
+    [id(4)]: () => 422,
     [id(5)]: () => 408,
   };
   slack.answer = (to) => failures[to]?.() ?? Response.json({ ok: true });
@@ -112,7 +127,7 @@ test("people whose data fails hold up nobody", async (t) => {
     "Monday 2026-12-21 Person 3":
       "Not sent to Slack. Slack answered channel_not_found.",
     "Monday 2026-12-21 Person 4":
-      "Not sent to Slack. Slack answered msg_blocked.",
+      "Not sent to Slack. The receiver answered HTTP 422.",
     "Monday 2026-12-21 Person 5":
       "Not sent to Slack. The receiver answered HTTP 408.",
   });
@@ -147,18 +162,10 @@ test("approval requests in another form stop the run, and the tab says so", asyn
 });
 
 test("the managers get the reminder on Wednesday, and an admin when they are away", async (t) => {
-  const manager = (number: number, ...team: number[]) =>
-    person(number, {
-      roles: [
-        { role: "TEAM_MANAGER", entities: ids(...team).map((id) => ({ id })) },
-      ],
-    });
   const { runs, slack, tab } = await startOffice(t, {
     seed: {
       users: [manager(1, 3), manager(2, 4), person(3), person(4), person(5)],
-      approvals: [3, 4].map((n) =>
-        timesheet(n, id(n), "2026-12-14", "2026-12-20"),
-      ),
+      approvals: ofLastWeek(3, 4),
       timeOffRequests: [timeOff(1, id(2), "2026-12-23")],
     },
   });
@@ -166,7 +173,7 @@ test("the managers get the reminder on Wednesday, and an admin when they are awa
   assert.deepEqual(slack.messages, [
     {
       to: OWNER,
-      text: "Timesheets wait for approval in Clockify, and today only an admin can approve them.",
+      text: "Timesheets wait for approval in Clockify, and no manager gets a reminder about them today.",
     },
     { to: id(1), text: "Timesheets wait for your approval in Clockify." },
   ]);
@@ -174,6 +181,28 @@ test("the managers get the reminder on Wednesday, and an admin when they are awa
     (await tab()).reasons["Wednesday 2026-12-23 Person 2"],
     "Time off",
   );
+});
+
+test("a manager whose profile the add-on has not read yet is not away", async (t) => {
+  let down = true;
+  const { runs, slack, tab } = await startOffice(t, {
+    seed: { users: [manager(1, 2), person(2)], approvals: ofLastWeek(2) },
+    transport: async (request, next) =>
+      down && request.url.endsWith(`/member-profile/${id(1)}`)
+        ? new Response(null, { status: 503 })
+        : next(request),
+  });
+  await runs(WEDNESDAY);
+  assert.deepEqual(slack.messages, []);
+  assert.equal(
+    (await tab()).reasons["Wednesday 2026-12-23 Person 1"],
+    "The add-on has not read the profile yet",
+  );
+  down = false;
+  await runs("2026-12-23T09:05:00Z");
+  assert.deepEqual(slack.messages, [
+    { to: id(1), text: "Timesheets wait for your approval in Clockify." },
+  ]);
 });
 
 test("a person who is switched off or gets time off during a run hears nothing", async (t) => {

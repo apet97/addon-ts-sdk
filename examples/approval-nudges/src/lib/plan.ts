@@ -41,6 +41,9 @@ export interface Person {
   readonly switchedOff: boolean;
 }
 
+/** The one reason that says nothing about the person: a later run reads the profile. */
+export const UNREAD = "The add-on has not read the profile yet";
+
 /** One person in one morning. */
 export interface Morning extends Turn {
   readonly person: Person;
@@ -144,10 +147,7 @@ export async function makePlan(ctx: Reader, profiles: number): Promise<Plan> {
     if (!isTimeZone(person.timeZone))
       return without(`Unknown time zone: ${person.timeZone}`);
     if (profile?.refused) return without("Clockify refused the profile");
-    if (!profile)
-      return without(
-        now < end ? "The add-on has not read the profile yet" : undefined,
-      );
+    if (!profile) return without(now < end ? UNREAD : undefined);
     const schedule = scheduleOf(person, profile, rules);
     const off = (on: string) => dayOff(on, schedule, absences);
     const today = off(day);

@@ -40,16 +40,14 @@ function messageAnswer(answer: unknown): DeliveryAnswer {
   // Slack can answer these after it posted the message, so nobody knows whether it is there.
   if (error === "internal_error" || error === "fatal_error")
     throw new Error(reason);
-  // A code about the text is about this message. Each other code is about the token, the person or the app.
-  return /text|msg|blocks/.test(error)
-    ? { refused: reason }
-    : { blocked: reason };
+  // With each other code, also an unknown one, Slack does not have the message. A repeat brings nobody two.
+  return { later: reason };
 }
 
 /** Send one reminder as a direct message to the Slack account with the person's email address, and say what came of it. */
 export async function sendReminder(
   ctx: Pick<Context["jobs.remind"], "deliver" | "outside">,
-  /** The token, and how often an admin saved one: a message that an old token blocked goes out with a new one. */
+  /** The token, and how often an admin saved one: after a save, a message that waits goes out in the next run. */
   { token, saves }: { readonly token: string; readonly saves: number },
   {
     id,

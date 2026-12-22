@@ -4,7 +4,7 @@ import {
 } from "@apet97/clockify-addon-sdk/define";
 import type { Context } from "../generated/context.js";
 import { readTimesheets, type Timesheet } from "./clockify.js";
-import type { Morning, Plan } from "./plan.js";
+import { UNREAD, type Morning, type Plan } from "./plan.js";
 
 type Clockify = Context["jobs.remind"]["clockify"];
 
@@ -14,8 +14,8 @@ export interface Due extends Morning {
 }
 
 const TO_APPROVE = "Timesheets wait for your approval in Clockify.";
-const ONLY_AN_ADMIN =
-  "Timesheets wait for approval in Clockify, and today only an admin can approve them.";
+const NO_MANAGER =
+  "Timesheets wait for approval in Clockify, and no manager gets a reminder about them today.";
 
 /** Who can approve the open timesheets and works on Wednesday, with the text for each. */
 async function approvers(
@@ -30,8 +30,9 @@ async function approvers(
   const ofProject = roles.includes("PROJECT_MANAGER")
     ? await projectManagers(clockify)
     : undefined;
+  // Nobody knows yet whether an unread manager works today, so the timesheet waits for the next run.
   const here = mornings.flatMap(({ day, person, reason }) =>
-    day === wednesday && !reason ? [person] : [],
+    day === wednesday && (!reason || reason === UNREAD) ? [person] : [],
   );
   const texts = new Map<string, string>();
   for (const { ownerId, projectIds } of timesheets) {
@@ -47,7 +48,7 @@ async function approvers(
     for (const { id } of present) texts.set(id, TO_APPROVE);
     if (!present.length)
       for (const { id, admin } of here)
-        if (admin && !texts.has(id)) texts.set(id, ONLY_AN_ADMIN);
+        if (admin && !texts.has(id)) texts.set(id, NO_MANAGER);
   }
   return texts;
 }

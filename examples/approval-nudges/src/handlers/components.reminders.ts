@@ -75,7 +75,7 @@ const handler: ComponentHandler<"components.reminders"> = async (ctx) => {
     !slack && "Slack is not connected, so nobody gets a reminder.",
     slack &&
       !slack.ok &&
-      `Slack answered ${slack.error} to the saved token, so nobody gets a reminder.`,
+      `Slack answered ${slack.error} to the saved token, so nobody gets a reminder now.`,
     !job &&
       "The add-on has not looked for reminders yet. It does so every five minutes.",
     job &&
