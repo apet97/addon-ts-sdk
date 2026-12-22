@@ -1,6 +1,6 @@
 # The job that keeps an import in step
 
-`import-in-step.md` explains this job and has its spec. Take it as it is and put your own read of the source in place of the one from `ctx.storage`.
+`import-in-step.md` has its spec and rules. It keeps the next two weeks of one person in step. Read your source where it reads `ctx.storage`.
 
 ```ts
 import {

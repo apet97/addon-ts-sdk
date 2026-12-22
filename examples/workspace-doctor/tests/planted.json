@@ -14,8 +14,8 @@
   {
     "bug": "a doctor that asks for the right to change entries",
     "file": "src/generated/operations.ts",
-    "from": "\"TIME_ENTRY_READ\", ",
-    "to": "\"TIME_ENTRY_READ\", \"TIME_ENTRY_WRITE\", "
+    "from": "\"TIME_ENTRY_READ\",",
+    "to": "\"TIME_ENTRY_READ\", \"TIME_ENTRY_WRITE\","
   },
   {
     "bug": "a doctor that shows an entry's start in UTC",

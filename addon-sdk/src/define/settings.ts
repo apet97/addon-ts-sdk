@@ -137,6 +137,7 @@ export function managedSettings<const T extends Collection<Tab>>(input: {
 export const EMPTY_TEXT_SETTING_VALUE = " ";
 
 const textual = (type: ClockifySetting["type"]) => type === "TXT" || type === "LINK";
+const plain = <T>(value: T) => (value === EMPTY_TEXT_SETTING_VALUE ? "" : value);
 
 function settings(items: Collection<Field>): ClockifySetting[] {
   return entries(items).map(([id, { fractions: _fractions, ...field }]) => ({
@@ -213,37 +214,93 @@ function checkFractions(spec: ManagedSettings) {
 
 export type Values = Readonly<Record<string, SettingValue>>;
 
-export function settingValues(
-  spec: ClockifySettings | undefined,
-  ...sources: readonly Readonly<Record<string, unknown>>[]
-): Values | undefined {
-  const fields =
-    spec?.tabs.flatMap((tab) => [
-      ...(tab.settings ?? []),
-      ...(tab.groups ?? []).flatMap((group) => group.settings),
-    ]) ?? [];
-  const values = new Map<string, SettingValue>();
-  for (const field of fields) {
-    let value: unknown = field.value;
-    for (const source of sources) if (Object.hasOwn(source, field.id)) value = source[field.id];
-    if (Array.isArray(field.value)) {
-      if (!Array.isArray(value) || !value.every((item) => typeof item === "string")) return;
-      if (field.allowedValues && !value.every((item) => field.allowedValues!.includes(item)))
-        return;
-      values.set(field.id, [...value]);
-    } else {
-      if (
-        typeof value !== typeof field.value ||
-        (typeof value === "number" && !Number.isFinite(value))
-      )
-        return;
-      if (field.allowedValues && typeof value === "string" && !field.allowedValues.includes(value))
-        return;
-      values.set(
-        field.id,
-        textual(field.type) && value === EMPTY_TEXT_SETTING_VALUE ? "" : (value as SettingValue),
-      );
-    }
+/** The settings whose unfit saved value the owner of the add-on has heard of. */
+export const UNFIT_SETTINGS_COLLECTION = "clockify:unfit-settings";
+
+/** A setting that does not take a value, and why. It never holds the value, which can be a secret or an address. */
+export interface UnfitSetting {
+  readonly id: string;
+  readonly reason: string;
+}
+
+export const unfitText = ({ id, reason }: UnfitSetting) =>
+  `The value of setting "${id}" does not fit the manifest: ${reason}.`;
+
+const LISTS: readonly ClockifySetting["type"][] = ["DROPDOWN_MULTIPLE", "USER_DROPDOWN_MULTIPLE"];
+
+/** Why a setting does not take `value`, or undefined when it does. */
+function unfitReason({ type, allowedValues, fractions }: Field, value: unknown) {
+  if (type === "CHECKBOX")
+    return typeof value === "boolean" ? undefined : "it is not true or false";
+  if (type === "NUMBER") {
+    if (typeof value !== "number" || !Number.isFinite(value)) return "it is not a number";
+    return fractions || Number.isInteger(value) ? undefined : "it is not a whole number";
   }
-  return Object.fromEntries(values);
+  const list = LISTS.includes(type);
+  const texts: unknown = list ? value : [value];
+  if (!Array.isArray(texts) || !texts.every((item) => typeof item === "string"))
+    return list ? "it is not a list of texts" : "it is not a text";
+  if (!allowedValues || texts.every((item) => allowedValues.includes(item))) return;
+  return list ? "it holds an item that is not allowed" : "it is not one of the allowed values";
+}
+
+/**
+ * The value of each declared setting: the one in `saved` when the setting takes it, else the default, which the
+ * manifest check guarantees. `unfit` names the settings that do not take their saved value.
+ */
+export function settingValues(
+  spec: ManagedSettings | undefined,
+  saved: Readonly<Record<string, unknown>> = {},
+): { readonly values: Values; readonly unfit: readonly UnfitSetting[] } {
+  const values = new Map<string, SettingValue>();
+  const unfit: UnfitSetting[] = [];
+  for (const [id, field] of spec ? fieldsOf(spec) : []) {
+    const reason = Object.hasOwn(saved, id) ? unfitReason(field, saved[id]) : undefined;
+    if (reason) unfit.push({ id, reason });
+    const kept = Object.hasOwn(saved, id) && !reason;
+    const value = (kept ? saved[id] : (field.value ?? "")) as SettingValue;
+    if (Array.isArray(value)) values.set(id, [...value]);
+    else values.set(id, textual(field.type) ? plain(value) : value);
+  }
+  return { values: Object.fromEntries(values), unfit };
+}
+
+/**
+ * What the settings are after an admin saved them. Clockify can send a setting that nobody changed, and the add-on may
+ * not take its value since an update. So only a changed value is refused, and an unchanged one stays `stored` as it is,
+ * for an update that takes it again.
+ */
+export function settingsChange(
+  spec: ManagedSettings,
+  saved: Readonly<Record<string, unknown>>,
+  sent: readonly { readonly id: string; readonly value: unknown }[],
+) {
+  const text = (value: unknown) => JSON.stringify(plain(value));
+  const changed = Object.fromEntries(
+    sent
+      .filter(({ id, value }) => text(value) !== text(saved[id]))
+      .map((item) => [item.id, item.value]),
+  );
+  const { values, unfit } = settingValues(spec, { ...saved, ...changed });
+  return {
+    changed: Object.keys(changed),
+    /** Why the add-on does not take what was sent, for its owner and without a value. Empty when it does. */
+    refused: [
+      ...unfit.filter(({ id }) => Object.hasOwn(changed, id)).map(unfitText),
+      ...Object.keys(changed)
+        .filter((id) => !Object.hasOwn(values, id))
+        .map((id) => `The manifest has no setting "${id}".`),
+      ...(new Set(sent.map(({ id }) => id)).size === sent.length
+        ? []
+        : ["One setting came twice."]),
+    ],
+    /** The part of it that the person who saved the settings can repair. */
+    problem: fractionProblem(spec, changed),
+    values,
+    stored: {
+      ...saved,
+      ...values,
+      ...Object.fromEntries(unfit.map(({ id }) => [id, saved[id]])),
+    },
+  };
 }

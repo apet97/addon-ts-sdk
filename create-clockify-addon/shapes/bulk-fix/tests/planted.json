@@ -56,8 +56,14 @@
   {
     "bug": "an add-on that calls each entry fixed",
     "file": "src/handlers/jobs.fix.ts",
-    "from": "return deleted ? \"deleted\" : \"already right\";",
+    "from": "return \"already right\";",
     "to": "return \"fixed\";"
+  },
+  {
+    "bug": "an add-on that calls an entry refused when its owner deletes it just before the save",
+    "file": "src/handlers/jobs.fix.ts",
+    "from": "if (deleted) return",
+    "to": "if (deleted && result.status === \"not-needed\") return"
   },
   {
     "bug": "an add-on that stops at an entry that Clockify does not give",

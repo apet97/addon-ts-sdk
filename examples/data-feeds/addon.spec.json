@@ -12,11 +12,19 @@
       "type": "reports.tab",
       "label": "Data feeds",
       "accessLevel": "ADMINS",
-      "uses": ["users.getCurrentUser", "users.list"]
+      "uses": [
+        "users.getCurrentUser",
+        "users.list",
+        "projects.list",
+        "clients.list"
+      ]
     }
   },
   "actions": {
-    "create": { "accessLevel": "ADMINS" },
+    "create": {
+      "accessLevel": "ADMINS",
+      "uses": ["users.list", "projects.list", "clients.list"]
+    },
     "rotate": { "accessLevel": "ADMINS" },
     "revoke": { "accessLevel": "ADMINS" }
   },
@@ -53,7 +61,7 @@
     "people.covered": {
       "choice": "everyone",
       "by": "defaulted",
-      "reason": "No role filter on the data. The user list is read only to check that the admin who defined the feed is still an active owner or admin, and to name that admin on the page."
+      "reason": "No role filter on the data. The user list is read only to check that the admin who defined the feed is still an active owner or admin, to name that admin on the page, and to offer the people in the form."
     },
     "people.inactiveUsers": {
       "choice": "included",

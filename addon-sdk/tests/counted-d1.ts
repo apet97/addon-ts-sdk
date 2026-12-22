@@ -12,7 +12,7 @@ import type { SqlRow, SqlValue } from "../src/stores/sql";
  * in one invocation (paid plan): a batch is one query. After `invocation(limit)` it refuses each query past the limit, as
  * Cloudflare does, until the next call. The `workerd` tests run on D1 itself.
  */
-export function localD1() {
+export function countedD1() {
   const sqlite = new DatabaseSync(":memory:");
   onTestFinished(() => sqlite.close());
   let queries = 0;

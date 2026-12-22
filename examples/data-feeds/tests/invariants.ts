@@ -99,11 +99,17 @@ function definition(query: DataQuery) {
     from: query.period.from,
     through: query.period.through,
     timeZone: query.period.timeZone,
-    projects: (query.where?.projects ?? []).join(", "),
-    clients: (query.where?.clients ?? []).join(", "),
-    users: (query.where?.users ?? []).join(", "),
+    projects: query.where?.projects ?? [],
+    clients: query.where?.clients ?? [],
+    users: query.where?.users ?? [],
   };
 }
+
+/** The filters with their IDs in one order. The form gives them in the order of the names. */
+const inOneOrder = (where: Filters = {}) =>
+  Object.fromEntries(
+    Object.entries(where).map(([field, ids]) => [field, ids?.toSorted()]),
+  );
 
 /** Parse the CSV of a feed back into the JSON line shape. */
 function csvLines(text: string): Record<string, string>[] {
@@ -328,13 +334,13 @@ function envelope(
       metrics: served.metrics,
       by: served.by,
       period: served.period,
-      where: served.where ?? {},
+      where: inOneOrder(served.where),
     },
     {
       metrics: query.metrics,
       by: query.by,
       period: query.period,
-      where: query.where ?? {},
+      where: inOneOrder(query.where),
     },
     "the query the feed answers",
   );

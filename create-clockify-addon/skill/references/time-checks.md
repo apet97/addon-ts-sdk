@@ -1,11 +1,26 @@
 # What the check of times rejects, and how to read a report
 
-Do not send a period's own `start` and `end` to `timeEntries.listForUser`: Clockify reads those bounds as wall-clock time in the caller's time zone (for an add-on's own token, the user who installed it), so the rows it returns are shifted by that zone's offset. `timeEntriesIn` asks for 14 hours more on each side and keeps the entries that start in the period. Do not build days with `new Date(day)`, `getDay()` or `setHours()`, which use the server's zone, and do not assume a week starts on Monday or a day lasts 24 hours. An entry belongs to the day its start falls on.
+## Entry lists
 
-`npm run verify` enforces this. `create-clockify-addon --check` reports `E_RAW_TIME_WINDOW` for each direct `timeEntries.listForUser` call in `src`, with its file and line. A call through `timeEntriesIn` passes, and the operation still counts as used. So does one through `entriesStartingIn` or `entriesInPeriod` from `@apet97/clockify115-sdk/dates`, which yield entries of every type and running timers. A call that sends no window also passes when its request is an object literal without `start` and `end`, such as `listForUser({ userId })` or `listAll(ctx.clockify.timeEntries.listForUser, { userId })`. If a direct call must send its own bounds, write `// raw-time-window: <reason>` on the line above it. The check then accepts the call and prints it with the reason, so a reviewer sees it.
+`create-clockify-addon --check`, a part of `npm run verify`, reports `E_RAW_TIME_WINDOW` for each direct `timeEntries.listForUser` call in `src`, with its file and line. Clockify reads the `start` and `end` of that call as wall-clock time in the zone of the caller (for the token of an add-on, the user who installed it). So the rows shift by the offset of that zone. `timeEntriesIn` asks for 14 hours more on each side and keeps the entries that start in the period.
 
-Do not add hours to the start of a day. On the day of a clock change the result is another clock hour: 09:00 in New York on 1 November 2026 is 14:00 UTC, and the start of the day plus nine hours is 13:00 UTC. Use `clockHourIn(day, 9, timeZone)`, and for a number of days take the start of the later day. The check reports the sum as `E_RAW_DAY_HOUR`, and so it reports a length taken off a day start or end, and `setUTCDate` or `setUTCHours` on one. It follows variables and functions of the project, but not a function parameter, a loop variable or an array element. The difference of two times passes. For elapsed time, write `// raw-day-hour: <reason>` on the line above it.
+These pass:
 
-Read the money of a detailed report row with `detailedAmount(row, "EARNED", "EARNED")` from `@apet97/clockify115-sdk/reports`. Clockify rounds the row's own `amount` to a whole minor unit but not the parts of its total, so a sum of `amount` differs from the total. The check reports such a read as `E_ROUNDED_AMOUNT`. To show one row as Clockify shows it, write `// rounded-amount: <reason>` on the line above it.
+- a call through `timeEntriesIn`; the operation still counts as used
+- `entriesStartingIn` or `entriesInPeriod` from `@apet97/clockify115-sdk/dates`, which give entries of every type and running timers
+- a call whose request is an object literal without `start` and `end`, such as `listForUser({ userId })` or `listAll(ctx.clockify.timeEntries.listForUser, { userId })`
+- a call with `// raw-time-window: <reason>` on the line above it; the check prints the reason for the reviewer
 
-A report reads `dateRangeStart` and `dateRangeEnd` as wall-clock time in the request's `timeZone`: send `period.from` at `T00:00:00.000Z` and `period.through` at `T23:59:59.999Z` with `timeZone: period.timeZone`, as `reportQuery(ws, period)` does for a scoped client.
+## Hours of a day
+
+Do not add hours to the start of a day. On the day of a clock change the result is another clock hour: 09:00 in New York on 1 November 2026 is 14:00 UTC, and the start of the day plus nine hours is 13:00 UTC. Use `clockHourIn(day, 9, timeZone)`. For a number of days, take the start of the later day.
+
+The check reports the sum as `E_RAW_DAY_HOUR`. It also reports a length taken off a day start or end, and `setUTCDate` or `setUTCHours` on one. It follows variables and functions of the project, but not a function parameter, a loop variable or an array element. The difference of two times passes. For elapsed time, write `// raw-day-hour: <reason>` on the line above it.
+
+## Money in a detailed report
+
+Read the money of a row with `detailedAmount(row, "EARNED", "EARNED")` from `@apet97/clockify115-sdk/reports`. Clockify rounds the `amount` of a row to a whole minor unit, but not the parts of its total, so a sum of `amount` differs from the total. The check reports such a read as `E_ROUNDED_AMOUNT`. To show one row as Clockify shows it, write `// rounded-amount: <reason>` on the line above it.
+
+## The period of a report
+
+A report reads `dateRangeStart` and `dateRangeEnd` as wall-clock time in the `timeZone` of the request. Send `period.from` at `T00:00:00.000Z` and `period.through` at `T23:59:59.999Z` with `timeZone: period.timeZone`, as `reportQuery(ws, period)` does for a scoped client.

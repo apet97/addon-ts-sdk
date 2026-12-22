@@ -38,7 +38,7 @@ interface Done {
   outcomes: Record<string, string>;
   /** An entry that Clockify does not give to the add-on. */
   unreadable?: string;
-  /** An entry that its owner deleted. */
+  /** An entry that its owner deleted, or deletes when the add-on is about to save it. */
   deleted?: string;
   /** Called when Clockify has taken an update. The add-on gets no answer: its process dies. */
   dies?: () => void;
@@ -298,6 +298,11 @@ export const invariants = defineInvariants({
         { message: "Down" },
         { status: 500, headers: { "retry-after": "0" } },
       );
+    const last =
+      request.method === "PUT" &&
+      id === state?.deleted &&
+      entries(world).find((entry) => entry.id === id);
+    if (last) await ownerDeletes(world, last);
     const answer = await next(request);
     if (request.method !== "PUT" || !answer.ok || !state?.dies) return answer;
     state.dies();
@@ -383,8 +388,9 @@ export const invariants = defineInvariants({
         if (!first) return;
         const state = done(world);
         if (world.random.chance(0.3)) {
-          await ownerDeletes(world, first);
           state.deleted = first.id;
+          // An entry without a text goes later: after the add-on read it, and before it saves it.
+          if (first.description) await ownerDeletes(world, first);
         } else if (second && world.random.chance(0.4))
           state.unreadable = first.id;
         await world.finished(await startFix(world, picked));

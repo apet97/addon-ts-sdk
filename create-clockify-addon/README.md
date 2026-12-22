@@ -412,7 +412,8 @@ expects one of them to fail. Three kinds of bugs are tried, in this order:
   places after the first 20. They are no warnings, because some limits cannot be reached.
 - The bugs that `tests/planted.json` lists. Each entry is
   `{ "bug": "a report without the last day", "file": "src/lib/report.ts", "from": "day <= last", "to": "day < last" }`,
-  and `from` must occur in the file exactly once. The changed file must compile.
+  and `from` must occur in the file exactly once. For a text that the generator writes once for each page or view,
+  add `"all": true`: the bug is then in each of these places. The changed file must compile.
 
 A test notices a bug when it fails twice with the bug, and the unchanged copy passes the same test
 twice at the same time. A test that fails there needs a port, a file or much time for itself. It is not

@@ -1,5 +1,11 @@
-import { dropdown, number, text } from "@apet97/clockify-addon-sdk/define";
+import {
+  dropdown,
+  dropdownMultiple,
+  number,
+  text,
+} from "@apet97/clockify-addon-sdk/define";
 import type { FormValues } from "@apet97/clockify-addon-sdk/ui/blocks";
+import type { Choices } from "./choices.js";
 import { GROUPINGS, METRIC_NAMES, METRICS } from "./measure.js";
 
 /** The field that names one feed. */
@@ -12,8 +18,24 @@ const totalOnly = METRIC_NAMES.filter(
   (name) => METRICS[name].summary.groupInstead !== null,
 );
 
+/** A list of records by name. The form sends their IDs. Without a choice the feed has the data of all. */
+const only = <const Id extends keyof Choices>(
+  id: Id,
+  name: string,
+  records: Choices,
+) => ({
+  ...dropdownMultiple({
+    id,
+    name,
+    allowedValues: [...records[id].keys()],
+    value: [],
+    ...(!records[id].size && { description: "The workspace has none." }),
+  }),
+  labels: Object.fromEntries(records[id]),
+});
+
 /** The fields of the form that defines a feed. */
-export const definitionFields = [
+export const definitionFields = (records: Choices) => [
   text({ id: "name", name: "Name", value: "", required: true }),
   text({
     id: "metrics",
@@ -48,9 +70,9 @@ export const definitionFields = [
     placeholder: "YYYY-MM-DD",
   }),
   text({ id: "timeZone", name: "Time zone", value: "UTC", required: true }),
-  text({ id: "projects", name: "Only these project IDs", value: "" }),
-  text({ id: "clients", name: "Only these client IDs", value: "" }),
-  text({ id: "users", name: "Only these user IDs", value: "" }),
+  only("projects", "Only these projects", records),
+  only("clients", "Only these clients", records),
+  only("users", "Only these people", records),
   dropdown({
     id: "format",
     name: "Default format",
@@ -62,4 +84,6 @@ export const definitionFields = [
   }),
 ];
 
-export type DefinitionValues = FormValues<(typeof definitionFields)[number]>;
+export type DefinitionValues = FormValues<
+  ReturnType<typeof definitionFields>[number]
+>;
