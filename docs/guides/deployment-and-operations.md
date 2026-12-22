@@ -15,7 +15,7 @@ Clockify calls the public origin for `GET /manifest`, component `GET` requests, 
 - Log adapter source, method, route pathname, status, duration and a non-secret correlation ID. Never log query strings, full URLs, `auth_token`, signatures, lifecycle tokens, installation or webhook tokens or `X-Addon-Token`. Do not log bodies by default.
 - Add liveness and readiness checks. Monitor sustained 401, 413, 5xx and 503 rates, storage and token-lookup failures, lease contention and loss, webhook latency and installation cleanup.
 
-Router and adapter failures become stable responses and reach `onError`. See [Handled errors](../../addon-sdk/docs/routing.md#handled-errors).
+Router and adapter failures become stable responses and reach `onError`. A defined add-on without `onError` writes each failure to stderr as one redacted line. See [Handled errors](../../addon-sdk/docs/routing.md#handled-errors).
 
 ## Deploy a Workers project
 

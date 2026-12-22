@@ -105,7 +105,7 @@ Values come from the client's behaviour model (`@apet97/clockify115-sdk/behavior
 - Add-on tokens, as measured on developer.clockify.me: a call outside the manifest's scopes answers 401 (not 403) `Addon with id
   <id> does not have permission <SCOPE>.`; the component (iframe) token lives 30 minutes and carries no time zone; uninstall
   revokes the installation token at once; a reinstall issues a new token with a new `addonId`. Store the token from every
-  `INSTALLED` and never key data by `addonId` ([token facts](https://raw.githubusercontent.com/apet97/addon-ts-sdk/main/addon-sdk/docs/token-validation.md)).
+  `INSTALLED` and never key data by `addonId` alone ([token facts](https://raw.githubusercontent.com/apet97/addon-ts-sdk/main/addon-sdk/docs/token-validation.md)).
 - Plans and roles change what Clockify answers. `npm run ready -- --plan PLAN` checks the operations against a plan; in code,
   `planGuard` from `@apet97/clockify115-sdk` refuses a call the plan or a setting would refuse, and `checkRole` gives the measured role answer. A timer
   started without a required project, task, tag or description cannot be stopped later, so supply them when you start it.

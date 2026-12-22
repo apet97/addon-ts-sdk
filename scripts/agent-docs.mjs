@@ -1800,7 +1800,7 @@ export async function renderLlms(
     "- Add-on tokens, as measured on developer.clockify.me: a call outside the manifest's scopes answers 401 (not 403) `Addon with id",
     "  <id> does not have permission <SCOPE>.`; the component (iframe) token lives 30 minutes and carries no time zone; uninstall",
     "  revokes the installation token at once; a reinstall issues a new token with a new `addonId`. Store the token from every",
-    "  `INSTALLED` and never key data by `addonId` ([token facts](" +
+    "  `INSTALLED` and never key data by `addonId` alone ([token facts](" +
       raw +
       "addon-sdk/docs/token-validation.md)).",
     "- Plans and roles change what Clockify answers. `npm run ready -- --plan PLAN` checks the operations against a plan; in code,",
