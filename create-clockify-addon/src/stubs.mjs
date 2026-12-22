@@ -1,4 +1,4 @@
-import { readFile, readdir } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { loadTypeScript, parse, tokens } from "./code.mjs";
 import { routeTests } from "./e2e.mjs";
@@ -6,7 +6,6 @@ import { project } from "./project.mjs";
 import { refuse } from "./schema.mjs";
 import { unstyled } from "./text.mjs";
 import { routeSamples } from "./typescript.mjs";
-import { namesRoute, writtenPaths } from "./written-routes.mjs";
 
 const routeTestFile = "routes.test.ts";
 /** Handler kinds whose generated stub does nothing useful, so no request can be met by it. */
@@ -68,59 +67,21 @@ export async function handlerStubs(directory, plan) {
   return { untouched, hollow };
 }
 
-/**
- * What the project's own tests say about its views and actions. `untouched` lists the routes whose test in
- * tests/routes.test.ts is still the generated one, which accepts every answer below 500. `named` tells whether a
- * test that somebody wrote calls a route: its whole path, with a value for each parameter, and its method.
- */
-export async function routeEvidence(directory, plan) {
+/** The routes whose test in tests/routes.test.ts is still the generated one, which accepts every answer below 500. */
+export async function untouchedRoutes(directory, plan) {
+  const text = await read(directory, join("tests", routeTestFile));
+  if (text === undefined) return [];
   const ts = typescript(directory);
-  const samples = routeSamples(plan.slots);
-  const generated = new Map();
-  for (const sample of samples) {
-    const { statements } = await parsed(
-      ts,
-      routeTestFile,
-      routeTests([sample]),
+  const codeOf = async (code) =>
+    (await parsed(ts, routeTestFile, code)).statements.map((statement) =>
+      tokens(ts, statement),
     );
-    generated.set(tokens(ts, statements.at(-1)), sample);
-  }
+  const written = new Set(await codeOf(text));
   const untouched = [];
-  const written = [];
-  for (const [folder, recursive] of [
-    ["tests", true],
-    ["workflow", false],
-  ]) {
-    const names = await readdir(join(directory, folder), { recursive }).catch(
-      (error) => {
-        if (error.code !== "ENOENT") throw error;
-        return [];
-      },
-    );
-    for (const name of names) {
-      if (!/\.[cm]?ts$/.test(name)) continue;
-      const text = await read(directory, join(folder, name));
-      for (const statement of (await parsed(ts, name, text)).statements) {
-        const sample =
-          name === routeTestFile && generated.get(tokens(ts, statement));
-        if (sample)
-          untouched.push({ method: sample.method, path: sample.path });
-        else written.push(...writtenPaths(ts, statement));
-      }
-    }
+  for (const sample of routeSamples(plan.slots)) {
+    const test = (await codeOf(routeTests([sample]))).at(-1);
+    if (written.has(test))
+      untouched.push({ method: sample.method, path: sample.path });
   }
-  /** A path without a parameter is its own route, also where another route would take its last part as an ID. */
-  const closest = (text) => {
-    const found = samples.filter(({ path }) => namesRoute(text, path));
-    return found.filter(({ path }) => !path.includes("/:"))[0] ?? found[0];
-  };
-  return {
-    untouched,
-    named: ({ method, path }) =>
-      written.some(
-        (call) =>
-          (call.method ?? method) === method &&
-          closest(call.text)?.path === path,
-      ),
-  };
+  return untouched;
 }

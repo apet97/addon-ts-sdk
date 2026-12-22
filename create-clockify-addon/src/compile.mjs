@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import { checkDecisions, checkPlatform, checkQuestions } from "./decisions.mjs";
@@ -467,6 +467,26 @@ function declarations(spec, directory) {
   return { bindings, slots, projections };
 }
 
+/** Whether the code of a project writes out a path, as the action of a form does. */
+function pathReader(directory) {
+  let code;
+  function read() {
+    const folder = join(directory, "src");
+    if (!existsSync(folder)) return "";
+    return readdirSync(folder, { recursive: true })
+      .filter((name) => name.endsWith(".ts") && !/^generated[\\/]/.test(name))
+      .map((name) => readFileSync(join(folder, name), "utf8"))
+      .join("\n");
+  }
+  return (path) =>
+    ['"', "'", "`"].some((quote) =>
+      (code ??= read())
+        .split(quote + path)
+        .slice(1)
+        .some((rest) => !/^[\w/-]/.test(rest)),
+    );
+}
+
 function readIcon(directory, file, source = directory) {
   const [path, beside] = [directory, source].map((base) => {
     const root = resolve(base);
@@ -809,6 +829,7 @@ export function compileSpec(
     if (link.submit) byHandler.get(link.submit).link = { path, method: "POST" };
   }
   const actions = {};
+  const isWritten = pathReader(directory);
   const homes = [...owners].filter(([id]) => id.startsWith("components."));
   for (const slot of slots) {
     if (slot.type !== "Action" || slot.calledBy) continue;
@@ -817,6 +838,8 @@ export function compileSpec(
     // A button sends no fields, so only an action of a page that needs none gets one.
     const addressed = needsAddress(route, descriptor);
     if (owner && !addressed && !required(descriptor.body)) {
+      // The page has a form of its own for this action. A button beside it would send none of the form's fields.
+      if (isWritten(route.path)) continue;
       (actions[owners.get(owner)] ??= []).push([
         label[0].toUpperCase() + label.slice(1).replace(/[-_]+/g, " "),
         route.path,

@@ -24,10 +24,10 @@ const manifest = {
   ],
 };
 
-function workspace(uses: readonly string[]) {
+function workspace(uses: readonly string[], now = "2026-12-22T01:11:00Z") {
   const clock = emulateAddon({
     manifest,
-    now: "2026-12-22T01:11:00Z",
+    now,
     decisions: "model",
     rateLimit: false,
     handler: () => new Response(),
@@ -138,6 +138,24 @@ it("holds people with no, one and two managers, and entries and a timer that a r
     ({ timeInterval }) => (timeInterval as { end: unknown }).end,
   );
   expect(ends).toContain(null);
+});
+
+it.each([
+  ["on a Tuesday", "2026-12-22T01:11:00Z"],
+  // The work of the night before is in the submitted week then.
+  ["early on a Monday", "2026-12-21T03:00:00Z"],
+])("holds a new approval request with time for a client %s", async (_, now) => {
+  const { clock, get } = workspace(["approvals.list"], now);
+  const [delivery] = exampleDeliveries("NEW_APPROVAL_REQUEST", {}, clock.state);
+  const { body } = await get("/approval-requests?page=1&page-size=50");
+  const listed = body as unknown as {
+    readonly approvalRequest: { readonly id: string };
+    readonly entries: readonly { readonly project: { readonly clientName: string } | null }[];
+  }[];
+  const request = listed.find(
+    ({ approvalRequest }) => approvalRequest.id === (delivery!.payload as { id: string }).id,
+  );
+  expect(request?.entries.map(({ project }) => project?.clientName)).toContain("Mock Client");
 });
 
 it("makes a delivery about a record that is gone and one about a record that is there", () => {

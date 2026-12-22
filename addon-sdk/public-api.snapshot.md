@@ -9360,7 +9360,7 @@ export interface FillableWorkspace {
  * the emulator can page through gets more rows than its default page. One person has one team manager, one has two,
  * the owner has none, and one person left and still has an entry. One timer runs since 13 hours, the others are
  * younger; an add-on that reads attendance reports gets no timer. The entries lie in the days before the emulator's
- * clock.
+ * clock. The newest approval request covers a week with time for a client.
  */
 export declare function fillWorkspace(clock: FillableWorkspace, uses: readonly string[]): void;
 /** One example delivery of a webhook event, and what it is about. */

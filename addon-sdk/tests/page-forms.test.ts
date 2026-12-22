@@ -7,6 +7,7 @@ import {
   requestOf,
 } from "../../create-clockify-addon/src/page-forms.mjs";
 import { pageUse } from "../../create-clockify-addon/src/page-use.mjs";
+import { watchSecrets } from "../../create-clockify-addon/src/typed-secrets.mjs";
 import { workSeen } from "../../create-clockify-addon/src/work-seen.mjs";
 import {
   action,
@@ -127,6 +128,9 @@ it("enters what a person would, and corrects it by what the add-on says", () => 
   expect(first("note", "Enter a month as YYYY-MM.")).toEqual(["2026-12"]);
   expect(first("note", "Enter one mail address.")).toEqual(["owner@example.invalid"]);
   expect(first("note", "No tag has that name.")).toEqual(["Urgent"]);
+  // A plain word after "such as" is no example of a value.
+  expect(first("note", "Enter a period, such as the last month.")).toEqual(["2026-12"]);
+  expect(first("note", "Such as Europe/Berlin.")).toEqual(["Europe/Berlin"]);
   expect(first("hours", "Enter at least 5 hours.")).toEqual(["5"]);
   expect(answersOf(field("hook"), world)[1]).toEqual(["https://receiver.invalid/typed"]);
   const own = "<form action=/a><input type=number name=n min=5 max=22 step=5 value=''></form>";
@@ -261,6 +265,44 @@ it("corrects a form, looks at the page again and presses the buttons that are th
   expect(await use.walk({ all: true })).toBe(0);
   use.again();
   expect(await use.walk()).toBe(1);
+});
+
+it("types the secret into both of two forms that share an action and a field, and says which one took it", async () => {
+  const draw = (service: string) =>
+    form({
+      id: service,
+      action: "/actions/save",
+      fields: [
+        text({ id: "service", name: "Service", value: service }),
+        secret({ id: "token", name: "Token", set: false }),
+      ],
+      submit: "Save",
+      values,
+    }).value;
+  const tables = { run: () => Promise.resolve([]) };
+  const secrets = watchSecrets(tables, "typed");
+  const posted: unknown[] = [];
+  const use = pageUse({
+    pages: [{ path: "/settings" }],
+    world,
+    visit: () => Promise.resolve({ html: draw("slack") + draw("teams") }),
+    async send(sent: never, { body }: { body: Record<string, string[]> }) {
+      posted.push(body);
+      const ok = body.service![0] === "slack";
+      await secrets.sent(sent, ok);
+      return { ok };
+    },
+  });
+  expect(secrets.check()).toBeUndefined();
+  await use.walk();
+  expect(posted).toEqual([
+    { service: ["slack"], token: ["typed"] },
+    { service: ["teams"], token: ["typed"] },
+  ]);
+  expect(secrets.check()).toMatchObject({
+    status: "warn",
+    message: expect.stringContaining("did not accept an example secret in token of /actions/save."),
+  });
 });
 
 it("says when a run saw no write and no job at work", () => {

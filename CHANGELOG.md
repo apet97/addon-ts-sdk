@@ -106,6 +106,13 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   `other-stopped`. The person had then just started another timer, and Clockify ended that one. A job that only stored
   the status passed every check, and nobody told the person. Migration: compare the status with `"other-stopped"` and
   tell the person, or give the reason in a `// other-stopped: <reason>` comment above the call.
+- `create-clockify-addon --check` reports `E_ROWS_UNSCOPED` for a query on a table with a `workspace_id` column that
+  does not choose its rows by it. One database holds the rows of all customers, so such a query shows, changes or
+  deletes the data of another one. Migration: add `workspace_id = ?` to the `WHERE`, with `ctx.workspaceId`.
+- `create-clockify-addon --check` reports `E_BODY_UNDECLARED` for an action whose form has a field that its `body` in
+  the spec does not declare, because the kit drops such a field, and for one that reads the body although its page has
+  only a button without fields. Migration: declare each field of the form, and leave `body` out for a form with a
+  `secret` field.
 - `create-clockify-addon --check` reports `E_START_UNREAD` for a `ctx.jobs.start` whose answer nobody reads, when another
   run can refuse it: the `subjectId` is one fixed text, or the job has `concurrency` `one-per-job` or `one-per-workspace`.
   The open run may be past the data that the handler changed, and the page said that the add-on checks it now. A handler
@@ -351,6 +358,28 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   the buttons that the pages show then. An action that no page shows still gets example values. So a job that waits
   for the data of a form is no warning, and an error that needs a saved row is found. `pages.buttons` names the
   forms and buttons, and fails for a page that breaks after one was used and for a form that sends to no action.
+- `routes.success` of `--ready` counts the routes that answered with success while the project's own tests ran, and no
+  longer reads the text of the tests. So a test can call a route through a helper of its own, and a test that only
+  sees a refusal shows nothing. The tests run only when a route refused what the check itself sent.
+- `--ready` has the check `links.open` for an add-on with `links`: it opens the links that the add-on made as a person
+  who has only the link, sends the form of the page, and fails one that breaks. It warns about a link page to which
+  the run made no link.
+- `--ready` has the check `names.escaped`. In the emulator, the names of clients, projects, tasks and people and the
+  descriptions of time entries end with `&lt;b&gt;` and quotes, and a page or an HTML message that shows a tag there or
+  an attribute that ends at a quote fails.
+- `--ready` has the check `workspaces.apart`: it installs the add-on in a second workspace with the same database, and
+  fails when one of the two sees, sends or deletes a record of the other.
+- A page gets no generated button for an action whose path the code of the project names, as a form of the page does.
+  `npm run regenerate` takes such a button away from a page that has one.
+- The error for a `body` that declares `<field>:clear` says how an action reads the box that clears a secret.
+- `--ready` says at its end that it did not run `npm run verify`.
+- `--ready` has the check `jobs.people` for a Worker: it runs the jobs in a workspace with 300 people, and fails one
+  that sends more than 1,000 queries to D1 in one run or that breaks only there. It only warns about the queries of
+  the job with which the SDK keeps a projection.
+- `input.wrong` of `--ready` names the action that accepted a wrong value when a page breaks on that value later. It
+  blamed the query of the page before.
+- `secrets.stored` of `--ready` looks at the forms that the check fills in, so it also covers a form with a list or a
+  date that the action needs.
 - `--ready` has the check `work.seen`: it warns when the run saw no write to Clockify and no job at work, because the
   other checks then say only that nothing broke.
 - The check `auth.foreign` of `--ready` also sends requests with a token that Clockify signed for another add-on in the

@@ -25,13 +25,16 @@ async function recipe(name: string, test = "", written: Record<string, string> =
   const directory = await mkdtemp(join(tmpdir(), "recipe-"));
   directories.push(directory);
   const project = projects[name]!;
-  await generateFromSpec({ directory, spec: JSON.parse(project["addon.spec.json"]!) as never });
+  const spec = JSON.parse(project["addon.spec.json"]!) as never;
+  await generateFromSpec({ directory, spec });
   const files = Object.entries(project).filter(([file]) => file.startsWith("src/handlers/"));
   const own = Object.entries(written).map(
     ([file, text]) => [`src/handlers/${file}`, text] as const,
   );
   for (const [file, text] of [...files, ...own, ["tests/recipe.test.ts", test] as const])
     await writeFile(join(directory, file), await format(text, { parser: "typescript" }));
+  // The recipe with a form asks for this step: such a page needs no generated button.
+  await generateFromSpec({ directory });
   await symlink(
     resolve(import.meta.dirname, "../../node_modules"),
     join(directory, "node_modules"),
