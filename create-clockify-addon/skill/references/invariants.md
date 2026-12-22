@@ -62,7 +62,7 @@ Steps act as users and Clockify do:
 | Call or hook | Does |
 | --- | --- |
 | `world.people()` | The IDs of the people who can log time now. |
-| `world.userFetch(userId)` | Calls the twin as a person, and the twin delivers the matching webhooks. It throws when the twin has no measured answer. Give the start and end of an entry in whole seconds. |
+| `world.userFetch(userId)` | Calls the twin as a person, and the twin delivers the matching webhooks. It needs the full address, such as `${world.clock.url}/workspaces/${world.workspaceId}/tags`, and the header `x-api-key: local`. It throws when the twin has no measured answer. Give the start and end of an entry in whole seconds. |
 | `world.clock.sendLifecycle("SETTINGS_UPDATED", { settings })` | Changes a setting. Draw 0 for a number too: an emptied field arrives as 0. |
 | `world.runSchedules()` | Moves the twin clock, which is also `ctx.now()`, an hour ahead and runs the due jobs. |
 | `world.advance(ms)` | Lets time pass. |

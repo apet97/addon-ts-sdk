@@ -493,6 +493,15 @@ describe("published distribution docs", () => {
     expect(tokenValidation).not.toContain("raw `backendUrl`/`apiUrl` claim");
   });
 
+  it("shows the full address that a request of world.userFetch needs", () => {
+    const page = readFileSync(
+      resolve(repoRoot, "create-clockify-addon/skill/references/invariants.md"),
+      "utf8",
+    );
+    const row = page.split("\n").find((line) => line.startsWith("| `world.userFetch(userId)`"));
+    expect(row).toContain("`${world.clock.url}/workspaces/${world.workspaceId}/");
+  });
+
   it("documents current routing and manifest-builder reference behavior", () => {
     const routing = readFileSync(resolve(packageRoot, "docs", "routing.md"), "utf8");
     const manifestBuilders = readFileSync(
