@@ -135,7 +135,8 @@ const nameOf = (world: InvariantWorld, project: string) =>
 async function read(world: InvariantWorld, caption: string) {
   const response = await world.clock.sendComponent("/components/alerts");
   const page = await response.text();
-  const table = page.split(caption)[1]?.split("</table>")[0] ?? "";
+  const table =
+    page.split(`<caption>${caption}</caption>`)[1]?.split("</table>")[0] ?? "";
   const rows = [...table.matchAll(/<tr[^>]*>(.*?)<\/tr>/gs)].map(([, row]) =>
     [...row!.matchAll(/<t[hd][^>]*>(.*?)<\/t[hd]>/gs)].map(([, cell]) => cell!),
   );

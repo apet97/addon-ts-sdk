@@ -154,9 +154,9 @@ export const invariants = defineInvariants({
   // that starts at the instant at which the add-on no longer looks for the last row.
   async setup(world) {
     const rows = rowsOf(world);
-    const [first, second, last] = rows as [Row, Row, Row];
+    const [first, , last] = rows as [Row, Row, Row];
     await saveEntry(world, OTHER_MEMBER, first, first.start + HOUR);
-    await saveEntry(world, undefined, second);
+    await saveEntry(world, undefined, first);
     const start = last.start + policy.addon.csvWindow;
     await saveEntry(world, undefined, { ...last, start }, start + HOUR);
     done(world).others = new Set(
