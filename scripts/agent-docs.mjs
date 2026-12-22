@@ -1377,13 +1377,10 @@ export async function renderLlms(
   const exports = Object.keys(
     JSON.parse(read("addon-sdk/package.json")).exports,
   ).filter((entry) => entry !== "." && !entry.endsWith(".json"));
-  // Hidden folders are scratch copies (tests make them beside the examples), not examples.
   const examples = readdirSync(join(repository, "examples"))
     .sort()
-    .filter(
-      (dir) =>
-        !dir.startsWith(".") &&
-        existsSync(join(repository, "examples", dir, "addon.spec.json")),
+    .filter((dir) =>
+      existsSync(join(repository, "examples", dir, "addon.spec.json")),
     )
     .map((dir) => ({
       dir,
@@ -1548,7 +1545,6 @@ if (
     writeFileSync(join(repository, name), text);
   }
   const examples = readdirSync(join(repository, "examples"))
-    .filter((name) => !name.startsWith("."))
     .map((name) => join(repository, "examples", name))
     .filter((directory) => existsSync(join(directory, "addon.spec.json")));
   for (const directory of examples) {
