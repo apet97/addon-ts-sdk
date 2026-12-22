@@ -52,6 +52,9 @@ function done(world: InvariantWorld): Done {
 
 const entries = (world: InvariantWorld) =>
   world.clock.state.entries as TwinEntry[];
+/** The entries that the steps of this file may change. */
+const own = (world: InvariantWorld) =>
+  entries(world).filter(({ id }) => !world.everyday(id));
 
 /** Every field of an entry as text. The fix may change only the description of a chosen entry without one. */
 const keep = (entry: TwinEntry) => {
@@ -206,6 +209,7 @@ export const invariants = defineInvariants({
               Date.parse(timeInterval.start) > world.now() - 30 * DAY,
           )
           .map(({ id }) => id);
+        world.compared(wanted.length, "an entry without a description");
         if (shown.sort().join() !== wanted.sort().join())
           return `The page lists [${shown.join()}]. Without a description are [${wanted.join()}].`;
       },
@@ -216,7 +220,8 @@ export const invariants = defineInvariants({
         "An entry that the admin chose gets the text when it still has none. Every other entry and every other field stays as a person left it.",
       check(world) {
         const { chosen, before } = done(world);
-        for (const entry of entries(world)) {
+        world.compared(chosen.size, "an entry that the admin chose");
+        for (const entry of own(world)) {
           const old = JSON.parse(before.get(entry.id)!) as TwinEntry;
           const fixed = chosen.has(entry.id) && !old.description;
           const wanted = JSON.stringify({
@@ -234,6 +239,7 @@ export const invariants = defineInvariants({
         "An entry is fixed, already right, deleted or not sent, as Clockify has it. One entry that Clockify does not give does not stop the others. A fix that stopped says so, and goes on within an hour.",
       async check(world) {
         const { outcomes } = done(world);
+        world.compared(Object.keys(outcomes).length, "an entry of a fix");
         const shown = (await lastFix(world)).outcomes;
         const text = (map: Record<string, string>) =>
           Object.entries(map)
@@ -251,7 +257,7 @@ export const invariants = defineInvariants({
       weight: 2,
       async run(world) {
         // Also entries that a person described or deleted since the admin opened the page.
-        const picked = entries(world).filter(() => world.random.chance(0.4));
+        const picked = own(world).filter(() => world.random.chance(0.4));
         const [first, second] = picked;
         if (!first) return;
         const state = done(world);
@@ -267,7 +273,7 @@ export const invariants = defineInvariants({
     {
       name: "the process dies while a fix runs",
       async run(world) {
-        const open = entries(world).filter(({ description }) => !description);
+        const open = own(world).filter(({ description }) => !description);
         if (open.length < 2) return;
         const state = done(world);
         const dead = new Promise<void>((resolve) => (state.dies = resolve));
@@ -287,7 +293,7 @@ export const invariants = defineInvariants({
     {
       name: "the owner changes an entry in Clockify",
       async run(world) {
-        const entry = world.random.pick(entries(world))!;
+        const entry = world.random.pick(own(world))!;
         done(world).chosen.delete(entry.id);
         await ownerSaves(world, entry, world.random.pick(["", "My text"])!);
       },
@@ -297,7 +303,7 @@ export const invariants = defineInvariants({
       async run(world) {
         const { status } = await world.action(
           "/actions/apply",
-          { entries: entries(world).map(({ id }) => id), text: "No" },
+          { entries: own(world).map(({ id }) => id), text: "No" },
           { user: MEMBER },
         );
         if (status !== 403) throw new Error(`A member got ${status}.`);

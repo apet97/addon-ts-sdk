@@ -32,7 +32,7 @@ const tables = {
 };
 const oneInvariant = `import { defineInvariants } from "@apet97/clockify-addon-sdk/testing";
 export const invariants = defineInvariants({
-  invariants: [{ name: "the add-on answers", description: "A delivery never fails.", check: () => undefined }],
+  invariants: [{ name: "the add-on answers", description: "A delivery never fails.", check: (world) => world.compared(1, "an answer") }],
   steps: [{ name: "a person saves an entry", run: () => undefined }],
 });
 `;

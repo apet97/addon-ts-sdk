@@ -26,7 +26,7 @@ const examples = join(repository, "examples");
 
 const invariants = `import { defineInvariants } from "@apet97/clockify-addon-sdk/testing";
 export const invariants = defineInvariants({
-  invariants: [{ name: "each manager is listed once", check: () => undefined }],
+  invariants: [{ name: "each manager is listed once", check: (world) => world.compared(1, "a record") }],
   steps: [{ name: "the schedule runs", run: () => undefined }],
 });
 `;

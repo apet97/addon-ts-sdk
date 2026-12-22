@@ -73,10 +73,14 @@ function passes({ kind, status }: Failure): boolean {
   );
 }
 
-/** Whether Clockify can answer the request of this error later. Another error is about the request itself. */
-export async function isPassing(error: unknown): Promise<boolean> {
+/**
+ * Whether the next request of the add-on fails too: Clockify does not answer now, or it does not take the token. A plain
+ * HTTP 500 can be about one record only, so it is no outage.
+ */
+export async function isOutage(error: unknown): Promise<boolean> {
   const failure = await clockifyFailure(error);
-  return failure !== undefined && passes(failure);
+  if (!failure || failure.status === SERVER_ERROR) return false;
+  return failure.kind === "expired" || passes(failure);
 }
 
 const SAVED =

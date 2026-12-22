@@ -15,7 +15,7 @@ import {
 import { AddonDefinitionError, entries, slug, type Collection } from "./common";
 import { InstallationRemoved } from "./context";
 import { currentRecord, recordOrGone, type EntryDelivery } from "./deliveries";
-import { isPassing } from "./failures";
+import { isOutage } from "./failures";
 import type { WebhookContext, Webhook } from "./handlers";
 import type { AddonJobContext, JobDefinition } from "./jobs";
 import type { Uses } from "./policy";
@@ -519,7 +519,7 @@ export async function reconcileProjection(
     if (jobFenceErrorOf(error)) throw error;
     failure ??= error;
     failed++;
-    silent = (await isPassing(error)) ? silent + 1 : 0;
+    silent = (await isOutage(error)) ? silent + 1 : 0;
     if (silent < OUTAGE) return;
     if (!again) throw error;
     again = false;

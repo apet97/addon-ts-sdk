@@ -11,7 +11,7 @@ import {
   update,
   type Period,
 } from "./periods.js";
-import { combine, EMPTY, lineOf, linesOf } from "./time.js";
+import { combine, EMPTY, lineOf, linesOf, readLines } from "./time.js";
 import { startExport, startPrepare } from "./workflow.js";
 
 type Job = Context["jobs.export"];
@@ -177,11 +177,13 @@ export async function entryChanged(ctx: Reader, start: string, userId: string) {
 
 /**
  * Every hour: compare each watched period with Clockify, which catches lost and out-of-order deliveries, and
- * start again any preparation or export whose run stopped.
+ * start again any preparation or export whose run stopped. A person whose time Clockify does not give is not compared:
+ * the others are, and the run ends as failed.
  */
 export async function reconcileJob(ctx: Context["jobs.reconcile"]) {
   const periods = (await allPeriods(ctx.storage)).slice(0, WATCHED_PERIODS);
   let flagged = 0;
+  const errors: unknown[] = [];
   for (const [done, period] of periods.entries()) {
     await ctx.progress({
       done,
@@ -193,13 +195,16 @@ export async function reconcileJob(ctx: Context["jobs.reconcile"]) {
       continue;
     }
     if (period.stage === "changed") continue;
-    const digests = digestsOf(
-      period,
-      await linesOf(ctx.clockify, period.start),
-    );
+    const read = await readLines(ctx.clockify, period.start);
+    const digests = digestsOf(period, read.lines);
+    for (const userId of read.unread) digests.delete(userId);
     await ctx.fence();
     const checked = await recheck(ctx.storage, period, digests, ctx.now());
     if (typeof checked !== "string") flagged++;
+    if (read.unread.size) {
+      errors.push(read.error);
+      continue;
+    }
     const current: Period | undefined =
       typeof checked === "string" ? period : checked;
     if (
@@ -209,5 +214,6 @@ export async function reconcileJob(ctx: Context["jobs.reconcile"]) {
     )
       await startExport(ctx.jobs, current);
   }
+  if (errors.length) throw errors[0];
   return { periods: periods.length, flagged };
 }
