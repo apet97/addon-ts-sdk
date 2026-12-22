@@ -38,13 +38,12 @@ Run commands from the repository root. You need Node 24.15 or later to build an 
 | `npm run verify:formal`                                          | Check the bounded models of storage, leases, clients, signed requests, registration, jobs, definitions and spec generation. Every group must pass. For selectors and counterexamples, see the [verification skill](.claude/skills/verify-clockify-addon-invariants/SKILL.md).                                            |
 | `npm run bench:agents -- --dry-run`                              | Validate the benchmark tasks and grade the reference solutions. It starts no agent.                                                                                                                                                                                                                                      |
 | `npm run verify:full`                                            | Run before a push: the paired build, all tests, the type check, and the generated, docs, formal and proofs checks.                                                                                                                                                                                                       |
-| `npm run ci:verify`                                              | The complete gate, `verify:formal` included. It needs much memory and time. CI runs its parts in parallel: `ci:sdk`, `test:creator:1` to `test:creator:3`, `ci:packages`, `verify:examples:1`, `verify:examples:2` and `verify:formal`.                                                                                  |
+| `npm run ci:verify`                                              | The complete gate, `verify:formal` included. It needs much memory and time. CI runs its parts in parallel: `ci:sdk`, `test:creator:1` to `test:creator:3`, `ci:packages`, `verify:examples:1`, `verify:examples:2`, `verify:planted:1` to `verify:planted:5` and `verify:formal`.                                        |
 | `npm run proofs`                                                 | List the registered checks. `npm run proofs:check` checks that list. [Quality gates](docs/maintainers/quality-gates.md) describes every gate.                                                                                                                                                                            |
 
-Four changes need a second step:
+Three changes need a second step:
 
 - **The spec schema, the SDK types, an example or a skill source:** run `npm run docs:agents`, then `npm run docs:agents:check` and `npm run verify:docs`.
-- **A new example:** add it to `verify:examples:1` or `verify:examples:2` in `package.json`. A test fails until you do.
 - **The public declarations:** build, run `npm run verify:public-api -w @apet97/clockify-addon-sdk -- --update`, and review the snapshot diff.
 - **The `ci:verify` script:** change `docs/maintainers/quality-gates.md` too. It numbers the steps, and a test compares them. Each step belongs to one job of `.github/workflows/ci.yml`.
 
