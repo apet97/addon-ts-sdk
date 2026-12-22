@@ -273,20 +273,46 @@ function invariantOutline(text, directory) {
     /** Each named object with its code, for the comparison with the approved invariants. */
     items: [],
   };
-  const spans = [];
+  const named = new Set();
+  /**
+   * The code of a node as its tokens and comments, without the nodes in `left`. Prettier lays a list out again when an
+   * item comes or goes, so white space, a comma before a closing bracket and the comma of a left item are no code.
+   */
+  const codeOf = (root, left) => {
+    const found = [];
+    let end = root.getStart(source);
+    let afterLeft = false;
+    const add = (node) => {
+      // A comment is the text before the next token.
+      if (ts.isJSDoc(node)) return;
+      if (!left.has(node) && !ts.isToken(node))
+        return node.getChildren(source).forEach(add);
+      const comment = text.slice(end, node.getStart(source)).trim();
+      if (comment) found.push(comment.replace(/\s*\n\s*/g, "\n"));
+      end = node.getEnd();
+      if (left.has(node)) {
+        afterLeft = true;
+        return;
+      }
+      const word = node.getText(source);
+      if (word === "," && afterLeft) return;
+      afterLeft = false;
+      if (/^[)\]}]$/.test(word) && found.at(-1) === ",") found.pop();
+      found.push(word);
+    };
+    add(root);
+    return JSON.stringify(found);
+  };
   const keep = (list, name, node) => {
-    spans.push([node.getStart(source), node.getEnd()]);
-    const about = value(node, "description");
-    const description = string(about);
+    named.add(node);
+    const about = property(node, "description");
+    const description = string(value(node, "description"));
     outline.items.push({
       list,
       name,
       description,
       // The comparison reports a description by its text, so the code leaves it out.
-      code: description
-        ? text.slice(node.getStart(source), about.getStart(source)) +
-          text.slice(about.getEnd(), node.getEnd())
-        : node.getText(source),
+      code: codeOf(node, new Set(description ? [about] : [])),
     });
   };
   const string = (node) =>
@@ -351,15 +377,7 @@ function invariantOutline(text, directory) {
     }
     node.forEachChild(visit);
   });
-  let end = 0;
-  let rest = "";
-  for (const [from, to] of spans) {
-    if (from < end) continue;
-    rest += text.slice(end, from);
-    end = to;
-  }
-  // Without separators, so that a new item in a list is no change of the code around it.
-  outline.rest = (rest + text.slice(end)).replace(/[\s,]+/g, "");
+  outline.rest = codeOf(source, named);
   return outline;
 }
 

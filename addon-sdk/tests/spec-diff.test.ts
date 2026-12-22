@@ -138,6 +138,84 @@ describe("what changed since the approval", { timeout: 120_000 }, () => {
     expect(await listed()).toEqual([]);
   });
 
+  describe("names a changed invariants file beside another change", () => {
+    const invariants = (
+      body: string,
+    ) => `import { defineInvariants } from "@apet97/clockify-addon-sdk/testing";
+${body}`;
+    const suite = `const LIMITS = [1, 5];
+const TITLE = "a b";
+/** Comment one. */
+const first = { name: "from a variable", check: () => undefined };
+export const invariants = defineInvariants({
+  invariants: [first, { name: "the total is right", description: "Zero is fine.", check: () => undefined }],
+  steps: [
+    { name: "a user saves", run: () => undefined },
+    { name: "a user deletes", run: () => undefined },
+  ],
+});
+`;
+    const outside =
+      "- Changed code or comments in `workflow/invariants.ts` outside the named invariants, steps and faults. Read the file.";
+    const deletes = '{ name: "a user deletes", run: () => undefined },';
+    it.each<[string, (text: string) => string, string[]]>([
+      ["a comma in a list", (text) => text.replace("[1, 5]", "[15]"), [outside]],
+      ["a space in a text", (text) => text.replace('"a b"', '"ab"'), [outside]],
+      ["a comment", (text) => text.replace("Comment one", "Comment two"), [outside]],
+      [
+        "an item outside the list",
+        (text) =>
+          text.replace('variable", check: () => undefined', 'variable", check: () => false'),
+        [outside],
+      ],
+      [
+        "the order of the steps",
+        (text) =>
+          text
+            .replace("a user saves", "swap")
+            .replace("a user deletes", "a user saves")
+            .replace("swap", "a user deletes"),
+        ['- Changed order of each step: "a user deletes", "a user saves".'],
+      ],
+      [
+        "a space in the text of a step",
+        (text) => text.replace('saves", run: () => undefined', 'saves", run: () => void "a b"'),
+        ['- Changed step "a user saves": its code changed.'],
+      ],
+      [
+        "a new step, which moves the others in the list",
+        (text) =>
+          text.replace(deletes, `${deletes} { name: "a user waits", run: () => undefined },`),
+        ['- New step "a user waits".'],
+      ],
+      ["a dropped step", (text) => text.replace(deletes, ""), ['- Dropped step "a user deletes".']],
+      [
+        "a description",
+        (text) => text.replace("Zero is fine", "Zero is wrong"),
+        [
+          '- Changed invariant "the total is right": its description was "Zero is fine." and is now "Zero is wrong.".',
+        ],
+      ],
+      [
+        "only the layout",
+        (text) => text.replace('const TITLE = "a b";', '\nconst TITLE = "a b";'),
+        ["- Changed only the order or the layout in `workflow/invariants.ts`. Read the file."],
+      ],
+    ])("%s", async (_name, change, expected) => {
+      const { directory, at, edit, editSpec, approve, listed } = await shortEntries();
+      await writeFile(at("workflow/invariants.ts"), invariants(suite));
+      await proposeAddon({ directory });
+      await approve();
+      await edit("workflow/invariants.ts", change);
+      await editSpec((spec) => (spec.name = "Other"));
+      await proposeAddon({ directory });
+      expect(await listed()).toEqual([
+        "- Changed spec: `name` was `Short entries` and is now `Other`.",
+        ...expected,
+      ]);
+    });
+  });
+
   it("names changed migrations, job states, invariants, settings and the request", async () => {
     const { directory, at, edit, editSpec, approve, listed } = await folder();
     const table = "CREATE TABLE totals (workspace_id TEXT PRIMARY KEY, seconds BIGINT NOT NULL)";
