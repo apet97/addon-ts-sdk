@@ -1434,7 +1434,9 @@ bench:agents:dry-run` validates every task and grades the reference solutions wi
   check. `E_PLANTED_UNSTABLE` names a bug whose effect changing test data hides, `E_PLANTED_NONE` a
   run in which no test noticed any bug, and `E_PLANTED_TEST` a test that could not be used.
   `npm run verify` ends with `npm run planted -- --within 60`, which stops after 60 s and prints how
-  many bugs it tried. `--ready` and `--workflow verify` try every bug and fail with the check `planted`.
+  many bugs it tried. After 30 s it goes on with the test files that have passed and names the others.
+  When it tried no bug, its last line says so (`E_PLANTED_TIME`).
+  `--ready` and `--workflow verify` try every bug and fail with the check `planted`.
   `checkAddonReadiness({ planted: false })` leaves it out. The verify script of a project changes: run
   `npm run regenerate` once.
 - Worker spec projects have `npm run deploy` (`create-clockify-addon --deploy`). It runs
