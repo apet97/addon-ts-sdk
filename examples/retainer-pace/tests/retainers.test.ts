@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { policy } from "@apet97/clockify115-sdk/behavior";
+import { dayIn } from "@apet97/clockify115-sdk/dates";
 import { sql } from "@apet97/clockify-addon-sdk/stores/sql";
 import { projections } from "../src/generated/projections.js";
-import { localDay, MAX_PERIOD_DAYS } from "../src/lib/periods.js";
+import { MAX_PERIOD_DAYS } from "../src/lib/periods.js";
 import { amountText, type Summary } from "../src/lib/retainers.js";
 import { APP, CLIENT, entry, HOUR, lab, OTHER, SITE, stores } from "./lab.js";
 
@@ -27,7 +28,7 @@ for (const store of stores) {
     for (const timeZone of ["Pacific/Kiritimati", "Pacific/Pago_Pago"]) {
       for (const user of users) user.settings.timeZone = timeZone;
       const html = await (await it.clock.sendComponent("/settings")).text();
-      const today = localDay(Date.now(), timeZone);
+      const today = dayIn(Date.now(), timeZone);
       assert.match(
         html,
         new RegExp(`name="timeZone"[^>]* value="${timeZone}"`),

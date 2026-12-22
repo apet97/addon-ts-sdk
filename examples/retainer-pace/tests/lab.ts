@@ -17,11 +17,12 @@ import {
   type EmulateAddonOptions,
 } from "@apet97/clockify115-testkit/addon";
 import { emulatorSettings } from "@apet97/clockify115-testkit/emulator";
+import { dayIn } from "@apet97/clockify115-sdk/dates";
 import { Pool } from "pg";
 import expected from "../manifest.json" with { type: "json" };
 import { addon } from "../src/generated/addon.js";
 import { tokenCodec } from "../src/generated/codec.js";
-import { calendarOf, localDay } from "../src/lib/periods.js";
+import { calendarOf } from "../src/lib/periods.js";
 import { summaries } from "../src/lib/retainers.js";
 
 export const stores = ["sqlite", "postgres"] as const;
@@ -305,7 +306,7 @@ export async function lab(
         hours: 40,
         period: "days",
         days: 30,
-        startDay: localDay(Date.now() - 10 * DAY, "UTC"),
+        startDay: dayIn(Date.now() - 10 * DAY, "UTC"),
         timeZone: "UTC",
         rollover: "none",
         ...body,
