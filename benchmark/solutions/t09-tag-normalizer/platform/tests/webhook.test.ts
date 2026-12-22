@@ -28,7 +28,8 @@ test("a new tag gets its normal name, and a duplicate is archived", async (t) =>
   assert.equal((await tag(normal)).archived, false);
 
   const duplicate = await create(" Client \u00a0Work");
-  assert.equal((await tag(duplicate)).name, "Client  Work");
+  // Clockify takes one of the two spaces away when the add-on sends the name with `archived`.
+  assert.equal((await tag(duplicate)).name, "Client Work");
   assert.equal((await tag(duplicate)).archived, true);
   assert.equal((await tag(messy)).archived, false);
 
