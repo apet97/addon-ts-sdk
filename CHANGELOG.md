@@ -385,11 +385,11 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 - The check `auth.foreign` of `--ready` also sends requests with a token that Clockify signed for another add-on in the
   same workspace. Clockify signs the tokens of all add-ons with one key, so an add-on that checks the signature only
   accepts them. The check now calls the views and the actions too, not only the installation, the pages and the webhooks.
-- `--ready` has the check `actions.access`. It calls each action that every member can call as a plain member, with the
-  ID of another person's time entry, approval, user or row, and fails when a started job or a table of the add-on then
-  changes for that person and nothing asked Clockify for the member. The new field `forOthers` of an action gives the
-  reason when every member may do this. The proposal shows it. The spec refuses it for an action that only admins can
-  call.
+- `--ready` has the check `actions.access`. It calls each action that every member can call as a plain member who just
+  joined, with the ID of another person's time entry, approval, user or row, and fails when a started job or a table of
+  the add-on then changes for that person and nothing asked Clockify for the member. When the spec does not declare the
+  fields of the action, the check sends the forms that the owner sees. The new field `forOthers` of an action gives the
+  reason when every member may do this. The proposal shows it. The spec refuses it for an action that only admins can call.
 - `lists.complete` of `--ready` also names each list of `uses` that the run never called, and a detailed report of which
   the add-on saw only one page. It skips an add-on that uses no list with pages. Before, all of these passed. Clockify's
   recordings say which lists have pages: the holidays come all at once.
@@ -556,8 +556,9 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 ### Fixed
 
 - `--host` exits 1 when the handler of a declared event did not run, and `failures` in its report names each problem in
-  a sentence. One delivered event used to be enough. Each time-off event asks for a day of its own, so all of them
-  arrive in one run.
+  a sentence. One delivered event used to be enough. Each time-off event asks for a day of its own, and each approval
+  event submits a week of its own with an hour on a project, so all of them arrive in one run, in any order, and a
+  handler can read the approval request that it hears of.
 - The generated end-to-end test and `--ready` send an example of `TIME_ENTRY_SPLIT` with `taskId` and `tagIds`, as
   Clockify does. The paired SDK refuses the event without them, so an add-on that follows splits answered 400.
 - The local host sends its time-off request as Clockify accepts it, with plain dates and the number of days. Before,
@@ -573,6 +574,8 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 - When Clockify refuses a call because the installation lacks a scope, the error that the kit reports names the scope.
 - In a SQL store, `ctx.storage.put` with an `expectedRevision` above 0 no longer writes a key that does not exist, so a
   value that another request deleted does not come back. It returns `{ ok: false }`, as the memory store did.
+- A page, view, action, link or feed that reads a whole list with `listAll` or `timeEntriesIn` says that Clockify's
+  answer was not complete, when that is what stopped it. Before, it answered 500 without a reason.
 - `time-ledger` installs without a call to Clockify. It needs the scope `WORKSPACE_READ` no more.
 - Two processes that open the same new SQLite file at the same moment no longer fail with "database is locked". Both
   waited for the same doubling pauses, so they could refuse each other for the whole five seconds. The pauses are now

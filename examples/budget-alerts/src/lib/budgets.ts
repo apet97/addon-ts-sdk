@@ -256,7 +256,7 @@ type Project = Pick<
 >;
 
 function resetOf(
-  option: string | undefined,
+  option: string | null | undefined,
   schedule: Project["estimateReset"],
   weekStart: unknown,
 ) {
@@ -312,11 +312,10 @@ export function budgetsOf(
           ...resetOf(timeEstimate.resetOption, estimateReset, weekStart),
         });
     }
-    const minor = budgetEstimate?.estimate;
+    const minor = budgetEstimate?.estimate ?? 0;
     if (
       budgetEstimate?.active &&
       budgetEstimate.type === "MANUAL" &&
-      minor !== undefined &&
       Number.isSafeInteger(minor) &&
       minor > 0
     )

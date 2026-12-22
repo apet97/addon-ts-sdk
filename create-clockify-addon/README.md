@@ -545,12 +545,16 @@ that a tool can read. The checks are:
   fails too. Declare the fields under `body` of the action, so that it gets no
   button, and draw a form with that action.
 - `actions.access`: the check calls each action that every member can call as a
-  plain member, with the ID of a time entry, an approval or a user of somebody
-  else, or of a row that the add-on keeps about somebody else. The action fails
-  when a job that it starts then changes such a record in Clockify, or when a row
-  about it changes in a table of the add-on and no call for the member named the
-  record. `forOthers` of the action in the spec gives the reason when this is
-  meant. An action whose body the spec does not declare is a warning.
+  plain member who just joined the workspace, so nobody gave this person a right
+  in the settings of the add-on. It sends the ID of a time entry, an approval or
+  a user of somebody else, or of a row that the add-on keeps about somebody
+  else. The action fails when a job that it starts then changes such a record in
+  Clockify, or when a row about it changes in a table of the add-on and no call
+  for the member named the record. `forOthers` of the action in the spec gives
+  the reason when this is meant. The check takes the fields from `body` of the
+  action. When the spec does not declare them, it sends the forms that the owner
+  sees on the pages. An action is a warning when no page has a form for it, or
+  when it refuses every value that the check enters.
 - `links.open`: the check opens the links that the add-on made during the run as a
   person who has only the link, without a login, and fills in and sends the form of
   the page. A link page or a form that answers HTTP 500 fails. A link page to which
