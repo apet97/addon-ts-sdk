@@ -287,8 +287,11 @@ export function e2e({ spec, kept, slots }) {
     });`;
 }
 
-/** How tests/twin.ts opens a fresh database for each store: imports and the function that opens it. */
-const twinDatabase = {
+/**
+ * How a generated test opens a fresh database of each store: what it imports, by itself and from the kit's testing module,
+ * and the function `database`. tests/twin.ts and the tests with checkInvariants use the same one.
+ */
+const testDatabase = {
   sqlite: {
     imports:
       'import {createSqliteDatabase} from "@apet97/clockify-addon-sdk/stores/sqlite";',
@@ -319,12 +322,11 @@ const twinDatabase = {
   d1: {
     imports: `import {Miniflare, convertV4MiniflareOptions} from "miniflare";
     import {createD1Database} from "@apet97/clockify-addon-sdk/stores/d1";`,
+    testing: ", localD1, localD1Options",
     open: `/** Each test gets its own local D1 database. */
     async function database() {
-      const runtime = new Miniflare(convertV4MiniflareOptions({
-        modules:true, script:"export default {}", d1Databases:["DB"],
-      }));
-      return {db:createD1Database(await runtime.getD1Database("DB")), close:()=>runtime.dispose()};
+      const runtime = new Miniflare(convertV4MiniflareOptions(localD1Options));
+      return {db:createD1Database(localD1(runtime)), close:()=>runtime.dispose()};
     }`,
   },
 };
@@ -335,9 +337,9 @@ const twinDatabase = {
  * target; tests/addon.e2e.test.ts runs it on the project's own runtime.
  */
 export function twinHelper(spec) {
-  const store = twinDatabase[spec.store];
+  const store = testDatabase[spec.store];
   return `import type {TestContext} from "node:test";
-    import {openTwin, type OpenTwinOptions} from "@apet97/clockify-addon-sdk/testing";
+    import {openTwin, type OpenTwinOptions${store?.testing ?? ""}} from "@apet97/clockify-addon-sdk/testing";
     import {emulateAddon} from "@apet97/clockify115-testkit/addon";
     import {addon} from "../src/generated/addon.js";
     ${store ? 'import {tokenCodec} from "../src/generated/codec.js";' : ""}
@@ -419,56 +421,37 @@ export function routeTests(routes, pages = []) {
 }
 
 /**
- * What checkInvariants needs to run the add-on on its own store: imports, and options that supply the token codec and
- * a fresh database for each run. SQLite in memory is the harness's default.
+ * What a test with checkInvariants needs to run the add-on on its own store: imports, code before the test, and the options
+ * with the token codec and a fresh database for each run. SQLite in memory is the harness's default.
  */
 export function invariantHarness(store) {
-  if (store === "memory") return { imports: "", options: "" };
-  const database = {
-    sqlite: { imports: "", options: "" },
-    d1: {
-      imports: `import {createD1Database} from "@apet97/clockify-addon-sdk/stores/d1";
-        import {Miniflare, convertV4MiniflareOptions} from "miniflare";`,
-      options: `async database() {
-        const runtime = new Miniflare(convertV4MiniflareOptions({modules:true, script:"export default {}", d1Databases:["DB"]}));
-        return {db:createD1Database(await runtime.getD1Database("DB")), close:()=>runtime.dispose()};
-      },`,
-    },
-    postgres: {
-      imports: `import {Pool} from "pg";
-        import {createPostgresDatabase} from "@apet97/clockify-addon-sdk/stores/postgres";`,
-      options: `async database() {
-        const connectionString = process.env.CLOCKIFY_TEST_POSTGRES_URL;
-        if (!connectionString) throw new Error("Set CLOCKIFY_TEST_POSTGRES_URL to a test database.");
-        const pool = new Pool({connectionString, connectionTimeoutMillis:5000});
-        const schema = "addon_" + crypto.randomUUID().replaceAll("-", "");
-        await pool.query("CREATE SCHEMA " + schema);
-        return {
-          db: createPostgresDatabase(pool, {schema}),
-          async close() {
-            await pool.query("DROP SCHEMA " + schema + " CASCADE");
-            await pool.end();
-          },
-        };
-      },`,
-    },
-  }[store];
+  if (store === "memory")
+    return { testing: "", imports: "", open: "", options: "" };
+  const {
+    testing = "",
+    imports = "",
+    open = "",
+  } = store === "sqlite" ? {} : testDatabase[store];
   return {
-    imports: `${database.imports}
+    testing,
+    imports: `${imports}
       import {tokenCodec} from "../src/generated/codec.js";`,
+    open,
     options: `env:{codec:tokenCodec(Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString("base64"))},
-      ${database.options}`,
+      ${open && "database,"}`,
   };
 }
 
 /** tests/projections.test.ts: the rule that checkInvariants has for each projection, after what people do with entries. */
 export function projectionTest({ store }) {
-  const { imports, options } = invariantHarness(store);
+  const { testing, imports, open, options } = invariantHarness(store);
   return `import assert from "node:assert/strict";
     import {test} from "node:test";
-    import {checkInvariants, formatInvariantReport, timeEntryFaults, timeEntrySteps} from "@apet97/clockify-addon-sdk/testing";
+    import {checkInvariants, formatInvariantReport, timeEntryFaults, timeEntrySteps${testing}} from "@apet97/clockify-addon-sdk/testing";
     ${imports}
     import {addon} from "../src/generated/addon.js";
+
+    ${open}
 
     // The SDK checks that each projection equals Clockify's time entries once its hourly job has run. Add your own
     // rules to invariants, for example that a stored total equals the rows.
@@ -479,7 +462,7 @@ export function projectionTest({ store }) {
         invariants:[],
         steps:timeEntrySteps,
         faults:timeEntryFaults,
-        ${store === "d1" ? "// Each run starts its own Miniflare, which takes seconds.\n        runs:5," : ""}
+        ${store === "d1" ? "// Each run starts its own local D1 database, so this takes fewer runs than on SQLite.\n        runs:5," : ""}
       });
       assert.ok(report.ok, formatInvariantReport(report));
     });`;
