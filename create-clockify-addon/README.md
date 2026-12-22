@@ -233,7 +233,7 @@ derive the exact sorted set from all handlers. If supplied, it must match.
 | `E_AUDIT_BRIDGE`, `E_HANDLER_DELETE_CLOCKIFY`      | Audit operations and Clockify calls from `lifecycle.deleted` are unavailable even with opt-in.                                        |
 | `E_SPLIT_SECOND_ENTRY`                             | A split makes a second entry that no event names. Add `timeEntries.listForUser` to the webhook and read with `deliveredEntries`.      |
 | `E_SCOPE_MISSING`, `E_SCOPE_UNUSED`                | Add the scope required by the named operation or remove the unused scope.                                                             |
-| `E_CALL_UNFOLLOWED`                                | The check cannot see which resource the code uses. Pass it as its own argument, or pass `ctx.clockify` and call it by its name.       |
+| `E_CALL_UNFOLLOWED`                                | The check cannot see which resource the code uses. Write it by its name in a direct call of the function, or pass `ctx.clockify`.     |
 | `E_RAW_TIME_WINDOW`                                | Read time entries with the helper the message names. Clockify reads a direct call's `start` and `end` on the caller's clock.          |
 | `E_DECISION_CONTRADICTED`                          | The code shows another reading than `decisions` in the spec records. Change the code, or change the decision and get a new approval.  |
 | `E_STALE_RESEND`                                   | Give `writeOnce` a `read`, so that an update which waits after a 429 does not overwrite what a person changed meanwhile.              |
@@ -278,6 +278,8 @@ that a tool can read. The checks are:
 - `storage` and `deployment`: the store keeps installations, `.gitignore`
   excludes `.env` and `.dev.vars`, and a D1 project has a real database ID, a
   cron trigger that keeps the period of each scheduled job and no `ADDON_KEY` in `wrangler.toml`.
+  An environment with its own triggers must keep the periods too. Write triggers with numbers,
+  because the check does not read names such as `MON`.
 - `scopes`: the static scope check of `--check` and `checkAddonScopes()`. Each
   handler calls exactly the operations in its `uses` list, and each manifest
   scope is needed by one of them. A call of a kit or SDK helper counts as the

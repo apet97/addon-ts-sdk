@@ -122,10 +122,14 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   because that says nothing about the add-on. A project without `package-lock.json` gets a warning
   that names the missing file.
 - `--ready` fails when the cron triggers in `wrangler.toml` do not keep the period of each scheduled
-  job, and names the trigger that does.
+  job, and names the trigger that does. It judges the top level and each environment that has its
+  own triggers alone, accepts more triggers than a job needs, and names a trigger that it cannot
+  read.
 - `--check` follows a Clockify resource that the code passes to a function of the project, as in
   `budgetsOf(project, ctx.clockify.tasks)`. Before, it reported the operation as unused and advised
-  to remove it. Where it cannot see which resource the code uses, it reports the new finding
+  to remove it. It follows both sides of a condition, a function typed by a type alias, an interface
+  or overloads, and the whole client typed by shape. It reads `tasks["list"]` as `tasks.list`. Where
+  it cannot see which resource the code uses, as in a loop over resources, it reports the new finding
   `E_CALL_UNFOLLOWED` with the way that works.
 - The page handler is the one place that draws a page. After an action succeeds, the page script asks it
   for the page again, with the token in a header, and shows the new content. It keeps the focus, the
@@ -136,6 +140,9 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   fields, and a dropdown with more than 7 options is a select list.
 - The generated page of a spec project draws a form for each action that gets no button, a top-level
   action with `start` included.
+- The description of `ctx.clockify` names the token of each kind of handler: the viewer's for a
+  component, a view and an action, and the installation's for a webhook, a lifecycle hook, a job and
+  a link page.
 - `npm run verify` of a spec project fails while a handler that lists operations in `uses` is still
   the generated stub, and names the handler. It runs `create-clockify-addon --check --strict`.
   `npm run verify:fast` and the Stop hook still pass and print the handler as `pending`, so work in

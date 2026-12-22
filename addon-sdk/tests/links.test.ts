@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { emulateAddon } from "@apet97/clockify115-testkit/addon";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { createClockifyAesGcmTokenCodec } from "../src/clockify/clockify-installation-store";
@@ -7,12 +8,15 @@ import {
   FEED_KEY_PARAMETER,
   LINK_HEADER,
   MAX_LINK_EXPIRY_SECONDS,
+  action,
   component,
   defineAddon,
   job,
   httpResponse,
   json,
   linkPage,
+  view,
+  webhook,
   type CompiledAddon,
   type LinkContext,
   type RuntimeEnv,
@@ -467,4 +471,109 @@ describe("link pages", () => {
     });
     expect(vi.isMockFunction(linkPage)).toBe(false);
   });
+});
+
+it("calls Clockify with the token that the description of ctx.clockify names for each kind of handler", async () => {
+  const uses = ["workspaces.get"] as const;
+  let kind = "";
+  let viewer: string | null = null;
+  const tokens = new Map<string, Set<string>>();
+  const call =
+    (name: string) => async (ctx: { clockify: { workspaces: { get(): Promise<unknown> } } }) => {
+      kind = name;
+      await ctx.clockify.workspaces.get();
+      return httpResponse({ status: 204 });
+    };
+  const addon = defineAddon({
+    ...base,
+    store: "sqlite",
+    onInstalled: { uses, handler: call("lifecycle hook") },
+    webhooks: [webhook({ events: "NEW_TAG", uses, handler: call("webhook") })],
+    jobs: {
+      sweep: job({
+        uses,
+        run: async (ctx) => {
+          await call("job")(ctx);
+        },
+      }),
+    },
+    links: { review: linkPage({ title: "Review", uses, handler: call("link page") }) },
+    components: {
+      panel: component.sidebar({
+        uses,
+        handler: call("component"),
+        actions: {
+          save: action({ uses, handler: call("action") }),
+          sweep: action({
+            handler: async (ctx) => {
+              const run = await ctx.jobs.start("sweep");
+              if (run.status === "started") await run.completion;
+              return { ok: true };
+            },
+          }),
+        },
+        views: { list: view({ uses, handler: call("view") }) },
+      }),
+    },
+  });
+  const { manifest } = await addon.compile();
+  const emulator = emulateAddon({
+    manifest,
+    handler: (request) => {
+      viewer = new URL(request.url).searchParams.get("auth_token") ?? viewer;
+      return app.fetchHandler(request);
+    },
+  });
+  const db = createSqliteDatabase(":memory:");
+  const app = await addon.ready({
+    parentOrigin,
+    publicKey: emulator.publicKeyPem,
+    db,
+    codec: await codec(),
+    fetch: (input, init) => {
+      const token = new Request(input, init).headers.get("x-addon-token");
+      const name = token === viewer ? "viewer's token" : "installation token";
+      tokens.set(name, (tokens.get(name) ?? new Set()).add(kind));
+      return emulator.fetch(input, init);
+    },
+  });
+  onTestFinished(async () => {
+    await app.shutdown();
+    await emulator.close();
+    await db.close();
+  });
+  await emulator.sendLifecycle("INSTALLED");
+  await emulator.sendComponent("/components/panel");
+  const send = (path: string, method: string) =>
+    app.fetchHandler(
+      new Request(base.baseUrl + path, {
+        method,
+        headers: {
+          origin: base.baseUrl,
+          "content-type": "application/json",
+          "X-Addon-Token": viewer ?? "",
+        },
+        ...(method === "POST" && { body: "{}" }),
+      }),
+    );
+  expect((await send("/actions/save", "POST")).status).toBe(204);
+  expect((await send("/views/list", "GET")).status).toBe(204);
+  expect((await send("/actions/sweep", "POST")).status).toBe(200);
+  await emulator.sendWebhook("NEW_TAG", { workspaceId: emulator.workspaceId, id: "1" });
+  const url = await app
+    .links({ workspaceId: emulator.workspaceId, addonId: emulator.addonId })
+    .url("review", { subject: "request-1" });
+  await app.fetchHandler(
+    new Request(base.baseUrl + "/links/review", {
+      headers: { [LINK_HEADER]: decodeURIComponent(new URL(url).hash.slice("#link=".length)) },
+    }),
+  );
+  expect([...tokens.values()].flatMap((kinds) => [...kinds])).toHaveLength(7);
+  const source = readFileSync(new URL("../src/define/handlers.ts", import.meta.url), "utf8");
+  const [, description = ""] = /\/\*\* (The Clockify operations in .*) \*\//.exec(source) ?? [];
+  for (const [token, kinds] of tokens) {
+    const said = description.split(". ").find((sentence) => sentence.includes(token)) ?? "";
+    const named = /^An? (.*?) call with /.exec(said)?.[1]?.split(/, | and /);
+    expect(named?.map((name) => name.replace(/^an? /, "")).sort()).toEqual([...kinds].sort());
+  }
 });

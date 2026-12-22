@@ -241,7 +241,8 @@ test("the pace compares the hours used with the working days that have passed", 
   await track(BEN, SITE, "2026-11-12T13:00:00Z", "2026-11-12T23:00:00Z");
   const over = await row("Site (project)");
   assert.equal(over.Projected, "50.4 h"); // 30 / 12.5 × 21
-  assert.doesNotMatch(over.Status ?? "", /^Within budget/);
+  assert.ok(over.Status);
+  assert.doesNotMatch(over.Status, /^Within budget/);
 });
 
 test("an entry across midnight counts whole in the week where it starts, in the retainer's time zone", async (t) => {

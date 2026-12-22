@@ -3,52 +3,98 @@ export const cronLine = 'crons = ["*/5 * * * *"]';
 
 const dayMinutes = 1440;
 const periods = { hour: 60, day: dayMinutes };
+/** A job is due one minute before its period ends (`SCHEDULE_MARGIN_MS`), and starts less than five minutes after. */
+const early = 1;
+const late = 5;
 
-/** The values of one cron field, or none when it holds something else than numbers, ranges and steps. */
-function values(field, size) {
-  const found = [];
+/** The values of one cron field, or undefined when it holds something else than numbers, ranges and steps. */
+function values(field = "", first, last) {
+  const found = new Set();
   for (const part of field.split(",")) {
     const match = /^(?:\*|(\d+)(?:-(\d+))?)(?:\/([1-9]\d*))?$/.exec(part);
-    if (!match) return [];
+    if (!match) return;
     const [, from, to, step] = match;
-    const last = from === undefined || (step && !to) ? size - 1 : (to ?? from);
+    const end = from === undefined || (step && !to) ? last : (to ?? from);
     for (
-      let value = Number(from ?? 0);
-      value <= last;
+      let value = Number(from ?? first);
+      value <= end;
       value += Number(step ?? 1)
     )
-      found.push(value);
+      found.add(value);
   }
   return found;
 }
 
-/** The minutes of the day at which the triggers in wrangler.toml fire on each day. */
-function fires(wrangler) {
-  const minutes = new Set();
-  for (const [, list] of wrangler.matchAll(/^crons\s*=\s*\[([^\]]*)\]/gm))
-    for (const [, cron] of list.matchAll(/["']([^"']*)["']/g)) {
-      const [minute, hour, ...days] = cron.trim().split(/\s+/);
-      if (days.length !== 3 || days.some((field) => field !== "*")) continue;
-      for (const at of values(hour, 24))
-        for (const past of values(minute, 60)) minutes.add(at * 60 + past);
-    }
-  return minutes;
+/** The minutes of the day at which one trigger fires on each day, or undefined when the check cannot read it. */
+function fires(cron) {
+  const [minute, hour, day, month, weekday] = cron.trim().split(/\s+/);
+  const days = [
+    [values(day, 1, 31), 31],
+    [values(month, 1, 12), 12],
+    [values(weekday, 1, 7), 7],
+  ];
+  const hours = values(hour, 0, 23);
+  const past = values(minute, 0, 59);
+  if (!hours || !past || days.some(([found]) => !found)) return;
+  if (days.some(([found, all]) => found.size < all)) return [];
+  return [...hours].flatMap((at) => [...past].map((part) => at * 60 + part));
+}
+
+/** Each list of triggers in wrangler.toml with its table: `[triggers]`, and one for each environment that has its own. */
+function triggerLists(wrangler) {
+  const lists = [];
+  let table = "";
+  const code = wrangler.replace(
+    /("(?:[^"\\\n]|\\.)*"|'[^'\n]*')|#.*/g,
+    (_, text) => text ?? "",
+  );
+  for (const [, header, prefix, list] of code.matchAll(
+    /^[ \t]*(?:\[+([^[\]\n]+)\]+|((?:[\w-]+\.)*)crons\s*=\s*\[([^\]]*)\])/gm,
+  )) {
+    if (header) table = header.trim();
+    else
+      lists.push({
+        table: [table, prefix.slice(0, -1)].filter(Boolean).join("."),
+        crons: [...list.matchAll(/["']([^"']*)["']/g)].map(([, cron]) => cron),
+      });
+  }
+  return lists;
 }
 
 /**
- * The scheduled jobs whose period the cron triggers in wrangler.toml do not keep. A period is kept when, one period
- * after each time that a trigger fires, a trigger fires again.
+ * What to change in wrangler.toml so that its cron triggers keep the period of each scheduled job, or undefined. A
+ * period is kept when, after each time that a trigger fires, the next check that finds the job due comes in time. More
+ * triggers than that do no harm. Each list of triggers counts alone, because a deployment has only one of them: the top level, or an environment.
  */
-export function unkeptPeriods(wrangler, jobs = {}) {
-  const minutes = fires(wrangler);
-  return Object.entries(jobs)
-    .filter(([, { every }]) => every)
-    .filter(([, { every }]) => {
+export function cronAdvice(wrangler, jobs = {}) {
+  const scheduled = Object.entries(jobs).filter(([, { every }]) => every);
+  if (!scheduled.length) return;
+  const lists = triggerLists(wrangler);
+  // Each environment takes the triggers of the top level unless it has its own.
+  if (!lists.some(({ table }) => table === "triggers"))
+    return "add the cron trigger to wrangler.toml";
+  for (const { table, crons } of lists) {
+    const place = table === "triggers" ? "there" : `in [${table}]`;
+    const minutes = new Set(crons.flatMap((cron) => fires(cron) ?? []));
+    const unkept = scheduled.filter(([, { every }]) => {
       const period = periods[every] ?? Number.parseInt(every, 10);
       return (
         !minutes.size ||
-        [...minutes].some((at) => !minutes.has((at + period) % dayMinutes))
+        [...minutes].some((at) =>
+          Array.from(
+            { length: early + late },
+            (_, after) => (at + period - early + after) % dayMinutes,
+          ).every((next) => !minutes.has(next)),
+        )
       );
-    })
-    .map(([id, { every }]) => `jobs.${id} (every ${every})`);
+    });
+    if (!unkept.length) continue;
+    const unread = crons.filter((cron) => !fires(cron));
+    const reason = unread.length
+      ? `this check cannot read the trigger ${unread.map((cron) => `"${cron}"`).join(" and ")} ${place}`
+      : `the trigger ${place} does not keep the period of ${unkept
+          .map(([id, { every }]) => `jobs.${id} (every ${every})`)
+          .join(" and ")}`;
+    return `set ${cronLine} in wrangler.toml, because ${reason}`;
+  }
 }
