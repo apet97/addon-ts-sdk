@@ -45,6 +45,16 @@ export async function read(directory, name) {
   }
 }
 
+/** What to say about a proposal without an approval, or undefined. Only a person can approve, so it stops nothing. */
+export async function unapproved(directory) {
+  const [proposal, approval] = await Promise.all([
+    read(directory, workflowFiles.proposal),
+    read(directory, workflowFiles.approval),
+  ]);
+  if (proposal === undefined || approval !== undefined) return undefined;
+  return `Nobody has approved ${workflowFiles.proposal}. A person reviews it and runs create-clockify-addon . --workflow approve --by "<name>" at a terminal. An agent never approves its own proposal.`;
+}
+
 /**
  * What the approval of a project does not cover, as one finding, or undefined when it covers the files or there is
  * none. It compares the files that the author writes. The text of the proposal also changes with the creator.

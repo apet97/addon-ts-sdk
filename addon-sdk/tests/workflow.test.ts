@@ -304,6 +304,17 @@ describe("request-to-add-on workflow", { timeout: 300_000 }, () => {
     const failed = lint();
     expect(failed.status).not.toBe(0);
     expect(failed.stdout).toMatch(/workflow\/invariants\.ts[^]*'unused' is assigned a value/);
+    // Without an approval it names the command of the person. Without a proposal there is nothing to approve.
+    await rm(at("workflow/approval.json"));
+    expect(await approval()).toEqual({
+      id: "approval",
+      status: "warn",
+      message: expect.stringMatching(
+        /^Nobody has approved workflow\/PROPOSAL\.md\. .* --workflow approve --by "<name>" at a terminal\./,
+      ),
+    });
+    await rm(at("workflow/PROPOSAL.md"));
+    expect(await approval()).toBeUndefined();
   });
 
   it("names a reformatted stub, and each edited file that the generator now writes differently", async () => {

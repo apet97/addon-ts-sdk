@@ -551,6 +551,9 @@ that a tool can read. The checks are:
   services that it talks to and the variables that the operator sets.
 - `packages`: a warning that names the npm packages whose code the handlers run.
   The check does not look inside them, so a person confirms that none calls a host.
+- `approval`: only for a project with `workflow/PROPOSAL.md`. A warning says that nobody has approved
+  the proposal, with the command for the person who does. An approval that does not cover the
+  request, the spec or the rules as they are now fails.
 - `decisions`: no entry of `decisions` or `questions` in the spec has
   `"by": "open"`. The finding lists the field and the values of each open one,
   and which ones the author may decide. `--check` accepts them and prints one line that

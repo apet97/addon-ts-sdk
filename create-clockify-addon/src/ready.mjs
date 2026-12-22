@@ -4,7 +4,7 @@ import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-import { approvalFinding, workflowFiles } from "./approval.mjs";
+import { approvalFinding, unapproved, workflowFiles } from "./approval.mjs";
 import { cronAdvice } from "./cron.mjs";
 import { auditGap } from "./dependency-audit.mjs";
 import { older } from "./node-version.mjs";
@@ -575,6 +575,9 @@ export async function checkAddonReadiness(options = {}) {
       status: "fail",
       message: `${stale.code} ${stale.message}`,
     });
+  const waiting = await unapproved(directory);
+  if (waiting)
+    checks.push({ id: "approval", status: "warn", message: waiting });
   const read = (name) =>
     readFile(join(directory, name), "utf8").catch(() => "");
   const [spec, manifest, pkg, wrangler, ignore] = await Promise.all(
