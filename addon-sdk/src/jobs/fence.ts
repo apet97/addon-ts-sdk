@@ -5,7 +5,12 @@ import type { JobRun } from "./receipts";
 import type { JobStateTableSpec } from "./states";
 import { type Storage } from "./subjects";
 
-export type JobFenceReason = "shutting-down" | "lost-lease" | "installation-removed";
+/**
+ * Why a run may not go on. `query-limit`: its Worker has sent almost all the D1 queries that Cloudflare allows in one
+ * invocation. The jobs of that invocation stop while they can still store how far they came.
+ */
+export type JobFenceReason =
+  "shutting-down" | "lost-lease" | "installation-removed" | "query-limit";
 
 export class JobFenceError extends Error {
   static {
@@ -28,6 +33,11 @@ export type JobFence = () => Promise<{ readonly ok: true }>;
 export type FencedAtomic = (
   statements: readonly SqlStatement[],
 ) => Promise<readonly (readonly SqlRow[])[]>;
+
+const advanced = new WeakSet<FencedAtomic>();
+/** The run with this transaction finished a part of its work that its next run does not do again. */
+export const markAdvanced = (atomic: FencedAtomic) => void advanced.add(atomic);
+export const hasAdvanced = (atomic: FencedAtomic) => advanced.has(atomic);
 
 /** The `JobFenceError` in the cause chain of `error`, or `undefined`. A client can wrap the error of a fence that its transport calls. */
 export function jobFenceErrorOf(error: unknown): JobFenceError | undefined {
@@ -64,7 +74,8 @@ const questions = new WeakMap<JobFence, () => SqlStatement>();
 
 /**
  * What a job's fence asks, as a query that gives a row while the run owns its job. In `WHERE EXISTS (…)` it lets one
- * statement ask and act: D1 counts the queries of a run. When it gives no row, the fence throws the reason.
+ * statement ask and act: D1 counts the queries of a run. When it gives no row, the fence throws the reason. It throws at
+ * once when this process stops the run.
  */
 export const fenceQuery = (fence: JobFence): SqlStatement => questions.get(fence)!();
 
@@ -77,10 +88,10 @@ export function fencedAtomic<T extends JobStateTableSpec>(
   { db, now }: Storage<T>,
   run: JobRun<T>,
   fence: JobFence,
-  accepting: () => boolean,
+  proceed: () => void,
 ): FencedAtomic {
   return async (statements) => {
-    if (!accepting()) throw new JobFenceError("shutting-down");
+    proceed();
     const check = owned(run, now(), db.dialect === "postgres" ? " FOR SHARE" : "");
     const probe = sql(
       `INSERT INTO clockify_job_leases (subject_id, workspace_id, addon_id, owner, expires_at)
@@ -98,17 +109,15 @@ export function fencedAtomic<T extends JobStateTableSpec>(
   };
 }
 
+/** `proceed` throws when this process stops the run, whoever owns the job. */
 export function jobFence<T extends JobStateTableSpec>(
   { db, now }: Storage<T>,
   run: JobRun<T>,
-  accepting: () => boolean,
+  proceed: () => void,
 ): JobFence {
   const { subject, owner } = run;
-  function checkLifecycle() {
-    if (!accepting()) throw new JobFenceError("shutting-down");
-  }
   const fence: JobFence = async () => {
-    checkLifecycle();
+    proceed();
     const row = await firstRow(
       db,
       sql(
@@ -129,12 +138,15 @@ export function jobFence<T extends JobStateTableSpec>(
         ],
       ),
     );
-    checkLifecycle();
+    proceed();
     if (!row) throw new JobFenceError("installation-removed");
     if (row.owner !== owner || sqlInt(row.confirmed_until, "confirmed_until") <= now())
       throw new JobFenceError("lost-lease");
     return { ok: true };
   };
-  questions.set(fence, () => owned(run, now()));
+  questions.set(fence, () => {
+    proceed();
+    return owned(run, now());
+  });
   return fence;
 }

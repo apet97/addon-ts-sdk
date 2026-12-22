@@ -330,14 +330,35 @@ async function runtime(directory, store, signal, again) {
   }
 }
 
-/** The lines of a test's output that name a request the Clockify twin refused (formatRefusal in the SDK), each once. */
-export const refusalLines = (output) => [
-  ...new Set(output.match(/\bE_TWIN_REFUSAL .*/g) ?? []),
-];
-
-/** What a refusal means, for a person who has not met one. */
-export const refusalMessage = (lines) =>
-  `The Clockify emulator has no measured answer for some requests of the add-on. Compare each with a real workspace, or have its answer recorded (CLOCKIFY_TWIN_PROBE_QUEUE=<file> collects them). ${lines.join(" ")}`;
+/**
+ * What the output of tests says about the requests that the Clockify twin did not answer. The SDK writes a line for each
+ * operation that the twin refused, and for each write that a transport of the project answered in its place.
+ */
+export function twinAnswers(output) {
+  const linesOf = (code) =>
+    [...new Set(output.match(new RegExp(`\\b${code} .*`, "g")) ?? [])].join(
+      " ",
+    );
+  const refused = linesOf("E_TWIN_REFUSAL");
+  const replaced = linesOf("E_TWIN_STAND_IN");
+  if (!refused && !replaced)
+    return {
+      status: "pass",
+      message:
+        "The Clockify emulator had a measured answer for each request of the add-on.",
+    };
+  return {
+    status: refused ? "fail" : "warn",
+    message: [
+      refused &&
+        `The Clockify emulator has no measured answer for some requests of the add-on. Compare each with a real workspace, or have its answer recorded (CLOCKIFY_TWIN_PROBE_QUEUE=<file> collects them). ${refused}`,
+      replaced &&
+        `The project's tests answer some writes of the add-on in place of the emulator, so they pass whatever Clockify does with such a write. Send each on with next(request), or compare it with a real workspace. ${replaced}`,
+    ]
+      .filter(Boolean)
+      .join(" "),
+  };
+}
 
 /** The line that checkInvariants writes when at least one rule held in at least one run. */
 const rulesHeld = /\bcheckInvariants: [1-9]\d* rules? held in [1-9]\d* runs?\./;
@@ -362,7 +383,6 @@ async function invariants(directory, signal, env) {
         status: "warn",
         message: `The project has no ${invariantsTest}, so no rule of the add-on was checked in other plans, roles, currencies and time zones. Declare rules with defineInvariants and check them there with checkInvariants.`,
       },
-      refusals: [],
       output: "",
     };
   const child = await projectTests(
@@ -386,7 +406,6 @@ async function invariants(directory, signal, env) {
           ? `${invariantsTest} ran no rule. Check the rules of the add-on there with checkInvariants, and skip no test.`
           : `${invariantsTest} ${child.status}. ${failureText(output)}`,
     },
-    refusals: refusalLines(output),
     output,
   };
 }
@@ -639,15 +658,9 @@ export async function checkAddonReadiness(options = {}) {
           },
         ),
       );
-      const refusals = refusalLines(
-        [...probe.refusals, ...(rules?.refusals ?? [])].join("\n"),
-      );
       checks.push({
         id: "twin.refusals",
-        status: refusals.length ? "fail" : "pass",
-        message: refusals.length
-          ? refusalMessage(refusals)
-          : "The Clockify emulator had a measured answer for each request of the add-on.",
+        ...twinAnswers([...probe.refusals, rules?.output].join("\n")),
       });
       // An add-on that does not start has no tests to try a bug on.
       if (options.planted !== false)

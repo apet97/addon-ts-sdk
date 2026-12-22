@@ -5,6 +5,7 @@
  */
 import type { Operation } from "@apet97/clockify115-sdk/operations";
 import type { TwinEmulator } from "./emulator";
+import { pathOf } from "./operations";
 import { TOKEN } from "./refusals";
 import { once } from "../shared/once";
 
@@ -88,7 +89,7 @@ async function replacingOperations() {
       {
         name: operation.name,
         method: operation.method,
-        path: new RegExp(`${operation.path.replace(/\{(\w+)\}/g, "(?<$1>[^/]+)")}$`),
+        path: pathOf(operation),
         builder,
         body,
         keys: Object.keys((schema?.items ?? schema)?.properties ?? {}),

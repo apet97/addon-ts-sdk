@@ -140,6 +140,11 @@ minute too. When such a call needs a value of the record, read the record once m
 Clockify SDK's `runWrite` or `resendRefusedWrite` sends again with an old body, and another call
 between the read and the update. A create needs no `read`.
 
+A job needs `writeOnce` for each write that Clockify applies again when it comes again, such as a create or
+`balances.update`: the job runs again after an error, and a sent write whose answer was lost would happen twice. Store
+which writes were sent, so that the next run leaves them out. `--check` reports a job's write of this kind without a
+helper as `E_BARE_WRITE`.
+
 An update replaces the record, or a whole list such as the members of a project. Clockify resets what the body leaves
 out, and its answer does not say so: `projects.update` with a name and a rate makes the project private and not
 billable. Build each body from the record with the helper of `@apet97/clockify115-sdk/updates` that the handler stub
@@ -226,7 +231,8 @@ const sent = await ctx.deliver("receiver", {
   the ID in the `idempotency-key` header. The same ID for another service is another message.
 - **No waiting in the job.** A call sends at most once. After a 429 the message waits as long as
   `Retry-After` says, else 5 minutes, doubled after each send. A later call for the same ID sends it.
-  So call `ctx.deliver` in a scheduled job for each message that is not final.
+  So call `ctx.deliver` in a scheduled job for each message that is not final. On D1 a job with hundreds of messages to
+  send goes on at the next check of the schedules: see [Cloudflare limits](#cloudflare-limits).
 - **A slow receiver holds up a run once.** A request ends after 10 seconds. The other messages to
   that address then wait too, also when only `readBack` got no answer. Messages to other addresses go
   out. In the next run, a message that waited goes before one that failed.
@@ -278,6 +284,49 @@ that no job has answers `undefined`, as a job that has not started does, so a wr
 finds it: at the end of each run in which a job reported progress, it opens each page, and it fails when a handler
 asked only for IDs that no job has (`INVARIANT_JOB_PROGRESS`). A job that had nothing to report counts, once a step
 starts it. When a page shows progress only for a while, let a step open it in that time.
+
+## Cloudflare limits
+
+Cloudflare ends an invocation of a Worker after 1,000 D1 queries on the paid plan, and after 50 on the free plan. A
+transaction (`db.batch()`) counts as one query. Documented: [D1 limits](https://developers.cloudflare.com/d1/platform/limits/),
+read on 2026-12-22. An invocation is one request, or one run of the cron trigger. Each request to Clockify costs one
+query, for the shared request budget, so an add-on for more than a few people needs the paid plan.
+
+What the kit's work costs in a workspace of 300 people, when Clockify answers after 150 ms. Measured in the emulator;
+`addon-sdk/tests/many-people.test.ts` counts it in every run and fails when it grows:
+
+| Work                                                        | Time  | Requests to Clockify | D1 queries |
+| ----------------------------------------------------------- | ----- | -------------------- | ---------- |
+| A page with everybody's entries of a week (`timeEntriesIn`) | 8.5 s | 302                  | 304        |
+| A job that reads everybody's entries and managers           | 8.8 s | 304                  | 315        |
+| The first copy of a projection, one entry for each person   | 8.5 s | 302                  | 431        |
+| The first copy of a projection, 100 entries for each person | 8.5 s | 302                  | 468        |
+| The hourly correction of a projection, when nothing changed | 8.5 s | 302                  | 436        |
+
+`ctx.deliver` spends three queries on each message that it sends, one on a message that is not due yet, and none on one
+that ended or waits for a person. So one run of a Worker sends about 280 messages, and the next one goes on with the
+others: 300 people get one message each in two runs, and 1,000 people in four. The same test counts this, and also that
+nobody gets a message twice.
+
+One run of the cron trigger serves all installations of the add-on, one job after the other. After 850 queries the kit
+stops the open job and starts no more, so that 150 remain to store how far the job came. The jobs that waited longest
+are the first ones at the next check, so every installation gets its turn, and the log says how many wait. A job goes on
+at that check when `ctx.deliver`, `ctx.processRow` or a projection moved it forward. Any other job starts over after its
+period, and the log names it. So one run of the trigger serves about this many installations with a due job:
+
+| The job in one installation                  | D1 queries | Installations in one run | In an hour |
+| -------------------------------------------- | ---------- | ------------------------ | ---------- |
+| No request to Clockify                       | 11         | 77                       | 920        |
+| 10 requests to Clockify                      | 22         | 38                       | 460        |
+| 50 requests to Clockify                      | 62         | 13                       | 160        |
+| Everybody's entries and managers, 300 people | 318        | 2                        | 24         |
+
+The queries are measured in the emulator (`addon-sdk/tests/many-installations.test.ts`), for a job that has run before:
+its first run costs three fewer. The installations are 850 divided by the queries. The check itself costs one query for
+each 100 installations, and one more for each scheduled job. When jobs wait at every check, let the trigger run each
+minute, `crons = ["* * * * *"]`, for five times as many runs, or give the job a longer period.
+
+A job that a Worker's page, action or webhook starts has the queries of that request, and stops in the same way.
 
 ## Webhooks: verification, deduplication and replay
 

@@ -466,6 +466,14 @@ describe("local Clockify host", { timeout: 60_000 }, () => {
     expect(report.ok).toBe(true);
   });
 
+  it("names no cause when the role alone does not decide what Clockify answers", async () => {
+    // A member changes its own entry, and Clockify refuses the entry of somebody else.
+    const host = await started({ role: "member", operations: ["timeEntries.update"] });
+    expect((await host.state()).capabilities).toMatchObject([
+      { operation: "timeEntries.update", reason: "the role alone does not decide it" },
+    ]);
+  });
+
   it("gives the add-on's handlers the twin's clock, which moves when the twin's time passes", async () => {
     const timed = defineAddon({
       key: "host-clock",
