@@ -4,14 +4,7 @@ import type {
   InvariantStep,
   InvariantWorld,
 } from "./invariants";
-
-/** The part of a twin time entry that the steps read. */
-interface TwinEntry {
-  readonly id: string;
-  readonly userId: string;
-  readonly billable?: boolean;
-  readonly timeInterval: { readonly start: string; readonly end?: string | null };
-}
+import type { InvariantEntry } from "./records";
 
 const SECOND = 1_000;
 const HOUR = 3_600_000;
@@ -27,7 +20,7 @@ const deleted = new WeakMap<InvariantEmulator, string[]>();
 
 /** The entries of these steps and of the suite. A default step of the harness counts on its own entries. */
 const entriesOf = (world: InvariantWorld) =>
-  (world.clock.state.entries as readonly TwinEntry[]).filter(({ id }) => !world.everyday(id));
+  world.clock.state.entries.filter(({ id }) => !world.everyday(id));
 const recent = (world: InvariantWorld) => entriesOf(world).slice(-RECENT);
 /** Clockify keeps the start and the end of an entry in whole seconds. */
 const iso = (ms: number) => new Date(Math.floor(ms / SECOND) * SECOND).toISOString();
@@ -57,7 +50,7 @@ async function send(
 
 async function create(world: InvariantWorld, userId: string, body: object): Promise<string> {
   const response = await send(world, userId, "POST", "/time-entries", body);
-  return ((await response.json()) as TwinEntry).id;
+  return ((await response.json()) as InvariantEntry).id;
 }
 
 /**

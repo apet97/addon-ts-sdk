@@ -1,5 +1,6 @@
 import {
   defineInvariants,
+  type InvariantUser,
   type InvariantWorld,
 } from "@apet97/clockify-addon-sdk/testing";
 
@@ -7,23 +8,9 @@ const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
 const MEMBER = "0000000000000000000000b2";
 
-interface TwinEntry {
-  readonly id: string;
-  readonly userId: string;
-  readonly workspaceId: string;
-  readonly projectId?: string | null;
-  readonly type?: string | null;
-  readonly timeInterval: {
-    readonly start: string;
-    readonly end?: string | null;
-  };
-}
 interface Named {
   readonly id: string;
   readonly name: string;
-}
-interface Person extends Named {
-  readonly email: string;
 }
 interface Project extends Named {
   readonly public: boolean;
@@ -68,7 +55,7 @@ async function read(world: InvariantWorld, from: string, to: string) {
 }
 
 /** The label of a person. Two people with one name have their email address beside it. */
-function personName(users: readonly Person[], id: string) {
+function personName(users: readonly InvariantUser[], id: string) {
   const user = users.find((item) => item.id === id);
   if (!user) return id;
   const namesakes = users.filter(({ name }) => name === user.name);
@@ -77,11 +64,8 @@ function personName(users: readonly Person[], id: string) {
 
 /** What the page must show: the sums of the twin's own entries. Two people or projects with one name have a line each. */
 function expected(world: InvariantWorld, from: string, to: string) {
-  const { users, projects, entries } = world.clock.state as unknown as {
-    users: Person[];
-    projects: Named[];
-    entries: TwinEntry[];
-  };
+  const { users, entries } = world.clock.state;
+  const projects = world.clock.state.projects as Named[];
   const lines = new Map<string, { name: string; time: number }>();
   let total = 0;
   for (const { userId, projectId, type, timeInterval } of entries) {

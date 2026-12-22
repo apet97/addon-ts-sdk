@@ -5,6 +5,7 @@
  */
 import type { CompiledAddon } from "../define";
 import type { DefaultName, InvariantRandom, InvariantWorld } from "./invariants";
+import type { InvariantEntry } from "./records";
 import { isRefusal } from "./refusals";
 import type { VirtualTime } from "./virtual-time";
 
@@ -314,15 +315,6 @@ export function isPresent(user: Row): boolean {
   );
 }
 
-export interface TwinEntry {
-  readonly id: string;
-  readonly userId: string;
-  readonly description?: string | null;
-  readonly projectId?: string | null;
-  readonly tagIds?: readonly string[] | null;
-  readonly timeInterval: { readonly start: string; readonly end?: string | null };
-}
-
 /** The people of the default steps. They change only records that the harness made. */
 export class People {
   private readonly made = new Set<string>();
@@ -355,11 +347,11 @@ export class People {
 
   /** A default step begins. A delivery of a new entry comes before the answer that names the entry. */
   begin() {
-    this.earlier = new Set((this.world.clock.state.entries as TwinEntry[]).map(({ id }) => id));
+    this.earlier = new Set(this.world.clock.state.entries.map(({ id }) => id));
   }
 
-  entry(entryId: string): TwinEntry | undefined {
-    return (this.world.clock.state.entries as TwinEntry[]).find(({ id }) => id === entryId);
+  entry(entryId: string): InvariantEntry | undefined {
+    return this.world.clock.state.entries.find(({ id }) => id === entryId);
   }
 
   async send(userId: string, method: string, path: string, body?: unknown) {
@@ -401,7 +393,7 @@ export class People {
       act(change: string, input: object): Promise<{ record: unknown }>;
     };
     const { record } = await clock.act(change, input);
-    for (const row of [record].flat() as TwinEntry[]) this.made.add(row.id);
+    for (const row of [record].flat() as InvariantEntry[]) this.made.add(row.id);
   }
 
   /** Somebody accepts an invitation to the workspace. */
@@ -441,13 +433,13 @@ export class People {
     end: number | null,
     userId = this.someone(),
     more: Row = {},
-  ): Promise<TwinEntry> {
+  ): Promise<InvariantEntry> {
     const row = (await this.send(userId, "POST", "/time-entries", {
       start: iso(start),
       ...(end !== null && { end: iso(end) }),
       description: "Everyday work",
       ...more,
-    })) as unknown as TwinEntry;
+    })) as unknown as InvariantEntry;
     this.world.note(`${userId} saved ${row.id}`);
     return row;
   }
@@ -502,11 +494,11 @@ export class People {
   work(userId?: string, within = Infinity) {
     const free = this.world.people();
     const today = Math.floor(this.minute() / DAY);
-    const ago = ({ timeInterval: { end } }: TwinEntry) =>
+    const ago = ({ timeInterval: { end } }: InvariantEntry) =>
       Math.max(0, today - Math.floor(Date.parse(end!) / DAY));
     const like = this.random.chance(0.5)
       ? this.random.pick(
-          (this.world.clock.state.entries as TwinEntry[]).filter(
+          this.world.clock.state.entries.filter(
             (item) =>
               !this.owns(item.id) &&
               item.timeInterval.end &&
@@ -564,7 +556,7 @@ export class People {
    */
   async change(random: InvariantRandom, about: string): Promise<string | undefined> {
     const known = this.known();
-    const entries = (this.world.clock.state.entries as TwinEntry[]).filter(
+    const entries = this.world.clock.state.entries.filter(
       (item) => this.owns(item.id) && item.timeInterval.end && known.includes(item.userId),
     );
     const named = entries.filter((item) => about.includes(item.id));

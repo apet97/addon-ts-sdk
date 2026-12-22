@@ -239,6 +239,11 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   rule (`compared`). `--workflow propose` refuses a rule that never says it with
   `E_INVARIANTS_NOT_COMPARED`. It follows the names of a rule to their code in the file, so a helper can make the
   call. Migration: add the call to the check of each rule.
+- `checkInvariants` fails when the add-on refuses an event of Clockify each time it comes, with an answer of 4xx other
+  than 408, 425 and 429. The failure names the event, the reason and how often it came. Before, such a refusal stood
+  only in the trace of another failure, so the check passed although the add-on never learned of the change. An event
+  that a test makes with `world.clock.sendWebhook` does not count. Migration: repair the reader or the handler that
+  refuses the event, and answer 2xx to an event that needs no work.
 - `checkInvariants` counts how often Clockify took each write that a handler declares in `uses`
   (`InvariantReport.writes`). A write that no run made fails the check (`untried`), because no rule saw what it does.
   Migration: add the step or the record after which the add-on makes it. When no run can make it, give the reason:
@@ -299,6 +304,8 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   `npm run regenerate` in an existing project. `--workflow propose` refuses the same mistakes with `E_INVARIANTS_LINT`,
   so that a correction does not cost a second approval. It loads `eslint` and
   `typescript-eslint` for this, and uses the `eslint.config.mjs` of the project when there is one.
+- `checkInvariants` runs the scheduled jobs at the end of a run when the suite has no `settle` and a rule in `settled` does
+  not hold yet, and then checks again. Before, a rule that only a job keeps failed there, although the add-on was right.
 - `checkInvariants` names the place of an error that no rule reports: `setup`, `step`, `settle`, `upgrade` or
   `uninstall`. Before, an error in `settle` was reported as "failed in install". `InvariantPhase` has the new members
   `setup` and `settle`.
@@ -1371,6 +1378,8 @@ bench:agents:dry-run` validates every task and grades the reference solutions wi
 - `defaults` of `checkInvariants` gives a default step or fault a weight, or leaves it out with a reason. The
   report and `workflow/PROPOSAL.md` show the reason. A step in which the emulator refuses a request of the
   add-on is left out too, and the report names the operation.
+- `world.clock.state` has types for the lists that rules read most: `InvariantEntry`, `InvariantUser` and
+  `InvariantExpense`. A suite with its own types for them compiles as before.
 - The report of `checkInvariants` says how often each step ran (`steps`), how often a request or a delivery met
   each fault (`faults`) and what did not run (`leftOut`). The generated `tests/invariants.test.ts` prints it.
 - `checkInvariants` has four new built-in rules: every page answers, a record whose requests fail stops no

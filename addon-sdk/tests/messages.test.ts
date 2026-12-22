@@ -337,8 +337,9 @@ describe("the outside services of a run", { timeout: 120_000 }, () => {
       faultRate: 1,
     });
     expect(report.ok, formatInvariantReport(report)).toBe(true);
-    // One check for each of the three default steps, and one at the end.
-    expect(checks).toHaveLength(4);
+    // One check for each of the three default steps, and two at the end: the first one asks whether the job has to run.
+    expect(checks).toHaveLength(5);
+    expect(checks[4], "the rule holds, so the job does not run again").toBe(checks[3]);
     expect(runs.slice(checks[0], checks.at(-1))).toContain("refused");
   });
 

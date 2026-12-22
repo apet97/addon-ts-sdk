@@ -1,6 +1,6 @@
 # Write the invariants
 
-`workflow/invariants.ts` exports `invariants = defineInvariants({ invariants, steps, faults, settled, upgrade })` from `@apet97/clockify-addon-sdk/testing`. Write one invariant for each promise of the request. An invariant checks the twin records (`world.clock.state`, for example `entries` and `users`) and the tables of the add-on (`world.db`), and returns a message when the rule is broken. Do not read the code or the stored settings of the add-on to decide what is correct.
+`workflow/invariants.ts` exports `invariants = defineInvariants({ invariants, steps, faults, settled, upgrade })` from `@apet97/clockify-addon-sdk/testing`. Write one invariant for each promise of the request. An invariant checks the twin records (`world.clock.state`; its lists `entries`, `users` and `expenses` have the types `InvariantEntry`, `InvariantUser` and `InvariantExpense`) and the tables of the add-on (`world.db`), and returns a message when the rule is broken. Do not read the code or the stored settings of the add-on to decide what is correct.
 
 For a complete file, read `node_modules/create-clockify-addon/shapes/team-report/workflow/invariants.ts`. One rule and one step of the short-entries example of the SDK repository:
 

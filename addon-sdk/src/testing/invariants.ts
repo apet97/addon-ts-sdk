@@ -45,6 +45,7 @@ import {
 import { watchWrites } from "./writes";
 import { INVARIANT_PROJECTION, projectionDifference, reconcileProjections } from "./projections";
 import { openLink } from "./open-link";
+import type { InvariantRecords } from "./records";
 import { outsideReceiver, type OutsideReceiver } from "./outside";
 import { checkShowsIds, INVARIANT_NAMES, pageWithIds } from "./shown-ids";
 import {
@@ -54,6 +55,7 @@ import {
   type RefusalLog,
   type TwinRefusal,
 } from "./refusals";
+import { INVARIANT_EVENTS_TAKEN, refusedEvents } from "./refused-events";
 import { watchUpdates } from "./updates";
 import { databaseOn, followed, virtualTime } from "./virtual-time";
 import { watchTwin, watchUntried } from "./watcher";
@@ -143,7 +145,7 @@ export interface InvariantEmulator {
   readonly settings: unknown;
   readonly scope: unknown;
   /** The twin's authoritative records, such as `entries`, `projects` and `users`. */
-  readonly state: Readonly<Record<string, unknown>>;
+  readonly state: InvariantRecords;
   readonly fetch: typeof globalThis.fetch;
   /** What the twin holds now: the caller's role and zone, the plan and the currencies. */
   environment(): {
@@ -452,8 +454,9 @@ export interface CheckInvariantsOptions {
     world: InvariantWorld,
   ): Promise<Response>;
   /**
-   * Finish pending work, for example by running the scheduled jobs, before the settled rules. A projection needs none:
-   * its hourly job runs after this.
+   * Finish pending work before the settled rules, for example with several runs of the scheduled jobs. Without it, the
+   * scheduled jobs run once more when a settled rule does not hold yet. A projection needs none: its hourly job runs
+   * after this.
    */
   settle?(world: InvariantWorld): unknown;
   /**
@@ -609,6 +612,7 @@ export const INVARIANT_REFUSED_MESSAGE =
 export const INVARIANT_PAGES = "every page answers";
 export { INVARIANT_PERSON_EDIT, INVARIANT_REST } from "./everyday-faults";
 export { INVARIANT_NAMES } from "./shown-ids";
+export { INVARIANT_EVENTS_TAKEN } from "./refused-events";
 /** How often in a row an add-on can get the delivery of its own change and make the next change for it. */
 const CHANGES_IN_A_ROW = 20;
 /** A delivery to the add-on. The delivery of a change that the add-on made while it handled another one follows that one. */
@@ -1028,17 +1032,19 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
           endless ??= `The add-on got ${event} for ${payload.id}, which it had changed itself, and changed something for it again, ${CHANGES_IN_A_ROW} times in a row. Clockify also reports what the add-on changes. Read the record first, and write only when it is not yet as the add-on wants it.`;
           return new Response(null, { status: 200 });
         }
+        const take = (delivery: Request) => taken.watch(event, body, () => receive(delivery));
         return handled.run(row, async () => {
           if (inbound.repeat > 0) {
             inbound.repeat--;
             count(faultCounts, "webhook-repeat");
             trace.push(`repeated delivery of ${event}`);
-            await receive(cloneOf(request));
+            await take(cloneOf(request));
           }
-          return trouble?.deliver ? trouble.deliver(request, receive) : receive(request);
+          return trouble?.deliver ? trouble.deliver(request, take) : take(request);
         });
       },
     });
+    const taken = refusedEvents(clock);
     aimFaults(clock);
     // Before the lines that count a dropped fault: one that waits for the end of a rule is not dropped.
     const withoutFaults = holdFaults(clock);
@@ -1173,6 +1179,7 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
           observe?.(event);
         },
         onError: withOwnErrors((error, context) => {
+          taken.reported(error);
           errors.push(reasons.explain(`${context.source}: ${reportedText(error)}`));
         }),
       });
@@ -1213,7 +1220,7 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
       },
       people() {
         const timers = new Set(
-          (clock.state.entries as { userId: string; timeInterval: { end?: string | null } }[])
+          clock.state.entries
             .filter(({ timeInterval }) => !timeInterval.end)
             .map(({ userId }) => userId),
         );
@@ -1432,6 +1439,8 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
       await redeliver();
       if (updates.lost.length) fail(INVARIANT_KEPT_FIELDS, phase, updates.lost.join("\n"));
       if (endless) fail(INVARIANT_OWN_CHANGE, phase, endless);
+      const notTaken = taken.message();
+      if (notTaken) fail(INVARIANT_EVENTS_TAKEN, phase, notTaken);
       await verify(rules, phase);
     };
     const builtIn = async (
@@ -1460,16 +1469,19 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
       for (const projection of projections)
         await builtIn(INVARIANT_PROJECTION, phase, () => projectionDifference(world, projection));
     };
+    /** Run the scheduled jobs until each of them succeeds. */
+    const runJobs = async () => {
+      for (let run = 0; run < REPAIR_RUNS; run++) {
+        const outcomes = await world.runSchedules();
+        if (outcomes.every(({ status }) => status === "succeeded")) break;
+      }
+    };
     /** After a default step: the faults are over, and the add-on repairs what it can in its own ways. */
     const repair = async () => {
       services.recover();
       // The suite says how its work ends, for example with the scheduled jobs.
       if (options.settle) await options.settle(world);
-      else if (facts.scheduled)
-        for (let run = 0; run < REPAIR_RUNS; run++) {
-          const outcomes = await world.runSchedules();
-          if (outcomes.every(({ status }) => status === "succeeded")) break;
-        }
+      else if (facts.scheduled) await runJobs();
       await checkProjections("step");
     };
     /** One default step, every second time with a default fault. */
@@ -1696,6 +1708,14 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
           doing = { phase: "settle", what: "settle" };
           trace.push("settle");
           await options.settle(world);
+        } else if (
+          facts.scheduled &&
+          (await holds([...options.invariants, ...delivered])) &&
+          !(await holds(options.settled ?? []))
+        ) {
+          // Only a job can still do the work that a settled rule waits for. A suite whose rules hold counts no more runs.
+          trace.push("the scheduled jobs run before the settled rules");
+          await runJobs();
         }
         // The settled rules read a table that is right, or the failure names the table.
         await checkProjections("settled");

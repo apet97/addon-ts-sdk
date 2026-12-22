@@ -11,14 +11,6 @@ const DAY = 24 * HOUR;
 const PROJECTS = ["000000000000000000000a03", "000000000000000000000a01"];
 const SECRET = "a signing secret with 32 characters or more";
 
-interface TwinEntry {
-  readonly projectId?: string | null;
-  readonly type?: string | null;
-  readonly timeInterval: {
-    readonly start: string;
-    readonly end?: string | null;
-  };
-}
 /** What an admin saved, and when. */
 interface Save<T> {
   readonly at: number;
@@ -110,7 +102,7 @@ async function setLimit(world: InvariantWorld, project: string, hours: number) {
 /** The time of a project in a month, from Clockify's own entries, in milliseconds. */
 function timeIn(world: InvariantWorld, month: string, project: string) {
   let used = 0;
-  for (const entry of world.clock.state.entries as TwinEntry[]) {
+  for (const entry of world.clock.state.entries) {
     const { start, end } = entry.timeInterval;
     if (entry.projectId !== project || !end) continue;
     if ((entry.type ?? "REGULAR") !== "REGULAR") continue;
