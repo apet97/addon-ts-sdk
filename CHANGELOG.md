@@ -206,6 +206,20 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 
 ### Fixed
 
+- The examples `short-entries`, `long-entry-flag` and `time-ledger` read an entry again for every
+  webhook, a deletion included, and once more after each write. Before, a deletion that arrived
+  again after a restore, and an update that overlapped a deletion, left a wrong row. "Not found" for
+  a new entry is no longer taken for a deletion: the add-on asks again for 1.5 seconds.
+- `time-ledger` counts a stopped timer, a restored entry and the first part of a split entry at
+  once. Before, they waited for the hourly job. `short-entries` corrects a split entry.
+- `short-entries` shows the name of the person who logged an entry, not the user ID, and has a
+  README that names its limits.
+- The pages of `short-entries` and `long-entry-flag` list at most 1000 entries and say when there
+  are more. Before, the 1001st entry made the page answer 500.
+- An entry of exactly a fractional limit, such as 8.3 minutes or 8.7 hours, is on the right side of
+  it in the three examples.
+- The backfill of `time-ledger` stores which users it finished, so a stopped run skips nobody when
+  the members change.
 - `timeEntriesIn` with `userId` or `userIds` type-checks for a handler whose `uses` has another
   `users` operation and not `users.list`, such as `users.getCurrentUser`. Before, the call failed
   with TS2345, because the client type asked for `users.list` whenever `users` was there. The helper

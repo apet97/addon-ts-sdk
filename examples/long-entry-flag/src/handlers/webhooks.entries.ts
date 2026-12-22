@@ -1,7 +1,5 @@
-import {
-  clockifyErrorDetail,
-  isClockifyApiError,
-} from "@apet97/clockify115-sdk/errors";
+import { classifyClockifyError } from "@apet97/clockify115-sdk/errors";
+import { createClockifyLag } from "@apet97/clockify115-sdk/lag";
 import { policy } from "@apet97/clockify115-sdk/behavior";
 import { timeEntryUpdate } from "@apet97/clockify115-sdk/updates";
 import { resendRefusedWrite } from "@apet97/clockify115-sdk/write-outcome";
@@ -10,12 +8,32 @@ import { TAG, database, forget, isLong, remember } from "../lib/flags.js";
 
 type Context = Parameters<WebhookHandler<"webhooks.entries">>[0];
 
-/** Clockify answers 400 "doesn't belong to Workspace" for an entry ID it does not have, as for a deleted entry. */
-const missing = (error: unknown) =>
-  isClockifyApiError(error) &&
-  (error.statusCode === 404 ||
-    (error.statusCode === 400 &&
-      clockifyErrorDetail(error).includes("doesn't belong to Workspace")));
+/** How often a delivery looks at an entry that keeps changing before it fails, so that Clockify sends it again. */
+const MAX_READS = 5;
+
+/**
+ * Clockify can answer "not found" for an entry that was just created. So the first read of a delivery is made up to
+ * five times in 1.5 seconds, a tenth of the SDK's usual waits: Clockify waits about 8 seconds for the answer.
+ */
+const lag = createClockifyLag({ scale: 0.1 });
+
+/**
+ * The entry as Clockify has it now, or undefined when Clockify does not find it. After a deletion, or after a read
+ * that found the entry, any refusal means that it is gone. Another failure fails the delivery, and Clockify sends it
+ * again.
+ */
+async function current(ctx: Context, first: boolean) {
+  const read = () =>
+    ctx.clockify.timeEntries.get({ timeEntryId: ctx.payload.id });
+  try {
+    return await (first ? lag.readJustCreated(read) : read());
+  } catch (error) {
+    const failure = classifyClockifyError(error);
+    if (first ? failure?.code === "not_found" : failure?.retryable === false)
+      return;
+    throw error;
+  }
+}
 
 /** The ID of the workspace's long-entry tag, created when it does not exist yet. */
 async function tagId(ctx: Context, deadline: number): Promise<string> {
@@ -45,45 +63,72 @@ async function tagId(ctx: Context, deadline: number): Promise<string> {
   return again;
 }
 
+type Entry = NonNullable<Awaited<ReturnType<typeof current>>>;
+
+/** Give a finished entry longer than the threshold the tag, and take it off any other entry. Returns the entry as saved. */
+async function tag(
+  ctx: Context,
+  entry: Entry,
+  long: boolean,
+  deadline: number,
+): Promise<Entry> {
+  const tags = entry.tagIds ?? [];
+  const known = long || tags.length ? await tagId(ctx, deadline) : undefined;
+  const tagged = known !== undefined && tags.includes(known);
+  if (long === tagged) return entry;
+  const tagIds = long ? [...tags, known!] : tags.filter((id) => id !== known);
+  const update = {
+    timeEntryId: entry.id!,
+    body: timeEntryUpdate.body(entry, { tagIds }),
+  };
+  return resendRefusedWrite(() => ctx.clockify.timeEntries.update(update), {
+    deadline,
+  });
+}
+
+/** What the add-on decides by and keeps, to see whether the entry changed. */
+const stateOf = ({ userId, timeInterval, tagIds }: Entry) =>
+  JSON.stringify([
+    userId,
+    timeInterval.start,
+    timeInterval.end,
+    [...(tagIds ?? [])].sort(),
+  ]);
+
 /**
  * Read the entry as it is now. A finished entry longer than the threshold carries the long-entry tag and is listed;
- * any other entry does not carry it and is not listed. A repeated or late delivery finds nothing to change.
+ * any other entry does not carry it and is not listed. So a repeated or late delivery, a deletion too, finds nothing
+ * to change. Two deliveries of one entry can overlap, so the handler reads again after each decision and is done when
+ * the entry did not change.
  */
 const handler: WebhookHandler<"webhooks.entries"> = async (ctx) => {
   // The add-on's attempt limit (addon.deadline) bounds every resend after Clockify's own 429.
   // raw-clock: the Clockify SDK compares this deadline with the real clock
   const deadline = Date.now() + policy.addon.deadline;
   const db = database(ctx.db);
-  if (ctx.event === "TIME_ENTRY_DELETED")
-    return forget(db, ctx.workspaceId, ctx.payload.id);
-  let entry;
-  try {
-    entry = await ctx.clockify.timeEntries.get({ timeEntryId: ctx.payload.id });
-  } catch (error) {
-    if (missing(error)) return forget(db, ctx.workspaceId, ctx.payload.id);
-    throw error;
+  const fresh = ctx.event !== "TIME_ENTRY_DELETED";
+  let kept: string | undefined;
+  for (let reads = 0; reads < MAX_READS; reads++) {
+    const read = await current(ctx, fresh && kept === undefined);
+    // No proof of a deletion: the entry waits for its next event.
+    if (!read && fresh && kept === undefined) return;
+    if (kept === (read ? stateOf(read) : "gone")) return;
+    if (!read) {
+      await forget(db, ctx.workspaceId, ctx.payload.id);
+      kept = "gone";
+      continue;
+    }
+    const long = isLong(read, ctx.settings.thresholdHours);
+    const entry = await tag(ctx, read, long, deadline);
+    if (long)
+      await remember(db, ctx.workspaceId, {
+        ...entry,
+        id: entry.id!,
+        userId: entry.userId!,
+      });
+    else await forget(db, ctx.workspaceId, ctx.payload.id);
+    kept = stateOf(entry);
   }
-  const long = isLong(entry, ctx.settings.thresholdHours);
-  const tags = entry.tagIds ?? [];
-  const known = long || tags.length ? await tagId(ctx, deadline) : undefined;
-  const tagged = known !== undefined && tags.includes(known);
-  if (long !== tagged) {
-    const tagIds = long ? [...tags, known!] : tags.filter((id) => id !== known);
-    const update = {
-      timeEntryId: entry.id!,
-      body: timeEntryUpdate.body(entry, { tagIds }),
-    };
-    entry = await resendRefusedWrite(
-      () => ctx.clockify.timeEntries.update(update),
-      { deadline },
-    );
-  }
-  if (long)
-    await remember(db, ctx.workspaceId, {
-      ...entry,
-      id: entry.id!,
-      userId: entry.userId!,
-    });
-  else await forget(db, ctx.workspaceId, ctx.payload.id);
+  throw new Error("The entry changed after every read.");
 };
 export default handler;

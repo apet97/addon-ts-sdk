@@ -56,7 +56,10 @@ test("the tag create and the entry update Clockify refused for its own rate limi
     },
     timeEntries: {
       get: async () => entry,
-      update: once("timeEntries.update", () => ({ ...entry, tagIds: ["t1"] })),
+      update: once("timeEntries.update", () => {
+        entry.tagIds = ["t1"];
+        return { ...entry };
+      }),
     },
   };
   await handler({

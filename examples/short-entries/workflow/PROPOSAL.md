@@ -14,7 +14,7 @@ Admins want to see time entries that are too short to be real work. When a team 
 - Description: Lists finished time entries shorter than an admin-set minimum on an admin sidebar page. It keeps the length of each finished entry, so a changed minimum applies at once.
 - Manifest scopes: `TIME_ENTRY_READ`, `WORKSPACE_READ`.
 - Page `components.review`: sidebar "Short entries", ADMINS, calls `workspaces.get`.
-- Webhook `webhooks.entries` on NEW_TIME_ENTRY, TIMER_STOPPED, TIME_ENTRY_UPDATED, TIME_ENTRY_DELETED, TIME_ENTRY_RESTORED, mode reconcile, calls `timeEntries.get`.
+- Webhook `webhooks.entries` on NEW_TIME_ENTRY, TIMER_STOPPED, TIME_ENTRY_UPDATED, TIME_ENTRY_SPLIT, TIME_ENTRY_DELETED, TIME_ENTRY_RESTORED, mode reconcile, calls `timeEntries.get`.
 - Stored tables: `entry_lengths`. Uninstall deletes the workspace's rows from each.
 
 ## Settings
@@ -30,7 +30,7 @@ Clockify operations the add-on calls: 2 (2 read, 0 write). Effects and retry saf
 | `timeEntries.get` | `GET /workspaces/{workspaceId}/time-entries/{timeEntryId}` | read (documented) | TIME_ENTRY_READ (recorded) | safe (inferred) | `webhooks.entries`  |
 | `workspaces.get`  | `GET /workspaces/{workspaceId}`                            | read (documented) | WORKSPACE_READ (recorded)  | safe (inferred) | `components.review` |
 
-Clockify sends: NEW_TIME_ENTRY, TIMER_STOPPED, TIME_ENTRY_UPDATED, TIME_ENTRY_DELETED, TIME_ENTRY_RESTORED.
+Clockify sends: NEW_TIME_ENTRY, TIMER_STOPPED, TIME_ENTRY_UPDATED, TIME_ENTRY_SPLIT, TIME_ENTRY_DELETED, TIME_ENTRY_RESTORED.
 
 ## Invariants
 
@@ -41,7 +41,7 @@ After every step:
 - only entries shorter than the minimum are listed: Every listed entry still exists in Clockify, is finished, has the listed duration and is shorter than the current minimum.
 - every short entry a user saved is listed: A finished entry saved during the run and shorter than the minimum appears on the page, once.
 
-Steps: a user saves a finished entry; a user changes the length of an entry; a user deletes an entry; a delivery arrives twice; an admin changes the minimum.
+Steps: a user saves a finished entry; a user changes the length of an entry; a user deletes an entry; a user starts a timer and stops it; a user deletes an entry and restores it; a user splits an entry in half; a delivery arrives twice; an admin changes the minimum.
 Faults: webhook-repeat.
 Built in: uninstall removes the installation and every row of the add-on's tables.
 

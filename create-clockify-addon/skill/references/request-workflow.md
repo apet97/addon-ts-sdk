@@ -135,6 +135,18 @@ async function send(
   return response;
 }
 
+/** A change that people make in Clockify's own pages, where the public API has no request for it. */
+async function act(
+  world: InvariantWorld,
+  change: "timeEntries.restore" | "timeEntries.split",
+  timeEntryId: string,
+) {
+  const clock = world.clock as unknown as {
+    act(change: string, input: { timeEntryId: string }): Promise<unknown>;
+  };
+  await clock.act(change, { timeEntryId });
+}
+
 /** Durations around the minimum, so both sides of the boundary come up often. */
 function minutes(world: InvariantWorld) {
   return world.random.pick([1, 2, 4, 5, 6, 10, 30, 90])!;
@@ -233,6 +245,46 @@ export const invariants = defineInvariants({
         await send(world, entry.userId, "DELETE", `/time-entries/${entry.id}`);
         run(world).touched.delete(entry.id);
         world.note(`deleted ${entry.id}`);
+      },
+    },
+    {
+      name: "a user starts a timer and stops it",
+      async run(world) {
+        const userId = world.random.pick(
+          (world.clock.state.users as { id: string }[]).map(({ id }) => id),
+        )!;
+        const length = minutes(world);
+        const end = Math.floor(world.now() / MINUTE) * MINUTE;
+        const response = await send(world, userId, "POST", "/time-entries", {
+          start: new Date(end - length * MINUTE).toISOString(),
+          description: "Invariant step",
+        });
+        const started = (await response.json()) as TwinEntry;
+        await send(world, userId, "PATCH", `/user/${userId}/time-entries`, {
+          end: new Date(end).toISOString(),
+        });
+        run(world).touched.add(started.id);
+        world.note(`${userId} stopped ${started.id} after ${length} min`);
+      },
+    },
+    {
+      name: "a user deletes an entry and restores it",
+      async run(world) {
+        const entry = world.random.pick(finishedTouched(world));
+        if (!entry) return;
+        await send(world, entry.userId, "DELETE", `/time-entries/${entry.id}`);
+        await act(world, "timeEntries.restore", entry.id);
+        world.note(`deleted and restored ${entry.id}`);
+      },
+    },
+    {
+      name: "a user splits an entry in half",
+      async run(world) {
+        const entry = world.random.pick(finishedTouched(world));
+        // The page counts whole seconds, so each half gets whole seconds.
+        if (!entry || !secondsOf(entry) || secondsOf(entry) % 2) return;
+        await act(world, "timeEntries.split", entry.id);
+        world.note(`split ${entry.id}`);
       },
     },
     {

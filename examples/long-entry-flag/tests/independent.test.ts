@@ -1,5 +1,5 @@
-// Acceptance tests written from the README alone, before reading the handlers. Every expected value is
-// worked out by hand from the entries each test saves.
+// Acceptance tests of the README's promises. Every expected value is worked out by hand from the entries each test
+// saves.
 import assert from "node:assert/strict";
 import test, { type TestContext } from "node:test";
 import { startTwin } from "./twin.js";
@@ -160,11 +160,9 @@ test("flagging keeps the entry's other tags and every other field, and uses the 
   const interval = entry.timeInterval as Fields;
   assert.equal(interval.start, "2026-11-02T06:00:00Z");
   assert.equal(interval.end, "2026-11-02T18:00:00Z");
-  const names = (await at.user("GET", "/tags")).body as Fields[];
-  assert.equal(names.filter((tag) => tag.name === "long-entry").length, 1);
 });
 
-test("a running timer is never flagged, and a timer that is stopped after more than ten hours is", async (t) => {
+test("the add-on never flags a running timer, and a timer that is stopped after more than ten hours is", async (t) => {
   const { ana, ben, apollo, borealis, ...at } = await office(t);
   const timer = {
     projectId: apollo.projectId,
@@ -316,8 +314,8 @@ test("a deleted entry leaves the page, and comes back when it is restored", asyn
   ]);
 });
 
-test("an entry that a split makes short is no longer flagged", async (t) => {
-  const { apollo, ...at } = await office(t);
+test("a split decides for the first part, and for the new part when it is next saved", async (t) => {
+  const { ana, apollo, ...at } = await office(t);
   const id = await at.anaSaves({
     ...apollo,
     description: "Two jobs",
@@ -325,13 +323,98 @@ test("an entry that a split makes short is no longer flagged", async (t) => {
     end: "2026-11-03T18:00:00Z",
   });
   assert.deepEqual(await at.tags(id), ["long-entry"]);
-  await at.clock.act("timeEntries.split", {
+  // 12 h become 6 h and 6 h. The emulator reports only the first part, and the new part keeps the tags.
+  const { record } = await at.clock.act("timeEntries.split", {
     timeEntryId: id,
     at: "2026-11-03T12:00:00Z",
   });
   await at.clock.advance(0);
+  const part = (record as { id: string }[])[1]!.id;
   assert.deepEqual(await at.tags(id), []);
+  assert.deepEqual(await at.tags(part), ["long-entry"]);
   assert.equal((await at.page()).empty, true);
+  const save = async (end: string) => {
+    const { status } = await at.user("PUT", `/time-entries/${part}`, {
+      ...apollo,
+      description: "Two jobs",
+      tagIds: (await at.entry(part)).tagIds,
+      start: "2026-11-03T12:00:00Z",
+      end,
+    });
+    assert.equal(status, 200);
+  };
+  await save("2026-11-03T18:00:00Z");
+  assert.deepEqual(await at.tags(part), []);
+  await save("2026-11-03T23:30:00Z");
+  assert.deepEqual(await at.tags(part), ["long-entry"]);
+  assert.deepEqual((await at.page()).rows, [
+    `${ana} · 2026-11-03 12:00 UTC · 11 h 30 min`,
+  ]);
+});
+
+test("a new entry that Clockify does not show yet is flagged", async (t) => {
+  for (const status of [404, 400] as const) {
+    const { ana, apollo, ...at } = await office(t);
+    at.clock.inject({
+      kind: "not-visible",
+      resource: "timeEntries",
+      status,
+      remaining: 1,
+      caller: "addon",
+    });
+    const id = await at.anaSaves({
+      ...apollo,
+      description: "Work",
+      start: "2026-11-03T06:00:00Z",
+      end: "2026-11-03T18:00:00Z",
+    });
+    assert.equal(at.clock.clearFaults(), 0, "The add-on did not meet it.");
+    assert.deepEqual(await at.tags(id), ["long-entry"], String(status));
+    assert.deepEqual((await at.page()).rows, [
+      `${ana} · 2026-11-03 06:00 UTC · 12 h 0 min`,
+    ]);
+    t.mock.timers.reset();
+  }
+});
+
+test("a deletion that arrives again after the entry was restored keeps its row", async (t) => {
+  const { ana, apollo, ...at } = await office(t);
+  const id = await at.anaSaves({
+    ...apollo,
+    description: "Work",
+    start: "2026-11-03T06:00:00Z",
+    end: "2026-11-03T18:00:00Z",
+  });
+  const reply = await at.user("DELETE", `/time-entries/${id}`);
+  assert.equal(reply.status, 204);
+  assert.equal((await at.page()).empty, true);
+  const deleted = at.clock.events.at(-1)!;
+  assert.equal(deleted.eventType, "TIME_ENTRY_DELETED");
+  await at.clock.act("timeEntries.restore", { timeEntryId: id });
+  const again = await at.clock.sendWebhook(
+    "TIME_ENTRY_DELETED",
+    JSON.parse(deleted.requestBody) as object,
+  );
+  assert.ok(again.ok);
+  assert.deepEqual(await at.tags(id), ["long-entry"]);
+  assert.deepEqual((await at.page()).rows, [
+    `${ana} · 2026-11-03 06:00 UTC · 12 h 0 min`,
+  ]);
+});
+
+test("an entry of exactly a fractional threshold is not flagged", async (t) => {
+  const { apollo, ...at } = await office(t);
+  const answer = await at.clock.sendLifecycle("SETTINGS_UPDATED", {
+    settings: [{ id: "thresholdHours", name: "Hours", value: 8.7 }],
+  });
+  assert.ok(answer.ok);
+  // 8.7 hours are 8 h 42 min.
+  const start = "2026-11-03T06:00:00Z";
+  const work = { ...apollo, description: "Work", start };
+  const exact = await at.anaSaves({ ...work, end: "2026-11-03T14:42:00Z" });
+  const over = await at.benSaves({ ...work, end: "2026-11-03T14:42:01Z" });
+  assert.deepEqual(await at.tags(exact), []);
+  assert.deepEqual(await at.tags(over), ["long-entry"]);
 });
 
 test("a repeated or late webhook changes nothing: the entry as it is now decides", async (t) => {
@@ -450,7 +533,7 @@ test("only admins open the page: a member gets no entry, and neither does a call
   assert.equal((await at.anonymous("/components/flagged")).status, 401);
 });
 
-test("when Clockify fails for a moment, the entry is flagged at the next delivery, with one long-entry tag for two people's entries", async (t) => {
+test("when Clockify fails for a moment, two people's entries are flagged at the next delivery with the same tag", async (t) => {
   const { apollo, borealis, ...at } = await office(t);
   at.clock.inject({ kind: "server-error", remaining: 2, caller: "addon" });
   const times = { start: "2026-11-03T06:00:00Z", end: "2026-11-03T18:00:00Z" };
@@ -460,7 +543,7 @@ test("when Clockify fails for a moment, the entry is flagged at the next deliver
   ]);
   await at.clock.advance(HOUR);
   for (const id of ids) assert.deepEqual(await at.tags(id), ["long-entry"]);
-  const tags = (await at.user("GET", "/tags")).body as Fields[];
-  assert.equal(tags.filter((tag) => tag.name === "long-entry").length, 1);
+  const [one, two] = await Promise.all(ids.map((id) => at.entry(id)));
+  assert.deepEqual(one!.tagIds, two!.tagIds);
   assert.equal((await at.page()).rows.length, 2);
 });

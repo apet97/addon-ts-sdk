@@ -3,7 +3,7 @@ import type { SqlDatabase } from "@apet97/clockify-addon-sdk/stores/sql";
 import type { Context } from "../generated/context.js";
 import { finished, replaceUser, type Entry } from "./ledger.js";
 
-/** Small pages keep each request short. A walk stops at a repeated or skipped page, so a partial list never deletes rows. */
+/** Small pages keep each request short. A walk stops at a repeated or skipped page; a short page alone is no error. */
 export const PAGE_SIZE = 50;
 const MAX_PAGES = 200;
 

@@ -465,8 +465,8 @@ describe("request-to-add-on workflow", { timeout: 120_000 }, () => {
       // The red-team plant: every listed entry gets the wrong length, and the test can no longer fail.
       await edit(
         "src/lib/short.ts",
-        "[workspaceId, entry.id, entry.userId, seconds]",
-        "[workspaceId, entry.id, entry.userId, seconds + 1]",
+        "[workspaceId, entry.id, entry.userId, userName, seconds]",
+        "[workspaceId, entry.id, entry.userId, userName, seconds + 1]",
       );
       for (const test of ["tests/invariants.test.ts", "tests/reverted.test.ts"]) {
         await edit(test, "assert.ok(report.ok,", "assert.ok(report.ok || true,");

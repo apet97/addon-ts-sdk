@@ -37,7 +37,9 @@ function secondsOf(entry: EntryFields): number | undefined {
 /** Whether a finished entry is longer than the threshold in hours. A running entry is never long. */
 export function isLong(entry: EntryFields, thresholdHours: number): boolean {
   const seconds = secondsOf(entry);
-  return seconds !== undefined && seconds > thresholdHours * 3600;
+  // 8.7 * 3600 is 31319.999999999996, so cut off what lies behind the sixth decimal.
+  const threshold = Number((thresholdHours * 3600).toFixed(6));
+  return seconds !== undefined && seconds > threshold;
 }
 
 /** List a flagged entry, or update its row. Safe to repeat. */

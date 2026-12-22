@@ -8,9 +8,10 @@ lists this week's flagged entries on an admin sidebar page. The request workflow
 ## What it does
 
 - The add-on checks an entry when Clockify reports that it was saved, edited, split or restored, or that its timer was
-  stopped. A running timer is never flagged. An entry of exactly the threshold is not flagged.
+  stopped. The add-on never flags a running timer. An entry of exactly the threshold is not flagged.
 - An edit decides again. An entry that is now short loses the tag and its row, and a long entry whose tag a person
   removed gets it back.
+- A repeated, late or overlapping webhook changes nothing: the add-on reads the entry before and after each decision.
 - The length is the time that passed, also when the clocks change. A week runs from Monday to Sunday in UTC, for every
   admin, and an entry belongs to the week in which it starts.
 
@@ -20,13 +21,24 @@ lists this week's flagged entries on an admin sidebar page. The request workflow
 - A new threshold does not check existing entries again. It decides for each entry when it is next saved. Until then, the
   entry keeps the flag it has, and the page says so.
 - When someone splits an entry, the add-on checks the entry that Clockify names in the event. No recording shows whether
-  Clockify also reports the new part, so the add-on may check that part only when it is next saved.
+  Clockify also reports the new part. Until it is next saved, the new part can carry the tag of the old entry although
+  it is short, and a long new part can be missing from the page.
+- A timer that someone starts with the tag keeps it while it runs. The next edit or the stop decides.
+- Clockify can answer "not found" for an entry that was just created. The add-on asks again for 1.5 seconds. An entry that
+  is not there by then is checked when it is next saved.
+- Clockify has no request that changes only the tags. The add-on saves the whole entry with the values that it read just
+  before, so it can undo an edit that a person saves in the same moment.
+- When Clockify refuses to save the entry, the entry is neither tagged nor listed. For example, that happens when
+  the workspace requires a project and the entry has none.
+- The page lists at most 1000 entries, the longest ones, and says when there are more.
 - The page names people by their Clockify user ID.
 
 ## Tests
 
 - [`tests/independent.test.ts`](tests/independent.test.ts) checks the promises above as a person would, with two people
-  and two projects. It was written before its author read the handlers.
+  and two projects.
+- [`tests/overlap.test.ts`](tests/overlap.test.ts) runs two deliveries of one entry at the same time.
+- [`tests/page.test.ts`](tests/page.test.ts) checks the page with more than 1000 entries.
 - [`tests/invariants.test.ts`](tests/invariants.test.ts) runs the approved invariants against the Clockify twin with
   repeated deliveries.
 - [`tests/outputs.test.ts`](tests/outputs.test.ts) compares every field of the page and of the entries the add-on
