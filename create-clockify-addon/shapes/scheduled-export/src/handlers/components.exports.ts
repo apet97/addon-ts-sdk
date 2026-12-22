@@ -1,4 +1,4 @@
-import { viewerCalendar } from "@apet97/clockify-addon-sdk/define";
+import { userNames, viewerCalendar } from "@apet97/clockify-addon-sdk/define";
 import { form, table } from "@apet97/clockify-addon-sdk/ui/blocks";
 import { defineComponent } from "@apet97/clockify-addon-sdk/ui/component";
 import type { ComponentHandler } from "../generated/handlers.js";
@@ -8,6 +8,7 @@ import { definitionFields, feedFields } from "../lib/forms.js";
 
 const handler: ComponentHandler<"components.exports"> = async (ctx) => {
   const { timeZone } = await viewerCalendar(ctx.clockify, ctx.claims);
+  const names = await userNames(ctx.clockify);
   return defineComponent({
     ...page("components.exports"),
     body: [
@@ -22,7 +23,11 @@ const handler: ComponentHandler<"components.exports"> = async (ctx) => {
           { label: "Name", value: (feed) => feed.name, rowHeader: true },
           { label: "Days", value: (feed) => feed.days },
           { label: "Time zone", value: (feed) => feed.timeZone },
-          { label: "Made by", value: (feed) => feed.owner },
+          {
+            label: "Made by",
+            value: ({ owner }) =>
+              names.get(owner) ?? "Someone who left the workspace",
+          },
         ],
       }),
       form({

@@ -21,7 +21,13 @@ Five kinds of add-ons have a working start. `create-clockify-addon <directory> -
 | `import`           | A person uploads a file once, checks the rows and starts the import.      | Not for a source that Clockify must follow, such as a calendar (recipe `import-in-step.md`).                 |
 | `scheduled-export` | Another tool, such as Excel or payroll, fetches the data again and again. | Not when the add-on must push a file to another system (SFTP, a bucket, a mail). Start that without a shape. |
 
-The spec holds each question that a request must answer with `"by": "open"`, its options and what the code does now. Ask the requester. Change the code where the answer differs, then set `by` to `answered`. The approval is refused while a question is open.
+The spec holds each question that a request must answer, with `"by": "open"`, its options and what the code does now. `npm run verify` only counts them. `npm run ready`, `npm run deploy` and the approval refuse until each one has an answer. Answer them before you call the work done:
+
+1. When the request gives the answer, set `by` to `answered` and write the words of the request as the `reason`.
+2. When it does not, you may decide `period.runningTimers`, `period.entryTypes`, `period.rounding` and `records.deletedEntries` yourself: take the usual value, set `by` to `defaulted` and write a `reason`.
+3. Ask the person who made the request every other question, in one message. The answers decide whose time counts, who sees it and what is sent, and only that person knows them. When they tell you to choose, or nobody can answer, record your choice as `defaulted` with a `reason`. Never record a guess as `answered`.
+
+Where an answer is not what the code does now, change the code and `workflow/invariants.ts` too. `npm run ready` lists the open questions, each with its field and values.
 
 ## Workflow
 
@@ -63,3 +69,4 @@ Every command and refusal code is in `node_modules/create-clockify-addon/README.
 - Only a live developer workspace shows the installation from the public manifest URL, the pages in the real Clockify frame, real webhook deliveries and retries, and the Developer Portal fields.
 - A handler gets only the operations in its `uses` list. An operation without evidence of add-on token access needs `acceptUnverifiedOperations`.
 - `lifecycle.deleted` runs after the SDK removes the installation, so it cannot call Clockify.
+- Clockify refuses the new installation token until the add-on has answered the installation, so `lifecycle.installed` cannot call Clockify. Set up the workspace in a job and start it with `"installed": { "start": "<job>" }` (`background-job.md`).

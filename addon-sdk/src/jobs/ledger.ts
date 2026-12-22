@@ -195,6 +195,21 @@ export function rowProcessor<T extends JobStateTableSpec>(
     return rowFrom(saved);
   }
 
+  /**
+   * Take the claim of a send back: the job's fence stopped the request before it left. That is a fact and not a new
+   * decision, so it needs no lease. The row stays as it is when another worker took it over meanwhile.
+   */
+  async function unclaimSend(row: JobRow) {
+    await db.run(
+      sql(
+        `UPDATE clockify_job_rows SET attempt = 'unsent', send_by = NULL, updated_at = ?
+         WHERE subject_id = ? AND generation = ? AND row_key = ? AND owner = ? AND marker = ?
+           AND status = 'pending' AND attempt = 'sent'`,
+        [now(), id, subject.generation, row.rowKey, owner, row.marker],
+      ),
+    );
+  }
+
   async function check<V>(
     action: () => ReturnType<NonNullable<ProcessRow<V>["readBack"]>>,
     extractId: ProcessRow<V>["extractId"],
@@ -202,7 +217,10 @@ export function rowProcessor<T extends JobStateTableSpec>(
   ): Promise<RowResult> {
     if (fenced) await fence();
     try {
-      return rowResult(await action(), extractId);
+      const answer = await action();
+      const stopped = answer.status === "refused" && jobFenceErrorOf(answer.error);
+      if (stopped) throw stopped;
+      return rowResult(answer, extractId);
     } catch (error) {
       const fenced = jobFenceErrorOf(error);
       if (fenced) throw fenced;
@@ -224,17 +242,22 @@ export function rowProcessor<T extends JobStateTableSpec>(
       const claimed = await claimSend(row);
       row = claimed.row;
       const left = claimed.sendBy - now();
-      const outcome: RowResult =
-        left > 0
-          ? await check(
-              () =>
-                input.send(row.marker, {
-                  signal: AbortSignal.timeout(Math.min(Math.ceil(left), MAX_TIMER_MS)),
-                }),
-              input.extractId,
-              false,
-            )
-          : { status: "possibly-committed", reason: "lease-ended" };
+      let outcome: RowResult = { status: "possibly-committed", reason: "lease-ended" };
+      if (left > 0)
+        try {
+          outcome = await check(
+            () =>
+              input.send(row.marker, {
+                signal: AbortSignal.timeout(Math.min(Math.ceil(left), MAX_TIMER_MS)),
+              }),
+            input.extractId,
+            false,
+          );
+        } catch (error) {
+          // Without an answer of the database the row stays sent, and a later run looks for it in Clockify.
+          if (jobFenceErrorOf(error)?.notSent) await unclaimSend(row).catch(() => undefined);
+          throw error;
+        }
       row = await update(row, outcome);
     }
     const { readBack } = input;

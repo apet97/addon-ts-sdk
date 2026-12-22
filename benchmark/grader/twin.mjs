@@ -4,7 +4,7 @@
 // add-on's source.
 import { spawn } from "node:child_process";
 import { generateKeyPairSync } from "node:crypto";
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { appendFileSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -36,6 +36,20 @@ function freePort() {
 
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
 
+/** The runner names this file to keep what the add-on prints, as it comes, also when the grader is killed. */
+const serverLog = process.env.BENCH_SERVER_LOG;
+/** Characters. An add-on that prints without end must not fill the disk. */
+const SERVER_LOG_LIMIT = 5_000_000;
+let logged = 0;
+function keepOutput(text) {
+  if (!serverLog || logged > SERVER_LOG_LIMIT) return;
+  logged += text.length;
+  appendFileSync(
+    serverLog,
+    logged > SERVER_LOG_LIMIT ? "\n--- The rest is left out. ---\n" : text,
+  );
+}
+
 function startProcess(dir, env, log) {
   const command = process.env.BENCH_START_COMMAND ?? "npm start --silent";
   const child = spawn(command, {
@@ -53,8 +67,12 @@ function startProcess(dir, env, log) {
       ...env,
     },
   });
-  child.stdout.on("data", (chunk) => log.push(String(chunk)));
-  child.stderr.on("data", (chunk) => log.push(String(chunk)));
+  keepOutput("--- npm start ---\n");
+  for (const stream of [child.stdout, child.stderr])
+    stream.on("data", (chunk) => {
+      log.push(String(chunk));
+      keepOutput(String(chunk));
+    });
   return child;
 }
 
@@ -121,8 +139,24 @@ function environment({ port, origin, publicKey, dataDir }) {
 }
 
 /**
+ * Give every entry what Clockify returns with it: the time zone of its person, and both rates, which are 0 when none is
+ * set. The twin's own entries have no rates, and a report with amounts over their day then answers 501.
+ */
+function completeEntries({ entries, users }, currency = "USD") {
+  for (const row of entries) {
+    row.hourlyRate ??= { amount: 0, currency };
+    row.costRate ??= { amount: 0, currency };
+    const person = users.find(({ id }) => id === row.userId);
+    row.timeInterval.timeZone ??= person.settings.timeZone;
+  }
+}
+
+/**
  * Open a twin for the add-on in BENCH_ADDON_DIR. Options pass to the testkit emulator:
  * role, plan, currency, timeZone, seed, scenarios, faults, webhookRetryMs.
+ *
+ * No recorded token of Clockify names a time zone, so no token here does. `timeZone` is the one in the owner's Clockify
+ * profile; everybody else has UTC there.
  *
  * `clock: "real"` (the default) moves the twin's clock with real time, as Clockify's does, so its
  * per-second rate limit refills and an add-on that waits and retries after a 429 recovers.
@@ -190,6 +224,25 @@ export async function openTwin(options = {}) {
   } catch (error) {
     throw defect("manifest", "The twin refused the manifest: " + error.message);
   }
+  completeEntries(emulator.state, options.currency);
+  // Clockify refuses the installation token until the add-on has answered INSTALLED. The emulator accepts it at once.
+  // Delete this block when the emulator refuses it too.
+  const { sendLifecycle } = emulator;
+  emulator.sendLifecycle = async (type, ...rest) => {
+    if (type === "INSTALLED")
+      emulator.inject({
+        kind: "expired-token",
+        caller: "addon",
+        remaining: 10_000,
+      });
+    try {
+      return await sendLifecycle(type, ...rest);
+    } finally {
+      if (type === "INSTALLED")
+        emulator.clearFaults(({ kind }) => kind === "expired-token");
+    }
+  };
+
   await emulator.listen(emulatorPort);
   const clock = realTimeClock(emulator, options.clock ?? "real");
   child = startProcess(
@@ -222,7 +275,7 @@ export async function openTwin(options = {}) {
     workspaceId: emulator.workspaceId,
     userId: emulator.userId,
     log,
-    /** The workspace as the owner sees it, through the twin's REST API. */
+    /** The workspace as the owner sees it, through the twin's REST API. A refusal of the twin is a defect of the benchmark. */
     async user(method, path, payload) {
       const response = await emulator.fetch(
         api + path.replace("{ws}", workspace),
@@ -232,7 +285,10 @@ export async function openTwin(options = {}) {
           ...(payload !== undefined && { body: JSON.stringify(payload) }),
         },
       );
-      return { status: response.status, body: await body(response) };
+      const answer = { status: response.status, body: await body(response) };
+      if (answer.body?.code === "emulator_unknown")
+        throw defect("harness", `${method} ${path}: ${answer.body.message}`);
+      return answer;
     },
     async install() {
       return lifecycleStatus(
@@ -259,20 +315,18 @@ export async function openTwin(options = {}) {
       );
     },
     /** Open the add-on's component as Clockify frames it. */
-    async page(path, opts) {
-      const response = await emulator.sendComponent(path, opts);
+    async page(path, { role: viewerRole } = {}) {
+      const response = await emulator.sendComponent(path, {
+        ...(viewerRole && { role: viewerRole }),
+      });
       return { status: response.status, html: await response.text() };
     },
     /** Call a view (GET) or action (POST) as the component's own script does. */
-    async call(
-      path,
-      { method = "GET", body: payload, role: viewerRole, timezone } = {},
-    ) {
+    async call(path, { method = "GET", body: payload, role: viewerRole } = {}) {
       const response = await emulator.sendFromComponent(path, {
         method,
         ...(method === "POST" && { body: payload ?? {} }),
         ...(viewerRole && { role: viewerRole }),
-        ...(timezone && { timezone }),
       });
       return {
         status: response.status,

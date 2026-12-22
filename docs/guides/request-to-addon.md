@@ -56,8 +56,9 @@ recorded answer.
 
 Each answer goes into `decisions` in `addon.spec.json`, with `by: "answered"` when the requester gave
 it. An answer that the author chose has `by: "defaulted"` and a `reason`, and the proposal says so.
-`approve` refuses with `E_WORKFLOW_UNDECIDED` until each question has an entry. The project's code
-reads the choices from `src/generated/decisions.ts`.
+`approve` refuses with `E_WORKFLOW_UNDECIDED` until each question has an entry. An entry with
+`by: "open"` says what the code does while nobody has decided. It is no answer: `approve`, `--ready`
+and `--deploy` refuse it. The project's code reads the choices from `src/generated/decisions.ts`.
 
 ## What `propose` refuses
 

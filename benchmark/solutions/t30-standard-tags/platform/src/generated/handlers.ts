@@ -7,6 +7,7 @@ import type { Context } from "./context.js";
 import { settings } from "./settings.js";
 
 export const handlers = handlersFor(settings);
-export type LifecycleHandler<
-  K extends "lifecycle.installed" | "lifecycle.settingsUpdated",
-> = (ctx: Context[K]) => HandlerResponse | Promise<HandlerResponse>;
+export type LifecycleHandler<K extends "lifecycle.settingsUpdated"> = (
+  ctx: Context[K],
+) => HandlerResponse | Promise<HandlerResponse>;
+export type JobHandler<K extends "jobs.setup"> = (ctx: Context[K]) => unknown;

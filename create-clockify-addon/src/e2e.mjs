@@ -23,7 +23,7 @@ function receiver({ outside, variables }) {
       };
 }
 
-function node(postgres, memory, local) {
+function node(postgres, memory, local, installJob) {
   const observe = memory
     ? ""
     : `const jobs = server.addon.jobs.forInstallation(
@@ -82,6 +82,11 @@ function node(postgres, memory, local) {
       ${observe}`,
     constants: memory ? "" : "const jobPolls = 500; const pollMs = 10;",
     finished: !memory,
+    installed: installJob
+      ? `
+      // The installation starts this job.
+      await finished(${JSON.stringify(installJob.job)},${JSON.stringify(installJob.succeeded)});`
+      : "",
     scheduled: memory
       ? ""
       : `if (schedules.length) {
@@ -100,7 +105,7 @@ function node(postgres, memory, local) {
   };
 }
 
-function worker(d1, local) {
+function worker(d1, local, installJob) {
   return {
     imports: `import {build} from "esbuild";
       import {Miniflare, convertV4MiniflareOptions, Response as WorkerResponse} from "miniflare";
@@ -139,11 +144,10 @@ function worker(d1, local) {
       return new Response(response.body && await response.arrayBuffer(),{
         status:response.status,headers:Object.fromEntries(response.headers)
       });
-    };`,
-    constants: d1 ? "const jobPolls = 500; const pollMs = 10;" : "",
-    finished: false,
-    scheduled: d1
-      ? `const db = await runtime.getD1Database("DB");
+    };
+    ${
+      d1
+        ? `const db = await runtime.getD1Database("DB");
       /** Wait until no job runs and done() holds, then say how the last run of each job ended. */
       async function settled(done:(ended:Map<string,string>)=>boolean) {
         for (let poll=0;;poll++) {
@@ -152,8 +156,18 @@ function worker(d1, local) {
           if (poll===jobPolls || (runs.every(({status})=>status!=="running") && done(ended))) return ended;
           await delay(pollMs);
         }
-      }
-      if (schedules.length) {
+      }`
+        : ""
+    }`,
+    constants: d1 ? "const jobPolls = 500; const pollMs = 10;" : "",
+    finished: false,
+    installed: installJob
+      ? `
+      // The installation starts this job.
+      assert.equal((await settled(ended=>ended.has(${JSON.stringify(installJob.job)}))).get(${JSON.stringify(installJob.job)}),"succeeded");`
+      : "",
+    scheduled: d1
+      ? `if (schedules.length) {
         const all = (ended:Map<string,string>)=>schedules.every(job=>ended.has(job));
         // The installation or an action may have started a scheduled job already. That run counts.
         let ended = await settled(()=>true);
@@ -170,14 +184,18 @@ function worker(d1, local) {
   };
 }
 
-export function e2e({ spec, kept }) {
+export function e2e({ spec, kept, slots }) {
   const { runtime, store, outside, variables } = spec;
+  /** The job that each installation starts, with the state that it ends in. */
+  const installJob = slots.find(
+    ({ id }) => id === "lifecycle.installed",
+  )?.start;
   const services = receiver({ outside, variables });
   const memory = store === "memory";
   const local =
     runtime === "worker"
-      ? worker(store === "d1", services)
-      : node(store === "postgres", memory, services);
+      ? worker(store === "d1", services, installJob)
+      : node(store === "postgres", memory, services, installJob);
   /** What the SDK calls to keep a projection stands in no handler's uses. */
   const own = kept.flatMap(({ uses }) =>
     uses.map((use) => JSON.stringify(use)),
@@ -217,7 +235,7 @@ export function e2e({ spec, kept }) {
       assert.equal(served.status,200);
       assert.deepEqual(await served.json(),expected);
       assert.equal((await get("/healthz")).status,200);
-      assert.ok((await clock.sendLifecycle("INSTALLED")).ok);
+      assert.ok((await clock.sendLifecycle("INSTALLED")).ok);${local.installed}
       const pages = [
         ...(manifest.components ?? []),
         ...(typeof manifest.settings==="string" ? [{path:manifest.settings,accessLevel:"ADMINS"}] : []),

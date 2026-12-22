@@ -12,8 +12,11 @@ const PEOPLE = 300;
 const ANSWER_MS = 150;
 /** Clockify waits this long for an add-on's page. */
 const PAGE_SECONDS = 30;
-/** Cloudflare ends an invocation of a Worker after this many D1 queries, on a paid plan. */
-const D1_QUERIES = 1_000;
+/**
+ * Cloudflare ends an invocation of a Worker after 1,000 D1 queries, on a paid plan. A request to Clockify costs one, so a
+ * job has the other two thirds for its own work.
+ */
+const D1_QUERIES = PEOPLE + 40;
 const window = dayWindow("2026-11-02", "2026-11-08");
 
 const uses = ["users.list", "users.findUserTeamManagers", "timeEntries.listForUser"] as const;

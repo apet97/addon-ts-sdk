@@ -109,12 +109,12 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
-            "uses": {
-              "$ref": "#/definitions/names",
-              "description": "The Clockify operations that the handler calls."
+            "start": {
+              "$ref": "#/definitions/name",
+              "description": "A job that each installation starts, or `projection.<name>` for the hourly job of a projection. The hook then has no handler file. The job waits until Clockify accepts the new token. Its subject ID is the job ID, so one run is open at a time."
             }
           },
-          "description": "Runs after the SDK stores a new installation."
+          "description": "Runs after the SDK stores a new installation. Clockify refuses the new installation token until the add-on has answered, so the hook has no Clockify client. Set up the workspace in a job and name it in `start`."
         },
         "deleted": {
           "type": "object",
@@ -131,7 +131,7 @@
               "description": "The Clockify operations that the handler calls."
             }
           },
-          "description": "Runs after a workspace activates or deactivates the add-on."
+          "description": "Runs after a workspace activates or deactivates the add-on. Clockify refuses the installation token while the add-on is INACTIVE, so call Clockify only when the payload says ACTIVE."
         },
         "settingsUpdated": {
           "type": "object",
@@ -185,11 +185,11 @@
     },
     "decisions": {
       "$ref": "#/definitions/decisions",
-      "description": "The answers to the questions that the request leaves open, by decision ID, such as period.timeZone. The proposal of the request workflow lists each question that the spec and the request raise, and the approval is refused while one has no entry or is open."
+      "description": "The answers to the questions that the request leaves open, by decision ID, such as period.timeZone. The proposal of the request workflow lists each question that the spec and the request raise, and the approval is refused while one has no entry or is open. --ready and --deploy refuse an open one too."
     },
     "questions": {
       "$ref": "#/definitions/questions",
-      "description": "The questions of this add-on that are not among the decisions, by ID, such as which entries a fix changes. The proposal shows each one with its options, and the approval is refused while one is open."
+      "description": "The questions of this add-on that are not among the decisions, by ID, such as which entries a fix changes. The proposal shows each one with its options. The approval, --ready and --deploy are refused while one is open."
     }
   },
   "definitions": {

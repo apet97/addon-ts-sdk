@@ -57,8 +57,6 @@ async function withAddon(
   const clock = emulateAddon({
     manifest,
     role: "owner",
-    // As checkInvariants does: answer what no recording covers from the behaviour model.
-    decisions: "model",
     seed,
     handler: (request) => app.fetchHandler(request),
   });

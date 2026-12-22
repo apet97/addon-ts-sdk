@@ -349,10 +349,9 @@ export async function readSnapshot(
     );
   const projects: Project[] = [];
   for (const projectId of projectIds.slice(0, MAX_PROJECTS)) {
-    const found = project(
-      await clockify.projects.get({ projectId }),
-      log("projects.get", `project ${projectId}`, 1),
-    );
+    const row = await clockify.projects.get({ projectId });
+    const name = text(record(row).name) ?? projectId;
+    const found = project(row, log("projects.get", `project ${name}`, 1));
     if (found) projects.push(found);
   }
 

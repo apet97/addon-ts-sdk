@@ -233,6 +233,18 @@ describe("Clockify error redaction", () => {
     expect(copy.message).not.toContain(id);
   });
 
+  it.each([
+    [{ message: '"Addon with id 64a does not have permission TAG_READ."' }, " TAG_READ."],
+    ["Addon with id 64a does not have permission TIME_ENTRY_WRITE.", " TIME_ENTRY_WRITE."],
+    [{ message: "private does not have permission PRIVATE_NAME." }, ""],
+    [{ message: "You don't have permission to see private" }, ""],
+  ])("names only the scope of the answer %j", (body, scope) => {
+    const upstream = Object.assign(new Error("private answer"), { statusCode: 401, body });
+    expect(redactClockifyError(upstream).message).toBe(
+      `Clockify request failed (HTTP 401).${scope && ` The add-on lacks the scope${scope}`}`,
+    );
+  });
+
   it("preserves the local chain and removes provider text, contents, query and original stack", () => {
     const upstream = Object.assign(
       new Error("private answer", { cause: new Error("private transport detail") }),
@@ -281,8 +293,37 @@ describe("Clockify error redaction", () => {
     "Cookie: value",
     "https://user:value@a.test",
     "a\nvalue",
+    '{"access_token":"value"}',
+    "client_secret value",
+    "access_token=value_one",
+    "password=value_one",
+    "The token is value_one.",
+    "invalid_token value",
+    `refused ${"value_".repeat(7)}token`,
   ])("does not include credentials in %s", (message) => {
     expect(redactClockifyError(new Error(message)).message).not.toContain("value");
+  });
+
+  it.each([
+    "Slack refused the add-on: token_revoked",
+    "The chat refused the message (invalid_auth).",
+    '{"ok":false,"error":"token_expired"}',
+    "The calendar answered API_KEY_INVALID.",
+  ])("keeps the code of a service in %s", (message) => {
+    expect(redactClockifyError(new Error(message)).message).toBe(message);
+  });
+
+  it("names the route of a failed request with a query also in the line of a copy", () => {
+    const upstream = Object.assign(new Error("private answer"), {
+      statusCode: 403,
+      rawResponse: { url: "https://api.clockify.me/api/v1/user?memberships=private" },
+    });
+    const copy = redactClockifyError(upstream);
+    const failed = "Clockify request failed (HTTP 403): /api/v1/user?memberships.";
+    expect(formatAddonError(copy, { source: "job" })).toBe(`[clockify-addon] job: ${failed}`);
+    expect(formatAddonError(new Error("No report.", { cause: copy }), { source: "job" })).toBe(
+      `[clockify-addon] job: No report. Caused by: ${failed}`,
+    );
   });
 
   it("formats a raw error redacted, and keeps the words headers and body", () => {
