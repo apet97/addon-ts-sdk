@@ -19,6 +19,7 @@ import {
   sqlRequestBudget,
 } from "../src/define/shared-budget";
 import { createMetrics } from "../src/define/observe";
+import { JobFenceError } from "../src/jobs";
 import { createPostgresDatabase } from "../src/stores/postgres";
 import { createSqliteDatabase } from "../src/stores/sqlite";
 import { defineInstallationTable, sql, type SqlDatabase } from "../src/stores/sql";
@@ -773,20 +774,95 @@ describe("request budget", () => {
     });
   }
 
-  it("does not wait for a slot of a clock that runs far ahead", async () => {
+  it("reserves the next slot in one query, and none behind a slot from before the clock was set back", async () => {
     const db = createSqliteDatabase(":memory:");
     onTestFinished(() => db.close());
     await db.run(sql(REQUEST_BUDGET_TABLE_SQL));
-    let clock = 100_000;
-    const budget = sqlRequestBudget(db, () => clock);
-    expect(await budget.take("w", 50)).toBe(0);
-    // The clocks of two servers differ by a few milliseconds: the slot counts.
-    clock -= 5;
-    expect(await budget.take("w", 50)).toBe(55);
-    // A server is a minute behind the others, or its clock was set back.
-    clock -= 60_000;
-    expect(await budget.take("w", 50)).toBe(0);
-    expect(await budget.take("w", 50)).toBe(50);
+    const budget = sqlRequestBudget(db);
+    const first = (await budget.take("w", 500))!;
+    expect(first.wait).toBe(0);
+    const second = (await budget.take("w", 500))!;
+    expect(second.at).toBe(first.at + 500);
+    expect(second.wait).toBeGreaterThan(400);
+    await db.run(sql("UPDATE clockify_addon_request_budget SET next_at = next_at + 3600000"));
+    expect((await budget.take("w", 500))!.wait).toBe(0);
+  });
+
+  it("spaces the requests of a test whose timers run on another clock than the database", async () => {
+    const db = createSqliteDatabase(":memory:");
+    onTestFinished(() => db.close());
+    await db.run(sql(REQUEST_BUDGET_TABLE_SQL));
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+    vi.setTimerTickMode("nextTimerAsync");
+    onTestFinished(() => void vi.useRealTimers());
+    const budget = createRequestBudget({ perSecond: 40 }, { shared: sqlRequestBudget(db) });
+    const sent: number[] = [];
+    const send = budget.wrap("w", async () => {
+      sent.push(performance.now());
+      return new Response(null);
+    });
+    for (let index = 0; index < 200; index++) await send("https://api.clockify.me/api/v1/x");
+    // The database's clock hardly moves here. So a request neither waits for it, nor goes out with the one before.
+    const gaps = sent.slice(1).map((at, index) => at - sent[index]!);
+    expect(Math.max(...gaps)).toBe(27);
+    expect(sent.at(-1)! - sent[0]!).toBeGreaterThan(190 * 27);
+  });
+
+  it("gives no slot to a run that lost its job, and says why", async () => {
+    const db = createSqliteDatabase(":memory:");
+    onTestFinished(() => db.close());
+    await db.run(sql(REQUEST_BUDGET_TABLE_SQL));
+    let owns = 1;
+    const run = {
+      check: async () => {
+        if (!owns) throw new JobFenceError("lost-lease");
+      },
+      owned: () => sql("SELECT 1 WHERE ? = 1", [owns]),
+    };
+    for (const shared of [undefined, sqlRequestBudget(db)]) {
+      owns = 1;
+      const events: AddonEvent[] = [];
+      const budget = createRequestBudget({}, { shared, observe: (event) => events.push(event) });
+      const send = vi.fn(async () => {
+        // The run loses its job while the next request waits in line.
+        owns = 0;
+        return new Response(null);
+      });
+      const request = budget.wrap("w", send, { owner: run });
+      const url = "https://api.clockify.me/api/v1/x";
+      const [first, second] = await Promise.allSettled([request(url), request(url)]);
+      expect(first.status).toBe("fulfilled");
+      expect(second).toMatchObject({ status: "rejected", reason: { reason: "lost-lease" } });
+      expect(send).toHaveBeenCalledOnce();
+      expect(events).toHaveLength(1);
+    }
+  });
+
+  it("ends all waiting requests of a run that lost its job at once, and goes on with the others", async () => {
+    let time = 0;
+    const budget = createRequestBudget({ perSecond: 1 }, { now: () => time });
+    let owns = true;
+    const check = vi.fn(async () => {
+      if (!owns) throw new JobFenceError("shutting-down");
+    });
+    const send = vi.fn(async () => new Response(null));
+    const run = budget.wrap("w", send, { owner: { check, owned: () => sql("SELECT 1") } });
+    const page = budget.wrap("w", send);
+    const url = "https://api.clockify.me/api/v1/x";
+    await run(url);
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    onTestFinished(() => void vi.useRealTimers());
+    const waiting = Promise.allSettled([run(url), run(url), run(url)]);
+    const other = page(url);
+    await vi.advanceTimersByTimeAsync(1);
+    owns = false;
+    time += 1_001;
+    await vi.advanceTimersByTimeAsync(1_001);
+    // The first one in line asked. The others end with its answer.
+    expect((await waiting).map(({ status }) => status)).toEqual(Array(3).fill("rejected"));
+    expect(check).toHaveBeenCalledTimes(2);
+    expect((await other).status).toBe(200);
+    expect(send).toHaveBeenCalledTimes(2);
   });
 
   it("shares the budget by default on D1 and PostgreSQL only, and needs a database to share", () => {

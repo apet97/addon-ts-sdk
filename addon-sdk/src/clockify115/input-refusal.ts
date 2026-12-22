@@ -1,3 +1,4 @@
+import { JobFenceError } from "../jobs/fence";
 import { findCause } from "../shared/cause";
 
 const INPUT_REFUSAL = Symbol.for("@apet97/clockify-addon-sdk/inputRefusal");
@@ -32,6 +33,19 @@ export async function refuseKnownInput(operation: string, request: Request): Pro
   throw Object.defineProperties(new BadRequestError({ code, message }), {
     [INPUT_REFUSAL]: { value: message },
     [NOT_SENT]: { value: true },
+  });
+}
+
+/**
+ * The error of a write that the job's fence stopped before the request left. The Clockify client wraps an error of its
+ * transport, but passes its own class for a lost connection on as it is. So the mark reaches `runWrite`, and the row of
+ * a job can be sent again.
+ */
+export async function stoppedWrite({ reason }: JobFenceError): Promise<Error> {
+  const { ClockifyConnectionError } = await import("@apet97/clockify115-sdk/errors");
+  const cause = new JobFenceError(reason, true);
+  return Object.defineProperty(new ClockifyConnectionError({ message: reason, cause }), NOT_SENT, {
+    value: true,
   });
 }
 

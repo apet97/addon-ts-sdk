@@ -85,10 +85,13 @@ export function tokenCodec(secret:unknown): ClockifyTokenCodec {
   };
 }`;
 
-/** The rules that need the types, beside the recommended ones of typescript-eslint. `propose` lints the invariants with the same. */
+/**
+ * The rule that needs the types, beside the recommended ones of typescript-eslint. `propose` lints the invariants with
+ * the same. no-unnecessary-condition is left out: it rejects a guard on a field that the types call never null, and
+ * they were wrong about some fields, in which Clockify sends null.
+ */
 export const lintRules = {
   "@typescript-eslint/switch-exhaustiveness-check": "error",
-  "@typescript-eslint/no-unnecessary-condition": "error",
 };
 
 export const eslintConfig = `import tseslint from "typescript-eslint";
@@ -108,7 +111,7 @@ export const tsconfig = {
     lib: ["ES2022", "DOM", "DOM.Iterable", "ESNext.Disposable"],
     types: ["node"],
     strict: true,
-    // An index can miss: without this the type says that it never does, and the lint rule rejects the guard.
+    // An index can miss: without this the type says that it never does.
     noUncheckedIndexedAccess: true,
     noEmit: true,
     skipLibCheck: true,
@@ -204,7 +207,7 @@ function instructions({ runtime, store }, routes, variables) {
     memory: "Memory storage is for local use only.",
     postgres:
       "For tests, set a separate CLOCKIFY_TEST_POSTGRES_URL. Its user needs permission to create and drop schemas.",
-    d1: "Replace the D1 database ID in wrangler.toml and bind the database as DB.",
+    d1: "npm run deploy creates the D1 database and writes its ID to wrangler.toml. Keep the placeholder there until then.",
   }[store];
   return `# Clockify add-on
 
@@ -219,7 +222,7 @@ Use the build-clockify-addon skill in .claude/skills/build-clockify-addon/SKILL.
 After each change, run npm run format, then npm run verify. The work is done only when npm run verify passes. An entry with "by": "open" in addon.spec.json is a question that nobody has answered, so the work is not done yet. Before you submit a version for review, run npm run ready, which lists these questions too.
 
 Do not edit src/generated, manifest.json or the skill copies: the generator owns them. It also updates its other files, such as tests/twin.ts, until you edit them.
-${routes ? "\nTest each view and action in tests/routes.test.ts, which the generator writes once the spec has one. Seed the emulated workspace with twin.user. Call the route with a signed token with twin.call. Check the reply and the workspace. npm test needs no Clockify account.\n" : ""}
+${routes ? "\nTest each page, view and action in tests/routes.test.ts, which the generator writes once the spec has one. Seed the emulated workspace with twin.user. Call the route with a signed token with twin.call. Check the reply and the workspace. npm test needs no Clockify account.\n" : ""}
 ## Run the add-on
 
 This project runs on ${runtime} with the ${store} store. For npm start, set these in ${runtime === "node" ? ".env" : ".dev.vars"} or in the host environment:
@@ -246,12 +249,18 @@ export function project(plan, options) {
   // A project of the request workflow: its lint and its type check read the invariants too.
   const invariants = existsSync(join(plan.directory, "workflow/invariants.ts"));
   const start = worker ? "worker" : "serve";
-  const routeTested = routeSamples(slots).length > 0;
-  // A webhook test needs the same harness as a route test: tests/twin.ts starts the add-on and acts as a user.
+  const pages = [
+    ...(manifest.components ?? []),
+    ...(typeof manifest.settings === "string"
+      ? [{ path: manifest.settings, accessLevel: "ADMINS" }]
+      : []),
+  ];
+  const routeTested = pages.length > 0 || routeSamples(slots).length > 0;
+  // The test of a webhook or a job needs the same harness: tests/twin.ts starts the add-on and acts as a user.
   const harness =
     routeTested ||
     plan.kept.length > 0 ||
-    slots.some((s) => s.type === "Webhook");
+    slots.some(({ type }) => type === "Webhook" || type === "Job");
   const modules = [
     sdk + "/define",
     sdk + "/runtime/" + spec.runtime,
@@ -332,7 +341,7 @@ ${cronLine}
       "tests/projections.test.ts": projectionTest(spec),
     }),
     ...(routeTested && {
-      "tests/routes.test.ts": routeTests(routeSamples(slots)),
+      "tests/routes.test.ts": routeTests(routeSamples(slots), pages),
     }),
     ...(plan.icon && { [plan.icon.file]: plan.icon.body }),
     ...sources(plan),

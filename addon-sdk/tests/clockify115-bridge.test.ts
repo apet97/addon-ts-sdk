@@ -845,6 +845,30 @@ describe("signed bridge client", () => {
     expect(fetch).toHaveBeenCalledOnce();
   });
 
+  it.each(["fetch", "writeFence"] as const)(
+    "reports a write that the job's fence stopped as not sent: %s",
+    async (stage) => {
+      const denial = new JobFenceError("lost-lease");
+      const refuse = async () => {
+        throw denial;
+      };
+      const bridge = await createClockifyBridgeClient({
+        ...options(),
+        fetch: async () => Response.json([]),
+        [stage]: refuse,
+        allowedOperations: ["tags.create", "tags.list"],
+      });
+      // An import sends such a row in its next run, instead of reporting it as unknown.
+      const outcome = await runWrite(() => bridge.workspace.tags.create({ name: "safe" }));
+      expect(outcome).toMatchObject({ status: "refused", reason: { kind: "not-sent" } });
+      const { error } = outcome as { error: unknown };
+      expect(jobFenceErrorOf(error)).toMatchObject({ reason: "lost-lease", notSent: true });
+      // The refusal of a read says nothing about a write before it.
+      const read = await bridge.workspace.tags.list().catch((failure: unknown) => failure);
+      expect(jobFenceErrorOf(read)).toMatchObject({ reason: "lost-lease", notSent: false });
+    },
+  );
+
   it("checks the fields of a multipart write", async () => {
     const fetch = vi.fn<typeof globalThis.fetch>(async () => Response.json({ id: entityId }));
     const guard = createBridgeGuard({

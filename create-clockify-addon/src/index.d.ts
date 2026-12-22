@@ -366,6 +366,8 @@ export interface DecisionRule {
   readonly pages?: true;
   /** The add-on has a job. */
   readonly jobs?: true;
+  /** The add-on sends data to an outside service that it does not read. */
+  readonly sends?: true;
   /** The settings form in Clockify has a number field that a person can change. */
   readonly numberFields?: true;
   /** The request names a product, such as Cloudflare, that the runtime and the store of the spec do not use. */
@@ -1277,6 +1279,15 @@ export function proposeAddon(options?: {
   readonly notAsked: readonly {
     readonly id: string;
     readonly question: string;
+  }[];
+  /**
+   * The recorded answers that no rule and no step of the invariants tries, each with the record that a test of it
+   * needs. An add-on that does something else passes the invariants. They block nothing.
+   */
+  readonly untested: readonly {
+    readonly id: string;
+    readonly choice: string;
+    readonly needs: string;
   }[];
   readonly invariants: readonly string[];
 }>;
