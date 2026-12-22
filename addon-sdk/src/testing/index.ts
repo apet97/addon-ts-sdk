@@ -24,3 +24,4 @@ export {
   type InvariantWorld,
 } from "./invariants";
 export { INVARIANT_PROJECTION } from "./projections";
+export { timeEntryFaults, timeEntrySteps } from "./entry-steps";

@@ -78,6 +78,7 @@ export {
   defineProjection,
   type Projection,
   type ProjectionChange,
+  type ProjectionEvent,
   type ProjectionFilter,
   type ProjectionReconciled,
   type ProjectionSpec,

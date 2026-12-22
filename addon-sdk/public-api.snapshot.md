@@ -8363,6 +8363,7 @@ export declare function formatClockifyDate(value: Date | number, locale: string,
 export * from "./requests.js";
 export { INVARIANT_UNINSTALL_DATA, INVARIANT_UNINSTALL_INSTALLATION, INVARIANT_UPGRADE_INSTALLATION, assertInvariants, checkInvariants, defineInvariants, formatInvariantReport, migrationTables, seededRandom, type AddonInvariant, type InvariantActor, type CheckInvariantsOptions, type InvariantEmulator, type InvariantFailure, type InvariantFault, type InvariantPhase, type InvariantRandom, type InvariantReport, type InvariantSetting, type InvariantStep, type InvariantUpgrade, type InvariantWorld, } from "./invariants.js";
 export { INVARIANT_PROJECTION } from "./projections.js";
+export { timeEntryFaults, timeEntrySteps } from "./entry-steps.js";
 ```
 
 ### testing/requests.d.ts
@@ -8717,6 +8718,23 @@ export declare function reconcileProjections(world: InvariantWorld, projections:
  * undefined when the two are equal. An entry of a user who left the workspace is not compared: no list names it.
  */
 export declare function projectionDifference(world: InvariantWorld, projection: DeclaredProjection): Promise<string | undefined>;
+```
+
+### testing/entry-steps.d.ts
+
+```ts
+import type { InvariantFault, InvariantStep } from "./invariants.js";
+/**
+ * What the people of a workspace do with time entries, as steps for `checkInvariants`: log an entry, start and stop a
+ * timer, change, delete and restore an entry, and let an hour pass with its scheduled jobs. The twin sends the
+ * webhooks of each change. Use them for an add-on that keeps a copy of time entries, alone or beside its own steps.
+ */
+export declare const timeEntrySteps: readonly InvariantStep[];
+/**
+ * Faults that a copy of time entries must survive, for `checkInvariants`: a lost and a repeated delivery, a rate limit,
+ * a server error, and a list page that is short or comes twice.
+ */
+export declare const timeEntryFaults: readonly InvariantFault[];
 ```
 
 ## clockify115
@@ -10155,7 +10173,7 @@ export type { AddonDefinition, ComponentAsset, DeletedContext, LifecycleContext,
 export { component, webhook, action, view, hostedSettings, handlersFor, job, linkPage, type ComponentContext, type HandlerContext, type QueryValue, type RouteInputs, type HandlerResponse, type HandlerResult, type WebhookContext, } from "./handlers.js";
 export type { AddonInstance } from "./instance.js";
 export { DEFAULT_LINK_EXPIRY_SECONDS, FEED_KEY_PARAMETER, LINK_HEADER, MAX_LINK_EXPIRY_SECONDS, type AddonLinks, type Link, type LinkContext, } from "./links.js";
-export { defineProjection, type Projection, type ProjectionChange, type ProjectionFilter, type ProjectionReconciled, type ProjectionSpec, } from "./projections.js";
+export { defineProjection, type Projection, type ProjectionChange, type ProjectionEvent, type ProjectionFilter, type ProjectionReconciled, type ProjectionSpec, } from "./projections.js";
 export type { ProjectedEntry, ProjectionField } from "./projection-rules.js";
 export type { JobPeriod, ScheduleOutcome } from "./schedules.js";
 export { type AddonJobContext, type AddonJobs, type JobOptionsOverride, type StartOptions, } from "./jobs.js";
@@ -11309,6 +11327,8 @@ export interface DeclaredProjection {
     readonly since?: {
         readonly days: number;
     };
+    /** The operations that the kit calls to keep the table. The `uses` of `changed` and `reconciled` come on top. */
+    readonly uses: readonly Uses[];
     /** The rows of this workspace, by start and ID. A deleted entry is never among them. */
     rows(ctx: ProjectionReader): Promise<EntryRow[]>;
     readonly changed?: {

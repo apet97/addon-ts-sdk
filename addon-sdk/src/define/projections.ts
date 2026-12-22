@@ -44,6 +44,9 @@ export const PROJECTION_EVENTS = [
 export type ProjectionEvent = (typeof PROJECTION_EVENTS)[number];
 
 const DAY_MS = 86_400_000;
+/** The operations that a delivery and the reconcile job of a time-entry projection call. */
+const DELIVERY_USES = ["timeEntries.get"] as const satisfies readonly Uses[];
+const RECONCILE_USES = ["users.list", "timeEntries.listForUser"] as const satisfies readonly Uses[];
 /** How often a delivery reads and decides again when another writer changed the row first. */
 const WRITE_ATTEMPTS = 3;
 /** Statements in one reconcile transaction. */
@@ -119,6 +122,8 @@ export interface DeclaredProjection {
   readonly fields: readonly ProjectionField[];
   readonly running: boolean;
   readonly since?: { readonly days: number };
+  /** The operations that the kit calls to keep the table. The `uses` of `changed` and `reconciled` come on top. */
+  readonly uses: readonly Uses[];
   /** The rows of this workspace, by start and ID. A deleted entry is never among them. */
   rows(ctx: ProjectionReader): Promise<EntryRow[]>;
   readonly changed?: {
@@ -519,6 +524,7 @@ export function defineProjection<const F extends ProjectionField = never>(
     fields,
     running,
     ...(since && { since: { days: since.days } }),
+    uses: [...DELIVERY_USES, ...RECONCILE_USES],
   };
   type Hooks = Pick<DeclaredProjection, "changed" | "reconciled">;
   const build = (hooks: Hooks): Projection<F> => {
@@ -577,7 +583,7 @@ export function withProjections(
         id: `${job}.${event}`,
         events: event,
         path: `/projections/${name}/${slug(event)}`,
-        uses: ["timeEntries.get", ...(changed?.uses ?? [])],
+        uses: [...DELIVERY_USES, ...(changed?.uses ?? [])],
         async handler(ctx) {
           const change = await applyDelivery(
             projection,
@@ -594,7 +600,7 @@ export function withProjections(
       id: job,
       every: "hour",
       concurrency: "one-per-job",
-      uses: ["users.list", "timeEntries.listForUser", ...(reconciled?.uses ?? [])],
+      uses: [...RECONCILE_USES, ...(reconciled?.uses ?? [])],
       async run(ctx) {
         const result = await reconcileProjection(projection, ctx as unknown as ReconcileContext);
         await reconciled?.handler(ctx as never, result);
