@@ -105,7 +105,7 @@
     "harness:test": "Check the development harness against the vendored Clockify schema and offline testkit.",
     "harness:receipt": "Validate the redacted development installation and revision observation.",
     "bench:agents:dry-run": "Validate the 33 agent-benchmark tasks against the twin, grade the reference solutions, run each platform solution's own verify, check the raw-twin helper and probe the per-run sandbox, without running agents.",
-    "bench:agents:test": "Test the agent-benchmark statistics (pass-rate intervals, paired tests, run-to-run flips) and run scoring (grading timeouts, test counts, outages), that a run that times out or is interrupted leaves no process, and that the entries of the hidden tests have what Clockify returns.",
+    "bench:agents:test": "Test the agent-benchmark statistics (pass-rate intervals, paired tests, run-to-run flips) and run scoring (grading timeouts, test counts, outages), that a run that times out or is interrupted leaves no process, that a run keeps its source, its server log, the result of its own verify and the emulator's refusals, and that the workspace and the tokens of the hidden tests are as Clockify's.",
     "verify:full": "Run the pre-push suite (paired client, build, every test project, type-check, generated, docs and formal checks) as concurrent lanes."
   }
 }

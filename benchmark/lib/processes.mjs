@@ -47,6 +47,13 @@ export function runCommand(
       timedOut = true;
       endGroup(child);
     }, timeoutMs);
+    // A server that the command left in a group of its own can hold the output open, and "close" then never comes.
+    child.on("exit", () =>
+      setTimeout(() => {
+        child.stdout.destroy();
+        child.stderr.destroy();
+      }, 2000).unref(),
+    );
     child.on("close", (code) => {
       clearTimeout(timer);
       running.delete(child);

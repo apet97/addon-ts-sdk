@@ -118,6 +118,12 @@ test("every report over all entries answers with the money of the seeded ones", 
     }
 });
 
+test("a request of the test itself that the twin refuses is a defect of the benchmark, not of the add-on", async () => {
+  await assert.rejects(twin.user("GET", "{ws}/no-such-list"), {
+    category: "harness",
+  });
+});
+
 test("no token names a time zone, and the profile of each viewer does", async (t) => {
   // An add-on that answers with the claims of the token it got. It serves the rest of the stub.
   const dir = mkdtempSync(join(tmpdir(), "bench-claims-"));

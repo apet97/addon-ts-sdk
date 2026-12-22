@@ -4,7 +4,7 @@
 // add-on's source.
 import { spawn } from "node:child_process";
 import { generateKeyPairSync } from "node:crypto";
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { appendFileSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -36,6 +36,20 @@ function freePort() {
 
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
 
+/** The runner names this file to keep what the add-on prints, as it comes, also when the grader is killed. */
+const serverLog = process.env.BENCH_SERVER_LOG;
+/** Characters. An add-on that prints without end must not fill the disk. */
+const SERVER_LOG_LIMIT = 5_000_000;
+let logged = 0;
+function keepOutput(text) {
+  if (!serverLog || logged > SERVER_LOG_LIMIT) return;
+  logged += text.length;
+  appendFileSync(
+    serverLog,
+    logged > SERVER_LOG_LIMIT ? "\n--- The rest is left out. ---\n" : text,
+  );
+}
+
 function startProcess(dir, env, log) {
   const command = process.env.BENCH_START_COMMAND ?? "npm start --silent";
   const child = spawn(command, {
@@ -53,8 +67,12 @@ function startProcess(dir, env, log) {
       ...env,
     },
   });
-  child.stdout.on("data", (chunk) => log.push(String(chunk)));
-  child.stderr.on("data", (chunk) => log.push(String(chunk)));
+  keepOutput("--- npm start ---\n");
+  for (const stream of [child.stdout, child.stderr])
+    stream.on("data", (chunk) => {
+      log.push(String(chunk));
+      keepOutput(String(chunk));
+    });
   return child;
 }
 
@@ -239,7 +257,7 @@ export async function openTwin(options = {}) {
     workspaceId: emulator.workspaceId,
     userId: emulator.userId,
     log,
-    /** The workspace as the owner sees it, through the twin's REST API. */
+    /** The workspace as the owner sees it, through the twin's REST API. A refusal of the twin is a defect of the benchmark. */
     async user(method, path, payload) {
       const response = await emulator.fetch(
         api + path.replace("{ws}", workspace),
@@ -249,7 +267,10 @@ export async function openTwin(options = {}) {
           ...(payload !== undefined && { body: JSON.stringify(payload) }),
         },
       );
-      return { status: response.status, body: await body(response) };
+      const answer = { status: response.status, body: await body(response) };
+      if (answer.body?.code === "emulator_unknown")
+        throw defect("harness", `${method} ${path}: ${answer.body.message}`);
+      return answer;
     },
     async install() {
       return lifecycleStatus(

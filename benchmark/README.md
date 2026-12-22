@@ -99,11 +99,16 @@ run, not a measurement.
    is a sibling of the scratch folders in the work root, and no agent can read it. Then it runs the
    test with `node --test`. The grader starts the add-on with `npm start` under the same profile,
    offline. It reads the manifest, connects the add-on to a fresh twin, installs it and tests it.
-5. Records, for each hidden test, whether it passed and, if not, its defect category. It also
-   records the cost, tokens and turns from the agent's JSON output, and the duration. The record
-   of each run is `runs/<task>__<condition>__r<k>/result.json`, next to the agent output.
-   `--resume` reads it.
-6. Writes `results.json` and `results.md` (below).
+5. Puts the scratch folder back to its state from before the grading and runs `npm run verify` of
+   each project in it that has this script (the folder itself and the folders directly in it), under
+   the profile of the agent and for at most 10 minutes.
+6. Records, for each hidden test, whether it passed and, if not, its defect category. It also
+   records the cost, tokens and turns from the agent's JSON output, the duration, how each `verify`
+   ended, and what the twin refused. The record of each run is
+   `runs/<task>__<condition>__r<k>/result.json`, and `--resume` reads it. Next to it are the agent
+   output, `source/` (the project as it was graded, without packages and built files), `server.log`
+   (what the add-on printed while it was graded) and `verify.log`.
+7. Writes `results.json` and `results.md` (below).
 
 ## Results and statistics
 
@@ -118,6 +123,8 @@ test resamples or permutes tasks, not runs.
   with a 95% percentile bootstrap interval over tasks (4000 resamples, fixed seed); tasks that
   always and never passed; tasks that flipped; hidden tests passed; outages, harness errors and
   timeouts; cost, cost per passing run, median minutes overall and for passing runs, and tokens.
+- **Own verify of the right projects**: how many projects that passed every hidden test also pass
+  their own `npm run verify`.
 - **Pass fraction per task** (with `--repeat` above 1): passes over scored repeats, per condition.
 - **Defects by category.**
 - **Paired comparisons** for each pair of selected conditions (platform − raw, platform − raw-twin,
@@ -134,7 +141,13 @@ test resamples or permutes tasks, not runs.
 - **Run-to-run flips** (with `--repeat` above 1): each (task, condition) whose scored repeats
   disagree, with its statuses in repeat order.
 - **Harness errors**: the failing setup step of every run with that status.
+- **Emulator gaps**: each request of a run that the twin refused with 501 `emulator_unknown`, with its
+  operation, parameter and reason. A request without an operation went to a path that Clockify's API
+  does not have.
 - **Runs**: one row per run, with its repeat number.
+  - **Status** ends with "met an emulator gap" when the twin refused a request of the run.
+  - **Own verify** is `passed`, `failed at` or `timed out at` with the last script that `npm run verify`
+    started, `none` without that script, or a dash when nothing was measured.
 
 A run passes only when the grader finishes in time, reports as many tests as the hidden file
 declares (its top-level `test(` calls), and every test passes. A grading timeout or a missing test
@@ -146,7 +159,7 @@ makes the run `failed`. Its record then has a `(grading)` test that gives the re
 | `failed`        | A hidden test failed, or grading timed out or lost a test.                                                   |
 | `timeout`       | The agent run hit its time cap.                                                                              |
 | `outage`        | The agent stopped on a service error, such as overload or a usage limit. Excluded from pass rates and pairs. |
-| `harness-error` | The twin refused the setup of the test itself. A benchmark defect, also excluded.                            |
+| `harness-error` | The twin refused a request of the test itself. A benchmark defect, also excluded.                            |
 
 Only what the CLI reports decides an outage: `api_error_status` 429 or 5xx in its JSON, a
 `terminal_reason` or `subtype` that names an API, rate-limit, usage-limit or network error, or a
