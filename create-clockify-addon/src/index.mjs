@@ -11,6 +11,8 @@ export {
 } from "./spec.mjs";
 export { checkAddonReadiness, readinessGuidance } from "./ready.mjs";
 export { checkAddonScopes } from "./scopes.mjs";
+export { checkPlantedBugs } from "./planted/run.mjs";
+export { plantedLines } from "./planted/report.mjs";
 export { startAddonStudio } from "./studio.mjs";
 export {
   startLocalHost,

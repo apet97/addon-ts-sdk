@@ -67,7 +67,11 @@ the project's tests. It then runs the approved invariants itself: it writes a ru
 generator's template into a temporary folder, checks that `workflow/invariants.ts` still has the
 hash the approval recorded, and checks the invariants with seeded random steps against the
 Clockify twin, with faults and removal. An edited `tests/invariants.test.ts` or verify script
-therefore cannot hide a broken invariant. Last, it runs the [local host](local-host.md) with
+therefore cannot hide a broken invariant. An invariant can also be too weak to break: "answers 200
+and returns a list" holds with hours that are always 0. So `npm run verify` ends with
+[planted bugs](../../create-clockify-addon/README.md#planted-bugs). It changes one thing in a copy of
+the project and runs the tests on it. `npm run verify` warns for each bug that no test notices, and
+the `planted` check of `verify` fails. Last, `verify` runs the [local host](local-host.md) with
 `--offline`: install, open and screenshot every page, uninstall, and check that no data remains.
 Inside an outer sandbox where `sandbox-exec` cannot nest, pass `--no-offline` (`offline: false`
 from code); the host still refuses non-loopback fetches. A passing verify records

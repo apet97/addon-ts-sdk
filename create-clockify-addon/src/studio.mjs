@@ -64,6 +64,8 @@ export async function startAddonStudio(options = {}) {
       return checkAddonReadiness({
         directory,
         audit: false,
+        // The Studio checks after each save. The planted bugs take too long for that.
+        planted: false,
         signal: run.signal,
       }).catch((error) => ({
         ready: false,

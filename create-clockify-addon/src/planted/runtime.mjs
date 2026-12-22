@@ -1,0 +1,485 @@
+// Copied into a temporary copy of an add-on's src while its tests run with a planted bug. Never part of an add-on:
+// the project's own src does not import it, and no package exports it.
+import { appendFileSync, readFileSync } from "node:fs";
+
+/** The bug of this copy: `{ helper, bug }`, or `{}` for a copy without a bug in a helper. */
+const planted = JSON.parse(
+  readFileSync(new URL("./bug.json", import.meta.url), "utf8"),
+);
+const record = process.env.CLOCKIFY_PLANTED_RECORD;
+const HOUR = 3_600_000;
+const DAY = 24 * HOUR;
+
+const sites = {};
+/** What the add-on answered, sent to Clockify and stored, by what it did. */
+const seen = new Map();
+let called = false;
+let applied = false;
+const users = new Set();
+
+process.on("exit", () => {
+  if (record)
+    appendFileSync(
+      record,
+      JSON.stringify({
+        sites,
+        called,
+        applied,
+        seen: [...seen].map(([what, bodies]) => [what, [...bodies]]),
+      }) + "\n",
+    );
+});
+
+// Probes of the code bugs.
+
+const operators = {
+  "<": [(a, b) => a < b, (a, b) => a <= b],
+  "<=": [(a, b) => a <= b, (a, b) => a < b],
+  ">": [(a, b) => a > b, (a, b) => a >= b],
+  ">=": [(a, b) => a >= b, (a, b) => a > b],
+  "+": [(a, b) => a + b, (a, b) => a - b],
+  "-": [(a, b) => a - b, (a, b) => a + b],
+};
+const note = (id, differs) => (sites[id] = sites[id] || differs);
+
+export function either(id, left, operator, right) {
+  const [run, wrong] = operators[operator];
+  const value = run(left, right);
+  note(id, typeof value !== "string" && !Object.is(value, wrong(left, right)));
+  return value;
+}
+
+export function zero(id, value) {
+  note(id, typeof value === "number" && value !== 0 && !Number.isNaN(value));
+  return value;
+}
+
+// What the add-on does that somebody can see.
+
+const words =
+  /eyJ[\w-]{10,}\.[\w-]{10,}\.[\w-]{10,}|\b[0-9a-f]{8}-[0-9a-f-]{27}\b|\b[\w+/-]{32,}={0,2}|nonce(=|-)["']?[\w+/=-]+/gi;
+/** Text without tokens, random values and readings of the clock, which differ from run to run. */
+const steady = (text) =>
+  text
+    .replace(words, "~")
+    .replace(/\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.(?!000)\d{3}Z/g, "~now")
+    .replace(/\b1[6-9]\d{8}(?!000)\d{3}(\.\d+)?\b/g, "~now");
+const asText = (body) =>
+  body === undefined || body === null
+    ? ""
+    : typeof body === "string"
+      ? body
+      : body instanceof Uint8Array
+        ? new TextDecoder().decode(body)
+        : JSON.stringify(body);
+
+function saw(what, body) {
+  if (!record) return;
+  const key = steady(what);
+  let bodies = seen.get(key);
+  if (!bodies) seen.set(key, (bodies = new Set()));
+  bodies.add(steady(asText(body)));
+}
+
+function rememberUser(token) {
+  try {
+    const { user } = JSON.parse(
+      Buffer.from(token.split(".")[1], "base64url").toString(),
+    );
+    if (typeof user === "string") users.add(user);
+  } catch {
+    // Not a token.
+  }
+}
+
+function watchedFetch(send = globalThis.fetch) {
+  return async (input, init) => {
+    const request = new Request(input, init);
+    const { pathname } = new URL(request.url);
+    if (request.method !== "GET")
+      saw(`${request.method} ${pathname}`, await request.clone().text());
+    const response = await send(request);
+    if (request.method === "GET" && pathname.endsWith("/users") && response.ok)
+      for (const { id } of await response
+        .clone()
+        .json()
+        .catch(() => []))
+        users.add(id);
+    return response;
+  };
+}
+
+function watchedDatabase(db, tables) {
+  const watch = (statements) => {
+    for (const { sql, params } of statements)
+      if (
+        /^\s*(?:INSERT|UPDATE|DELETE|REPLACE|WITH)\b/i.test(sql) &&
+        tables.some((table) => sql.includes(table))
+      )
+        saw(sql.replace(/\s+/g, " ").trim(), params);
+  };
+  return {
+    dialect: db.dialect,
+    run: (statement) => (watch([statement]), db.run(statement)),
+    atomic: (statements) => (watch(statements), db.atomic(statements)),
+    ...(db.withMigrationLock && {
+      withMigrationLock: (namespace, fn) => db.withMigrationLock(namespace, fn),
+    }),
+    ...(db.close && { close: () => db.close() }),
+  };
+}
+
+const tablesOf = (migrations = []) =>
+  migrations.flatMap(({ statements }) =>
+    statements.flatMap((statement) =>
+      [
+        ...JSON.stringify(statement).matchAll(
+          /\bCREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?\W*(\w+)/gi,
+        ),
+      ].map((match) => match[1]),
+    ),
+  );
+
+const header = (request, name) => [request.headers[name]].flat()[0] ?? "";
+
+/** `defineAddon` of the kit, with what the add-on does noted and, for "deletes", each delete event lost. */
+export function watchedAddon(defineAddon) {
+  return (input) => {
+    const addon = defineAddon(input);
+    const tables = tablesOf(addon.definition.migrations);
+    const environments = new WeakMap();
+    const environment = (env = {}) => {
+      let own = environments.get(env);
+      if (!own)
+        environments.set(
+          env,
+          (own = {
+            ...env,
+            fetch: watchedFetch(env.fetch),
+            ...(env.db && { db: watchedDatabase(env.db, tables) }),
+          }),
+        );
+      return own;
+    };
+    const watched = new WeakSet();
+    const watch = (instance) => {
+      if (watched.has(instance)) return instance;
+      watched.add(instance);
+      const handle = instance.handle.bind(instance);
+      instance.handle = async (request) => {
+        rememberUser(request.query?.get("auth_token") ?? "");
+        rememberUser(header(request, "x-addon-token"));
+        const event = header(request, "clockify-webhook-event-type");
+        if (planted.bug === "deletes") {
+          called = true;
+          if (event.endsWith("_DELETED")) {
+            applied = true;
+            return { status: 200 };
+          }
+        }
+        const response = await handle(request);
+        saw(
+          `${request.method} ${request.path} answered ${response.status ?? 200}`,
+          response.body,
+        );
+        return response;
+      };
+      return instance;
+    };
+    return Object.freeze({
+      ...addon,
+      instantiate: async (env) =>
+        watch(await addon.instantiate(environment(env))),
+      ready: async (env) => watch(await addon.ready(env && environment(env))),
+      fetchHandler: (value) =>
+        value instanceof Request
+          ? addon.ready().then((app) => watch(app).fetchHandler(value))
+          : async (request) =>
+              watch(
+                await addon.ready(value && environment(value)),
+              ).fetchHandler(request),
+    });
+  };
+}
+
+// The bugs in the helpers.
+
+const moved = (instant, ms) => new Date(Date.parse(instant) + ms).toISOString();
+const movedDay = (day, days) =>
+  moved(`${day}T00:00:00Z`, days * DAY).slice(0, 10);
+const movedWindow = (window, ms) => ({
+  ...window,
+  start: moved(window.start, ms),
+  end: moved(window.end, ms),
+});
+const shift = { day: -1, week: -7 };
+const starts = (entry) => Date.parse(entry.timeInterval?.start ?? "");
+const running = (entry) => !entry.timeInterval?.end;
+const stopped = (entry) => ({
+  ...entry,
+  timeInterval: {
+    ...entry.timeInterval,
+    end: new Date(starts(entry) + HOUR).toISOString(),
+    duration: "PT1H",
+  },
+});
+const otherUser = (id) => [...users].find((other) => other !== id);
+
+/** Every item but the last one, as when a loop ends one page too early. */
+async function* withoutLast(items) {
+  let held;
+  let holding = false;
+  for await (const item of items) {
+    if (holding) yield held;
+    held = item;
+    holding = true;
+  }
+  if (holding) applied = true;
+}
+
+/** The entries of one user as the raw list answers for the window's own bounds, which Clockify reads on a clock. */
+async function* rawEntries(timeEntries, userId, window) {
+  for (let page = 1; ; page++) {
+    const entries = await timeEntries.listForUser({
+      userId,
+      start: window.start,
+      end: window.end,
+      page,
+      "page-size": 200,
+    });
+    yield* entries;
+    if (entries.length < 200) return;
+  }
+}
+
+/**
+ * A reader of the entries that start in a window, with the planted bug. `read(userIds, window, running)` is the
+ * kit's own reader.
+ */
+async function* entries({ read, raw, userIds, window, wantsRunning }) {
+  const start = Date.parse(window.start);
+  const end = Date.parse(window.end);
+  switch (planted.bug) {
+    case "day":
+    case "week":
+      applied = true;
+      yield* read(
+        userIds,
+        movedWindow(window, shift[planted.bug] * DAY),
+        wantsRunning,
+      );
+      return;
+    case "utc": {
+      const right = [];
+      for await (const entry of read(userIds, window, true))
+        right.push(entry.id);
+      const wrong = [];
+      for (const userId of await userIds())
+        for await (const entry of rawEntries(raw, userId, window))
+          wrong.push(entry);
+      if (
+        wrong.length !== right.length ||
+        wrong.some((entry) => !right.includes(entry.id))
+      )
+        applied = true;
+      yield* wrong.filter((entry) => wantsRunning || !running(entry));
+      return;
+    }
+    case "page":
+      yield* withoutLast(read(userIds, window, wantsRunning));
+      return;
+    case "running":
+      for await (const entry of read(userIds, window, true)) {
+        if (running(entry)) applied = true;
+        yield running(entry) ? stopped(entry) : entry;
+      }
+      return;
+    case "end":
+      for await (const entry of read(
+        userIds,
+        { ...window, end: moved(window.end, 1) },
+        wantsRunning,
+      )) {
+        if (starts(entry) === end) applied = true;
+        yield entry;
+      }
+      return;
+    case "start":
+      for await (const entry of read(userIds, window, wantsRunning)) {
+        if (starts(entry) === start) applied = true;
+        else yield entry;
+      }
+      return;
+    case "user": {
+      const ids = await userIds();
+      for (const id of ids) users.add(id);
+      const label = ids.length > 1;
+      for (const id of ids) {
+        const other = otherUser(id);
+        applied = true;
+        if (other === undefined) continue;
+        for await (const entry of read(() => [other], window, wantsRunning))
+          yield label ? { ...entry, userId: id } : entry;
+      }
+      return;
+    }
+  }
+}
+
+const zoned = (real, zoneAt) => ({
+  real,
+  utc: (args) => args.with(zoneAt, "UTC"),
+});
+
+/** A helper that turns days or instants into a period: `day`, `week` and `utc` change what it is asked. */
+function period({ real, utc }, back) {
+  return (...args) => {
+    called = true;
+    const right = real(...args);
+    const wrong =
+      planted.bug === "utc"
+        ? real(...utc(args))
+        : back(real, args, shift[planted.bug]);
+    if (JSON.stringify(right) !== JSON.stringify(wrong)) applied = true;
+    return wrong;
+  };
+}
+
+const backs = {
+  startOfDayIn: (real, [day, ...rest], days) =>
+    real(movedDay(day, days), ...rest),
+  localPeriod: (real, [day, options], days) => {
+    // Move the period itself: a day before the asked one is often in the same week.
+    const { from, through, ...right } = real(day, options);
+    const on = (moving) =>
+      real(movedDay(moving, days), { ...options, period: "day" });
+    return {
+      ...right,
+      from: on(from).from,
+      through: on(through).through,
+      start: on(from).start,
+      end: on(through).end,
+    };
+  },
+  dayIn: (real, args, days) => movedDay(real(...args), days),
+  dayWindow: (real, [from, to = from, zone], days) =>
+    real(movedDay(from, days), movedDay(to, days), zone),
+};
+
+const makers = {
+  startOfDayIn: (real) => period(zoned(real, 1), backs.startOfDayIn),
+  dayIn: (real) => period(zoned(real, 1), backs.dayIn),
+  localPeriod: (real) =>
+    period(
+      { real, utc: ([day, options]) => [day, { ...options, timeZone: "UTC" }] },
+      backs.localPeriod,
+    ),
+  dayWindow: (real) =>
+    period({ real, utc: ([from, to]) => [from, to, "UTC"] }, backs.dayWindow),
+  timeEntriesIn:
+    (real) =>
+    (clockify, window, options = {}) => {
+      called = true;
+      const named =
+        options.userIds ??
+        (options.userId !== undefined ? [options.userId] : undefined);
+      let ids = named;
+      const userIds = async () => {
+        if (!ids) {
+          ids = [];
+          for (let page = 1; ; page++) {
+            const list = await clockify.users.list({
+              status: "ALL",
+              "include-roles": false,
+              page,
+              "page-size": 200,
+            });
+            ids.push(...list.map(({ id }) => id));
+            if (list.length < 200) break;
+          }
+        }
+        return ids;
+      };
+      return entries({
+        read: async function* (from, span, withRunning) {
+          yield* real(clockify, span, {
+            userIds: await from(),
+            ...(withRunning && { running: true }),
+          });
+        },
+        raw: clockify.timeEntries,
+        userIds,
+        window,
+        wantsRunning: options.running === true,
+      });
+    },
+  entriesStartingIn:
+    (real) =>
+    (reader, userId, window, ...rest) => {
+      called = true;
+      return entries({
+        read: async function* (from, span) {
+          for (const id of await from()) yield* real(reader, id, span, ...rest);
+        },
+        raw: reader,
+        userIds: async () => [userId],
+        window,
+        wantsRunning: true,
+      });
+    },
+  listAll:
+    (real) =>
+    async (...args) => {
+      called = true;
+      const items = await real(...args);
+      if (items.length) applied = true;
+      return items.slice(0, -1);
+    },
+  iterAll:
+    (real) =>
+    (...args) => {
+      called = true;
+      return withoutLast(real(...args));
+    },
+  iterPages: (real) =>
+    async function* (...args) {
+      called = true;
+      let held;
+      for await (const page of real(...args)) {
+        if (held) yield held;
+        held = page;
+      }
+      if (!held) return;
+      if (held.items.length) applied = true;
+      yield { ...held, items: held.items.slice(0, -1) };
+    },
+  names:
+    (real) =>
+    async (...args) => {
+      called = true;
+      const names = await real(...args);
+      const last = [...names.keys()].at(-1);
+      if (last !== undefined) applied = true;
+      names.delete(last);
+      return names;
+    },
+  zero:
+    (real) =>
+    (...args) => {
+      called = true;
+      if (real(...args) !== 0) applied = true;
+      return 0;
+    },
+};
+
+const makerOf = {
+  projectNames: "names",
+  userNames: "names",
+  entryHours: "zero",
+  entryMilliseconds: "zero",
+  billableAmount: "zero",
+};
+
+/** The kit's helper, or the helper with this copy's bug. */
+export const helper = (name, real) =>
+  planted.helper === name ? makers[makerOf[name] ?? name](real) : real;

@@ -16,6 +16,7 @@ import { basename, join, relative, resolve } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { format } from "prettier";
 import { compileSpec, peer } from "./compile.mjs";
+import { plantedVerdict } from "./planted/report.mjs";
 import { project, reachedScripts } from "./project.mjs";
 import { blocked, checkAddonReadiness, placeholderKey } from "./ready.mjs";
 import { runLocalHost } from "./host.mjs";
@@ -1000,6 +1001,9 @@ export async function verifyAddon({ directory = ".", offline } = {}) {
           ].join("\n")
         : `npm run verify failed:\n${tail(verify.output)}`,
   });
+  // npm run verify only warns about a bug that no check notices. Here it fails.
+  if (verify.code === 0)
+    checks.push({ id: "planted", ...plantedVerdict(verify.output) });
   // npm scripts run project code, so read the approval again before trusting the files it covers.
   const after = await approvalState(target);
   checks.push(
@@ -1063,7 +1067,13 @@ export async function verifyAddon({ directory = ".", offline } = {}) {
 export async function auditAddon({ directory = ".", signal } = {}) {
   const target = resolve(directory);
   const state = await requireApproval(target);
-  const report = await checkAddonReadiness({ directory: target, signal });
+  const record = await verifiedRecord(target, state.current.digest);
+  const report = await checkAddonReadiness({
+    directory: target,
+    signal,
+    // A passing verify of this code tried the planted bugs.
+    planted: !record,
+  });
   const attended = approvalMode(state.approval) === "attended";
   const checks = [
     ...report.checks,
@@ -1075,7 +1085,6 @@ export async function auditAddon({ directory = ".", signal } = {}) {
         : `${unattendedNote(state.approval)} A person must approve at a terminal before a deploy.`,
     },
   ];
-  const record = await verifiedRecord(target, state.current.digest);
   if (record) {
     const { audit: _previous, ...verified } = record;
     await writeFile(

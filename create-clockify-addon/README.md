@@ -128,7 +128,8 @@ files, review the files that `npm run doctor` reports as unused, run
 | `npm run doctor`      | Validates the spec and reports missing or unused handler files.                                                                          |
 | `npm run spec:check`  | Also reports missing, extra or edited generated files, verify scripts and Stop hook. Both checks are read-only.                          |
 | `npm run verify:fast` | Type-checks the project and checks generated files. The Claude Stop hook formats the project, then runs this and ESLint until they pass. |
-| `npm run verify`      | Adds ESLint, Prettier and the signed end-to-end test. Fails while a handler that lists `uses` is still the generated stub.               |
+| `npm run verify`      | Adds ESLint, Prettier, the project's tests and `npm run planted`. Fails while a handler that lists `uses` is still the generated stub.   |
+| `npm run planted`     | Plants bugs in copies of the project and warns for each one that no test notices. See [Planted bugs](#planted-bugs).                     |
 | `npm run format`      | Formats every file with Prettier. Run it when `npm run verify` fails on the format check.                                                |
 | `npm run dev`         | Reruns the offline test on changes using the local Clockify emulator.                                                                    |
 | `npm run ready`       | Checks Marketplace readiness. See [Readiness](#readiness).                                                                               |
@@ -212,6 +213,9 @@ derive the exact sorted set from all handlers. If supplied, it must match.
 | `E_SCOPE_MISSING`, `E_SCOPE_UNUSED`                | Add the scope required by the named operation or remove the unused scope.                                                             |
 | `E_RAW_TIME_WINDOW`                                | Read time entries with the helper the message names. Clockify reads a direct call's `start` and `end` on the caller's clock.          |
 | `E_RAW_CLOCK`                                      | Read the time from `ctx.now()` and pass it to library code. The tests run the add-on on Clockify's clock, not the process's.          |
+| `E_PLANTED_BUG`                                    | Write the check that the message names. See [Planted bugs](#planted-bugs).                                                            |
+| `E_PLANTED_TEST`                                   | Do not read or change the text of `src` in a test. List your own bug in `tests/planted.json`.                                         |
+| `E_PLANTED`                                        | Repair the entry of `tests/planted.json` that the message names, or make the project's tests pass.                                    |
 | `E_MISSING_HANDLER`                                | Run `npm run regenerate` to create the handler files.                                                                                 |
 | `E_UNUSED_HANDLER`                                 | No slot uses the file. Move shared code to `src/lib/` or delete the file. Regeneration keeps it.                                      |
 | `E_GENERATED_DRIFT`                                | Run `npm run regenerate` to restore the generated files, the verify scripts and the Stop hook.                                        |
@@ -230,6 +234,36 @@ validates. It prints the URL to install by URL in Clockify and never prints a
 secret. Wrangler must be logged in (`wrangler login`). The steps, and the same
 recipe for Node, are in the
 [deployment guide](https://github.com/apet97/addon-ts-sdk/blob/main/docs/guides/deployment-and-operations.md#deploy-a-workers-project).
+
+### Planted bugs
+
+A test that only checks "answers 200 and returns a list" passes with hours that are always 0.
+`npm run planted` (`create-clockify-addon --planted`, `checkPlantedBugs()` from code) finds such
+tests. It changes one thing in a copy of the project, runs the project's tests on the copy and
+expects one of them to fail. `npm run verify` runs it last. Three kinds of bugs are tried:
+
+- Bugs in the kit's helpers that the add-on calls: the period is one day or one week early, the
+  time zone is ignored, the end of a list is lost, deletes are lost, a running timer counts, an entry
+  exactly on a bound is wrong, or the entries belong to another user. Only the bugs that the add-on's
+  code can meet are tried. For example, a period that the add-on reads in UTC on purpose gets no
+  time-zone bug.
+- At most 20 bugs in the add-on's own code: `<` for `<=`, `+` for `-` in arithmetic on time, and a
+  length that is always 0. Only places where the changed value differs in some test are used.
+- The bugs that `tests/planted.json` lists. Each entry is
+  `{ "bug": "a report without the last day", "file": "src/lib/report.ts", "from": "day <= last", "to": "day < last" }`,
+  and `from` must occur in the file exactly once.
+
+A missed bug prints `warning E_PLANTED_BUG` with the place, what somebody would see, and what to
+check. `npm run verify` still passes. `npm run ready` and `--workflow verify` fail.
+
+A bug in the first two kinds is missed only with a reason. Either no test runs the code or
+has the data that the bug needs, or the bug changes an answer of the add-on, a write to Clockify or a
+write to the add-on's own tables, twice in the same way, while two runs without the bug agree. A bug
+that changes nothing of this is printed as a `note`, because the changed code can mean the same.
+
+The tests run on a copy of `src`. A test must not read the text of `src`: the check leaves out a
+test that fails in an unchanged copy, with `warning E_PLANTED_TEST`. The planted code exists only in these
+copies (`.planted-*`, deleted at the end). Neither package can switch a bug on in an add-on.
 
 ### Readiness
 
@@ -257,6 +291,7 @@ that a tool can read. The checks are:
   without an argument, `performance.timeOrigin`) fails with `E_RAW_CLOCK`,
   unless a `// raw-clock: <reason>` comment above it accepts it: a handler
   reads the time from `ctx.now()`. It fails when it cannot run.
+- `planted`: a test notices each [planted bug](#planted-bugs). It runs after the runtime checks.
 - `key`: the manifest key is not the placeholder `replace-with-your-unique-addon-key`.
 - `listing`: the manifest has a description and an icon.
 - Runtime checks: the add-on runs in the local emulator. It must serve its
@@ -368,7 +403,7 @@ code at an interactive terminal, and refuses in agent or CI runs; `--unattended`
 approval marked `mode: "unattended"`, which the audit reports as a warning and the preview as a
 blocker. `verify` runs `npm run verify` with the generated scripts, then the approved
 `workflow/invariants.ts` from its own runner, so an edited invariants test cannot hide a broken
-rule. `preview` writes `dist/preview/` with a self-contained bundle and `preview.json` holding the
+rule. It fails when a [planted bug](#planted-bugs) goes unnoticed. `preview` writes `dist/preview/` with a self-contained bundle and `preview.json` holding the
 exact deploy commands, and fails until verify and the audit have passed for the current code;
 `--dry-run` starts a Node bundle offline and compares its manifest. The functions `startAddonRequest`, `proposeAddon`, `approveAddon`,
 `generateApprovedAddon`, `verifyAddon`, `auditAddon`, `buildPreview` and `runWorkflow` do the same

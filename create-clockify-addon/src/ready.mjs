@@ -5,6 +5,8 @@ import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
+import { missedText } from "./planted/report.mjs";
+import { checkPlantedBugs } from "./planted/run.mjs";
 import { AddonSpecError } from "./schema.mjs";
 import { checkAddonScopes } from "./scopes.mjs";
 import { checkGeneratedAddon } from "./spec.mjs";
@@ -106,6 +108,7 @@ export const readinessGuidance = {
     "#webhooks",
   "logs.redacted": checklist + "#installation-token",
   errors: "local check: the add-on reports no errors",
+  planted: "local check: the tests and invariants notice a broken add-on",
   dependencies: publishing + "#application-security",
 };
 
@@ -413,6 +416,28 @@ async function scopes(directory) {
       };
 }
 
+/** The planted bugs as a readiness check. A check that cannot run fails, because it proves nothing. */
+async function planted(directory, signal) {
+  let report;
+  try {
+    report = await checkPlantedBugs({ directory, signal });
+  } catch (error) {
+    if (!(error instanceof AddonSpecError)) throw error;
+    return { id: "planted", status: "fail", message: error.reason };
+  }
+  return report.ok
+    ? {
+        id: "planted",
+        status: "pass",
+        message: `The tests and invariants notice ${report.noticed} of ${report.tried} planted bugs. The others changed nothing that a test could see.`,
+      }
+    : {
+        id: "planted",
+        status: "fail",
+        message: report.missed.map(missedText).join("\n"),
+      };
+}
+
 /** Check a spec project against the Marketplace review rules that local code can show. */
 export async function checkAddonReadiness(options = {}) {
   const directory = resolve(options.directory ?? ".");
@@ -474,8 +499,16 @@ export async function checkAddonReadiness(options = {}) {
         },
     listing(compiled),
   );
-  if (checks[0].status === "pass")
-    checks.push(...(await runtime(directory, target.store, options.signal)));
+  if (checks[0].status === "pass") {
+    const ran = await runtime(directory, target.store, options.signal);
+    checks.push(...ran);
+    // An add-on that does not start has no tests to try a bug on.
+    if (
+      options.planted !== false &&
+      !ran.some(({ id, status }) => id === "runtime" && status === "fail")
+    )
+      checks.push(await planted(directory, options.signal));
+  }
   if (options.audit !== false)
     checks.push(await audit(directory, options.signal));
   options.signal?.throwIfAborted();

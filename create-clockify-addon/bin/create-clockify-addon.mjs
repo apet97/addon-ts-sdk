@@ -11,10 +11,12 @@ import {
   checkAddonReadiness,
   checkAddonScopes,
   checkGeneratedAddon,
+  checkPlantedBugs,
   deployAddon,
   doctorAddonSpec,
   generateApprovedAddon,
   generateFromSpec,
+  plantedLines,
   proposeAddon,
   runWorkflow,
   scaffoldClockifyAddon,
@@ -29,6 +31,7 @@ const HELP = `Usage: create-clockify-addon <directory> [options]
        create-clockify-addon [directory] --spec <file> [--regenerate | --check [--strict] | --doctor]
        create-clockify-addon [directory] --regenerate | --check [--strict] | --doctor
        create-clockify-addon [directory] --ready [--plan PLAN] [--json]
+       create-clockify-addon [directory] --planted [--json]
        create-clockify-addon [directory] --deploy [--force]
        create-clockify-addon [directory] --studio [--port <port>]
        create-clockify-addon [directory] --tunnel <hostname> [--tunnel-name <name>] [--port <port>]
@@ -46,7 +49,10 @@ Options:
   --doctor                     Check the spec and handler list without writing.
   --ready                      Check Marketplace readiness, with the add-on running in the emulator.
   --plan PLAN                  With --ready, check the operations against PLAN instead of minimalSubscriptionPlan.
-  --json                       Print the readiness report as JSON.
+  --planted                    Break a copy of the add-on on purpose, one bug at a time, run the project's tests
+                               against each copy and warn for each bug that no test notices. npm run verify uses it;
+                               --ready and --workflow verify fail on such a bug. Exit code 0 with warnings.
+  --json                       Print the readiness report, or the report of --planted, as JSON.
   --deploy                     Worker projects: run npm run verify, build, create the D1 database on the
                                first deploy, deploy with wrangler as the Worker named in wrangler.toml,
                                then check that the deployed /manifest answers 200 and validates.
@@ -247,6 +253,7 @@ try {
       doctor: { type: "boolean" },
       ready: { type: "boolean" },
       deploy: { type: "boolean" },
+      planted: { type: "boolean" },
       force: { type: "boolean" },
       json: { type: "boolean" },
       studio: { type: "boolean" },
@@ -383,6 +390,18 @@ try {
       log: (line) => console.log(line),
     });
     if (!result.ok) process.exitCode = 1;
+  } else if (values.planted) {
+    if (
+      positionals.length > 1 ||
+      Object.keys(values).some((key) => !["planted", "json"].includes(key))
+    )
+      throw new Error("Use --planted with at most one directory and --json.");
+    const report = await checkPlantedBugs({ directory: positionals[0] });
+    console.log(
+      values.json
+        ? JSON.stringify(report, null, 2)
+        : plantedLines(report).join("\n"),
+    );
   } else if (values.ready) {
     if (
       positionals.length > 1 ||

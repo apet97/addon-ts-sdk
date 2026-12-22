@@ -323,6 +323,8 @@ export interface ReadinessOptions {
   readonly directory?: string;
   /** Run npm audit on production dependencies. Defaults to true. */
   readonly audit?: boolean;
+  /** Plant bugs and run the project's tests against each, which takes up to about a minute. Defaults to true. */
+  readonly planted?: boolean;
   /** Stop the checks and their processes. The call then rejects with the abort reason. */
   readonly signal?: AbortSignal;
 }
@@ -413,6 +415,64 @@ export function checkAddonScopes(
 export function checkAddonScopes(
   options?: ScopeCheckOptions,
 ): Promise<ScopeReport>;
+
+/** A bug that the kit planted in a copy of the add-on. */
+export interface PlantedBug {
+  /**
+   * `platform`: a bug in one of the kit's helpers that the add-on calls. `code`: a comparison, period or length in the
+   * add-on's own code. `declared`: a bug that the project lists in tests/planted.json.
+   */
+  readonly kind: "platform" | "code" | "declared";
+  /** Where the add-on meets the bug, as `src/lib/hours.ts:12`. */
+  readonly places: readonly string[];
+  readonly bug: string;
+  /** What a test must check to notice the bug. */
+  readonly check: string;
+}
+
+export interface MissedBug extends PlantedBug {
+  /** The case that no test brings the add-on into. */
+  readonly why?: string;
+  /** What somebody would see: an answer, a request to Clockify or a stored row, with and without the bug. */
+  readonly difference?: {
+    readonly what: string;
+    readonly was?: string;
+    readonly is?: string;
+  };
+}
+
+export interface PlantedReport {
+  readonly directory: string;
+  /** True when a check noticed every bug that has an effect. */
+  readonly ok: boolean;
+  readonly tried: number;
+  readonly noticed: number;
+  /** Bugs that no test and no invariant noticed. */
+  readonly missed: readonly MissedBug[];
+  /** Bugs that changed nothing that anybody could see in any test. They are not counted as missed. */
+  readonly unseen: readonly PlantedBug[];
+  /** Comparisons and lengths in src that no test runs. */
+  readonly unreached: readonly string[];
+  /** Test files that fail in an unchanged copy of the project. They were not used. */
+  readonly skipped: readonly {
+    readonly test: string;
+    readonly output: string;
+  }[];
+  readonly ms: number;
+}
+
+/**
+ * Break the add-on on purpose and report each bug that its tests and invariants do not notice. The bugs go into a
+ * temporary copy of the project: into the kit's helpers that the add-on calls, into at most 20 comparisons and
+ * calculations with time in its own code, and those that tests/planted.json lists.
+ */
+export function checkPlantedBugs(options?: {
+  readonly directory?: string;
+  readonly signal?: AbortSignal;
+}): Promise<PlantedReport>;
+
+/** The report as the lines that `create-clockify-addon --planted` prints. */
+export function plantedLines(report: PlantedReport): string[];
 
 export interface ReadinessReport {
   readonly directory: string;
@@ -892,7 +952,8 @@ export function verifyAddon(options?: {
   readonly directory: string;
   readonly ok: boolean;
   readonly checks: readonly {
-    readonly id: "scripts" | "verify" | "invariants" | "host" | "code";
+    readonly id:
+      "scripts" | "verify" | "planted" | "invariants" | "host" | "code";
     readonly ok: boolean;
     readonly message: string;
     readonly report?: LocalHostReport;
