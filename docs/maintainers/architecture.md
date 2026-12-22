@@ -38,7 +38,7 @@ The root entrypoint must bundle for browser and Worker targets without `node:*` 
 
 `@apet97/clockify115-sdk` and `@apet97/clockify115-testkit` are built from `clockify-ts-sdk`. A checkout does not install them from npm. `.clockify-ts-sdk-ref` pins the commit.
 
-- `scripts/sdk-pin.mjs` owns the pin and `locateSdk()`, the one place that chooses the checkout: first `CLOCKIFY_TS_SDK_DIR`, then a sibling `../clockify-ts-sdk` (both are the paired mode, for work on both repositories), then `.sdk/<pin>/clockify-ts-sdk` (the fetched mode).
+- `scripts/sdk-pin.mjs` owns the pin and `locateSdk()`, the one place that chooses the checkout. It takes `CLOCKIFY_TS_SDK_DIR` first, then a sibling `../clockify-ts-sdk` (both are the paired mode, for work on both repositories), then `.sdk/<pin>/clockify-ts-sdk` (the fetched mode).
 - `scripts/pair.mjs` owns `npm run local:setup`, which fetches and builds the pinned commit in the fetched mode and links both packages into `node_modules`. It also owns the build record and `pair:check`.
 - Scripts that pack or read the SDK (`verify:scaffolds`, `verify:quick-start`, the benchmark) follow the link in `node_modules`, so they use what the tests use.
 

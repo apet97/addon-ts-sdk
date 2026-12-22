@@ -73,7 +73,7 @@ npm run verify:registry
 
 - imports the SDK from ESM, CommonJS and TypeScript, and imports the creator API
 - runs the installed creator's help command
-- generates a Node minimal project with the version-pinned `npm create`. The project must resolve the exact SDK version, type-check, serve a schema-valid manifest with one component and no lifecycle or webhook descriptors, return 404 for an unknown path, reject an unsigned component request and fail closed without a public origin.
+- generates a Node minimal project with the version-pinned `npm create`. The project must resolve the exact SDK version and type-check. It must serve a schema-valid manifest with one component and no lifecycle or webhook descriptors. It must return 404 for an unknown path, reject an unsigned component request and fail closed without a public origin.
 
 It removes its temporary files. A dry-run publish is not registry installation proof.
 
@@ -105,7 +105,7 @@ Coverage (statements, branches, functions, lines) was 97.66%, 94.9%, 99.17%, 98.
 
 The 1.2.0 runtime change merged at `85bffc9790afd1eb19b56feeb0536fec6cee4f5f` and passed [run `31214619268`](https://github.com/apet97/addon-ts-sdk/actions/runs/31214619268). The version bump `f067e5b73be0c903abcf516e1da91e95d395def9` then passed the run in the table.
 
-- **1.2.0** (after publication): a temporary add-on from the published `create-clockify-addon@1.2.0`, exposed through a `cloudflared` tunnel, was installed on `https://developer.clockify.me` with all seven time-entry webhook events of schema 1.6 (Clockify has no read or list webhook event). API-driven time-entry CRUD verified `INSTALLED`, `DELETED`, the signed component and five webhooks (`NEW_TIME_ENTRY`, `TIME_ENTRY_UPDATED`, `TIME_ENTRY_DELETED`, `NEW_TIMER_STARTED`, `TIMER_STOPPED`), each with signature check, constant-time token comparison and `204`. `TIME_ENTRY_SPLIT` and `TIME_ENTRY_RESTORED` were not exercised: neither has a discoverable public REST endpoint, so they need a UI action.
+- **1.2.0** (after publication): a temporary add-on from the published `create-clockify-addon@1.2.0`, exposed through a `cloudflared` tunnel. It was installed on `https://developer.clockify.me` with all seven time-entry webhook events of schema 1.6 (Clockify has no read or list webhook event). API-driven time-entry CRUD verified `INSTALLED`, `DELETED`, the signed component and five webhooks (`NEW_TIME_ENTRY`, `TIME_ENTRY_UPDATED`, `TIME_ENTRY_DELETED`, `NEW_TIMER_STARTED`, `TIMER_STOPPED`), each with signature check, constant-time token comparison and `204`. `TIME_ENTRY_SPLIT` and `TIME_ENTRY_RESTORED` were not exercised: neither has a discoverable public REST endpoint, so they need a UI action.
 - **1.1.0** (before publication): a `cloudflared` pass with an unpublished tarball scaffold accepted the manifest and, as the publisher confirmed, exercised installation, component authentication, webhook delivery and uninstall cleanup.
 
 The 1.1.0 pass also added vendored schema `1.6` with provenance. Against vendored `1.5` it adds only the webhook `TIME_OFF_REQUEST_STARTED` and the component type `timeentries.action.uiblocks`. The unsupported-version probe moved to `1.7` (live endpoint: HTTP 400).

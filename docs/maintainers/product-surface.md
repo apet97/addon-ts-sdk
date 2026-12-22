@@ -17,7 +17,7 @@ The package is a layered TypeScript toolkit for CAKE.com Marketplace add-ons for
 - **Browser responses.** Hardened HTML and JSON, CSP directives that callers cannot override, fail-closed public-origin resolution and a UI bridge.
 - **Storage.** Encrypted installation-store contracts, generation deletion when the caller supplies the generation, and webhook idempotency leases. A delete without a generation is unconditional, because the `DELETED` payload has none.
 - **`ClockifyAddonClient`:** token exchange, structured settings, encoded path and query values, bounded retries, caller aborts and fail-closed redirects.
-- **Creator**, a separate ESM-only workspace with a typed programmatic export. Its packed artifact generates Node and Worker, minimal and all, projects that install the packed SDK, type-check, run, serve schema-valid manifests with exact route counts, exercise Worker routes in real `workerd` and compile Worker entry points in Wrangler dry-runs.
+- **Creator**, a separate ESM-only workspace with a typed programmatic export. Its packed artifact generates Node and Worker projects, minimal and all. They install the packed SDK, type-check, run and serve schema-valid manifests with exact route counts. Worker routes run in real `workerd`, and Worker entry points compile in Wrangler dry-runs.
 - The [spec compiler](../../create-clockify-addon/README.md#generate-from-a-spec) validates a closed JSON document, derives scopes from handler operations and builds a `defineAddon` project. It keeps local handler files and supports the five Node or Worker storage combinations, with signed offline tests on the Clockify testkit.
 - Package documentation and the vendored schemas.
 

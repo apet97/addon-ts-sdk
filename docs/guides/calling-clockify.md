@@ -66,7 +66,7 @@ if (!entityBase) throw new Error("Installation has no valid entity API base");
 npm test -w @apet97/clockify-addon-sdk -- tests/addon-client.test.ts
 ```
 
-In an integration environment, capture redacted request metadata. Confirm that a request uses the verified origin, sends `X-Addon-Token` and no `Authorization`, encodes hostile IDs as one segment, retries a read, and does not repeat a write after an ambiguous failure.
+In an integration environment, capture redacted request metadata. Confirm that a request uses the verified origin, and sends `X-Addon-Token` and no `Authorization`. Confirm that hostile IDs are encoded as one segment. Confirm that a read is retried and that a write is not repeated after an ambiguous failure.
 
 ## Reference
 

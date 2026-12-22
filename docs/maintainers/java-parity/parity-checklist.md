@@ -14,7 +14,7 @@ Verified Java-parity requirements and intentional TypeScript extensions. Baselin
 
 ## Clockify layer
 
-- [x] Webhook, lifecycle and component registration register the route (POST, POST, GET) and add the manifest descriptor
+- [x] Webhook, lifecycle and component registration register the route (POST, POST, GET) and push to `manifest.webhooks`, `manifest.lifecycle` and `manifest.components`
 - [x] Custom settings registration registers a GET route and sets `manifest.settings` to the path
 - [x] A failed duplicate registration leaves the manifest unchanged
 - [x] JWT verification matches the RSA signature parser (`issuer=clockify`, `type=addon`, `sub=addonKey`) and pins RS256

@@ -46,9 +46,9 @@ npm run pair:check
 
 ### The SDK pin
 
-`.clockify-ts-sdk-ref` is the one source of the pin: a 40-character clockify-ts-sdk commit. `npm run pin:sdk` writes it from the clean paired checkout's HEAD. In the paired mode, `pair:build`, `pair:check` and `verify:quick-start` accept a pin that is the paired HEAD or an ancestor, so a branch that did not move the pin stays valid after the SDK merges ahead of it. The fetched mode and CI use exactly the pin.
+`.clockify-ts-sdk-ref` is the one source of the pin: a 40-character clockify-ts-sdk commit. `npm run pin:sdk` writes it from the clean paired checkout's HEAD. In the paired mode, `pair:build`, `pair:check` and `verify:quick-start` accept a pin that is the paired HEAD or an ancestor. So a branch that did not move the pin stays valid after the SDK merges ahead of it. The fetched mode and CI use exactly the pin.
 
-When two merged branches both moved the pin, the `clockify-ts-sdk-ref` merge driver in `.gitattributes` resolves it: to the newer pin when one contains the other, else to the paired SDK HEAD when that contains both (merge clockify-ts-sdk first). Otherwise it stays a conflict: run `npm run pin:sdk`. `pin:sdk` and a paired `pair:build` register the driver in the clone's Git config. The driver and `pin:sdk` need the paired mode, because a fetched checkout has no history. A `merge=ours` rule was rejected: it can keep the older commit and drop the other branch's SDK change without notice.
+When two merged branches both moved the pin, the `clockify-ts-sdk-ref` merge driver in `.gitattributes` resolves it. It takes the newer pin when one contains the other, else to the paired SDK HEAD when that contains both (merge clockify-ts-sdk first). Otherwise it stays a conflict: run `npm run pin:sdk`. `pin:sdk` and a paired `pair:build` register the driver in the clone's Git config. The driver and `pin:sdk` need the paired mode, because a fetched checkout has no history. A `merge=ours` rule was rejected: it can keep the older commit and drop the other branch's SDK change without notice.
 
 ### The pin in CI
 
@@ -109,11 +109,11 @@ The gate packs the SDK, the creator, and the built `wrapper` and `testkit` of th
 
 1. In a temporary folder, it runs each block marked `quick-start=<flow>` in the README files, the getting-started guide and the creator README, in document order. It sets `PUBLIC_BASE_URL`, `CLOCKIFY_PARENT_ORIGIN`, `ALLOW_EPHEMERAL_STORAGE=true` and a random `ADDON_KEY`. It follows `cd`, starts `npm run studio -- --port 0` and requires its page. It sends `curl` to the port of the started project and requires JSON. The `curl $PUBLIC_BASE_URL/manifest` step needs a public HTTPS URL, so the gate leaves it out.
 2. After each `npm install`, each installed package must have the packed version.
-3. It starts each generated project, after `npm install` when the flow does not install it: a Node project with `npm start` and a free `PORT`, a Worker project with `npm start -- --ip 127.0.0.1 --port <port>` (`wrangler dev`) and a `.dev.vars` file.
+3. It starts each generated project, after `npm install` when the flow does not install it. It starts a Node project with `npm start` and a free `PORT`, a Worker project with `npm start -- --ip 127.0.0.1 --port <port>` (`wrangler dev`) and a `.dev.vars` file.
 4. Within `SERVER_START_TIMEOUT_MS`, the project must serve `GET /manifest` on 127.0.0.1 with `baseUrl` equal to `PUBLIC_BASE_URL`. For a spec project, key, name, component types, webhook events and settings must match `addon.spec.json`. A `/healthz` route must answer `{"status":"ok"}`. Then the gate stops the project.
 5. It runs the `verify:registry` consumer checks against the same registry.
 
-It reports the release line of `@apet97/clockify115-sdk`, and fails when a breaking change in its changelog stays on the line of an earlier npm version: under 1.0.0, a breaking change needs a new minor version.
+It reports the release line of `@apet97/clockify115-sdk`. It fails when a breaking change in its changelog stays on the line of an earlier npm version: under 1.0.0, a breaking change needs a new minor version.
 
 ## Independent checks
 
@@ -157,7 +157,7 @@ GitHub Actions runs `.github/workflows/ci.yml` for pushes to `main` and `codex/*
 | `verify:formal`                          | 24.x             | The formal checks. Only this job installs TLC.                   |
 | `ci:minimum`                             | 22.13.0          | `npm run type-check`, then `npm run test:minimum`                |
 
-`ci:verify` is the Node 24.x scripts in this order. The jobs on the oldest Node repeat the tests without workerd, so `ci:verify` leaves `ci:minimum` out. `addon-sdk/tests/ci-workflow.test.ts` fails when a step of `ci:verify` runs in no job or two jobs, when a build comes before `verify:generated`, when a test project or shard has no job, or when an example is in no shard or two shards.
+`ci:verify` is the Node 24.x scripts in this order. The jobs on the oldest Node repeat the tests without workerd, so `ci:verify` leaves `ci:minimum` out. `addon-sdk/tests/ci-workflow.test.ts` fails when a step of `ci:verify` runs in no job or two jobs, or when a build comes before `verify:generated`. It also fails when a test project or shard has no job, or an example is in no shard or two shards.
 
 The workflow has no `concurrency` setting, as in `clockify-ts-sdk`: a newer push cancels no run, and each pushed commit gets its own result.
 
@@ -198,7 +198,7 @@ Start `npm run harness:serve` from the repository root, in a checkout that has t
 3. Enter `observe` to change only the label. Reload the developer workspace and enter `reloaded`. After at least one minute, inspect the sidebar and enter `updated` or `unchanged`. The service restores the original and checks its hash through the loopback listener before it writes the receipt. `restore` cancels without a success record.
 4. Run `npm run harness:receipt` in a second terminal.
 
-To record a blocker, enter `blocked sign-in-required`, `blocked developer-signature-rejected`, `blocked installation-declined` or `blocked no-signed-component`, only with matching evidence. The first three need no verified installation in this observation, and the fourth a signed installation without a signed component. A blocker needs an empty vault at startup and uninterrupted evidence for one installation: a signed event outside that history (a deletion, or an installation with another identity) invalidates the observation. Use `quit` after you disconnect the tunnel.
+To record a blocker, enter `blocked sign-in-required`, `blocked developer-signature-rejected`, `blocked installation-declined` or `blocked no-signed-component`, only with matching evidence. The first three need no verified installation in this observation, and the fourth a signed installation without a signed component. A blocker needs an empty vault at startup and uninterrupted evidence for one installation. A signed event outside that history (a deletion, or an installation with another identity) invalidates the observation. Use `quit` after you disconnect the tunnel.
 
 Each stream accepts at most 1,024 events. Overflow interrupts the observation, and the validator rejects an oversized receipt. A fresh signed installation and component in one continuous process can succeed although the vault held an older installation at startup.
 

@@ -95,7 +95,7 @@ On PostgreSQL, a delete locks the installation's job leases first, then its job 
 npm test -w @apet97/clockify-addon-sdk -- tests/request-verification.test.ts tests/installation-store.test.ts
 ```
 
-In an integration environment, prove that the database holds no plain installation or webhook token, that a stale qualified delete keeps the newer record, and that `INSTALLED` succeeds only after the durable write.
+In an integration environment, prove these three facts. The database holds no plain installation or webhook token. A stale qualified delete keeps the newer record. `INSTALLED` succeeds only after the durable write.
 
 ## Reference
 

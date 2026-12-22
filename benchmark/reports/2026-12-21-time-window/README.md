@@ -14,7 +14,7 @@ Clockify reads the `start` and `end` of the time-entry list as wall-clock time i
 | After | The kit (condition `platform`) | addon-ts-sdk `0b4710b`, clockify-ts-sdk `0b85d3e8` |
 | Raw with twin | No kit, the offline twin (condition `raw-twin`) | the "after" commits |
 
-"Before" ran with `BENCH_TOOLKIT_FROM`, so its agent got the older kit, and the same hidden tests on the same twin graded both kits. Agent: `claude -p` with `claude-sonnet-5-5`, effort medium. Tasks: the two new ones, `t31-payroll-week` and `t32-under-hours` (the installing user is in Los Angeles, Auckland, Belgrade or New York), and four older time tasks (`t12`, `t17`, `t22`, `t23`), with 3 repeats each. Raw with twin ran on the two new tasks only.
+"Before" ran with `BENCH_TOOLKIT_FROM`, so its agent got the older kit, and the same hidden tests on the same twin graded both kits. Agent: `claude -p` with `claude-sonnet-5-5`, effort medium. Tasks: the two new ones, `t31-payroll-week` and `t32-under-hours`, and four older time tasks (`t12`, `t17`, `t22`, `t23`), with 3 repeats each. In the new tasks, the installing user is in Los Angeles, Auckland, Belgrade or New York. Raw with twin ran on the two new tasks only.
 
 ## Numbers
 
@@ -35,13 +35,13 @@ Clockify reads the `start` and `end` of the time-entry list as wall-clock time i
 | Median minutes for one run | 1.6 | 2.0 | 1.8 |
 | Mean agent turns for one run | 23.4 | 26.2 | 22.3 |
 
-The first six rows and the cost and time rows come from `before.md`, `after.md` and `raw-twin.md`, which the benchmark runner wrote. The project rows come from `projects.md`: after the runs, `analyse.mjs` read each kept project's source and ran its own `verify:fast` (type check and `create-clockify-addon --check`), tests, lint and format check, with the kit that built it.
+The first six rows and the cost and time rows come from `before.md`, `after.md` and `raw-twin.md`, which the benchmark runner wrote. The project rows come from `projects.md`: after the runs, `analyse.mjs` read each kept project's source. It ran the project's own `verify:fast` (type check and `create-clockify-addon --check`), tests, lint and format check, with the kit that built it.
 
 ## What the numbers show
 
-- **Before, the kit's check rejected the right code and accepted the wrong code.** 13 of the 18 "before" projects read entries only through `entriesStartingIn` or `timeEntriesIn`, as the skill told the agent. The check failed all 13: 11 with `E_OPERATION_UNUSED` and `E_SCOPE_UNUSED`, because it did not see the helper's call, and 2 with a type error. The 5 projects that passed all called `timeEntries.listForUser` directly. 2 of those 5 sent the week's own instants and computed wrong hours (both `t32-under-hours`, category `time`).
+- **Before, the kit's check rejected the right code and accepted the wrong code.** 13 of the 18 "before" projects read entries only through `entriesStartingIn` or `timeEntriesIn`. The skill told the agent to do so. The check failed all 13: 11 with `E_OPERATION_UNUSED` and `E_SCOPE_UNUSED`, because it did not see the helper's call, and 2 with a type error. The 5 projects that passed all called `timeEntries.listForUser` directly. 2 of those 5 sent the week's own instants and computed wrong hours (both `t32-under-hours`, category `time`).
 - **After, the check and the hidden tests agree.** All 18 projects use a helper, pass the check and pass the hidden tests.
-- **The new tasks catch the defect.** Without the kit, with the same twin, the agent failed 4 of 6 runs on the two new tasks, with 9 failed hidden tests in category `time`.
+- **The new tasks catch the defect.** Without the kit, with the same twin, the agent failed 4 of 6 runs on the two new tasks. These runs had 9 failed hidden tests in category `time`.
 
 ## What the numbers do not show
 
@@ -52,7 +52,7 @@ The first six rows and the cost and time rows come from `before.md`, `after.md` 
 
 ## Regression check on the other 26 tasks
 
-To see whether the new check or the twin's new rules made other work harder, the final code (addon-ts-sdk `a7e07ec`, clockify-ts-sdk `d25d6c9e`) ran the other 26 tasks once, with the kit.
+To see whether the new check or the twin's new rules made other work harder, the other 26 tasks ran once, with the kit. They used the final code (addon-ts-sdk `a7e07ec`, clockify-ts-sdk `d25d6c9e`).
 
 | Measure | Result |
 | --- | --- |
@@ -73,7 +73,7 @@ The same gap can hurt a result. That night, agents ran `pkill -f "src/index.ts"`
 - All failures of the comparison (2 runs "before", 4 runs "raw with twin") and of `t09` are wrong values, so they are real. "After" has no failure. The table above stands.
 - `t02-default-description` is different. Its add-on "exited with code 0 before serving /manifest", and that result was written 8 seconds after the other run's agent ran `pkill -f "src/index.ts"`. The agent's own report says that the add-on served `/manifest`. This failure is probably false (inferred).
 
-The sandbox now lets a run signal only its own processes, and the dry run's isolation probe checks it (before the rule it failed with "could signal the benchmark runner" and "could signal a process of another run"). With the rule, two runners in parallel ran `t02`, `t05`, `t16` and `t20` once each: both ended by themselves, all four runs pass (`t02` 4 of 4 hidden tests), and no agent was refused when it stopped its own server. One run of `t02` does not prove that the first failure was false, so the count stays 24 of 26.
+The sandbox now lets a run signal only its own processes, and the dry run's isolation probe checks it. (Before the rule it failed with "could signal the benchmark runner" and "could signal a process of another run".) With the rule, two runners in parallel ran `t02`, `t05`, `t16` and `t20` once each: both ended by themselves. All four runs pass (`t02` 4 of 4 hidden tests). No agent was refused when it stopped its own server. One run of `t02` does not prove that the first failure was false, so the count stays 24 of 26.
 
 ## What to do next
 

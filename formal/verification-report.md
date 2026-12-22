@@ -43,7 +43,7 @@ Every group that used PostgreSQL reported `postgresSchemaCleaned: true`.
 | `ClockifyJobs`               |           2 |         11 |        1,457,537 |         378,334 | breadth-first, depth 27         |
 | `ClockifyJobsLease1`         |           1 |         11 |        1,768,863 |         482,728 | breadth-first, depth 27         |
 
-The five webhook invariants and the eleven job invariants are 16 distinct properties. Iterative deepening changes the generated count of the webhook model between runs: 8,228 to 8,249 over nine runs at the four commits of this receipt (8,239 local and 8,240 CI at this commit), with 860 distinct states each time. `ClockifyJobs` and `ClockifyJobsLease1` gave the counts above in every run that finished them.
+The five webhook invariants and the eleven job invariants are 16 distinct properties. Iterative deepening changes the generated count of the webhook model between runs. Over nine runs at the four commits of this receipt, it was 8,228 to 8,249, with 860 distinct states each time. At this commit, the local run generated 8,239 states and the CI run 8,240. `ClockifyJobs` and `ClockifyJobsLease1` gave the counts above in every run that finished them.
 
 ## Other runs
 
@@ -64,11 +64,11 @@ In the exit-2 run, twelve groups passed. The `tla` group reported `error`, becau
 
 - Direct ESLint with zero warnings and direct Prettier checks passed for `formal/*.mjs` and `scripts/verify-formal.mjs`.
 - `npm run verify:docs` passed with this receipt and the two byte-identical skill copies, `.claude/skills/verify-clockify-addon-invariants/SKILL.md` and `.agents/skills/verify-clockify-addon-invariants/SKILL.md`. `npm run docs:agents` changed no file.
-- SDK CI run 50214352071 ran `npm run ci:verify` on Node 24.x at this commit: 73 test files with 1,573 tests, coverage, lint, format, the public API snapshot, `verify:dist`, package lint and consumers, five spec scaffolds, eight example workspaces, the quick starts and 0 vulnerabilities in both audits. Its Node 22.13.0 job passed `type-check` and the 1,442 tests of `test:minimum`. Workers compatibility run 50214352200 passed.
+- SDK CI run 50214352071 ran `npm run ci:verify` on Node 24.x at this commit: 73 test files with 1,573 tests passed. So did coverage, lint, format, the public API snapshot, `verify:dist`, package lint and consumers, five spec scaffolds, eight example workspaces, the quick starts and 0 vulnerabilities in both audits. Its Node 22.13.0 job passed `type-check` and the 1,442 tests of `test:minimum`. Workers compatibility run 50214352200 passed.
 
 ## Limits
 
-At a load near 36, `ClockifyJobsLease1` took longer than 30 s. A machine loaded far beyond that can still reach the 180 s guard, and the `tla` group then reports `error` with no violated invariant: run the suite again on a quieter machine. The limits of the [earlier receipt](#limits-and-delivery-checks) and the [project skill](../.claude/skills/verify-clockify-addon-invariants/SKILL.md) still apply. The skill's coverage table lists the unreleased rules that no formal property checks, with their regression tests.
+At a load near 36, `ClockifyJobsLease1` took longer than 30 s. A machine loaded far beyond that can still reach the 180 s guard. The `tla` group then reports `error` with no violated invariant: run the suite again on a quieter machine. The limits of the [earlier receipt](#limits-and-delivery-checks) and the [project skill](../.claude/skills/verify-clockify-addon-invariants/SKILL.md) still apply. The skill's coverage table lists the unreleased rules that no formal property checks, with their regression tests.
 
 ## Earlier six-group receipt
 
@@ -135,4 +135,4 @@ One preliminary v1-removal run stopped early, because a key-length control also 
 | Auth           | Synthetic RSA fixtures and a bounded PEM schedule. Cache growth, all JWT claim profiles, all header encodings, component/lifecycle policies and cryptographic timing guarantees remain outside this check.                                                                                                        |
 | Registration   | Registration fixtures use schema 1.4. Other schema versions, arbitrary proxies, every role/lifecycle/health outcome, structured-settings limits and application middleware effects remain outside the proof.                                                                                                      |
 
-The four skill commands passed, including the documentation gate for this report and both skill copies. Direct ESLint with zero warnings and direct Prettier checks passed for every verifier module and the runner. `npm run ci:verify` passed at commit `239b97421900f08a111d88b11df9ce4b732eaeab` (51/51 test files, 792/792 tests, coverage thresholds, lint, format, build, public API snapshot, `verify:dist`, package lint and consumer, all four packed Node, Worker and `workerd` scaffolds, 0 vulnerabilities in `audit:prod` and `audit:all`). `npm run verify:schema-live` and `workers-compat` (`npm ci`, `npm test`, `npm run bundle`, `npm audit`) also passed.
+The four skill commands passed, including the documentation gate for this report and both skill copies. Direct ESLint with zero warnings and direct Prettier checks passed for every verifier module and the runner. `npm run ci:verify` passed at commit `239b97421900f08a111d88b11df9ce4b732eaeab` (51/51 test files and 792/792 tests). The gate covers coverage thresholds, lint, format, build, public API snapshot, `verify:dist`, package lint and consumer, all four packed Node, Worker and `workerd` scaffolds, 0 vulnerabilities in `audit:prod` and `audit:all`. `npm run verify:schema-live` and `workers-compat` (`npm ci`, `npm test`, `npm run bundle`, `npm audit`) also passed.
