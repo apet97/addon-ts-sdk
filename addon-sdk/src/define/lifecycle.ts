@@ -29,14 +29,18 @@ export function registerLifecycle(router: Router, services: Services) {
 
   async function invoke<P>(
     hook: Callback<P> | (OperationList & { handler: Callback<P> }) | undefined,
-    request: AddonRequest,
+    request: AddonRequest & { readonly [continuation]?: WaitUntil },
     claims: ClockifyLifecycleMatchedClaims,
     payload: P,
     accepted?: { values?: Values; generation: string },
   ) {
-    if (!hook) return { status: 204 };
-    const handler = typeof hook === "function" ? hook : hook.handler;
     const { workspaceId, addonId } = claims;
+    if (!hook) {
+      // The context of a handler does this too: a set-up that stopped with a disabled add-on starts when it is enabled.
+      void services.resumeSetup({ workspaceId, addonId }, request[continuation]);
+      return { status: 204 };
+    }
+    const handler = typeof hook === "function" ? hook : hook.handler;
     const status =
       accepted && (() => installations.getStatus(workspaceId, addonId, accepted.generation));
     const ctx = await context(request, claims, typeof hook === "function" ? {} : hook, {

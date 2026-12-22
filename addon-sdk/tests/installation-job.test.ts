@@ -1,3 +1,4 @@
+import { UnauthorizedError } from "@apet97/clockify115-sdk/errors";
 import { emulateAddon } from "@apet97/clockify115-testkit/addon";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import {
@@ -24,7 +25,8 @@ const base = {
   store: "sqlite",
 } as const;
 const parentOrigin = "https://app.clockify.me";
-const refusal = () => Response.json({ code: 401, message: "Not active" }, { status: 401 });
+/** Clockify's answer to a token that does not work yet, or not any more. */
+const refusal = () => Response.json({ code: 4017, message: "Token is not valid" }, { status: 401 });
 
 /** A Clockify that refuses the installation token until the add-on has answered INSTALLED, and then `lag` more calls. */
 async function install(addon: CompiledAddon, { lag = 0, env = {} as RuntimeEnv } = {}) {
@@ -176,6 +178,41 @@ describe("onInstalled: { start }", { timeout: 20_000 }, () => {
     expect(state.refused).toBe(sends);
   });
 
+  it.each([
+    ["without a handler", {}],
+    ["with a handler", { onStatusChanged: () => undefined }],
+  ])(
+    "ends the wait when the add-on is disabled, and sets up when it is enabled, %s of the status",
+    async (_, hook) => {
+      const addon = defineAddon({
+        ...base,
+        ...hook,
+        onInstalled: { start: "setup" },
+        jobs: {
+          setup: job({
+            uses: ["workspaces.get"],
+            run: async (ctx) => (await ctx.clockify.workspaces.get()).id,
+          }),
+        },
+      });
+      const { send, state, emulator, ended, marks } = await install(addon);
+      state.gone = true;
+      expect(await send()).toBe(204);
+      await vi.waitFor(() => expect(state.refused).toBeGreaterThan(0));
+      const change = async (status: "ACTIVE" | "INACTIVE") =>
+        (await emulator.sendLifecycle("STATUS_CHANGED", { status })).status;
+      expect(await change("INACTIVE")).toBe(204);
+      expect(await ended()).toBe("interrupted");
+      expect(await marks()).toBe(1);
+      const sends = state.refused;
+      state.gone = false;
+      expect(await change("ACTIVE")).toBe(204);
+      await vi.waitFor(async () => expect(await marks()).toBe(0));
+      expect(await ended()).toBe("succeeded");
+      expect(state.refused).toBe(sends);
+    },
+  );
+
   it("lets a scheduled job wait too when its first check comes right after the installation", async () => {
     const addon = defineAddon({
       ...base,
@@ -283,7 +320,7 @@ describe("onInstalled: { start }", { timeout: 20_000 }, () => {
     await vi.waitFor(() => expect(state.refused).toBe(1));
     await vi.waitFor(async () => expect((await app.runSchedules())[0]?.status).toBe("started"));
     // Longer than the first wait: the set-up is ready to go on and has no place.
-    await new Promise((done) => setTimeout(done, 900));
+    await new Promise((done) => setTimeout(done, 300));
     expect(order).toEqual([]);
     gate.release();
     expect(await ended()).toBe("succeeded");
@@ -347,11 +384,18 @@ describe("onInstalled: { start }", { timeout: 20_000 }, () => {
     expect(tokens).toEqual([first, second]);
   });
 
+  const route = "Clockify request failed (HTTP 401): /api/v1/workspaces/{}/tags.";
   it.each([
-    ["a missing permission", "Addon with id 64a does not have permission TAG_READ."],
-    ["a closed operation", "API is not accessible"],
-  ])("sends a call that %s refuses for good once in the first minute", async (_, message) => {
+    [
+      "a missing scope",
+      { code: 401, message: '"Addon with id 64a does not have permission TAG_READ."' },
+      `${route} The add-on lacks the scope TAG_READ.`,
+    ],
+    ["a closed operation", { code: 401, message: "API is not accessible" }, route],
+    ["any other 401", { code: 1000, message: "Full authentication is required" }, route],
+  ])("sends a call that %s refuses for good once in the first minute", async (_, body, message) => {
     let sends = 0;
+    const onError = vi.fn();
     const addon = defineAddon({
       ...base,
       onInstalled: { start: "setup" },
@@ -359,16 +403,18 @@ describe("onInstalled: { start }", { timeout: 20_000 }, () => {
     });
     const { send, ended } = await install(addon, {
       env: {
-        onError: vi.fn(),
-        fetch: async () => {
+        onError,
+        fetch: async (input) => {
           sends++;
-          return Response.json({ code: 401, message }, { status: 401 });
+          const answer = Response.json(body, { status: 401 });
+          return Object.defineProperty(answer, "url", { value: new Request(input).url });
         },
       },
     });
     expect(await send()).toBe(204);
     expect(await ended()).toBe("failed");
     expect(sends).toBe(1);
+    expect(onError.mock.calls.map(([error]) => error.message)).toEqual([message]);
   });
 
   it("leaves no unhandled rejection when the job catches a refusal of withRawResponse()", async () => {
@@ -515,10 +561,10 @@ describe("onInstalled: { start }", { timeout: 20_000 }, () => {
   });
 });
 
-it("gives up after the limit when the add-on's clock stands still", async () => {
+it("waits 100 ms first, and gives up after the limit when the add-on's clock stands still", async () => {
   vi.useFakeTimers();
   onTestFinished(() => void vi.useRealTimers());
-  const error = Object.assign(new Error("Unauthorized"), { statusCode: 401 });
+  const error = new UnauthorizedError({ code: 4017, message: "Token is not valid" });
   const get = vi.fn(() => ({ withRawResponse: () => Promise.reject(error) }));
   const client = awaitActivation(
     { workspace: { workspaces: { get } }, token: "a", installedAt: 0 },
@@ -527,7 +573,11 @@ it("gives up after the limit when the add-on's clock stands still", async () => 
     (ms) => new Promise((done) => setTimeout(done, ms)),
   );
   const call = expect(client.workspaces.get()).rejects.toBe(error);
-  await vi.advanceTimersByTimeAsync(TOKEN_ACTIVATION_MS - 1);
+  await vi.advanceTimersByTimeAsync(99);
+  expect(get).toHaveBeenCalledTimes(1);
+  await vi.advanceTimersByTimeAsync(1);
+  expect(get).toHaveBeenCalledTimes(2);
+  await vi.advanceTimersByTimeAsync(TOKEN_ACTIVATION_MS - 101);
   const sends = get.mock.calls.length;
   await vi.advanceTimersByTimeAsync(1);
   await call;

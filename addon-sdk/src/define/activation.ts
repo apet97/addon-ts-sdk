@@ -1,18 +1,18 @@
-import { classifyClockifyFailure } from "../clockify115/failures";
-
 /**
- * How long after `INSTALLED` a 401 can mean that the installation token does not work yet.
+ * How long after `INSTALLED` a job waits for its installation token.
  *
- * Measured on developer.clockify.me on 2026-12-22: Clockify refuses the new token with 401 until the add-on has
- * answered `INSTALLED`, and a first request some seconds after the answer got 200.
- *
- * Not measured: how long after the answer the token starts to work. So this limit is a guess on the safe side.
+ * Measured on developer.clockify.me on 2026-12-22 with two installations: Clockify refuses the new token until the
+ * add-on has answered `INSTALLED`, and accepts it 1 to 2 ms after the answer. This limit is for an answer that takes
+ * long to arrive.
  */
 export const TOKEN_ACTIVATION_MS = 60_000;
 
-/** The waits between two tries. A guess: they double from the first to the longest. */
-const FIRST_PAUSE_MS = 500;
+/** The waits between two tries. They double from the first to the longest. */
+const FIRST_PAUSE_MS = 100;
 const LONGEST_PAUSE_MS = 5_000;
+
+/** Clockify's code of `Token is not valid`. A missing scope, a missing plan feature and a closed operation have others. */
+const INVALID_TOKEN = "4017";
 
 interface RawCall {
   withRawResponse(): Promise<{ readonly data: unknown }>;
@@ -26,21 +26,14 @@ export interface Connection<W extends object> {
   readonly installedAt: number;
 }
 
-/**
- * Whether a refusal can come from a token that does not work yet. A missing permission, a missing plan feature and a
- * closed operation answer 401 too, but for good, so they are not waited for.
- *
- * The text of the 401 for an inactive token is still to be measured, with a test add-on in the live service. Narrow
- * the rule to that text here.
- */
-const inactive = async (error: unknown) =>
-  (error as { readonly statusCode?: unknown } | null)?.statusCode === 401 &&
-  (await classifyClockifyFailure(error)).kind === "expired";
+/** Whether Clockify refused the token itself. It answers so before the add-on's answer, and to a removed or disabled add-on. */
+const refusesToken = async (error: unknown) =>
+  (await import("@apet97/clockify115-sdk/errors")).getErrorCode(error) === INVALID_TOKEN;
 
 /**
  * A job's workspace client that waits until the token of a new installation works. Clockify refuses a call with 401
  * before it applies anything, so the same call is sent again, a write too, until the limit has passed. The job's
- * transport checks the fence before each send, so a removed installation ends the wait at the next try.
+ * transport checks the fence before each send, so a removed or disabled add-on ends the wait at the next try.
  *
  * `reconnect` reads the installation again before each repeat: `INSTALLED` can come again with another token while the
  * job runs. `pause` waits without a place among the running jobs.
@@ -68,7 +61,7 @@ export function awaitActivation<W extends object>(
       try {
         return await call(current.workspace);
       } catch (error) {
-        if (!(await inactive(error))) throw error;
+        if (!(await refusesToken(error))) throw error;
         // A long run can meet the token of an installation that came after its start.
         if (left() <= 0) await renew();
         const wait = Math.min(next, left());

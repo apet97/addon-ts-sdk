@@ -70,7 +70,10 @@ it.each(["the next event", "the cron trigger"])(
           async outboundService(request) {
             if (!works) {
               refused++;
-              return WorkerResponse.json({ message: "Not active" }, { status: 401 });
+              return WorkerResponse.json(
+                { code: 4017, message: "Token is not valid" },
+                { status: 401 },
+              );
             }
             const answer = await emulator.fetch(request.url, {
               headers: Object.fromEntries(request.headers),

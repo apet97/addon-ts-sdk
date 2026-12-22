@@ -636,7 +636,7 @@ export async function startRunners(
    * Start the job that sets up a new installation, with its name as the subject ID. A stored mark says that the set-up
    * has not finished. So a set-up without a place, and one whose process ended, starts later: when a job of this process
    * ends, at the next check of the schedules, or at the next event of the installation. A Worker needs this most: it ends
-   * the work of a request 30 seconds after the answer, and the wait for the token can last longer.
+   * the work of a request 30 seconds after the answer, and a set-up can take longer.
    * https://developers.cloudflare.com/workers/runtime-apis/context/#waituntil
    */
   async function startSetup(identity: Identity, bind: Bind, waitUntil?: WaitUntil) {
