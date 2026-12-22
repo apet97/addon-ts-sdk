@@ -21,6 +21,7 @@ export const addon = defineAddon({
           path: "/api/billable-sweep",
           accessLevel: "ADMINS",
           body: { from: "date", to: "date", userIds: "string[]" },
+          uses: operations["components.sweep.actions.start"],
           handler: components$sweep$actions$start,
         }),
       },

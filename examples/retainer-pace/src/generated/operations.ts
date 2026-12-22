@@ -13,6 +13,7 @@ export const metadata = {
     "PROJECT_READ",
     "REPORTS_READ",
     "TIME_ENTRY_READ",
+    "USER_READ",
     "WORKSPACE_READ",
   ],
 } as const;
@@ -23,7 +24,7 @@ export const operations = {
   "components.overview": ["workspaces.get"],
   "components.retainers": ["workspaces.get"],
   "webhooks.entries": ["timeEntries.get"],
-  settings: [],
+  settings: ["users.getCurrentUser"],
   "jobs.reconcile": [
     "workspaces.get",
     "reports.detailed",

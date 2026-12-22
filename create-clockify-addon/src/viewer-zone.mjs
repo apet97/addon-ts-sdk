@@ -1,0 +1,86 @@
+import { sdk } from "./compile.mjs";
+
+/** What a decision's finding advises, by the choice that the spec records. */
+export const decisionAdvice = {
+  "period.timeZone": {
+    viewer: `Take the time zone from viewerCalendar(ctx.clockify, ctx.claims) of ${sdk}/define, and give it to the call. It asks the profile when the token names no zone.`,
+  },
+  "period.entryTypes": {
+    work: `Read working time with timeEntriesIn(ctx.clockify, window, { types: ["REGULAR"] }) from ${sdk}/define. A filter after a read of every type is not needed then.`,
+  },
+};
+
+/**
+ * Where a time zone in the code comes from: `viewer` is the zone of `viewerCalendar`, `token` the one that the
+ * viewer's token names (`ctx.timeZone` and the `timezone` claim), and `fixed` one that the code writes out. The
+ * recorded token of a workspace owner names no zone, so `token` is UTC for the owner.
+ */
+export function zoneSources({ ts, checker, packageOf, bare }) {
+  /** The source that a property of a kit type is. */
+  function propertySource(symbol) {
+    const declaration = symbol?.declarations?.find(
+      (item) => packageOf(item.getSourceFile().fileName) === sdk,
+    );
+    if (!declaration) return;
+    if (symbol.name === "timezone")
+      return { reading: "token", how: "the timezone claim" };
+    if (symbol.name !== "timeZone") return;
+    return declaration.parent.name?.text === "ViewerCalendar"
+      ? { reading: "viewer", how: "viewerCalendar" }
+      : { reading: "token", how: "ctx.timeZone" };
+  }
+  /** The source that a property access or a destructured name reads, or undefined. */
+  function readSource(node) {
+    if (ts.isPropertyAccessExpression(node))
+      return propertySource(checker.getSymbolAtLocation(node.name));
+    if (ts.isBindingElement(node) && ts.isObjectBindingPattern(node.parent))
+      return propertySource(
+        checker
+          .getTypeAtLocation(node.parent)
+          .getProperty((node.propertyName ?? node.name).getText()),
+      );
+  }
+  function zoneSource(input) {
+    const node = bare(ts, input);
+    if (ts.isStringLiteralLike(node))
+      return { reading: "fixed", how: `"${node.text}"` };
+    if (ts.isPropertyAccessExpression(node)) return readSource(node);
+    const parts = ts.isConditionalExpression(node)
+      ? [node.whenTrue, node.whenFalse]
+      : ts.isBinaryExpression(node) &&
+          [
+            ts.SyntaxKind.QuestionQuestionToken,
+            ts.SyntaxKind.BarBarToken,
+          ].includes(node.operatorToken.kind)
+        ? [node.left, node.right]
+        : undefined;
+    if (parts) {
+      const [first, second] = parts.map(zoneSource);
+      if (!first || !second) return;
+      // A zone written as text stands in for one that is missing.
+      if (second.reading === "fixed" || first.reading === second.reading)
+        return first;
+      return first.reading === "fixed" ? second : undefined;
+    }
+    if (!ts.isIdentifier(node)) return;
+    const declaration = checker.getSymbolAtLocation(node)?.valueDeclaration;
+    if (!declaration) return;
+    if (ts.isBindingElement(declaration)) return readSource(declaration);
+    if (
+      ts.isVariableDeclaration(declaration) &&
+      declaration.initializer &&
+      ts.getCombinedNodeFlags(declaration) & ts.NodeFlags.Const
+    )
+      return zoneSource(declaration.initializer);
+  }
+  return {
+    zoneSource,
+    /** A read of `ctx.timeZone`, wherever its value goes: only the viewer's own zone is contradicted by it. */
+    contextZone(node) {
+      const found = readSource(node);
+      return found?.how === "ctx.timeZone"
+        ? { decision: "period.timeZone", ...found, against: "viewer" }
+        : undefined;
+    },
+  };
+}

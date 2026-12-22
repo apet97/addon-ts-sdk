@@ -40,7 +40,7 @@ const spec = {
 };
 
 /** One generated add-on whose job is written with `body`, and the findings that are not about unused operations. */
-async function checked(directory: string, body: string, lib = "") {
+async function report(directory: string, body: string, lib = "") {
   const source = `import { entryMilliseconds, hoursToMilliseconds, stopTimer, writeOnce } from "@apet97/clockify-addon-sdk/define";
 import { timeEntryUpdate } from "@apet97/clockify115-sdk/updates";
 import { resendRefusedWrite, runWrite } from "@apet97/clockify115-sdk/write-outcome";
@@ -60,9 +60,16 @@ ${body}
 export default handler;
 `;
   await writeFile(join(directory, "src/handlers/jobs.cap.ts"), source);
-  const { findings } = await checkAddonScopes({ directory });
-  return findings.filter(({ code }) => code !== "E_OPERATION_UNUSED" && code !== "E_SCOPE_UNUSED");
+  const { findings, escapes } = await checkAddonScopes({ directory });
+  return {
+    findings: findings.filter(
+      ({ code }) => code !== "E_OPERATION_UNUSED" && code !== "E_SCOPE_UNUSED",
+    ),
+    escapes,
+  };
 }
+const checked = async (...written: Parameters<typeof report>) =>
+  (await report(...written)).findings;
 
 async function addon() {
   const directory = await mkdtemp(join(tmpdir(), "time-checks-"));
@@ -80,7 +87,19 @@ describe("the checks of code that works with time", { timeout: timeoutMs }, () =
     const directory = await addon();
     for (const [wrong, factor] of [
       ["if (length > maxHours * 3_600_000) return;", "maxHours"],
-      ["if (length / 1000 > 3600 * maxHours) return;", "maxHours"],
+      ["if (length > maxHours * 60 * 60 * 1000) return;", "maxHours"],
+      ["if (length > 60 * maxHours * 60 * 1_000) return;", "maxHours"],
+      ["if (length > maxHours * 60 * 60_000) return;", "maxHours"],
+      ["if (length > maxHours * 2 * HOUR) return;", "maxHours * 2"],
+      // A length of time next to a plus or a minus is no moment.
+      ["if (length - maxHours * HOUR > 0) return;", "maxHours"],
+      ["if (length > maxHours * HOUR + 1000) return;", "maxHours"],
+      [
+        'const passed = ctx.now() - Date.parse("2026-01-12T00:00:00Z");\n  if (passed - maxHours * HOUR > 0) return;',
+        "maxHours",
+      ],
+      ["let limit = maxHours;\n  limit *= HOUR;\n  if (length > limit) return;", "limit"],
+      ["if (length > Math.floor(maxHours * HOUR)) return;", "maxHours"],
       ["const longest = (maxHours * HOUR);\n  if (length > longest) return;", "maxHours"],
       ["if (length > over(maxHours)) return;", "hours"],
     ] as const) {
@@ -94,6 +113,16 @@ describe("the checks of code that works with time", { timeout: timeoutMs }, () =
       expect(finding!.message).toContain(`Use hoursToMilliseconds(${factor})`);
       expect(finding!.message).toContain("src/handlers/jobs.cap.ts:");
     }
+    // The advice for seconds stays in seconds.
+    for (const wrong of [
+      "if (length / 1000 > 3600 * maxHours) return;",
+      "if (length / 1000 > maxHours * 60 * 60) return;",
+    ]) {
+      const [finding, ...more] = await checked(directory, wrong);
+      expect(more, wrong).toEqual([]);
+      expect(finding, wrong).toMatchObject({ code: "E_HOURS_FRACTION" });
+      expect(finding!.message).toContain("For whole seconds write Math.round(maxHours * 3600)");
+    }
     for (const right of [
       "if (length > hoursToMilliseconds(maxHours)) return;",
       "if (length > Math.round(maxHours * HOUR)) return;",
@@ -101,19 +130,77 @@ describe("the checks of code that works with time", { timeout: timeoutMs }, () =
       "if (length / 3_600_000 > maxHours) return;",
       // An hour of the clock on a day is another question.
       'const at = Date.parse("2026-01-12T00:00:00Z") + maxHours * HOUR;\n  void at;',
+      "const now = ctx.now();\n  if (Date.parse(entry.timeInterval.start) < now - maxHours * 60 * 60 * 1000) return;",
+      "const today = new Date(ctx.now());\n  void (today.getTime() - maxHours * HOUR);",
+      // Whole numbers: a rounded value, a count, a loop and a number of days.
+      "const whole = Math.round(maxHours);\n  if (length > whole * HOUR) return;",
+      'void (Number.parseInt("8", 10) * HOUR);',
+      "void ([length].length * HOUR);",
+      "void (([length].length + 1) * HOUR);",
+      "for (let i = 0; i < 24; i++) void new Date(i * HOUR);",
+      "const days = [length].length;\n  if (length > days * 24 * HOUR) return;",
+      "if (length > 1.5 * HOUR) return;",
+      // Rounded in the next step.
+      "const ms = maxHours * HOUR;\n  if (length > Math.round(ms)) return;",
+      "if (length / 60_000 > Math.round((maxHours * HOUR) / 60_000)) return;",
     ])
       expect(await checked(directory, right), right).toEqual([]);
+    // A loop in steps of a half hour, and a rounded value that is also used without rounding.
+    for (const wrong of [
+      "for (let i = 0; i < 24; i += 0.5) void new Date(i * HOUR);",
+      "const ms = maxHours * HOUR;\n  if (length > Math.round(ms) || length > ms) return;",
+    ])
+      expect(
+        (await checked(directory, wrong)).map(({ code }) => code),
+        wrong,
+      ).toEqual(["E_HOURS_FRACTION"]);
+  });
+
+  it("accepts a product that is no limit in hours under a comment with a reason, and lists it", async () => {
+    const directory = await addon();
+    const rate = (comment: string) =>
+      `const perSecond = maxHours / 7;\n  ${comment}\n  const perHour = perSecond * 3600;\n  void perHour;`;
+    const accepted = await report(directory, rate("// hours-fraction: a rate per second"));
+    expect(accepted.findings).toEqual([]);
+    expect(accepted.escapes).toEqual([
+      expect.objectContaining({
+        code: "E_HOURS_FRACTION",
+        item: "jobs.cap",
+        reason: "a rate per second",
+      }),
+    ]);
+    const [finding] = await checked(directory, rate("// hours-fraction:"));
+    expect(finding!.message).toContain("hours-fraction comment above gives no reason");
   });
 
   it("rejects an update that waits after a 429 and is sent again with the old body", async () => {
     const directory = await addon();
-    for (const [name, wrong] of [
+    const read = "{ read: () => ctx.clockify.timeEntries.get({ timeEntryId }) }";
+    for (const [name, wrong, lib] of [
       ["writeOnce", `${body}\n  await writeOnce(() => ${update});`],
       ["writeOnce", `${body}\n  await writeOnce(() => ${update}, { beforeResend: ctx.fence });`],
       ["resendRefusedWrite", `${body}\n  await resendRefusedWrite(() => ${update});`],
       ["runWrite", `${body}\n  const send = () => ${update};\n  await runWrite(send);`],
+      // A read whose record the write does not use, or uses only for the ID.
+      ["writeOnce", `${body}\n  await writeOnce(() => ${update}, ${read});`],
+      ["writeOnce", `${body}\n  await writeOnce((current) => ${update}, ${read});`],
+      [
+        "writeOnce",
+        `${body}\n  await writeOnce((current) => ctx.clockify.timeEntries.update({ timeEntryId: current.id, body }), ${read});`,
+      ],
+      // A read of other records in the write function.
+      [
+        "writeOnce",
+        `${body}\n  await writeOnce(async () => { await ctx.clockify.timeEntries.listForUser({ userId }); return ${update}; });`,
+      ],
+      // The write reaches the helper through a function of the project.
+      [
+        "writeOnce",
+        `${body}\n  await safely(() => ${update});`,
+        "const safely = (write: () => Promise<unknown>) => writeOnce(write);",
+      ],
     ] as const) {
-      const findings = await checked(directory, wrong);
+      const findings = await checked(directory, wrong, lib);
       expect(findings, wrong).toEqual([
         expect.objectContaining({
           code: "E_STALE_RESEND",
@@ -128,9 +215,40 @@ describe("the checks of code that works with time", { timeout: timeoutMs }, () =
     (current) => ctx.clockify.timeEntries.update({ timeEntryId, body: timeEntryUpdate.body(current, { description: "x" }) }),
     { read: () => ctx.clockify.timeEntries.get({ timeEntryId }) },
   );`;
+    const inside = `await writeOnce(async () => {
+    const current = await ctx.clockify.timeEntries.get({ timeEntryId });
+    return ctx.clockify.timeEntries.update({ timeEntryId, body: timeEntryUpdate.body(current, { description: "x" }) });
+  });`;
+    const named = `const send = (current: typeof entry) => ctx.clockify.timeEntries.update({ timeEntryId, body: timeEntryUpdate.body(current, { description: "x" }) });
+  await safely(send);
+  await safely(send);`;
     // Without a resend helper nothing is sent again.
-    for (const right of [fresh, `${body}\n  await ${update};`])
-      expect(await checked(directory, right), right).toEqual([]);
+    for (const [right, lib] of [
+      [fresh],
+      [inside],
+      [`${body}\n  await ${update};`],
+      [
+        named,
+        "const safely = <R>(write: (current: R) => Promise<unknown>) => writeOnce(write, { read: async () => undefined as R });",
+      ],
+    ] as const)
+      expect(await checked(directory, right, lib), right).toEqual([]);
+    // A write that the code does not show could be such an update.
+    const [hidden, ...more] = await checked(
+      directory,
+      "const writes = new Map<string, () => Promise<unknown>>();\n  await writeOnce(writes.get(userId)!);",
+    );
+    expect(more).toEqual([]);
+    expect(hidden).toMatchObject({ code: "E_STALE_RESEND" });
+    expect(hidden!.message).toContain("a write at src/handlers/jobs.cap.ts:");
+    expect(hidden!.message).toContain("the check cannot follow");
+    const [made] = await checked(
+      directory,
+      `await writeOnce(sender(ctx.clockify, timeEntryId), ${read});`,
+      `const sender = (clockify: Parameters<typeof handler>[0]["clockify"], timeEntryId: string) => (current: never) =>
+  clockify.timeEntries.update({ timeEntryId, body: timeEntryUpdate.body(current, { description: "x" }) });`,
+    );
+    expect(made!.message).toContain("the check cannot follow");
   });
 
   it("rejects a direct stop of whichever timer runs, and accepts stopTimer", async () => {

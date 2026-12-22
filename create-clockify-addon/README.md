@@ -202,25 +202,25 @@ or supply `initial`, `open`, `moves` and `kinds` for validation by `defineJobSta
 Errors include a code, the affected item and a reason. Leave `scopes` out to
 derive the exact sorted set from all handlers. If supplied, it must match.
 
-| Code                                               | What to check                                                                                                                         |
-| -------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
-| `E_SPEC_SCHEMA`, `E_WEBHOOK_EVENT_UNKNOWN`         | Check names, paths, route collisions and events. Only widgets take dimensions. The limits are one sidebar and 20 event subscriptions. |
-| `E_STORE_RUNTIME`, `E_JOBS_MEMORY`, `E_JOB_STATES` | Check the store, state table, job name and concurrency policy.                                                                        |
-| `E_OPERATION_UNKNOWN`, `E_OPERATION_UNREACHABLE`   | Choose an operation supported by the installed client and available to add-ons.                                                       |
-| `E_OPERATION_UNVERIFIED`, `E_OPTIN_INVALID`        | Only unverified operations qualify for `acceptUnverifiedOperations`.                                                                  |
-| `E_AUDIT_BRIDGE`, `E_HANDLER_DELETE_CLOCKIFY`      | Audit operations and Clockify calls from `lifecycle.deleted` are unavailable even with opt-in.                                        |
-| `E_SCOPE_MISSING`, `E_SCOPE_UNUSED`                | Add the scope required by the named operation or remove the unused scope.                                                             |
-| `E_RAW_TIME_WINDOW`                                | Read time entries with the helper the message names. Clockify reads a direct call's `start` and `end` on the caller's clock.          |
-| `E_DECISION_CONTRADICTED`                          | The code shows another reading than `decisions` in the spec records. Change the code, or change the decision and get a new approval.  |
-| `E_STALE_RESEND`                                   | Give `writeOnce` a `read`, so that an update which waits after a 429 does not overwrite what a person changed meanwhile.              |
-| `E_HOURS_FRACTION`                                 | Convert a limit in hours with `hoursToMilliseconds`. A product such as `8.2 * 3600000` is not a whole number.                         |
-| `E_RECORD_UNNAMED`                                 | Stop a timer with `stopTimer`. A direct call names a person and no entry, and Clockify stops whichever timer runs.                    |
-| `E_RAW_CLOCK`                                      | Read the time from `ctx.now()` and pass it to library code. The tests run the add-on on Clockify's clock, not the process's.          |
-| `E_MISSING_HANDLER`                                | Run `npm run regenerate` to create the handler files.                                                                                 |
-| `E_UNUSED_HANDLER`                                 | No slot uses the file. Move shared code to `src/lib/` or delete the file. Regeneration keeps it.                                      |
-| `E_GENERATED_DRIFT`                                | Run `npm run regenerate` to restore the generated files, the verify scripts and the Stop hook.                                        |
-| `E_SPEC_PEER`                                      | Install compatible builds of both SDK peers.                                                                                          |
-| `E_SPEC_TARGET`                                    | Choose an empty directory or an existing spec project. The message names the file or folder to move.                                  |
+| Code                                               | What to check                                                                                                                                                                                  |
+| -------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `E_SPEC_SCHEMA`, `E_WEBHOOK_EVENT_UNKNOWN`         | Check names, paths, route collisions and events. Only widgets take dimensions. The limits are one sidebar and 20 event subscriptions.                                                          |
+| `E_STORE_RUNTIME`, `E_JOBS_MEMORY`, `E_JOB_STATES` | Check the store, state table, job name and concurrency policy.                                                                                                                                 |
+| `E_OPERATION_UNKNOWN`, `E_OPERATION_UNREACHABLE`   | Choose an operation supported by the installed client and available to add-ons.                                                                                                                |
+| `E_OPERATION_UNVERIFIED`, `E_OPTIN_INVALID`        | Only unverified operations qualify for `acceptUnverifiedOperations`.                                                                                                                           |
+| `E_AUDIT_BRIDGE`, `E_HANDLER_DELETE_CLOCKIFY`      | Audit operations and Clockify calls from `lifecycle.deleted` are unavailable even with opt-in.                                                                                                 |
+| `E_SCOPE_MISSING`, `E_SCOPE_UNUSED`                | Add the scope required by the named operation or remove the unused scope.                                                                                                                      |
+| `E_RAW_TIME_WINDOW`                                | Read time entries with the helper the message names. Clockify reads a direct call's `start` and `end` on the caller's clock.                                                                   |
+| `E_DECISION_CONTRADICTED`                          | The code shows another reading than `decisions` in the spec records. Change the code, or change the decision and get a new approval.                                                           |
+| `E_STALE_RESEND`                                   | Give `writeOnce` a `read` and build the body from the record that it returns, so that an update which waits after a 429 does not overwrite what a person changed meanwhile.                    |
+| `E_HOURS_FRACTION`                                 | Convert a limit in hours with `hoursToMilliseconds`. A product such as `8.2 * 3600000` is not a whole number. A `// hours-fraction: <reason>` comment accepts a product that is no such limit. |
+| `E_RECORD_UNNAMED`                                 | Stop a timer with `stopTimer`. A direct call names a person and no entry, and Clockify stops whichever timer runs.                                                                             |
+| `E_RAW_CLOCK`                                      | Read the time from `ctx.now()` and pass it to library code. The tests run the add-on on Clockify's clock, not the process's.                                                                   |
+| `E_MISSING_HANDLER`                                | Run `npm run regenerate` to create the handler files.                                                                                                                                          |
+| `E_UNUSED_HANDLER`                                 | No slot uses the file. Move shared code to `src/lib/` or delete the file. Regeneration keeps it.                                                                                               |
+| `E_GENERATED_DRIFT`                                | Run `npm run regenerate` to restore the generated files, the verify scripts and the Stop hook.                                                                                                 |
+| `E_SPEC_PEER`                                      | Install compatible builds of both SDK peers.                                                                                                                                                   |
+| `E_SPEC_TARGET`                                    | Choose an empty directory or an existing spec project. The message names the file or folder to move.                                                                                           |
 
 ### Deploy
 
@@ -261,9 +261,10 @@ that a tool can read. The checks are:
   without an argument, `performance.timeOrigin`) fails with `E_RAW_CLOCK`,
   unless a `// raw-clock: <reason>` comment above it accepts it: a handler
   reads the time from `ctx.now()`. An update that is sent again with an old body
-  (`E_STALE_RESEND`), a limit in hours with a fraction (`E_HOURS_FRACTION`) and
-  a stop of whichever timer runs (`E_RECORD_UNNAMED`) fail too, and have no
-  such comment. It fails when it cannot run.
+  (`E_STALE_RESEND`) and a stop of whichever timer runs (`E_RECORD_UNNAMED`)
+  fail too, and have no such comment. A limit in hours with a fraction fails
+  with `E_HOURS_FRACTION`, unless a `// hours-fraction: <reason>` comment above
+  it says why the number is whole or is no number of hours. It fails when it cannot run.
 - `key`: the manifest key is not the placeholder `replace-with-your-unique-addon-key`.
 - `listing`: the manifest has a description and an icon.
 - Runtime checks: the add-on runs in the local emulator. It must serve its
@@ -396,7 +397,9 @@ answers it. The approval covers the answers, so a changed answer needs a new app
 The generator writes the choices to `src/generated/decisions.ts` for the project's code.
 `npm run spec:check` reports `E_DECISION_CONTRADICTED` for a handler that gives `ctx.days`,
 `dayWindow`, `startOfDayIn` or `localPeriod` another time zone than `period.timeZone` records, or
-that reads other entry types than `period.entryTypes` records. The kit cannot check the other answers in code; the reviewer and the invariants cover them.
+that reads other entry types than `period.entryTypes` records. `ctx.days` without a time zone and
+`ctx.timeZone` hold the zone of the viewer's token, which is UTC for a workspace owner, so they do not
+count as `viewer`: take the zone from `viewerCalendar`. The kit cannot check the other answers in code; the reviewer and the invariants cover them.
 `decisionPoints` exports the questions, the rules that raise them and their options.
 
 The proposal then lists the spec, the plan of API effects from the behaviour model (each operation's

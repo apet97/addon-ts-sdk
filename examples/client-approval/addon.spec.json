@@ -9,7 +9,8 @@
     "reviews": {
       "type": "approvals.tab",
       "label": "Client approval",
-      "accessLevel": "ADMINS"
+      "accessLevel": "ADMINS",
+      "uses": ["users.getCurrentUser"]
     }
   },
   "settings": { "kind": "hosted", "uses": ["clients.list"] },

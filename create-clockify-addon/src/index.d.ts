@@ -475,10 +475,11 @@ export interface ScopeReport {
   readonly findings: readonly ScopeFinding[];
   /**
    * Each direct time-window call that a `// raw-time-window: <reason>` comment above it accepts, and each read of the
-   * process's clock that a `// raw-clock: <reason>` comment accepts.
+   * process's clock that a `// raw-clock: <reason>` comment accepts, and each product of hours that a
+   * `// hours-fraction: <reason>` comment accepts.
    */
   readonly escapes: readonly {
-    readonly code: "E_RAW_TIME_WINDOW" | "E_RAW_CLOCK";
+    readonly code: "E_RAW_TIME_WINDOW" | "E_RAW_CLOCK" | "E_HOURS_FRACTION";
     readonly item: string;
     /** The operation of a time-window call. */
     readonly operation?: string;

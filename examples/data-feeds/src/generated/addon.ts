@@ -21,6 +21,7 @@ export const addon = defineAddon({
     feeds: handlers.component.reportsTab({
       label: "Data feeds",
       accessLevel: "ADMINS",
+      uses: operations["components.feeds"],
       handler: components$feeds,
     }),
   },

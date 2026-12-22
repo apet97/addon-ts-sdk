@@ -1,3 +1,4 @@
+import { viewerCalendar } from "@apet97/clockify-addon-sdk/define";
 import { form, table } from "@apet97/clockify-addon-sdk/ui/blocks";
 import { defineComponent } from "@apet97/clockify-addon-sdk/ui/component";
 import type { ComponentHandler } from "../generated/handlers.js";
@@ -10,8 +11,9 @@ const range = ({ range }: FeedDefinition) =>
     ? `Last ${range.days} days`
     : `${range.from} to ${range.through}`;
 
-const handler: ComponentHandler<"components.feeds"> = async (ctx) =>
-  defineComponent({
+const handler: ComponentHandler<"components.feeds"> = async (ctx) => {
+  const { timeZone } = await viewerCalendar(ctx.clockify, ctx.claims);
+  return defineComponent({
     ...page("components.feeds"),
     body: [
       "Each feed is a URL that Excel or Power BI can refresh on a schedule. It serves data only while the admin who defined it is still an admin. Rotate a feed to replace its URL, or revoke it to stop it.",
@@ -37,10 +39,7 @@ const handler: ComponentHandler<"components.feeds"> = async (ctx) =>
         fields: definitionFields,
         submit: "Create feed",
         values: {
-          timeZone:
-            typeof ctx.claims.timezone === "string"
-              ? ctx.claims.timezone
-              : "UTC",
+          timeZone,
         },
       }),
       form({
@@ -57,4 +56,5 @@ const handler: ComponentHandler<"components.feeds"> = async (ctx) =>
       }),
     ],
   })(ctx);
+};
 export default handler;

@@ -65,6 +65,7 @@ export const addon = defineAddon({
   },
   settings: hostedSettings({
     actions: { reconcile: handlers.action({ handler: startJob("reconcile") }) },
+    uses: operations["settings"],
     handler: settings,
   }),
   jobs: {

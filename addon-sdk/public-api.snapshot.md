@@ -10482,8 +10482,8 @@ export interface ViewerCalendar {
 /**
  * How the viewer reads a calendar, for a page, a view or an action: `viewerCalendar(ctx.clockify, ctx.claims)`, with
  * `users.getCurrentUser` in `uses`. The time zone comes from the viewer's token, or from the profile when the token
- * names none: the recorded token of a workspace owner names none, and `ctx.timeZone` is then UTC. The week start is only in the profile. When Clockify does not answer the
- * profile, the page still opens, with UTC and Monday for what is missing, and `assumed` lists them.
+ * names none: the recorded token of a workspace owner names none, and `ctx.timeZone` is then UTC. The week start is only
+ * in the profile. When Clockify does not answer the profile, the page still opens, with UTC and Monday for what is missing, and `assumed` lists them.
  */
 export declare function viewerCalendar(clockify: {
     readonly users: {
@@ -11050,11 +11050,14 @@ export type ComponentContext<U extends Uses = never, S = Values, Body = unknown>
     readonly query: Readonly<Record<string, QueryValue | undefined>>;
     /** The `:name` segments of the route path, such as `jobId` for `/api/sweeps/:jobId`. */
     readonly params: Readonly<Record<string, string>>;
-    /** The viewer's IANA time zone from the verified token, or UTC when the token has none. */
+    /**
+     * The IANA time zone that the viewer's token names, or UTC when it names none, as for a workspace owner.
+     * `viewerCalendar` gives the zone of every viewer.
+     */
     readonly timeZone: string;
     /**
-     * The instants that bound the calendar days `from` through `to` (inclusive, YYYY-MM-DD) in the viewer's
-     * time zone, or in `timeZone`. A bad day or `to` before `from` throws HttpError 400.
+     * The instants that bound the calendar days `from` through `to` (inclusive, YYYY-MM-DD) in
+     * `timeZone`, or in `ctx.timeZone` without it. Pass the zone of `viewerCalendar` for the viewer's days. A bad day or `to` before `from` throws HttpError 400.
      */
     days(from: string, to?: string, timeZone?: string): TimeWindow;
 };

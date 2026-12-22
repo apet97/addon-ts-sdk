@@ -187,6 +187,15 @@ async function checkPageAndActions(target: CompiledAddon) {
       })
     ).text();
     assert.match(tokyo, /value="Asia\/Tokyo"/, "the suggested time zone");
+    // The token of a workspace owner names no zone. The profile then does.
+    const { users } = l.clock.state as unknown as {
+      users: { settings: { timeZone: string } }[];
+    };
+    for (const user of users) user.settings.timeZone = "Pacific/Auckland";
+    const owner = await (
+      await l.clock.sendComponent("/components/feeds")
+    ).text();
+    assert.match(owner, /value="Pacific\/Auckland"/, "the zone of the profile");
     const rotated = await l.action("/actions/rotate", { feed });
     const next = String(rotated.url);
     assert.deepEqual(rotated, {
@@ -254,8 +263,8 @@ for (const [why, file, original, replacement] of [
   [
     "suggests UTC to every viewer",
     "handlers/components.feeds.ts",
-    "? ctx.claims.timezone",
-    '? "UTC"',
+    "const { timeZone } = await viewerCalendar(ctx.clockify, ctx.claims);",
+    'const timeZone = "UTC";',
   ],
   [
     "answers a create with another URL",

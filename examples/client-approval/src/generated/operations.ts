@@ -8,13 +8,13 @@ export const metadata = {
   minimalSubscriptionPlan: "FREE",
   runtime: "node",
   store: "sqlite",
-  scopes: ["APPROVAL_READ", "APPROVAL_WRITE", "CLIENT_READ"],
+  scopes: ["APPROVAL_READ", "APPROVAL_WRITE", "CLIENT_READ", "USER_READ"],
 } as const;
 export const operations = {
   "lifecycle.deleted": [],
   "actions.save": ["clients.list"],
   "actions.renew": [],
-  "components.reviews": [],
+  "components.reviews": ["users.getCurrentUser"],
   "webhooks.approvals": ["approvals.list"],
   "webhooks.entries": ["approvals.list"],
   settings: ["clients.list"],

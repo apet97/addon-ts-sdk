@@ -10,7 +10,8 @@
     "feeds": {
       "type": "reports.tab",
       "label": "Data feeds",
-      "accessLevel": "ADMINS"
+      "accessLevel": "ADMINS",
+      "uses": ["users.getCurrentUser"]
     }
   },
   "actions": {

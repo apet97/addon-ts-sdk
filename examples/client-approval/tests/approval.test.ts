@@ -603,6 +603,21 @@ for (const store of stores) {
     }
   });
 
+  test(`${store}: the reviews page shows its times in the profile's zone when the token names none, and names the zone`, async (t) => {
+    const it = await lab(t, store);
+    await it.deliver();
+    const { users } = it.clock.state as unknown as {
+      users: { settings: { timeZone: string } }[];
+    };
+    for (const [timeZone, shown] of [
+      ["Asia/Tokyo", /The link works until [^.<]* GMT\+9\./],
+      ["UTC", /The link works until [^.<]* UTC\./],
+    ] as const) {
+      for (const user of users) user.settings.timeZone = timeZone;
+      assert.match(await it.page("/components/reviews"), shown, timeZone);
+    }
+  });
+
   test(`${store}: the settings page names one approver for each client`, async (t) => {
     const it = await lab(t, store);
     const html = await it.page("/settings");
