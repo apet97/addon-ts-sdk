@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
-import { copyFile, mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, mkdtemp, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { createServer, type RequestListener, type Server } from "node:http";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -8,7 +8,11 @@ import { promisify } from "node:util";
 import { describe, expect, it, onTestFinished } from "vitest";
 
 import { pinGeneratedSdk } from "../../scripts/verify-registry-consumer.mjs";
-import { waitForVersionsPublished } from "../../scripts/release-preflight.mjs";
+import { clockifyRanges } from "../../create-clockify-addon/src/project.mjs";
+import {
+  assertRangesPublished,
+  waitForVersionsPublished,
+} from "../../scripts/release-preflight.mjs";
 import { ciSteps } from "./ci-steps.js";
 
 const execFileAsync = promisify(execFile);
@@ -58,6 +62,11 @@ async function runPreflight(server: Server, script = scriptPath) {
     await close(server);
   }
 }
+
+/** The versions that npm needs for the ranges that the creator writes: the first one of each. */
+const clockifyVersions: Record<string, string> = Object.fromEntries(
+  Object.entries(clockifyRanges).map(([name, range]) => [name, range.slice(1)]),
+);
 
 function packageName(requestUrl: string | undefined): string {
   const pathname = new URL(requestUrl ?? "/", "http://registry").pathname;
@@ -295,7 +304,8 @@ describe("release registry verification", () => {
         return;
       }
       response.writeHead(200, { "content-type": "application/json" });
-      response.end(JSON.stringify({ versions: { "0.9.0": {} } }));
+      const version = clockifyVersions[packageName(request.url)] ?? "0.9.0";
+      response.end(JSON.stringify({ versions: { [version]: {} } }));
     });
 
     const { stdout } = await runPreflight(server);
@@ -328,9 +338,19 @@ describe("release registry verification", () => {
     await mkdir(join(root, "scripts"));
     const script = join(root, "scripts", "release-preflight.mjs");
     await copyFile(scriptPath, script);
-    const server = createServer((_request, response) => {
+    // The preflight takes the ranges of the generated projects from the creator's source.
+    await symlink(
+      resolve(repoRoot, "create-clockify-addon", "src"),
+      join(root, "create-clockify-addon", "src"),
+    );
+    const server = createServer((request, response) => {
+      const published = clockifyVersions[packageName(request.url)];
       response.writeHead(200, { "content-type": "application/json" });
-      response.end(JSON.stringify({ versions: { "1.3.0": {}, "1.3.1": {} } }));
+      response.end(
+        JSON.stringify({
+          versions: published ? { [published]: {} } : { "1.3.0": {}, "1.3.1": {} },
+        }),
+      );
     });
     return runPreflight(server, script);
   }
@@ -362,6 +382,68 @@ describe("release registry verification", () => {
     await expect(preflightFor("2.0.0", "^2.1.0")).rejects.toMatchObject({ code: 1 });
     await expect(preflightFor("2.1.0", "^2.0.0")).resolves.toMatchObject({
       stdout: expect.stringContaining("Release preflight OK"),
+    });
+  });
+
+  /** Check two ranges against a registry with these versions. A package without versions is a 404. */
+  const checkRanges = (npm: { client?: string[]; testkit?: string[] }) =>
+    assertRangesPublished(
+      { client: "^0.15.0", testkit: "^0.5.0" },
+      {
+        registry: "http://registry/",
+        fetchImplementation: async (url: URL) => {
+          const versions = npm[packageName(url.href) as keyof typeof npm];
+          return versions
+            ? Response.json({ versions: Object.fromEntries(versions.map((one) => [one, {}])) })
+            : new Response(null, { status: 404 });
+        },
+      },
+    );
+
+  it.each([
+    ["the testkit is not on npm", { client: ["0.15.2"] }, ["testkit ^0.5.0: npm has nothing"]],
+    [
+      "npm has the client only on an older line",
+      { client: ["0.14.0", "0.9.1"], testkit: ["0.5.0"] },
+      ["client ^0.15.0: npm has 0.14.0"],
+    ],
+    [
+      "npm has the client only on a newer line",
+      { client: ["1.0.0", "0.14.0"], testkit: ["0.5.0"] },
+      ["client ^0.15.0: npm has 1.0.0"],
+    ],
+    [
+      "npm has the client only as a prerelease",
+      { client: ["0.15.1-beta.1"], testkit: ["0.5.0"] },
+      ["client ^0.15.0: npm has 0.15.1-beta.1"],
+    ],
+    [
+      "both are missing",
+      { client: ["0.14.0"] },
+      ["client ^0.15.0: npm has 0.14.0", "testkit ^0.5.0: npm has nothing"],
+    ],
+  ])("refuses a release when %s", async (_case, npm, missing) => {
+    await expect(checkRanges(npm)).rejects.toThrow(
+      `npm has no version in them:\n${missing.map((line) => `- ${line}`).join("\n")}\nPublish these packages from clockify-ts-sdk first, or change clockifyRanges in create-clockify-addon/src/project.mjs.`,
+    );
+  });
+
+  it("accepts the ranges when npm has a version in each", async () => {
+    await expect(
+      checkRanges({ client: ["1.0.0", "0.15.2", "0.14.0"], testkit: ["0.5.0"] }),
+    ).resolves.toHaveLength(2);
+  });
+
+  it("checks the ranges that the creator writes into each project", async () => {
+    const [client, testkit] = Object.entries(clockifyRanges);
+    const server = createServer((request, response) => {
+      const missing = packageName(request.url) === testkit[0];
+      response.writeHead(missing ? 404 : 200, { "content-type": "application/json" });
+      response.end(JSON.stringify({ versions: { [client[1].slice(1)]: {} } }));
+    });
+    await expect(runPreflight(server)).rejects.toMatchObject({
+      code: 1,
+      stderr: expect.stringContaining(`- ${testkit[0]} ${testkit[1]}: npm has nothing\nPublish`),
     });
   });
 

@@ -11,6 +11,8 @@ import { WRANGLER_COMPATIBILITY_DATE } from "./wrangler-date.mjs";
 const sdk = "@apet97/clockify-addon-sdk";
 const client = "@apet97/clockify115-sdk";
 const kit = "@apet97/clockify115-testkit";
+/** The packages of clockify-ts-sdk in every project. npm run release:preflight checks that npm has them. */
+export const clockifyRanges = { [client]: "^0.15.0", [kit]: "^0.5.0" };
 export const skillFiles = [
   ".claude/skills/build-clockify-addon/SKILL.md",
   ".agents/skills/build-clockify-addon/SKILL.md",
@@ -161,13 +163,13 @@ function packageJson(
     },
     dependencies: {
       [sdk]: options.sdkSpec ?? pkg.peerDependencies[sdk],
-      [client]: options.clientSpec ?? "^0.15.0",
+      [client]: options.clientSpec ?? clockifyRanges[client],
       ...(postgres && { pg: "^8.23.1" }),
       ...(once && { "@noble/hashes": "^2.0.1" }),
     },
     devDependencies: {
       [pkg.name]: options.creatorSpec ?? "^" + pkg.version,
-      [kit]: options.testkitSpec ?? "^0.5.0",
+      [kit]: options.testkitSpec ?? clockifyRanges[kit],
       "@types/node": "^24.0.0",
       eslint: "^10.8.1",
       prettier: pkg.dependencies.prettier,

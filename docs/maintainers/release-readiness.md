@@ -34,7 +34,7 @@ npm run release:preflight
 npm run release:verify
 ```
 
-- `release:preflight` reads both package versions and fails unless the configured registry has neither. It also fails when `CHANGELOG.md` has breaking changes and a version stays on the line of the last release, and when the range of the SDK that the creator writes into each project does not accept the SDK's version. Run it immediately before you publish. It fails fast, so an accidental reused version fails before the long gates. It needs the network, and is not part of `ci:verify` or `release:verify`.
+- `release:preflight` reads both package versions and fails unless the configured registry has neither. It also fails when `CHANGELOG.md` has breaking changes and a version stays on the line of the last release, and when the range of the SDK that the creator writes into each project does not accept the SDK's version. The last check is for `@apet97/clockify115-sdk` and `@apet97/clockify115-testkit`: it fails when npm has no version in the range that the creator writes for them (`clockifyRanges` in `create-clockify-addon/src/project.mjs`), because `npm install` would then fail in each new project. Run it immediately before you publish. It fails fast, so an accidental reused version fails before the long gates. It needs the network, and is not part of `ci:verify` or `release:verify`.
 - `release:verify` runs `ci:verify` (public API snapshot check included), `verify:schema-live` and the publish dry runs. `verify:schema-live` reads Clockify's live schema endpoint, so keep it out of deterministic CI. Dry runs upload nothing.
 - Run `release:verify` only for unpublished workspace versions. After publication, `release:dry-run` fails at npm's immutable-version check. Use `verify:registry` instead.
 - A release with a change under `src/**` since the last live receipt needs a new one (install, component authentication, webhook delivery, uninstall cleanup) before it counts as Marketplace-proven. A documentation-only release can stay registry-only and reuse the last live receipt.
@@ -64,7 +64,14 @@ Before you publish a new version, confirm:
   installation, component authentication, webhook delivery, and uninstall cleanup before any
   Marketplace-readiness claim.
 
-When both packages change, publish the SDK first, because generated projects depend on it. Publish the creator only after the SDK upload succeeds. Do not retry a package whose publish succeeded.
+Publish the packages that have a new version in this order, because generated projects depend on all four. Go on only after the upload before it succeeds, and do not retry a package whose publish succeeded:
+
+1. `@apet97/clockify115-sdk`, from `clockify-ts-sdk`
+2. `@apet97/clockify115-testkit`, from `clockify-ts-sdk`. On 2026-12-22 it is not on npm, and `clockify-ts-sdk` has no release workflow for it.
+3. `@apet97/clockify-addon-sdk`
+4. `create-clockify-addon`
+
+`release:preflight` fails until npm has the first two in the ranges that the creator writes. When one of them goes to a new release line, change `clockifyRanges` before you publish the creator.
 
 After publishing, test both registry artifacts from a temporary consumer outside this repository:
 

@@ -3,6 +3,8 @@ import { resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
+import { clockifyRanges } from "../create-clockify-addon/src/project.mjs";
+
 const defaultRoot = fileURLToPath(new URL("..", import.meta.url));
 const defaultRegistry = "https://registry.npmjs.org/";
 
@@ -80,15 +82,20 @@ export function releaseLineReport({ name, version, published, changelog }) {
   return `${name} ${version} (${state}, line ${line}): ${breaking.length} breaking changes; ${earlier ? `npm has ${earlier} on line ${releaseLine(earlier)}` : "no earlier version on npm"}.`;
 }
 
+/** Whether a caret range accepts a version. The creator writes no other kind of range for these packages. */
+function rangeAccepts(range, version) {
+  const least = /^\^(\d+\.\d+\.\d+)$/.exec(range)?.[1];
+  return (
+    least !== undefined &&
+    releaseLine(least) === releaseLine(version) &&
+    compareVersions(least, version) <= 0
+  );
+}
+
 /** The creator writes its peer range of the kit into every project, so that range must accept the kit. */
 export function assertCreatorRange([kit, creator]) {
   const range = creator.manifest.peerDependencies?.[kit.name];
-  const least = /^\^(\d+\.\d+\.\d+)$/.exec(range)?.[1];
-  if (
-    !least ||
-    releaseLine(least) !== releaseLine(kit.version) ||
-    compareVersions(least, kit.version) > 0
-  )
+  if (!rangeAccepts(range, kit.version))
     throw new Error(
       `${creator.name} writes ${kit.name} ${range} into every project, and that range does not accept ${kit.version}. Set the peer dependency in create-clockify-addon/package.json to ^${kit.version}.`,
     );
@@ -199,6 +206,36 @@ export async function assertVersionsUnpublished(packages, options = {}) {
   return results;
 }
 
+/**
+ * The creator writes these ranges into every project, so npm install fails there while npm has no version in one of
+ * them. A caret range does not accept a prerelease of a later version, so a prerelease does not count.
+ */
+export async function assertRangesPublished(ranges, options = {}) {
+  const lines = await Promise.all(
+    Object.entries(ranges).map(async ([name, range]) => {
+      const versions = Object.keys(
+        (await readRegistryVersions({ name }, options)) ?? {},
+      ).sort(compareVersions);
+      return {
+        accepted: versions.some(
+          (version) => !version.includes("-") && rangeAccepts(range, version),
+        ),
+        text: `${name} ${range}: npm has ${versions.at(-1) ?? "nothing"}`,
+      };
+    }),
+  );
+  const missing = lines.filter(({ accepted }) => !accepted);
+  if (missing.length > 0)
+    throw new Error(
+      `Release preflight failed; the creator writes these ranges into every project, and npm has no version in them:\n${missing
+        .map(({ text }) => `- ${text}`)
+        .join(
+          "\n",
+        )}\nPublish these packages from clockify-ts-sdk first, or change clockifyRanges in create-clockify-addon/src/project.mjs.`,
+    );
+  return lines.map(({ text }) => text);
+}
+
 export async function waitForVersionsPublished(packages, options = {}) {
   const maxAttempts = options.maxAttempts ?? 7;
   const retryDelayMs = options.retryDelayMs ?? 5_000;
@@ -240,9 +277,10 @@ function printHelp() {
 
 Fail unless the exact SDK and creator workspace versions are absent from the
 configured npm registry. Fail also when CHANGELOG.md has breaking changes and a
-version stays on the line of the last release, and when the range that the
-creator writes does not accept the SDK. This command performs registry network
-requests.`);
+version stays on the line of the last release, when the range that the creator
+writes does not accept the SDK, and when npm has no version in a range that the
+creator writes for a package of clockify-ts-sdk. This command performs registry
+network requests.`);
 }
 
 async function main(args) {
@@ -260,6 +298,7 @@ async function main(args) {
     releaseLineReport({ name, version, published: versions, changelog }),
   );
   assertCreatorRange(packages);
+  lines.push(...(await assertRangesPublished(clockifyRanges)));
   console.log(
     `Release preflight OK; exact versions are unpublished:\n${[
       ...packages.map(packageVersion),

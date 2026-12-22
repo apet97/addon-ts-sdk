@@ -1261,6 +1261,9 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 
 ### Maintainer tools
 
+- `npm run release:preflight` refuses a release when npm has no version of `@apet97/clockify115-sdk` or
+  `@apet97/clockify115-testkit` in the range that the creator writes into each project. Before, it said nothing, and
+  `npm install` in each new project would have failed.
 - `npm run local:new` ends with the refusal of `create-clockify-addon` and its exit code. Before, a stack trace of Node
   stood below it.
 - `verify:scaffolds` starts each spec project and checks what it answers without a signature: a valid manifest, 404 for an
