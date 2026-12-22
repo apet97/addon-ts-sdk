@@ -1050,6 +1050,7 @@ function references(types, scripts, projects) {
         "| `waiting`, `until` is `null` | The address or its credentials are wrong, for example 401, 404 or a redirect, or the limit of sends is reached. With `send-again` also a repeat that the receiver refused. | Keep the message and show `reason`. It goes out when its address changes, or when a person asks for it and you raise `attempt`. |",
         "| `unknown` | The answer was lost: a 5xx, a broken connection, no answer in 10 seconds, or the process stopped. The receiver may have the message. | Show it. Without `readBack` it is final. With `readBack`, a later call asks the service again. |",
       ].join("\n"),
+      'The kit judges an answer by its status and does not read the body. Some services answer 200 for a failure and name it in the body, as the Slack Web API does with `"ok": false`. `ctx.deliver` takes that answer for `delivered`. Use a call that answers a failure with 4xx, such as a Slack incoming webhook.',
       `The fields of a message:\n\n${members(types.members(deliver, "DeliveryMessage"))}`,
       "## Let a person type an address",
       "The page has a `secret` field, because an address such as a chat webhook holds a token:",

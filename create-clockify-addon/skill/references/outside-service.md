@@ -138,6 +138,8 @@ export default handler;
 | `waiting`, `until` is `null` | The address or its credentials are wrong, for example 401, 404 or a redirect, or the limit of sends is reached. With `send-again` also a repeat that the receiver refused. | Keep the message and show `reason`. It goes out when its address changes, or when a person asks for it and you raise `attempt`. |
 | `unknown`                    | The answer was lost: a 5xx, a broken connection, no answer in 10 seconds, or the process stopped. The receiver may have the message.                                       | Show it. Without `readBack` it is final. With `readBack`, a later call asks the service again.                                  |
 
+The kit judges an answer by its status and does not read the body. Some services answer 200 for a failure and name it in the body, as the Slack Web API does with `"ok": false`. `ctx.deliver` takes that answer for `delivered`. Use a call that answers a failure with 4xx, such as a Slack incoming webhook.
+
 The fields of a message:
 
 - `id`: The ID of the message: 1 to 200 visible ASCII characters, the same in every call for this message. Each send carries it in the `idempotency-key` header, so a receiver can drop a repeat. The same ID for another service is another message.

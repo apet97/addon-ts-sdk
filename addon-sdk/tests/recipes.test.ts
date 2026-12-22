@@ -386,3 +386,45 @@ test("the new link opens the same page after the old one ended", async (t) => {
     timeoutMs,
   );
 });
+
+it.concurrent(
+  "outside-service.md sends the mail once when a person corrects the address of the chat",
+  async () => {
+    const directory = await recipe(
+      "outside",
+      `${imports}
+test("a corrected address gets the summary, and the mail goes out once", async (t) => {
+  let now = new Date().setUTCHours(9, 0, 0, 0);
+  t.mock.timers.enable({ apis: ["Date"], now });
+  const { call, outside, server } = await startTwin(t);
+  const connect = async (hook: string) =>
+    (await call("/actions/connect", { method: "POST", role: "admin", body: { hook } })).status;
+  const nextRun = async () => {
+    t.mock.timers.setTime((now += 3_600_000));
+    const outcomes = await server.addon.runSchedules();
+    assert.equal(outcomes.length, 1);
+    for (const outcome of outcomes) {
+      assert.equal(outcome.status, "started");
+      assert.equal((await outcome.completion).status, "succeeded");
+    }
+  };
+  const summaries = () => outside.calls.filter(({ body }) => body.includes(" people on ")).map(({ path }) => path);
+  outside.answer = ({ path }) => (path === "/wrong" ? 404 : 200);
+  assert.equal(await connect("https://chat.example.com/wrong"), 400);
+  assert.deepEqual(summaries(), []);
+  assert.equal(await connect("https://chat.example.com/old"), 200);
+  // The address stops working after the person saved it.
+  outside.answer = ({ path }) => (path === "/old" ? 404 : 200);
+  await nextRun();
+  await nextRun();
+  assert.deepEqual(summaries(), ["/messages", "/old"]);
+  assert.equal(await connect("https://chat.example.com/new"), 200);
+  await nextRun();
+  await nextRun();
+  assert.deepEqual(summaries(), ["/messages", "/old", "/new"]);
+});`,
+    );
+    await passes(directory);
+  },
+  timeoutMs,
+);
