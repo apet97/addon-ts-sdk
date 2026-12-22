@@ -1572,7 +1572,9 @@ export async function checkAddonScopes(options = {}) {
         });
     }
     for (const item of timing) {
-      const { code, operation, at, says, advice, escape, reason } = item;
+      const { code, operation, at, says, escape, reason } = item;
+      const advice =
+        typeof item.advice === "function" ? item.advice(id) : item.advice;
       const about = { code, item: id, ...(operation && { operation }), at };
       const message = says(id, at);
       if (reason)
