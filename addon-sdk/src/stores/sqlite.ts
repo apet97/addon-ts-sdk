@@ -25,14 +25,17 @@ function isBusy(error: unknown): boolean {
 function configure(db: DatabaseSync): void {
   db.exec("PRAGMA foreign_keys = ON");
   const until = performance.now() + busyTimeoutMs;
-  for (let delay = 1; ; delay *= 2) {
+  // Two connections that switch one new file at the same moment refuse each other. The random pause is what lets one of
+  // them go first: with equal pauses they meet again and again.
+  for (let longest = 1; ; longest = Math.min(longest * 2, 64)) {
     try {
       db.exec("PRAGMA journal_mode = WAL");
       break;
     } catch (error) {
       const remaining = until - performance.now();
       if (!isBusy(error) || remaining <= 0) throw error;
-      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, Math.min(delay, remaining));
+      const pause = Math.min(Math.random() * longest, remaining);
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, pause);
     }
   }
   db.exec(`PRAGMA busy_timeout = ${busyTimeoutMs}`);

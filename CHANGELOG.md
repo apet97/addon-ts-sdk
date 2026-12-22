@@ -273,6 +273,9 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 
 ### Fixed
 
+- Two processes that open the same new SQLite file at the same moment no longer fail with "database is locked". Both
+  waited for the same doubling pauses, so they could refuse each other for the whole five seconds. The pauses are now
+  random and at most 64 ms long.
 - `client-approval` declared the plan FREE, but its approval operations need STANDARD. Its spec now says
   STANDARD.
 - A person who sends a file that is too large now sees the reason. The Node adapter, the local host, the Studio and the
