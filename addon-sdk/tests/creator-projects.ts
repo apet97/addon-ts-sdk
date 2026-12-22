@@ -4,7 +4,7 @@ import { mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { expect, onTestFinished } from "vitest";
-import { generateFromSpec } from "create-clockify-addon";
+import { checkAddonScopes, generateFromSpec } from "create-clockify-addon";
 
 export const entryList = "timeEntries.listForUser";
 // Each test type-checks a generated project in a child process, which a loaded machine slows several times over.
@@ -43,6 +43,19 @@ export const addon = (uses: readonly string[], handler?: string) =>
 /** The project's own `npm run verify:fast`: the type check, then `create-clockify-addon --check`. */
 export const verify = (directory: string) =>
   spawnSync("npm", ["run", "--silent", "verify:fast"], { cwd: directory, encoding: "utf8" });
+
+/** What the static check of the project finds: each code with what it is about. */
+export const findings = async (directory: string) =>
+  (await checkAddonScopes({ directory })).findings.map(({ code, item }) => [code, item]);
+
+/** The smallest invariants file that a proposal accepts. */
+export const oneInvariant = `import { defineInvariants } from "@apet97/clockify-addon-sdk/testing";
+export const invariants = defineInvariants({
+  runs: 2,
+  invariants: [{ name: "the view answers", description: "The view never fails.", check: (world) => world.compared(1, "an answer") }],
+  steps: [{ name: "a user opens the page", run: () => undefined }],
+});
+`;
 
 /** A command in the project, with its output. */
 export function run(directory: string, command: string, args: readonly string[]) {
