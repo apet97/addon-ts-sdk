@@ -84,6 +84,15 @@ async function reason(response) {
     .slice(0, shownReason);
 }
 
+/** A person without a role who joins the workspace now. */
+function newcomer({ state: { users }, userId }) {
+  const plain = users.find(({ id, roles }) => id !== userId && !roles.length);
+  const person = { ...plain, name: "New Member", email: "new@example.com" };
+  return JSON.parse(
+    JSON.stringify(person).replaceAll(plain.id, "c".repeat(24)),
+  );
+}
+
 /** What a refusal says about each field of a form (`errors`), or about the whole request (`message`). */
 async function refusalOf(response) {
   const reply = await response
@@ -775,18 +784,24 @@ export function createExercise(options) {
   }
 
   async function access() {
+    // The settings of an add-on can give people rights of their own, and this check gives them to everybody whom that
+    // page lists. So the person who asks is in the workspace only while the add-on answers.
+    const guest = newcomer(clock);
     const found = await memberAccess({
       slots,
       clock,
+      member: guest.id,
       db: storage.db,
       directory,
       isWrite: options.isWrite,
       sampleOf: (slot, recordId) => sampleOf(slot, clock, true, recordId),
       async call(slot, sample, person) {
         const from = traffic.jobs.length;
+        const { users } = clock.state;
+        users.push(guest);
         const { value } = await expecting(() =>
           runs.during(nameOf(slot), () => call(slot, sample, person)),
-        );
+        ).finally(() => users.splice(users.indexOf(guest), 1));
         // A run of a job keeps its calls to itself. Here they count for the request that started it.
         const started = traffic.jobs.slice(from).flatMap((run) => run.calls);
         return { ...value, calls: [...value.calls, ...started] };

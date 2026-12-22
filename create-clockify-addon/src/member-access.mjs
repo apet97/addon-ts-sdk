@@ -60,12 +60,15 @@ function changed(before, after) {
  * own rights, as in a job, and nothing that a handler writes into its own tables: there the add-on must look at who
  * asks. `call(slot, sample, person)` sends a request and returns the answer with the calls that the add-on made.
  *
+ * `member` is the ID of the person who asks: somebody without a role, and without a right that the add-on itself gives.
+ *
  * The spec names the fields of an action, or else the forms that the owner sees do: `asOwner(first)` uses the pages as
  * the owner and gives each request of a form to `first(slot, form, request)` before the owner sends it.
  */
 export async function memberAccess({
   slots,
   clock,
+  member,
   db,
   directory,
   sampleOf,
@@ -78,9 +81,6 @@ export async function memberAccess({
   );
   if (!open.length)
     return { none: "The add-on has no action that every member can call." };
-  const member = clock.state.users.find(
-    ({ id, roles }) => id !== clock.userId && !roles.length,
-  ).id;
   const records = () =>
     Object.entries(clock.state).flatMap(([table, rows]) =>
       Array.isArray(rows) ? rows.map((row) => [table, row]) : [],

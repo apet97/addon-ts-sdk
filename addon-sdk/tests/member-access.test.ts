@@ -77,6 +77,7 @@ async function access(
         approvals: [{ id: "f".repeat(24), owner: { userId: member } }],
       },
     },
+    member,
     db,
     directory,
     isWrite: (operation: string) => operation !== "timeEntries.get",

@@ -172,8 +172,18 @@ const change = (id: "rename" | "remove", statement: string, values: string) =>
   return { message: "Done." };`,
     define("HttpError") + sql,
   );
-const boardHandlers = (own: boolean) => {
-  const [condition, person] = own ? [" AND user_id = ?", ", ctx.userId"] : ["", ""];
+type Who = "everyone" | "author" | "author or editor";
+/** What the two actions of a row add to their statement about the person who asks. */
+const asks: Readonly<Record<Who, readonly [condition: string, values: string]>> = {
+  everyone: ["", ""],
+  author: [" AND user_id = ?", ", ctx.userId"],
+  "author or editor": [
+    " AND (user_id = ? OR EXISTS (SELECT 1 FROM editors WHERE editors.user_id = ?))",
+    ", ctx.userId, ctx.userId",
+  ],
+};
+const boardHandlers = (who: Who) => {
+  const [condition, person] = asks[who];
   return {
     "src/handlers/components.board.ts": handlerFile(
       "Component",
@@ -238,15 +248,77 @@ ${sql}`,
 it(
   "sends the forms of the owner's page as a plain member when the spec does not declare the fields",
   async () => {
-    const open = await ready(board, write(boardHandlers(false)));
+    const open = await ready(board, write(boardHandlers("everyone")));
     expect(open.found("actions.access")).toMatchObject({
       status: "fail",
       message: expect.stringMatching(
         /Actions: POST \/actions\/rename \(a row of notes\), POST \/actions\/remove \(a row of notes\)\.$/,
       ),
     });
-    const own = await ready(board, write(boardHandlers(true)));
+    const own = await ready(board, write(boardHandlers("author")));
     expect(own.found("actions.access")).toMatchObject({ status: "pass" });
+  },
+  readinessTimeoutMs,
+);
+
+/** An admin ticks on the page who may change everybody's notes. */
+const editors = {
+  ...board,
+  components: {
+    board: {
+      ...board.components.board,
+      uses: ["users.list"],
+      actions: { ...board.components.board.actions, editors: { accessLevel: "ADMINS" } },
+    },
+  },
+  migrations: [
+    {
+      version: 1,
+      statements: [
+        ...board.migrations[0].statements,
+        "CREATE TABLE editors (workspace_id TEXT NOT NULL, user_id TEXT NOT NULL, PRIMARY KEY (workspace_id, user_id))",
+      ],
+    },
+  ],
+};
+const editorHandlers = () => {
+  const { "src/handlers/components.board.ts": page, ...rest } = boardHandlers("author or editor");
+  return {
+    ...rest,
+    "src/handlers/components.board.ts": page
+      .replace("import { text }", "import { checkbox, isAdmin, listAll, text }")
+      .replace(
+        "  const field =",
+        `  const people = isAdmin(ctx) ? await listAll(ctx.clockify.users.list, {}) : [];
+  const ticked = new Set((await ctx.db!.run(sql("SELECT user_id FROM editors WHERE workspace_id = ?", [ctx.workspaceId]))).map((row) => String(row.user_id)));
+  const boxes = people.map(({ id, name }) => checkbox({ id: "editor-" + id, name: name + " may change every note", value: ticked.has(id) }));
+  const field =`,
+      )
+      .replace(
+        "    body: [",
+        `    body: [
+      boxes.length > 0 && form({ id: "editors", action: "/actions/editors", submit: "Save", values: {}, fields: boxes }),`,
+      ),
+    "src/handlers/components.board.actions.editors.ts": handlerFile(
+      "Action",
+      "components.board.actions.editors",
+      `const ids = Object.keys(ctx.body ?? {}).map((field) => field.slice("editor-".length));
+  await ctx.db!.atomic([
+    sql("DELETE FROM editors WHERE workspace_id = ?", [ctx.workspaceId]),
+    ...ids.map((id) => sql("INSERT INTO editors (workspace_id, user_id) VALUES (?, ?)", [ctx.workspaceId, id])),
+  ]);
+  return { message: "Saved." };`,
+      sql,
+    ),
+  };
+};
+
+it(
+  "asks as a person to whom nobody gave a right in the settings of the add-on",
+  async () => {
+    // This check ticks each box of the settings, so every person whom the page lists is an editor.
+    const { found } = await ready(editors, write(editorHandlers()));
+    expect(found("actions.access")).toMatchObject({ status: "pass" });
   },
   readinessTimeoutMs,
 );
