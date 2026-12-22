@@ -315,11 +315,11 @@ describe("the steps, records and faults of every suite", { timeout: 120_000 }, (
     expect(await readFile(page, "utf8")).toContain(
       'const onSqlite = redefineAddon(addon, { runtime: "node", store: "sqlite" });',
     );
-    const { definition } = counter();
-    const addon = redefineAddon(counter(), { runtime: "worker", store: "d1" });
+    const built = counter();
+    const addon = redefineAddon(built, { runtime: "worker", store: "d1" });
     expect(addon.definition).toMatchObject({ runtime: "worker", store: "d1" });
     const onSqlite = redefineAddon(addon, { runtime: "node", store: "sqlite" });
-    expect(onSqlite.definition.jobs).toEqual(definition.jobs);
+    expect(onSqlite.definition.jobs).toEqual(built.definition.jobs);
     const report = await checkInvariants({ addon: onSqlite, ...counted, runs: 1 });
     expect(report.ok, formatInvariantReport(report)).toBe(true);
   });
