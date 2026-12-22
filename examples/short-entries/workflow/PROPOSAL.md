@@ -14,7 +14,7 @@ Admins want to see time entries that are too short to be real work. When a team 
 - Description: Lists finished time entries shorter than an admin-set minimum on an admin sidebar page. It keeps the length of each finished entry, so a changed minimum applies at once.
 - Manifest scopes: `TIME_ENTRY_READ`, `WORKSPACE_READ`.
 - Page `components.review`: sidebar "Short entries", ADMINS, calls `workspaces.get`.
-- Webhook `webhooks.entries` on NEW_TIME_ENTRY, TIME_ENTRY_UPDATED, TIME_ENTRY_DELETED, mode reconcile, calls `timeEntries.get`.
+- Webhook `webhooks.entries` on NEW_TIME_ENTRY, TIMER_STOPPED, TIME_ENTRY_UPDATED, TIME_ENTRY_DELETED, TIME_ENTRY_RESTORED, mode reconcile, calls `timeEntries.get`.
 - Stored tables: `entry_lengths`. Uninstall deletes the workspace's rows from each.
 
 ## Settings
@@ -30,7 +30,7 @@ Clockify operations the add-on calls: 2 (2 read, 0 write). Effects and retry saf
 | `timeEntries.get` | `GET /workspaces/{workspaceId}/time-entries/{timeEntryId}` | read (documented) | TIME_ENTRY_READ (recorded) | safe (inferred) | `webhooks.entries`  |
 | `workspaces.get`  | `GET /workspaces/{workspaceId}`                            | read (documented) | WORKSPACE_READ (recorded)  | safe (inferred) | `components.review` |
 
-Clockify sends: NEW_TIME_ENTRY, TIME_ENTRY_UPDATED, TIME_ENTRY_DELETED.
+Clockify sends: NEW_TIME_ENTRY, TIMER_STOPPED, TIME_ENTRY_UPDATED, TIME_ENTRY_DELETED, TIME_ENTRY_RESTORED.
 
 ## Invariants
 

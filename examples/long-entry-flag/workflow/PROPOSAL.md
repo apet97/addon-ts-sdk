@@ -14,7 +14,7 @@ When someone logs a time entry longer than 10 hours in a single entry, flag it: 
 - Description: Flags each finished time entry longer than an admin-set threshold (default 10 hours) with the tag long-entry, and lists this week's flagged entries on an admin sidebar page.
 - Manifest scopes: `TAG_READ`, `TAG_WRITE`, `TIME_ENTRY_READ`, `TIME_ENTRY_WRITE`.
 - Page `components.flagged`: sidebar "Long entries", ADMINS.
-- Webhook `webhooks.entries` on NEW_TIME_ENTRY, TIME_ENTRY_UPDATED, TIME_ENTRY_DELETED, mode reconcile, calls `timeEntries.get`, `timeEntries.update`, `tags.list`, `tags.create`.
+- Webhook `webhooks.entries` on NEW_TIME_ENTRY, TIMER_STOPPED, TIME_ENTRY_UPDATED, TIME_ENTRY_SPLIT, TIME_ENTRY_DELETED, TIME_ENTRY_RESTORED, mode reconcile, calls `timeEntries.get`, `timeEntries.update`, `tags.list`, `tags.create`.
 - Stored tables: `flagged_entries`. Uninstall deletes the workspace's rows from each.
 
 ## Settings
@@ -32,7 +32,7 @@ Clockify operations the add-on calls: 4 (2 read, 2 write). Effects and retry saf
 | `timeEntries.get`    | `GET /workspaces/{workspaceId}/time-entries/{timeEntryId}` | read (documented)   | TIME_ENTRY_READ (recorded)  | safe (inferred) | `webhooks.entries` |
 | `timeEntries.update` | `PUT /workspaces/{workspaceId}/time-entries/{timeEntryId}` | update (documented) | TIME_ENTRY_WRITE (recorded) | safe (observed) | `webhooks.entries` |
 
-Clockify sends: NEW_TIME_ENTRY, TIME_ENTRY_UPDATED, TIME_ENTRY_DELETED.
+Clockify sends: NEW_TIME_ENTRY, TIMER_STOPPED, TIME_ENTRY_UPDATED, TIME_ENTRY_SPLIT, TIME_ENTRY_DELETED, TIME_ENTRY_RESTORED.
 
 ## Invariants
 

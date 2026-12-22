@@ -36,7 +36,8 @@
   "webhooks": {
     "entries": {
       "events": ["NEW_TIME_ENTRY", "TIME_ENTRY_UPDATED", "TIME_ENTRY_DELETED"],
-      "mode": "once"
+      "mode": "reconcile",
+      "uses": ["timeEntries.get"]
     }
   },
   "jobs": {

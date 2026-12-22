@@ -32,6 +32,10 @@ the `APPROVAL_WRITE` scope:
 - A timesheet with time for no client, or for a client without an approver, has time that no approver checks. The
   add-on records the decisions, and a manager approves or rejects the request in Clockify.
 - A newer submission ends all links and decisions of the older one.
+- When an entry moves to another client, the add-on prepares a link for that client too. The first client still
+  decides, also when none of its time is left. The page then shows no entries.
+- The add-on follows a timesheet from the first link that it prepares. When a submitted timesheet has no time for a
+  client with an approver, a later change to an entry prepares no link. The user withdraws it and submits it again.
 
 The add-on sends one status change for each complete decision and does not repeat it. When the request already has
 the decided state, the decision counts as applied. Clockify does not list rejected requests, so only an approval
@@ -88,7 +92,7 @@ Thus a duplicate, repeated or late delivery changes nothing twice. The time-entr
 | `MAX_CLIENT_PAGES`                  | 4 pages of clients on the settings page         |
 | `DEFAULT_LINK_EXPIRY_SECONDS` (SDK) | 7 days                                          |
 | `MAX_ROWS` (SDK blocks)             | 1,000 reviews and 1,000 audit events on the tab |
-| `MAX_RECHECKS`                      | 10 decided requests for each time-entry event   |
+| `MAX_RECHECKS`                      | 10 current requests for each time-entry event   |
 | `MAX_NOTE_LENGTH`                   | 2,000 characters                                |
 | `MAX_APPROVER_LENGTH`               | 100 characters                                  |
 

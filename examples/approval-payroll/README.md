@@ -16,8 +16,13 @@ deduplication, the request budget and uninstall cleanup. It has no tables, queue
 4. A payroll officer confirms the week. The person who approved a week cannot also confirm it.
 5. The export job checks the time once more and posts the confirmed lines to the payroll system.
 
-The page lists the weeks, their status and who did what. Every person in the workspace sees the page; the add-on
-checks each step against the verified user of the request, not against what the page shows.
+The page lists the weeks, their total hours, their status and who did what. Every person in the workspace sees that.
+Only managers and payroll officers also see the lines, each person's hours, of a week that waits for an approval or a
+confirmation. The add-on checks each step against the verified user of the request, not against what the page shows.
+
+An entry belongs to the week in which it starts (UTC), with all its hours, also when it runs past midnight on Sunday.
+A running timer counts as 0 hours until it is stopped. Deactivated members are paid for the time they have in the
+week, and people without a time entry in it have no line.
 
 ## Changes after approval
 
@@ -50,8 +55,8 @@ A 2xx answer exports it. A 3xx or 4xx answer, or a refused connection, refuses i
 again. A 5xx answer, a lost connection or a process that stops during the send may have exported it: the job's
 row ledger records the attempt before sending, and the next run asks `GET <address>/<batch ID>` instead of
 sending again. The payroll system answers 200 when it has the batch and 404 only when it never accepted it and
-will not accept it later. Until it answers, the week shows the export as uncertain and the hourly check asks
-again.
+will not accept it later. After a 404 the export counts as refused, and a payroll officer can try again. Until the
+payroll system answers, the page says that the export's answer was lost, and the hourly check asks again.
 
 Only `https` addresses on public hosts receive exports. Tests set `APPROVAL_PAYROLL_LOCAL_ORIGIN` to a loopback
 test destination; never set it in production.
@@ -81,6 +86,9 @@ the week to Clockify's entry list as two UTC instants), one breaks the
 re-approval check, one the settings check and six the page check. The rules are declared in [`tests/invariants.ts`](tests/invariants.ts) with `defineInvariants` and checked
 by `checkInvariants` of `@apet97/clockify-addon-sdk/testing`, which acts as each person and restarts the process.
 
+[`tests/independent.test.ts`](tests/independent.test.ts) checks the promises of this README. It was drafted before
+its author read the add-on's code, and its expected numbers are added up by hand.
+
 ## Output coverage
 
 Every field a customer sees, and the independent oracle it is compared with. "Planted" names the planted bug that
@@ -98,6 +106,7 @@ proves the comparison catches a wrong value.
 |                           | whole body, fixed values            | literal batch for week 2026-11-23                                                                                                               | `workflow.test.ts`                   | —                                                                                   |
 | Action answers            | `ok`, `stage`, `message`            | the step taken                                                                                                                                  | `page.ts`                            | approve answers another stage                                                       |
 | Payroll page              | Hours                               | the twin's entries in the week                                                                                                                  | `page.ts`                            | a person left out                                                                   |
+|                           | Hours per person                    | hours added up by hand, shown to managers and payroll officers only                                                                             | `independent.test.ts`                | —                                                                                   |
 |                           | Status (`Approved by …`)            | the history's approver                                                                                                                          | `page.ts`                            | wrong approver                                                                      |
 |                           | confirm form `period`, `digest`     | the stored week and approved digest                                                                                                             | `page.ts`                            | another digest                                                                      |
 |                           | prepare form default                | the last Monday whose week ended, computed in the test                                                                                          | `page.ts`                            | the running week                                                                    |

@@ -5,6 +5,7 @@ import {
 import { policy } from "@apet97/clockify115-sdk/behavior";
 import { iterPages } from "@apet97/clockify115-sdk/iter";
 import {
+  detailedAmount,
   detailedEntries,
   detailedFilter,
   reportTotals,
@@ -17,7 +18,6 @@ const PAGE_SIZE = policy.addon.directorySize;
 const LIST_PAGES = policy.addon.directoryPages;
 const REPORT_PAGES = policy.addon.weeklyPages;
 const MAX_ENTRIES = policy.addon.weeklyRows;
-const CURRENCY = /^[A-Z]{3}$/;
 const CHANGED = "Clockify changed the report while the add-on read it.";
 
 type Clockify = Context["jobs.report"]["clockify"];
@@ -185,7 +185,8 @@ function rowOf(entry: Entry): ReportRow {
     billable,
     timeInterval,
   } = entry;
-  const { amount, currency } = entry;
+  // The exact earned amount: Clockify rounds only the total, so a sum of the rounded amounts of the rows differs from it.
+  const earned = detailedAmount(entry, "EARNED", "EARNED");
   const seconds = timeInterval?.duration;
   if (
     typeof id !== "string" ||
@@ -205,11 +206,8 @@ function rowOf(entry: Entry): ReportRow {
     seconds,
     billable,
     amount:
-      typeof amount === "number" &&
-      Number.isFinite(amount) &&
-      typeof currency === "string" &&
-      CURRENCY.test(currency)
-        ? { kind: "known", currency, value: amount }
+      earned?.currency !== undefined
+        ? { kind: "known", currency: earned.currency, value: earned.value }
         : { kind: "missing" },
   };
 }

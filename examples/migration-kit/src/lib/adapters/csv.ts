@@ -107,13 +107,22 @@ export const csvAdapter: SourceAdapter<CsvInput> = {
     const projects = new Map<string, SourceProject>();
     const entries: SourceEntry[] = [];
     const skipped: SourceSkip[] = [];
+    const rowOfId = new Map<string, { row: number; content: string }>();
     for (const { row, cells } of data) {
       const cell = (column: Column) =>
         (columns.has(column)
           ? cells[columns.get(column)!]
           : undefined
         )?.trim() ?? "";
-      const id = cell("id") || `row-${digest(cells.map((c) => c.trim()))}`;
+      const content = digest(cells.map((c) => c.trim()));
+      const id = cell("id") || `row-${content}`;
+      // A row is written once per ID, so a second row under the same ID would be lost.
+      const earlier = rowOfId.get(id);
+      if (earlier && earlier.content !== content)
+        return refuse(
+          `Rows ${earlier.row} and ${row} have the same ID ${id}. Give each row its own ID.`,
+        );
+      rowOfId.set(id, { row, content });
       const skip = (reason: string) => skipped.push({ id, reason });
       const name = cell("person");
       const email = cell("email");

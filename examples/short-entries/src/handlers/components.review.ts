@@ -27,8 +27,9 @@ const handler: ComponentHandler<"components.review"> = async (ctx) => {
         label: "Short entries",
         items: entries,
         empty: "No short entries.",
-        key: (entry) => `${entry.userId} · ${entry.entryId}`,
-        value: (entry) => minutes(entry.seconds),
+        key: (entry) => entry.entryId,
+        order: (a, b) => a.seconds - b.seconds,
+        value: (entry) => `${entry.userId} · ${minutes(entry.seconds)}`,
       }),
     ],
   })(ctx);

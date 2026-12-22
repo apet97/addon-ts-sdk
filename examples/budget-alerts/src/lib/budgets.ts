@@ -201,6 +201,27 @@ function dayIn(year: number, month: number, day: number) {
     .slice(0, 10);
 }
 
+function wallClock(at: number, timeZone: string): number {
+  const time = new Intl.DateTimeFormat("en-GB", {
+    timeZone,
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+  }).format(at);
+  return Date.parse(`${localDay(at, timeZone)}T${time}:00Z`);
+}
+
+/**
+ * The instant a clock in the time zone shows `hour` on `day`, the first one if it does so twice. An hour that a clock
+ * change skips is read with the offset before the change, as Clockify reads it.
+ */
+function instantOf(day: string, hour: number, timeZone: string): number {
+  const elapsed = Date.parse(startOfDayIn(day, timeZone)) + hour * HOUR_MS;
+  const wanted = Date.parse(day) + hour * HOUR_MS;
+  const moved = elapsed + wanted - wallClock(elapsed, timeZone);
+  return wallClock(moved, timeZone) === wanted ? moved : elapsed;
+}
+
 /** The start of the budget period that contains `now`. A reset day past the end of a month falls on its last day. */
 export function periodOf(
   budget: Pick<Budget, "reset" | "resetMonth" | "resetDay" | "resetHour">,
@@ -208,8 +229,7 @@ export function periodOf(
   now: number,
 ): Period {
   const { reset, resetMonth, resetDay, resetHour: hour } = budget;
-  const at = (day: string) =>
-    Date.parse(startOfDayIn(day, timeZone)) + hour * HOUR_MS;
+  const at = (day: string) => instantOf(day, hour, timeZone);
   const today = localDay(now, timeZone);
   const year = Number(today.slice(0, 4));
   const month = Number(today.slice(5, 7));
@@ -245,6 +265,22 @@ export function periodOf(
   }
   const firstDay = at(current) <= now ? current : previous;
   return { firstDay, hour, start: at(firstDay) };
+}
+
+/**
+ * Whether a period that started at `earlier` came before the current one only because time passed. If not, the time
+ * zone or the reset changed, and the current period holds use that an earlier evaluation may have seen.
+ */
+function sameSchedule(
+  budget: Budget,
+  timeZone: string,
+  earlier: number,
+): boolean {
+  return (
+    budget.reset !== "none" &&
+    earlier > Date.parse(LIFETIME_FIRST_DAY) + DAY_MS &&
+    periodOf(budget, timeZone, earlier).start === earlier
+  );
 }
 
 type Project = Pick<
@@ -470,7 +506,8 @@ const COUNTED_SECONDS =
  * Update a budget's use and move each threshold through its phases. A new threshold is `unseen` until the use is
  * known. Then it is `baseline` if use has already reached it, with no alert, and `armed` if not. An armed threshold
  * is `crossed` when use reaches it, which adds one alert, numbered in the workspace. Each other phase is armed again
- * when use falls below it, and a new period arms every threshold. The first statement locks the
+ * when use falls below it, and a new period arms every threshold. When the time zone or the reset changes instead, a
+ * threshold that waits for a crossing is `unseen` again, and each other phase stays. The first statement locks the
  * workspace's settings row, so evaluations of one workspace run one after another and each sees the last committed
  * entries. A time budget sums the entries in the ledger that have started; a money budget takes `spent` from the
  * report.
@@ -486,6 +523,14 @@ export async function evaluate(
   spent?: Spent,
 ): Promise<{ readonly id: string; readonly pending: boolean }[]> {
   const key = [workspaceId, budget.projectId, budget.unit];
+  const starts = (
+    await db.run(
+      sql(
+        "SELECT DISTINCT period_start FROM thresholds WHERE workspace_id = ? AND project_id = ? AND unit = ? AND period_start <> ?",
+        [...key, period.start],
+      ),
+    )
+  ).map((row) => sqlInt(row.period_start, "period_start"));
   const statements: SqlStatement[] = [
     sql(
       "INSERT INTO config (workspace_id, thresholds, time_zone, evaluated_at) VALUES (?, ?, ?, ?) ON CONFLICT (workspace_id) DO UPDATE SET evaluated_at = excluded.evaluated_at",
@@ -507,6 +552,14 @@ export async function evaluate(
           ],
         ),
   ];
+  for (const start of starts)
+    if (!sameSchedule(budget, config.timeZone, start))
+      statements.push(
+        sql(
+          "UPDATE thresholds SET period_start = ?, state = CASE WHEN state = 'armed' THEN 'unseen' ELSE state END WHERE workspace_id = ? AND project_id = ? AND unit = ? AND period_start = ?",
+          [period.start, ...key, start],
+        ),
+      );
   const reached = (relation: "<" | ">=") =>
     `EXISTS (SELECT 1 FROM budgets b WHERE b.workspace_id = thresholds.workspace_id AND b.project_id = thresholds.project_id AND b.unit = thresholds.unit AND b.period_start = thresholds.period_start AND b.used * 100 ${relation} b.amount * thresholds.percent)`;
   for (const percent of config.thresholds) {

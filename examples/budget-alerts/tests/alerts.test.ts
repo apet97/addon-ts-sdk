@@ -167,9 +167,11 @@ for (const store of stores) {
           Date.now(),
         ],
       );
-    await it.db.atomic([ledger(1, "2026-12-08T09:00:00Z", 6)]);
     const first = week("2026-12-07");
     const at = Date.parse("2026-12-10T12:00:00Z");
+    // The project has no reset in Clockify, so the add-on sees the weekly budget once before the entry.
+    await evaluate(it.db, ws, budget, config, first, at - HOUR);
+    await it.db.atomic([ledger(1, "2026-12-08T09:00:00Z", 6)]);
     await evaluate(it.db, ws, budget, config, first, at);
     await evaluate(it.db, ws, budget, config, first, at + HOUR);
     await it.db.atomic([ledger(2, "2026-12-15T09:00:00Z", 5)]);

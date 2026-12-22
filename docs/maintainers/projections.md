@@ -242,8 +242,8 @@ reconcile. A remedy is in [Out of scope](#out-of-scope-for-the-first-version).
 | Delete: remove the row | time-ledger | Declaration. `rows()` hides the tombstone. |
 | Restore | retainer-pace, budget-alerts | Declaration. time-ledger does not subscribe to it today and gains it. |
 | A delete delivery that comes again after the restore | none handles it today | Not handled by the delivery: a delete carries nothing to order it by. The next reconcile stores the entry again. |
-| Repeated delivery (`mode: once`, payload hash) | all three | Declaration. The read makes a repeat harmless. |
-| Old delivery after a new one | all three | Declaration. time-ledger stores the payload today and waits for its reconcile. |
+| Repeated delivery (`mode: once`, payload hash) | retainer-pace, budget-alerts | Declaration. The read makes a repeat harmless. |
+| Old delivery after a new one | all three | Declaration. |
 | Webhook row against reconcile row (15-minute window) | retainer-pace, budget-alerts | Declaration: `observed_at`. The window goes. |
 | Running timer as a row | retainer-pace, budget-alerts | Declaration: `running: true`. |
 | Finished entries only | time-ledger | Declaration: `running: false`. |

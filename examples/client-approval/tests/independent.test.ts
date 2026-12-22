@@ -1,0 +1,692 @@
+// Acceptance tests of the promises in README.md, written without the add-on's code. The emulator holds no
+// recorded answer for the approval list and the status change, so clockify() below answers these two requests in
+// the recorded shape. Each expected number is computed by hand from the seed.
+import assert from "node:assert/strict";
+import { test, type TestContext } from "node:test";
+import { validateClockifyManifest } from "@apet97/clockify-addon-sdk";
+import { LINK_HEADER } from "@apet97/clockify-addon-sdk/define";
+import { serve } from "@apet97/clockify-addon-sdk/runtime/node";
+import { createSqliteDatabase } from "@apet97/clockify-addon-sdk/stores/sqlite";
+import { emulateAddon } from "@apet97/clockify115-testkit/addon";
+import expected from "../manifest.json" with { type: "json" };
+import { addon } from "../src/generated/addon.js";
+import { tokenCodec } from "../src/generated/codec.js";
+
+const HOUR = 3_600_000;
+const DAY = 24 * HOUR;
+const ANA = "000000000000000000000002";
+const BEN = "0000000000000000000000b2";
+const ACME = "00000000000000000000c001";
+const BETA = "00000000000000000000c002";
+const GAMMA = "00000000000000000000c003";
+const SITE = "00000000000000000000a001";
+const STUDIO = "00000000000000000000a002";
+const APP = "00000000000000000000a003";
+const LAB = "00000000000000000000a004";
+const INTERNAL = "00000000000000000000a005";
+
+const projects = [
+  [SITE, "Site", ACME, "Acme"],
+  [STUDIO, "Studio", ACME, "Acme"],
+  [APP, "App", BETA, "Beta"],
+  [LAB, "Lab", GAMMA, "Gamma"],
+  [INTERNAL, "Internal", "", ""],
+] as const;
+
+type Seed = readonly [
+  user: string,
+  project: string,
+  start: string,
+  end: string | null,
+  description: string,
+];
+
+// The week of Monday 7 December 2026. Ben: 2:00 + 3:30 for Acme, 1:00 for Beta. Ana: 4:00 for Acme, 0:45 for Beta.
+const WEEK: readonly Seed[] = [
+  [BEN, SITE, "2026-12-07T09:00:00Z", "2026-12-07T11:00:00Z", "Ben plans"],
+  [BEN, STUDIO, "2026-12-08T09:00:00Z", "2026-12-08T12:30:00Z", "Ben draws"],
+  [BEN, APP, "2026-12-09T09:00:00Z", "2026-12-09T10:00:00Z", "Ben codes"],
+  [ANA, SITE, "2026-12-10T09:00:00Z", "2026-12-10T13:00:00Z", "Ana builds"],
+  [ANA, APP, "2026-12-11T10:00:00Z", "2026-12-11T10:45:00Z", "Ana tests"],
+];
+const BEN_ACME = WEEK.slice(0, 2);
+const BEN_WEEK = WEEK.slice(0, 3);
+
+interface Entry {
+  id: string;
+  userId: string;
+  projectId: string | null;
+  description: string | null;
+  timeInterval: { start: string; end: string | null };
+}
+interface Approval {
+  id: string;
+  dateRange: { start: string; end: string };
+  owner: {
+    userId: string;
+    userName: string;
+    timeZone: string;
+    startOfWeek: string;
+  };
+  status: { state: string; updatedAt: string; note?: string | null };
+}
+
+const entryId = (index: number) => "00000000000000000000e0" + (10 + index);
+
+const words = (html: string) =>
+  html
+    .replace(/<[^>]*>/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+
+async function start(t: TestContext, entries: readonly Seed[]) {
+  const validated = validateClockifyManifest(expected);
+  assert.ok(validated.ok);
+  const manifest = validated.value;
+  const clock = emulateAddon({
+    manifest,
+    role: "owner",
+    now: "2026-12-14T08:00:00Z",
+    // A member's change to a submitted entry has only modelled outcomes, no recording for this exact entry.
+    decisions: "model",
+    seed: {
+      clients: [
+        { id: ACME, name: "Acme" },
+        { id: BETA, name: "Beta" },
+        { id: GAMMA, name: "Gamma" },
+      ],
+      projects: projects.map(([id, name, clientId, clientName]) => ({
+        id,
+        name,
+        clientId,
+        clientName,
+        color: "#03a9f4",
+        archived: false,
+        public: true,
+      })),
+      entries: entries.map(([userId, projectId, from, to, description], i) => ({
+        id: entryId(i),
+        userId,
+        projectId,
+        description,
+        billable: true,
+        timeInterval: { start: from, end: to },
+      })),
+    },
+    handler: (request) =>
+      fetch(server.url + request.url.slice(manifest.baseUrl.length), request),
+  });
+  t.after(() => clock.close());
+  const state = clock.state as unknown as {
+    approvals: Approval[];
+    entries: Entry[];
+    users: { id: string; name: string; settings: { timeZone: string } }[];
+  };
+  // Leave only the seed above: the emulator adds its own request and entries of yesterday.
+  state.approvals.length = 0;
+  state.entries = state.entries.filter(({ id }) =>
+    id.startsWith("00000000000000000000e0"),
+  );
+  const person = (id: string) => {
+    const user = state.users.find((item) => item.id === id);
+    assert.ok(user);
+    return user;
+  };
+  person(ANA).name = "Ana";
+  person(BEN).name = "Ben";
+
+  // The entries that a request covers: those of the period at the submission. A later entry is not in it.
+  const covered = new Map<string, readonly string[]>();
+  const inside = ({ id, dateRange, owner }: Approval) => {
+    let ids = covered.get(id);
+    if (!ids) {
+      ids = state.entries
+        .filter(
+          ({ userId, timeInterval }) =>
+            userId === owner.userId &&
+            Date.parse(timeInterval.start) >= Date.parse(dateRange.start) &&
+            Date.parse(timeInterval.start) <= Date.parse(dateRange.end),
+        )
+        .map((entry) => entry.id);
+      covered.set(id, ids);
+    }
+    return state.entries.filter((entry) => ids.includes(entry.id));
+  };
+  const patches: { id: string; state: string; note?: string }[] = [];
+  const deliveries: Promise<unknown>[] = [];
+  let failure: number | "lost" | undefined;
+
+  const clockify: typeof fetch = async (input, init) => {
+    const request = new Request(input, init);
+    const url = new URL(request.url);
+    const found = /\/approval-requests(?:\/([^/]+))?$/.exec(url.pathname);
+    if (!found) return clock.fetch(request);
+    assert.equal(request.headers.get("x-addon-token"), clock.authToken);
+    if (request.method === "GET") {
+      const size = Number(url.searchParams.get("page-size") ?? 50);
+      const page = Number(url.searchParams.get("page") ?? 1);
+      const status = url.searchParams.get("status");
+      const rows = state.approvals
+        .filter((row) => !status || row.status.state === status)
+        .slice((page - 1) * size, page * size);
+      return Response.json(
+        rows.map((approvalRequest) => ({
+          approvalRequest,
+          entries: inside(approvalRequest).map((entry) => {
+            const project = projects.find(([id]) => id === entry.projectId);
+            return {
+              id: entry.id,
+              description: entry.description,
+              tags: [],
+              billable: true,
+              task: null,
+              project: project && {
+                id: project[0],
+                name: project[1],
+                color: "#03a9f4",
+                clientId: project[2],
+                clientName: project[3],
+              },
+              timeInterval: entry.timeInterval,
+              customFieldValues: [],
+              approvalRequestId: approvalRequest.id,
+              type: "REGULAR",
+              isLocked: false,
+            };
+          }),
+          expenses: [],
+        })),
+      );
+    }
+    assert.equal(request.method, "PATCH");
+    const id = found[1];
+    const body = (await request.json()) as { state: string; note?: string };
+    patches.push({ id, ...body });
+    if (typeof failure === "number")
+      return Response.json(
+        { code: 501, message: "Access Denied" },
+        { status: failure },
+      );
+    // Clockify changes the request, answers, and sends its webhook on its own time.
+    deliveries.push(
+      clock.act("approvals.updateStatus", { approvalRequestId: id, ...body }),
+    );
+    if (failure === "lost") throw new TypeError("fetch failed");
+    return Response.json(state.approvals.find((row) => row.id === id));
+  };
+
+  const server = await serve(addon, {
+    env: {},
+    port: 0,
+    publicOrigin: manifest.baseUrl,
+    parentOrigin: "https://app.clockify.me",
+    publicKey: clock.publicKeyPem,
+    fetch: clockify,
+    db: createSqliteDatabase(":memory:"),
+    codec: tokenCodec(Buffer.alloc(32, 7).toString("base64")),
+    schedule: "manual",
+    now: () => clock.now(),
+  });
+  t.after(() => server.close());
+  assert.ok((await clock.sendLifecycle("INSTALLED")).ok);
+
+  const post = (path: string, body: unknown = {}, options = {}) =>
+    clock.sendFromComponent(path, { method: "POST", body, ...options });
+  const saved = await post("/actions/save", {
+    ["client-" + ACME]: "Jane",
+    ["client-" + BETA]: "Bob",
+  });
+  assert.equal(saved.status, 200, await saved.text());
+
+  async function tab() {
+    await Promise.all(deliveries);
+    const response = await clock.sendComponent("/components/reviews");
+    assert.equal(response.status, 200);
+    return response.text();
+  }
+  const credential = (link: string) => ({
+    [LINK_HEADER]:
+      new URLSearchParams(new URL(link).hash.slice(1)).get("link") ?? "",
+  });
+  const workspace = clock.backendUrl + "/workspaces/" + clock.workspaceId;
+
+  return {
+    clock,
+    state,
+    patches,
+    person,
+    post,
+    fail(kind: typeof failure) {
+      failure = kind;
+    },
+    /** A person submits a week, given by its Monday in UTC. The emulator sends the webhook. */
+    async submit(userId: string, monday = "2026-12-07T00:00:00Z") {
+      const { record } = await clock.act("approvals.submit", {
+        userId,
+        start: monday,
+      });
+      const { id } = record as Approval;
+      const request = state.approvals.find((row) => row.id === id);
+      assert.ok(request);
+      return request;
+    },
+    /** Send the webhook of a request as Clockify recorded it, once more or late. */
+    async deliver(event: string, request: Approval) {
+      const { userId, userName, timeZone } = request.owner;
+      const response = await clock.sendWebhook(event, {
+        ...request,
+        workspaceId: clock.workspaceId,
+        status: { note: "", updatedBy: userId, ...request.status },
+        statuses: [],
+        type: "TIMESHEET_AND_EXPENSE",
+        creator: { userId, userName, userTimeZone: timeZone, userEmail: "" },
+        timeEntries: [],
+        expenses: [],
+        timeViewMode: "TIME_SENSITIVE_VIEW",
+        approvalHistories: [],
+      });
+      assert.ok(
+        response.ok,
+        `${event} answered ${response.status} ${await response.text()}`,
+      );
+    },
+    /** A person or, for another person's entry, the owner changes an entry. The emulator sends the webhook. */
+    async change(userId: string, method: string, path: string, body?: unknown) {
+      const caller =
+        userId === ANA
+          ? clock
+          : clock.asUser(userId, { settings: clock.settings });
+      const response = await caller.fetch(workspace + path, {
+        method,
+        headers: { "content-type": "application/json" },
+        ...(body !== undefined && { body: JSON.stringify(body) }),
+      });
+      assert.ok(response.ok, method + " " + (await response.text()));
+    },
+    tab,
+    /** The status that the tab shows for a person and a client. */
+    async status(name: string, client: string) {
+      const rows = [...(await tab()).matchAll(/<tr>(.*?)<\/tr>/gs)]
+        .map(([, row]) =>
+          [...row.matchAll(/<t[hd][^>]*>(.*?)<\/t[hd]>/gs)].map(([, cell]) =>
+            words(cell),
+          ),
+        )
+        .filter((cells) => cells[0] === name && cells[2] === client);
+      return rows.map((cells) => cells[3] ?? "").join(" | ");
+    },
+    /** The links that the tab offers, as "person/client". */
+    async links() {
+      const fields = (await tab()).matchAll(
+        /<label for="links-[^"]+">([^:<]+): [^<]*<\/label><p[^>]*>For ([^,]+),.*?value="([^"]+)"/gs,
+      );
+      return Object.fromEntries(
+        [...fields].map(([, client, name, link]) => [
+          `${name}/${client}`,
+          link,
+        ]),
+      );
+    },
+    async open(link = "") {
+      const response = await fetch(server.url + "/links/review", {
+        headers: credential(link),
+      });
+      return { status: response.status, text: words(await response.text()) };
+    },
+    /** Send a decision, as the page does. The approver has the page open. */
+    async decide(link = "", decision = "Approve", note = "") {
+      const response = await fetch(server.url + "/links/review", {
+        method: "POST",
+        headers: {
+          ...credential(link),
+          origin: manifest.baseUrl,
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({ decision, note }),
+      });
+      return { status: response.status, text: await response.text() };
+    },
+    /** Open the link, then decide. */
+    async answer(link = "", decision = "Approve", note = "") {
+      assert.equal((await this.open(link)).status, 200);
+      const reply = await this.decide(link, decision, note);
+      assert.equal(reply.status, 200, reply.text);
+    },
+  };
+}
+
+test("An approver sees the time of one person for the own client, and no time of another client, person or week", async (t) => {
+  const app = await start(t, [
+    ...WEEK,
+    [BEN, SITE, "2026-12-04T09:00:00Z", "2026-12-04T17:00:00Z", "Last week"],
+  ]);
+  // Clockify lists 60 other pending requests first, so these two are not on its first page.
+  for (let i = 0; i < 60; i++)
+    app.state.approvals.push({
+      id: "0000000000000000000f" + String(1000 + i),
+      dateRange: { start: "2026-11-02T00:00:00Z", end: "2026-11-08T23:59:59Z" },
+      owner: {
+        userId: "0000000000000000000d" + String(1000 + i),
+        userName: "Empty",
+        timeZone: "UTC",
+        startOfWeek: "MONDAY",
+      },
+      status: { state: "PENDING", updatedAt: "2026-11-09T00:00:00Z" },
+    });
+  await app.submit(BEN);
+  await app.submit(ANA);
+  const links = await app.links();
+  assert.deepEqual(Object.keys(links).sort(), [
+    "Ana/Acme",
+    "Ana/Beta",
+    "Ben/Acme",
+    "Ben/Beta",
+  ]);
+  const shown = {
+    "Ben/Acme": ["Total: 5:30", "Ben plans", "Ben draws"],
+    "Ben/Beta": ["Total: 1:00", "Ben codes"],
+    "Ana/Acme": ["Total: 4:00", "Ana builds"],
+    "Ana/Beta": ["Total: 0:45", "Ana tests"],
+  };
+  for (const [name, [total = "", ...own]] of Object.entries(shown)) {
+    const { text } = await app.open(links[name]);
+    assert.ok(text.includes(total), `${name}: ${text}`);
+    const all = [...WEEK.map((seed) => seed[4]), "Last week"];
+    assert.deepEqual(
+      all.filter((description) => text.includes(description)),
+      own,
+      name,
+    );
+  }
+});
+
+test("The page shows each entry on its day in the time zone of the person, across midnight and the end of a month and a week", async (t) => {
+  // Auckland is 13 hours ahead of UTC. The week is Monday 30 November to Sunday 6 December there.
+  const app = await start(t, [
+    [BEN, SITE, "2026-11-29T19:00:00Z", "2026-11-29T20:30:00Z", "Early Monday"],
+    [BEN, SITE, "2026-11-30T10:00:00Z", "2026-11-30T12:00:00Z", "Month end"],
+    [BEN, STUDIO, "2026-12-06T10:30:00Z", "2026-12-06T11:45:00Z", "Week end"],
+    [BEN, SITE, "2026-12-06T11:30:00Z", "2026-12-06T14:30:00Z", "Next week"],
+  ]);
+  app.person(BEN).settings.timeZone = "Pacific/Auckland";
+  // A recorded request holds the local week as UTC instants. The emulator's own submission always uses the UTC week.
+  const request: Approval = {
+    id: "00000000000000000000f001",
+    dateRange: { start: "2026-11-29T11:00:00Z", end: "2026-12-06T10:59:59Z" },
+    owner: {
+      userId: BEN,
+      userName: "Ben",
+      timeZone: "Pacific/Auckland",
+      startOfWeek: "MONDAY",
+    },
+    status: { state: "PENDING", updatedAt: "2026-12-07T01:00:00Z", note: "" },
+  };
+  app.state.approvals.push(request);
+  await app.deliver("NEW_APPROVAL_REQUEST", request);
+  const { text } = await app.open((await app.links())["Ben/Acme"]);
+  assert.match(text, /Nov 30 – Dec 6, 2026/);
+  // 1:30 + 2:00 + 1:15
+  assert.match(text, /Total: 4:45/);
+  assert.match(text, /Mon, Nov 30 Site Early Monday 1:30/);
+  assert.match(text, /Mon, Nov 30 Site Month end 2:00/);
+  assert.match(text, /Sun, Dec 6 Studio Week end 1:15/);
+  assert.doesNotMatch(text, /Next week/);
+});
+
+test("A running timer adds nothing to the total, and after it stops the approver must reload before a decision counts", async (t) => {
+  const app = await start(t, [
+    ...BEN_ACME,
+    [BEN, SITE, "2026-12-11T09:00:00Z", null, "Still going"],
+  ]);
+  const request = await app.submit(BEN);
+  const link = (await app.links())["Ben/Acme"];
+  const before = await app.open(link);
+  assert.match(before.text, /Still going Running/);
+  assert.match(before.text, /Total: 5:30/);
+  await app.change(ANA, "PATCH", `/user/${BEN}/time-entries`, {
+    end: "2026-12-11T10:15:00Z",
+  });
+  const refused = await app.decide(link);
+  assert.ok(
+    refused.status >= 400,
+    "a decision on an old page: " + refused.text,
+  );
+  assert.match(refused.text, /reload/i);
+  assert.equal(request.status.state, "PENDING");
+  const after = await app.open(link);
+  assert.match(after.text, /Total: 6:45/);
+  assert.equal((await app.decide(link)).status, 200);
+  assert.equal(request.status.state, "APPROVED");
+});
+
+test("The add-on approves the request in Clockify once, and only when the approvers of all clients approved", async (t) => {
+  const app = await start(t, WEEK);
+  const ben = await app.submit(BEN);
+  const ana = await app.submit(ANA);
+  const links = await app.links();
+  await app.answer(links["Ben/Acme"]);
+  assert.equal(ben.status.state, "PENDING");
+  assert.match(
+    words(await app.tab()),
+    /Approved by 1 of 2 clients; waiting for: Beta/,
+  );
+  // Two clicks at the same moment on the last link: one decision counts.
+  assert.equal((await app.open(links["Ben/Beta"])).status, 200);
+  const clicks = await Promise.all([
+    app.decide(links["Ben/Beta"]),
+    app.decide(links["Ben/Beta"]),
+  ]);
+  assert.equal(clicks.filter(({ status }) => status === 200).length, 1);
+  await app.tab();
+  await app.deliver("APPROVAL_REQUEST_STATUS_UPDATED", ben);
+  assert.equal(ben.status.state, "APPROVED");
+  assert.equal(ana.status.state, "PENDING");
+  assert.deepEqual(
+    app.patches.map(({ id, state }) => [id, state]),
+    [[ben.id, "APPROVED"]],
+  );
+  assert.equal((await app.open(links["Ben/Acme"])).status, 401);
+  assert.equal(
+    (await app.decide(links["Ben/Acme"], "Reject", "No")).status,
+    401,
+  );
+});
+
+test("The first rejection rejects the request with the note of that approver and ends the links of the other clients", async (t) => {
+  const app = await start(t, WEEK);
+  const ben = await app.submit(BEN);
+  const ana = await app.submit(ANA);
+  const links = await app.links();
+  await app.answer(links["Ben/Beta"], "Reject", "Wednesday was free of charge");
+  assert.equal(ben.status.state, "REJECTED");
+  assert.equal(ben.status.note, "Wednesday was free of charge");
+  assert.equal((await app.open(links["Ben/Acme"])).status, 401);
+  assert.equal((await app.decide(links["Ben/Acme"])).status, 401);
+  assert.equal(ana.status.state, "PENDING");
+  assert.equal((await app.open(links["Ana/Acme"])).status, 200);
+  assert.equal(app.patches.length, 1);
+});
+
+test("A manager decides in Clockify when a timesheet has time for no client or for a client without an approver", async (t) => {
+  const app = await start(t, [
+    ...BEN_ACME,
+    [BEN, INTERNAL, "2026-12-09T09:00:00Z", "2026-12-09T10:00:00Z", "Admin"],
+    ...WEEK.slice(3, 4),
+    [ANA, LAB, "2026-12-11T09:00:00Z", "2026-12-11T10:00:00Z", "Research"],
+  ]);
+  const requests = [await app.submit(BEN), await app.submit(ANA)];
+  const links = await app.links();
+  assert.deepEqual(Object.keys(links).sort(), ["Ana/Acme", "Ben/Acme"]);
+  await app.answer(links["Ben/Acme"]);
+  await app.answer(links["Ana/Acme"], "Reject", "Too much");
+  for (const [index, name] of ["Ben", "Ana"].entries()) {
+    assert.equal(requests[index]?.status.state, "PENDING", name);
+    assert.match(
+      await app.status(name, "Acme"),
+      /Decision recorded, not applied.*time that no approver checks/i,
+    );
+  }
+  assert.deepEqual(app.patches, []);
+});
+
+test("An approval of time that changes afterwards does not count until the approver approves the new time", async (t) => {
+  const app = await start(t, WEEK);
+  const ben = await app.submit(BEN);
+  const ana = await app.submit(ANA);
+  const links = await app.links();
+  await app.answer(links["Ben/Acme"]);
+  await app.answer(links["Ana/Acme"]);
+  // Ben makes 3:30 into 7:30, and Ana deletes the only entry for Beta, which leaves only approved time.
+  await app.change(BEN, "PUT", "/time-entries/" + entryId(1), {
+    start: "2026-12-08T09:00:00Z",
+    end: "2026-12-08T16:30:00Z",
+    projectId: STUDIO,
+    description: "Ben draws",
+    billable: true,
+  });
+  assert.match(await app.status("Ben", "Acme"), /changed/i);
+  await app.answer(links["Ben/Beta"]);
+  assert.equal(ben.status.state, "PENDING", "Acme approved 5:30, not 9:30");
+  assert.equal((await app.open(links["Ben/Acme"])).status, 401);
+  assert.equal((await app.post("/actions/renew")).status, 200);
+  const renewed = (await app.links())["Ben/Acme"];
+  assert.match((await app.open(renewed)).text, /Total: 9:30/);
+  await app.answer(renewed);
+  assert.equal(ben.status.state, "APPROVED");
+
+  await app.change(ANA, "DELETE", "/time-entries/" + entryId(3));
+  assert.match(await app.status("Ana", "Acme"), /changed/i);
+  await app.answer(links["Ana/Beta"]);
+  assert.equal(ana.status.state, "PENDING", "Acme approved a deleted entry");
+});
+
+test("Time that moves to another client needs the approval of that client", async (t) => {
+  const app = await start(t, BEN_ACME);
+  const ben = await app.submit(BEN);
+  assert.deepEqual(Object.keys(await app.links()), ["Ben/Acme"]);
+  await app.change(BEN, "PUT", "/time-entries/" + entryId(1), {
+    start: "2026-12-08T09:00:00Z",
+    end: "2026-12-08T12:30:00Z",
+    projectId: APP,
+    description: "Ben draws",
+    billable: true,
+  });
+  const links = await app.links();
+  assert.deepEqual(Object.keys(links).sort(), ["Ben/Acme", "Ben/Beta"]);
+  assert.match((await app.open(links["Ben/Acme"])).text, /Total: 2:00/);
+  assert.match((await app.open(links["Ben/Beta"])).text, /Total: 3:30/);
+  await app.answer(links["Ben/Acme"]);
+  assert.equal(ben.status.state, "PENDING");
+  await app.answer(links["Ben/Beta"]);
+  assert.equal(ben.status.state, "APPROVED");
+});
+
+test("A newer submission ends the older links, and a repeated or late webhook changes nothing", async (t) => {
+  const app = await start(t, BEN_WEEK);
+  const older = await app.submit(BEN);
+  const first = await app.links();
+  await app.answer(first["Ben/Acme"]);
+  // Ben withdraws the submission. No webhook arrives, and the link stops anyway.
+  older.status = {
+    state: "WITHDRAWN_SUBMISSION",
+    updatedAt: "2026-12-14T09:00:00Z",
+  };
+  assert.equal((await app.open(first["Ben/Beta"])).status, 401);
+  await app.clock.advance(2 * HOUR);
+  const newer = await app.submit(BEN);
+  const second = await app.links();
+  assert.deepEqual(Object.keys(second).sort(), ["Ben/Acme", "Ben/Beta"]);
+  const before = words(await app.tab());
+  await app.deliver("NEW_APPROVAL_REQUEST", newer);
+  await app.deliver("APPROVAL_REQUEST_STATUS_UPDATED", older);
+  await app.deliver("NEW_APPROVAL_REQUEST", {
+    ...older,
+    status: { state: "PENDING", updatedAt: "2026-12-14T08:00:00Z" },
+  });
+  assert.equal(words(await app.tab()), before);
+  for (const link of Object.values(first))
+    assert.equal((await app.open(link)).status, 401);
+  await app.answer(second["Ben/Beta"]);
+  assert.equal(newer.status.state, "PENDING", "the old Acme approval is gone");
+  await app.answer(second["Ben/Acme"]);
+  assert.deepEqual(
+    app.patches.map(({ id }) => id),
+    [newer.id],
+  );
+});
+
+test("A link ends after 7 days, a manager renews it, and removal of the add-on ends every link", async (t) => {
+  const app = await start(t, WEEK);
+  await app.submit(BEN);
+  const old = (await app.links())["Ben/Acme"] ?? "";
+  // The credential is in the fragment only, which a browser does not send.
+  assert.equal(new URL(old).search, "");
+  await app.clock.advance(7 * DAY - HOUR);
+  assert.equal((await app.open(old)).status, 200);
+  await app.clock.advance(2 * HOUR);
+  assert.equal((await app.open(old)).status, 401);
+  assert.equal((await app.decide(old)).status, 401);
+  assert.equal((await app.post("/actions/renew")).status, 200);
+  const renewed = (await app.links())["Ben/Acme"];
+  assert.match((await app.open(renewed)).text, /Total: 5:30/);
+  assert.equal((await app.open(old)).status, 401);
+  assert.ok((await app.clock.sendLifecycle("DELETED")).ok);
+  assert.equal((await app.open(renewed)).status, 401);
+  assert.equal((await app.decide(renewed)).status, 401);
+  assert.deepEqual(app.patches, []);
+});
+
+test("Only workspace admins see the tab and the settings, name approvers and renew links", async (t) => {
+  const app = await start(t, WEEK);
+  await app.submit(BEN);
+  for (const role of ["member", "team_manager", "project_manager"] as const) {
+    for (const path of ["/components/reviews", "/settings"]) {
+      const page = await app.clock.sendComponent(path, { role });
+      assert.equal(page.status, 403, role + " " + path);
+      assert.doesNotMatch(await page.text(), /Jane|Ben/);
+    }
+    const save = { ["client-" + ACME]: "Mallory" };
+    assert.equal((await app.post("/actions/save", save, { role })).status, 403);
+    assert.equal((await app.post("/actions/renew", {}, { role })).status, 403);
+  }
+  const admin = { role: "admin" } as const;
+  const page = await app.clock.sendComponent("/settings", admin);
+  assert.match(await page.text(), /value="Jane"/);
+});
+
+test("When Clockify refuses or does not confirm the status change, the tab says so and the add-on does not repeat it", async (t) => {
+  const app = await start(t, WEEK);
+  const ben = await app.submit(BEN);
+  const ana = await app.submit(ANA);
+  const links = await app.links();
+  app.fail(403);
+  await app.answer(links["Ben/Acme"]);
+  await app.answer(links["Ben/Beta"]);
+  assert.match(
+    await app.status("Ben", "Beta"),
+    /Decision recorded, not applied.*permission/i,
+  );
+  app.fail(500);
+  await app.answer(links["Ana/Beta"], "Reject", "Wrong day");
+  assert.match(
+    await app.status("Ana", "Beta"),
+    /Decision recorded, not applied.*confirm/i,
+  );
+  assert.equal((await app.open(links["Ana/Acme"])).status, 401);
+  app.fail(undefined);
+  await app.deliver("APPROVAL_REQUEST_STATUS_UPDATED", ben);
+  await app.deliver("NEW_APPROVAL_REQUEST", ana);
+  await app.tab();
+  assert.equal(app.patches.length, 2);
+
+  // The answer is lost, but Clockify did approve: the decision counts as applied.
+  const other = await start(t, WEEK);
+  const request = await other.submit(BEN);
+  const own = await other.links();
+  await other.answer(own["Ben/Acme"]);
+  other.fail("lost");
+  await other.answer(own["Ben/Beta"]);
+  assert.equal(request.status.state, "APPROVED");
+  assert.doesNotMatch(await other.tab(), /Decision recorded, not applied/);
+  assert.equal(other.patches.length, 1);
+});
