@@ -549,9 +549,8 @@ that a tool can read. The checks are:
   table that held no row of the workspace before removal, because nothing shows
   that its rows go. An add-on without a table of its own skips it.
 - `performance`: each page, lifecycle and webhook request answers within
-  2000 ms. One that the check sends several times counts as slow when that
-  happened at least twice, so a moment of load on the machine fails nothing. The
-  Marketplace asks for fast responses without a number, so this budget is local.
+  2000 ms. The Marketplace asks for fast responses without a number, so this
+  budget is local.
 - `logs.redacted` and `errors`: no token or key appears in the output or in an
   error report during the run.
 - `invariants`: `tests/invariants.test.ts` passes, and `checkInvariants` ran at

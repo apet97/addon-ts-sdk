@@ -9,7 +9,6 @@ import { acceptedForeign, refused } from "./foreign-requests.mjs";
 import { memoryCodec, watchLinks } from "./link-pages.mjs";
 import { giveOddNames, watchNames } from "./odd-names.mjs";
 import { operatorSecrets } from "./outside.mjs";
-import { slowRequests } from "./response-times.mjs";
 import { otherWorkspace, secondWorkspace } from "./second-workspace.mjs";
 import { keepLocal, unmet, watchTraffic } from "./traffic.mjs";
 import { addPeople, countedDatabase } from "./worker-load.mjs";
@@ -581,9 +580,12 @@ export async function main(load, output, again) {
     await twin?.close();
     await storage.close?.();
   }
+  const slow = timings
+    .filter(({ ms }) => ms > responseBudgetMs)
+    .map(({ label, ms }) => `${label} (${Math.round(ms)} ms)`);
   check(
     "performance",
-    slowRequests(timings, responseBudgetMs),
+    [...new Set(slow)],
     `Every page, lifecycle and webhook request answered within the local budget of ${responseBudgetMs} ms.`,
     `These requests took longer than the local budget of ${responseBudgetMs} ms. Move slow work to a job:`,
   );

@@ -340,8 +340,6 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 - `--ready` has the check `jobs.people` for a Worker: it runs the jobs in a workspace with 300 people, and fails one
   that sends more than 1,000 queries to D1 in one run or that breaks only there. It only warns about the queries of
   the job with which the SDK keeps a projection.
-- `performance` of `--ready` counts a request that the check sends several times as slow only when that happened at
-  least twice. One slow answer among others came from the machine.
 - `input.wrong` of `--ready` names the action that accepted a wrong value when a page breaks on that value later. It
   blamed the query of the page before.
 - `secrets.stored` of `--ready` looks at the forms that the check fills in, so it also covers a form with a list or a
