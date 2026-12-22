@@ -10,6 +10,8 @@ const maxQueries = 1_000;
  * so with 300 people the limit only catches a job without an end. Each run takes some seconds here.
  */
 const maxRuns = 20;
+/** A job can have its work in one hour of the week only. The first hour can begin too soon for an hourly job. */
+const weekHours = 7 * 24 + 1;
 export const people = 300;
 /** How many records of each kind a new person gets. */
 const recordsEach = 2;
@@ -111,40 +113,62 @@ const inOneQuery =
 
 /**
  * Let the jobs run in that workspace, and judge them. Each has its name and `worked`: whether it succeeded before, with
- * few people. `work` lets some of them run once and gives the runs of each.
+ * few people. `work` lets some of them run once and gives the runs of each. `nextHour` does so for the schedules that
+ * are due when the next hour begins, and is missing when no job has a schedule.
  *
  * The kit stops a job before the limit of D1. That is right when the next runs do the rest, so such a job runs on as long
  * as each round does something new, which `done` tells. A job that only did the same again would never end. One more run
  * `withoutStop` shows how many queries it needs.
  */
-export async function peopleCheck(jobs, work, { withoutStop, done }) {
+export async function peopleCheck(jobs, work, { nextHour, withoutStop, done }) {
   const id = "jobs.people";
-  const all = jobs.map((job) => ({ ...job, runs: [] }));
+  // `ends` holds the run that ended the work of a job each time, and `parts` the most runs that shared it.
+  const all = jobs.map((job) => ({ ...job, runs: [], ends: [], parts: 1 }));
   /** Start one round of these jobs. It tells whether one of them ran. */
-  const runOnce = async (some) => {
-    const rounds = await work(some);
+  const runOnce = async (some, start = () => work(some)) => {
+    const rounds = await start();
     some.forEach(({ runs }, at) => runs.push(...rounds[at]));
     return rounds.some(({ length }) => length);
   };
-  const stopped = () => all.filter(({ runs }) => runs.at(-1)?.atLimit);
-  await runOnce(all);
-  let open = stopped();
-  let before = open.length ? await done() : undefined;
-  let again = false;
-  // The schedules can start a job more than once in a round.
+  let repeated = [];
+  let unfinished = [];
+  /** Start the jobs, and those that the kit stops again until their work is done. */
+  const toTheEnd = async (start) => {
+    const from = new Map(all.map((one) => [one, one.runs.length]));
+    const since = (one) => one.runs.length - from.get(one);
+    const stopped = () =>
+      all.filter((one) => since(one) && one.runs.at(-1).atLimit);
+    await runOnce(all, start);
+    let open = stopped();
+    let before = open.length ? await done() : undefined;
+    let again = false;
+    // The schedules can start a job more than once in a round.
+    for (
+      let round = 1;
+      !again && round < maxRuns && open.some((one) => since(one) < maxRuns);
+      round++
+    ) {
+      const ran = await runOnce(open);
+      open = stopped();
+      const after = await done();
+      again = !ran || after === before;
+      before = after;
+    }
+    if (again) repeated = open;
+    else unfinished = open;
+    for (const one of all.filter(since)) {
+      one.ends.push(one.runs.at(-1));
+      if (one.runs.slice(from.get(one)).some(({ atLimit }) => atLimit))
+        one.parts = Math.max(one.parts, since(one));
+    }
+  };
+  await toTheEnd();
   for (
-    let round = 1;
-    !again && round < maxRuns && open.some(({ runs }) => runs.length < maxRuns);
-    round++
-  ) {
-    const ran = await runOnce(open);
-    open = stopped();
-    const after = await done();
-    again = !ran || after === before;
-    before = after;
-  }
-  const repeated = again ? open : [];
-  const unfinished = again ? [] : open;
+    let hour = 0;
+    nextHour && hour < weekHours && !repeated.length && !unfinished.length;
+    hour++
+  )
+    await toTheEnd(nextHour);
   if (repeated.length) await withoutStop(() => runOnce(repeated));
   const ran = all.filter(({ runs }) => runs.length);
   if (!ran.length)
@@ -155,26 +179,25 @@ export async function peopleCheck(jobs, work, { withoutStop, done }) {
     };
   const found = ran
     .map((one) => {
-      const { job, worked, runs } = one;
-      const last = runs.at(-1);
+      const { job, worked, runs, ends, parts } = one;
       const [most] = repeated.includes(one)
-        ? [last]
+        ? runs.slice(-1)
         : runs.toSorted((a, b) => b.queries - a.queries);
+      const failed = ends.find(
+        ({ status, atLimit, calls }) =>
+          status === "failed" && !atLimit && !unmet(calls),
+      );
       const sum = runs.reduce((total, { queries }) => total + queries, 0);
       return {
         queries: most.queries,
         heavy: repeated.includes(one) || most.queries > maxQueries,
         unfinished: unfinished.includes(one),
-        broke:
-          worked &&
-          last.status === "failed" &&
-          !last.atLimit &&
-          !unmet(last.calls),
+        broke: worked && failed,
         inParts: runs.some(({ atLimit }) => atLimit),
         most: `${job} (${number(most.queries)} queries and ${number(most.calls.length)} requests)`,
         all: `${job} (${number(sum)} queries)`,
-        parts: `${job} (${runs.length} runs)`,
-        reason: `${job} (${last.reason})`,
+        parts: `${job} (${parts} runs)`,
+        reason: `${job} (${failed?.reason})`,
       };
     })
     .sort((a, b) => b.queries - a.queries);
@@ -204,7 +227,7 @@ export async function peopleCheck(jobs, work, { withoutStop, done }) {
     id,
     status: "pass",
     message: [
-      `In a workspace with ${people} people, each run of a job sends at most ${number(maxQueries)} queries to D1. The most: ${found[0].most}.`,
+      `In a workspace with ${people} people, ${nextHour ? "in each hour of a week, " : ""}each run of a job sends at most ${number(maxQueries)} queries to D1. The most: ${found[0].most}.`,
       inParts &&
         `The kit stopped these before that, and their next runs did the rest: ${inParts}.`,
       missed && `These did not run there: ${missed}.`,

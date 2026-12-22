@@ -20,9 +20,10 @@ const spec = {
   ],
 } as const;
 
-/** Check the add-on with a job that stores `people` with `write`. */
-async function peopleCheck(write: string) {
-  const { found } = await ready(spec, (at) =>
+/** Check the add-on with a job that stores `people` with `write`, each day or as often as `every` says. */
+async function peopleCheck(write: string, every = "day") {
+  const jobs = { store: { ...spec.jobs.store, every } };
+  const { found } = await ready({ ...spec, jobs }, (at) =>
     writeFile(
       at("src/handlers/jobs.store.ts"),
       handlerFile(
@@ -106,6 +107,41 @@ it(
       message: expect.stringMatching(
         /to D1: store \(1,\d\d\d queries .*the next runs do not do the rest/,
       ),
+    });
+  },
+  readinessTimeoutMs,
+);
+
+it(
+  "fails a job of a Worker that has too much to do in one hour of the week only",
+  async () => {
+    const onWednesday = (statement: string) =>
+      peopleCheck(
+        `const now = new Date(ctx.now());
+  if (now.getUTCDay() === 3 && now.getUTCHours() === 5) ${statement}`,
+        "hour",
+      );
+    const [batch, each, wide] = await Promise.all([
+      onWednesday("await ctx.db.atomic(statements);"),
+      onWednesday(
+        "for (const statement of statements)\n    for (let turn = 0; turn < 4; turn++) await ctx.db.run(statement);",
+      ),
+      onWednesday(`await ctx.db.run({
+    sql: \`DELETE FROM people WHERE workspace_id = ? AND user_id NOT IN (\${people.map(() => "?").join(", ")})\`,
+    params: [ctx.workspaceId, ...people.map(({ id }) => id)],
+  });`),
+    ]);
+    expect(batch).toMatchObject({
+      status: "pass",
+      message: expect.stringContaining(" in each hour of a week, "),
+    });
+    expect(each).toMatchObject({
+      status: "fail",
+      message: expect.stringMatching(/too many queries to D1: store \(1,2\d\d queries and /),
+    });
+    expect(wide).toMatchObject({
+      status: "fail",
+      message: expect.stringMatching(/work with a few people and fail with 300: store \(.*SQL/),
     });
   },
   readinessTimeoutMs,

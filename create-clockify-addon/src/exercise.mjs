@@ -21,6 +21,7 @@ const settleMs = 15_000;
 const nextScheduleMs = 8 * 24 * 3_600_000;
 /** After this time each job that runs every hour or more often is due again. Links and viewers last longer. */
 const nextHourMs = 61 * 60_000;
+const hourMs = 3_600_000;
 /** How soon the timer of a Worker checks the schedules again. */
 const nextCheckMs = 5 * 60_000;
 /** How often the check presses the buttons that the last ones and the jobs left on the pages. */
@@ -987,6 +988,13 @@ export function createExercise(options) {
     );
     checks.push(pagesCheck(visits));
     if (!options.worker || !jobs.length) return;
+    const newRuns = (wanted) =>
+      wanted.map(({ job }) => {
+        const all = runs.of(job);
+        const from = seen.get(job);
+        seen.set(job, all.length);
+        return all.slice(from);
+      });
     let first = true;
     /** Let these jobs run once, and give the runs of each since the last round. */
     const work = async (wanted) => {
@@ -1014,16 +1022,24 @@ export function createExercise(options) {
         await runs.settle();
       });
       first = false;
-      return wanted.map(({ job }) => {
-        const all = runs.of(job);
-        const from = seen.get(job);
-        seen.set(job, all.length);
-        return all.slice(from);
+      return newRuns(wanted);
+    };
+    /**
+     * Let the schedules start what is due when the next hour begins. A job that works in one hour only then has all of
+     * it to go on. The moment more makes a job that runs every hour due again.
+     */
+    const nextHour = async () => {
+      await there(async () => {
+        await clock.advance(hourMs - (clock.now() % hourMs) + 1_000);
+        await runSchedules();
+        await runs.settle();
       });
+      return newRuns(jobs);
     };
     const start = clock.now();
     checks.push(
       await peopleCheck(before, work, {
+        ...(schedules?.length && { nextHour }),
         withoutStop: options.worker.withoutStop,
         done: () => workDone(storage.db, clock, start),
       }),
