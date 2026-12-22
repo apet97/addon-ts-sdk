@@ -31,9 +31,8 @@ describe("fetch-basic example", () => {
         new Request("https://example.com/component?auth_token=" + token),
       );
     expect((await component("")).status).toBe(401);
-    expect(
-      (await component(await signTestToken(privateKey, key, { workspaceRole: "USER" }))).status,
-    ).toBe(403);
+    const member = await signTestToken(privateKey, key, { workspaceRole: "REGULAR_USER" });
+    expect((await component(member)).status).toBe(403);
     const response = await component(
       await signTestToken(privateKey, key, { workspaceRole: "ADMIN" }),
     );

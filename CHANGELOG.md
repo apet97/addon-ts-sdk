@@ -145,6 +145,11 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   instead of unknown. `writeOnce` returns the new status `refused` with the message. A view or action that lets the
   error through answers 400 with the message instead of 500, and so does a page or a link. `inputRefusalOf(error)` gives
   the message elsewhere.
+- The claim `workspaceRole` of a token has the type `ClockifyWorkspaceRole`: `"OWNER"`, `"ADMIN"` or
+  `"REGULAR_USER"`. `requiredRoles` of `registerVerifiedComponent`, `isAdmin(ctx)` and the claims of
+  `signTestToken` take the same type. A comparison with `"TEAM_MANAGER"` or a test token for a `"MEMBER"`
+  does not compile, because Clockify never signs these roles: the token of a team manager says
+  `REGULAR_USER`. The recipe `people.md` shows a view for team managers.
 
 ### Changed
 

@@ -28,8 +28,8 @@ type ManagerReader = UserLister & {
 };
 type Role = { readonly role?: unknown; readonly entities?: unknown };
 
-/** Clockify's codes for the owner and an admin in a user's `roles`. A recorded list says WORKSPACE_OWN for the owner. */
-const ADMIN_ROLES: ReadonlySet<unknown> = new Set(["WORKSPACE_OWN", "OWNER", "WORKSPACE_ADMIN"]);
+/** Clockify's codes for the owner and an admin in a user's `roles`. */
+const ADMIN_ROLES: ReadonlySet<unknown> = new Set(["WORKSPACE_OWN", "WORKSPACE_ADMIN"]);
 
 const rolesOf = (user: UserRow) => (Array.isArray(user.roles) ? (user.roles as Role[]) : []);
 /** The IDs of the projects that a "project manager" role names. */
@@ -100,7 +100,8 @@ export async function projectManagers(
 
 /**
  * Who manages a person (`users.findUserTeamManagers` and `users.list` in `uses`). Clockify answers who the team managers
- * are, and needs the STANDARD plan for it. A person can have several. For a person without an active team manager the owner and the admins stand in and `standIn` is true.
+ * are. A person can have several. For a person without an active team manager the owner and the admins stand in and
+ * `standIn` is true.
  */
 export async function teamManagers(clockify: ManagerReader, userId: string): Promise<Managers> {
   const found = await listAll(
