@@ -93,11 +93,12 @@ for (const store of stores) {
   });
 
   test(`${store}: past the 10,000 projects it reads, names an unsearched project and still saves the others`, async () => {
+    // Clockify lists projects by name, so these names sort like their numbers.
     const many = (count: number) =>
       Array.from({ length: count }, (_, index) => ({
         ...TWIN,
         id: (0xb0000 + index).toString(16).padStart(24, "0"),
-        name: `Project ${index}`,
+        name: `Project ${String(index).padStart(5, "0")}`,
       }));
     await using run = await lab({ store, projects: many(10_001) });
     assert.deepEqual(
@@ -115,12 +116,17 @@ for (const store of stores) {
     // One read of 10,000 projects uses 51 of the 50 requests per second an add-on may send.
     await run.clock.advance(1_000);
     assert.deepEqual(
-      (await run.save({ ...TOKYO, destination: "", projects: "Project 0" }))
-        .body,
+      (
+        await run.save({
+          ...TOKYO,
+          destination: "",
+          projects: "Project 00000",
+        })
+      ).body,
       {
         errors: {
           projects:
-            "The workspace has more than 10,000 projects, so another may also be named Project 0. Enter the project ID, for example 0000000000000000000b0000 for the one the add-on found.",
+            "The workspace has more than 10,000 projects, so another may also be named Project 00000. Enter the project ID, for example 0000000000000000000b0000 for the one the add-on found.",
         },
       },
     );
@@ -145,18 +151,6 @@ for (const store of stores) {
       projects: [...past.slice(0, -1), { ...past.at(-1)!, archived: true }],
       transport: (clock) => async (input, init) => {
         await clock.advance(25);
-        // The emulator models an absent record only for the installation token; this is
-        // Clockify's documented answer to an unknown ID (docs/api-behavior.md in the SDK).
-        if (
-          String(input instanceof Request ? input.url : input).endsWith(
-            `/projects/${UNKNOWN}`,
-          )
-        ) {
-          return Response.json(
-            { code: 501, message: "Record doesn't belong to Workspace" },
-            { status: 400 },
-          );
-        }
         return clock.fetch(input, init);
       },
     });
