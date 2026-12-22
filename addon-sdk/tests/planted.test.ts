@@ -322,6 +322,17 @@ describe("the list of helpers that get a bug", () => {
       ["standup"],
     ],
     [
+      "forEachRecord",
+      "page",
+      async (ask: typeof kit.forEachRecord) => {
+        const done: string[] = [];
+        await ask(["ana", "bo"], async (name) => done.push(name));
+        return done;
+      },
+      ["ana", "bo"],
+      ["ana"],
+    ],
+    [
       "projectManagers",
       "page",
       async (ask: typeof kit.projectManagers) =>
@@ -482,6 +493,7 @@ const handler: ViewHandler<"components.hours.views.lastWeek"> = async (ctx) => {
   const thisWeek = localPeriod(dayIn(ctx.now(), "UTC"), WEEK);
   // raw-day-hour: each day has 24 hours in UTC.
   const week = localPeriod(dayIn(Date.parse(thisWeek.start) - DAY, "UTC"), WEEK);
+  // first-page: the workspace of this test has fewer than 200 people.
   const people = await ctx.clockify.users.list({ "include-roles": false, status: "ALL", "page-size": 200 });
   const lengths = new Map<string, number>();
   let longest = 0;
@@ -615,11 +627,11 @@ describe("the audit's lazy invariant", { timeout: runTimeoutMs }, () => {
   it("is reported for hours that are always 0, with the place and the hours that somebody would see", () => {
     expect(report.ok).toBe(false);
     const [zero] = missed(report, /3600` is always 0/);
-    expect(zero.places).toEqual(["src/handlers/components.hours.views.lastWeek.ts:38"]);
+    expect(zero.places).toEqual(["src/handlers/components.hours.views.lastWeek.ts:39"]);
     expect(zero.difference?.what).toBe("GET /api/last-week answered 200");
     expect(zero.difference?.is).toContain('"hours":0');
     expect(plantedLines(report).join("\n")).toMatch(
-      /^warning E_PLANTED_BUG src\/handlers\/components\.hours\.views\.lastWeek\.ts:38: .* is always 0\. With it, GET \/api\/last-week answered 200: .* Compare the number with one that the test works out itself\.$/m,
+      /^warning E_PLANTED_BUG src\/handlers\/components\.hours\.views\.lastWeek\.ts:39: .* is always 0\. With it, GET \/api\/last-week answered 200: .* Compare the number with one that the test works out itself\.$/m,
     );
   });
 
