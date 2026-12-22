@@ -64,7 +64,7 @@ async function requestOf(directory) {
   }
 }
 
-async function load({ spec, directory, operations }) {
+async function load({ spec, directory, operations, source }) {
   const input = typeof spec === "string" ? resolve(spec) : undefined;
   const target = resolve(directory ?? (input ? dirname(input) : "."));
   const file =
@@ -72,7 +72,7 @@ async function load({ spec, directory, operations }) {
   const plan = compileSpec(file ? await readJson(file) : spec, {
     directory: target,
     operations,
-    source: file && dirname(file),
+    source: source ?? (file && dirname(file)),
   });
   const result = {
     directory: target,
@@ -80,7 +80,7 @@ async function load({ spec, directory, operations }) {
     scopes: plan.metadata.scopes,
     // A project of the request workflow also has the words of its request, which raise questions too.
     decisions: summarizeDecisions(
-      decisionsOf(plan.spec, plan.slots, file && (await requestOf(target))),
+      decisionsOf(plan.spec, plan, file && (await requestOf(target))),
     ),
     handlers: plan.slots
       .filter((slot) => !slot.start)

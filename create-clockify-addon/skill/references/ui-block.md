@@ -122,7 +122,13 @@ const handler: ComponentHandler<"components.rules"> = async (ctx) => {
         action: "/actions/save",
         fields: [
           text({ id: "name", name: "Name", value: "", required: true }),
-          number({ id: "hours", name: "Hours", value: 8, fractions: true }),
+          number({
+            id: "hours",
+            name: "Hours",
+            value: 8,
+            fractions: true,
+            required: true,
+          }),
         ],
         submit: "Add rule",
         values: {},
@@ -148,7 +154,7 @@ const handler: ActionHandler<"components.rules.actions.save"> = async (ctx) => {
 export default handler;
 ```
 
-`npm run verify` refuses an action that no page can call (`E_ACTION_UNREACHABLE`): draw a form with its path. When only a caller outside the pages uses the action, name that caller in `calledBy` of the action; the proposal shows it. It also refuses a `table` or `list` without `total` whose rows come from `.slice(0, …)`, an SQL `LIMIT` or the first page of `ctx.storage.list` (`E_ROWS_CUT`).
+`npm run verify` refuses an action that no page can call (`E_ACTION_UNREACHABLE`): draw a form with its path. When only a caller outside the pages uses the action, name that caller in `calledBy` of the action; the proposal shows it. `npm run ready` calls each action as a plain member with the ID of another person's record, and refuses one that changes such a record (`actions.access`). Clockify checks the calls of `ctx.clockify` in an action, but not what a job does or what you write into your own tables: compare the person with `ctx.userId`, use `isAdmin(ctx)`, or set `accessLevel` to `ADMINS`. When every member may do it, say why in `forOthers` of the action. `verify` also refuses a `table` or `list` without `total` whose rows come from `.slice(0, …)`, an SQL `LIMIT` or the first page of `ctx.storage.list` (`E_ROWS_CUT`), and a field without `required: true` that the `body` of the action declares without `?` (`E_FIELD_EMPTY`).
 
 The handler type is `ComponentHandler<"components.<id>">`. An action handler has the type `ActionHandler<"components.<id>.actions.<action>">` and gets the same context. It returns `{ ok: true }` or `{ message }`.
 
@@ -177,14 +183,14 @@ The handler type is `ComponentHandler<"components.<id>">`. An action handler has
 
 Let the SDK check the request instead of parsing it in the handler:
 
-- `"query": { "start": "date", "end": "date", "top": "integer?" }` on a view or action, and `"body": { "from": "date", "userIds": "string[]" }` on an action, check and convert each field before the handler runs. An action of a page that declares no required field gets a generated button, and a button sends no fields: declare each field that the handler needs. A missing or malformed field answers 400 with `{ errors: { <field>: <message> } }`; `ctx.query` and `ctx.body` hold the typed values. Types: `string`, `date` (a real YYYY-MM-DD day), `number`, `integer`, `boolean`, `string[]`; add `?` for optional.
+- `"query": { "start": "date", "end": "date", "top": "integer?" }` on a view or action, and `"body": { "from": "date", "userIds": "string[]" }` on an action, check and convert each field before the handler runs. An action of a page that declares no required field gets a generated button, and a button sends no fields: declare each field that the handler needs. A missing or malformed field answers 400 with `{ errors: { <field>: <message> } }`; `ctx.query` and `ctx.body` hold the typed values. Types: `string`, `date` (a real YYYY-MM-DD day), `number`, `integer`, `boolean`, `string[]`. Add `?` for a field that a person may leave empty: `string` refuses an empty text, and `string?` gives `undefined`.
 - A view or action path can name segments, such as `"/api/sweeps/:jobId"`. `ctx.params.jobId` holds the decoded segment. A component, settings or webhook path cannot, since Clockify calls it at its exact path.
 - `ctx.days(from, to)` gives `{ start, end }` instants for calendar days `from` through `to` in the time zone of the viewer's token (`ctx.timeZone`). The token of a workspace owner names no zone, and both are then UTC. For the viewer's own days write `const { timeZone } = await viewerCalendar(ctx.clockify, ctx.claims)` and `ctx.days(from, to, timeZone)`, with `users.getCurrentUser` in `uses`: it asks the profile when the token names no zone. For a fixed zone pass its name, such as `"UTC"`. `npm run spec:check` refuses `ctx.days(from, to)` when `period.timeZone` in the spec has an answer. A bad day or a reversed range answers 400.
 - `throw new HttpError(404, "No such sweep.")` answers `{ "error": "No such sweep." }` with that status.
 - A Clockify call that fails because the record does not exist answers 404 `{ "error": … }` by itself. Clockify answers an unknown or malformed ID with HTTP 400 code 501, such as `Project doesn't belong to Workspace`, and only rarely 404; the SDK treats both as not found. So `await ctx.clockify.projects.get({ projectId })` needs no `try`. To answer with your own message, catch and test `await isClockifyNotFound(error)` from `@apet97/clockify-addon-sdk/clockify115`. It also knows a malformed ID, which the SDK does not send. The error has `statusCode`, not `status`.
 - An update such as `tags.update` or `projects.update` is a PUT: it replaces the record, and Clockify refuses a tag without its name. Build the body from the record you read with the helper the stub names: `ctx.clockify.tags.update({ tagId: tag.id, body: tagUpdate.body(tag, { archived: true }) })`, with `tagUpdate` from `@apet97/clockify115-sdk/updates`.
 - A request without a token answers 401. A request with a token but from another origin, or without the page's same-origin headers (`Origin` on a POST, `Sec-Fetch-Site: same-origin` on a GET), answers 403. A plain `curl` with a token therefore gets 403: test the route as `offline-test.md` shows, which sends what the page sends.
-- `accessLevel: "ADMINS"` already answers 403 to anyone else; do not check `ctx.claims.workspaceRole` again.
+- `accessLevel: "ADMINS"` already answers 403 to anyone else; do not check `ctx.claims.workspaceRole` again. It is `OWNER`, `ADMIN` or `REGULAR_USER`: `people.md` shows a view for team managers.
 - From `@apet97/clockify-addon-sdk/define`: `timeEntriesIn(ctx.clockify, window, { userId, types: ["REGULAR"] })` yields each finished entry of working time that starts in the window (`timeEntries.listForUser` in `uses`), for every user when `userId` is left out (then `users.list` in `uses` too). Build the window with `ctx.days(from, to, timeZone)` or `dayWindow(from, to, timeZone)`. Read entries this way, not with a direct `ctx.clockify.timeEntries.listForUser` call that sends `start` and `end`: `npm run verify` rejects that call (`local-time.md` says why). `listAll(ctx.clockify.tags.list)` reads every page or throws; `projectNames`, `workspaceCurrency`, `entryHours`, `round(value, 2)` and `csv(header, rows, { filename })` cover the rest of a report.
 
 ```ts

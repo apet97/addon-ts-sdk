@@ -1,4 +1,5 @@
 import { brandClass } from "../shared/brand";
+import { once } from "../shared/once";
 import type { ClockifyCryptoKey, ClockifyPublicKeyInput } from "./clockify-crypto-key";
 
 export const ClockifySignatureClaims = {
@@ -19,6 +20,12 @@ export const ClockifySignatureClaims = {
 export const CLOCKIFY_JWT_ISSUER = "clockify";
 export const CLOCKIFY_JWT_ADDON_TYPE = "addon";
 
+/**
+ * The roles that a page's token names. A team manager's token says `REGULAR_USER`, like a plain member's (measured).
+ * `users.list` with `include-roles` names the team managers.
+ */
+export type ClockifyWorkspaceRole = "OWNER" | "ADMIN" | "REGULAR_USER";
+
 export interface ClockifyAddonClaims {
   type: "addon";
   iss: "clockify";
@@ -33,7 +40,7 @@ export interface ClockifyAddonClaims {
   workspaceId?: string;
   addonId?: string;
   user?: string;
-  workspaceRole?: string;
+  workspaceRole?: ClockifyWorkspaceRole;
   language?: string;
   theme?: string;
   /**
@@ -45,6 +52,7 @@ export interface ClockifyAddonClaims {
 }
 
 const importedKeys = new Map<string, Promise<ClockifyCryptoKey>>();
+const loadJose = /* @__PURE__ */ once(() => import("jose"));
 
 export class ClockifySignatureParser {
   static {
@@ -63,7 +71,7 @@ export class ClockifySignatureParser {
   }
 
   async parseClaims(token: string): Promise<ClockifyAddonClaims> {
-    const { jwtVerify, importSPKI } = await import("jose");
+    const { jwtVerify, importSPKI } = await loadJose();
 
     let key: ClockifyCryptoKey;
     if (typeof this.publicKey === "string") {

@@ -503,6 +503,16 @@ describe("add-on spec v2", () => {
       },
       webhooks: { changed: { events: ["NEW_TIME_ENTRY", "TIME_ENTRY_UPDATED"] } },
       jobs: { run: { ...custom, oneOpenPerWorkspace: { job: "run" } } },
+      projections: {
+        entries: {
+          source: "timeEntries",
+          fields: ["projectId", "billable"],
+          running: true,
+          since: { days: 62 },
+          changed: { uses: ["projects.get"] },
+          reconciled: { uses: [] },
+        },
+      },
       lifecycle: { installed: {}, deleted: {}, statusChanged: {}, settingsUpdated: {} },
       migrations: [
         {
@@ -724,6 +734,15 @@ describe("add-on spec v2", () => {
     [{ scopes: ["USER_WRITE"] }, "E_SCOPE_UNUSED", "USER_WRITE"],
     [{ actions: { d: {} } }, "E_SPEC_SCHEMA", "actions.d"],
     [{ components: { c: { type: "widget", views: { D: {} } } } }, "E_SPEC_SCHEMA", "views.D"],
+    [
+      {
+        components: {
+          c: { type: "widget", accessLevel: "ADMINS", actions: { b: { forOthers: "Meant." } } },
+        },
+      },
+      "E_SPEC_SCHEMA",
+      "c.actions.b.forOthers",
+    ],
     [
       { jobs: { load: {} }, actions: { run: { start: "load", uses: ["users.list"] } } },
       "E_SPEC_SCHEMA",

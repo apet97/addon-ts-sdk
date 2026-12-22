@@ -4,6 +4,7 @@ import { absent, isEntryCreate } from "./invariants.js";
 import {
   assertEachOnce,
   csvRows,
+  entriesNamed,
   harvestAccount,
   lab,
   type Transport,
@@ -217,8 +218,8 @@ test("a row that Clockify is known to refuse is not sent, keeps Clockify's reaso
 });
 
 test("five refusals in a row stop the import, and those rows are sent again after a continue", async () => {
-  // The import writes rows without a project first (odd rows), then the project rows (even rows).
-  const refused = new Set(["Row 3", "Row 5", "Row 7", "Row 2", "Row 4"]);
+  // The import writes the rows without a project first (odd rows), then project by project: 2 and 6, then 4 and 8.
+  const refused = new Set(["Row 3", "Row 5", "Row 7", "Row 2", "Row 6"]);
   await using run = await lab({ transport: refusing(refused) });
   const { csv, names } = csvRows(8);
   const stopped = await run.importAll({ csv });
@@ -240,10 +241,13 @@ test("the final check finds an entry deleted in Clockify, and the next import wr
   await using run = await lab();
   const { csv, names } = csvRows(4);
   await run.importAll({ csv });
-  const index = run.clock.state.entries.findIndex(
-    (e) => e.description === "Row 3",
+  const { clock } = run;
+  const [third] = entriesNamed(clock, "Row 3");
+  const gone = await clock.fetch(
+    `${clock.backendUrl}/workspaces/${clock.workspaceId}/time-entries/${third!.id}`,
+    { method: "DELETE" },
   );
-  run.clock.state.entries.splice(index, 1);
+  assert.equal(gone.status, 204);
   const failed = await run.check();
   assert.equal(failed.report?.status, "failed", JSON.stringify(failed));
   assert.equal(failed.report.missing, 1);

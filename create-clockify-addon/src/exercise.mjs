@@ -1,5 +1,6 @@
 import { tableTexts } from "./cleanup.mjs";
 import { actionsScript } from "./compile.mjs";
+import { memberAccess } from "./member-access.mjs";
 import { handlerFile } from "./scopes.mjs";
 import { saveSecrets } from "./secret-fields.mjs";
 import { routeEvidence } from "./stubs.mjs";
@@ -73,15 +74,22 @@ async function reason(response) {
     .slice(0, shownReason);
 }
 
-/** Example values for the declared fields, with the ID of a record of the workspace where a name asks for one. */
-function examples(declared, clock, all) {
+/**
+ * Example values for the declared fields, with the ID of a record of the workspace where a name asks for one.
+ * `recordId` gives that ID for a table of the emulator, or for `undefined` when the name fits none.
+ */
+function examples(
+  declared,
+  clock,
+  all,
+  recordId = (table) => table && clock.state[table][0]?.id,
+) {
   const value = (name, type) => {
     if (type === "date")
       return new Date(clock.now()).toISOString().slice(0, 10);
-    const table =
-      /ids?$/i.test(name) &&
-      recordNames.find(([pattern]) => pattern.test(name))?.[1];
-    const record = table ? clock.state[table][0]?.id : undefined;
+    const record = /ids?$/i.test(name)
+      ? recordId(recordNames.find(([pattern]) => pattern.test(name))?.[1])
+      : undefined;
     if (record && type === "string") return record;
     if (record && type === "string[]") return [record];
     return exampleValues[type];
@@ -97,15 +105,21 @@ function examples(declared, clock, all) {
  * An example request for a view or action. `real` is false when a parameter of the path got a word, because the
  * emulator holds no record of that kind. `madeUp` tells whether the request has a value that is not the ID of a record.
  */
-function sampleOf({ route, descriptor }, clock, all) {
+function sampleOf({ route, descriptor }, clock, all, recordId) {
   let real = true;
   const path = route.path.replace(/\/:([A-Za-z_]\w*)/g, (_, name) => {
-    const { [name]: value } = examples({ [name]: "string" }, clock);
+    const { [name]: value } = examples(
+      { [name]: "string" },
+      clock,
+      all,
+      recordId,
+    );
     if (value === exampleValues.string) real = false;
     return "/" + value;
   });
-  const query = examples(descriptor.query, clock, all);
-  const body = descriptor.body && examples(descriptor.body, clock, all);
+  const query = examples(descriptor.query, clock, all, recordId);
+  const body =
+    descriptor.body && examples(descriptor.body, clock, all, recordId);
   const ids = new Set(
     recordNames.flatMap(([, table]) => clock.state[table]?.[0]?.id ?? []),
   );
@@ -181,7 +195,13 @@ export function createExercise(options) {
   const { directory } = options;
   const { schedules, webhookExamples } = options.fixtures;
   const slots = plan.slots.filter(({ route }) => route);
-  const jobs = plan.slots.filter(({ type }) => type === "Job");
+  /** Each job by its name, also the one with which the SDK keeps a projection. */
+  const jobs = [
+    ...plan.slots
+      .filter(({ type }) => type === "Job")
+      .map(({ id, uses }) => ({ job: id.replace(/^jobs\./, ""), uses })),
+    ...plan.kept,
+  ];
   const runs = jobRuns(jobs.length ? storage.db : undefined, traffic);
   const checks = [];
   /** What the exercise causes itself is no finding of the checks "errors" and "twin.refusals". */
@@ -195,9 +215,10 @@ export function createExercise(options) {
     }
   }
   const nameOf = ({ route }) => `${route.method} ${route.path}`;
-  const call = ({ route }, { path, query, body, raw }) =>
+  const call = ({ route }, { path, query, body, raw }, person) =>
     answered(() =>
       options.sendRoute(urlOf(path, query), {
+        ...person,
         method: route.method,
         ...(route.method === "POST" && { body: body ?? {} }),
         raw,
@@ -445,8 +466,7 @@ export function createExercise(options) {
   function work() {
     const failures = [];
     const warnings = [];
-    for (const { id, uses } of jobs) {
-      const job = id.replace(/^jobs\./, "");
+    for (const { job, uses } of jobs) {
       const started = runs.of(job);
       for (const { status, startedBy, calls } of started) {
         if (status === "succeeded") continue;
@@ -575,6 +595,27 @@ export function createExercise(options) {
     );
   }
 
+  async function access() {
+    const found = await memberAccess({
+      slots,
+      clock,
+      db: storage.db,
+      directory,
+      isWrite: options.isWrite,
+      sampleOf: (slot, recordId) => sampleOf(slot, clock, true, recordId),
+      async call(slot, sample, person) {
+        const from = traffic.jobs.length;
+        const { value } = await expecting(() =>
+          runs.during(nameOf(slot), () => call(slot, sample, person)),
+        );
+        // A run of a job keeps its calls to itself. Here they count for the request that started it.
+        const started = traffic.jobs.slice(from).flatMap((run) => run.calls);
+        return { ...value, calls: [...value.calls, ...started] };
+      },
+    });
+    checks.push(verdict("actions.access", found));
+  }
+
   /** Type a secret into each field that a page has for one, and look for it in every table. */
   async function typedSecrets() {
     const { db } = storage;
@@ -642,6 +683,7 @@ export function createExercise(options) {
       await typedSecrets();
       await messages();
       await runs.settle();
+      await access();
       return checks;
     },
   };

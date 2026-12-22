@@ -90,6 +90,32 @@ export function allPassed(graded) {
   );
 }
 
+/** What the dry run says about a check. A check that nothing made counts neither as a pass nor as a failure. */
+export const verdict = (check) => check.unchecked ?? (check.ok ? "ok" : "FAIL");
+
+/**
+ * The isolation check of a run without the sandbox. Only macOS has the sandbox, so another system cannot make this
+ * check. On macOS it is required, and only --sandbox off leaves it out.
+ */
+export function withoutSandbox({ platform, off }) {
+  if (platform !== "darwin") return { unchecked: "not checked on this system" };
+  if (off) return { unchecked: "not checked with --sandbox off" };
+  return { ok: false, detail: "this Mac has no sandbox-exec" };
+}
+
+/** The tests that failed before the add-on's behaviour was judged: it did not start, or the twin refused the test's own setup. */
+export const unjudged = (graded) =>
+  graded.tests.filter((test) => ["harness", "setup"].includes(test.category));
+
+/** True only when the add-on ran, every declared test judged it, and at least one of them failed. */
+export function failsOnBehaviour(graded) {
+  return (
+    gradingProblems(graded).length === 0 &&
+    unjudged(graded).length === 0 &&
+    graded.tests.some((test) => !test.passed)
+  );
+}
+
 /**
  * Whether `npm run verify` passed in a reference solution: the command ended by itself with exit
  * code 0. The detail of a failure is the end of its output, where the failing step reports, without

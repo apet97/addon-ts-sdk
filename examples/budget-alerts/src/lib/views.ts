@@ -10,6 +10,7 @@ import {
   assertNever,
   DEFAULT_THRESHOLDS,
   DEFAULT_TIME_ZONE,
+  LISTED_ALERTS,
   type Alert,
   type Tracked,
 } from "./budgets.js";
@@ -59,6 +60,9 @@ export function acknowledgeField(choices: readonly Alert[]) {
     allowedValues: choices.map(alertLabel),
     value: [],
     required: true,
+    ...(choices.length >= LISTED_ALERTS && {
+      description: `The newest ${LISTED_ALERTS}. If there are more, they follow when you acknowledge these.`,
+    }),
   });
 }
 
@@ -145,8 +149,20 @@ export const alertColumns: readonly Column<Alert>[] = [
   },
   {
     label: "Used",
-    value: ({ unit, used, budget, currency }) =>
-      `${amountOf(unit, used, currency)} of ${amountOf(unit, budget, currency)}`,
+    value: ({
+      unit,
+      used,
+      budget,
+      currency,
+      periodStart,
+      periodEnd,
+      raisedAt,
+    }) =>
+      `${amountOf(unit, used, currency)} of ${amountOf(unit, budget, currency)}` +
+      // Without its period, an alert about an ended one reads as one about the period that runs.
+      (periodEnd !== null && periodEnd <= raisedAt
+        ? `, from ${at(periodStart)} to ${at(periodEnd)}`
+        : ""),
   },
   { label: "Raised", value: ({ raisedAt }) => at(raisedAt) },
   {

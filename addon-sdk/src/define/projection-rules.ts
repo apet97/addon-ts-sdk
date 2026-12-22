@@ -48,9 +48,10 @@ export type Observation =
   | { readonly at: number; readonly kind: "present"; readonly row: EntryRow }
   | { readonly at: number; readonly kind: "absent" };
 
-/** What to write for one observation. */
+/** What to write for one observation. `seen` moves only the time of the stored row or tombstone, which is still right. */
 export type ProjectionWrite =
   | { readonly kind: "keep" }
+  | { readonly kind: "seen"; readonly at: number }
   | { readonly kind: "put"; readonly at: number; readonly row: EntryRow }
   | { readonly kind: "tombstone"; readonly at: number };
 
@@ -103,33 +104,27 @@ export function sameRow(a: EntryRow, b: EntryRow): boolean {
   return (Object.keys(a) as (keyof EntryRow)[]).every((key) => a[key] === b[key]);
 }
 
-/** What a webhook delivery learned: the entry it read, that the delivery reports a delete, or that Clockify refused the read. */
-export type DeliveryRead = EntryRow | "deleted" | "refused";
-
-/**
- * What a webhook delivery says about its entry. A refused read says nothing, so the result is undefined: Clockify
- * also refuses the read of an entry it has just created, so a refusal does not prove a delete.
- */
+/** What a read of one entry says about it. `row` is undefined when Clockify no longer has the entry. */
 export function observe(
-  read: DeliveryRead,
+  row: EntryRow | undefined,
   scope: ProjectionScope,
   at: number,
-): Observation | undefined {
-  if (read === "refused") return undefined;
-  return read !== "deleted" && inScope(read, scope)
-    ? { at, kind: "present", row: read }
-    : { at, kind: "absent" };
+): Observation {
+  return row && inScope(row, scope) ? { at, kind: "present", row } : { at, kind: "absent" };
 }
 
 /**
  * The one rule for every write. An observation that is older than the stored one changes nothing, so a late read
- * never replaces a newer one and a tombstone keeps a deleted entry from coming back.
+ * never replaces a newer one and a tombstone keeps a deleted entry from coming back. A newer one that finds the stored
+ * state right moves its time, so that a read between the two cannot replace it.
  */
 export function decide(stored: StoredEntry | undefined, seen: Observation): ProjectionWrite {
   if (stored && seen.at < stored.at) return { kind: "keep" };
-  if (seen.kind === "present")
-    return stored && !stored.gone && sameRow(stored.row, seen.row)
-      ? { kind: "keep" }
-      : { kind: "put", at: seen.at, row: seen.row };
-  return stored?.gone ? { kind: "keep" } : { kind: "tombstone", at: seen.at };
+  const right =
+    stored &&
+    (seen.kind === "present" ? !stored.gone && sameRow(stored.row, seen.row) : stored.gone);
+  if (right) return seen.at === stored.at ? { kind: "keep" } : { kind: "seen", at: seen.at };
+  return seen.kind === "present"
+    ? { kind: "put", at: seen.at, row: seen.row }
+    : { kind: "tombstone", at: seen.at };
 }

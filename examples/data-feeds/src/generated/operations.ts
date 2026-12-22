@@ -6,7 +6,7 @@ export const metadata = {
     "Admins define data sets and get revocable JSON or CSV pull URLs for Excel and Power BI.",
   iconPath: "/icon.svg",
   schemaVersion: "1.6",
-  minimalSubscriptionPlan: "FREE",
+  minimalSubscriptionPlan: "BASIC",
   runtime: "node",
   store: "sqlite",
   scopes: ["REPORTS_READ", "USER_READ"],
@@ -15,6 +15,6 @@ export const operations = {
   "actions.create": [],
   "actions.rotate": [],
   "actions.revoke": [],
-  "components.feeds": ["users.getCurrentUser"],
+  "components.feeds": ["users.getCurrentUser", "users.list"],
   "links.feed": ["users.list", "reports.summary"],
 } as const;

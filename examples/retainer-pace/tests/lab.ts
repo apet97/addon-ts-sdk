@@ -2,11 +2,14 @@ import assert from "node:assert/strict";
 import type { TestContext } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { validateClockifyManifest } from "@apet97/clockify-addon-sdk";
-import { defineAddon } from "@apet97/clockify-addon-sdk/define";
+import { redefineAddon } from "@apet97/clockify-addon-sdk/define";
 import { serve } from "@apet97/clockify-addon-sdk/runtime/node";
 import { createPostgresDatabase } from "@apet97/clockify-addon-sdk/stores/postgres";
 import { createSqliteDatabase } from "@apet97/clockify-addon-sdk/stores/sqlite";
-import type { SqlDatabase } from "@apet97/clockify-addon-sdk/stores/sql";
+import type {
+  SqlDatabase,
+  SqlStatement,
+} from "@apet97/clockify-addon-sdk/stores/sql";
 import { refusalLog } from "@apet97/clockify-addon-sdk/testing";
 import {
   emulateAddon,
@@ -14,11 +17,12 @@ import {
   type EmulateAddonOptions,
 } from "@apet97/clockify115-testkit/addon";
 import { emulatorSettings } from "@apet97/clockify115-testkit/emulator";
+import { dayIn } from "@apet97/clockify115-sdk/dates";
 import { Pool } from "pg";
 import expected from "../manifest.json" with { type: "json" };
 import { addon } from "../src/generated/addon.js";
 import { tokenCodec } from "../src/generated/codec.js";
-import { calendarOf, localDay } from "../src/lib/periods.js";
+import { calendarOf } from "../src/lib/periods.js";
 import { summaries } from "../src/lib/retainers.js";
 
 export const stores = ["sqlite", "postgres"] as const;
@@ -127,6 +131,13 @@ export async function lab(
     readonly transport?: (clock: AddonEmulator) => typeof fetch;
     /** Wrap the store that the add-on uses. The test's own `db` stays unwrapped. */
     readonly wrap?: (db: SqlDatabase) => SqlDatabase;
+    /** Install the release whose last migration is `from`, store what it kept, and update to this version. */
+    readonly upgrade?: {
+      readonly from: number;
+      readonly stored: (site: {
+        readonly workspaceId: string;
+      }) => readonly SqlStatement[];
+    };
   } = {},
 ) {
   const { db, close } = await open(store);
@@ -150,32 +161,41 @@ export async function lab(
   t.after(() => clock.close());
   // Every request of the add-on passes here, also one of a transport: a request that the twin refuses gets a warning.
   Object.assign(clock, { fetch: refusalLog().watch(clock.fetch) });
-  const server = await serve(
-    store === "sqlite"
-      ? addon
-      : // @ts-expect-error The spec fixes the store type to SQLite. The test runs the same handlers on PostgreSQL.
-        defineAddon({ ...addon.definition, store }),
-    {
-      env: {},
-      port: 0,
-      publicOrigin: manifest.baseUrl,
-      parentOrigin: "https://app.clockify.me",
-      publicKey: clock.publicKeyPem,
-      fetch: options.amountsForbidden
-        ? withoutRates(clock)
-        : (options.transport?.(clock) ?? clock.fetch),
-      db: options.wrap ? options.wrap(db) : db,
-      codec: tokenCodec(
-        Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString(
-          "base64",
-        ),
-      ),
-      schedule: "manual",
-    },
+  const codec = tokenCodec(
+    Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString("base64"),
   );
+  /** Start the add-on on the tables of the release whose last migration is `release`. */
+  const start = (release = Infinity): ReturnType<typeof serve> =>
+    serve(
+      redefineAddon(addon, {
+        store,
+        migrations: addon.definition.migrations?.filter(
+          ({ version }) => version <= release,
+        ),
+      }),
+      {
+        env: {},
+        port: 0,
+        publicOrigin: manifest.baseUrl,
+        parentOrigin: "https://app.clockify.me",
+        publicKey: clock.publicKeyPem,
+        fetch: options.amountsForbidden
+          ? withoutRates(clock)
+          : (options.transport?.(clock) ?? clock.fetch),
+        db: options.wrap ? options.wrap(db) : db,
+        codec,
+        schedule: "manual",
+      },
+    );
+  let server = await start(options.upgrade?.from);
   t.after(() => server.close());
   t.after(close);
   assert.ok((await clock.sendLifecycle("INSTALLED")).ok);
+  if (options.upgrade) {
+    await db.atomic(options.upgrade.stored(clock));
+    await server.close();
+    server = await start();
+  }
   const jobs = server.addon.jobs.forInstallation(
     { workspaceId: clock.workspaceId, addonId: clock.addonId },
     () => Promise.reject(new Error("A status read needs no Clockify client.")),
@@ -261,7 +281,7 @@ export async function lab(
         hours: 40,
         period: "days",
         days: 30,
-        startDay: localDay(Date.now() - 10 * DAY, "UTC"),
+        startDay: dayIn(Date.now() - 10 * DAY, "UTC"),
         timeZone: "UTC",
         rollover: "none",
         ...body,
@@ -275,7 +295,7 @@ export async function lab(
       await settled(started.subjectId);
       return saved.body;
     },
-    /** Start a reconciliation and wait until it ends in `state`. */
+    /** Start the projection's job and wait until it ends in `state`. */
     async reconcile(state = "succeeded") {
       const started = await action("/actions/reconcile", {});
       assert.equal(started.body.status, "started");
@@ -283,13 +303,11 @@ export async function lab(
     },
     /**
      * Change an entry in Clockify and deliver its event. `late` delivers an event without the change, after Clockify
-     * has moved on, and `change` makes a change whose event never arrives. A timer stays in the emulator only while
-     * its webhook is handled, because the emulator's detailed report refuses a running entry.
+     * has moved on, and `change` makes a change whose event never arrives.
      */
     async deliver(event: string, payload: ReturnType<typeof entry>) {
       apply(payload, event !== "TIME_ENTRY_DELETED");
       await send(event, payload);
-      if (payload.timeInterval.end === null) apply(payload, false);
     },
     late: send,
     change: apply,

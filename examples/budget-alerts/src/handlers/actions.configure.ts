@@ -2,6 +2,7 @@ import { sql } from "@apet97/clockify-addon-sdk/stores/sql";
 import { FormError, parseForm } from "@apet97/clockify-addon-sdk/ui/blocks";
 import { startOfDayIn } from "@apet97/clockify115-sdk/dates";
 import { startJob, type ActionHandler } from "../generated/handlers.js";
+import { projections } from "../generated/projections.js";
 import { assertNever, database, thresholdsOf } from "../lib/budgets.js";
 import {
   MIN_SECRET_LENGTH,
@@ -57,7 +58,7 @@ const handler: ActionHandler<"actions.configure"> = async (ctx) => {
     ),
   );
   if (change.kind === "clear") await ctx.secrets.delete(SIGNING_SECRET);
-  const recompute = await startJob("recompute")(ctx);
+  const recompute = await startJob(projections.time_entries.job)(ctx);
   return {
     message:
       recompute.status === "started"

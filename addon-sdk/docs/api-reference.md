@@ -160,6 +160,10 @@ pool. Call `close()` to drain the server and jobs. Workers use the `DB` binding 
 Reserve memory storage for local development. SQL stores check settings revisions and cascade
 installation deletion to dependent records. Each migration element must contain one SQL statement.
 Put a table and its index in separate elements of the same migration. A trailing semicolon is valid.
+The database keeps a digest of the statements of each version that ran. If a version has other
+statements at a later start, the add-on does not start, and the error names the version. Put back the
+statements that ran, and give the change a new version. A new layout of a statement is no change: you
+can change line breaks, comments, the last semicolon, and white space beside a bracket or a comma.
 Drain old workers before applying SDK migrations `v2` through `v4`. Migration `v2` preserves
 completed once-only keys, separates reconciliation by mode and initializes the confirmed
 deadline from each stored expiry. A running legacy lease with no dirty flag is retained as
@@ -378,8 +382,8 @@ block the slot. While the lease is confirmed, they return `open-subject-exists`.
 In `defineAddon`, a start without `expectedRevision` that returns `already-running` because
 another process holds the lease tries once more one second after that lease expires, if that
 process never ended the run. A job that a crash stopped resumes soon after a restart, not at its
-next scheduled run. A live process renews its lease and keeps the job. Without lease renewal
-timers, as on D1, there is no second attempt.
+next scheduled run. A live process renews its lease and keeps the job, on every database. On D1
+there is no second attempt, because a Worker ends with its request.
 
 A receipt stays for seven days after its run started. After that, the next start of the same
 subject deletes it, at most 500 receipts in one start. The receipts of open runs and the newest
@@ -468,7 +472,7 @@ never repeats a write. Webhook and link handlers send each request once, so a we
 a 429 answers 500 and Clockify delivers it again. Component page, action and view handlers, which
 call with the viewer's token, send a read (GET or HEAD) answered 429 again after the workspace
 pause, at most twice, and never a write. A failure that such a handler or a link handler lets through
-gets the answer in [When Clockify fails in a route](../../docs/guides/production-kit.md#when-clockify-fails-in-a-route).
+gets the answer in [When Clockify fails in a route](https://github.com/apet97/addon-ts-sdk/blob/main/docs/guides/production-kit.md#when-clockify-fails-in-a-route).
 
 `app.jobs.shutdown()` and `app.shutdown()` start the same drain and stop request dispatch.
 Concurrent calls share a promise. Cancellation immediately blocks pending jobs from starting
@@ -580,12 +584,12 @@ const handleComponent = withClockifyHandler(
 Each verified registration takes a descriptor (or the installation path), options, and a handler.
 Pass `options.parser` to override the parser built from the manifest key.
 
-| Method                                                             | Request and handler policy                                                                                                                                                          |
-| ------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `addon.registerVerifiedComponent(component, options, handler)`     | GET with a verified component token. Optional `requiredRoles` matches the signed workspace role and returns 403 on a mismatch.                                                      |
-| `addon.registerVerifiedLifecycle(event, options, handler)`         | POST with a verified header and a matched payload. The descriptor type selects the installed, deleted, status-changed, or settings-updated handler.                                 |
-| `addon.registerVerifiedInstalledLifecycle(path, options, handler)` | Declares an `INSTALLED` event at the given path and passes the matched payload and claims to the handler.                                                                           |
-| `addon.registerVerifiedWebhook(webhook, options, handler)`         | POST with the descriptor's event. Supply exactly one of `expectedWebhookAuthToken`, `getExpectedWebhookAuthToken`, or `installationStore`. The store form uses the descriptor path. |
+| Method                                                             | Request and handler policy                                                                                                                                                           |
+| ------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `addon.registerVerifiedComponent(component, options, handler)`     | GET with a verified component token. Optional `requiredRoles` lists `"OWNER"`, `"ADMIN"` or `"REGULAR_USER"` and returns 403 to a viewer whose signed workspace role is another one. |
+| `addon.registerVerifiedLifecycle(event, options, handler)`         | POST with a verified header and a matched payload. The descriptor type selects the installed, deleted, status-changed, or settings-updated handler.                                  |
+| `addon.registerVerifiedInstalledLifecycle(path, options, handler)` | Declares an `INSTALLED` event at the given path and passes the matched payload and claims to the handler.                                                                            |
+| `addon.registerVerifiedWebhook(webhook, options, handler)`         | POST with the descriptor's event. Supply exactly one of `expectedWebhookAuthToken`, `getExpectedWebhookAuthToken`, or `installationStore`. The store form uses the descriptor path.  |
 
 In a `defineAddon` add-on, a component or settings page answers 403, not 401, when its signed
 token verifies but the installation store holds no `ACTIVE` record for that workspace and add-on,
@@ -600,7 +604,8 @@ error to `onError` with `context.source` set to `health`. Keep details safe for 
 The registration option types are `ClockifyVerifiedEndpointOptions`,
 `ClockifyVerifiedComponentRequestOptions`, and `ClockifyWebhookEndpointOptions`.
 `isClockifyWorkspaceAdmin(claims)` checks a verified `workspaceRole` for owner or admin,
-ignoring case and surrounding whitespace.
+ignoring case and surrounding whitespace. The claim has the type `ClockifyWorkspaceRole`. A team manager's
+token says `REGULAR_USER`; the skill's `people.md` shows how to ask Clockify for that role.
 
 ## Lifecycle Helpers
 

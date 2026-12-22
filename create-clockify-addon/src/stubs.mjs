@@ -17,6 +17,8 @@ const logicSlots = new Set([
   "View",
   "Link",
   "LinkSubmit",
+  "ProjectionChanged",
+  "ProjectionReconciled",
 ]);
 
 /** The code of a file without its format, because a project has its own Prettier settings. */
@@ -40,8 +42,8 @@ function typescript(directory) {
 /**
  * The one rule for a handler that nobody wrote. `untouched` holds each handler file that still has the code of the
  * generated stub. `hollow` lists those that the add-on cannot do its work with: a handler that declares Clockify
- * calls, a webhook, job, action, view or link, and a page that neither has something on it nor an action or view of
- * its own. A lifecycle hook may stay empty, and so may a page that shows its action buttons.
+ * calls, a webhook, job, action, view or link, a hook of a projection, and a page that neither has something on it nor
+ * an action or view of its own. A lifecycle hook may stay empty, and so may a page that shows its action buttons.
  */
 export async function handlerStubs(directory, plan) {
   const ts = typescript(directory);

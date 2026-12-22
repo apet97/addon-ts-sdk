@@ -155,3 +155,42 @@ test("one run per task keeps the earlier paired numbers", () => {
     /Run-to-run flips/,
   );
 });
+
+test("the table says how the own verify of each project ended, also when an earlier runner did not measure it", () => {
+  const verified = (...ends) =>
+    ends.map(([exitCode, lastScript, timedOut = false]) => ({
+      project: "addon",
+      exitCode,
+      lastScript,
+      timedOut,
+    }));
+  const cases = [
+    ["passed", "passed", verified([0, "format:check"])],
+    ["passed", "failed at `lint`", verified([0, "test"], [1, "lint"])],
+    ["failed", "timed out at `test`", verified([null, "test", true])],
+    ["failed", "failed", verified([1, null])],
+    ["passed", "none", []],
+    ["passed", "–", undefined],
+  ];
+  const runs = cases.map(([status, , verify], index) => ({
+    ...run(`t${index}`, "platform", 1, status),
+    verify,
+  }));
+  const markdown = renderMarkdown(
+    { tasks: runs.map(({ task }) => task) },
+    summarize(runs, ["platform"]),
+    runs,
+  );
+  for (const [index, [status, cell]] of cases.entries())
+    assert.ok(
+      markdown.includes(
+        `| t${index} | platform | 1 | ${status} | ${status === "passed" ? 1 : 0}/1 | ${cell} |`,
+      ),
+      cell,
+    );
+  assert.match(
+    markdown,
+    /^- platform: 1 of 4 right projects pass their own `verify`; 1 has none; 1 not measured\.$/m,
+  );
+  assert.doesNotMatch(markdown, /emulator gap/i);
+});

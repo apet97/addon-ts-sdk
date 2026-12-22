@@ -109,6 +109,38 @@ test("A save keeps the duty of a person who was deactivated, until an admin take
   assert.equal((await labels()).has(duty), false);
 });
 
+test("The Payroll page names who did what, also when that person lost the duty and left the workspace", async (t) => {
+  const mia = person(0xa001, "Mia Manager");
+  const { clock, labels, save } = await settings(t, [mia]);
+  const duty = `manager-${mia.id}`;
+  await save({ tick: [duty] });
+  const prepared = await clock.sendFromComponent("/actions/prepare", {
+    method: "POST",
+    user: mia.id,
+    role: "member",
+    body: { period: ["2026-11-23"] },
+  });
+  assert.equal(prepared.status, 200);
+  // Clockify does not list her any more. The settings still name her duty, and the page what she did.
+  const users = clock.state.users as ReturnType<typeof person>[];
+  users.splice(
+    users.findIndex(({ id }) => id === mia.id),
+    1,
+  );
+  assert.equal(
+    (await labels()).get(duty)?.label,
+    "Mia Manager (not active): manager",
+  );
+  await save({ clear: [duty] });
+  const page = await clock.sendComponent("/components/payroll", {
+    role: "member",
+  });
+  assert.match(
+    await page.text(),
+    /: week 2026-11-23, prepare by Mia Manager<\/li>/,
+  );
+});
+
 test("Two people with the same name can be told apart", async (t) => {
   const { labels } = await settings(t, [
     person(0xa001, "Ana Lee"),

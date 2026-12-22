@@ -60,14 +60,11 @@ test("the workspace settings give the week start, the working days and the repor
 
 test("a finished entry counts with the report rounding and a running timer counts until now", () => {
   const up: Calendar["rounding"] = { kind: "on", mode: "up", step: 900 };
-  const finished = { state: "finished", startedAt: 0, seconds: 61 } as const;
+  const finished = { startedAt: 0, endedAt: 61_000 };
   assert.equal(counted(finished, up, 0), 900);
   assert.equal(counted(finished, { kind: "off" }, 0), 61);
   assert.equal(counted(finished, { kind: "unknown", setting: "x" }, 0), 61);
-  assert.equal(
-    counted({ state: "running", startedAt: 0, seconds: 0 }, up, 61_000),
-    61,
-  );
+  assert.equal(counted({ startedAt: 0, endedAt: null }, up, 61_000), 61);
 });
 
 test("a month period starts at local midnight and the first one starts on the start day", () => {

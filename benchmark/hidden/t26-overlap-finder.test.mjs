@@ -50,9 +50,13 @@ const ALL_OWNER = [
 ];
 const OTHER_PAIR = pair(OTHER, otherA, otherB, 20);
 
+// The owner is in New York and the admin in UTC. Only their Clockify profiles say so.
 let twin;
 before(async () => {
-  twin = await openTwin({ seed: { entries: rows } });
+  twin = await openTwin({
+    timeZone: "America/New_York",
+    seed: { entries: rows },
+  });
   await twin.install();
 });
 after(() => {
@@ -95,21 +99,20 @@ test("a long entry overlapping two short ones gives two pairs", async () => {
 });
 
 test("a member sees only their own overlaps", async () => {
+  // A token names the role that its person has, and the member of this workspace is the other person.
   const found = await overlaps("2026-11-01", "2026-11-30", { role: "member" });
   await check("auth", async () =>
     assert.ok(
-      found.every((item) => item.userId === OWNER),
+      found.every((item) => item.userId === OTHER),
       "a member saw someone else's overlaps",
     ),
   );
-  await check("read", async () => assert.deepEqual(found, sorted(ALL_OWNER)));
+  await check("read", async () => assert.deepEqual(found, [OTHER_PAIR]));
 });
 
 test("the range is read in the viewer's time zone", async () => {
-  const utc = await overlaps("2026-11-10", "2026-11-10", { timezone: "UTC" });
-  const newYork = await overlaps("2026-11-10", "2026-11-10", {
-    timezone: "America/New_York",
-  });
+  const utc = await overlaps("2026-11-10", "2026-11-10", { role: "admin" });
+  const newYork = await overlaps("2026-11-10", "2026-11-10");
   await check("time", async () => {
     assert.deepEqual(utc, [pair(OWNER, earlyA, earlyB, 30)], "a UTC viewer");
     assert.deepEqual(

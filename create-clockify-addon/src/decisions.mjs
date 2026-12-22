@@ -4,9 +4,10 @@ import { settingFields } from "./setting-advice.mjs";
 /**
  * The decision points of a request: questions with more than one valid reading, which no test of the
  * add-on can answer. A point applies when one of its `raisedBy` rules holds. Every condition of a rule
- * reads the spec, except `words`, which needs a word of the point in the request. A word can so raise a
- * question, and no word answers or removes one. A rule that lacks only the word puts the point in the
- * proposal's list of questions that were not asked. A point without `words` depends on the spec alone.
+ * reads the spec, except `words`, which needs a word of the point in the request, and `platform`, which
+ * compares the products that the request names with the spec. A word can so raise a question, and no word
+ * answers or removes one. A rule that lacks only the word puts the point in the proposal's list of
+ * questions that were not asked. A point without `words` depends on the spec, or on the spec and a product.
  */
 
 /** Operations that read records of a period, so the period's bounds need a time zone. */
@@ -118,16 +119,76 @@ const roleWords =
 const moneyWords =
   /\b(?:costs?|revenue|margins?|mark-?ups?|wages?|salar(?:y|ies)|(?:invoice|labou?r) values?|owe[sd]?|profit(?:s|able|ability)?|amounts?(?! of (?:time|hours))|budgets?|(?:hourly|daily|day|billable|billing|cost|pay|labou?r|overtime|exchange|default|new|old|our|their|(?:client|project|task|user|member|person|employee|contractor)(?:'s)?) rates?(?![- ]limit)|pric(?:e|es|ing)|fees?|money|how much (?:(?:we|was|is|has been|had been) )?spent|earn(?:ed|ings)|currenc(?:y|ies)|USD|EUR|GBP|dollars?|euros?)\b|[$€£]/gi;
 
+/**
+ * The products behind the runtimes and stores of a spec, and whether a spec uses each. The table is closed: it has the
+ * values that `runtime` and `store` can take, and a request in any language spells these names the same.
+ */
+const products = [
+  {
+    name: "Cloudflare",
+    spelled: /\bcloudflare\b/i,
+    used: ({ runtime }) => runtime === "worker",
+  },
+  {
+    name: "Node.js",
+    spelled: /\bnode\.?js\b/i,
+    used: ({ runtime }) => runtime === "node",
+  },
+  {
+    name: "PostgreSQL",
+    spelled: /\bpostgres(?:ql)?\b/i,
+    used: ({ store }) => store === "postgres",
+  },
+  // D1 is a SQLite database.
+  {
+    name: "SQLite",
+    spelled: /\bsqlite\b/i,
+    used: ({ store }) => store === "sqlite" || store === "d1",
+  },
+];
+
 const peopleScene =
   'The workspace has Olga (owner), Ana (admin), Mark (team manager of Ivan and Lea), Petra (project manager of "Website"), Ivan and Lea (regular members).';
 
 export const decisionPoints = Object.freeze([
   {
+    id: "hosting.platform",
+    group: "hosting",
+    question: "Where does the add-on run, and where does it keep its data?",
+    raisedBy: [{ platform: true }],
+    scene:
+      "Olga owns the workspace and installs the add-on. Her company has a Cloudflare account and no server of its own.",
+    options: [
+      {
+        id: "worker-d1",
+        label:
+          "On Cloudflare Workers, with a D1 database: `runtime` `worker` and `store` `d1`.",
+        example:
+          "The add-on runs in the company's Cloudflare account. Nobody looks after a server.",
+      },
+      {
+        id: "node-sqlite",
+        label:
+          "On one server with Node.js and a SQLite file: `runtime` `node` and `store` `sqlite`.",
+        example:
+          "Olga's company needs a server that is always on, and backups of its disk.",
+      },
+      {
+        id: "node-postgres",
+        label:
+          "On servers with Node.js and a PostgreSQL database: `runtime` `node` and `store` `postgres`.",
+        example:
+          "Olga's company needs a server and a PostgreSQL database. A second server can share the work.",
+      },
+    ],
+  },
+  {
     id: "period.timeZone",
     group: "periods",
     question: "In which time zone does a day, a week or a month start?",
     raisedBy: [
-      { uses: periodReads },
+      { uses: periodReads, outsideStops: true },
+      { uses: periodReads, words: true },
       { dates: true },
       { uses: ["holidays.list"], words: true },
       { events: entryEvents, stores: true, words: true },
@@ -232,8 +293,6 @@ export const decisionPoints = Object.freeze([
       { uses: timeReads },
       { events: ["NEW_TIME_ENTRY", "TIME_ENTRY_UPDATED"] },
     ],
-    words:
-      /\b(?:running|timers?|in progress|live|right now|currently|finished|stopped)\b/gi,
     scene:
       "Ana started a timer at 09:00. It is still running at 11:00, when the add-on reads her time.",
     options: [
@@ -261,8 +320,6 @@ export const decisionPoints = Object.freeze([
     group: "periods",
     question: "Do breaks, holidays and time off count?",
     raisedBy: [{ uses: timeReads }, { events: entryEvents, stores: true }],
-    words:
-      /\b(?:breaks?|lunch|holidays?|vacations?|time off|leave|sick days?|working time|worked)\b/gi,
     scene:
       "On Monday 12 January 2026 Ana logs 7 hours of work and a break of 30 minutes. On Tuesday she is on leave, and Clockify holds a time-off entry of 8 hours for that day. Clockify gives each of the three as a time entry, with the type REGULAR, BREAK or TIME_OFF.",
     options: [
@@ -691,6 +748,29 @@ export function checkDecisions(decisions) {
   }
 }
 
+/** Refuse a runtime and a store that the recorded answer to `hosting.platform` does not name. */
+export function checkPlatform({ runtime, store, decisions }) {
+  const choice = decisions?.["hosting.platform"]?.choice;
+  if (!choice || choice === `${runtime}-${store}`) return;
+  const [wantedRuntime, wantedStore] = choice.split("-");
+  refuse(
+    "E_DECISION_CONTRADICTED",
+    "$.decisions.hosting.platform",
+    `The answer is ${quoted(choice)}, and the spec has the runtime ${quoted(runtime)} with the store ${quoted(store)}. Set ${quoted("runtime")} to ${quoted(wantedRuntime)} and ${quoted("store")} to ${quoted(wantedStore)}, or correct the answer.`,
+  );
+}
+
+/** Refuse a question of the add-on's own whose choice is not one of its options. */
+export function checkQuestions(questions) {
+  for (const [id, { options, choice }] of Object.entries(questions ?? {}))
+    if (!Object.hasOwn(options, choice))
+      refuse(
+        "E_SPEC_SCHEMA",
+        `$.questions.${id}.choice`,
+        `Expected one of ${Object.keys(options).join(", ")}.`,
+      );
+}
+
 const calls = (slots, operations) =>
   operations.flatMap((operation) => {
     const callers = slots
@@ -702,6 +782,17 @@ const calls = (slots, operations) =>
         ]
       : [];
   });
+
+/** A slot without the read that `stopTimer` makes before it stops the timer of a person. */
+const withoutStop = (slot) =>
+  slot.uses.includes("timeEntries.updateForUser")
+    ? {
+        ...slot,
+        uses: slot.uses.filter(
+          (operation) => operation !== "timeEntries.listForUser",
+        ),
+      }
+    : slot;
 
 /** The inputs of a view or an action that a test accepts, by slot. */
 const inputs = (slots, accepts) =>
@@ -719,13 +810,29 @@ const inputs = (slots, accepts) =>
  * empty list means that the condition does not hold. `words` is not here: it reads the request.
  */
 const conditions = {
-  uses: (operations, { slots }, { outsideWebhooks }) =>
+  platform: (_, { spec, request }) => {
+    const named = products.filter(
+      ({ spelled, used }) => spelled.test(request) && !used(spec),
+    );
+    return named.length
+      ? [
+          `the request names ${list(named.map(({ name }) => name))}, and the spec has the runtime ${quoted(spec.runtime)} with the store ${quoted(spec.store)}`,
+        ]
+      : [];
+  },
+  // A projection lists people only to read the entries of each, as a webhook does to find the one of its event. A
+  // handler that stops a timer lists the entries of its person to find the timer again, not to read a period.
+  uses: (operations, { slots, kept }, { outsideWebhooks, outsideStops }) =>
     calls(
-      outsideWebhooks ? slots.filter(({ type }) => type !== "Webhook") : slots,
+      outsideWebhooks
+        ? slots.filter(({ type }) => type !== "Webhook")
+        : outsideStops
+          ? [...slots.map(withoutStop), ...kept]
+          : [...slots, ...kept],
       operations,
     ),
-  events: (wanted, { spec }) =>
-    Object.entries(spec.webhooks ?? {}).flatMap(([id, hook]) => {
+  events: (wanted, { spec, kept }) => [
+    ...Object.entries(spec.webhooks ?? {}).flatMap(([id, hook]) => {
       const events = [hook.events]
         .flat()
         .filter((event) => wanted.includes(event));
@@ -733,6 +840,10 @@ const conditions = {
         ? [`${quoted("webhooks." + id)} receives ${list(events)}`]
         : [];
     }),
+    ...(wanted.includes("TIME_ENTRY_UPDATED")
+      ? kept.map(({ id }) => `${quoted(id)} follows time entries`)
+      : []),
+  ],
   dates: (_, { slots }) =>
     inputs(slots, (_name, type) => /^date\??$/.test(type)),
   weeks: (_, { slots }) => [
@@ -741,14 +852,18 @@ const conditions = {
       .map(({ id }) => `the spec names ${quoted(id)}`),
     ...inputs(slots, (name) => /week/i.test(name)),
   ],
-  stores: (_, { spec }) =>
-    spec.migrations?.length ? ["the add-on has tables of its own"] : [],
+  stores: (_, { spec, kept }) => [
+    ...(spec.migrations?.length ? ["the add-on has tables of its own"] : []),
+    ...kept.map(({ id }) => `${quoted(id)} is a table of the add-on`),
+  ],
   pages: (_, { spec }) =>
     ["components", "links"]
       .filter((kind) => Object.keys(spec[kind] ?? {}).length)
       .map((kind) => `the add-on has ${kind === "links" ? "links" : "a page"}`),
-  jobs: (_, { spec }) =>
-    Object.keys(spec.jobs ?? {}).map((id) => `${quoted("jobs." + id)} runs`),
+  jobs: (_, { spec, kept }) => [
+    ...Object.keys(spec.jobs ?? {}).map((id) => `${quoted("jobs." + id)} runs`),
+    ...kept.map(({ id }) => `${quoted(id)} has an hourly job`),
+  ],
   numberFields: (_, { spec }) => {
     const fields =
       spec.settings?.kind === "managed" ? settingFields(spec.settings) : [];
@@ -786,13 +901,15 @@ function hintsIn(point, request) {
 }
 
 /**
- * Where each decision stands for a spec and its request. A point is `required` when one of its rules holds,
+ * Where each decision stands for a compiled spec and its request. A point is `required` when one of its rules holds,
  * and `open` when it is required and the spec's `decisions` block has no entry for it. It is `unasked` when
  * only the word in the request is missing: the spec has the part for it, or a rule needs nothing but the word.
+ * An entry with `by: "open"` says what the code does while nobody has decided, so it is `open` too. The questions
+ * of the add-on's own follow the decisions.
  */
-export function decisionsOf(spec, slots, request = "") {
-  return decisionPoints.map((point) => {
-    const { raised, withWord } = reasons(point, { spec, slots });
+export function decisionsOf(spec, { slots, kept }, request = "") {
+  const known = decisionPoints.map((point) => {
+    const { raised, withWord } = reasons(point, { spec, slots, kept, request });
     const hints = hintsIn(point, request);
     const lacksWord =
       withWord.length > 0 ||
@@ -807,10 +924,29 @@ export function decisionsOf(spec, slots, request = "") {
       hints,
       required,
       ...(entry && { entry }),
-      open: required && !entry,
+      open: entry ? entry.by === "open" : required,
       unasked: !required && !entry && lacksWord && !point.checkedInCode,
     };
   });
+  const own = Object.entries(spec.questions ?? {}).map(
+    ([id, { question, options, ...entry }]) => ({
+      point: {
+        id: `questions.${id}`,
+        question,
+        options: Object.entries(options).map(([option, label]) => ({
+          id: option,
+          label,
+        })),
+      },
+      triggers: ["the spec asks it"],
+      hints: [],
+      required: true,
+      entry,
+      open: entry.by === "open",
+      unasked: false,
+    }),
+  );
+  return [...known, ...own];
 }
 
 /** The asked and the recorded decisions as plain data, for a report. */
@@ -845,8 +981,13 @@ export const unaskedDecisions = (states) =>
     .filter(({ unasked }) => unasked)
     .map(({ point: { id, question } }) => ({ id, question }));
 
-/** The lines to add to `decisions` in addon.spec.json to answer one point. */
+/** The lines to write in addon.spec.json to answer one point. */
 export function decisionEdit({ id, options, suggestion }) {
+  if (id.startsWith("questions."))
+    return [
+      `In ${id}, set "choice" to the answer and "by" to "answered". Change the code when the answer is another option.`,
+      `When you choose for the requester, set "by" to "defaulted" and write a "reason".`,
+    ];
   const choices = `<${options.map((option) => option.id).join(" | ")}>`;
   return [
     `When the requester answered: ${entryLine(id, choices, "answered")}`,
@@ -862,17 +1003,21 @@ export function decisionEdit({ id, options, suggestion }) {
   ];
 }
 
+/** An option as the reader sees it: its meaning, with an example for a known point. */
+const meaning = ({ label, example }) => [label, example].join(" ").trim();
+
 /** One open question as plain text: why it is asked, the example, each option and the spec edit. */
 export function describeOpenDecision(state) {
-  const { point } = state;
+  const { point, entry } = state;
   return [
     `${point.id}: ${point.question}`,
     `  ${why(state)}`,
-    `  Example: ${point.scene}`,
-    ...point.options.map(
-      (option) => `  - ${option.id}: ${option.label} ${option.example}`,
-    ),
-    `  Add one of these to "decisions" in addon.spec.json:`,
+    ...(entry ? [`  The code follows ${entry.choice} now.`] : []),
+    ...(point.scene ? [`  Example: ${point.scene}`] : []),
+    ...point.options.map((option) => `  - ${option.id}: ${meaning(option)}`),
+    point.scene
+      ? `  Write one of these in "decisions" in addon.spec.json:`
+      : "  In addon.spec.json:",
     ...decisionEdit(point).map((line) => `    ${line}`),
   ].join("\n");
 }
@@ -895,24 +1040,27 @@ export function renderDecisions(states) {
       why(state),
       "",
       open
-        ? "**OPEN: no answer yet.** The approval is refused until `decisions` has one."
+        ? `**OPEN: no answer yet.** ${entry ? `The code follows ${quoted(entry.choice)} now${entry.reason ? `: ${entry.reason}` : "."} The approval is refused until a person decides.` : "The approval is refused until `decisions` has one."}`
         : entry.by === "answered"
           ? `**Answer: ${quoted(entry.choice)}, given by the requester.**${entry.reason ? ` ${entry.reason}` : ""}`
           : `**Answer: ${quoted(entry.choice)}, a default that the requester did not give.** Reason: ${entry.reason}`,
       "",
-      `Example: ${point.scene}`,
-      "",
+      ...(point.scene ? [`Example: ${point.scene}`, ""] : []),
       ...point.options.map(
         (option) =>
-          `- ${quoted(option.id)}${entry?.choice === option.id ? " (chosen)" : ""}: ${option.label} ${option.example}`,
+          `- ${quoted(option.id)}${entry?.choice === option.id ? (open ? " (the code now)" : " (chosen)") : ""}: ${meaning(option)}`,
       ),
     );
     if (open)
       lines.push(
         "",
-        "To answer, add one of these to `decisions`:",
-        "",
-        ...decisionEdit(point).map((line) => `- ${quoted(line)}`),
+        ...(point.scene
+          ? [
+              "To answer, write one of these in `decisions`:",
+              "",
+              ...decisionEdit(point).map((line) => `- ${quoted(line)}`),
+            ]
+          : decisionEdit(point).map((line) => `- ${line}`)),
       );
   }
   if (unasked.length)
@@ -977,7 +1125,8 @@ export function decisionRisks(states, spec) {
   const deleted = states.find(
     ({ point }) => point.id === "records.deletedEntries",
   );
-  if (deleted?.entry?.choice === "follow") {
+  // A projection removes a deleted entry and takes a restored one back.
+  if (deleted?.entry?.choice === "follow" && !spec.projections) {
     const events = new Set(
       Object.values(spec.webhooks ?? {}).flatMap((hook) =>
         [hook.events].flat(),

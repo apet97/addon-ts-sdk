@@ -2,6 +2,7 @@ import { spawnSync } from "node:child_process";
 import { writeFile } from "node:fs/promises";
 import { expect, it } from "vitest";
 import { generated, handlerFile, ready, readinessTimeoutMs } from "./readiness-projects";
+import { noWorker } from "./node-needs";
 
 type At = (name: string) => string;
 const base = {
@@ -88,6 +89,23 @@ it(
 );
 
 it(
+  "holds more people and entries than one page, so the hourly job of a projection shows that it reads them all",
+  async () => {
+    const { report, found } = await ready({
+      ...base,
+      projections: { entries: { source: "timeEntries", running: true } },
+    });
+    expect(found("jobs.work")?.status).toBe("pass");
+    expect(found("lists.complete")).toMatchObject({
+      status: "pass",
+      message: "The add-on read every list that it opened to the end.",
+    });
+    expect(report.ready).toBe(true);
+  },
+  readinessTimeoutMs,
+);
+
+it(
   "accepts a scheduled job that only the installation started",
   async () => {
     const { report, found } = await ready(
@@ -103,9 +121,11 @@ it(
   readinessTimeoutMs,
 );
 
-it.each(["node", "worker"] as const)(
+it.for(["node", "worker"] as const)(
   "lets scheduled jobs with one open run per workspace take turns on %s",
-  async (runtime) => {
+  { timeout: readinessTimeoutMs },
+  async (runtime, { skip }) => {
+    if (runtime === "worker" && noWorker) return skip(noWorker);
     const spec = {
       ...base,
       runtime,
@@ -127,5 +147,4 @@ it.each(["node", "worker"] as const)(
     expect(found("jobs.schedules")).toMatchObject({ status: "pass" });
     expect(found("jobs.work")).toMatchObject({ status: "pass" });
   },
-  readinessTimeoutMs,
 );

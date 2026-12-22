@@ -238,7 +238,7 @@ export async function main(load, output, again) {
     ({ fetch: unlogged } = emulator);
     fillWorkspace(
       emulator,
-      plan.slots.flatMap((slot) => slot.uses ?? []),
+      [...plan.slots, ...plan.kept].flatMap(({ uses = [] }) => uses),
     );
     return timedEmulator(emulator, timed);
   };
@@ -437,6 +437,7 @@ export async function main(load, output, again) {
         fixtures,
         exampleDeliveries,
         sends: Object.values(spec.outside ?? {}).some(({ sends }) => sends),
+        isWrite: (operation) => findOperation(operation)?.effect !== "read",
         sendRoute: (path, { raw: body, ...options }) => {
           const [route] = path.split("?");
           if (body !== undefined) raw = { path: route, body };

@@ -15,7 +15,7 @@ import {
   startAddonRequest,
   type AddonSpec,
 } from "create-clockify-addon";
-import { older, projectNode } from "../../create-clockify-addon/src/node-version.mjs";
+import { noWorker } from "./node-needs";
 
 // Each test type-checks or runs a generated project, which a loaded machine slows several times over.
 const timeoutMs = 300_000;
@@ -325,7 +325,10 @@ describe("the check of what the code does outside Clockify", () => {
       expect(found).toEqual(
         Object.fromEntries(Object.entries(forms).map(([id, [, codes]]) => [id, codes])),
       );
-      expect(findings.filter(({ item }) => !item.startsWith("actions."))).toEqual([]);
+      // Nobody wrote the page's own action, so it is still the generated stub.
+      expect(findings.filter(({ item, stub }) => !stub && !item.startsWith("actions."))).toEqual(
+        [],
+      );
       const of = (id: string) => findings.find(({ item }) => item === `actions.${id}`)?.message;
       expect(of("joined")).toContain("a person types the address");
       expect(of("body")).toContain("outside.people.sends");
@@ -448,7 +451,8 @@ describe("a variable that the runtime reads itself, and one that belongs to no s
     "is declared without a service, and the project type-checks, passes its tests and is ready",
     async () => {
       const directory = await project(
-        handler("  if (!ctx.variables.LICENSE_KEY) return { ok: false };"),
+        // The generated end-to-end test sets each declared variable, so it accepts no answer from 500 up.
+        handler("  if (!ctx.variables.LICENSE_KEY) return new Response(null, { status: 503 });"),
         { variables },
       );
       expect(await codes(directory)).toEqual([]);
@@ -610,8 +614,11 @@ export default handler;
     const stub = await folder();
     await generateFromSpec({ directory: stub, spec: { ...base, ...fields } as AddonSpec });
     await link(stub);
-    expect((await checkAddonScopes({ directory: stub })).findings).toEqual([
-      expect.objectContaining({ code: "E_OUTSIDE_UNUSED", stub: true }),
+    const { findings } = await checkAddonScopes({ directory: stub });
+    expect(findings.every((finding) => finding.stub)).toBe(true);
+    expect(findings.map(({ code, item }) => [code, item])).toEqual([
+      ["E_OUTSIDE_UNUSED", "outside.mail"],
+      ["E_HANDLER_STUB", "components.panel.actions.share"],
     ]);
   },
   timeoutMs,
@@ -619,10 +626,10 @@ export default handler;
 
 const worker = { outside, runtime: "worker", store: "d1" };
 
-// The tests of a Worker project run in miniflare, which does not load on the oldest Node of the packages.
-it.skipIf(older(process.versions.node, projectNode))(
+it(
   "runs the generated tests of a Worker project with outside services",
-  async () => {
+  async ({ skip }) => {
+    if (noWorker) return skip(noWorker);
     const directory = await project(both, worker);
     typeCheck(directory);
     const tests = run(directory, "--import", "tsx", "--test", "tests/*.test.ts");

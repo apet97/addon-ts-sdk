@@ -9,6 +9,7 @@ import {
   plantedAddon,
   MEMBER,
   OWNER,
+  JOINED_PROJECT,
   PUBLIC_PROJECT,
   type LabOptions,
 } from "./lab.js";
@@ -26,6 +27,11 @@ const pageText = (html: string) =>
 async function checkOutputs(addon: NonNullable<LabOptions["addon"]>) {
   await using run = await lab({ addon });
   const { csv, facts } = csvRows(ROWS, "Out", "o");
+  const projects = [JOINED_PROJECT, PUBLIC_PROJECT].map(({ id, name }) => ({
+    key: name.toLowerCase(),
+    id,
+    name,
+  }));
   const page = async () =>
     pageText(
       await (
@@ -45,13 +51,11 @@ async function checkOutputs(addon: NonNullable<LabOptions["addon"]>) {
       { id: OWNER.email, name: "Mock User", email: OWNER.email },
       { id: MEMBER.email, name: MEMBER.name, email: MEMBER.email },
     ],
-    projects: [
-      { id: PUBLIC_PROJECT.name.toLowerCase(), name: PUBLIC_PROJECT.name },
-    ],
+    projects: projects.map(({ key, name }) => ({ id: key, name })),
     mapping: {
       revision: 0,
       people: { [OWNER.email]: OWNER.id, [MEMBER.email]: MEMBER.id },
-      projects: { [PUBLIC_PROJECT.name.toLowerCase()]: PUBLIC_PROJECT.id },
+      projects: Object.fromEntries(projects.map(({ key, id }) => [key, id])),
     },
   });
   assert.match(
@@ -60,7 +64,7 @@ async function checkOutputs(addon: NonNullable<LabOptions["addon"]>) {
   );
 
   const preview = await run.post("/actions/preview");
-  // Every row is new; one member works on one project, so one rate stream.
+  // Every row is new, and the rows of one person on one project make one rate stream.
   const pairs = new Set(
     facts.filter((f) => f.project).map((f) => `${f.project}/${f.userId}`),
   );
@@ -97,7 +101,7 @@ async function checkOutputs(addon: NonNullable<LabOptions["addon"]>) {
     await page(),
   );
   const checked = await run.check();
-  // The totals from the CSV itself: whole seconds per row; these rows are not billable.
+  // The totals from the CSV itself: whole seconds per row, and the billable rows at their rates.
   const seconds = facts.reduce(
     (sum, f) => sum + Math.round((f.end - f.start) / 1000),
     0,

@@ -32,6 +32,8 @@ jobs:
             script: test:creator:1
           - node-version: 22.13.0
             script: test:creator:2
+          - node-version: 22.13.0
+            script: test:creator:3
           - node-version: 24.x
             script: ci:sdk
           - node-version: 24.x
@@ -39,11 +41,23 @@ jobs:
           - node-version: 24.x
             script: test:creator:2
           - node-version: 24.x
+            script: test:creator:3
+          - node-version: 24.x
             script: ci:packages
           - node-version: 24.x
             script: verify:examples:1
           - node-version: 24.x
             script: verify:examples:2
+          - node-version: 24.x
+            script: verify:planted:1
+          - node-version: 24.x
+            script: verify:planted:2
+          - node-version: 24.x
+            script: verify:planted:3
+          - node-version: 24.x
+            script: verify:planted:4
+          - node-version: 24.x
+            script: verify:planted:5
           - node-version: 24.x
             script: verify:formal
     services:

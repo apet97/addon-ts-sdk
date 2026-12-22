@@ -10,21 +10,20 @@
       "files": {
         "tsconfig.json": "cab4864c108cec9a",
         "eslint.config.mjs": "996ee390d2f08ab1",
-        "AGENTS.md": "89f05a2d81942af5",
+        "AGENTS.md": "78b97e13b43d85e7",
         "CLAUDE.md": "336cc4fbf19beaad",
         "llms.txt": "83129ff860ce364a",
         "src/index.ts": "ca2a1e1ed657384b",
-        "tests/addon.e2e.test.ts": "10c2c060ceacd183",
+        "tests/addon.e2e.test.ts": "3adb6fbfa21204e0",
         "tests/twin.ts": "23d47e1cbba5c0a7",
+        "tests/projections.test.ts": "96b8a787c72a5498",
         "tests/routes.test.ts": "738afda1d19a89b0",
         "src/handlers/lifecycle.deleted.ts": "a689e4c89a219888",
         "src/handlers/actions.save.ts": "506407c974f35d8e",
         "src/handlers/actions.remove.ts": "767261af2ddd649f",
         "src/handlers/components.overview.ts": "07831b021c8bdeb9",
         "src/handlers/components.retainers.ts": "fd00af4598ae1db5",
-        "src/handlers/webhooks.entries.ts": "711aa8df9b6ad729",
-        "src/handlers/settings.ts": "74574c4df941f285",
-        "src/handlers/jobs.reconcile.ts": "86018f70067dcd48"
+        "src/handlers/settings.ts": "74574c4df941f285"
       },
       "scripts": {
         "dev": "0a889581c2454e2c",
@@ -77,9 +76,6 @@
           ".workflow-invariants-*/",
           ".planted-*/"
         ]
-      },
-      "kept": {
-        "tests/addon.e2e.test.ts": "71d8a8605636e757"
       }
     }
   },

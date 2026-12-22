@@ -4,7 +4,8 @@ import { givesReason, refuse } from "./schema.mjs";
  * The events that tell the whole story of a record: it appears, changes, goes and comes back. They follow the
  * request-to-event table of the Clockify emulator and the recorded deliveries of the Clockify SDK. A record is
  * here only when they show that its events complete each other. NEW_TIMER_STARTED is not here: the finished
- * entry of a timer arrives with TIMER_STOPPED.
+ * entry of a timer arrives with TIMER_STOPPED. An approval request is not here: APPROVAL_REQUEST_STATUS_UPDATED
+ * brings each later state of a request, so an add-on that keeps the approved ones misses nothing without the other event.
  */
 const stories = {
   "time entry": [
@@ -33,6 +34,13 @@ const stories = {
     "ASSIGNMENT_UPDATED",
     "ASSIGNMENT_PUBLISHED",
     "ASSIGNMENT_DELETED",
+  ],
+  "time-off request": [
+    "TIME_OFF_REQUESTED",
+    "TIME_OFF_REQUEST_UPDATED",
+    "TIME_OFF_REQUEST_APPROVED",
+    "TIME_OFF_REQUEST_REJECTED",
+    "TIME_OFF_REQUEST_WITHDRAWN",
   ],
   "user's status": [
     "USER_ACTIVATED_ON_WORKSPACE",
@@ -68,6 +76,10 @@ const facts = {
     "A person can undo a deletion. TIME_ENTRY_RESTORED tells that the entry is back. NEW_TIME_ENTRY does too, but it also names each new entry.",
   EXPENSE_RESTORED:
     "A person can undo a deletion. Only EXPENSE_RESTORED tells that the expense is back.",
+  TIME_OFF_REQUESTED:
+    "A policy without approval approves a request at the moment that a person makes it, so read the status of each new request.",
+  TIME_OFF_REQUEST_WITHDRAWN:
+    "Clockify deletes a request that a person withdraws. No later read names it, only TIME_OFF_REQUEST_WITHDRAWN does.",
 };
 
 /**
@@ -110,7 +122,7 @@ const olderSchemas = ["1.2", "1.3", "1.4"];
  * expense are amounts that an add-on with tables adds up, so there the creation alone is never enough.
  */
 const reactsOnly = (event) =>
-  /^NEW_|_CREATED$/.test(event) &&
+  /^NEW_|_CREATED$|^TIME_OFF_REQUESTED$/.test(event) &&
   !["NEW_TIME_ENTRY", "EXPENSE_CREATED"].includes(event);
 
 const eventsOf = (hook) => [hook.events].flat();
@@ -126,14 +138,15 @@ export const returningEvents = (hook) =>
 
 /**
  * The events that complete those of the hooks, each with the hook and the record that need it. An event that is asked
- * for can need another one in turn, unless the add-on leaves it out on purpose.
+ * for can need another one in turn, unless the add-on leaves it out on purpose. The SDK receives the events in `kept`.
  */
-function completing(hooks, keeps, left) {
+function completing(hooks, keeps, left, kept) {
   const needed = new Map();
   const followed = hooks.flatMap(([id, hook]) =>
     eventsOf(hook).map((event) => ({ event, id })),
   );
-  const has = (event) => followed.some((row) => row.event === event);
+  const has = (event) =>
+    kept.includes(event) || followed.some((row) => row.event === event);
   const need = (event, id, record) => {
     if (has(event) || needed.has(event)) return;
     needed.set(event, { id, record });
@@ -164,10 +177,12 @@ export function checkWebhookEvents(spec) {
   const left = new Set(
     hooks.flatMap(([, hook]) => Object.keys(hook.without ?? {})),
   );
-  const needed = completing(hooks, keeps, left);
+  // A projection receives the whole story of a time entry. The SDK refuses a webhook of the add-on on one of its events.
+  const kept = spec.projections ? stories["time entry"] : [];
+  const needed = completing(hooks, keeps, left, kept);
   const wanted = new Set([
     ...needed.keys(),
-    ...completing(hooks, keeps, new Set()).keys(),
+    ...completing(hooks, keeps, new Set(), kept).keys(),
   ]);
   for (const [id, hook] of hooks)
     for (const [event, reason] of Object.entries(hook.without ?? {})) {

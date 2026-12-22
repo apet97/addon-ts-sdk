@@ -58,13 +58,16 @@ it.each([
   ["tasks.list", "/projects/000000000000000000000a01/tasks", 50],
   ["userGroups.list", "/user-groups", 50],
   ["approvals.list", "/approval-requests", 50],
+  ["approvals.list", "/approval-requests?status=APPROVED", 50],
   ["timeEntries.listForUser", "/user/000000000000000000000002/time-entries", 50],
   ["timeEntries.listInProgress", "/time-entries/status/in-progress", 10],
   ["timeOffPolicies.list", "/time-off/policies", 50],
-])("gives %s a second page", async (operation, path, size) => {
+])("gives %s a second page at %s", async (operation, path, size) => {
   const { get } = workspace([operation]);
   const pages = await Promise.all(
-    [1, 2].map((page) => get(`${path}?page=${page}&page-size=${size}`)),
+    [1, 2].map((page) =>
+      get(`${path}${path.includes("?") ? "&" : "?"}page=${page}&page-size=${size}`),
+    ),
   );
   expect(pages.map(({ status }) => status)).toEqual([200, 200]);
   expect(pages[0]!.body.length).toBe(size);
@@ -88,8 +91,8 @@ it.each([
   expect(second).toBeGreaterThan(0);
 });
 
-it("holds people with no, one and two managers, and entries that a report can count", async () => {
-  const { get, report } = workspace(["users.findUserTeamManagers", "reports.detailed"]);
+it("holds people with no, one and two managers, and entries and a timer that a report can read", async () => {
+  const { clock, get, report } = workspace(["users.findUserTeamManagers", "reports.detailed"]);
   const managers = async (id: string) => (await get(`/users/${id}/managers`)).body.length;
   expect(await managers("000000000000000000000002")).toBe(0);
   expect(await managers("0000000000000000000000b2")).toBe(1);
@@ -101,6 +104,10 @@ it("holds people with no, one and two managers, and entries that a report can co
     detailedFilter: { page: 1, pageSize: 50 },
   });
   expect(status).toBe(200);
+  const ends = clock.state.entries.map(
+    ({ timeInterval }) => (timeInterval as { end: unknown }).end,
+  );
+  expect(ends).toContain(null);
 });
 
 it("makes a delivery about a record that is gone and one about a record that is there", () => {

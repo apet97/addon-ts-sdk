@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { emulateAddon, type EmulateAddonOptions } from "@apet97/clockify115-testkit/addon";
+import { noWorker } from "./node-needs";
 import { generateFromSpec } from "../../create-clockify-addon/src/spec.mjs";
 import { defineAddon, job, json } from "../src/define";
 import type { OutsideService } from "../src/define/outside";
@@ -481,11 +482,12 @@ describe("the generated tests/twin.ts", { timeout: 180_000 }, () => {
     ["worker", "d1"],
     ["worker", "memory"],
   ] as const;
-  it.concurrent.each(
+  it.concurrent.for(
     stores.filter(([, store]) => store !== "postgres" || process.env.CLOCKIFY_TEST_POSTGRES_URL),
   )(
     "has the clock, the hook and the jobs on %s with %s, and passes the project's checks",
-    async (runtime, store) => {
+    async ([runtime, store], { skip }) => {
+      if (store === "d1" && noWorker) return skip(noWorker);
       const directory = await mkdtemp(join(tmpdir(), "generated-twin-"));
       try {
         await generateFromSpec({

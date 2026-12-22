@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
-import { existsSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import {
   mkdir,
   mkdtemp,
@@ -12,8 +12,15 @@ import {
 import { createRequire } from "node:module";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
-import { basename, join, relative, resolve } from "node:path";
+import { join, relative, resolve } from "node:path";
 import { createInterface } from "node:readline/promises";
+import {
+  canonical,
+  read,
+  sha256,
+  specContent,
+  workflowFiles,
+} from "./approval.mjs";
 import { compileSpec, locate, peer, sdk } from "./compile.mjs";
 import {
   decisionRisks,
@@ -23,6 +30,7 @@ import {
   summarizeDecisions,
   unaskedDecisions,
 } from "./decisions.mjs";
+import { invariantHarness } from "./e2e.mjs";
 import { returningEvents } from "./events.mjs";
 import { lateDeletionRisks } from "./late-deletions.mjs";
 import {
@@ -52,6 +60,7 @@ import {
 import { runLocalHost } from "./host.mjs";
 import { AddonSpecError, refuse } from "./schema.mjs";
 import { changeLines, reviewChanges } from "./spec-diff.mjs";
+import { identityOf, requestText, requireEmpty, shapeRows } from "./shapes.mjs";
 import { generateFromSpec } from "./spec.mjs";
 import {
   keyRule,
@@ -72,16 +81,7 @@ import { recordRisks } from "./webhook-records.mjs";
 
 const client = "@apet97/clockify115-sdk";
 
-/** The workflow's own files. The generator leaves the `workflow/` folder alone. */
-export const workflowFiles = Object.freeze({
-  request: "workflow/request.md",
-  spec: "addon.spec.json",
-  invariants: "workflow/invariants.ts",
-  proposal: "workflow/PROPOSAL.md",
-  approval: "workflow/approval.json",
-  /** Written by a passing verify, and given an `audit` entry by a passing audit after it. */
-  verified: "workflow/verified.json",
-});
+export { workflowFiles };
 
 /** The steps in order. `run` stops at the first one that is not done. */
 export const workflowSteps = Object.freeze([
@@ -96,33 +96,13 @@ export const workflowSteps = Object.freeze([
   "preview",
 ]);
 
-const invariantsTest = "tests/invariants.test.ts";
+export const invariantsTest = "tests/invariants.test.ts";
 /** Set while the workflow runs the project's tests: it runs the approved invariants itself, so their test skips. */
 const workflowRunsInvariants = "CLOCKIFY_WORKFLOW_RUNS_INVARIANTS";
 const previewFolder = "dist/preview";
 const outputTail = 40;
 
-/** JSON with sorted keys, so two spellings of the same spec hash alike. */
-function canonical(value) {
-  if (Array.isArray(value)) return `[${value.map(canonical).join(",")}]`;
-  if (value === null || typeof value !== "object") return JSON.stringify(value);
-  return `{${Object.keys(value)
-    .sort()
-    .map((key) => `${JSON.stringify(key)}:${canonical(value[key])}`)
-    .join(",")}}`;
-}
-
-const sha256 = (text) => createHash("sha256").update(text).digest("hex");
 const code = (value) => "`" + value + "`";
-
-async function read(directory, name) {
-  try {
-    return await readFile(join(directory, name), "utf8");
-  } catch (error) {
-    if (error.code === "ENOENT") return undefined;
-    throw error;
-  }
-}
 
 async function put(directory, name, text) {
   await mkdir(join(directory, name, ".."), { recursive: true });
@@ -259,40 +239,31 @@ export const invariants = defineInvariants({
 
 /** Start a request: write the request text, a starter spec and a starter invariants file. */
 export async function startAddonRequest({ directory, request, key, name }) {
-  if (typeof request !== "string" || !request.trim())
-    refuse("E_WORKFLOW", "request", "Give the feature request as text.");
+  const text = requestText(request);
   const target = resolve(directory);
-  const present = (await readdir(target).catch(() => [])).filter(
-    (entry) => entry !== "node_modules" && entry !== ".git",
+  await requireEmpty(
+    target,
+    "E_WORKFLOW",
+    "Start a request in a new or empty directory.",
   );
-  if (present.length)
-    refuse(
-      "E_WORKFLOW",
-      target,
-      "Start a request in a new or empty directory.",
-    );
-  // A manifest key has 2 to 50 characters, so a short directory name such as "1" gets the default.
-  const slug = basename(target)
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-")
-    .slice(0, 50)
-    .replace(/^-|-$/g, "");
-  const base = slug.length >= 2 ? slug : "clockify-addon";
+  const identity = identityOf(target);
   const spec = {
     $schema: "./node_modules/create-clockify-addon/addon.spec.schema.json",
     specVersion: 2,
-    key: key ?? base,
-    name:
-      name ??
-      base.replace(/-/g, " ").replace(/^./, (letter) => letter.toUpperCase()),
+    key: key ?? identity.key,
+    name: name ?? identity.name,
     description: "",
     runtime: "node",
     store: "sqlite",
   };
-  await put(target, workflowFiles.request, `# Request\n\n${request.trim()}\n`);
+  await put(target, workflowFiles.request, text);
   await put(target, workflowFiles.spec, JSON.stringify(spec));
   await put(target, workflowFiles.invariants, starterInvariants);
-  return { directory: target, files: Object.values(workflowFiles).slice(0, 3) };
+  return {
+    directory: target,
+    files: Object.values(workflowFiles).slice(0, 3),
+    shapes: shapeRows,
+  };
 }
 
 /** TypeScript, from the project, beside the creator or from the current folder. */
@@ -398,7 +369,28 @@ function invariantOutline(text, directory) {
       container.name.text === "upgrade";
     return upgrade && key === "invariants" ? "upgrade" : key;
   };
+  const imported = new Set(
+    source.statements.flatMap((node) => {
+      if (!ts.isImportDeclaration(node)) return [];
+      const names = node.importClause?.namedBindings?.elements ?? [];
+      return node.moduleSpecifier.text === sdk + "/testing"
+        ? names.map(({ name }) => name.text)
+        : [];
+    }),
+  );
+  /** The list that a name of the SDK fills, such as timeEntrySteps, as the whole list or spread into it. */
+  const filled = (node) => {
+    const { parent } = node;
+    if (!ts.isIdentifier(node) || !imported.has(node.text)) return;
+    if (ts.isSpreadElement(parent)) return listOf(parent);
+    if (ts.isPropertyAssignment(parent) && parent.initializer === node)
+      return parent.name.text;
+  };
   source.forEachChild(function visit(node) {
+    const list = filled(node);
+    if (list === "steps")
+      outline.steps.push({ name: `every step of ${node.text}` });
+    if (list === "faults") outline.faults.push(`every fault of ${node.text}`);
     if (
       ts.isVariableStatement(node) &&
       node.modifiers?.some((m) => m.kind === ts.SyntaxKind.ExportKeyword) &&
@@ -478,7 +470,7 @@ export function operationFacts(operation, { operations, behavior }) {
 /** One row per Clockify operation that the spec's handlers call. */
 function effectRows(plan, catalog) {
   const callers = new Map();
-  for (const slot of plan.slots)
+  for (const slot of [...plan.slots, ...plan.kept])
     for (const operation of slot.uses)
       callers.set(operation, [...(callers.get(operation) ?? []), slot.id]);
   return [...callers.keys()].sort().map((operation) => ({
@@ -598,6 +590,10 @@ function renderProposal(parts) {
       `Steps: ${outline.steps.map(({ name }) => name).join("; ") || "none"}.`,
       `Faults: ${outline.faults.join("; ") || "none"}.`,
       "Built in: uninstall removes the installation and every row of the add-on's tables.",
+      ...Object.keys(spec.projections ?? {}).map(
+        (name) =>
+          `Built in: ${code(name)} equals Clockify's time entries after each run of its hourly job.`,
+      ),
     ]),
     section(
       "Risks to review",
@@ -657,11 +653,11 @@ async function draft(directory) {
   const tables = storedTables(
     spec,
     peer(sdk + "/stores/sql", directory).CLOCKIFY_INSTALLATIONS_TABLE_SQL,
+    plan.kept,
   );
   const asked = request.replace(/^# Request\s*/, "").trim();
-  const decisions = decisionsOf(spec, plan.slots, asked);
-  // The generator rewrites addon.spec.json in its own key order and adds $schema, so the spec is hashed by content.
-  const { $schema: _schema, ...content } = spec;
+  const decisions = decisionsOf(spec, plan, asked);
+  const content = specContent(spec);
   /** The proposal with this list of changes, and the digest that covers both. */
   const propose = async (changes) => {
     const proposal = await formatted(
@@ -1012,15 +1008,14 @@ export async function approveAddon({
   return { directory: target, ...approval };
 }
 
-function invariantsTestSource(store) {
-  const sql = store !== "memory";
-  // The harness defaults to SQLite in memory, which a D1 add-on refuses; give it a local D1 per run.
-  const d1 = store === "d1";
+export function invariantsTestSource(store) {
+  const harness = invariantHarness(store);
   return `import assert from "node:assert/strict";
 import { test } from "node:test";
 import { checkInvariants, formatInvariantReport } from "@apet97/clockify-addon-sdk/testing";
-${d1 ? 'import { createD1Database } from "@apet97/clockify-addon-sdk/stores/d1";\nimport { Miniflare, convertV4MiniflareOptions } from "miniflare";\n' : ""}import { addon } from "../src/generated/addon.js";
-${sql ? 'import { tokenCodec } from "../src/generated/codec.js";\n' : ""}import { invariants } from "../workflow/invariants.js";
+${harness.imports}
+import { addon } from "../src/generated/addon.js";
+import { invariants } from "../workflow/invariants.js";
 
 // --workflow verify runs these invariants itself, from the approved file, so they do not run twice.
 const skip = process.env.${workflowRunsInvariants} !== undefined;
@@ -1028,7 +1023,8 @@ const skip = process.env.${workflowRunsInvariants} !== undefined;
 test("the approved invariants hold across seeded runs with faults and removal", { skip }, async () => {
   const report = await checkInvariants({
     addon,
-${sql ? '    env: { codec: tokenCodec(Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString("base64")) },\n' : ""}${d1 ? '    async database() {\n      const runtime = new Miniflare(convertV4MiniflareOptions({ modules: true, script: "export default {}", d1Databases: ["DB"] }));\n      return { db: createD1Database(await runtime.getD1Database("DB")), close: () => runtime.dispose() };\n    },\n' : ""}    ...invariants,
+    ${harness.options}
+    ...invariants,
   });
   assert.ok(report.ok, formatInvariantReport(report));
 });
@@ -1175,16 +1171,18 @@ async function approvedInvariants(directory, state) {
       ok: false,
       message: `${name} changed since the approval. Restore the approved file, or propose again and get a new approval.`,
     };
-  // One level below the project, like tests/, so the template's ../src and ../workflow imports resolve.
-  const folder = await mkdtemp(join(directory, ".workflow-invariants-"));
-  // A signal ends the process before the finally block runs, so remove the folder when one arrives.
+  // A signal ends the process before the finally block runs, so remove the folder when one arrives. The listeners come
+  // first and the folder appears at once: a signal between the two would leave it behind.
+  let folder;
   const signals = ["SIGINT", "SIGTERM", "SIGHUP"];
   const interrupted = (signal) => {
-    rmSync(folder, { recursive: true, force: true });
+    if (folder) rmSync(folder, { recursive: true, force: true });
     if (!process.listenerCount(signal)) process.kill(process.pid, signal);
   };
   for (const signal of signals) process.once(signal, interrupted);
   try {
+    // One level below the project, like tests/, so the template's ../src and ../workflow imports resolve.
+    folder = mkdtempSync(join(directory, ".workflow-invariants-"));
     const file = join(folder, "approved.invariants.ts");
     await writeFile(file, invariantsTestSource(state.current.spec.store));
     const result = await run(
@@ -1203,8 +1201,8 @@ async function approvedInvariants(directory, state) {
           : `The approved invariants in ${name} failed, run by the workflow itself:\n${tail(result.output)}`,
     };
   } finally {
+    if (folder) await rm(folder, { recursive: true, force: true });
     for (const signal of signals) process.off(signal, interrupted);
-    await rm(folder, { recursive: true, force: true });
   }
 }
 

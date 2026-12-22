@@ -155,10 +155,21 @@
       },
       "description": "Background jobs, by ID. Each ID gets src/handlers/jobs.<id>.ts. Jobs need a SQL store."
     },
+    "projections": {
+      "type": "object",
+      "additionalProperties": false,
+      "patternProperties": {
+        "^(?!clockify_)[a-z][a-z0-9_]{0,47}$": {
+          "$ref": "#/definitions/projection"
+        }
+      },
+      "maxProperties": 1,
+      "description": "A local copy of the workspace's time entries, by name. The name is also the table name. The SDK owns the table, its five time-entry webhooks, an hourly reconcile job and the deletes. src/generated/projections.ts exports it for reading. It needs a SQL store. This version takes one projection."
+    },
     "migrations": {
       "type": "array",
       "items": { "$ref": "#/definitions/migration" },
-      "description": "SQL migrations for your tables. The SDK applies each version once, in order."
+      "description": "SQL migrations for your tables. The SDK applies each version once, in order. Do not change the statements of a version that ran in a database that you keep: the add-on then does not start. Give the change a new version."
     },
     "outside": {
       "type": "object",
@@ -174,7 +185,11 @@
     },
     "decisions": {
       "$ref": "#/definitions/decisions",
-      "description": "The answers to the questions that the request leaves open, by decision ID, such as period.timeZone. The proposal of the request workflow lists each question that the spec and the request raise, and the approval is refused while one has no entry."
+      "description": "The answers to the questions that the request leaves open, by decision ID, such as period.timeZone. The proposal of the request workflow lists each question that the spec and the request raise, and the approval is refused while one has no entry or is open. --ready and --deploy refuse an open one too."
+    },
+    "questions": {
+      "$ref": "#/definitions/questions",
+      "description": "The questions of this add-on that are not among the decisions, by ID, such as which entries a fix changes. The proposal shows each one with its options. The approval, --ready and --deploy are refused while one is open."
     }
   },
   "definitions": {
@@ -274,14 +289,57 @@
           "description": "The chosen option of the decision, such as viewer."
         },
         "by": {
-          "enum": ["answered", "defaulted"],
-          "description": "answered when the requester gave the answer. defaulted when the author chose for them; reason is then required."
+          "enum": ["answered", "defaulted", "open"],
+          "description": "answered when the requester gave the answer. defaulted when the author chose for them; reason is then required. open when nobody decided yet: choice is what the code does now."
         },
         "reason": {
           "type": "string",
           "minLength": 1,
           "maxLength": 500,
           "description": "Why this option, in one or two sentences. The proposal shows it to the reviewer."
+        }
+      },
+      "if": { "properties": { "by": { "const": "defaulted" } } },
+      "then": { "properties": { "reason": {} }, "required": ["reason"] }
+    },
+    "questions": {
+      "type": "object",
+      "additionalProperties": false,
+      "patternProperties": {
+        "^[a-z][A-Za-z0-9]*$": { "$ref": "#/definitions/question" }
+      }
+    },
+    "question": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["question", "options", "choice", "by"],
+      "properties": {
+        "question": {
+          "$ref": "#/definitions/name",
+          "description": "The question, as a person asks it."
+        },
+        "options": {
+          "type": "object",
+          "minProperties": 2,
+          "additionalProperties": false,
+          "patternProperties": {
+            "^[a-z][a-z0-9-]*$": { "$ref": "#/definitions/name" }
+          },
+          "description": "What each answer means for the people who use the add-on, by option ID."
+        },
+        "choice": {
+          "$ref": "#/definitions/name",
+          "description": "The option that the code follows."
+        },
+        "by": {
+          "enum": ["answered", "defaulted", "open"],
+          "description": "As in a decision."
+        },
+        "reason": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 500,
+          "description": "As in a decision."
         }
       },
       "if": { "properties": { "by": { "const": "defaulted" } } },
@@ -300,7 +358,7 @@
     "access": { "enum": ["ADMINS", "EVERYONE"] },
     "inputs": {
       "type": "object",
-      "description": "Field name to type. date is a real YYYY-MM-DD day; string[] takes repeated values or one comma-separated value. Add ? for an optional field.",
+      "description": "Field name to type. date is a real YYYY-MM-DD day; string[] takes repeated values or one comma-separated value. Add ? for a field that may be empty: string refuses an empty text, string? gives undefined.",
       "additionalProperties": false,
       "patternProperties": {
         "^[A-Za-z_][A-Za-z0-9_-]{0,63}$": {
@@ -343,7 +401,7 @@
             },
             "start": {
               "$ref": "#/definitions/name",
-              "description": "A job that the action starts. The action then has no handler file."
+              "description": "A job that the action starts, or `projection.<name>` for the hourly job of a projection. The action then has no handler file."
             },
             "calledBy": {
               "type": "string",
@@ -351,13 +409,19 @@
               "maxLength": 500,
               "description": "Who calls the action when no page of the add-on does, in one sentence. The proposal shows it. Without it, --check reports an action that no page can call."
             },
+            "forOthers": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 500,
+              "description": "Why every member may change what belongs to another person with the action although Clockify does not check it, in one sentence. The proposal shows it. Without it, --ready refuses an action that does so."
+            },
             "query": {
               "$ref": "#/definitions/inputs",
               "description": "Query parameters that the SDK checks and converts into ctx.query. A bad request gets HTTP 400."
             },
             "body": {
               "$ref": "#/definitions/inputs",
-              "description": "JSON body fields that the SDK checks and converts into ctx.body. A bad body gets HTTP 400."
+              "description": "JSON body fields that the SDK checks and converts into ctx.body. A bad body gets HTTP 400. string refuses an empty text, so declare string? for a field that a person may leave empty."
             }
           }
         }
@@ -570,6 +634,7 @@
         },
         "without": {
           "type": "object",
+          "propertyNames": { "$ref": "#/definitions/event" },
           "additionalProperties": false,
           "patternProperties": {
             "^[A-Z]+(_[A-Z]+)+$": {
@@ -942,6 +1007,66 @@
         "interrupted": {
           "$ref": "#/definitions/name",
           "description": "The state after the process stops during the run."
+        }
+      }
+    },
+    "projection": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["source", "running"],
+      "properties": {
+        "source": {
+          "const": "timeEntries",
+          "description": "The Clockify records to copy."
+        },
+        "fields": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": ["projectId", "taskId", "billable", "description"]
+          },
+          "uniqueItems": true,
+          "description": "Columns to keep besides the entry's ID, user, start and end."
+        },
+        "running": {
+          "type": "boolean",
+          "description": "true keeps a running timer as a row without an end. false keeps finished entries only."
+        },
+        "since": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["days"],
+          "properties": {
+            "days": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 36500,
+              "description": "Keep the entries that started in this many last days."
+            }
+          },
+          "description": "The window of the copy. Without it, the copy holds every entry."
+        },
+        "changed": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "uses": {
+              "$ref": "#/definitions/names",
+              "description": "The Clockify operations that the handler calls."
+            }
+          },
+          "description": "Run your code after each delivery, with the row before and after. The generator adds src/handlers/projections.<name>.changed.ts."
+        },
+        "reconciled": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "uses": {
+              "$ref": "#/definitions/names",
+              "description": "The Clockify operations that the handler calls."
+            }
+          },
+          "description": "Run your code in the hourly job after each complete reconcile. The generator adds src/handlers/projections.<name>.reconciled.ts."
         }
       }
     },

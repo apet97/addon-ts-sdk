@@ -333,7 +333,11 @@ export type ClockifySettingsSaveResult =
   | { readonly ok: true; readonly revision: number }
   | { readonly ok: false; readonly reason: "missing-installation" | "revision-conflict" };
 
-function installationSource(db: SqlDatabase, guard = ""): string {
+/**
+ * The installation that a write belongs to, as the source of an `INSERT … SELECT`. An uninstall that overtakes the write
+ * leaves nothing to insert. PostgreSQL holds the row, so an uninstall waits for a write that has started.
+ */
+export function installationSource(db: SqlDatabase, guard = ""): string {
   return `FROM clockify_installations WHERE ${installationWhere}${guard}${db.dialect === "postgres" ? " FOR KEY SHARE" : ""}`;
 }
 

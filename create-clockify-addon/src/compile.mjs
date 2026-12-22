@@ -1,9 +1,10 @@
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join, relative, resolve, sep } from "node:path";
-import { checkDecisions } from "./decisions.mjs";
+import { checkDecisions, checkPlatform, checkQuestions } from "./decisions.mjs";
 import { checkWebhookEvents } from "./events.mjs";
 import { refuse, validateSpec } from "./schema.mjs";
+import { createdTables } from "./stored-tables.mjs";
 import { unnamedNote, unnamedOperations } from "./unnamed-records.mjs";
 
 export const sdk = "@apet97/clockify-addon-sdk";
@@ -122,6 +123,41 @@ export function checkOperation(row, accepted, slot) {
       `${slot} needs explicit consent in acceptUnverifiedOperations.`,
     );
 }
+
+/** The projections as the SDK declares them, by their name in the spec. */
+function projectionsOf(spec, directory) {
+  if (!spec.projections) return [];
+  const { defineProjection } = peer(sdk + "/define", directory);
+  const tables = createdTables(spec);
+  return Object.entries(spec.projections).map(
+    ([name, { changed: _changed, reconciled: _reconciled, ...options }]) => {
+      const taken = [...tables].find(([table]) => table.toLowerCase() === name);
+      if (taken)
+        refuse(
+          "E_SPEC_SCHEMA",
+          `projections.${name}`,
+          `Migration ${taken[1]} creates a table with this name. Give the projection another name. A later migration can copy the old rows into its table.`,
+        );
+      return defineProjection({ name, ...options });
+    },
+  );
+}
+
+/** The operations listed in each uses array of a spec. */
+function usesIn(value) {
+  if (Array.isArray(value)) return value.flatMap(usesIn);
+  if (value === null || typeof value !== "object") return [];
+  return Object.entries(value).flatMap(([key, item]) =>
+    key === "uses" && Array.isArray(item) ? item : usesIn(item),
+  );
+}
+
+/** Each Clockify operation that the add-on calls: those in the uses lists, and those that keep its projections. */
+export const operationsOf = (spec, directory) =>
+  new Set([
+    ...usesIn(spec),
+    ...projectionsOf(spec, directory).flatMap(({ uses }) => uses),
+  ]);
 
 function policy(spec, slots, operations) {
   const catalog = new Map(operations.map((row) => [row.operation, row]));
@@ -273,6 +309,7 @@ function startKind(id, job, table) {
 }
 
 function declarations(spec, directory) {
+  const copies = projectionsOf(spec, directory);
   const slots = [];
   const filenames = new Set();
   const jobs = spec.jobs && peer(sdk + "/jobs", directory);
@@ -296,8 +333,13 @@ function declarations(spec, directory) {
         "TypeScript reads a file named *.d.ts as a declaration. Choose another ID.",
       );
     filenames.add(filename);
-    const { start, calledBy, ...options } = input;
-    if (start !== undefined && !Object.hasOwn(spec.jobs ?? {}, start))
+    // The proposal shows the reasons in calledBy and forOthers. The runtime does not know them.
+    const { start, calledBy, forOthers, ...options } = input;
+    if (
+      start !== undefined &&
+      !Object.hasOwn(spec.jobs ?? {}, start) &&
+      !copies.some(({ job }) => job === start)
+    )
       refuse("E_JOB_STATES", id, `Unknown job ${start}.`);
     if (start !== undefined && options.uses)
       refuse(
@@ -320,6 +362,7 @@ function declarations(spec, directory) {
       uses: input.uses ?? [],
       start,
       calledBy,
+      forOthers,
       handler,
       descriptor,
     });
@@ -388,19 +431,36 @@ function declarations(spec, directory) {
       });
     }),
   };
+  const projections = copies.map((projection) => {
+    const { changed, reconciled } = spec.projections[projection.name];
+    const id = "projections." + projection.name;
+    return projection.with({
+      ...(changed && {
+        changed: slot("ProjectionChanged", id + ".changed", changed),
+      }),
+      ...(reconciled && {
+        reconciled: slot(
+          "ProjectionReconciled",
+          id + ".reconciled",
+          reconciled,
+        ),
+      }),
+    });
+  });
   for (const item of slots)
     if (item.start !== undefined) {
-      const job = bindings.jobs[item.start];
+      // The kit's job of a projection has the standard states.
+      const job = bindings.jobs?.[item.start] ?? {};
       item.start = {
         job: item.start,
         succeeded: startKind(
           item.id,
           job,
-          job.states ?? jobs.STANDARD_JOB_STATES,
+          job.states ?? peer(sdk + "/jobs", directory).STANDARD_JOB_STATES,
         ).succeeded,
       };
     }
-  return { bindings, slots };
+  return { bindings, slots, projections };
 }
 
 function readIcon(directory, file, source = directory) {
@@ -444,14 +504,14 @@ function parameters(schema, skip = []) {
 }
 
 /** A short working call of each kit helper that its helper-operations.json names, and what the call gives. */
-const helperExamples = {
+export const helperExamples = {
   stopTimer: [
     "const stopped = await stopTimer(ctx.clockify, entry, { end: ctx.now() });",
-    `stopTimer comes from "${sdk}/define". It takes the running entry that you decided on, reads the running timer again directly before the write, and compares the ID and the start in the answer. stopped.status is "stopped", "not-running", "other-stopped" or an outcome of writeOnce.`,
+    `stopTimer comes from "${sdk}/define". It takes the running entry that you decided on, reads the running timer again directly before the write, and compares the ID and the start in the answer. stopped.status is "stopped", "not-running", "other-stopped" or an outcome of writeOnce. After "other-stopped" the person's new timer has ended: tell them.`,
   ],
   viewerCalendar: [
-    "const { timeZone, weekStart, assumed } = await viewerCalendar(ctx.clockify, ctx.claims);",
-    `viewerCalendar comes from "${sdk}/define". It gives the viewer's time zone and week start, and the page still opens when Clockify does not answer.`,
+    "const { timeZone, weekStart } = await viewerCalendar(ctx.clockify, ctx.claims);",
+    `viewerCalendar comes from "${sdk}/define". It gives the viewer's time zone and week start. When Clockify does not give the profile, it throws, so that nothing is counted or written for the wrong days.`,
   ],
   deliveredEntry: [
     "const entry = await deliveredEntry(ctx.clockify, ctx);",
@@ -470,8 +530,8 @@ const helperExamples = {
     `projectManagers comes from "${sdk}/define". It gives who manages a project. The owner and the admins stand in for a project without a manager.`,
   ],
   teamManagers: [
-    "const { people, standIn } = await teamManagers(ctx.clockify, userId);",
-    `teamManagers comes from "${sdk}/define". It gives who manages a person, and needs users.findUserTeamManagers and users.list in uses.`,
+    "const managersOf = await teamManagers(ctx.clockify); const { people, standIn } = await managersOf(userId);",
+    `teamManagers comes from "${sdk}/define". It gives who manages a person, for as many people as you like: call it once, before a loop. It needs users.findUserTeamManagers and users.list in uses.`,
   ],
   projectNames: [
     "const names = await projectNames(ctx.clockify);",
@@ -560,7 +620,7 @@ function callSheet(names, directory) {
               `body: ${operation.replacedBy}.body(current, { ...changes })`,
             )
             .join(", ")} })`,
-          "  A PUT replaces the whole record: read it first (current) and build the body with",
+          "  A PUT replaces the whole record: read it directly before, after every other call (current), and build the body with",
           `  ${operation.replacedBy} from "${client}/updates", so the fields you do not change keep their values.`,
           `  The body alone, ${call.slice(name.length + 1, -1)}, sends only what you list.`,
         ]
@@ -600,6 +660,7 @@ export function compileSpec(
   }
   validateSpec(spec);
   checkDecisions(spec.decisions);
+  checkQuestions(spec.questions);
   checkWebhookEvents(spec);
   const {
     runtime,
@@ -622,6 +683,17 @@ export function compileSpec(
       "E_STORE_RUNTIME",
       `${runtime} + ${store}`,
       "The runtime cannot open this store.",
+    );
+  checkPlatform(spec);
+  if (store === "memory" && spec.projections)
+    refuse(
+      "E_JOBS_MEMORY",
+      "projections",
+      `The memory store cannot hold a projection. Set store to ${targets[
+        runtime
+      ]
+        .filter((name) => name !== "memory")
+        .join(" or ")}.`,
     );
   if (
     store === "memory" &&
@@ -662,11 +734,18 @@ export function compileSpec(
       }
     }
   }
-  const { bindings, slots } = declarations(spec, directory);
+  const { bindings, slots, projections } = declarations(spec, directory);
+  /** What the SDK itself does to keep each projection: its calls, its hourly job and its table. */
+  const kept = projections.map(({ name, uses, job, statements }) => ({
+    id: "projections." + name,
+    uses,
+    job,
+    statements,
+  }));
   const catalog =
     operations ??
     peer(client + "/addon-scopes", directory).ADDON_SCOPE_OPERATIONS;
-  const scopes = policy(spec, slots, catalog);
+  const scopes = policy(spec, [...slots, ...kept], catalog);
   const metadata = {
     key,
     name,
@@ -698,6 +777,7 @@ export function compileSpec(
       ...metadata,
       ...bindings,
       migrations,
+      ...(projections.length && { projections }),
       assets,
     }).compile({ operations: catalog });
   } catch (error) {
@@ -709,8 +789,15 @@ export function compileSpec(
   const admins = new Set();
   for (const { spec: page, path, method, admin, subroute } of pages) {
     const item = byHandler.get(page.handler);
-    if (subroute) item.route = { path, method, admin };
-    else {
+    if (subroute) {
+      item.route = { path, method, admin };
+      if (admin && item.forOthers)
+        refuse(
+          "E_SPEC_SCHEMA",
+          item.id + ".forOthers",
+          "Only admins can call this action, so it needs no reason. Remove forOthers.",
+        );
+    } else {
       owners.set(item.id, path);
       if (admin) admins.add(item.id);
     }
@@ -770,7 +857,11 @@ export function compileSpec(
     metadata,
     bindings,
     slots,
-    schedules: Object.keys(spec.jobs ?? {}).filter((id) => spec.jobs[id].every),
+    kept,
+    schedules: [
+      ...Object.keys(spec.jobs ?? {}).filter((id) => spec.jobs[id].every),
+      ...projections.map(({ job }) => job),
+    ],
     deliveries,
     ...(paged && { actions }),
     ...(icon && { icon }),

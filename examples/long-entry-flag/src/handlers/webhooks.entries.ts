@@ -42,20 +42,13 @@ async function tagId(ctx: Context, deadline: number): Promise<string> {
   return again;
 }
 
-/** The entry as it is now, whether it is long, and the tags that it should have when it has others. */
-async function look(ctx: Context, deadline: number) {
+/** The entry as it is now, its tags, and whether it is long. */
+async function look(ctx: Context) {
   const entry = await deliveredEntry(ctx.clockify, ctx);
   if (!entry) return;
   const long = isLong(entry, ctx.settings.thresholdHours);
-  const tags = entry.tagIds ?? [];
-  const known = long || tags.length ? await tagId(ctx, deadline) : undefined;
-  const tagged = known !== undefined && tags.includes(known);
-  if (long === tagged) return { entry, long };
-  const tagIds = long ? [...tags, known!] : tags.filter((id) => id !== known);
-  return { entry, long, tagIds };
+  return { entry, long, tags: entry.tagIds ?? [] };
 }
-
-type Seen = Awaited<ReturnType<typeof look>>;
 
 /**
  * Read the entry as it is now. A finished entry longer than the threshold carries the long-entry tag and is listed;
@@ -68,7 +61,8 @@ const handler: WebhookHandler<"webhooks.entries"> = async (ctx) => {
   const deadline = Date.now() + policy.addon.deadline;
   const db = database(ctx.db);
   const { id: timeEntryId, userId, user } = ctx.payload;
-  const last: { seen?: Seen } = {};
+  let tag: string | undefined;
+  const last: { seen?: Awaited<ReturnType<typeof look>> } = {};
   // A person can edit the entry while the save waits after a 429, so each send looks at the entry again first.
   const saved = await writeOnce(
     ({ entry, tagIds }) =>
@@ -79,11 +73,22 @@ const handler: WebhookHandler<"webhooks.entries"> = async (ctx) => {
     {
       deadline,
       read: async () => {
-        const { entry, tagIds } = (last.seen = await look(ctx, deadline)) ?? {};
-        if (!entry || !tagIds) return;
+        last.seen = await look(ctx);
+        if (!last.seen?.long && !last.seen?.tags.length) return;
+        if (!tag) {
+          tag = await tagId(ctx, deadline);
+          // The save sends every field of the entry, so the entry is read last: an edit during the tag calls stays.
+          last.seen = await look(ctx);
+          if (!last.seen) return;
+        }
+        const { entry, long, tags } = last.seen;
+        if (long === tags.includes(tag)) return;
         // The row goes before the save, so an entry that Clockify refuses to save is not listed with its old length.
         await forget(db, ctx.workspaceId, timeEntryId);
-        return { entry, tagIds };
+        return {
+          entry,
+          tagIds: long ? [...tags, tag] : tags.filter((id) => id !== tag),
+        };
       },
     },
   );

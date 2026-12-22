@@ -1,3 +1,4 @@
+import { execSync } from "node:child_process";
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -25,7 +26,6 @@ const jobs = Object.values(workflow.jobs).flatMap((job) =>
 // The jobs on Node 22.13 repeat a part of the suite. They are not parts of ci:verify.
 const parts = jobs.filter((job) => job["node-version"] === "24.x");
 const build = "npm run build";
-const shards = ciSteps("ci:verify").filter((step) => step.startsWith("npm run verify:examples"));
 
 /** Whether a step with this condition runs in the job of the script. */
 function runsIn(script: string, condition: string | undefined): boolean {
@@ -52,6 +52,12 @@ describe("the ci:verify gate and the CI jobs", () => {
     expect(parts.flatMap(({ script }) => expand(`npm run ${script}`)).toSorted()).toEqual(
       steps.toSorted(),
     );
+  });
+
+  it("runs each test script of the root in a job", () => {
+    const tests = Object.keys(rootScripts).filter((name) => name.endsWith(":test"));
+    expect(tests).toContain("pair:test");
+    for (const name of tests) expect(ciSteps("ci:verify")).toContain(`npm run ${name}`);
   });
 
   it("checks the committed generated files before a build writes them again", () => {
@@ -107,7 +113,7 @@ describe("the ci:verify gate and the CI jobs", () => {
     );
     const all = projects.flatMap((project) =>
       ["creator", "built"].includes(project)
-        ? [`${project} 1/2`, `${project} 2/2`]
+        ? [1, 2, 3].map((part) => `${project} ${part}/3`)
         : [`${project} 1/1`],
     );
     expect(projects).toHaveLength(4);
@@ -125,21 +131,35 @@ describe("the ci:verify gate and the CI jobs", () => {
       ).toEqual(["${{ matrix.node-version }}"]);
   });
 
-  it("verifies each example in exactly one shard", () => {
-    const examples = readdirSync(resolve(repoRoot, "examples"))
-      .map((folder) => resolve(repoRoot, "examples", folder, "package.json"))
-      .filter((file) => existsSync(file))
-      .map((file) => (JSON.parse(readFileSync(file, "utf8")) as { name: string }).name);
-    const sharded = shards.flatMap((shard) => {
-      const [command, ...names] = rootScripts[shard.replace("npm run ", "")]!.split(" -w ");
-      expect(command).toBe("npm run verify");
-      return names;
+  it("verifies each example in one job, and tries its planted bugs in one job", () => {
+    const folder = resolve(repoRoot, "examples");
+    const has = (name: string, file: string) => existsSync(resolve(folder, name, file));
+    const examples = readdirSync(folder).filter((name) => has(name, "package.json"));
+    // The jobs of verify:examples leave the step for planted bugs out, so these examples need the other jobs.
+    const planted = examples.filter((name) => {
+      const file = resolve(folder, name, "package.json");
+      const { scripts } = JSON.parse(readFileSync(file, "utf8")) as { scripts: { verify: string } };
+      return scripts.verify.includes("planted");
     });
-    expect(
-      sharded.toSorted(),
-      "Add a new example to the verify:examples script that has the least work.",
-    ).toEqual(examples.toSorted());
-    expect(rootScripts["verify:examples"]!.split(" && ")).toEqual(shards);
+    /** The examples that the jobs of a script run, as each job itself lists them. */
+    const listed = (script: string, mode: string) => {
+      const steps = rootScripts[script]!.split(" && ");
+      expect(ciSteps("ci:verify").filter((step) => step.startsWith(`npm run ${script}`))).toEqual(
+        steps,
+      );
+      return steps.flatMap((step, index) => {
+        const command = `node scripts/verify-examples.mjs ${mode} ${index + 1}/${steps.length}`;
+        expect(rootScripts[step.replace("npm run ", "")]).toBe(command);
+        return execSync(`${command} --list`, { cwd: repoRoot, encoding: "utf8" })
+          .split("\n")
+          .filter(Boolean);
+      });
+    };
+    expect(listed("verify:examples", "verify").toSorted()).toEqual(examples.toSorted());
+    expect(listed("verify:planted", "planted").toSorted()).toEqual(planted.toSorted());
+    // The creator writes the step into each project with a spec, so one example cannot have it alone.
+    const generated = examples.filter((name) => has(name, "addon.spec.json"));
+    if (planted.length) expect(planted).toEqual(generated);
   });
 
   it("packs without the prepack chain, because ci:verify runs each of its steps", () => {

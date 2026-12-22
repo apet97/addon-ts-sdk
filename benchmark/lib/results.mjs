@@ -197,6 +197,16 @@ function compare(a, b, outcomes) {
   };
 }
 
+/** How the project's own `npm run verify` ended. A dash: nothing was graded, or an earlier runner did not measure it. */
+function ownVerify(run) {
+  if (!run.verify) return "–";
+  if (!run.verify.length) return "none";
+  const bad = run.verify.find((item) => item.timedOut || item.exitCode !== 0);
+  if (!bad) return "passed";
+  const end = bad.timedOut ? "timed out" : "failed";
+  return bad.lastScript ? `${end} at \`${bad.lastScript}\`` : end;
+}
+
 export function summarize(runs, conditions) {
   const outcomes = taskOutcomes(runs);
   const byCondition = {};
@@ -204,6 +214,8 @@ export function summarize(runs, conditions) {
     const mine = runs.filter((run) => run.condition === condition);
     const scored = mine.filter(scoredRun);
     const passed = scored.filter((run) => run.status === "passed");
+    const verified = (end) =>
+      passed.filter((run) => ownVerify(run) === end).length;
     const perTask = outcomes.filter(
       (item) => item.condition === condition && item.scored,
     );
@@ -239,6 +251,11 @@ export function summarize(runs, conditions) {
       timeouts: mine.filter((run) => run.status === "timeout").length,
       harnessErrors: mine.filter((run) => run.status === "harness-error")
         .length,
+      ownVerify: {
+        passed: verified("passed"),
+        none: verified("none"),
+        unmeasured: verified("–"),
+      },
       hiddenTests: scored.reduce((sum, run) => sum + run.tests.length, 0),
       hiddenTestsPassed: scored.reduce(
         (sum, run) => sum + run.tests.filter((test) => test.passed).length,
@@ -318,9 +335,17 @@ const signed = (value) =>
     ? "n/a"
     : `${value >= 0 ? "+" : ""}${value.toFixed(1)}`;
 
+/** A question that the twin refused. Its reason masks a value of the request as <value>, which Markdown would hide. */
+function gapText({ operation, parameter, reason }) {
+  const asked = operation && operation + (parameter ? ` (${parameter})` : "");
+  return [asked, reason].filter(Boolean).join(": ").replaceAll("<", "\\<");
+}
+
 export function renderMarkdown(meta, summary, runs) {
   const conditions = Object.keys(summary.byCondition);
   const repeats = summary.repeats ?? 1;
+  const label = (run) =>
+    `${run.task} [${run.condition}${repeats > 1 ? ` #${run.repeat}` : ""}]`;
   const lines = [
     `# Agent benchmark results ${meta.runId}`,
     "",
@@ -342,6 +367,17 @@ export function renderMarkdown(meta, summary, runs) {
     "The task mean pass rate averages each task's pass fraction over its scored repeats; its 95% interval",
     "is a percentile bootstrap over tasks (4000 resamples, fixed seed). The Wilson interval treats every",
     "run as independent, which understates the spread when tasks repeat.",
+    "",
+    "## Own verify of the right projects",
+    "",
+    ...conditions.map((condition) => {
+      const { passed, ownVerify: own } = summary.byCondition[condition];
+      const rest = [
+        own.none && `${own.none} ${own.none === 1 ? "has" : "have"} none`,
+        own.unmeasured && `${own.unmeasured} not measured`,
+      ].filter(Boolean);
+      return `- ${condition}: ${own.passed} of ${passed} right projects pass their own \`verify\`${rest.map((text) => `; ${text}`).join("")}.`;
+    }),
     "",
   ];
   if (repeats > 1) {
@@ -422,7 +458,7 @@ export function renderMarkdown(meta, summary, runs) {
       "",
       ...harness.map(
         (run) =>
-          `- ${run.task} [${run.condition}${repeats > 1 ? ` #${run.repeat}` : ""}]: ${run.tests
+          `- ${label(run)}: ${run.tests
             .filter((test) => test.category === "harness")
             .map(
               (test) => `${test.name}: ${String(test.message).split("\n")[0]}`,
@@ -431,15 +467,28 @@ export function renderMarkdown(meta, summary, runs) {
       ),
       "",
     );
+  const gaps = runs.filter((run) => run.emulatorGaps?.length);
+  if (gaps.length)
+    lines.push(
+      "## Emulator gaps",
+      "",
+      "The local Clockify has no recorded answer to these requests and refused them with 501. A run that met such a",
+      "gap can fail without a fault of the agent.",
+      "",
+      ...gaps.map(
+        (run) => `- ${label(run)}: ${run.emulatorGaps.map(gapText).join(" ")}`,
+      ),
+      "",
+    );
   lines.push(
     "## Runs",
     "",
-    "| Task | Condition | Repeat | Status | Hidden tests | Cost (USD) | Minutes | Turns | Failing categories |",
-    "| --- | --- | --- | --- | --- | --- | --- | --- | --- |",
+    "| Task | Condition | Repeat | Status | Hidden tests | Own verify | Cost (USD) | Minutes | Turns | Failing categories |",
+    "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |",
   );
   for (const run of runs)
     lines.push(
-      `| ${run.task} | ${run.condition} | ${run.repeat ?? 1} | ${run.status} | ${run.tests.filter((test) => test.passed).length}/${run.tests.length} | ${num(run.agent?.costUsd)} | ${num(run.agent?.ms / 60000, 1)} | ${run.agent?.turns ?? "n/a"} | ${[...new Set(run.tests.filter((test) => !test.passed).map((test) => test.category))].join(", ")} |`,
+      `| ${run.task} | ${run.condition} | ${run.repeat ?? 1} | ${run.status}${run.emulatorGaps?.length ? ", met an emulator gap" : ""} | ${run.tests.filter((test) => test.passed).length}/${run.tests.length} | ${ownVerify(run)} | ${num(run.agent?.costUsd)} | ${num(run.agent?.ms / 60000, 1)} | ${run.agent?.turns ?? "n/a"} | ${[...new Set(run.tests.filter((test) => !test.passed).map((test) => test.category))].join(", ")} |`,
     );
   return lines.join("\n") + "\n";
 }

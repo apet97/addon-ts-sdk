@@ -203,8 +203,7 @@ it(
     expect(Object.fromEntries(report.checks.map(({ id, status }) => [id, status]))).toMatchObject({
       scopes: "pass",
       "tokens.stored": "pass",
-      // ledger_backfilled holds rows only while a backfill runs, so no removal of one can be seen here.
-      "lifecycle.cleanup": "warn",
+      "lifecycle.cleanup": "pass",
       performance: "pass",
     });
   },

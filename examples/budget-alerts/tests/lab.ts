@@ -2,11 +2,8 @@ import assert from "node:assert/strict";
 import type { TestContext } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { validateClockifyManifest } from "@apet97/clockify-addon-sdk";
-import { defineAddon } from "@apet97/clockify-addon-sdk/define";
-import {
-  serve,
-  type RunningAddon,
-} from "@apet97/clockify-addon-sdk/runtime/node";
+import { redefineAddon } from "@apet97/clockify-addon-sdk/define";
+import { serve } from "@apet97/clockify-addon-sdk/runtime/node";
 import { createPostgresDatabase } from "@apet97/clockify-addon-sdk/stores/postgres";
 import {
   sql,
@@ -28,7 +25,6 @@ import expected from "../manifest.json" with { type: "json" };
 import { addon } from "../src/generated/addon.js";
 import { tokenCodec } from "../src/generated/codec.js";
 import { alerts, budgets } from "../src/lib/budgets.js";
-import release1 from "./release-1.json" with { type: "json" };
 
 export const stores = ["sqlite", "postgres"] as const;
 export const SITE = "00000000000000000000a001";
@@ -169,20 +165,20 @@ export async function lab(
   t: TestContext,
   store: (typeof stores)[number],
   options: {
-    readonly entries?: readonly ReturnType<typeof entry>[];
+    readonly entries?: readonly Payload[];
     /**
      * Answer 403 to a detailed report with amounts, as Clockify does for a role that may not see rates. The emulator
      * records that answer only for its one-minute control report.
      */
     readonly amountsForbidden?: boolean;
-    /**
-     * The rows that release 1 stored. Then the add-on is installed on the tables of that release, which
-     * release-1.json keeps, and starts on them as an update does.
-     */
-    readonly stored?: (site: {
-      readonly workspaceId: string;
-      readonly destination: string;
-    }) => readonly SqlStatement[];
+    /** Install the release whose last migration is `from`, store what it kept, and update to this version. */
+    readonly upgrade?: {
+      readonly from: number;
+      readonly stored: (site: {
+        readonly workspaceId: string;
+        readonly destination: string;
+      }) => readonly SqlStatement[];
+    };
   } = {},
 ) {
   const { db, close } = await open(store);
@@ -210,8 +206,9 @@ export async function lab(
   t.after(() => clock.close());
   // Every request of the add-on passes here, also one of a transport: a request that the twin refuses gets a warning.
   Object.assign(clock, { fetch: refusalLog().watch(clock.fetch) });
-  const answer = options.amountsForbidden ? withoutRates(clock) : clock.fetch;
   let overlap: (() => Promise<void>) | undefined;
+  let cut = false;
+  const answer = options.amountsForbidden ? withoutRates(clock) : clock.fetch;
   const clockify: typeof fetch = async (input, init) => {
     const request = new Request(input, init);
     if (request.url.endsWith("/reports/detailed")) {
@@ -219,15 +216,22 @@ export async function lab(
       overlap = undefined;
       await meanwhile?.();
     }
+    if (cut && new URL(request.url).pathname.endsWith("/projects"))
+      return Response.json([], { headers: { "Content-Range": "items */4" } });
     return answer(request);
   };
-  const key = Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString(
-    "base64",
+  const codec = tokenCodec(
+    Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString("base64"),
   );
-  const start = (migrations = addon.definition.migrations) =>
+  /** Start the add-on on the tables of the release whose last migration is `release`. */
+  const start = (release = Infinity): ReturnType<typeof serve> =>
     serve(
-      // @ts-expect-error The spec fixes the store type to SQLite. The test runs the same handlers on PostgreSQL.
-      defineAddon({ ...addon.definition, store, migrations }),
+      redefineAddon(addon, {
+        store,
+        migrations: addon.definition.migrations?.filter(
+          ({ version }) => version <= release,
+        ),
+      }),
       {
         env: inbox.variables,
         port: 0,
@@ -236,19 +240,19 @@ export async function lab(
         publicKey: clock.publicKeyPem,
         fetch: clockify,
         db,
-        codec: tokenCodec(key),
+        codec,
         schedule: "manual",
         now: () => Date.now() + offset,
       },
     );
-  let server: RunningAddon = await start(options.stored && [release1]);
+  let server = await start(options.upgrade?.from);
   t.after(() => server.close());
   t.after(close);
   assert.ok((await clock.sendLifecycle("INSTALLED")).ok);
-  if (options.stored) {
+  if (options.upgrade) {
     await server.close();
     await db.atomic(
-      options.stored({
+      options.upgrade.stored({
         workspaceId: clock.workspaceId,
         destination: inbox.origin + "/alerts",
       }),
@@ -353,20 +357,22 @@ export async function lab(
     },
     /**
      * Change an entry in Clockify and deliver its event. `late` delivers an event without the change, after Clockify
-     * has moved on, and `change` makes a change whose event never arrives. A timer stays in the emulator only while
-     * its webhook is handled, because the emulator's detailed report refuses a running entry.
+     * has moved on, and `change` makes a change whose event never arrives.
      */
     async deliver(event: string, payload: Payload) {
       apply(payload, event !== "TIME_ENTRY_DELETED");
       await send(event, payload);
-      if (payload.timeInterval.end === null) apply(payload, false);
     },
     late: send,
+    change: apply,
+    /** Answer the project list without its rows. The answer says so in `Content-Range`. */
+    cutProjects() {
+      cut = true;
+    },
     /** Let something happen while the add-on waits for its next detailed report. */
     meanwhile(work: () => Promise<void>) {
       overlap = work;
     },
-    change: apply,
     /** Wait until no alert waits for its delivery job, and return the alerts, oldest first. */
     async alerts() {
       for (let poll = 0; poll < JOB_POLLS; poll++) {
@@ -381,7 +387,14 @@ export async function lab(
     tables: async () =>
       Object.fromEntries(
         await Promise.all(
-          ["config", "budgets", "entries", "thresholds", "alerts"].map(
+          [
+            "config",
+            "budgets",
+            "time_entries",
+            "late_changes",
+            "thresholds",
+            "alerts",
+          ].map(
             async (table) =>
               [
                 table,

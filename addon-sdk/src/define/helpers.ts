@@ -1,5 +1,6 @@
 import { BridgeGuardError } from "../clockify115/guard";
 import { isClockifyAdminRole } from "../clockify/clockify-request-wire";
+import type { ClockifyAddonClaims } from "../clockify/clockify-signature-parser";
 import { findCause } from "../shared/cause";
 import { distinctNames } from "./people";
 import { entryHours, listAll } from "./reports";
@@ -47,7 +48,9 @@ export async function userNames(clockify: {
 }
 
 /** Whether the viewer is a workspace owner or admin, from the verified token: `isAdmin(ctx)` in a page or view. */
-export function isAdmin(ctx: { readonly claims: { readonly workspaceRole?: unknown } }): boolean {
+export function isAdmin(ctx: {
+  readonly claims: Pick<ClockifyAddonClaims, "workspaceRole">;
+}): boolean {
   return isClockifyAdminRole(ctx.claims.workspaceRole);
 }
 
@@ -59,40 +62,57 @@ export interface ViewerCalendar {
   readonly timeZone: string;
   /** The first day of the viewer's week. */
   readonly weekStart: WeekStart;
-  /** What nobody told the add-on, so that the usual value stands in: UTC, or Monday. Name these on the page. */
-  readonly assumed: readonly ("timeZone" | "weekStart")[];
 }
+
+/** The calendar for a page that opens with a guess rather than not at all. */
+export interface AssumedCalendar extends ViewerCalendar {
+  /** Whether nobody told the time zone or the week start, so that UTC or Monday stands in. Say so on the page. */
+  readonly assumed: boolean;
+}
+
+type ProfileReader = { readonly users: { getCurrentUser(): PromiseLike<unknown> } };
+type ZoneClaim = { readonly timezone?: unknown };
 
 /**
  * How the viewer reads a calendar, for a page, a view or an action: `viewerCalendar(ctx.clockify, ctx.claims)`, with
  * `users.getCurrentUser` in `uses`. The time zone comes from the viewer's token, or from the profile when the token
  * names none: the recorded token of a workspace owner names none, and `ctx.timeZone` is then UTC. The week start is only
- * in the profile. When Clockify does not answer the profile, the page still opens, with UTC and Monday for what is missing, and `assumed` lists them.
+ * in the profile.
+ *
+ * When Clockify does not give the profile, it throws, as every read does. So a page asks the person to try again, and
+ * an action writes nothing for the wrong days. In a profile without a time zone or a week start, UTC and Monday count.
+ *
+ * A page that shows something rather than nothing passes `{ assumeUtc: true }`. UTC and Monday then stand in for what
+ * nobody told, and `assumed` is true. Never write from such a calendar.
  */
+export function viewerCalendar(clockify: ProfileReader, claims: ZoneClaim): Promise<ViewerCalendar>;
+export function viewerCalendar(
+  clockify: ProfileReader,
+  claims: ZoneClaim,
+  options: { readonly assumeUtc: true },
+): Promise<AssumedCalendar>;
 export async function viewerCalendar(
-  clockify: { readonly users: { getCurrentUser(): PromiseLike<unknown> } },
-  claims: { readonly timezone?: unknown },
-): Promise<ViewerCalendar> {
-  type Settings = { readonly timeZone?: string | null; readonly weekStart?: WeekStart | null };
-  let profile: Settings = {};
+  clockify: ProfileReader,
+  claims: ZoneClaim,
+  options?: { readonly assumeUtc: true },
+): Promise<ViewerCalendar | AssumedCalendar> {
+  type Profile = {
+    readonly settings?: {
+      readonly timeZone?: string | null;
+      readonly weekStart?: WeekStart | null;
+    } | null;
+  };
+  let user: Profile = {};
   try {
-    const user = (await clockify.users.getCurrentUser()) as {
-      readonly settings?: Settings | null;
-    };
-    profile = user.settings ?? {};
+    user = (await clockify.users.getCurrentUser()) as Profile;
   } catch (error) {
     // A call outside `uses` is a mistake of the add-on, not a failure of Clockify.
-    if (findCause(error, (value) => value instanceof BridgeGuardError)) throw error;
+    if (!options?.assumeUtc || findCause(error, (value) => value instanceof BridgeGuardError))
+      throw error;
   }
   const claim = typeof claims.timezone === "string" ? claims.timezone.trim() : "";
-  const timeZone = claim || profile.timeZone;
-  const { weekStart } = profile;
-  return {
-    timeZone: timeZone || "UTC",
-    weekStart: weekStart ?? "MONDAY",
-    assumed: [
-      ...(timeZone ? [] : (["timeZone"] as const)),
-      ...(weekStart ? [] : (["weekStart"] as const)),
-    ],
-  };
+  const timeZone = claim || user.settings?.timeZone;
+  const weekStart = user.settings?.weekStart;
+  const calendar = { timeZone: timeZone || "UTC", weekStart: weekStart ?? "MONDAY" };
+  return options?.assumeUtc ? { ...calendar, assumed: !timeZone || !weekStart } : calendar;
 }

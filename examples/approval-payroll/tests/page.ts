@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { MANAGER, WEEKS, type Lab } from "./lab.js";
+import { MANAGER, NAMES, WEEKS, type Lab } from "./lab.js";
 
 const [WEEK] = WEEKS;
 const HOUR = 3_600_000;
@@ -50,7 +50,7 @@ export async function checkPage(world: Lab) {
   assert.match(
     html,
     new RegExp(
-      `<th scope="row">${WEEK}</th><td>${(seconds / HOUR).toFixed(2)}</td><td>Approved by ${MANAGER}\\. Waiting for payroll\\.</td>`,
+      `<th scope="row">${WEEK}</th><td>${(seconds / HOUR).toFixed(2)}</td><td>Approved by ${NAMES[MANAGER]}\\. Waiting for payroll\\.</td>`,
     ),
   );
   assert.match(html, /<p>You are a manager\.<\/p>/);
@@ -84,11 +84,11 @@ export async function checkPage(world: Lab) {
   );
   // Who did what, newest first, one line per history item.
   const items = [
-    ...html.matchAll(/<li>[^<]*: week ([\d-]+), (\S+) by (\w+)<\/li>/g),
+    ...html.matchAll(/<li>[^<]*: week ([\d-]+), (\S+) by ([^<]+)<\/li>/g),
   ].map(([, week, event, by]) => `${week} ${event} ${by}`);
   assert.deepEqual(items, [
-    `${WEEK} approved ${MANAGER}`,
+    `${WEEK} approved ${NAMES[MANAGER]}`,
     `${WEEK} prepared system`,
-    `${WEEK} prepare ${MANAGER}`,
+    `${WEEK} prepare ${NAMES[MANAGER]}`,
   ]);
 }

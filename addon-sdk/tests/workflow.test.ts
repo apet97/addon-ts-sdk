@@ -9,6 +9,7 @@ import {
   AddonSpecError,
   approveAddon,
   buildPreview,
+  checkAddonReadiness,
   generateApprovedAddon,
   proposeAddon,
   runWorkflow,
@@ -188,6 +189,7 @@ describe("request-to-add-on workflow", { timeout: 120_000 }, () => {
             actions: { sync: { calledBy: "The payroll program at night." } },
           },
         },
+        actions: { vote: { calledBy: "A bot.", forOthers: "A vote on any entry is public." } },
       }),
     );
     await writeFile(at("workflow/invariants.ts"), invariants);
@@ -201,7 +203,91 @@ describe("request-to-add-on workflow", { timeout: 120_000 }, () => {
     expect(proposal).toContain(
       "- No page calls `components.panel.actions.sync`. Its caller: The payroll program at night.",
     );
+    expect(proposal).toContain(
+      "- With `actions.vote` every member can change what belongs to another person, and Clockify does not check it: A vote on any entry is public.",
+    );
   });
+
+  it("lists a projection with its copy, handler, table and the operations that the SDK calls for it", async () => {
+    const { directory, at } = await started();
+    await writeFile(
+      at("addon.spec.json"),
+      JSON.stringify({
+        ...spec,
+        store: "sqlite",
+        webhooks: undefined,
+        projections: {
+          entries: {
+            source: "timeEntries",
+            fields: ["projectId"],
+            running: false,
+            since: { days: 62 },
+            changed: { uses: ["tags.create"] },
+          },
+        },
+      }),
+    );
+    await writeFile(at("workflow/invariants.ts"), invariants);
+    const { effects } = await proposeAddon({ directory });
+    expect(effects.map(({ operation }) => operation)).toEqual([
+      "tags.create",
+      "timeEntries.get",
+      "timeEntries.listForUser",
+      "users.list",
+      "workspaces.get",
+    ]);
+    const proposal = await readFile(at("workflow/PROPOSAL.md"), "utf8");
+    expect(proposal).toContain(
+      "- Projection `projections.entries`: a copy of the time entries of the last 62 days, finished entries only, with `projectId`.",
+    );
+    expect(proposal).toContain("- Handler `projections.entries.changed`, calls `tags.create`.");
+    expect(proposal).toContain("- Stored tables: `entries`. Uninstall deletes");
+    expect(proposal).toContain("Built in: `entries` equals Clockify's time entries");
+  });
+
+  it.skipIf(!process.env.CLOCKIFY_TEST_POSTGRES_URL)(
+    "names the unwritten projection handlers, and runs the invariants of a PostgreSQL add-on on PostgreSQL",
+    async () => {
+      const { directory, at } = await started();
+      await writeFile(
+        at("addon.spec.json"),
+        JSON.stringify({
+          ...spec,
+          store: "postgres",
+          components: undefined,
+          webhooks: undefined,
+          projections: {
+            entries: { source: "timeEntries", running: true, changed: {}, reconciled: {} },
+          },
+          // The copy raises these questions too, and an approval needs an answer to each.
+          decisions: {
+            "period.timeZone": { choice: "instants", by: "answered" },
+            "period.runningTimers": { choice: "counted", by: "answered" },
+            "period.entryTypes": { choice: "all", by: "answered" },
+            "records.deletedEntries": { choice: "follow", by: "answered" },
+          },
+        }),
+      );
+      await writeFile(
+        at("workflow/invariants.ts"),
+        invariants.replace(', operation: "tags.create"', ""),
+      );
+      await proposeAddon({ directory });
+      await approveAddon({ directory, by: "Reviewer", unattended: true });
+      const generated = await generateApprovedAddon({ directory });
+      expect(generated.stubs).toEqual([
+        "src/handlers/projections.entries.changed.ts",
+        "src/handlers/projections.entries.reconciled.ts",
+      ]);
+      await symlink(modules, at("node_modules"), "dir");
+      const { status, stdout } = spawnSync(
+        process.execPath,
+        ["--import", "tsx", "--test", "tests/invariants.test.ts"],
+        { cwd: directory, encoding: "utf8" },
+      );
+      expect(status, stdout).toBe(0);
+    },
+  );
 
   it("generates only from an approval that covers the current request, spec, invariants and proposal", async () => {
     const { directory, at } = await started();
@@ -240,6 +326,32 @@ describe("request-to-add-on workflow", { timeout: 120_000 }, () => {
     const run = await runWorkflow({ directory });
     expect(run).toMatchObject({ ok: false, stoppedAt: "complete" });
     expect(run.steps.at(-1)?.message).toContain("src/handlers/webhooks.entries.ts");
+    // The lint of the project reads the invariants too.
+    const lint = () => spawnSync("npm", ["run", "lint"], { cwd: directory, encoding: "utf8" });
+    const check = () =>
+      spawnSync(process.execPath, [creatorBin, directory, "--check"], { encoding: "utf8" });
+    const approval = async () =>
+      (await checkAddonReadiness({ directory, audit: false })).checks.find(
+        ({ id }) => id === "approval",
+      );
+    expect(lint()).toMatchObject({ status: 0 });
+    expect(check()).toMatchObject({ status: 0, stdout: expect.not.stringContaining("E_APPROVAL") });
+    expect(await approval()).toBeUndefined();
+    await writeFile(at("workflow/invariants.ts"), invariants + "const unused = 1;\n");
+    // The approval no longer covers the file. The check says so, and passes, because only a person can approve.
+    const uncovered =
+      "E_APPROVAL_STALE The approval in workflow/approval.json is out of date. It does not cover workflow/invariants.ts, which changed since. Run create-clockify-addon --workflow propose.";
+    expect(check()).toMatchObject({
+      status: 0,
+      stdout: expect.stringContaining("pending " + uncovered),
+    });
+    expect(await approval()).toMatchObject({
+      status: "fail",
+      message: expect.stringContaining(uncovered),
+    });
+    const failed = lint();
+    expect(failed.status).not.toBe(0);
+    expect(failed.stdout).toMatch(/workflow\/invariants\.ts[^]*'unused' is assigned a value/);
   });
 
   it("names a reformatted stub, and each edited file that the generator now writes differently", async () => {
@@ -583,23 +695,40 @@ Object.defineProperty(invariants, "steps", {
       pkg.scripts.verify = "true";
       await writeFile(file, JSON.stringify(pkg));
 
+      // The signal arrives at the earliest moment: right after the folder appears.
+      const hook = `import fs from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
+const stop = (folder) => {
+  if (!folder.includes(".workflow-invariants-")) return folder;
+  fs.writeSync(1, folder);
+  process.kill(process.pid, "SIGTERM");
+  return folder;
+};
+const { mkdtempSync } = fs;
+const { mkdtemp } = fs.promises;
+fs.mkdtempSync = (...args) => stop(mkdtempSync(...args));
+fs.promises.mkdtemp = async (...args) => stop(await mkdtemp(...args));
+syncBuiltinESMExports();`;
       const child = spawn(
         process.execPath,
-        [creatorBin, directory, "--workflow", "verify", "--no-offline"],
-        { stdio: "ignore" },
+        [
+          "--import",
+          `data:text/javascript,${encodeURIComponent(hook)}`,
+          creatorBin,
+          directory,
+          "--workflow",
+          "verify",
+          "--no-offline",
+        ],
+        { stdio: ["ignore", "pipe", "ignore"] },
       );
-      const closed = new Promise<{ code: number | null; signal: string | null }>((done) =>
+      let made = "";
+      child.stdout.on("data", (text) => (made += String(text)));
+      const closed = await new Promise((done) =>
         child.once("close", (code, signal) => done({ code, signal })),
       );
-      // The folder exists while the workflow runs the approved invariants.
-      let seen: string[] = [];
-      while (!seen.length && child.exitCode === null && child.signalCode === null) {
-        seen = await left();
-        await new Promise((wait) => setTimeout(wait, 10));
-      }
-      expect(seen).toHaveLength(1);
-      child.kill("SIGTERM");
-      expect(await closed).toEqual({ code: null, signal: "SIGTERM" });
+      expect(made).toContain(".workflow-invariants-");
+      expect(closed).toEqual({ code: null, signal: "SIGTERM" });
       expect(await left()).toEqual([]);
     },
   );

@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { parseArgs } from "node:util";
 import { readFile } from "node:fs/promises";
-import { dirname } from "node:path";
+import { dirname, join } from "node:path";
 
 import { nodeNotice } from "../src/node-version.mjs";
 
@@ -12,6 +12,7 @@ if (notice?.stop) {
 }
 
 // Loaded after the version check, because an older Node cannot load the creator and names another reason.
+const { approvalFinding } = await import("../src/approval.mjs");
 const {
   AddonSpecError,
   approveAddon,
@@ -20,6 +21,7 @@ const {
   checkAddonReadiness,
   checkAddonScopes,
   checkGeneratedAddon,
+  createFromShape,
   deployAddon,
   doctorAddonSpec,
   findAddonImpact,
@@ -35,8 +37,11 @@ const {
   verifyAddon,
 } = await import("../src/index.mjs");
 const { impactLines } = await import("../src/impact.mjs");
+const { openLine, openQuestions } = await import("../src/open-questions.mjs");
+const { shapes } = await import("../src/shapes.mjs");
 
 const HELP = `Usage: create-clockify-addon <directory> [options]
+       create-clockify-addon <directory> --shape <shape> [--request <text|@file>] [--key <key>] [--name <name>]
        create-clockify-addon [directory] --spec <file> [--regenerate | --check [--strict] | --doctor]
        create-clockify-addon [directory] --regenerate | --check [--strict] | --doctor
        create-clockify-addon [directory] --ready [--plan PLAN] [--json]
@@ -49,6 +54,11 @@ const HELP = `Usage: create-clockify-addon <directory> [options]
        create-clockify-addon [directory] --workflow <propose|approve|generate|verify|audit|preview|run> [--by <name>] [--unattended] [--dry-run] [--no-offline] [--json]
 
 Options:
+  --shape <shape>              Create a working add-on of one kind, with its spec, handlers, page, invariants and
+                               planted bugs. Change it for your request. The questions that a request must answer
+                               are open in the spec: --ready and --deploy refuse until each has an answer.
+                               The shapes:
+${shapes.map(({ name, take }) => `                               ${name}: ${take}`).join("\n")}
   --spec <file>                Generate from a v2 spec. Defaults to the spec directory.
   --regenerate                 Rebuild generated files and add missing handlers. It replaces a file that still
                                holds the text of an older generator, keeps a file that you edited, and prints a
@@ -103,7 +113,7 @@ Options:
                                          --dry-run also starts it offline. It fails until verify and audit have passed
                                          for the current code. It never deploys.
                                run       run the steps in order and report where it stopped (never approves or deploys)
-  --request <text|@file>       With --workflow start: the feature request in plain language, or @ and a file.
+  --request <text|@file>       With --shape or --workflow start: the feature request in plain language, or @ and a file.
   --by <name>                  With --workflow approve: the person who reviewed the proposal.
   --unattended                 With --workflow approve: record the approval without the terminal confirmation, for
                                runs with no person present. The record says unattended; audit and preview report it.
@@ -120,6 +130,7 @@ Options:
 
 /** The options that generate, check or run a spec project, whose tests need the newer Node version. */
 const projectOptions = [
+  "shape",
   "spec",
   "regenerate",
   "check",
@@ -156,6 +167,10 @@ function studioLine(event) {
 
 const keptLine = ({ item, message }) => `kept ${item}: ${message}`;
 
+/** The request text of --request: the text itself, or the content of the file after @. */
+const requestOf = (request) =>
+  request?.startsWith("@") ? readFile(request.slice(1), "utf8") : request;
+
 const workflowOptions = {
   start: ["request", "key", "name"],
   propose: ["json"],
@@ -187,18 +202,20 @@ async function workflow(values, positionals) {
       values.json ? JSON.stringify(result, null, 2) : lines.join("\n"),
     );
   if (step === "start") {
-    let request = values.request;
-    if (request?.startsWith("@"))
-      request = await readFile(request.slice(1), "utf8");
     const result = await startAddonRequest({
       directory,
-      request,
+      request: await requestOf(values.request),
       key: values.key,
       name: values.name,
     });
     print(result, [
       `Started ${result.directory}: ${result.files.join(", ")}.`,
-      "Next: write addon.spec.json and workflow/invariants.ts for the request, then run --workflow propose.",
+      "Choose the shape that fits the request, or start without one:",
+      ...result.shapes.map(
+        ({ name, take, leave }) => `  ${name}: ${take} ${leave}`,
+      ),
+      "To start from a shape, run create-clockify-addon <new directory> --shape <shape> --request @<this directory>/workflow/request.md.",
+      "Next, without a shape: write addon.spec.json and workflow/invariants.ts for the request, then run --workflow propose.",
     ]);
   } else if (step === "propose") {
     const result = await proposeAddon({ directory });
@@ -222,7 +239,7 @@ async function workflow(values, positionals) {
       ...(open.length
         ? [
             `${open.length} open: ${open.map(({ id }) => id).join(", ")}. The proposal shows each question with an example and the spec edit that answers it.`,
-            "Ask the requester, write the answers in decisions in addon.spec.json, then propose again. The approval is refused until then.",
+            "Ask the requester, write the answers in addon.spec.json, then propose again. The approval is refused until then.",
           ]
         : [
             "Stop here: a person reviews the proposal and approves it with --workflow approve --by <name>.",
@@ -302,6 +319,7 @@ try {
     args: process.argv.slice(2),
     allowPositionals: true,
     options: {
+      shape: { type: "string" },
       spec: { type: "string", multiple: true },
       check: { type: "boolean" },
       strict: { type: "boolean" },
@@ -352,6 +370,33 @@ try {
     console.log(HELP);
   } else if (values.workflow !== undefined) {
     await workflow(values, positionals);
+  } else if (values.shape !== undefined) {
+    const allowed = ["shape", "request", "key", "name"];
+    if (
+      positionals.length !== 1 ||
+      Object.keys(values).some((key) => !allowed.includes(key))
+    )
+      throw new Error(
+        "Use --shape with one new directory, --request, --key and --name. Set the runtime and the plan in addon.spec.json.",
+      );
+    const [directory] = positionals;
+    const result = await createFromShape({
+      directory,
+      shape: values.shape,
+      key: values.key,
+      name: values.name,
+      request: await requestOf(values.request),
+    });
+    console.log(
+      [
+        `Created ${result.directory} from the shape ${result.shape}. After npm install, npm run verify passes. npm run ready and --deploy refuse until each question below has an answer.`,
+        openQuestions(
+          JSON.parse(
+            await readFile(join(result.directory, "addon.spec.json"), "utf8"),
+          ),
+        ),
+      ].join("\n"),
+    );
   } else if (values.studio) {
     const port = values.port === undefined ? undefined : Number(values.port);
     if (
@@ -531,12 +576,16 @@ try {
     const scopes =
       values.check &&
       (await checkAddonScopes({ directory: result.directory, optional: true }));
-    const findings = scopes ? scopes.findings : [];
+    // An open question is counted in one line below. Only --ready and --deploy refuse it.
+    const findings = scopes ? scopes.findings.filter(({ open }) => !open) : [];
+    const stale = values.check && (await approvalFinding(result.directory));
     // An unwritten handler is pending while the work goes on. The strict check, which npm run verify runs, fails on it.
     const pending = values.strict ? [] : findings.filter(({ stub }) => stub);
     const failed = findings.filter((finding) => !pending.includes(finding));
     for (const { code, message } of pending)
       console.log(`pending ${code} ${message}`);
+    // It waits for a person, so it does not fail the check. --ready and --deploy refuse it.
+    if (stale) console.log(`pending ${stale.code} ${stale.message}`);
     for (const { code, message } of scopes ? scopes.escapes : [])
       console.log(`accepted ${code} ${message}`);
     if (failed.length) {
@@ -545,6 +594,8 @@ try {
       process.exitCode = 1;
     } else {
       for (const line of (result.kept ?? []).map(keptLine)) console.log(line);
+      const open = values.check && openLine(result.decisions);
+      if (open) console.log(open);
       console.log(
         `${values.check || values.doctor ? "Checked" : "Generated"} ${result.directory} (${result.handlers.length} handlers, ${result.scopes.length} scopes)`,
       );

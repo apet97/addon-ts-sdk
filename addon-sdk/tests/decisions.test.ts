@@ -99,7 +99,7 @@ async function proposed(request: string, spec: object) {
 
 /** The questions that a request and a spec raise. It asks the rules and writes no proposal. */
 function asks(request: string, spec: object) {
-  const states = decisionsOf(spec, compileSpec(spec).slots, request);
+  const states = decisionsOf(spec, compileSpec(spec), request);
   return open({ decisions: summarizeDecisions(states) });
 }
 
@@ -459,10 +459,11 @@ describe("the decisions of a request", { timeout: 120_000 }, () => {
         for (const id of missed) expect(rest, name).toContain(`- \`${id}\`: `);
       }
     }
-    expect(asked.size).toBe(44);
+    expect(asked.size).toBe(45);
     // Reads of time entries or reports that cover no period: all dates, one overlap, the whole budget.
     expect(alarms).toEqual([
       "t19-budget-burn: period.timeZone",
+      "t33-team-hours-board: period.timeZone",
       "Find overlapping and duplicate time entries: period.timeZone",
       "When a project reaches 100% of its budget, archive it or flag it: period.timeZone",
     ]);
@@ -583,6 +584,24 @@ describe("the decisions of a request", { timeout: 120_000 }, () => {
     );
   });
 
+  it("counts what a projection reads, stores and receives", async () => {
+    const { asked, proposal } = await proposed("Show the hours of each person.", {
+      ...viewPage([]),
+      projections: { entries: { source: "timeEntries", running: false } },
+      decisions: { "records.deletedEntries": { choice: "follow", by: "answered" } },
+    });
+    expect(asked).toEqual([
+      "period.timeZone",
+      "period.runningTimers",
+      "period.entryTypes",
+      "people.viewers",
+    ]);
+    expect(proposal).toContain(
+      "Asked because `projections.entries` follows time entries; `projections.entries` is a table of the add-on.",
+    );
+    expect(proposal).not.toContain("no webhook receives");
+  });
+
   it("asks what 0 does when a person can empty a number field in Clockify's form", async () => {
     const field = { id: "limit", name: "Daily hours", type: "NUMBER", value: 8 };
     const form = (tab: object) => ({
@@ -600,7 +619,8 @@ describe("the decisions of a request", { timeout: 120_000 }, () => {
     expect(refused).toMatchObject({ code: "E_WORKFLOW_UNDECIDED", item: "settings.zero" });
 
     const group = { id: "limits", title: "Limits", settings: [field, { ...field, id: "week" }] };
-    const states = decisionsOf(form({ groups: [group] }), [], request);
+    const grouped = form({ groups: [group] });
+    const states = decisionsOf(grouped, compileSpec(grouped), request);
     expect(summarizeDecisions(states)).toMatchObject([
       { id: "settings.zero", triggers: ["the settings `limit` and `week` take a number"] },
     ]);
@@ -853,17 +873,19 @@ export default handler;
       expect(await findings(stored, zone(choice)), choice).toEqual([]);
 
     // Listing running timers does not show whether the handler counts them: a handler may list them and count
-    // each as zero seconds. So no reading of period.runningTimers comes from the code, and none is contradicted.
+    // each as zero seconds. A read that leaves them out cannot count them, as timer-checks.test.ts shows.
     const utcDays = 'ctx.days(ctx.query.from, ctx.query.to, "UTC")';
     const running = handler(utcDays, `{ userId: ctx.userId, running: true, types: ["REGULAR"] }`);
     const timers = (choice: string) => ({
       ...zone("fixed"),
       "period.runningTimers": { choice, by: "answered" },
     });
-    for (const choice of ["counted", "skipped"]) {
+    for (const choice of ["counted", "skipped"])
       expect(await findings(running, timers(choice)), choice).toEqual([]);
-      expect(await findings(handler(utcDays), timers(choice)), choice).toEqual([]);
-    }
+    expect(await findings(handler(utcDays), timers("skipped"))).toEqual([]);
+    expect(codes(await findings(handler(utcDays), timers("counted")))).toEqual([
+      "E_DECISION_CONTRADICTED",
+    ]);
 
     // The types of entries that the code reads against the answer about breaks, holidays and time off.
     const types = (choice: string) => ({

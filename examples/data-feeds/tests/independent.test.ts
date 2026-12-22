@@ -3,7 +3,15 @@
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import { addon } from "../src/generated/addon.js";
-import { lab, OTHER, OWNER, type Entry, type Lab } from "./lab.js";
+import {
+  CLIENTS,
+  lab,
+  OTHER,
+  OWNER,
+  type Entry,
+  type Lab,
+  type Line,
+} from "./lab.js";
 
 const APOLLO = "00000000000000000000a001";
 const BOREALIS = "00000000000000000000a002";
@@ -177,6 +185,66 @@ test("a month begins and ends at midnight in the feed's time zone", async (t) =>
   ]);
 });
 
+test("an entry counts with its whole time in the period in which it starts, also when it ends after the period", async (t) => {
+  const l = await start(t, [
+    // The last evening of October, until 01:00 in November. 2 h at 60.00
+    [OWNER, APOLLO, "2026-10-31T23:00", "2026-11-01T01:00", 6000],
+    // The last evening of November, until 02:00 in December. 3 h at 60.00
+    [OTHER, BOREALIS, "2026-11-30T23:00", "2026-12-01T02:00", 6000],
+  ]);
+  const month = async (from: string, through: string) =>
+    csv(l, (await l.create({ from, through, metrics: "duration,earned" })).url);
+  assert.deepEqual(await month("2026-10-01", "2026-10-31"), [
+    `row,${APOLLO},Apollo,duration,seconds,,7200,known,`,
+    `row,${APOLLO},Apollo,earned,money,USD,12000,known,`,
+    "total,,,duration,seconds,,7200,known,",
+    "total,,,earned,money,USD,12000,known,",
+  ]);
+  assert.deepEqual(await month("2026-11-01", "2026-11-30"), [
+    `row,${BOREALIS},Borealis,duration,seconds,,10800,known,`,
+    `row,${BOREALIS},Borealis,earned,money,USD,18000,known,`,
+    "total,,,duration,seconds,,10800,known,",
+    "total,,,earned,money,USD,18000,known,",
+  ]);
+});
+
+test("a metric that Clockify reports only for the whole feed is unknown in each row, and the JSON says where to find it", async (t) => {
+  const l = await start(t, WORK);
+  const metrics = ["entries", "billableDuration", "duration"];
+  const { url } = await l.create({ ...NOVEMBER, metrics: metrics.join() });
+  const feed = (await (await l.pull(url, "json")).json()) as {
+    lines: Line[];
+    metrics: Record<string, { summary: { groupInstead: string | null } }>;
+  };
+  const values = (level: Line["level"]) =>
+    metrics.map((metric) =>
+      feed.lines
+        .filter((line) => line.level === level && line.metric === metric)
+        .map(({ value, status, reasons }) => [value, status, reasons]),
+    );
+  const none = [null, "unknown", "not-reported"];
+  assert.deepEqual(values("row"), [
+    [none, none],
+    [none, none],
+    [
+      [9900, "known", ""],
+      [12_600, "known", ""],
+    ],
+  ]);
+  // 2 h, 1.5 h and 2 h of the four entries are billable.
+  assert.deepEqual(values("total"), [
+    [[4, "known", ""]],
+    [[19_800, "known", ""]],
+    [[22_500, "known", ""]],
+  ]);
+  const instead = metrics.map(
+    (metric) => feed.metrics[metric]!.summary.groupInstead,
+  );
+  assert.match(instead[0]!, /detailed report/);
+  assert.match(instead[1]!, /detailed report/);
+  assert.equal(instead[2], null);
+});
+
 test("the last N days end today in the feed's time zone, also when the clocks change, and move on each day", async (t) => {
   // Belgrade: Monday 26 October 00:10, the day after summer time ended. New York: Sunday 25 October 19:10.
   t.mock.timers.enable({
@@ -314,41 +382,23 @@ test("an amount that Clockify hides, leaves out or gives without a currency is u
 });
 
 test("rows by user or by client carry the right names, and a name that looks like a formula stays text", async (t) => {
-  // The emulator has no recording of these groupings, so Clockify's answer is written here in the recorded shape.
-  const l = await start(t, []);
-  const total = {
-    totalTime: 5400,
-    totalBillableTime: 0,
-    entriesCount: 2,
-    amounts: [],
-    numOfCurrencies: 1,
-    totalAmount: 0,
-    totalAmountByCurrency: {},
-  };
-  const answers: Record<string, object[]> = {
-    USER: [
-      { _id: OWNER, name: '=HYPERLINK("x",A1)', duration: 3600, amounts: [] },
-      { _id: OTHER, name: "@Other", duration: 1800, amounts: [] },
-    ],
-    "CLIENT,PROJECT": [
-      {
-        _id: "c1",
-        name: "-Acme",
-        duration: 5400,
-        amounts: [],
-        children: [
-          { _id: APOLLO, name: "Apollo", duration: 3600, amounts: [] },
-          { _id: BOREALIS, name: "+Borealis", duration: 1800, amounts: [] },
-        ],
-      },
-    ],
-  };
-  l.rewrite((body) => {
-    const { groups } = body.summaryFilter as { groups: string[] };
-    return Promise.resolve(
-      Response.json({ totals: [total], groupOne: answers[groups.join()] }),
-    );
-  });
+  const l = await start(t, [
+    [OWNER, APOLLO, "2026-11-02T09:00", "2026-11-02T10:00"],
+    [OTHER, BOREALIS, "2026-11-03T09:00", "2026-11-03T09:30"],
+  ]);
+  const [acme, globex] = CLIENTS;
+  for (const [id, name] of [
+    [OWNER, '=HYPERLINK("x",A1)'],
+    [OTHER, "@Other"],
+    [acme, "-Acme"],
+    [BOREALIS, "+Borealis"],
+  ])
+    for (const record of [
+      l.clock.state.users,
+      l.clock.state.clients,
+      l.clock.state.projects,
+    ].flat() as { id: string; name: string }[])
+      if (record.id === id) record.name = name!;
   const by = async (grouping: string) =>
     csv(l, (await l.create({ ...NOVEMBER, by: grouping })).url);
   assert.deepEqual(
@@ -359,9 +409,14 @@ test("rows by user or by client carry the right names, and a name that looks lik
       "total,,,duration,seconds,,5400,known,",
     ].sort(),
   );
+  assert.deepEqual(await by("client"), [
+    `row,${acme},'-Acme,duration,seconds,,3600,known,`,
+    `row,${globex},Globex,duration,seconds,,1800,known,`,
+    "total,,,duration,seconds,,5400,known,",
+  ]);
   assert.deepEqual(await by("client,project"), [
-    `row,c1,'-Acme,${APOLLO},Apollo,duration,seconds,,3600,known,`,
-    `row,c1,'-Acme,${BOREALIS},'+Borealis,duration,seconds,,1800,known,`,
+    `row,${acme},'-Acme,${APOLLO},Apollo,duration,seconds,,3600,known,`,
+    `row,${globex},Globex,${BOREALIS},'+Borealis,duration,seconds,,1800,known,`,
     "total,,,,,duration,seconds,,5400,known,",
   ]);
 });
@@ -369,7 +424,8 @@ test("rows by user or by client carry the right names, and a name that looks lik
 test("a member who is not an admin can not see, define, rotate or revoke a feed", async (t) => {
   const l = await start(t, WORK);
   const { url, feed } = await l.create({ ...NOVEMBER, name: "Payroll" });
-  const member = { user: OTHER, role: "member" } as const;
+  l.member(OTHER, { admin: false });
+  const member = { user: OTHER };
   const page = await l.clock.sendComponent("/components/feeds", member);
   assert.equal(page.status, 403);
   assert.doesNotMatch(await page.text(), /Payroll/);
@@ -399,24 +455,25 @@ test("a member who is not an admin can not see, define, rotate or revoke a feed"
 
 test("a feed serves only while the admin who defined it is an active admin, whoever rotated its URL", async (t) => {
   const l = await start(t, WORK);
-  const { feed } = await l.create(NOVEMBER);
-  const rotated = await l.clock.sendFromComponent("/actions/rotate", {
-    method: "POST",
-    user: OTHER,
-    role: "admin",
-    body: { feed },
-  });
-  assert.equal(rotated.status, 200);
-  const { url } = (await rotated.json()) as { url: string };
-  // The one who rotated it has no say.
+  // The owner and the second admin each define a feed, and each rotates the feed of the other.
+  const owners = await l.create(NOVEMBER);
+  const admins = await l.create(NOVEMBER, OTHER);
+  const rotate = async (feed: string, user: string) =>
+    String((await l.action("/actions/rotate", { feed }, user)).url);
+  const ofOwner = await rotate(owners.feed, OTHER);
+  const ofAdmin = await rotate(admins.feed, OWNER);
+  const served = async (url: string) =>
+    assert.equal((await csv(l, url)).length, 3);
+  await served(ofAdmin);
+
   l.member(OTHER, { admin: false });
-  assert.equal((await csv(l, url)).length, 3);
-  l.member(OWNER, { admin: false });
-  await refused(l, url, 403);
-  l.member(OWNER, { admin: true, active: false });
-  await refused(l, url, 403);
-  l.member(OWNER, { active: true });
-  assert.equal((await csv(l, url)).length, 3);
+  await refused(l, ofAdmin, 403);
+  await served(ofOwner);
+  l.member(OTHER, { admin: true, active: false });
+  await refused(l, ofAdmin, 403);
+  await served(ofOwner);
+  l.member(OTHER, { active: true });
+  await served(ofAdmin);
 });
 
 test("a rotated, revoked or uninstalled URL answers 401 for good, and the other feeds go on", async (t) => {

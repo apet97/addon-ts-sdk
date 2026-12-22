@@ -40,6 +40,12 @@ it("keeps the skill, its recipes and its copies equal to a fresh render", () => 
   expect(staleAgentDocs(files)).toEqual([]);
 });
 
+it("says how a fault hits one operation, and which kinds of the emulator cannot", () => {
+  const recipe = files[`${skill}/references/offline-test.md`];
+  expect(recipe).toContain("Set `operation` to hit only requests of one Clockify operation");
+  expect(recipe).toContain("The kinds `not-visible`, `stale-rates` do not take `operation`.");
+});
+
 it("reports a changed agent doc and a stray recipe", async () => {
   const root = await mkdtemp(join(tmpdir(), "agent-docs-"));
   try {
@@ -117,7 +123,9 @@ it(
       join(handlers, "components.rules.actions.save.ts"),
       block('import { FormError } from "@apet97/clockify-addon-sdk/ui/blocks";'),
     );
-    expect((await checkAddonScopes({ directory })).findings).toEqual([]);
+    // The recipe leaves the action that removes a rule as the generated stub.
+    const { findings } = await checkAddonScopes({ directory });
+    expect(findings.filter(({ code }) => code !== "E_HANDLER_STUB")).toEqual([]);
     const { addon } = (await import(join(directory, "src/generated/addon.ts"))) as {
       addon: LocalHostOptions["addon"];
     };

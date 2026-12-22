@@ -38,8 +38,8 @@ const spec = (every: string | undefined, decisions?: object) =>
     jobs: { send: { concurrency: "one-per-workspace", ...(every && { every }) } },
     ...(decisions && { decisions }),
   }) as AddonSpec;
-const lostAnswer = (choice: string) => ({
-  "delivery.lostAnswer": { choice, by: "answered", reason: "The receiver drops a repeat." },
+const lostAnswer = (choice: string, by = "answered") => ({
+  "delivery.lostAnswer": { choice, by, reason: "The receiver drops a repeat." },
 });
 const direct = `import type { JobHandler } from "../generated/handlers.js";
 
@@ -112,6 +112,10 @@ export const report = (bring: Deliver<"chat">) => bring("chat", { id: "1", to: "
         }),
       ]);
       expect(undecided[0]!.message).toContain("`send-again`");
+      // An open entry says what the code does now. Nobody has decided it.
+      expect(await findings(spec("hour", lostAnswer("leave", "open")))).toEqual([
+        { ...undecided[0], open: true },
+      ]);
       const unscheduled = await findings(spec(undefined, lostAnswer("leave")));
       expect(unscheduled.map(({ code }) => code)).toEqual(["E_DELIVERY_UNSCHEDULED"]);
       expect(unscheduled[0]!.message).toContain("Set every on the job");
@@ -263,7 +267,10 @@ export const helper = <M>(message: M) => ({ ...message, headers: { authorization
         },
         {
           "src/handlers/jobs.send.ts": job("send", send),
-          "src/handlers/jobs.middle.ts": job("middle", `await ctx.jobs.start("send");`),
+          "src/handlers/jobs.middle.ts": job(
+            "middle",
+            `return (await ctx.jobs.start("send")).status;`,
+          ),
           "src/handlers/jobs.cleanup.ts": job("cleanup", body),
         },
       );
@@ -276,6 +283,33 @@ export const helper = <M>(message: M) => ({ ...message, headers: { authorization
     expect(unrelated.codes).toEqual(["E_DELIVERY_UNSCHEDULED"]);
     expect(unrelated.findings[0]?.at).toMatch(/^src\/handlers\/jobs\.send\.ts:\d$/);
     expect([direct.codes, through.codes, computed.codes]).toEqual([[], [], []]);
+  });
+
+  it("go out on time when the hourly job of a projection starts their job", async () => {
+    const send = `await ctx.deliver("chat", { id: "1", to: "/messages", body: {} });`;
+    const started = (hook: "Changed" | "Reconciled") => {
+      const name = hook.toLowerCase();
+      const id = `projections.entries.${name}`;
+      return checked(
+        {
+          ...spec(undefined, lostAnswer("leave")),
+          projections: { entries: { source: "timeEntries", running: true, [name]: {} } },
+        },
+        {
+          "src/handlers/jobs.send.ts": job("send", send),
+          [`src/handlers/${id}.ts`]: handler(
+            `Projection${hook}`,
+            id,
+            `const { status } = await ctx.jobs.start("send");
+  if (status === "refused") return;`,
+          ),
+        },
+      );
+    };
+    const [changed, reconciled] = await Promise.all([started("Changed"), started("Reconciled")]);
+    expect(reconciled.codes).toEqual([]);
+    // It runs when an entry changes, so a message that has to wait would stay until the next change.
+    expect(changed.codes).toEqual(["E_DELIVERY_UNSCHEDULED"]);
   });
 
   it("are found when the code names ctx.deliver by a string", async () => {

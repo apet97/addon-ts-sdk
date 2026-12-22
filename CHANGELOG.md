@@ -92,13 +92,42 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   holidays and time off are time entries too, and a total counted them as work. Migration: pass `types: "all"` to keep
   what the code reads today.
 - `create-clockify-addon --check` reports three mistakes with time. `E_STALE_RESEND`: an update that `writeOnce`,
-  `runWrite` or `resendRefusedWrite` sends again after a 429 with the body from before the wait, also when `writeOnce` has a `read` and the write does not use its record. `E_HOURS_FRACTION`: a
-  number of hours times 3600 or 3600000 without rounding, unless a `// hours-fraction: <reason>` comment accepts it. `E_RECORD_UNNAMED`: a direct `timeEntries.updateForUser`.
-  Migration: use `writeOnce` with `read`, `hoursToMilliseconds` and `stopTimer`.
+  `runWrite` or `resendRefusedWrite` sends again after a 429 with the body from before the wait, also when `writeOnce` has
+  a `read` and the write does not use its record. It also reports another Clockify call between the last read of the
+  record and the update, because that call can wait as long as a resend. `E_HOURS_FRACTION`: a number of hours times 3600
+  or 3600000 without rounding, unless a `// hours-fraction: <reason>` comment accepts it. A value with the name of an
+  `INTEGER` column passes. `E_RECORD_UNNAMED`: a direct `timeEntries.updateForUser`. Migration: use `writeOnce` with a
+  `read` that reads the record last, `hoursToMilliseconds` and `stopTimer`.
+- `create-clockify-addon --check` reports `E_OTHER_STOPPED` for a `stopTimer` in a project that never looks for the answer
+  `other-stopped`. The person had then just started another timer, and Clockify ended that one. A job that only stored
+  the status passed every check, and nobody told the person. Migration: compare the status with `"other-stopped"` and
+  tell the person, or give the reason in a `// other-stopped: <reason>` comment above the call.
+- `create-clockify-addon --check` reports `E_START_UNREAD` for a `ctx.jobs.start` whose answer nobody reads, when another
+  run can refuse it: the `subjectId` is one fixed text, or the job has `concurrency` `one-per-job` or `one-per-workspace`.
+  The open run may be past the data that the handler changed, and the page said that the add-on checks it now. A handler
+  that no person waits for may leave the answer when the started job runs on a schedule, because its next run does the
+  work. Migration: read `status` of the answer, or give the reason in a `// start-unread: <reason>` comment above the call.
 - `create-clockify-addon --check` no longer takes `ctx.days` without a time zone and `ctx.timeZone` as the viewer's zone. A
   workspace owner's token names no zone, so an owner got UTC days. With an answer to `period.timeZone` in the spec they are
   `E_DECISION_CONTRADICTED`. Migration: pass the `timeZone` of `viewerCalendar(ctx.clockify, ctx.claims)`, with
   `users.getCurrentUser` in `uses`.
+- With the choice `counted` of `period.runningTimers`, `create-clockify-addon --check` reports `E_DECISION_CONTRADICTED`
+  for a `timeEntriesIn` without `running: true`, in a handler that reads no timers another way. It also reports an add-on
+  that knows time only from reports, which list no running timer, or from a projection with `running: false`. Migration:
+  read the timers, or change the decision.
+- With the choice `skipped` of `period.runningTimers`, `create-clockify-addon --check` reports `E_DECISION_CONTRADICTED` for
+  code that puts the clock in place of the end that a timer lacks, and for `timeEntriesIn` with `running: true` where no
+  code looks for an entry without an end. Migration: leave `running: true` out, or skip the entries without an end.
+- `create-clockify-addon --check` compares the first day of a week with `period.weekStart` and reports
+  `E_DECISION_CONTRADICTED`: a day written in the code, `localPeriod` without `weekStart`, which is Monday, and the day of
+  `viewerCalendar`, each where the spec records another answer. Migration: pass the day that the decision names.
+- `create-clockify-addon --check` reports `E_DECISION_CONTRADICTED` for a report request whose `timeZone`, `rounding`,
+  `archived` or `weekStart` is written in the code and says something else than `period.timeZone`, `period.rounding`,
+  `records.archivedProjects` or `period.weekStart`. `timeZone: "UTC"` passes when the bounds are exact instants. Migration:
+  give the request the recorded answer.
+- With the choice `work` of `period.entryTypes`, `create-clockify-addon --check` reports `E_DECISION_CONTRADICTED` for code
+  that reads the rows of a detailed report and never looks at their `type`. A break is a row like any other. Migration:
+  skip each row whose `type` is not `REGULAR`.
 
 - `form()` of `/ui/blocks` does not type-check without `values` when it has fields to fill in, and
   needs the present value of each field when it also has a `hidden` field. A form that changes a saved
@@ -113,14 +142,18 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   pages uses names that caller in the new spec field `calledBy`, and the proposal shows it. `--check`
   reports `E_ROWS_CUT` for a `table` or `list` whose rows come from `.slice(0, …)`, an SQL `LIMIT` or the
   first page of `ctx.storage.list` and that does not give `total`. It follows variables, helpers and
-  spreads. A query in a loop reads all rows and passes.
+  spreads. A query in a loop reads all rows and passes. `--check` reports `E_FIELD_EMPTY` for a form field without
+  `required: true` whose action declares it in `body` without `?`. The kit refuses an empty field there, so a person
+  could not switch off a rule by emptying its field. Migration: declare `string?`, or mark the field as required.
 - The creator refuses a spec that receives one event of a record and misses another that completes it
   (`E_WEBHOOK_EVENTS`). A stopped timer sends only `TIMER_STOPPED`, only `NEW_TIME_ENTRY` names the second part of a
   split, and only `TIME_ENTRY_UPDATED` reports the end of the first part when a person splits a running timer. So
   `NEW_TIME_ENTRY` needs `TIMER_STOPPED` and `TIME_ENTRY_UPDATED`, those two need each other, and `TIME_ENTRY_SPLIT`
   needs all three. An add-on with `migrations` that follows a record needs every event that adds, changes, removes or
   restores it. To leave an event out on purpose, give the reason in the new webhook field `without`; the proposal shows
-  it. Every command that reads the spec gives the error. A blank reason, or the `<…>` placeholder of an advice copied as it is, is refused here, in
+  it. The events of a time-off request are one record too: a policy without approval approves a request at the moment that
+  a person makes it, and only `TIME_OFF_REQUEST_WITHDRAWN` tells of a request that a person takes back. Every command that
+  reads the spec gives the error. A blank reason, or the `<…>` placeholder of an advice copied as it is, is refused here, in
   `decisions` and in the comments that accept a finding, such as `// raw-clock: <reason>`.
 - The creator refuses `mode: "once"` for an event that can repeat an earlier body for a new change
   (`E_WEBHOOK_MODE`), such as `TIME_ENTRY_UPDATED` or `TIME_ENTRY_DELETED`: 1 h, 2 h, 1 h ended at 2 h.
@@ -141,6 +174,11 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   instead of unknown. `writeOnce` returns the new status `refused` with the message. A view or action that lets the
   error through answers 400 with the message instead of 500, and so does a page or a link. `inputRefusalOf(error)` gives
   the message elsewhere.
+- The claim `workspaceRole` of a token has the type `ClockifyWorkspaceRole`: `"OWNER"`, `"ADMIN"` or
+  `"REGULAR_USER"`. `requiredRoles` of `registerVerifiedComponent`, `isAdmin(ctx)` and the claims of
+  `signTestToken` take the same type. A comparison with `"TEAM_MANAGER"` or a test token for a `"MEMBER"`
+  does not compile, because Clockify never signs these roles: the token of a team manager says
+  `REGULAR_USER`. The recipe `people.md` shows a view for team managers.
 
 ### Changed
 
@@ -158,6 +196,18 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 - A job receipt stays for seven days. After that, the next start of the same subject deletes it, at
   most 500 receipts in one start. Before, a job that ran every five minutes added 288 rows a day for
   each installation, and none went away. The receipts of open runs and the newest receipt stay.
+- `npm run lint` and `npm run typecheck` of a project with `workflow/invariants.ts` read the `workflow/` folder too. Run
+  `npm run regenerate` in an existing project. `--workflow propose` refuses the same mistakes with `E_INVARIANTS_LINT`,
+  so that a correction does not cost a second approval. It loads `eslint` and
+  `typescript-eslint` for this, and uses the `eslint.config.mjs` of the project when there is one.
+- `checkInvariants` names the place of an error that no rule reports: `setup`, `step`, `settle`, `upgrade` or
+  `uninstall`. Before, an error in `settle` was reported as "failed in install". `InvariantPhase` has the new members
+  `setup` and `settle`.
+- The kit stores a digest of the statements of each migration beside its version, on SQLite, PostgreSQL and D1. When a
+  version that ran has other statements at a later start, the add-on does not start, and the error names the version and
+  says what to do. Before, the kit skipped the changed version in silence, and the add-on failed later with "no such
+  column". A database without digests gets them at the next start. A new layout of a statement is no change: line breaks,
+  comments, the last semicolon, and white space beside a bracket or a comma.
 - New projects set `noUncheckedIndexedAccess` in `tsconfig.json`, with and without a spec. A match
   or a list item that can be missing has `undefined` in its type, so the lint rule
   `no-unnecessary-condition` accepts the guard. An existing project keeps its `tsconfig.json`; add
@@ -231,9 +281,9 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 - The page script of the UI blocks shows the `error` text of a failed action or link page, and
   `callAction` and `callView` add it to the message of the error that they throw.
 - `create-clockify-addon --check --strict` (and so `npm run verify`) fails with `E_HANDLER_STUB` on every
-  webhook, job, action, view and link handler that is still the generated stub, also without `uses`, and on a
-  page with nothing on it. A stub with an edited comment is still a stub. `--workflow complete` uses the same
-  rule. A plain `--check` lists them as pending.
+  webhook, job, action, view and link handler and every projection handler that is still the generated stub, also
+  without `uses`, and on a page with nothing on it. A stub with an edited comment is still a stub.
+  `--workflow complete` uses the same rule. A plain `--check` lists them as pending.
 - `--ready` uses the add-on in a workspace with records in it, and has new checks. `routes.success` fails when a
   view or action answers HTTP 500 to example values, or refuses them while no test that somebody wrote calls it.
   The test must call the whole path, with a value for each parameter, and the method. A route whose path got no ID
@@ -246,6 +296,11 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   exists and, unless it reports a new record, about one that is gone. `lifecycle.cleanup` warns about each table
   that held no row to delete. Requests to addresses outside the machine are answered locally with an empty 200, and
   those to a service in `outside` with `{}`. A run that fails after such a request is a warning that names it.
+- `--ready` has the check `actions.access`. It calls each action that every member can call as a plain member, with the
+  ID of another person's time entry, approval, user or row, and fails when a started job or a table of the add-on then
+  changes for that person and nothing asked Clockify for the member. The new field `forOthers` of an action gives the
+  reason when every member may do this. The proposal shows it. The spec refuses it for an action that only admins can
+  call.
 - `--ready` runs the add-on with `openTwin`, on the emulator's clock. The pauses of the add-on cost no real time
   and still count against the 2 seconds of `performance`.
 - The generated `tests/addon.e2e.test.ts` runs in the same workspace, sends the same deliveries of each webhook
@@ -349,6 +404,9 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   and the generated `tests/addon.e2e.test.ts` use it. Each watches the twin itself, so a `transport`
   that answers in its place hides no refusal, and leaves out requests without an add-on token, which
   are a person's.
+- `world.userFetch` of `checkInvariants` throws when the twin has no measured answer (HTTP 501), so the run fails
+  and names the request. Before, a step that went on after a 501 changed nothing, and nobody saw that its suite
+  checked less. Change such a step to a request that Clockify's recordings cover.
 - `create-clockify-addon --ready` has two new checks. `invariants` runs the project's
   `tests/invariants.test.ts`, and warns when the project has none. `twin.refusals` fails when the
   Clockify twin refused a request of the add-on with 501, in the runtime checks or in the invariants.
@@ -409,6 +467,8 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 - Two processes that open the same new SQLite file at the same moment no longer fail with "database is locked". Both
   waited for the same doubling pauses, so they could refuse each other for the whole five seconds. The pauses are now
   random and at most 64 ms long.
+- The type `AddonSpec` of the creator has the fields that its schema has: `links`, `icon`, and `query` and `body` of a
+  view or an action. The `value` of a text or link setting is optional, as in the schema.
 - `client-approval` declared the plan FREE, but its approval operations need STANDARD. Its spec now says
   STANDARD. On a lower plan its page said that no timesheet waits.
 - A person who sends a file that is too large now sees the reason. The Node adapter, the local host, the Studio and the
@@ -447,12 +507,23 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   import that a stopped process left goes on before a newer one starts.
 - `csv-time-import`: Start and Cancel act on the file whose rows the page shows. Before, Start ran the newest preview, also
   when another admin had made it after the page was opened. The page names the person who previewed each file.
+- `client-approval`: its list request no longer asks for a sort order, which no recording of Clockify shows, so
+  `--ready` no longer stops at it. When Clockify's event about a decision comes before the answer to it, or when the
+  answer is lost, the audit trail says that the decision is applied.
+- `client-approval`: the link page says when Clockify did not take the decision. Before, the approver always read "You
+  approved the timesheet." or "You rejected the timesheet.", for example also when a manager had decided a second
+  earlier. Only the managers saw on the tab that the decision was not applied.
 - `client-approval`: a list that Clockify sends in part closes no review. Before, a request that was missing from such a
   list counted as withdrawn, its link ended, and the approver could not decide. The settings page fails instead of
   showing only some of the clients.
 - `approval-payroll`: the settings page lists every active person, and people with a duty who are no longer active. Before,
   it listed the first 200 people without saying so. Nobody after them could get a duty, and a save took away the duty of
   such a person. Two people with the same name now show their email address.
+- `workspace-doctor`: the list of what the doctor read names each project. Before, it showed the ID.
+- `data-feeds`: the page names the admin who defined a feed, or says that this person left the workspace. Before, it
+  showed the ID of their Clockify user.
+- `approval-payroll`: the page names the person who prepared, approved or confirmed a week. Before, it showed the ID of
+  their Clockify user. After the update, an admin saves the settings once, so that the add-on knows the names.
 - `migration-kit`: Start, Close and Save mapping act on the source whose rows the page shows. Before, Start imported the
   newest preview, also when another admin had made it from another file after the page was opened.
 - `migration-kit`: the page shows how many rows of the running import are done. Before, it asked for the progress under
@@ -471,13 +542,26 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 - `migration-kit`: a row that repeats a row of an earlier import is not written when the file is imported again.
 - `migration-kit`: the CSV form has a name of the list, so a second file can use the IDs of the first. The final check
   does not pass while rows are held back because an earlier import wrote another row under their ID.
-- The examples `short-entries`, `long-entry-flag`, `time-ledger`, `budget-alerts`, `retainer-pace` and
-  `approval-payroll` read the entry of every webhook with `deliveredEntry`, a deletion included. Before,
-  a deletion that arrived again after a restore, and an update that overlapped a deletion, left a wrong
-  row. The first "not found" for a new entry is no longer taken for a deletion. A read that Clockify
-  refuses for another reason, such as a missing permission, fails the delivery and removes nothing.
+- The examples `short-entries`, `long-entry-flag` and `approval-payroll` read the entry of every webhook with
+  `deliveredEntry`, a deletion included. `time-ledger`, `budget-alerts` and `retainer-pace` keep their entries in a
+  projection, which has the same rule. Before, a deletion that arrived again after a restore, and an update that
+  overlapped a deletion, left a wrong row. The first "not found" for a new entry is no longer taken for a deletion. A
+  read that Clockify refuses for another reason, such as a missing permission, fails the delivery and removes nothing.
+- A job on D1 keeps its lease for as long as it runs, as on SQLite and PostgreSQL. Before, a job that took longer than 2
+  minutes ended as `interrupted` on Workers, and its next call to Clockify failed. A run that has lost its lease still
+  writes nothing: `job-lease.test.ts` lets two runs of one job overlap on SQLite and on D1.
+- `timeEntriesIn` reads the entries of 8 users at the same time. Before, it read one user after another: with answers in
+  150 ms, a page for 300 users got no answer within the 30 seconds that Clockify waits. Now it takes 9 seconds. The order
+  of the entries is the same. An entry of a type that the kit does not know throws when `types` names some; before, it was
+  left out of the total without a word.
+- The request budget that processes share through the database counts on the add-on's clock, the `now` given to
+  `instantiate`, as the rest of the kit does. A process whose clock is more than a second behind the others, or was set
+  back, no longer waits for their slots. Before, all its requests waited until its clock had caught up.
 - `long-entry-flag` takes an entry off its page before it changes the tags. Before, an entry that
   became short stayed on the page with its old length when Clockify refused to save it.
+- `long-entry-flag` reads the entry again after it looked up or created its tag, directly before the save. The save sends
+  every field of the entry. Before, an edit that a person made during the tag calls was lost, and an entry that they
+  shortened became long again.
 - `time-ledger` counts a stopped timer, a restored entry and the first part of a split entry at
   once. Before, they waited for the hourly job. `short-entries` corrects a split entry.
 - `short-entries` shows the name of the person who logged an entry, not the user ID, and has a
@@ -491,8 +575,6 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   are more. Before, the 1001st entry made the page answer 500.
 - An entry of exactly a fractional limit, such as 8.3 minutes or 8.7 hours, is on the right side of
   it in the three examples.
-- The backfill of `time-ledger` stores which users it finished, so a stopped run skips nobody when
-  the members change.
 - A webhook or a job of `time-ledger` that an uninstall overtakes leaves no row behind.
 - The `workspace-doctor` example reads on after a short page in the middle of a list, and names every cause in the
   records that follow it. When a page comes back empty or twice, it still says what it did not check.
@@ -507,7 +589,7 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 - The `weekly-report` example rounds an amount of exactly half a cent up, and its page says that rounded lines can add up
   to a little more or less than the total.
 - The `retainer-pace` example reads the client of a project from Clockify for each webhook of an entry that still
-  exists, and an older read or report does not replace a newer one. Overlapping or late deliveries no longer take
+  exists, and an older read or list does not replace a newer one. Overlapping or late deliveries no longer take
   hours out of a client's total or add them to a client that the project left. Migration 2 adds the time of the read to
   `project_clients`.
 - The CSV time import names a row whose duration is too long for a date, such as a time stamp in the duration column.
@@ -516,10 +598,18 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   the entry for every event, so a late deletion event does not remove an entry that was restored.
 - The budget-alerts example raises no alert again after a change of the time zone or the reset, also from yearly to
   monthly and when a webhook overlaps the change. A threshold that is removed and comes back raises its next crossing.
-  A new migration stores the schedule of the last evaluation.
+  A new migration stores the schedule of the last evaluation. A reset hour is a time on the clock, also on the day of a
+  clock change.
 - The budget-alerts example changes the estimate, the reset and the time zone of a budget together with its use, when a
   recompute has read the report. Before, a webhook during a recompute, or after one that failed, could compare the use
   of the old period with the new estimate and post false alerts.
+- The budget-alerts example lets an admin acknowledge every alert. Before, the form offered only those of the newest 100
+  alerts, so an older one stayed open for good.
+- The budget-alerts example raises the alerts of a budget period also after its end. Before, it looked only at the
+  period that runs: an entry for last week that someone added on Monday, a timer that ran over the end of the week and
+  money that was earned after the last hourly run of the week raised no alert. The hourly run now evaluates each ended
+  period whose entries changed. Such an alert names its period on the page, and each message has the new `periodEnd`
+  beside `periodStart`.
 - The client-approval example reads the pending approval list once for each time-entry event, and not at all for an
   entry outside the period of each open review. Before, it read the list once for each open request of the person.
 - The client-approval example ends the review of a client that has no time left in the timesheet, and prepares a new
@@ -593,6 +683,11 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 - The examples approval-payroll, budget-alerts and client-approval handle a change that returns to an
   earlier state, and they and required-fields-audit, retainer-pace, short-entries and time-ledger
   receive the entry events that they missed.
+- `create-clockify-addon`: the signed test of a Worker project with D1 waits until the job that an action
+  starts has succeeded, as it does on Node. Before, it went on at once, and a scheduled run of the same job
+  could then be refused.
+- `create-clockify-addon --workflow generate`: `tests/invariants.test.ts` of a project on PostgreSQL uses a
+  fresh PostgreSQL schema for each run. Before, it gave the add-on a SQLite database, which the SDK refuses for a `postgres` add-on.
 - `timeEntriesIn` with `userId` or `userIds` type-checks for a handler whose `uses` has another
   `users` operation and not `users.list`, such as `users.getCurrentUser`. Before, the call failed
   with TS2345, because the client type asked for `users.list` whenever `users` was there. The helper
@@ -787,6 +882,10 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 
 ### Maintainer tools
 
+- `ci:sdk` runs `pair:test` and `harness:test`, which no CI job ran. A test fails when a `:test` script of the root is in
+  no job. The harness test expects the signed API URL of the developer environment, which has no version.
+- The lint reports a name in an `.mjs` file that no import and no global of Node gives.
+- `npm run bench:agents:dry-run` fails when the deliberately wrong solution does not start or is not graded completely.
 - Both CI workflows get the Clockify SDK with `npm run local:setup`, as a fresh clone does. The
   `sdk-pin` step, the checkout of `clockify-ts-sdk`, the inline SDK build and the `ln -sfn` lines
   are gone. Each job restores `.sdk/` from a cache keyed on the runner OS and the hash of
@@ -825,6 +924,10 @@ bench:agents:dry-run` validates every task and grades the reference solutions wi
   the CLI's structured fields and stderr prefix (never the agent's answer), t28's re-run test
   compares entry state and `changed` rather than counting update requests, and new reference
   solutions cover t12 and t19 (raw) and t26–t30 (platform).
+- The platform reference solutions of t09, t27 and t28 read the record directly before they save it, and decide again from
+  that read. Before, they wrote a tag name that a person had just changed, flagged an entry that had moved to a working
+  day, and swept an entry that had moved out of the month. `solution-edits.built.test.ts` changes the record during the
+  add-on's other calls.
 - `npm run generate:behavior` also copies the model's `errors.match` matchers. `npm run docs:agents`
   reads documented constants through the type checker, so a constant that reads the model renders
   its value.
@@ -848,12 +951,44 @@ bench:agents:dry-run` validates every task and grades the reference solutions wi
 
 ### Added
 
+- Projections: a copy of the workspace's time entries that the SDK keeps correct. `defineProjection`
+  from `@apet97/clockify-addon-sdk/define` declares the copy, and `defineAddon({ projections })` adds its
+  table, five webhooks and an hourly reconcile job. `rows(ctx, filter)` reads it. `changed` runs after a
+  delivery and `reconciled` after a reconcile. `checkInvariants` checks that the copy equals Clockify's
+  entries, and `timeEntrySteps` and `timeEntryFaults` from `@apet97/clockify-addon-sdk/testing` are the
+  steps and faults for that check. An entry leaves the copy only when Clockify does not find it by its ID, so
+  a late deletion of a restored entry and a list that changes while it is read remove nothing. A delivery or a
+  job that an uninstall overtakes leaves no row behind. A projection cannot have a name that SQL reserves, such as `order`.
+  [`docs/maintainers/projections.md`](docs/maintainers/projections.md) explains the rules.
+- `create-clockify-addon`: the `projections` block of `addon.spec.json`. The creator computes the scopes,
+  writes `src/generated/projections.ts`, the handler files of `changed` and `reconciled`, and
+  `tests/projections.test.ts`. An action with `start: "projection.<name>"` starts the hourly job now. The
+  recipe is `projection.md` in the skill.
 - `redefineAddon(addon, changes)` in `/define` gives the same add-on with other parts: the migrations of an earlier
   release, another store, or jobs that a tool watches. `checkInvariants` uses it for `upgrade`, which refused an add-on
   with a projection.
+- `create-clockify-addon <directory> --shape <shape>` (and `createFromShape`) creates a working add-on of one
+  kind: `team-report`, `threshold-alert`, `bulk-fix`, `import` or `scheduled-export`. The project has its spec,
+  handlers, page, invariants and planted bugs, and passes `npm run verify` as it is. The command prints the questions
+  that the shape leaves open. The skill lists when to take each shape and when not.
+- `--workflow start` lists the shapes, with when to take each one and when not. The reader chooses one, or none.
+- `questions` in the spec holds the questions of one add-on that are not among the decisions, each with its
+  options and the state of its answer. An entry there and in `decisions` can say `"by": "open"`: nobody has decided, and
+  `choice` is what the code does now.
+- An open decision or question is work that is not done. While there is one, `--workflow approve`, `--ready` and
+  `--deploy` refuse, also with `--force`. `--ready` and `--deploy` list each one with the values that it takes, and say
+  which ones the agent may decide itself. `--check` and `npm run verify` accept them and print one line that counts
+  them. `E_DELIVERY_UNDECIDED` counts an open `delivery.lostAnswer` as undecided.
 - `parseCsv` and `parseTime` in `/define` read a file that a person imports. `parseCsv` gives the records of a CSV text, or
   the row whose quote does not close. `parseTime` reads a date and time in a time zone. It refuses one that does not
   exist, such as 30 February, and says when a clock change skipped it.
+- The recipe `import-in-step.md` says how an add-on undoes only its own import. Its job gives `planImport` an empty source
+  for all days that have a stored piece: it deletes what is still as the add-on wrote it, and leaves what a person
+  changed, moved, deleted or made. An entry counts as deleted only when Clockify does not find it by its ID.
+- The recipe `offline-test.md` describes the fault option `operation`, and names the kinds that do not take it.
+- `create-clockify-addon --check` (and so `npm run verify`) prints `pending E_APPROVAL_STALE` when
+  the approval in `workflow/approval.json` is out of date: it does not cover the request, the spec or the invariants
+  as they are. The line does not fail the check, because only a person can approve. `--ready` and `--deploy` refuse the project until the person has.
 - A scheduled job can have a period in minutes: `every` takes `5 minutes`, `10 minutes`,
   `15 minutes`, `20 minutes` and `30 minutes` as well as `hour` and `day`. The recipe
   `scheduled-job.md` says what a period promises.
@@ -902,9 +1037,10 @@ bench:agents:dry-run` validates every task and grades the reference solutions wi
   service that the spec does not declare (`E_OUTSIDE_UNDECLARED`), an address in the code (`E_OUTSIDE_ADDRESS`), a body or
   a message for a service without `sends` (`E_OUTSIDE_SENDS`), a declared service without a use (`E_OUTSIDE_UNUSED`), a
   message to the Slack Web API without `readAnswer` (`E_ANSWER_UNREAD`) and a variable read from the environment
-  (`E_VARIABLE_UNDECLARED`). It also reports `ctx.deliver` without the decision (`E_DELIVERY_UNDECIDED`), or when no job
-  with `every` sends or starts the job that does (`E_DELIVERY_UNSCHEDULED`). An add-on that calls another host must
-  declare it. `npm run ready` warns with the npm packages that the handlers use.
+  (`E_VARIABLE_UNDECLARED`). It also reports `ctx.deliver` without the decision (`E_DELIVERY_UNDECIDED`), or when
+  neither a job with `every` nor `reconciled` of a projection sends or starts the job that does
+  (`E_DELIVERY_UNSCHEDULED`). An add-on that calls another host must declare it. `npm run ready` warns with the npm
+  packages that the handlers use.
 - `create-clockify-addon --check` reports a send with `ctx.outside` in a job, a webhook or a lifecycle hook, where nobody
   waits for the answer (`E_RAW_SEND`). `ctx.deliver` is the way there. A `// raw-send: <reason>` comment above the call
   accepts one whose answer the handler needs. The check, `npm run ready` and the verify step of the workflow list each
@@ -932,8 +1068,9 @@ bench:agents:dry-run` validates every task and grades the reference solutions wi
 - `workedDays` and `workShifts` in `/define`: the time worked on each local day, split at midnight, and the shifts of a
   person with the rest before each. Overlapping entries count once, and a clock change counts the hours that passed.
 - `hoursToMilliseconds` in `/define` converts a limit in hours, such as 8.2, to whole milliseconds.
-- `viewerCalendar` in `/define` gives the viewer's time zone and week start. The page still opens when Clockify does not
-  answer the profile, and `assumed` names what stood in.
+- `viewerCalendar` in `/define` gives the viewer's time zone and week start. It throws when Clockify does not give the
+  profile, so that an action never writes for the wrong days. A page that shows something rather than nothing passes
+  `{ assumeUtc: true }`: UTC and Monday then stand in, and `assumed` says so.
 - The proposal asks whether breaks, holidays and time off count (`period.entryTypes`), and `--check` compares the answer
   with the code. The proposal and the handler stub say that the stop of a timer names no entry.
 - The recipe `local-time.md` covers entry types, limits in hours, work over midnight, rest between shifts and stopping a
@@ -943,17 +1080,21 @@ bench:agents:dry-run` validates every task and grades the reference solutions wi
   any record. Both read again when Clockify does not show a new record yet. When a `NEW_` event still
   finds nothing, they throw, so that Clockify sends the delivery again. When a later attempt, 15 seconds
   after the first or more, finds nothing either, they give `undefined`: somebody deleted the new record.
-  The webhook stub of a new add-on starts with the one that fits its events and `uses`.
+  The webhook stub of a new add-on starts with the one that fits its events and `uses`. `recordOrGone(read)`
+  is the read for a job: once, and `undefined` when Clockify no longer has the record.
 - The proposal names a webhook that follows time entries without a scheduled job that reads them again,
   because a bulk edit can send no event.
 - `isClockifyNotFound(error)` from `/clockify115` says whether a call failed because Clockify has no such
   record. It also knows the malformed ID that the SDK refuses to send.
 - The example payload of a time-entry webhook has `task` and `tags`, as Clockify's deliveries have, and
   no `taskId` and `tagIds`.
-- `projectManagers(ctx.clockify)` and `teamManagers(ctx.clockify, userId)` from `/define` find who
-  manages a project or a person. The owner and the admins stand in when nobody does, and `standIn`
-  says so. `projectManagers` throws when Clockify's list does not say which projects a project manager
-  has. The recipe `people.md` shows both.
+- `isWorkspaceAdmin(user)` from `/define` tells whether a person of `users.list` is the owner or an admin. The list calls
+  the owner `WORKSPACE_OWN`, not `OWNER`. It throws for a person that was read without `"include-roles": true`.
+- `projectManagers(ctx.clockify)` and `teamManagers(ctx.clockify)` from `/define` find who
+  manages a project or a person. Each reads the list of people once, for any number of projects or
+  people. The owner and the admins stand in when nobody does, and `standIn` says so. `projectManagers`
+  throws when Clockify's list does not say which projects a project manager has. The recipe `people.md`
+  shows both, and a test compiles each call that a generated handler stub shows for the kit's helpers.
 - `planImport` from `/define` decides what to create, update, remove and leave alone when Clockify
   follows a source outside it, such as a calendar. An event that moves away from an entry that a person
   changed or deleted, or from a past day, is `held` and not booked twice. The recipe
@@ -978,12 +1119,17 @@ bench:agents:dry-run` validates every task and grades the reference solutions wi
 - The proposal of the request workflow asks the questions that a request leaves open: time zone, week
   start, running timers, rounding, who may see the result, whose records it has, deactivated users,
   amount, currency, archived projects and deleted entries. `settings.zero` asks what 0 does in a number
-  field of the settings form, because Clockify stores a field that an admin empties as 0. Each question has
-  an example and what each option does to it. The answers go into `decisions` in `addon.spec.json`, as `answered` or as
-  `defaulted` with a reason. `--workflow approve` refuses with `E_WORKFLOW_UNDECIDED` while a question
+  field of the settings form, because Clockify stores a field that an admin empties as 0. `hosting.platform` asks
+  where the add-on runs when the request names Cloudflare, Node.js, PostgreSQL or SQLite and the spec has another
+  runtime or store. What the add-on reads raises the questions about running timers and breaks, and no word of the
+  request does. The list of entries that `stopTimer` needs raises the one about the time zone only when the request
+  speaks of a period. Each question has an example and what each option does to it. The answers go into `decisions` in
+  `addon.spec.json`, as `answered` or as `defaulted` with a reason. `--workflow approve` refuses with `E_WORKFLOW_UNDECIDED` while a question
   has no answer. The project gets the choices in `src/generated/decisions.ts`, and the spec check
   reports `E_DECISION_CONTRADICTED` when a handler uses another time zone than the recorded one. The
-  viewer's time zone is accepted for `user`.
+  viewer's time zone is accepted for `user`, and so are the plain dates of a `localPeriod` in any zone. A
+  `// wide-window: <reason>` comment accepts a window that only has to hold every entry, such as one in UTC with a day
+  more on each side, when the code then gives each entry its day in the right zone.
 - `create-clockify-addon [directory] --impact <operation>[,<operation>]` (and `findAddonImpact`) lists each add-on,
   handler and file line that uses a Clockify operation, directly or through a helper of the SDK or the kit, and
   what runs the handler. `--impact @drift-report.json` takes the drifted operations of a `clockify-ts-sdk` drift
@@ -1255,7 +1401,8 @@ bench:agents:dry-run` validates every task and grades the reference solutions wi
   add-on's tables. A failure names the invariant and the seed that replays it, with the trace.
   `formatInvariantReport`, `assertInvariants`, `seededRandom` and `migrationTables` help.
 - `checkInvariants` can act as other people, restart the process and stand between the add-on and
-  Clockify: `world.action(path, body, { user, role })` sends a page action as another roster member,
+  Clockify: `world.action(path, body, { user, role })` sends a page action as another person of the
+  emulator's workspace, with the role that this workspace gives them,
   `world.restart({ crash, laterMs })` starts a new instance on the same database (with `crash`, the
   old one is abandoned mid-work), `world.advance(ms)` lets virtual time pass for the add-on, the
   schedule and the twin, and `world.events` holds what the add-on reported through `observe`. New

@@ -206,8 +206,8 @@ describe("what changed since the approval", { timeout: 120_000 }, () => {
       body: string,
     ) => `import { defineInvariants } from "@apet97/clockify-addon-sdk/testing";
 ${body}`;
-    const suite = `const LIMITS = [1, 5];
-const TITLE = "a b";
+    const suite = `export const LIMITS = [1, 5];
+export const TITLE = "a b";
 /** Comment one. */
 const first = { name: "from a variable", check: () => undefined };
 export const invariants = defineInvariants({
@@ -267,7 +267,7 @@ export const invariants = defineInvariants({
       ],
       [
         "only the layout",
-        (text) => text.replace('const TITLE = "a b";', '\nconst TITLE = "a b";'),
+        (text) => text.replace("export const TITLE", "\nexport const TITLE"),
         ["- Changed only the order or the layout in `workflow/invariants.ts`. Read the file."],
       ],
     ])("%s", async (_name, change, expected) => {

@@ -1,16 +1,11 @@
 import { randomBytes } from "node:crypto";
-import {
-  mkdir,
-  mkdtemp,
-  readFile,
-  readdir,
-  rm,
-  writeFile,
-} from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { delimiter, join, resolve } from "node:path";
+import { approvalFinding, read } from "./approval.mjs";
 import { peer } from "./compile.mjs";
 import { hideSecrets } from "./host.mjs";
+import { openQuestions } from "./open-questions.mjs";
 import { workerVariables } from "./outside.mjs";
 import { placeholderKey } from "./spec-rules.mjs";
 import { refuse } from "./schema.mjs";
@@ -28,15 +23,6 @@ const nodeRecipe =
   "npm run deploy deploys Cloudflare Workers projects. For a Node project, follow the Node recipe in docs/guides/deployment-and-operations.md.";
 
 const fail = (reason) => refuse("E_DEPLOY", "deploy", reason);
-
-async function read(directory, name) {
-  try {
-    return await readFile(join(directory, name), "utf8");
-  } catch (error) {
-    if (error.code === "ENOENT") return undefined;
-    throw error;
-  }
-}
 
 /** The value of `name = "value"` in wrangler.toml, if set. */
 function tomlValue(text, name) {
@@ -102,10 +88,11 @@ async function checkManifest(url, expected, sdk, { attempts = 20 } = {}) {
 
 /**
  * Deploy a Workers spec project to the Cloudflare account wrangler is logged in to, as the Worker
- * named in wrangler.toml. It runs `npm run verify` (skipped only with `force`), creates the D1
- * database on the first deploy and writes its ID to wrangler.toml, applies migrations/ when the
- * project has one, sets ADDON_KEY as a Worker secret when the Worker has none, deploys the bundle
- * and checks that the deployed /manifest answers 200 and validates. It never prints a secret.
+ * named in wrangler.toml. It refuses a spec with an open question, runs `npm run verify` and refuses an
+ * approval that does not cover the files (these two skipped only with `force`), creates the D1 database
+ * on the first deploy and writes its ID to wrangler.toml, applies migrations/ when the project has one,
+ * sets ADDON_KEY as a Worker secret when the Worker has none, deploys the bundle and checks that the
+ * deployed /manifest answers 200 and validates. It never prints a secret.
  */
 export async function deployAddon({
   directory = ".",
@@ -127,6 +114,8 @@ export async function deployAddon({
   if (!name) fail("wrangler.toml must name the Worker (name = ...).");
 
   const spec = JSON.parse((await read(target, "addon.spec.json")) ?? "{}");
+  const open = openQuestions(spec);
+  if (open) fail(open);
 
   if (force)
     log(
@@ -139,6 +128,11 @@ export async function deployAddon({
         `npm run verify failed, so nothing was deployed. Fix it, or pass --force to deploy anyway:\n${hideSecrets(tail(verify.output))}`,
       );
     log("npm run verify passed.");
+    const stale = await approvalFinding(target);
+    if (stale)
+      fail(
+        `${stale.message} Nothing was deployed. Pass --force to deploy without the approval.`,
+      );
   }
 
   const secrets = [];

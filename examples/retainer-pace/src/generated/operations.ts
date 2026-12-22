@@ -5,7 +5,7 @@ export const metadata = {
   description: "Shows how fast each client or project retainer uses its hours.",
   iconPath: "/icon.svg",
   schemaVersion: "1.6",
-  minimalSubscriptionPlan: "FREE",
+  minimalSubscriptionPlan: "BASIC",
   runtime: "node",
   store: "sqlite",
   scopes: [
@@ -23,11 +23,11 @@ export const operations = {
   "actions.remove": [],
   "components.overview": ["workspaces.get"],
   "components.retainers": ["workspaces.get"],
-  "webhooks.entries": ["timeEntries.get", "projects.get"],
   settings: ["users.getCurrentUser"],
-  "jobs.reconcile": [
+  "projections.time_entries.changed": ["projects.get"],
+  "projections.time_entries.reconciled": [
     "workspaces.get",
+    "projects.list",
     "reports.detailed",
-    "timeEntries.listInProgress",
   ],
 } as const;

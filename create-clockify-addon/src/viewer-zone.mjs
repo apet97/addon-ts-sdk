@@ -1,14 +1,47 @@
-import { sdk } from "./compile.mjs";
+import { client, sdk } from "./compile.mjs";
+import { wraps } from "./syntax.mjs";
 
 /** What a decision's finding advises, by the choice that the spec records. */
 export const decisionAdvice = {
   "period.timeZone": {
     viewer: `Take the time zone from viewerCalendar(ctx.clockify, ctx.claims) of ${sdk}/define, and give it to the call. It asks the profile when the token names no zone.`,
     user: `Take the time zone of the person who logged the time from users.list. On a page of the viewer's own entries, take it from viewerCalendar(ctx.clockify, ctx.claims) of ${sdk}/define.`,
+    workspace:
+      "Give the call the time zone that an admin set in the add-on, and read it where the code needs it.",
+  },
+  "period.weekStart": {
+    monday: 'Pass weekStart: "MONDAY".',
+    sunday: 'Pass weekStart: "SUNDAY".',
+    profile: `Take the day from viewerCalendar(ctx.clockify, ctx.claims) of ${sdk}/define, or from the settings of the person in users.list, and pass it as weekStart.`,
+    workspace:
+      "Take the day from workspaceSettings.weekStart of ctx.clockify.workspaces.get(), and pass it as weekStart. Clockify starts a week on Monday when the settings name no day.",
   },
   "period.entryTypes": {
-    work: `Read working time with timeEntriesIn(ctx.clockify, window, { types: ["REGULAR"] }) from ${sdk}/define. A filter after a read of every type is not needed then.`,
+    work: `Read working time with timeEntriesIn(ctx.clockify, window, { types: ["REGULAR"] }) from ${sdk}/define. A filter after a read of every type is not needed then. In a detailed report, skip each row whose \`type\` is another.`,
   },
+  "period.runningTimers": {
+    counted:
+      "Count a timer from its start to ctx.now(). timeEntriesIn gives it with running: true, as an entry without an end. timeEntries.listInProgress lists each timer that runs now, for an add-on that reads reports. A projection keeps it with running: true. Where the code must leave out timers in one place, pass running: true there too and skip the entries without an end.",
+    skipped:
+      "Leave running: true out of timeEntriesIn. Where the code needs the timers for something else, skip each entry without an end before it counts.",
+  },
+  "period.rounding": {
+    exact: "Send rounding: false, and round only the figure that you show.",
+    clockify: `Send rounding: true in the report request, or round each entry with roundDuration of ${client}/domain by the rule in workspaceSettings.round.`,
+    custom: "Send rounding: false, and apply the rule to the exact time.",
+  },
+  "records.archivedProjects": {
+    included:
+      "Leave `archived` out of the report request. The report then has the time on archived projects too.",
+    "active-only": "Send archived: false in the report request.",
+  },
+};
+
+/** The comment that accepts a period in another zone than the decision, and when it is right. */
+export const wideWindow = {
+  escape: "wide-window",
+  advice:
+    "A window that only has to hold every entry can be in any zone when the code then gives each entry its day in the right one: start it a day early, end it a day late, and write a // wide-window: <reason> comment above the line.",
 };
 
 /**
@@ -25,8 +58,11 @@ export function zoneSources({ ts, checker, packageOf, bare }) {
     if (!declaration) return;
     if (symbol.name === "timezone")
       return { reading: "token", how: "the timezone claim" };
+    const calendar = declaration.parent.name?.text === "ViewerCalendar";
+    if (symbol.name === "weekStart" && calendar)
+      return { reading: "profile", how: "viewerCalendar" };
     if (symbol.name !== "timeZone") return;
-    return declaration.parent.name?.text === "ViewerCalendar"
+    return calendar
       ? { reading: "viewer", how: "viewerCalendar" }
       : { reading: "token", how: "ctx.timeZone" };
   }
@@ -44,7 +80,7 @@ export function zoneSources({ ts, checker, packageOf, bare }) {
   function zoneSource(input) {
     const node = bare(ts, input);
     if (ts.isStringLiteralLike(node))
-      return { reading: "fixed", how: `"${node.text}"` };
+      return { reading: "fixed", how: `"${node.text}"`, text: node.text };
     if (ts.isPropertyAccessExpression(node)) return readSource(node);
     const parts = ts.isConditionalExpression(node)
       ? [node.whenTrue, node.whenFalse]
@@ -58,13 +94,19 @@ export function zoneSources({ ts, checker, packageOf, bare }) {
     if (parts) {
       const [first, second] = parts.map(zoneSource);
       if (!first || !second) return;
+      // One of two texts, which the code picks later.
+      if (first.text !== second.text && first.reading === second.reading)
+        return { ...first, text: undefined };
       // A zone written as text stands in for one that is missing.
       if (second.reading === "fixed" || first.reading === second.reading)
         return first;
       return first.reading === "fixed" ? second : undefined;
     }
     if (!ts.isIdentifier(node)) return;
-    const declaration = checker.getSymbolAtLocation(node)?.valueDeclaration;
+    const symbol = ts.isShorthandPropertyAssignment(node.parent)
+      ? checker.getShorthandAssignmentValueSymbol(node.parent)
+      : checker.getSymbolAtLocation(node);
+    const declaration = symbol?.valueDeclaration;
     if (!declaration) return;
     if (ts.isBindingElement(declaration)) return readSource(declaration);
     if (
@@ -74,8 +116,50 @@ export function zoneSources({ ts, checker, packageOf, bare }) {
     )
       return zoneSource(declaration.initializer);
   }
+  /** Each place that names a variable of a file. */
+  function usesOf(declaration) {
+    const variable = checker.getSymbolAtLocation(declaration.name);
+    const uses = [];
+    const look = (node) => {
+      if (
+        ts.isIdentifier(node) &&
+        node.text === variable.name &&
+        node !== declaration.name
+      ) {
+        const { parent } = node;
+        const named = ts.isShorthandPropertyAssignment(parent)
+          ? checker.getShorthandAssignmentValueSymbol(parent)
+          : ts.isExportSpecifier(parent)
+            ? checker.getExportSpecifierLocalTargetSymbol(parent)
+            : checker.getSymbolAtLocation(node);
+        if (named === variable) uses.push(node);
+      }
+      ts.forEachChild(node, look);
+    };
+    look(declaration.getSourceFile());
+    return uses;
+  }
+  /** Whether the code takes only `from` and `through` of a `localPeriod`. No time zone changes these plain dates. */
+  function takesOnlyDates(input) {
+    const isDate = ({ text }) => text === "from" || text === "through";
+    let node = input;
+    while (wraps(ts, node.parent)) node = node.parent;
+    const { parent } = node;
+    if (ts.isPropertyAccessExpression(parent)) return isDate(parent.name);
+    if (!ts.isVariableDeclaration(parent)) return false;
+    if (ts.isObjectBindingPattern(parent.name))
+      return parent.name.elements.every(
+        ({ dotDotDotToken, propertyName, name }) =>
+          !dotDotDotToken && isDate(propertyName ?? name),
+      );
+    return (
+      !(ts.getCombinedModifierFlags(parent) & ts.ModifierFlags.Export) &&
+      usesOf(parent).every(takesOnlyDates)
+    );
+  }
   return {
     zoneSource,
+    takesOnlyDates,
     /** A read of `ctx.timeZone`, wherever its value goes: only the viewer's own zone is contradicted by it. */
     contextZone(node) {
       const found = readSource(node);

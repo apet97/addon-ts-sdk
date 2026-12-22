@@ -1,7 +1,8 @@
 import { mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { onTestFinished } from "vitest";
+import pg from "pg";
+import { onTestFinished, vi } from "vitest";
 import { checkAddonReadiness, generateFromSpec } from "../../create-clockify-addon/src/index.mjs";
 
 export const readinessTimeoutMs = 120_000;
@@ -98,4 +99,34 @@ export async function ready(
     found: (id: string) => report.checks.find((check) => check.id === id),
     status: Object.fromEntries(report.checks.map((c) => [c.id, c.status])),
   };
+}
+
+/**
+ * Gives the processes that this test starts a PostgreSQL database of their own, and lists the schemas that they made in
+ * it. In the shared database, a test file that runs at the same time makes and drops such schemas too.
+ */
+export async function ownDatabase(connectionString: string) {
+  const name = "ready_" + crypto.randomUUID().replaceAll("-", "");
+  const url = new URL(connectionString);
+  url.pathname = name;
+  // Clients and not pools: the end of a pool does not wait until its connections are closed, and the drop ends an open
+  // connection with an error that no test catches.
+  const server = new pg.Client({ connectionString });
+  await server.connect();
+  await server.query(`CREATE DATABASE ${name}`);
+  const own = new pg.Client({ connectionString: url.href });
+  await own.connect();
+  vi.stubEnv("CLOCKIFY_TEST_POSTGRES_URL", url.href);
+  onTestFinished(async () => {
+    vi.unstubAllEnvs();
+    await own.end();
+    await server.query(`DROP DATABASE ${name} WITH (FORCE)`);
+    await server.end();
+  });
+  return async () =>
+    (
+      await own.query<{ name: string }>(
+        "SELECT schema_name AS name FROM information_schema.schemata WHERE schema_name LIKE 'ready\\_%'",
+      )
+    ).rows.map(({ name }) => name);
 }

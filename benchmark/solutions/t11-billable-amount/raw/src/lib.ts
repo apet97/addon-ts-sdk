@@ -7,7 +7,6 @@ export type Claims = Record<string, unknown> & {
   workspaceId: string;
   user?: string;
   workspaceRole?: string;
-  timezone?: string;
   backendUrl?: string;
 };
 export type Reply = {
@@ -72,7 +71,10 @@ export class Api {
   async request(method: string, path: string, body?: unknown): Promise<any> {
     for (let attempt = 0; ; attempt++) {
       const response = await fetch(
-        this.base + path.replace("{ws}", `/workspaces/${this.workspaceId}`),
+        // The address that Clockify sends ends before the version.
+        this.base +
+          "/v1" +
+          path.replace("{ws}", `/workspaces/${this.workspaceId}`),
         {
           method,
           headers: {

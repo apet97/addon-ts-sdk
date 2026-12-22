@@ -5,9 +5,11 @@ import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
+import { approvalFinding } from "./approval.mjs";
 import { cronAdvice } from "./cron.mjs";
 import { auditGap } from "./dependency-audit.mjs";
 import { older } from "./node-version.mjs";
+import { decisionsRule } from "./open-questions.mjs";
 import { outsideCheck, packageCheck } from "./outside.mjs";
 import { AddonSpecError } from "./schema.mjs";
 import { checkAddonScopes } from "./scopes.mjs";
@@ -76,6 +78,7 @@ const invariantsTest = "tests/invariants.test.ts";
 /** The published Marketplace guidance that each check enforces. A local budget is marked as local. */
 export const readinessGuidance = {
   spec: manifestDocs,
+  approval: "local check: the approval covers the request, spec and invariants",
   scopes:
     publishing +
     "#data-protection (least privilege) and " +
@@ -90,6 +93,7 @@ export const readinessGuidance = {
   deployment: publishing + "#data-protection",
   key: manifestDocs + "#top-level-properties",
   listing: publishing + "#how-to-create-add-on",
+  decisions: "local check: each question of the spec has an answer",
   outside: publishing + "#data-protection",
   packages: publishing + "#data-protection",
   runtime: checklist + "#configurations",
@@ -106,6 +110,7 @@ export const readinessGuidance = {
   "tests.routes": "local check: a written test checks each view and action",
   "routes.success": "local check: each view and action answers with success",
   "pages.buttons": "local check: a button sends all that its action needs",
+  "actions.access": publishing + "#authentication-authorization",
   webhooks: checklist + "#webhooks",
   "jobs.schedules": "local check: scheduled jobs start and succeed",
   "jobs.work": "local check: each job runs and calls Clockify",
@@ -152,13 +157,13 @@ async function sources(directory, prefix = "src/") {
   return found;
 }
 
-function deployment(target, files, jobs) {
+function deployment(target, files, spec) {
   const { wrangler = "", ignore = "" } = files;
   const config = [];
   if (target.store === "d1") {
     if (wrangler.includes(placeholderDatabase))
       config.push("replace the D1 database ID in wrangler.toml");
-    const advice = cronAdvice(wrangler, jobs);
+    const advice = cronAdvice(wrangler, spec);
     if (advice) config.push(advice);
     if (/^ADDON_KEY\s*=/m.test(wrangler))
       config.push("store ADDON_KEY with wrangler secret put");
@@ -515,6 +520,13 @@ export async function checkAddonReadiness(options = {}) {
   const code =
     checks[0].status === "pass" ? await scopes(directory) : undefined;
   if (code) checks.push(...code.checks);
+  const stale = await approvalFinding(directory);
+  if (stale)
+    checks.push({
+      id: "approval",
+      status: "fail",
+      message: `${stale.code} ${stale.message}`,
+    });
   const read = (name) =>
     readFile(join(directory, name), "utf8").catch(() => "");
   const [spec, manifest, pkg, wrangler, ignore] = await Promise.all(
@@ -542,9 +554,10 @@ export async function checkAddonReadiness(options = {}) {
   const compiled = JSON.parse(manifest);
   checks.push(
     planRule(directory, compiled, parsed, options.plan),
-    ...deployment(target, { wrangler, ignore }, parsed.jobs),
+    ...deployment(target, { wrangler, ignore }, parsed),
     keyRule(compiled.key, ", then run npm run regenerate"),
     listingRule(compiled),
+    decisionsRule(parsed),
     ...outsideCheck(parsed, directory, wrangler),
   );
   if (code) {

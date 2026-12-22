@@ -1,4 +1,5 @@
 import { spawnSync } from "node:child_process";
+import { readFileSync } from "node:fs";
 import { cp, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -183,6 +184,15 @@ const kinds = ["save"] as const;`,
     expect(await refused({ ...spec, jobs: { count: { uses } } })).toContain(
       "plan: Raise minimalSubscriptionPlan in addon.spec.json or remove the operation: timeEntries.createForUser needs BASIC (time-tracking, add-time-for-others) for the record of another user, and jobs.count acts for the whole workspace.",
     );
+    // A projection calls its handlers with the same token as a webhook or a job.
+    expect(
+      on("FREE", {
+        projections: { entries: { source: "timeEntries", running: false, changed: { uses } } },
+      }),
+    ).toMatchObject({
+      status: "fail",
+      message: expect.stringContaining("projections.entries.changed acts for the whole workspace."),
+    });
     // An action works with the rights of the person who starts it, and that person's own records need no plan.
     expect(on("FREE", { actions: { log: { uses } } })).toEqual({
       id: "plan",
@@ -190,6 +200,20 @@ const kinds = ["save"] as const;`,
       message:
         "timeEntries.createForUser needs BASIC (time-tracking, add-time-for-others) for the record of another user. If actions.log can change one, raise minimalSubscriptionPlan in addon.spec.json.",
     });
+  });
+
+  it("asks an add-on that reads approvals for the plan that has them", () => {
+    const repository = resolve(import.meta.dirname, "../..");
+    const approval = JSON.parse(
+      readFileSync(join(repository, "examples/client-approval/addon.spec.json"), "utf8"),
+    ) as { minimalSubscriptionPlan: string };
+    const rule = (minimalSubscriptionPlan: string) =>
+      planRule(repository, { minimalSubscriptionPlan }, approval);
+    expect(rule("FREE")).toMatchObject({
+      status: "fail",
+      message: expect.stringContaining("approvals.list needs STANDARD"),
+    });
+    expect(rule(approval.minimalSubscriptionPlan)).toMatchObject({ status: "pass" });
   });
 
   it("knows a text for each condition of the SDK's plan table", async () => {
@@ -216,6 +240,55 @@ const kinds = ["save"] as const;`,
     );
     expect(message).toMatch(/E_INVARIANTS_TYPES workflow\/invariants\.ts:\d+ TS2322 /);
     expect(message).toMatch(/TS2345 /);
+  });
+
+  it("refuses invariants that the lint of the project refuses, before a person approves them", async () => {
+    const message = await refused(
+      spec,
+      suite({
+        before: "const unused = 1;",
+        step: "const [first] = [1, 2].filter((n) => n > world.random.int(3)); if (first === undefined) return; if (first === null) return;",
+      }),
+    );
+    expect(message).toMatch(
+      /E_INVARIANTS_LINT workflow\/invariants\.ts:\d+ @typescript-eslint\/no-unused-vars 'unused' .* npm run lint refuses this\./,
+    );
+    // The rules that read the types run too. A guard of an item that can be missing is no finding.
+    expect(message.match(/no-unnecessary-condition/g)).toHaveLength(1);
+  });
+
+  it("lints the invariants with the config of the project, which the author can change", async () => {
+    const { directory, proposal } = await project(
+      spec,
+      suite({ before: "export const loose: any = 1;" }),
+    );
+    const rules = (any: string, exported: string) =>
+      writeFile(
+        join(directory, "eslint.config.mjs"),
+        `import tseslint from "typescript-eslint";
+export default [
+  ...tseslint.configs.recommended,
+  { files: ["**/*.ts"], languageOptions: { parserOptions: { projectService: true, tsconfigRootDir: import.meta.dirname } } },
+  { files: ["workflow/**/*.ts"], rules: { "@typescript-eslint/no-explicit-any": "${any}", "no-restricted-syntax": ["${exported}", "ExportNamedDeclaration"] } },
+];`,
+      );
+    await expect(proposeAddon({ directory })).rejects.toThrow(
+      /E_INVARIANTS_LINT .*no-explicit-any/,
+    );
+    await rules("off", "off");
+    await expect(proposeAddon({ directory })).rejects.toThrow(
+      /E_SPEC_PEER eslint\.config\.mjs — Cannot find package 'typescript-eslint'.*npm install/,
+    );
+    await symlink(
+      resolve(import.meta.dirname, "../../node_modules"),
+      join(directory, "node_modules"),
+    );
+    await proposeAddon({ directory });
+    expect(await readFile(proposal, "utf8")).toContain("Week goals");
+    await rules("off", "error");
+    await expect(proposeAddon({ directory })).rejects.toThrow(
+      /E_INVARIANTS_LINT .*no-restricted-syntax/,
+    );
   });
 
   it("refuses an option that the harness or the emulator does not know or accept", async () => {
@@ -301,7 +374,7 @@ const kinds = ["save"] as const;`,
     const before = (key: string) => `import { decisions } from "../src/generated/decisions.js";
 import { tokenCodec } from "../src/generated/codec.js";
 import { addon } from "../src/generated/addon.js";
-if (decisions[${key}] !== "admins" || !addon || !tokenCodec) throw new Error("stale");`;
+export const generated = [decisions[${key}], addon, tokenCodec];`;
     expect(await proposed(decided, suite({ before: before('"people.viewers"') }))).toContain(
       "# Proposal",
     );
@@ -447,7 +520,14 @@ const queue = ["/none"];`,
       await symlink(await realpath(join(repository, "node_modules", name)), at, "dir");
     };
     const scope = "@apet97/clockify";
-    for (const name of [`${scope}-addon-sdk`, `${scope}115-sdk`, "prettier", "typescript"])
+    for (const name of [
+      `${scope}-addon-sdk`,
+      `${scope}115-sdk`,
+      "prettier",
+      "typescript",
+      "eslint",
+      "typescript-eslint",
+    ])
       await link("creator", name);
     const propose = (folder: string) =>
       spawnSync(
@@ -518,6 +598,48 @@ const queue = ["/none"];`,
     expect(text).toContain("It runs in `jobs.count` (a schedule; `actions.recount`, ADMINS).");
     expect(text).toContain("`links.review.submit` (anyone with the link)");
     expect(text).not.toMatch(/`(?:tags\.create|projects\.list)` (?:deletes|overwrites)/);
+  });
+
+  it("shows a projection with its handlers, its table and who starts its job, and knows the lists and the calls of the SDK", async () => {
+    const text = await proposed(
+      {
+        ...spec,
+        actions: {
+          ...spec.actions,
+          refresh: { accessLevel: "ADMINS", start: "projection.entries" },
+        },
+        projections: {
+          entries: {
+            source: "timeEntries",
+            fields: ["projectId"],
+            running: false,
+            changed: { uses: ["timeEntries.updateForUser"] },
+            reconciled: { uses: ["timeEntries.delete"] },
+          },
+        },
+        migrations: [
+          ...spec.migrations,
+          // The SDK makes the table of the projection before the migrations of the add-on run.
+          { version: 2, statements: ["CREATE INDEX of_project ON entries (project_id)"] },
+        ],
+      },
+      suite({
+        before: `import { timeEntryFaults, timeEntrySteps } from "@apet97/clockify-addon-sdk/testing";`,
+        // Its faults name timeEntries.listForUser and users.list, which only the SDK calls here.
+        options: "faults: timeEntryFaults,",
+      }).replace("steps: [", "steps: [...timeEntrySteps, "),
+    );
+    for (const line of [
+      "- Projection `projections.entries`: a copy of every time entry, finished entries only, with `projectId`. The SDK keeps it with webhooks and an hourly job.",
+      "- Route `actions.refresh`, POST `/actions/refresh`, ADMINS, starts `projections.entries`.",
+      "- Stored tables: `entries`, `goals`. Uninstall deletes the workspace's rows from each.",
+      "- `timeEntries.updateForUser` overwrites a record in Clockify, which can belong to another person. It runs in `projections.entries.changed` (a Clockify event of a time entry).",
+      "- `timeEntries.delete` deletes a record in Clockify, which can belong to another person. It runs in `projections.entries.reconciled` (a schedule; `actions.refresh`, ADMINS).",
+      "Steps: every step of timeEntrySteps; an admin works.",
+      "Faults: every fault of timeEntryFaults.",
+    ])
+      expect(text).toContain(line);
+    expect(text).not.toContain("only on the happy path");
   });
 
   it("runs the migrations, and shows a table that uninstall cannot empty", async () => {

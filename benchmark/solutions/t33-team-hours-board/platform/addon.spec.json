@@ -1,0 +1,23 @@
+{
+  "specVersion": 2,
+  "key": "team-hours-board",
+  "name": "Team hours board",
+  "description": "Shows how much time each person has tracked.",
+  "schemaVersion": "1.3",
+  "runtime": "node",
+  "store": "sqlite",
+  "projections": { "entries": { "source": "timeEntries", "running": false } },
+  "components": {
+    "board": {
+      "type": "sidebar",
+      "label": "Team hours",
+      "accessLevel": "EVERYONE",
+      "path": "/board",
+      "views": {
+        "teamHours": { "path": "/api/team-hours", "accessLevel": "EVERYONE" }
+      }
+    }
+  },
+  "lifecycle": { "installed": { "uses": [] } },
+  "$schema": "./node_modules/create-clockify-addon/addon.spec.schema.json"
+}

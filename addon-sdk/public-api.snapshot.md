@@ -156,7 +156,7 @@ import { Addon, type AddonOptions, type AddonErrorReporter } from "../shared/add
 import { RequestHandler } from "../shared/handler.js";
 import { ClockifyManifest, ClockifySchemaVersion } from "./clockify-manifest.js";
 import { ClockifyWebhook, ClockifyLifecycleEvent, ClockifyComponent } from "./clockify-models.js";
-import type { ClockifySignatureParser } from "./clockify-signature-parser.js";
+import type { ClockifySignatureParser, ClockifyWorkspaceRole } from "./clockify-signature-parser.js";
 import { type ClockifyInstallationStore } from "./clockify-installation-store.js";
 import type { ClockifyInstalledLifecycleRequestHandler, ClockifyVerifiedComponentRequestHandler, ClockifyVerifiedWebhookRequestHandler, ClockifyTokenVerificationOptions, ClockifyWebhookVerificationOptions, ClockifyWebhookAuthTokenLookup } from "./clockify-request-types.js";
 import type { ClockifyDeletedLifecyclePayload, ClockifyInstalledLifecyclePayload, ClockifyStatusChangedLifecyclePayload, ClockifySettingsUpdatedLifecyclePayload, ClockifyLifecycleMatchedClaims } from "./clockify-lifecycle.js";
@@ -165,7 +165,8 @@ export interface ClockifyVerifiedEndpointOptions extends ClockifyTokenVerificati
     readonly parser?: ClockifySignatureParser;
 }
 export interface ClockifyVerifiedComponentRequestOptions extends ClockifyVerifiedEndpointOptions {
-    readonly requiredRoles?: readonly string[];
+    /** Only a viewer whose token names one of these roles opens the page. Another one gets 403. */
+    readonly requiredRoles?: readonly ClockifyWorkspaceRole[];
 }
 export type ClockifyWebhookEndpointOptions = ClockifyVerifiedEndpointOptions & Omit<ClockifyWebhookVerificationOptions, "expectedEventType" | "expectedWebhookAuthToken"> & ({
     expectedWebhookAuthToken: string;
@@ -277,6 +278,11 @@ export declare const ClockifySignatureClaims: {
 };
 export declare const CLOCKIFY_JWT_ISSUER = "clockify";
 export declare const CLOCKIFY_JWT_ADDON_TYPE = "addon";
+/**
+ * The roles that a page's token names. A team manager's token says `REGULAR_USER`, like a plain member's (measured).
+ * `users.list` with `include-roles` names the team managers.
+ */
+export type ClockifyWorkspaceRole = "OWNER" | "ADMIN" | "REGULAR_USER";
 export interface ClockifyAddonClaims {
     type: "addon";
     iss: "clockify";
@@ -291,7 +297,7 @@ export interface ClockifyAddonClaims {
     workspaceId?: string;
     addonId?: string;
     user?: string;
-    workspaceRole?: string;
+    workspaceRole?: ClockifyWorkspaceRole;
     language?: string;
     theme?: string;
     /**
@@ -518,7 +524,7 @@ export declare const verifyWebhookToken: typeof verifyClockifyWebhookRequest;
 
 ```ts
 import type { AddonRequest } from "../shared/request.js";
-import type { ClockifyAddonClaims } from "./clockify-signature-parser.js";
+import type { ClockifyAddonClaims, ClockifyWorkspaceRole } from "./clockify-signature-parser.js";
 export declare const ClockifyHeaders: {
     readonly SIGNATURE: "clockify-signature";
     readonly WEBHOOK_EVENT_TYPE: "clockify-webhook-event-type";
@@ -537,7 +543,7 @@ export interface ClockifyEnvironmentContext {
     workspaceId?: string;
     addonId?: string;
     user?: string;
-    workspaceRole?: string;
+    workspaceRole?: ClockifyWorkspaceRole;
     language?: string;
     theme?: string;
 }
@@ -4116,6 +4122,7 @@ export declare class ClockifyAddonClient {
 ```ts
 import type { ClockifyCryptoKey, ClockifyPrivateKeyInput } from "../clockify/clockify-crypto-key.js";
 import type { ClockifyInstalledLifecyclePayload } from "../clockify/clockify-lifecycle.js";
+import type { ClockifyAddonClaims } from "../clockify/clockify-signature-parser.js";
 import type { AddonRequest } from "../shared/request.js";
 export interface ClockifyTestKeys {
     publicKey: ClockifyCryptoKey;
@@ -4127,7 +4134,7 @@ export declare function createTestComponentRequest(token: string, overrides?: Pa
 export declare function createTestLifecycleRequest(token: string, payload: unknown, overrides?: Partial<AddonRequest>): AddonRequest;
 export declare function createTestWebhookRequest(token: string, eventType: string, payload: unknown, overrides?: Partial<AddonRequest>): AddonRequest;
 export declare function buildInstalledPayload(overrides?: Partial<ClockifyInstalledLifecyclePayload>): ClockifyInstalledLifecyclePayload;
-export declare function signTestToken(privateKey: ClockifyPrivateKeyInput, addonKey: string, claims?: Record<string, unknown>, expiresIn?: string | {
+export declare function signTestToken(privateKey: ClockifyPrivateKeyInput, addonKey: string, claims?: Pick<ClockifyAddonClaims, "workspaceRole"> & Record<string, unknown>, expiresIn?: string | {
     readonly includeExpiration?: boolean;
     readonly expiresIn?: string;
 }, options?: boolean | {
@@ -4166,7 +4173,7 @@ import { Addon, type AddonOptions, type AddonErrorReporter } from "../shared/add
 import { RequestHandler } from "../shared/handler.js";
 import { ClockifyManifest, ClockifySchemaVersion } from "./clockify-manifest.js";
 import { ClockifyWebhook, ClockifyLifecycleEvent, ClockifyComponent } from "./clockify-models.js";
-import type { ClockifySignatureParser } from "./clockify-signature-parser.js";
+import type { ClockifySignatureParser, ClockifyWorkspaceRole } from "./clockify-signature-parser.js";
 import { type ClockifyInstallationStore } from "./clockify-installation-store.js";
 import type { ClockifyInstalledLifecycleRequestHandler, ClockifyVerifiedComponentRequestHandler, ClockifyVerifiedWebhookRequestHandler, ClockifyTokenVerificationOptions, ClockifyWebhookVerificationOptions, ClockifyWebhookAuthTokenLookup } from "./clockify-request-types.js";
 import type { ClockifyDeletedLifecyclePayload, ClockifyInstalledLifecyclePayload, ClockifyStatusChangedLifecyclePayload, ClockifySettingsUpdatedLifecyclePayload, ClockifyLifecycleMatchedClaims } from "./clockify-lifecycle.js";
@@ -4175,7 +4182,8 @@ export interface ClockifyVerifiedEndpointOptions extends ClockifyTokenVerificati
     readonly parser?: ClockifySignatureParser;
 }
 export interface ClockifyVerifiedComponentRequestOptions extends ClockifyVerifiedEndpointOptions {
-    readonly requiredRoles?: readonly string[];
+    /** Only a viewer whose token names one of these roles opens the page. Another one gets 403. */
+    readonly requiredRoles?: readonly ClockifyWorkspaceRole[];
 }
 export type ClockifyWebhookEndpointOptions = ClockifyVerifiedEndpointOptions & Omit<ClockifyWebhookVerificationOptions, "expectedEventType" | "expectedWebhookAuthToken"> & ({
     expectedWebhookAuthToken: string;
@@ -4287,6 +4295,11 @@ export declare const ClockifySignatureClaims: {
 };
 export declare const CLOCKIFY_JWT_ISSUER = "clockify";
 export declare const CLOCKIFY_JWT_ADDON_TYPE = "addon";
+/**
+ * The roles that a page's token names. A team manager's token says `REGULAR_USER`, like a plain member's (measured).
+ * `users.list` with `include-roles` names the team managers.
+ */
+export type ClockifyWorkspaceRole = "OWNER" | "ADMIN" | "REGULAR_USER";
 export interface ClockifyAddonClaims {
     type: "addon";
     iss: "clockify";
@@ -4301,7 +4314,7 @@ export interface ClockifyAddonClaims {
     workspaceId?: string;
     addonId?: string;
     user?: string;
-    workspaceRole?: string;
+    workspaceRole?: ClockifyWorkspaceRole;
     language?: string;
     theme?: string;
     /**
@@ -4528,7 +4541,7 @@ export declare const verifyWebhookToken: typeof verifyClockifyWebhookRequest;
 
 ```ts
 import type { AddonRequest } from "../shared/request.js";
-import type { ClockifyAddonClaims } from "./clockify-signature-parser.js";
+import type { ClockifyAddonClaims, ClockifyWorkspaceRole } from "./clockify-signature-parser.js";
 export declare const ClockifyHeaders: {
     readonly SIGNATURE: "clockify-signature";
     readonly WEBHOOK_EVENT_TYPE: "clockify-webhook-event-type";
@@ -4547,7 +4560,7 @@ export interface ClockifyEnvironmentContext {
     workspaceId?: string;
     addonId?: string;
     user?: string;
-    workspaceRole?: string;
+    workspaceRole?: ClockifyWorkspaceRole;
     language?: string;
     theme?: string;
 }
@@ -8368,6 +8381,7 @@ export { outsideReceiver, type OutsideAnswer, type OutsideCall, type OutsideRece
 export { formatRefusal, refusalLog, type RefusalLog, type TwinRefusal } from "./refusals.js";
 export { openTwin, type OpenTwinOptions, type Twin, type TwinReply, type TwinRun } from "./twin.js";
 export type { TwinEmulator } from "./emulator.js";
+export { timeEntryFaults, timeEntrySteps } from "./entry-steps.js";
 export { exampleDeliveries, fillWorkspace, type ExampleDelivery, type FillableWorkspace, } from "./workspace.js";
 ```
 
@@ -8376,6 +8390,7 @@ export { exampleDeliveries, fillWorkspace, type ExampleDelivery, type FillableWo
 ```ts
 import type { ClockifyCryptoKey, ClockifyPrivateKeyInput } from "../clockify/clockify-crypto-key.js";
 import type { ClockifyInstalledLifecyclePayload } from "../clockify/clockify-lifecycle.js";
+import type { ClockifyAddonClaims } from "../clockify/clockify-signature-parser.js";
 import type { AddonRequest } from "../shared/request.js";
 export interface ClockifyTestKeys {
     publicKey: ClockifyCryptoKey;
@@ -8387,7 +8402,7 @@ export declare function createTestComponentRequest(token: string, overrides?: Pa
 export declare function createTestLifecycleRequest(token: string, payload: unknown, overrides?: Partial<AddonRequest>): AddonRequest;
 export declare function createTestWebhookRequest(token: string, eventType: string, payload: unknown, overrides?: Partial<AddonRequest>): AddonRequest;
 export declare function buildInstalledPayload(overrides?: Partial<ClockifyInstalledLifecyclePayload>): ClockifyInstalledLifecyclePayload;
-export declare function signTestToken(privateKey: ClockifyPrivateKeyInput, addonKey: string, claims?: Record<string, unknown>, expiresIn?: string | {
+export declare function signTestToken(privateKey: ClockifyPrivateKeyInput, addonKey: string, claims?: Pick<ClockifyAddonClaims, "workspaceRole"> & Record<string, unknown>, expiresIn?: string | {
     readonly includeExpiration?: boolean;
     readonly expiresIn?: string;
 }, options?: boolean | {
@@ -8538,7 +8553,11 @@ export interface InvariantWorld {
     readonly events: readonly AddonEvent[];
     /** Add a line to the run's trace, which a failure report shows. */
     note(text: string): void;
-    /** Fetch as a person in the workspace, the owner by default, as the Clockify web app would. */
+    /**
+     * Fetch as a person in the workspace, the owner by default, as the Clockify web app would. It throws when the twin has
+     * no measured answer (HTTP 501), so the run fails and names the request: change the step to one that Clockify's
+     * recordings cover.
+     */
     userFetch(userId?: string): typeof globalThis.fetch;
     /** Let one virtual hour pass, as `advance` does, then start every scheduled job that is due and wait for each to end. */
     runSchedules(): Promise<readonly {
@@ -8549,7 +8568,7 @@ export interface InvariantWorld {
     loseWebhooks(count?: number): void;
     /** Deliver each of the next deliveries twice with the same idempotency key, as a Clockify retry does. */
     repeatWebhooks(count?: number): void;
-    /** Send a page action as the owner, or as another roster member with `user` and `role`, and return its response. */
+    /** Send a page action as the installing user, or as another person of the workspace, and return its response. */
     action(path: string, body?: unknown, as?: InvariantActor): Promise<Response>;
     /**
      * Stop the add-on and start a new instance on the same database, as a process restart.
@@ -8566,11 +8585,12 @@ export interface InvariantWorld {
     /** Wait for a started job subject to end and return its final state. */
     finished(subjectId: string): Promise<string | undefined>;
 }
-/** A roster member who sends a page action. */
+/** A person of the workspace who sends a page action: one with this ID, one with this role, or both. */
 export interface InvariantActor {
+    /** The ID of an active member of the emulator's workspace. The token names the role that the workspace gives them. */
     readonly user?: string;
-    /** The role in the viewer token. The default is the emulator's role for its own user and `member` for another. */
-    readonly role?: string;
+    /** Someone who holds this role. The emulator adds a person when nobody has it. With `user`, that person must hold it. */
+    readonly role?: "owner" | "admin" | "team_manager" | "project_manager" | "member";
 }
 /**
  * A business rule that must hold. Throw, or return false or a message, to report a violation.
@@ -8611,7 +8631,7 @@ export interface CheckInvariantsOptions {
      * before those redeliveries.
      */
     readonly invariants: readonly AddonInvariant[];
-    /** Rules checked only after `settle`, when no work is pending. */
+    /** Rules checked only after `settle` and the reconcile of each projection, when no work is pending. */
     readonly settled?: readonly AddonInvariant[];
     /** Rules checked after removal, besides the built-in removal rules. */
     readonly removed?: readonly AddonInvariant[];
@@ -8623,7 +8643,10 @@ export interface CheckInvariantsOptions {
      * or never settle, to model a lost answer or a process that dies after Clockify took a request.
      */
     transport?(request: Request, next: (request: Request) => Promise<Response>, world: InvariantWorld): Promise<Response>;
-    /** Finish pending work, for example by running the scheduled jobs, before the settled rules. */
+    /**
+     * Finish pending work, for example by running the scheduled jobs, before the settled rules. A projection needs none:
+     * its hourly job runs after this.
+     */
     settle?(world: InvariantWorld): unknown;
     /** Faults the twin may apply before a step. Each is injected for one matching request unless it sets `remaining`. */
     readonly faults?: readonly InvariantFault[];
@@ -8705,7 +8728,8 @@ export interface InvariantSetting {
      */
     readonly processTimeZone: string;
 }
-export type InvariantPhase = "install" | "step" | "settled" | "upgrade" | "uninstall";
+/** Where in a run a failure happened. `setup` and `settle` are the options of that name; `settled` is the check of the rules after them. */
+export type InvariantPhase = "install" | "setup" | "step" | "settle" | "settled" | "upgrade" | "uninstall";
 export interface InvariantFailure {
     readonly invariant: string;
     readonly phase: InvariantPhase;
@@ -8866,8 +8890,8 @@ export interface WatchedMessages {
 export declare function watchMessages(addon: CompiledAddon, answer?: MessageAnswer, refused?: FirstMessage): WatchedMessages;
 /**
  * Services that fail as a seed chooses. In each run of a job, a message that arrives is hit with the chance `rate`,
- * until one was: the service refuses it for good, is down for it and for up to two more, asks to wait, or takes it and
- * loses its answer. After `recover`, the services take everything, also what they refused.
+ * until one was: the service refuses it, is down for it and for up to two more, asks to wait, or takes it and loses its
+ * answer. After `recover`, the services take everything.
  */
 export declare function failingServices(randomOf: (run: number) => InvariantRandom, rate: number, note: (line: string) => void): {
     readonly answer: MessageAnswer;
@@ -9065,6 +9089,11 @@ export type TwinEmulator = Omit<InvariantEmulator, "state"> & {
 type Emulator = TwinEmulator & {
     readonly rateLimit?: RateLimit | false;
 };
+/**
+ * A person's fetch that throws when the emulator has no measured answer. Such a request changes nothing, so a step that
+ * goes on checks less than its suite says.
+ */
+export declare const answeredOnly: (send: typeof fetch) => typeof fetch;
 /** Why requests to the emulator got no usable answer, for the lines a test prints. */
 export declare function emulatorRefusals(clock: Emulator): {
     /**
@@ -9087,6 +9116,24 @@ export declare function aimFaults(clock: Pick<InvariantEmulator, "inject">): voi
 export {};
 ```
 
+### testing/entry-steps.d.ts
+
+```ts
+import type { InvariantFault, InvariantStep } from "./invariants.js";
+/**
+ * What the people of a workspace do with time entries, as steps for `checkInvariants`: log an entry, start and stop a
+ * timer, change, delete and restore an entry, move one to another user, and let an hour pass with its scheduled jobs.
+ * The twin sends the webhooks of each change but the move. Use them for an add-on that keeps a copy of time entries,
+ * alone or beside its own steps.
+ */
+export declare const timeEntrySteps: readonly InvariantStep[];
+/**
+ * Faults that a copy of time entries must survive, for `checkInvariants`: a lost and a repeated delivery, a rate limit,
+ * a server error, and a list page that is short or comes twice.
+ */
+export declare const timeEntryFaults: readonly InvariantFault[];
+```
+
 ### testing/workspace.d.ts
 
 ```ts
@@ -9103,7 +9150,8 @@ export interface FillableWorkspace {
  * Give an add-on that calls `uses` something to do in the testkit's emulator. Each list operation in `uses` that
  * the emulator can page through gets more rows than its default page. One person has one team manager, one has two,
  * the owner has none, and one person left and still has an entry. One timer runs since 13 hours, the others are
- * younger; an add-on that reads reports gets no timer. The entries lie in the days before the emulator's clock.
+ * younger; an add-on that reads attendance reports gets no timer. The entries lie in the days before the emulator's
+ * clock.
  */
 export declare function fillWorkspace(clock: FillableWorkspace, uses: readonly string[]): void;
 /** One example delivery of a webhook event, and what it is about. */
@@ -9338,6 +9386,11 @@ export interface MigrateOptions {
     readonly namespace: string;
     readonly migrations: readonly SqlMigration[];
     readonly now?: () => number;
+    /**
+     * The statements of a version may differ from the ones that ran. Only for a table whose declaration can change
+     * while another migration alters the table.
+     */
+    readonly statementsMayChange?: boolean;
 }
 export interface SqlDatabase {
     readonly dialect: SqlDialect;
@@ -9363,6 +9416,11 @@ export declare function sqlOptionalText(value: unknown, field: string): string |
 export declare function sqlInt(value: unknown, field: string): number;
 export declare function firstRow(db: SqlDatabase, statement: SqlStatement): Promise<SqlRow | undefined>;
 export declare function translatePostgresPlaceholders(query: string): string;
+/**
+ * Run each migration of a namespace that did not run yet, in the order of the versions. Returns the versions that ran.
+ * The database keeps a digest of the statements of each version. A version that ran with other statements is refused,
+ * before any statement runs. A version that ran before the kit stored digests gets the digest of its statements now.
+ */
 export declare function migrate(db: SqlDatabase, options: MigrateOptions): Promise<readonly number[]>;
 ```
 
@@ -9412,6 +9470,11 @@ export type ClockifySettingsSaveResult = {
     readonly ok: false;
     readonly reason: "missing-installation" | "revision-conflict";
 };
+/**
+ * The installation that a write belongs to, as the source of an `INSERT … SELECT`. An uninstall that overtakes the write
+ * leaves nothing to insert. PostgreSQL holds the row, so an uninstall waits for a write that has started.
+ */
+export declare function installationSource(db: SqlDatabase, guard?: string): string;
 export declare class WebhookLeaseExpiredError extends Error {
     readonly name = "WebhookLeaseExpiredError";
 }
@@ -9481,6 +9544,11 @@ export interface MigrateOptions {
     readonly namespace: string;
     readonly migrations: readonly SqlMigration[];
     readonly now?: () => number;
+    /**
+     * The statements of a version may differ from the ones that ran. Only for a table whose declaration can change
+     * while another migration alters the table.
+     */
+    readonly statementsMayChange?: boolean;
 }
 export interface SqlDatabase {
     readonly dialect: SqlDialect;
@@ -9506,6 +9574,11 @@ export declare function sqlOptionalText(value: unknown, field: string): string |
 export declare function sqlInt(value: unknown, field: string): number;
 export declare function firstRow(db: SqlDatabase, statement: SqlStatement): Promise<SqlRow | undefined>;
 export declare function translatePostgresPlaceholders(query: string): string;
+/**
+ * Run each migration of a namespace that did not run yet, in the order of the versions. Returns the versions that ran.
+ * The database keeps a digest of the statements of each version. A version that ran with other statements is refused,
+ * before any statement runs. A version that ran before the kit stored digests gets the digest of its statements now.
+ */
 export declare function migrate(db: SqlDatabase, options: MigrateOptions): Promise<readonly number[]>;
 ```
 
@@ -9560,6 +9633,11 @@ export type ClockifySettingsSaveResult = {
     readonly ok: false;
     readonly reason: "missing-installation" | "revision-conflict";
 };
+/**
+ * The installation that a write belongs to, as the source of an `INSERT … SELECT`. An uninstall that overtakes the write
+ * leaves nothing to insert. PostgreSQL holds the row, so an uninstall waits for a write that has started.
+ */
+export declare function installationSource(db: SqlDatabase, guard?: string): string;
 export declare class WebhookLeaseExpiredError extends Error {
     readonly name = "WebhookLeaseExpiredError";
 }
@@ -9629,6 +9707,11 @@ export interface MigrateOptions {
     readonly namespace: string;
     readonly migrations: readonly SqlMigration[];
     readonly now?: () => number;
+    /**
+     * The statements of a version may differ from the ones that ran. Only for a table whose declaration can change
+     * while another migration alters the table.
+     */
+    readonly statementsMayChange?: boolean;
 }
 export interface SqlDatabase {
     readonly dialect: SqlDialect;
@@ -9654,6 +9737,11 @@ export declare function sqlOptionalText(value: unknown, field: string): string |
 export declare function sqlInt(value: unknown, field: string): number;
 export declare function firstRow(db: SqlDatabase, statement: SqlStatement): Promise<SqlRow | undefined>;
 export declare function translatePostgresPlaceholders(query: string): string;
+/**
+ * Run each migration of a namespace that did not run yet, in the order of the versions. Returns the versions that ran.
+ * The database keeps a digest of the statements of each version. A version that ran with other statements is refused,
+ * before any statement runs. A version that ran before the kit stored digests gets the digest of its statements now.
+ */
 export declare function migrate(db: SqlDatabase, options: MigrateOptions): Promise<readonly number[]>;
 ```
 
@@ -9711,6 +9799,11 @@ export type ClockifySettingsSaveResult = {
     readonly ok: false;
     readonly reason: "missing-installation" | "revision-conflict";
 };
+/**
+ * The installation that a write belongs to, as the source of an `INSERT … SELECT`. An uninstall that overtakes the write
+ * leaves nothing to insert. PostgreSQL holds the row, so an uninstall waits for a write that has started.
+ */
+export declare function installationSource(db: SqlDatabase, guard?: string): string;
 export declare class WebhookLeaseExpiredError extends Error {
     readonly name = "WebhookLeaseExpiredError";
 }
@@ -9780,6 +9873,11 @@ export interface MigrateOptions {
     readonly namespace: string;
     readonly migrations: readonly SqlMigration[];
     readonly now?: () => number;
+    /**
+     * The statements of a version may differ from the ones that ran. Only for a table whose declaration can change
+     * while another migration alters the table.
+     */
+    readonly statementsMayChange?: boolean;
 }
 export interface SqlDatabase {
     readonly dialect: SqlDialect;
@@ -9805,6 +9903,11 @@ export declare function sqlOptionalText(value: unknown, field: string): string |
 export declare function sqlInt(value: unknown, field: string): number;
 export declare function firstRow(db: SqlDatabase, statement: SqlStatement): Promise<SqlRow | undefined>;
 export declare function translatePostgresPlaceholders(query: string): string;
+/**
+ * Run each migration of a namespace that did not run yet, in the order of the versions. Returns the versions that ran.
+ * The database keeps a digest of the statements of each version. A version that ran with other statements is refused,
+ * before any statement runs. A version that ran before the kit stored digests gets the digest of its statements now.
+ */
 export declare function migrate(db: SqlDatabase, options: MigrateOptions): Promise<readonly number[]>;
 ```
 
@@ -9901,6 +10004,11 @@ export interface MigrateOptions {
     readonly namespace: string;
     readonly migrations: readonly SqlMigration[];
     readonly now?: () => number;
+    /**
+     * The statements of a version may differ from the ones that ran. Only for a table whose declaration can change
+     * while another migration alters the table.
+     */
+    readonly statementsMayChange?: boolean;
 }
 export interface SqlDatabase {
     readonly dialect: SqlDialect;
@@ -9926,6 +10034,11 @@ export declare function sqlOptionalText(value: unknown, field: string): string |
 export declare function sqlInt(value: unknown, field: string): number;
 export declare function firstRow(db: SqlDatabase, statement: SqlStatement): Promise<SqlRow | undefined>;
 export declare function translatePostgresPlaceholders(query: string): string;
+/**
+ * Run each migration of a namespace that did not run yet, in the order of the versions. Returns the versions that ran.
+ * The database keeps a digest of the statements of each version. A version that ran with other statements is refused,
+ * before any statement runs. A version that ran before the kit stored digests gets the digest of its statements now.
+ */
 export declare function migrate(db: SqlDatabase, options: MigrateOptions): Promise<readonly number[]>;
 ```
 
@@ -10188,6 +10301,7 @@ export interface JobRunnerOptions<T extends JobStateTableSpec = typeof STANDARD_
     readonly maxConcurrentJobs?: number;
     readonly maxConcurrentRows?: number;
     readonly maxQueuedRows?: number;
+    /** Renew the lease every `renewIntervalMs` while the run goes on, so that a run can last longer than its lease. Defaults to true. */
     readonly autoRenew?: boolean;
     readonly renewIntervalMs?: number;
     readonly shutdownWaitMs?: number;
@@ -10251,7 +10365,7 @@ export interface JobRunner<T extends JobStateTableSpec = typeof STANDARD_JOB_STA
     readonly lifecycle: JobLifecycle;
     /** Wait for admission. The started result contains the completion promise. */
     start<R>(job: StartJob<T, R>): Promise<JobStart<R>>;
-    /** Wait for the result in this invocation. D1 uses no renewal timer by default. */
+    /** Wait for the result in this invocation. */
     executeOnce<R>(job: StartJob<T, R>): Promise<JobCompletion<R> | JobRefusal>;
     repairInterrupted(): Promise<number>;
     shutdown(): Promise<void>;
@@ -10579,9 +10693,9 @@ export { isDay, readBody, readQuery, type InputDeclaration, type InputType, type
 export { COMPLETE_LIST, csv, dayWindow, entryHours, entryMilliseconds, hoursToMilliseconds, listAll, projectNames, round, timeEntriesIn, workspaceCurrency, type EntryOptions, type EntryType, } from "./reports.js";
 export { clockHourIn } from "./days.js";
 export { inputRefusalOf } from "../clockify115/input-refusal.js";
-export { billableAmount, isAdmin, userNames, viewerCalendar, type ViewerCalendar } from "./helpers.js";
-export { projectManagers, teamManagers, type Managers, type Person } from "./people.js";
-export { currentRecord, deliveredEntry, type EntryDelivery, type RecordDelivery, } from "./deliveries.js";
+export { billableAmount, isAdmin, userNames, viewerCalendar, type AssumedCalendar, type ViewerCalendar, } from "./helpers.js";
+export { isWorkspaceAdmin, projectManagers, teamManagers, type Managers, type Person, } from "./people.js";
+export { currentRecord, deliveredEntry, recordOrGone, type EntryDelivery, type RecordDelivery, } from "./deliveries.js";
 export type { Deliver, DeliveryAnswer, DeliveryMessage, DeliveryResult, LostAnswer, } from "./deliver.js";
 export { planImport, type ImportPiece, type ImportPlan, type ImportPlanInput, type ImportedPiece, } from "./import-plan.js";
 export type { AddonSecrets } from "./secrets.js";
@@ -10595,7 +10709,7 @@ export type { AddonDefinition, ComponentAsset, DeletedContext, LifecycleContext,
 export { component, webhook, action, view, hostedSettings, handlersFor, job, linkPage, type ComponentContext, type HandlerContext, type QueryValue, type RouteInputs, type HandlerResponse, type HandlerResult, type WebhookContext, } from "./handlers.js";
 export type { AddonInstance } from "./instance.js";
 export { DEFAULT_LINK_EXPIRY_SECONDS, FEED_KEY_PARAMETER, LINK_HEADER, MAX_LINK_EXPIRY_SECONDS, type AddonLinks, type Link, type LinkContext, } from "./links.js";
-export { defineProjection, type Projection, type ProjectionChange, type ProjectionFilter, type ProjectionReconciled, type ProjectionSpec, } from "./projections.js";
+export { defineProjection, type Projection, type ProjectionChange, type ProjectionEvent, type ProjectionFilter, type ProjectionReconciled, type ProjectionSpec, } from "./projections.js";
 export type { ProjectedEntry, ProjectionField } from "./projection-rules.js";
 export { OUTSIDE_LOCAL_ORIGIN, OutsideAddressError, operatorVariables, variableProblems, type OutsideAddress, type OutsideDeclaration, type OutsideDeclarations, type OutsideService, type OutsideServices, type OutsideVariable, type TypedOutsideService, type VariableDeclarations, type WithOutside, type WithVariables, } from "./outside.js";
 export type { JobPeriod, ScheduleOutcome } from "./schedules.js";
@@ -10822,7 +10936,11 @@ export interface EntryOptions {
     readonly userId?: string;
     /** Only these users' entries. */
     readonly userIds?: readonly string[];
-    /** Include running timers (their `timeInterval.end` is null). Off by default. */
+    /**
+     * Include the running timers that started in the window (their `timeInterval.end` is null). Off by default. A timer that
+     * started earlier is not among them, however long it has run: `listAll(ctx.clockify.timeEntries.listInProgress)` reads
+     * every timer that runs now, for all users at once.
+     */
     readonly running?: boolean;
 }
 /** Entry options that name the users, so that `timeEntriesIn` does not list them. */
@@ -10833,11 +10951,16 @@ type NamedUsers = EntryOptions & ({
 });
 /**
  * Every time entry that starts in `window` (start inclusive, end exclusive), whatever time zone Clockify reads
- * the bounds in, each once. `types` says which entries: breaks, holidays and time off are entries too. It skips running
- * timers by default. With `userId` or `userIds` it needs only `timeEntries.listForUser` in `uses`. Without them it reads
+ * the bounds in, each once. An entry that began before the window is not among them, also when it ended in it: for work
+ * over midnight, begin the window some days earlier. `types` says which entries: breaks, holidays and time off are entries
+ * too. It skips running timers by default. With `userId` or `userIds` it needs only `timeEntries.listForUser` in `uses`. Without them it reads
  * every user's entries, which also needs `users.list`. That includes people who were deactivated, whose entries still
  * count. Clockify documents that its list leaves out limited and deleted accounts: pass their `userIds` to read their
- * entries. A list that comes back incomplete throws.
+ * entries. A list that comes back incomplete throws, and so does an entry of a type that the kit does not know when `types`
+ * names some.
+ *
+ * The entries come user by user. It reads 8 users at the same time. Each one costs a request at least, and a workspace has
+ * 40 a second, so 300 users take about 8 seconds: a page for more people belongs on a projection or on what a job stored.
  */
 export declare function timeEntriesIn<E extends Entry>(clockify: EntryReader<E>, window: TimeWindow, options: NamedUsers): AsyncGenerator<E, void, void>;
 export declare function timeEntriesIn<E extends Entry>(clockify: EntryReader<E> & UserReader, window: TimeWindow, options: EntryOptions): AsyncGenerator<E, void, void>;
@@ -10927,6 +11050,7 @@ export declare function inputRefusalOf(error: unknown): string | undefined;
 ### define/helpers.d.ts
 
 ```ts
+import type { ClockifyAddonClaims } from "../clockify/clockify-signature-parser.js";
 type Billable = {
     readonly billable?: boolean | null;
     readonly hourlyRate?: {
@@ -10960,9 +11084,7 @@ export declare function userNames(clockify: {
 }): Promise<Map<string, string>>;
 /** Whether the viewer is a workspace owner or admin, from the verified token: `isAdmin(ctx)` in a page or view. */
 export declare function isAdmin(ctx: {
-    readonly claims: {
-        readonly workspaceRole?: unknown;
-    };
+    readonly claims: Pick<ClockifyAddonClaims, "workspaceRole">;
 }): boolean;
 /** The day on which a week starts in a Clockify profile. */
 type WeekStart = "MONDAY" | "TUESDAY" | "WEDNESDAY" | "THURSDAY" | "FRIDAY" | "SATURDAY" | "SUNDAY";
@@ -10971,22 +11093,36 @@ export interface ViewerCalendar {
     readonly timeZone: string;
     /** The first day of the viewer's week. */
     readonly weekStart: WeekStart;
-    /** What nobody told the add-on, so that the usual value stands in: UTC, or Monday. Name these on the page. */
-    readonly assumed: readonly ("timeZone" | "weekStart")[];
 }
+/** The calendar for a page that opens with a guess rather than not at all. */
+export interface AssumedCalendar extends ViewerCalendar {
+    /** Whether nobody told the time zone or the week start, so that UTC or Monday stands in. Say so on the page. */
+    readonly assumed: boolean;
+}
+type ProfileReader = {
+    readonly users: {
+        getCurrentUser(): PromiseLike<unknown>;
+    };
+};
+type ZoneClaim = {
+    readonly timezone?: unknown;
+};
 /**
  * How the viewer reads a calendar, for a page, a view or an action: `viewerCalendar(ctx.clockify, ctx.claims)`, with
  * `users.getCurrentUser` in `uses`. The time zone comes from the viewer's token, or from the profile when the token
  * names none: the recorded token of a workspace owner names none, and `ctx.timeZone` is then UTC. The week start is only
- * in the profile. When Clockify does not answer the profile, the page still opens, with UTC and Monday for what is missing, and `assumed` lists them.
+ * in the profile.
+ *
+ * When Clockify does not give the profile, it throws, as every read does. So a page asks the person to try again, and
+ * an action writes nothing for the wrong days. In a profile without a time zone or a week start, UTC and Monday count.
+ *
+ * A page that shows something rather than nothing passes `{ assumeUtc: true }`. UTC and Monday then stand in for what
+ * nobody told, and `assumed` is true. Never write from such a calendar.
  */
-export declare function viewerCalendar(clockify: {
-    readonly users: {
-        getCurrentUser(): PromiseLike<unknown>;
-    };
-}, claims: {
-    readonly timezone?: unknown;
-}): Promise<ViewerCalendar>;
+export declare function viewerCalendar(clockify: ProfileReader, claims: ZoneClaim): Promise<ViewerCalendar>;
+export declare function viewerCalendar(clockify: ProfileReader, claims: ZoneClaim, options: {
+    readonly assumeUtc: true;
+}): Promise<AssumedCalendar>;
 export {};
 ```
 
@@ -11024,6 +11160,14 @@ type ManagerReader = UserLister & {
     };
 };
 /**
+ * Whether a person of `users.list` is the owner or an admin of the workspace. The list calls the owner WORKSPACE_OWN,
+ * while the claims of a viewer say OWNER: for the person who uses the page, ask `isAdmin(ctx)`. Read the list with
+ * `"include-roles": true`. A person without `roles` throws, because "no admin" would be a guess.
+ */
+export declare const isWorkspaceAdmin: (user: {
+    readonly roles?: unknown;
+}) => boolean;
+/**
  * Who manages each project (`users.list` in `uses`): `const managersOf = await projectManagers(ctx.clockify)`, then
  * `managersOf(projectId)`. It reads the people once, so ask for as many projects as you like. The managers are the
  * active people whose role "project manager" names the project. For a project without one, and for a project ID that
@@ -11034,10 +11178,15 @@ type ManagerReader = UserLister & {
  */
 export declare function projectManagers(clockify: UserLister): Promise<(projectId: string) => Managers>;
 /**
- * Who manages a person (`users.findUserTeamManagers` and `users.list` in `uses`). Clockify answers who the team managers
- * are, and needs the STANDARD plan for it. A person can have several. For a person without an active team manager the owner and the admins stand in and `standIn` is true.
+ * Who manages a person (`users.list` and `users.findUserTeamManagers` in `uses`):
+ * `const managersOf = await teamManagers(ctx.clockify)`, then `await managersOf(userId)`. It reads the people once, so ask
+ * for as many people as you like. The managers are the active people whose role "team manager" names the person; a person
+ * can have several. For a person without one the owner and the admins stand in and `standIn` is true.
+ *
+ * The list names the people of each team manager (measured). No recording shows it after somebody got the role for a user
+ * group: when a team comes in another form, each call asks Clockify who manages this person.
  */
-export declare function teamManagers(clockify: ManagerReader, userId: string): Promise<Managers>;
+export declare function teamManagers(clockify: ManagerReader): Promise<(userId: string) => Promise<Managers>>;
 /**
  * A name for each person that no other person of the list has. Two people called Ana Lee become
  * "Ana Lee (ana@a.example)" and "Ana Lee (ana@b.example)", so a table grouped by name never adds up two people.
@@ -11082,6 +11231,12 @@ export declare const reportsNewRecord: (event: string) => boolean;
  * arrives. Each other failure is thrown, because it does not say that the record is gone.
  */
 export declare function currentRecord<T>(delivery: RecordDelivery, read: () => PromiseLike<T>): Promise<T | undefined>;
+/**
+ * The record as one read returns it, or undefined when Clockify no longer has it. Use it outside a delivery, for a record
+ * that is not new, such as an entry whose ID a job stored: `recordOrGone(() => ctx.clockify.timeEntries.get({ timeEntryId }))`.
+ * Each other failure is thrown, because it does not say that the record is gone.
+ */
+export declare function recordOrGone<T>(read: () => PromiseLike<T>): Promise<T | undefined>;
 /**
  * The time entry of a delivery as Clockify has it now: `const entry = await deliveredEntry(ctx.clockify, ctx)`. Store
  * it, not the payload, and remove what you keep for `ctx.payload.id` when it is undefined. See `currentRecord` for an
@@ -11270,7 +11425,10 @@ export interface ImportPlanInput<T> {
     readonly source: readonly ImportPiece<T>[];
     /** Every piece that the add-on stored, of all days. */
     readonly stored: readonly ImportedPiece[];
-    /** The entries that Clockify has now in the window, by entry ID. An ID that is missing was deleted in Clockify. */
+    /**
+     * The entries that Clockify has now, by entry ID: those in the window, and each stored one that a person moved out of
+     * it. Read a stored entry that the list of the window lacks by its ID: one that is missing here counts as deleted.
+     */
     readonly current: ReadonlyMap<string, T>;
     /** A text that is equal for two entries exactly when the fields that the add-on writes are equal. */
     fingerprint(entry: T): string;
@@ -12311,13 +12469,18 @@ import type { WebhookEventName } from "@apet97/clockify115-sdk/webhook-events";
 import type { FencedAtomic } from "../jobs/fence.js";
 import { type SqlDatabase } from "../stores/sql.js";
 import { type Collection } from "./common.js";
+import { type EntryDelivery } from "./deliveries.js";
 import type { WebhookContext, Webhook } from "./handlers.js";
 import type { AddonJobContext, JobDefinition } from "./jobs.js";
 import type { Uses } from "./policy.js";
 import { type EntryRow, type ProjectedEntry, type ProjectionField, type ProjectionFieldValues, type ProjectionScope } from "./projection-rules.js";
 import type { Values } from "./settings.js";
-/** The deliveries that tell a time-entry projection to read one entry again. */
-export declare const PROJECTION_EVENTS: readonly ["NEW_TIME_ENTRY", "NEW_TIMER_STARTED", "TIMER_STOPPED", "TIME_ENTRY_UPDATED", "TIME_ENTRY_DELETED", "TIME_ENTRY_RESTORED"];
+/**
+ * The deliveries that tell a time-entry projection to read one entry again. A split sends TIME_ENTRY_UPDATED for its
+ * first part and NEW_TIME_ENTRY for its second, and an undone deletion sends NEW_TIME_ENTRY with the old ID, so
+ * TIME_ENTRY_SPLIT and TIME_ENTRY_RESTORED would add nothing.
+ */
+export declare const PROJECTION_EVENTS: readonly ["NEW_TIME_ENTRY", "NEW_TIMER_STARTED", "TIMER_STOPPED", "TIME_ENTRY_UPDATED", "TIME_ENTRY_DELETED"];
 export type ProjectionEvent = (typeof PROJECTION_EVENTS)[number];
 export interface ProjectionSpec<F extends ProjectionField = ProjectionField> {
     /** The projection name, which is also its table name: lower-case letters, digits and `_`. */
@@ -12347,6 +12510,9 @@ export interface ProjectionReconciled {
 export interface ProjectionReader {
     readonly db: SqlDatabase | undefined;
     readonly workspaceId: string;
+}
+interface ProjectionWriter extends ProjectionReader {
+    readonly addonId: string;
 }
 type FilterValues = ProjectionFieldValues & {
     readonly userId: string;
@@ -12387,6 +12553,10 @@ export interface DeclaredProjection {
     readonly since?: {
         readonly days: number;
     };
+    /** The operations that the kit calls to keep the table. The `uses` of `changed` and `reconciled` come on top. */
+    readonly uses: readonly Uses[];
+    /** The SQL that creates the table and its indexes. The kit runs it once, before the add-on's own migrations. */
+    readonly statements: readonly string[];
     /** The rows of this workspace, by start and ID. A deleted entry is never among them. */
     rows(ctx: ProjectionReader): Promise<EntryRow[]>;
     readonly changed?: {
@@ -12405,21 +12575,23 @@ export interface Projection<F extends ProjectionField = never> extends DeclaredP
     /** The same projection with add-on code that runs after a delivery or after a reconcile. */
     with<const C extends Uses = never, const R extends Uses = never>(hooks: ProjectionHooks<F, C, R>): Projection<F>;
 }
-/** Create each projection's table once. It runs before the add-on's own migrations, so they can add an index. */
+/**
+ * Create each projection's table once. It runs before the add-on's own migrations, so they can add an index. After a
+ * change of `fields` the statements differ, and a migration of the add-on adds the column.
+ */
 export declare function migrateProjections(db: SqlDatabase | undefined, key: string, projections?: readonly DeclaredProjection[], now?: () => number): Promise<void>;
-interface DeliveryContext extends ProjectionReader {
-    /** The add-on's clock. It orders observations and bounds `since`. */
-    now(): number;
-    readonly clockify: {
-        readonly timeEntries: {
-            get(request: {
-                timeEntryId: string;
-            }): PromiseLike<unknown>;
-        };
+interface EntryReader {
+    readonly timeEntries: {
+        get(request: {
+            timeEntryId: string;
+        }): PromiseLike<unknown>;
     };
 }
+interface DeliveryContext extends ProjectionWriter, EntryDelivery {
+    readonly clockify: EntryReader;
+}
 type Page<Item> = PromiseLike<readonly Item[]>;
-interface ReconcileContext extends ProjectionReader {
+interface ReconcileContext extends ProjectionWriter {
     /** The add-on's clock. It orders observations and bounds `since`. */
     now(): number;
     readonly clockify: {
@@ -12428,7 +12600,7 @@ interface ReconcileContext extends ProjectionReader {
                 readonly id: string;
             }>;
         };
-        readonly timeEntries: {
+        readonly timeEntries: EntryReader["timeEntries"] & {
             listForUser(request: never): Page<unknown>;
         };
     };
@@ -12444,13 +12616,16 @@ interface ReconcileContext extends ProjectionReader {
  */
 export declare const scopeNow: (projection: DeclaredProjection, now: number) => ProjectionScope;
 /**
- * Apply one webhook delivery: learn what it says about the entry, decide against the stored row and write the
- * decision. Returns the stored row before and after.
+ * Apply one webhook delivery: read its entry as it is now, decide against the stored row and write the decision.
+ * `currentRecord` says when an entry is gone. A failure it throws fails the delivery, and Clockify sends it again.
+ * Returns the stored row before and after.
  */
-export declare function applyDelivery(projection: DeclaredProjection, ctx: DeliveryContext, event: string, id: string): Promise<ProjectionChange<ProjectionField>>;
+export declare function applyDelivery(projection: DeclaredProjection, ctx: DeliveryContext): Promise<ProjectionChange<ProjectionField>>;
 /**
  * Make the table equal to Clockify's entries, one user at a time. A user's rows change only after that user's whole
- * list arrived: a failed or partial page throws first. Every write commits only while the run owns its job.
+ * list arrived: a failed or partial page throws first. A list alone removes no row: an entry can move to an earlier
+ * page while the list is read, so each row that a list lacks is read by its ID first. Every write commits only while
+ * the run owns its job.
  */
 export declare function reconcileProjection(projection: DeclaredProjection, ctx: ReconcileContext): Promise<ProjectionReconciled>;
 /**
@@ -12532,9 +12707,12 @@ export type Observation = {
     readonly at: number;
     readonly kind: "absent";
 };
-/** What to write for one observation. */
+/** What to write for one observation. `seen` moves only the time of the stored row or tombstone, which is still right. */
 export type ProjectionWrite = {
     readonly kind: "keep";
+} | {
+    readonly kind: "seen";
+    readonly at: number;
 } | {
     readonly kind: "put";
     readonly at: number;
@@ -12548,16 +12726,12 @@ export declare function entryRow(entry: unknown, fields: readonly ProjectionFiel
 export declare function inScope(row: EntryRow, scope: ProjectionScope): boolean;
 /** Two rows parsed with the same fields hold the same values. */
 export declare function sameRow(a: EntryRow, b: EntryRow): boolean;
-/** What a webhook delivery learned: the entry it read, that the delivery reports a delete, or that Clockify refused the read. */
-export type DeliveryRead = EntryRow | "deleted" | "refused";
-/**
- * What a webhook delivery says about its entry. A refused read says nothing, so the result is undefined: Clockify
- * also refuses the read of an entry it has just created, so a refusal does not prove a delete.
- */
-export declare function observe(read: DeliveryRead, scope: ProjectionScope, at: number): Observation | undefined;
+/** What a read of one entry says about it. `row` is undefined when Clockify no longer has the entry. */
+export declare function observe(row: EntryRow | undefined, scope: ProjectionScope, at: number): Observation;
 /**
  * The one rule for every write. An observation that is older than the stored one changes nothing, so a late read
- * never replaces a newer one and a tombstone keeps a deleted entry from coming back.
+ * never replaces a newer one and a tombstone keeps a deleted entry from coming back. A newer one that finds the stored
+ * state right moves its time, so that a read between the two cannot replace it.
  */
 export declare function decide(stored: StoredEntry | undefined, seen: Observation): ProjectionWrite;
 ```

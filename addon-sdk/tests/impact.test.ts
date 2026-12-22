@@ -411,6 +411,39 @@ describe("which add-ons and handlers use an operation", { timeout: 180_000 }, ()
     ).toBe("0 of 1 add-ons use it. 1 more can use it: read the lines above.");
   });
 
+  it("names a projection for the calls that the SDK makes to keep it, and its handlers by what runs them", async () => {
+    const uses = ["projects.get"];
+    const read =
+      'async (ctx) => void (await (ctx.clockify as any).projects.get({ projectId: "p" }))';
+    const directory = await addonWith(
+      {
+        projections: {
+          entries: {
+            source: "timeEntries",
+            running: false,
+            changed: { uses },
+            reconciled: { uses },
+          },
+        },
+      },
+      { "projections.entries.changed": read, "projections.entries.reconciled": read },
+    );
+    const folder = basename(directory);
+    const run = impactIn(kit, folder, "--impact", "projects.get,timeEntries.listForUser");
+    expect(run.status, run.stderr).toBe(0);
+    const [, addon, end] = run.stdout.trimEnd().split("\n\n");
+    expect(addon!.split("\n")).toEqual([
+      `probe (${folder})`,
+      "  projections.entries.changed (webhook of projections.entries)",
+      `    read  projects.get at ${folder}/src/handlers/projections.entries.changed.ts:4`,
+      "  projections.entries.reconciled (hourly job of projections.entries)",
+      `    read  projects.get at ${folder}/src/handlers/projections.entries.reconciled.ts:4`,
+      "  projections.entries (webhooks and hourly job of the SDK)",
+      `    read  timeEntries.listForUser at ${folder}/addon.spec.json, through defineProjection`,
+    ]);
+    expect(end).toBe("1 of 1 add-ons uses them.");
+  });
+
   it("answers for the known operations of a report that also names one the client does not have", async () => {
     const report = JSON.parse(await readFile(driftReport, "utf8"));
     const drifted = report.steps[1];
