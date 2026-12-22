@@ -9,14 +9,6 @@ export type StandInApproval = Row & {
   readonly dateRange: { readonly start: string; readonly end: string };
   status: { state: string; note: string; updatedAt: string };
 };
-type Entry = Row & {
-  readonly userId: string;
-  readonly projectId: string | null;
-  readonly timeInterval: {
-    readonly start: string;
-    readonly end?: string | null;
-  };
-};
 
 /** A status change that the add-on sent: the request path below the origin and the JSON body. */
 export interface Patch {
@@ -44,8 +36,8 @@ function refuse(status: number, message: string) {
 
 /**
  * Test-only stand-in between the add-on and the emulator. It keeps the status changes, lets a test act as another person
- * before one, and adds what no recording shows, so that the emulator leaves it out or answers 501: a list also has the
- * running entry of the period, a rejection keeps its note, and a request that is not pending gets 400.
+ * before one, and answers what no recording shows and the emulator therefore answers with 501: a rejection keeps its
+ * note, and a request that is not pending gets 400.
  */
 export function approvalsStandIn(
   clock: Pick<AddonEmulator, "backendUrl" | "workspaceId" | "state" | "fetch">,
@@ -53,22 +45,7 @@ export function approvalsStandIn(
   const route = `${clock.backendUrl}/workspaces/${clock.workspaceId}/approval-requests`;
   const state = clock.state as unknown as {
     approvals: readonly StandInApproval[];
-    entries: readonly Entry[];
-    projects: readonly Row[];
   };
-  const running = ({ owner, dateRange }: StandInApproval) =>
-    state.entries
-      .filter(
-        ({ userId, timeInterval: { start, end } }) =>
-          userId === owner.userId &&
-          !end &&
-          Date.parse(start) >= Date.parse(dateRange.start) &&
-          Date.parse(start) <= Date.parse(dateRange.end),
-      )
-      .map((entry) => ({
-        ...entry,
-        project: state.projects.find(({ id }) => id === entry.projectId),
-      }));
 
   const standIn: ApprovalsStandIn = {
     patches: [],
@@ -82,21 +59,6 @@ export function approvalsStandIn(
         target.endsWith(standIn.cut)
       )
         return Response.json([], { headers: { "Content-Range": "items */2" } });
-      if (request.method === "GET" && target === route) {
-        const listed = await clock.fetch(request);
-        if (!listed.ok) return listed;
-        const items = (await listed.json()) as {
-          readonly approvalRequest: StandInApproval;
-          readonly entries: readonly object[];
-        }[];
-        return Response.json(
-          items.map((item) => ({
-            ...item,
-            entries: [...item.entries, ...running(item.approvalRequest)],
-          })),
-          { headers: listed.headers },
-        );
-      }
       const id = target.startsWith(route + "/")
         ? target.slice(route.length + 1)
         : undefined;

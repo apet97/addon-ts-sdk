@@ -55,9 +55,9 @@ for (const store of stores) {
     assert.match(content, /Kick-off &lt;b&gt;call&lt;\/b&gt;/);
     assert.match(content, /Acme &lt;site&gt;/);
     assert.match(content, /\(no description\)/);
-    assert.match(content, /Site review<\/td><td>Running</);
     assert.match(content, /Total: 5:00/);
-    assert.doesNotMatch(content, /Beta work|Internal work|<b>call/);
+    // Clockify leaves the timer that runs on Site review out of the request.
+    assert.doesNotMatch(content, /Beta work|Internal work|Site review|<b>call/);
     const decisions = await Promise.all([
       it.decide(link, { decision: "Approve", note: "Looks right." }),
       it.decide(link, { decision: "Approve", note: "Looks right." }),
