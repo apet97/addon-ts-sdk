@@ -542,6 +542,8 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 - The budget-alerts example changes the estimate, the reset and the time zone of a budget together with its use, when a
   recompute has read the report. Before, a webhook during a recompute, or after one that failed, could compare the use
   of the old period with the new estimate and post false alerts.
+- The budget-alerts example lets an admin acknowledge every alert. Before, the form offered only those of the newest 100
+  alerts, so an older one stayed open for good.
 - The budget-alerts example raises the alerts of a budget period also after its end. Before, it looked only at the
   period that runs: an entry for last week that someone added on Monday, a timer that ran over the end of the week and
   money that was earned after the last hourly run of the week raised no alert. The hourly run now evaluates each ended
