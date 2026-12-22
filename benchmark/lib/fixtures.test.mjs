@@ -1,7 +1,8 @@
-// A hidden test must not fail an add-on for a gap in its own workspace: the entries that a graded add-on reads have
-// every key that Clockify returns, and a report over them answers.
+// A hidden test must not judge an add-on by a workspace that Clockify does not have. The entries that a graded add-on
+// reads have every key that Clockify returns, a report over them answers, and its tokens claim what Clockify's claim.
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
 import { linkedSdk } from "../../scripts/sdk-pin.mjs";
@@ -115,4 +116,42 @@ test("every report over all entries answers with the money of the seeded ones", 
       assert.equal(reply.status, 200, `${view} ${amountShown}: ${body.reason}`);
       assert.equal(body.totals[0].totalAmount, total, `${view} ${amountShown}`);
     }
+});
+
+test("no token names a time zone, and the profile of each viewer does", async (t) => {
+  // An add-on that answers with the claims of the token it got. It serves the rest of the stub.
+  const dir = mkdtempSync(join(tmpdir(), "bench-claims-"));
+  const stub = readFileSync(
+    join(import.meta.dirname, "../grader/stub-addon/server.mjs"),
+    "utf8",
+  );
+  const planted = stub.replace(
+    "  req.resume();\n",
+    `$&  if (url.pathname === "/api/claims")
+    return res.end(Buffer.from(req.headers["x-addon-token"].split(".")[1], "base64url"));
+`,
+  );
+  assert.notEqual(planted, stub);
+  writeFileSync(join(dir, "server.mjs"), planted);
+  writeFileSync(
+    join(dir, "package.json"),
+    JSON.stringify({ type: "module", scripts: { start: "node server.mjs" } }),
+  );
+  const claims = await openTwin({ dir, timeZone: "Asia/Tokyo" });
+  t.after(() => claims.close());
+  const zones = {};
+  for (const role of [undefined, "admin", "member"]) {
+    // A test that still names a zone must not get it into the token.
+    const { body } = await claims.call("/api/claims", {
+      role,
+      timezone: "Europe/Belgrade",
+    });
+    assert.equal(typeof body.user, "string");
+    assert.equal("timezone" in body, false, `the token of ${role ?? "owner"}`);
+    const person = claims.emulator.state.users.find(
+      ({ id }) => id === body.user,
+    );
+    zones[role ?? "owner"] = person.settings.timeZone;
+  }
+  assert.deepEqual(zones, { owner: "Asia/Tokyo", admin: "UTC", member: "UTC" });
 });

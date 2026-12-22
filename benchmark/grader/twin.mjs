@@ -137,6 +137,9 @@ function completeEntries({ entries, users }, currency = "USD") {
  * Open a twin for the add-on in BENCH_ADDON_DIR. Options pass to the testkit emulator:
  * role, plan, currency, timeZone, seed, scenarios, faults, webhookRetryMs.
  *
+ * No recorded token of Clockify names a time zone, so no token here does. `timeZone` is the one in the owner's Clockify
+ * profile; everybody else has UTC there.
+ *
  * `clock: "real"` (the default) moves the twin's clock with real time, as Clockify's does, so its
  * per-second rate limit refills and an add-on that waits and retries after a 429 recovers.
  * `clock: "manual"` leaves it still until the test calls `twin.emulator.advance`. Either way,
@@ -273,20 +276,18 @@ export async function openTwin(options = {}) {
       );
     },
     /** Open the add-on's component as Clockify frames it. */
-    async page(path, opts) {
-      const response = await emulator.sendComponent(path, opts);
+    async page(path, { role: viewerRole } = {}) {
+      const response = await emulator.sendComponent(path, {
+        ...(viewerRole && { role: viewerRole }),
+      });
       return { status: response.status, html: await response.text() };
     },
     /** Call a view (GET) or action (POST) as the component's own script does. */
-    async call(
-      path,
-      { method = "GET", body: payload, role: viewerRole, timezone } = {},
-    ) {
+    async call(path, { method = "GET", body: payload, role: viewerRole } = {}) {
       const response = await emulator.sendFromComponent(path, {
         method,
         ...(method === "POST" && { body: payload ?? {} }),
         ...(viewerRole && { role: viewerRole }),
-        ...(timezone && { timezone }),
       });
       return {
         status: response.status,

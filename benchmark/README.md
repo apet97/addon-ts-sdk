@@ -252,6 +252,10 @@ Seed entries with `entry()` from `grader/fixtures.mjs`. It sets every key that C
 both rates: the twin refuses a report with amounts when one entry of its period has no rate.
 `openTwin` gives the twin's own two entries their rates, and every entry the time zone of its person.
 
+No recorded token of Clockify names a time zone, so the tokens of a test do not either. An add-on
+finds a person's zone in their profile: `openTwin({ timeZone })` sets it for the owner, and everybody
+else has UTC. For two viewers in two zones, call as the owner and with `{ role: "admin" }`.
+
 ## The twin's clock while grading
 
 The twin keeps its own clock, starting at `2026-12-16T12:00:00Z`, and limits each add-on to 50

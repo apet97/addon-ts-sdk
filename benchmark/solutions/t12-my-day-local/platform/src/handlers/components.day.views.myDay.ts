@@ -7,7 +7,7 @@ import type { ViewHandler } from "../generated/handlers.js";
 
 const handler: ViewHandler<"components.day.views.myDay"> = async (ctx) => {
   const { date } = ctx.query;
-  // The token of a workspace owner names no time zone. The profile then does.
+  // Only the viewer's Clockify profile names their time zone. No token does.
   const { timeZone } = await viewerCalendar(ctx.clockify, ctx.claims);
   const day = ctx.days(date, date, timeZone);
   let milliseconds = 0;
