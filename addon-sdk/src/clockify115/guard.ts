@@ -9,10 +9,13 @@ import type {
 import { addon, errors } from "../generated/behavior-policy";
 import { jobFenceErrorOf } from "../jobs/fence";
 import { assertNever } from "../shared/assert-never";
+import { cloneOf } from "../shared/clone";
 import { requestedWait, sleepOrAbort } from "../shared/retry";
 import { refuseKnownInput, stoppedWrite } from "./input-refusal";
 import type { ServiceOrigins } from "./origins";
 import { once } from "../shared/once";
+
+const loadScopes = /* @__PURE__ */ once(() => import("@apet97/clockify115-sdk/addon-scopes"));
 
 /** The repeat budget that the Clockify SDK latches on each attempt, shared by its retry loop and this guard. */
 interface RepeatBudget {
@@ -272,7 +275,7 @@ export function compileManifestScopeGuard(
         ? acceptUnverifiedOperations
         : acceptUnverifiedOperations?.slice(),
   };
-  return import("@apet97/clockify115-sdk/addon-scopes").then(({ ADDON_SCOPE_OPERATIONS }) =>
+  return loadScopes().then(({ ADDON_SCOPE_OPERATIONS }) =>
     manifestGuard(policy, ADDON_SCOPE_OPERATIONS),
   );
 }
@@ -311,8 +314,7 @@ async function isRefusal(response: Response): Promise<boolean> {
 
 /** Whether the answer is Clockify's own rate-limit refusal, by the behaviour model's exact messages. */
 async function isRateLimitRefusal(response: Response): Promise<boolean> {
-  const body: unknown = await response
-    .clone()
+  const body: unknown = await cloneOf(response)
     .json()
     .catch(() => undefined);
   const message = (body as { message?: unknown } | null | undefined)?.message;
@@ -394,7 +396,7 @@ export function createBridgeGuard({
         let res: Response;
         if (route.write && writes) writes.count++;
         try {
-          res = await dispatch(fence ? request.clone() : request, TRANSPORT);
+          res = await dispatch(fence ? cloneOf(request) : request, TRANSPORT);
         } catch (error) {
           // A job's transport checks ownership before each send; that refusal ends the call too.
           if (jobFenceErrorOf(error)) budget.limit = budget.spent;

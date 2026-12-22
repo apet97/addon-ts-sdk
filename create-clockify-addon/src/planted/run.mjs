@@ -482,7 +482,7 @@ class Trials {
         await cp(join(directory, name), join(copy, name), { recursive: true });
     const runtime = join(copy, "src", runtimeFolder);
     await mkdir(runtime);
-    for (const name of ["runtime.mjs", "steady.mjs"])
+    for (const name of ["runtime.mjs", "steady.mjs", "clone.mjs"])
       await copyFile(new URL(name, import.meta.url), join(runtime, name));
     // The bug of this copy: `{ helper, bug }`, or `{}` for a copy without a bug in a helper.
     await writeFile(

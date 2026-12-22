@@ -1,5 +1,10 @@
 import { JobFenceError } from "../jobs/fence";
 import { findCause } from "../shared/cause";
+import { cloneOf } from "../shared/clone";
+import { once } from "../shared/once";
+
+const loadErrors = /* @__PURE__ */ once(() => import("@apet97/clockify115-sdk/errors"));
+const loadInputLimits = /* @__PURE__ */ once(() => import("@apet97/clockify115-sdk/input-limits"));
 
 const INPUT_REFUSAL = Symbol.for("@apet97/clockify-addon-sdk/inputRefusal");
 /** The Clockify SDK's mark on a call that was never sent, which its `runWrite` and `classifyWriteOutcome` read. */
@@ -9,8 +14,8 @@ async function sentBody(request: Request): Promise<unknown> {
   const type = request.headers.get("content-type") ?? "";
   try {
     return type.startsWith("multipart/form-data")
-      ? Object.fromEntries(await request.clone().formData())
-      : await request.clone().json();
+      ? Object.fromEntries(await cloneOf(request).formData())
+      : await cloneOf(request).json();
   } catch {
     // Without a readable body no limit applies, so Clockify decides.
     return undefined;
@@ -23,13 +28,12 @@ async function sentBody(request: Request): Promise<unknown> {
  * error reply does not prove that a write was not applied, so a job would have to report the row as unknown.
  */
 export async function refuseKnownInput(operation: string, request: Request): Promise<void> {
-  const { INPUT_LIMIT_OPERATIONS, inputLimitRefusal } =
-    await import("@apet97/clockify115-sdk/input-limits");
+  const { INPUT_LIMIT_OPERATIONS, inputLimitRefusal } = await loadInputLimits();
   if (!INPUT_LIMIT_OPERATIONS.includes(operation)) return;
   const refusal = inputLimitRefusal(operation, await sentBody(request));
   if (!refusal) return;
   const { code, message } = refusal;
-  const { BadRequestError } = await import("@apet97/clockify115-sdk/errors");
+  const { BadRequestError } = await loadErrors();
   throw Object.defineProperties(new BadRequestError({ code, message }), {
     [INPUT_REFUSAL]: { value: message },
     [NOT_SENT]: { value: true },
@@ -42,7 +46,7 @@ export async function refuseKnownInput(operation: string, request: Request): Pro
  * a job can be sent again.
  */
 export async function stoppedWrite({ reason }: JobFenceError): Promise<Error> {
-  const { ClockifyConnectionError } = await import("@apet97/clockify115-sdk/errors");
+  const { ClockifyConnectionError } = await loadErrors();
   const cause = new JobFenceError(reason, true);
   return Object.defineProperty(new ClockifyConnectionError({ message: reason, cause }), NOT_SENT, {
     value: true,

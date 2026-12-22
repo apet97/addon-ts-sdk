@@ -35,6 +35,9 @@ import {
 } from "./projection-rules";
 import { listAll } from "./reports";
 import type { Values } from "./settings";
+import { once } from "../shared/once";
+
+const loadDates = /* @__PURE__ */ once(() => import("@apet97/clockify115-sdk/dates"));
 
 /**
  * The deliveries that tell a time-entry projection to read one entry again. A split sends TIME_ENTRY_UPDATED for its
@@ -413,7 +416,7 @@ async function listEntries(
   let request: { userId: string; start?: string } = { userId };
   if (scope.from !== undefined) {
     // Clockify reads the bound in the installing user's time zone, so the peer widens it; `inScope` cuts exactly.
-    const { entryListBounds } = await import("@apet97/clockify115-sdk/dates");
+    const { entryListBounds } = await loadDates();
     const from = new Date(scope.from).toISOString();
     request = { userId, start: entryListBounds({ start: from, end: from }).start };
   }

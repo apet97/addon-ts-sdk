@@ -2,6 +2,7 @@
 // the project's own src does not import it, and no package exports it. A test can also bundle the copy for a Worker, so
 // this file imports nothing of Node. In a Worker the bug works, and nothing is recorded.
 import planted from "./bug.mjs";
+import { cloneOf } from "./clone.mjs";
 import { steady } from "./steady.mjs";
 
 const record = globalThis.process?.env?.CLOCKIFY_PLANTED_RECORD;
@@ -104,11 +105,14 @@ function watchedFetch(now, send = globalThis.fetch) {
     const request = new Request(input, init);
     const { pathname } = new URL(request.url);
     if (request.method !== "GET")
-      saw(`${request.method} ${pathname}`, await request.clone().text(), now());
+      saw(
+        `${request.method} ${pathname}`,
+        await cloneOf(request).text(),
+        now(),
+      );
     const response = await send(request);
     if (request.method === "GET" && pathname.endsWith("/users") && response.ok)
-      for (const { id } of await response
-        .clone()
+      for (const { id } of await cloneOf(response)
         .json()
         .catch(() => []))
         users.add(id);
