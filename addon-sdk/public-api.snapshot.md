@@ -8383,6 +8383,7 @@ export { updateBody, watchUpdates, type UpdateLog } from "./updates.js";
 export { openTwin, type OpenTwinOptions, type Twin, type TwinReply, type TwinRun } from "./twin.js";
 export type { TwinEmulator } from "./emulator.js";
 export { timeEntryFaults, timeEntrySteps } from "./entry-steps.js";
+export { localD1, localD1Options, type LocalD1Runtime } from "./local-d1.js";
 export { exampleDeliveries, fillWorkspace, type ExampleDelivery, type FillableWorkspace, } from "./workspace.js";
 ```
 
@@ -9175,6 +9176,33 @@ export declare const timeEntrySteps: readonly InvariantStep[];
  * a server error, and a list page that is short or comes twice.
  */
 export declare const timeEntryFaults: readonly InvariantFault[];
+```
+
+### testing/local-d1.d.ts
+
+```ts
+import type { D1DatabaseLike } from "../stores/d1.js";
+/** The part of a Miniflare instance that `localD1` uses. */
+export interface LocalD1Runtime {
+    dispatchFetch(url: string, init: {
+        method: string;
+        body: string;
+    }): Promise<{
+        json(): Promise<unknown>;
+    }>;
+}
+/** The options of the Miniflare instance for `localD1`: one D1 database, and a Worker that passes queries to it. */
+export declare const localD1Options: {
+    modules: true;
+    script: string;
+    d1Databases: string[];
+};
+/**
+ * The D1 database of a Miniflare instance with `localD1Options`, for tests. Each query is one request to the Worker, and
+ * so is each batch, which stays one transaction. The binding that Miniflare gives makes several requests for each query,
+ * so tests with many queries take about three times as long with it.
+ */
+export declare function localD1(runtime: LocalD1Runtime): D1DatabaseLike;
 ```
 
 ### testing/workspace.d.ts

@@ -1032,10 +1032,12 @@ export function invariantsTestSource(store) {
   const harness = invariantHarness(store);
   return `import assert from "node:assert/strict";
 import { test } from "node:test";
-import { checkInvariants, formatInvariantReport } from "@apet97/clockify-addon-sdk/testing";
+import { checkInvariants, formatInvariantReport${harness.testing} } from "@apet97/clockify-addon-sdk/testing";
 ${harness.imports}
 import { addon } from "../src/generated/addon.js";
 import { invariants } from "../workflow/invariants.js";
+
+${harness.open}
 
 // --workflow verify runs these invariants itself, from the approved file, so they do not run twice.
 const skip = process.env.${workflowRunsInvariants} !== undefined;
