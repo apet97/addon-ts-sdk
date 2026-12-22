@@ -1656,7 +1656,7 @@ const page = await twin.call("/api/team", { user: lea });`,
       "## A view for team managers",
       '`ctx.claims.workspaceRole` is `OWNER`, `ADMIN` or `REGULAR_USER`. The token of a team manager says `REGULAR_USER`, like the token of a plain member (measured). So give the view or action `accessLevel: "EVERYONE"` and ask Clockify for the roles of the viewer. `entities` names the people of the team. The owner and the admins see everyone here:',
       json("team"),
-      stub("team", "components.team.views.people"),
+      stub("team", "views.people"),
       'In a test, call it as a person: `call("/api/team", { user: userId })`. The emulator signs the role that this person has.',
     ]),
     "background-job.md": recipe("Add a background job with recovery", [

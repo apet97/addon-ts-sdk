@@ -347,7 +347,7 @@ describe("a direct call of an operation whose time window Clockify reads on the 
           description: "Shows the hours a user logged in one week.",
           runtime: "node",
           store: "sqlite",
-          components: { hours: { type: "sidebar", views: { week: { uses: [entryList] } } } },
+          views: { week: { uses: [entryList] } },
           outside: {
             search: {
               address: { url: "https://search.example.com" },

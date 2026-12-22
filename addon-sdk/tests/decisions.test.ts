@@ -736,7 +736,7 @@ describe("the decisions of a request", { timeout: 120_000 }, () => {
 });
 
 describe("a handler that contradicts a recorded decision", () => {
-  const view = "components.hours.views.week";
+  const view = "views.week";
   const handler = (
     window: string,
     options = `{ userId: ctx.userId, types: ["REGULAR"] }`,
@@ -753,13 +753,8 @@ export default handler;
 `;
   const spec = (decisions: object) => ({
     ...base,
-    components: {
-      hours: {
-        type: "sidebar",
-        views: {
-          week: { uses: ["timeEntries.listForUser"], query: { from: "date", to: "date" } },
-        },
-      },
+    views: {
+      week: { uses: ["timeEntries.listForUser"], query: { from: "date", to: "date" } },
     },
     decisions,
   });
