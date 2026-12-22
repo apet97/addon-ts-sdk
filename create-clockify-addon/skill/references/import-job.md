@@ -1,6 +1,6 @@
 # The job that keeps an import in step
 
-`import-in-step.md` explains this job and has its spec. Take it as it is and put your own read of the source in place of the one from `ctx.storage`.
+Read `import-in-step.md` first: it has the spec and the rules. This job keeps the next two weeks of one person in step. It reads the calendar from `ctx.storage`: put your own read of the source there.
 
 ```ts
 import {
