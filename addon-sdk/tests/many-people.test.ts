@@ -1,6 +1,15 @@
 import { emulateAddon } from "@apet97/clockify115-testkit/addon";
 import { describe, expect, it, onTestFinished } from "vitest";
-import { dayWindow, defineAddon, job, json, teamManagers, timeEntriesIn } from "../src/define";
+import {
+  dayWindow,
+  defineAddon,
+  defineProjection,
+  job,
+  json,
+  teamManagers,
+  timeEntriesIn,
+} from "../src/define";
+import { sql, type SqlDatabase } from "../src/stores/sql";
 import { openTwin } from "../src/testing";
 import { localD1 } from "./local-d1";
 
@@ -62,12 +71,27 @@ const addon = defineAddon({
   },
 });
 
-/** The add-on in a workspace where ten people manage thirty others each, and everybody has one entry in the week. */
-async function crowd() {
+/** A copy of the entries of the last 35 days, which the kit fills and corrects in a job each hour. */
+const worked = defineProjection({
+  name: "worked",
+  source: "timeEntries",
+  running: false,
+  since: { days: 35 },
+});
+const copied = defineAddon({
+  key: "copied",
+  name: "Copied",
+  baseUrl: "https://copied.example",
+  store: "d1",
+  projections: [worked],
+});
+
+/** The add-on in a workspace where ten people manage thirty others each, and everybody has `each` entries in the week. */
+async function crowd(compiled = addon, each = 1) {
   const database = localD1();
   const requests: string[] = [];
   const twin = await openTwin({
-    addon,
+    addon: compiled,
     emulate: emulateAddon,
     emulator: { now: "2026-11-09T08:00:00.000Z", timeZone: "UTC" },
     env: { requestBudget: { shared: true } },
@@ -124,8 +148,8 @@ async function crowd() {
       },
     ];
   for (const [index, userId] of known.entries())
-    if (userId !== sample.userId)
-      state.entries.push({ ...structuredClone(sample), id: id("e", index), userId });
+    for (let entry = userId === sample.userId ? 1 : 0; entry < each; entry++)
+      state.entries.push({ ...sample, id: id("e", index * each + entry), userId });
   /** What `work` cost. */
   async function cost<T>(work: () => Promise<T>) {
     const before = { at: twin.now(), requests: requests.length, queries: database.queries() };
@@ -137,7 +161,9 @@ async function crowd() {
       queries: database.queries() - before.queries,
     };
   }
-  return { twin, known, cost };
+  /** What the job that is due now costs. */
+  const run = () => cost(() => twin.runSchedules({ at: twin.now() }));
+  return { twin, known, database, requests, cost, run };
 }
 
 describe("a workspace of 300 people", { timeout: 120_000 }, () => {
@@ -162,5 +188,65 @@ describe("a workspace of 300 people", { timeout: 120_000 }, () => {
     });
     expect(requests).toBeLessThan(PEOPLE + 10);
     expect(queries).toBeLessThan(D1_QUERIES);
+  });
+});
+
+describe("a copy of the time entries of 300 people", { timeout: 300_000 }, () => {
+  const HOUR = 3_600_000;
+  const rows = (twin: { readonly db: SqlDatabase | undefined }) =>
+    twin.db!.run(sql("SELECT id FROM worked WHERE gone = 0"));
+
+  it.each([
+    [1, 440],
+    [100, 480],
+  ])("with %i entries each takes one run and %i D1 queries at most", async (each, most) => {
+    const { twin, run } = await crowd(copied, each);
+    const entries = twin.clock.state.entries.length;
+    expect(entries).toBeGreaterThanOrEqual(PEOPLE * each);
+    const delivered = (await rows(twin)).length;
+    const first = await run();
+    expect(first.result).toEqual([
+      {
+        job: worked.job,
+        status: "succeeded",
+        result: { users: PEOPLE, entries, corrected: entries - delivered },
+      },
+    ]);
+    expect(await rows(twin)).toHaveLength(entries);
+    await twin.advance(HOUR);
+    const next = await run();
+    expect(next.result).toMatchObject([{ status: "succeeded", result: { entries, corrected: 0 } }]);
+    for (const { seconds, requests, queries } of [first, next]) {
+      expect(seconds).toBeLessThan(20);
+      expect(requests).toBeLessThan(PEOPLE + 10);
+      expect(queries).toBeLessThan(most);
+    }
+  });
+
+  it("is complete after a first run that was cut off twice, and reads nobody again", async () => {
+    const { twin, database, requests, run } = await crowd(copied);
+    const entries = twin.clock.state.entries.length;
+    const lists = () => requests.filter((request) => request.endsWith("/time-entries")).length;
+    const before = lists();
+    for (let cut = 1; cut <= 2; cut++) {
+      database.invocation(D1_QUERIES / 2);
+      await expect(run()).rejects.toThrow("Too many API requests");
+      database.invocation();
+      const stored = await rows(twin);
+      expect(stored.length).toBeGreaterThan(cut * 80);
+      expect(stored.length).toBeLessThan(cut * 150);
+      await twin.advance(HOUR);
+    }
+    expect((await run()).result).toMatchObject([
+      { status: "succeeded", result: { users: PEOPLE, entries } },
+    ]);
+    expect(await rows(twin)).toHaveLength(entries);
+    // Each cut loses what was under way: the lists of the step that was not stored yet, and those read ahead of it.
+    expect(lists() - before).toBeLessThan(PEOPLE + 2 * 24);
+    // The next run begins with the first person again.
+    await twin.advance(HOUR);
+    const all = lists();
+    await run();
+    expect(lists() - all).toBe(PEOPLE);
   });
 });

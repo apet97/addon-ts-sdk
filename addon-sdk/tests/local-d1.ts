@@ -9,19 +9,26 @@ import type { SqlRow, SqlValue } from "../src/stores/sql";
 
 /**
  * A D1 database in this process, on SQLite in memory. It counts its queries as Cloudflare does for its limit of 1,000
- * in one invocation (paid plan): a batch is one query. The `workerd` tests run on D1 itself.
+ * in one invocation (paid plan): a batch is one query. After `invocation(limit)` it refuses each query past the limit, as
+ * Cloudflare does, until the next call. The `workerd` tests run on D1 itself.
  */
 export function localD1() {
   const sqlite = new DatabaseSync(":memory:");
   onTestFinished(() => sqlite.close());
   let queries = 0;
+  let last = Number.POSITIVE_INFINITY;
+  const count = () => {
+    if (queries >= last)
+      throw new Error("D1_ERROR: Too many API requests by single Worker invocation.");
+    queries++;
+  };
   const reads = new WeakMap<object, () => { results: SqlRow[] }>();
   const statement = (query: string, params: SqlValue[] = []): D1PreparedStatementLike => {
     const read = () => ({ results: sqlite.prepare(query).all(...params) as SqlRow[] });
     const prepared: D1PreparedStatementLike = {
       bind: (...next) => statement(query, next),
       async all() {
-        queries++;
+        count();
         return read();
       },
     };
@@ -31,7 +38,7 @@ export function localD1() {
   const binding: D1DatabaseLike = {
     prepare: (query) => statement(query),
     async batch(statements) {
-      queries++;
+      count();
       sqlite.exec("BEGIN");
       try {
         const results = statements.map((item) => reads.get(item)!());
@@ -43,5 +50,11 @@ export function localD1() {
       }
     },
   };
-  return { db: createD1Database(binding), queries: () => queries };
+  return {
+    db: createD1Database(binding),
+    queries: () => queries,
+    invocation(limit = Number.POSITIVE_INFINITY) {
+      last = queries + limit;
+    },
+  };
 }

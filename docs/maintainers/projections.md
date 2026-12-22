@@ -181,28 +181,40 @@ end. The entry list returns a running timer, so the reconcile needs no `timeEntr
 
 ## The reconcile job
 
-For each user of `users.list` with status `ALL`, which names deactivated people too. Their entries answer by list and by
-ID like those of the others (measured):
+It takes the users of `users.list` with status `ALL`, which names deactivated people too, in the order of their IDs and
+eight at a time. The entries of deactivated people answer by list and by ID like those of the others (measured). For
+each group of eight:
 
-1. Take `at`. List the user's entries from the start of the window with `COMPLETE_LIST`. A failed page, a partial
+1. Take `at`. List each user's entries from the start of the window with `COMPLETE_LIST`. A failed page, a partial
    page, a repeated page and a list past 200,000 rows throw. The window bound is 14 hours wider than `since`, because
    Clockify reads it in the installing user's time zone.
-2. Only after the whole list arrived: decide each listed entry against its stored row, also when the row is stored for
-   another user or for none, and write the changes in transactions that check the job's ownership (`fencedAtomic`).
-3. Read each stored row of that user that the list does not have by its ID. Remove it when Clockify does not find the
-   entry. Else store what Clockify has: the entry moved to another user, or to a page that the list had already read.
+2. Only after the whole lists arrived: decide each listed entry against its stored row, also when the row is stored for
+   another user or for none, and write the changes in transactions of up to 500 statements that check the job's
+   ownership (`fencedAtomic`).
+3. Read each stored row of these users that no list has by its ID. Remove it when Clockify does not find the entry. Else
+   store what Clockify has: the entry moved to another user, or to a page that the list had already read.
+4. In the last of these transactions, store the point: the last user ID of the group and the counts so far. It is a row
+   of `clockify_addon_data`, in the collection `kit/projections`.
 
-After every user: read the rows without a user in the same way. Then delete the tombstones that are older than the start
-of the run, and the rows that started before the window. Then run `reconciled`.
+After every user: read the rows without a user in the same way. Then, in one transaction, delete the tombstones that are
+older than the start of the run, the rows that started before the window, and the point. Then run `reconciled`.
 
+- **A run that ends early** loses only the group that it was reading. The next run goes on after the point. A restart, a
+  lost job and the limits of a Worker end a run early. A point older than a day counts for nothing: the next run begins
+  with the first user.
+- **A read that Clockify refuses** leaves the rows that it was about as they are. The others get their turn, tombstones
+  and old rows go, and the run ends as failed with the first error. The next run begins with the first user.
+- **Clockify does not answer:** eight reads in a row without an answer end the run, so that an outage costs eight
+  requests and not one for each user. The next run goes on at the point. When it meets eight more at the same place, it
+  passes over them, because they can be about these users only and others wait behind them.
 - **Many missing entries.** One run reads at most 1,000 entries by ID. When more rows are in no list, the run keeps
   them, ends as failed and names their number, and the next run reads the next 1,000.
-- **A failed or short page** ends the run as failed. The rows of that user are not changed, nothing is deleted for
-  later users, and no tombstone is pruned. Earlier users keep their changes: each came from a complete list.
 - **The first run is the backfill.** It starts at the first schedule tick after `INSTALLED`.
-- **Cost:** one request for each 200 users, and for each user one request for each 200 entries in the window, each
-  hour. Without `since` this is the whole history each hour. Each row that a list does not have costs one request more.
-- A rerun starts at the first user. It writes only rows that differ.
+- **Requests:** one for each 200 users, and for each user one for each 200 entries in the window, each hour. Without
+  `since` this is the whole history each hour. Each row that a list does not have costs one request more.
+- **D1 queries:** one for each request, for the shared request budget and the ownership of the job, and about four for
+  each group of eight. `addon-sdk/tests/many-people.test.ts` counts them for 300 users: see
+  [the numbers](../guides/production-kit.md#cloudflare-limits).
 
 ## What the add-on still writes
 
@@ -243,7 +255,6 @@ before the last reconcile.
 | Amounts for each entry | A role can hide rates. Report totals are the authority. |
 | `tagIds` and custom fields | They need a second table. No example reads them. |
 | A change of `fields` after release | Give the projection a new name. The next reconcile fills its table, and an add-on migration drops the old one with `DROP TABLE IF EXISTS`. An `ALTER TABLE` in an add-on migration fails on a new database, where the kit has already made the table with the new column. |
-| A resumable reconcile | A rerun writes only differences, so only list requests repeat. |
 | Entries of a person who was removed from the workspace | Not measured: whether `users.list` still names that person. When it does not, no list has the entries. Stored rows stay as last seen, and a migrated row stays while its read by ID finds the entry. A new installation never gets these entries. |
 
 ## The examples, case by case
@@ -273,8 +284,8 @@ before the last reconcile.
 | Workspace totals | time-ledger | Add-on code: a `SUM` over the table. The `ledger_totals` table goes. |
 | Shortest entry to keep (a setting) | time-ledger | Add-on code: a filter in the query. The table keeps short entries. |
 | `minutes` column | time-ledger | Add-on code: computed in the query. |
-| Backfill that an admin starts, with progress | time-ledger | Declaration: the job reports progress for each user. |
-| Backfill that resumes at the last user | time-ledger | Not handled: see "A resumable reconcile". `csv-time-import` shows a job that resumes. |
+| Backfill that an admin starts, with progress | time-ledger | Declaration: the job reports progress for each group of eight users. |
+| Backfill that resumes at the last user | time-ledger | Declaration: a run that ended early goes on after its last group of eight. |
 | A user's entries with no time window | time-ledger | Declaration: no `since`. |
 
 ## Duplication this removed

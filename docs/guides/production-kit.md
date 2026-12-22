@@ -272,6 +272,27 @@ finds it: at the end of each run in which a job reported progress, it opens each
 asked only for IDs that no job has (`INVARIANT_JOB_PROGRESS`). A job that had nothing to report counts, once a step
 starts it. When a page shows progress only for a while, let a step open it in that time.
 
+## Cloudflare limits
+
+Cloudflare ends an invocation of a Worker after 1,000 D1 queries on the paid plan, and after 50 on the free plan. A
+transaction (`db.batch()`) counts as one query. Documented: [D1 limits](https://developers.cloudflare.com/d1/platform/limits/),
+read on 2026-12-22. An invocation is one request, or one run of the cron trigger. Each request to Clockify costs one
+query, for the shared request budget, so an add-on for more than a few people needs the paid plan.
+
+What the kit's work costs in a workspace of 300 people, when Clockify answers after 150 ms. Measured in the emulator;
+`addon-sdk/tests/many-people.test.ts` counts it in every run and fails when it grows:
+
+| Work                                                        | Time  | Requests to Clockify | D1 queries |
+| ----------------------------------------------------------- | ----- | -------------------- | ---------- |
+| A page with everybody's entries of a week (`timeEntriesIn`) | 8.5 s | 302                  | 304        |
+| A job that reads everybody's entries and managers           | 8.8 s | 304                  | 315        |
+| The first copy of a projection, one entry for each person   | 8.5 s | 302                  | 431        |
+| The first copy of a projection, 100 entries for each person | 8.5 s | 302                  | 468        |
+| The hourly correction of a projection, when nothing changed | 8.5 s | 302                  | 436        |
+
+A first copy that is too large for one run goes on in the next one: see
+[the reconcile job](../maintainers/projections.md#the-reconcile-job).
+
 ## Webhooks: verification, deduplication and replay
 
 The SDK verifies each delivery's signature, event, installation and stored webhook token before

@@ -206,7 +206,7 @@ function entryType({ id, type }: Entry): EntryType {
 const READS_AT_ONCE = 8;
 
 /** What `read` gives for each item, in the order of the items. */
-async function* inOrder<T, R>(
+export async function* inOrder<T, R>(
   items: Iterable<T>,
   read: (item: T) => Promise<R>,
 ): AsyncGenerator<R, void, void> {

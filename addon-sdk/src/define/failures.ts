@@ -73,6 +73,12 @@ function passes({ kind, status }: Failure): boolean {
   );
 }
 
+/** Whether Clockify can answer the request of this error later. Another error is about the request itself. */
+export async function isPassing(error: unknown): Promise<boolean> {
+  const failure = await clockifyFailure(error);
+  return failure !== undefined && passes(failure);
+}
+
 const SAVED =
   "A part of the change can already be saved. Check it in Clockify before you try again.";
 const STARTED =
