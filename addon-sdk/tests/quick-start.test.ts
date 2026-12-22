@@ -69,6 +69,37 @@ describe("packed quick starts", () => {
     }
   });
 
+  it("waits for a server that answers 503 while it opens its database", async () => {
+    const parent = mkdtempSync(resolve(tmpdir(), "quick-start-503-"));
+    const server = `import { createServer } from "node:http";
+      let asked = 0;
+      createServer((request, response) => {
+        if (request.url !== "/manifest") return response.writeHead(404).end();
+        if (++asked < 3) return response.writeHead(503).end();
+        response.end(JSON.stringify({ key: "slow-start", baseUrl: "https://quick-start.example" }));
+      }).listen(process.env.PORT, "127.0.0.1");`;
+    try {
+      const served: string[] = [];
+      await runQuickStart(
+        "slow start",
+        [
+          { file: "server.mjs", body: server },
+          {
+            file: "package.json",
+            body: JSON.stringify({ private: true, scripts: { start: "node server.mjs" } }),
+          },
+          { command: "npm start" },
+        ],
+        parent,
+        [],
+        { ranges: new Set<string>(), served },
+      );
+      expect(served).toEqual(["slow-start on Node: /manifest"]);
+    } finally {
+      rmSync(parent, { recursive: true, force: true });
+    }
+  });
+
   it("reads marked blocks in document order and leaves unmarked blocks out", () => {
     const flows = quickStartFlows({
       "a.md": `${fence}bash quick-start=one\nnpm create x@latest app\ncd app\n# configure\n\nnpm start\n${fence}\n\n${fence}bash\ncurl $PUBLIC_BASE_URL/manifest\n${fence}\n\n${fence}json quick-start=two:spec.json\n{ "a": 1 }\n${fence}\n\n${fence}bash quick-start=one\ncurl http://localhost:8080/manifest\n${fence}\n`,

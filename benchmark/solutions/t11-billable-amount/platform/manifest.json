@@ -11,14 +11,7 @@
     { "type": "STATUS_CHANGED", "path": "/lifecycle/status-changed" },
     { "type": "SETTINGS_UPDATED", "path": "/lifecycle/settings-updated" }
   ],
-  "components": [
-    {
-      "type": "sidebar",
-      "label": "Billable amount",
-      "path": "/billing",
-      "accessLevel": "ADMINS"
-    }
-  ],
+  "components": [],
   "webhooks": [],
   "description": "Shows how much a date range can be invoiced, in the workspace currency."
 }

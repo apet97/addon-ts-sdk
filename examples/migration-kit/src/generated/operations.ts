@@ -34,7 +34,11 @@ export const operations = {
   "actions.preview": ["users.list", "projects.list"],
   "actions.reconcile": [],
   "components.migrate.actions.start": ["users.list", "projects.list"],
-  "components.migrate.actions.close": [],
+  "components.migrate.actions.close": [
+    "projects.get",
+    "projects.updateUserHourlyRate",
+    "projects.updateUserCostRate",
+  ],
   "components.migrate": [],
   "jobs.import": [
     "users.list",
@@ -42,6 +46,7 @@ export const operations = {
     "timeEntries.listForUser",
     "projects.create",
     "projects.list",
+    "projects.get",
     "projects.updateUserHourlyRate",
     "projects.updateUserCostRate",
     "timeEntries.get",

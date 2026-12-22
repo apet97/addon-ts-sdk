@@ -11,11 +11,10 @@ export const metadata = {
   scopes: ["PROJECT_READ", "TIME_ENTRY_READ", "USER_READ", "WORKSPACE_READ"],
 } as const;
 export const operations = {
-  "components.budget.views.budget": [
+  "views.budget": [
     "workspaces.get",
     "projects.get",
     "users.list",
     "timeEntries.listForUser",
   ],
-  "components.budget": [],
 } as const;

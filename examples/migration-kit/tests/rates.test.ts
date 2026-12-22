@@ -13,18 +13,39 @@ import type {
 } from "../src/lib/clockify.js";
 import type { JobRow } from "@apet97/clockify-addon-sdk/jobs";
 import { reconcile, runImport, type EngineRuntime } from "../src/lib/engine.js";
-import { buildPlan, Grouper, preImportRates } from "../src/lib/plan.js";
+import { buildPlan, Grouper } from "../src/lib/plan.js";
 import type { SourceEntry } from "../src/lib/source.js";
-import type { Migration } from "../src/lib/store.js";
+import {
+  openMigration,
+  saveMigration,
+  type LentRates,
+  type Migration,
+} from "../src/lib/store.js";
+
+/** When the import runs. */
+const NOW = Date.parse("2026-05-04T09:00:00Z");
 
 /**
  * A model of Clockify's rate rule: a new billable entry takes its project member's hourly rate, and every entry its cost
- * rate. It records each write of the engine in order.
+ * rate. A new rate of the member also reaches the entries that start at `since` or later. It records each write of the
+ * engine in order. The member logged half an hour in Clockify before the import, on the same day.
  */
 function rateModel(project: DestProject) {
   const members = new Map(project.members.map((m) => [m.userId, { ...m }]));
   const entries: (EntryBody & { id: string; hourly: number; cost: number })[] =
-    [];
+    [
+      {
+        id: "own",
+        userId: USER,
+        description: "own",
+        projectId: project.id,
+        billable: true,
+        start: "2026-05-04T08:00:00Z",
+        end: "2026-05-04T08:30:00Z",
+        hourly: project.members[0]?.hourlyCents ?? 0,
+        cost: project.members[0]?.costCents ?? 0,
+      },
+    ];
   const writes: string[] = [];
   const signals: (AbortSignal | undefined)[] = [];
   const destination: Destination = {
@@ -45,10 +66,16 @@ function rateModel(project: DestProject) {
       Promise.reject(new Error("No project is created here.")),
     findProject: async () => undefined,
     projects: async () => [{ ...project, members: [...members.values()] }],
+    memberRates: async (_, userId) => members.get(userId),
     async setMemberRates(projectId, userId, rates) {
       const member = members.get(userId)!;
       if (rates.hourlyCents !== null) member.hourlyCents = rates.hourlyCents;
       if (rates.costCents !== null) member.costCents = rates.costCents;
+      for (const entry of entries) {
+        if (Date.parse(entry.start) < Date.parse(rates.since)) continue;
+        if (entry.billable) entry.hourly = rates.hourlyCents ?? entry.hourly;
+        entry.cost = rates.costCents ?? entry.cost;
+      }
       writes.push(`${rates.hourlyCents}/${rates.costCents}`);
     },
   };
@@ -127,7 +154,7 @@ const ENTRIES = [
   entry("apr", "2026-04-05", true, 5_000, 2_000),
 ];
 
-async function run(project: DestProject) {
+async function run(project: DestProject, lent?: LentRates) {
   const model = rateModel(project);
   const plan = buildPlan({
     entries: ENTRIES,
@@ -144,21 +171,24 @@ async function run(project: DestProject) {
     destProjects: [project],
     receipts: new Map(),
     migrationId: "m1",
+    readAt: NOW,
   });
   assert.deepEqual(plan.blockers, []);
   const migration = {
     id: "m1",
     source: "harvest",
     accountId: "42",
-    preRates: preImportRates(plan, [project]),
+    ...(lent && { lent }),
   } as Migration;
+  const storage = memoryData();
+  await saveMigration(storage, migration, 0);
   // A stand-in for the job context: each row key is sent once and its outcome kept.
   const outcomes = new Map<string, JobRow>();
   const given: AbortSignal[] = [];
   const runtime: EngineRuntime = {
-    storage: memoryData(),
+    storage,
     jobs: { rows: async () => [...outcomes.values()] },
-    now: () => 0,
+    now: () => NOW,
     fence: async () => undefined,
     sleep: async () => undefined,
     progress: async () => undefined,
@@ -187,6 +217,8 @@ async function run(project: DestProject) {
   };
   const result = await runImport(runtime, model.destination, migration, plan);
   assert.equal(result.status, "imported");
+  const stored = (await openMigration(storage))?.value;
+  assert.equal(stored?.lent, undefined, "No member has a rate of the import.");
   return { ...model, runtime, plan, migration, given };
 }
 
@@ -203,12 +235,13 @@ test("rate periods group by rate pair whatever the order, and a non-billable row
   );
 });
 
-test("each entry carries its historical rate, and the member's rate before the import is restored", async () => {
+test("each entry carries its historical rate, and the member's rate and time from before the import stay", async () => {
   const model = await run(PROJECT);
   const rates = Object.fromEntries(
     model.entries.map((e) => [e.description, [e.hourly, e.cost]]),
   );
   assert.deepEqual(rates, {
+    own: [4_000, 0],
     jan: [5_000, 2_000],
     mar: [0, 2_000],
     apr: [5_000, 2_000],
@@ -243,6 +276,30 @@ test("a member without a rate before the import keeps the latest source rate", a
   assert.deepEqual(model.writes.at(-1), "5000/2000");
 });
 
+test("a run after one that died gives the member the own rate first, also for the time logged in between", async () => {
+  const members = [
+    { userId: USER, active: true, hourlyCents: 6_000, costCents: null },
+  ];
+  // The run that died had stored 70 and not sent it yet. With 60 still set, the member logged the own half an hour.
+  const model = await run(
+    { ...PROJECT, members },
+    {
+      projectId: PROJECT.id,
+      userId: USER,
+      who: "Harvest person in Client work",
+      since: "2026-05-04T07:00:00Z",
+      sent: [
+        { hourlyCents: 6_000, costCents: null },
+        { hourlyCents: 7_000, costCents: null },
+      ],
+      back: { hourlyCents: 4_000, costCents: null },
+    },
+  );
+  assert.equal(model.writes[0], "4000/null");
+  assert.equal(model.entries.find((e) => e.id === "own")?.hourly, 4_000);
+  assert.equal(model.members.get(USER)?.hourlyCents, 4_000);
+});
+
 /** The preview's blockers for the rate rows on a project with these members. */
 function rateBlockers(
   members: DestProject["members"],
@@ -263,6 +320,7 @@ function rateBlockers(
     destProjects: [{ ...PROJECT, members }],
     receipts: new Map(),
     migrationId: "m1",
+    readAt: NOW,
   }).blockers.map((b) => b.code);
 }
 
@@ -294,6 +352,7 @@ test("rates on a project without the member block the preview", () => {
     destProjects: [{ ...PROJECT, members: [] }],
     receipts: new Map(),
     migrationId: "m1",
+    readAt: NOW,
   });
   assert.deepEqual(
     plan.blockers.map((b) => b.code),

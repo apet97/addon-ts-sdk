@@ -7,9 +7,7 @@ import {
 } from "@apet97/clockify-addon-sdk/define";
 import type { ViewHandler } from "../generated/handlers.js";
 
-const handler: ViewHandler<"components.utilization.views.utilization"> = async (
-  ctx,
-) => {
+const handler: ViewHandler<"views.utilization"> = async (ctx) => {
   const { start, end, capacityHours } = ctx.query;
   if (!(capacityHours > 0))
     throw new HttpError(400, "capacityHours must be above 0.");

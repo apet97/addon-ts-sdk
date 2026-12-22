@@ -67,16 +67,11 @@ export const recordSpecs = {
     },
   },
   team: {
-    components: {
-      team: {
-        type: "sidebar",
-        views: {
-          people: {
-            path: "/api/team",
-            accessLevel: "EVERYONE",
-            uses: ["users.list"],
-          },
-        },
+    views: {
+      people: {
+        path: "/api/team",
+        accessLevel: "EVERYONE",
+        uses: ["users.list"],
       },
     },
   },
@@ -480,7 +475,7 @@ export default handler;
 `,
   },
   team: {
-    "src/handlers/components.team.views.people.ts": `import {
+    "src/handlers/views.people.ts": `import {
   HttpError,
   isAdmin,
   json,
@@ -488,7 +483,7 @@ export default handler;
 } from "@apet97/clockify-addon-sdk/define";
 import type { ViewHandler } from "../generated/handlers.js";
 
-const handler: ViewHandler<"components.team.views.people"> = async (ctx) => {
+const handler: ViewHandler<"views.people"> = async (ctx) => {
   const users = await listAll(ctx.clockify.users.list, {
     status: "ACTIVE",
     "include-roles": true,

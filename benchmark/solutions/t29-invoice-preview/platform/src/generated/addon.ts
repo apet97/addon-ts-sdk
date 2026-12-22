@@ -23,6 +23,7 @@ export const addon = defineAddon({
           handler: components$preview$views$invoicePreview,
         }),
       },
+      uses: operations["components.preview"],
       handler: components$preview,
     }),
   },

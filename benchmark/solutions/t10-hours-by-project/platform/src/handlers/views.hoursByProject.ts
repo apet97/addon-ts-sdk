@@ -6,9 +6,7 @@ import {
 } from "@apet97/clockify-addon-sdk/define";
 import type { ViewHandler } from "../generated/handlers.js";
 
-const handler: ViewHandler<"components.hours.views.hoursByProject"> = async (
-  ctx,
-) => {
+const handler: ViewHandler<"views.hoursByProject"> = async (ctx) => {
   const window = ctx.days(ctx.query.start, ctx.query.end, "UTC");
   const names = await projectNames(ctx.clockify);
   const hours = new Map<string | null, number>();

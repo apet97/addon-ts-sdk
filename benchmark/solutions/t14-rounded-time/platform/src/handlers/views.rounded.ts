@@ -7,9 +7,7 @@ import type { ViewHandler } from "../generated/handlers.js";
 const MINUTE = 60_000;
 const STEP_MINUTES = 15;
 
-const handler: ViewHandler<"components.rounded.views.rounded"> = async (
-  ctx,
-) => {
+const handler: ViewHandler<"views.rounded"> = async (ctx) => {
   const window = ctx.days(ctx.query.start, ctx.query.end, "UTC");
   const found = [];
   for await (const entry of timeEntriesIn(ctx.clockify, window, {

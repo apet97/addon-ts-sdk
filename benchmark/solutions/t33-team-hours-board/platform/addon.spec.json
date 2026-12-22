@@ -7,16 +7,8 @@
   "runtime": "node",
   "store": "sqlite",
   "projections": { "entries": { "source": "timeEntries", "running": false } },
-  "components": {
-    "board": {
-      "type": "sidebar",
-      "label": "Team hours",
-      "accessLevel": "EVERYONE",
-      "path": "/board",
-      "views": {
-        "teamHours": { "path": "/api/team-hours", "accessLevel": "EVERYONE" }
-      }
-    }
+  "views": {
+    "teamHours": { "path": "/api/team-hours", "accessLevel": "EVERYONE" }
   },
   "lifecycle": { "installed": { "start": "projection.entries" } },
   "$schema": "./node_modules/create-clockify-addon/addon.spec.schema.json"

@@ -6,20 +6,12 @@
   "schemaVersion": "1.3",
   "runtime": "node",
   "store": "sqlite",
-  "components": {
+  "views": {
     "payroll": {
-      "type": "sidebar",
-      "label": "Payroll week",
+      "path": "/api/payroll",
       "accessLevel": "ADMINS",
-      "path": "/payroll",
-      "views": {
-        "payroll": {
-          "path": "/api/payroll",
-          "accessLevel": "ADMINS",
-          "query": { "weekStart": "date" },
-          "uses": ["users.list", "timeEntries.listForUser"]
-        }
-      }
+      "query": { "weekStart": "date" },
+      "uses": ["users.list", "timeEntries.listForUser"]
     }
   },
   "$schema": "./node_modules/create-clockify-addon/addon.spec.schema.json"

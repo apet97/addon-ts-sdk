@@ -58,7 +58,8 @@ const PASSES = 5;
 
 /**
  * A write answered 429 or 5xx may have been applied, so it is never resent as such. Each pass reads
- * the tags again and writes only what is still missing or archived.
+ * the tags again and writes only what is still missing or archived. A tag that a person renamed since
+ * then is not ours any more, so an archived one is read again directly before its write.
  */
 async function ensureTags(install: Install, names: string[]) {
   const wanted = new Map<string, string>();
@@ -74,15 +75,18 @@ async function ensureTags(install: Install, names: string[]) {
   };
   let left = await todo();
   for (let pass = 1; left.length && pass <= PASSES; pass++) {
-    for (const { name, tag } of left)
-      await writeOnce(() =>
-        tag
-          ? api(install, "PUT", `{ws}/tags/${tag.id}`, {
-              name: tag.name,
-              archived: false,
-            })
-          : api(install, "POST", "{ws}/tags", { name }),
-      );
+    for (const { name, tag } of left) {
+      if (!tag) {
+        await writeOnce(() => api(install, "POST", "{ws}/tags", { name }));
+        continue;
+      }
+      const path = `{ws}/tags/${tag.id}`;
+      const current = (await api(install, "GET", path)).body;
+      if (current.archived && normal(current.name) === normal(name))
+        await writeOnce(() =>
+          api(install, "PUT", path, { name: current.name, archived: false }),
+        );
+    }
     left = await todo();
   }
   if (left.length) throw new Error(`${left.length} tags are still missing.`);

@@ -7,7 +7,7 @@ import {
 } from "@apet97/clockify-addon-sdk/define";
 import type { ViewHandler } from "../generated/handlers.js";
 
-const handler: ViewHandler<"components.profit.views.profit"> = async (ctx) => {
+const handler: ViewHandler<"views.profit"> = async (ctx) => {
   const window = ctx.days(ctx.query.start, ctx.query.end, "UTC");
   let revenue = 0;
   let cost = 0;

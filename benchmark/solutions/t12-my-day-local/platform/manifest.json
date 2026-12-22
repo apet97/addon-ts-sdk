@@ -11,14 +11,7 @@
     { "type": "STATUS_CHANGED", "path": "/lifecycle/status-changed" },
     { "type": "SETTINGS_UPDATED", "path": "/lifecycle/settings-updated" }
   ],
-  "components": [
-    {
-      "type": "sidebar",
-      "label": "My day",
-      "path": "/day",
-      "accessLevel": "EVERYONE"
-    }
-  ],
+  "components": [],
   "webhooks": [],
   "description": "Totals the viewer's time for one calendar day in the viewer's time zone."
 }

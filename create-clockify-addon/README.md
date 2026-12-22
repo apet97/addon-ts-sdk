@@ -140,8 +140,10 @@ npm run studio
 A new project passes `npm run verify:fast`. It prints a `pending` line for each
 handler that is still the generated stub and has work to do: a handler that
 lists operations in `uses`, a webhook, job, action, view or link, the handlers of
-a projection, and a page with nothing on it.
-`npm run verify` fails on those handlers until you write them.
+a projection, and a page that shows only its title. The generated page has a form
+or a button for each action that a page can call, and nothing for a view.
+`npm run verify` fails on those handlers until you write them. A view and an action
+work without a page, so remove a page that nobody needs to see.
 
 With no directory argument, `--spec` generates beside the input file. A spec
 inside the target directory must be named `addon.spec.json`. The project
@@ -349,7 +351,7 @@ derive the exact sorted set from all handlers. If supplied, it must match.
 | `E_STALE_RESEND`                                   | Give `writeOnce` a `read` that reads the record last, and build the body from what it returns. An update that waits after a 429, or after another call, would overwrite what a person changed meanwhile.                                                                                |
 | `E_PARTIAL_UPDATE`                                 | Build the body with the helper that the message names, such as `projectUpdate.body(current, …)`. Clockify resets what the body leaves out. A `// partial-update: <reason>` comment accepts a body that the check misjudges.                                                             |
 | `E_FIRST_PAGE`                                     | Read the whole list with `listAll`, or ask for the next pages of a report. Clockify's rows do not say that there are more. A `// first-page: <reason>` comment accepts a list of which one page is enough.                                                                              |
-| `E_BARE_WRITE`                                     | Send the write with `writeOnce`, and store that it was sent. A job runs again after an error, and Clockify applies this write each time. A `// bare-write: <reason>` comment accepts a write whose repeat does no harm.                                                                 |
+| `E_BARE_WRITE`                                     | Send a new record with `ctx.processRow` and a change with `writeOnce`, in a webhook from a job that it starts. A job runs again after an error, Clockify sends a failed delivery again, and each repeat is applied. A `// bare-write: <reason>` comment accepts a harmless repeat.      |
 | `E_HOURS_FRACTION`                                 | Convert a limit in hours with `hoursToMilliseconds`. A product such as `8.2 * 3600000` is not a whole number. A `// hours-fraction: <reason>` comment accepts a product that is no such limit.                                                                                          |
 | `E_ROUNDED_AMOUNT`                                 | Read the money of a detailed report row with `detailedAmount`. Clockify rounds `amount`, so its sum differs from the total.                                                                                                                                                             |
 | `E_EXPENSE_UNITS`                                  | Send the `amount` of an expense in major units, `12.5` for 12.50. Clockify takes rates and invoice amounts in minor units, but not this one.                                                                                                                                            |
@@ -361,7 +363,7 @@ derive the exact sorted set from all handlers. If supplied, it must match.
 | `E_PLANTED_BUG`                                    | Write the check that the message names. See [Planted bugs](#planted-bugs).                                                                                                                                                                                                              |
 | `E_PLANTED_UNSTABLE`                               | Give the test fixed data. Its answers differ from run to run and hide the effect of the bug.                                                                                                                                                                                            |
 | `E_PLANTED_NONE`                                   | No test notices any planted bug. Compare an answer with a value that the test works out itself.                                                                                                                                                                                         |
-| `E_PLANTED_TEST`                                   | Do not read or change the text of `src` in a test. Use free ports and own files. List your own bug in `tests/planted.json`.                                                                                                                                                             |
+| `E_PLANTED_TEST`                                   | Run `npm test` and correct this test. If it passes there, it must not read or change the text of `src` (list your own bug in `tests/planted.json`) or need `dist`. Use free ports and own files.                                                                                        |
 | `E_PLANTED_TIME`                                   | Run `npm run planted`. `npm run verify` tried no planted bug within its time limit, so it proves nothing about the tests.                                                                                                                                                               |
 | `E_PLANTED`                                        | Repair the entry of `tests/planted.json` that the message names, or make the project's tests pass.                                                                                                                                                                                      |
 | `E_BODY_UNDECLARED`                                | The action reads a field that its `body` does not declare, or its page has a button that sends no fields. Declare each field of the form. Leave `body` out for a form with a `secret` field.                                                                                            |
@@ -446,7 +448,8 @@ last. After 30 s the check goes on with the files that have passed. A `note` the
 too slow, and the places whose bug only they could notice. When the run tried no bug at all, its last line
 is `warning E_PLANTED_TIME`: such a run proves nothing about the tests. `npm run planted`,
 `npm run ready` and `--workflow verify` have no time limit and try every bug, which can take some minutes
-in a project with slow tests.
+in a project with slow tests. CI jobs can share such a run: `npm run planted -- --part 1/2` in one job and
+`--part 2/2` in another one try each bug once.
 
 A bug in the first two kinds is missed only with a reason. Either no test runs the code or
 has the data that the bug needs, or the bug changes an answer of the add-on, a write to Clockify or a
@@ -456,7 +459,7 @@ show the same change. When each run with the bug shows something new, but the ru
 themselves, the bug gets `warning E_PLANTED_UNSTABLE`. What comes and goes from run to run is no effect of
 the bug: an ID that the emulator draws at random, the order of two rows that only such an ID decides, or one
 more state of a page that a test reads until a job ends. A bug without an effect is printed as a `note`,
-because the changed code can mean the same. A run in which no test notices any
+because the changed code can mean the same. A run without `--part` in which no test notices any
 bug gives `warning E_PLANTED_NONE`. All these warnings except `E_PLANTED_TEST` and `E_PLANTED_TIME` fail
 `npm run ready`.
 
@@ -512,8 +515,8 @@ that a tool can read. The checks are:
   An update whose body leaves out a field that Clockify then resets fails with
   `E_PARTIAL_UPDATE` (`// partial-update: <reason>`), and a call that reads the
   first page of a list and never the next one with `E_FIRST_PAGE`
-  (`// first-page: <reason>`). A job's write that Clockify applies again each time
-  that it comes, sent without `writeOnce`, fails with `E_BARE_WRITE`
+  (`// first-page: <reason>`). A write of a job or a webhook that Clockify applies
+  again each time that it comes, sent without `writeOnce`, fails with `E_BARE_WRITE`
   (`// bare-write: <reason>`).
   A limit in hours with a fraction fails with `E_HOURS_FRACTION`, unless a
   `// hours-fraction: <reason>` comment above it says why the number is whole or

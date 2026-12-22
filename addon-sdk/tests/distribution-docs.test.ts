@@ -84,7 +84,7 @@ describe("published distribution docs", () => {
     const unavailable = lifecycle.match(/- `503 Service Unavailable`:[\s\S]*?(?=\n\n|$)/)?.[0];
 
     expect(lifecycle).toContain("Missing expected webhook tokens");
-    expect(lifecycle).toContain("before the scaffold handler runs");
+    expect(lifecycle).toContain("before the handler runs");
     expect(unavailable).toBeDefined();
     expect(unavailable).not.toContain("webhook");
   });

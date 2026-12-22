@@ -76,7 +76,9 @@ const wanted = (entry: any) => !/#internal/i.test(entry.description ?? "");
 
 /**
  * A write answered 429 or 5xx may have been applied, so it is never resent as such. Each pass reads
- * the entries again and writes only what is still wrong; setting the flag again is harmless.
+ * the entries again and writes only what is still wrong; setting the flag again is harmless. A write
+ * sends all fields of an entry, so each entry is read again directly before it: a person can edit or
+ * move it while the sweep writes others.
  */
 async function sweep(
   install: Install,
@@ -86,21 +88,25 @@ async function sweep(
   upper: number,
 ) {
   const job = jobs.get(jobId)!;
+  const due = (entry: any) => {
+    const start = Date.parse(entry.timeInterval?.start ?? "");
+    const inRange = start >= lower && start < upper && entry.timeInterval.end;
+    return inRange && entry.billable !== wanted(entry);
+  };
   const wrong = async () => {
     const found = [];
     for (const userId of userIds)
-      for (const entry of await all(install, `{ws}/user/${userId}/time-entries`)) {
-        const start = Date.parse(entry.timeInterval?.start ?? "");
-        if (start >= lower && start < upper && entry.timeInterval.end)
-          if (entry.billable !== wanted(entry)) found.push(entry);
-      }
+      for (const entry of await all(install, `{ws}/user/${userId}/time-entries`))
+        if (due(entry)) found.push(entry);
     return found;
   };
   try {
     const todo = await wrong();
     let left = todo;
     for (let pass = 1; left.length && pass <= PASSES; pass++) {
-      for (const entry of left)
+      for (const { id } of left) {
+        const entry = (await api(install, "GET", `{ws}/time-entries/${id}`)).body;
+        if (!due(entry)) continue;
         await writeOnce(() =>
           api(install, "PUT", `{ws}/time-entries/${entry.id}`, {
             start: entry.timeInterval.start,
@@ -113,6 +119,7 @@ async function sweep(
             type: entry.type ?? undefined,
           }),
         );
+      }
       left = await wrong();
     }
     job.changed = todo.length - left.length;

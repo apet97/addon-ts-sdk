@@ -4,26 +4,17 @@ import { metadata, operations } from "./operations.js";
 import { handlers } from "./handlers.js";
 
 import { assets } from "./pages.js";
-import components$budget$views$budget from "../handlers/components.budget.views.budget.js";
-import components$budget from "../handlers/components.budget.js";
+import views$budget from "../handlers/views.budget.js";
 export const addon = defineAddon({
   ...metadata,
   assets,
-  components: {
-    budget: handlers.component.sidebar({
-      label: "Budget burn",
+  views: {
+    budget: handlers.view({
+      path: "/api/budget",
       accessLevel: "ADMINS",
-      path: "/budget",
-      views: {
-        budget: handlers.view({
-          path: "/api/budget",
-          accessLevel: "ADMINS",
-          query: { projectId: "string", budget: "number" },
-          uses: operations["components.budget.views.budget"],
-          handler: components$budget$views$budget,
-        }),
-      },
-      handler: components$budget,
+      query: { projectId: "string", budget: "number" },
+      uses: operations["views.budget"],
+      handler: views$budget,
     }),
   },
 });

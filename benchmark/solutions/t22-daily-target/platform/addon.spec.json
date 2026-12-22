@@ -24,20 +24,12 @@
       }
     ]
   },
-  "components": {
+  "views": {
     "target": {
-      "type": "sidebar",
-      "label": "Daily target",
+      "path": "/api/target",
       "accessLevel": "EVERYONE",
-      "path": "/target",
-      "views": {
-        "target": {
-          "path": "/api/target",
-          "accessLevel": "EVERYONE",
-          "query": { "date": "date" },
-          "uses": ["timeEntries.listForUser"]
-        }
-      }
+      "query": { "date": "date" },
+      "uses": ["timeEntries.listForUser"]
     }
   },
   "$schema": "./node_modules/create-clockify-addon/addon.spec.schema.json"

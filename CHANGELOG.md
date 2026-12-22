@@ -130,11 +130,17 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   first 50. The page of a report counts in both forms of its request, with its fields inside `body` or beside it.
   Migration: read the list with `listAll`, ask for the next pages, or give the reason in a `// first-page: <reason>`
   comment above the call.
-- `create-clockify-addon --check` reports `E_BARE_WRITE` for a write of a job that Clockify applies again each time that it
-  comes, such as `balances.update` and `expenses.create`, when no `writeOnce`, `runWrite` or `resendRefusedWrite` sends it.
-  A job runs again after an error, so a lost answer gave a person the same days twice. The check follows the write through
-  the functions of the project, and says when it cannot. Migration: send the write with `writeOnce` and store that it was
-  sent, or give the reason in a `// bare-write: <reason>` comment above the call.
+- `create-clockify-addon --check` reports `E_BARE_WRITE` for a write of a job or a webhook that Clockify applies again each
+  time that it comes, such as `balances.update` and `expenses.create`, when no `writeOnce`, `runWrite` or
+  `resendRefusedWrite` sends it. A job runs again after an error, so a lost answer gave a person the same days twice.
+  Clockify sends a failed delivery again, so a webhook that lost one answer booked an expense twice in the emulator. The
+  check follows the write through the functions of the project, and says when it cannot. Migration: send a new
+  record with `ctx.processRow` and a change with `writeOnce`, in a webhook from a job that the handler starts, or give
+  the reason in a `// bare-write: <reason>` comment above the call.
+- The type of the entry that `deliveredEntry` gives has no `tags`, `task`, `project` and `user`. Clockify answers this read
+  with their IDs only (49 recorded reads), so a handler that looked for a tag in `entry.tags` compiled, passed every check
+  and never did anything. Migration: compare `tagIds`, `taskId`, `projectId` and `userId`, and read `tags.list` to find a
+  tag by its name.
 - `create-clockify-addon --check` reports `E_EXPENSE_UNITS` for an expense whose `amount` is a value times 100. Clockify
   takes this amount in major units, but rates and invoice amounts in minor units, so the expense became 100 times too high
   and no check saw it. Migration: send the amount without the factor. In a category with a unit price it is the number of
@@ -377,8 +383,12 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   `callAction` and `callView` add it to the message of the error that they throw.
 - `create-clockify-addon --check --strict` (and so `npm run verify`) fails with `E_HANDLER_STUB` on every
   webhook, job, action, view and link handler and every projection handler that is still the generated stub, also
-  without `uses`, and on a page with nothing on it. A stub with an edited comment is still a stub.
+  without `uses`, and on a page that shows only its title, also when a view belongs to it. A generated form or button on
+  the page is enough. The message says that a view and an action work without a page. A stub with an edited comment is
+  still a stub.
   `--workflow complete` uses the same rule. A plain `--check` lists them as pending.
+- The proposal asks who may see the result (`people.viewers`) also for a view at the top of the spec, and compares
+  the answer with its `accessLevel`. Before, only an add-on with a page or a link got the question.
 - `--ready` uses the add-on in a workspace with records in it, and has new checks. `routes.success` fails when a
   view or action answers HTTP 500 to example values, or refuses them while no test that somebody wrote calls it.
   The test must call the whole path, with a value for each parameter, and the method. A route whose path got no ID
@@ -776,6 +786,17 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   zone. Before, zones east of UTC took the second.
 - `workspace-doctor`, `approval-payroll`: a date with a month 13 or a day 0 gets the message for a wrong date. Before, it
   gave HTTP 500.
+- `migration-kit`: time that a member logged before an import keeps its rate, also on the day of the import, and each
+  imported row of that day has the rate of the source. Before, Clockify gave every rate that the import set to all
+  entries of the member in the project since midnight in UTC.
+- `migration-kit`: a member has a rate of the source only while the import writes the member's rows in that project. A
+  rate that an admin changes in Clockify during the import, or before a later start, stays. The page names a member
+  whose rate changed during the import. Before, each start ended with the rates from before the first one.
+- `migration-kit`: an import that stops gives the member the own rate back at once, and Close does it when Clockify did
+  not answer at the stop. Before, the member kept the rate that the import had reached, also after the migration was
+  closed.
+- `migration-kit`: the import leaves out a row that starts after the source was read, and the page names it. Read the
+  source again when it has started. Before, the entry lost the rate of the source to the next rate that the import set.
 - `migration-kit`: a new start takes the earlier final check off the page.
 - `migration-kit`: each start sends the rows and projects again that Clockify refused before.
 - `migration-kit`: the preview names the rows that it leaves out and why.
@@ -1533,6 +1554,7 @@ bench:agents:dry-run` validates every task and grades the reference solutions wi
   `npm run verify` ends with `npm run planted -- --within 60`, which stops after 60 s and prints how
   many bugs it tried. After 30 s it goes on with the test files that have passed and names the others.
   When it tried no bug, its last line says so (`E_PLANTED_TIME`).
+  `npm run planted -- --part 1/2` tries half of the bugs, so that two CI jobs can share a long run.
   `--ready` and `--workflow verify` try every bug and fail with the check `planted`.
   `checkAddonReadiness({ planted: false })` leaves it out. The verify script of a project changes: run
   `npm run regenerate` once.

@@ -5,12 +5,8 @@ import type { operations } from "./operations.js";
 type Uses<K extends keyof typeof operations> = (typeof operations)[K][number];
 type Settings = SDK.SettingsValues<undefined>;
 export interface Context {
-  "components.counts.views.entryCounts": SDK.ComponentContext<
-    Uses<"components.counts.views.entryCounts">,
-    Settings
-  >;
-  "components.counts": SDK.ComponentContext<
-    Uses<"components.counts">,
+  "views.entryCounts": SDK.ComponentContext<
+    Uses<"views.entryCounts">,
     Settings
   >;
   "webhooks.entries": SDK.WebhookContext<

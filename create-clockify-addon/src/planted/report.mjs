@@ -11,9 +11,9 @@ const summaryStart = "Planted bugs: ";
 const complete = ({ tried, planned, onlySlow }) =>
   tried === planned && !onlySlow.length;
 
-/** Whether the tests noticed no bug at all, although every one was tried. */
+/** Whether the tests noticed no bug at all, although every one was tried. One part of the bugs cannot say that. */
 export const nothingNoticed = (report) =>
-  complete(report) && report.tried > 0 && !report.noticed;
+  complete(report) && !report.part && report.tried > 0 && !report.noticed;
 
 const quoted = (text) =>
   text === undefined ? "nothing" : JSON.stringify(text);
@@ -63,7 +63,7 @@ function leftOut({ test, output, unstable }) {
   const missed = "a bug that only this test notices counts as missed.";
   const why = unstable
     ? `${test} does not give the same result each time when another test runs beside it, so a failure of it proves nothing. It was not used against the planted bugs, so ${missed} Use free ports and own files, and do not wait for real time.`
-    : `${test} fails in an unchanged copy of the project, so it was not run against the planted bugs, and ${missed} A test must not read or change the text of src: list a bug of your own in tests/planted.json.`;
+    : `Run npm test: ${test} fails in an unchanged copy of the project, so it was not run against the planted bugs, and ${missed} If npm test passes, the test reads or changes the text of src, or it needs a file that the copy does not have, such as one in dist. List a bug of your own in tests/planted.json, and do not change src in a test.`;
   return [leftOutCode, `${why} ${failure(output)}`];
 }
 
@@ -78,6 +78,13 @@ function numbers(report) {
     (undecided.length ? `${undecided.length} undecided, ` : "") +
     `${unseen.length} without a visible effect (${Math.round(ms / 1000)} s).`
   );
+}
+
+/** The line with the numbers. That of a part begins in another way, so nobody takes it for an answer about all bugs. */
+function summary(report) {
+  if (!report.part) return summaryStart + numbers(report);
+  const { number, of } = report.part;
+  return `Planted bugs, part ${number} of ${of}: ${report.planned ? numbers(report) : "this part has no bug."}`;
 }
 
 const noTest = (worker) => (worker ? "No test in Node" : "No test");
@@ -130,7 +137,7 @@ export const plantedLines = (report) => [
   ...(complete(report)
     ? []
     : ["note The time limit left bugs out. npm run ready tries every bug."]),
-  summaryStart + numbers(report),
+  summary(report),
   // The last line of npm run verify, which passes also when this check proved nothing.
   ...(report.planned && !report.tried
     ? [
