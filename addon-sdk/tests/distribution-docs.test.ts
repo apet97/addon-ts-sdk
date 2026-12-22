@@ -246,9 +246,10 @@ describe("published distribution docs", () => {
     expect(qualityGates).toContain("npm run verify:public-api");
     expect(qualityGates).toContain("npm run verify:package-lint");
     expect(qualityGates).toContain("public-api.snapshot.md");
-    expect(qualityGates).toContain("Node minimal");
-    expect(qualityGates).toContain("Worker all-features");
-    expect(qualityGates).toContain("executes their runtime");
+    expect(qualityGates).toContain(
+      "Node with memory, SQLite or PostgreSQL, and Workers with memory or D1",
+    );
+    expect(qualityGates).toContain("It starts the Node projects");
     expect(qualityGates).toContain("real `workerd`");
     expect(marketplaceCoverage).toContain("real `workerd`");
     expect(qualityGates).toContain("installs the creator tarball");

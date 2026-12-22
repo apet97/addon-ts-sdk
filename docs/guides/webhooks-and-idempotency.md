@@ -201,7 +201,7 @@ A boolean-only store yields no duplicate reason, so the example also retries tha
 - Missing, duplicate, invalid, wrong-event, contextless, or stored-token-mismatched requests return
   `401 Unauthorized` before business logic runs.
 - Returning `undefined` or a blank value from `getExpectedWebhookAuthToken` also returns `401`; this
-  missing expected credential is not a scaffold `503`.
+  missing expected credential is not a `503`.
 - If the token lookup throws, the router contains the failure as `500`; returning no token and a
   storage outage are operationally different cases and should be monitored differently.
 - An oversized Node/Fetch body returns `413 Payload Too Large` before verification. Express uses the

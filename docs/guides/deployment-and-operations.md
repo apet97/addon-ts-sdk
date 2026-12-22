@@ -104,4 +104,4 @@ These local gates are not Marketplace proof. Before a release, use an authentica
 - [Runtime adapters](../../addon-sdk/docs/routing.md)
 - [Quality gates](../maintainers/quality-gates.md)
 - [Marketplace coverage and live evidence](../maintainers/marketplace-coverage.md)
-- [Scaffold source](../../create-clockify-addon/src/index.mjs)
+- [Source of the generated project](../../create-clockify-addon/src/project.mjs)

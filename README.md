@@ -2,8 +2,8 @@
 
 # Clockify Add-on SDK for TypeScript
 
-A server-side SDK and a Node or Worker scaffold for Clockify manifests, lifecycle events,
-components, webhooks and Marketplace API calls.
+A server-side SDK for Clockify manifests, lifecycle events, components, webhooks and Marketplace
+API calls, and a generator for Node and Worker projects.
 
 <p>
   <a href="https://www.npmjs.com/package/@apet97/clockify-addon-sdk"><img alt="SDK npm version" src="https://img.shields.io/npm/v/%40apet97%2Fclockify-addon-sdk?label=SDK"></a>
@@ -43,7 +43,7 @@ at once, clone `clockify-ts-sdk` next to this checkout, or set `CLOCKIFY_TS_SDK_
 `local:new` writes a starter spec and invariants in `../my-addon` and links its `node_modules` to
 this checkout, so never run `npm install` there. Continue with the [quick start](docs/quick-start.md):
 fill in the spec, then run each step as `npx create-clockify-addon . --workflow <step>` inside
-`../my-addon`. For a template project without a spec, see [Getting started](docs/getting-started.md).
+`../my-addon`. To start from a working add-on, see [Getting started](docs/getting-started.md).
 
 ## How a Clockify add-on works
 
@@ -84,7 +84,7 @@ The package has no entity client of its own: `ctx.clockify` is the Clockify SDK,
 | Package | Purpose | Distribution |
 | --- | --- | --- |
 | [`@apet97/clockify-addon-sdk`](https://www.npmjs.com/package/@apet97/clockify-addon-sdk) | Manifests, routing, verification, adapters, storage contracts, client helpers, UI primitives | ESM + CommonJS |
-| [`create-clockify-addon`](https://www.npmjs.com/package/create-clockify-addon) | CLI and typed programmatic scaffolding for Node or Worker projects | ESM |
+| [`create-clockify-addon`](https://www.npmjs.com/package/create-clockify-addon) | CLI and typed API that start, generate and check Node or Worker projects | ESM |
 
 The SDK root is runtime-neutral. Import the host integration explicitly:
 
@@ -140,7 +140,7 @@ The checks test what users install, not only the workspace source:
 
 - publint and Are The Types Wrong check both packed artifacts.
 - Installed ESM, CommonJS and TypeScript consumers import the packed SDK.
-- All four Node or Worker, minimal or all-feature projects are generated from tarballs and run.
+- Projects of each shape, and of each runtime with each store, are generated from tarballs and checked. Node and Worker projects are also started.
 - Generated manifests are validated, and failure paths are tested.
 - Vendored schemas and public API declarations are checked for drift.
 - Bounded [formal checks](docs/maintainers/quality-gates.md#independent-checks) test storage, leases, client retries, webhook authentication, registration, the bridge, jobs and definitions. Pinned TLC checks the webhook and job models.

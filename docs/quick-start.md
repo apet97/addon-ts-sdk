@@ -1,8 +1,8 @@
 # Quick start: from a request to an installed add-on
 
 The shortest path from "I need an add-on that does X" to that add-on installed in a Clockify
-developer workspace. Each step names the command that proves it before you move on. For the
-template-only path without a spec, see [Getting started](getting-started.md).
+developer workspace. Each step names the command that proves it before you move on. To
+start from a working add-on, see [Getting started](getting-started.md).
 
 You need Node 24.15 or later to build an add-on: this repository, the creator and every generated project use it. The published packages also run in an application on Node 22.13 or later. You need a Clockify developer workspace
 and a public HTTPS URL (a tunnel is fine) for the last step only. Everything before it runs offline.
@@ -18,7 +18,7 @@ and a public HTTPS URL (a tunnel is fine) for the last step only. Everything bef
 
 ```sh
 npx -p create-clockify-addon -p @apet97/clockify-addon-sdk -p @apet97/clockify115-sdk \
-  create-clockify-addon ./my-addon --workflow start --request "<what the add-on should do>"
+  create-clockify-addon ./my-addon --request "<what the add-on should do>"
 ```
 
 This writes `workflow/request.md`, a starter `addon.spec.json` and `workflow/invariants.ts`. Fill

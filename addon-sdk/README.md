@@ -101,7 +101,7 @@ Clockify fetches `${baseUrl}/manifest` over public HTTPS. It cannot reach `local
 - **`createClockifyHtmlResponse()` and `createClockifyJsonResponse()`** apply the browser response security baseline.
 - **`ClockifyAddonClient`** for token exchange, structured settings and server-side requests with encoded path and query input, `X-Addon-Token` and fail-closed redirect handling.
 - **`@apet97/clockify-addon-sdk/ui`** for exact-origin iframe messaging, admin-role checks, theme, language and date helpers.
-- **`create-clockify-addon`** scaffolds Node or Worker projects. They fail closed until you configure the production origin, parent origin, persistence and webhook processing.
+- **`create-clockify-addon`** generates Node or Worker projects with tests and checks. They serve nothing until you configure the public origin, the parent origin and the database.
 
 ## Node and Express runtimes
 
