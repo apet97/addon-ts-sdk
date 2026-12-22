@@ -118,6 +118,21 @@
       "choice": "follow",
       "by": "defaulted",
       "reason": "The delivery of a deletion takes the entry out at once. A restored entry counts again, and the hourly reconciliation makes the copy equal to Clockify's entries."
+    },
+    "limits.carryOver": {
+      "choice": "once",
+      "by": "defaulted",
+      "reason": "An admin chooses for each retainer. With carry, a period also gets what the one before left of its own hours, with no maximum, and carried hours do not carry again. The present hours of the retainer count for both periods."
+    },
+    "period.billable": {
+      "choice": "all",
+      "by": "defaulted",
+      "reason": "Every entry on a project of the retainer uses its hours, billable or not. Only the amount takes billable work alone."
+    },
+    "period.lateTime": {
+      "choice": "follow",
+      "by": "defaulted",
+      "reason": "The hours of a period are counted when the page opens, so the hours that it carries change with it."
     }
   }
 }

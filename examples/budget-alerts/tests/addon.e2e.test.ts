@@ -6,6 +6,7 @@ import {
   fillWorkspace,
   outsideReceiver,
   refusalLog,
+  watchUpdates,
 } from "@apet97/clockify-addon-sdk/testing";
 import { emulateAddon } from "@apet97/clockify115-testkit/addon";
 import {
@@ -56,6 +57,7 @@ test("signed Clockify installation, pages, actions, deliveries and removal", asy
     "users.list",
     "timeEntries.listForUser",
   ]);
+  const updates = watchUpdates(clock);
   const secret = Buffer.from(
     crypto.getRandomValues(new Uint8Array(32)),
   ).toString("base64");
@@ -229,4 +231,6 @@ test("signed Clockify installation, pages, actions, deliveries and removal", asy
     (await clock.sendLifecycle("STATUS_CHANGED", { status: "ACTIVE" })).status,
     401,
   );
+  // Clockify resets what the body of an update leaves out.
+  assert.deepEqual(updates.lost, []);
 });

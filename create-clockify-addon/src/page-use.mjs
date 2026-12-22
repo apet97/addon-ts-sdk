@@ -6,6 +6,17 @@ import {
   takesAway,
 } from "./page-forms.mjs";
 
+/** The emulator's table for an ID in a field or a path parameter with such a name. */
+export const recordNames = [
+  [/project/i, "projects"],
+  [/client/i, "clients"],
+  [/task/i, "tasks"],
+  [/tag/i, "tags"],
+  [/entry|timer/i, "entries"],
+  [/group/i, "groups"],
+  [/approval|request/i, "approvals"],
+  [/user|member|person|manager|owner/i, "users"],
+];
 /** Where a person who tries the add-on lets it send something: a host that never resolves. */
 const nowhere = "https://receiver.invalid/";
 /** How often a person corrects one form before giving up. */
@@ -40,10 +51,9 @@ function corrections(fields, { errors, message }, guessed) {
 }
 
 /**
- * What a person in the workspace of the emulator knows, for `answersOf`. `secret` is what the person types as a password,
- * and `recordNames` tells which table of the emulator holds the records that a word names.
+ * What a person in the workspace of the emulator knows, for `answersOf`. `secret` is what the person types as a password.
  */
-export function personIn(clock, secret, recordNames) {
+export function personIn(clock, secret) {
   const { entries = [], projects = [], users = [] } = clock.state;
   const tracked = new Set(
     entries.flatMap(({ userId, projectId, taskId, tagIds }) => [

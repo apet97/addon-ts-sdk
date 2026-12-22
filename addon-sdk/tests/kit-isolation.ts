@@ -173,6 +173,9 @@ export async function expectIsolated({ kit, settings, remove }: Installations) {
     revision: 2,
   });
   expect(await mine.delete("rows", "x:1")).toBe(true);
+  // A write that names a revision does not bring a deleted value back.
+  expect(await mine.put("rows", "x:1", "back", { expectedRevision: 1 })).toEqual({ ok: false });
+  expect(await mine.get("rows", "x:1")).toBeUndefined();
   const [failure] = await kit.failures(W1, A1);
   for (const [w, a] of neighbours) {
     const data = kit.data(w, a);

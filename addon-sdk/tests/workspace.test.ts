@@ -1,6 +1,6 @@
 import { emulateAddon } from "@apet97/clockify115-testkit/addon";
 import { expect, it, onTestFinished } from "vitest";
-import { exampleDeliveries, fillWorkspace } from "../src/testing";
+import { exampleDeliveries, fillWorkspace, watchUpdates } from "../src/testing";
 
 const manifest = {
   key: "workspace-test",
@@ -18,13 +18,16 @@ const manifest = {
     "WORKSPACE_READ",
     "INVOICE_READ",
     "TIME_OFF_READ",
+    ...["TIME_ENTRY", "PROJECT", "CLIENT", "TASK", "EXPENSE", "INVOICE"].map(
+      (group) => `${group}_WRITE`,
+    ),
   ],
 };
 
-function workspace(uses: readonly string[]) {
+function workspace(uses: readonly string[], now = "2026-12-22T01:11:00Z") {
   const clock = emulateAddon({
     manifest,
-    now: "2026-12-22T01:11:00Z",
+    now,
     decisions: "model",
     rateLimit: false,
     handler: () => new Response(),
@@ -91,6 +94,33 @@ it.each([
   expect(second).toBeGreaterThan(0);
 });
 
+// An update that names a part of a record resets the rest. A record without values would hide it.
+const day = "2026-12-22T00:00:00Z";
+const invoice = { number: "INV-1", currency: "USD", issuedDate: day, dueDate: day };
+it.each([
+  ["clients.update", "clients", "/clients/{id}", { name: "New name" }],
+  ["projects.update", "projects", "/projects/{id}", { name: "New name" }],
+  ["tasks.update", "tasks", "/projects/{projectId}/tasks/{id}", { name: "New name" }],
+  ["expenseCategories.update", "expenseCategories", "/expenses/categories/{id}", { name: "New" }],
+  ["invoices.update", "invoices", "/invoices/{id}", invoice],
+  ["timeEntries.update", "entries", "/time-entries/{id}", { start: "2026-12-21T09:00:00Z" }],
+])("gives %s a record that can lose a value", async (operation, table, path, body) => {
+  const { clock } = workspace(["invoices.list"]);
+  const { lost } = watchUpdates(clock);
+  const [record] = (clock.state as unknown as Record<string, Record<string, unknown>[]>)[table]!;
+  const place = path.replace(/\{(\w+)\}/g, (_, field: string) => String(record![field]));
+  const response = await clock.fetch(
+    `${clock.backendUrl}/workspaces/${clock.workspaceId}${place}`,
+    {
+      method: "PUT",
+      headers: { "x-addon-token": clock.authToken, "content-type": "application/json" },
+      body: JSON.stringify(body),
+    },
+  );
+  expect(response.status, await response.text()).toBe(200);
+  expect(lost.join("\n")).toContain(`E_PARTIAL_UPDATE ${operation} changed`);
+});
+
 it("holds people with no, one and two managers, and entries and a timer that a report can read", async () => {
   const { clock, get, report } = workspace(["users.findUserTeamManagers", "reports.detailed"]);
   const managers = async (id: string) => (await get(`/users/${id}/managers`)).body.length;
@@ -108,6 +138,24 @@ it("holds people with no, one and two managers, and entries and a timer that a r
     ({ timeInterval }) => (timeInterval as { end: unknown }).end,
   );
   expect(ends).toContain(null);
+});
+
+it.each([
+  ["on a Tuesday", "2026-12-22T01:11:00Z"],
+  // The work of the night before is in the submitted week then.
+  ["early on a Monday", "2026-12-21T03:00:00Z"],
+])("holds a new approval request with time for a client %s", async (_, now) => {
+  const { clock, get } = workspace(["approvals.list"], now);
+  const [delivery] = exampleDeliveries("NEW_APPROVAL_REQUEST", {}, clock.state);
+  const { body } = await get("/approval-requests?page=1&page-size=50");
+  const listed = body as unknown as {
+    readonly approvalRequest: { readonly id: string };
+    readonly entries: readonly { readonly project: { readonly clientName: string } | null }[];
+  }[];
+  const request = listed.find(
+    ({ approvalRequest }) => approvalRequest.id === (delivery!.payload as { id: string }).id,
+  );
+  expect(request?.entries.map(({ project }) => project?.clientName)).toContain("Mock Client");
 });
 
 it("makes a delivery about a record that is gone and one about a record that is there", () => {

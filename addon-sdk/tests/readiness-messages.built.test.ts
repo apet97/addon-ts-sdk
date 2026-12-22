@@ -146,7 +146,7 @@ it(
   ${remind("chat", '"messages"', goOn)}`),
     })(at);
     const found = async () =>
-      (await checkAddonReadiness({ directory, audit: false })).checks.find(
+      (await checkAddonReadiness({ directory, audit: false, planted: false })).checks.find(
         ({ id }) => id === "jobs.messages",
       );
     expect(await found()).toMatchObject({
@@ -162,7 +162,7 @@ import { addon } from "../src/generated/addon.js";
 test("the reminders arrive", async () => {
   const report = await checkInvariants({
     addon,
-    invariants: [{ name: "a planted rule", check: () => true }],
+    invariants: [{ name: "a planted rule", check: (world) => world.compared(1, "a day") }],
     steps: [
       {
         name: "an admin asks, and a day passes",

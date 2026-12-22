@@ -5,9 +5,14 @@ import { inspect, isDeepStrictEqual } from "node:util";
 import { addonTables, cleanupCheck, tableTexts } from "./cleanup.mjs";
 import { compileSpec } from "./compile.mjs";
 import { createExercise } from "./exercise.mjs";
+import { pagesOf } from "./first-pages.mjs";
 import { acceptedForeign, refused } from "./foreign-requests.mjs";
+import { memoryCodec, watchLinks } from "./link-pages.mjs";
+import { giveOddNames, watchNames } from "./odd-names.mjs";
 import { operatorSecrets } from "./outside.mjs";
+import { otherWorkspace, secondWorkspace } from "./second-workspace.mjs";
 import { keepLocal, unmet, watchTraffic } from "./traffic.mjs";
+import { addPeople, countedDatabase } from "./worker-load.mjs";
 
 const parentOrigin = "https://app.clockify.me";
 const minHstsSeconds = 31_536_000;
@@ -20,7 +25,10 @@ const betweenRequestsMs = 2_000;
 /** Signals after which a local add-on process closes its store before it ends. */
 export const stopSignals = ["SIGINT", "SIGTERM", "SIGHUP"];
 
-/** A local budget for one request in the emulator. Marketplace guidance asks for timely answers without a number. */
+/**
+ * A local budget for the add-on's own work on one request, with its pauses. Marketplace guidance asks for timely answers
+ * without a number.
+ */
 export const responseBudgetMs = 2_000;
 
 /** Time each request that the emulator sends to the add-on. */
@@ -68,20 +76,18 @@ export function capture(max = Infinity) {
 export async function database(store, load) {
   if (store === "memory") return {};
   if (store === "d1") {
-    const [{ Miniflare, convertV4MiniflareOptions }, { createD1Database }] =
-      await Promise.all([
-        load("miniflare"),
-        load("@apet97/clockify-addon-sdk/stores/d1"),
-      ]);
-    const worker = new Miniflare(
-      convertV4MiniflareOptions({
-        modules: true,
-        script: "export default {}",
-        d1Databases: ["DB"],
-      }),
-    );
+    const [
+      { Miniflare, convertV4MiniflareOptions },
+      { createD1Database },
+      { localD1, localD1Options },
+    ] = await Promise.all([
+      load("miniflare"),
+      load("@apet97/clockify-addon-sdk/stores/d1"),
+      load("@apet97/clockify-addon-sdk/testing"),
+    ]);
+    const worker = new Miniflare(convertV4MiniflareOptions(localD1Options));
     return {
-      db: createD1Database(await worker.getD1Database("DB")),
+      db: createD1Database(localD1(worker)),
       close: () => worker.dispose(),
     };
   }
@@ -114,15 +120,6 @@ export async function database(store, load) {
   };
 }
 
-/** Whether the input of an operation has a field for the page: in its query, its body or a filter in the body. */
-function takesPage(schema) {
-  const { properties = {} } = schema ?? {};
-  return (
-    Object.hasOwn(properties, "page") ||
-    Object.values(properties).some(takesPage)
-  );
-}
-
 /** The same add-on with each run of a job in its own trace, so that no job counts the calls of another one. */
 export function tracedJobs(redefineAddon, addon, traffic) {
   const jobs = Object.entries(addon.definition.jobs ?? {});
@@ -131,7 +128,10 @@ export function tracedJobs(redefineAddon, addon, traffic) {
     jobs: Object.fromEntries(
       jobs.map(([name, job]) => [
         name,
-        { ...job, run: (ctx) => traffic.job(name, () => job.run(ctx)) },
+        {
+          ...job,
+          run: (ctx) => traffic.job(name, () => job.run(ctx), ctx.workspaceId),
+        },
       ]),
     ),
   });
@@ -190,26 +190,32 @@ export async function main(load, output, again) {
   }
   keepLocal();
   const [
+    { ClockifySignatureParser },
     { emulateAddon },
     { exampleDeliveries, fillWorkspace, openTwin, watchMessages },
-    { redefineAddon },
+    { LINK_HEADER, redefineAddon },
     { findOperation },
+    { behavior },
     { addon },
     fixtures,
   ] = await Promise.all([
+    load("@apet97/clockify-addon-sdk"),
     load("@apet97/clockify115-testkit/addon"),
     load("@apet97/clockify-addon-sdk/testing"),
     load("@apet97/clockify-addon-sdk/define"),
     load("@apet97/clockify115-sdk/operations"),
+    load("@apet97/clockify115-sdk/behavior"),
     import(file("src/generated/addon.ts")),
     import(file("src/generated/fixtures.ts")),
   ]);
   const secret = Buffer.from(
     crypto.getRandomValues(new Uint8Array(keyBytes)),
   ).toString("base64");
-  const codec =
-    storage.db &&
-    (await import(file("src/generated/codec.ts"))).tokenCodec(secret);
+  const links = watchLinks(
+    storage.db
+      ? (await import(file("src/generated/codec.ts"))).tokenCodec(secret)
+      : await memoryCodec(load),
+  );
   /** What the checks type into each field for a secret. */
   const typed = `${crypto.randomUUID()}${crypto.randomUUID()}`;
   const errors = [];
@@ -220,42 +226,84 @@ export async function main(load, output, again) {
   let emulator;
   let unlogged;
   let twin;
+  const isPaged = (operation) =>
+    Boolean(findOperation(operation) && pagesOf(behavior, operation));
+  const { pathname: basePath } = new URL(manifest.baseUrl);
+  const names = watchNames();
+  /** Let the checks look at each answer of the add-on. `other` tells that the second workspace got it. */
+  const shown = (handler, other) => async (request) => {
+    const response = await handler(request);
+    const { pathname } = new URL(request.url);
+    const path = basePath === "/" ? pathname : pathname.slice(basePath.length);
+    const answer = {
+      at: `${request.method} ${path}`,
+      html: response.headers.get("content-type")?.startsWith("text/html"),
+      text: await response.clone().text(),
+    };
+    names.answer(answer);
+    second.answer(answer, other);
+    return response;
+  };
+  /** The emulator with records for everything that the add-on uses. */
+  const filled = (clock) => {
+    fillWorkspace(
+      clock,
+      [...plan.slots, ...plan.kept].flatMap(({ uses = [] }) => uses),
+    );
+    return clock;
+  };
+  const second = secondWorkspace({
+    Parser: ClockifySignatureParser,
+    addonKey: manifest.key,
+    isPaged,
+    first: () => emulator,
+    open: () =>
+      filled(
+        emulateAddon({
+          manifest,
+          role: "owner",
+          decisions: "model",
+          now: new Date(emulator.now()).toISOString(),
+          ...otherWorkspace,
+          handler: shown((request) => twin.app.fetchHandler(request), true),
+        }),
+      ),
+  });
   // A body that the emulator cannot send, such as broken JSON, replaces the one of the request to its path.
   let raw;
   const emulate = ({ handler, ...options }) => {
-    emulator = emulateAddon({
-      ...options,
-      manifest,
-      handler: (request) => {
-        const { url, method, headers } = request;
-        if (!raw || !new URL(url).pathname.endsWith(raw.path))
-          return handler(request);
-        const { body } = raw;
-        raw = undefined;
-        return handler(new Request(url, { method, headers, body }));
-      },
-    });
-    ({ fetch: unlogged } = emulator);
-    fillWorkspace(
-      emulator,
-      [...plan.slots, ...plan.kept].flatMap(({ uses = [] }) => uses),
+    emulator = filled(
+      emulateAddon({
+        ...options,
+        manifest,
+        handler: shown((request) => {
+          const { url, method, headers } = request;
+          if (!raw || !new URL(url).pathname.endsWith(raw.path))
+            return handler(request);
+          const { body } = raw;
+          raw = undefined;
+          return handler(new Request(url, { method, headers, body }));
+        }),
+      }),
     );
+    giveOddNames(emulator.state);
+    ({ fetch: unlogged } = emulator);
     return timedEmulator(emulator, timed);
   };
-  const traffic = watchTraffic(
-    () => emulator.requests,
-    (operation) => takesPage(findOperation(operation)?.input),
-  );
-  /** Time a request: the time that this machine works on it, and the add-on's pauses, which pass on the twin's clock. */
+  const traffic = watchTraffic(() => emulator.requests, isPaged);
+  /**
+   * Time a request: how long this machine works on it, without the emulator's part, and the add-on's pauses, which pass
+   * on the twin's clock. A pause also stands for the rate limit of Clockify.
+   */
   const timed = async (label, request) => {
     await twin?.advance(betweenRequestsMs);
     const clock = () => twin?.now() ?? emulator.now();
     const paused = clock();
-    const started = process.hrtime.bigint();
+    const started = traffic.workMs();
     try {
       return (await traffic.during(label, request)).value;
     } finally {
-      const worked = Number(process.hrtime.bigint() - started) / 1e6;
+      const worked = traffic.workMs() - started;
       if (traffic.counts("time"))
         timings.push({ label, ms: worked + clock() - paused });
     }
@@ -405,6 +453,21 @@ export async function main(load, output, again) {
         exampleDeliveries,
         sends: Object.values(spec.outside ?? {}).some(({ sends }) => sends),
         isWrite: (operation) => findOperation(operation)?.effect !== "read",
+        links: {
+          made: links.made,
+          header: LINK_HEADER,
+          origin: new URL(manifest.baseUrl).origin,
+        },
+        second,
+        ...(target.store === "d1" && {
+          addPeople: () => addPeople(emulator),
+        }),
+        sendStranger: (path, init) =>
+          timed(`${init.method} ${path.split("?")[0]}`, () =>
+            shown((request) => app.fetchHandler(request))(
+              new Request(manifest.baseUrl + path, init),
+            ),
+          ),
         sendRoute: (path, { raw: body, ...options }) => {
           const [route] = path.split("?");
           if (body !== undefined) raw = { path: route, body };
@@ -414,6 +477,16 @@ export async function main(load, output, again) {
         },
       }).run()),
     );
+    const { lost, compared } = twin.updates;
+    checks.push({
+      id: "updates.kept",
+      status: lost.length ? "fail" : compared ? "pass" : "skip",
+      message: lost.length
+        ? `An update of the add-on reset fields that its body does not name. ${lost.join(" ")}`
+        : compared
+          ? "Each update of the add-on kept the fields that its body does not name."
+          : "The add-on sent no update that replaces a record.",
+    });
     if (storage.db) {
       // Every table, not only the installation store: a handler may copy the token anywhere.
       const plain = [];
@@ -435,6 +508,9 @@ export async function main(load, output, again) {
         (error) => ({ error }),
       );
     const tables = storage.db ? await addonTables(storage.db) : [];
+    await second.remove(scan);
+    const { calls: messages } = twin.outside;
+    checks.push(names.check(messages), second.check(messages));
     const before = await scan();
     const deleted = await clock.sendLifecycle("DELETED");
     const removed = [];
@@ -464,14 +540,24 @@ export async function main(load, output, again) {
         emulate,
         emulator: { now },
         // The probe closes the store itself, after it has looked at the tables.
-        ...(storage.db && { database: async () => ({ db: storage.db }) }),
+        ...(storage.db && {
+          database: async () => ({
+            db:
+              target.store === "d1"
+                ? countedDatabase(storage.db, traffic.query)
+                : storage.db,
+          }),
+        }),
         transport: (request, next) =>
-          traffic.transport(
-            request,
-            traffic.counts("refusals") ? next : unlogged,
+          second.transport(request, () =>
+            traffic.transport(
+              request,
+              traffic.counts("refusals") ? next : unlogged,
+            ),
           ),
         env: {
-          codec,
+          codec: links.codec,
+          parser: second.parser,
           onError: (error, context) => {
             const place = errors.length;
             errors.push({
@@ -499,6 +585,7 @@ export async function main(load, output, again) {
     }
   } finally {
     logs.restore();
+    await second.close();
     await twin?.close();
     await storage.close?.();
   }

@@ -25,4 +25,8 @@ export const decisions = {
   "records.archivedProjects": "included",
   /** The add-on sends a message to a service outside Clockify, and the answer is lost. Does it send the message again? Yes. The receiver may get a message twice, with the same ID each time, so that it can drop the second one. */
   "delivery.lostAnswer": "send-again",
+  /** Somebody logs or changes time after its period has ended. Does it still count for that period? No. What the add-on had at the end of the period stays. */
+  "period.lateTime": "closed",
+  /** Somebody changes a setting of the add-on. What does that do to a period that is over, and to a message that waits? One rule for each setting. The reason states them. */
+  "settings.change": "custom",
 } as const;

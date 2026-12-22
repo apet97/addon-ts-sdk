@@ -88,6 +88,9 @@ const finished = (world: InvariantWorld) =>
 /** Clockify keeps the start and the end of an entry in whole seconds. */
 const iso = (at: number) =>
   new Date(Math.floor(at / 1000) * 1000).toISOString();
+/** The finished entries that the steps made. The harness has entries of other people beside them. */
+const own = (world: InvariantWorld) =>
+  finished(world).filter(({ id }) => !world.everyday(id));
 
 async function send(
   world: InvariantWorld,
@@ -290,7 +293,12 @@ export const budgetInvariants = defineInvariants({
   }),
   async setup(world) {
     // The twin has entries of its own, without rates.
-    (world.clock.state.entries as unknown[]).splice(0);
+    const entries = world.clock.state.entries as { id: string }[];
+    entries.splice(
+      0,
+      Infinity,
+      ...entries.filter(({ id }) => world.everyday(id)),
+    );
     world.outside.answer = ({ headers }) => {
       runOf(world).arrived.push(headers.get("x-budget-alerts-id")!);
       return 200;
@@ -337,7 +345,7 @@ export const budgetInvariants = defineInvariants({
       name: "the owner changes the length of an entry, and may change it back",
       weight: 2,
       async run(world) {
-        const entry = world.random.pick(finished(world));
+        const entry = world.random.pick(own(world));
         if (!entry) return;
         const { start, end } = entry.timeInterval;
         const change = (to: string) =>
@@ -357,7 +365,7 @@ export const budgetInvariants = defineInvariants({
       // The twin has no recording of an update that changes the project, so the event of this change is lost too.
       name: "the owner moves an entry to another project, and no event arrives",
       run(world) {
-        const entry = world.random.pick(finished(world));
+        const entry = world.random.pick(own(world));
         if (!entry) return;
         const projectId = pickProject(world);
         Object.assign(entry, { projectId });
@@ -367,7 +375,7 @@ export const budgetInvariants = defineInvariants({
     {
       name: "the owner deletes an entry",
       async run(world) {
-        const entry = world.random.pick(finished(world));
+        const entry = world.random.pick(own(world));
         if (!entry) return;
         await send(world, "DELETE", `/time-entries/${entry.id}`);
         runOf(world).deleted.push(entry.id);
@@ -434,12 +442,15 @@ export const budgetInvariants = defineInvariants({
   invariants: [
     {
       name: "the page answers in every world",
-      check: rows,
+      async check(world) {
+        world.compared((await rows(world)).length, "a budget on the page");
+      },
     },
   ],
   settled: [
     {
       name: "each time budget counts what Clockify holds in its period",
+      delivered: true,
       async check(world) {
         const page = await rows(world);
         for (const [name, hours, seconds] of [
@@ -450,6 +461,10 @@ export const budgetInvariants = defineInvariants({
             secondsIn(world, WEEKLY, weekStarted(world)),
           ],
         ] as const) {
+          world.compared(
+            Number(seconds > 0),
+            "a finished entry on a project with a time budget",
+          );
           const used = cell(page, name, "time");
           const expected = `${(seconds / 3600).toFixed(1)} h (${Math.floor(seconds / (hours * 36))} %)`;
           if (!used.startsWith(expected))
@@ -470,6 +485,10 @@ export const budgetInvariants = defineInvariants({
               !finished(world).some(({ projectId }) => projectId === APP)) ||
             `Clockify refuses the amounts, but the page shows "${used}".`
           );
+        world.compared(
+          amounts.length,
+          "a billable entry on the project with the money budget",
+        );
         const { currency, minor } = amounts[0] ?? {
           currency: undefined,
           minor: 0,
@@ -488,6 +507,7 @@ export const budgetInvariants = defineInvariants({
     },
     {
       name: "each threshold that a time budget is over has an alert",
+      delivered: true,
       async check(world) {
         const page = await rows(world);
         for (const [name, hours, seconds] of [
@@ -498,9 +518,14 @@ export const budgetInvariants = defineInvariants({
             secondsIn(world, WEEKLY, weekStarted(world)),
           ],
         ] as const)
-          for (const percent of THRESHOLDS)
+          for (const percent of THRESHOLDS) {
+            const over = seconds * 100 >= hours * 3600 * percent;
+            world.compared(
+              Number(over),
+              "a project whose time is over a threshold of its budget",
+            );
             if (
-              seconds * 100 >= hours * 3600 * percent &&
+              over &&
               !cell(page, name, "time").includes("already over") &&
               !page.some(
                 ([, project, threshold]) =>
@@ -509,6 +534,7 @@ export const budgetInvariants = defineInvariants({
               )
             )
               return `${name} is over ${percent} % without an alert.`;
+          }
       },
     },
     {
@@ -520,6 +546,7 @@ export const budgetInvariants = defineInvariants({
         const states = (await rows(world))
           .filter(([, , threshold = ""]) => threshold.endsWith(" budget"))
           .map(([, , , , , delivery = ""]) => delivery);
+        world.compared(states.length, "an alert on the page");
         const count = (start: string) =>
           states.filter((state) => state.startsWith(start)).length;
         const delivered = count("Delivered");
@@ -557,10 +584,12 @@ export const budgetInvariants = defineInvariants({
           const seconds = secondsIn(world, WEEKLY, week, next);
           for (const percent of THRESHOLDS) {
             const alert = `${percent} % from ${iso(week)}`;
-            if (
-              seconds * 100 >= HOURS[WEEKLY] * 3600 * percent &&
-              !raised.has(alert)
-            )
+            const over = seconds * 100 >= HOURS[WEEKLY] * 3600 * percent;
+            world.compared(
+              Number(over),
+              "a week whose time is over a threshold of its budget",
+            );
+            if (over && !raised.has(alert))
               return `Weekly has ${(seconds / 3600).toFixed(1)} h, but no alert of ${alert}.`;
           }
           week = next;

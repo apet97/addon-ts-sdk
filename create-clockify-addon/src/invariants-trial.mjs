@@ -13,7 +13,9 @@ import { ownMigrations } from "./stored-tables.mjs";
 
 const file = "workflow/invariants.ts";
 const [, , input, output] = process.argv;
-const { directory, spec, known } = JSON.parse(await readFile(input, "utf8"));
+const { directory, spec, known, shown } = JSON.parse(
+  await readFile(input, "utf8"),
+);
 const findings = [];
 const report = (code, message) => {
   if (!findings.some((item) => item.message === message))
@@ -108,6 +110,22 @@ function checkNumbers({ runs, length, faultRate, seed, steps }) {
       );
 }
 
+/** The reviewer reads in the proposal which defaults the suite leaves out, so each must stand there. */
+function checkDefaults({ defaults = {} }) {
+  for (const [name, { leaveOut, weight } = {}] of Object.entries(defaults)) {
+    const line = shown.find((item) => item.name === name);
+    if (
+      !line ||
+      line.leaveOut !== leaveOut ||
+      line.weight !== (weight === undefined ? undefined : String(weight))
+    )
+      report(
+        "E_INVARIANTS_OPTION",
+        `${file}: the proposal cannot show what defaults says about ${JSON.stringify(name)}. Write the ${leaveOut === undefined ? "weight as a number" : "reason as a text"} into the suite itself, not through a variable.`,
+      );
+  }
+}
+
 async function checkSuite(suite, manifest, checkInvariants) {
   const called = operationsOf(spec, directory);
   names(suite, known.suite, "invariants");
@@ -122,6 +140,7 @@ async function checkSuite(suite, manifest, checkInvariants) {
   for (const step of suite.steps)
     names(step, known.step, `the step ${JSON.stringify(step.name)}`);
   checkNumbers(suite);
+  checkDefaults(suite);
   const versions = (spec.migrations ?? []).map(({ version }) => version);
   const from = suite.upgrade?.from;
   if (suite.upgrade && !versions.some((version) => version > from))
@@ -196,6 +215,7 @@ async function checkSuite(suite, manifest, checkInvariants) {
     cleanup: false,
     database: async () => ({ db: without({}) }),
     setting: suite.setting,
+    defaults: suite.defaults,
     emulator(seed, drawn) {
       last = seed;
       const options = each ? suite.emulator(seed, drawn) : suite.emulator;

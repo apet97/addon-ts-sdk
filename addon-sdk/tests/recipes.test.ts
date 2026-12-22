@@ -25,13 +25,16 @@ async function recipe(name: string, test = "", written: Record<string, string> =
   const directory = await mkdtemp(join(tmpdir(), "recipe-"));
   directories.push(directory);
   const project = projects[name]!;
-  await generateFromSpec({ directory, spec: JSON.parse(project["addon.spec.json"]!) as never });
+  const spec = JSON.parse(project["addon.spec.json"]!) as never;
+  await generateFromSpec({ directory, spec });
   const files = Object.entries(project).filter(([file]) => file.startsWith("src/handlers/"));
   const own = Object.entries(written).map(
     ([file, text]) => [`src/handlers/${file}`, text] as const,
   );
   for (const [file, text] of [...files, ...own, ["tests/recipe.test.ts", test] as const])
     await writeFile(join(directory, file), await format(text, { parser: "typescript" }));
+  // The recipe with a form asks for this step: such a page needs no generated button.
+  await generateFromSpec({ directory });
   await symlink(
     resolve(import.meta.dirname, "../../node_modules"),
     join(directory, "node_modules"),
@@ -160,7 +163,7 @@ for (const status of [404, 400] as const)
       );
       await passes(directory);
       // The audit's example deliveries name a record that the emulator holds, so the handler finds it.
-      const { checks } = await checkAddonReadiness({ directory, audit: false });
+      const { checks } = await checkAddonReadiness({ directory, audit: false, planted: false });
       expect(checks.find(({ id }) => id === "webhooks")).toMatchObject({ status: "pass" });
     },
     timeoutMs,
@@ -496,7 +499,7 @@ export default handler;
 });
 
 it.concurrent(
-  "outside-service.md reads what Slack answers, and sends a blocked message after the token is corrected",
+  "outside-service.md reads what Slack answers, and sends a message again that Slack did not take",
   async () => {
     const field = (set: string) =>
       `secret({ id: "token", name: "Token of the Slack app", set: ${set} })`;
@@ -514,14 +517,16 @@ test("a 200 of Slack counts as its body says", async (t) => {
   };
   outside.answer = ({ headers }) =>
     Response.json(headers.get("authorization") === "Bearer right" ? { ok: true } : { ok: false, error: "invalid_auth" });
+  /** Slack did not take the message at its first send, and the next one is 5 minutes after it. */
+  const waits = (results: unknown, reason: string) => {
+    const [{ until, ...result }] = results as [{ until: number }];
+    assert.deepEqual(result, { status: "waiting", reason, mayHaveArrived: false, sends: 1 });
+    assert.ok(until > now() && until <= now() + 5 * 60_000, String(until));
+  };
   assert.deepEqual(await nextRun(), []);
   await save("wrong");
-  const blocked = [
-    { status: "waiting", reason: "Slack answered invalid_auth.", until: null, mayHaveArrived: false, sends: 1 },
-  ];
-  assert.deepEqual(await nextRun(), blocked);
-  assert.deepEqual(await nextRun(), blocked);
-  assert.equal(outside.calls.length, 1);
+  waits(await nextRun(), "Slack answered invalid_auth.");
+  // The save starts the message over.
   await save("right");
   assert.deepEqual(await nextRun(), [{ status: "delivered", sends: 1 }]);
   assert.deepEqual(
@@ -529,7 +534,10 @@ test("a 200 of Slack counts as its body says", async (t) => {
     Array.from({ length: 2 }, () => ["/api/chat.postMessage", { channel: "U0123456789", text: "Good morning" }]),
   );
 
-  // The next days: Slack does not want the text, and then it fails after it perhaps posted the message.
+  // The next days: a short fault of Slack, a text that it does not want, and a fault after it perhaps posted the message.
+  outside.answerNext(Response.json({ ok: false, error: "service_unavailable" }));
+  waits(await nextRun(24), "Slack answered service_unavailable.");
+  assert.deepEqual(await nextRun(), [{ status: "delivered", sends: 2 }]);
   outside.answerNext(Response.json({ ok: false, error: "msg_too_long" }));
   assert.deepEqual(await nextRun(24), [{ status: "refused", reason: "Slack answered msg_too_long.", sends: 1 }]);
   outside.answerNext(Response.json({ ok: false, error: "internal_error" }));
@@ -538,7 +546,7 @@ test("a 200 of Slack counts as its body says", async (t) => {
   ];
   assert.deepEqual(await nextRun(24), unknown);
   assert.deepEqual(await nextRun(), unknown);
-  assert.equal(outside.calls.length, 4);
+  assert.equal(outside.calls.length, 6);
 });`,
       {
         "components.panel.ts": `import { form, secret } from "@apet97/clockify-addon-sdk/ui/blocks";

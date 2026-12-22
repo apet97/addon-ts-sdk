@@ -1,5 +1,6 @@
 import { writeFile } from "node:fs/promises";
 import { expect, it } from "vitest";
+import { generateFromSpec } from "create-clockify-addon";
 import { handlerFile, readinessTimeoutMs, ready } from "./readiness-projects";
 
 const calledBy = "A script of the team calls it.";
@@ -96,6 +97,11 @@ const handlers = {
 const write = (files: Readonly<Record<string, string>>) => async (at: (name: string) => string) => {
   for (const [name, text] of Object.entries(files)) await writeFile(at(name), text);
 };
+/** Write a page too. It draws a form of its own for each action, so generating again takes the buttons for them away. */
+const draw = (files: Readonly<Record<string, string>>) => async (at: (name: string) => string) => {
+  await write(files)(at);
+  await generateFromSpec({ directory: at("") });
+};
 
 it(
   "names each action with which a plain member changes what belongs to another person",
@@ -190,9 +196,9 @@ const boardHandlers = (who: Who) => {
       "components.board",
       `const notes = await ctx.db!.run(sql("SELECT id, text FROM notes WHERE workspace_id = ? ORDER BY id", [ctx.workspaceId]));
   const field = (value: string) => text({ id: "text", name: "Text", value, required: true });
-  const button = (id: string, submit: string, value: string) => ({
+  const button = (id: string, submit: string, action: string, value: string) => ({
     id: submit + id,
-    action: "/actions/" + submit.toLowerCase(),
+    action,
     submit,
     values: {},
     fields: [hidden({ id: "note", value: id }), ...(value ? [field(value)] : [])],
@@ -208,8 +214,8 @@ const boardHandlers = (who: Who) => {
         empty: "No note yet.",
         columns: [
           { label: "Text", value: (row) => String(row.text), rowHeader: true },
-          { label: "Change", value: (row) => form(button(String(row.id), "Rename", String(row.text))) },
-          { label: "Delete", value: (row) => form(button(String(row.id), "Remove", "")) },
+          { label: "Change", value: (row) => form(button(String(row.id), "Rename", "/actions/rename", String(row.text))) },
+          { label: "Delete", value: (row) => form(button(String(row.id), "Remove", "/actions/remove", "")) },
         ],
       }),
     ],
@@ -248,14 +254,14 @@ ${sql}`,
 it(
   "sends the forms of the owner's page as a plain member when the spec does not declare the fields",
   async () => {
-    const open = await ready(board, write(boardHandlers("everyone")));
+    const open = await ready(board, draw(boardHandlers("everyone")));
     expect(open.found("actions.access")).toMatchObject({
       status: "fail",
       message: expect.stringMatching(
         /Actions: POST \/actions\/rename \(a row of notes\), POST \/actions\/remove \(a row of notes\)\.$/,
       ),
     });
-    const own = await ready(board, write(boardHandlers("author")));
+    const own = await ready(board, draw(boardHandlers("author")));
     expect(own.found("actions.access")).toMatchObject({ status: "pass" });
   },
   readinessTimeoutMs,
@@ -317,7 +323,7 @@ it(
   "asks as a person to whom nobody gave a right in the settings of the add-on",
   async () => {
     // This check ticks each box of the settings, so every person whom the page lists is an editor.
-    const { found } = await ready(editors, write(editorHandlers()));
+    const { found } = await ready(editors, draw(editorHandlers()));
     expect(found("actions.access")).toMatchObject({ status: "pass" });
   },
   readinessTimeoutMs,

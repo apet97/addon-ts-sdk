@@ -116,7 +116,7 @@ describe("an add-on that does nothing", () => {
       "Job",
       "jobs.nightly",
       `if (!(await ctx.storage.get("rules", "main"))) return;
-  await ctx.clockify.users.list({});
+  await ctx.clockify.users.list({ "page-size": 1 });
   throw new Error("Never seen.");`,
     ),
   };
@@ -134,26 +134,16 @@ describe("an add-on that does nothing", () => {
         status: "warn",
         message: expect.stringContaining("nightly (it called none of users.list)."),
       });
+      expect(found("lists.complete")).toMatchObject({
+        status: "warn",
+        message: expect.stringContaining(
+          "This run never called these lists of `uses`, so nothing shows that the add-on reads them to the end: users.list.",
+        ),
+      });
       expect(found("lifecycle.cleanup")).toMatchObject({
         status: "warn",
         message: expect.stringContaining("rows from rules, sent, seen"),
       });
-    },
-    readinessTimeoutMs,
-  );
-
-  it(
-    "accepts an action that only a test of the project shows",
-    async () => {
-      const { report, found } = await ready(refusing, async (at) => {
-        await write(files)(at);
-        await writeFile(
-          at("tests/save.test.ts"),
-          'export const saved = (twin: { call(path: string, options: object): unknown }) => twin.call("/actions/save", { method: "POST" });\n',
-        );
-      });
-      expect(found("routes.success")?.status).toBe("warn");
-      expect(report.ready).toBe(true);
     },
     readinessTimeoutMs,
   );

@@ -461,7 +461,7 @@ describe("a variable that the runtime reads itself, and one that belongs to no s
       expect(tests.status, tests.output).toBe(0);
       expect(await readFile(join(directory, ".env.example"), "utf8")).toMatch(/^LICENSE_KEY=$/m);
       expect(await readFile(join(directory, "AGENTS.md"), "utf8")).toContain(".env.example");
-      const { checks } = await checkAddonReadiness({ directory, audit: false });
+      const { checks } = await checkAddonReadiness({ directory, audit: false, planted: false });
       expect(checks.filter(({ status }) => status === "fail")).toEqual([]);
       expect(checks.find(({ id }) => id === "outside")?.message).toContain("Set LICENSE_KEY");
       const { text } = await proposed({ variables });
@@ -516,7 +516,7 @@ it(
     const packages = ["@scope/shared-sdk", "chat-sdk", "late-sdk"];
     const report = await checkAddonScopes({ directory });
     expect([report.findings, report.packages]).toEqual([[], packages]);
-    const { checks } = await checkAddonReadiness({ directory, audit: false });
+    const { checks } = await checkAddonReadiness({ directory, audit: false, planted: false });
     const check = checks.find(({ id }) => id === "packages");
     expect(check?.status).toBe("warn");
     for (const name of packages) expect(check?.message).toContain(name);
@@ -537,7 +537,7 @@ describe("a project with outside services", () => {
       for (const name of ["MAIL_API_URL", "MAIL_API_KEY", "MAIL_FROM"])
         expect(example).toMatch(new RegExp(`^${name}=$`, "m"));
       expect(await readFile(join(directory, ".gitignore"), "utf8")).toContain("!.env.example");
-      const { checks } = await checkAddonReadiness({ directory, audit: false });
+      const { checks } = await checkAddonReadiness({ directory, audit: false, planted: false });
       expect(checks.filter(({ status }) => status === "fail")).toEqual([]);
       expect(checks.find(({ id }) => id === "outside")?.message).toContain(
         "MAIL_API_URL, MAIL_API_KEY and MAIL_FROM",
@@ -604,7 +604,7 @@ export default handler;
 `,
     );
     await writeFile(join(directory, "wrangler.toml"), '[vars]\nMAIL_API_KEY = "x"\n');
-    const { checks } = await checkAddonReadiness({ directory, audit: false });
+    const { checks } = await checkAddonReadiness({ directory, audit: false, planted: false });
     const failed = Object.fromEntries(
       checks.filter(({ status }) => status === "fail").map(({ id, message }) => [id, message]),
     );
@@ -662,7 +662,7 @@ it(
 
 const invariants = `import { defineInvariants } from "@apet97/clockify-addon-sdk/testing";
 export const invariants = defineInvariants({
-  invariants: [{ name: "it answers", check: () => undefined }],
+  invariants: [{ name: "it answers", check: (world) => world.compared(1, "an answer") }],
   steps: [{ name: "a user opens the page", run: () => undefined }],
 });
 `;

@@ -1,12 +1,15 @@
-import { tableTexts } from "./cleanup.mjs";
 import { actionsScript } from "./compile.mjs";
+import { openLinks } from "./link-pages.mjs";
 import { memberAccess } from "./member-access.mjs";
 import { asks } from "./page-forms.mjs";
-import { pageUse, personIn } from "./page-use.mjs";
+import { pageUse, personIn, recordNames } from "./page-use.mjs";
 import { handlerFile } from "./scopes.mjs";
-import { saveSecrets } from "./secret-fields.mjs";
-import { routeEvidence } from "./stubs.mjs";
+import { untouchedRoutes } from "./stubs.mjs";
+import { fits, routesCheck } from "./tested-routes.mjs";
 import { unmet } from "./traffic.mjs";
+import { watchSecrets } from "./typed-secrets.mjs";
+import { verdict } from "./verdict.mjs";
+import { peopleCheck } from "./worker-load.mjs";
 import { workSeen } from "./work-seen.mjs";
 import { readsBody, wrongQueries, wrongRequests } from "./wrong-input.mjs";
 
@@ -20,17 +23,6 @@ const maxRounds = 4;
 const pollMs = 20;
 const shownReason = 100;
 const token = /eyJ[\w-]{10,}\.[\w-]{10,}\.[\w-]{10,}/g;
-/** The emulator's table for an ID in a field or a path parameter with such a name. */
-const recordNames = [
-  [/project/i, "projects"],
-  [/client/i, "clients"],
-  [/task/i, "tasks"],
-  [/tag/i, "tags"],
-  [/entry|timer/i, "entries"],
-  [/group/i, "groups"],
-  [/approval|request/i, "approvals"],
-  [/user|member|person|manager|owner/i, "users"],
-];
 const exampleValues = {
   string: "example",
   number: 1,
@@ -41,29 +33,6 @@ const exampleValues = {
 
 const join = (items) => items.join(", ");
 const unique = (items) => [...new Set(items)];
-
-/** A check that fails on `failures`, warns on `warnings` and is skipped when the add-on has nothing of the kind. */
-function verdict(
-  id,
-  { failures = [], failed, warnings = [], warned, passed, none, unseen },
-) {
-  if (none) return { id, status: "skip", message: none };
-  const open = [
-    warnings.length ? `${warned} ${join(unique(warnings))}.` : undefined,
-    unseen,
-  ]
-    .filter(Boolean)
-    .join(" ");
-  if (failures.length)
-    return {
-      id,
-      status: "fail",
-      message: `${failed} ${join(unique(failures))}.${open && " " + open}`,
-    };
-  return open
-    ? { id, status: "warn", message: open }
-    : { id, status: "pass", message: passed };
-}
 
 /** What a reply says, in a few words. */
 async function reason(response) {
@@ -168,15 +137,6 @@ function sampleOf({ route, descriptor }, clock, all, recordId) {
   };
 }
 
-/** Whether a request to `path` goes to the route `pattern`, such as /api/imports/:id/undo. */
-const fits = (pattern, path) => {
-  const [parts, given] = [pattern, path].map((text) => text.split("/"));
-  return (
-    parts.length === given.length &&
-    parts.every((part, index) => part.startsWith(":") || part === given[index])
-  );
-};
-
 const urlOf = (path, query) => {
   const search = new URLSearchParams(
     Object.entries(query ?? {}).map(([name, value]) => [name, String(value)]),
@@ -184,8 +144,11 @@ const urlOf = (path, query) => {
   return path + (search && "?" + search);
 };
 
-/** The runs of the add-on's jobs. Their receipts tell when a run has given back its place for the next one. */
-function jobRuns(db, traffic) {
+/**
+ * The runs of the add-on's jobs in the workspace. Their receipts tell when a run has given back its place for the next
+ * one.
+ */
+function jobRuns(db, traffic, workspaceId) {
   async function settle() {
     if (!db) return;
     const until = performance.now() + settleMs;
@@ -206,7 +169,10 @@ function jobRuns(db, traffic) {
       await settle();
       return result;
     },
-    of: (job) => traffic.jobs.filter(({ name }) => name === job),
+    of: (job, own = true) =>
+      traffic.jobs.filter(
+        (run) => run.name === job && (run.workspaceId === workspaceId) === own,
+      ),
   };
 }
 
@@ -240,9 +206,13 @@ export function createExercise(options) {
     ...plan.slots
       .filter(({ type }) => type === "Job")
       .map(({ id, uses }) => ({ job: id.replace(/^jobs\./, ""), uses })),
-    ...plan.kept,
+    ...plan.kept.map((one) => ({ ...one, kept: true })),
   ];
-  const runs = jobRuns(jobs.length ? storage.db : undefined, traffic);
+  const runs = jobRuns(
+    jobs.length ? storage.db : undefined,
+    traffic,
+    clock.workspaceId,
+  );
   const checks = [];
   /** What the exercise causes itself is no finding of the checks "errors" and "twin.refusals". */
   async function expecting(act) {
@@ -289,13 +259,15 @@ export function createExercise(options) {
       .catch(() => undefined);
     return reply?.status === "started";
   }
+  const world = personIn(clock, typed);
+  const secrets = watchSecrets(storage.db, typed);
   const actionAt = (path) =>
     slots.find(
       ({ type, route }) => type === "Action" && fits(route.path, path),
     );
   const owner = {
     pages,
-    world: personIn(clock, typed, recordNames),
+    world,
     async visit(path) {
       const name = `GET ${path}`;
       const { value: response, calls } = await runs.during(name, () =>
@@ -330,6 +302,7 @@ export function createExercise(options) {
       if (guessed.size && calls.some(({ unanswered }) => unanswered))
         for (const error of errors.slice(from)) error.expected = true;
       const ok = await did(slot, response);
+      await secrets.sent(form, ok);
       if (!sent.has(name)) sent.set(name, []);
       sent
         .get(name)
@@ -346,17 +319,19 @@ export function createExercise(options) {
 
   /**
    * Judge a request that a wrong input must not break. One that breaks without it too is named by "routes.success" or
-   * "components.render". What the add-on needed counts only when the correct request did not get it either.
+   * "components.render". What the add-on needed counts only when the correct request did not get it either. Returns the
+   * answer.
    */
   async function judge(name, label, act, { failures, warnings }) {
     const { value } = await expecting(() => runs.during(name, act));
     const before = usual.get(name);
-    if (!broke(value.value) || broke(before.response)) return;
+    if (!broke(value.value) || broke(before.response)) return value.value;
     const missing =
       value.calls.find((each) => each.unanswered)?.unanswered ??
       (before.response.ok ? undefined : unmet(value.calls));
     if (missing) warnings.push(`${name} ${label}: ${missing}`);
     else failures.push(`${name} ${label}`);
+    return value.value;
   }
 
   /** The paths of the actions that a page has a button for. The page's script adds the buttons. */
@@ -382,19 +357,15 @@ export function createExercise(options) {
     );
   }
 
-  const evidence = routeEvidence(directory, plan);
   /** What this check found out about the views and actions, for its three verdicts about them. */
-  const found = { failures: [], warnings: [], refusedButtons: [] };
+  const found = { failures: [], open: [], warnings: [], refusedButtons: [] };
   const examined = new Set();
-  /** Judge an answer without success: `text` says what it was. */
-  async function refusedBy({ route }, text) {
-    const { untouched, named } = await evidence;
-    const generated = untouched.some(
-      ({ method, path }) => method === route.method && path === route.path,
-    );
-    if (generated && !named(route)) found.failures.push(text);
-    else found.warnings.push(text);
-  }
+  /**
+   * An answer without success, which `text` describes. A test of the project can still show that the route works. When
+   * this check could not judge the route, `excused`, it is a warning without such a test, and else a failure.
+   */
+  const refusedBy = (slot, text, excused) =>
+    found.open.push({ name: nameOf(slot), text, excused });
   /** The paths of the actions that a page has a button for. */
   let buttonPaths = new Set();
   /** Press the buttons that the script of a page adds. They send a JSON object without fields. */
@@ -407,7 +378,6 @@ export function createExercise(options) {
   }
   /** Send an example request to each view and action of `chosen`. */
   async function exampleRequests(chosen, button) {
-    const { named } = await evidence;
     for (const slot of chosen) {
       const name = nameOf(slot);
       if (examined.has(name)) continue;
@@ -427,8 +397,8 @@ export function createExercise(options) {
         const text = `${name} (${response.status} ${said})`;
         if (await did(slot, response)) {
           const unanswered = calls.find((each) => each.unanswered)?.unanswered;
-          if (!sample.real && !named(slot.route))
-            found.warnings.push(`${name} (its path got no ID of a record)`);
+          if (!sample.real)
+            refusedBy(slot, `${name} (its path got no ID of a record)`, true);
           else if (sample.madeUp && unanswered)
             found.warnings.push(
               `${name} (${response.status}, but a call got no answer: ${unanswered})`,
@@ -444,7 +414,7 @@ export function createExercise(options) {
           found.failures.push(text);
           break;
         }
-        if (all) await refusedBy(slot, text);
+        if (all) refusedBy(slot, text, response.ok || Boolean(missing));
       }
     }
   }
@@ -461,11 +431,11 @@ export function createExercise(options) {
       (response.status >= 500 && missing) || (await reason(response.clone()));
     const text = `${name} (${response.status} ${said})`;
     if (broken) found.failures.push(text);
-    else if (!ok) await refusedBy(slot, text);
+    else if (!ok) refusedBy(slot, text, response.ok || Boolean(missing));
   }
 
   async function routes() {
-    const { untouched } = await evidence;
+    const untouched = await untouchedRoutes(directory, plan);
     const shown = slots.filter((slot) => sent.has(nameOf(slot)));
     for (const slot of shown) {
       await judgeForms(slot);
@@ -489,17 +459,19 @@ export function createExercise(options) {
           "The test of these routes in tests/routes.test.ts is still the generated one, which accepts every answer below 500. Check the exact answer:",
         passed: "No route test is still the generated one.",
       }),
-      verdict("routes.success", {
+      routesCheck({
         none: slots.length ? undefined : "The add-on has no view or action.",
-        failures: found.failures,
-        failed:
-          "Nothing shows that these routes work. One that answers HTTP 500 has a bug. One that refused what this check sent needs a test that calls it and gets the wanted answer: its test in tests/routes.test.ts is still the generated one, and no other test calls it. Routes:",
-        warnings: found.warnings,
-        warned:
-          "This check did not get the wanted answer of these routes, so only your own tests can show that they work:",
+        ...found,
         passed: shown.length
           ? `Every view and action answered with success. This check sent the forms of the pages with what they offer (${join([...forms, ...names(false)])})${shown.length < slots.length ? ", and an example request to the other routes" : ""}.`
           : "Every view and action answered an example request with success.",
+        routes: slots.map(({ route: { method, path } }) => ({
+          method,
+          path,
+          generated: untouched.some(
+            (route) => route.method === method && route.path === path,
+          ),
+        })),
       }),
       buttonCheck(forms, pressed),
     );
@@ -564,6 +536,7 @@ export function createExercise(options) {
         const { value: delivery, calls } = await (example.about === gone
           ? traffic.withoutTime(() => traffic.withoutRefusals(send))
           : send());
+        usual.set(`webhook ${event}`, { response: delivery, calls });
         if (delivery.ok) continue;
         const text = `${event} about ${example.about} (${delivery.status})`;
         const missing = unmet(calls);
@@ -620,6 +593,12 @@ export function createExercise(options) {
             ? job
             : `${job} (${refusals.get(job) ?? "its handler never ran"})`,
         );
+    }
+    for (const { job } of jobs) {
+      const last = runs.of(job, false).at(-1);
+      if (last?.status === "failed" && !unmet(last.calls))
+        if (runs.of(job).at(-1)?.status === "succeeded")
+          options.second.broke(`the job ${job}`);
     }
     checks.push(
       verdict("jobs.schedules", {
@@ -699,41 +678,64 @@ export function createExercise(options) {
           `${operation} (page ${Math.max(...read.keys())}, in ${label})`,
       );
     const short = unique(traffic.shortLists());
+    const unopened = traffic.unopenedLists(
+      plan.slots.flatMap(({ uses = [] }) => uses),
+    );
     checks.push(
       verdict("lists.complete", {
+        none:
+          traffic.openedLists.size || unopened.length
+            ? undefined
+            : "The add-on uses no list that comes in pages.",
         warnings: open,
         warned:
           "These lists go on after the last page that the add-on read. If it needs every row, read the pages until the list ends:",
         passed: "The add-on read every list that it opened to the end.",
-        unseen: short.length
-          ? `The emulator holds one page or less of these lists, so nothing shows that the add-on reads them to the end: ${join(short)}.`
-          : undefined,
+        unseen:
+          [
+            short.length &&
+              `The emulator holds one page or less of these lists, so nothing shows that the add-on reads them to the end: ${join(short)}.`,
+            unopened.length &&
+              `This run never called these lists of \`uses\`, so nothing shows that the add-on reads them to the end: ${join(unopened)}. Test each with the settings and records that make the add-on read it.`,
+          ]
+            .filter(Boolean)
+            .join(" ") || undefined,
       }),
     );
   }
 
   async function wrongInput() {
     const found = { failures: [], warnings: [] };
+    const accepted = new Set();
     for (const slot of slots) {
       const { path, body } = formOf(slot) ?? {};
       const sample = { ...sampleOf(slot, clock), ...(body && { path, body }) };
-      for (const { label, ...wrong } of wrongRequests(slot, sample))
-        await judge(
+      for (const { label, ...wrong } of wrongRequests(slot, sample)) {
+        const response = await judge(
           nameOf(slot),
           label,
           () => call(slot, { ...sample, ...wrong }),
           found,
         );
+        if (response.ok) accepted.add(nameOf(slot));
+      }
     }
     const queries = await wrongQueries(directory);
-    for (const { path } of pages)
-      for (const { label, query } of queries)
+    for (const { path } of pages) {
+      const name = `GET ${path}`;
+      const before = found.failures.length;
+      // An action can have saved a value that the page cannot show. Then no query is the cause.
+      if (accepted.size)
         await judge(
-          `GET ${path}`,
-          label,
-          () => visit(urlOf(path, query)),
+          name,
+          `because ${join([...accepted])} accepted wrong input that it cannot show`,
+          () => visit(path),
           found,
         );
+      if (found.failures.length > before) continue;
+      for (const { label, query } of queries)
+        await judge(name, label, () => visit(urlOf(path, query)), found);
+    }
     checks.push(
       verdict("input.wrong", {
         none:
@@ -824,50 +826,40 @@ export function createExercise(options) {
     checks.push(verdict("actions.access", found));
   }
 
-  /** Type a secret into each field that a page has for one, and look for it in every table. */
-  async function typedSecrets() {
-    const { db } = storage;
-    const shown = [];
-    for (const { path } of pages) {
-      const { value: page } = await expecting(() => visit(path));
-      shown.push(await page.text());
-    }
-    const inPlain = new Set();
-    const { saved, refused } = await saveSecrets(
-      shown,
-      async (path, body) => {
-        const { value: run } = await expecting(() =>
-          runs.during(`POST ${path}`, () =>
-            answered(() => options.sendRoute(path, { method: "POST", body })),
-          ),
-        );
-        // After each form, because the next one may replace what this one stored.
-        if (db)
-          for (const [table, text] of await tableTexts(db))
-            if (text.includes(typed)) inPlain.add(table);
-        return run.value.ok;
-      },
-      typed,
+  /** Open the links that the add-on made in this run, as a person who has no login. */
+  async function linkPages() {
+    const links = plan.slots.filter(({ type }) => type === "Link");
+    if (!links.length) return;
+    const { made, header, origin } = options.links;
+    checks.push(
+      await openLinks(
+        links.map(({ id, link, descriptor }) => ({
+          id: id.replace(/^links\./, ""),
+          path: link.path,
+          feed: descriptor.feed,
+        })),
+        made,
+        {
+          header,
+          origin,
+          world,
+          async ask(label, path, init) {
+            const { value: response, calls } = await runs.during(label, () =>
+              answered(() => options.sendStranger(path, init)),
+            );
+            const missing = unmet(calls);
+            const said =
+              (response.status >= 500 && missing) ||
+              (await reason(response.clone()));
+            return {
+              response,
+              text: `${label} (${response.status} ${said})`,
+              broke: response.status >= 500 && !missing,
+            };
+          },
+        },
+      ),
     );
-    const fields = join([...saved, ...refused]);
-    if (!db || !fields) return;
-    checks.push({
-      id: "secrets.stored",
-      ...(inPlain.size
-        ? {
-            status: "fail",
-            message: `A secret that a person types (${fields}) is stored in plain text in ${join([...inPlain])}. Keep it with ctx.secrets.put(name, value), read it with ctx.secrets.get(name), and take it out of the table.`,
-          }
-        : refused.length
-          ? {
-              status: "warn",
-              message: `Not checked: the add-on did not accept an example secret in ${join(refused)}. Check that it keeps the secret with ctx.secrets and in no table.`,
-            }
-          : {
-              status: "pass",
-              message: `No table holds a typed secret in plain text (${fields}).`,
-            }),
-    });
   }
 
   /**
@@ -889,9 +881,64 @@ export function createExercise(options) {
     return taken;
   }
 
-  /** The forms gave the add-on an address and a secret, so the next runs of its jobs can send messages. */
+  /** Let a second workspace use the add-on, and then open every page and view of the first one again. */
+  async function secondWorkspace() {
+    await expecting(() =>
+      options.second.work({
+        during: runs.during,
+        worked: (name) => usual.get(name)?.response.ok ?? true,
+        pages,
+        webhookExamples,
+        exampleDeliveries: options.exampleDeliveries,
+      }),
+    );
+    await expecting(async () => {
+      for (const { path } of pages)
+        await runs.during(`GET ${path}`, () => visit(path));
+      for (const slot of slots.filter(({ route }) => route.method === "GET"))
+        await runs.during(nameOf(slot), () =>
+          call(slot, sampleOf(slot, clock, true)),
+        );
+    });
+  }
+
+  /** Let the jobs of a Worker run once more, in a workspace with many people. */
+  async function manyPeople() {
+    const before = jobs.map(({ job }) => [...runs.of(job)]);
+    options.addPeople();
+    const start = async () => {
+      use.again();
+      await use.walk();
+      for (const slot of slots.filter(({ route }) =>
+        buttonPaths.has(route.path),
+      ))
+        await runs.during(nameOf(slot), () =>
+          call(slot, sampleOf(slot, clock, false)),
+        );
+      await clock.advance(nextScheduleMs);
+      await runSchedules();
+      await runs.settle();
+    };
+    await traffic.withoutTime(() =>
+      traffic.withoutRefusals(() => expecting(start)),
+    );
+    checks.push(
+      peopleCheck(
+        jobs.map(({ job, kept }, at) => ({
+          job,
+          kept,
+          worked: before[at].some(({ status }) => status === "succeeded"),
+          runs: runs.of(job).slice(before[at].length),
+        })),
+      ),
+    );
+  }
+
+  /** Give the add-on an address and a secret again, so that the next runs of its jobs can send messages. */
   async function messages() {
     if (!options.sends) return;
+    use.again();
+    await expecting(() => use.walk());
     await clock.advance(nextScheduleMs);
     await runSchedules();
   }
@@ -902,21 +949,26 @@ export function createExercise(options) {
       await visitPages();
       const taken = await usePages();
       await routes();
+      if (options.second) await secondWorkspace();
       if (taken) {
         // A button can have removed what the forms saved. The next jobs and the removal of the add-on need it again.
         use.again();
         await use.walk();
-        await clock.advance(nextScheduleMs);
       }
+      // A link lasts for days, and the next schedules are later than that.
+      await linkPages();
+      if (taken) await clock.advance(nextScheduleMs);
       await scheduledJobs();
       work();
       lists();
       await wrongInput();
       await outage();
-      await typedSecrets();
+      const stored = secrets.check();
+      if (stored) checks.push(stored);
       await messages();
       await runs.settle();
       await access();
+      if (options.addPeople && jobs.length) await manyPeople();
       return checks;
     },
   };

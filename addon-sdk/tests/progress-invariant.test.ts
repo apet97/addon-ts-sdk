@@ -7,6 +7,7 @@ import {
   type InvariantStep,
   type InvariantWorld,
 } from "../src/testing";
+import { bareWorld } from "./bare-world";
 
 /** A step that starts a job and waits for its end. */
 const press = (name: string): InvariantStep => ({
@@ -51,7 +52,7 @@ function addon(asked: (() => string) | undefined, reports = true) {
 }
 
 const check = (built: ReturnType<typeof addon>, steps = [start]) =>
-  checkInvariants({ addon: built, invariants: [], steps, runs: 2, length: 1 });
+  checkInvariants({ ...bareWorld, addon: built, invariants: [], steps, runs: 2, length: 1 });
 
 describe("the progress rule of checkInvariants", () => {
   it("fails for a page that asks for an ID that no job reports, and says what to give", async () => {
@@ -75,7 +76,7 @@ describe("the progress rule of checkInvariants", () => {
     const page = () => addon(() => "sync:clients");
     // Long enough for a run that takes both steps, so that another job reports.
     const both = (steps: InvariantStep[]) =>
-      checkInvariants({ addon: page(), invariants: [], steps, runs: 3, length: 6 });
+      checkInvariants({ ...bareWorld, addon: page(), invariants: [], steps, runs: 3, length: 6 });
     const started = await both([start, press("sync")]);
     expect(started.ok, formatInvariantReport(started)).toBe(true);
     expect(formatInvariantReport(await both([start]))).toContain(
@@ -106,6 +107,7 @@ describe("the progress rule of checkInvariants", () => {
     });
     const run = (extra: object) =>
       checkInvariants({
+        ...bareWorld,
         addon: built,
         invariants: [],
         runs: 1,
@@ -120,8 +122,10 @@ describe("the progress rule of checkInvariants", () => {
           {
             name: "a fault waits",
             description: "The add-on's next reads fail.",
-            check: (world: InvariantWorld) =>
-              world.clock.inject({ kind: "server-error", operation: "tags.list", remaining: 49 }),
+            check(world: InvariantWorld) {
+              world.clock.inject({ kind: "server-error", operation: "tags.list", remaining: 49 });
+              world.compared(1, "a fault");
+            },
           },
         ],
       },

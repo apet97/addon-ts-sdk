@@ -1,7 +1,11 @@
 export * from "./requests";
 export {
   INVARIANT_JOB_PROGRESS,
+  INVARIANT_KEPT_FIELDS,
   INVARIANT_REFUSED_MESSAGE,
+  INVARIANT_PAGES,
+  INVARIANT_PERSON_EDIT,
+  INVARIANT_REST,
   INVARIANT_UNINSTALL_DATA,
   INVARIANT_UNINSTALL_INSTALLATION,
   INVARIANT_UPGRADE_INSTALLATION,
@@ -14,6 +18,8 @@ export {
   type AddonInvariant,
   type InvariantActor,
   type CheckInvariantsOptions,
+  type DefaultChoice,
+  type DefaultName,
   type InvariantEmulator,
   type InvariantFailure,
   type InvariantFault,
@@ -41,9 +47,11 @@ export {
   type OutsideReceiver,
 } from "./outside";
 export { formatRefusal, refusalLog, type RefusalLog, type TwinRefusal } from "./refusals";
+export { updateBody, watchUpdates, type UpdateLog } from "./updates";
 export { openTwin, type OpenTwinOptions, type Twin, type TwinReply, type TwinRun } from "./twin";
 export type { TwinEmulator } from "./emulator";
 export { timeEntryFaults, timeEntrySteps } from "./entry-steps";
+export { localD1, localD1Options, type LocalD1Runtime } from "./local-d1";
 export {
   exampleDeliveries,
   fillWorkspace,

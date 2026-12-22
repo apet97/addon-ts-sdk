@@ -63,7 +63,7 @@ it("shows a webhook that believes such a deletion as a risk in the proposal", as
     join(directory, "workflow/invariants.ts"),
     `import { defineInvariants } from "@apet97/clockify-addon-sdk/testing";
 export const invariants = defineInvariants({
-  invariants: [{ name: "holds", check: () => undefined }],
+  invariants: [{ name: "holds", check: (world) => world.compared(1, "a record") }],
   steps: [{ name: "the schedule runs", run: () => undefined }],
 });
 `,

@@ -201,7 +201,7 @@ const readAnswer: DeliveryMessage["readAnswer"] = (answer) => {
   const { ok, error } = answer as { ok: boolean; error?: string };
   if (ok) return "accepted";
   const reason = `The service says ${error}.`;
-  return error === "invalid_auth" ? { blocked: reason } : { refused: reason };
+  return error === "too_long" ? { refused: reason } : { later: reason };
 };
 const failure = (error: string) => Response.json({ ok: false, error });
 
@@ -610,7 +610,33 @@ for (const store of postgresUrl ? (["sqlite", "postgres"] as const) : (["sqlite"
       expect(it.errors).toEqual([]);
     });
 
-    it("keeps a message that wrong credentials blocked in a 200, and sends it when the secret changed", async () => {
+    it("sends a message again when a 200 says that the service can take it later", async () => {
+      const it = await bench("leave", store);
+      it.receiver.answerNext(failure("service_unavailable"));
+      const waiting = {
+        status: "waiting",
+        reason: "The service says service_unavailable.",
+        until: it.now + FIRST_RETRY_MS,
+        mayHaveArrived: false,
+        sends: 1,
+      };
+      expect(await it.deliver({ readAnswer })).toEqual(waiting);
+      expect(await it.deliver({ readAnswer })).toEqual(waiting);
+      // The other messages do not wait for it.
+      expect(await it.deliver({ id: "report-2", readAnswer })).toMatchObject({
+        status: "delivered",
+      });
+      it.later(FIRST_RETRY_MS);
+      for (let run = 0; run < 2; run++)
+        expect(await it.deliver({ readAnswer })).toEqual({ status: "delivered", sends: 2 });
+      expect(it.receiver.calls.map(({ headers }) => headers.get("idempotency-key"))).toEqual([
+        "report-1",
+        "report-2",
+        "report-1",
+      ]);
+    });
+
+    it("stops after the most sends when each 200 says later, and starts over at once when the secret changed", async () => {
       const it = await bench("leave", store, {
         answer: ({ headers }) =>
           headers.get("authorization") === "Bearer right"
@@ -621,21 +647,25 @@ for (const store of postgresUrl ? (["sqlite", "postgres"] as const) : (["sqlite"
         it.deliver({
           readAnswer,
           headers: { authorization: `Bearer ${token}` },
+          maxSends: 2,
           attempt: saves,
         });
-      const waiting = {
+      expect(await saved("wrong", 1)).toMatchObject({ until: it.now + FIRST_RETRY_MS, sends: 1 });
+      it.later(DAY);
+      const stopped = {
         status: "waiting",
-        reason: "The service says invalid_auth.",
+        reason: "The service says invalid_auth. The add-on stopped after 2 sends.",
         until: null,
         mayHaveArrived: false,
-        sends: 1,
+        sends: 2,
       };
-      expect(await saved("wrong", 1)).toEqual(waiting);
-      it.later(2 * DAY);
-      expect(await saved("wrong", 1)).toEqual(waiting);
-      expect(it.receiver.calls).toHaveLength(1);
-      expect(await saved("right", 2)).toEqual({ status: "delivered", sends: 1 });
+      expect(await saved("wrong", 1)).toEqual(stopped);
+      it.later(DAY);
+      expect(await saved("right", 1)).toEqual(stopped);
       expect(it.receiver.calls).toHaveLength(2);
+      expect(await saved("wrong", 2)).toMatchObject({ until: it.now + FIRST_RETRY_MS, sends: 1 });
+      expect(await saved("right", 3)).toEqual({ status: "delivered", sends: 1 });
+      expect(it.receiver.calls).toHaveLength(4);
     });
 
     it.each<LostAnswer>(["leave", "send-again"])(
@@ -888,7 +918,7 @@ describe("ctx.deliver", () => {
     const late = (() => Promise.resolve("accepted")) as unknown as typeof readAnswer;
     expect(await it.deliver({ readAnswer: late })).toMatchObject({ status: "unknown" });
     expect(it.errors).toEqual([
-      'readAnswer must return "accepted", { refused: reason } or { blocked: reason }.',
+      'readAnswer must return "accepted", { refused: reason } or { later: reason }.',
     ]);
   });
 

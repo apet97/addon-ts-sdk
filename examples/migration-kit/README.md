@@ -39,18 +39,18 @@ receipts that survive restarts, historical rates and a final reconciliation. `cr
 - [`tests/invariants.ts`](tests/invariants.ts): seeded runs of CSV and Harvest imports against the Clockify twin, with
   create faults and a process that dies after Clockify took a create. A row is written once; every import ends
   imported; each entry is in Clockify as the source has it; the final check's totals match the source data.
-- [`tests/planted.test.ts`](tests/planted.test.ts): planted bugs, each breaking one invariant.
+- [`tests/planted.json`](tests/planted.json) lists bugs. `npm run planted` plants each in a copy of the app and warns when no
+  test notices it.
 - [`tests/outputs.test.ts`](tests/outputs.test.ts): every field of the replies, the page and the final check of a CSV
-  import, with eight planted changes.
+  import.
 - [`tests/rates.test.ts`](tests/rates.test.ts), [`tests/adapters.test.ts`](tests/adapters.test.ts) and
   [`tests/flow.test.ts`](tests/flow.test.ts): historical rates, the Harvest and CSV adapters, and the import flow.
   `rates.test.ts` also runs the final check on billable entries read back with a changed person, time, billable flag
-  or rate, with five planted changes.
+  or rate.
 - [`tests/independent.test.ts`](tests/independent.test.ts): acceptance tests written from what the kit promises, not from
   its code, with every expected value worked out by hand.
 - [`tests/inputs.test.ts`](tests/inputs.test.ts): source and Clockify inputs the twin runs hold fixed (CSV cost
-  rates, a person without an email, Harvest clients and project codes, the suggested mapping), with six planted
-  changes.
+  rates, a person without an email, Harvest clients and project codes, the suggested mapping).
 
 ## Output coverage
 

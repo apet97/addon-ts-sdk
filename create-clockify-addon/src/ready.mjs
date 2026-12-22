@@ -12,10 +12,13 @@ import { older } from "./node-version.mjs";
 import { testedRule } from "./decision-proofs.mjs";
 import { decisionsRule } from "./open-questions.mjs";
 import { outsideCheck, packageCheck } from "./outside.mjs";
+import { plantedCheck } from "./planted/report.mjs";
+import { checkPlantedBugs } from "./planted/run.mjs";
 import { AddonSpecError } from "./schema.mjs";
 import { checkAddonScopes } from "./scopes.mjs";
 import { checkGeneratedAddon } from "./spec.mjs";
 import { keyRule, listingRule, planRule, storageRule } from "./spec-rules.mjs";
+import { watchRoutes } from "./tested-routes.mjs";
 
 const sdkPackage = "@apet97/clockify-addon-sdk";
 const probeTimeoutMs = 120_000;
@@ -115,6 +118,12 @@ export const readinessGuidance = {
   "pages.buttons":
     "local check: the forms and buttons of the pages work, and the pages still open after them",
   "actions.access": publishing + "#authentication-authorization",
+  "links.open": "local check: a link opens for a person without a login",
+  "names.escaped": "local check: a name with &lt;b&gt; and quotes stays text",
+  "workspaces.apart":
+    "local check: two workspaces in one database do not see each other",
+  "jobs.people":
+    "local check: the jobs of a Worker stay below the limits of D1 with 300 people",
   webhooks: checklist + "#webhooks",
   "jobs.schedules": "local check: scheduled jobs start and succeed",
   "jobs.work": "local check: each job runs and calls Clockify",
@@ -123,6 +132,8 @@ export const readinessGuidance = {
   "work.seen": "local check: the run saw a write or a job do its work",
   "lists.complete": "local check: lists are read to their last page",
   "input.wrong": "local check: wrong input gets an answer below 500",
+  "updates.kept":
+    "local check: an update keeps the fields that its body does not name",
   "pages.outage": "local check: pages answer while Clockify fails",
   "lifecycle.deleted": checklist + "#lifecycle",
   "lifecycle.cleanup": checklist + "#lifecycle",
@@ -138,6 +149,7 @@ export const readinessGuidance = {
     "local check: the add-on's own rules hold in seeded random workspaces",
   "twin.refusals":
     "local check: the Clockify emulator has a measured answer for each request the add-on sends",
+  planted: "local check: the tests and invariants notice a broken add-on",
   dependencies: publishing + "#application-security",
 };
 
@@ -206,14 +218,14 @@ export const checkEnvironment = (extra = {}) => ({
   ...extra,
 });
 
-function run(command, args, cwd, timeout, signal) {
+function run(command, args, cwd, timeout, signal, env) {
   return new Promise((done) => {
     const started = Date.now();
     const child = spawn(command, args, {
       cwd,
       timeout,
       signal,
-      env: checkEnvironment(),
+      env: checkEnvironment(env),
       stdio: ["ignore", "pipe", "pipe"],
     });
     let stdout = "";
@@ -330,8 +342,19 @@ export const refusalMessage = (lines) =>
 /** The line that checkInvariants writes when at least one rule held in at least one run. */
 const rulesHeld = /\bcheckInvariants: [1-9]\d* rules? held in [1-9]\d* runs?\./;
 
+/** Run test files of the project. */
+const projectTests = (directory, files, timeout, signal, env) =>
+  run(
+    process.execPath,
+    ["--import", "tsx", "--test", ...files],
+    directory,
+    timeout,
+    signal,
+    env,
+  );
+
 /** Run the project's own rules in random workspaces, from its invariant test. */
-async function invariants(directory, signal) {
+async function invariants(directory, signal, env) {
   if (!existsSync(join(directory, invariantsTest)))
     return {
       check: {
@@ -342,12 +365,12 @@ async function invariants(directory, signal) {
       refusals: [],
       output: "",
     };
-  const child = await run(
-    process.execPath,
-    ["--import", "tsx", "--test", invariantsTest],
+  const child = await projectTests(
     directory,
+    [invariantsTest],
     invariantsTimeoutMs,
     signal,
+    env,
   );
   const output = child.stdout + child.stderr;
   const ended = child.status === "exited with code 0";
@@ -514,6 +537,19 @@ async function scopes(directory) {
   };
 }
 
+/** The planted bugs as a readiness check. A check that cannot run fails, because it proves nothing. */
+async function planted(directory, signal) {
+  let report;
+  try {
+    report = await checkPlantedBugs({ directory, signal });
+  } catch (error) {
+    if (!(error instanceof AddonSpecError)) throw error;
+    return { id: "planted", status: "fail", message: error.reason };
+  }
+  const { ok, message } = plantedCheck(report);
+  return { id: "planted", status: ok ? "pass" : "fail", message };
+}
+
 /** Check a spec project against the Marketplace review rules that local code can show. */
 export async function checkAddonReadiness(options = {}) {
   const directory = resolve(options.directory ?? ".");
@@ -578,11 +614,13 @@ export async function checkAddonReadiness(options = {}) {
     const probe = await runtime(directory, target.store, options.signal);
     checks.push(...probe.checks);
     if (probe.refusals) {
-      const rules =
-        options.invariants === false
-          ? undefined
-          : await invariants(directory, options.signal);
+      const own = options.invariants !== false;
+      const watch = await watchRoutes();
+      const rules = own
+        ? await invariants(directory, options.signal, watch.env)
+        : undefined;
       if (rules) checks.push(rules.check);
+      await watch.judge(checks, directory, own && projectTests, options.signal);
       const { now, senders } = probe.messages;
       checks.push(
         await messages(
@@ -611,6 +649,9 @@ export async function checkAddonReadiness(options = {}) {
           ? refusalMessage(refusals)
           : "The Clockify emulator had a measured answer for each request of the add-on.",
       });
+      // An add-on that does not start has no tests to try a bug on.
+      if (options.planted !== false)
+        checks.push(await planted(directory, options.signal));
     }
   }
   if (options.audit !== false)

@@ -138,18 +138,11 @@ it("calls a route with the ID of a record, and says when it has none", async () 
       "POST /api/imports/:id/undo (its path got no ID of a record).",
     ),
   });
-  const files = {
-    "tests/undo.test.ts": 'await twin.call("/api/imports/" + id + "/undo", { method: "POST" });',
-  };
-  expect((await exercise({ slots, answer, files })).found("routes.success").status).toBe("pass");
 });
 
-it("fails a route that answers HTTP 500 to a correct request, whatever the tests name", async () => {
+it("fails a route that answers HTTP 500 to a correct request", async () => {
   const slots = [action("/actions/save", { body: { projectId: "string" } })];
-  const files = {
-    "tests/save.test.ts": 'await twin.call("/actions/save", { method: "POST", body: {} });',
-  };
-  const { found } = await exercise({ slots, files, answer: failed });
+  const { found } = await exercise({ slots, answer: failed });
   expect(found("routes.success")).toMatchObject({
     status: "fail",
     message: expect.stringContaining("POST /actions/save (500 Internal Server Error)."),
@@ -167,10 +160,11 @@ it("does not take a start that the job refused for a success", async () => {
   });
 });
 
+const correct = (sent: Sent) =>
+  sent.raw === undefined && (sent.body as { name?: unknown }).name === "example";
+
 it("fails each kind of wrong body and accepts an answer other than HTTP 500", async () => {
   const slots = [action("/actions/save", { body: { name: "string" } })];
-  const correct = (sent: Sent) =>
-    sent.raw === undefined && (sent.body as { name?: unknown }).name === "example";
   const wrong = (status: number) =>
     exercise({
       slots,
@@ -189,6 +183,24 @@ it("fails each kind of wrong body and accepts an answer other than HTTP 500", as
   ])
     expect(message).toContain("POST /actions/save " + label);
   expect((await wrong(503)).found("input.wrong").status).toBe("pass");
+});
+
+it("names the action whose wrong input breaks a page, not the query of the page", async () => {
+  let spoiled = false;
+  const { found } = await exercise({
+    slots: [action("/actions/save", { body: { name: "string" } })],
+    answer: (sent) => {
+      spoiled ||= !correct(sent);
+      return Response.json({});
+    },
+    page: () => (spoiled ? failed() : new Response("")),
+  });
+  const { message, status } = found("input.wrong");
+  expect(status).toBe("fail");
+  expect(message).toContain(
+    "GET /components/panel because POST /actions/save accepted wrong input that it cannot show.",
+  );
+  expect(message).not.toContain("in its query");
 });
 
 it("opens a page with words, nothing and a long text in the query that it reads", async () => {
@@ -353,15 +365,18 @@ it("does not call it a mistake when an action needs more than the empty answer o
 
 it("ends a list where Clockify says so: by its header, its total or a page that is not full", async () => {
   const row = { id: project };
-  const read = async (answer: Response) => {
-    const tags = { method: "GET", status: 200, path: "/tags", action: "tags.list" };
+  const read = async (
+    answer: Response,
+    request = new Request("https://api.example/v1/tags?page=1"),
+  ) => {
+    const { method } = request;
+    const { pathname } = new URL(request.url);
     const traffic = watchTraffic(
-      () => [tags],
+      () => [{ method, status: 200, path: pathname, action: "tags.list" }],
       () => true,
     );
-    await traffic.transport(new Request("https://api.example/v1/tags?page=1"), () =>
-      Promise.resolve(answer),
-    );
+    await traffic.transport(request, () => Promise.resolve(answer));
+    expect(traffic.unopenedLists(["tags.list", "users.list"])).toEqual(["users.list"]);
     return [traffic.openLists().length, traffic.shortLists().length];
   };
   const rows = (count: number) => Array.from({ length: count }, () => row);
@@ -372,6 +387,45 @@ it("ends a list where Clockify says so: by its header, its total or a page that 
   expect(await read(Response.json({ total: 50, invoices: rows(50) }))).toEqual([0, 1]);
   expect(await read(Response.json(rows(50)))).toEqual([1, 0]);
   expect(await read(Response.json(rows(49)))).toEqual([0, 1]);
+  // A report has its page in a filter, and it always names its days. Without a second page nothing shows how it goes on.
+  const report = (pageSize: number) =>
+    new Request("https://reports.example/v1/reports/detailed", {
+      method: "POST",
+      body: JSON.stringify({
+        dateRangeStart: "2026-12-01T00:00:00Z",
+        dateRangeEnd: "2026-12-31T23:59:59Z",
+        detailedFilter: { page: 1, pageSize },
+      }),
+    });
+  const entries = () => Response.json({ totals: [row], timeentries: rows(60) });
+  expect(await read(entries(), report(60))).toEqual([1, 0]);
+  expect(await read(entries(), report(200))).toEqual([0, 1]);
+});
+
+it("tells the work of the add-on from the answers of the emulator, also when these overlap", async () => {
+  const traffic = watchTraffic(
+    () => [],
+    () => false,
+  );
+  const pause = (ms: number) => new Promise((done) => setTimeout(done, ms));
+  const ask = (answer: () => Response) =>
+    traffic.transport(new Request("https://api.example/v1/tags"), async () => {
+      await pause(500);
+      return answer();
+    });
+  const began = traffic.workMs();
+  await pause(40);
+  await Promise.all([ask(() => Response.json([])), ask(() => Response.json([]))]);
+  await expect(
+    ask(() => {
+      throw new Error("The emulator failed.");
+    }),
+  ).rejects.toThrow("The emulator failed.");
+  await pause(40);
+  const worked = traffic.workMs() - began;
+  // A timer can fire up to a millisecond early.
+  expect(worked).toBeGreaterThan(75);
+  expect(worked).toBeLessThan(500);
 });
 
 it("watches the jobs of an add-on and keeps the table of its projection", async () => {

@@ -366,10 +366,20 @@ export interface DecisionRule {
   readonly pages?: true;
   /** The add-on has a job. */
   readonly jobs?: true;
+  /** A job on a schedule calls Clockify, or one of these operations, itself or through a projection. */
+  readonly scheduled?: true | readonly string[];
+  /** A webhook or a job on a schedule calls one of these operations, so nobody watches the call. */
+  readonly unattended?: readonly string[];
   /** The add-on sends data to an outside service that it does not read. */
   readonly sends?: true;
+  /** People can change settings or records of the add-on: it has settings, or an action that does more than start a job. */
+  readonly saves?: true;
   /** The settings form in Clockify has a number field that a person can change. */
   readonly numberFields?: true;
+  /** The settings form in Clockify has no such field, so no setting of the spec gives a figure. */
+  readonly unmeasured?: true;
+  /** No number setting and no input of a view or an action is a budget, so nobody gives the add-on one. */
+  readonly noBudget?: true;
   /** The request names a product, such as Cloudflare, that the runtime and the store of the spec do not use. */
   readonly platform?: true;
   /** The request has one of the point's words. */
@@ -388,13 +398,19 @@ export interface DecisionPoint {
     | "periods"
     | "people"
     | "money"
+    | "limits"
     | "settings"
     | "records"
-    | "delivery";
+    | "delivery"
+    | "request";
   readonly question: string;
   readonly raisedBy: readonly DecisionRule[];
   /** The English words of a request that touch the point. Without them it depends on the spec alone. */
   readonly words?: RegExp;
+  /** The words say nothing without the part of the spec that a rule names, so the proposal lists no risk for them. */
+  readonly commonWords?: true;
+  /** The proposal does not list the question among those that were not asked. */
+  readonly unlisted?: true;
   /** Fixed example data that each option's `example` refers to. */
   readonly scene: string;
   readonly options: readonly {
@@ -560,8 +576,13 @@ export interface ReadinessOptions {
   readonly directory?: string;
   /** Run npm audit on production dependencies. Defaults to true. */
   readonly audit?: boolean;
-  /** Run tests/invariants.test.ts of the project. Defaults to true. */
+  /**
+   * Run tests/invariants.test.ts of the project, and its other tests when a route gave the check itself no success.
+   * Defaults to true.
+   */
   readonly invariants?: boolean;
+  /** Plant bugs and run the project's tests against each, which can take some minutes. Defaults to true. */
+  readonly planted?: boolean;
   /** Stop the checks and their processes. The call then rejects with the abort reason. */
   readonly signal?: AbortSignal;
 }
@@ -596,6 +617,8 @@ export interface ScopeFinding {
     | "E_RAW_TIME_WINDOW"
     | "E_DECISION_CONTRADICTED"
     | "E_STALE_RESEND"
+    | "E_PARTIAL_UPDATE"
+    | "E_FIRST_PAGE"
     | "E_HOURS_FRACTION"
     | "E_RECORD_UNNAMED"
     | "E_OTHER_STOPPED"
@@ -613,6 +636,8 @@ export interface ScopeFinding {
     | "E_ACTION_UNREACHABLE"
     | "E_ROWS_CUT"
     | "E_FIELD_EMPTY"
+    | "E_BODY_UNDECLARED"
+    | "E_ROWS_UNSCOPED"
     | "E_WORKER_GLOBAL"
     | "E_ROUNDED_AMOUNT"
     | "E_RAW_DAY_HOUR"
@@ -666,19 +691,22 @@ export interface ScopeReport {
    * Each direct time-window call that a `// raw-time-window: <reason>` comment above it accepts, each read of the
    * process's clock that a `// raw-clock: <reason>` comment accepts, each product of hours under
    * `// hours-fraction: <reason>`, each read of a rounded report amount under `// rounded-amount: <reason>`, each sum
-   * or difference with the start of a day under `// raw-day-hour: <reason>`, and each send with `ctx.outside` under
-   * `// raw-send: <reason>`.
+   * or difference with the start of a day under `// raw-day-hour: <reason>`, each send with `ctx.outside` under
+   * `// raw-send: <reason>`, each update under `// partial-update: <reason>`, and each list call under
+   * `// first-page: <reason>`.
    */
   readonly escapes: readonly {
     readonly code:
       | "E_RAW_TIME_WINDOW"
+      | "E_PARTIAL_UPDATE"
+      | "E_FIRST_PAGE"
       | "E_RAW_CLOCK"
       | "E_HOURS_FRACTION"
       | "E_ROUNDED_AMOUNT"
       | "E_RAW_DAY_HOUR"
       | "E_RAW_SEND";
     readonly item: string;
-    /** The operation of a time-window call. */
+    /** The operation of a Clockify call. */
     readonly operation?: string;
     readonly at: string;
     readonly reason: string;
@@ -714,8 +742,12 @@ export interface ScopeReport {
  * An update that a resend helper sends again with an old body, or after another Clockify call that ran since the last
  * read of the record, is the finding E_STALE_RESEND, a number of hours times the
  * length of an hour E_HOURS_FRACTION, and a direct call that changes whichever record is current E_RECORD_UNNAMED.
+ * An update whose body leaves out a field that Clockify then resets is the finding E_PARTIAL_UPDATE, and a direct call
+ * that reads the first page of a list, when no code asks for the next one, E_FIRST_PAGE.
  * A `stopTimer` in a project that never looks for the answer "other-stopped" is the finding E_OTHER_STOPPED.
  * A `ctx.jobs.start` whose answer nobody reads, although an open run can refuse it, is the finding E_START_UNREAD.
+ * A query on a table with a `workspace_id` column that does not choose its rows by it is the finding E_ROWS_UNSCOPED.
+ * A form field that the `body` of its action does not declare is the finding E_BODY_UNDECLARED: the kit drops it.
  * In a Worker project, a global that Node has and Workers do not, such as `Buffer`, is the finding E_WORKER_GLOBAL.
  */
 export function checkAddonScopes(
@@ -793,6 +825,81 @@ export function findAddonImpact(
     | { readonly directory?: string; readonly operations: readonly string[] }
     | { readonly directory?: string; readonly report: string },
 ): Promise<AddonImpact>;
+/** A bug that the kit planted in a copy of the add-on. */
+export interface PlantedBug {
+  /**
+   * `platform`: a bug in one of the kit's helpers that the add-on calls. `code`: a comparison, period or length in the
+   * add-on's own code. `declared`: a bug that the project lists in tests/planted.json.
+   */
+  readonly kind: "platform" | "code" | "declared";
+  /** Where the add-on meets the bug, as `src/lib/hours.ts:12`. */
+  readonly places: readonly string[];
+  readonly bug: string;
+  /** What a test must check to notice the bug. */
+  readonly check: string;
+}
+
+export interface MissedBug extends PlantedBug {
+  /** The case that no test brings the add-on into. */
+  readonly why?: string;
+  /** What somebody would see: an answer, a request to Clockify or a stored row, with and without the bug. */
+  readonly difference?: {
+    readonly what: string;
+    readonly was?: string;
+    readonly is?: string;
+  };
+}
+
+export interface PlantedReport {
+  readonly directory: string;
+  /** True when a check noticed every tried bug that has an effect, and at least one of them. */
+  readonly ok: boolean;
+  /** The bugs to try. `tried` is smaller when the time limit ended the run. */
+  readonly planned: number;
+  readonly tried: number;
+  readonly noticed: number;
+  /** Bugs that no test and no invariant noticed. */
+  readonly missed: readonly MissedBug[];
+  /** Bugs that no test noticed and whose effect is hidden, because the answers in the test differ from run to run. */
+  readonly undecided: readonly MissedBug[];
+  /** Bugs that changed nothing that anybody could see in any test. They are not counted as missed. */
+  readonly unseen: readonly MissedBug[];
+  /** Comparisons that tests run, but never with a value exactly on the limit, and lengths that are always 0 in tests. */
+  readonly untested: readonly PlantedSite[];
+  /** Comparisons and lengths in src that no test runs. */
+  readonly unreached: readonly PlantedSite[];
+  /** Comparisons and lengths beyond the 20 that one run tries. */
+  readonly untried: readonly PlantedSite[];
+  /** Test files that were not used: they fail in an unchanged copy, or (`unstable`) do not always give the same result. */
+  readonly skipped: readonly {
+    readonly test: string;
+    readonly output: string;
+    readonly unstable?: true;
+  }[];
+  readonly ms: number;
+}
+
+/** A place in the add-on's own code where no bug was tried. */
+export interface PlantedSite {
+  /** The file and line, as `src/lib/hours.ts:12`. */
+  readonly place: string;
+  readonly code: string;
+}
+
+/**
+ * Break the add-on on purpose and report each bug that its tests and invariants do not notice. The bugs go into a
+ * temporary copy of the project: into the kit's helpers that the add-on calls, into at most 20 comparisons and
+ * calculations with time in its own code, and those that tests/planted.json lists.
+ */
+export function checkPlantedBugs(options?: {
+  readonly directory?: string;
+  readonly signal?: AbortSignal;
+  /** End after this many seconds. The bugs that show a weak test most often are tried first. */
+  readonly within?: number;
+}): Promise<PlantedReport>;
+
+/** The report as the lines that `create-clockify-addon --planted` prints. */
+export function plantedLines(report: PlantedReport): string[];
 
 export interface ReadinessReport {
   readonly directory: string;
@@ -1327,7 +1434,14 @@ export function verifyAddon(options?: {
   readonly directory: string;
   readonly ok: boolean;
   readonly checks: readonly {
-    readonly id: "scripts" | "verify" | "invariants" | "host" | "twin" | "code";
+    readonly id:
+      | "scripts"
+      | "verify"
+      | "planted"
+      | "invariants"
+      | "host"
+      | "twin"
+      | "code";
     readonly ok: boolean;
     readonly message: string;
     readonly report?: LocalHostReport;

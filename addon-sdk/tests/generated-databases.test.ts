@@ -1,0 +1,99 @@
+import { spawnSync } from "node:child_process";
+import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { expect, it, onTestFinished } from "vitest";
+import { generateFromSpec } from "create-clockify-addon";
+import { invariantsTestSource } from "../../create-clockify-addon/src/workflow.mjs";
+import { noWorker } from "./node-needs";
+
+const handler = `import { json } from "@apet97/clockify-addon-sdk/define";
+import { sql } from "@apet97/clockify-addon-sdk/stores/sql";
+import type { ActionHandler } from "../generated/handlers.js";
+
+const handler: ActionHandler<"actions.count"> = async (ctx) => {
+  if (!ctx.db) throw new Error("no database");
+  const [row] = await ctx.db.run(
+    sql(
+      "INSERT INTO counts (workspace_id, n) VALUES (?, 1) ON CONFLICT (workspace_id) DO UPDATE SET n = counts.n + 1 RETURNING n",
+      [ctx.workspaceId],
+    ),
+  );
+  return json({ n: Number(row?.n) });
+};
+export default handler;
+`;
+
+const invariants = `import { sql } from "@apet97/clockify-addon-sdk/stores/sql";
+import { defineInvariants } from "@apet97/clockify-addon-sdk/testing";
+
+export const invariants = defineInvariants({
+  runs: 3,
+  invariants: [
+    {
+      name: "a stored count is above zero",
+      async check({ db, compared }) {
+        const rows = await db.run(sql("SELECT n FROM counts"));
+        compared(rows.length, "a stored count");
+        return rows.every(({ n }) => Number(n) > 0);
+      },
+    },
+  ],
+  steps: [{ name: "count", run: ({ action }) => action("/actions/count") }],
+});
+`;
+
+/** The tests of a new project that stores a number: the one that the generator writes and the one of the workflow. */
+async function testsOf(
+  target: { runtime: "worker"; store: "d1" } | { runtime: "node"; store: "postgres" },
+) {
+  const directory = await mkdtemp(join(tmpdir(), "generated-databases-"));
+  onTestFinished(() => rm(directory, { recursive: true, force: true }));
+  const at = (name: string) => join(directory, name);
+  await generateFromSpec({
+    directory,
+    spec: {
+      specVersion: 2,
+      key: "count-clicks",
+      name: "Count clicks",
+      ...target,
+      actions: { count: { accessLevel: "EVERYONE", calledBy: "A script of the owner." } },
+      migrations: [
+        {
+          version: 1,
+          statements: ["CREATE TABLE counts (workspace_id TEXT PRIMARY KEY, n INTEGER NOT NULL)"],
+        },
+      ],
+    },
+  });
+  await symlink(resolve(import.meta.dirname, "../../node_modules"), at("node_modules"), "junction");
+  await writeFile(at("src/handlers/actions.count.ts"), handler);
+  await mkdir(at("workflow"), { recursive: true });
+  await writeFile(at("workflow/invariants.ts"), invariants);
+  await writeFile(at("tests/invariants.test.ts"), invariantsTestSource(target.store));
+  const run = (...args: string[]) => {
+    const result = spawnSync(process.execPath, args, { cwd: directory, encoding: "utf8" });
+    return { status: result.status, output: result.stdout + result.stderr };
+  };
+  const types = run(at("node_modules/typescript/bin/tsc"), "--noEmit");
+  expect(types.status, types.output).toBe(0);
+  const files = ["tests/invariants.test.ts", "tests/routes.test.ts"];
+  return run("--import", "tsx", "--test", "--test-reporter=tap", ...files);
+}
+
+it("runs a D1 project's own tests on a local D1", { timeout: 300_000 }, async ({ skip }) => {
+  if (noWorker) return skip(noWorker);
+  const { status, output } = await testsOf({ runtime: "worker", store: "d1" });
+  expect(status, output).toBe(0);
+  expect(output).toMatch(/^# pass 2$/m);
+});
+
+it.skipIf(!process.env.CLOCKIFY_TEST_POSTGRES_URL)(
+  "runs a PostgreSQL project's own tests on the test database",
+  { timeout: 300_000 },
+  async () => {
+    const { status, output } = await testsOf({ runtime: "node", store: "postgres" });
+    expect(status, output).toBe(0);
+    expect(output).toMatch(/^# pass 2$/m);
+  },
+);

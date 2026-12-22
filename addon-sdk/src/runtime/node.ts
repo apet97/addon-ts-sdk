@@ -166,7 +166,9 @@ export async function serve(
       process.once("SIGTERM", signal);
     }
     const app = instance;
-    if ((options.schedule ?? "timer") === "timer" && app.schedules.length) {
+    // The check of the schedules also starts a set-up that has not finished.
+    const checks = app.schedules.length > 0 || app.jobs.setup !== undefined;
+    if ((options.schedule ?? "timer") === "timer" && checks) {
       let pending: Promise<void> | undefined;
       const { now = Date.now } = options;
       const tick = () => {

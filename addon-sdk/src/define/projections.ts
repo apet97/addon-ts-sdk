@@ -14,6 +14,7 @@ import {
 import { AddonDefinitionError, entries, slug, type Collection } from "./common";
 import { InstallationRemoved } from "./context";
 import { currentRecord, recordOrGone, type EntryDelivery } from "./deliveries";
+import { forEachRecord } from "./each";
 import type { WebhookContext, Webhook } from "./handlers";
 import type { AddonJobContext, JobDefinition } from "./jobs";
 import type { Uses } from "./policy";
@@ -426,9 +427,9 @@ async function listEntries(
 
 /**
  * Make the table equal to Clockify's entries, one user at a time. A user's rows change only after that user's whole
- * list arrived: a failed or partial page throws first. A list alone removes no row: an entry can move to an earlier
- * page while the list is read, so each row that a list lacks is read by its ID first. Every write commits only while
- * the run owns its job.
+ * list arrived: a failed or partial page throws first, and the other users still get their turn. A list alone removes
+ * no row: an entry can move to an earlier page while the list is read, so each row that a list lacks is read by its ID
+ * first. Every write commits only while the run owns its job.
  */
 export async function reconcileProjection(
   projection: DeclaredProjection,
@@ -498,7 +499,8 @@ export async function reconcileProjection(
     await apply(seen, rows);
   }
 
-  for (const [index, { id: userId }] of users.entries()) {
+  // What follows this loop needs every list: an error of one user is thrown before it.
+  await forEachRecord(users, async ({ id: userId }, index) => {
     const at = ctx.now();
     const scope = scopeAt(projection, at);
     const listed = await listEntries(projection, ctx, userId, scope);
@@ -532,7 +534,7 @@ export async function reconcileProjection(
       ),
     );
     await ctx.progress({ done: index + 1, total: users.length });
-  }
+  });
   // Rows that an add-on's migration copied without a user, and that no user's list has.
   await confirm(await storedWhere("user_id = '' AND gone = 0", []));
   // Every list of this run started after `startedAt`, so no list of this run can bring an older tombstone's entry back.
