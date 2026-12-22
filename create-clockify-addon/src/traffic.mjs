@@ -1,4 +1,5 @@
 import { AsyncLocalStorage } from "node:async_hooks";
+import { cloneOf } from "./planted/clone.mjs";
 
 /** The rows on the default page of a list that names no size, where the list has another one than 50. */
 const defaultRows = new Map([["timeEntries.listInProgress", 10]]);
@@ -107,8 +108,7 @@ export function watchTraffic(requests, isPaged) {
       text,
     );
     const { rows, total } = rowsOf(
-      await response
-        .clone()
+      await cloneOf(response)
         .json()
         .catch(() => undefined),
     );
@@ -146,7 +146,7 @@ export function watchTraffic(requests, isPaged) {
       note({ operation: "outage" });
       return outages[outage]();
     }
-    const text = await request.clone().text();
+    const text = await cloneOf(request).text();
     const response = await next(request);
     const path = new URL(request.url).pathname;
     const logged = requests().findLast(

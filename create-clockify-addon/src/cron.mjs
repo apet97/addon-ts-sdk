@@ -60,12 +60,16 @@ function triggerLists(wrangler) {
   return lists;
 }
 
-/** Each scheduled job of a spec with its period, by its part of the spec. The SDK reconciles a projection each hour. */
-const schedulesOf = ({ jobs = {}, projections = {} }) => [
+/**
+ * What the check of the schedules starts, by its part of the spec, with its period. The SDK reconciles a projection each
+ * hour, and tries a failed set-up again at most a day later.
+ */
+const schedulesOf = ({ jobs = {}, projections = {}, lifecycle = {} }) => [
   ...Object.entries(jobs).flatMap(([id, { every }]) =>
     every ? [[`jobs.${id}`, every]] : [],
   ),
   ...Object.keys(projections).map((name) => [`projections.${name}`, "hour"]),
+  ...(lifecycle.installed?.start ? [["lifecycle.installed", "day"]] : []),
 ];
 
 /**

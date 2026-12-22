@@ -10,6 +10,7 @@ import { acceptedForeign, refused } from "./foreign-requests.mjs";
 import { memoryCodec, watchLinks } from "./link-pages.mjs";
 import { giveOddNames, watchNames } from "./odd-names.mjs";
 import { operatorSecrets } from "./outside.mjs";
+import { cloneOf } from "./planted/clone.mjs";
 import { otherWorkspace, secondWorkspace } from "./second-workspace.mjs";
 import { keepLocal, unmet, watchTraffic } from "./traffic.mjs";
 import { addPeople, countedDatabase } from "./worker-load.mjs";
@@ -238,7 +239,7 @@ export async function main(load, output, again) {
     const answer = {
       at: `${request.method} ${path}`,
       html: response.headers.get("content-type")?.startsWith("text/html"),
-      text: await response.clone().text(),
+      text: await cloneOf(response).text(),
     };
     names.answer(answer);
     second.answer(answer, other);
