@@ -485,7 +485,10 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   the rows of the table. Before, only `routes.success` looked at the project's tests.
 - The check `decisions` of `--ready` warns about each question that the spec raises and that has no entry in it, as
   `--workflow propose` asks it. It said "No question of the spec is open" before, because it looked only at entries with
-  `"by": "open"`.
+  `"by": "open"`. The warning gives the values that each `choice` can have.
+- `--ready` warns when nobody has approved `workflow/PROPOSAL.md`, with the command for the person who does. When a job
+  fails with 300 people, `jobs.people` gives the job's own error and the weekday and hour, and names the 100 parameters
+  of D1 only for that error.
 - `pages.outage` of `--ready` also fails a page or a view that catches Clockify's error and then answers as in a workspace
   without records. A person believes such a page. One that says that Clockify did not answer passes, in any language, and
   so does one that shows what it stored before.
