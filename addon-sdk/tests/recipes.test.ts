@@ -170,7 +170,7 @@ for (const status of [404, 400] as const)
   );
 
   it.concurrent(
-    "import-in-step.md follows moved, shortened and repeated events, and leaves what a person changed",
+    "import-job.md follows moved, shortened and repeated events, and leaves what a person changed",
     async () => {
       const directory = await recipe(
         "sync",
@@ -499,7 +499,7 @@ export default handler;
 });
 
 it.concurrent(
-  "outside-service.md reads what Slack answers, and sends a message again that Slack did not take",
+  "send-message.md reads what Slack answers, and sends a message again that Slack did not take",
   async () => {
     const field = (set: string) =>
       `secret({ id: "token", name: "Token of the Slack app", set: ${set} })`;
@@ -585,7 +585,7 @@ export default handler;
 );
 
 it.concurrent(
-  "outside-service.md sends the mail once when a person corrects the address of the chat",
+  "typed-address.md sends the mail once when a person corrects the address of the chat",
   async () => {
     const directory = await recipe(
       "outside",

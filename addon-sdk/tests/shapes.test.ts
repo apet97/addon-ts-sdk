@@ -216,15 +216,20 @@ describe("the choice of a shape", () => {
   });
 
   it("reads the same in the skill and the README", async () => {
-    for (const guide of ["skill/SKILL.md", "README.md"]) {
-      const text = await readFile(join(repository, "create-clockify-addon", guide), "utf8");
-      const rows = text
-        .split("\n")
-        .filter((line) => names.some((name) => line.startsWith(`| \`${name}\``)))
-        .map((line) => line.split("|").map((cell) => cell.trim()));
-      expect(rows).toEqual(
-        shapes.map(({ name, take, leave }) => ["", `\`${name}\``, take, leave, ""]),
-      );
-    }
+    const guide = async (name: string) =>
+      (await readFile(join(repository, "create-clockify-addon", name), "utf8")).split("\n");
+    // Prettier pads a table, so the skill has a list: an agent reads the whole page in one answer of its shell.
+    const listed = (await guide("skill/SKILL.md")).filter((line) =>
+      names.some((name) => line.startsWith(`- \`${name}\`:`)),
+    );
+    expect(listed).toEqual(
+      shapes.map(({ name, take, leave }) => `- \`${name}\`: ${take} ${leave}`),
+    );
+    const rows = (await guide("README.md"))
+      .filter((line) => names.some((name) => line.startsWith(`| \`${name}\``)))
+      .map((line) => line.split("|").map((cell) => cell.trim()));
+    expect(rows).toEqual(
+      shapes.map(({ name, take, leave }) => ["", `\`${name}\``, take, leave, ""]),
+    );
   });
 });

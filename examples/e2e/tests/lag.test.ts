@@ -9,6 +9,7 @@ import {
   requiring,
   seededLacks,
   stores,
+  webhookBody,
   workspace,
 } from "../src/harness.js";
 
@@ -70,7 +71,7 @@ for (const store of stores) {
       );
       assert.equal(removed.status, 204);
       assert.ok(
-        (await clock.sendWebhook("TIME_ENTRY_DELETED", entry)).ok,
+        (await clock.sendWebhook("TIME_ENTRY_DELETED", webhookBody(entry))).ok,
         "The deletion webhook is accepted.",
       );
       assert.ok(!(await missing(db, clock.workspaceId)).has(deletedId));

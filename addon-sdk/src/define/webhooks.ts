@@ -292,7 +292,12 @@ export function registerWebhooks(router: Router, services: Services) {
       if (!(await isActive(workspaceId, addonId))) return { status: 403 };
       const decode = env.decodeWebhookPayload ?? (await loadCodecs()).decodeWebhookPayload;
       const decoded = decode(event, request.body, { workspaceId });
-      if (!decoded.ok) return { status: decoded.reason === "invalid-payload" ? 400 : 401 };
+      if (!decoded.ok) {
+        // Clockify signed this body, and each repeat has the same one. Only the owner can help, with a newer SDK.
+        const refusal = `A signed ${event} webhook was refused, and no handler ran: ${decoded.message}`;
+        reportAddonError(onError, new Error(refusal), { source: "router", request });
+        return { status: decoded.reason === "invalid-payload" ? 400 : 401 };
+      }
       if (decoded.event !== event) return { status: 401 };
       const payload = { ...decoded.payload, event } as ClockifyWebhookEvent;
       return deliver(request, target, { at: now(), path, event, claims, payload });
