@@ -15,6 +15,11 @@ const nodeGlobals = {
   process: "readonly",
 };
 
+/** Each global of the Node that runs the lint. */
+const runningNodeGlobals = Object.fromEntries(
+  Object.getOwnPropertyNames(globalThis).map((name) => [name, "readonly"]),
+);
+
 const vitestGlobals = {
   afterEach: "readonly",
   beforeAll: "readonly",
@@ -70,6 +75,12 @@ export default tseslint.config(
       "@typescript-eslint/switch-exhaustiveness-check": "error",
       "@typescript-eslint/no-unnecessary-condition": "error",
     },
+  },
+  {
+    // TypeScript finds an unknown name in a .ts file. In a .mjs file nothing else does until that line runs.
+    files: ["**/*.mjs"],
+    languageOptions: { globals: runningNodeGlobals },
+    rules: { "no-undef": "error" },
   },
   {
     files: ["scripts/**/*.cjs", "scripts/**/*.js"],

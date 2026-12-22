@@ -23,6 +23,132 @@ it("declares exactly the editor schema's webhook events in a strictly valid d.ts
   expect(alias("WebhookEvent").sort()).toEqual([...schema.definitions.event.enum].sort());
 }, 20_000);
 
+interface Schema {
+  readonly $ref?: string;
+  readonly type?: string;
+  readonly const?: unknown;
+  readonly enum?: readonly unknown[];
+  readonly anyOf?: readonly Schema[];
+  readonly items?: Schema;
+  readonly required?: readonly string[];
+  readonly properties?: Readonly<Record<string, Schema>>;
+  readonly patternProperties?: Readonly<Record<string, Schema>>;
+  readonly additionalProperties?: boolean;
+}
+
+/** The alternatives of a schema, without references. */
+function alternatives(node: Schema): Schema[] {
+  if (node.$ref) {
+    const name = node.$ref.replace("#/definitions/", "");
+    return alternatives((schema.definitions as unknown as Record<string, Schema>)[name]!);
+  }
+  return node.anyOf ? node.anyOf.flatMap(alternatives) : [node];
+}
+
+/**
+ * Each place where a type takes other names, values or kinds than the schema, as one line. `*` stands for the names
+ * that the author chooses. A property that a member of a union types as never belongs to its other members.
+ */
+function differences(types: readonly ts.Type[], nodes: readonly Schema[], path: string): string[] {
+  const checker = program.getTypeChecker();
+  const nothing = ts.TypeFlags.Undefined | ts.TypeFlags.Never;
+  const parts = types
+    .flatMap((type) => (type.isUnion() ? type.types : [type]))
+    .filter((part) => !(part.flags & nothing));
+  // An empty schema takes its rules from the `allOf` of its owner.
+  if (nodes.some((node) => !Object.keys(node).some((key) => key !== "description"))) return [];
+
+  const typed: string[] = [];
+  const objects: ts.Type[] = [];
+  const items: ts.Type[] = [];
+  for (const part of parts) {
+    if (part.isStringLiteral() || part.isNumberLiteral()) typed.push(JSON.stringify(part.value));
+    else if (part.flags & ts.TypeFlags.String) typed.push("string");
+    else if (part.flags & ts.TypeFlags.Number) typed.push("number");
+    else if (part.flags & ts.TypeFlags.BooleanLike) typed.push("boolean");
+    else if (part.flags & ts.TypeFlags.Null) typed.push("null");
+    else if (checker.isArrayLikeType(part)) {
+      typed.push("array");
+      items.push(...checker.getTypeArguments(part as ts.TypeReference));
+    } else {
+      typed.push("object");
+      objects.push(part);
+    }
+  }
+  const declared = nodes.flatMap((node) =>
+    (node.enum ?? (node.const === undefined ? [] : [node.const])).length
+      ? (node.enum ?? [node.const]).map((value) => JSON.stringify(value))
+      : [node.type === "integer" ? "number" : String(node.type)],
+  );
+  const found = compare(path, new Set(typed), new Set(declared));
+
+  const arrays = nodes.flatMap((node) => (node.items ? alternatives(node.items) : []));
+  if (arrays.length) found.push(...differences(items, arrays, `${path}[]`));
+
+  const names = new Map<string, { types: ts.Type[]; requiredIn: number }>();
+  for (const object of objects) {
+    const own = checker.getPropertiesOfType(object).map((property) => ({
+      name: property.name,
+      type: checker.getTypeOfSymbol(property),
+      required: !(property.flags & ts.SymbolFlags.Optional),
+    }));
+    for (const { type } of checker.getIndexInfosOfType(object))
+      own.push({ name: "*", type, required: false });
+    for (const { name, type, required } of own) {
+      if ((type.isUnion() ? type.types : [type]).every((kind) => kind.flags & nothing)) continue;
+      const known = names.get(name) ?? { types: [], requiredIn: 0 };
+      known.types.push(type);
+      if (required) known.requiredIn++;
+      names.set(name, known);
+    }
+  }
+  const known = new Map<string, { nodes: Schema[]; required: boolean }>();
+  const holders = nodes.filter((node) => node.type === "object");
+  for (const node of holders) {
+    const properties = [
+      ...Object.entries(node.properties ?? {}),
+      ...Object.values(node.patternProperties ?? {}).map((value) => ["*", value] as const),
+      ...(node.additionalProperties ? [["*", {}] as const] : []),
+    ];
+    for (const [name, value] of properties)
+      known.set(name, {
+        nodes: [...(known.get(name)?.nodes ?? []), ...alternatives(value)],
+        required: holders.every((holder) => holder.required?.includes(name)),
+      });
+  }
+  found.push(...compare(`${path} (names)`, new Set(names.keys()), new Set(known.keys())));
+  for (const [name, { types, requiredIn }] of names) {
+    const other = known.get(name);
+    if (!other) continue;
+    const required = requiredIn === objects.length;
+    if (required !== other.required)
+      found.push(
+        `${path}.${name}: the ${required ? "type" : "schema"} alone requires it in each form`,
+      );
+    found.push(...differences(types, other.nodes, `${path}.${name}`));
+  }
+  return found;
+}
+
+function compare(path: string, type: ReadonlySet<string>, declared: ReadonlySet<string>) {
+  return [
+    ...[...type]
+      .filter((name) => !declared.has(name))
+      .map((name) => `${path}: only the type has ${name}`),
+    ...[...declared]
+      .filter((name) => !type.has(name))
+      .map((name) => `${path}: only the schema has ${name}`),
+  ];
+}
+
+it("types the spec as its schema describes it, field by field", () => {
+  const node = statements
+    .filter(ts.isTypeAliasDeclaration)
+    .find(({ name }) => name.text === "AddonSpec")!;
+  const type = program.getTypeChecker().getTypeAtLocation(node.name);
+  expect(differences([type], [schema as unknown as Schema], "spec")).toEqual([]);
+}, 20_000);
+
 it("declares each code of a refusal and of a scope finding", () => {
   const sources = readdirSync(folder)
     .filter((name) => name.endsWith(".mjs"))

@@ -25,7 +25,7 @@
 - `links` ([links](#link-page)): Public pages that only a signed link opens, for people without a Clockify account, by ID. Each ID gets src/handlers/links.<id>.ts. A handler makes a link with ctx.links.url().
 - `lifecycle` ([object](#lifecycle)): Handlers that run after the SDK has processed a lifecycle event.
 - `jobs` (map of ID to [job](#job)): Background jobs, by ID. Each ID gets src/handlers/jobs.<id>.ts. Jobs need a SQL store.
-- `migrations` (list of [migration](#migration)): SQL migrations for your tables. The SDK applies each version once, in order.
+- `migrations` (list of [migration](#migration)): SQL migrations for your tables. The SDK applies each version once, in order. Do not change the statements of a version that ran in a database that you keep: the add-on then does not start. Give the change a new version.
 - `outside` (map of ID to [outside](#outside-service)): Each service outside Clockify that the add-on talks to, such as a mail service, a chat or a calendar, by ID. A handler calls it with ctx.outside.<id>.fetch(). The proposal shows each one, and a call to any other host is refused.
 - `variables` (map of ID to [variable](#operator-variable)): The variables that the operator sets for the add-on itself, by name, such as a license key. Declare a variable of an outside service there instead. The add-on refuses to start with a missing or malformed one. A handler reads them in ctx.variables.
 - `decisions` (map of ID to { choice, by, reason }): The answers to the questions that the request leaves open, by decision ID, such as period.timeZone. The proposal of the request workflow lists each question that the spec and the request raise, and the approval is refused while one has no entry.

@@ -158,7 +158,7 @@
     "migrations": {
       "type": "array",
       "items": { "$ref": "#/definitions/migration" },
-      "description": "SQL migrations for your tables. The SDK applies each version once, in order."
+      "description": "SQL migrations for your tables. The SDK applies each version once, in order. Do not change the statements of a version that ran in a database that you keep: the add-on then does not start. Give the change a new version."
     },
     "outside": {
       "type": "object",

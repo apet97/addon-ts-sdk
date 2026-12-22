@@ -299,7 +299,9 @@ export interface InvariantSetting {
   readonly now: string;
 }
 
-export type InvariantPhase = "install" | "step" | "settled" | "upgrade" | "uninstall";
+/** Where in a run a failure happened. `setup` and `settle` are the options of that name; `settled` is the check of the rules after them. */
+export type InvariantPhase =
+  "install" | "setup" | "step" | "settle" | "settled" | "upgrade" | "uninstall";
 
 export interface InvariantFailure {
   readonly invariant: string;
@@ -618,6 +620,8 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
     };
 
     let step: number | undefined;
+    /** What runs now, so that an error that no rule reports names its place. */
+    let running: InvariantPhase = "install";
     const failureTrace = (...extra: string[]) => [
       ...trace,
       ...errors.map((line) => `reported: ${line}`),
@@ -701,6 +705,7 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
     const immediate = options.invariants.filter((rule) => rule.immediate);
     /** Check the rules that opted in now, then let Clockify redeliver and check every rule. */
     const settled = async (rules: readonly AddonInvariant[], phase: InvariantPhase) => {
+      running = phase;
       await verify(immediate, phase);
       await redeliver();
       await verify(rules, phase);
@@ -711,6 +716,7 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
       check: () => Promise<string | undefined>,
     ) => {
       checks++;
+      running = phase;
       const message = await check();
       if (message) fail(name, phase, message);
     };
@@ -719,16 +725,23 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
       if (status >= 300) throw new Error(`${what} returned ${status}.`);
     };
 
+    const prepare = async () => {
+      if (!options.setup) return;
+      running = "setup";
+      await options.setup(world);
+    };
+
     try {
       if (options.upgrade && run === 0) {
         app = await start(earlier(options.addon, options.upgrade.from));
         trace.push(`install release with migrations up to ${options.upgrade.from}`);
         await expect(clock.sendLifecycle("INSTALLED"), "INSTALLED");
+        running = "upgrade";
         await options.upgrade.before?.(world);
         await app.shutdown();
         app = await start(options.addon);
         trace.push("upgrade");
-        if (options.setup) await options.setup(world);
+        await prepare();
         await builtIn(INVARIANT_UPGRADE_INSTALLATION, "upgrade", async () =>
           (await world.app.stores.installations.load(clock.workspaceId, clock.addonId))
             ? undefined
@@ -739,10 +752,11 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
         app = await start(options.addon);
         trace.push("install");
         await expect(clock.sendLifecycle("INSTALLED"), "INSTALLED");
-        if (options.setup) await options.setup(world);
+        await prepare();
         await settled(options.invariants, "install");
       }
       for (step = 0; step < length; step++) {
+        running = "step";
         await clock.advance(STEP_MS);
         if (options.faults?.length && random.chance(rate)) {
           const fault = random.pick(options.faults)!;
@@ -761,6 +775,7 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
       }
       step = undefined;
       if (options.settle) {
+        running = "settle";
         await clock.advance(STEP_MS);
         trace.push("settle");
         await options.settle(world);
@@ -777,6 +792,7 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
             projectionDifference(world, projection),
           );
       }
+      running = "uninstall";
       trace.push("uninstall");
       await expect(clock.sendLifecycle("DELETED"), "DELETED");
       if (options.cleanup !== false) {
@@ -804,7 +820,7 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
       if (!(error instanceof Violation))
         failures.push({
           invariant: "the run completes",
-          phase: step === undefined ? "install" : "step",
+          phase: running,
           seed,
           timeZone,
           startedAt,

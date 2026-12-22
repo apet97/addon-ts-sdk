@@ -54,6 +54,12 @@ describe("the ci:verify gate and the CI jobs", () => {
     );
   });
 
+  it("runs each test script of the root in a job", () => {
+    const tests = Object.keys(rootScripts).filter((name) => name.endsWith(":test"));
+    expect(tests).toContain("pair:test");
+    for (const name of tests) expect(ciSteps("ci:verify")).toContain(`npm run ${name}`);
+  });
+
   it("checks the committed generated files before a build writes them again", () => {
     const check = "npm run verify:generated";
     const runs = [ciSteps("ci:verify"), ...parts.map(({ commands }) => commands)].filter((run) =>

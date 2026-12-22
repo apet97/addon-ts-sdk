@@ -14,7 +14,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { locate, sdk } from "./compile.mjs";
 import { installAdvice } from "./install-advice.mjs";
 import { any, sourceReader } from "./invariants-source.mjs";
-import { project, tsconfig } from "./project.mjs";
+import { lintRules, project, tsconfig } from "./project.mjs";
 import { refuse } from "./schema.mjs";
 
 /**
@@ -150,6 +150,33 @@ function typeErrors(ts, program, source) {
   });
   const rest = found.length - lines.length;
   return rest > 0 ? [...lines, `and ${rest} more`] : lines;
+}
+
+/** What `npm run lint` of the generated project says about the invariants, each as one line. */
+function lintErrors(directory, program, source) {
+  const [{ Linter }, tseslint] = ["eslint", "typescript-eslint"].map((name) => {
+    const found = locate(name, directory);
+    if (!found) refuse("E_SPEC_PEER", name, installAdvice(name, directory));
+    return found.load(found.file);
+  });
+  return new Linter({ cwd: directory })
+    .verify(
+      source.text,
+      [
+        ...tseslint.configs.recommended,
+        {
+          files: ["**/*.ts"],
+          languageOptions: { parserOptions: { programs: [program] } },
+          rules: lintRules,
+        },
+      ],
+      { filename: source.fileName },
+    )
+    .slice(0, shownDiagnostics)
+    .map(
+      ({ line, ruleId, message }) =>
+        `${file}:${line} ${ruleId ? `${ruleId} ` : ""}${message} npm run lint refuses this.`,
+    );
 }
 
 /** The property names that a type has, and the texts that a property may hold when it takes only fixed ones. */
@@ -434,6 +461,10 @@ export async function invariantFindings(ts, directory, plan) {
       code: "E_INVARIANTS_TYPES",
       message,
     })),
+    // A type error makes the rules that read the types guess.
+    ...(errors.length ? [] : lintErrors(directory, program, source)).map(
+      (message) => ({ code: "E_INVARIANTS_LINT", message }),
+    ),
     ...unknownCalls(ts, program, source, plan).map((message) => ({
       code: "E_INVARIANTS_UNKNOWN_PART",
       message: `${message} Correct the name, or add the part to addon.spec.json.`,

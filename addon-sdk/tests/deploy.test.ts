@@ -96,6 +96,17 @@ describe("create-clockify-addon --deploy", { timeout: 60_000 }, () => {
     expect(await calls()).toBe("");
   });
 
+  it("refuses to deploy files that the approval does not cover, and never calls wrangler", async () => {
+    const { directory, at, calls } = await project({ verify: "exit 0" });
+    await mkdir(at("workflow"));
+    await writeFile(at("workflow/request.md"), "# Request\n\nShow a page.\n");
+    await writeFile(at("workflow/approval.json"), JSON.stringify({ files: {} }));
+    expect(await refusal(deployAddon({ directory }))).toMatch(
+      /^workflow\/approval\.json does not cover workflow\/request\.md, addon\.spec\.json, workflow\/invariants\.ts, .*Nothing was deployed\. Pass --force/,
+    );
+    expect(await calls()).toBe("");
+  });
+
   it("deploys past a failed verify only with --force, and keeps the new ADDON_KEY out of every message", async () => {
     const { directory, at, calls } = await project();
     const lines: string[] = [];

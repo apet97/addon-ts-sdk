@@ -53,6 +53,8 @@ async function shortEntries() {
     await cp(join(repository, "examples/short-entries", name), project.at(name), {
       recursive: true,
     });
+  // The approval in the repository is the owner's, and it can be older than the spec.
+  await rm(project.at("workflow/approval.json"));
   await proposeAddon({ directory: project.directory });
   await project.approve();
   return project;
@@ -200,8 +202,8 @@ describe("what changed since the approval", { timeout: 120_000 }, () => {
       body: string,
     ) => `import { defineInvariants } from "@apet97/clockify-addon-sdk/testing";
 ${body}`;
-    const suite = `const LIMITS = [1, 5];
-const TITLE = "a b";
+    const suite = `export const LIMITS = [1, 5];
+export const TITLE = "a b";
 /** Comment one. */
 const first = { name: "from a variable", check: () => undefined };
 export const invariants = defineInvariants({
@@ -255,7 +257,7 @@ export const invariants = defineInvariants({
       ],
       [
         "only the layout",
-        (text) => text.replace('const TITLE = "a b";', '\nconst TITLE = "a b";'),
+        (text) => text.replace("export const TITLE", "\nexport const TITLE"),
         ["- Changed only the order or the layout in `workflow/invariants.ts`. Read the file."],
       ],
     ])("%s", async (_name, change, expected) => {

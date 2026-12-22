@@ -214,7 +214,10 @@ function tableStatements(projection: DeclaredProjection): string[] {
   ];
 }
 
-/** Create each projection's table once. It runs before the add-on's own migrations, so they can add an index. */
+/**
+ * Create each projection's table once. It runs before the add-on's own migrations, so they can add an index. After a
+ * change of `fields` the statements differ, and a migration of the add-on adds the column.
+ */
 export async function migrateProjections(
   db: SqlDatabase | undefined,
   key: string,
@@ -225,6 +228,7 @@ export async function migrateProjections(
     await migrate(database(db), {
       namespace: `addon:${key}:projection:${projection.name}`,
       migrations: [{ version: 1, statements: tableStatements(projection) }],
+      statementsMayChange: true,
       now,
     });
 }

@@ -1,6 +1,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { agentReport, isOutage, outcome, verifyCheck } from "./outcome.mjs";
+import {
+  agentReport,
+  failsOnBehaviour,
+  isOutage,
+  outcome,
+  verifyCheck,
+} from "./outcome.mjs";
 
 const cli = (fields) =>
   JSON.stringify({
@@ -150,4 +156,18 @@ test("a solution passes its own verify only when the command ends by itself with
   assert.match(late.detail, /timed out/);
   // A signal leaves no exit code.
   assert.equal(verifyCheck(finished("", { code: null })).ok, false);
+});
+
+test("a wrong solution counts as failing only when it started and every test judged it", () => {
+  const failed = (category) => ({ name: "u", passed: false, category });
+  const graded = (tests, more) => ({ tests, declared: 2, ...more });
+  assert.equal(failsOnBehaviour(graded([pass, failed("read")])), true);
+  for (const [why, result] of [
+    ["it never started", graded([failed("setup"), failed("setup")])],
+    ["the twin refused", graded([failed("read"), failed("harness")])],
+    ["a test is missing", graded([failed("read")])],
+    ["it timed out", graded([pass, failed("read")], { timedOut: true })],
+    ["it passed", graded([pass, pass])],
+  ])
+    assert.equal(failsOnBehaviour(result), false, why);
 });

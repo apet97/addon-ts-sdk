@@ -114,6 +114,16 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 
 ### Changed
 
+- `npm run lint` and `npm run typecheck` of a project with `workflow/invariants.ts` read the `workflow/` folder too. Run
+  `npm run regenerate` in an existing project. `--workflow propose` refuses the same mistakes with `E_INVARIANTS_LINT`,
+  so that a correction does not cost a second approval. It loads `eslint` and `typescript-eslint` for this.
+- `checkInvariants` names the place of an error that no rule reports: `setup`, `step`, `settle`, `upgrade` or
+  `uninstall`. Before, an error in `settle` was reported as "failed in install". `InvariantPhase` has the new members
+  `setup` and `settle`.
+- The kit stores a digest of the statements of each migration beside its version, on SQLite, PostgreSQL and D1. When a
+  version that ran has other statements at a later start, the add-on does not start, and the error names the version and
+  says what to do. Before, the kit skipped the changed version in silence, and the add-on failed later with "no such
+  column". A database without digests gets them at the next start. A new layout of a statement is no change.
 - The period of a scheduled job counts from the start of its last run. Before, it counted from the
   end of the run, and an hourly job ran every 65 minutes. A job is due from one minute before its
   period ends, because a timer and a cron trigger are not exact. An index on the job receipts (jobs
@@ -274,6 +284,8 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 
 ### Fixed
 
+- The type `AddonSpec` of the creator has the fields that its schema has: `links`, `icon`, and `query` and `body` of a
+  view or an action. The `value` of a text or link setting is optional, as in the schema.
 - `client-approval` declared the plan FREE, but its approval operations need STANDARD. Its spec now says
   STANDARD.
 - `create-clockify-addon --check` and `--regenerate` know a file that an older generator wrote. The
@@ -579,6 +591,10 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 
 ### Maintainer tools
 
+- `ci:sdk` runs `pair:test` and `harness:test`, which no CI job ran. A test fails when a `:test` script of the root is in
+  no job. The harness test expects the signed API URL of the developer environment, which has no version.
+- The lint reports a name in an `.mjs` file that no import and no global of Node gives.
+- `npm run bench:agents:dry-run` fails when the deliberately wrong solution does not start or is not graded completely.
 - Both CI workflows get the Clockify SDK with `npm run local:setup`, as a fresh clone does. The
   `sdk-pin` step, the checkout of `clockify-ts-sdk`, the inline SDK build and the `ln -sfn` lines
   are gone. Each job restores `.sdk/` from a cache keyed on the runner OS and the hash of
@@ -640,6 +656,13 @@ bench:agents:dry-run` validates every task and grades the reference solutions wi
 
 ### Added
 
+- The recipe `import-in-step.md` says how an add-on undoes only its own import. Its job gives `planImport` an empty source
+  for all days that have a stored piece: it deletes what is still as the add-on wrote it, and leaves what a person
+  changed, deleted or made.
+- The recipe `offline-test.md` describes the fault option `operation`, and names the kinds that do not take it.
+- `create-clockify-addon --check` (and so `npm run verify`) prints `pending E_APPROVAL_STALE` when
+  `workflow/approval.json` does not cover the request, the spec or the invariants as they are. The line does not fail
+  the check, because only a person can approve. `--ready` and `--deploy` refuse the project until the person has.
 - A scheduled job can have a period in minutes: `every` takes `5 minutes`, `10 minutes`,
   `15 minutes`, `20 minutes` and `30 minutes` as well as `hour` and `day`. The recipe
   `scheduled-job.md` says what a period promises.

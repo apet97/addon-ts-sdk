@@ -1,3 +1,4 @@
+import { migrationDigestTests } from "./migration-digests";
 import { stalledReconciliationTests } from "./reconcile-stalls";
 import { once } from "node:events";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -40,6 +41,12 @@ const appTable = {
   primaryKeySql: "PRIMARY KEY (workspace_id, addon_id, entry_id)",
   extraConstraintsSql: "CHECK (hours >= 0)",
 };
+
+migrationDigestTests(async () => {
+  const db = createSqliteDatabase(":memory:");
+  onTestFinished(db.close);
+  return db;
+});
 
 function temporaryFile() {
   const directory = mkdtempSync(join(__dirname, ".stores-sqlite-"));
