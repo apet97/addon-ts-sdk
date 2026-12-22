@@ -1,8 +1,9 @@
-import { userNames, viewerCalendar } from "@apet97/clockify-addon-sdk/define";
+import { viewerCalendar } from "@apet97/clockify-addon-sdk/define";
 import { form, table } from "@apet97/clockify-addon-sdk/ui/blocks";
 import { defineComponent } from "@apet97/clockify-addon-sdk/ui/component";
 import type { ComponentHandler } from "../generated/handlers.js";
 import { page } from "../generated/pages.js";
+import { choices } from "../lib/choices.js";
 import { feeds, type FeedDefinition } from "../lib/feeds.js";
 import { definitionFields, feedFields } from "../lib/forms.js";
 
@@ -13,7 +14,8 @@ const range = ({ range }: FeedDefinition) =>
 
 const handler: ComponentHandler<"components.feeds"> = async (ctx) => {
   const { timeZone } = await viewerCalendar(ctx.clockify, ctx.claims);
-  const names = await userNames(ctx.clockify);
+  const records = await choices(ctx.clockify);
+  const names = records.users;
   return defineComponent({
     ...page("components.feeds"),
     body: [
@@ -41,7 +43,7 @@ const handler: ComponentHandler<"components.feeds"> = async (ctx) => {
       form({
         id: "create",
         action: "/actions/create",
-        fields: definitionFields,
+        fields: definitionFields(records),
         submit: "Create feed",
         values: {
           timeZone,

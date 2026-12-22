@@ -12017,9 +12017,9 @@ import type { PossiblyCommittedCause } from "@apet97/clockify115-sdk/write-outco
 export interface WriteOnceOptions<T> {
     /**
      * Look for the write's effect after an answer that does not settle it: a 429 with another body than Clockify's own
-     * rate-limit message, a 5xx, another error reply, a
-     * timeout or a lost answer. Return the record when Clockify has it (for an update: when the record shows the new
-     * value), or `undefined`. It only decides whether the write is known to be applied; it never starts a resend.
+     * rate-limit message, a 5xx, a timeout or a lost answer. Return the record when Clockify has it (for an update: when
+     * the record shows the new value), or `undefined`. It only decides whether the write is known to be applied; it never
+     * starts a resend. After a refusal it looks once, at once, because somebody else can have made the same change.
      */
     readonly readBack?: () => Promise<T | undefined>;
     /** Sends in all for a request that provably never left the add-on. Defaults to 3. */
@@ -12064,12 +12064,14 @@ export type WriteOnceResult<T> =
     readonly readBack: boolean;
 }
 /**
- * Clockify is known to refuse this input, so it was not sent. `message` is Clockify's own text, such as "Tag name
- * cannot be longer than 100." Show it to the person. The same input is refused again.
+ * Clockify said no, so nothing was applied. `message` is its own text, such as "Tag name cannot be longer than 100."
+ * Show it to the person. The same write is refused again until something changes in Clockify.
  */
  | {
     readonly status: "refused";
     readonly message: string;
+    /** The HTTP status of the answer. Without it, Clockify is known to refuse this input, so it was not sent. */
+    readonly statusCode?: number;
     readonly error: unknown;
 }
 /**
@@ -12116,7 +12118,8 @@ export type WriteOnceResult<T> =
  * write again after the refusal's `Retry-After` or a pause of 1 s doubling up to 10 s, plus jitter, at most 10 times, checking
  * `beforeResend` (and, through a job's `ctx.clockify`, the job's fence) before each resend; refused every time, the
  * outcome is `rate-limited`. A request that provably never left the add-on is sent again at most `attempts` times with
- * a growing pause. Any other answer that does not settle the write, a 429 with another body included, runs
+ * a growing pause. When Clockify says no (a 4xx with its message, but no timeout and no rate limit), the outcome is
+ * `refused` at once. Any other answer that does not settle the write, a 429 with another body included, runs
  * `readBack` after the model's settle wait, and the outcome is `applied` or `unresolved`.
  *
  * A start or a stop of a timer and the delete of an invoice line do not name the record that they change. After a pause
@@ -12152,7 +12155,8 @@ export declare function writeOnce<T>(write: () => Promise<T>, options?: WriteOnc
 ```ts
 import type { AddonScopeOperation } from "@apet97/clockify115-sdk/addon-scopes";
 import type { WebhookEventName } from "@apet97/clockify115-sdk/webhook-events";
-import type { ClockifySettings, ClockifyWebhook } from "../clockify/generated/v1_6.js";
+import type { ClockifyWebhook } from "../clockify/generated/v1_6.js";
+import { type Collection } from "./common.js";
 import { type ComponentAsset, type Definition } from "./definition.js";
 import { type Route, type Webhook } from "./handlers.js";
 import { type Machine } from "./job-machines.js";
@@ -12182,7 +12186,24 @@ export declare function buildPlan(def: Definition, options: CompileOptions): {
     links: import("./links.js").LinkRoute[];
     subscriptions: Subscription[];
     machines: Machine[];
-    managed: ClockifySettings | undefined;
+    managed: import("./settings.js").ManagedSettings<Collection<Pick<import("../clockify/generated/v1_6.js").ClockifySettingsTab, "name"> & {
+        readonly id?: string;
+        readonly header?: string | import("../clockify/generated/v1_6.js").ClockifySettingsHeader;
+        readonly settings?: Collection<Omit<import("../clockify/generated/v1_6.js").ClockifySetting, "value" | "id"> & {
+            readonly id?: string;
+            readonly value?: string | number | boolean | string[];
+            readonly fractions?: boolean;
+        }>;
+        readonly groups?: Collection<Pick<import("../clockify/generated/v1_6.js").ClockifySettingsGroup, "title" | "description"> & {
+            readonly id?: string;
+            readonly header?: string | import("../clockify/generated/v1_6.js").ClockifySettingsHeader;
+            readonly settings: Collection<Omit<import("../clockify/generated/v1_6.js").ClockifySetting, "value" | "id"> & {
+                readonly id?: string;
+                readonly value?: string | number | boolean | string[];
+                readonly fractions?: boolean;
+            }>;
+        }>;
+    }>> | undefined;
 } | Promise<{
     manifest: import("../index.js").ClockifyManifest<import("../index.js").ClockifyManifestSchemaVersion>;
     policy: Policy;
@@ -12190,7 +12211,24 @@ export declare function buildPlan(def: Definition, options: CompileOptions): {
     links: import("./links.js").LinkRoute[];
     subscriptions: Subscription[];
     machines: Machine[];
-    managed: ClockifySettings | undefined;
+    managed: import("./settings.js").ManagedSettings<Collection<Pick<import("../clockify/generated/v1_6.js").ClockifySettingsTab, "name"> & {
+        readonly id?: string;
+        readonly header?: string | import("../clockify/generated/v1_6.js").ClockifySettingsHeader;
+        readonly settings?: Collection<Omit<import("../clockify/generated/v1_6.js").ClockifySetting, "value" | "id"> & {
+            readonly id?: string;
+            readonly value?: string | number | boolean | string[];
+            readonly fractions?: boolean;
+        }>;
+        readonly groups?: Collection<Pick<import("../clockify/generated/v1_6.js").ClockifySettingsGroup, "title" | "description"> & {
+            readonly id?: string;
+            readonly header?: string | import("../clockify/generated/v1_6.js").ClockifySettingsHeader;
+            readonly settings: Collection<Omit<import("../clockify/generated/v1_6.js").ClockifySetting, "value" | "id"> & {
+                readonly id?: string;
+                readonly value?: string | number | boolean | string[];
+                readonly fractions?: boolean;
+            }>;
+        }>;
+    }>> | undefined;
 }>;
 export type AddonPlan = Awaited<ReturnType<typeof buildPlan>>;
 export {};
@@ -12274,7 +12312,24 @@ export declare function services(definition: Definition, plan: AddonPlan, stores
         links: LinkRoute[];
         subscriptions: import("./compile.js").Subscription[];
         machines: import("./job-machines.js").Machine[];
-        managed: import("../clockify/generated/v1_6.js").ClockifySettings | undefined;
+        managed: import("./settings.js").ManagedSettings<import("./common.js").Collection<Pick<import("../clockify/generated/v1_6.js").ClockifySettingsTab, "name"> & {
+            readonly id?: string;
+            readonly header?: string | import("../clockify/generated/v1_6.js").ClockifySettingsHeader;
+            readonly settings?: import("./common.js").Collection<Omit<import("../clockify/generated/v1_6.js").ClockifySetting, "value" | "id"> & {
+                readonly id?: string;
+                readonly value?: string | number | boolean | string[];
+                readonly fractions?: boolean;
+            }>;
+            readonly groups?: import("./common.js").Collection<Pick<import("../clockify/generated/v1_6.js").ClockifySettingsGroup, "title" | "description"> & {
+                readonly id?: string;
+                readonly header?: string | import("../clockify/generated/v1_6.js").ClockifySettingsHeader;
+                readonly settings: import("./common.js").Collection<Omit<import("../clockify/generated/v1_6.js").ClockifySetting, "value" | "id"> & {
+                    readonly id?: string;
+                    readonly value?: string | number | boolean | string[];
+                    readonly fractions?: boolean;
+                }>;
+            }>;
+        }>> | undefined;
     };
     definition: Definition;
     env: RuntimeEnv & {
@@ -13828,7 +13883,41 @@ export declare function settingsManifest(spec: ManagedSettings): ClockifySetting
  */
 export declare function fractionProblem(spec: ManagedSettings, values: Readonly<Record<string, unknown>>): string | undefined;
 export type Values = Readonly<Record<string, SettingValue>>;
-export declare function settingValues(spec: ClockifySettings | undefined, ...sources: readonly Readonly<Record<string, unknown>>[]): Values | undefined;
+/** The settings whose unfit saved value the owner of the add-on has heard of. */
+export declare const UNFIT_SETTINGS_COLLECTION = "clockify:unfit-settings";
+/** A setting that does not take a value, and why. It never holds the value, which can be a secret or an address. */
+export interface UnfitSetting {
+    readonly id: string;
+    readonly reason: string;
+}
+export declare const unfitText: ({ id, reason }: UnfitSetting) => string;
+/**
+ * The value of each declared setting: the one in `saved` when the setting takes it, else the default, which the
+ * manifest check guarantees. `unfit` names the settings that do not take their saved value.
+ */
+export declare function settingValues(spec: ManagedSettings | undefined, saved?: Readonly<Record<string, unknown>>): {
+    readonly values: Values;
+    readonly unfit: readonly UnfitSetting[];
+};
+/**
+ * What the settings are after an admin saved them. Clockify can send a setting that nobody changed, and the add-on may
+ * not take its value since an update. So only a changed value is refused, and an unchanged one stays `stored` as it is,
+ * for an update that takes it again.
+ */
+export declare function settingsChange(spec: ManagedSettings, saved: Readonly<Record<string, unknown>>, sent: readonly {
+    readonly id: string;
+    readonly value: unknown;
+}[]): {
+    changed: string[];
+    /** Why the add-on does not take what was sent, for its owner and without a value. Empty when it does. */
+    refused: string[];
+    /** The part of it that the person who saved the settings can repair. */
+    problem: string | undefined;
+    values: Readonly<Record<string, SettingValue>>;
+    stored: {
+        [x: string]: unknown;
+    };
+};
 export {};
 ```
 

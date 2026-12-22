@@ -19,9 +19,10 @@ projection: it has no webhook, job or sync code of its own.
 **The copy.** The SDK keeps the projection equal to Clockify after late, repeated, reordered and lost deliveries. An
 entry leaves the copy only when Clockify does not find it. A refused or failed read changes nothing: the delivery fails,
 and Clockify sends it again. The hourly job lists the entries of every user that Clockify lists, deactivated people
-included. A repeated or skipped page fails the job without a change to that user's entries, and the next hour tries
-again. If Clockify does not list a person who was removed from the workspace, a new installation does not count that
-person's entries. [Projections](../../docs/maintainers/projections.md) has the rules.
+included, up to 200,000 for each. When the list of one user fails, repeats or skips a page, or is longer, that user's
+entries stay as they are. The job still corrects those of the others, ends as failed, and the next hour tries again. If
+Clockify does not list a person who was removed from the workspace, a new installation does not count that person's
+entries. [Projections](../../docs/maintainers/projections.md) has the rules.
 
 **The page.** It counts the entries of the copy that are not shorter than the minimum, in one query. So a new minimum
 applies at once, and no stored total can go stale. The minimum can be a fraction: with 8.3 minutes, an entry of 8

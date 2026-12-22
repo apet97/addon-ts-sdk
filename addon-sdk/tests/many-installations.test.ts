@@ -5,7 +5,7 @@ import { SCHEDULE_TICK_MS } from "../src/define/schedules";
 import type { SqlDatabase } from "../src/stores/sql";
 import { createSqliteDatabase } from "../src/stores/sqlite";
 import { openTwin } from "../src/testing";
-import { localD1 } from "./local-d1";
+import { countedD1 } from "./counted-d1";
 
 /*
  * What the schedule costs an add-on that many workspaces installed, and whether each of them gets its jobs. One cron run
@@ -96,7 +96,7 @@ describe("an add-on in many workspaces", { timeout: 120_000 }, () => {
   });
 
   it("serves 400 workspaces from cron runs that each stay below the limit of D1", async () => {
-    const d1 = localD1();
+    const d1 = countedD1();
     const { check, times, logged, workspaces } = await fleet(400, () => "done", {
       db: d1.db,
       store: "d1",
@@ -126,7 +126,7 @@ describe("an add-on in many workspaces", { timeout: 120_000 }, () => {
     [10, 22],
     [50, 62],
   ])("spends on a job with %i requests to Clockify %i queries", async (requests, queries) => {
-    const d1 = localD1();
+    const d1 = countedD1();
     const { check, times } = await fleet(
       1,
       async (ctx) => {
@@ -153,7 +153,7 @@ describe("an add-on in many workspaces", { timeout: 120_000 }, () => {
   });
 
   it("puts a job that needs more queries than a run of the Worker has behind the others", async () => {
-    const d1 = localD1();
+    const d1 = countedD1();
     const { check, times, logged, workspaces } = await fleet(
       4,
       async (ctx) => {
@@ -176,7 +176,7 @@ describe("an add-on in many workspaces", { timeout: 120_000 }, () => {
   });
 
   it("lets a job that the queries of other jobs stopped go first at the next check", async () => {
-    const d1 = localD1();
+    const d1 = countedD1();
     const { check, ended, runs, logged, workspaces } = await fleet(
       3,
       async (ctx) => {
@@ -201,7 +201,7 @@ describe(
   () => {
     /** A workspace that has just installed an add-on whose set-up does `work`. */
     async function installed(work: (ctx: AddonJobContext) => unknown) {
-      const d1 = localD1();
+      const d1 = countedD1();
       const logged: string[] = [];
       const starts: number[] = [];
       const addon = defineAddon({
