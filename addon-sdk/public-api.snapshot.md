@@ -8672,7 +8672,7 @@ export interface InvariantReport {
 export declare const INVARIANT_UNINSTALL_INSTALLATION = "uninstall removes the installation";
 export declare const INVARIANT_UNINSTALL_DATA = "uninstall removes the add-on's rows";
 export declare const INVARIANT_UPGRADE_INSTALLATION = "upgrade keeps the installation";
-export declare const INVARIANT_JOB_PROGRESS = "a handler asks for the progress of a job that reports it";
+export declare const INVARIANT_JOB_PROGRESS = "a handler asks for the progress of a job that exists";
 /** Group rules and steps for reuse across tests. It only checks the names. */
 export declare function defineInvariants<const T extends Omit<CheckInvariantsOptions, "addon">>(suite: T): T;
 /** Mulberry32: small, fast and deterministic. */
@@ -8868,7 +8868,7 @@ export interface BridgeGuardOptions {
     readonly scopeGuard: ManifestScopeGuard;
     readonly fetch?: typeof fetch;
     readonly writeFence?: () => Promise<void> | void;
-    /** Counts each write that Clockify can have applied: every write sent, less those that Clockify refused with its own rate limit, which it answers first. */
+    /** Counts each write that Clockify can have applied: every write sent, less those that Clockify refused with a 4xx answer. A timeout (408) and a 429 that is not Clockify's own rate limit do not show that. */
     readonly writes?: {
         count: number;
     };
@@ -10719,7 +10719,7 @@ export declare function services(definition: Definition, plan: AddonPlan, stores
     stores: AddonStores;
     context: (request: ContextRequest, claims: ClockifyLifecycleMatchedClaims, handler: OperationList, { viewer, writes, acceptedSettings, generation, writeFence: handlerFence, route, }?: {
         viewer?: string;
-        /** Counts the writes that the handler sends to Clockify. */
+        /** Learns what the handler changed: the writes that it sent to Clockify, and a job that it started. */
         writes?: SentWrites;
         acceptedSettings?: Values;
         /** The installation generation the caller already checked; storage binds to it. */
@@ -11581,6 +11581,7 @@ import type { JobLimits, WrappedJobFields } from "../jobs/preset.js";
 import { type AddonErrorReporter } from "../shared/addon.js";
 import { type SqlDatabase } from "../stores/sql.js";
 import type { Fence } from "./context.js";
+import type { SentWrites } from "./failures.js";
 import { type JobProgress, type Kit } from "./kit.js";
 import { type Machine } from "./job-machines.js";
 import type { HandlerContext } from "./handlers.js";
@@ -11675,7 +11676,7 @@ export declare const JOB_SLEEP_TICK_MS = 250;
 /** How long after a lease expires a start that the lease refused tries once more. */
 export declare const JOB_LEASE_EXPIRY_MARGIN_MS = 1000;
 export declare function startRunners(db: SqlDatabase | undefined, machines: readonly Machine[], options?: JobOptionsOverride, onError?: AddonErrorReporter, kit?: Kit, observe?: (event: AddonEvent) => void): Promise<{
-    forInstallation: ({ workspaceId, addonId }: Identity, bind: Bind, waitUntil?: (task: Promise<unknown>) => void, owner?: string) => AddonJobs;
+    forInstallation: ({ workspaceId, addonId }: Identity, bind: Bind, waitUntil?: (task: Promise<unknown>) => void, owner?: string, writes?: SentWrites) => AddonJobs;
     repairInterrupted: () => Promise<void>;
     shutdown: () => Promise<void>;
     readonly accepting: boolean;
@@ -12227,6 +12228,8 @@ export type AddonEvent = {
     readonly subjectId: string;
     /** The route or job whose handler asked `jobs.progress`. Without it, a run of this subject reported its progress. */
     readonly askedBy?: string;
+    /** With `askedBy`: whether a job has this subject ID, also when it has reported no progress. */
+    readonly found?: boolean;
 };
 export type AddonObserver = (event: AddonEvent) => void;
 /** Counters since the instance started. */
