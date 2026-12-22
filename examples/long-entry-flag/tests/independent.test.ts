@@ -433,6 +433,21 @@ test("a new threshold decides for each entry when it is next saved, and until th
   assert.deepEqual((await at.page()).rows, [longRow]);
 });
 
+test("a threshold of seven and a half hours flags an entry that is one second longer, and not one that is as long", async (t) => {
+  const { apollo, ...at } = await office(t);
+  const answer = await at.clock.sendLifecycle("SETTINGS_UPDATED", {
+    settings: [{ id: "thresholdHours", name: "Hours", value: 7.5 }],
+  });
+  assert.ok(answer.ok);
+  const start = "2026-11-03T06:00:00Z";
+  const save = (end: string) => at.anaSaves({ ...apollo, start, end });
+  const equal = await save("2026-11-03T13:30:00Z");
+  const longer = await save("2026-11-03T13:30:01Z");
+  assert.deepEqual(await at.tags(equal), []);
+  assert.deepEqual(await at.tags(longer), ["long-entry"]);
+  assert.match((await at.page()).intro, /longer than 7\.5 hours/);
+});
+
 test("only admins open the page: a member gets no entry, and neither does a caller without a token", async (t) => {
   const { ana, apollo, ...at } = await office(t);
   await at.anaSaves({

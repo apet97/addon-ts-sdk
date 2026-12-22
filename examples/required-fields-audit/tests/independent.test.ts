@@ -246,6 +246,33 @@ const describe = (description: string) => ({
   description,
 });
 
+test("the stop of a timer counts as a change", async (t) => {
+  // No recording covers a timer on a project, or its stop in a workspace that requires one.
+  const app = await start(t, {}, { decisions: "model" });
+  await app.save("POST", "", {
+    start: "2026-12-16T11:00:00Z",
+    projectId: PUBLIC,
+  });
+  const received = await app.received();
+  const stopped = await app.user("PATCH", `/user/${OWNER}/time-entries`, {
+    end: "2026-12-16T11:30:00Z",
+  });
+  assert.equal(stopped.status, 200, JSON.stringify(stopped.body));
+  // The add-on does not follow the start of a timer, so the stop is the first change it receives.
+  assert.equal(received, "Entry changes received for you: 0.");
+  assert.equal(await app.received(), "Entry changes received for you: 1.");
+});
+
+test("a split entry counts as a change and is listed", async (t) => {
+  const app = await start(t);
+  await app.clock.act("timeEntries.split", {
+    timeEntryId: SEEDED_ENTRY.slice(1),
+    at: "2026-12-15T09:30:00Z",
+  });
+  assert.equal(await app.received(), "Entry changes received for you: 1.");
+  assert.deepEqual(await app.missing(), [OWNER_SEEDED]);
+});
+
 test("an entry that is edited and then edited back is listed as it is now", async (t) => {
   const app = await start(t);
   for (const text of ["Draft", "Review", "Draft"]) {

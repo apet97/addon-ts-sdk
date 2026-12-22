@@ -310,6 +310,40 @@ test("a running timer counts until now, and its stop fixes the hours", async (t)
   assert.equal((await row("Site (project)")).Used, "4.0 h of 10.0 h");
 });
 
+test("a split entry counts as its two parts, so a part that moves to another project leaves the first", async (t) => {
+  const { clock, save, track, change, pass, row } = await workspace(
+    t,
+    WEDNESDAY,
+  );
+  await save({});
+  await save({ id: APP });
+  const start = "2026-11-16T09:00:00Z";
+  const timeEntryId = await track(ANA, SITE, start, "2026-11-16T13:00:00Z");
+  const at = "2026-11-16T10:00:00Z";
+  await clock.act("timeEntries.split", { timeEntryId, at });
+  await pass(SECOND);
+  const second = (clock.state.entries as unknown as Entry[]).find(
+    ({ timeInterval }) => Date.parse(timeInterval.start) === Date.parse(at),
+  );
+  assert.ok(second);
+  await change(ANA, "PUT", "/" + second.id, {
+    start: at,
+    end: "2026-11-16T13:00:00Z",
+    projectId: APP,
+    billable: false,
+  });
+  // One hour before the cut stays on Site, three hours after it are on App.
+  assert.equal((await row("Site (project)")).Used, "1.0 h of 10.0 h");
+  assert.equal((await row("App (project)")).Used, "3.0 h of 10.0 h");
+});
+
+test("a retainer can have half an hour in its hours", async (t) => {
+  const { save, track, row } = await workspace(t, WEDNESDAY);
+  await save({ hours: 7.5 });
+  await track(ANA, SITE, "2026-11-17T09:00:00Z", "2026-11-17T10:00:00Z");
+  assert.equal((await row("Site (project)")).Used, "1.0 h of 7.5 h");
+});
+
 test("each edit, move, deletion and restore changes the totals at once, also back to an earlier version", async (t) => {
   const { clock, save, track, change, pass, row } = await workspace(
     t,

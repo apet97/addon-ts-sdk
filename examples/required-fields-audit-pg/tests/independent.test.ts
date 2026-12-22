@@ -223,6 +223,22 @@ test("A deleted entry leaves the list and a restored one returns, each time", as
   }
 });
 
+test("A split entry and a stopped timer each count as a change", async (t) => {
+  const entry = seeded(1, ME, "Call", Date.now() - 3 * HOUR, 1);
+  const timer = seeded(2, ME, "Running", Date.now() - HOUR, null);
+  const twin = await open(t, [entry, timer]);
+  await twin.clock.act("timeEntries.split", {
+    timeEntryId: entry.id,
+    at: iso(Date.parse(entry.timeInterval.start) + HOUR / 2),
+  });
+  assert.equal((await twin.page())[1], "Entry changes received for you: 1.");
+  const stopped = await twin.user("PATCH", `/user/${ME}/time-entries`, {
+    end: iso(Date.now()),
+  });
+  assert.equal(stopped.status, 200, JSON.stringify(stopped.body));
+  assert.equal((await twin.page())[1], "Entry changes received for you: 2.");
+});
+
 test("A webhook that Clockify sends twice counts as one change", async (t) => {
   const entry = seeded(1, ME, "Call", Date.now() - 3 * HOUR, 1);
   const twin = await open(t, [entry]);
