@@ -1050,7 +1050,8 @@ bench:agents:dry-run` validates every task and grades the reference solutions wi
 - `viewerCalendar` in `/define` gives the viewer's time zone and week start. The page still opens when Clockify does not
   answer the profile, and `assumed` names what stood in.
 - The proposal asks whether breaks, holidays and time off count (`period.entryTypes`), and `--check` compares the answer
-  with the code. The proposal and the handler stub say that the stop of a timer names no entry.
+  with the code. The proposal and the handler stub say that the stop of a timer names no entry. The stub ends a
+  forgotten timer at its limit, and no longer at `ctx.now()`.
 - The recipe `local-time.md` covers entry types, limits in hours, work over midnight, rest between shifts and stopping a
   timer, with code that the repository type-checks.
 - `deliveredEntry(ctx.clockify, ctx)` from `/define` gives a webhook handler the time entry of a delivery

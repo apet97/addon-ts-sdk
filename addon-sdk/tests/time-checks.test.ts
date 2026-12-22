@@ -318,11 +318,15 @@ const newest = (entries: Pick<Entries, "listForUser">, userId: string) => entrie
 
   it("shows stopTimer in the handler stub, and the entry list keeps its own helper", async () => {
     const stub = await readFile(join(await addon(), "src/handlers/jobs.cap.ts"), "utf8");
-    expect(stub).toContain("await stopTimer(ctx.clockify, entry, { end: ctx.now() })");
+    // With ctx.now() as the end, a timer that somebody forgot would count the whole night.
+    expect(stub).toContain(
+      "const end = Date.parse(entry.timeInterval.start) + 12 * 3_600_000; const stopped = await stopTimer(ctx.clockify, entry, { end });",
+    );
     expect(stub).not.toContain("ctx.clockify.timeEntries.updateForUser({");
     expect(stub).toContain("Clockify stops whichever timer runs when it arrives");
     expect(stub.split("stopTimer(ctx.clockify")).toHaveLength(2);
     expect(stub).toContain('types: ["REGULAR"]');
+    expect(stub).toContain("It leaves out a timer that still runs");
   });
 });
 
