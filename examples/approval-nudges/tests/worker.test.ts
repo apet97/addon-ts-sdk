@@ -17,7 +17,13 @@ import {
   Response as WorkerResponse,
 } from "miniflare";
 import { addon } from "../src/generated/addon.js";
-import { openSlack, person, timesheet } from "./office.js";
+import {
+  managerByGroup,
+  openSlack,
+  OTHER,
+  person,
+  timesheet,
+} from "./office.js";
 
 const PEOPLE = Array.from({ length: 300 }, (_, index) => person(index + 1));
 /** For one run on the paid plan. A query is a subrequest too, and a batch is one query. */
@@ -177,6 +183,7 @@ async function startWorker(
       t.diagnostic(`${from}: ${JSON.stringify(highest)}`);
       assert.ok(highest.queries < LIMITS.queries);
       assert.ok(highest.subrequests < LIMITS.subrequests);
+      return highest;
     },
   };
 }
@@ -198,16 +205,20 @@ test("on Monday 300 people get one message each before 12:00, and no run passes 
 });
 
 test("on Wednesday 300 open timesheets fit, also when Clockify names each person's managers one by one", async (t) => {
-  // No recording shows the role of a team manager for a user group. Without a list, the kit asks for each person.
+  const team = managerByGroup(OTHER, ...PEOPLE.map(({ id }) => id));
   const { slack, runs } = await startWorker(t, {
     now: "2026-12-23T08:55:00Z",
     seed: {
-      users: [person(0, { roles: [{ role: "TEAM_MANAGER" }] }), ...PEOPLE],
+      users: [person(0, { roles: [team] }), ...PEOPLE],
       approvals: PEOPLE.map(({ id }, index) =>
         timesheet(index, id, "2026-12-14", "2026-12-20"),
       ),
     },
   });
-  await runs("2026-12-23T09:00:00Z", 1);
-  assert.equal(slack.messages.length, 1);
+  const { subrequests } = await runs("2026-12-23T09:00:00Z", 1);
+  assert.ok(subrequests > PEOPLE.length, "the run asks for each person");
+  assert.deepEqual(
+    slack.messages.map(({ to }) => to),
+    [person(0).id],
+  );
 });

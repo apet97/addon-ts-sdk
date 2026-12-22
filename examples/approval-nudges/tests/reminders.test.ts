@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   id,
+  managerByGroup,
   OTHER,
   OWNER,
   person,
@@ -242,8 +243,8 @@ test("when Clockify refuses the managers of one person, those of the others get 
       users: [
         ...[1, 2, 3].map((n) => manager(n, id(n + 3))),
         ...[4, 5, 6].map((n) => person(n)),
-        // The list does not name the people of this manager, so the add-on asks for the managers of each person.
-        person(7, { roles: [{ role: "TEAM_MANAGER" }] }),
+        // Because of this manager the add-on asks for the managers of each person.
+        person(7, { roles: [managerByGroup(OTHER, id(4), id(5), id(6))] }),
       ],
       approvals: [4, 5, 6].map((n) =>
         timesheet(n, id(n), "2026-12-14", "2026-12-20"),

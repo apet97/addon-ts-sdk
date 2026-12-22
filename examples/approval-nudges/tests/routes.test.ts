@@ -64,7 +64,7 @@ test("an admin switches a person off and on again", async (t) => {
   // The form offers everybody, also the last person of the list.
   for (const user of clock.state.users) {
     const on = post({ person: user.id, reminders: "on" });
-    assert.equal((await call("/actions/switch", on)).status, 200, user.id);
+    assert.equal((await call("/actions/switch", on)).status, 200);
   }
   for (const body of [
     { person: "nobody", reminders: "off" },

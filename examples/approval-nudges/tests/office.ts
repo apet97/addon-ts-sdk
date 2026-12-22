@@ -32,6 +32,18 @@ export const person = (number: number, fields: object = {}) => ({
   ...fields,
 });
 
+/**
+ * The role of a team manager who got the team through a user group. No recording shows it in the list of people, so the
+ * kit then asks Clockify for the managers of each person.
+ */
+export const managerByGroup = (...team: string[]) => ({
+  role: "TEAM_MANAGER",
+  entities: team.map((userId) => ({
+    id: userId,
+    source: { id: "000000000000000000000d01", type: "USER_GROUP" },
+  })),
+});
+
 /** An approved day off, or more days, in UTC. */
 export const timeOff = (
   number: number,
