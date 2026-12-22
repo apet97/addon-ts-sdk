@@ -1145,8 +1145,9 @@ bench:agents:dry-run` validates every task and grades the reference solutions wi
   limit. `readBack` asks the service after a lost answer. The state is in the table `clockify_addon_deliveries` (kit
   migration 4).
 - `readAnswer` of a message says what the body of a 2xx answer means, for a service that answers 200 for a failure too,
-  such as the Slack Web API: accepted, refused, or blocked by a wrong token or address. When nobody can read the answer,
-  the message is `unknown` and is not sent again by itself. Without the function, each 2xx answer counts as delivered.
+  such as the Slack Web API: accepted, refused, or `later`, after a fault of the service or with a wrong token. When
+  nobody can read the answer, the message is `unknown` and is not sent again by itself. Without the function, each 2xx
+  answer counts as delivered.
 - The decision `delivery.lostAnswer` (`send-again` or `leave`) says what happens to a message whose answer was lost. The
   proposal asks it when the spec has a job, and either a service in `outside` gets data or the request names another
   service. The generated `addon.ts` carries the answer.
@@ -1279,7 +1280,8 @@ bench:agents:dry-run` validates every task and grades the reference solutions wi
   (`E_INVARIANTS_IMPORT`). The approval covers no such file, so a change there changed the approved rules unseen.
 - `--workflow propose` runs `setup()` of the invariants in each seeded world, up to the point where it needs the add-on
   (`E_INVARIANTS_SETUP`). Before, an error in it showed only after the approval.
-- `--workflow verify` says when `workflow/invariants.ts` declares no fault. Before, it always reported runs "with faults".
+- `--workflow verify` no longer says that its runs had faults. Before, it always reported runs "with faults", also when no
+  fault occurred. The report of `checkInvariants` lists each fault that ran.
 - A project with a page or a job gets `tests/twin.ts` too, and `tests/routes.test.ts` has a test for each page. Before, a
   project with only a page had no helper to test it.
 - An item of `body` in `defineComponent` can be `false`, `null` or `undefined` and shows nothing, as in `html`. So

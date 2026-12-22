@@ -252,7 +252,13 @@ describe("an add-on whose update resets what it does not name", { timeout: 60_00
         addon,
         runs: 1,
         length: 1,
-        invariants: [{ name: "the suite looks at something else", check: () => undefined }],
+        // A rule must say what it compared. This one compares a record, and no update.
+        invariants: [
+          {
+            name: "the suite looks at something else",
+            check: (world) => world.compared(1, "a workspace"),
+          },
+        ],
         steps: [
           {
             name: "set the rate",

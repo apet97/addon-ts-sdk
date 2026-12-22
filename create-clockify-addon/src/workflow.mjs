@@ -497,7 +497,7 @@ function effectRows(plan, catalog) {
 }
 
 function risks(parts) {
-  const { spec, plan, effects, outline, decisions, directory, tables } = parts;
+  const { spec, plan, effects, decisions, directory, tables } = parts;
   const found = [
     ...decisionRisks(decisions, spec),
     ...untestedRisks(parts.untested),
@@ -540,10 +540,6 @@ function risks(parts) {
   if (listing.status !== "pass")
     found.push(
       `The audit will warn about the Marketplace listing. ${listing.message}`,
-    );
-  if (!outline.faults.length)
-    found.push(
-      "The invariants declare no faults, so they are checked only on the happy path.",
     );
   return found;
 }
@@ -1248,7 +1244,7 @@ async function approvedInvariants(directory, state) {
       refusals: refusalLines(result.output),
       message:
         result.code === 0
-          ? `The approved invariants in ${name} (sha256 ${state.approval.files[name].slice(0, 12)}) hold, run by the workflow itself across seeded runs with removal and faults.`
+          ? `The approved invariants in ${name} (sha256 ${state.approval.files[name].slice(0, 12)}) hold, run by the workflow itself across seeded runs with removal.`
           : `The approved invariants in ${name} failed, run by the workflow itself:\n${tail(result.output)}`,
     };
   } finally {
