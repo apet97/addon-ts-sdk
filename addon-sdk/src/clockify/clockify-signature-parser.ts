@@ -1,4 +1,5 @@
 import { brandClass } from "../shared/brand";
+import { once } from "../shared/once";
 import type { ClockifyCryptoKey, ClockifyPublicKeyInput } from "./clockify-crypto-key";
 
 export const ClockifySignatureClaims = {
@@ -45,6 +46,7 @@ export interface ClockifyAddonClaims {
 }
 
 const importedKeys = new Map<string, Promise<ClockifyCryptoKey>>();
+const loadJose = /* @__PURE__ */ once(() => import("jose"));
 
 export class ClockifySignatureParser {
   static {
@@ -63,7 +65,7 @@ export class ClockifySignatureParser {
   }
 
   async parseClaims(token: string): Promise<ClockifyAddonClaims> {
-    const { jwtVerify, importSPKI } = await import("jose");
+    const { jwtVerify, importSPKI } = await loadJose();
 
     let key: ClockifyCryptoKey;
     if (typeof this.publicKey === "string") {
