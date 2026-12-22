@@ -10,9 +10,10 @@ const table = {
   tests: {},
   projects: {
     long: 500,
-    halved: 100,
-    "halved 1/2": 200,
-    "halved 2/2": 200,
+    divided: 100,
+    "divided 1/3": 200,
+    "divided 2/3": 200,
+    "divided 3/3": 200,
     "shapes/slow": 300,
     "shapes/slower": 450,
   },
@@ -121,15 +122,18 @@ describe("the jobs of the examples", { timeout: 60_000 }, () => {
     expect(stdout).toContain('shapes/second | ["all-bugs"]');
   });
 
-  it.each(["long", "halved"])(
-    "take an example that is too long for one job as three items: its checks and each half of its planted bugs: %s",
-    (name) => {
+  it.each([
+    ["long", 2],
+    ["divided", 3],
+  ])(
+    "take an example that is too long for one job as its checks and pieces of its planted bugs: %s has %i",
+    (name, count) => {
+      const pieces = Array.from({ length: count }, (_, index) => `${index + 1}/${count}`);
       const own = { verify: "echo it is checked && npm run planted -- limit-60", planted };
       const { status, stdout, stderr } = run({ [name]: own }, "1/1");
       expect(status, stderr).toBe(0);
       expect(stdout.match(/^.* \| (?:\[.*\]|it is checked)$/gm)?.toSorted()).toEqual([
-        `${name} 1/2 | ["all-bugs","--part","1/2"]`,
-        `${name} 2/2 | ["all-bugs","--part","2/2"]`,
+        ...pieces.map((piece) => `${name} ${piece} | ["all-bugs","--part","${piece}"]`),
         `${name} | it is checked`,
       ]);
       // The next table gets the time of each item from this line.
@@ -139,7 +143,7 @@ describe("the jobs of the examples", { timeout: 60_000 }, () => {
           .replaceAll(/ \d+ s/g, "")
           .split(", ")
           .toSorted(),
-      ).toEqual([name, `${name} 1/2`, `${name} 2/2`]);
+      ).toEqual([name, ...pieces.map((piece) => `${name} ${piece}`)]);
     },
   );
 

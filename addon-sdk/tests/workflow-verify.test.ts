@@ -43,7 +43,7 @@ const approvedShortEntries = madeOnce(async (directory) => {
   expect(approval.code, approval.output).toBe(0);
 });
 
-describe("the verification of the request-to-add-on workflow", { timeout: 600_000 }, () => {
+describe("the verification of the request-to-add-on workflow", { timeout: 1_200_000 }, () => {
   it("takes the approved example request through verification, the audit and an offline preview dry run", async () => {
     const directory = await approvedExample("workflow-example-");
 

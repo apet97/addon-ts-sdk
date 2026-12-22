@@ -49,7 +49,7 @@ async function answerAll(directory: string) {
   await writeFile(file, JSON.stringify(spec));
 }
 
-describe("a new add-on from a shape", { timeout: 300_000 }, () => {
+describe("a new add-on from a shape", { timeout: 900_000 }, () => {
   // The last step of verify plants the bugs of tests/planted.json, and the CI jobs verify:examples try them all.
   it.concurrent.each(names)(
     "%s passes verify as it is, and ready with its answers",

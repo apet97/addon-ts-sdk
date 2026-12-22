@@ -91,7 +91,7 @@ describe("the ci:verify gate and the CI jobs", () => {
         script,
       ).toHaveLength(1);
       const [first] = expand(`npm run ${script}`);
-      if (script !== "ci:sdk")
+      if (script !== "ci:sdk-and-formal")
         expect(commands.indexOf(build), script).toBeLessThan(commands.indexOf(first!));
     }
   });
@@ -168,12 +168,14 @@ describe("the ci:verify gate and the CI jobs", () => {
         .split("\n")
         .filter(Boolean);
     });
-    // An example that takes too long for one job also has two items for the halves of its planted bugs.
+    // An example that takes too long for one job also has an item for each piece of its planted bugs.
     const names = [...examples, ...shapes.map((name) => `shapes/${name}`)];
-    const halves = names
-      .filter((name) => listed.includes(`${name} 1/2`))
-      .flatMap((name) => [`${name} 1/2`, `${name} 2/2`]);
-    expect(listed.toSorted()).toEqual([...names, ...halves].toSorted());
+    const pieces = names.flatMap((name) => {
+      const first = listed.find((item) => item.startsWith(`${name} 1/`));
+      const count = Number(first?.split("/").at(-1) ?? 0);
+      return Array.from({ length: count }, (_, index) => `${name} ${index + 1}/${count}`);
+    });
+    expect(listed.toSorted()).toEqual([...names, ...pieces].toSorted());
     // The creator writes the step for planted bugs into each project with a spec, so no example can lack it.
     const planted = examples.filter((name) => {
       const file = resolve(folder, name, "package.json");

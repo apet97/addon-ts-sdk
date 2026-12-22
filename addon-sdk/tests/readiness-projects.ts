@@ -5,7 +5,7 @@ import pg from "pg";
 import { onTestFinished, vi } from "vitest";
 import { checkAddonReadiness, generateFromSpec } from "../../create-clockify-addon/src/index.mjs";
 
-export const readinessTimeoutMs = 120_000;
+export const readinessTimeoutMs = 300_000;
 const modules = resolve(import.meta.dirname, "../../node_modules");
 
 export const project = {

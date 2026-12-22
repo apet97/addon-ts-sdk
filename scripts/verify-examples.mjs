@@ -1,7 +1,7 @@
 // Usage: node scripts/verify-examples.mjs <part>/<parts> [--list]
 // Checks one part of the examples and of the shapes, or lists them.
 //   An example  its `npm run verify`. The step for planted bugs ends there after a time limit, so it runs by itself here,
-//               without a limit. When all that takes too long for one job, each half of the bugs is an item of its own.
+//               without a limit. When all that takes too long for one job, pieces of the bugs are items of their own.
 //   A shape     all planted bugs of a new project from it. addon-sdk/tests/shapes.test.ts runs the rest of its verify.
 // The folders decide what is in the list, so no project can lose a check between two jobs.
 // A project only warns about a planted bug that no test notices. The examples and the shapes show how to check an
@@ -25,7 +25,7 @@ import { divide, secondsOf, times } from "./by-time.mjs";
  * project with four test processes leaves about a third of the processor free.
  */
 const atOnce = 2;
-/** An example that took more seconds is three items: its checks and each half of its planted bugs. */
+/** An example that took more seconds is several items: its checks, and pieces of its planted bugs. */
 const tooLong = 400;
 const plantedStep = /^npm run planted(?: |$)/;
 const planted = "npm run planted";
@@ -40,11 +40,13 @@ if (!(part >= 1 && part <= parts) || ![undefined, "--list"].includes(option)) {
   process.exit(2);
 }
 
-/** What an example took in all, also when its items ran in several jobs. */
-const secondsOfAll = (name) =>
-  Object.entries(times.projects)
-    .filter(([item]) => item === name || item.startsWith(`${name} `))
-    .reduce((sum, [, seconds]) => sum + seconds, 0);
+/**
+ * How many pieces the planted bugs of an example make. An example in pieces keeps their number, which the table shows. A
+ * piece runs the tests without a bug first, so more pieces cost more in all.
+ */
+const piecesOf = (name) =>
+  Object.keys(times.projects).filter((item) => item.startsWith(`${name} `))
+    .length || Math.ceil(secondsOf("projects", name) / tooLong);
 
 const examples = readdirSync("examples")
   .filter((name) => existsSync(join("examples", name, "package.json")))
@@ -56,14 +58,14 @@ const examples = readdirSync("examples")
     const checks = steps.filter((step) => !plantedStep.test(step));
     const own = { name, folder: name, commands: [checks.join(" && ")] };
     if (checks.length === steps.length) return own;
-    if (secondsOfAll(name) <= tooLong)
-      return { ...own, commands: [...own.commands, planted] };
-    const halves = [1, 2].map((half) => ({
-      name: `${name} ${half}/2`,
+    const count = piecesOf(name);
+    if (count === 1) return { ...own, commands: [...own.commands, planted] };
+    const pieces = Array.from({ length: count }, (_, index) => ({
+      name: `${name} ${index + 1}/${count}`,
       folder: name,
-      commands: [`${planted} -- --part ${half}/2`],
+      commands: [`${planted} -- --part ${index + 1}/${count}`],
     }));
-    return [own, ...halves];
+    return [own, ...pieces];
   });
 const projects = [
   ...examples,

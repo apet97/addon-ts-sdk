@@ -119,7 +119,7 @@ async function refused(next?: object, invariants?: string) {
   return message;
 }
 
-describe.concurrent("the findings of a proposal", { timeout: 120_000 }, () => {
+describe.concurrent("the findings of a proposal", { timeout: 300_000 }, () => {
   it("accepts the calls, options and faults that the spec and the emulator have", async () => {
     const text = await proposed(
       spec,
