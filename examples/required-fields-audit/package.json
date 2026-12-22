@@ -5,7 +5,7 @@
   "clockifyAddon": {
     "runtime": "node",
     "store": "sqlite",
-    "once": true,
+    "once": false,
     "name": "required-fields-audit",
     "generated": {
       "engines": [
@@ -29,8 +29,7 @@
       ],
       "dependencies": [
         "@apet97/clockify-addon-sdk",
-        "@apet97/clockify115-sdk",
-        "@noble/hashes"
+        "@apet97/clockify115-sdk"
       ],
       "devDependencies": [
         "create-clockify-addon",
@@ -64,8 +63,7 @@
     "format": "prettier --write ."
   },
   "dependencies": {
-    "@apet97/clockify-addon-sdk": "^1.4.0",
-    "@noble/hashes": "^2.0.1"
+    "@apet97/clockify-addon-sdk": "^1.4.0"
   },
   "peerDependencies": {
     "@apet97/clockify115-sdk": ">=0.15.0 <2.0.0",

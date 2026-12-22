@@ -11,6 +11,7 @@ import { dirname, join, relative, resolve } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { format } from "prettier";
 import { compileSpec, targets } from "./compile.mjs";
+import { decisionsOf, summarizeDecisions } from "./decisions.mjs";
 import {
   dependencyOptions,
   pinnedScripts,
@@ -51,6 +52,16 @@ async function readJson(path) {
   }
 }
 
+/** The request that the workflow stored beside a spec, if there is one. */
+async function requestOf(directory) {
+  try {
+    return await readFile(join(directory, "workflow/request.md"), "utf8");
+  } catch (error) {
+    if (error.code === "ENOENT") return undefined;
+    throw error;
+  }
+}
+
 async function load({ spec, directory, operations }) {
   const input = typeof spec === "string" ? resolve(spec) : undefined;
   const target = resolve(directory ?? (input ? dirname(input) : "."));
@@ -65,6 +76,10 @@ async function load({ spec, directory, operations }) {
     directory: target,
     manifest: plan.manifest,
     scopes: plan.metadata.scopes,
+    // A project of the request workflow also has the words of its request, which raise questions too.
+    decisions: summarizeDecisions(
+      decisionsOf(plan.spec, plan.slots, file && (await requestOf(target))),
+    ),
     handlers: plan.slots
       .filter((slot) => !slot.start)
       .map(({ id }) => handlers + id + ".ts"),

@@ -25,7 +25,7 @@
         "TIME_ENTRY_DELETED",
         "TIME_ENTRY_RESTORED"
       ],
-      "mode": "once",
+      "mode": "reconcile",
       "uses": ["timeEntries.get"]
     }
   },
@@ -64,5 +64,52 @@
       ]
     }
   ],
-  "$schema": "./node_modules/create-clockify-addon/addon.spec.schema.json"
+  "$schema": "./node_modules/create-clockify-addon/addon.spec.schema.json",
+  "decisions": {
+    "period.timeZone": {
+      "choice": "workspace",
+      "by": "defaulted",
+      "reason": "An admin enters an IANA zone for each retainer in the add-on settings (default UTC). Two retainers of one workspace can differ."
+    },
+    "period.weekStart": {
+      "choice": "workspace",
+      "by": "defaulted",
+      "reason": "A weekly retainer period starts on the week start of the Clockify workspace settings, or Monday when it is not set."
+    },
+    "period.runningTimers": {
+      "choice": "counted",
+      "by": "defaulted",
+      "reason": "Running timers come from the in-progress list and count until now, as the README states."
+    },
+    "period.rounding": {
+      "choice": "clockify",
+      "by": "defaulted",
+      "reason": "The report is read with rounding off. The add-on then rounds each finished entry itself with the workspace rule, when rounding in reports is on. A running timer counts unrounded."
+    },
+    "people.viewers": {
+      "choice": "everyone",
+      "by": "defaulted",
+      "reason": "The overview shows the retainers to every person, without a person's own time. Only admins open the page with the retainers' settings."
+    },
+    "money.amount": {
+      "choice": "billable",
+      "by": "defaulted",
+      "reason": "An optional retainer amount is compared with the billable (earned) amount that the detailed report totals for the current period."
+    },
+    "money.currency": {
+      "choice": "single",
+      "by": "defaulted",
+      "reason": "The admin names the currency of the retainer amount. The used amount shows only when the report has one currency and it is that one."
+    },
+    "records.archivedProjects": {
+      "choice": "included",
+      "by": "defaulted",
+      "reason": "No request filters on archived. Entries of an archived project count as long as the report and the webhooks return them."
+    },
+    "records.deletedEntries": {
+      "choice": "follow",
+      "by": "defaulted",
+      "reason": "A delete event marks the entry deleted at once. A restore reads the entry again and it counts again, and the hourly reconciliation converges on the report."
+    }
+  }
 }

@@ -80,6 +80,24 @@ test("a budget period starts at the last reset at or before now, in the period t
     at("2026-11-01T04:00:00Z"),
     "The period starts at local midnight on the day daylight saving time ends.",
   );
+  assert.equal(
+    periodOf(
+      { ...first, resetHour: 9 },
+      "America/New_York",
+      at("2026-11-02T12:00:00Z"),
+    ).start,
+    at("2026-11-01T14:00:00Z"),
+    "The reset hour is a time on the clock, also on a day of 25 hours.",
+  );
+  assert.equal(
+    periodOf(
+      { ...first, resetDay: 8, resetHour: 2 },
+      "America/New_York",
+      at("2026-03-09T12:00:00Z"),
+    ).start,
+    at("2026-03-08T07:00:00Z"),
+    "A reset hour that the clock skips falls on the change.",
+  );
   const april = reset({
     reset: "year",
     resetMonth: 4,

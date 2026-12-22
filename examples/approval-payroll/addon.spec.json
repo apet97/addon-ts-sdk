@@ -48,5 +48,47 @@
       "uses": ["users.list", "timeEntries.listForUser"]
     }
   },
-  "$schema": "./node_modules/create-clockify-addon/addon.spec.schema.json"
+  "$schema": "./node_modules/create-clockify-addon/addon.spec.schema.json",
+  "decisions": {
+    "period.timeZone": {
+      "choice": "fixed",
+      "by": "defaulted",
+      "reason": "Each week is cut at Monday 00:00 UTC for every viewer, as the README states."
+    },
+    "period.weekStart": {
+      "choice": "monday",
+      "by": "defaulted",
+      "reason": "A period is named by its Monday, and any other day is refused."
+    },
+    "period.runningTimers": {
+      "choice": "skipped",
+      "by": "defaulted",
+      "reason": "A running timer adds 0 seconds to the person's line. It is part of the line's digest, so stopping the timer flags the week as changed."
+    },
+    "period.rounding": {
+      "choice": "exact",
+      "by": "defaulted",
+      "reason": "Each finished entry counts its exact seconds. The export sends whole seconds, and the page prints hours with two decimals."
+    },
+    "people.viewers": {
+      "choice": "everyone",
+      "by": "defaulted",
+      "reason": "Every person sees the page with the weeks, their status and who did what. Each step is checked against the people that an admin picked in the settings."
+    },
+    "people.covered": {
+      "choice": "everyone",
+      "by": "defaulted",
+      "reason": "The job reads every person's entries. No Clockify role is read: managers and payroll officers are the people that an admin ticks in the settings."
+    },
+    "people.inactiveUsers": {
+      "choice": "included",
+      "by": "defaulted",
+      "reason": "The add-on lists users with status ALL, so a deactivated user gets a line when they have entries in the week."
+    },
+    "records.deletedEntries": {
+      "choice": "keep",
+      "by": "defaulted",
+      "reason": "A delete or a restore makes the add-on read the person's week again. The stored lines are not rewritten: the week is flagged as changed until a manager prepares it again, and an exported week keeps its lines with a flag."
+    }
+  }
 }

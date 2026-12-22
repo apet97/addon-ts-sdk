@@ -36,7 +36,8 @@
   "webhooks": {
     "entries": {
       "events": ["NEW_TIME_ENTRY", "TIME_ENTRY_UPDATED", "TIME_ENTRY_DELETED"],
-      "mode": "once"
+      "mode": "reconcile",
+      "uses": ["timeEntries.get"]
     }
   },
   "jobs": {
@@ -73,5 +74,42 @@
       ]
     }
   ],
-  "$schema": "./node_modules/create-clockify-addon/addon.spec.schema.json"
+  "$schema": "./node_modules/create-clockify-addon/addon.spec.schema.json",
+  "decisions": {
+    "period.timeZone": {
+      "choice": "instants",
+      "by": "defaulted",
+      "reason": "The jobs list every entry of every user with no start or end bound, and the page shows one all-time total."
+    },
+    "period.runningTimers": {
+      "choice": "skipped",
+      "by": "defaulted",
+      "reason": "A delivery removes an entry that is still running, and the jobs leave out an entry without an end, as the README states."
+    },
+    "period.rounding": {
+      "choice": "exact",
+      "by": "defaulted",
+      "reason": "The total adds whole seconds and prints hours with two decimals. An entry shorter than the minimum setting is left out, not rounded."
+    },
+    "people.viewers": {
+      "choice": "admins",
+      "by": "defaulted",
+      "reason": "The ledger page and its backfill are for admins only."
+    },
+    "people.covered": {
+      "choice": "everyone",
+      "by": "defaulted",
+      "reason": "The jobs walk every user of the workspace with no role filter. Only admins see the page."
+    },
+    "people.inactiveUsers": {
+      "choice": "included",
+      "by": "defaulted",
+      "reason": "The jobs list users with status ALL, so a deactivated user's finished entries stay in the ledger and the total."
+    },
+    "records.deletedEntries": {
+      "choice": "follow",
+      "by": "defaulted",
+      "reason": "A delete webhook removes the row at once. No restore webhook is received, so a restored entry returns at the next hourly reconcile."
+    }
+  }
 }

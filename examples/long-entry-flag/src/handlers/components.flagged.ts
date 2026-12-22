@@ -18,6 +18,10 @@ const handler: ComponentHandler<"components.flagged"> = async (ctx) => {
         long-entry, that start in the week of
         ${weekStart(now).toISOString().slice(0, 10)} (UTC).
       </p>`,
+      html`<p>
+        A new threshold decides for each entry when it is next saved. Until
+        then, the entry keeps the flag it has.
+      </p>`,
       blocks({
         label: "Flagged entries",
         items: entries,

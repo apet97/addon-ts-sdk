@@ -50,5 +50,52 @@
     },
     "resume": { "every": "hour", "uses": [] }
   },
-  "$schema": "./node_modules/create-clockify-addon/addon.spec.schema.json"
+  "$schema": "./node_modules/create-clockify-addon/addon.spec.schema.json",
+  "decisions": {
+    "period.timeZone": {
+      "choice": "workspace",
+      "by": "defaulted",
+      "reason": "The admin types one IANA zone in the read form (default UTC). It is used for every person's source times. Read-backs use exact instants."
+    },
+    "period.runningTimers": {
+      "choice": "skipped",
+      "by": "defaulted",
+      "reason": "Running Harvest rows are skipped, and a CSV row needs an end or a duration. A Clockify entry without an end never matches a written row."
+    },
+    "period.rounding": {
+      "choice": "custom",
+      "by": "defaulted",
+      "reason": "Harvest entries take Harvest's rounded hours when present, so they carry Harvest's rounding. CSV times are kept to the whole second. Clockify's rounding setting is not used."
+    },
+    "people.viewers": {
+      "choice": "admins",
+      "by": "defaulted",
+      "reason": "The migration page and its actions are for admins only."
+    },
+    "people.covered": {
+      "choice": "everyone",
+      "by": "defaulted",
+      "reason": "Source people are matched by email, then by name, against every workspace user. No role filter is applied."
+    },
+    "people.inactiveUsers": {
+      "choice": "included",
+      "by": "defaulted",
+      "reason": "Users are listed with status ALL. A deactivated user can be mapped and sent entries."
+    },
+    "money.amount": {
+      "choice": "billable",
+      "by": "defaulted",
+      "reason": "The final check totals the billable amount only. The import also writes each project member's hourly rate and cost rate, but computes no cost amount."
+    },
+    "money.currency": {
+      "choice": "single",
+      "by": "defaulted",
+      "reason": "Rates and amounts are plain cents with no currency, and all rows add into one total."
+    },
+    "records.archivedProjects": {
+      "choice": "active-only",
+      "by": "defaulted",
+      "reason": "An archived project is never suggested, and a mapping to one blocks the import."
+    }
+  }
 }

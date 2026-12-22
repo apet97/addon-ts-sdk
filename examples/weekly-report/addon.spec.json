@@ -42,5 +42,57 @@
       ]
     }
   ],
-  "$schema": "./node_modules/create-clockify-addon/addon.spec.schema.json"
+  "$schema": "./node_modules/create-clockify-addon/addon.spec.schema.json",
+  "decisions": {
+    "period.timeZone": {
+      "choice": "workspace",
+      "by": "defaulted",
+      "reason": "An admin types one IANA zone in the settings. The schedule and each week's bounds use it."
+    },
+    "period.weekStart": {
+      "choice": "workspace",
+      "by": "defaulted",
+      "reason": "Each run reads the week start from the workspace settings in Clockify, and uses Monday when none is set."
+    },
+    "period.runningTimers": {
+      "choice": "skipped",
+      "by": "defaulted",
+      "reason": "The code adds no running timers. It reads the detailed report of a past full week and treats every row as a finished entry."
+    },
+    "period.rounding": {
+      "choice": "exact",
+      "by": "defaulted",
+      "reason": "The report request sets rounding to false and the code adds the seconds of each row. Only the printed hours are rounded."
+    },
+    "people.viewers": {
+      "choice": "admins",
+      "by": "defaulted",
+      "reason": "The reports page is for admins only."
+    },
+    "people.covered": {
+      "choice": "everyone",
+      "by": "defaulted",
+      "reason": "No role filter: users are listed only to name the people in the report."
+    },
+    "people.inactiveUsers": {
+      "choice": "included",
+      "by": "defaulted",
+      "reason": "The user list is read with status ALL and the report has no user filter, so a deactivated user's time stays in the week."
+    },
+    "money.amount": {
+      "choice": "billable",
+      "by": "defaulted",
+      "reason": "The report is requested with no amount kind and its amounts are shown as Billable amount."
+    },
+    "money.currency": {
+      "choice": "each",
+      "by": "defaulted",
+      "reason": "Amounts are kept per currency: a sum by currency for each project and user, and Clockify's per-currency totals for the week."
+    },
+    "records.archivedProjects": {
+      "choice": "included",
+      "by": "defaulted",
+      "reason": "No report request carries an archived filter, so archived projects keep their time and their names."
+    }
+  }
 }

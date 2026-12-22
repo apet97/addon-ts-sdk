@@ -33,7 +33,13 @@
   },
   "webhooks": {
     "entries": {
-      "events": ["NEW_TIME_ENTRY", "TIME_ENTRY_UPDATED", "TIME_ENTRY_DELETED"],
+      "events": [
+        "NEW_TIME_ENTRY",
+        "TIMER_STOPPED",
+        "TIME_ENTRY_UPDATED",
+        "TIME_ENTRY_DELETED",
+        "TIME_ENTRY_RESTORED"
+      ],
       "mode": "reconcile",
       "uses": ["timeEntries.get"]
     }
@@ -45,5 +51,22 @@
         "CREATE TABLE entry_lengths (workspace_id TEXT NOT NULL, entry_id TEXT NOT NULL, user_id TEXT NOT NULL, seconds BIGINT NOT NULL, PRIMARY KEY (workspace_id, entry_id))"
       ]
     }
-  ]
+  ],
+  "decisions": {
+    "period.runningTimers": {
+      "choice": "skipped",
+      "by": "answered",
+      "reason": "The request asks for finished entries. An entry with no end is not stored."
+    },
+    "people.viewers": {
+      "choice": "admins",
+      "by": "answered",
+      "reason": "The request asks for an admin-only page."
+    },
+    "records.deletedEntries": {
+      "choice": "follow",
+      "by": "answered",
+      "reason": "The request says to take a deleted entry off the list. No restore event is received, so a restored entry returns only at its next update."
+    }
+  }
 }

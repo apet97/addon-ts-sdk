@@ -38,7 +38,8 @@ export type AddonSpecErrorCode =
   | "E_SPEC_PEER"
   | "E_SPEC_TARGET"
   | "E_WORKFLOW"
-  | "E_WORKFLOW_UNAPPROVED";
+  | "E_WORKFLOW_UNAPPROVED"
+  | "E_WORKFLOW_UNDECIDED";
 
 export class AddonSpecError extends Error {
   constructor(code: AddonSpecErrorCode, item: string, reason: string);
@@ -228,6 +229,8 @@ interface Spec extends Pages {
   readonly iconPath?: string;
   readonly scopes?: readonly string[];
   readonly acceptUnverifiedOperations?: readonly string[];
+  /** The answers to the questions that the request leaves open, by decision ID. See `decisionPoints`. */
+  readonly decisions?: Readonly<Record<string, SpecDecision>>;
   readonly components?: Named<Component>;
   readonly webhooks?: Named<
     Hook & {
@@ -248,6 +251,84 @@ interface Spec extends Pages {
     readonly statusChanged?: Hook;
     readonly settingsUpdated?: Hook;
   };
+}
+
+/** One recorded answer. A default is the author's choice, not the requester's, and needs a reason. */
+export type SpecDecision =
+  | {
+      readonly choice: string;
+      readonly by: "answered";
+      readonly reason?: string;
+    }
+  | {
+      readonly choice: string;
+      readonly by: "defaulted";
+      readonly reason: string;
+    };
+
+/**
+ * When a decision point applies: every condition holds. All of them read the spec except `words`, which
+ * needs a word of the point in the request.
+ */
+export interface DecisionRule {
+  /** A handler's `uses` names one of these operations. */
+  readonly uses?: readonly string[];
+  /** Only for `uses`: a webhook handler does not count. */
+  readonly outsideWebhooks?: true;
+  /** A webhook receives one of these events. */
+  readonly events?: readonly string[];
+  /** A view or an action takes a `date` input. */
+  readonly dates?: true;
+  /** A handler or an input has "week" in its name. */
+  readonly weeks?: true;
+  /** The add-on has tables of its own. */
+  readonly stores?: true;
+  /** The add-on has a page or a link. */
+  readonly pages?: true;
+  /** The add-on has a job. */
+  readonly jobs?: true;
+  /** The request has one of the point's words. */
+  readonly words?: true;
+}
+
+/**
+ * A question with more than one valid reading of a request, which no test of the add-on can answer. It
+ * applies when one of its rules holds. A word of the request can raise a question. No word answers or
+ * removes one.
+ */
+export interface DecisionPoint {
+  readonly id: string;
+  readonly group: "periods" | "people" | "money" | "records";
+  readonly question: string;
+  readonly raisedBy: readonly DecisionRule[];
+  /** The English words of a request that touch the point. */
+  readonly words: RegExp;
+  /** Fixed example data that each option's `example` refers to. */
+  readonly scene: string;
+  readonly options: readonly {
+    readonly id: string;
+    readonly label: string;
+    readonly example: string;
+  }[];
+  /** The default that an author can take when the requester did not answer, where one is defensible. */
+  readonly suggestion?: { readonly choice: string; readonly reason: string };
+}
+
+export const decisionPoints: readonly DecisionPoint[];
+
+/** Where one decision stands. It is listed when the spec or the request raises the question, or when an answer is on record. */
+export interface DecisionReport {
+  readonly id: string;
+  readonly question: string;
+  /** The spec or the request raises the question. */
+  readonly required: boolean;
+  /** The question is raised and `decisions` has no entry for it. */
+  readonly open: boolean;
+  /** The parts of the spec that raise the question. Empty when only the request does. */
+  readonly triggers: readonly string[];
+  readonly choice?: string;
+  readonly by?: "answered" | "defaulted";
+  readonly reason?: string;
 }
 
 type Migration = {
@@ -300,6 +381,8 @@ export interface AddonSpecReport {
   readonly directory: string;
   readonly handlers: readonly string[];
   readonly scopes: readonly string[];
+  /** The decisions that the spec and workflow/request.md raise, or that the spec records. The request workflow refuses an approval while one is open. */
+  readonly decisions: readonly DecisionReport[];
   readonly manifest: Named<unknown> & {
     readonly name: string;
     readonly key: string;
@@ -351,12 +434,15 @@ export interface ScopeFinding {
     | "E_OPERATION_UNUSED"
     | "E_CALL_DYNAMIC"
     | "E_RAW_TIME_WINDOW"
+    | "E_DECISION_CONTRADICTED"
     | "E_RAW_CLOCK"
     | "E_SCOPE_MISSING"
     | "E_SCOPE_UNUSED";
   /** The handler slot, or the scope for a scope finding. */
   readonly item: string;
   readonly operation?: string;
+  /** The decision ID, for E_DECISION_CONTRADICTED. */
+  readonly decision?: string;
   /** The file and line of the call. */
   readonly at?: string;
   /** The handlers involved are still the generated stubs. `--check` reports these without failing; readiness fails. */
@@ -406,6 +492,8 @@ export interface ScopeReport {
  * of an operation whose time window Clockify reads on the caller's clock is the finding E_RAW_TIME_WINDOW. A read of
  * the process's own clock (`Date.now()`, `new Date()` without an argument, `performance.timeOrigin`) in that code is
  * the finding E_RAW_CLOCK: a handler reads the time from `ctx.now()`.
+ * A call that shows another reading than `decisions` in the spec records is the finding E_DECISION_CONTRADICTED:
+ * the time zone that `ctx.days`, `dayWindow`, `startOfDayIn` or `localPeriod` gets against `period.timeZone`.
  */
 export function checkAddonScopes(
   options: ScopeCheckOptions & { readonly optional: true },
@@ -850,11 +938,15 @@ export function proposeAddon(options?: {
   /** The digest that an approval binds: request, spec, invariants and proposal. */
   readonly digest: string;
   readonly effects: readonly WorkflowEffect[];
+  /** The questions that the spec and the request raise, with the recorded answers. An open one blocks the approval. */
+  readonly decisions: readonly DecisionReport[];
   readonly invariants: readonly string[];
 }>;
 
 /**
- * Record a person's approval of the current proposal in workflow/approval.json. It shows the
+ * Record a person's approval of the current proposal in workflow/approval.json. It refuses with
+ * E_WORKFLOW_UNDECIDED while a question has no entry in `decisions`; the reason
+ * lists each open question, its options and the spec edit that answers it. It shows the
  * proposal digest and asks for a one-time code at an interactive terminal, and refuses with
  * E_WORKFLOW_APPROVAL without a TTY or when an agent or CI variable (such as CLAUDECODE,
  * CODEX_SANDBOX or CI) is set. `unattended: true` skips the confirmation and records

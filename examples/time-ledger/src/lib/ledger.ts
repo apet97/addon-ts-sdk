@@ -80,7 +80,8 @@ async function minimumSeconds(
       [workspaceId],
     ),
   );
-  return row ? sqlInt(row.minimum_minutes, "minimum_minutes") * 60 : 0;
+  // The setting is any number, such as 2.5, and SQLite keeps the fraction.
+  return Number(row?.minimum_minutes ?? 0) * 60;
 }
 
 /** The seconds and count that a stored entry already adds to the total, as SQL bound to workspace and entry. */

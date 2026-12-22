@@ -87,7 +87,14 @@ const handler: JobHandler<"jobs.import"> = async (ctx) => {
     const failure = await failureOf(error);
     await update(
       phase === "reconciling"
-        ? { status: "imported" }
+        ? {
+            status: "imported",
+            stop: failure ?? {
+              code: "ADDON_ERROR",
+              message:
+                "The final check stopped because of an error in the add-on.",
+            },
+          }
         : {
             status: "stopped",
             stop: failure ?? {

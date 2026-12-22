@@ -1,4 +1,5 @@
 import { actionsScript, pageStyle } from "./compile.mjs";
+import { decisionPoints } from "./decisions.mjs";
 import { webhookExample } from "./webhook-example.mjs";
 
 const define = "@apet97/clockify-addon-sdk/define";
@@ -282,6 +283,20 @@ export function routeSamples(slots) {
     }));
 }
 
+/** The recorded choices for the code of the project, each with its question and what the choice means. */
+function decisionsSource(decisions) {
+  const comment = (text) => `/** ${text.replaceAll("*/", "* /")} */`;
+  const choices = decisionPoints
+    .filter(({ id }) => Object.hasOwn(decisions, id))
+    .map(({ id, question, options }) => {
+      const { choice } = decisions[id];
+      const { label } = options.find((option) => option.id === choice);
+      return `${comment(`${question} ${label}`)}\n${quote(id)}: ${quote(choice)},`;
+    });
+  return `${comment("The answers in `decisions` in addon.spec.json. Read a choice from here, so that the type check shows the code that depends on an answer that changed.")}
+    export const decisions = {\n${choices.join("\n")}\n} as const;`;
+}
+
 export function sources(plan) {
   const { bindings, slots, metadata } = plan;
   const managed = bindings.settings?.kind === "managed";
@@ -302,6 +317,9 @@ export function sources(plan) {
     "handlers.ts": handlers(handled, managed, handled.length < slots.length),
     "pages.ts": pagesSource(plan),
     ...(handled.length && { "context.ts": contexts(handled, managed) }),
+    ...(plan.spec.decisions && {
+      "decisions.ts": decisionsSource(plan.spec.decisions),
+    }),
     ...(managed && {
       "settings.ts": `import {managedSettings} from "${define}";
       export const settings = managedSettings(${literal({ tabs: bindings.settings.tabs })});`,

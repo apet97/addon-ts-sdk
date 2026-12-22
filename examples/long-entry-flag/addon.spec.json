@@ -33,7 +33,14 @@
   },
   "webhooks": {
     "entries": {
-      "events": ["NEW_TIME_ENTRY", "TIME_ENTRY_UPDATED", "TIME_ENTRY_DELETED"],
+      "events": [
+        "NEW_TIME_ENTRY",
+        "TIMER_STOPPED",
+        "TIME_ENTRY_UPDATED",
+        "TIME_ENTRY_SPLIT",
+        "TIME_ENTRY_DELETED",
+        "TIME_ENTRY_RESTORED"
+      ],
       "mode": "reconcile",
       "uses": [
         "timeEntries.get",
@@ -50,5 +57,32 @@
         "CREATE TABLE flagged_entries (workspace_id TEXT NOT NULL, entry_id TEXT NOT NULL, user_id TEXT NOT NULL, start_at TEXT NOT NULL, seconds BIGINT NOT NULL, PRIMARY KEY (workspace_id, entry_id))"
       ]
     }
-  ]
+  ],
+  "decisions": {
+    "period.timeZone": {
+      "choice": "fixed",
+      "by": "defaulted",
+      "reason": "The page's week is computed in UTC and is labelled UTC. Entry starts are shown in UTC to every viewer."
+    },
+    "period.weekStart": {
+      "choice": "monday",
+      "by": "defaulted",
+      "reason": "The week runs from Monday 00:00 UTC for seven days. An entry belongs to the week in which it starts."
+    },
+    "period.runningTimers": {
+      "choice": "skipped",
+      "by": "defaulted",
+      "reason": "An entry without an end is never long: it gets no tag and no row."
+    },
+    "people.viewers": {
+      "choice": "admins",
+      "by": "answered",
+      "reason": "The request asks to show the list to admins."
+    },
+    "records.deletedEntries": {
+      "choice": "follow",
+      "by": "defaulted",
+      "reason": "A deleted entry's row is removed at once. No restore event is subscribed, so a restored long entry stays off the page until its next create or update event."
+    }
+  }
 }

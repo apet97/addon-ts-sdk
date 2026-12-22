@@ -12,10 +12,21 @@ import {
   peer,
   sdk,
 } from "./compile.mjs";
+import { decisionPoints } from "./decisions.mjs";
 import { project } from "./project.mjs";
 import { refuse } from "./schema.mjs";
 
 const handlers = "src/handlers/";
+
+/** The argument that holds the time zone in each day helper of the kit and of the client. */
+const zoneArgument = { days: 2, dayWindow: 2, startOfDayIn: 1, localPeriod: 1 };
+/** What a handler does when its code shows one reading of a decision, for the finding. */
+const readings = {
+  "period.timeZone": {
+    viewer: "reads a period in the viewer's time zone",
+    fixed: "reads a period in a time zone written in the code",
+  },
+};
 
 /** Parentheses, a cast or a non-null assertion around an expression. */
 const wraps = (ts, node) =>
@@ -291,11 +302,66 @@ function analyse(ts, directory, catalog, library = false) {
       return "performance.timeOrigin";
   }
 
+  /**
+   * The reading of a decision that a call of a kit or client helper shows, or undefined when the call shows
+   * none. `ctx.days` without a zone and `ctx.timeZone` are the viewer's zone. A zone written as text, and
+   * `dayWindow` without a zone (UTC), are a fixed zone.
+   */
+  function readingOf(call, declaration) {
+    const name =
+      declaration.name && ts.isIdentifier(declaration.name)
+        ? declaration.name.text
+        : undefined;
+    const from = packageOf(declaration.getSourceFile().fileName);
+    if (from !== sdk && from !== client) return;
+    const property = (argument, key) => {
+      const object = argument && bare(ts, argument);
+      return object && ts.isObjectLiteralExpression(object)
+        ? object.properties.find(
+            (item) =>
+              ts.isPropertyAssignment(item) && item.name.getText() === key,
+          )?.initializer
+        : undefined;
+    };
+    if (!Object.hasOwn(zoneArgument, name ?? "")) return;
+    const decision = "period.timeZone";
+    const argument = call.arguments[zoneArgument[name]];
+    const given =
+      name === "localPeriod" ? property(argument, "timeZone") : argument;
+    if (!given) {
+      if (name === "days")
+        return {
+          decision,
+          reading: "viewer",
+          how: "ctx.days without a time zone",
+        };
+      if (name === "dayWindow")
+        return {
+          decision,
+          reading: "fixed",
+          how: "dayWindow without a time zone, which is UTC",
+        };
+      return;
+    }
+    const zone = bare(ts, given);
+    if (ts.isStringLiteralLike(zone))
+      return { decision, reading: "fixed", how: `${name} with "${zone.text}"` };
+    if (
+      ts.isPropertyAccessExpression(zone) &&
+      zone.name.text === "timeZone" &&
+      (checker.getSymbolAtLocation(zone.name)?.declarations ?? []).some(
+        (item) => packageOf(item.getSourceFile().fileName) === sdk,
+      )
+    )
+      return { decision, reading: "viewer", how: `${name} with ctx.timeZone` };
+  }
+
   const memo = new Map();
   function walk(root) {
     const calls = [];
     const dynamic = [];
     const raw = [];
+    const shown = [];
     const clocks = [];
     /** Each walked declaration, and whether it was reached only inside a branch. */
     const visited = new Map();
@@ -385,6 +451,9 @@ function analyse(ts, directory, catalog, library = false) {
           for (const operation of called.mayUse ?? [])
             add(operation, node, true);
         }
+        const reading =
+          declaration && !own(declaration) && readingOf(node, declaration);
+        if (reading) shown.push({ ...reading, at: where(node) });
       }
       if (ts.isIdentifier(node)) follow(node);
       ts.forEachChild(node, visit);
@@ -396,7 +465,7 @@ function analyse(ts, directory, catalog, library = false) {
       branch = optional;
       visit(node);
     }
-    return { calls, dynamic, raw, clocks };
+    return { calls, dynamic, raw, clocks, shown };
   }
   return {
     program,
@@ -421,6 +490,7 @@ function analyse(ts, directory, catalog, library = false) {
  * unless a `// raw-time-window: <reason>` comment above it accepts it. So is a read of the process's own clock
  * (`Date.now()`, `new Date()` without an argument, `performance.timeOrigin`) in the code a handler reaches, unless a
  * `// raw-clock: <reason>` comment above it accepts it. The result lists the accepted ones as escapes.
+ * A call that shows another reading than the spec's `decisions` block records is a finding as well.
  */
 export async function checkAddonScopes(options = {}) {
   const directory = resolve(options.directory ?? ".");
@@ -489,6 +559,7 @@ export async function checkAddonScopes(options = {}) {
     const optional = new Map();
     const dynamic = new Set();
     const raw = [];
+    const shown = [];
     const clocks = [];
     for (const file of group.files) {
       const found = analysis.reach(file);
@@ -501,6 +572,12 @@ export async function checkAddonScopes(options = {}) {
         if (reported.has(call.at)) continue;
         reported.add(call.at);
         raw.push(call);
+      }
+      for (const call of found?.shown ?? []) {
+        const place = `${call.decision} ${call.at}`;
+        if (reported.has(place)) continue;
+        reported.add(place);
+        shown.push(call);
       }
       for (const clock of found?.clocks ?? []) {
         if (reported.has(clock.at + clock.read)) continue;
@@ -570,6 +647,20 @@ export async function checkAddonScopes(options = {}) {
             : window
               ? ""
               : " If the call sends no start or end, write its argument as an object literal without them."),
+      });
+    }
+    for (const { decision, reading, how, at } of shown) {
+      const choice = spec.decisions?.[decision]?.choice;
+      if (!choice || choice === reading) continue;
+      const option = decisionPoints
+        .find((point) => point.id === decision)
+        .options.find((item) => item.id === choice);
+      findings.push({
+        code: "E_DECISION_CONTRADICTED",
+        item: id,
+        decision,
+        at,
+        message: `${id} ${readings[decision][reading]} at ${at} (${how}), but decisions.${decision} in addon.spec.json is \`${choice}\`: ${option.label} Change the code. If the decision is wrong, change it and have the new proposal approved.`,
       });
     }
     for (const { read, at, reason } of clocks) {

@@ -17,7 +17,7 @@ export const operations = {
   "lifecycle.settingsUpdated": [],
   "lifecycle.deleted": [],
   "components.ledger": [],
-  "webhooks.entries": [],
+  "webhooks.entries": ["timeEntries.get"],
   "jobs.reconcile": ["users.list", "timeEntries.listForUser"],
   "jobs.backfill": ["users.list", "timeEntries.listForUser"],
 } as const;

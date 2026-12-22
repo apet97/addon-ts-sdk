@@ -89,7 +89,7 @@ async function report(ctx: Context, retainer: Saved, period: Window) {
       return ctx.clockify.reports.detailed(attempt);
     });
   const rows: Entry[] = [];
-  const clients: [string, string][] = [];
+  const clients = new Map<string, string | undefined>();
   for (let page = 1; page <= MAX_PAGES; page++) {
     const { data } = await read(request(page, PAGE_SIZE, true));
     for (const row of detailedEntries(data)) {
@@ -97,7 +97,7 @@ async function report(ctx: Context, retainer: Saved, period: Window) {
       const start = row.timeInterval?.start;
       if (typeof id !== "string" || !row.projectId || !start)
         throw new TypeError("A report row lacks its entry, project or start.");
-      if (row.clientId) clients.push([row.projectId, row.clientId]);
+      clients.set(row.projectId, row.clientId || undefined);
       rows.push({
         id,
         state: row.timeInterval?.end ? "finished" : "running",
@@ -130,11 +130,16 @@ async function reconcile(
   const { workspaceId } = ctx;
   const found = await report(ctx, retainer, period);
   await ctx.fencedAtomic(
-    found.clients.map(([projectId, clientId]) =>
-      sql(
-        "INSERT INTO project_clients (workspace_id, project_id, client_id) VALUES (?, ?, ?) ON CONFLICT (workspace_id, project_id) DO UPDATE SET client_id = excluded.client_id",
-        [workspaceId, projectId, clientId],
-      ),
+    [...found.clients].map(([projectId, clientId]) =>
+      clientId
+        ? sql(
+            "INSERT INTO project_clients (workspace_id, project_id, client_id) VALUES (?, ?, ?) ON CONFLICT (workspace_id, project_id) DO UPDATE SET client_id = excluded.client_id",
+            [workspaceId, projectId, clientId],
+          )
+        : sql(
+            "DELETE FROM project_clients WHERE workspace_id = ? AND project_id = ?",
+            [workspaceId, projectId],
+          ),
     ),
   );
   const scope = inScope(workspaceId, retainer.target);

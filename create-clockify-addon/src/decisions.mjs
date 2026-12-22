@@ -1,0 +1,789 @@
+import { refuse } from "./schema.mjs";
+
+/**
+ * The decision points of a request: questions with more than one valid reading, which no test of the
+ * add-on can answer. A point applies when one of its `raisedBy` rules holds. Every condition of a rule
+ * reads the spec, except `words`, which needs a word of the point in the request. A word can so raise a
+ * question, and no word answers or removes one. A rule that lacks only the word puts the point in the
+ * proposal's list of questions that were not asked.
+ */
+
+/** Operations that read records of a period, so the period's bounds need a time zone. */
+const periodReads = [
+  "timeEntries.listForUser",
+  "reports.detailed",
+  "reports.summary",
+  "reports.weekly",
+  "reports.attendance",
+  "expenseReport.generateDetailedReportV1",
+  "sharedReports.view",
+  "holidays.listInPeriod",
+  "timeOff.list",
+  "scheduling.list",
+  "scheduling.listPerProject",
+  "scheduling.listOnProject",
+  "scheduling.getUsersCapacityFiltered",
+  "scheduling.getUserCapacity",
+  "schedulingDeprecated.getProjectTotals",
+];
+/** Operations that return time entries or totals of them. */
+const timeReads = [
+  "timeEntries.listForUser",
+  "reports.detailed",
+  "reports.summary",
+  "reports.weekly",
+  "reports.attendance",
+];
+/** Operations on records that carry an amount in a currency of their own. */
+const amountRecords = [
+  "expenses.list",
+  "expenses.get",
+  "expenses.create",
+  "expenses.update",
+  "expenseReport.generateDetailedReportV1",
+  "invoices.list",
+  "invoices.get",
+  "invoices.filter",
+  "invoices.create",
+  "invoiceItems.create",
+];
+/** Operations that read or set a rate, an estimate or records that have a billable and a cost amount. */
+const moneyUses = [
+  ...timeReads,
+  "projects.list",
+  "projects.get",
+  "projects.update",
+  "projects.updateEstimate",
+  "projects.updateUserHourlyRate",
+  "projects.updateUserCostRate",
+  "tasks.updateBillableRate",
+  "tasks.updateCostRate",
+  "workspaces.updateBillableRate",
+  "workspaces.updateCostRate",
+  "workspaces.updateUserHourlyRate",
+  "workspaces.updateUserCostRate",
+];
+const reports = timeReads.filter((operation) =>
+  operation.startsWith("reports."),
+);
+const peopleLists = ["users.list", "users.filterWorkspaceUsers"];
+const peopleReads = [
+  ...peopleLists,
+  "users.findUserTeamManagers",
+  "userGroups.list",
+];
+/** Events that tell an add-on about a time entry as it changes. */
+const entryEvents = [
+  "NEW_TIME_ENTRY",
+  "TIME_ENTRY_UPDATED",
+  "TIME_ENTRY_DELETED",
+  "TIME_ENTRY_RESTORED",
+];
+/** The words for a role that Clockify has no single setting for. "Admin" and "project manager" name one. */
+const roleWords =
+  /\b(?:(?<!\b(?:team|project) )managers?|(?:team|account|group|department)[ -]leads?|team leaders?|supervisors?|boss(?:es)?|approvers?|(?:my|your|his|her|their|the) team)\b/gi;
+const moneyWords =
+  /\b(?:costs?|revenue|profits?|amounts?(?! of (?:time|hours))|budgets?|rates?(?![- ]limit)|pric(?:e|es|ing)|fees?|money|(?<!(?:time|hours) )spent|earn(?:ed|ings)|currenc(?:y|ies)|USD|EUR|GBP|dollars?|euros?)\b|[$€£]/gi;
+
+const peopleScene =
+  'The workspace has Olga (owner), Ana (admin), Mark (team manager of Ivan and Lea), Petra (project manager of "Website"), Ivan and Lea (regular members).';
+
+export const decisionPoints = Object.freeze([
+  {
+    id: "period.timeZone",
+    group: "periods",
+    question: "In which time zone does a day, a week or a month start?",
+    raisedBy: [
+      { uses: periodReads },
+      { dates: true },
+      { uses: ["holidays.list"], words: true },
+      { events: entryEvents, stores: true, words: true },
+      { jobs: true, words: true },
+    ],
+    words:
+      /\b(?:today|yesterday|tomorrow|daily|weekly|monthly|days?|weeks?|weekends?|months?|midnight|time ?zones?|timesheets?|(?:mon|tues|wednes|thurs|fri|satur|sun)days?)\b/gi,
+    scene:
+      "Ana works in Belgrade (UTC+1). She starts an entry at 00:30 on Monday 12 January 2026, her time. That is 23:30 on Sunday 11 January in UTC, and 18:30 on Sunday in New York, where Mark works.",
+    options: [
+      {
+        id: "viewer",
+        label: "The time zone of the person who looks at the result.",
+        example:
+          "When Mark opens the page, the entry counts for Sunday, in the week of 5 January. When Ana opens it, the entry counts for Monday, in the week of 12 January. Two people can see different totals.",
+      },
+      {
+        id: "user",
+        label:
+          "The time zone of the person who logged the time, from their Clockify profile.",
+        example:
+          "The entry counts for Monday 12 January for every viewer, because it was Monday for Ana. An entry of Mark at the same instant counts for his Sunday.",
+      },
+      {
+        id: "workspace",
+        label:
+          "One time zone for the workspace, which an admin sets in the add-on.",
+        example:
+          "With Europe/Belgrade set, the entry counts for Monday 12 January for everyone, also for Mark.",
+      },
+      {
+        id: "fixed",
+        label:
+          "One time zone written in the code: UTC, unless the reason names another.",
+        example:
+          "The entry counts for Sunday 11 January for everyone, also for Ana, who logged it on her Monday.",
+      },
+      {
+        id: "instants",
+        label:
+          "No calendar day. The add-on reads exact instants, such as the last 24 hours or one entry's own start and end.",
+        example:
+          "The entry is neither Sunday's nor Monday's. The add-on shows no total for a day, a week or a month.",
+      },
+    ],
+  },
+  {
+    id: "period.weekStart",
+    group: "periods",
+    question: "On which day does a week start?",
+    raisedBy: [
+      { uses: ["reports.weekly"] },
+      { weeks: true },
+      { uses: periodReads, words: true },
+      { dates: true, words: true },
+      { events: entryEvents, stores: true, words: true },
+      { jobs: true, words: true },
+    ],
+    words: /\b(?:weekly|weeks?|weekends?|mondays?|sundays?|saturdays?)\b/gi,
+    scene:
+      "Ana logs 4 hours on Sunday 11 January 2026. Her Clockify profile starts the week on Monday. Mark's profile starts it on Sunday.",
+    options: [
+      {
+        id: "monday",
+        label: "Every week runs from Monday to Sunday.",
+        example:
+          "Ana's 4 hours belong to the week of 5 to 11 January, for everyone.",
+      },
+      {
+        id: "sunday",
+        label: "Every week runs from Sunday to Saturday.",
+        example:
+          "Ana's 4 hours open the week of 11 to 17 January, for everyone.",
+      },
+      {
+        id: "profile",
+        label:
+          "The week start in the Clockify profile of the person whose time zone the period uses.",
+        example:
+          "On Ana's own page the 4 hours close the week of 5 to 11 January. On Mark's page the same Sunday opens the week of 11 to 17 January.",
+      },
+      {
+        id: "workspace",
+        label: "The week start in the Clockify settings of the workspace.",
+        example:
+          "With Sunday set for the workspace, Ana's 4 hours open the week of 11 to 17 January, although her own profile says Monday.",
+      },
+      {
+        id: "no-weeks",
+        label: "The add-on shows and totals no week.",
+        example:
+          "Ana's 4 hours appear under their day, their month or a range that the user picks, never under a week.",
+      },
+    ],
+  },
+  {
+    id: "period.runningTimers",
+    group: "periods",
+    question: "Does a timer that is still running count?",
+    raisedBy: [
+      { uses: timeReads },
+      { events: ["NEW_TIME_ENTRY", "TIME_ENTRY_UPDATED"] },
+    ],
+    words:
+      /\b(?:running|timers?|in progress|live|right now|currently|finished|stopped)\b/gi,
+    scene:
+      "Ana started a timer at 09:00. It is still running at 11:00, when the add-on reads her time.",
+    options: [
+      {
+        id: "counted",
+        label: "A running timer counts, up to the moment of the read.",
+        example:
+          "Ana's total includes 2 hours for the timer, and the figure grows with each look. An add-on that edits entries edits the timer's entry too.",
+      },
+      {
+        id: "skipped",
+        label: "Only finished entries count.",
+        example:
+          "The timer adds nothing until Ana stops it. At 11:00 her total does not show the 2 hours. An add-on that edits entries waits for the stop.",
+      },
+    ],
+    suggestion: {
+      choice: "skipped",
+      reason:
+        "A running timer has no end, so it has no fixed duration yet. The kit's timeEntriesIn skips it too.",
+    },
+  },
+  {
+    id: "period.rounding",
+    group: "periods",
+    question: "Are durations rounded?",
+    raisedBy: [{ uses: timeReads, words: true }],
+    // "Rounded to 2 decimals" is about the printed figure, not about the time.
+    words:
+      /\bround(?:ed|ing|s)?\b(?! to (?:\d+ decimals?|the cent)\b)|\b(?:nearest|quarter[- ]hours?|\d+[- ]minute (?:steps|increments|blocks))\b/gi,
+    scene:
+      "Ana has three entries of 20 minutes and 40 seconds each: 1 hour and 2 minutes in all.",
+    options: [
+      {
+        id: "exact",
+        label:
+          "No rounding. The add-on adds the seconds and rounds only the figure that it prints.",
+        example: "The total is 1:02:00, or 1.03 hours.",
+      },
+      {
+        id: "clockify",
+        label:
+          "The rounding rule of the workspace, as Clockify's reports apply it when rounding is on.",
+        example:
+          "With the workspace set to round up to 15 minutes, each entry counts 30 minutes and the total is 1:30.",
+      },
+      {
+        id: "custom",
+        label: "A rule of the add-on's own, which the reason states.",
+        example:
+          "With the rule that the total goes to the nearest quarter hour, 1:02 becomes 1:00.",
+      },
+    ],
+    suggestion: {
+      choice: "exact",
+      reason:
+        "The request names no rounding rule, so the add-on shows the time as it was logged.",
+    },
+  },
+  {
+    id: "people.viewers",
+    group: "people",
+    question:
+      'Who may see the result or get the message? Who counts as a "manager" or a "team lead"?',
+    raisedBy: [
+      { uses: [...peopleReads, ...reports], pages: true },
+      { events: entryEvents, stores: true, pages: true },
+      { words: true },
+    ],
+    words: roleWords,
+    scene: peopleScene,
+    options: [
+      {
+        id: "own",
+        label: "Every person, for their own records only.",
+        example:
+          "Ivan sees his own hours. Olga sees only her own hours too, although she owns the workspace.",
+      },
+      {
+        id: "admins-and-own",
+        label:
+          "The owner and the admins, for all records. Every other person, for their own records.",
+        example:
+          "Olga and Ana see the hours of all six people. Mark sees his own hours, and not those of Ivan and Lea.",
+      },
+      {
+        id: "admins",
+        label: "The owner and the admins, for all records. Nobody else.",
+        example:
+          "Olga and Ana see the hours of all six people. Mark and Petra are refused, although the request can call them managers.",
+      },
+      {
+        id: "team-managers",
+        label:
+          "The owner and the admins, for all records. A team manager, for the people whom they manage.",
+        example:
+          "Mark sees the hours of Ivan and Lea. Petra manages a project and no people, so she is refused.",
+      },
+      {
+        id: "project-managers",
+        label:
+          "The owner and the admins, for all records. A project manager, for the projects that they manage.",
+        example:
+          'Petra sees the hours on "Website" and on no other project. Mark is refused.',
+      },
+      {
+        id: "chosen",
+        label:
+          "The people whom an admin picks in the add-on, whatever their Clockify role is.",
+        example:
+          "Ana picks Petra and Lea. Both see the hours of all six people, and Mark is refused.",
+      },
+      {
+        id: "everyone",
+        label: "Every person, for all records.",
+        example: "Ivan sees the hours of Olga and of everyone else.",
+      },
+    ],
+  },
+  {
+    id: "people.covered",
+    group: "people",
+    question: "Whose records does the result contain?",
+    raisedBy: [{ uses: [...peopleReads, ...reports], words: true }],
+    words: roleWords,
+    scene: peopleScene,
+    options: [
+      {
+        id: "everyone",
+        label: "The records of every person in the workspace.",
+        example: "The result has a line for each of the six people.",
+      },
+      {
+        id: "managed",
+        label: "The records of the people whom the viewer manages.",
+        example:
+          "When Mark looks, the result has a line for Ivan and one for Lea. It has none for Mark himself.",
+      },
+      {
+        id: "admins",
+        label: "Only the records of the owner and the admins.",
+        example: "The result has a line for Olga and one for Ana.",
+      },
+      {
+        id: "team-managers",
+        label: "Only the records of the people who manage other users.",
+        example: "The result has one line, for Mark.",
+      },
+      {
+        id: "project-managers",
+        label: "Only the records of the people who manage a project.",
+        example: "The result has one line, for Petra.",
+      },
+      {
+        id: "chosen",
+        label: "The records of the people whom someone picks in the add-on.",
+        example:
+          "Ana picks Ivan and Petra. The result has a line for each of them.",
+      },
+    ],
+  },
+  {
+    id: "people.inactiveUsers",
+    group: "people",
+    question: "Do deactivated users count?",
+    raisedBy: [
+      // A webhook handler lists people to find the one of its event.
+      { uses: peopleLists, outsideWebhooks: true },
+      { uses: peopleLists, words: true },
+    ],
+    words:
+      /\b(?:inactive|deactivated|former|active) (?:users?|people|members?|employees?)\b/gi,
+    scene:
+      "Lea logged 30 hours in March. An admin deactivated her account in April.",
+    options: [
+      {
+        id: "included",
+        label: "Deactivated users count like everyone else.",
+        example:
+          "Lea stays in the lists of people, and her 30 hours stay in the totals for March.",
+      },
+      {
+        id: "active-only",
+        label: "Only active users count.",
+        example:
+          "Lea is not in the lists of people. A total by person for March leaves out her 30 hours.",
+      },
+    ],
+  },
+  {
+    id: "money.amount",
+    group: "money",
+    question: "Which amount or rate does the add-on read, show or set?",
+    raisedBy: [{ uses: moneyUses, words: true }],
+    words: moneyWords,
+    scene:
+      "Ana logs 10 billable hours on a project. Her billable rate is 50 USD an hour. Her cost rate is 30 USD an hour.",
+    options: [
+      {
+        id: "billable",
+        label: "The billable amount or rate: what the client pays.",
+        example: "The add-on shows 500 USD.",
+      },
+      {
+        id: "cost",
+        label: "The cost amount or rate: what the work costs the company.",
+        example: "The add-on shows 300 USD.",
+      },
+      {
+        id: "profit",
+        label: "The billable amount minus the cost amount.",
+        example: "The add-on shows 200 USD.",
+      },
+      {
+        id: "several",
+        label: "More than one of these, each with its own label.",
+        example:
+          "The add-on shows 500 USD billable and 300 USD cost, each named.",
+      },
+      {
+        id: "none",
+        label: "No money. The add-on shows time or other data only.",
+        example: "The add-on shows 10 hours and no amount.",
+      },
+    ],
+  },
+  {
+    id: "money.currency",
+    group: "money",
+    question:
+      "A workspace can bill in more than one currency. Which currency do the amounts have?",
+    raisedBy: [{ uses: amountRecords }, { uses: moneyUses, words: true }],
+    words: moneyWords,
+    scene:
+      'The default currency of the workspace is USD. The project "Berlin" bills in EUR. In one week, Ana\'s work is worth 500 USD on other projects and 400 EUR on "Berlin".',
+    options: [
+      {
+        id: "each",
+        label: "One total for each currency.",
+        example: "The add-on shows 500 USD and 400 EUR.",
+      },
+      {
+        id: "default-only",
+        label:
+          "Only amounts in the default currency of the workspace. The add-on says that it leaves out the others.",
+        example: "The add-on shows 500 USD and leaves out the 400 EUR.",
+      },
+      {
+        id: "single",
+        label:
+          "Every amount is read as one currency: the default of the workspace, or the one a record names.",
+        example:
+          "The add-on shows 900 USD. This is correct only in a workspace that has one currency.",
+      },
+      {
+        id: "none",
+        label: "No money. The add-on shows no amount.",
+        example: "The add-on shows hours only.",
+      },
+    ],
+  },
+  {
+    id: "records.archivedProjects",
+    group: "records",
+    question: "Do archived projects count?",
+    raisedBy: [{ uses: ["projects.list"] }, { uses: timeReads, words: true }],
+    words: /\b(?:archived?|closed|old|active) projects?\b/gi,
+    scene:
+      'The project "Website 2025" has 120 logged hours. An admin archived it in December.',
+    options: [
+      {
+        id: "included",
+        label: "Archived projects count like active ones.",
+        example:
+          '"Website 2025" stays in the lists of projects, and its 120 hours stay in the totals.',
+      },
+      {
+        id: "active-only",
+        label: "Only active projects count.",
+        example:
+          '"Website 2025" is not in the lists of projects. A total by project leaves out its 120 hours.',
+      },
+    ],
+  },
+  {
+    id: "records.deletedEntries",
+    group: "records",
+    question:
+      "What happens to the add-on's own record of a time entry that is deleted or restored in Clockify?",
+    raisedBy: [{ events: entryEvents, stores: true }],
+    words:
+      /\b(?:deleted?|deletes|removed?|removes|restored?|restores|trash)\b/gi,
+    scene:
+      "The add-on has counted a 3-hour entry of Ana. Ana deletes the entry. The next day an admin restores it.",
+    options: [
+      {
+        id: "follow",
+        label:
+          "The add-on follows Clockify: a deleted entry leaves its lists and totals, and a restored entry returns.",
+        example: "The 3 hours go at the deletion and come back at the restore.",
+      },
+      {
+        id: "keep",
+        label:
+          "The add-on keeps what it recorded, as a ledger or an audit log does.",
+        example:
+          "The 3 hours stay in the add-on's record after the deletion. The record can show that the entry was deleted.",
+      },
+    ],
+    suggestion: {
+      choice: "follow",
+      reason:
+        "Clockify holds the entries. The add-on's lists and totals must agree with it.",
+    },
+  },
+]);
+
+const byId = new Map(decisionPoints.map((point) => [point.id, point]));
+const quoted = (value) => "`" + value + "`";
+const list = (items) =>
+  new Intl.ListFormat("en-GB", { type: "conjunction" }).format(items);
+
+/** Refuse a `decisions` block that names an unknown point or choice, or that gives a default no reason. */
+export function checkDecisions(decisions) {
+  for (const [id, entry] of Object.entries(decisions ?? {})) {
+    const point = byId.get(id);
+    const item = `$.decisions.${id}`;
+    if (!point)
+      refuse(
+        "E_SPEC_SCHEMA",
+        item,
+        `Unknown decision. The decisions are ${[...byId.keys()].join(", ")}.`,
+      );
+    if (!point.options.some((option) => option.id === entry.choice))
+      refuse(
+        "E_SPEC_SCHEMA",
+        item + ".choice",
+        `Expected one of ${point.options.map((option) => option.id).join(", ")}.`,
+      );
+    if (entry.reason !== undefined && !entry.reason.trim())
+      refuse(
+        "E_SPEC_SCHEMA",
+        item + ".reason",
+        "Write the reason, or leave the field out.",
+      );
+  }
+}
+
+const calls = (slots, operations) =>
+  operations.flatMap((operation) => {
+    const callers = slots
+      .filter((slot) => slot.uses.includes(operation))
+      .map((slot) => quoted(slot.id));
+    return callers.length
+      ? [
+          `${list(callers)} ${callers.length > 1 ? "call" : "calls"} ${quoted(operation)}`,
+        ]
+      : [];
+  });
+
+/** The inputs of a view or an action that a test accepts, by slot. */
+const inputs = (slots, accepts) =>
+  slots.flatMap((slot) => {
+    const names = ["query", "body"].flatMap((part) =>
+      Object.entries(slot.descriptor?.[part] ?? {})
+        .filter(([name, type]) => accepts(name, type))
+        .map(([name]) => quoted(name)),
+    );
+    return names.length ? [`${quoted(slot.id)} takes ${list(names)}`] : [];
+  });
+
+/**
+ * Each condition of a rule: the parts of the spec that meet it, as short phrases for the reviewer. An
+ * empty list means that the condition does not hold. `words` is not here: it reads the request.
+ */
+const conditions = {
+  uses: (operations, { slots }, { outsideWebhooks }) =>
+    calls(
+      outsideWebhooks ? slots.filter(({ type }) => type !== "Webhook") : slots,
+      operations,
+    ),
+  events: (wanted, { spec }) =>
+    Object.entries(spec.webhooks ?? {}).flatMap(([id, hook]) => {
+      const events = [hook.events]
+        .flat()
+        .filter((event) => wanted.includes(event));
+      return events.length
+        ? [`${quoted("webhooks." + id)} receives ${list(events)}`]
+        : [];
+    }),
+  dates: (_, { slots }) =>
+    inputs(slots, (_name, type) => /^date\??$/.test(type)),
+  weeks: (_, { slots }) => [
+    ...slots
+      .filter(({ id }) => /week/i.test(id))
+      .map(({ id }) => `the spec names ${quoted(id)}`),
+    ...inputs(slots, (name) => /week/i.test(name)),
+  ],
+  stores: (_, { spec }) =>
+    spec.migrations?.length ? ["the add-on has tables of its own"] : [],
+  pages: (_, { spec }) =>
+    ["components", "links"]
+      .filter((kind) => Object.keys(spec[kind] ?? {}).length)
+      .map((kind) => `the add-on has ${kind === "links" ? "links" : "a page"}`),
+  jobs: (_, { spec }) =>
+    Object.keys(spec.jobs ?? {}).map((id) => `${quoted("jobs." + id)} runs`),
+};
+
+/** What the spec says about a point: the reasons that it applies, and those that need a word of the request. */
+function reasons(point, facts) {
+  const spec = { raised: new Set(), withWord: new Set() };
+  for (const rule of point.raisedBy) {
+    const met = Object.keys(rule)
+      .filter((name) => Object.hasOwn(conditions, name))
+      .map((name) => conditions[name](rule[name], facts, rule));
+    if (met.some((phrases) => !phrases.length)) continue;
+    for (const phrase of met.flat())
+      spec[rule.words ? "withWord" : "raised"].add(phrase);
+  }
+  return { raised: [...spec.raised], withWord: [...spec.withWord] };
+}
+
+/** The words of the request that touch a point, each once, as the request spells it first. */
+function hintsIn(point, request) {
+  const seen = new Map();
+  for (const [word] of request.matchAll(point.words))
+    if (!seen.has(word.toLowerCase())) seen.set(word.toLowerCase(), word);
+  return [...seen.values()];
+}
+
+/**
+ * Where each decision stands for a spec and its request. A point is `required` when one of its rules holds,
+ * and `open` when it is required and the spec's `decisions` block has no entry for it. It is `unasked` when
+ * the spec has the part for it and only the word in the request is missing.
+ */
+export function decisionsOf(spec, slots, request = "") {
+  return decisionPoints.map((point) => {
+    const { raised, withWord } = reasons(point, { spec, slots });
+    const hints = hintsIn(point, request);
+    const byWord =
+      hints.length > 0 &&
+      (withWord.length > 0 ||
+        point.raisedBy.some((rule) => Object.keys(rule).join() === "words"));
+    const triggers = [...new Set([...raised, ...(byWord ? withWord : [])])];
+    const required = raised.length > 0 || byWord;
+    const entry = spec.decisions?.[point.id];
+    return {
+      point,
+      triggers,
+      hints,
+      required,
+      ...(entry && { entry }),
+      open: required && !entry,
+      unasked: !required && !entry && withWord.length > 0,
+    };
+  });
+}
+
+/** The asked and the recorded decisions as plain data, for a report. */
+export function summarizeDecisions(states) {
+  return states
+    .filter(({ required, entry }) => required || entry)
+    .map(({ point, triggers: asked, required, open, entry }) => ({
+      id: point.id,
+      question: point.question,
+      required,
+      open,
+      triggers: asked,
+      ...entry,
+    }));
+}
+
+const entryLine = (id, choice, by, reason) =>
+  `"${id}": { "choice": "${choice}", "by": "${by}"${reason ? `, "reason": ${JSON.stringify(reason)}` : ""} }`;
+
+const said = (hints) =>
+  `the request says ${list(hints.map((word) => `"${word}"`))}`;
+
+/** Why a question is asked, or why its answer is on record. */
+function why({ triggers, hints, required }) {
+  if (!required) return "Recorded by choice: nothing asks this question.";
+  return `Asked because ${[...triggers, ...(hints.length ? [said(hints)] : [])].join("; ")}.`;
+}
+
+/** The lines to add to `decisions` in addon.spec.json to answer one point. */
+export function decisionEdit({ id, options, suggestion }) {
+  const choices = `<${options.map((option) => option.id).join(" | ")}>`;
+  return [
+    `When the requester answered: ${entryLine(id, choices, "answered")}`,
+    suggestion
+      ? `To take the usual default: ${entryLine(id, suggestion.choice, "defaulted", suggestion.reason)}`
+      : `When you choose for the requester: ${entryLine(id, choices, "defaulted", "<why this reading>")}`,
+  ];
+}
+
+/** One open question as plain text: why it is asked, the example, each option and the spec edit. */
+export function describeOpenDecision(state) {
+  const { point } = state;
+  return [
+    `${point.id}: ${point.question}`,
+    `  ${why(state)}`,
+    `  Example: ${point.scene}`,
+    ...point.options.map(
+      (option) => `  - ${option.id}: ${option.label} ${option.example}`,
+    ),
+    `  Add one of these to "decisions" in addon.spec.json:`,
+    ...decisionEdit(point).map((line) => `    ${line}`),
+  ].join("\n");
+}
+
+/** The Decisions section of the proposal: each asked or recorded question with its example and its answer. */
+export function renderDecisions(states) {
+  const shown = states.filter(({ required, entry }) => required || entry);
+  const unasked = states.filter((state) => state.unasked);
+  const lines = shown.length
+    ? [
+        "Each question below has more than one valid reading of the request, and no test can tell which one the requester means. The answers are in `decisions` in `addon.spec.json`, and this approval covers them.",
+      ]
+    : ["Nothing in the spec or the request raises one of the known questions."];
+  for (const state of shown) {
+    const { point, entry, open } = state;
+    lines.push(
+      "",
+      `### ${quoted(point.id)}: ${point.question}`,
+      "",
+      why(state),
+      "",
+      open
+        ? "**OPEN: no answer yet.** The approval is refused until `decisions` has one."
+        : entry.by === "answered"
+          ? `**Answer: ${quoted(entry.choice)}, given by the requester.**${entry.reason ? ` ${entry.reason}` : ""}`
+          : `**Answer: ${quoted(entry.choice)}, a default that the requester did not give.** Reason: ${entry.reason}`,
+      "",
+      `Example: ${point.scene}`,
+      "",
+      ...point.options.map(
+        (option) =>
+          `- ${quoted(option.id)}${entry?.choice === option.id ? " (chosen)" : ""}: ${option.label} ${option.example}`,
+      ),
+    );
+    if (open)
+      lines.push(
+        "",
+        "To answer, add one of these to `decisions`:",
+        "",
+        ...decisionEdit(point).map((line) => `- ${quoted(line)}`),
+      );
+  }
+  if (unasked.length)
+    lines.push(
+      "",
+      "### Not asked",
+      "",
+      "The spec has the part for these questions, but the request does not mention them. If the add-on does one of these things, or if the request is not in English, record the answer in `decisions`.",
+      "",
+      ...unasked.map(({ point }) => `- ${quoted(point.id)}: ${point.question}`),
+    );
+  return lines;
+}
+
+/** Risks that the decisions show: words of the request that no question covers, and answers the spec cannot keep. */
+export function decisionRisks(states, spec) {
+  const found = [];
+  for (const { point, hints, required, entry } of states)
+    if (!required && !entry && hints.length)
+      found.push(
+        `T${said(hints).slice(1)}, but no part of the spec raises ${quoted(point.id)} (${point.question}). If the add-on does this with its own stored records, record the answer in ${quoted("decisions")}.`,
+      );
+  const deleted = states.find(
+    ({ point }) => point.id === "records.deletedEntries",
+  );
+  if (deleted?.entry?.choice === "follow") {
+    const events = new Set(
+      Object.values(spec.webhooks ?? {}).flatMap((hook) =>
+        [hook.events].flat(),
+      ),
+    );
+    const missing = ["TIME_ENTRY_DELETED", "TIME_ENTRY_RESTORED"].filter(
+      (event) => !events.has(event),
+    );
+    if (missing.length)
+      found.push(
+        `${quoted("records.deletedEntries")} is ${quoted("follow")}, but no webhook receives ${list(missing)}. The add-on then learns of that change only when a handler reads the entries again.`,
+      );
+  }
+  return found;
+}

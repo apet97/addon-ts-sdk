@@ -1,0 +1,466 @@
+// Acceptance tests written from the README alone, before reading the handlers. Every expected value is
+// worked out by hand from the entries each test saves.
+import assert from "node:assert/strict";
+import test, { type TestContext } from "node:test";
+import { startTwin } from "./twin.js";
+
+const WEDNESDAY = "2026-11-04T12:00:00Z";
+const HOUR = 3_600_000;
+const EMPTY = "No flagged entries this week.";
+
+type Fields = Record<string, unknown>;
+
+/** A workspace with two people and two public projects, each with a task. */
+async function office(t: TestContext, now = WEDNESDAY, timeZone = "UTC") {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.parse(now) });
+  const twin = await startTwin(t, { now, timeZone, decisions: "model" });
+  const { clock, user } = twin;
+  const ana = clock.userId;
+  const ben = clock.state.users.find((member) => member.id !== ana)!
+    .id as string;
+  const asBen = clock.asUser(ben, {
+    settings: clock.settings,
+    scope: clock.scope,
+  });
+
+  const project = async (name: string) => {
+    const made = await user("POST", "/projects", { name, isPublic: true });
+    const projectId = made.body.id as string;
+    const task = await user("POST", `/projects/${projectId}/tasks`, { name });
+    return { projectId, taskId: task.body.id as string };
+  };
+  /** Ben's own requests, as a plain member. */
+  const benSends = async (method: string, path: string, body?: Fields) => {
+    const url = `${clock.backendUrl}/workspaces/${clock.workspaceId}${path}`;
+    const response = await asBen.fetch(url, {
+      method,
+      headers: { "content-type": "application/json" },
+      ...(body && { body: JSON.stringify(body) }),
+    });
+    const text = await response.text();
+    return { status: response.status, body: text ? JSON.parse(text) : null };
+  };
+  const saved = (reply: { status: number; body: { id: string } }) => {
+    assert.equal(reply.status, 201, JSON.stringify(reply.body));
+    return reply.body.id;
+  };
+
+  return {
+    ...twin,
+    ana,
+    ben,
+    apollo: await project("Apollo"),
+    borealis: await project("Borealis"),
+    benSends,
+    anaSaves: async (entry: Fields) =>
+      saved(await user("POST", "/time-entries", entry)),
+    benSaves: async (entry: Fields) =>
+      saved(await benSends("POST", "/time-entries", entry)),
+    entry: async (id: string) =>
+      (await user("GET", `/time-entries/${id}`)).body as Fields,
+    /** The names of the entry's tags, as a person sees them. */
+    tags: async (id: string) => {
+      const { body } = await user("GET", `/time-entries/${id}`);
+      const all = (await user("GET", "/tags")).body as Fields[];
+      return ((body.tagIds ?? []) as string[]).map(
+        (tagId) => all.find((tag) => tag.id === tagId)?.name,
+      );
+    },
+    /** The admin page as text: its first two paragraphs and one string for each listed entry. */
+    page: async () => {
+      const response = await clock.sendComponent("/components/flagged");
+      assert.equal(response.status, 200);
+      const html = (await response.text()).replace(/\s+/g, " ");
+      const paragraphs = [...html.matchAll(/<p>(.*?)<\/p>/g)].map((found) =>
+        found[1]!.trim(),
+      );
+      return {
+        intro: paragraphs[0]!,
+        note: paragraphs[1]!,
+        rows: [...html.matchAll(/<li>(.*?)<\/li>/g)].map((row) => row[1]),
+        empty: html.includes(EMPTY),
+      };
+    },
+    moveTo: async (instant: string) => {
+      await clock.advance(Date.parse(instant) - clock.now());
+      t.mock.timers.setTime(Date.parse(instant));
+    },
+  };
+}
+
+test("each finished entry longer than ten hours gets the tag, whoever saved it on whatever project, and the page lists them longest first", async (t) => {
+  const { ana, ben, apollo, borealis, ...at } = await office(t);
+  const long = await at.anaSaves({
+    ...apollo,
+    description: "Release",
+    start: "2026-11-02T08:00:00Z",
+    end: "2026-11-02T19:30:00Z", // 11 h 30 min
+  });
+  const longest = await at.benSaves({
+    ...borealis,
+    description: "Night shift",
+    start: "2026-11-03T18:15:00Z",
+    end: "2026-11-04T07:20:00Z", // 13 h 05 min, across midnight
+  });
+  const short = await at.benSaves({
+    ...apollo,
+    description: "Review",
+    start: "2026-11-02T09:00:00Z",
+    end: "2026-11-02T17:00:00Z", // 8 h
+  });
+
+  assert.deepEqual(await at.tags(long), ["long-entry"]);
+  assert.deepEqual(await at.tags(longest), ["long-entry"]);
+  assert.deepEqual(await at.tags(short), []);
+  const { intro, rows } = await at.page();
+  assert.match(intro, /longer than 10 hours.* week of 2026-11-02 \(UTC\)/);
+  assert.deepEqual(rows, [
+    `${ben} · 2026-11-03 18:15 UTC · 13 h 5 min`,
+    `${ana} · 2026-11-02 08:00 UTC · 11 h 30 min`,
+  ]);
+});
+
+test("an entry of exactly ten hours is not flagged, and one second more is", async (t) => {
+  const { apollo, borealis, ...at } = await office(t);
+  const exact = await at.anaSaves({
+    ...apollo,
+    description: "Exact",
+    start: "2026-11-02T08:00:00Z",
+    end: "2026-11-02T18:00:00Z",
+  });
+  const over = await at.benSaves({
+    ...borealis,
+    description: "Over",
+    start: "2026-11-02T08:00:00Z",
+    end: "2026-11-02T18:00:01Z",
+  });
+  assert.deepEqual(await at.tags(exact), []);
+  assert.deepEqual(await at.tags(over), ["long-entry"]);
+  assert.equal((await at.page()).rows.length, 1);
+});
+
+test("flagging keeps the entry's other tags and every other field, and uses the long-entry tag that is already there", async (t) => {
+  const { apollo, ...at } = await office(t);
+  const own = (await at.user("POST", "/tags", { name: "On call" })).body.id;
+  const flag = (await at.user("POST", "/tags", { name: "long-entry" })).body.id;
+  const id = await at.anaSaves({
+    ...apollo,
+    description: "Incident 7",
+    billable: true,
+    tagIds: [own],
+    start: "2026-11-02T06:00:00Z",
+    end: "2026-11-02T18:00:00Z",
+  });
+  const entry = await at.entry(id);
+  assert.deepEqual(entry.tagIds, [own, flag]);
+  assert.equal(entry.description, "Incident 7");
+  assert.equal(entry.billable, true);
+  assert.equal(entry.projectId, apollo.projectId);
+  assert.equal(entry.taskId, apollo.taskId);
+  const interval = entry.timeInterval as Fields;
+  assert.equal(interval.start, "2026-11-02T06:00:00Z");
+  assert.equal(interval.end, "2026-11-02T18:00:00Z");
+  const names = (await at.user("GET", "/tags")).body as Fields[];
+  assert.equal(names.filter((tag) => tag.name === "long-entry").length, 1);
+});
+
+test("a running timer is never flagged, and a timer that is stopped after more than ten hours is", async (t) => {
+  const { ana, ben, apollo, borealis, ...at } = await office(t);
+  const timer = {
+    projectId: apollo.projectId,
+    description: "Forgot to stop",
+    start: "2026-11-04T00:30:00Z",
+  };
+  const anaTimer = await at.anaSaves(timer);
+  const benTimer = await at.benSaves({
+    ...borealis,
+    description: "Stopped in time",
+    start: "2026-11-04T09:00:00Z",
+  });
+  // An edit while it runs, 11 h 30 min after the start.
+  const edited = await at.user("PUT", `/time-entries/${anaTimer}`, {
+    ...timer,
+    description: "Still running",
+  });
+  assert.equal(edited.status, 200, JSON.stringify(edited.body));
+  assert.deepEqual(await at.tags(anaTimer), []);
+  assert.equal((await at.page()).empty, true);
+
+  const end = { end: WEDNESDAY };
+  const stopped = [
+    await at.user("PATCH", `/user/${ana}/time-entries`, end),
+    await at.benSends("PATCH", `/user/${ben}/time-entries`, end),
+  ];
+  assert.deepEqual(
+    stopped.map((reply) => reply.status),
+    [200, 200],
+  );
+  await at.clock.advance(0);
+  assert.deepEqual(await at.tags(anaTimer), ["long-entry"]);
+  assert.deepEqual(await at.tags(benTimer), []);
+  assert.deepEqual((await at.page()).rows, [
+    `${ana} · 2026-11-04 00:30 UTC · 11 h 30 min`,
+  ]);
+});
+
+test("an entry belongs to the UTC week in which it starts, and its length is the time that passed, also for a user in New York when the clocks change", async (t) => {
+  const { ana, ben, apollo, borealis, ...at } = await office(
+    t,
+    "2026-11-01T23:00:00Z", // Sunday
+    "America/New_York",
+  );
+  // Saturday 21:00 to Sunday 07:00 on Ana's clock. It reads ten hours, but the clocks went back: 11 h.
+  // It also crosses the end of October.
+  const clocks = await at.anaSaves({
+    ...apollo,
+    description: "Clocks go back",
+    start: "2026-11-01T01:00:00Z",
+    end: "2026-11-01T12:00:00Z",
+  });
+  // From Sunday into Monday, UTC.
+  const overnight = await at.benSaves({
+    ...borealis,
+    description: "Into Monday",
+    start: "2026-11-01T22:00:00Z",
+    end: "2026-11-02T09:30:00Z",
+  });
+  // Still Sunday 23:30 for Ana, but Monday 04:30 in UTC.
+  const monday = await at.anaSaves({
+    ...apollo,
+    description: "Late Sunday in New York",
+    start: "2026-11-02T04:30:00Z",
+    end: "2026-11-02T15:00:00Z",
+  });
+  for (const id of [clocks, overnight, monday])
+    assert.deepEqual(await at.tags(id), ["long-entry"]);
+
+  const sunday = await at.page();
+  assert.match(sunday.intro, /week of 2026-10-26 \(UTC\)/);
+  assert.deepEqual(sunday.rows, [
+    `${ben} · 2026-11-01 22:00 UTC · 11 h 30 min`,
+    `${ana} · 2026-11-01 01:00 UTC · 11 h 0 min`,
+  ]);
+
+  await at.moveTo("2026-11-02T00:00:00Z");
+  const next = await at.page();
+  assert.match(next.intro, /week of 2026-11-02 \(UTC\)/);
+  assert.deepEqual(next.rows, [`${ana} · 2026-11-02 04:30 UTC · 10 h 30 min`]);
+});
+
+test("an edit decides again: a shortened entry loses the tag and its row, a lengthened one gets both, and one moved to last week leaves the page", async (t) => {
+  const { ana, ben, apollo, borealis, ...at } = await office(t);
+  const own = (await at.user("POST", "/tags", { name: "On call" })).body.id;
+  const start = "2026-11-03T07:00:00Z";
+  const first = { projectId: apollo.projectId, description: "First", start };
+  const second = { ...borealis, description: "Second", tagIds: [own], start };
+  const a = await at.anaSaves({ ...first, end: "2026-11-03T19:00:00Z" });
+  const b = await at.benSaves({ ...second, end: "2026-11-03T09:00:00Z" });
+  const edit = async (
+    reply: Promise<{ status: number; body: unknown }>,
+  ): Promise<void> => {
+    const { status, body } = await reply;
+    assert.equal(status, 200, JSON.stringify(body));
+    // A person does not edit twice in one second; the emulator counts requests against Clockify's rate limit.
+    await at.clock.advance(60_000);
+  };
+  const anaEdits = (entry: Fields) =>
+    edit(at.user("PUT", `/time-entries/${a}`, { ...first, ...entry }));
+  const benEdits = (entry: Fields) =>
+    edit(at.benSends("PUT", `/time-entries/${b}`, { ...second, ...entry }));
+
+  const { tagIds } = await at.entry(a);
+  await anaEdits({ tagIds, end: "2026-11-03T16:59:00Z" });
+  await benEdits({ end: "2026-11-03T18:10:00Z" });
+  await benEdits({ end: "2026-11-03T18:40:00Z" });
+  assert.deepEqual(await at.tags(a), []);
+  assert.deepEqual(await at.tags(b), ["On call", "long-entry"]);
+  assert.deepEqual((await at.page()).rows, [
+    `${ben} · 2026-11-03 07:00 UTC · 11 h 40 min`,
+  ]);
+
+  // A person who saves a long entry without its tags does not remove the flag.
+  await anaEdits({ end: "2026-11-03T19:00:00Z" });
+  await anaEdits({ tagIds: [], end: "2026-11-03T19:00:00Z" });
+  assert.deepEqual(await at.tags(a), ["long-entry"]);
+  await benEdits({
+    start: "2026-10-27T07:00:00Z",
+    end: "2026-10-27T18:10:00Z",
+  });
+  assert.deepEqual(await at.tags(b), ["On call", "long-entry"]);
+  assert.deepEqual((await at.page()).rows, [
+    `${ana} · 2026-11-03 07:00 UTC · 12 h 0 min`,
+  ]);
+});
+
+test("a deleted entry leaves the page, and comes back when it is restored", async (t) => {
+  const { ana, ben, apollo, borealis, ...at } = await office(t);
+  const times = { start: "2026-11-03T06:00:00Z", end: "2026-11-03T17:00:00Z" };
+  await at.anaSaves({ ...apollo, description: "Kept", ...times });
+  const gone = await at.benSaves({
+    ...borealis,
+    description: "Gone",
+    ...times,
+  });
+  assert.equal((await at.page()).rows.length, 2);
+
+  const reply = await at.benSends("DELETE", `/time-entries/${gone}`);
+  assert.equal(reply.status, 204);
+  const kept = `${ana} · 2026-11-03 06:00 UTC · 11 h 0 min`;
+  assert.deepEqual((await at.page()).rows, [kept]);
+
+  await at.clock.act("timeEntries.restore", { timeEntryId: gone });
+  await at.clock.advance(0);
+  assert.deepEqual((await at.page()).rows.sort(), [
+    kept,
+    `${ben} · 2026-11-03 06:00 UTC · 11 h 0 min`,
+  ]);
+});
+
+test("an entry that a split makes short is no longer flagged", async (t) => {
+  const { apollo, ...at } = await office(t);
+  const id = await at.anaSaves({
+    ...apollo,
+    description: "Two jobs",
+    start: "2026-11-03T06:00:00Z",
+    end: "2026-11-03T18:00:00Z",
+  });
+  assert.deepEqual(await at.tags(id), ["long-entry"]);
+  await at.clock.act("timeEntries.split", {
+    timeEntryId: id,
+    at: "2026-11-03T12:00:00Z",
+  });
+  await at.clock.advance(0);
+  assert.deepEqual(await at.tags(id), []);
+  assert.equal((await at.page()).empty, true);
+});
+
+test("a repeated or late webhook changes nothing: the entry as it is now decides", async (t) => {
+  const { ana, apollo, borealis, ...at } = await office(t);
+  /** What Clockify sent for the last such event, to send it again. */
+  const last = (event: string) => {
+    const sent = at.clock.events.filter((one) => one.eventType === event);
+    return JSON.parse(sent.at(-1)!.requestBody) as Fields;
+  };
+  const send = async (event: string, payload: Fields) => {
+    const response = await at.clock.sendWebhook(event, payload);
+    assert.ok(response.ok, `${event} answered ${response.status}`);
+  };
+  const work = {
+    projectId: apollo.projectId,
+    description: "Work",
+    start: "2026-11-03T06:00:00Z",
+  };
+  const edit = async (id: string, end: string) => {
+    const reply = await at.user("PUT", `/time-entries/${id}`, { ...work, end });
+    assert.equal(reply.status, 200, JSON.stringify(reply.body));
+  };
+  const id = await at.anaSaves({ ...work, end: "2026-11-03T18:00:00Z" });
+  const created = last("NEW_TIME_ENTRY");
+  await send("NEW_TIME_ENTRY", created);
+  await send("NEW_TIME_ENTRY", created);
+  assert.deepEqual(await at.tags(id), ["long-entry"]);
+  const row = `${ana} · 2026-11-03 06:00 UTC · 12 h 0 min`;
+  assert.deepEqual((await at.page()).rows, [row]);
+
+  // The creation (12 h) arrives after the edit to two hours.
+  await edit(id, "2026-11-03T08:00:00Z");
+  const shortened = last("TIME_ENTRY_UPDATED");
+  await send("NEW_TIME_ENTRY", created);
+  assert.deepEqual(await at.tags(id), []);
+  assert.equal((await at.page()).empty, true);
+
+  // The edit to two hours arrives after the edit back to twelve.
+  await edit(id, "2026-11-03T18:00:00Z");
+  await send("TIME_ENTRY_UPDATED", shortened);
+  assert.deepEqual(await at.tags(id), ["long-entry"]);
+  assert.deepEqual((await at.page()).rows, [row]);
+
+  // The creation arrives after the deletion.
+  const gone = await at.benSaves({
+    ...work,
+    ...borealis,
+    end: "2026-11-03T18:00:00Z",
+  });
+  const beforeDelete = last("NEW_TIME_ENTRY");
+  assert.equal(beforeDelete.id, gone);
+  await at.benSends("DELETE", `/time-entries/${gone}`);
+  // The emulator has no recording of a read of a deleted entry, so the delivery may be refused here.
+  await at.clock.sendWebhook("NEW_TIME_ENTRY", beforeDelete);
+  assert.deepEqual((await at.page()).rows, [row]);
+});
+
+test("a new threshold decides for each entry when it is next saved, and until then the entry keeps its flag, as the page says", async (t) => {
+  const { ana, ben, apollo, borealis, ...at } = await office(t);
+  const start = "2026-11-03T06:00:00Z";
+  const eleven = { start, end: "2026-11-03T17:00:00Z" };
+  const work = {
+    projectId: apollo.projectId,
+    description: "Before",
+    ...eleven,
+  };
+  const before = await at.anaSaves(work);
+  const answer = await at.clock.sendLifecycle("SETTINGS_UPDATED", {
+    settings: [{ id: "thresholdHours", name: "Hours", value: 12 }],
+  });
+  assert.ok(answer.ok);
+
+  const after = await at.benSaves({
+    ...borealis,
+    description: "After",
+    ...eleven,
+  });
+  const long = await at.benSaves({
+    ...borealis,
+    description: "Long",
+    start,
+    end: "2026-11-03T18:30:00Z",
+  });
+  assert.deepEqual(await at.tags(after), []);
+  assert.deepEqual(await at.tags(long), ["long-entry"]);
+  assert.deepEqual(await at.tags(before), ["long-entry"]);
+  const longRow = `${ben} · 2026-11-03 06:00 UTC · 12 h 30 min`;
+  const { intro, note, rows } = await at.page();
+  assert.match(intro, /longer than 12 hours/);
+  assert.match(note, /new threshold decides .* when it is next saved/);
+  assert.deepEqual(rows, [
+    longRow,
+    `${ana} · 2026-11-03 06:00 UTC · 11 h 0 min`,
+  ]);
+
+  const saved = await at.user("PUT", `/time-entries/${before}`, work);
+  assert.equal(saved.status, 200, JSON.stringify(saved.body));
+  assert.deepEqual(await at.tags(before), []);
+  assert.deepEqual((await at.page()).rows, [longRow]);
+});
+
+test("only admins open the page: a member gets no entry, and neither does a caller without a token", async (t) => {
+  const { ana, apollo, ...at } = await office(t);
+  await at.anaSaves({
+    ...apollo,
+    description: "Long",
+    start: "2026-11-03T06:00:00Z",
+    end: "2026-11-03T18:00:00Z",
+  });
+  const open = async (role: "member" | "admin") => {
+    const reply = await at.clock.sendComponent("/components/flagged", { role });
+    return { status: reply.status, listed: (await reply.text()).includes(ana) };
+  };
+  assert.deepEqual(await open("admin"), { status: 200, listed: true });
+  assert.deepEqual(await open("member"), { status: 403, listed: false });
+  assert.equal((await at.anonymous("/components/flagged")).status, 401);
+});
+
+test("when Clockify fails for a moment, the entry is flagged at the next delivery, with one long-entry tag for two people's entries", async (t) => {
+  const { apollo, borealis, ...at } = await office(t);
+  at.clock.inject({ kind: "server-error", remaining: 2, caller: "addon" });
+  const times = { start: "2026-11-03T06:00:00Z", end: "2026-11-03T18:00:00Z" };
+  const ids = await Promise.all([
+    at.anaSaves({ ...apollo, description: "One", ...times }),
+    at.benSaves({ ...borealis, description: "Two", ...times }),
+  ]);
+  await at.clock.advance(HOUR);
+  for (const id of ids) assert.deepEqual(await at.tags(id), ["long-entry"]);
+  const tags = (await at.user("GET", "/tags")).body as Fields[];
+  assert.equal(tags.filter((tag) => tag.name === "long-entry").length, 1);
+  assert.equal((await at.page()).rows.length, 2);
+});

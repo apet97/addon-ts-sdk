@@ -25,12 +25,38 @@ order, and stops at the first one that is not done with the next thing to do: wr
 file, wait for approval, `npm install`, complete a handler, fix a failed check. It never approves
 and never deploys. Add `--json` to any step for a machine-readable report.
 
+## The open questions
+
+"Show managers who logged under their expected hours last week" has more than one valid reading. An
+add-on that is built on the wrong one passes its own tests. So the proposal asks, for this request:
+
+| Decision               | Question                                                |
+| ---------------------- | ------------------------------------------------------- |
+| `period.timeZone`      | In which time zone does a day, a week or a month start? |
+| `period.weekStart`     | On which day does a week start?                         |
+| `period.runningTimers` | Does a timer that is still running count?               |
+| `people.viewers`       | Who may see the result or get the message?              |
+| `people.covered`       | Whose records does the result contain?                  |
+| `people.inactiveUsers` | Do deactivated users count?                             |
+
+Other requests raise `period.rounding`, `money.amount`, `money.currency`, `records.archivedProjects`
+or `records.deletedEntries`. Each question shows fixed example data and what each option does to it.
+The spec raises most questions. Some need a word of the request too, so that a request about hours
+gets no question about money. No word answers or removes a question. The words are English: the
+proposal lists the questions that only lack the word under "Not asked".
+
+Each answer goes into `decisions` in `addon.spec.json`, with `by: "answered"` when the requester gave
+it. An answer that the author chose has `by: "defaulted"` and a `reason`, and the proposal says so.
+`approve` refuses with `E_WORKFLOW_UNDECIDED` until each question has an entry. The project's code
+reads the choices from `src/generated/decisions.ts`.
+
 ## What the reviewer approves
 
 `workflow/PROPOSAL.md` is generated from the request, the spec and the invariants, so it always
 matches them. It shows:
 
 - the request, word for word
+- the [open questions](#the-open-questions) of the request, each with an example and its answer
 - the add-on: pages and who can open them, routes, webhooks and their events, jobs, lifecycle
   hooks, settings, stored tables and the manifest scopes
 - the plan of API effects: each Clockify operation the add-on calls, its request, whether it
@@ -93,7 +119,9 @@ first verification failed an approved invariant (raising the minimum did not lis
 became short), and the fix changed the spec, so the proposal was approved again before the run
 passed. Later seeded runs with repeated deliveries found that its `once` webhook dropped a change
 back to an earlier length, because the payload equalled an earlier one; the spec moved to
-`reconcile` with `timeEntries.get`, and the proposal was approved a third time.
+`reconcile` with `timeEntries.get`, and the proposal was approved a third time. The open questions
+came later. The approvals now on record for this example and the next one are unattended: no person
+has confirmed them at a terminal.
 
 [`examples/long-entry-flag`](../../examples/long-entry-flag/workflow/PROPOSAL.md) took the request
 "flag a time entry longer than 10 hours with the tag long-entry and list this week's flagged entries

@@ -5,7 +5,7 @@ Use this workflow when someone describes an add-on in plain language. It turns t
 | Step     | Command                                                                                                    | Done when                                                                                                                                                                                                                                                                                                                                                                |
 | -------- | ---------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | start    | `create-clockify-addon <dir> --workflow start --request "<text>"` (or `--request @file`)                   | `workflow/request.md` holds the request word for word, with a starter `addon.spec.json` and `workflow/invariants.ts`.                                                                                                                                                                                                                                                    |
-| propose  | `create-clockify-addon <dir> --workflow propose`                                                           | `workflow/PROPOSAL.md` shows the request, the spec, the plan of API effects, the invariants and the risks.                                                                                                                                                                                                                                                               |
+| propose  | `create-clockify-addon <dir> --workflow propose`                                                           | `workflow/PROPOSAL.md` shows the request, the open questions with their answers, the spec, the plan of API effects, the invariants and the risks. No question is open.                                                                                                                                                                                                   |
 | approve  | The reviewer runs `create-clockify-addon <dir> --workflow approve --by "<reviewer>"` in their own terminal | `workflow/approval.json` binds the reviewer to the digest of the request, spec, invariants and proposal, with `mode: "attended"` after they typed the one-time code it showed.                                                                                                                                                                                           |
 | generate | `create-clockify-addon <dir> --workflow generate`, then `npm install`                                      | The project, `manifest.json`, the handler stubs and `tests/invariants.test.ts` exist.                                                                                                                                                                                                                                                                                    |
 | complete | Write the handlers it lists                                                                                | No handler that calls Clockify, or handles a webhook, job or action, is still the generated stub.                                                                                                                                                                                                                                                                        |
@@ -266,9 +266,35 @@ export const invariants = defineInvariants({
 });
 ```
 
-## 3. Propose, then stop for approval
+## 3. Answer the open questions
 
-Run `--workflow propose`. It formats the invariants, checks the spec and writes `workflow/PROPOSAL.md`. The plan of API effects lists each operation with its request, its effect (read, create, update, delete or action), its retry safety from the behaviour model with the evidence label, and the scope it needs. The risks list each write that a retry could apply twice, and each operation without evidence of add-on access. Fix what the risks show, then propose again.
+A request such as "Show managers who logged under their expected hours last week" has more than one valid reading. Whose time zone? Which day starts the week? Do running timers count? Who is a manager? Whose hours? An add-on built on the wrong reading passes its own tests. Run `--workflow propose` as soon as the spec names its operations. It prints the open questions, and the proposal shows each one with example data and with what each option does to it.
+
+1. Look for the answer in the request. If the request states it, record it as `answered` and give the words of the request as the `reason`.
+2. Ask the person every other question, in one message. Copy the example and the options from the proposal.
+3. Record what they say as `answered`. When they tell you to choose, or nobody can answer, record your choice as `defaulted` with a `reason`. The proposal shows the reviewer which answers are yours. Never record a guess as `answered`.
+4. Read "Not asked" in the proposal. The spec has the part for those questions, but the request does not mention them. The words are English, so read this list with care for a request in another language. Record an answer when the add-on does one of those things.
+
+Write the answers in `addon.spec.json`:
+
+```json
+{
+  "decisions": {
+    "period.timeZone": { "choice": "viewer", "by": "answered" },
+    "period.runningTimers": {
+      "choice": "skipped",
+      "by": "defaulted",
+      "reason": "Last week is over, and a timer that still runs has no length."
+    }
+  }
+}
+```
+
+The approval refuses with `E_WORKFLOW_UNDECIDED` while a question has no entry. An answer is part of the spec, so a changed answer needs a new approval. The generator writes the choices to `src/generated/decisions.ts`. Read them there (`decisions["period.timeZone"]`) and do not write a choice again. `npm run spec:check` reports `E_DECISION_CONTRADICTED` when a handler gives `ctx.days`, `dayWindow`, `startOfDayIn` or `localPeriod` another time zone than `period.timeZone` says. It cannot check the other answers, so write an invariant for each one that changes a result.
+
+## 4. Propose, then stop for approval
+
+Run `--workflow propose` again. It formats the invariants, checks the spec and writes `workflow/PROPOSAL.md`. The plan of API effects lists each operation with its request, its effect (read, create, update, delete or action), its retry safety from the behaviour model with the evidence label, and the scope it needs. The risks list each write that a retry could apply twice, and each operation without evidence of add-on access. Fix what the risks show, then propose again.
 
 Then stop. Show `workflow/PROPOSAL.md` to the person. Ask them to run `create-clockify-addon <dir> --workflow approve --by "<their name>"` in their own terminal. The command shows the proposal digest and asks for a one-time code. It refuses without an interactive terminal. It also refuses when an agent or CI variable is set, such as `CLAUDECODE`, `CODEX_SANDBOX`, `OPENCODE`, `AI_AGENT` or `CI`. An agent never approves its own proposal.
 
@@ -278,11 +304,11 @@ The terminal check stops an agent that follows these steps from recording a pers
 
 The approval covers exactly the reviewed files. If the request, the spec or the invariants change after it, `generate`, `verify`, `audit` and `preview` refuse with `E_WORKFLOW_UNAPPROVED` until the person approves the new proposal.
 
-## 4. Generate and complete
+## 5. Generate and complete
 
 `--workflow generate` runs the generator and adds `tests/invariants.test.ts`. The generator owns `src/generated/`, `manifest.json` and the skill copies. It refuses a directory that holds anything other than `workflow/`, the spec and `node_modules`, so write `src/lib/` after it. Run `npm install` once, unless `node_modules` is a link to an SDK checkout. The step prints the handlers that still hold the generated stub. Write them with the recipes: `webhook-handler.md`, `scheduled-job.md`, `setting.md`, `link-page.md`, `ui-block.md`, `background-job.md`, and `local-time.md` for days, weeks and months in the user's time zone. Put shared code in `src/lib/`. Make each write safe to repeat. Then run `npm run format`.
 
-## 5. Verify, audit and package
+## 6. Verify, audit and package
 
 `--workflow verify` does these steps in order:
 
@@ -300,6 +326,7 @@ In an outer sandbox where `sandbox-exec` cannot nest (`sandbox_apply: Operation 
 | It stops at | Because                                                            | Do this                                                                                                                                                                                                                                                        |
 | ----------- | ------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | proposal    | A file is missing, or the invariants name no rule or no step       | Write the file the message names, then propose.                                                                                                                                                                                                                |
+| proposal    | A question has no answer (`E_WORKFLOW_UNDECIDED`)                  | Ask the person, write the answers in `decisions`, then propose.                                                                                                                                                                                                |
 | approval    | No approval, or the files changed since it                         | Show `workflow/PROPOSAL.md` to the person and wait for their approval.                                                                                                                                                                                         |
 | install     | The SDK, client or testkit does not load                           | `npm install`.                                                                                                                                                                                                                                                 |
 | complete    | A handler is still the generated stub                              | Write it.                                                                                                                                                                                                                                                      |

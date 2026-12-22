@@ -47,5 +47,42 @@
       ]
     }
   ],
-  "$schema": "./node_modules/create-clockify-addon/addon.spec.schema.json"
+  "$schema": "./node_modules/create-clockify-addon/addon.spec.schema.json",
+  "decisions": {
+    "period.timeZone": {
+      "choice": "user",
+      "by": "defaulted",
+      "reason": "A CSV time without an offset is read in the profile time zone of the row's user (UTC if the profile has none). Reads for entries already there use exact instants."
+    },
+    "period.runningTimers": {
+      "choice": "skipped",
+      "by": "defaulted",
+      "reason": "A row needs an end or a duration, so no running timer is imported. A running entry in Clockify never matches a row."
+    },
+    "period.rounding": {
+      "choice": "exact",
+      "by": "defaulted",
+      "reason": "Start and end are written as given, to the second. Nothing is rounded to a larger unit."
+    },
+    "people.viewers": {
+      "choice": "admins",
+      "by": "defaulted",
+      "reason": "The import page and its actions are for admins only."
+    },
+    "people.covered": {
+      "choice": "everyone",
+      "by": "defaulted",
+      "reason": "Rows are matched by email or name against every user of the workspace. No role filter is applied."
+    },
+    "people.inactiveUsers": {
+      "choice": "included",
+      "by": "defaulted",
+      "reason": "Users are listed with status ALL and the status is not kept, so a row for a deactivated user passes the preview. Clockify decides whether it accepts the entry."
+    },
+    "records.archivedProjects": {
+      "choice": "active-only",
+      "by": "defaulted",
+      "reason": "Only active projects are listed. A row that names an archived project is refused in the preview."
+    }
+  }
 }

@@ -470,6 +470,14 @@ describe("a direct call of an operation whose time window Clockify reads on the 
           runtime: "node",
           store: "sqlite",
           components: { hours: { type: "sidebar", views: { week: { uses: [entryList] } } } },
+          // The questions that a list of time entries raises, each with an answer, as an approval needs.
+          decisions: Object.fromEntries(
+            Object.entries({
+              "period.timeZone": "viewer",
+              "period.weekStart": "monday",
+              "period.runningTimers": "counted",
+            }).map(([id, choice]) => [id, { choice, by: "answered" }]),
+          ),
         }),
       );
       await writeFile(

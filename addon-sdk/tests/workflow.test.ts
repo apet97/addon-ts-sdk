@@ -30,6 +30,14 @@ const spec = {
   webhooks: {
     entries: { events: ["NEW_TIME_ENTRY"], uses: ["timeEntries.get", "tags.create"] },
   },
+  // The time entry event raises this question, and an approval needs an answer to it.
+  decisions: {
+    "period.runningTimers": {
+      choice: "skipped",
+      by: "defaulted",
+      reason: "A running timer has no length yet.",
+    },
+  },
 };
 
 const invariants = `import { defineInvariants } from "@apet97/clockify-addon-sdk/testing";
@@ -350,6 +358,13 @@ describe("request-to-add-on workflow", { timeout: 120_000 }, () => {
         filter: (path) => !/\/(node_modules|dist)(\/|$)/.test(path),
       });
       await symlink(modules, join(directory, "node_modules"), "dir");
+      // The preview and the audit report an approval that no person confirmed at a terminal. The example's
+      // own record says which kind it has.
+      const { mode } = JSON.parse(
+        await readFile(join(directory, "workflow/approval.json"), "utf8"),
+      ) as { mode: string };
+      const unconfirmed =
+        mode === "attended" ? [] : [expect.stringContaining("recorded unattended (--unattended)")];
 
       const result = await runWorkflow({ directory, offline: false });
       expect(result.steps.filter(({ status }) => status !== "done")).toEqual([]);
@@ -369,9 +384,8 @@ describe("request-to-add-on workflow", { timeout: 120_000 }, () => {
         await readFile(join(directory, "dist/preview/preview.json"), "utf8"),
       );
       expect(preview.deploy[0]).toBe("docker build -t short-entries-preview dist/preview");
-      // The run verified and audited this code, and a person approved the example at a terminal: nothing blocks
-      // the preview. The unattended-approval blocker is asserted above with a fixture approval.
-      expect(preview.blockers).toEqual([]);
+      // The run verified and audited this code, so nothing but an unconfirmed approval blocks the preview.
+      expect(preview.blockers).toEqual(unconfirmed);
       expect(result.steps.find(({ step }) => step === "verify")?.message).toContain(
         "The approved invariants in workflow/invariants.ts",
       );
@@ -385,9 +399,12 @@ describe("request-to-add-on workflow", { timeout: 120_000 }, () => {
       expect(unaudited.ok).toBe(false);
       expect(unaudited.blockers).toEqual([
         "The readiness audit has not passed since the last verification. Run --workflow audit until it passes.",
+        ...unconfirmed,
       ]);
       const audit = await auditAddon({ directory });
-      expect(audit.checks.find(({ id }) => id === "approval")?.status).toBe("pass");
+      expect(audit.checks.find(({ id }) => id === "approval")?.status).toBe(
+        mode === "attended" ? "pass" : "warn",
+      );
       expect((await buildPreview({ directory })).ok).toBe(true);
 
       // Code changed after verification blocks the preview until verify passes again.
@@ -397,6 +414,7 @@ describe("request-to-add-on workflow", { timeout: 120_000 }, () => {
       );
       expect((await buildPreview({ directory })).blockers).toEqual([
         "Verification has not passed for the approved files and the current code. Run --workflow verify until it passes.",
+        ...unconfirmed,
       ]);
 
       // A bundle whose served manifest differs from manifest.json fails the dry run.

@@ -1,0 +1,430 @@
+/**
+ * Acceptance tests written from the README, the page and the spec, before reading the add-on's code. The tests of a
+ * deleted entry, of a check that cannot read Clockify and of the current preview were changed or added afterwards.
+ * Expected instants, seconds and cents are worked out by hand in the comments.
+ */
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import {
+  entriesNamed,
+  lab,
+  MEMBER,
+  OWNER,
+  PUBLIC_PROJECT,
+  type FakeHarvest,
+  type Lab,
+  type Transport,
+} from "./lab.js";
+
+const NEW_YORK = "America/New_York";
+const HEADER =
+  "id,person,email,project,notes,start,end,duration,billable,billable_rate,cost_rate";
+const MINE = `Mock User,${OWNER.email}`;
+const THEIRS = `Other User,${MEMBER.email}`;
+const JOINED = "000000000000000000000a01";
+const HIDDEN = "000000000000000000000a02";
+
+const file = (rows: readonly string[], timeZone = NEW_YORK) => ({
+  csv: [HEADER, ...rows].join("\n") + "\n",
+  timeZone,
+});
+
+/** Three plain rows of 3:00, 1:20 and 1:20: 10,800 + 4,800 + 4,800 = 20,400 s. */
+const THREE = [
+  `1,${MINE},,Night,2026-11-30 22:30,2026-12-01 01:30,,no,,`,
+  `2,${THEIRS},${PUBLIC_PROJECT.name},Morning,2026-12-01 09:00,2026-12-01 10:20,,no,,`,
+  `3,${THEIRS},${PUBLIC_PROJECT.name},Later,2026-12-02 09:00,2026-12-02 10:20,,no,,`,
+];
+
+/** Call the emulated Clockify API as the workspace owner. */
+async function owner(app: Lab, method: string, path: string, body?: object) {
+  const response = await app.clock.fetch(
+    `${app.clock.backendUrl}/workspaces/${app.clock.workspaceId}${path}`,
+    {
+      method,
+      headers: { "content-type": "application/json" },
+      ...(body && { body: JSON.stringify(body) }),
+    },
+  );
+  assert.ok(response.ok, `${method} ${path}: ${response.status}`);
+}
+
+/** What the person reads on the page, as one line of text. */
+async function page(app: Lab) {
+  const response = await app.clock.sendComponent("/components/migrate");
+  return (await response.text()).replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
+}
+
+/** The one entry with this description: who, on which project, from when to when. */
+function written(app: Lab, name: string) {
+  const [entry, ...more] = entriesNamed(app.clock, name);
+  assert.ok(entry, `${name} is in Clockify.`);
+  assert.equal(more.length, 0, `${name} is in Clockify once.`);
+  const project = app.clock.state.projects.find(
+    ({ id }) => id === entry.projectId,
+  );
+  const { start, end } = entry.timeInterval as { start: string; end: string };
+  return [entry.userId, project?.name ?? null, start, end];
+}
+
+const isCreate = (request: Request) =>
+  request.method === "POST" && request.url.endsWith("/time-entries");
+
+test("Each CSV row becomes one entry of the right person and project, also across midnight, a month's end and a clock change", async () => {
+  await using app = await lab();
+  const read = file([
+    ...THREE,
+    // New York's clocks go back at 02:00 on 1 November, so 00:30-03:30 lasts 4 hours: 14,400 s.
+    `4,${MINE},,Clock change,2026-11-01 00:30,2026-11-01 03:30,,no,,`,
+    // 1:30 is 5,400 s.
+    `5,${THEIRS},New Alpha,Alpha,2026-12-01 23:15,,1:30,no,,`,
+  ]);
+  await app.importAll(read);
+  // New York is UTC-4 before the change and UTC-5 after it.
+  assert.deepEqual(written(app, "Night"), [
+    OWNER.id,
+    null,
+    "2026-12-01T03:30:00Z",
+    "2026-12-01T06:30:00Z",
+  ]);
+  assert.deepEqual(written(app, "Morning"), [
+    MEMBER.id,
+    PUBLIC_PROJECT.name,
+    "2026-12-01T14:00:00Z",
+    "2026-12-01T15:20:00Z",
+  ]);
+  assert.deepEqual(written(app, "Clock change"), [
+    OWNER.id,
+    null,
+    "2026-11-01T04:30:00Z",
+    "2026-11-01T08:30:00Z",
+  ]);
+  assert.deepEqual(written(app, "Alpha"), [
+    MEMBER.id,
+    "New Alpha",
+    "2026-12-02T04:15:00Z",
+    "2026-12-02T05:45:00Z",
+  ]);
+  await app.check();
+  // 20,400 + 14,400 + 5,400 = 40,200 s.
+  assert.match(
+    await page(app),
+    /Final check passed: 5 compared, 0 missing, 0 refused\. Expected 40200 s and 0 cents; found 40200 s and 0 cents\./,
+  );
+  assert.equal((await app.post("/actions/close")).reason, "COMPLETE");
+});
+
+test("A Harvest import writes finished time on the local day and leaves out a running timer and today's entry", async () => {
+  const entry = (id: number, fields: object) => ({
+    id,
+    spent_date: "2026-11-30",
+    hours: 2,
+    rounded_hours: 2,
+    notes: `Harvest ${id}`,
+    is_running: false,
+    billable: false,
+    billable_rate: null,
+    cost_rate: null,
+    started_time: null,
+    user: { id: 2 },
+    project: { id: 10 },
+    ...fields,
+  });
+  const harvest: FakeHarvest = {
+    users: [
+      { id: 2, first_name: "Other", last_name: "User", email: MEMBER.email },
+    ],
+    projects: [
+      { id: 10, name: "Internal", code: null, client: null },
+      { id: 20, name: PUBLIC_PROJECT.name, code: null, client: null },
+    ],
+    time_entries: [
+      entry(1, {}),
+      entry(2, { started_time: "11:00pm", project: { id: 20 } }),
+      entry(3, { is_running: true }),
+      // The emulator's clock starts on 16 December 2026.
+      entry(4, { spent_date: "2026-12-16" }),
+    ],
+  };
+  await using app = await lab({ harvest });
+  const account = { accountId: "1", timeZone: NEW_YORK };
+
+  const refused = await app.post("/actions/read", { ...account, token: "old" });
+  assert.equal(refused.status, "refused");
+  assert.match(String(refused.message), /Harvest did not accept the token/);
+  assert.equal(await app.migration(), undefined);
+
+  await app.importAll({ ...account, token: "harvest-token" });
+  // Without a start time the day begins at 09:00 local, which is 14:00Z; 23:00 local is 04:00Z the next day.
+  assert.deepEqual(written(app, "Harvest 1"), [
+    MEMBER.id,
+    "Internal",
+    "2026-11-30T14:00:00Z",
+    "2026-11-30T16:00:00Z",
+  ]);
+  assert.deepEqual(written(app, "Harvest 2"), [
+    MEMBER.id,
+    PUBLIC_PROJECT.name,
+    "2026-12-01T04:00:00Z",
+    "2026-12-01T06:00:00Z",
+  ]);
+  assert.equal(entriesNamed(app.clock, "Harvest 3").length, 0);
+  assert.equal(entriesNamed(app.clock, "Harvest 4").length, 0);
+});
+
+test("Importing the same file again writes nothing, and a row changed since is reported and not written over", async () => {
+  await using app = await lab();
+  await app.importAll(file(THREE));
+  await app.check();
+  await app.post("/actions/close");
+  const before = structuredClone(app.clock.state.entries);
+
+  await app.post(
+    "/actions/read",
+    file([
+      THREE[0],
+      THREE[1],
+      `3,${THEIRS},${PUBLIC_PROJECT.name},Later,2026-12-02 09:00,2026-12-02 11:00,,no,,`,
+    ]),
+  );
+  const preview = await app.post("/actions/preview");
+  assert.equal(preview.write, 0);
+  assert.equal(preview.writtenEarlier, 2);
+  assert.equal(preview.changedSinceImport, 1);
+  const started = await app.post("/actions/start", { digest: preview.digest });
+  await app.settled(String(started.subjectId));
+  assert.deepEqual(app.clock.state.entries, before);
+});
+
+test("The final check fails when someone edited an imported entry in Clockify", async () => {
+  await using app = await lab();
+  await app.importAll(file(THREE));
+  const [night] = entriesNamed(app.clock, "Night");
+  // Half an hour longer: 20,400 + 1,800 = 22,200 s.
+  await owner(app, "PUT", `/time-entries/${night.id}`, {
+    start: "2026-12-01T03:30:00Z",
+    end: "2026-12-01T07:00:00Z",
+    description: "Night",
+    billable: false,
+  });
+  await app.check();
+  assert.match(
+    await page(app),
+    /Final check failed: 3 compared, 0 missing, 0 refused\. Expected 20400 s and 0 cents; found 22200 s/,
+  );
+  assert.equal((await app.post("/actions/close")).reason, "PARTIAL");
+});
+
+test("The final check reports an entry deleted in Clockify as missing, also after an earlier check passed", async () => {
+  await using app = await lab();
+  await app.importAll(file(THREE));
+  await app.check();
+  assert.match(await page(app), /Final check passed: 3 compared, 0 missing/);
+  // After a DELETE the emulator answers a read of the entry with 501 (not recorded). Without the record it gives
+  // Clockify's 400 "doesn't belong to Workspace".
+  const { entries } = app.clock.state;
+  entries.splice(
+    entries.findIndex((entry) => entry.description === "Night"),
+    1,
+  );
+  await app.check();
+  // Without the 10,800 s of Night, 9,600 s are left.
+  assert.match(
+    await page(app),
+    /Final check failed: 2 compared, 1 missing, 0 refused\. Expected 20400 s and 0 cents; found 9600 s/,
+  );
+});
+
+test("A final check that could not read Clockify says so and does not leave an earlier pass on the page", async () => {
+  let closed = false;
+  const failing: Transport = (clock) => (input, init) =>
+    closed
+      ? Promise.resolve(
+          Response.json({ message: "Access Denied" }, { status: 403 }),
+        )
+      : clock.fetch(input, init);
+  await using app = await lab({ transport: failing });
+  await app.importAll(file(THREE));
+  await app.check();
+  assert.match(await page(app), /Final check passed/);
+  closed = true;
+  await app.check();
+  const shown = await page(app);
+  assert.doesNotMatch(shown, /check passed/);
+  assert.match(shown, /Clockify did not let the add-on read/);
+});
+
+test("An import with a row that Clockify refused does not end as passed and complete", async () => {
+  const refusing: Transport = (clock) => async (input, init) => {
+    const request = new Request(input, init);
+    if (isCreate(request) && (await request.clone().text()).includes("Later"))
+      return Response.json(
+        { message: "Access Denied", code: 501 },
+        { status: 403 },
+      );
+    return clock.fetch(request);
+  };
+  await using app = await lab({ transport: refusing });
+  await app.importAll(file(THREE));
+  assert.equal(entriesNamed(app.clock, "Later").length, 0);
+  await app.check();
+  // The source has 20,400 s; without Later Clockify has 15,600 s.
+  assert.match(
+    await page(app),
+    /Final check failed: 2 compared, 0 missing, 1 refused\. Expected 20400 s and 0 cents; found 15600 s/,
+  );
+  assert.equal((await app.post("/actions/close")).reason, "PARTIAL");
+});
+
+test("Each billable entry is written while the member has the row's own rate, and the earlier rate comes back", async () => {
+  const rates = new Map<string, number>();
+  const seen: [string, number | undefined][] = [];
+  const watching: Transport = (clock) => async (input, init) => {
+    const request = new Request(input, init);
+    const text = await request.clone().text();
+    const response = await clock.fetch(request);
+    const rate =
+      /\/projects\/(\w+)\/users\/\w+\/hourly-rate$/.exec(request.url)?.[1] ??
+      "";
+    if (request.method === "PUT" && rate && response.ok)
+      rates.set(rate, (JSON.parse(text) as { amount: number }).amount);
+    if (isCreate(request) && response.ok) {
+      const body = JSON.parse(text) as {
+        description: string;
+        projectId: string;
+        billable: boolean;
+      };
+      assert.equal(body.billable, true);
+      seen.push([body.description, rates.get(body.projectId)]);
+    }
+    return response;
+  };
+  await using app = await lab({ transport: watching });
+  await owner(app, "PUT", `/projects/${JOINED}/users/${OWNER.id}/hourly-rate`, {
+    amount: 4000,
+  });
+  await app.importAll(
+    file([
+      `1,${MINE},Joined Project,After the raise,2026-12-03 09:00,2026-12-03 10:20,,yes,70,`,
+      `2,${MINE},Joined Project,Before the raise,2026-12-01 09:00,2026-12-01 10:15,,yes,50,`,
+      `3,${MINE},Hidden Project,Elsewhere,2026-12-01 11:00,2026-12-01 13:00,,yes,60.55,`,
+    ]),
+  );
+  assert.deepEqual(Object.fromEntries(seen), {
+    "After the raise": 7000,
+    "Before the raise": 5000,
+    Elsewhere: 6055,
+  });
+  assert.equal(rates.get(JOINED), 4000);
+  assert.ok(rates.has(HIDDEN));
+  await app.check();
+  // 80 min at 70.00 = 93.33, 75 min at 50.00 = 62.50, 2 h at 60.55 = 121.10: 276.93. 4,800 + 4,500 + 7,200 = 16,500 s.
+  assert.match(
+    await page(app),
+    /Expected 16500 s and 27693 cents; found 16500 s and 27693 cents\./,
+  );
+});
+
+test("Only an admin can open the page or use its actions", async () => {
+  await using app = await lab();
+  const paths = ["read", "mapping", "preview", "start", "reconcile", "close"];
+  for (const role of ["member", "team_manager", "project_manager"] as const) {
+    const view = await app.clock.sendComponent("/components/migrate", { role });
+    assert.equal(view.status, 403, role);
+    for (const path of paths) {
+      const response = await app.clock.sendFromComponent(`/actions/${path}`, {
+        method: "POST",
+        body: file(THREE),
+        role,
+      });
+      assert.equal(response.status, 403, `${role} ${path}`);
+    }
+  }
+  assert.equal(await app.migration(), undefined);
+  assert.equal((await app.post("/actions/read", file(THREE))).status, "read");
+});
+
+test("A start needs the current preview, and the mapping is locked once the import has started", async () => {
+  await using app = await lab();
+  const read = await app.post(
+    "/actions/read",
+    file(THREE.map((row) => row.replace(PUBLIC_PROJECT.name, "New Alpha"))),
+  );
+  const old = await app.post("/actions/preview");
+  const mapping = read.mapping as {
+    revision: number;
+    people: Record<string, string>;
+    projects: Record<string, string>;
+  };
+  assert.deepEqual(old.createProjects, ["New Alpha"]);
+  const [project] = Object.keys(mapping.projects);
+  const change = {
+    mapping: JSON.stringify({
+      ...mapping,
+      projects: { [project]: PUBLIC_PROJECT.id },
+    }),
+  };
+  assert.notEqual(
+    (await app.post("/actions/mapping", change)).status,
+    "refused",
+  );
+  const stale = await app.post("/actions/start", { digest: old.digest });
+  assert.equal(stale.status, "refused");
+  assert.equal(entriesNamed(app.clock, "Night").length, 0);
+
+  const current = await app.post("/actions/preview");
+  assert.deepEqual(current.createProjects, []);
+  const outdated = await app.post("/actions/start", { digest: old.digest });
+  assert.equal(outdated.code, "PLAN_STALE");
+  const started = await app.post("/actions/start", { digest: current.digest });
+  await app.settled(String(started.subjectId));
+  assert.equal(written(app, "Morning")[1], PUBLIC_PROJECT.name);
+  const late = await app.post("/actions/mapping", change);
+  assert.equal(late.status, "refused");
+  assert.match(String(late.message), /locked/);
+});
+
+test("A row whose answer was lost is in Clockify once, also after the add-on restarts and the file is read again", async () => {
+  let lost = 0;
+  const losing: Transport = (clock) => async (input, init) => {
+    const request = new Request(input, init);
+    const cut =
+      lost === 0 &&
+      isCreate(request) &&
+      (await request.clone().text()).includes("Morning");
+    const response = await clock.fetch(request);
+    if (!cut) return response;
+    lost++;
+    throw new TypeError("fetch failed");
+  };
+  await using app = await lab({ transport: losing });
+  await app.importAll(file(THREE));
+  assert.equal(lost, 1);
+  await app.post("/actions/close");
+  await app.server.close();
+  await app.boot();
+  await app.post("/actions/read", file(THREE));
+  const preview = await app.post("/actions/preview");
+  assert.equal(preview.write, 0);
+  assert.equal(preview.writtenEarlier, 3);
+  for (const name of ["Night", "Morning", "Later"]) written(app, name);
+});
+
+test("The preview does not promise more entries than the import writes when two rows share an ID", async () => {
+  await using app = await lab();
+  const before = app.clock.state.entries.length;
+  const read = await app.post(
+    "/actions/read",
+    file([
+      `7,${MINE},,First,2026-12-01 09:00,2026-12-01 10:00,,no,,`,
+      `7,${MINE},,Second,2026-12-01 11:00,2026-12-01 13:00,,no,,`,
+    ]),
+  );
+  // Refusing the file is as honest as writing what the preview says.
+  if (read.status === "refused") return;
+  const preview = await app.post("/actions/preview");
+  const started = await app.post("/actions/start", { digest: preview.digest });
+  if (started.status === "started")
+    await app.settled(String(started.subjectId));
+  assert.equal(app.clock.state.entries.length - before, preview.write);
+});

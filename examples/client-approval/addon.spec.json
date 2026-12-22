@@ -53,5 +53,22 @@
       ]
     }
   ],
-  "$schema": "./node_modules/create-clockify-addon/addon.spec.schema.json"
+  "$schema": "./node_modules/create-clockify-addon/addon.spec.schema.json",
+  "decisions": {
+    "period.runningTimers": {
+      "choice": "skipped",
+      "by": "defaulted",
+      "reason": "A running entry is listed on the review page as Running and adds nothing to the total."
+    },
+    "people.viewers": {
+      "choice": "admins",
+      "by": "defaulted",
+      "reason": "The reviews page is for admins only. An admin sends one client's review as a signed link."
+    },
+    "records.deletedEntries": {
+      "choice": "follow",
+      "by": "defaulted",
+      "reason": "The add-on stores no entries. Each entry event reads the pending request again, and an approval whose entries no longer match what the approver saw is marked changed and needs a new link."
+    }
+  }
 }

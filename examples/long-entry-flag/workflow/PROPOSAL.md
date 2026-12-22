@@ -8,13 +8,83 @@ Review the request, the spec, the plan of API effects and the invariants below. 
 
 When someone logs a time entry longer than 10 hours in a single entry, flag it: add a tag "long-entry" to that entry and show admins a list of this week's flagged entries on a page in Clockify. Admins can set the threshold in hours.
 
+## Decisions
+
+Each question below has more than one valid reading of the request, and no test can tell which one the requester means. The answers are in `decisions` in `addon.spec.json`, and this approval covers them.
+
+### `period.timeZone`: In which time zone does a day, a week or a month start?
+
+Asked because `webhooks.entries` receives NEW_TIME_ENTRY, TIME_ENTRY_UPDATED and TIME_ENTRY_DELETED; the add-on has tables of its own; the request says "week".
+
+**Answer: `fixed`, a default that the requester did not give.** Reason: The page's week is computed in UTC and is labelled UTC. Entry starts are shown in UTC to every viewer.
+
+Example: Ana works in Belgrade (UTC+1). She starts an entry at 00:30 on Monday 12 January 2026, her time. That is 23:30 on Sunday 11 January in UTC, and 18:30 on Sunday in New York, where Mark works.
+
+- `viewer`: The time zone of the person who looks at the result. When Mark opens the page, the entry counts for Sunday, in the week of 5 January. When Ana opens it, the entry counts for Monday, in the week of 12 January. Two people can see different totals.
+- `user`: The time zone of the person who logged the time, from their Clockify profile. The entry counts for Monday 12 January for every viewer, because it was Monday for Ana. An entry of Mark at the same instant counts for his Sunday.
+- `workspace`: One time zone for the workspace, which an admin sets in the add-on. With Europe/Belgrade set, the entry counts for Monday 12 January for everyone, also for Mark.
+- `fixed` (chosen): One time zone written in the code: UTC, unless the reason names another. The entry counts for Sunday 11 January for everyone, also for Ana, who logged it on her Monday.
+- `instants`: No calendar day. The add-on reads exact instants, such as the last 24 hours or one entry's own start and end. The entry is neither Sunday's nor Monday's. The add-on shows no total for a day, a week or a month.
+
+### `period.weekStart`: On which day does a week start?
+
+Asked because `webhooks.entries` receives NEW_TIME_ENTRY, TIME_ENTRY_UPDATED and TIME_ENTRY_DELETED; the add-on has tables of its own; the request says "week".
+
+**Answer: `monday`, a default that the requester did not give.** Reason: The week runs from Monday 00:00 UTC for seven days. An entry belongs to the week in which it starts.
+
+Example: Ana logs 4 hours on Sunday 11 January 2026. Her Clockify profile starts the week on Monday. Mark's profile starts it on Sunday.
+
+- `monday` (chosen): Every week runs from Monday to Sunday. Ana's 4 hours belong to the week of 5 to 11 January, for everyone.
+- `sunday`: Every week runs from Sunday to Saturday. Ana's 4 hours open the week of 11 to 17 January, for everyone.
+- `profile`: The week start in the Clockify profile of the person whose time zone the period uses. On Ana's own page the 4 hours close the week of 5 to 11 January. On Mark's page the same Sunday opens the week of 11 to 17 January.
+- `workspace`: The week start in the Clockify settings of the workspace. With Sunday set for the workspace, Ana's 4 hours open the week of 11 to 17 January, although her own profile says Monday.
+- `no-weeks`: The add-on shows and totals no week. Ana's 4 hours appear under their day, their month or a range that the user picks, never under a week.
+
+### `period.runningTimers`: Does a timer that is still running count?
+
+Asked because `webhooks.entries` receives NEW_TIME_ENTRY and TIME_ENTRY_UPDATED.
+
+**Answer: `skipped`, a default that the requester did not give.** Reason: An entry without an end is never long: it gets no tag and no row.
+
+Example: Ana started a timer at 09:00. It is still running at 11:00, when the add-on reads her time.
+
+- `counted`: A running timer counts, up to the moment of the read. Ana's total includes 2 hours for the timer, and the figure grows with each look. An add-on that edits entries edits the timer's entry too.
+- `skipped` (chosen): Only finished entries count. The timer adds nothing until Ana stops it. At 11:00 her total does not show the 2 hours. An add-on that edits entries waits for the stop.
+
+### `people.viewers`: Who may see the result or get the message? Who counts as a "manager" or a "team lead"?
+
+Asked because `webhooks.entries` receives NEW_TIME_ENTRY, TIME_ENTRY_UPDATED and TIME_ENTRY_DELETED; the add-on has tables of its own; the add-on has a page.
+
+**Answer: `admins`, given by the requester.** The request asks to show the list to admins.
+
+Example: The workspace has Olga (owner), Ana (admin), Mark (team manager of Ivan and Lea), Petra (project manager of "Website"), Ivan and Lea (regular members).
+
+- `own`: Every person, for their own records only. Ivan sees his own hours. Olga sees only her own hours too, although she owns the workspace.
+- `admins-and-own`: The owner and the admins, for all records. Every other person, for their own records. Olga and Ana see the hours of all six people. Mark sees his own hours, and not those of Ivan and Lea.
+- `admins` (chosen): The owner and the admins, for all records. Nobody else. Olga and Ana see the hours of all six people. Mark and Petra are refused, although the request can call them managers.
+- `team-managers`: The owner and the admins, for all records. A team manager, for the people whom they manage. Mark sees the hours of Ivan and Lea. Petra manages a project and no people, so she is refused.
+- `project-managers`: The owner and the admins, for all records. A project manager, for the projects that they manage. Petra sees the hours on "Website" and on no other project. Mark is refused.
+- `chosen`: The people whom an admin picks in the add-on, whatever their Clockify role is. Ana picks Petra and Lea. Both see the hours of all six people, and Mark is refused.
+- `everyone`: Every person, for all records. Ivan sees the hours of Olga and of everyone else.
+
+### `records.deletedEntries`: What happens to the add-on's own record of a time entry that is deleted or restored in Clockify?
+
+Asked because `webhooks.entries` receives NEW_TIME_ENTRY, TIME_ENTRY_UPDATED and TIME_ENTRY_DELETED; the add-on has tables of its own.
+
+**Answer: `follow`, a default that the requester did not give.** Reason: A deleted entry's row is removed at once. No restore event is subscribed, so a restored long entry stays off the page until its next create or update event.
+
+Example: The add-on has counted a 3-hour entry of Ana. Ana deletes the entry. The next day an admin restores it.
+
+- `follow` (chosen): The add-on follows Clockify: a deleted entry leaves its lists and totals, and a restored entry returns. The 3 hours go at the deletion and come back at the restore.
+- `keep`: The add-on keeps what it recorded, as a ledger or an audit log does. The 3 hours stay in the add-on's record after the deletion. The record can show that the entry was deleted.
+
 ## Add-on
 
 - Runtime `node`, store `sqlite`, manifest schema 1.6, lowest plan FREE.
 - Description: Flags each finished time entry longer than an admin-set threshold (default 10 hours) with the tag long-entry, and lists this week's flagged entries on an admin sidebar page.
 - Manifest scopes: `TAG_READ`, `TAG_WRITE`, `TIME_ENTRY_READ`, `TIME_ENTRY_WRITE`.
 - Page `components.flagged`: sidebar "Long entries", ADMINS.
-- Webhook `webhooks.entries` on NEW_TIME_ENTRY, TIME_ENTRY_UPDATED, TIME_ENTRY_DELETED, mode reconcile, calls `timeEntries.get`, `timeEntries.update`, `tags.list`, `tags.create`.
+- Webhook `webhooks.entries` on NEW_TIME_ENTRY, TIMER_STOPPED, TIME_ENTRY_UPDATED, TIME_ENTRY_SPLIT, TIME_ENTRY_DELETED, TIME_ENTRY_RESTORED, mode reconcile, calls `timeEntries.get`, `timeEntries.update`, `tags.list`, `tags.create`.
 - Stored tables: `flagged_entries`. Uninstall deletes the workspace's rows from each.
 
 ## Settings
@@ -32,7 +102,7 @@ Clockify operations the add-on calls: 4 (2 read, 2 write). Effects and retry saf
 | `timeEntries.get`    | `GET /workspaces/{workspaceId}/time-entries/{timeEntryId}` | read (documented)   | TIME_ENTRY_READ (recorded)  | safe (inferred) | `webhooks.entries` |
 | `timeEntries.update` | `PUT /workspaces/{workspaceId}/time-entries/{timeEntryId}` | update (documented) | TIME_ENTRY_WRITE (recorded) | safe (observed) | `webhooks.entries` |
 
-Clockify sends: NEW_TIME_ENTRY, TIME_ENTRY_UPDATED, TIME_ENTRY_DELETED.
+Clockify sends: NEW_TIME_ENTRY, TIMER_STOPPED, TIME_ENTRY_UPDATED, TIME_ENTRY_SPLIT, TIME_ENTRY_DELETED, TIME_ENTRY_RESTORED.
 
 ## Invariants
 
@@ -52,4 +122,4 @@ Built in: uninstall removes the installation and every row of the add-on's table
 
 ## Risks to review
 
-- None found.
+- `records.deletedEntries` is `follow`, but no webhook receives TIME_ENTRY_RESTORED. The add-on then learns of that change only when a handler reads the entries again.

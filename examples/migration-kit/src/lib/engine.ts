@@ -392,8 +392,8 @@ function hourlyOf(entry: ListedEntry): number | undefined {
 
 /**
  * Read back every row the migration wrote and compare it with the source: person, times, project, billable state,
- * description and, where Clockify shows it, the hourly rate. Refused rows are left out of both totals. An entry deleted
- * in Clockify is reported missing and its row is released, so the next import writes it again.
+ * description and, where Clockify shows it, the hourly rate. A refused row counts in the expected total and fails the
+ * check, because Clockify does not have its time. An entry deleted in Clockify is reported missing and its row is released, so the next import writes it again.
  */
 export async function reconcile(
   runtime: EngineRuntime,
@@ -417,14 +417,20 @@ export async function reconcile(
     await runtime.fence();
     const key = rowKey("entry", row.entry.id);
     const receipt = await runtime.getRow(key);
-    if (receipt?.status === "refused") {
-      refused++;
-      continue;
-    }
     const source = row.entry;
     const rate = source.billable ? (source.billableRateCents ?? 0) : 0;
     expected.seconds += seconds(source);
     expected.billableCents += billableCents(source);
+    if (receipt?.status === "refused") {
+      refused++;
+      issue({
+        sourceId: source.id,
+        field: "refused",
+        expected: "created",
+        actual: receipt.reason,
+      });
+      continue;
+    }
     if (receipt?.status !== "created") {
       issue({
         sourceId: source.id,
