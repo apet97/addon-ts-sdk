@@ -35,6 +35,7 @@ export type AddonSpecErrorCode =
   | "E_JOB_STATES"
   | "E_DECISION_CONTRADICTED"
   | "E_HANDLER_DELETE_CLOCKIFY"
+  | "E_HANDLER_INSTALL_CLOCKIFY"
   | "E_MISSING_HANDLER"
   | "E_UNUSED_HANDLER"
   | "E_GENERATED_DRIFT"
@@ -295,7 +296,7 @@ interface Spec extends Pages {
         readonly tabs: List<Tab>;
       });
   readonly lifecycle?: {
-    readonly installed?: Hook;
+    readonly installed?: { readonly start?: string };
     readonly deleted?: Named<never>;
     readonly statusChanged?: Hook;
     readonly settingsUpdated?: Hook;
@@ -584,6 +585,8 @@ export interface ScopeCheckOptions {
 export interface ScopeFinding {
   readonly code:
     | "E_CALL_UNDECLARED"
+    | "E_HANDLER_DELETE_CLOCKIFY"
+    | "E_HANDLER_INSTALL_CLOCKIFY"
     | "E_OPERATION_UNUSED"
     | "E_HANDLER_STUB"
     | "E_CALL_DYNAMIC"

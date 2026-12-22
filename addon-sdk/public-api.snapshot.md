@@ -10310,6 +10310,7 @@ export declare function runnerLifecycle(options?: Pick<JobRunnerOptions, "maxCon
     reserve: (id: string, settled: Promise<void>) => "already-running" | "shutting-down" | "too-many-jobs" | "reserved";
     trackLookup: <T>(task: Promise<T>) => Promise<T>;
     release: (id: string) => void;
+    pause: (id: string, wait: Promise<void>) => Promise<void>;
     shutdown: () => Promise<void>;
     running(id: string, slot: Extract<{
         status: "starting";
@@ -10501,6 +10502,7 @@ export declare function jobLifecycle(maxJobs: number, waitMs: number): {
     reserve: (id: string, settled: Promise<void>) => "already-running" | "shutting-down" | "too-many-jobs" | "reserved";
     trackLookup: <T>(task: Promise<T>) => Promise<T>;
     release: (id: string) => void;
+    pause: (id: string, wait: Promise<void>) => Promise<void>;
     shutdown: () => Promise<void>;
     running(id: string, slot: Extract<Slot, {
         status: "running";
@@ -10629,7 +10631,7 @@ export { stopTimer, type StopTimerResult } from "./timers.js";
 export { writeOnce, type FreshRead, type WriteNotNeeded, type WriteOnceOptions, type WriteOnceResult, } from "./writes.js";
 export type { AddonPlan, CompileOptions } from "./compile.js";
 export type { RuntimeEnv } from "./context.js";
-export type { AddonDefinition, ComponentAsset, DeletedContext, LifecycleContext, Store, } from "./definition.js";
+export type { AddonDefinition, ComponentAsset, DeletedContext, InstalledContext, LifecycleContext, Store, } from "./definition.js";
 export { component, webhook, action, view, hostedSettings, handlersFor, job, linkPage, type ComponentContext, type HandlerContext, type QueryValue, type RouteInputs, type HandlerResponse, type HandlerResult, type WebhookContext, } from "./handlers.js";
 export type { AddonInstance } from "./instance.js";
 export { DEFAULT_LINK_EXPIRY_SECONDS, FEED_KEY_PARAMETER, LINK_HEADER, MAX_LINK_EXPIRY_SECONDS, type AddonLinks, type Link, type LinkContext, } from "./links.js";
@@ -10670,7 +10672,7 @@ export interface CompiledAddon {
  * Raw handlers and builder callbacks infer the declared settings and each handler's operations.
  * Use handlersFor(settings) to type helpers declared outside the definition.
  */
-export declare function defineAddon<const T extends ManagedSettings | undefined = undefined, const A extends UnverifiedOperation = never, const I extends Allowed<NoInfer<A>> = never, const C extends Allowed<NoInfer<A>> = never, const M extends Allowed<NoInfer<A>> = never, const G extends object = object, const H extends object = object>(input: AuthorInput<T, A, I, C, M, G, H>): CompiledAddon;
+export declare function defineAddon<const T extends ManagedSettings | undefined = undefined, const A extends UnverifiedOperation = never, const C extends Allowed<NoInfer<A>> = never, const M extends Allowed<NoInfer<A>> = never, const G extends object = object, const H extends object = object>(input: AuthorInput<T, A, C, M, G, H>): CompiledAddon;
 /**
  * The same add-on with other parts: the migrations of an earlier release, another store, or jobs that a tool watches.
  * Use it and not `defineAddon({ ...addon.definition })`. A compiled definition already holds the webhooks and the job
@@ -11675,6 +11677,7 @@ import type { WebhookEventName } from "@apet97/clockify115-sdk/webhook-events";
 import type { ClockifySettings, ClockifyWebhook } from "../clockify/generated/v1_6.js";
 import { type ComponentAsset, type Definition } from "./definition.js";
 import { type Route, type Webhook } from "./handlers.js";
+import { type Machine } from "./job-machines.js";
 import { type Policy, type Uses } from "./policy.js";
 import { type Values } from "./settings.js";
 export interface CompileOptions {
@@ -11700,7 +11703,7 @@ export declare function buildPlan(def: Definition, options: CompileOptions): {
     pages: BrowserRoute[];
     links: import("./links.js").LinkRoute[];
     subscriptions: Subscription[];
-    machines: import("./job-machines.js").Machine[];
+    machines: Machine[];
     managed: ClockifySettings | undefined;
 } | Promise<{
     manifest: import("../index.js").ClockifyManifest<import("../index.js").ClockifyManifestSchemaVersion>;
@@ -11708,7 +11711,7 @@ export declare function buildPlan(def: Definition, options: CompileOptions): {
     pages: BrowserRoute[];
     links: import("./links.js").LinkRoute[];
     subscriptions: Subscription[];
-    machines: import("./job-machines.js").Machine[];
+    machines: Machine[];
     managed: ClockifySettings | undefined;
 }>;
 export type AddonPlan = Awaited<ReturnType<typeof buildPlan>>;
@@ -11767,6 +11770,8 @@ export type WaitUntil = (task: Promise<unknown>) => void;
 export interface Fence {
     readonly kind: "request" | "job";
     readonly check: () => Promise<void>;
+    /** Wait without a place among the running jobs. */
+    readonly pause?: (ms: number) => Promise<void>;
 }
 export declare const continuation: unique symbol;
 type ContextRequest = AddonRequest & {
@@ -11805,6 +11810,14 @@ export declare function services(definition: Definition, plan: AddonPlan, stores
         readonly workspaceId: string;
         readonly addonId: string;
     }, waitUntil?: WaitUntil) => import("./jobs.js").ScheduledJobs;
+    startSetup: (identity: {
+        readonly workspaceId: string;
+        readonly addonId: string;
+    }, waitUntil?: WaitUntil) => Promise<void>;
+    resumeSetup: (identity: {
+        readonly workspaceId: string;
+        readonly addonId: string;
+    }, waitUntil?: WaitUntil) => Promise<void>;
     links: (workspaceId: string, addonId: string, bound?: string) => AddonLinks;
     linkContext: (request: ContextRequest, route: LinkRoute, credential: string, writes: SentWrites) => Promise<LinkContext<Uses> | undefined>;
     verification: {
@@ -11868,6 +11881,20 @@ export type LifecycleContext<P, U extends Uses = never, S = Values> = HandlerCon
     /** The verified lifecycle payload. */
     readonly payload: P;
 };
+/**
+ * What onInstalled gets. Clockify refuses the new installation token until the add-on has answered INSTALLED, so there
+ * is no Clockify client. `onInstalled: { start: "<job>" }` starts a job, which has one.
+ */
+export type InstalledContext<S = Values> = Omit<LifecycleContext<ClockifyInstalledLifecyclePayload, never, S>, "clockify">;
+type InstalledHook<S> = ((ctx: Passed<InstalledContext<S>>) => Result<HandlerResponse>) | {
+    handler(ctx: InstalledContext<S>): Result<HandlerResponse>;
+    readonly start?: never;
+    readonly uses?: never;
+} | {
+    readonly start: string;
+    readonly handler?: never;
+    readonly uses?: never;
+};
 type Hook<P, U extends Uses, S> = ((ctx: Passed<LifecycleContext<P, U, S>>) => Result<HandlerResponse>) | (OperationList<U> & {
     handler(ctx: LifecycleContext<P, U, S>): Result<HandlerResponse>;
 });
@@ -11908,7 +11935,7 @@ interface Metadata extends PolicyInput {
     /** Runs after the SDK deleted the installation and every row that names it. Clean up outside systems here. */
     onDeleted?(ctx: DeletedContext): Result<HandlerResponse>;
 }
-export interface AddonDefinition<U extends Uses = Uses, S = Values, I extends U = U, C extends U = U, M extends U = U> extends Metadata {
+export interface AddonDefinition<U extends Uses = Uses, S = Values, C extends U = U, M extends U = U> extends Metadata {
     readonly settings?: Settings<U>;
     readonly components?: Built<Collection<Component<U, S>>, typeof component>;
     readonly webhooks?: Built<Collection<Webhook<WebhookEventName, U, S, never>>, typeof webhook>;
@@ -11917,7 +11944,11 @@ export interface AddonDefinition<U extends Uses = Uses, S = Values, I extends U 
     readonly jobs?: Built<Readonly<Record<string, Job<U, S>>>, typeof job>;
     /** Public pages opened through signed links. Each link acts on one subject of one installation. */
     readonly links?: Built<Readonly<Record<string, Link<U, S>>>, typeof linkPage>;
-    readonly onInstalled?: Hook<ClockifyInstalledLifecyclePayload, I, S>;
+    /**
+     * Runs after the SDK stored the installation. A handler has no Clockify client. With `{ start: "<job>" }` the SDK starts
+     * that job with its name as the subject ID, so it never runs twice at the same time for one installation.
+     */
+    readonly onInstalled?: InstalledHook<S>;
     readonly onStatusChanged?: Hook<ClockifyStatusChangedLifecyclePayload, C, S>;
     readonly onSettingsUpdated?: Hook<ClockifySettingsUpdatedLifecyclePayload, M, S>;
 }
@@ -11957,7 +11988,7 @@ type NoSettings = SettingsValues<undefined>;
 type HostedInput<H, U extends Uses> = Selection<H, U, NoSettings> & HostedSettings<Extract<H["uses" & keyof H], U>, NoSettings, unknown> & {
     readonly events?: never;
 };
-export type AuthorInput<T extends ManagedSettings | undefined, A extends UnverifiedOperation, I extends Allowed<A>, C extends Allowed<A>, M extends Allowed<A>, G extends object, H extends object> = Omit<AddonDefinition<Allowed<NoInfer<A>>, SettingsValues<NoInfer<T>>, I, C, M>, Group | "settings"> & Authored<G, Allowed<NoInfer<A>>, SettingsValues<NoInfer<T>>> & {
+export type AuthorInput<T extends ManagedSettings | undefined, A extends UnverifiedOperation, C extends Allowed<A>, M extends Allowed<A>, G extends object, H extends object> = Omit<AddonDefinition<Allowed<NoInfer<A>>, SettingsValues<NoInfer<T>>, C, M>, Group | "settings"> & Authored<G, Allowed<NoInfer<A>>, SettingsValues<NoInfer<T>>> & {
     readonly settings?: T | HostedInput<H, Allowed<NoInfer<A>>>;
     readonly acceptUnverifiedOperations?: readonly A[];
 };
@@ -12001,7 +12032,7 @@ export interface HandlerContext<U extends Uses = never, S = Values> {
     readonly claims: ClockifyLifecycleMatchedClaims;
     /** The request: method, path, headers, query and body. */
     readonly request: AddonRequest;
-    /** The Clockify operations in `uses`, for this workspace. A component, a view and an action call with the viewer's token, and so with the viewer's rights. A webhook, a lifecycle hook, a job and a link page call with the installation token. Another operation throws `BridgeGuardError`. */
+    /** The Clockify operations in `uses`, for this workspace. A component, a view and an action call with the viewer's token, and so with the viewer's rights. A webhook, a lifecycle hook, a job and a link page call with the installation token. `installed` and `deleted` have no client. Another operation throws `BridgeGuardError`. */
     readonly clockify: BridgeWorkspace<U>;
     /** The managed setting values. A field without a saved value has its declared value. */
     readonly settings: S;
@@ -12847,20 +12878,22 @@ export type ScheduleOutcome = Identity & {
     readonly status: "refused";
     readonly reason: JobRefusal["reason"];
 });
-/** A scheduled job runs again after it ends, so its start kind must leave each final state. */
+/** A job that the SDK starts again under the same subject ID, so its start kind must leave each final state. */
+export declare function checkRestart({ name, source, kind }: Pick<Machine, "name" | "source" | "kind">, purpose: string): void;
 export declare function checkSchedule(machine: Omit<Machine, "table">): void;
 /**
  * Start each due scheduled job once. A job is due when its period has passed between the check that started its last run
  * and this check, however long that run took, and when no run is open. The receipt keeps the time of the check, so each
  * process on a store counts from the same moment and not from its own timer. A scheduled run uses the job name as its
- * subject ID and expects the revision it judged due, so the processes start it once per period.
+ * subject ID and expects the revision it judged due, so the processes start it once per period. `resume` first starts a
+ * set-up that did not finish.
  */
 export declare function runSchedules(db: SqlDatabase | undefined, machines: readonly Machine[], jobsFor: (identity: Identity) => ScheduledJobs, 
 /** The time of this check, and how long before the end of its period a job may start. */
 { at: checkedAt, marginMs }: {
     readonly at: number;
     readonly marginMs: number;
-}): Promise<ScheduleOutcome[]>;
+}, resume?: (identity: Identity) => Promise<void>): Promise<ScheduleOutcome[]>;
 export {};
 ```
 
@@ -12872,7 +12905,7 @@ import type { JobLimits, WrappedJobFields } from "../jobs/preset.js";
 import { type Scheduled } from "../jobs/runner.js";
 import { type AddonErrorReporter } from "../shared/addon.js";
 import { type SqlDatabase } from "../stores/sql.js";
-import type { Fence } from "./context.js";
+import type { Fence, WaitUntil } from "./context.js";
 import { type Deliver, type DeliveryRules } from "./deliver.js";
 import type { SentWrites } from "./failures.js";
 import { type JobProgress, type Kit } from "./kit.js";
@@ -12982,8 +13015,13 @@ export declare const scopedSubjectId: (workspaceId: string, addonId: string, id:
 export declare const JOB_SLEEP_TICK_MS = 250;
 /** How long after a lease expires a start that the lease refused tries once more. */
 export declare const JOB_LEASE_EXPIRY_MARGIN_MS = 1000;
-export declare function startRunners(db: SqlDatabase | undefined, machines: readonly Machine[], options?: JobOptionsOverride, onError?: AddonErrorReporter, kit?: Kit, observe?: (event: AddonEvent) => void, delivery?: DeliveryRules): Promise<{
-    forInstallation: ({ workspaceId, addonId }: Identity, bind: Bind, waitUntil?: (task: Promise<unknown>) => void, owner?: string, writes?: SentWrites) => ScheduledJobs;
+export declare function startRunners(db: SqlDatabase | undefined, machines: readonly Machine[], options?: JobOptionsOverride, onError?: AddonErrorReporter, kit?: Kit, observe?: (event: AddonEvent) => void, delivery?: DeliveryRules, 
+/** The job that each installation starts. */
+setup?: string): Promise<{
+    setup: string | undefined;
+    forInstallation: ({ workspaceId, addonId }: Identity, bind: Bind, waitUntil?: WaitUntil, owner?: string, writes?: SentWrites) => ScheduledJobs;
+    startSetup: (identity: Identity, bind: Bind, waitUntil?: WaitUntil) => Promise<void>;
+    resumeSetup: (identity: Identity, bind: Bind, waitUntil?: WaitUntil) => Promise<void>;
     repairInterrupted: () => Promise<void>;
     shutdown: () => Promise<void>;
     readonly accepting: boolean;

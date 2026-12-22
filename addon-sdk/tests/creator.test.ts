@@ -634,7 +634,7 @@ describe("add-on spec v2", () => {
         entries: { type: "widget", actions: { reload: { uses: ["workspaces.get"] } } },
       },
       settings: { kind: "hosted", views: { recent: { uses: ["users.list"] } } },
-      lifecycle: { installed: { uses: ["timeEntries.listForUser"] }, deleted: {} },
+      lifecycle: { statusChanged: { uses: ["timeEntries.listForUser"] }, deleted: {} },
       jobs: { run: { ...custom, uses: ["users.list"] } },
       webhooks: { change: { events: "NEW_TAG" } },
     };
@@ -692,6 +692,17 @@ describe("add-on spec v2", () => {
       "auditLogReport.search",
     ],
     [{ lifecycle: { deleted: { uses: [] } } }, "E_HANDLER_DELETE_CLOCKIFY", "deleted.uses"],
+    [
+      { lifecycle: { installed: { uses: ["workspaces.get"] } } },
+      "E_HANDLER_INSTALL_CLOCKIFY",
+      'start it with "installed": { "start": "<job>" }',
+    ],
+    [{ lifecycle: { installed: { start: "absent" } } }, "E_JOB_STATES", "Unknown job absent"],
+    [
+      { lifecycle: { statusChanged: { start: "load" } }, jobs: { load: {} } },
+      "E_SPEC_SCHEMA",
+      "lifecycle.statusChanged.start",
+    ],
     [{ settings: { kind: "hosted", url: "/bad" } }, "E_SPEC_SCHEMA", "$.settings.url"],
     [{ settings: { kind: "hosted", tabs: [] } }, "E_SPEC_SCHEMA", "$.settings.tabs"],
     [{ webhooks: { sync: { events: ["NEW_TAG", "DUMMY"] } } }, "E_WEBHOOK_EVENT_UNKNOWN", "DUMMY"],
@@ -1936,6 +1947,42 @@ describe("spec project ownership", () => {
     expect(() => compileSpec({ ...baseSpec, jobs: { digest: { ...once, every: "day" } } })).toThrow(
       "Job digest: kind sync must also start from done to run on a schedule.",
     );
+  });
+
+  it("starts a job at each installation, without a handler file, and waits for it in the signed test", async () => {
+    const { directory, at } = await fixture();
+    const { handlers } = await generateFromSpec({
+      directory,
+      spec: {
+        ...baseSpec,
+        lifecycle: { installed: { start: "setup" }, deleted: {} },
+        jobs: { setup: { every: "day", uses: ["tags.list"] } },
+      },
+    });
+    expect(handlers).toEqual(["src/handlers/lifecycle.deleted.ts", "src/handlers/jobs.setup.ts"]);
+    const read = (name: string) => readFile(at(name), "utf8");
+    expect(await read("src/generated/addon.ts")).toContain('onInstalled: { start: "setup" }');
+    expect(await read("src/generated/handlers.ts")).not.toContain("startJob");
+    const signed = await read("tests/addon.e2e.test.ts");
+    expect(signed).toContain('await finished("setup", "succeeded");');
+    // The installation started it already, so the scheduled part asks only how its run ended.
+    expect(signed).toContain('assert.equal(ended.get(job), "succeeded", job);');
+    await generatedPages(at);
+    const { addon } = (await import(at("src/generated/addon.ts"))) as {
+      addon: { compile(): Promise<{ manifest: { scopes: string[] } }> };
+    };
+    expect((await addon.compile()).manifest.scopes).toEqual(["TAG_READ"]);
+  });
+
+  it("gives the handler of an installation a context without a Clockify client", async () => {
+    const { directory, at } = await fixture();
+    await generateFromSpec({
+      directory,
+      spec: { ...baseSpec, lifecycle: { installed: {}, deleted: {} } },
+    });
+    const context = await readFile(at("src/generated/context.ts"), "utf8");
+    expect(context).toContain('"lifecycle.installed": SDK.InstalledContext<Settings>;');
+    expect(context).not.toContain("operations");
   });
 
   it("names missing bootstrap files, unexpected folders and case-only renames", async () => {

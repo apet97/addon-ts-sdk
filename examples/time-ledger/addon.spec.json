@@ -36,7 +36,7 @@
   },
   "projections": { "entries": { "source": "timeEntries", "running": false } },
   "lifecycle": {
-    "installed": { "uses": ["workspaces.get"] },
+    "installed": {},
     "statusChanged": {},
     "settingsUpdated": {},
     "deleted": {}

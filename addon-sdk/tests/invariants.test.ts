@@ -58,6 +58,32 @@ async function seen(world: InvariantWorld): Promise<string[]> {
 }
 
 describe("checkInvariants", { timeout: 60_000 }, () => {
+  it("checks the rules after the job that the installation starts", async () => {
+    const setup = defineAddon({
+      ...base,
+      store: "sqlite",
+      onInstalled: { start: "setup" },
+      jobs: {
+        setup: job({
+          async run(ctx) {
+            await ctx.sleep(300);
+            await ctx.storage.put("people", "seen", ["setup"]);
+          },
+        }),
+      },
+    });
+    const report = await checkInvariants({
+      addon: setup,
+      runs: 1,
+      length: 0,
+      steps: [{ name: "nothing", run: () => undefined }],
+      invariants: [
+        { name: "the set-up is done", check: async (world) => (await seen(world)).length === 1 },
+      ],
+    });
+    expect(report.failures).toEqual([]);
+  });
+
   it("acts as roster members, restarts on the same database, lets time pass and stands between the add-on and Clockify", async () => {
     const calls: string[] = [];
     const setups: number[] = [];

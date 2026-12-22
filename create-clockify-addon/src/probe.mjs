@@ -5,13 +5,13 @@ import { inspect, isDeepStrictEqual } from "node:util";
 import { addonTables, cleanupCheck, tableTexts } from "./cleanup.mjs";
 import { compileSpec } from "./compile.mjs";
 import { createExercise } from "./exercise.mjs";
+import { acceptedForeign, refused } from "./foreign-requests.mjs";
 import { operatorSecrets } from "./outside.mjs";
 import { keepLocal, unmet, watchTraffic } from "./traffic.mjs";
 
 const parentOrigin = "https://app.clockify.me";
 const minHstsSeconds = 31_536_000;
 const keyBytes = 32;
-const refused = new Set([401, 403]);
 const jwt = /eyJ[\w-]{10,}\.[\w-]{10,}\.[\w-]{10,}/g;
 /** What openTwin says when the add-on refuses its installation. */
 const refusedInstallation = /^INSTALLED answered (\d+)\.$/;
@@ -256,12 +256,6 @@ export async function main(load, output) {
         timings.push({ label, ms: worked + clock() - paused });
     }
   };
-  const stranger = emulateAddon({
-    manifest,
-    role: "owner",
-    now,
-    handler: (request) => twin.app.fetchHandler(request),
-  });
   const installed = (failures) =>
     check(
       "lifecycle.installed",
@@ -327,47 +321,20 @@ export async function main(load, output) {
       "These routes answer unsigned requests:",
     );
     installed([]);
-    const foreign = [];
-    if (!refused.has((await stranger.sendLifecycle("INSTALLED")).status))
-      foreign.push("INSTALLED");
-    for (const { path } of pages)
-      if (!refused.has((await stranger.sendComponent(path)).status))
-        foreign.push(path);
-    for (const { event, path, payload } of fixtures.webhookExamples)
-      if (
-        !refused.has(
-          (
-            await stranger.sendWebhook(
-              event,
-              { ...payload, workspaceId: stranger.workspaceId },
-              { path },
-            )
-          ).status,
-        )
-      )
-        foreign.push(path);
-    // Signed for this installation, but naming another workspace in the payload.
-    const elsewhere = clock.workspaceId.replace(/.$/, (last) =>
-      last === "0" ? "1" : "0",
-    );
-    for (const { event, path, payload } of fixtures.webhookExamples)
-      if (
-        !refused.has(
-          (
-            await clock.sendWebhook(
-              event,
-              { ...payload, workspaceId: elsewhere },
-              { path },
-            )
-          ).status,
-        )
-      )
-        foreign.push(`${path} (another workspace)`);
     check(
       "auth.foreign",
-      foreign,
-      "Requests signed by another key, or naming another workspace, are refused.",
-      "These routes accept another signing key or workspace:",
+      await acceptedForeign({
+        emulateAddon,
+        clock,
+        manifest,
+        now,
+        handler: (request) => app.fetchHandler(request),
+        pages,
+        routes: fixtures.routes,
+        webhookExamples: fixtures.webhookExamples,
+      }),
+      "Requests signed by another key, for another add-on or with another workspace are refused.",
+      "The add-on accepts requests that are not for it:",
     );
     const rendered = [];
     const headers = [];
@@ -517,7 +484,6 @@ export async function main(load, output) {
     } else await runtimeChecks();
   } finally {
     logs.restore();
-    await stranger.close();
     await twin?.close();
     await storage.close?.();
   }

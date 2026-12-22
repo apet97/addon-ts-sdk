@@ -291,14 +291,17 @@ for (const [timeZone, now, from, to] of [
   });
 
 test("a running timer is not listed, because Clockify does not let it stop before the required fields are set", async (t) => {
-  // The emulator starts a timer without a required project from its behaviour model, and answers 501 to its stop. The
-  // API behaviour guide of the Clockify SDK has the rule: such a timer runs, and Clockify refuses to stop it.
-  const app = await start(t, undefined, { decisions: "model" });
+  const app = await start(t);
   const timer = await app.save("POST", "", {
     start: "2026-12-16T11:00:00Z",
     description: "Running",
   });
   assert.equal(timer.timeInterval.end, null);
+  const stop = await app.user("PATCH", `/user/${OWNER}/time-entries`, {
+    end: "2026-12-16T11:30:00Z",
+  });
+  assert.equal(stop.status, 400);
+  assert.match(String(stop.body.message), /Project is either required field/);
   await app.saveBefore(["forceProjects"], "PUT", "/" + timer.id, {
     start: "2026-12-16T11:00:00Z",
     description: "Still running",
@@ -320,8 +323,7 @@ const describe = (description: string, tagIds: string[] = []) => ({
 });
 
 test("the stop of a timer counts as a change", async (t) => {
-  // No recording covers a timer on a project, or its stop in a workspace that requires one.
-  const app = await start(t, {}, { decisions: "model" });
+  const app = await start(t);
   await app.save("POST", "", {
     start: "2026-12-16T11:00:00Z",
     projectId: PUBLIC,
