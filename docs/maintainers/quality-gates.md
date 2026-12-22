@@ -6,7 +6,7 @@ The root script `npm run ci:verify` is the canonical local gate, and the CI jobs
 
 ## Setup
 
-The build uses the declarations of the built `@apet97/clockify115-sdk`, and integration tests use `@apet97/clockify115-testkit`. Set `CLOCKIFY_TEST_POSTGRES_URL` to an isolated PostgreSQL 16 test database that can create and drop schemas: tests that need it fail without it. SQLite and Miniflare D1 use disposable local databases.
+The build uses the declarations of the built `@apet97/clockify115-sdk`, and integration tests use `@apet97/clockify115-testkit`. Set `CLOCKIFY_TEST_POSTGRES_URL` to an isolated PostgreSQL 16 test database whose user can create and drop schemas and databases: tests that need it fail without it. SQLite and Miniflare D1 use disposable local databases.
 
 Both packages come from `clockify-ts-sdk`, at the commit that `.clockify-ts-sdk-ref` names.
 You need Node 24.15 or later to build an add-on: this repository, the creator and every generated project use it. The published packages also run in an application on Node 22.13 or later. You also need Git and Make.
