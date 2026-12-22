@@ -162,13 +162,13 @@
     "late": {
       "question": "How long does time count that somebody saves for a month that has ended?",
       "options": {
-        "week": "For 7 days. A message for the ended month still goes out, and it names the month.",
+        "month": "Until the next month ends. A message for the ended month names it.",
         "none": "Not at all. Time that is saved after the last check of a month sends nothing.",
-        "other": "For another number of days, at most 28. Change LATE_DAYS in src/lib/usage.ts."
+        "other": "For more months. Change LATE_MONTHS in src/lib/usage.ts."
       },
-      "choice": "week",
+      "choice": "month",
       "by": "open",
-      "reason": "In the first 7 days of a month the check also reads the month before. It compares that month again when it has more time than at the last check."
+      "reason": "Each check reads this month and the one before, with the limit and the thresholds that each of them had."
     },
     "overnight": {
       "question": "To which month belongs an entry that starts on the last day of a month and ends after midnight?",

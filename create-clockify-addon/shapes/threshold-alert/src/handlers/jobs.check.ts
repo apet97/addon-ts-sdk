@@ -12,73 +12,57 @@ import {
   settle,
 } from "../lib/alerts.js";
 import {
-  CHECKED,
-  configOf,
-  lastCheck,
   LIMITS,
+  limitsOf,
   SETTINGS,
   SIGNING_SECRET,
-  type Checked,
   type Limit,
+  type Settings,
 } from "../lib/config.js";
 import { stored } from "../lib/stored.js";
 import { monthsAt, reached, usage } from "../lib/usage.js";
 
 /**
- * Compare the hours of this month with the limits, raise one alert for each threshold that is reached, and send the
- * alerts that wait. A month that has ended is compared again only when it has more time than at the last check, or when
- * an admin saved the limit or the settings after that check and before the month ended.
+ * Compare the hours of each month with the limits and the thresholds that it had, raise one alert for each threshold that
+ * is reached, and send the alerts that wait.
  */
 const handler: JobHandler<"jobs.check"> = async (ctx) => {
   const { workspaceId } = ctx;
-  const config = await configOf(ctx.storage);
-  if (!config) return;
-  const { timeZone, percents, destination } = config;
+  const settings = await stored<Settings>(ctx.storage, SETTINGS);
   const limits = await stored<Limit>(ctx.storage, LIMITS);
-  if (limits.length) {
-    const now = ctx.now();
-    const last = await lastCheck(ctx.storage);
-    const names = await projectNames(ctx.clockify);
-    const used: Record<string, Record<string, number>> = {};
-    const found: SqlStatement[] = [];
-    for (const month of monthsAt(now, timeZone)) {
-      const period = month.from.slice(0, 7);
-      const end = Date.parse(month.end);
-      const total = await usage(ctx.clockify, month);
-      const seen = (used[period] = {} as Record<string, number>);
-      for (const { projectId, hours, savedAt } of limits) {
-        const usedMs = total.get(projectId) ?? 0;
-        seen[projectId] = usedMs;
-        const before = last?.used[period]?.[projectId];
-        const moreTime = before !== undefined && usedMs > before;
-        const savedSince = [savedAt, config.savedAt].some(
-          (at) => at < end && at > (last?.at ?? 0),
+  const current = settings.at(-1);
+  if (!current || !limits.length) return;
+  const raisedAt = ctx.now();
+  const months = monthsAt(raisedAt, current.timeZone);
+  const used = await usage(ctx.clockify, months);
+  const names = await projectNames(ctx.clockify);
+  const found: SqlStatement[] = [];
+  for (const { from, end } of months) {
+    const period = from.slice(0, 7);
+    const inMonth = ({ savedAt }: { readonly savedAt: number }) =>
+      savedAt < Date.parse(end);
+    const percents = settings.filter(inMonth).at(-1)?.percents ?? [];
+    for (const [projectId, hours] of limitsOf(limits.filter(inMonth))) {
+      const projectName = names.get(projectId) ?? projectId;
+      const usedMs = used.get(`${period} ${projectId}`) ?? 0;
+      const limitMs = hoursToMilliseconds(hours);
+      for (const percent of reached(usedMs, limitMs, percents))
+        found.push(
+          raise(workspaceId, {
+            projectId,
+            projectName,
+            percent,
+            period,
+            usedMs,
+            limitMs,
+            raisedAt,
+          }),
         );
-        if (now >= end && !moreTime && !savedSince) continue;
-        const limitMs = hoursToMilliseconds(hours);
-        for (const percent of reached(usedMs, limitMs, percents))
-          found.push(
-            raise(workspaceId, {
-              projectId,
-              projectName: names.get(projectId) ?? projectId,
-              percent,
-              period,
-              usedMs,
-              limitMs,
-              raisedAt: now,
-            }),
-          );
-      }
     }
-    if (found.length) await ctx.fencedAtomic(found);
-    // Last: a check that stops before this line compares the same time again.
-    await ctx.fence();
-    await ctx.storage.put(SETTINGS, CHECKED, {
-      at: now,
-      used,
-    } satisfies Checked);
   }
+  if (found.length) await ctx.fencedAtomic(found);
 
+  const { destination } = current;
   const secret = await ctx.secrets.get(SIGNING_SECRET);
   const waiting = await alerts(database(ctx.db), workspaceId, {
     waiting: true,
@@ -89,7 +73,7 @@ const handler: JobHandler<"jobs.check"> = async (ctx) => {
         ? await ctx.deliver("alerts", {
             ...alertMessage(alert, destination, secret),
             // Each save of the settings starts a message over that the address did not take.
-            attempt: config.saves,
+            attempt: settings.length,
           })
         : ({ status: "unsent" } as const);
     await ctx.fencedAtomic([settle(workspaceId, alert.id, result)]);

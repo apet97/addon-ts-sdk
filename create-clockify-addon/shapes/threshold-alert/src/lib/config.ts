@@ -3,17 +3,15 @@ import {
   link,
   number,
   text,
-  type WorkspaceData,
 } from "@apet97/clockify-addon-sdk/define";
 import { secret } from "@apet97/clockify-addon-sdk/ui/blocks";
 
-/** The storage collections of the settings and of the limits, by project ID. Uninstall deletes them. */
+/**
+ * The storage collections of the settings and of the limits. A save adds a value and replaces none, so a check compares
+ * a month that has ended with the limit and the thresholds that it had. Uninstall deletes them.
+ */
 export const SETTINGS = "settings";
 export const LIMITS = "limits";
-/** The key of the one value in SETTINGS. */
-export const ALERTS = "alerts";
-/** The key of what the last check saw, in SETTINGS too. */
-export const CHECKED = "checked";
 /** The name of the signing secret in `ctx.secrets`. */
 export const SIGNING_SECRET = "signing";
 export const MIN_SECRET_LENGTH = 32;
@@ -21,35 +19,29 @@ export const MIN_SECRET_LENGTH = 32;
 const MAX_PERCENT = 1000;
 const MAX_THRESHOLDS = 10;
 
-export interface Limit {
-  readonly projectId: string;
-  readonly hours: number;
+export interface Settings {
   readonly savedAt: number;
-}
-
-/** Without a destination the add-on lists the alerts and sends none. */
-export interface Config {
   readonly percents: readonly number[];
+  /** Without an address the add-on lists the alerts and sends none. */
   readonly destination: string | null;
   readonly timeZone: string;
+}
+
+export interface Limit {
   readonly savedAt: number;
-  /** How often an admin has saved the settings. */
-  readonly saves: number;
+  readonly projectId: string;
+  /** 0 removes the limit. */
+  readonly hours: number;
 }
 
-/** When the last check ran, and the time of each project with a limit in each month that it read, in milliseconds. */
-export interface Checked {
-  readonly at: number;
-  readonly used: Readonly<Record<string, Readonly<Record<string, number>>>>;
+/** The limit of each project, in hours by project ID, after some saves. The last one of a project counts. */
+export function limitsOf(saves: readonly Limit[]): Map<string, number> {
+  const limits = new Map<string, number>();
+  for (const { projectId, hours } of saves)
+    if (hours) limits.set(projectId, hours);
+    else limits.delete(projectId);
+  return limits;
 }
-
-/** The saved settings, or undefined before an admin saves them. */
-export const configOf = async (storage: WorkspaceData) =>
-  (await storage.get<Config>(SETTINGS, ALERTS))?.value;
-
-/** What the last check saw, or undefined before the first one. */
-export const lastCheck = async (storage: WorkspaceData) =>
-  (await storage.get<Checked>(SETTINGS, CHECKED))?.value;
 
 /** Read "80, 100" as whole percentages in order, or undefined when it is not such a list. */
 export function percentsOf(text: string): readonly number[] | undefined {

@@ -2,8 +2,6 @@ import { FormError, parseForm } from "@apet97/clockify-addon-sdk/ui/blocks";
 import { startOfDayIn } from "@apet97/clockify115-sdk/dates";
 import type { ActionHandler } from "../generated/handlers.js";
 import {
-  ALERTS,
-  configOf,
   MIN_SECRET_LENGTH,
   percentsOf,
   SETTINGS,
@@ -38,13 +36,12 @@ const handler: ActionHandler<"actions.configure"> = async (ctx) => {
   if (!percents || Object.keys(errors).length) throw new FormError(errors);
   // The secret comes before the address that needs it, and leaves after it.
   if (typed !== undefined) await ctx.secrets.put(SIGNING_SECRET, typed);
-  const saves = (await configOf(ctx.storage))?.saves ?? 0;
-  await ctx.storage.put(SETTINGS, ALERTS, {
+  const savedAt = ctx.now();
+  await ctx.storage.put(SETTINGS, String(savedAt), {
+    savedAt,
     percents: [...percents],
     destination,
     timeZone,
-    savedAt: ctx.now(),
-    saves: saves + 1,
   });
   if (secret.kind === "clear") await ctx.secrets.delete(SIGNING_SECRET);
   return { message: "Saved. The next check uses these settings." };
