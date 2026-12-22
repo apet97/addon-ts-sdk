@@ -63,6 +63,7 @@ it(
       errors: "pass",
       // The generated project has no rules of its own yet.
       invariants: "warn",
+      "jobs.messages": "skip",
       "twin.refusals": "pass",
     });
     expect(node.report.ready).toBe(true);

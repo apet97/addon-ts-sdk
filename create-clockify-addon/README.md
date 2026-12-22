@@ -441,7 +441,7 @@ that a tool can read. The checks are:
   team managers. The pauses of the add-on pass on the emulator's clock, so they
   cost no real time and count in `performance`. No request leaves the machine: an
   address outside it gets an empty 200 answer, and a service in `outside` gets
-  `{}`. A run that fails after such a request is a warning that names it.
+  `{"ok":true}`. A run that fails after such a request is a warning that names it.
 - `scopes` also fails with `E_HANDLER_STUB` for each handler that nobody wrote.
 - `tests.routes` and `routes.success`: the check uses the pages as a person does.
   It fills in each form of a page and sends it to its action. A field keeps what
@@ -482,6 +482,11 @@ that a tool can read. The checks are:
   per workspace take turns. A job that never started, that called none of its
   `uses`, or that failed after a webhook or an action is a warning. A job that
   fails after an action with `start` fails the check.
+- `jobs.messages`: a job goes on when a service in `outside` refuses one of its
+  messages. `checkInvariants` shows it in `tests/invariants.test.ts`. Otherwise
+  the check runs the job once more and refuses its first message. A job that does
+  not send the others fails, and the check names the job and the message. A job
+  whose messages no run showed is a warning.
 - `work.seen`: a warning when the run saw no write of the add-on to Clockify and no
   job that did its work. The other checks then say only that nothing broke.
 - `lists.complete`: a warning names each list of which the add-on read a page
@@ -497,7 +502,8 @@ that a tool can read. The checks are:
   plain text, read just before removal.
 - `secrets.stored`: no table holds a secret that a person types in plain text.
   The check opens each page, types an example into each `secret` form field and
-  submits the form. It is a warning when the action does not accept the example.
+  into each empty address field, and submits the form. The jobs run after that. It
+  is a warning when the action does not accept the example.
   Keep such a secret with `ctx.secrets`.
 - `lifecycle.cleanup`: after removal, no row of any table in the database holds
   the workspace's ID in any column. The tables come from the database's own

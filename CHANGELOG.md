@@ -1082,6 +1082,10 @@ bench:agents:dry-run` validates every task and grades the reference solutions wi
   `outsideReceiver()` in `/testing` provides one. It records each call and can refuse or redirect it, answer 429 with
   `Retry-After`, break the body after the status, close the connection or never answer. The generated tests, `checkInvariants`
   (`world.outside`), the local host and the readiness check use it.
+- The outside services of a test fail by themselves. In a run of a job, `checkInvariants` can refuse a message of
+  `ctx.deliver`, answer 5xx or 429, or take the message and lose the answer, as the seed chooses. Every service works
+  again before the settled rules. When a job has several messages for a service, `checkInvariants` also refuses the first
+  one and fails if the job does not send the others. `create-clockify-addon --ready` shows the result as `jobs.messages`.
 - The recipe `outside-service.md` has a complete add-on that declares two services, sends them messages from a job and
   lets a person type an address. The examples `approval-payroll`, `budget-alerts` and `weekly-report` send with
   `ctx.deliver`, and the last two keep their signing secret in `ctx.secrets`. An installation that exists keeps its
@@ -1506,6 +1510,10 @@ bench:agents:dry-run` validates every task and grades the reference solutions wi
   `invalid headers`, for `onError` and the stderr line. Before, it replaced the whole message with
   `[redacted]`. Tokens, JWTs, long IDs, query strings, claims and the other credential patterns are
   still redacted.
+- The line of a failure keeps the code that a service answers at the end of a text, such as `token_revoked`, and names
+  the route of a failed Clockify request also when the request had a query. Before, both were `[redacted]`.
+- `startTwin`, `checkInvariants` and `--ready` show an error of the add-on with its own text, without tokens. The author
+  of a test needs it, and a log hides a text such as "Give each row a unique key."
 - A parent origin that is not exact, such as one with a trailing slash, fails with a message that
   names `parentOrigin` and `CLOCKIFY_PARENT_ORIGIN` and asks "Did you mean" with the parsed origin.
 - A signed request for services outside the parent origin is reported to `onError` with source

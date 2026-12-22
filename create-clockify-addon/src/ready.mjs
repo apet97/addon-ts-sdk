@@ -34,7 +34,7 @@ const projectFailures = new Set([
   "E_UNUSED_HANDLER",
 ]);
 const bootstrap =
-  "const [probe, output] = process.argv.slice(1); import(probe).then(({ main }) => main((name) => import(name), output));";
+  "const [probe, output, again] = process.argv.slice(1); import(probe).then(({ main }) => main((name) => import(name), output, again && JSON.parse(again)));";
 const rules = [
   {
     id: "source.hosts",
@@ -115,6 +115,8 @@ export const readinessGuidance = {
   webhooks: checklist + "#webhooks",
   "jobs.schedules": "local check: scheduled jobs start and succeed",
   "jobs.work": "local check: each job runs and calls Clockify",
+  "jobs.messages":
+    "local check: a job goes on when an outside service refuses one message",
   "work.seen": "local check: the run saw a write or a job do its work",
   "lists.complete": "local check: lists are read to their last page",
   "input.wrong": "local check: wrong input gets an answer below 500",
@@ -273,8 +275,11 @@ async function stopped({ status, stderr }, directory) {
   return `The add-on process ${status} before the runtime checks finished. Run npm install, then npm run verify. ${shown.length ? `Its stderr: ${shown.join(" ")}` : "It wrote nothing to stderr."}`;
 }
 
-/** The runtime checks and, when the add-on ran, the requests that the Clockify emulator refused it. */
-async function runtime(directory, store, signal) {
+/**
+ * The runtime checks and, when the add-on ran, the requests that the Clockify emulator refused it and the messages of
+ * its jobs. `again` names a message of an earlier run, which comes once more with this message refused.
+ */
+async function runtime(directory, store, signal, again) {
   const failed = (message) => ({
     checks: [{ id: "runtime", status: "fail", message }],
   });
@@ -286,7 +291,10 @@ async function runtime(directory, store, signal) {
     const probe = new URL("./probe.mjs", import.meta.url).href;
     const child = await run(
       process.execPath,
-      ["--import", "tsx", "-e", bootstrap, probe, output],
+      [
+        ...["--import", "tsx", "-e", bootstrap, probe, output],
+        ...(again ? [JSON.stringify(again)] : []),
+      ],
       directory,
       probeTimeoutMs,
       signal,
@@ -321,6 +329,7 @@ async function invariants(directory, signal) {
         message: `The project has no ${invariantsTest}, so no rule of the add-on was checked in other plans, roles, currencies and time zones. Declare rules with defineInvariants and check them there with checkInvariants.`,
       },
       refusals: [],
+      output: "",
     };
   const child = await run(
     process.execPath,
@@ -344,6 +353,68 @@ async function invariants(directory, signal) {
           : `${invariantsTest} ${child.status}. ${failureText(output)}`,
     },
     refusals: refusalLines(output),
+    output,
+  };
+}
+
+/** What checkInvariants writes about each job that had messages for a service. */
+const wentOn =
+  /\bcheckInvariants: the job (\S+) went on to its other messages when (\S+) refused one\./g;
+const single =
+  /\bcheckInvariants: the job (\S+) never had two messages for (\S+) in one run\./g;
+
+/**
+ * Whether each job that sends messages goes on when a service refuses one. The project's invariants show it. For
+ * a job that had several messages in the runtime checks only, `refuse` does these once more with its first one refused.
+ */
+async function messages(declared, seen, output, refuse) {
+  const nameOf = ({ job, service }) => `${job} to ${service}`;
+  const named = (pattern) =>
+    [...output.matchAll(pattern)].map(([, job, service]) =>
+      nameOf({ job, service }),
+    );
+  const names = new Set([...declared, ...seen].map(nameOf));
+  const good = new Set(named(wentOn));
+  const alone = new Set(named(single));
+  const failures = [];
+  for (const { several, first, ...sender } of seen) {
+    const name = nameOf(sender);
+    if (good.has(name)) continue;
+    if (!several) alone.add(name);
+    else {
+      alone.delete(name);
+      const { over, undone } = first ? await refuse(first) : {};
+      if (undone) failures.push(undone);
+      else if (over) good.add(name);
+    }
+  }
+  const id = "jobs.messages";
+  if (!names.size)
+    return {
+      id,
+      status: "skip",
+      message: "No job sends a message with ctx.deliver.",
+    };
+  if (failures.length)
+    return { id, status: "fail", message: failures.join(" ") };
+  const open = [...names].filter((name) => !good.has(name) && !alone.has(name));
+  if (open.length)
+    return {
+      id,
+      status: "warn",
+      message: `No run shows what these jobs do when a service refuses one of their messages: ${open.join(", ")}. Let a step of ${invariantsTest} lead to messages for two receivers.`,
+    };
+  return {
+    id,
+    status: "pass",
+    message: [
+      good.size &&
+        `These jobs go on when a service refuses one of their messages: ${[...good].join(", ")}.`,
+      alone.size &&
+        `These jobs never had two messages in one run: ${[...alone].join(", ")}.`,
+    ]
+      .filter(Boolean)
+      .join(" "),
   };
 }
 
@@ -390,20 +461,23 @@ async function audit(directory, signal) {
       };
 }
 
-/** The static scope check as a readiness check. A check that cannot run fails, because it proves nothing. */
+/** The static scope check as readiness checks, and the messages that it saw. A check that cannot run fails, because it proves nothing. */
 async function scopes(directory) {
   let report;
   try {
     report = await checkAddonScopes({ directory });
   } catch (error) {
     if (!(error instanceof AddonSpecError)) throw error;
-    return [
-      {
-        id: "scopes",
-        status: "fail",
-        message: `The scope check could not run: ${error.reason}`,
-      },
-    ];
+    return {
+      messages: [],
+      checks: [
+        {
+          id: "scopes",
+          status: "fail",
+          message: `The scope check could not run: ${error.reason}`,
+        },
+      ],
+    };
   }
   const check = report.ok
     ? {
@@ -423,7 +497,10 @@ async function scopes(directory) {
           .map(({ code, message }) => `${code} ${message}`)
           .join(" "),
       };
-  return [check, ...packageCheck(report.packages)];
+  return {
+    messages: report.messages,
+    checks: [check, ...packageCheck(report.packages)],
+  };
 }
 
 /** Check a spec project against the Marketplace review rules that local code can show. */
@@ -442,7 +519,9 @@ export async function checkAddonReadiness(options = {}) {
       throw error;
     checks.push({ id: "spec", status: "fail", message: error.message });
   }
-  if (checks[0].status === "pass") checks.push(...(await scopes(directory)));
+  const code =
+    checks[0].status === "pass" ? await scopes(directory) : undefined;
+  if (code) checks.push(...code.checks);
   const stale = await approvalFinding(directory);
   if (stale)
     checks.push({
@@ -483,7 +562,7 @@ export async function checkAddonReadiness(options = {}) {
     decisionsRule(parsed),
     ...outsideCheck(parsed, directory, wrangler),
   );
-  if (checks[0].status === "pass") {
+  if (code) {
     const probe = await runtime(directory, target.store, options.signal);
     checks.push(...probe.checks);
     if (probe.refusals) {
@@ -492,6 +571,24 @@ export async function checkAddonReadiness(options = {}) {
           ? undefined
           : await invariants(directory, options.signal);
       if (rules) checks.push(rules.check);
+      const { now, senders } = probe.messages;
+      checks.push(
+        await messages(
+          code.messages,
+          senders,
+          rules?.output ?? "",
+          async (first) => {
+            const again = { now, first };
+            const { messages: seen } = await runtime(
+              directory,
+              target.store,
+              options.signal,
+              again,
+            );
+            return seen ?? {};
+          },
+        ),
+      );
       const refusals = refusalLines(
         [...probe.refusals, ...(rules?.refusals ?? [])].join("\n"),
       );

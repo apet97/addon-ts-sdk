@@ -857,6 +857,13 @@ export function createExercise(options) {
     return taken;
   }
 
+  /** The forms gave the add-on an address and a secret, so the next runs of its jobs can send messages. */
+  async function messages() {
+    if (!options.sends) return;
+    await clock.advance(nextScheduleMs);
+    await runSchedules();
+  }
+
   return {
     async run() {
       await runs.settle();
@@ -875,6 +882,7 @@ export function createExercise(options) {
       await wrongInput();
       await outage();
       await typedSecrets();
+      await messages();
       await runs.settle();
       await access();
       return checks;

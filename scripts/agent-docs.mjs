@@ -1227,7 +1227,7 @@ function references(types, scripts, projects) {
       ].join("\n"),
       "The add-on refuses to start while a variable is missing or malformed, and the message names it. `.env.example` lists the variables with their meaning. The kit encrypts each value in `ctx.secrets` with the key that protects the installation token, and uninstall deletes it. `npm run ready` types a value into each `secret` form field and fails when a table holds it in plain text. Never log a value of either kind.",
       "## Send a message from a job",
-      "`ctx.deliver` stores the exact text of a message before the first send, sends the same text again only when that is safe, signs it and follows `Retry-After`. A call sends at most once and never waits, so call it in a scheduled job for each message that is not final.",
+      "`ctx.deliver` stores the exact text of a message before the first send, sends the same text again only when that is safe, signs it and follows `Retry-After`. A call sends at most once and never waits, so call it in a scheduled job for each message that is not final. Note each result and go on with the next message: one receiver that refuses must not keep the others from theirs.",
       "One question has no technical answer. When the answer of the receiver is lost, it may have the message or not. `send-again` can bring a message twice, and `leave` can lose one. Ask the requester, and record the answer as the decision `delivery.lostAnswer`. `npm run spec:check -- --strict` reports `E_DELIVERY_UNDECIDED` without it, and `npm run ready` also while it is `open`. The check reports `E_DELIVERY_UNSCHEDULED` when neither a job with `every` nor `reconciled` of a projection sends or starts the job that does.",
       stub("outside", "jobs.summary"),
       [
@@ -1264,6 +1264,7 @@ twin.outside.answerNext({ status: 429, retryAfter: 60 }, 504, "broken-body", "dr
 twin.outside.answer = ({ path }) => (path === "/messages" ? 422 : Response.json({ ok: true }));
 // Run the job, then read twin.outside.calls: method, path, headers and body of each call.`,
       ),
+      "`checkInvariants` makes the declared services fail, so you do not script that. In a run of a job, a service can refuse a message, answer 5xx or 429, or take the message and lose the answer. Before the settled rules, every service works again. So a message can wait until then, and a refused one never arrives: write a rule that compares what the service has with what the page says of each message. When a job has several messages for a service, `checkInvariants` also refuses the first one and fails if the job does not send the others. `npm run ready` shows the result as `jobs.messages`.",
     ]),
     "import-in-step.md": recipe("Import from outside, keep in step, and undo", [
       "Use this when Clockify follows a source that changes, such as a calendar. Events in it move, change length, repeat and disappear. A file that a person imports once needs only a preview and a job (`examples/csv-time-import`). `parseCsv` from `@apet97/clockify-addon-sdk/define` reads the rows of a CSV file, and `parseTime` reads its [dates and times](local-time.md#a-time-that-a-person-or-a-file-wrote).",
@@ -1535,7 +1536,7 @@ assert.equal(entry.description, "General work");`,
         "- On SQLite, the budget is per process. Run one process per database file, or set `requestBudget: { shared: true }` when several processes share it.",
       ].join("\n"),
       "## Failures and keys",
-      `Without \`onError\`, the runtime writes each failure to stderr as one redacted line (\`${types.name(observability, "logAddonError")}\`). To send failures elsewhere, pass \`onError\` to \`serve\` or \`worker\`. An \`${types.name(storageErrors, "AddonStorageError")}\` is a storage failure that the SDK describes, such as stored credentials that the codec cannot read.`,
+      `Without \`onError\`, the runtime writes each failure to stderr as one redacted line (\`${types.name(observability, "logAddonError")}\`). It hides a text that has a word such as \`token\` or \`key\`, but keeps a code at the end of a text, such as \`token_revoked\`. To send failures elsewhere, pass \`onError\` to \`serve\` or \`worker\`. An \`${types.name(storageErrors, "AddonStorageError")}\` is a storage failure that the SDK describes, such as stored credentials that the codec cannot read.`,
       `To change \`ADDON_KEY\`, pass \`${types.name(installations, "createRotatingClockifyTokenCodec")}(newCodec, oldCodec)\` as the codec. It writes with the new key and reads with either key.`,
     ]),
     "request-workflow.md": recipe("Take a request to a verified add-on", [

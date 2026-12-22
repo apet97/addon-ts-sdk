@@ -1276,6 +1276,8 @@ export async function checkAddonScopes(options = {}) {
   /** Operations that a call which the check cannot follow can be. Their scopes are not reported as unused. */
   const unproven = new Set();
   const services = new Set();
+  /** The jobs that send with `ctx.deliver`, by job and service. */
+  const messages = new Map();
   /** The npm packages whose code a handler runs. Nothing here looks inside them. */
   const external = new Set();
   /** The first report of time that each handler reads. */
@@ -1367,7 +1369,13 @@ export async function checkAddonScopes(options = {}) {
         shown.push(call);
       }
       for (const seen of found?.outside ?? []) {
-        for (const service of seen.services ?? []) services.add(service);
+        for (const service of seen.services ?? []) {
+          services.add(service);
+          if (seen.kind === "message" && id.startsWith("jobs.")) {
+            const job = id.slice("jobs.".length);
+            messages.set(`${job} ${service}`, { job, service });
+          }
+        }
         if (seen.kind === "package") external.add(seen.name);
         const finding = outsideFinding(id, seen, spec.outside);
         const place =
@@ -1629,6 +1637,7 @@ export async function checkAddonScopes(options = {}) {
     findings,
     escapes,
     packages: [...external].sort(),
+    messages: [...messages.values()],
   };
 }
 

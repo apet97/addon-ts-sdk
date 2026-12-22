@@ -261,6 +261,40 @@ describe("openTwin", { timeout: 60_000 }, () => {
     );
   });
 
+  it("tells the author of a test why a handler failed, and a reporter what an operator may see", async () => {
+    const printed = vi.spyOn(console, "error").mockImplementation(() => {});
+    onTestFinished(() => printed.mockRestore());
+    const token = "eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJhZGRvbiJ9.c2lnbmF0dXJl";
+    const broken = defineAddon({
+      key: "twin-errors",
+      name: "Twin errors",
+      baseUrl: "https://twin.example",
+      actions: (action) => ({
+        show: action({
+          handler() {
+            throw new Error("Give each row a unique key.", {
+              cause: new Error(`Clockify refused ${token}.`),
+            });
+          },
+        }),
+      }),
+    });
+    const why = "Give each row a unique key. Caused by: Clockify refused [token].";
+    const alone = await twinOf({ addon: broken, database: undefined });
+    expect((await alone.call("/actions/show", { method: "POST" })).status).toBe(500);
+    expect(alone.errors).toEqual([`router: ${why}`]);
+    expect(printed.mock.calls).toEqual([[`[clockify-addon] router POST /actions/show: ${why}`]]);
+
+    const onError = vi.fn();
+    const watched = await twinOf({ addon: broken, database: undefined, env: { onError } });
+    await watched.call("/actions/show", { method: "POST" });
+    expect(watched.errors).toEqual([`router: ${why}`]);
+    expect(onError.mock.calls.map(([{ message, cause }]) => [message, cause.message])).toEqual([
+      ["[redacted]", "[redacted]"],
+    ]);
+    expect(printed).toHaveBeenCalledTimes(1);
+  });
+
   it("does not give that reason for a fault that a test injected later", async () => {
     const twin = await twinOf({
       emulator: { now: NOW, rateLimit: { limit: 1, windowMs: 86_400_000 } },
