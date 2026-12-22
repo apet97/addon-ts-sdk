@@ -462,6 +462,9 @@ bench:agents:dry-run` validates every task and grades the reference solutions wi
   handler and file line that uses a Clockify operation, directly or through a helper of the SDK or the kit, and
   what runs the handler. `--impact @drift-report.json` takes the drifted operations of a `clockify-ts-sdk` drift
   report. The directory is one project or a folder of projects.
+- The scope check (`--check`, `--ready`) finds a Clockify call in more forms: a string key
+  (`timeEntries["get"]`), nested and rest destructuring, a function from an object or from `import()`, and a helper
+  passed as a value. It does not count a function that a file only imports.
 - `create-clockify-addon --workflow propose` lists in `workflow/PROPOSAL.md` what changed since the approval:
   scopes, operations, webhooks, handlers, job states, migrations, invariants, decisions and the rest of the spec.
   The digest covers the list. For an approved add-on without a change it prints one line. The approval record keeps
