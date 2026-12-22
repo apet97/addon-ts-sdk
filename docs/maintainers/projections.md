@@ -201,11 +201,12 @@ the window. Then run `reconciled`.
 ## The invariant every projection gets
 
 `checkInvariants` adds one rule for each declared projection, with no test code in the add-on. Its name is
-`INVARIANT_PROJECTION`. After the steps, the add-on's own `settle` and the add-on's own settled rules, the harness
-makes the world quiet: it drops the faults that are still queued and runs the schedules until each projection job
-succeeds. Then it compares `rows()` with the twin's entries: no row that the twin does not have, no row with another
-value, no missing entry of the window. The harness computes the expected row from the twin's record with its own
-code, not with the kit's parser. It does not compare an entry of a user who left the workspace.
+`INVARIANT_PROJECTION`. After the steps and the add-on's own `settle`, the harness makes the world quiet: it drops the
+faults that are still queued and runs the schedules until each projection job succeeds. Then it compares `rows()` with
+the twin's entries: no row that the twin does not have, no row with another value, no missing entry of the window. The
+harness computes the expected row from the twin's record with its own code, not with the kit's parser. It does not
+compare an entry of a user who left the workspace. The add-on's own settled rules come after this, so they read a table
+that is right.
 
 The test of the rule uses an add-on that only declares a projection. A switch in the test plants two bugs in `decide`
 (deletes dropped, an old version wins). The rule catches both, and the kit without a planted bug passes.

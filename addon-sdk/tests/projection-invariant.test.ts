@@ -85,6 +85,29 @@ describe("the rule that every declared projection gets", { timeout: 240_000 }, (
     expect(report.ok, formatInvariantReport(report)).toBe(true);
   });
 
+  it("reconciles before the add-on's settled rules, so a rule on the rows needs no settle of its own", async () => {
+    const entries = addon.definition.projections![0]!;
+    const report = await checkInvariants({
+      ...options,
+      steps: timeEntrySteps.filter(({ name }) => name === "a user logs an entry"),
+      faults: [{ kind: "webhook-lost" }],
+      faultRate: 1,
+      length: 2,
+      runs: 2,
+      settled: [
+        {
+          name: "the add-on's rows are complete",
+          async check(world) {
+            const rows = await entries.rows(world);
+            const held = world.clock.state.entries.length;
+            if (rows.length !== held) return `${rows.length} rows for ${held} entries.`;
+          },
+        },
+      ],
+    });
+    expect(report.ok, formatInvariantReport(report)).toBe(true);
+  });
+
   it("catches a kit that drops deletes", async () => {
     const report = await check("deletes dropped");
     expect(report.failures).toMatchObject([{ invariant: INVARIANT_PROJECTION, phase: "settled" }]);
