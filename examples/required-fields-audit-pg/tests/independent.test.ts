@@ -79,28 +79,19 @@ const RECORDED_TASK = { id: "65f7c3a4b8e8a30000001005", name: "zz-task" };
 
 type Seed = ReturnType<typeof seeded>;
 
-/**
- * The add-on's way to the emulator. The emulator has no recording of an add-on's read of an entry deleted through its API
- * and answers 501. Clockify answers 400, as for an entry it never had (the Clockify SDK's api-behavior.md, "Deleted
- * entry"). `during` runs while the answer to a request is on its way, and can give another answer.
- */
+/** Clockify's answer to the read of an entry that it does not have, or does not show yet. */
 const notFound = () =>
   Response.json(
     { code: 501, message: "Time entry doesn't belong to Workspace" },
     { status: 400 },
   );
+/** `during` runs while the answer to a request is on its way, and can give another answer. */
 const clockifyFetch =
   (during?: (request: Request) => unknown) =>
   async (request: Request, next: (request: Request) => Promise<Response>) => {
     const response = await next(request.clone());
     const other = await during?.(request);
-    if (other instanceof Response) return other;
-    if (
-      response.status !== 501 ||
-      !(await response.clone().text()).includes("read of a deleted record")
-    )
-      return response;
-    return notFound();
+    return other instanceof Response ? other : response;
   };
 
 async function open(
@@ -375,14 +366,21 @@ test("An entry that Clockify still returns after its deletion leaves the list wi
 
 test("An entry that Clockify does not return right after its restore is listed by the next backfill", async (t) => {
   const entry = seeded(1, ME, "Call", Date.now() - 3 * HOUR, 1);
-  const trailing = onNextRead(entry);
-  const twin = await open(t, [entry], { during: trailing.during });
+  let hidden = 0;
+  const twin = await open(t, [entry], {
+    during: ({ method, url }) => {
+      if (!hidden || method !== "GET" || !url.endsWith("/" + entry.id)) return;
+      hidden -= 1;
+      return notFound();
+    },
+  });
   twin.require({ forceProjects: true });
   await twin.backfill();
   await twin.remove(entry);
-  trailing.arm(notFound);
+  // One read for each event of the undo: TIME_ENTRY_RESTORED and NEW_TIME_ENTRY.
+  hidden = 2;
   await twin.clock.act("timeEntries.restore", { timeEntryId: entry.id });
-  assert.equal(trailing.armed(), false);
+  assert.equal(hidden, 0);
   assert.deepEqual(await twin.listed(), []);
   // A webhook outranks a backfill for one minute (see the README).
   await twin.advance(61_000);
@@ -422,21 +420,10 @@ test("Both parts of a split entry and a stopped timer each count as a change", a
   const entry = seeded(1, ME, "Call", Date.now() - 3 * HOUR, 1);
   const timer = seeded(2, ME, "Running", Date.now() - HOUR, null);
   const twin = await open(t, [entry, timer]);
-  const { record } = await twin.clock.act("timeEntries.split", {
+  await twin.clock.act("timeEntries.split", {
     timeEntryId: entry.id,
     at: iso(Date.parse(entry.timeInterval.start) + HOUR / 2),
   });
-  // Clockify reports the first part as updated and the second as new (measured 2026-12-22). The emulator sends only
-  // TIME_ENTRY_SPLIT, which the add-on does not follow.
-  const [first, second] = record as Seed[];
-  for (const [event, part] of [
-    ["TIME_ENTRY_UPDATED", first!],
-    ["NEW_TIME_ENTRY", second!],
-  ] as const) {
-    const { id, description, projectId, timeInterval } = part;
-    const body = recorded({ id, description, projectId, timeInterval });
-    assert.equal((await twin.clock.sendWebhook(event, body)).status, 204);
-  }
   assert.equal((await twin.page())[1], "Entry changes received for you: 2.");
   const stopped = await twin.user("PATCH", `/user/${ME}/time-entries`, {
     end: iso(Date.now()),
@@ -715,17 +702,11 @@ test("A backfill keeps an entry that is restored while the backfill reads it", a
   const twin = await open(t, [entry], { during: restore.during });
   twin.require({ forceProjects: true });
   await twin.backfill();
-  // The entry goes from Clockify without a webhook.
-  const { entries } = twin.clock.state;
-  entries.splice(
-    entries.findIndex(({ id }) => id === entry.id),
-    1,
+  // The add-on does not hear of the deletion.
+  await twin.delayed(() => twin.remove(entry));
+  restore.arm(() =>
+    twin.clock.act("timeEntries.restore", { timeEntryId: entry.id }),
   );
-  restore.arm(async () => {
-    twin.clock.state.entries.push(entry);
-    const reply = await twin.clock.sendWebhook("TIME_ENTRY_RESTORED", entry);
-    assert.equal(reply.status, 204);
-  });
   await twin.backfill();
   assert.equal(restore.armed(), false);
   assert.deepEqual(await twin.listed(), ["Call: project"]);

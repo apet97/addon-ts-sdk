@@ -6,7 +6,7 @@ export const metadata = {
     "Imports time entries from a CSV file after a preview, in a background job that resumes after a stop.",
   iconPath: "/icon.svg",
   schemaVersion: "1.6",
-  minimalSubscriptionPlan: "FREE",
+  minimalSubscriptionPlan: "BASIC",
   runtime: "node",
   store: "sqlite",
   scopes: [

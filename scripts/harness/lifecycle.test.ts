@@ -90,7 +90,7 @@ test("a verified install stores both tokens and handles settings, status, deleti
       saved.authToken === clock.authToken &&
       saved.webhooks?.length === 20,
   );
-  assert.equal(saved.backendUrl, clock.backendUrl);
+  assert.equal(saved.backendUrl, "https://developer.clockify.me/api");
   const details = { id: "details", name: "Show build details", value: false };
   assert.equal(
     (await clock.sendLifecycle("SETTINGS_UPDATED", { settings: [details] }))

@@ -297,7 +297,11 @@ that a tool can read. The checks are:
   hosts, tokens, private keys, fixed IDs or log calls that name a token.
 - `plan`: each operation in a `uses` list is available on
   `minimalSubscriptionPlan`, from the recorded plan evidence in
-  `@apet97/clockify115-sdk`.
+  `@apet97/clockify115-sdk`. Some operations need a higher plan only for another
+  person's record: Clockify has adding and changing other people's time from
+  BASIC. The check fails when a webhook, a job, a lifecycle hook or a link page
+  uses one, because these act for the whole workspace. In a page or an action it
+  is a warning, because the spec does not say whose record it is.
 - `storage` and `deployment`: the store keeps installations, `.gitignore`
   excludes `.env` and `.dev.vars`, and a D1 project has a real database ID, a
   cron trigger that keeps the period of each scheduled job and no `ADDON_KEY` in `wrangler.toml`.
@@ -560,7 +564,7 @@ The findings are:
 
 | Finding                     | What is wrong                                                                                                                                                        |
 | --------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `E_NOT_READY`               | An operation needs a higher plan than `minimalSubscriptionPlan`, the store is `memory`, or the key is the placeholder.                                               |
+| `E_NOT_READY`               | An operation needs a higher plan than `minimalSubscriptionPlan`, also only for other people's records, the store is `memory`, or the key is the placeholder.         |
 | `E_INVARIANTS_TYPES`        | `workflow/invariants.ts` has a type error.                                                                                                                           |
 | `E_INVARIANTS_LOAD`         | `workflow/invariants.ts` does not load.                                                                                                                              |
 | `E_INVARIANTS_OPTION`       | An option, a fault or `upgrade.from` has an unknown name or a value that the harness or the emulator refuses.                                                        |

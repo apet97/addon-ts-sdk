@@ -144,6 +144,10 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 
 ### Changed
 
+- `--ready` and `--workflow propose` refuse a webhook, a job, a lifecycle hook or a link page that adds
+  or changes time entries when `minimalSubscriptionPlan` is FREE. These act for the whole workspace, and
+  Clockify has adding and changing other people's time from BASIC. A page or an action with such an
+  operation gets a warning that names the condition. Set `minimalSubscriptionPlan` to `BASIC`.
 - The period of a scheduled job counts from the check that started its last run. Before, it counted
   from the end of the run, and an hourly job ran every 65 minutes. The receipt of the run keeps the
   time of that check (jobs migration 7), so all processes on one database count from the same moment.

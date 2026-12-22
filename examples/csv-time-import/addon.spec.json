@@ -4,6 +4,7 @@
   "name": "CSV time import",
   "description": "Imports time entries from a CSV file after a preview, in a background job that resumes after a stop.",
   "icon": "icon.svg",
+  "minimalSubscriptionPlan": "BASIC",
   "runtime": "node",
   "store": "sqlite",
   "components": {

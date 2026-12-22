@@ -97,7 +97,7 @@ Example: The add-on has counted a 3-hour entry of Ana. Ana deletes the entry. Th
 
 ## Add-on
 
-- Runtime `node`, store `sqlite`, manifest schema 1.6, lowest plan FREE.
+- Runtime `node`, store `sqlite`, manifest schema 1.6, lowest plan BASIC.
 - Description: Flags each finished time entry longer than an admin-set threshold (default 10 hours) with the tag long-entry, and lists this week's flagged entries on an admin sidebar page.
 - Manifest scopes: `TAG_READ`, `TAG_WRITE`, `TIME_ENTRY_READ`, `TIME_ENTRY_WRITE`.
 - Page `components.flagged`: sidebar "Long entries", ADMINS.
@@ -145,5 +145,5 @@ Built in: uninstall removes the installation and every row of the add-on's table
 
 - `webhooks.entries` follows time entries, and no scheduled job reads them again. A bulk edit in Clockify can send one event for each entry, or none, and Clockify stops sending a refused delivery again after 24 hours. What the add-on misses stays wrong until that entry changes again. Accept this, or add a job with `every` that uses `timeEntries.listForUser`.
 - `timeEntries.update` overwrites a record in Clockify, which can belong to another person. It runs in `webhooks.entries` (a Clockify event). Check that this is right for every record that the add-on can reach.
-- `timeEntries.update` works on FREE, the lowest plan, but not with every field. BASIC is needed for a change of `billable`, `type: "BREAK"` and the record of another user. PRO is needed for custom fields. If the add-on sends one of these, set `minimalSubscriptionPlan` to that plan.
+- `timeEntries.update` works on BASIC, the lowest plan, but not with every field. PRO is needed for custom fields. If the add-on sends one of these, set `minimalSubscriptionPlan` to that plan.
 - The audit will warn about the Marketplace listing. Add to addon.spec.json: iconPath.

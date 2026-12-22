@@ -66,7 +66,13 @@ describe("checkInvariants", { timeout: 60_000 }, () => {
       emulator: (seed: number) => ({
         seed: {
           users: [
-            { id: OTHER, name: `Member ${seed}`, email: "member@example.com", status: "ACTIVE" },
+            {
+              id: OTHER,
+              name: `Member ${seed}`,
+              email: "member@example.com",
+              status: "ACTIVE",
+              roles: [],
+            },
           ],
         },
       }),
@@ -331,59 +337,47 @@ describe("checkInvariants and the Clockify twin", { timeout: 60_000 }, () => {
     expect(report.failures).toEqual([]);
   });
 
-  /** A job that adds the workspace's first tag to an untagged entry: a write no recording covers. */
-  /** Tags the entry. `stamp` rewrites the times it sends back. */
-  const taggerWith = (stamp: (instant: string) => string) =>
-    defineAddon({
-      ...busy,
-      store: "sqlite",
-      jobs: {
-        tag: job({
-          every: "hour",
-          concurrency: "one-per-job",
-          uses: ["tags.list", "timeEntries.get", "timeEntries.update"],
-          async run(ctx) {
-            const [tag] = await ctx.clockify.tags.list({});
-            const entry = await ctx.clockify.timeEntries.get({ timeEntryId: ENTRY });
-            await ctx.clockify.timeEntries.update({
-              timeEntryId: ENTRY,
-              body: {
-                start: stamp(entry.timeInterval.start!),
-                end: stamp(entry.timeInterval.end!),
-                tagIds: [tag!.id!],
-              },
-            });
-            return "tagged";
-          },
-        }),
-      },
-    });
-  const tagger = taggerWith((instant) => instant);
+  /** A job that saves an entry without a description: a write no recording covers. */
+  const untitled = defineAddon({
+    ...busy,
+    store: "sqlite",
+    jobs: {
+      log: job({
+        every: "hour",
+        concurrency: "one-per-job",
+        uses: ["timeEntries.create"],
+        async run(ctx) {
+          await ctx.clockify.timeEntries.create({
+            body: { start: "2026-12-14T08:00:00Z", end: "2026-12-14T09:00:00Z" },
+          });
+          return "saved";
+        },
+      }),
+    },
+  });
 
   it("answers a write no recording covers from the behaviour model by default", async () => {
-    const tagged: string[][] = [];
+    const saved: number[] = [];
     const report = await checkInvariants({
-      addon: tagger,
+      addon: untitled,
       ...schedules,
       invariants: [
         ...schedules.invariants,
         {
-          name: "the entry carries the tag",
+          name: "Clockify has the entry",
           check(world) {
-            const entry = (world.clock.state.entries as { id: string; tagIds?: string[] }[]).find(
-              (item) => item.id === ENTRY,
+            const entries = world.clock.state.entries.filter(
+              ({ timeInterval }) => timeInterval?.start === "2026-12-14T08:00:00Z",
             );
-            tagged.push(entry?.tagIds ?? []);
-            return statuses(world).length > 0 && !entry?.tagIds?.length
-              ? "The entry has no tag."
-              : undefined;
+            saved.push(entries.length);
+            return entries.length === statuses(world).length ? undefined : "The entry is missing.";
           },
         },
       ],
       length: 1,
     });
     expect(report.failures).toEqual([]);
-    expect(tagged.at(-1)?.length).toBe(1);
+    expect(saved.at(-1)).toBe(1);
   });
 
   /** A person lists tags and throws on any error, and the add-on lists them too. Every step is preceded by a 429. */
@@ -439,28 +433,27 @@ describe("checkInvariants and the Clockify twin", { timeout: 60_000 }, () => {
   });
 
   it('names the operation the twin has no recording for in the failure trace with decisions: "recorded"', async () => {
-    // Recorded decisions answer an entry update from the model only for whole-second times, as every recorded
-    // update sends; a sub-second time stays outside every recording.
     const report = await checkInvariants({
-      addon: taggerWith((instant) => instant.replace(/(\.\d+)?Z$/, ".5Z")),
+      addon: untitled,
       ...schedules,
       emulator: { decisions: "recorded" },
       length: 1,
     });
     expect(report.ok).toBe(false);
     const { trace } = report.failures[0]!;
-    const operation = `twin has no recording for timeEntries.update (PUT /workspaces/000000000000000000000001/time-entries/${ENTRY}): `;
+    const operation =
+      "twin has no recording for timeEntries.create (POST /workspaces/000000000000000000000001/time-entries): ";
     // The operation, and the emulator's own reason.
     expect(trace.find((line) => line.startsWith(operation))).toMatch(/: \S.*\.$/);
     // The error that the add-on reports says it too, because the kit's client drops the body of an answer.
     expect(trace.find((line) => line.startsWith("reported: job:"))).toMatch(
-      /HTTP 501\)\. The emulator cannot answer timeEntries\.update/,
+      /HTTP 501\)\. The emulator cannot answer timeEntries\.create/,
     );
   });
 
   it("lists each operation the twin refused, although every rule holds, and warns once for each", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-    // As above: a time with a part of a second is outside every recorded update.
+    // Every recorded update sends whole seconds.
     const body = { start: "2026-01-05T08:00:00.5Z", end: "2026-01-05T09:00:00.5Z" };
     try {
       // The add-on swallows the refusal, so no rule notices that the twin never answered.

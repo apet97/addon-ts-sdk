@@ -1176,17 +1176,9 @@ test("an approved week reopens each time its time changes, also when the same ch
     await office.prepare();
     assert.equal((await office.week())?.hours, hours);
   };
-  // Clockify also sends NEW_TIME_ENTRY for an undo, with the old ID. The emulator sends only TIME_ENTRY_RESTORED.
-  const restore = async () => {
-    const deleted = office.clock.events
-      .filter(({ eventType }) => eventType === "TIME_ENTRY_DELETED")
-      .at(-1)!;
-    await office.clock.act("timeEntries.restore", { timeEntryId: TUESDAY });
-    await office.deliver({
-      event: "NEW_TIME_ENTRY",
-      payload: JSON.parse(deleted.requestBody) as Record<string, unknown>,
-    });
-  };
+  // The add-on hears of an undo in NEW_TIME_ENTRY, which names the entry by its old ID.
+  const restore = () =>
+    office.clock.act("timeEntries.restore", { timeEntryId: TUESDAY });
   // Wes's Wednesday entry goes from 3.25 h to 4.25 h and back, twice.
   for (let round = 0; round < 2; round++) {
     await approved(() => wednesday(office, "13:15"), "19.75");

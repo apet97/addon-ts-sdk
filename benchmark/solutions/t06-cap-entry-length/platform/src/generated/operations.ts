@@ -4,7 +4,7 @@ export const metadata = {
   name: "Cap entry length",
   description: "Shortens a new time entry that is longer than a maximum.",
   schemaVersion: "1.3",
-  minimalSubscriptionPlan: "FREE",
+  minimalSubscriptionPlan: "BASIC",
   runtime: "node",
   store: "sqlite",
   scopes: ["TIME_ENTRY_READ", "TIME_ENTRY_WRITE"],
