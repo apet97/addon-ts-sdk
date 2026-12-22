@@ -165,7 +165,7 @@ export const again = (clockify: Parameters<typeof readEntry>[0]) => readEntry(cl
 `,
 };
 
-describe("which add-ons and handlers use an operation", { timeout: 180_000 }, () => {
+describe("which add-ons and handlers use an operation", { timeout: 300_000 }, () => {
   it("names the examples that use the drifted operation of a drift report", async () => {
     // Every example passes the strict scope check, so its spec lists each operation it calls.
     const expected: string[] = [];

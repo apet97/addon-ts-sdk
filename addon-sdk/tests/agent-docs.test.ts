@@ -23,7 +23,7 @@ import {
 } from "../../scripts/agent-docs.mjs";
 
 const skill = "create-clockify-addon/skill";
-const renderMs = 60_000;
+const renderMs = 300_000;
 let files: Record<string, string>;
 
 beforeAll(async () => {

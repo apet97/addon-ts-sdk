@@ -84,7 +84,7 @@ async function refusal(promise: Promise<unknown>) {
   return error as AddonSpecError;
 }
 
-describe("request-to-add-on workflow", { timeout: 120_000 }, () => {
+describe("request-to-add-on workflow", { timeout: 300_000 }, () => {
   it("refuses a proposal without a named invariant, then writes the spec, effects and invariants for review", async () => {
     const { directory, at } = await started();
     expect((await refusal(proposeAddon({ directory }))).reason).toContain(

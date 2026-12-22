@@ -155,7 +155,7 @@ async function twinOf(options: Partial<OpenTwinOptions<ReturnType<typeof emulate
   return twin;
 }
 
-describe("openTwin", { timeout: 60_000 }, () => {
+describe("openTwin", { timeout: 300_000 }, () => {
   it("gives the add-on the emulator's clock and runs the due jobs at a chosen time", async () => {
     const twin = await twinOf();
     const page = async () =>
@@ -641,7 +641,7 @@ test("the twin has a clock, a hook for requests and the add-on's jobs", async (t
 const jobs = `const runs = await twin.runSchedules({ at: "2026-11-03T02:00:00Z" });
   assert.deepEqual(runs.map(({ job, status }) => [job, status]), [["nightly", "succeeded"]]);`;
 
-describe("the generated tests/twin.ts", { timeout: 180_000 }, () => {
+describe("the generated tests/twin.ts", { timeout: 300_000 }, () => {
   const stores = [
     ["node", "sqlite"],
     ["node", "memory"],

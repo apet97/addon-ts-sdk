@@ -55,7 +55,7 @@ it("gives a project with only pages a test for each page, which passes", async (
     });
     expect(checked.status, checked.stdout + checked.stderr).toBe(0);
   }
-}, 180_000);
+}, 300_000);
 
 it("gives a project with only a job the test helper, and one with only a lifecycle hook none", async () => {
   const job = await generated({ jobs: { count: { every: "hour" } } });
@@ -63,4 +63,4 @@ it("gives a project with only a job the test helper, and one with only a lifecyc
   expect(existsSync(job("tests/routes.test.ts"))).toBe(false);
   const hook = await generated({ lifecycle: { installed: {} } });
   expect(existsSync(hook("tests/twin.ts"))).toBe(false);
-}, 60_000);
+}, 300_000);

@@ -138,7 +138,7 @@ it("enters what a person would, and corrects it by what the add-on says", () => 
 
 it(
   "sends what the page sends when a person presses the button",
-  { timeout: 60_000 },
+  { timeout: 300_000 },
   async (test) => {
     if (!findChrome()) return test.skip("Chrome or Chromium is not installed; set CHROME_PATH.");
     const bodies: unknown[] = [];

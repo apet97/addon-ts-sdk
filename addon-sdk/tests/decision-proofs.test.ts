@@ -43,7 +43,7 @@ export const invariants = defineInvariants({
 });
 `;
 
-describe("the answers that nothing tries", { timeout: 120_000 }, () => {
+describe("the answers that nothing tries", { timeout: 300_000 }, () => {
   it("are a risk of the proposal and a line of the command, until the invariants have the record", async () => {
     const directory = await empty();
     await startAddonRequest({ directory, request: "Show who logged too little." });

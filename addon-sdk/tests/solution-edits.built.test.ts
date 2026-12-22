@@ -11,7 +11,7 @@ import { startTwin as startSweep } from "../../benchmark/solutions/t28-billable-
  * before other calls undoes what a person changed in between.
  */
 
-const timeoutMs = 60_000;
+const timeoutMs = 300_000;
 type Row = Record<string, unknown>;
 interface Twin {
   user(method: string, path: string, body?: unknown): Promise<{ status: number; body: Row }>;

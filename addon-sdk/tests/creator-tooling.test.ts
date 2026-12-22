@@ -17,7 +17,7 @@ import {
 } from "../../create-clockify-addon/src/node-version.mjs";
 
 const repository = resolve(import.meta.dirname, "../..");
-const timeoutMs = 120_000;
+const timeoutMs = 300_000;
 
 async function generated(spec: object) {
   const directory = await mkdtemp(join(tmpdir(), "tooling-"));

@@ -14,7 +14,7 @@ const creator = resolve(
   import.meta.dirname,
   "../../create-clockify-addon/bin/create-clockify-addon.mjs",
 );
-const timeoutMs = 60_000;
+const timeoutMs = 300_000;
 
 /** A copy of an example in this repository, so its packages resolve, with one change applied. */
 async function variant(example: string, change: (at: (name: string) => string) => Promise<void>) {

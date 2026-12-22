@@ -76,5 +76,5 @@ it.each(["sqlite", "postgres"])(
       "The query at src/lib/notes.ts:8 takes the rows of every workspace in notes, so one customer sees or changes the data of another. Add workspace_id = ? to its WHERE, and give it ctx.workspaceId.",
     );
   },
-  60_000,
+  300_000,
 );

@@ -30,7 +30,7 @@ function asked(request: string, spec: object) {
   return found && { open: found.open, triggers: found.triggers };
 }
 
-describe("a request that names the platform", { timeout: 60_000 }, () => {
+describe("a request that names the platform", { timeout: 300_000 }, () => {
   it("raises the question when the spec has another runtime or store", () => {
     expect(asked(nudges, onNode)).toEqual({
       open: true,

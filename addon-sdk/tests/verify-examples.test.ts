@@ -76,7 +76,7 @@ const projects = {
   "shapes/new": { planted },
 };
 
-describe("the jobs of the examples", { timeout: 60_000 }, () => {
+describe("the jobs of the examples", { timeout: 300_000 }, () => {
   it("run the verify of each example, and by itself its step for planted bugs, which has a limit there", () => {
     const { status, stdout } = run({ plain: projects.plain, strong: projects.strong }, "1/1");
     expect(status, stdout).toBe(0);

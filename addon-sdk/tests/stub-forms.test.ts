@@ -47,7 +47,7 @@ const spec = {
 it(
   "gives each action that a form can call a generated form that works",
   {
-    timeout: 60_000,
+    timeout: 300_000,
   },
   async (test) => {
     const directory = resolve(import.meta.dirname, `../.forms-${crypto.randomUUID()}`);

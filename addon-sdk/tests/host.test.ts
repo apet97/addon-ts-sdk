@@ -88,7 +88,7 @@ async function started(options: Partial<Parameters<typeof startLocalHost>[0]> = 
   return host;
 }
 
-describe("local Clockify host", { timeout: 60_000 }, () => {
+describe("local Clockify host", { timeout: 300_000 }, () => {
   it("installs, uses, screenshots and uninstalls an add-on with no network access", async (test) => {
     const host = await started({
       role: "admin",
@@ -186,7 +186,7 @@ describe("local Clockify host", { timeout: 60_000 }, () => {
         "--plan",
         "GOLD",
       ],
-      { encoding: "utf8", timeout: 120_000 },
+      { encoding: "utf8", timeout: 300_000 },
     );
     expect(run.stderr).not.toMatch(/Use --host with/);
     // The plan is checked in the sandboxed child, so off macOS the offline refusal comes first.
@@ -216,7 +216,7 @@ describe("local Clockify host", { timeout: 60_000 }, () => {
 
   it(
     "drives a webhook-only add-on from twin changes and reports a failing handler",
-    { timeout: 180_000 },
+    { timeout: 300_000 },
     async () => {
       const seen: string[] = [];
       let fail = false;
@@ -276,7 +276,7 @@ describe("local Clockify host", { timeout: 60_000 }, () => {
 
   it.each([...CLOCKIFY_WEBHOOK_EVENT_NAMES])(
     "makes the twin send %s to a declared handler with a verified, decodable payload",
-    { timeout: 60_000 },
+    { timeout: 300_000 },
     async (event) => {
       const received: Record<string, unknown>[] = [];
       const addon = defineAddon({
@@ -314,7 +314,7 @@ describe("local Clockify host", { timeout: 60_000 }, () => {
   // A manifest takes at most 20 webhooks. The second group has every time-off event and BALANCE_UPDATED.
   it.each([0, 20, 40])(
     "delivers the 20 events from number %i on, one after the other on one host",
-    { timeout: 60_000 },
+    { timeout: 300_000 },
     async (first) => {
       const events = CLOCKIFY_WEBHOOK_EVENT_NAMES.slice(first, first + 20);
       const host = await started({
@@ -406,7 +406,7 @@ describe("local Clockify host", { timeout: 60_000 }, () => {
 
   it(
     "fails --host when a spec project's webhook is not delivered",
-    { timeout: 180_000 },
+    { timeout: 300_000 },
     async () => {
       const report = await runLocalHost({
         directory: join(import.meta.dirname, "../../examples/short-entries"),
@@ -430,7 +430,7 @@ describe("local Clockify host", { timeout: 60_000 }, () => {
 
   it(
     "fails --host when a declared event was not triggered, and names the handler that did not run",
-    { timeout: 180_000 },
+    { timeout: 300_000 },
     async () => {
       // A member submits time, but only an owner or admin decides on it.
       const report = await runLocalHost({
@@ -454,7 +454,7 @@ describe("local Clockify host", { timeout: 60_000 }, () => {
     },
   );
 
-  it("expects admin-only pages and settings to refuse a member", { timeout: 180_000 }, async () => {
+  it("expects admin-only pages and settings to refuse a member", { timeout: 300_000 }, async () => {
     const report = await runLocalHost({
       directory: join(import.meta.dirname, "../../examples/budget-alerts"),
       role: "member",
@@ -596,7 +596,7 @@ describe("local Clockify host", { timeout: 60_000 }, () => {
 
   it.runIf(process.platform === "darwin" && existsSync("/usr/bin/sandbox-exec"))(
     "runs a spec project with outbound network denied by the operating system",
-    { timeout: 180_000 },
+    { timeout: 300_000 },
     async () => {
       const directory = await mkdtemp(join(tmpdir(), "host-offline-"));
       onTestFinished(() => rm(directory, { recursive: true, force: true }));

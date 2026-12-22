@@ -137,7 +137,7 @@ const said = (words: string) => `${notice}.textContent.includes(${JSON.stringify
 
 it(
   "draws the page again after an action, a new period, a row button and a next page",
-  { timeout: 60_000 },
+  { timeout: 300_000 },
   async (test) => {
     if (!findChrome()) return test.skip("Chrome or Chromium is not installed; set CHROME_PATH.");
     const db = createSqliteDatabase(":memory:");

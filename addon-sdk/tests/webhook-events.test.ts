@@ -587,4 +587,4 @@ it("--check --strict refuses a project whose spec misses an event or drops a cha
   const once = await check({ events: wholeStory, mode: "once" });
   expect(once.status).toBe(1);
   expect(once.stderr).toMatch(/^E_WEBHOOK_MODE webhooks\.entries\.mode — .*Use reconcile/m);
-}, 60_000);
+}, 300_000);

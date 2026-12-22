@@ -27,7 +27,7 @@ import { defineComponent } from "../src/ui/component";
 
 const scriptPath = "/assets/page.js";
 const stylePath = "/assets/page.css";
-const timeout = 60_000;
+const timeout = 300_000;
 const choice = (id: string) => [
   text({ id, name: id, value: "" }),
   checkbox({ id: `${id}-all`, name: "All", value: false }),

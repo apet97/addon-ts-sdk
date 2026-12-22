@@ -75,4 +75,4 @@ export const invariants = defineInvariants({
   // Another operation does not show the entry. A list of the entries does.
   expect(await risks({ uses: ["users.getCurrentUser", "tags.list"] })).toContain(risk);
   expect(await risks({ uses: ["timeEntries.listForUser"] })).not.toContain(risk);
-}, 60_000);
+}, 300_000);

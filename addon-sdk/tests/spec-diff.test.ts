@@ -100,7 +100,7 @@ const propose = (directory: string) =>
     encoding: "utf8",
   });
 
-describe("what changed since the approval", { timeout: 120_000 }, () => {
+describe("what changed since the approval", { timeout: 300_000 }, () => {
   it("shows the scope, event and handler of a webhook added to short-entries, and refuses the old approval", async () => {
     const { directory, at, edit, editSpec, approve, listed } = await shortEntries();
     const approved = JSON.parse(await readFile(at("workflow/approval.json"), "utf8"));

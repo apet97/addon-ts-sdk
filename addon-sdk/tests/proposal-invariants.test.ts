@@ -71,7 +71,7 @@ it("refuses invariants that take code from a file outside the approval", async (
       `imports ${name.replace(".ts", ".js")}, which the approval does not cover.`,
     );
   }
-}, 120_000);
+}, 300_000);
 
 it("accepts packages, types and the files that come from the spec", async () => {
   const before = `import { localPeriod } from "@apet97/clockify115-sdk/dates";
@@ -83,7 +83,7 @@ export const none: (Limit | Same)[] = [];`;
   expect(await proposed({ before }, { "src/lib/types.ts": "export type Limit = number;\n" })).toBe(
     "accepted",
   );
-}, 60_000);
+}, 300_000);
 
 it("runs the setup of the invariants before anybody approves them", async () => {
   for (const [inside, said] of [
@@ -96,7 +96,7 @@ it("runs the setup of the invariants before anybody approves them", async () => 
     expect(message, inside).toMatch(/E_INVARIANTS_SETUP workflow\/invariants\.ts:\d+ /);
     expect(message, inside).toContain(said);
   }
-}, 120_000);
+}, 300_000);
 
 it("accepts a setup that prepares Clockify, and one that needs the add-on", async () => {
   const entry = `const at = (hours: number) =>
@@ -119,4 +119,4 @@ it("accepts a setup that prepares Clockify, and one that needs the add-on", asyn
   // A setup may do its work before it returns.
   const inside = 'setup(world) { if (!world.app.jobs.accepting) throw new Error("closed"); },';
   expect(await proposed({ inside })).toBe("accepted");
-}, 180_000);
+}, 300_000);

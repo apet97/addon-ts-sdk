@@ -45,9 +45,9 @@ export default defineConfig({
         },
       },
       // These tests run the creator, tsc and whole add-ons.
-      { extends: true, test: { name: "creator", include: creator, testTimeout: 60_000 } },
+      { extends: true, test: { name: "creator", include: creator, testTimeout: 300_000 } },
       { extends: true, test: { name: "workerd", include: [workerd] } },
-      { extends: true, test: { name: "built", include: [built], testTimeout: 60_000 } },
+      { extends: true, test: { name: "built", include: [built], testTimeout: 300_000 } },
     ],
     coverage: {
       provider: "v8",

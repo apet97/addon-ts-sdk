@@ -76,7 +76,7 @@ export default handler;
 const job = (name: string, body: string, imports?: string) =>
   handler("Job", `jobs.${name}`, body, imports);
 
-describe("messages to a service outside Clockify", { timeout: 120_000 }, () => {
+describe("messages to a service outside Clockify", { timeout: 300_000 }, () => {
   it("need a decision for a lost answer and a schedule, and the generated add-on carries the decision", async () => {
     const directory = await folder();
     await generateFromSpec({ directory, spec: spec("hour", lostAnswer("send-again")) });

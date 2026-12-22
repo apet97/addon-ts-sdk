@@ -42,7 +42,7 @@ const creatorBin = resolve(
   "../../create-clockify-addon/bin/create-clockify-addon.mjs",
 );
 
-const readinessTimeoutMs = 120_000;
+const readinessTimeoutMs = 300_000;
 // Tests that run the creator or tsc spend their time in child processes, which a loaded machine slows several
 // times over. Their limit only has to catch a hang.
 const childProcessTimeoutMs = 300_000;

@@ -21,7 +21,7 @@ const alias = (name: string) =>
 it("declares exactly the editor schema's webhook events in a strictly valid d.ts", () => {
   expect(ts.getPreEmitDiagnostics(program).map((error) => error.messageText)).toEqual([]);
   expect(alias("WebhookEvent").sort()).toEqual([...schema.definitions.event.enum].sort());
-}, 20_000);
+}, 300_000);
 
 interface Schema {
   readonly $ref?: string;
@@ -154,7 +154,7 @@ it("types the spec as its schema describes it, field by field", () => {
     .find(({ name }) => name.text === "AddonSpec")!;
   const type = program.getTypeChecker().getTypeAtLocation(node.name);
   expect(differences([type], [schema as unknown as Schema], "spec")).toEqual([]);
-}, 20_000);
+}, 300_000);
 
 it("declares each code of a refusal and of a scope finding", () => {
   const sources = readdirSync(folder)

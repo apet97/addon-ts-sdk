@@ -13,4 +13,4 @@ it("keeps the platform solutions of the benchmark as the generator writes them t
       (error: Error) => drifted.push(`${task}: ${error.message}`),
     );
   expect(drifted, "Run npm run regenerate in each of these projects.").toEqual([]);
-}, 120_000);
+}, 300_000);

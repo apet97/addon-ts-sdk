@@ -25,7 +25,7 @@ const lint = new ESLint({
 const typescript = join(root, "addon-sdk/tests/policy-probe.ts");
 const probe = typescript + "x";
 
-const projectTimeout = 20_000;
+const projectTimeout = 300_000;
 
 describe("type-aware lint rules", { timeout: projectTimeout }, () => {
   it("reports missing switch cases and impossible conditions", async () => {

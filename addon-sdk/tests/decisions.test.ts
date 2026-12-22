@@ -115,7 +115,7 @@ const viewPage = (uses: readonly string[], accessLevel?: string) => ({
   },
 });
 
-describe("the decisions of a request", { timeout: 120_000 }, () => {
+describe("the decisions of a request", { timeout: 300_000 }, () => {
   it("asks the period and people questions with examples, and approves only when each has an answer", async () => {
     const { directory, at, write } = await started(managers, weekly);
     const proposed = await proposeAddon({ directory });

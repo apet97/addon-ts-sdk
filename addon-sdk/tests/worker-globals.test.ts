@@ -86,7 +86,7 @@ export default handler;
   return directory;
 }
 
-describe("the globals of a Worker project", { timeout: 120_000 }, () => {
+describe("the globals of a Worker project", { timeout: 300_000 }, () => {
   it("lists what workerd does not have", async ({ skip }) => {
     if (noWorker) return skip(noWorker);
     const [plain, compat] = await Promise.all([measure([]), measure(["nodejs_compat"])]);

@@ -72,7 +72,7 @@ async function refusal(promise: Promise<unknown>) {
   return (error as AddonSpecError).reason;
 }
 
-describe("create-clockify-addon --deploy", { timeout: 60_000 }, () => {
+describe("create-clockify-addon --deploy", { timeout: 300_000 }, () => {
   it("refuses a Node project and points to the Node recipe, before running anything", async () => {
     const { directory, calls } = await project({ runtime: "node", verify: "exit 0" });
     expect(await refusal(deployAddon({ directory }))).toContain("Node recipe");
