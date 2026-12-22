@@ -12,7 +12,7 @@ import {
 import { createRequire } from "node:module";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
-import { basename, join, relative, resolve } from "node:path";
+import { join, relative, resolve } from "node:path";
 import { createInterface } from "node:readline/promises";
 import {
   canonical,
@@ -60,6 +60,7 @@ import {
 import { runLocalHost } from "./host.mjs";
 import { AddonSpecError, refuse } from "./schema.mjs";
 import { changeLines, reviewChanges } from "./spec-diff.mjs";
+import { identityOf, requestText, requireEmpty, shapeRows } from "./shapes.mjs";
 import { generateFromSpec } from "./spec.mjs";
 import {
   keyRule,
@@ -95,7 +96,7 @@ export const workflowSteps = Object.freeze([
   "preview",
 ]);
 
-const invariantsTest = "tests/invariants.test.ts";
+export const invariantsTest = "tests/invariants.test.ts";
 /** Set while the workflow runs the project's tests: it runs the approved invariants itself, so their test skips. */
 const workflowRunsInvariants = "CLOCKIFY_WORKFLOW_RUNS_INVARIANTS";
 const previewFolder = "dist/preview";
@@ -238,40 +239,31 @@ export const invariants = defineInvariants({
 
 /** Start a request: write the request text, a starter spec and a starter invariants file. */
 export async function startAddonRequest({ directory, request, key, name }) {
-  if (typeof request !== "string" || !request.trim())
-    refuse("E_WORKFLOW", "request", "Give the feature request as text.");
+  const text = requestText(request);
   const target = resolve(directory);
-  const present = (await readdir(target).catch(() => [])).filter(
-    (entry) => entry !== "node_modules" && entry !== ".git",
+  await requireEmpty(
+    target,
+    "E_WORKFLOW",
+    "Start a request in a new or empty directory.",
   );
-  if (present.length)
-    refuse(
-      "E_WORKFLOW",
-      target,
-      "Start a request in a new or empty directory.",
-    );
-  // A manifest key has 2 to 50 characters, so a short directory name such as "1" gets the default.
-  const slug = basename(target)
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-")
-    .slice(0, 50)
-    .replace(/^-|-$/g, "");
-  const base = slug.length >= 2 ? slug : "clockify-addon";
+  const identity = identityOf(target);
   const spec = {
     $schema: "./node_modules/create-clockify-addon/addon.spec.schema.json",
     specVersion: 2,
-    key: key ?? base,
-    name:
-      name ??
-      base.replace(/-/g, " ").replace(/^./, (letter) => letter.toUpperCase()),
+    key: key ?? identity.key,
+    name: name ?? identity.name,
     description: "",
     runtime: "node",
     store: "sqlite",
   };
-  await put(target, workflowFiles.request, `# Request\n\n${request.trim()}\n`);
+  await put(target, workflowFiles.request, text);
   await put(target, workflowFiles.spec, JSON.stringify(spec));
   await put(target, workflowFiles.invariants, starterInvariants);
-  return { directory: target, files: Object.values(workflowFiles).slice(0, 3) };
+  return {
+    directory: target,
+    files: Object.values(workflowFiles).slice(0, 3),
+    shapes: shapeRows,
+  };
 }
 
 /** TypeScript, from the project, beside the creator or from the current folder. */
@@ -1016,7 +1008,7 @@ export async function approveAddon({
   return { directory: target, ...approval };
 }
 
-function invariantsTestSource(store) {
+export function invariantsTestSource(store) {
   const harness = invariantHarness(store);
   return `import assert from "node:assert/strict";
 import { test } from "node:test";

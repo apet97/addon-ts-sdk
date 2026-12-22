@@ -12,6 +12,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { format } from "prettier";
 import ts from "typescript";
 import schema from "../create-clockify-addon/addon.spec.schema.json" with { type: "json" };
+import { shapeRows, shapes } from "../create-clockify-addon/src/shapes.mjs";
 import { compileSpec } from "../create-clockify-addon/src/compile.mjs";
 import { project, skillFiles } from "../create-clockify-addon/src/project.mjs";
 import { generateFromSpec } from "../create-clockify-addon/src/spec.mjs";
@@ -866,6 +867,8 @@ const sections = [
   ["Outside service", schema.definitions.outside],
   ["Operator variable", schema.definitions.variable],
   ["Migration", schema.definitions.migration],
+  ["Decision", schema.definitions.decision],
+  ["Question", schema.definitions.question],
 ];
 const anchor = (title) => title.toLowerCase().replaceAll(" ", "-");
 const linked = {
@@ -885,6 +888,8 @@ const linked = {
   migration: "Migration",
   outside: "Outside service",
   variable: "Operator variable",
+  decision: "Decision",
+  question: "Question",
 };
 const named = {
   name: "text",
@@ -1526,7 +1531,7 @@ assert.equal(entry.description, "General work");`,
       [
         "| Step | Command | Done when |",
         "| --- | --- | --- |",
-        '| start | `create-clockify-addon <dir> --workflow start --request "<text>"` (or `--request @file`) | `workflow/request.md` holds the request word for word, with a starter `addon.spec.json` and `workflow/invariants.ts`. |',
+        '| start | `create-clockify-addon <dir> --workflow start --request "<text>"` (or `--request @file`) | `workflow/request.md` holds the request word for word, with a starter `addon.spec.json` and `workflow/invariants.ts`. You read the list of shapes that it prints, and started from the one that fits, or without one. |',
         "| propose | `create-clockify-addon <dir> --workflow propose` | `workflow/PROPOSAL.md` shows the request, the open questions with their answers, the spec, the plan of API effects, the invariants and the risks. No question is open, and nothing is found that a later step refuses. After an approval it also lists what changed since then. |",
         '| approve | The reviewer runs `create-clockify-addon <dir> --workflow approve --by "<reviewer>"` in their own terminal | `workflow/approval.json` binds the reviewer to the digest of the request, spec, invariants and proposal, with `mode: "attended"` after they typed the one-time code it showed. |',
         "| generate | `create-clockify-addon <dir> --workflow generate`, then `npm install` | The project, `manifest.json`, the handler stubs and `tests/invariants.test.ts` exist. |",
@@ -1609,6 +1614,14 @@ description: Build a Clockify Marketplace add-on with create-clockify-addon and 
 
 The recipes are in the installed creator package, in \`${recipesPath}\`. Read only the recipe for the current task.
 
+## Start from a shape
+
+Five kinds of add-ons have a working start. \`create-clockify-addon <directory> --shape <shape> --request "<text>"\` writes the spec, the handlers, the page, the invariants and tests that plant bugs. \`npm run verify\` passes as it is. When no row fits the request, start with the workflow below.
+
+${shapeTable}
+
+The spec holds each question that a request must answer with \`"by": "open"\`, its options and what the code does now. Ask the requester. Change the code where the answer differs, then set \`by\` to \`answered\`. The approval is refused while a question is open.
+
 ## Workflow
 
 For a plain-language request that a person must approve, follow \`request-workflow.md\`. It adds to the steps below a reviewed proposal (spec, invariants and plan of API effects), an approval, verification in the twin and the local host, the audit and a preview bundle. \`create-clockify-addon <dir> --workflow run\` reports where it stopped.
@@ -1641,6 +1654,15 @@ Every command and refusal code is in \`node_modules/create-clockify-addon/README
 `;
 }
 
+const creatorReadme = "create-clockify-addon/README.md";
+/** The one table of the shapes, for the skill and the creator's README. */
+const shapeTable = [
+  "| Shape | Take it for | Do not take it |",
+  "| --- | --- | --- |",
+  ...shapeRows.map(
+    ({ name, take, leave }) => `| \`${name}\` | ${take} | ${leave} |`,
+  ),
+].join("\n");
 const verifySkill = ".claude/skills/verify-clockify-addon-invariants/SKILL.md";
 const verifySkillCopy =
   ".agents/skills/verify-clockify-addon-invariants/SKILL.md";
@@ -1686,7 +1708,7 @@ const llmsReference = [
   ],
   [
     "Creator reference",
-    "create-clockify-addon/README.md",
+    creatorReadme,
     "every command, spec field, readiness check and refusal code",
   ],
   [
@@ -1878,6 +1900,14 @@ export function recipeProjects() {
   return projects;
 }
 
+/** The creator's README with the rows of the shapes in its table. */
+function readmeWithShapes() {
+  const readme = readFileSync(join(repository, creatorReadme), "utf8");
+  const table = /^\| Shape .*?(?=\n\n)/ms;
+  if (!table.test(readme)) fail(`${creatorReadme} has no table of the shapes.`);
+  return readme.replace(table, () => shapeTable);
+}
+
 /** Render the skill, its references, the repository copies of the skill and llms.txt. */
 export async function renderAgentDocs() {
   const projects = recipeProjects();
@@ -1892,9 +1922,18 @@ export async function renderAgentDocs() {
     ),
   };
   for (const copy of skillFiles) files[copy] = files[`${skill}/SKILL.md`];
+  files[creatorReadme] = readmeWithShapes();
   for (const [name, text] of Object.entries(files))
     files[name] = await format(text, { filepath: name });
   files["llms.txt"] = await renderLlms(files);
+  // A shape has copies of the files that it shares with an example.
+  for (const { name, shared } of shapes)
+    for (const [dir, copies] of Object.entries(shared))
+      for (const file of copies)
+        files[`create-clockify-addon/shapes/${name}/${file}`] = readFileSync(
+          join(repository, "examples", dir, file),
+          "utf8",
+        );
   // The verification skill is hand-written in .claude/skills; .agents/skills holds a generated copy.
   files[verifySkillCopy] = readFileSync(join(repository, verifySkill), "utf8");
   return files;
