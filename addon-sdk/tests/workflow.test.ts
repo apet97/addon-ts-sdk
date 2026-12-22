@@ -157,6 +157,43 @@ describe("request-to-add-on workflow", { timeout: 120_000 }, () => {
     expect(proposal).not.toContain("Page `components.panel.views.csv`");
   });
 
+  it("lists a projection with its copy, handler, table and the operations that the SDK calls for it", async () => {
+    const { directory, at } = await started();
+    await writeFile(
+      at("addon.spec.json"),
+      JSON.stringify({
+        ...spec,
+        store: "sqlite",
+        webhooks: undefined,
+        projections: {
+          entries: {
+            source: "timeEntries",
+            fields: ["projectId"],
+            running: false,
+            since: { days: 62 },
+            changed: { uses: ["tags.create"] },
+          },
+        },
+      }),
+    );
+    await writeFile(at("workflow/invariants.ts"), invariants);
+    const { effects } = await proposeAddon({ directory });
+    expect(effects.map(({ operation }) => operation)).toEqual([
+      "tags.create",
+      "timeEntries.get",
+      "timeEntries.listForUser",
+      "users.list",
+      "workspaces.get",
+    ]);
+    const proposal = await readFile(at("workflow/PROPOSAL.md"), "utf8");
+    expect(proposal).toContain(
+      "- Projection `projections.entries`: a copy of the time entries of the last 62 days, finished entries only, with `projectId`.",
+    );
+    expect(proposal).toContain("- Handler `projections.entries.changed`, calls `tags.create`.");
+    expect(proposal).toContain("- Stored tables: `entries`. Uninstall deletes");
+    expect(proposal).toContain("Built in: `entries` equals Clockify's time entries");
+  });
+
   it("generates only from an approval that covers the current request, spec, invariants and proposal", async () => {
     const { directory, at } = await started();
     await writeFile(at("addon.spec.json"), JSON.stringify(spec));

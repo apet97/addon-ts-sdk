@@ -206,6 +206,8 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 
 ### Fixed
 
+- `create-clockify-addon --workflow generate`: `tests/invariants.test.ts` of a project on PostgreSQL uses a
+  fresh PostgreSQL schema for each run. Before, it gave the add-on a SQLite database, which the SDK refuses for a `postgres` add-on.
 - `timeEntriesIn` with `userId` or `userIds` type-checks for a handler whose `uses` has another
   `users` operation and not `users.list`, such as `users.getCurrentUser`. Before, the call failed
   with TS2345, because the client type asked for `users.list` whenever `users` was there. The helper
@@ -458,6 +460,16 @@ bench:agents:dry-run` validates every task and grades the reference solutions wi
 
 ### Added
 
+- Projections: a copy of the workspace's time entries that the SDK keeps correct. `defineProjection`
+  from `@apet97/clockify-addon-sdk/define` declares the copy, and `defineAddon({ projections })` adds its
+  table, six webhooks and an hourly reconcile job. `rows(ctx, filter)` reads it. `changed` runs after a
+  delivery and `reconciled` after a reconcile. `checkInvariants` checks that the copy equals Clockify's
+  entries, and `timeEntrySteps` and `timeEntryFaults` from `@apet97/clockify-addon-sdk/testing` are the
+  steps and faults for that check. [`docs/maintainers/projections.md`](docs/maintainers/projections.md)
+  explains the rules.
+- `create-clockify-addon`: the `projections` block of `addon.spec.json`. The creator computes the scopes,
+  writes `src/generated/projections.ts`, the handler files of `changed` and `reconciled`, and
+  `tests/projections.test.ts`. The recipe is `projection.md` in the skill.
 - Worker spec projects have `npm run deploy` (`create-clockify-addon --deploy`). It runs
   `npm run verify` and refuses to deploy when it fails, unless `--force`. Then it creates the D1
   database on the first deploy and writes its ID to `wrangler.toml`, applies a `migrations/` folder,

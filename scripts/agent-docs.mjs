@@ -98,6 +98,31 @@ const specs = {
     },
     actions: { backfill: { start: "backfill" } },
   },
+  projection: {
+    projections: {
+      entries: {
+        source: "timeEntries",
+        fields: ["projectId"],
+        running: false,
+        since: { days: 62 },
+        changed: { uses: ["projects.get"] },
+      },
+    },
+    components: {
+      board: {
+        type: "sidebar",
+        views: { hours: { path: "/api/hours" } },
+      },
+    },
+    migrations: [
+      {
+        version: 1,
+        statements: [
+          "CREATE TABLE projects (workspace_id TEXT NOT NULL, id TEXT NOT NULL, name TEXT NOT NULL, PRIMARY KEY (workspace_id, id))",
+        ],
+      },
+    ],
+  },
   worker: {
     runtime: "worker",
     store: "d1",
@@ -151,6 +176,55 @@ const handler: ViewHandler<"components.week.views.total"> = async (ctx) => {
     if (end) seconds += (Date.parse(end) - Date.parse(start)) / 1000;
   }
   return json({ from: week.from, through: week.through, seconds });
+};
+export default handler;
+`,
+  },
+  projection: {
+    "src/handlers/projections.entries.changed.ts": `import { sql } from "@apet97/clockify-addon-sdk/stores/sql";
+import type { ProjectionChangedHandler } from "../generated/handlers.js";
+
+const handler: ProjectionChangedHandler<"projections.entries.changed"> = async (
+  ctx,
+  { after },
+) => {
+  if (!ctx.db) throw new Error("This add-on needs a SQL store.");
+  const projectId = after?.projectId;
+  if (!projectId) return;
+  const known = await ctx.db.run(
+    sql("SELECT id FROM projects WHERE workspace_id = ? AND id = ?", [
+      ctx.workspaceId,
+      projectId,
+    ]),
+  );
+  if (known.length) return;
+  const { name } = await ctx.clockify.projects.get({ projectId });
+  await ctx.db.run(
+    sql(
+      "INSERT INTO projects (workspace_id, id, name) VALUES (?, ?, ?) ON CONFLICT (workspace_id, id) DO UPDATE SET name = excluded.name",
+      [ctx.workspaceId, projectId, name],
+    ),
+  );
+};
+export default handler;
+`,
+    "src/handlers/components.board.views.hours.ts": `import { json } from "@apet97/clockify-addon-sdk/define";
+import type { ViewHandler } from "../generated/handlers.js";
+import { projections } from "../generated/projections.js";
+
+const WEEK_MS = 7 * 86_400_000;
+
+const handler: ViewHandler<"components.board.views.hours"> = async (ctx) => {
+  const hours: Record<string, number> = {};
+  const rows = await projections.entries.rows(ctx, {
+    startedFrom: ctx.now() - WEEK_MS,
+  });
+  for (const { projectId, startedAt, endedAt } of rows) {
+    if (!projectId || endedAt === null) continue;
+    hours[projectId] =
+      (hours[projectId] ?? 0) + (endedAt - startedAt) / 3_600_000;
+  }
+  return json(hours);
 };
 export default handler;
 `,
@@ -363,6 +437,7 @@ const sections = [
   ["Setting", schema.definitions.setting],
   ["Job", schema.definitions.job],
   ["Job kind", schema.definitions.kind],
+  ["Projection", schema.definitions.projection],
   ["Lifecycle", schema.properties.lifecycle],
   ["Migration", schema.definitions.migration],
 ];
@@ -380,6 +455,7 @@ const linked = {
   setting: "Setting",
   job: "Job",
   kind: "Job kind",
+  projection: "Projection",
   migration: "Migration",
 };
 const named = {
@@ -455,10 +531,9 @@ ${list(events)}.
 `;
 }
 
-function compile(spec) {
-  const plan = compileSpec({ ...base, ...spec }, { directory: repository });
-  return project(plan, {});
-}
+const planOf = (spec) =>
+  compileSpec({ ...base, ...spec }, { directory: repository });
+const compile = (spec) => project(planOf(spec), {});
 
 function block(language, text) {
   return "```" + language + "\n" + text.trim() + "\n```";
@@ -499,6 +574,7 @@ function references(types, scripts, projects) {
       projects[name][`src/handlers/${slot}.ts`] ??
         fail(`The generator wrote no handler for ${slot}.`),
     );
+  const copy = planOf(specs.projection);
   const cron =
     projects.worker["wrangler.toml"].match(/crons = .*/)?.[0] ??
     fail("No cron in wrangler.toml.");
@@ -606,6 +682,18 @@ function references(types, scripts, projects) {
       exampleFile("src/handlers/jobs.backfill.ts"),
       "The signed test starts each job and, on Node SQL stores, waits until it succeeds. The SDK repository's `examples/e2e` tests stop a job during a run and check the repair.",
     ]),
+    "projection.md": recipe("Keep a copy of time entries", [
+      "Use a projection when the add-on needs many entries often: a total on each page view, a pace, an alert after a change. Do not write webhooks, a table and a reconcile job for that by hand. Late, repeated and lost webhooks, deletes and running timers each break such code in its own way, and the SDK handles all of them. An add-on that reads a few entries now and then needs no copy: use `timeEntriesIn` (`local-time.md`).",
+      "Declare the copy in `projections`. Its name is also its table name. See the [projection fields](spec.md#projection).",
+      json("projection"),
+      `The SDK adds the table, one webhook for each of ${list(copy.deliveries.map(({ event }) => event))}, and the hourly job \`projection.<name>\`, which reads every user's entries and corrects the table. It also adds the scopes of its own calls, ${list(copy.kept[0].uses)}. Do not list them in \`uses\` unless your handler calls them too. A projection needs a SQL store: \`sqlite\` or \`postgres\` on Node, \`d1\` on Workers. It takes the six events for itself, so a webhook of the add-on cannot subscribe to them: react in \`changed\`.`,
+      "Read the copy in any handler with `projections.<name>.rows(ctx, { startedFrom, startedBefore, where })` from `../generated/projections.js`. It returns the workspace's rows by start, typed by `fields`, with `startedAt` and `endedAt` in epoch milliseconds, and never a deleted entry. SQL of your own on the table must say `gone = 0`, because the SDK keeps a deleted entry as a marked row. Do not write to the table.",
+      stub("projection", "components.board.views.hours"),
+      "`changed` runs after each delivery, when the table is already right. `before` and `after` are the entry's rows, `undefined` when the table has none. It also runs for a repeated delivery, so make it safe to run twice. Do not skip the work because `before` equals `after`: when your code fails, Clockify sends the delivery again, and then the two are equal. A lost webhook has no `changed`: the hourly job corrects the table, then `reconciled` runs with the number of corrected rows. So a value that must be right in the end needs `reconciled` too, or is computed from the rows when it is read.",
+      stub("projection", "projections.entries.changed"),
+      "The copy is empty until the first run of the hourly job, which starts at the first check for due jobs after the installation. To fill it at once, call `ctx.jobs.start(projections.<name>.job)`, for example from an action. When you change `fields` after release, change the projection's name too: the table is made once, and the job fills the new one. Drop the old table in a migration with `DROP TABLE IF EXISTS`.",
+      "The project gets `tests/projections.test.ts`. It creates, changes, deletes and restores entries as people do, loses and repeats webhooks, fails requests, and checks that the table equals Clockify's entries. Add the rules for your own tables to its `invariants`.",
+    ]),
     "offline-test.md": recipe("Write an offline test", [
       [
         "## Test a view or action with a signed token",
@@ -701,12 +789,12 @@ assert.equal(entry.description, "General work");`,
         "| audit | `create-clockify-addon <dir> --workflow audit` | The readiness audit (`--ready`) has no failed check, including the static scope check. Its `approval` check warns when the approval was recorded unattended. |",
         "| preview | `create-clockify-addon <dir> --workflow preview --dry-run` | Verify and the audit have passed for the approved files and the current code; `dist/preview` holds the bundle and `preview.json` with the exact deploy commands; the dry run started the bundle offline and it served the generated manifest. |",
       ].join("\n"),
-      '## 1. Write the spec\n\nRead `spec.md`. Map each sentence of the request to the spec:\n\n| Question | Spec field |\n| --- | --- |\n| Who sees the result? | A component and its `accessLevel` |\n| Which Clockify changes feed it? | Webhook `events`. Use `mode: "once"` when the payload is enough, `reconcile` when the handler reads the current state. |\n| What does it store? | `migrations`. Give each table a `workspace_id` column, so that uninstall removes the rows. |\n| What does an admin set? | `settings` |\n| What runs in the background? | `jobs` |\n\nIn the `uses` list of each handler, put exactly the Clockify operations that it calls, by their names in `@apet97/clockify115-sdk/operations`. Set `description`. Set `key` to the Developer Portal key when you know it. Every operation in `uses` becomes a scope, so build the smallest add-on that meets the request.',
+      '## 1. Write the spec\n\nRead `spec.md`. Map each sentence of the request to the spec:\n\n| Question | Spec field |\n| --- | --- |\n| Who sees the result? | A component and its `accessLevel` |\n| Which Clockify changes feed it? | Webhook `events`. Use `mode: "once"` when the payload is enough, `reconcile` when the handler reads the current state. |\n| Does it need many time entries often? | `projections` keeps a copy of them. See `projection.md`. |\n| What does it store besides? | `migrations`. Give each table a `workspace_id` column, so that uninstall removes the rows. |\n| What does an admin set? | `settings` |\n| What runs in the background? | `jobs` |\n\nIn the `uses` list of each handler, put exactly the Clockify operations that it calls, by their names in `@apet97/clockify115-sdk/operations`. Set `description`. Set `key` to the Developer Portal key when you know it. Every operation in `uses` becomes a scope, so build the smallest add-on that meets the request.',
       '## 2. Write the invariants\n\n`workflow/invariants.ts` exports `invariants = defineInvariants({ invariants, steps, faults, settled, upgrade })` from `@apet97/clockify-addon-sdk/testing`. Write one invariant for each promise in the request. An invariant checks the twin records (`world.clock.state`, for example `entries` and `users`) and the add-on tables (`world.db`). It returns a message when the rule is broken. Do not read the add-on code or its stored settings to decide what is correct. Keep what the steps did in a `WeakMap` keyed by `world.clock`.\n\nSteps act as users and Clockify do:\n\n| Call | Does |\n| --- | --- |\n| `world.userFetch(userId)` | Calls the twin as a person. The twin delivers the matching webhooks. |\n| `world.clock.sendLifecycle("SETTINGS_UPDATED", { settings })` | Changes a setting. |\n| `world.runSchedules()` | Moves the twin clock, which is also `ctx.now()`, an hour ahead and runs the jobs that are due. |\n| `world.now()` | The time a handler reads from `ctx.now()`. Date the records of a step and a rule about "today" from it. |\n| `world.action(path)` | Presses a page button. |\n\nThe harness injects faults between steps: `clockify-429`, `proxy-429`, `repeat-page`, `skip-page`, `webhook-repeat` and the others in `offline-test.md`. A twin fault hits only the add-on\'s own requests, never the `world.userFetch` or `world.clock.fetch` calls of a step. So a step can treat any error as a broken test. To aim a fault at people too, set `caller: "user"` or `"any"` on it. The generated `tests/invariants.test.ts` passes the token codec, so the file needs no setup. `offline-test.md` describes the world.',
       'The twin starts with a small seeded workspace. To add the records that a rule needs, such as projects with budgets or entries with rates, add `emulator: { seed: { projects, entries, clients }, now }` to `defineInvariants`. Seeded IDs must not repeat the default IDs.\n\n`checkInvariants` runs the twin with `decisions: "model"` by default. A request that no recording covers, such as adding a tag to an untagged entry, gets a "synthetic" reply from the observed outcomes in the behaviour model for the role and plan, not a local 501. To allow only recorded answers, set `emulator: { decisions: "recorded" }`.\n\nReports come from recordings. Seed them as they were recorded:\n\n- one default USD currency\n- entries with a `userId`\n- whole-second starts that differ\n- integer USD `hourlyRate` and `costRate`, 0 when not billable\n- no entry that crosses the report range\n\nOne virtual second passes before each step, so the per-second rate limit of the twin applies to each step. A page, view or action sends a read answered 429 again at most twice. Its transport never sends a write again; `writeOnce` sends a write again only after Clockify\'s own refusal (`clockify-429`), never after a `proxy-429`. So a page under repeated `clockify-429` faults, or a page whose write gets a `proxy-429`, answers an error unless it handles it.',
       `The approved invariants of the short-entries example in the SDK repository:\n\n${block("ts", readFileSync(join(repository, "examples/short-entries/workflow/invariants.ts"), "utf8"))}`,
       '## 3. Propose, then stop for approval\n\nRun `--workflow propose`. It formats the invariants, checks the spec and writes `workflow/PROPOSAL.md`. The plan of API effects lists each operation with its request, its effect (read, create, update, delete or action), its retry safety from the behaviour model with the evidence label, and the scope it needs. The risks list each write that a retry could apply twice, and each operation without evidence of add-on access. Fix what the risks show, then propose again.\n\nThen stop. Show `workflow/PROPOSAL.md` to the person. Ask them to run `create-clockify-addon <dir> --workflow approve --by "<their name>"` in their own terminal. The command shows the proposal digest and asks for a one-time code. It refuses without an interactive terminal. It also refuses when an agent or CI variable is set, such as `CLAUDECODE`, `CODEX_SANDBOX`, `OPENCODE`, `AI_AGENT` or `CI`. An agent never approves its own proposal.\n\n`--unattended` records an approval without a person and marks it `mode: "unattended"`. Use it only when the person explicitly tells you to record their approval for them. Say so in your report. The audit warns about an unattended approval, and the preview lists it as a blocker.\n\nThe terminal check stops an agent that follows these steps from recording a person\'s approval. It is not a security boundary against a process that fakes a terminal or writes `approval.json` itself. A team that needs proof keeps `approval.json` under review in version control.\n\nThe approval covers exactly the reviewed files. If the request, the spec or the invariants change after it, `generate`, `verify`, `audit` and `preview` refuse with `E_WORKFLOW_UNAPPROVED` until the person approves the new proposal.',
-      "## 4. Generate and complete\n\n`--workflow generate` runs the generator and adds `tests/invariants.test.ts`. The generator owns `src/generated/`, `manifest.json` and the skill copies. It refuses a directory that holds anything other than `workflow/`, the spec and `node_modules`, so write `src/lib/` after it. Run `npm install` once, unless `node_modules` is a link to an SDK checkout. The step prints the handlers that still hold the generated stub. Write them with the recipes: `webhook-handler.md`, `scheduled-job.md`, `setting.md`, `link-page.md`, `ui-block.md`, `background-job.md`, and `local-time.md` for days, weeks and months in the user's time zone. Put shared code in `src/lib/`. Make each write safe to repeat. Then run `npm run format`.",
+      "## 4. Generate and complete\n\n`--workflow generate` runs the generator and adds `tests/invariants.test.ts`. The generator owns `src/generated/`, `manifest.json` and the skill copies. It refuses a directory that holds anything other than `workflow/`, the spec and `node_modules`, so write `src/lib/` after it. Run `npm install` once, unless `node_modules` is a link to an SDK checkout. The step prints the handlers that still hold the generated stub. Write them with the recipes: `webhook-handler.md`, `scheduled-job.md`, `setting.md`, `link-page.md`, `ui-block.md`, `background-job.md`, `projection.md` for a copy of time entries, and `local-time.md` for days, weeks and months in the user's time zone. Put shared code in `src/lib/`. Make each write safe to repeat. Then run `npm run format`.",
       "## 5. Verify, audit and package\n\n`--workflow verify` does these steps in order:\n\n1. It checks that `package.json` still holds the generated verify scripts.\n2. It runs `npm run verify`.\n3. It runs the approved `workflow/invariants.ts` from a runner that it writes from the generator template. So an edited `tests/invariants.test.ts` cannot hide a broken rule. The hash of the file must still match the approval.\n4. It runs the local host with `--offline`.\n\nIn an outer sandbox where `sandbox-exec` cannot nest (`sandbox_apply: Operation not permitted`), add `--no-offline`. When an invariant fails, the report shows the steps, faults and seed that broke it. Fix the code. If the invariant itself is wrong, change it and get a new approval. Never weaken an approved invariant to make a run pass.\n\n`--workflow audit` runs the readiness audit. Fix each `fail` line (see `readiness.md`). A passing verify records `workflow/verified.json`, and a passing audit after it adds to the file.\n\n`--workflow preview --dry-run` builds `dist/preview`. It holds a self-contained Node bundle with a Dockerfile, or a Worker bundle with its `wrangler.toml`. It also holds `preview.json`, with the approval digest, the bundle hash, the deploy commands and the blockers. Blockers include a placeholder key or D1 ID, an unattended approval, and code that has not passed `--workflow verify` and then `--workflow audit` since the approval. The preview fails until verify and the audit pass for the current code. The dry run starts a Node bundle offline with throwaway settings and compares the manifest that it serves with `manifest.json`. The workflow never deploys. A person runs the deploy commands, then installs the preview from `<preview-url>/manifest` in a developer workspace.",
       [
         "| It stops at | Because | Do this |",
@@ -754,7 +842,7 @@ For a plain-language request that a person must approve, follow \`request-workfl
 1. Describe the add-on: who uses it, where Clockify shows it, which events change its data, what it stores and what runs in the background. Pick \`runtime\` and \`store\` from \`deploy.md\`.
 2. Write \`addon.spec.json\`. \`spec.md\` lists each field. In the \`uses\` list of a handler, put each Clockify operation that it calls, by its name in \`@apet97/clockify115-sdk\`.
 3. Generate. For a new project, run \`npx -p create-clockify-addon -p @apet97/clockify-addon-sdk -p @apet97/clockify115-sdk create-clockify-addon ./my-addon --spec ./addon.spec.json\`, then \`npm install\` in \`my-addon\`. In a project, run \`npm run regenerate\`, then \`npm run doctor\`, and \`npm install\` if \`package.json\` changed.
-4. Write each new handler file. Its stub lists how to call each operation in \`uses\` on \`ctx.clockify\`, and the helper to use instead where the SDK has one. Recipes: \`webhook-handler.md\`, \`scheduled-job.md\`, \`setting.md\`, \`link-page.md\`, \`ui-block.md\`, \`background-job.md\`. For totals by day, week or month in the user's time zone, \`local-time.md\`.
+4. Write each new handler file. Its stub lists how to call each operation in \`uses\` on \`ctx.clockify\`, and the helper to use instead where the SDK has one. Recipes: \`webhook-handler.md\`, \`scheduled-job.md\`, \`setting.md\`, \`link-page.md\`, \`ui-block.md\`, \`background-job.md\`. For a copy of the workspace's time entries, \`projection.md\`. For totals by day, week or month in the user's time zone, \`local-time.md\`.
 5. Test offline: \`npm test\` runs the signed tests against the emulator in seconds. For each view and action, fill in its test in \`tests/routes.test.ts\`: seed the workspace with \`twin.user\`, call the route with a signed token with \`twin.call\`, and check the reply and the workspace, including the success path. \`npm run dev\` and \`npm run studio\` help too. Recipe: \`offline-test.md\`.
 6. Finish: run \`npm run format\`, then \`npm run verify\`. The add-on is done only when \`npm run verify\` passes. It fails while a handler that lists operations in \`uses\` is still the generated stub. When it fails, fix the code. Do not change the generated scripts: \`npm run spec:check\` fails on a changed one.
 7. Check readiness with \`npm run ready\`. Recipe: \`readiness.md\`.

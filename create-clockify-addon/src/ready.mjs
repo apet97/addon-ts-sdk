@@ -5,6 +5,7 @@ import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
+import { operationsOf } from "./compile.mjs";
 import { AddonSpecError } from "./schema.mjs";
 import { checkAddonScopes } from "./scopes.mjs";
 import { checkGeneratedAddon } from "./spec.mjs";
@@ -130,15 +131,6 @@ async function sources(directory, prefix = "src/") {
   return found;
 }
 
-/** The operations listed in each uses array of a spec. */
-export function uses(value) {
-  if (Array.isArray(value)) return value.flatMap(uses);
-  if (value === null || typeof value !== "object") return [];
-  return Object.entries(value).flatMap(([key, item]) =>
-    key === "uses" && Array.isArray(item) ? item : uses(item),
-  );
-}
-
 function capabilities(directory) {
   for (const base of [join(directory, "package.json"), import.meta.url]) {
     try {
@@ -160,7 +152,7 @@ function plan(directory, manifest, spec, chosen) {
   // A plan switch audits against another plan; the add-on's own minimum is the default.
   const target = chosen ?? manifest.minimalSubscriptionPlan;
   const gaps = [];
-  for (const operation of new Set(uses(spec))) {
+  for (const operation of operationsOf(spec, directory)) {
     const capability = sdk.canPerform(operation, {
       plan: target,
       tokenType: "addonToken",
@@ -180,13 +172,13 @@ function plan(directory, manifest, spec, chosen) {
   );
 }
 
-function deployment(target, files, schedules) {
+function deployment(target, files, scheduled) {
   const { wrangler = "", ignore = "" } = files;
   const config = [];
   if (target.store === "d1") {
     if (wrangler.includes(placeholderDatabase))
       config.push("replace the D1 database ID in wrangler.toml");
-    if (schedules.length && !/^crons\s*=/m.test(wrangler))
+    if (scheduled && !/^crons\s*=/m.test(wrangler))
       config.push("add the cron trigger to wrangler.toml");
     if (/^ADDON_KEY\s*=/m.test(wrangler))
       config.push("store ADDON_KEY with wrangler secret put");
@@ -442,9 +434,9 @@ export async function checkAddonReadiness(options = {}) {
     ].map(read),
   );
   const parsed = JSON.parse(spec);
-  const schedules = Object.keys(parsed.jobs ?? {}).filter(
-    (id) => parsed.jobs[id].every,
-  );
+  const scheduled =
+    parsed.projections !== undefined ||
+    Object.values(parsed.jobs ?? {}).some(({ every }) => every);
   const files = await sources(directory);
   for (const { id, status, pattern, passed, failed } of rules) {
     const found = files.flatMap(([name, text]) =>
@@ -460,7 +452,7 @@ export async function checkAddonReadiness(options = {}) {
   const compiled = JSON.parse(manifest);
   checks.push(
     plan(directory, compiled, parsed, options.plan),
-    ...deployment(target, { wrangler, ignore }, schedules),
+    ...deployment(target, { wrangler, ignore }, scheduled),
     compiled.key === placeholderKey
       ? {
           id: "key",

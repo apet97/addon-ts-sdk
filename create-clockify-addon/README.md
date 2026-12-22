@@ -169,6 +169,29 @@ checks for due jobs every five minutes. Workers use the cron trigger in the
 generated `wrangler.toml`. The signed test runs each scheduled job and checks
 that it succeeds.
 
+Declare a copy of the workspace's time entries in `projections` when the add-on
+needs many entries often:
+
+```json
+"projections": {
+  "entries": {
+    "source": "timeEntries",
+    "fields": ["projectId"],
+    "running": false,
+    "changed": { "uses": ["projects.get"] }
+  }
+}
+```
+
+The SDK owns the table, the six time-entry webhooks, an hourly reconcile job,
+the deletes and the scopes of its own calls. A handler reads the copy with
+`projections.entries.rows(ctx, filter)` from `src/generated/projections.js`.
+`changed` runs after each delivery and `reconciled` after each complete
+reconcile. Their handler files are `src/handlers/projections.<name>.changed.ts`
+and `.reconciled.ts`. `tests/projections.test.ts` checks that the copy equals
+Clockify's entries after changes, lost webhooks and failed requests. The recipe
+is `projection.md` in the skill.
+
 Set `icon` to an SVG file in the project. The add-on serves it at `iconPath`,
 by default `/icon.svg`. Each component without its own `iconPath` uses the
 add-on icon. Serve other `iconPath` values from your host. If the project does
@@ -186,7 +209,7 @@ Keep it in a secret store. Offline tests use a fresh key.
 
 | Runtime        | Store      | Configuration                                                                                                                               |
 | -------------- | ---------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
-| Node or Worker | `memory`   | Local development only. Jobs and migrations require SQL.                                                                                    |
+| Node or Worker | `memory`   | Local development only. Jobs, migrations and projections require SQL.                                                                       |
 | Node           | `sqlite`   | Set `DATABASE_PATH` to a file. Tests use a temporary in-memory SQLite database.                                                             |
 | Node           | `postgres` | Set `DATABASE_URL` for the service. Export `CLOCKIFY_TEST_POSTGRES_URL` for tests to create and drop an isolated schema in a test database. |
 | Worker         | `d1`       | `npm run deploy` creates the database and writes its ID over the placeholder in `wrangler.toml`. Miniflare supplies a local `DB` in tests.  |

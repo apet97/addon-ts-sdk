@@ -17,13 +17,14 @@ Use this workflow when someone describes an add-on in plain language. It turns t
 
 Read `spec.md`. Map each sentence of the request to the spec:
 
-| Question                        | Spec field                                                                                                             |
-| ------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
-| Who sees the result?            | A component and its `accessLevel`                                                                                      |
-| Which Clockify changes feed it? | Webhook `events`. Use `mode: "once"` when the payload is enough, `reconcile` when the handler reads the current state. |
-| What does it store?             | `migrations`. Give each table a `workspace_id` column, so that uninstall removes the rows.                             |
-| What does an admin set?         | `settings`                                                                                                             |
-| What runs in the background?    | `jobs`                                                                                                                 |
+| Question                              | Spec field                                                                                                             |
+| ------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| Who sees the result?                  | A component and its `accessLevel`                                                                                      |
+| Which Clockify changes feed it?       | Webhook `events`. Use `mode: "once"` when the payload is enough, `reconcile` when the handler reads the current state. |
+| Does it need many time entries often? | `projections` keeps a copy of them. See `projection.md`.                                                               |
+| What does it store besides?           | `migrations`. Give each table a `workspace_id` column, so that uninstall removes the rows.                             |
+| What does an admin set?               | `settings`                                                                                                             |
+| What runs in the background?          | `jobs`                                                                                                                 |
 
 In the `uses` list of each handler, put exactly the Clockify operations that it calls, by their names in `@apet97/clockify115-sdk/operations`. Set `description`. Set `key` to the Developer Portal key when you know it. Every operation in `uses` becomes a scope, so build the smallest add-on that meets the request.
 
@@ -280,7 +281,7 @@ The approval covers exactly the reviewed files. If the request, the spec or the 
 
 ## 4. Generate and complete
 
-`--workflow generate` runs the generator and adds `tests/invariants.test.ts`. The generator owns `src/generated/`, `manifest.json` and the skill copies. It refuses a directory that holds anything other than `workflow/`, the spec and `node_modules`, so write `src/lib/` after it. Run `npm install` once, unless `node_modules` is a link to an SDK checkout. The step prints the handlers that still hold the generated stub. Write them with the recipes: `webhook-handler.md`, `scheduled-job.md`, `setting.md`, `link-page.md`, `ui-block.md`, `background-job.md`, and `local-time.md` for days, weeks and months in the user's time zone. Put shared code in `src/lib/`. Make each write safe to repeat. Then run `npm run format`.
+`--workflow generate` runs the generator and adds `tests/invariants.test.ts`. The generator owns `src/generated/`, `manifest.json` and the skill copies. It refuses a directory that holds anything other than `workflow/`, the spec and `node_modules`, so write `src/lib/` after it. Run `npm install` once, unless `node_modules` is a link to an SDK checkout. The step prints the handlers that still hold the generated stub. Write them with the recipes: `webhook-handler.md`, `scheduled-job.md`, `setting.md`, `link-page.md`, `ui-block.md`, `background-job.md`, `projection.md` for a copy of time entries, and `local-time.md` for days, weeks and months in the user's time zone. Put shared code in `src/lib/`. Make each write safe to repeat. Then run `npm run format`.
 
 ## 5. Verify, audit and package
 

@@ -25,6 +25,7 @@
 - `links` ([links](#link-page)): Public pages that only a signed link opens, for people without a Clockify account, by ID. Each ID gets src/handlers/links.<id>.ts. A handler makes a link with ctx.links.url().
 - `lifecycle` ([object](#lifecycle)): Handlers that run after the SDK has processed a lifecycle event.
 - `jobs` (map of ID to [job](#job)): Background jobs, by ID. Each ID gets src/handlers/jobs.<id>.ts. Jobs need a SQL store.
+- `projections` (map of ID to [projection](#projection)): A local copy of the workspace's time entries, by name. The name is also the table name. The SDK owns the table, the six time-entry webhooks, an hourly reconcile job and the deletes. src/generated/projections.ts exports it for reading. It needs a SQL store. This version takes one projection. At most 1 entries.
 - `migrations` (list of [migration](#migration)): SQL migrations for your tables. The SDK applies each version once, in order.
 
 ## Component
@@ -129,6 +130,15 @@
 - `succeeded` (text): The state after the run succeeds. Required.
 - `failed` (text): The state after the run fails. Required.
 - `interrupted` (text): The state after the process stops during the run. Required.
+
+## Projection
+
+- `source` (`timeEntries`): The Clockify records to copy. Required.
+- `fields` (list of `projectId`, `taskId`, `billable`, `description`): Columns to keep besides the entry's ID, user, start and end.
+- `running` (boolean): true keeps a running timer as a row without an end. false keeps finished entries only. Required.
+- `since` ({ days }): The window of the copy. Without it, the copy holds every entry.
+- `changed` ({ uses }): Run your code after each delivery, with the row before and after. The generator adds src/handlers/projections.<name>.changed.ts.
+- `reconciled` ({ uses }): Run your code in the hourly job after each complete reconcile. The generator adds src/handlers/projections.<name>.reconciled.ts.
 
 ## Lifecycle
 

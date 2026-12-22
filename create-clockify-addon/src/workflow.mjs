@@ -15,7 +15,8 @@ import { tmpdir } from "node:os";
 import { basename, join, relative, resolve } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { format } from "prettier";
-import { compileSpec, peer } from "./compile.mjs";
+import { compileSpec, peer, tablesOf } from "./compile.mjs";
+import { invariantHarness } from "./e2e.mjs";
 import { project, reachedScripts } from "./project.mjs";
 import { blocked, checkAddonReadiness, placeholderKey } from "./ready.mjs";
 import { runLocalHost } from "./host.mjs";
@@ -51,7 +52,14 @@ export const workflowSteps = Object.freeze([
 const invariantsTest = "tests/invariants.test.ts";
 const previewFolder = "dist/preview";
 /** Handler kinds whose generated stub does nothing useful, so the request cannot be met by it. */
-const logicSlots = new Set(["Webhook", "Job", "Action", "LinkSubmit"]);
+const logicSlots = new Set([
+  "Webhook",
+  "Job",
+  "Action",
+  "LinkSubmit",
+  "ProjectionChanged",
+  "ProjectionReconciled",
+]);
 const outputTail = 40;
 
 /** JSON with sorted keys, so two spellings of the same spec hash alike. */
@@ -349,7 +357,7 @@ function catalogFor(directory) {
 function effectRows(plan, { operations, behavior }) {
   const rows = new Map(operations.map((row) => [row.operation, row]));
   const callers = new Map();
-  for (const slot of plan.slots)
+  for (const slot of [...plan.slots, ...plan.kept])
     for (const operation of slot.uses)
       callers.set(operation, [...(callers.get(operation) ?? []), slot.id]);
   return [...callers.keys()].sort().map((operation) => {
@@ -378,22 +386,6 @@ function effectRows(plan, { operations, behavior }) {
       callers: callers.get(operation),
     };
   });
-}
-
-function tablesOf(spec) {
-  const tables = new Set();
-  for (const migration of spec.migrations ?? [])
-    for (const statement of migration.statements) {
-      const text =
-        typeof statement === "string"
-          ? statement
-          : (statement.sql ?? Object.values(statement).join(" "));
-      for (const match of text.matchAll(
-        /\bCREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?["`]?([A-Za-z_]\w*)/gi,
-      ))
-        tables.add(match[1]);
-    }
-  return [...tables];
 }
 
 function risks(spec, effects, outline) {
@@ -484,6 +476,13 @@ function renderProposal({ request, spec, plan, effects, outline }) {
         ([id, job]) =>
           `- Job ${code("jobs." + id)}${job.every ? `, every ${job.every}` : ", started on demand"}${job.concurrency ? `, ${job.concurrency}` : ""}${job.uses?.length ? `, calls ${job.uses.map(code).join(", ")}` : ""}.`,
       ),
+      ...Object.entries(spec.projections ?? {}).map(
+        ([name, { fields = [], running, since }]) =>
+          `- Projection ${code("projections." + name)}: a copy of ${since ? `the time entries of the last ${since.days} days` : "every time entry"}, ${running ? "with running timers" : "finished entries only"}${fields.length ? `, with ${fields.map(code).join(", ")}` : ""}. The SDK keeps it with webhooks and an hourly job.`,
+      ),
+      ...slotsOf("projections.").map(
+        (slot) => `- Handler ${code(slot.id)}${usesOf(slot)}.`,
+      ),
       ...slotsOf("lifecycle.").map(
         (slot) => `- Lifecycle ${code(slot.id)}${usesOf(slot)}.`,
       ),
@@ -522,6 +521,10 @@ function renderProposal({ request, spec, plan, effects, outline }) {
       `Steps: ${outline.steps.map(({ name }) => name).join("; ") || "none"}.`,
       `Faults: ${outline.faults.join("; ") || "none"}.`,
       "Built in: uninstall removes the installation and every row of the add-on's tables.",
+      ...Object.keys(spec.projections ?? {}).map(
+        (name) =>
+          `Built in: ${code(name)} equals Clockify's time entries after each run of its hourly job.`,
+      ),
     ]),
     section(
       "Risks to review",
@@ -772,19 +775,19 @@ export async function approveAddon({
 }
 
 function invariantsTestSource(store) {
-  const sql = store !== "memory";
-  // The harness defaults to SQLite in memory, which a D1 add-on refuses; give it a local D1 per run.
-  const d1 = store === "d1";
+  const harness = invariantHarness(store);
   return `import assert from "node:assert/strict";
 import { test } from "node:test";
 import { checkInvariants, formatInvariantReport } from "@apet97/clockify-addon-sdk/testing";
-${d1 ? 'import { createD1Database } from "@apet97/clockify-addon-sdk/stores/d1";\nimport { Miniflare, convertV4MiniflareOptions } from "miniflare";\n' : ""}import { addon } from "../src/generated/addon.js";
-${sql ? 'import { tokenCodec } from "../src/generated/codec.js";\n' : ""}import { invariants } from "../workflow/invariants.js";
+${harness.imports}
+import { addon } from "../src/generated/addon.js";
+import { invariants } from "../workflow/invariants.js";
 
 test("the approved invariants hold across seeded runs with faults and removal", async () => {
   const report = await checkInvariants({
     addon,
-${sql ? '    env: { codec: tokenCodec(Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString("base64")) },\n' : ""}${d1 ? '    async database() {\n      const runtime = new Miniflare(convertV4MiniflareOptions({ modules: true, script: "export default {}", d1Databases: ["DB"] }));\n      return { db: createD1Database(await runtime.getD1Database("DB")), close: () => runtime.dispose() };\n    },\n' : ""}    ...invariants,
+    ${harness.options}
+    ...invariants,
   });
   assert.ok(report.ok, formatInvariantReport(report));
 });

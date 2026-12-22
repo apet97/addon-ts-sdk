@@ -108,6 +108,64 @@ export function checkOperation(row, accepted, slot) {
     );
 }
 
+/** The tables that the spec's own migrations create, each with the version that creates it. */
+function migrationTables(spec) {
+  const tables = new Map();
+  for (const { version, statements } of spec.migrations ?? [])
+    for (const statement of statements) {
+      const text =
+        typeof statement === "string"
+          ? statement
+          : (statement.sql ?? Object.values(statement).join(" "));
+      for (const [, table] of text.matchAll(
+        /\bCREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?["`]?([A-Za-z_]\w*)/gi,
+      ))
+        if (!tables.has(table)) tables.set(table, version);
+    }
+  return tables;
+}
+
+/** Every table that the add-on stores: its projections, then the tables of its migrations. */
+export const tablesOf = (spec) => [
+  ...Object.keys(spec.projections ?? {}),
+  ...migrationTables(spec).keys(),
+];
+
+/** The projections as the SDK declares them, by their name in the spec. */
+function projectionsOf(spec, directory) {
+  if (!spec.projections) return [];
+  const { defineProjection } = peer(sdk + "/define", directory);
+  const tables = migrationTables(spec);
+  return Object.entries(spec.projections).map(
+    ([name, { changed: _changed, reconciled: _reconciled, ...options }]) => {
+      const taken = [...tables].find(([table]) => table.toLowerCase() === name);
+      if (taken)
+        refuse(
+          "E_SPEC_SCHEMA",
+          `projections.${name}`,
+          `Migration ${taken[1]} creates a table with this name. Give the projection another name. A later migration can copy the old rows into its table.`,
+        );
+      return defineProjection({ name, ...options });
+    },
+  );
+}
+
+/** The operations listed in each uses array of a spec. */
+function usesIn(value) {
+  if (Array.isArray(value)) return value.flatMap(usesIn);
+  if (value === null || typeof value !== "object") return [];
+  return Object.entries(value).flatMap(([key, item]) =>
+    key === "uses" && Array.isArray(item) ? item : usesIn(item),
+  );
+}
+
+/** Each Clockify operation that the add-on calls: those in the uses lists, and those that keep its projections. */
+export const operationsOf = (spec, directory) =>
+  new Set([
+    ...usesIn(spec),
+    ...projectionsOf(spec, directory).flatMap(({ uses }) => uses),
+  ]);
+
 function policy(spec, slots, operations) {
   const catalog = new Map(operations.map((row) => [row.operation, row]));
   const accepted = new Set(spec.acceptUnverifiedOperations);
@@ -371,6 +429,22 @@ function declarations(spec, directory) {
       });
     }),
   };
+  const projections = projectionsOf(spec, directory).map((projection) => {
+    const { changed, reconciled } = spec.projections[projection.name];
+    const id = "projections." + projection.name;
+    return projection.with({
+      ...(changed && {
+        changed: slot("ProjectionChanged", id + ".changed", changed),
+      }),
+      ...(reconciled && {
+        reconciled: slot(
+          "ProjectionReconciled",
+          id + ".reconciled",
+          reconciled,
+        ),
+      }),
+    });
+  });
   for (const item of slots)
     if (item.start !== undefined) {
       const job = bindings.jobs[item.start];
@@ -383,7 +457,7 @@ function declarations(spec, directory) {
         ).succeeded,
       };
     }
-  return { bindings, slots };
+  return { bindings, slots, projections };
 }
 
 function readIcon(directory, file, source = directory) {
@@ -564,6 +638,16 @@ export function compileSpec(
       `${runtime} + ${store}`,
       "The runtime cannot open this store.",
     );
+  if (store === "memory" && spec.projections)
+    refuse(
+      "E_JOBS_MEMORY",
+      "projections",
+      `The memory store cannot hold a projection. Set store to ${targets[
+        runtime
+      ]
+        .filter((name) => name !== "memory")
+        .join(" or ")}.`,
+    );
   if (
     store === "memory" &&
     (Object.keys(spec.jobs ?? {}).length || migrations?.length)
@@ -603,11 +687,16 @@ export function compileSpec(
       }
     }
   }
-  const { bindings, slots } = declarations(spec, directory);
+  const { bindings, slots, projections } = declarations(spec, directory);
+  /** What the SDK itself calls to keep each projection. No handler of the project makes these calls. */
+  const kept = projections.map(({ name, uses }) => ({
+    id: "projections." + name,
+    uses,
+  }));
   const catalog =
     operations ??
     peer(client + "/addon-scopes", directory).ADDON_SCOPE_OPERATIONS;
-  const scopes = policy(spec, slots, catalog);
+  const scopes = policy(spec, [...slots, ...kept], catalog);
   const metadata = {
     key,
     name,
@@ -637,6 +726,7 @@ export function compileSpec(
       ...metadata,
       ...bindings,
       migrations,
+      ...(projections.length && { projections }),
       assets,
     }).compile({ operations: catalog });
   } catch (error) {
@@ -677,7 +767,11 @@ export function compileSpec(
     metadata,
     bindings,
     slots,
-    schedules: Object.keys(spec.jobs ?? {}).filter((id) => spec.jobs[id].every),
+    kept,
+    schedules: [
+      ...Object.keys(spec.jobs ?? {}).filter((id) => spec.jobs[id].every),
+      ...projections.map(({ job }) => job),
+    ],
     deliveries,
     ...(paged && { actions }),
     ...(icon && { icon }),

@@ -7,8 +7,9 @@ computes its own values from it.
 Status: the kit part is built. `addon-sdk/src/define/projection-rules.ts` holds the pure rules and
 `addon-sdk/src/define/projections.ts` holds the storage, the webhook application, the reconcile and the read API.
 `addon-sdk/tests/projections.test.ts` tests them. The invariant is built in `addon-sdk/src/testing/projections.ts`,
-and `addon-sdk/tests/projection-invariant.test.ts` tests it. The creator and the three examples come next:
-[what the design implies for them](#what-changes-next) is at the end.
+and `addon-sdk/tests/projection-invariant.test.ts` tests it. The creator part is built too:
+[The creator](#the-creator) says what it does, and `addon-sdk/tests/creator-projections.test.ts` tests it. The three
+examples come next: [what the design implies for them](#what-changes-next) is at the end.
 
 ## The declaration
 
@@ -226,7 +227,7 @@ reconcile. A remedy is in [Out of scope](#out-of-scope-for-the-first-version).
 | Reconcile from the detailed report | It needs a second parser and the 15-minute rule. It would cost fewer requests. |
 | Amounts for each entry | A role can hide rates. Report totals are the authority. |
 | `tagIds` and custom fields | They need a second table. No example reads them. |
-| A change of `fields` after release | The creator must write `ALTER TABLE` as an add-on migration. The next reconcile fills it. |
+| A change of `fields` after release | Give the projection a new name. The next reconcile fills its table, and an add-on migration drops the old one with `DROP TABLE IF EXISTS`. An `ALTER TABLE` in an add-on migration fails on a new database, where the kit has already made the table with the new column. |
 | A resumable reconcile | A rerun writes only differences, so only list requests repeat. |
 | Entries of a user who left the workspace | `users.list` does not name the user, so no list can confirm the rows. They stay as last seen. Not measured. |
 | `TIME_ENTRY_SPLIT` | Its payload is not recorded. The reconcile adds the new half. |
@@ -287,20 +288,24 @@ also goes, but its totals request stays, so it is not counted.
 Two shared blocks stay, because they are not about the copy: the currency mapping with `reportAmounts`
 (`jobs.reconcile.ts:54-67`, `jobs.recompute.ts:143-152`) and `localDay` (`periods.ts:101-108`, `budgets.ts:185-192`).
 
+## The creator
+
+The `projections` block of `addon.spec.json` is the whole declaration. From it the creator:
+
+1. Refuses the `memory` store, a second projection, an own webhook on one of the six events, and a migration that
+   creates a table with the projection's name.
+2. Writes `src/generated/projections.ts`, which handlers import to read the copy, and passes the projection to
+   `defineAddon` in `src/generated/addon.ts`. The kit makes the table, the webhooks and the job at run time, so the
+   project holds no migration or webhook for them.
+3. Writes `src/handlers/projections.<name>.changed.ts` and `.reconciled.ts` when the block declares them, with their
+   context and input types.
+4. Computes the scopes from the projection's `uses`, the operations that the kit itself calls. The walk over the
+   handlers counts them as called, so `--check` and `--ready` do not report `TIME_ENTRY_READ` and `USER_READ` as unused.
+5. Writes `tests/projections.test.ts`. It runs `checkInvariants` with `timeEntrySteps` and `timeEntryFaults`, so the
+   projection's rule runs without a line of test code.
+6. Lists the projection, its operations and its table in the workflow's proposal.
+
 ## What changes next
-
-Creator:
-
-1. `addon.spec.schema.json`: the `projections` block above, and `store` must be an SQL store.
-2. Generate `src/generated/projections.ts` (one `defineProjection` for each name) and pass them to `defineAddon`.
-3. Generate `src/handlers/projections.<name>.changed.ts` and `.reconciled.ts` when the block declares them, with their
-   context types.
-4. Refuse a spec that declares a projection and a webhook on one of the six events.
-5. Scopes: the kit's handlers are not in the project's source, so the creator's walk over the handlers does not see
-   `timeEntries.get`, `users.list` and `timeEntries.listForUser`. The creator adds them for a declared projection, so
-   that the manifest requests `TIME_ENTRY_READ` and `USER_READ` and `--ready` does not report them as unused.
-6. The generated test runs `checkInvariants`, so each projection gets its rule.
-7. The skill and `llms.txt`: one recipe, "keep a copy of time entries".
 
 Examples:
 
