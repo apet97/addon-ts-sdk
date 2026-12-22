@@ -34,10 +34,10 @@ says which summary report (`amountShown`) and which field of its totals and grou
   the reason. It is never `0`.
 - **Totals are Clockify's totals.** The total lines come from the report's totals, not from adding rows, so they match
   a direct report for the same period, filters and time zone.
+- **An entry belongs to the period in which it starts**, with its whole duration, also when it ends after the period.
 - **What Clockify's summary report leaves out.** It gives no number of entries and no billable time per group, so
   `entries` and `billableDuration` have a number in the total lines and are `not-reported` in every row. A period
-  without entries has no totals at all, so its total lines are `unknown` too, not `0`. A money value that Clockify
-  reports as an empty list has status `none`.
+  without entries has no totals at all, so its total lines are `unknown` too, not `0`.
 - **All or nothing.** When Clockify fails or limits one of a feed's reports, the pull answers 500 without any data, not
   a part of it. After a rate limit, the next pull first waits for the pause that Clockify asked for.
 - **The admin's access, checked at every pull.** A pull first reads the workspace roster. If the admin who defined
@@ -73,8 +73,8 @@ instead of their own measure's, a feed that ignores its project, client or user 
 JSON envelope, the default format, the columns, the units and the reasons.
 [`tests/feeds.test.ts`](tests/feeds.test.ts) checks the page and the action answers, with seven planted changes.
 [`tests/independent.test.ts`](tests/independent.test.ts) checks the promises above from the outside, with expected
-numbers worked out by hand. No recording shows how a summary report counts a running timer or an entry that crosses the
-start or end of the period, so no test covers how a feed shows them.
+numbers worked out by hand. The emulator does not answer a report with an entry that ends after the period, so no test
+covers one. No recording shows how a summary report counts a running timer.
 
 ## Output coverage
 

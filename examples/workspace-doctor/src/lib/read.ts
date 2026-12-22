@@ -44,6 +44,8 @@ export class QuestionError extends Error {
 }
 
 class Incomplete extends Error {}
+/** The list is longer than the doctor reads, so a new try ends in the same place. */
+class TooLong extends Incomplete {}
 
 /** Why a list is incomplete, in words, or a throw when the error is another one. */
 function incomplete(error: unknown, what: string): string {
@@ -210,29 +212,18 @@ export async function readSnapshot(
     reads.push({ id, operation, about, records });
     return id;
   };
-  const complete = (what: string): IterOptions => {
-    // Clockify fills every page but the last, so a page after a short one means rows were lost.
-    let short: number | undefined;
-    return {
-      pageSize: PAGE_SIZE,
-      maxPages: MAX_PAGES,
-      onPage: ({ page, count }) => {
-        if (short !== undefined)
-          throw new Incomplete(
-            `page ${short} of ${what} came back incomplete.`,
-          );
-        if (count < PAGE_SIZE) short = page;
-      },
-      onTruncated: () => {
-        throw new Incomplete(
-          `${what} has more than ${MAX_PAGES * PAGE_SIZE} records.`,
-        );
-      },
-      onPartialPage: ({ page }) => {
-        throw new Incomplete(`page ${page} of ${what} came back incomplete.`);
-      },
-    };
-  };
+  const complete = (what: string): IterOptions => ({
+    pageSize: PAGE_SIZE,
+    maxPages: MAX_PAGES,
+    onTruncated: () => {
+      throw new TooLong(
+        `${what} has more than ${MAX_PAGES * PAGE_SIZE} records.`,
+      );
+    },
+    onPartialPage: ({ page }) => {
+      throw new Incomplete(`page ${page} of ${what} came back incomplete.`);
+    },
+  });
 
   const workspace = record(await clockify.workspaces.get());
   const settings = record(workspace.workspaceSettings);
@@ -240,6 +231,8 @@ export async function readSnapshot(
 
   type Users = Parameters<typeof clockify.users.list>[0];
   const listUsers = (request: Users) => clockify.users.list(request);
+  /** How the last search for a member ended: a new try can read a lost page, but not beyond the record limit. */
+  const search: { ended: "whole" | "lost" | "long" } = { ended: "whole" };
   /** The first member that matches, reading pages only until it is found. */
   async function findMember(
     request: Users,
@@ -247,6 +240,7 @@ export async function readSnapshot(
     matches: (row: Member) => boolean,
   ): Promise<Member | undefined> {
     let seen = 0;
+    search.ended = "whole";
     const source = String(reads.length + 1);
     try {
       for await (const page of iterPages(listUsers, request, complete(about))) {
@@ -259,6 +253,7 @@ export async function readSnapshot(
       return undefined;
     } catch (error) {
       gaps.push(`part of ${about}, because ${incomplete(error, about)}`);
+      search.ended = error instanceof TooLong ? "long" : "lost";
       return undefined;
     } finally {
       log("users.list", about, seen);
@@ -270,7 +265,6 @@ export async function readSnapshot(
     (row) => row.id === viewerId,
   );
   const wanted = question.member.trim().toLowerCase();
-  const earlierGaps = wanted ? gaps.length : 0;
   const subject = wanted
     ? await findMember(
         { status: "ALL", "include-roles": false, email: wanted },
@@ -281,9 +275,9 @@ export async function readSnapshot(
   if (!subject)
     throw new QuestionError(
       "member",
-      gaps.length > earlierGaps
+      search.ended === "lost"
         ? "The member list came back incomplete. Try again."
-        : wanted
+        : wanted && search.ended === "whole"
           ? "No member of this workspace has this email."
           : "Enter a member's email.",
     );

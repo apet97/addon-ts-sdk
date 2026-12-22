@@ -173,7 +173,11 @@ const handler: ComponentHandler<"components.reports"> = async (ctx) => {
   if (latest?.outcome.status === "ready") {
     const { summary } = latest.outcome;
     body.push(
-      html`<h2>Week ${week(latest)}</h2>`,
+      html`<h2>Week ${week(latest)}</h2>
+        <p>
+          Each line is rounded on its own, so the lines can add up to a little
+          more or less than the total.
+        </p>`,
       linesTable("Projects", summary.projects, WITHOUT_PROJECT),
       linesTable("Users", summary.users, ""),
     );

@@ -312,7 +312,9 @@ describe("which add-ons and handlers use an operation", { timeout: 180_000 }, ()
     expect(Object.keys(lines)).toHaveLength(Object.keys(shapes).length + 2);
     expect(addon).toMatchObject({ declared: [], unresolved: [] });
 
-    expect((await checkAddonScopes({ directory })).findings).toEqual([]);
+    // No page draws a button for these actions.
+    const { findings } = await checkAddonScopes({ directory });
+    expect(findings.filter(({ code }) => code !== "E_ACTION_UNREACHABLE")).toEqual([]);
   });
 
   it("prints each handler with its trigger, its calls and what the tool did not find", async () => {

@@ -26,6 +26,12 @@ export const addon = defineAddon({
         "CREATE TABLE reconciliations (workspace_id TEXT NOT NULL, target_kind TEXT NOT NULL, target_id TEXT NOT NULL, reconciled_at BIGINT NOT NULL, corrected INTEGER NOT NULL, amounts TEXT NOT NULL CHECK (amounts IN ('known', 'hidden', 'mixed')), amount_minor BIGINT, currency TEXT, PRIMARY KEY (workspace_id, target_kind, target_id), CHECK ((amounts = 'known') = (amount_minor IS NOT NULL AND currency IS NOT NULL)))",
       ],
     },
+    {
+      version: 2,
+      statements: [
+        "ALTER TABLE project_clients ADD COLUMN observed_at BIGINT NOT NULL DEFAULT 0",
+      ],
+    },
   ],
   onDeleted: lifecycle$deleted,
   actions: {

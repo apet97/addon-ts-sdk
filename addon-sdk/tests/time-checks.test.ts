@@ -105,6 +105,24 @@ describe("the checks of code that works with time", { timeout: timeoutMs }, () =
       expect(await checked(directory, right), right).toEqual([]);
   });
 
+  it("still follows a resource into a function of the project after it looked into a write", async () => {
+    const directory = await addon();
+    const lib = `type Entries = (typeof handler extends (ctx: infer C) => unknown ? C : never) extends {
+  clockify: { timeEntries: infer T };
+} ? T : never;
+const newest = (entries: Pick<Entries, "listForUser">, userId: string) => entries.listForUser({ userId });`;
+    const source = `await newest(ctx.clockify.timeEntries, userId);
+  await writeOnce((current) => ctx.clockify.timeEntries.update({ timeEntryId, body: timeEntryUpdate.body(current, {}) }), {
+    read: () => ctx.clockify.timeEntries.get({ timeEntryId }),
+  });
+  await newest(ctx.clockify.timeEntries, userId);`;
+    await checked(directory, source, lib);
+    const { findings } = await checkAddonScopes({ directory });
+    expect(findings.map(({ code, operation }) => `${code} ${operation}`)).not.toContain(
+      "E_OPERATION_UNUSED timeEntries.listForUser",
+    );
+  });
+
   it("rejects an update that waits after a 429 and is sent again with the old body", async () => {
     const directory = await addon();
     for (const [name, wrong] of [
@@ -112,6 +130,11 @@ describe("the checks of code that works with time", { timeout: timeoutMs }, () =
       ["writeOnce", `${body}\n  await writeOnce(() => ${update}, { beforeResend: ctx.fence });`],
       ["resendRefusedWrite", `${body}\n  await resendRefusedWrite(() => ${update});`],
       ["runWrite", `${body}\n  const send = () => ${update};\n  await runWrite(send);`],
+      // The body from before the call, by its full name.
+      [
+        "writeOnce",
+        `${body}\n  await writeOnce(() => ${update.replace("body }", "body: body }")});`,
+      ],
     ] as const) {
       const findings = await checked(directory, wrong);
       expect(findings, wrong).toEqual([
@@ -128,8 +151,15 @@ describe("the checks of code that works with time", { timeout: timeoutMs }, () =
     (current) => ctx.clockify.timeEntries.update({ timeEntryId, body: timeEntryUpdate.body(current, { description: "x" }) }),
     { read: () => ctx.clockify.timeEntries.get({ timeEntryId }) },
   );`;
+    // A write function that reads the record itself does so before each send.
+    const reads = `const send = async () => {
+    const current = await ctx.clockify.timeEntries.get({ timeEntryId });
+    const body = timeEntryUpdate.body(current, { description: "x" });
+    return ${update};
+  };
+  await writeOnce(send);`;
     // Without a resend helper nothing is sent again.
-    for (const right of [fresh, `${body}\n  await ${update};`])
+    for (const right of [fresh, reads, `${body}\n  await ${update};`])
       expect(await checked(directory, right), right).toEqual([]);
   });
 

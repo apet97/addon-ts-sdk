@@ -26,7 +26,7 @@
         "TIME_ENTRY_RESTORED"
       ],
       "mode": "reconcile",
-      "uses": ["timeEntries.get"]
+      "uses": ["timeEntries.get", "projects.get"]
     }
   },
   "settings": {
@@ -61,6 +61,12 @@
         "CREATE INDEX entries_by_project ON entries (workspace_id, project_id, started_at)",
         "CREATE TABLE project_clients (workspace_id TEXT NOT NULL, project_id TEXT NOT NULL, client_id TEXT NOT NULL, PRIMARY KEY (workspace_id, project_id))",
         "CREATE TABLE reconciliations (workspace_id TEXT NOT NULL, target_kind TEXT NOT NULL, target_id TEXT NOT NULL, reconciled_at BIGINT NOT NULL, corrected INTEGER NOT NULL, amounts TEXT NOT NULL CHECK (amounts IN ('known', 'hidden', 'mixed')), amount_minor BIGINT, currency TEXT, PRIMARY KEY (workspace_id, target_kind, target_id), CHECK ((amounts = 'known') = (amount_minor IS NOT NULL AND currency IS NOT NULL)))"
+      ]
+    },
+    {
+      "version": 2,
+      "statements": [
+        "ALTER TABLE project_clients ADD COLUMN observed_at BIGINT NOT NULL DEFAULT 0"
       ]
     }
   ],

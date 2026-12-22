@@ -603,14 +603,18 @@ function analyse(ts, directory, catalog, library = false) {
         listing.add(node);
         const outer = flow;
         try {
-          return walk(node).calls;
+          return walk(node, { repeated: true }).calls;
         } finally {
           flow = outer;
           listing.delete(node);
         }
       },
     });
-  function walk(root) {
+  /**
+   * What the code reached from a node does. With `repeated`, only what runs each time that the root function runs: a
+   * variable from outside the function got its value once, before.
+   */
+  function walk(root, { repeated = false } = {}) {
     const calls = [];
     const dynamic = [];
     const raw = [];
@@ -687,11 +691,21 @@ function analyse(ts, directory, catalog, library = false) {
           visited.get(target) === false ||
           ts.isParameter(target) ||
           ts.isImportSpecifier(target) ||
-          ts.isImportClause(target)
+          ts.isImportClause(target) ||
+          (repeated && settled(target))
         )
           continue;
         queue.push([target, library && (branch || inBranch(node))]);
       }
+    };
+    /** Whether a variable got its value before the root function runs. */
+    const settled = (target) => {
+      if (!ts.isVariableDeclaration(target)) return false;
+      const { initializer } = target;
+      if (initializer && ts.isFunctionLike(bare(ts, initializer))) return false;
+      let node = target;
+      while (node && !visited.has(node)) node = node.parent;
+      return !node;
     };
     /** Follow the value that a name stands for: an identifier, or the text in `a["b"]`. */
     const follow = (node) => {

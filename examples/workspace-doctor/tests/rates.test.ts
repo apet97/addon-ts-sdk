@@ -9,14 +9,27 @@ import { member, OWNER, project, WORKSPACE } from "./lab.js";
 
 const usd = (amount: number) => ({ amount, currency: "USD" });
 
+/** An entry of the member from 09:00: how long it took, and its project when it has another one than Website. */
+interface Tracked {
+  readonly seconds: number;
+  readonly projectId?: string | null;
+}
+const WEBSITE = "000000000000000000000a31";
+const HOUR = 3600;
+
 /**
  * The reads as the developer workspace answered them on 2026-12-19: a project without a rate comes back with
  * { amount: 0 }, the member's own rate is on the workspace membership, and Clockify priced the new billable entry
- * at that rate. `memberRate` is the member's workspace rate now.
+ * at that rate. `memberRate` is the member's workspace rate now, and
+ * `recorded` the rate on the entry.
  */
-function workspace(memberRate: number) {
+function workspace(
+  memberRate: number,
+  recorded: number,
+  entries: readonly Tracked[],
+) {
   const user = member(OWNER, "Ann Owner", "Europe/Belgrade");
-  const row = project("000000000000000000000a31", "Website", usd(0), [
+  const row = project(WEBSITE, "Website", usd(0), [
     { userId: OWNER, hourlyRate: null },
   ]);
   return {
@@ -36,26 +49,36 @@ function workspace(memberRate: number) {
         request.status === "INACTIVE" ? [] : [user],
     },
     timeEntries: {
-      listForUser: async () => [
-        {
-          id: "000000000000000000001501",
+      listForUser: async () =>
+        entries.map(({ seconds, projectId = WEBSITE }, index) => ({
+          id: `0000000000000000000015${String(index + 1).padStart(2, "0")}`,
           description: "Design review",
           userId: OWNER,
           billable: true,
-          projectId: row.id,
-          hourlyRate: usd(1200),
+          projectId,
+          hourlyRate: usd(recorded),
           timeInterval: {
             start: "2026-12-05T09:00:00Z",
-            end: "2026-12-05T11:00:00Z",
+            end: new Date(Date.parse("2026-12-05T09:00:00Z") + seconds * 1000)
+              .toISOString()
+              .replace(".000", ""),
           },
-        },
-      ],
+        })),
     },
-    projects: { get: async () => row },
+    projects: {
+      get: async ({ projectId }: { projectId: string }) => ({
+        ...row,
+        id: projectId,
+      }),
+    },
   };
 }
 
-async function ask(memberRate: number) {
+async function ask(
+  memberRate: number,
+  recorded = 1200,
+  entries: readonly Tracked[] = [{ seconds: 2 * HOUR }],
+) {
   const question = parseQuestion(
     {
       symptom: "Wrong amounts",
@@ -66,7 +89,7 @@ async function ask(memberRate: number) {
     Date.parse("2026-12-19T12:00:00Z"),
   );
   const snapshot = await readSnapshot(
-    workspace(memberRate) as never,
+    workspace(memberRate, recorded, entries) as never,
     OWNER,
     question,
   );
@@ -95,4 +118,48 @@ test("a changed workspace rate of the member is a rate change", async () => {
     diagnosis.answer,
   );
   assert.match(diagnosis.answer, /12\.00 USD\/h.*now 15\.00 USD\/h/s);
+});
+
+test("time recorded at 0 is explained with the workspace rate that the member has now", async () => {
+  const { diagnosis } = await ask(1200, 0);
+  const causes = diagnosis.findings.map(({ cause }) => cause);
+  assert.deepEqual(causes, ["no-rate"], diagnosis.answer);
+  // 2 h at 12.00.
+  assert.match(diagnosis.answer, /now 12\.00 USD\/h.*24\.00 USD/s);
+  assert.doesNotMatch((await ask(0, 0)).diagnosis.answer, /USD/);
+});
+
+test("the amount of many short entries is rounded once, not entry by entry", async () => {
+  // 30 entries of 20 s are 10 minutes. At 33.33 that is 5.555, so 5.56. Each entry alone is 0.185, so 0.19, and 5.70.
+  const short = Array.from({ length: 30 }, () => ({ seconds: 20 }));
+  const unpriced = await ask(3333, 0, short);
+  assert.match(unpriced.diagnosis.answer, /would come to 5\.56 USD\./);
+  // Recorded at 12.00 these 10 minutes are 2.00. Each entry alone is 0.0667, so 0.07, and 2.10.
+  const changed = await ask(3333, 1200, short);
+  assert.match(
+    changed.diagnosis.answer,
+    /come to 2\.00 USD, not the 5\.56 USD the current rate would give/,
+  );
+});
+
+test("the doctor asks for a new rate only where it knows that none is set", async () => {
+  const none = (await ask(0, 0)).diagnosis.answer;
+  assert.match(none, /No rate is set now for this work\..*Set a rate on the/s);
+  assert.doesNotMatch(none, /does not know/);
+  // The member has a rate, but no recording shows whether it applies to time without a project.
+  const free = [{ seconds: HOUR, projectId: null }];
+  const unassigned = (await ask(1200, 0, free)).diagnosis.answer;
+  assert.match(unassigned, /does not know the current rate for this work\./);
+  assert.doesNotMatch(unassigned, /Set a rate|USD|No rate is set/);
+  // 27 projects of 1 h. The doctor reads 25 of them: 25 h at 12.00 is 300.00.
+  const wide = Array.from({ length: 27 }, (_, index) => ({
+    seconds: HOUR,
+    projectId: String(index + 1).padStart(24, "0"),
+  }));
+  const { answer } = (await ask(1200, 0, wide)).diagnosis;
+  assert.match(answer, /rate for 25 of them is now 12\.00 USD\/h/);
+  assert.match(answer, /would come to 300\.00 USD\./);
+  assert.match(answer, /does not know the current rate for 2 of them\./);
+  assert.match(answer, /rates on 2 projects beyond the first 25/);
+  assert.doesNotMatch(answer, /Set a rate|No rate is set/);
 });

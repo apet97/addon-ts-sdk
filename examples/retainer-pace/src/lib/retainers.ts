@@ -5,6 +5,7 @@ import {
   sqlText,
   type SqlDatabase,
   type SqlRow,
+  type SqlStatement,
 } from "@apet97/clockify-addon-sdk/stores/sql";
 import { minorToMajor, minorUnits } from "@apet97/clockify115-sdk/domain";
 import type { Column } from "@apet97/clockify-addon-sdk/ui/blocks";
@@ -90,6 +91,22 @@ export function version(entry: Observed): string {
 export function database(db: SqlDatabase | undefined): SqlDatabase {
   if (!db) throw new Error("This add-on needs its SQL store.");
   return db;
+}
+
+/**
+ * Store the client of a project as a read at `observedAt` returned it. An older read changes nothing. A project without
+ * a client keeps its row, with an empty client, so that the time of the read is known.
+ */
+export function linkClient(
+  workspaceId: string,
+  projectId: string,
+  clientId: string | null | undefined,
+  observedAt: number,
+): SqlStatement {
+  return sql(
+    "INSERT INTO project_clients (workspace_id, project_id, client_id, observed_at) VALUES (?, ?, ?, ?) ON CONFLICT (workspace_id, project_id) DO UPDATE SET client_id = excluded.client_id, observed_at = excluded.observed_at WHERE project_clients.observed_at <= excluded.observed_at",
+    [workspaceId, projectId, clientId ?? "", observedAt],
+  );
 }
 
 /** The SQL condition and parameters that select ledger entries of a target. */

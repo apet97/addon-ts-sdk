@@ -4,6 +4,13 @@
 import assert from "node:assert/strict";
 import test, { type TestContext } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
+import {
+  APP as LAB_APP,
+  CLIENT,
+  entry as labEntry,
+  lab,
+  SITE as LAB_SITE,
+} from "./lab.js";
 import { startTwin } from "./twin.js";
 
 const ACME = "00000000000000000000c001";
@@ -201,6 +208,44 @@ async function workspace(
       return delivery;
     },
   };
+}
+
+type Lab = Awaited<ReturnType<typeof lab>>;
+
+/** Hold Clockify's answer to the first request whose address matches, after Clockify has made it. */
+function hold(address: RegExp) {
+  let reading = () => {};
+  const read = new Promise<void>((resolve) => (reading = resolve));
+  let release = () => {};
+  const released = new Promise<void>((resolve) => (release = resolve));
+  let held = false;
+  const transport =
+    (clock: Lab["clock"]): typeof fetch =>
+    async (input, init) => {
+      const request = new Request(input, init);
+      const answer = await clock.fetch(request);
+      if (!held && address.test(request.url)) {
+        held = true;
+        reading();
+        await released;
+      }
+      return answer;
+    };
+  return { transport, read, release: () => release() };
+}
+
+/** The seconds that the lab's only retainer has used. */
+async function clientSeconds(it: Lab) {
+  const [acme] = await it.totals();
+  assert.ok(acme?.kind === "active");
+  return acme.used;
+}
+
+/** Take a project from its client in Clockify. No event says so. */
+function leaveClient(it: Lab, projectId: string) {
+  const project = it.clock.state.projects.find(({ id }) => id === projectId);
+  assert.ok(project);
+  Object.assign(project, { clientId: "", clientName: "" });
 }
 
 test("a client retainer counts every person on every project of the client, and a project retainer only its own", async (t) => {
@@ -469,6 +514,145 @@ test("a project that leaves the client leaves the client's total at the next rec
   assert.deepEqual(await timer(), ["started"]);
   assert.equal((await row("Acme (client)")).Used, "2.0 h of 10.0 h");
   assert.equal((await row("App (project)")).Used, "3.0 h of 10.0 h");
+});
+
+test("an update that arrives while an earlier one is read moves the hours to the new project of the same client", async (t) => {
+  const { transport, read, release } = hold(/\/time-entries\/[0-9a-f]+$/);
+  const it = await lab(t, "sqlite", { transport });
+  await it.save({ target: "client", id: CLIENT });
+  const start = Date.now() - 3 * HOUR;
+  const on = (projectId: string) =>
+    labEntry("0".repeat(23) + "1", projectId, start, start + 2 * HOUR);
+  const first = it.deliver("TIME_ENTRY_UPDATED", on(LAB_SITE));
+  await read;
+  // The add-on takes this one with 202 and reads the entry again for the first one. No webhook had time on App before.
+  it.change(on(LAB_APP), true);
+  await it.late("TIME_ENTRY_UPDATED", on(LAB_APP), 202);
+  release();
+  await first;
+  assert.equal(await clientSeconds(it), 2 * 3600);
+});
+
+test("a late webhook does not bring a project back to a client that it left", async (t) => {
+  const { clock, save, track, row, sent, pass } = await workspace(t, WEDNESDAY);
+  await save({ target: "client", id: ACME });
+  const used = async () => (await row("Acme (client)")).Used;
+  await track(ANA, APP, "2026-11-16T09:00:00Z", "2026-11-16T11:00:00Z");
+  const old = JSON.parse(sent("NEW_TIME_ENTRY").requestBody) as object;
+  assert.equal(await used(), "2.0 h of 10.0 h");
+  const app = clock.state.projects.find(({ id }) => id === APP);
+  assert.ok(app);
+  Object.assign(app, { clientId: "", clientName: "" });
+  await track(BEN, APP, "2026-11-17T09:00:00Z", "2026-11-17T10:00:00Z");
+  assert.equal(await used(), "0.0 h of 10.0 h");
+  assert.equal((await clock.sendWebhook("NEW_TIME_ENTRY", old)).status, 204);
+  await pass(SECOND);
+  assert.equal(await used(), "0.0 h of 10.0 h");
+});
+
+test("a late webhook of a new entry does not count for the client that its project left without an event", async (t) => {
+  const it = await lab(t, "sqlite");
+  await it.save({ target: "client", id: CLIENT });
+  const start = Date.now() - 5 * HOUR;
+  const on = (id: string, hours: number) =>
+    labEntry(id.padStart(24, "0"), LAB_SITE, start, start + hours * HOUR);
+  await it.deliver("NEW_TIME_ENTRY", on("1", 1));
+  assert.equal(await clientSeconds(it), 1 * 3600);
+  // Clockify creates the second entry, then Site leaves Acme. The event of the entry still names Acme.
+  it.change(on("2", 2), true);
+  leaveClient(it, LAB_SITE);
+  await it.late("NEW_TIME_ENTRY", on("2", 2));
+  assert.equal(await clientSeconds(it), 0);
+});
+
+test("an older read of a project does not bring back the client that a newer read no longer has", async (t) => {
+  const site = hold(new RegExp(`/projects/${LAB_SITE}$`));
+  const it = await lab(t, "sqlite", { transport: site.transport });
+  await it.save({ target: "client", id: CLIENT });
+  const start = Date.now() - 5 * HOUR;
+  const on = (id: string, hours: number) =>
+    labEntry(id.padStart(24, "0"), LAB_SITE, start, start + hours * HOUR);
+  const first = it.deliver("NEW_TIME_ENTRY", on("1", 1));
+  await site.read;
+  await delay(2); // The second read starts at a later millisecond.
+  leaveClient(it, LAB_SITE);
+  await it.deliver("NEW_TIME_ENTRY", on("2", 2));
+  assert.equal(await clientSeconds(it), 0);
+  site.release();
+  await first;
+  assert.equal(await clientSeconds(it), 0);
+});
+
+test("an older report does not bring back the client that a newer read of the project no longer has", async (t) => {
+  const report = hold(/\/reports\/detailed$/);
+  const start = Date.now() - 5 * HOUR;
+  const on = (id: string, hours: number) =>
+    labEntry(id.padStart(24, "0"), LAB_SITE, start, start + hours * HOUR);
+  const it = await lab(t, "sqlite", {
+    entries: [on("1", 1)],
+    transport: report.transport,
+  });
+  // The report of the reconciliation that the save starts still lists Site under Acme.
+  const saved = it.save({ target: "client", id: CLIENT });
+  await report.read;
+  leaveClient(it, LAB_SITE);
+  await it.deliver("NEW_TIME_ENTRY", on("2", 2));
+  report.release();
+  await saved;
+  assert.equal(await clientSeconds(it), 0);
+});
+
+test("a refused read of the project keeps the stored client until a reconciliation more than 15 minutes later", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.parse(WEDNESDAY) });
+  let refused = false;
+  const it = await lab(t, "sqlite", {
+    transport: (clock) => async (input, init) => {
+      const request = new Request(input, init);
+      return refused && request.url.endsWith("/projects/" + LAB_SITE)
+        ? Response.json({ code: 403, message: "Forbidden" }, { status: 403 })
+        : clock.fetch(request);
+    },
+  });
+  const pass = async (ms: number) => {
+    t.mock.timers.tick(ms);
+    await it.clock.advance(ms);
+  };
+  await it.save({ target: "client", id: CLIENT });
+  const start = Date.now() - 5 * HOUR;
+  const on = (id: string, hours: number) =>
+    labEntry(id.padStart(24, "0"), LAB_SITE, start, start + hours * HOUR);
+  await it.deliver("NEW_TIME_ENTRY", on("1", 1));
+  leaveClient(it, LAB_SITE);
+  refused = true;
+  // The webhook answers 204. The entry of 2 h is stored, and Site still counts for Acme.
+  await it.deliver("NEW_TIME_ENTRY", on("2", 2));
+  assert.equal(await clientSeconds(it), 3 * 3600);
+  await pass(14 * MINUTE);
+  await it.reconcile();
+  assert.equal(await clientSeconds(it), 3 * 3600);
+  await pass(2 * MINUTE);
+  await it.reconcile();
+  assert.equal(await clientSeconds(it), 0);
+});
+
+test("when Clockify fails the read of the project, the webhook answers 500 and stores nothing until the next delivery", async (t) => {
+  const { clock, save, track, pass, row, sent } = await workspace(t, WEDNESDAY);
+  await save({});
+  clock.inject({
+    kind: "server-error",
+    remaining: 100,
+    caller: "addon",
+    operation: "projects.get",
+  });
+  await track(BEN, SITE, "2026-11-16T09:00:00Z", "2026-11-16T11:00:00Z");
+  const codes = () =>
+    sent("NEW_TIME_ENTRY").attempts.map(({ statusCode }) => statusCode);
+  assert.deepEqual(codes(), [500]);
+  assert.equal((await row("Site (project)")).Used, "0.0 h of 10.0 h");
+  clock.clearFaults();
+  await pass(MINUTE);
+  assert.deepEqual(codes(), [500, 204]);
+  assert.equal((await row("Site (project)")).Used, "2.0 h of 10.0 h");
 });
 
 test("a reconciliation keeps a webhook change of the last 15 minutes that the report does not show yet", async (t) => {
