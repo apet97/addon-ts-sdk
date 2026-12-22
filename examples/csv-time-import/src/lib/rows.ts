@@ -235,7 +235,7 @@ export async function readRow(
         "The project has more than one active task with this name.",
       ),
     );
-  const tags = cell("tags")
+  const found = cell("tags")
     .split(",")
     .map((name) => name.trim())
     .filter(Boolean)
@@ -250,6 +250,8 @@ export async function readRow(
       ),
     )
     .filter((tag) => tag !== undefined);
+  // A cell can name a tag twice.
+  const tags = [...new Set(found)];
   const description = cell("description");
   for (const field of entryLacks(directory.required, {
     projectId: cell("project"),

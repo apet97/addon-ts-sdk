@@ -615,6 +615,8 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 
 ### Fixed
 
+- The example csv-time-import and the shape `import` send a tag once when a row of the file names it twice. The README says
+  that a time that the clock change repeats is the first of the two.
 - `workspaceCurrency` from `/define` gives an empty text when the workspace names no currency. It said "USD", which nobody
   had set. Its text and the one of `billableAmount` no longer say that every amount is in the currency of the workspace: a
   client can have its own, so keep one total for each `hourlyRate.currency`. `view-action.md` says so too.

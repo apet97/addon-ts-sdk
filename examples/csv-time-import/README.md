@@ -23,8 +23,8 @@ The first row names the columns: `user`, `project`, `task`, `tags`, `description
 
 - A time without an offset is wall-clock time in the profile time zone of the row's user, or UTC when the profile has
   none. A time with an offset, such as `2026-12-01T09:00+01:00`, is that instant.
-- A time that the clock change skips is not valid. A duration is real time: across a clock change, the end on the wall
-  clock can differ.
+- A time that the clock change skips is not valid. A time that it repeats is the first of the two: write the offset to
+  name the second one. A duration is real time: across a clock change, the end on the wall clock can differ.
 - When a row has an end and a duration, they must agree.
 
 ## How it decides

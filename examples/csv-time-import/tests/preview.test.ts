@@ -77,6 +77,17 @@ test("maps each row to users, projects, tasks and tags and stores one preview", 
   );
 });
 
+test("sends a tag once that a row names twice", async () => {
+  await using run = await lab({ store: "sqlite" });
+  const [, , row] = validRows(3);
+  const twice = row!.replace("Mock Tag", '"Mock Tag, mock tag,Mock Tag"');
+  assert.notEqual(twice, row);
+  const [shown] = (await previewed(run, csv([twice]))).rows;
+  assert.deepEqual(shown?.outcome === "pending" && shown.tags, [MOCK_TAG]);
+  const [stored] = await run.db.run(sql("SELECT entry FROM csv_import_rows"));
+  assert.deepEqual(JSON.parse(String(stored?.entry)).tagIds, [MOCK_TAG.id]);
+});
+
 test("names the problem of each row that cannot be imported", async () => {
   await using run = await lab({ store: "sqlite" });
   const preview = await previewed(
