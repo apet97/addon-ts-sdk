@@ -489,7 +489,7 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 - The bridge guard and `requestedWait` read the rate-limit status (`policy.errors.rateStatus`),
   a job read's default repeat budget (`policy.addon.waits`), the default wait
   (`policy.addon.fallback`) and the longest server-directed wait (`policy.addon.hintCap`) from
-  `src/generated/behavior-policy.ts`. `npm run generate:behavior -w @apet97/clockify-addon-sdk`
+  `src/generated/behavior-policy.ts`, and `listAll` and `timeEntriesIn` their page size (`policy.paging.cap`). `npm run generate:behavior -w @apet97/clockify-addon-sdk`
   writes that file from the paired SDK's `behavior-model.json`, so the add-on runs without the
   optional SDK peer, and `verify:generated` fails when it differs from the paired model. The values
   are the same.
