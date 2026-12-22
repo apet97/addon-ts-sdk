@@ -776,7 +776,8 @@ export interface ScopeReport {
  * E_BARE_WRITE.
  * A `stopTimer` in a project that never looks for the answer "other-stopped" is the finding E_OTHER_STOPPED.
  * A `timeEntriesIn` with `running: true` in an add-on that never calls `timeEntries.listInProgress` is the finding
- * E_OLDER_TIMERS: it misses each timer from before the period. It is none where `period.runningTimers` is `skipped`, and
+ * E_OLDER_TIMERS: it misses each timer from before the period. So is an `entriesStartingIn` or `entriesInPeriod` of the
+ * Clockify SDK where `period.runningTimers` is `counted`. It is none where `period.runningTimers` is `skipped`, and
  * where the handler edits entries and never uses the end of one.
  * A `ctx.jobs.start` whose answer nobody reads, although an open run can refuse it, is the finding E_START_UNREAD.
  * A query on a table with a `workspace_id` column that does not choose its rows by it is the finding E_ROWS_UNSCOPED.

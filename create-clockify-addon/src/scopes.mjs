@@ -752,7 +752,7 @@ function analyse(ts, directory, catalog, library = false) {
         : undefined;
     const from = packageOf(declaration.getSourceFile().fileName);
     if (from !== sdk && from !== client) return;
-    if (name === "entriesStartingIn" || name === "entriesInPeriod")
+    if (clientReaderOf(declaration))
       return { decision: "period.entryTypes", reading: "all", how: name };
     const property = (argument, key) => {
       const object = argument && bare(ts, argument);
@@ -816,6 +816,15 @@ function analyse(ts, directory, catalog, library = false) {
         how: `${name} with ${source.how}`,
       }
     );
+  }
+
+  /** The helper of the Clockify SDK that reads the entries of a period. It always gives the running timers too. */
+  function clientReaderOf(declaration) {
+    const name = declaration?.name?.getText?.();
+    return (name === "entriesStartingIn" || name === "entriesInPeriod") &&
+      packageOf(declaration.getSourceFile().fileName) === client
+      ? name
+      : undefined;
   }
 
   /** The type of `running` in the options of a `timeEntriesIn`: "boolean" when the code decides it, "none" without one. */
@@ -1179,9 +1188,12 @@ function analyse(ts, directory, catalog, library = false) {
         if (time) {
           note(time.staleResend(node, declaration), node);
           note(time.otherStopped(declaration), node);
-          if (/true|boolean/.test(timersOf(node, declaration)))
+          const unasked = clientReaderOf(declaration);
+          if (unasked || /true|boolean/.test(timersOf(node, declaration)))
             note(
               olderTimers({
+                reader: unasked ?? kitEntryReader,
+                unasked: unasked !== undefined,
                 calls,
                 readsEnd: () => decided.readsEnd([...visited.keys()]),
               }),

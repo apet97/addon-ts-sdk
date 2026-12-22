@@ -166,7 +166,8 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   code that puts the clock in place of the end that a timer lacks, and for `timeEntriesIn` with `running: true` where no
   code looks for an entry without an end. Migration: leave `running: true` out, or skip the entries without an end.
 - `create-clockify-addon --check` reports `E_OLDER_TIMERS` for a `timeEntriesIn` with `running: true` in an add-on that
-  never calls `timeEntries.listInProgress`. The read gives only the timers that started in the period, so an add-on for
+  never calls `timeEntries.listInProgress`, and for `entriesStartingIn` and `entriesInPeriod` of the Clockify SDK where
+  `period.runningTimers` is `counted`. The read gives only the timers that started in the period, so an add-on for
   overlaps or working time missed an older one and passed every check. An add-on with the choice `skipped` of
   `period.runningTimers` passes, and so does a handler that edits entries and never uses the end of one. Migration: read
   `timeEntries.listInProgress` too, or give the reason in a `// older-timers: <reason>` comment above the call.

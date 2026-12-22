@@ -150,7 +150,8 @@ describe("a timer that began before the period", { timeout: timeoutMs }, () => {
     "timeEntries.get",
     "timeEntries.update",
   ];
-  const head = `import { timeEntryUpdate } from "@apet97/clockify115-sdk/updates";`;
+  const head = `import { entriesInPeriod, entriesStartingIn } from "@apet97/clockify115-sdk/dates";
+import { timeEntryUpdate } from "@apet97/clockify115-sdk/updates";`;
   const read = (body: string, { above = "", running = "running: true" } = {}) => `
   const week = dayWindow("2026-11-02", "2026-11-08", "UTC");
   let result = 0;
@@ -193,6 +194,25 @@ describe("a timer that began before the period", { timeout: timeoutMs }, () => {
       expect(findings[0]!.message).toContain("listAll(ctx.clockify.timeEntries.listInProgress)");
       expect(findings[0]!.message).toContain("// older-timers: <reason>");
     }
+  });
+
+  it("is missed by the helpers of the Clockify SDK too, where the spec says that timers count", async () => {
+    const through = (call: string) => read(milliseconds).replace(/timeEntriesIn\(.*\}\)/, call);
+    const jobs = {
+      starting: through("entriesStartingIn(ctx.clockify.timeEntries, userId, week)"),
+      period: through(
+        "entriesInPeriod(ctx.clockify.timeEntries, { users: [userId], period: week })",
+      ),
+    };
+    const { findings } = await about(jobs, "counted");
+    expect(items(findings)).toEqual(["jobs.starting", "jobs.period"]);
+    expect(findings[0]!.message).toContain("entriesStartingIn gives only the timers that started");
+    expect(findings[1]!.message).toContain("entriesInPeriod gives only the timers that started");
+    // These helpers give the timers unasked, so the code alone does not show that it wants them.
+    for (const choice of ["skipped", undefined])
+      expect((await about(jobs, choice)).findings, choice).toEqual([]);
+    const listed = `const week = dayWindow("2026-11-02", "2026-11-08", "UTC");\n  let result = 0;\n  ${older}\n  return { result };`;
+    expect((await about({ ...jobs, listed }, "counted")).findings).toEqual([]);
   });
 
   it("is found where a handler of the add-on lists the timers that run now", async () => {

@@ -540,7 +540,8 @@ that a tool can read. The checks are:
   in a project that never looks for the answer that another timer ended fails with
   `E_OTHER_STOPPED` (`// other-stopped: <reason>`). A `timeEntriesIn` with
   `running: true` in an add-on that never reads `timeEntries.listInProgress`
-  fails with `E_OLDER_TIMERS` (`// older-timers: <reason>`). A `ctx.jobs.start` that an
+  fails with `E_OLDER_TIMERS` (`// older-timers: <reason>`), and so does an
+  `entriesStartingIn` or `entriesInPeriod` where the spec counts timers. A `ctx.jobs.start` that an
   open run can refuse and whose answer nobody reads fails with `E_START_UNREAD`
   (`// start-unread: <reason>`). In a Worker
   project, code in `src` that uses a global of Node that Workers do not have,
