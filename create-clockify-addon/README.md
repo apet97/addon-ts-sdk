@@ -1029,7 +1029,7 @@ alias for the same shape. Use uppercase plan values in programmatic calls.
 
 Importing `create-clockify-addon` leaves the project untouched. The optional
 `sdkSpec` field lets repository tooling substitute a packed SDK. Generated
-templates use `^1.4.0` by default.
+templates use `^2.0.0` by default, the range of the creator's own peer dependency.
 
 ## Before production
 

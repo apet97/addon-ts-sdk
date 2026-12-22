@@ -27,7 +27,7 @@ describe("published distribution docs", () => {
     const lifecycle = readFileSync(resolve(repoRoot, "docs/how-an-addon-works.md"), "utf8");
 
     expect(rootReadme).toContain("docs/getting-started.md");
-    // Until 1.4 is on npm the README builds from source: local:setup, then local:new.
+    // Until version 2 is on npm the README builds from source: local:setup, then local:new.
     expect(rootReadme).toContain("npm run local:setup");
     expect(rootReadme).toContain("npm run local:new");
     expect(index).toContain("getting-started.md");

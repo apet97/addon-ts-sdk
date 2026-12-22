@@ -20,7 +20,7 @@ components, webhooks and Marketplace API calls.
 
 ## Build your first add-on
 
-Version 1.4 of the creator and the Clockify packages it uses are not on npm yet (npm still has
+Version 2 of the creator and the Clockify packages it uses are not on npm yet (npm still has
 1.3.1), so build them from source with Git and Make.
 
 You need Node 24.15 or later to build an add-on: this repository, the creator and every generated project use it. The published packages also run in an application on Node 22.13 or later.

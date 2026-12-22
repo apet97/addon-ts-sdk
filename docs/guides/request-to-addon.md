@@ -182,7 +182,7 @@ back to an earlier length, because the payload equalled an earlier one; the spec
 "flag a time entry longer than 10 hours with the tag long-entry and list this week's flagged entries
 for admins" through every step. Its webhook adds the tag with `timeEntries.update`.
 
-Until version 1.4 is on npm, work from source. Set up a checkout as the
+Until version 2 is on npm, work from source. Set up a checkout as the
 [README](../../README.md#build-your-first-add-on) shows: `npm run local:setup` fetches, builds and
 links the pinned `clockify-ts-sdk`. Then `npm run local:new -- ../my-addon --request "..."` runs
 `--workflow start` in a project whose `node_modules` links to the checkout, so the install step

@@ -1100,6 +1100,8 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 
 ### Maintainer tools
 
+- `npm run release:preflight` refuses a version on the line of the last release when this changelog has breaking
+  changes, and a creator whose range does not accept the SDK. Before, it accepted 1.4.0 with all of them.
 - `ci:sdk` runs `pair:test` and `harness:test`, which no CI job ran. A test fails when a `:test` script of the root is in
   no job. The harness test expects the signed API URL of the developer environment, which has no version.
 - The lint reports a name in an `.mjs` file that no import and no global of Node gives.
@@ -1832,6 +1834,8 @@ bench:agents:dry-run` validates every task and grades the reference solutions wi
   `RuntimeEnv.jobOptions`.
 
 ## 1.4.0 - 2026-11-30
+
+This version was never published. The first release with these changes is 2.0.0.
 
 ### Added
 

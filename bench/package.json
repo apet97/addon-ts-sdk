@@ -13,7 +13,7 @@
     "verify": "npm run typecheck && npm run lint && npm run format:check && npm run bench"
   },
   "dependencies": {
-    "@apet97/clockify-addon-sdk": "^1.4.0",
+    "@apet97/clockify-addon-sdk": "^2.0.0",
     "miniflare": "^5.20261210.0",
     "pg": "^8.23.1"
   },

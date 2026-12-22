@@ -49,11 +49,11 @@
         "verify": "6efef0c590b0d553"
       },
       "dependencies": {
-        "@apet97/clockify-addon-sdk": "243ca61ab5bda080",
+        "@apet97/clockify-addon-sdk": "dc1993d6e6c79a99",
         "@apet97/clockify115-sdk": "19f2f1d815a74cc1"
       },
       "devDependencies": {
-        "create-clockify-addon": "243ca61ab5bda080",
+        "create-clockify-addon": "dc1993d6e6c79a99",
         "@apet97/clockify115-testkit": "6bbf659979d60245",
         "@types/node": "8dc122d0fa7c5405",
         "eslint": "97cc8ec7a2ae99b8",
@@ -112,7 +112,7 @@
     "posttest": "echo The add-on is done only when npm run verify passes."
   },
   "dependencies": {
-    "@apet97/clockify-addon-sdk": "^1.4.0",
+    "@apet97/clockify-addon-sdk": "^2.0.0",
     "@noble/hashes": "^2.0.1"
   },
   "peerDependencies": {
@@ -128,7 +128,7 @@
     }
   },
   "devDependencies": {
-    "create-clockify-addon": "^1.4.0",
+    "create-clockify-addon": "^2.0.0",
     "@types/node": "^24.0.0",
     "eslint": "^10.8.1",
     "prettier": "3.10.1",
