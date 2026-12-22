@@ -1,0 +1,43 @@
+import { createHash } from "node:crypto";
+import { format } from "prettier";
+
+const formattable = /\.(?:mjs|ts|json|md)$/;
+
+/** A file as the generator writes it, in the default format of Prettier. */
+export async function formatted(name, source) {
+  return formattable.test(name) ? format(source, { filepath: name }) : source;
+}
+
+/**
+ * A text without the choices that Prettier leaves to a project or keeps from the source: line endings, line
+ * width, quotes and expanded objects. A text that Prettier cannot parse stands for itself.
+ */
+async function unstyled(name, text) {
+  const lines = text.replaceAll("\r\n", "\n");
+  if (!formattable.test(name)) return lines;
+  const options = {
+    filepath: name,
+    printWidth: Infinity,
+    objectWrap: "collapse",
+    quoteProps: "consistent",
+    proseWrap: "never",
+  };
+  return format(lines, options).catch(() => lines);
+}
+
+/** Whether two texts of a file are equal but for their format. */
+export async function sameText(name, one, other) {
+  return (
+    one === other ||
+    (await unstyled(name, one)) === (await unstyled(name, other))
+  );
+}
+
+export function digest(text) {
+  return createHash("sha256").update(text).digest("hex").slice(0, 16);
+}
+
+/** The digest of a file. A change of its format alone does not change it. */
+export async function fingerprint(name, text) {
+  return digest(await unstyled(name, text));
+}

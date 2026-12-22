@@ -2,7 +2,11 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { validateClockifyManifest } from "@apet97/clockify-addon-sdk";
 import { emulateAddon } from "@apet97/clockify115-testkit/addon";
-import { routes, webhookExamples } from "../src/generated/fixtures.js";
+import {
+  routes,
+  schedules,
+  webhookExamples,
+} from "../src/generated/fixtures.js";
 import { assets } from "../src/generated/pages.js";
 import expected from "../manifest.json" with { type: "json" };
 import { serve } from "@apet97/clockify-addon-sdk/runtime/node";
@@ -62,6 +66,7 @@ test("signed Clockify installation, pages, actions, deliveries and removal", asy
     fetch: clock.fetch,
     db,
     codec: tokenCodec(secret),
+    schedule: "manual",
   });
   cleanup.defer(() => server.close());
   function dispatch(request: Request): Promise<Response> {
@@ -115,25 +120,53 @@ test("signed Clockify installation, pages, actions, deliveries and removal", asy
     assert.equal(asset.status, 200, path);
     assert.equal(await asset.text(), body, path);
   }
-  for (const { path, method, admin, start } of routes) {
-    const response = await clock.sendFromComponent(path, { method });
-    assert.equal(response.status, 200, path);
-    const reply = (await response.json()) as {
+  for (const {
+    path,
+    method,
+    admin,
+    start,
+    url = path,
+    params,
+    body,
+  } of routes) {
+    const response = await clock.sendFromComponent(url, { method, body });
+    // A sample path parameter or body may name nothing (a 404 is a fine answer), so a route only has to
+    // accept the caller and not fail. tests/routes.test.ts checks what each route answers.
+    if (params || !start)
+      assert.ok(
+        response.status < 500 && ![401, 403, 405].includes(response.status),
+        path + " returned " + response.status,
+      );
+    else assert.equal(response.status, 200, path);
+    // A view may send a file such as a CSV; only a JSON reply carries a job status.
+    const json = (response.headers.get("content-type") ?? "").startsWith(
+      "application/json",
+    );
+    const reply = (json ? await response.json() : {}) as {
       status?: unknown;
       subjectId?: unknown;
     };
+    if (!json) await response.body?.cancel();
     if (start) {
       assert.equal(reply.status, "started", path);
       await finished(String(reply.subjectId), start.succeeded);
     }
     if (admin)
       assert.equal(
-        (await clock.sendFromComponent(path, { method, role: "member" }))
+        (await clock.sendFromComponent(url, { method, body, role: "member" }))
           .status,
         403,
         path,
       );
   }
+  const started = await server.addon.runSchedules();
+  assert.deepEqual(
+    started.map(({ job, status }) => [job, status]),
+    schedules.map((job) => [job, "started"]),
+  );
+  for (const outcome of started)
+    if (outcome.status === "started")
+      assert.equal((await outcome.completion).status, "succeeded", outcome.job);
   for (const { type } of manifest.lifecycle ?? []) {
     if (type === "STATUS_CHANGED")
       assert.ok(
@@ -143,11 +176,28 @@ test("signed Clockify installation, pages, actions, deliveries and removal", asy
     if (type === "SETTINGS_UPDATED")
       assert.ok((await clock.sendLifecycle(type, { settings: [] })).ok, type);
   }
+  // Each example names a record the emulator holds, so a handler that reads the entity again finds it.
+  const tables = [
+    [/TIMER|TIME_ENTRY/, "entries"],
+    [/PROJECT/, "projects"],
+    [/CLIENT/, "clients"],
+    [/TAG/, "tags"],
+  ] as const;
+  const seeded = (event: string) => {
+    const table = tables.find(([pattern]) => pattern.test(event))?.[1];
+    const record = table ? clock.state[table][0] : undefined;
+    return record
+      ? {
+          id: record.id,
+          ...(typeof record.userId === "string" && { userId: record.userId }),
+        }
+      : {};
+  };
   for (const { event, path, payload, once } of webhookExamples) {
     const send = () =>
       clock.sendWebhook(
         event,
-        { ...payload, workspaceId: clock.workspaceId },
+        { ...payload, ...seeded(event), workspaceId: clock.workspaceId },
         { path },
       );
     const delivery = await send();

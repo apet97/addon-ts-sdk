@@ -1,9 +1,10 @@
 import type { TestContext } from "node:test";
 import { validateClockifyManifest } from "@apet97/clockify-addon-sdk";
-import { serve } from "@apet97/clockify-addon-sdk/runtime/node";
 import { emulateAddon } from "@apet97/clockify115-testkit/addon";
 import expected from "../manifest.json" with { type: "json" };
+import { serve } from "@apet97/clockify-addon-sdk/runtime/node";
 import { addon } from "../src/generated/addon.js";
+
 import { tokenCodec } from "../src/generated/codec.js";
 
 type Emulator = ReturnType<typeof emulateAddon>;
@@ -39,6 +40,7 @@ export async function startTwin(
   if (!validated.ok)
     throw new Error("manifest.json is invalid: run npm run regenerate.");
   const manifest = validated.value;
+  const parentOrigin = "https://app.clockify.me";
   const clock = emulateAddon({
     manifest,
     role: "owner",
@@ -46,23 +48,25 @@ export async function startTwin(
     ...options,
   });
   t.after(() => clock.close());
+  const secret = Buffer.from(
+    crypto.getRandomValues(new Uint8Array(32)),
+  ).toString("base64");
+
   const server = await serve(addon, {
     env: {},
     port: 0,
     publicOrigin: manifest.baseUrl,
-    parentOrigin: "https://app.clockify.me",
+    parentOrigin,
     publicKey: clock.publicKeyPem,
     fetch: clock.fetch,
     databasePath: ":memory:",
     allowEphemeralStorage: true,
-    codec: tokenCodec(
-      Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString(
-        "base64",
-      ),
-    ),
+    codec: tokenCodec(secret),
     schedule: "manual",
   });
-  t.after(() => server.close());
+  t.after(async () => {
+    await server.close();
+  });
   function dispatch(request: Request): Promise<Response> {
     return fetch(
       server.url + request.url.slice(manifest.baseUrl.length),
@@ -74,6 +78,7 @@ export async function startTwin(
   const workspace = clock.backendUrl + "/workspaces/" + clock.workspaceId;
   return {
     clock,
+    /** The running add-on server. */
     server,
     /**
      * Call a view (GET) or action (POST) as the add-on's page script does: a fresh signed viewer
@@ -84,10 +89,12 @@ export async function startTwin(
       reply(await clock.sendFromComponent(path, options)),
     /** Call the add-on with no token and no page headers, as a stranger does: expect 401. */
     anonymous: async (path: string, init: RequestInit = {}) =>
-      reply(await fetch(server.url + path, init)),
+      reply(await dispatch(new Request(manifest.baseUrl + path, init))),
     /**
      * Act as the workspace owner on the emulated Clockify REST API, to seed or read back what the
-     * handler uses: user("POST", "/tags", {name:"Old"}), user("GET", "/projects").
+     * handler uses: user("POST", "/tags", {name:"Old"}), user("GET", "/projects"). The emulator sends
+     * the webhooks of a change to the add-on before it answers, so the next line can check what a
+     * webhook handler did.
      */
     user: async (method: string, path: string, body?: unknown) =>
       reply(

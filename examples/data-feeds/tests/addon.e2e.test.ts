@@ -16,6 +16,7 @@ import { setTimeout as delay } from "node:timers/promises";
 
 const jobPolls = 500;
 const pollMs = 10;
+
 const feed = { feed: "00000000-0000-4000-8000-000000000000" };
 const bodies: Readonly<Record<string, object>> = {
   "/actions/create": {
@@ -115,23 +116,28 @@ test("signed Clockify installation, pages, actions, deliveries and removal", asy
     assert.equal(asset.status, 200, path);
     assert.equal(await asset.text(), body, path);
   }
-  for (const { path, method, admin, start } of routes) {
-    const response = await clock.sendFromComponent(path, {
+  for (const { path, method, admin, start, url = path, body } of routes) {
+    const response = await clock.sendFromComponent(url, {
       method,
-      body: bodies[path],
+      body: bodies[path] ?? body,
     });
     assert.equal(response.status, 200, path);
-    const reply = (await response.json()) as {
+    // A view may send a file such as a CSV; only a JSON reply carries a job status.
+    const json = (response.headers.get("content-type") ?? "").startsWith(
+      "application/json",
+    );
+    const reply = (json ? await response.json() : {}) as {
       status?: unknown;
       subjectId?: unknown;
     };
+    if (!json) await response.body?.cancel();
     if (start) {
       assert.equal(reply.status, "started", path);
       await finished(String(reply.subjectId), start.succeeded);
     }
     if (admin)
       assert.equal(
-        (await clock.sendFromComponent(path, { method, role: "member" }))
+        (await clock.sendFromComponent(url, { method, body, role: "member" }))
           .status,
         403,
         path,
@@ -154,11 +160,28 @@ test("signed Clockify installation, pages, actions, deliveries and removal", asy
     if (type === "SETTINGS_UPDATED")
       assert.ok((await clock.sendLifecycle(type, { settings: [] })).ok, type);
   }
+  // Each example names a record the emulator holds, so a handler that reads the entity again finds it.
+  const tables = [
+    [/TIMER|TIME_ENTRY/, "entries"],
+    [/PROJECT/, "projects"],
+    [/CLIENT/, "clients"],
+    [/TAG/, "tags"],
+  ] as const;
+  const seeded = (event: string) => {
+    const table = tables.find(([pattern]) => pattern.test(event))?.[1];
+    const record = table ? clock.state[table][0] : undefined;
+    return record
+      ? {
+          id: record.id,
+          ...(typeof record.userId === "string" && { userId: record.userId }),
+        }
+      : {};
+  };
   for (const { event, path, payload, once } of webhookExamples) {
     const send = () =>
       clock.sendWebhook(
         event,
-        { ...payload, workspaceId: clock.workspaceId },
+        { ...payload, ...seeded(event), workspaceId: clock.workspaceId },
         { path },
       );
     const delivery = await send();

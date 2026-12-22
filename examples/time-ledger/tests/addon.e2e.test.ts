@@ -96,20 +96,40 @@ test("signed Clockify installation, pages, actions, deliveries and removal", asy
     assert.equal(asset.status, 200, path);
     assert.equal(await asset.text(), body, path);
   }
-  for (const { path, method, admin, start } of routes) {
-    const response = await clock.sendFromComponent(path, { method });
-    assert.equal(response.status, 200, path);
-    const reply = (await response.json()) as {
+  for (const {
+    path,
+    method,
+    admin,
+    start,
+    url = path,
+    params,
+    body,
+  } of routes) {
+    const response = await clock.sendFromComponent(url, { method, body });
+    // A sample path parameter or body may name nothing (a 404 is a fine answer), so a route only has to
+    // accept the caller and not fail. tests/routes.test.ts checks what each route answers.
+    if (params || !start)
+      assert.ok(
+        response.status < 500 && ![401, 403, 405].includes(response.status),
+        path + " returned " + response.status,
+      );
+    else assert.equal(response.status, 200, path);
+    // A view may send a file such as a CSV; only a JSON reply carries a job status.
+    const json = (response.headers.get("content-type") ?? "").startsWith(
+      "application/json",
+    );
+    const reply = (json ? await response.json() : {}) as {
       status?: unknown;
       subjectId?: unknown;
     };
+    if (!json) await response.body?.cancel();
     if (start) {
       assert.equal(reply.status, "started", path);
       await finished(String(reply.subjectId), start.succeeded);
     }
     if (admin)
       assert.equal(
-        (await clock.sendFromComponent(path, { method, role: "member" }))
+        (await clock.sendFromComponent(url, { method, body, role: "member" }))
           .status,
         403,
         path,
@@ -132,11 +152,28 @@ test("signed Clockify installation, pages, actions, deliveries and removal", asy
     if (type === "SETTINGS_UPDATED")
       assert.ok((await clock.sendLifecycle(type, { settings: [] })).ok, type);
   }
+  // Each example names a record the emulator holds, so a handler that reads the entity again finds it.
+  const tables = [
+    [/TIMER|TIME_ENTRY/, "entries"],
+    [/PROJECT/, "projects"],
+    [/CLIENT/, "clients"],
+    [/TAG/, "tags"],
+  ] as const;
+  const seeded = (event: string) => {
+    const table = tables.find(([pattern]) => pattern.test(event))?.[1];
+    const record = table ? clock.state[table][0] : undefined;
+    return record
+      ? {
+          id: record.id,
+          ...(typeof record.userId === "string" && { userId: record.userId }),
+        }
+      : {};
+  };
   for (const { event, path, payload, once } of webhookExamples) {
     const send = () =>
       clock.sendWebhook(
         event,
-        { ...payload, workspaceId: clock.workspaceId },
+        { ...payload, ...seeded(event), workspaceId: clock.workspaceId },
         { path },
       );
     const delivery = await send();

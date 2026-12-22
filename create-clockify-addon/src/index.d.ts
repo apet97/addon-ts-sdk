@@ -308,9 +308,21 @@ export interface AddonSpecReport {
   };
 }
 
+/** A generated file or package.json entry that the project keeps, although the generator now writes it differently. */
+export interface KeptItem {
+  /** The file name, or for example `package.json script dev`. */
+  readonly item: string;
+  readonly message: string;
+}
+
+export interface GenerateReport extends AddonSpecReport {
+  /** Each newer version is reported once. */
+  readonly kept: readonly KeptItem[];
+}
+
 export function generateFromSpec(
   options?: GenerateFromSpecOptions,
-): Promise<AddonSpecReport>;
+): Promise<GenerateReport>;
 export function checkGeneratedAddon(
   options?: AddonSpecOptions,
 ): Promise<AddonSpecReport>;
@@ -877,7 +889,7 @@ export function approveAddon(options: {
 /** Generate the approved project and tests/invariants.test.ts. Refuses with E_WORKFLOW_UNAPPROVED without a current approval. */
 export function generateApprovedAddon(options?: {
   readonly directory?: string;
-}): Promise<AddonSpecReport & { readonly stubs: readonly string[] }>;
+}): Promise<GenerateReport & { readonly stubs: readonly string[] }>;
 
 /**
  * Check that package.json keeps the generated verify scripts, run npm run verify, run the approved

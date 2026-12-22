@@ -159,28 +159,15 @@ function packageJson({ name, worker, postgres, once, store }, options) {
       }),
     },
   };
-  const generated = Object.fromEntries(
-    Object.entries(fields).map(([field, values]) => [
-      field,
-      Object.keys(values),
-    ]),
-  );
   return {
     name,
     private: true,
     type: "module",
-    clockifyAddon: {
-      runtime: worker ? "worker" : "node",
-      store,
-      once,
-      name,
-      generated,
-    },
+    clockifyAddon: { runtime: worker ? "worker" : "node", store, name },
     ...fields,
   };
 }
 
-// AGENTS.md depends on the target only, never on the routes, so switching targets can tell an edited copy from a generated one.
 function instructions({ runtime, store }, routes) {
   const config = {
     memory: "Memory storage is for local use only.",
@@ -193,7 +180,7 @@ function instructions({ runtime, store }, routes) {
 
 Use the build-clockify-addon skill in .claude/skills/build-clockify-addon/SKILL.md, also in .agents/skills. It covers the spec, the handlers, offline tests, readiness and deployment. Its recipes are in node_modules/create-clockify-addon/skill/references.
 
-Edit addon.spec.json, run npm run regenerate and write the new files in src/handlers. Keep shared code in src/lib. The generator owns src/generated, manifest.json and the skill copies. After each change, run npm run format, then npm run verify. The work is done only when npm run verify passes. Before you submit a version for review, run npm run ready.
+Edit addon.spec.json, run npm run regenerate and write the new files in src/handlers. Keep shared code in src/lib. The generator owns src/generated, manifest.json and the skill copies. It also updates its other files, such as tests/twin.ts, until you edit them. After each change, run npm run format, then npm run verify. The work is done only when npm run verify passes. Before you submit a version for review, run npm run ready.
 ${routes ? "\nTest each view and action in tests/routes.test.ts, which the generator writes once the spec has one: seed the emulated workspace with twin.user, call the route with a signed token with twin.call and check the reply and the workspace. npm test runs it with no Clockify account.\n" : ""}
 This project runs on ${runtime} with the ${store} store. For npm start set PUBLIC_BASE_URL and CLOCKIFY_PARENT_ORIGIN in ${runtime === "node" ? ".env" : ".dev.vars"} or the host environment. Use exact HTTPS origins. Add DEVELOPER_MODE=true for the parent origin https://developer.clockify.me. ${config[store]} ${store === "memory" ? "" : "Keep ADDON_KEY stable in the host secret store. Use 32 random bytes encoded as base64."}
 
@@ -201,24 +188,18 @@ Keep credentials and tokens out of logs and browser responses.
 `;
 }
 
-export function project(plan, options, previous) {
-  const { manifest, slots } = plan;
-  const spec = previous
-    ? { ...plan.spec, runtime: previous.runtime, store: previous.store }
-    : plan.spec;
+export function project(plan, options) {
+  const { manifest, slots, spec } = plan;
   const worker = spec.runtime === "worker";
   const d1 = spec.store === "d1";
   const memory = spec.store === "memory";
   const postgres = spec.store === "postgres";
-  const once =
-    previous?.once ?? slots.some((s) => s.descriptor.mode === "once");
+  const once = slots.some((s) => s.descriptor.mode === "once");
   const name =
-    previous?.name ??
-    (spec.key
+    spec.key
       .toLowerCase()
       .replace(/[^a-z0-9]+/g, "-")
-      .replace(/^-|-$/g, "") ||
-      "clockify-addon");
+      .replace(/^-|-$/g, "") || "clockify-addon";
   const start = worker ? "worker" : "serve";
   const routeTested = routeSamples(slots).length > 0;
   // A webhook test needs the same harness as a route test: tests/twin.ts starts the add-on and acts as a user.

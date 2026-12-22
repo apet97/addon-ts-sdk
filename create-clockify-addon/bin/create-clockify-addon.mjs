@@ -38,8 +38,11 @@ const HELP = `Usage: create-clockify-addon <directory> [options]
 
 Options:
   --spec <file>                Generate from a v2 spec. Defaults to the spec directory.
-  --regenerate                 Rebuild generated files and add missing handlers.
-  --check                      Check the spec, handlers and generated files without writing,
+  --regenerate                 Rebuild generated files and add missing handlers. It replaces a file that still
+                               holds the text of an older generator, keeps a file that you edited, and prints a
+                               kept line when the generator now writes that file differently.
+  --check                      Check the spec, handlers and generated files without writing (a file that you
+                               edited passes, a file that an older generator wrote fails),
                                and compare the Clockify calls in src with the declared uses and scopes.
   --strict                     With --check: fail on a handler that is still the generated stub, instead of
                                listing it as pending. npm run verify uses it.
@@ -117,6 +120,8 @@ function studioLine(event) {
   }
 }
 
+const keptLine = ({ item, message }) => `kept ${item}: ${message}`;
+
 const workflowOptions = {
   start: ["request", "key", "name"],
   propose: ["json"],
@@ -183,6 +188,7 @@ async function workflow(values, positionals) {
     const result = await generateApprovedAddon({ directory });
     print(result, [
       `Generated ${result.directory} (${result.handlers.length} handlers, ${result.scopes.length} scopes).`,
+      ...result.kept.map(keptLine),
       result.stubs.length
         ? `Write the logic of: ${result.stubs.join(", ")}. Then run --workflow verify.`
         : "Next: --workflow verify.",
@@ -456,10 +462,12 @@ try {
       for (const { code, message } of failed)
         console.error(`${code} ${message}`);
       process.exitCode = 1;
-    } else
+    } else {
+      for (const line of (result.kept ?? []).map(keptLine)) console.log(line);
       console.log(
         `${values.check || values.doctor ? "Checked" : "Generated"} ${result.directory} (${result.handlers.length} handlers, ${result.scopes.length} scopes)`,
       );
+    }
   } else {
     if (positionals.length !== 1) {
       throw new Error(
