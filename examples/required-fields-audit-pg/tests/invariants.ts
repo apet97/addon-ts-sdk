@@ -49,11 +49,11 @@ async function send(
       ...(body !== undefined && { body: JSON.stringify(body) }),
     }),
   );
-  // 501: the twin has no measured answer for this change of a person, and it changed nothing. The run goes on.
-  const failure = response.status > 499 ? ": " + (await response.text()) : "";
-  world.note(`${method} ${path}: ${response.status}${failure}`);
-  if (failure && response.status !== 501)
-    throw new Error(`${method} ${path} returned ${response.status}${failure}`);
+  if (response.status > 499)
+    throw new Error(
+      `${method} ${path} returned ${response.status}: ${await response.text()}`,
+    );
+  world.note(`${method} ${path}: ${response.status}`);
 }
 
 /** Clockify keeps the start and the end of an entry in whole seconds. */
