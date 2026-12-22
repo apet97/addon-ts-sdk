@@ -665,23 +665,40 @@ Object.defineProperty(invariants, "steps", {
       pkg.scripts.verify = "true";
       await writeFile(file, JSON.stringify(pkg));
 
+      // The signal arrives at the earliest moment: right after the folder appears.
+      const hook = `import fs from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
+const stop = (folder) => {
+  if (!folder.includes(".workflow-invariants-")) return folder;
+  fs.writeSync(1, folder);
+  process.kill(process.pid, "SIGTERM");
+  return folder;
+};
+const { mkdtempSync } = fs;
+const { mkdtemp } = fs.promises;
+fs.mkdtempSync = (...args) => stop(mkdtempSync(...args));
+fs.promises.mkdtemp = async (...args) => stop(await mkdtemp(...args));
+syncBuiltinESMExports();`;
       const child = spawn(
         process.execPath,
-        [creatorBin, directory, "--workflow", "verify", "--no-offline"],
-        { stdio: "ignore" },
+        [
+          "--import",
+          `data:text/javascript,${encodeURIComponent(hook)}`,
+          creatorBin,
+          directory,
+          "--workflow",
+          "verify",
+          "--no-offline",
+        ],
+        { stdio: ["ignore", "pipe", "ignore"] },
       );
-      const closed = new Promise<{ code: number | null; signal: string | null }>((done) =>
+      let made = "";
+      child.stdout.on("data", (text) => (made += String(text)));
+      const closed = await new Promise((done) =>
         child.once("close", (code, signal) => done({ code, signal })),
       );
-      // The folder exists while the workflow runs the approved invariants.
-      let seen: string[] = [];
-      while (!seen.length && child.exitCode === null && child.signalCode === null) {
-        seen = await left();
-        await new Promise((wait) => setTimeout(wait, 10));
-      }
-      expect(seen).toHaveLength(1);
-      child.kill("SIGTERM");
-      expect(await closed).toEqual({ code: null, signal: "SIGTERM" });
+      expect(made).toContain(".workflow-invariants-");
+      expect(closed).toEqual({ code: null, signal: "SIGTERM" });
       expect(await left()).toEqual([]);
     },
   );

@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
-import { existsSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import {
   mkdir,
   mkdtemp,
@@ -1202,16 +1202,18 @@ async function approvedInvariants(directory, state) {
       ok: false,
       message: `${name} changed since the approval. Restore the approved file, or propose again and get a new approval.`,
     };
-  // One level below the project, like tests/, so the template's ../src and ../workflow imports resolve.
-  const folder = await mkdtemp(join(directory, ".workflow-invariants-"));
-  // A signal ends the process before the finally block runs, so remove the folder when one arrives.
+  // A signal ends the process before the finally block runs, so remove the folder when one arrives. The listeners come
+  // first and the folder appears at once: a signal between the two would leave it behind.
+  let folder;
   const signals = ["SIGINT", "SIGTERM", "SIGHUP"];
   const interrupted = (signal) => {
-    rmSync(folder, { recursive: true, force: true });
+    if (folder) rmSync(folder, { recursive: true, force: true });
     if (!process.listenerCount(signal)) process.kill(process.pid, signal);
   };
   for (const signal of signals) process.once(signal, interrupted);
   try {
+    // One level below the project, like tests/, so the template's ../src and ../workflow imports resolve.
+    folder = mkdtempSync(join(directory, ".workflow-invariants-"));
     const file = join(folder, "approved.invariants.ts");
     await writeFile(file, invariantsTestSource(state.current.spec.store));
     const result = await run(
@@ -1230,8 +1232,8 @@ async function approvedInvariants(directory, state) {
           : `The approved invariants in ${name} failed, run by the workflow itself:\n${tail(result.output)}`,
     };
   } finally {
+    if (folder) await rm(folder, { recursive: true, force: true });
     for (const signal of signals) process.off(signal, interrupted);
-    await rm(folder, { recursive: true, force: true });
   }
 }
 
