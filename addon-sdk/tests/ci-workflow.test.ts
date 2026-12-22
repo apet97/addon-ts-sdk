@@ -146,38 +146,36 @@ describe("the ci:verify gate and the CI jobs", () => {
       ).toEqual(["${{ matrix.node-version }}"]);
   });
 
-  it("verifies each example in one job, and tries the planted bugs of each example and shape in one job", () => {
+  it("checks each example and each shape in one job, with all its planted bugs", () => {
     const folder = resolve(repoRoot, "examples");
     const has = (name: string, file: string) => existsSync(resolve(folder, name, file));
     const examples = readdirSync(folder).filter((name) => has(name, "package.json"));
-    // The jobs of verify:examples leave the step for planted bugs out, so these examples need the other jobs.
+    const shapes = readdirSync(resolve(repoRoot, "create-clockify-addon/shapes"));
+    expect(shapes).toContain("team-report");
+    const steps = rootScripts["verify:examples"]!.split(" && ");
+    expect(
+      ciSteps("ci:verify").filter((step) => step.startsWith("npm run verify:examples")),
+    ).toEqual(steps);
+    // Each job lists its own projects.
+    const listed = steps.flatMap((step, index) => {
+      const command = `node scripts/verify-examples.mjs ${index + 1}/${steps.length}`;
+      expect(rootScripts[step.replace("npm run ", "")]).toBe(command);
+      return execSync(`${command} --list`, { cwd: repoRoot, encoding: "utf8" })
+        .split("\n")
+        .filter(Boolean);
+    });
+    // An example that takes too long for one job also has two items for the halves of its planted bugs.
+    const names = [...examples, ...shapes.map((name) => `shapes/${name}`)];
+    const halves = names
+      .filter((name) => listed.includes(`${name} 1/2`))
+      .flatMap((name) => [`${name} 1/2`, `${name} 2/2`]);
+    expect(listed.toSorted()).toEqual([...names, ...halves].toSorted());
+    // The creator writes the step for planted bugs into each project with a spec, so no example can lack it.
     const planted = examples.filter((name) => {
       const file = resolve(folder, name, "package.json");
       const { scripts } = JSON.parse(readFileSync(file, "utf8")) as { scripts: { verify: string } };
-      return scripts.verify.includes("planted");
+      return scripts.verify.includes(" && npm run planted ");
     });
-    /** The examples that the jobs of a script run, as each job itself lists them. */
-    const listed = (script: string, mode: string) => {
-      const steps = rootScripts[script]!.split(" && ");
-      expect(ciSteps("ci:verify").filter((step) => step.startsWith(`npm run ${script}`))).toEqual(
-        steps,
-      );
-      return steps.flatMap((step, index) => {
-        const command = `node scripts/verify-examples.mjs ${mode} ${index + 1}/${steps.length}`;
-        expect(rootScripts[step.replace("npm run ", "")]).toBe(command);
-        return execSync(`${command} --list`, { cwd: repoRoot, encoding: "utf8" })
-          .split("\n")
-          .filter(Boolean);
-      });
-    };
-    expect(listed("verify:examples", "verify").toSorted()).toEqual(examples.toSorted());
-    // shapes.test.ts leaves the step out of the verify of each shape too.
-    const shapes = readdirSync(resolve(repoRoot, "create-clockify-addon/shapes"));
-    expect(shapes).toContain("team-report");
-    expect(listed("verify:planted", "planted").toSorted()).toEqual(
-      [...planted, ...shapes.map((name) => `shapes/${name}`)].toSorted(),
-    );
-    // The creator writes the step into each project with a spec, so no example can lack it.
     expect(planted).toEqual(examples.filter((name) => has(name, "addon.spec.json")));
   });
 

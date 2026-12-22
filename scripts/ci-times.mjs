@@ -1,0 +1,71 @@
+// Usage: node scripts/ci-times.mjs <run> [<run> ...]
+// Writes scripts/ci-times.json from the logs of CI runs: how many seconds each test file took, and each example and shape
+// with its planted bugs. The jobs divide and order their work by these times. One runner can be half as fast as another, so
+// give more than one run. The table gets the mean.
+import { spawnSync } from "node:child_process";
+import { readFileSync, writeFileSync } from "node:fs";
+
+/** A test file that takes less needs no entry: many of them fit into each part. */
+const shortest = 10;
+const table = new URL("./ci-times.json", import.meta.url);
+const runs = process.argv.slice(2);
+if (!runs.length || !runs.every((run) => /^\d+$/.test(run))) {
+  console.error("Usage: node scripts/ci-times.mjs <run> [<run> ...]");
+  process.exit(2);
+}
+
+const measured = { tests: new Map(), projects: new Map() };
+const add = (kind, name, seconds) =>
+  measured[kind].set(name, [...(measured[kind].get(name) ?? []), seconds]);
+for (const run of runs) {
+  // It gives the logs of a run that has ended, and otherwise says why it gives none.
+  const { status, stdout: log } = spawnSync(
+    "gh",
+    ["run", "view", run, "--log"],
+    {
+      encoding: "utf8",
+      maxBuffer: 2 ** 30,
+      stdio: ["ignore", "pipe", "inherit"],
+    },
+  );
+  if (status !== 0) process.exit(1);
+  for (const coloured of log.split("\n")) {
+    // eslint-disable-next-line no-control-regex -- Vitest colours its output.
+    const line = coloured.replace(/\x1b\[[0-9;]*m/g, "");
+    const [, file, tests, ms] =
+      /\stests\/(\S+)\.test\.ts \(([^)]*)\) (\d+)ms/.exec(line) ?? [];
+    if (file) add("tests", file, ms / 1000);
+    if (tests?.includes("failed"))
+      console.log(`${file} failed in run ${run}: its time can be wrong.`);
+    const [, list = ""] = /^verify:examples:\d.* Times: (.*)/.exec(line) ?? [];
+    for (const [, name, seconds] of list.matchAll(/([^,]+) (\d+) s(?:, |$)/g))
+      add("projects", name, Number(seconds));
+  }
+}
+
+const mean = (list) =>
+  Math.round(list.reduce((sum, one) => sum + one, 0) / list.length);
+const times = Object.fromEntries(
+  Object.entries(measured).map(([kind, names]) => [
+    kind,
+    Object.fromEntries(
+      [...names]
+        .map(([name, list]) => [name, mean(list)])
+        .filter(([, seconds]) => kind !== "tests" || seconds >= shortest)
+        .sort(([one], [other]) => (one < other ? -1 : 1)),
+    ),
+  ]),
+);
+const [missing] = Object.keys(times).filter(
+  (kind) => !Object.keys(times[kind]).length,
+);
+if (missing) {
+  console.error(`These runs show no times for ${missing}. The table stays.`);
+  process.exit(1);
+}
+const before = JSON.parse(readFileSync(table, "utf8"));
+const gone = Object.keys(times).flatMap((kind) =>
+  Object.keys(before[kind]).filter((name) => !times[kind][name]),
+);
+if (gone.length) console.log(`The table no longer has ${gone.join(", ")}.`);
+writeFileSync(table, JSON.stringify(times, null, 2) + "\n");

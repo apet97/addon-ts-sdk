@@ -30,6 +30,8 @@ export default defineConfig({
   test: {
     environment: "node",
     sequence: { sequencer: ByTime },
+    // Most tests here wait for a process or for a timer. In CI nothing else needs a core.
+    ...(process.env.CI && { maxWorkers: "100%" }),
     // A busy machine slows a test several times over. The limits only have to catch a hang.
     testTimeout: 30_000,
     expect: { poll: { timeout: 10_000 } },

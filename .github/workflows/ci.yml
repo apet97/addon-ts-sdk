@@ -43,23 +43,21 @@ jobs:
           - node-version: 24.x
             script: test:creator:3
           - node-version: 24.x
-            script: ci:packages
+            script: ci:packages-and-formal
           - node-version: 24.x
             script: verify:examples:1
           - node-version: 24.x
             script: verify:examples:2
           - node-version: 24.x
-            script: verify:planted:1
+            script: verify:examples:3
           - node-version: 24.x
-            script: verify:planted:2
+            script: verify:examples:4
           - node-version: 24.x
-            script: verify:planted:3
+            script: verify:examples:5
           - node-version: 24.x
-            script: verify:planted:4
+            script: verify:examples:6
           - node-version: 24.x
-            script: verify:planted:5
-          - node-version: 24.x
-            script: verify:formal
+            script: verify:examples:7
     services:
       postgres:
         image: postgres:16
@@ -110,7 +108,7 @@ jobs:
           key: ${{ steps.sdk-cache.outputs.cache-primary-key }}
 
       - name: Install pinned TLC
-        if: matrix.script == 'verify:formal'
+        if: matrix.script == 'ci:packages-and-formal'
         run: |
           jar="$HOME/.cache/tla2tools/v1.7.4/tla2tools.jar"
           mkdir -p "$(dirname "$jar")"

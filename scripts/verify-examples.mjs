@@ -1,9 +1,9 @@
-// Usage: node scripts/verify-examples.mjs verify|planted <part>/<parts> [--list]
-// Runs one part of the projects, or lists them.
-//   verify   each example's `npm run verify`, without its step for planted bugs. That step ends after a time limit.
-//   planted  all planted bugs of each example whose verify has that step, and of a new project from each shape.
-//            addon-sdk/tests/shapes.test.ts runs the rest of a shape's verify.
-// The folders decide what is in the lists, so no project can lose its planted bugs between two jobs.
+// Usage: node scripts/verify-examples.mjs <part>/<parts> [--list]
+// Checks one part of the examples and of the shapes, or lists them.
+//   An example  its `npm run verify`. The step for planted bugs ends there after a time limit, so it runs by itself here,
+//               without a limit. When all that takes too long for one job, each half of the bugs is an item of its own.
+//   A shape     all planted bugs of a new project from it. addon-sdk/tests/shapes.test.ts runs the rest of its verify.
+// The folders decide what is in the list, so no project can lose a check between two jobs.
 // A project only warns about a planted bug that no test notices. The examples and the shapes show how to check an
 // add-on, so here such a warning fails.
 import { execFileSync, spawn } from "node:child_process";
@@ -18,78 +18,69 @@ import {
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { createInterface } from "node:readline";
-import { divide } from "./by-time.mjs";
+import { divide, secondsOf, times } from "./by-time.mjs";
 
 /**
- * How many seconds a project took in a CI job: its verify without the planted bugs, and all its planted bugs. Each job
- * prints its times. A new project needs no entry. A wrong number only makes the parts uneven.
+ * How many projects a job checks at once. The test clock of an add-on waits in real time before each jump, so one
+ * project with four test processes leaves about a third of the processor free.
  */
-const seconds = {
-  "calendar-import": { verify: 30, planted: 440 },
-  "client-rates": { verify: 66, planted: 631 },
-  "approval-nudges": { verify: 113, planted: 590 },
-  "approval-payroll": { verify: 32, planted: 165 },
-  "budget-alerts": { verify: 45, planted: 63 },
-  "client-approval": { verify: 26, planted: 136 },
-  "csv-time-import": { verify: 67, planted: 254 },
-  "data-feeds": { verify: 20, planted: 138 },
-  e2e: { verify: 15, planted: 0 },
-  "long-entry-flag": { verify: 16, planted: 31 },
-  "migration-kit": { verify: 44, planted: 170 },
-  "required-fields-audit": { verify: 11, planted: 21 },
-  "required-fields-audit-pg": { verify: 15, planted: 32 },
-  "retainer-pace": { verify: 35, planted: 59 },
-  "short-entries": { verify: 16, planted: 13 },
-  "time-ledger": { verify: 16, planted: 154 },
-  "weekly-report": { verify: 43, planted: 235 },
-  "workspace-doctor": { verify: 30, planted: 170 },
-};
-const usual = { verify: 30, planted: 120 };
+const atOnce = 2;
+/** An example that took more seconds is three items: its checks and each half of its planted bugs. */
+const tooLong = 400;
 const plantedStep = /^npm run planted(?: |$)/;
+const planted = "npm run planted";
 const shapes = "create-clockify-addon/shapes";
 
-const [mode, share = "", option] = process.argv.slice(2);
+const [share = "", option] = process.argv.slice(2);
 const [part, parts] = share.split("/").map(Number);
-if (
-  !Object.hasOwn(usual, mode ?? "") ||
-  !(part >= 1 && part <= parts) ||
-  ![undefined, "--list"].includes(option)
-) {
+if (!(part >= 1 && part <= parts) || ![undefined, "--list"].includes(option)) {
   console.error(
-    "Usage: node scripts/verify-examples.mjs verify|planted <part>/<parts> [--list]",
+    "Usage: node scripts/verify-examples.mjs <part>/<parts> [--list]",
   );
   process.exit(2);
 }
 
-const projects = readdirSync("examples")
+/** What an example took in all, also when its items ran in several jobs. */
+const secondsOfAll = (name) =>
+  Object.entries(times.projects)
+    .filter(([item]) => item === name || item.startsWith(`${name} `))
+    .reduce((sum, [, seconds]) => sum + seconds, 0);
+
+const examples = readdirSync("examples")
   .filter((name) => existsSync(join("examples", name, "package.json")))
-  .map((name) => {
+  .flatMap((name) => {
     const file = join("examples", name, "package.json");
     const script = JSON.parse(readFileSync(file, "utf8")).scripts?.verify;
     if (!script) throw new Error(`${file} has no verify script.`);
     const steps = script.split(" && ");
     const checks = steps.filter((step) => !plantedStep.test(step));
-    const command = {
-      verify: checks.join(" && "),
-      planted: checks.length < steps.length ? "npm run planted" : undefined,
-    }[mode];
-    return { name, command };
-  })
-  .filter(({ command }) => command);
-// A shape has no package.json. The creator writes it into each project, always with the step for planted bugs.
-if (mode === "planted")
-  for (const shape of readdirSync(shapes))
-    projects.push({
-      name: `shapes/${shape}`,
-      command: "npm run planted",
-      shape,
-    });
-const mine = divide(
-  projects,
-  parts,
-  ({ name }) => (seconds[name] ?? usual)[mode],
-  ({ name }) => name,
-)[part - 1];
+    const own = { name, folder: name, commands: [checks.join(" && ")] };
+    if (checks.length === steps.length) return own;
+    if (secondsOfAll(name) <= tooLong)
+      return { ...own, commands: [...own.commands, planted] };
+    const halves = [1, 2].map((half) => ({
+      name: `${name} ${half}/2`,
+      folder: name,
+      commands: [`${planted} -- --part ${half}/2`],
+    }));
+    return [own, ...halves];
+  });
+const projects = [
+  ...examples,
+  // A shape has no package.json. The creator writes it into each project, always with the step for planted bugs.
+  ...readdirSync(shapes).map((shape) => ({
+    name: `shapes/${shape}`,
+    commands: [planted],
+    shape,
+  })),
+];
+const seconds = ({ name }) => secondsOf("projects", name);
+/** What runs one after another. Each job has `atOnce` of these rows. */
+const rows = divide(projects, parts * atOnce, seconds, ({ name }) => name);
+const mine = rows
+  .filter((_, row) => row % parts === part - 1)
+  .flat()
+  .sort((a, b) => seconds(b) - seconds(a));
 
 /** A new project from a shape, made with the command that a person uses. */
 function projectFrom(shape, directory) {
@@ -100,35 +91,48 @@ function projectFrom(shape, directory) {
   });
 }
 
-/** Run the project's command. Returns what is wrong, or undefined. */
-async function problemOf({ name, command, shape }) {
-  if (!shape) return problemIn(join("examples", name), command);
+/** Run all commands of the project, also after one that fails. Returns what is wrong. */
+async function problemsOf({ name, commands, folder, shape }) {
+  if (!shape) return problemsIn(name, join("examples", folder), commands);
   const directory = mkdtempSync(join(tmpdir(), "shape-"));
   try {
     projectFrom(shape, directory);
-    return await problemIn(directory, command);
+    return await problemsIn(name, directory, commands);
   } catch (error) {
-    return error.message;
+    return [error.message];
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }
 }
 
-async function problemIn(cwd, command) {
+async function problemsIn(name, cwd, commands) {
+  const problems = [];
+  for (const command of commands) {
+    const problem = await problemIn(name, cwd, command);
+    if (problem) problems.push(problem);
+  }
+  return problems;
+}
+
+async function problemIn(name, cwd, command) {
+  console.log(`${name} | ${command}`);
   const child = spawn(command, {
     cwd,
     shell: true,
-    stdio: ["ignore", "pipe", "inherit"],
+    stdio: ["ignore", "pipe", "pipe"],
   });
   const ended = new Promise((done, failed) => {
     child.once("error", failed);
     child.once("close", (code, signal) => done(signal ?? code));
   });
   const warnings = [];
-  for await (const line of createInterface({ input: child.stdout })) {
-    console.log(line);
-    if (line.startsWith("warning E_PLANTED")) warnings.push(line);
-  }
+  const show = async (input) => {
+    for await (const line of createInterface({ input })) {
+      console.log(`${name} | ${line}`);
+      if (line.startsWith("warning E_PLANTED")) warnings.push(line);
+    }
+  };
+  await Promise.all([show(child.stdout), show(child.stderr)]);
   const code = await ended;
   if (code !== 0) return `${command} ended with ${code}.`;
   if (warnings.length)
@@ -138,19 +142,26 @@ async function problemIn(cwd, command) {
 if (option === "--list")
   console.log(mine.map(({ name }) => name + "\n").join(""));
 else {
-  if (!mine.length) console.log(`No project of this part has a ${mode} step.`);
-  const times = [];
-  const problems = [];
-  for (const project of mine) {
-    console.log(`\n${project.name}: ${project.command}`);
-    const started = Date.now();
-    const problem = await problemOf(project);
-    if (problem) problems.push(`${project.name}: ${problem}`);
-    times.push(
-      `${project.name} ${Math.round((Date.now() - started) / 1000)} s`,
+  if (!mine.length) console.log("This part has no project.");
+  const results = [];
+  const waiting = [...mine.entries()];
+  const next = async () => {
+    for (let one = waiting.shift(); one; one = waiting.shift()) {
+      const [place, project] = one;
+      const started = Date.now();
+      const problems = await problemsOf(project);
+      const took = Math.round((Date.now() - started) / 1000);
+      results[place] = { name: project.name, problems, took };
+    }
+  };
+  await Promise.all(Array.from({ length: atOnce }, next));
+  const problems = results.flatMap((one) =>
+    one.problems.map((problem) => `${one.name}: ${problem}`),
+  );
+  if (results.length)
+    console.log(
+      `\nTimes: ${results.map(({ name, took }) => `${name} ${took} s`).join(", ")}`,
     );
-  }
-  if (times.length) console.log(`\nTimes: ${times.join(", ")}`);
   if (problems.length) console.error(`\n${problems.join("\n")}`);
   process.exitCode = problems.length ? 1 : 0;
 }

@@ -1,10 +1,13 @@
-import { readdirSync } from "node:fs";
+import { execSync } from "node:child_process";
+import { readFileSync, readdirSync } from "node:fs";
+import { resolve } from "node:path";
 import type { TestSpecification, Vitest } from "vitest/node";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import config from "../vitest.config.mjs";
-import { ByTime, seconds } from "./by-time.mjs";
+import { secondsOf, times } from "../../scripts/by-time.mjs";
+import { ByTime } from "./by-time.mjs";
 
-const slow = Object.keys(seconds);
+const slow = Object.keys(times.tests);
 const project = { name: "creator", config: { sequence: { groupOrder: 0 }, isolate: true } };
 const files = [...slow, "a-new-file", "another-new-file"].map(
   (name) => ({ moduleId: name + ".test.ts", project }) as TestSpecification,
@@ -12,15 +15,15 @@ const files = [...slow, "a-new-file", "another-new-file"].map(
 const names = (list: readonly TestSpecification[]) =>
   list.map(({ moduleId }) => moduleId.replace(".test.ts", ""));
 
-/** What Vitest asks in the job that runs this part. */
-const job = (index: number, count: number) =>
+/** What Vitest asks in the job that runs this part, or all files. */
+const job = (index?: number, count?: number) =>
   new ByTime({
-    config: { root: "", shard: { index, count } },
+    config: { root: "", ...(count && { shard: { index, count } }) },
     cache: { getFileTestResults: () => undefined, getFileStats: () => undefined },
   } as unknown as Vitest);
 
 describe("the parts of the creator tests", () => {
-  it.each([1, 2, 3, 4])("hold each file once, also a new one, with %i parts", async (count) => {
+  it.each([1, 2, 3, 4, 5])("hold each file once, also a new one, with %i parts", async (count) => {
     const parts = await Promise.all(
       Array.from({ length: count }, (_, index) =>
         // Each job lists the files for itself, so another order must give the same parts.
@@ -30,16 +33,23 @@ describe("the parts of the creator tests", () => {
     expect(parts.flatMap(names).toSorted()).toEqual(names(files).toSorted());
   });
 
-  it("take about the same time, and start with their slowest file", async () => {
+  it("take about the same time", async () => {
     const time = (list: readonly string[]) =>
-      list.reduce((sum, name) => sum + (seconds[name] ?? 0), 0);
+      list.reduce((sum, name) => sum + secondsOf("tests", name), 0);
     const parts = await Promise.all([1, 2, 3].map((index) => job(index, 3).shard(files)));
-    const times = parts.map((part) => time(names(part)));
-    expect(Math.max(...times) - Math.min(...times)).toBeLessThan(time(slow) / 20);
-    for (const part of parts) {
-      const [first, ...rest] = names(await job(1, 3).sort(part.toReversed()));
-      expect(seconds[first!]).toBe(Math.max(...[first!, ...rest].map((name) => time([name]))));
-    }
+    const sums = parts.map((part) => time(names(part)));
+    expect(Math.max(...sums) - Math.min(...sums)).toBeLessThan(time(slow) / 20);
+  });
+
+  it("start with their slowest files in CI, as a job without parts does, and elsewhere as Vitest says", async () => {
+    onTestFinished(() => void vi.unstubAllEnvs());
+    const order = (ci: string) => {
+      vi.stubEnv("CI", ci);
+      return job().sort(files.toReversed());
+    };
+    const seconds = names(await order("true")).map((name) => secondsOf("tests", name));
+    expect(seconds).toEqual(seconds.toSorted((a, b) => b - a));
+    expect(await order("")).toEqual(files.toReversed());
   });
 
   it("hold a test that runs the creator only through a helper of the tests", () => {
@@ -56,5 +66,24 @@ describe("the parts of the creator tests", () => {
     expect(readdirSync(import.meta.dirname)).toEqual(
       expect.arrayContaining(slow.map((name) => name + ".test.ts")),
     );
+  });
+});
+
+describe("the parts of the examples and shapes", () => {
+  it("take about the same time", () => {
+    const cwd = resolve(import.meta.dirname, "../..");
+    const { scripts } = JSON.parse(readFileSync(resolve(cwd, "package.json"), "utf8")) as {
+      scripts: Record<string, string>;
+    };
+    const sums = scripts["verify:examples"]!.split(" && ").map((step) =>
+      execSync(`${scripts[step.replace("npm run ", "")]!} --list`, { cwd, encoding: "utf8" })
+        .split("\n")
+        .filter(Boolean)
+        .reduce((sum, name) => sum + secondsOf("projects", name), 0),
+    );
+    const share = sums.reduce((sum, one) => sum + one) / sums.length;
+    // One project does not go into two jobs.
+    const slowest = Math.max(...Object.values(times.projects));
+    expect(Math.max(...sums)).toBeLessThanOrEqual(Math.max(share * 1.1, slowest));
   });
 });

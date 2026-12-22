@@ -1,10 +1,22 @@
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { describe, expect, it, onTestFinished } from "vitest";
 
-const script = resolve(import.meta.dirname, "../../scripts/verify-examples.mjs");
+const scripts = resolve(import.meta.dirname, "../../scripts");
+/** The seconds of the last CI runs. What has no entry counts as a usual project. */
+const table = {
+  tests: {},
+  projects: {
+    long: 500,
+    halved: 100,
+    "halved 1/2": 200,
+    "halved 2/2": 200,
+    "shapes/slow": 300,
+    "shapes/slower": 450,
+  },
+};
 
 /** Stands in for the creator: a project gets the package.json from the folder of its shape. */
 const creator = `import { copyFileSync } from "node:fs";
@@ -21,6 +33,7 @@ function run(projects: Record<string, Record<string, string> | undefined>, ...ar
   const root = mkdtempSync(join(tmpdir(), "verify-examples-"));
   onTestFinished(() => rmSync(root, { recursive: true, force: true }));
   for (const folder of [
+    "scripts",
     "examples/a-folder-of-pictures",
     "create-clockify-addon/shapes",
     "create-clockify-addon/bin",
@@ -28,20 +41,24 @@ function run(projects: Record<string, Record<string, string> | undefined>, ...ar
   ])
     mkdirSync(join(root, folder), { recursive: true });
   writeFileSync(join(root, "create-clockify-addon/bin/create-clockify-addon.mjs"), creator);
-  for (const [name, scripts] of Object.entries(projects)) {
+  for (const name of ["verify-examples.mjs", "by-time.mjs"])
+    copyFileSync(join(scripts, name), join(root, "scripts", name));
+  writeFileSync(join(root, "scripts/ci-times.json"), JSON.stringify(table));
+  for (const [name, own] of Object.entries(projects)) {
     const folder = join(
       root,
       name.startsWith("shapes/") ? "create-clockify-addon" : "examples",
       name,
     );
     mkdirSync(folder);
-    if (scripts)
+    if (own)
       writeFileSync(
         join(folder, "package.json"),
-        JSON.stringify({ name: "a-project", version: "1.0.0", scripts }),
+        JSON.stringify({ name: "a-project", version: "1.0.0", scripts: own }),
       );
   }
-  const { status, stdout, stderr } = spawnSync(process.execPath, [script, ...args], {
+  const words = ["scripts/verify-examples.mjs", ...args];
+  const { status, stdout, stderr } = spawnSync(process.execPath, words, {
     cwd: root,
     encoding: "utf8",
   });
@@ -59,38 +76,37 @@ const projects = {
 };
 
 describe("the jobs of the examples", { timeout: 60_000 }, () => {
-  it("verify each example without its planted bugs", () => {
-    const { status, stdout } = run(projects, "verify", "1/1");
+  it("run the verify of each example, and by itself its step for planted bugs, which has a limit there", () => {
+    const { status, stdout } = run({ plain: projects.plain, strong: projects.strong }, "1/1");
     expect(status, stdout).toBe(0);
-    for (const name of ["plain", "strong", "weak"])
-      expect(stdout).toContain(`\n${name} is checked`);
-    expect(stdout).not.toMatch(/all-bugs|E_PLANTED/);
+    for (const name of ["plain", "strong"])
+      expect(stdout).toContain(`\n${name} | ${name} is checked\n`);
+    expect(stdout.match(/^.* \[.*\]$/gm)).toEqual(['strong | ["all-bugs"]']);
   });
 
-  it("try all planted bugs of each project that has the step, and fail on one that no test notices", () => {
-    const { status, stdout, stderr } = run(projects, "planted", "1/1");
+  it("fail on a planted bug that no test notices, also when the verify of the example fails", () => {
+    const failing = { verify: "exit 3 && npm run planted", planted: missed };
+    const { status, stdout, stderr } = run({ failing, weak: projects.weak }, "1/1");
     expect(status).toBe(1);
-    // The limit of the step in verify is not for this job.
-    expect(stdout).toContain('["all-bugs"]');
-    expect(stderr).toContain(
-      "weak: Its tests miss planted bugs:\nwarning E_PLANTED_BUG src/a.ts:3 No test notices it.",
+    expect(stdout).toContain("\nweak | weak is checked\n");
+    const bug =
+      "Its tests miss planted bugs:\nwarning E_PLANTED_BUG src/a.ts:3 No test notices it.";
+    expect(stderr.trim()).toBe(
+      ["failing: exit 3 ended with 3.", `failing: ${bug}`, `weak: ${bug}`].join("\n"),
     );
-    expect(stdout + stderr).not.toMatch(/checked|plain/);
-    expect(run({ strong: projects.strong }, "planted", "1/1").status).toBe(0);
   });
 
   it("try all planted bugs of a new project from each shape, in a folder of its own", () => {
     const where = `node -p "process.cwd() + ' ' + require('fs').existsSync('node_modules/a-package')"`;
     const { status, stdout, stderr } = run(
       { "shapes/first": { planted: where }, "shapes/second": { planted: missed } },
-      "planted",
       "1/1",
     );
     expect(status).toBe(1);
     expect(stderr.trim()).toBe(
       "shapes/second: Its tests miss planted bugs:\nwarning E_PLANTED_BUG src/a.ts:3 No test notices it.",
     );
-    const [, folder] = /^(\S+) true$/m.exec(stdout) ?? [];
+    const [, folder] = /^shapes\/first \| (\S+) true$/m.exec(stdout) ?? [];
     expect(folder, stdout).toMatch(/shape-\w+$/);
     expect(existsSync(folder!)).toBe(false);
   });
@@ -98,44 +114,75 @@ describe("the jobs of the examples", { timeout: 60_000 }, () => {
   it("go on after a shape that gives no project, and name it", () => {
     const { status, stdout, stderr } = run(
       { "shapes/first": undefined, "shapes/second": { planted } },
-      "planted",
       "1/1",
     );
     expect(status).toBe(1);
     expect(stderr).toContain("\nshapes/first: Command failed: ");
-    expect(stdout).toContain('["all-bugs"]');
+    expect(stdout).toContain('shapes/second | ["all-bugs"]');
   });
 
-  it("go on after a project that fails, and name it", () => {
+  it.each(["long", "halved"])(
+    "take an example that is too long for one job as three items: its checks and each half of its planted bugs: %s",
+    (name) => {
+      const own = { verify: "echo it is checked && npm run planted -- limit-60", planted };
+      const { status, stdout, stderr } = run({ [name]: own }, "1/1");
+      expect(status, stderr).toBe(0);
+      expect(stdout.match(/^.* \| (?:\[.*\]|it is checked)$/gm)?.toSorted()).toEqual([
+        `${name} 1/2 | ["all-bugs","--part","1/2"]`,
+        `${name} 2/2 | ["all-bugs","--part","2/2"]`,
+        `${name} | it is checked`,
+      ]);
+      // The next table gets the time of each item from this line.
+      const times = /\nTimes: (.*)\n$/.exec(stdout)?.[1] ?? "";
+      expect(
+        times
+          .replaceAll(/ \d+ s/g, "")
+          .split(", ")
+          .toSorted(),
+      ).toEqual([name, `${name} 1/2`, `${name} 2/2`]);
+    },
+  );
+
+  it("check two projects at once", () => {
+    /** Ends well only when the other project begins within 20 s. */
+    const meets = (own: string, other: string) =>
+      `node -e "const fs = require('fs'); fs.writeFileSync('../${own}', ''); const end = Date.now() + 20000; const wait = () => fs.existsSync('../${other}') || (Date.now() < end ? setTimeout(wait, 50) : process.exit(1)); wait()"`;
     const { status, stdout, stderr } = run(
-      { first: { verify: "exit 3" }, second: { verify: "echo second is checked" } },
-      "verify",
+      { first: { verify: meets("a", "b") }, second: { verify: meets("b", "a") } },
       "1/1",
     );
-    expect(status).toBe(1);
-    expect(stdout).toContain("\nsecond is checked");
-    expect(stderr).toContain("first: exit 3 ended with 3.");
+    expect(status, stderr).toBe(0);
+    expect(stdout).toMatch(/\nTimes: first \d+ s, second \d+ s\n$/);
   });
 
   it("have each project once, also when there are more jobs than projects", () => {
-    const listed = (mode: string, parts: number) =>
+    const listed = (parts: number) =>
       Array.from({ length: parts }, (_, index) => {
-        const { status, stdout } = run(projects, mode, `${index + 1}/${parts}`, "--list");
+        const { status, stdout } = run(projects, `${index + 1}/${parts}`, "--list");
         expect(status).toBe(0);
         return stdout.split("\n").filter(Boolean);
       });
-    expect(listed("verify", 2).map((names) => names.length)).toEqual([2, 1]);
-    expect(listed("verify", 4).flat().toSorted()).toEqual(["plain", "strong", "weak"]);
-    expect(listed("planted", 4).flat().toSorted()).toEqual(["shapes/new", "strong", "weak"]);
+    expect(listed(3).map((names) => names.length)).toEqual([2, 1, 1]);
+    expect(listed(5).flat().toSorted()).toEqual(["plain", "shapes/new", "strong", "weak"]);
   });
 
-  it.each([[], ["verify"], ["verify", "3/2"], ["all", "1/1"], ["verify", "1/1", "--lits"]])(
+  it("begin with the slowest one", () => {
+    const { plain, strong } = projects;
+    const { stdout } = run(
+      { plain, strong, "shapes/slow": { planted }, "shapes/slower": { planted } },
+      "1/1",
+      "--list",
+    );
+    expect(stdout.split("\n").slice(0, 2)).toEqual(["shapes/slower", "shapes/slow"]);
+  });
+
+  it.each([[], ["3/2"], ["0/2"], ["all"], ["1/1", "--lits"]])(
     "refuse a command that names no part: %j",
     (...args) => {
       const { status, stderr } = run(projects, ...args);
       expect({ status, stderr }).toEqual({
         status: 2,
-        stderr: "Usage: node scripts/verify-examples.mjs verify|planted <part>/<parts> [--list]\n",
+        stderr: "Usage: node scripts/verify-examples.mjs <part>/<parts> [--list]\n",
       });
     },
   );
