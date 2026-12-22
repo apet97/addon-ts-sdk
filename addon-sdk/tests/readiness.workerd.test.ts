@@ -10,6 +10,8 @@ it(
       "deployment",
       "listing",
       "tests.routes",
+      // Only admins can call its one action.
+      "actions.access",
       "invariants",
     ]);
     expect(worker.found("deployment")?.message).toBe(

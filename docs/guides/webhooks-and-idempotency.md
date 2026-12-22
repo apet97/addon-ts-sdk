@@ -105,6 +105,9 @@ delivery, and `currentRecord(ctx, read)` any other record. Both give `undefined`
 - Every other refusal, such as 401 or 403, says nothing about the record. It fails the delivery, and
   Clockify sends it again.
 
+Outside a delivery, for example in a job that looks after an entry whose ID it stored, `recordOrGone(read)` reads once
+and gives `undefined` when Clockify no longer has the record.
+
 A reading is as old as its request, so to compare which state is newer, take `ctx.now()` before the read.
 
 ## Which events to receive

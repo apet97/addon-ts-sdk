@@ -26,7 +26,7 @@
 - `lifecycle` ([object](#lifecycle)): Handlers that run after the SDK has processed a lifecycle event.
 - `jobs` (map of ID to [job](#job)): Background jobs, by ID. Each ID gets src/handlers/jobs.<id>.ts. Jobs need a SQL store.
 - `projections` (map of ID to [projection](#projection)): A local copy of the workspace's time entries, by name. The name is also the table name. The SDK owns the table, its five time-entry webhooks, an hourly reconcile job and the deletes. src/generated/projections.ts exports it for reading. It needs a SQL store. This version takes one projection. At most 1 entries.
-- `migrations` (list of [migration](#migration)): SQL migrations for your tables. The SDK applies each version once, in order.
+- `migrations` (list of [migration](#migration)): SQL migrations for your tables. The SDK applies each version once, in order. Do not change the statements of a version that ran in a database that you keep: the add-on then does not start. Give the change a new version.
 - `outside` (map of ID to [outside](#outside-service)): Each service outside Clockify that the add-on talks to, such as a mail service, a chat or a calendar, by ID. A handler calls it with ctx.outside.<id>.fetch(), and a job sends it messages with ctx.deliver. The proposal shows each one, and a call to any other host is refused.
 - `variables` (map of ID to [variable](#operator-variable)): The variables that the operator sets for the add-on itself, by name, such as a license key. Declare a variable of an outside service there instead. The add-on refuses to start with a missing or malformed one. A handler reads them in ctx.variables.
 - `decisions` (map of ID to [decision](#decision)): The answers to the questions that the request leaves open, by decision ID, such as period.timeZone. The proposal of the request workflow lists each question that the spec and the request raise, and the approval is refused while one has no entry or is open. --ready and --deploy refuse an open one too.
@@ -50,7 +50,7 @@
 
 - `events` (event name or list of event name): One event, or a list of up to 20 events, from the event catalog of the installed client. Some changes arrive only with another event: a stopped timer sends TIMER_STOPPED, not NEW_TIME_ENTRY. The check names each event that the spec misses. Required.
 - `mode` (`reconcile`, `once`): reconcile runs the handler for each change; the handler reads the current state of the record. once drops a delivery whose body was handled before, so the spec may use it only for events that cannot return to an earlier state, such as NEW_TAG or NEW_PROJECT. Default: `reconcile`.
-- `without` (map of ID to text): The events that the check asks for and this add-on leaves out on purpose, each with the reason. The proposal shows them to the reviewer.
+- `without` (map of event to text): The events that the check asks for and this add-on leaves out on purpose, each with the reason. The proposal shows them to the reviewer.
 - `uses` (list of text): The Clockify operations that the handler calls.
 - `path` (URL path): The URL path that receives the deliveries.
 
