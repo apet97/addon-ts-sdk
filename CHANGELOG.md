@@ -528,7 +528,8 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 - The hourly job of a projection goes on when Clockify refuses the entries of one person. Before, everybody
   after that person in the list kept old rows for as long as the refusal lasted.
 - `time-ledger` and `approval-payroll`: the hourly job compares everybody else when the requests of one person
-  fail. Before, it stopped at that person.
+  fail. Before, it stopped at that person. In `approval-payroll`, a week that was sent also gets the answer of the
+  payroll system then.
 - The type `AddonSpec` of the creator has the fields that its schema has: `links`, `icon`, and `query` and `body` of a
   view or an action. The `value` of a text or link setting is optional, as in the schema.
 - `client-approval` declared the plan FREE, but its approval operations need STANDARD. Its spec now says
