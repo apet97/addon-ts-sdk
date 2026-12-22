@@ -5,10 +5,9 @@
  */
 import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
-import { createServer, type IncomingHttpHeaders } from "node:http";
-import type { AddressInfo } from "node:net";
 import { test, type TestContext } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
+import { testReceiver } from "@apet97/clockify-addon-sdk/testing";
 import { emulatorSettings } from "@apet97/clockify115-testkit/emulator";
 import { LOCAL_ORIGIN_VARIABLE } from "../src/lib/delivery.js";
 import { startTwin } from "./twin.js";
@@ -100,19 +99,11 @@ const text = (html: string) =>
     .filter(Boolean);
 
 async function receiver(t: TestContext) {
-  const received: { headers: IncomingHttpHeaders; body: string }[] = [];
   const answer = { status: 204 };
-  const server = createServer((request, response) => {
-    let body = "";
-    request.on("data", (chunk: Buffer) => (body += chunk.toString()));
-    request.on("end", () => {
-      received.push({ headers: request.headers, body });
-      response.writeHead(answer.status).end();
-    });
+  const { origin, received, close } = await testReceiver({
+    reply: () => answer.status,
   });
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  t.after(() => new Promise<void>((resolve) => server.close(() => resolve())));
-  const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  t.after(close);
   process.env[LOCAL_ORIGIN_VARIABLE] = origin;
   t.after(() => {
     delete process.env[LOCAL_ORIGIN_VARIABLE];

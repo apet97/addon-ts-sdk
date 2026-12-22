@@ -436,9 +436,11 @@ export interface ScopeFinding {
     | "E_RAW_TIME_WINDOW"
     | "E_DECISION_CONTRADICTED"
     | "E_RAW_CLOCK"
+    | "E_DELIVERY_UNDECIDED"
+    | "E_DELIVERY_UNSCHEDULED"
     | "E_SCOPE_MISSING"
     | "E_SCOPE_UNUSED";
-  /** The handler slot, or the scope for a scope finding. */
+  /** The handler slot, the scope for a scope finding, or the part of the spec for a delivery finding. */
   readonly item: string;
   readonly operation?: string;
   /** The decision ID, for E_DECISION_CONTRADICTED. */

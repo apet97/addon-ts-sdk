@@ -213,6 +213,8 @@ derive the exact sorted set from all handlers. If supplied, it must match.
 | `E_RAW_TIME_WINDOW`                                | Read time entries with the helper the message names. Clockify reads a direct call's `start` and `end` on the caller's clock.          |
 | `E_DECISION_CONTRADICTED`                          | The code shows another reading than `decisions` in the spec records. Change the code, or change the decision and get a new approval.  |
 | `E_RAW_CLOCK`                                      | Read the time from `ctx.now()` and pass it to library code. The tests run the add-on on Clockify's clock, not the process's.          |
+| `E_DELIVERY_UNDECIDED`                             | The code sends with `ctx.deliver`. Record the decision `delivery.lostAnswer`: send again after a lost answer, or not.                 |
+| `E_DELIVERY_UNSCHEDULED`                           | The code sends with `ctx.deliver`, and no job has `every`. Schedule the job that sends, so that a waiting message goes out.           |
 | `E_MISSING_HANDLER`                                | Run `npm run regenerate` to create the handler files.                                                                                 |
 | `E_UNUSED_HANDLER`                                 | No slot uses the file. Move shared code to `src/lib/` or delete the file. Regeneration keeps it.                                      |
 | `E_GENERATED_DRIFT`                                | Run `npm run regenerate` to restore the generated files, the verify scripts and the Stop hook.                                        |
@@ -271,6 +273,10 @@ that a tool can read. The checks are:
   version, an SDK that does not load, or the exit code and first error lines.
 - `tokens.stored`: no table of the database holds the installation token in
   plain text, read just before removal.
+- `secrets.stored`: no table holds a secret that a person types in plain text.
+  The check opens each page, types an example into each `secret` form field and
+  submits the form. It is a warning when the action does not accept the example.
+  Keep such a secret with `ctx.secrets`.
 - `lifecycle.cleanup`: after removal, no row of any table in the database holds
   the workspace's ID in any column. The tables come from the database's own
   catalogue, not from the spec, so a table keyed by another column name fails

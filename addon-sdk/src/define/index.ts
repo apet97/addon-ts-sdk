@@ -37,6 +37,14 @@ export {
   type EntryOptions,
 } from "./reports";
 export { billableAmount, isAdmin, userNames } from "./helpers";
+export {
+  addressProblem,
+  type Deliver,
+  type DeliveryMessage,
+  type DeliveryResult,
+  type LostAnswer,
+} from "./deliver";
+export type { AddonSecrets } from "./secrets";
 export { writeOnce, type WriteOnceOptions, type WriteOnceResult } from "./writes";
 export type { AddonPlan, CompileOptions } from "./compile";
 export type { RuntimeEnv } from "./context";

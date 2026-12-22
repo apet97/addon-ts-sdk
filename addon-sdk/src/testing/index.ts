@@ -24,3 +24,9 @@ export {
   type InvariantWorld,
 } from "./invariants";
 export { INVARIANT_PROJECTION } from "./projections";
+export {
+  testReceiver,
+  type ReceivedRequest,
+  type ReceiverAnswer,
+  type TestReceiver,
+} from "./receiver";

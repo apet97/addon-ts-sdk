@@ -41,11 +41,13 @@ export function settingsValues(config: People) {
 }
 
 /** The saved settings from a submitted form, or the error of the address field. */
-export function fromForm(
+export async function fromForm(
   values: Readonly<Record<string, unknown>>,
-): People | { readonly error: string } {
+): Promise<People | { readonly error: string }> {
   const destination = String(values.destination ?? "").trim();
-  const problem = destination ? destinationProblem(destination) : undefined;
+  const problem = destination
+    ? await destinationProblem(destination)
+    : undefined;
   if (problem) return { error: problem };
   const ticked = (prefix: string) =>
     Object.entries(values)

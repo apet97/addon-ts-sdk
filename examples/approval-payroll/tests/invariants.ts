@@ -518,6 +518,7 @@ const steps: InvariantStep[] = [
         "fail-after",
         "drop-after",
         "refuse",
+        "wait",
       ]);
       world.note(`  sink: ${fault}`);
       labOf(world).sink.faults.push(fault);

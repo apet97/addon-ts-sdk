@@ -342,17 +342,17 @@ for (const store of stores) {
     const it = await lab(t, store);
     await it.configure();
     const start = Date.now() - 2 * DAY;
-    it.inbox.state.status = 410;
+    it.inbox.answer(410);
     await it.deliver("NEW_TIME_ENTRY", entry(id(1), SITE, start, 5));
     await it.alerts();
-    it.inbox.state.status = 503;
+    it.inbox.answer(503);
     await it.deliver("NEW_TIME_ENTRY", entry(id(2), SITE, start + DAY, 3));
     await it.recompute();
     assert.deepEqual(
       (await it.alerts()).map(({ delivery, reason }) => [delivery, reason]),
       [
-        ["refused", "HTTP 410"],
-        ["uncertain", "HTTP 503"],
+        ["blocked", "The receiver answered HTTP 410."],
+        ["uncertain", "The receiver answered HTTP 503."],
       ],
     );
     assert.equal(it.inbox.received.length, 2);
@@ -360,9 +360,50 @@ for (const store of stores) {
     await it.deliver("NEW_TIME_ENTRY", entry(id(3), SITE, start + HOUR, 2));
     assert.deepEqual(
       (await it.alerts()).map(({ delivery }) => delivery),
-      ["refused", "uncertain", "unsent"],
+      ["blocked", "uncertain", "unsent"],
     );
     assert.equal(it.inbox.received.length, 2);
+  });
+
+  test(`${store}: an alert that has to wait or that a wrong address refused still arrives`, async (t) => {
+    const it = await lab(t, store);
+    await it.configure();
+    const start = Date.now() - 2 * DAY;
+    it.inbox.answer({ status: 429, retryAfter: 600 });
+    await it.deliver("NEW_TIME_ENTRY", entry(id(1), SITE, start, 5));
+    await it.settled("alerts");
+    await it.recompute();
+    await it.settled("alerts");
+    assert.equal(it.inbox.received.length, 1, "The receiver asked to wait.");
+    it.later(10 * MINUTE);
+    await it.recompute();
+    assert.deepEqual(
+      (await it.alerts()).map(({ delivery }) => delivery),
+      ["delivered"],
+    );
+    it.inbox.answer(404);
+    await it.deliver("NEW_TIME_ENTRY", entry(id(2), SITE, start + DAY, 3));
+    assert.equal((await it.alerts()).at(-1)?.delivery, "blocked");
+    await it.recompute();
+    await it.settled("alerts");
+    assert.equal(
+      it.inbox.received.length,
+      3,
+      "Nothing changed at the address.",
+    );
+    await it.configure({ destination: it.inbox.origin + "/right", secret: "" });
+    await it.settled("alerts");
+    assert.deepEqual(
+      (await it.alerts()).map(({ delivery }) => delivery),
+      ["delivered", "delivered"],
+    );
+    const posts = it.inbox.received.map(({ path, body }) => [path, body]);
+    assert.deepEqual(
+      posts.map(([path]) => path),
+      ["/alerts", "/alerts", "/alerts", "/right"],
+    );
+    assert.equal(posts[0]?.[1], posts[1]?.[1]);
+    assert.equal(posts[2]?.[1], posts[3]?.[1]);
   });
 
   test(`${store}: a delivery run that starts again does not send an alert twice`, async (t) => {
@@ -506,8 +547,8 @@ for (const store of stores) {
     assert.deepEqual(await configOf(it.db, it.clock.workspaceId), {
       thresholds: [60, 90],
       destination: valid.destination,
-      secret: SECRET,
       timeZone: "Europe/Berlin",
+      saves: 2,
     });
     const settings = await (await it.clock.sendComponent("/settings")).text();
     assert.ok(!settings.includes(SECRET), "The page never shows the secret.");
@@ -529,17 +570,19 @@ for (const store of stores) {
       "A webhook URL needs a secret, so the secret is not cleared.",
     );
     await it.configure({ ...valid, destination: "", secret: "" });
-    assert.equal(
-      (await configOf(it.db, it.clock.workspaceId)).secret,
-      SECRET,
+    assert.ok(
+      (await (await it.clock.sendComponent("/settings")).text()).includes(
+        "Status: set.",
+      ),
       "An empty field keeps the saved secret.",
     );
-    await it.configure({ destination: "", secret: "", "secret:clear": "true" });
-    assert.equal(
-      (await configOf(it.db, it.clock.workspaceId)).secret,
-      null,
-      "The clear box removes the saved secret.",
+    assert.ok(
+      !JSON.stringify(
+        await it.db.run(sql("SELECT * FROM clockify_addon_data")),
+      ).includes(SECRET),
+      "The database holds the secret only encrypted.",
     );
+    await it.configure({ destination: "", secret: "", "secret:clear": "true" });
     const cleared = await (await it.clock.sendComponent("/settings")).text();
     assert.ok(
       cleared.includes("Status: not set."),

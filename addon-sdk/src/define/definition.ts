@@ -32,6 +32,7 @@ import {
 } from "./handlers";
 import type { Preset } from "../jobs/preset";
 import { type JobDefinition } from "./jobs";
+import type { LostAnswer } from "./deliver";
 import type { Link } from "./links";
 import type { Allowed, OperationList, PolicyInput, UnverifiedOperation, Uses } from "./policy";
 import { withProjections, type DeclaredProjection } from "./projections";
@@ -110,6 +111,8 @@ interface Metadata extends PolicyInput {
   readonly installMigrations?: readonly InstallMigration[];
   /** Local copies of Clockify records that the SDK keeps correct. Make each with `defineProjection`. They need an SQL store. */
   readonly projections?: readonly DeclaredProjection[];
+  /** How `ctx.deliver` treats messages to addresses outside Clockify. */
+  readonly delivery?: { readonly lostAnswer: LostAnswer };
   /** Runs after the SDK deleted the installation and every row that names it. Clean up outside systems here. */
   onDeleted?(ctx: DeletedContext): Result<HandlerResponse>;
 }

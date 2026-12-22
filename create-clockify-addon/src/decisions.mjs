@@ -515,6 +515,35 @@ export const decisionPoints = Object.freeze([
         "Clockify holds the entries. The add-on's lists and totals must agree with it.",
     },
   },
+  {
+    id: "delivery.lostAnswer",
+    group: "delivery",
+    question:
+      "The add-on sends a message to a service outside Clockify, and the answer is lost. Does it send the message again?",
+    raisedBy: [{ jobs: true, words: true }],
+    // The strict check finds each ctx.deliver without an answer, so the proposal does not list it as not asked.
+    checkedInCode: true,
+    words:
+      /\b(?:slack|discord|(?:microsoft|ms) teams|e-?mails?|mails?|sms|webhook (?:url|address)|outgoing webhooks?|zapier|payroll (?:system|service|provider)|notif(?:y|ies|ied|ications?))\b/gi,
+    scene:
+      "The add-on posts Ana's weekly report to another service. The connection breaks before the answer comes. The service may have the report, or it may not.",
+    options: [
+      {
+        id: "send-again",
+        label:
+          "Yes. The receiver may get a message twice, with the same ID each time, so that it can drop the second one.",
+        example:
+          "The report surely arrives when the service works again. If the service had it already and does not look at the ID, Ana's report is there twice.",
+      },
+      {
+        id: "leave",
+        label:
+          "No. A message may be lost. The add-on shows that it does not know whether the message arrived.",
+        example:
+          "Ana's report is never there twice. If the service did not get it, a person must notice that and act.",
+      },
+    ],
+  },
 ]);
 
 const byId = new Map(decisionPoints.map((point) => [point.id, point]));
@@ -653,7 +682,8 @@ export function decisionsOf(spec, slots, request = "") {
       required,
       ...(entry && { entry }),
       open: required && !entry,
-      unasked: !required && !entry && withWord.length > 0,
+      unasked:
+        !required && !entry && withWord.length > 0 && !point.checkedInCode,
     };
   });
 }

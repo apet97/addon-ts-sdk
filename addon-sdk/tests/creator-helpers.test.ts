@@ -743,19 +743,22 @@ describe("the generated handler stub", () => {
 });
 
 describe("the recipes", () => {
-  it(
-    "local-time.md recommends a spec and a handler that pass verify",
-    async () => {
+  it.each([
+    ["local-time.md", "ViewHandler", "entriesStartingIn("],
+    ["send-outside.md", "JobHandler", "ctx.deliver("],
+  ])(
+    "%s recommends a spec and a handler that pass verify",
+    async (name, type, call) => {
       const recipe = await readFile(
-        resolve(kit, "../create-clockify-addon/skill/references/local-time.md"),
+        resolve(kit, "../create-clockify-addon/skill/references", name),
         "utf8",
       );
       const block = (language: string) =>
         new RegExp("```" + language + "\\n([\\s\\S]*?)```").exec(recipe)![1]!;
       const source = block("ts");
-      expect(source).toContain("entriesStartingIn(");
+      expect(source).toContain(call);
       const directory = await project(JSON.parse(block("json")) as object, {
-        [/ViewHandler<"([^"]+)">/.exec(source)![1]!]: source,
+        [new RegExp(type + '<"([^"]+)">').exec(source)![1]!]: source,
       });
       const result = verify(directory);
       expect(result.status, result.stdout + result.stderr).toBe(0);

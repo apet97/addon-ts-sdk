@@ -2,6 +2,7 @@ import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { inspect, isDeepStrictEqual } from "node:util";
+import { saveSecrets } from "./secret-fields.mjs";
 
 const parentOrigin = "https://app.clockify.me";
 const minHstsSeconds = 31_536_000;
@@ -180,6 +181,8 @@ export async function main(load, output) {
   const codec =
     storage.db &&
     (await import(file("src/generated/codec.ts"))).tokenCodec(secret);
+  /** What the checks type into each field for a secret. */
+  const typed = `${crypto.randomUUID()}${crypto.randomUUID()}`;
   const errors = [];
   let app;
   const handler = (request) => app.fetchHandler(request);
@@ -316,6 +319,7 @@ export async function main(load, output) {
     const rendered = [];
     const headers = [];
     const access = [];
+    const shown = [];
     for (const { path, accessLevel } of pages) {
       const page = await clock.sendComponent(path);
       const policy = page.headers.get("content-security-policy") ?? "";
@@ -332,6 +336,7 @@ export async function main(load, output) {
       const member = await clock.sendComponent(path, { role: "member" });
       if (member.status !== (accessLevel === "ADMINS" ? 403 : 200))
         access.push(`${path} (${member.status})`);
+      shown.push(await page.text());
     }
     check(
       "components.render",
@@ -386,6 +391,36 @@ export async function main(load, output) {
       "These scheduled jobs did not succeed:",
       fixtures.schedules?.length ?? 0,
     );
+    const { saved, refused: unsaved } = await saveSecrets(
+      shown,
+      async (path, body) =>
+        (await clock.sendFromComponent(path, { method: "POST", body })).ok,
+      typed,
+    );
+    if (storage.db && saved.length + unsaved.length) {
+      const plain = [];
+      for (const [table, text] of await tableTexts(storage.db))
+        if (text.includes(typed)) plain.push(table);
+      checks.push(
+        plain.length
+          ? {
+              id: "secrets.stored",
+              status: "fail",
+              message: `A secret that a person types (${saved.join(", ")}) is stored in plain text in ${plain.join(", ")}. Keep it with ctx.secrets.put(name, value), read it with ctx.secrets.get(name), and take it out of the table.`,
+            }
+          : unsaved.length
+            ? {
+                id: "secrets.stored",
+                status: "warn",
+                message: `Not checked: the add-on did not accept an example secret in ${unsaved.join(", ")}. Check that it keeps the secret with ctx.secrets and in no table.`,
+              }
+            : {
+                id: "secrets.stored",
+                status: "pass",
+                message: `No table holds a typed secret in plain text (${saved.join(", ")}).`,
+              },
+      );
+    }
     if (storage.db) {
       // Every table, not only the installation store: a handler may copy the token anywhere.
       const plain = [];
@@ -460,7 +495,7 @@ export async function main(load, output) {
     "\n",
   );
   const leaked =
-    [clock.authToken, secret].some((value) => text.includes(value)) ||
+    [clock.authToken, secret, typed].some((value) => text.includes(value)) ||
     jwt.test(text);
   check(
     "logs.redacted",

@@ -50,6 +50,8 @@ function amount(value: Amount): string {
   }
 }
 
+const HOUR_MS = 3_600_000;
+
 function status(outcome: Outcome): string {
   switch (outcome.status) {
     case "ready":
@@ -63,20 +65,20 @@ function status(outcome: Outcome): string {
   }
 }
 
-function delivery(value: Delivery): string {
+function delivery(value: Delivery, now: number): string {
   switch (value.status) {
     case "none":
       return "Not sent: no webhook URL";
     case "waiting":
       return "Waiting for the next run";
-    case "unconfirmed":
-      return `Sent ${value.sends} times; no answer is recorded yet`;
     case "retrying":
-      return `${value.problem} The add-on sends again in one hour.`;
+      return `${value.problem} The add-on sends again ${value.sendAt - now <= HOUR_MS ? "in one hour" : `after ${new Date(value.sendAt).toISOString().slice(0, 16)} UTC`}.`;
     case "delivered":
       return value.sends === 1
         ? "Delivered"
         : `Delivered after ${value.sends} sends`;
+    case "blocked":
+      return `Not delivered. ${value.problem} Correct the webhook URL or save the settings again, and the add-on sends the report.`;
     case "failed":
       return `Not delivered. ${value.problem}`;
   }
@@ -90,7 +92,7 @@ const ready =
   ({ outcome }: Report) =>
     outcome.status === "ready" ? show(outcome) : "";
 
-const reportsTable = (rows: readonly Report[]) =>
+const reportsTable = (rows: readonly Report[], now: number) =>
   table({
     caption: "Weekly reports",
     rows,
@@ -114,7 +116,7 @@ const reportsTable = (rows: readonly Report[]) =>
       },
       {
         label: "Delivery",
-        value: ready((outcome) => delivery(outcome.delivery)),
+        value: ready((outcome) => delivery(outcome.delivery, now)),
       },
     ],
   });
@@ -165,7 +167,7 @@ const handler: ComponentHandler<"components.reports"> = async (ctx) => {
   const stored = await reports(db, installation, REPORTS_SHOWN);
   const body = [
     schedule(await readSettings(db, installation)),
-    reportsTable(stored),
+    reportsTable(stored, ctx.now()),
   ];
   const latest = stored.find(({ outcome }) => outcome.status === "ready");
   if (latest?.outcome.status === "ready") {

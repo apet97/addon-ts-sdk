@@ -43,6 +43,8 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   jobs. Before: `import { JOB_RATE_LIMIT_WAITS } from "@apet97/clockify-addon-sdk/define"`. After:
   `import { policy } from "@apet97/clockify115-sdk/behavior"` and `policy.addon.waits`, or pass
   `maxRetries` per call to set the budget.
+- `AddonJobContext` gained the required members `deliver` and `secrets`, and every other handler context
+  `secrets`. Code that only receives a context is unaffected. A test double that implements one needs the members.
 - The job interfaces gained required members: `JobStore.listRows`, `JobContext.releaseRow` and
   `JobContext.fencedAtomic` (`@apet97/clockify-addon-sdk/jobs`), `AddonJobs.rows` and
   `AddonJobContext.sleep` (`/define`). Code that only calls the SDK is unaffected; code that
@@ -458,6 +460,26 @@ bench:agents:dry-run` validates every task and grades the reference solutions wi
 
 ### Added
 
+- `ctx.deliver` of a `/define` job sends a message to an address outside Clockify. It stores the exact
+  body before the first send and posts the same text again under the same ID, signs it, follows
+  `Retry-After` without waiting in the job, holds the other messages to an address that hangs, keeps a
+  message whose address was wrong until the address changes, limits the sends, and reads a send that a
+  restart cut off as a lost answer. `readBack` asks the receiver after a lost answer. The state is in the
+  table `clockify_addon_deliveries` (kit migration 4). `addressProblem` says why a typed address is
+  not allowed.
+- The decision `delivery.lostAnswer` (`send-again` or `leave`) says what happens to a message whose answer
+  was lost. The proposal asks it when the request names another service and the spec has a job, and the
+  generated `addon.ts` carries it. `create-clockify-addon --check` reports `E_DELIVERY_UNDECIDED` for code that
+  calls `ctx.deliver` without it, and `E_DELIVERY_UNSCHEDULED` when no job runs on a schedule.
+- `ctx.secrets` in every handler and job keeps the add-on's own secrets, such as a signing secret or a bot
+  token, encrypted with the key that protects the installation token. `create-clockify-addon --ready` has the
+  check `secrets.stored`: it types a value into each `secret` form field and fails when a table holds it in plain
+  text.
+- `testReceiver` in `@apet97/clockify-addon-sdk/testing` is a local server for the tests of an add-on that sends to
+  another service. It can refuse, answer 429 with `Retry-After`, 500 or 504, break the body after the
+  status, close the connection and never answer.
+- The examples `budget-alerts`, `weekly-report` and `approval-payroll` send with `ctx.deliver`, and the first two keep
+  their signing secret in `ctx.secrets`. Their first migration changed, so start them with a new database.
 - The proposal of the request workflow asks the questions that a request leaves open: time zone, week
   start, running timers, rounding, who may see the result, whose records it has, deactivated users,
   amount, currency, archived projects and deleted entries. Each question has an example and what each

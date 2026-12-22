@@ -8363,6 +8363,7 @@ export declare function formatClockifyDate(value: Date | number, locale: string,
 export * from "./requests.js";
 export { INVARIANT_UNINSTALL_DATA, INVARIANT_UNINSTALL_INSTALLATION, INVARIANT_UPGRADE_INSTALLATION, assertInvariants, checkInvariants, defineInvariants, formatInvariantReport, migrationTables, seededRandom, type AddonInvariant, type InvariantActor, type CheckInvariantsOptions, type InvariantEmulator, type InvariantFailure, type InvariantFault, type InvariantPhase, type InvariantRandom, type InvariantReport, type InvariantSetting, type InvariantStep, type InvariantUpgrade, type InvariantWorld, } from "./invariants.js";
 export { INVARIANT_PROJECTION } from "./projections.js";
+export { testReceiver, type ReceivedRequest, type ReceiverAnswer, type TestReceiver, } from "./receiver.js";
 ```
 
 ### testing/requests.d.ts
@@ -8717,6 +8718,45 @@ export declare function reconcileProjections(world: InvariantWorld, projections:
  * undefined when the two are equal. An entry of a user who left the workspace is not compared: no list names it.
  */
 export declare function projectionDifference(world: InvariantWorld, projection: DeclaredProjection): Promise<string | undefined>;
+```
+
+### testing/receiver.d.ts
+
+```ts
+/**
+ * How a test receiver answers one request: an HTTP status, a status with `Retry-After`, or a fault. `broken-body`
+ * answers 200 and breaks the connection inside the body. `drop` takes the request and closes the connection without an
+ * answer. `no-answer` takes the request and never answers.
+ */
+export type ReceiverAnswer = number | {
+    readonly status: number;
+    readonly retryAfter: number | string;
+} | "broken-body" | "drop" | "no-answer";
+/** One request that a test receiver got. */
+export interface ReceivedRequest {
+    readonly method: string;
+    readonly path: string;
+    readonly headers: Readonly<Record<string, string | string[] | undefined>>;
+    readonly body: string;
+}
+/** A local server that stands for a service outside Clockify. */
+export interface TestReceiver extends AsyncDisposable {
+    /** The origin, such as `http://127.0.0.1:49152`. Pass it to `ctx.deliver` as `localOrigin`. */
+    readonly origin: string;
+    /** Every request, oldest first. */
+    readonly received: readonly ReceivedRequest[];
+    /** Answer the next requests in this order. After them, `reply` answers, or 200. */
+    answer(...answers: ReceiverAnswer[]): void;
+    /** Close the server and every connection that still waits. */
+    close(): Promise<void>;
+}
+/**
+ * Start a server on a loopback port for the tests of an add-on that sends to an outside address. `reply` chooses the
+ * answer of each request that `answer` does not cover.
+ */
+export declare function testReceiver(options?: {
+    readonly reply?: (request: ReceivedRequest) => ReceiverAnswer;
+}): Promise<TestReceiver>;
 ```
 
 ## clockify115
@@ -10148,6 +10188,8 @@ export { json, httpResponse, HttpError, type JsonResult, type HttpResult } from 
 export { isDay, readBody, readQuery, type InputDeclaration, type InputType, type InputValues, type PathParams, type TimeWindow, } from "./inputs.js";
 export { COMPLETE_LIST, csv, dayWindow, entryHours, entryMilliseconds, listAll, projectNames, round, timeEntriesIn, workspaceCurrency, type EntryOptions, } from "./reports.js";
 export { billableAmount, isAdmin, userNames } from "./helpers.js";
+export { addressProblem, type Deliver, type DeliveryMessage, type DeliveryResult, type LostAnswer, } from "./deliver.js";
+export type { AddonSecrets } from "./secrets.js";
 export { writeOnce, type WriteOnceOptions, type WriteOnceResult } from "./writes.js";
 export type { AddonPlan, CompileOptions } from "./compile.js";
 export type { RuntimeEnv } from "./context.js";
@@ -10457,6 +10499,136 @@ export declare function isAdmin(ctx: {
 export {};
 ```
 
+### define/deliver.d.ts
+
+```ts
+import type { FencedAtomic } from "../jobs/fence.js";
+import { type SqlDatabase } from "../stores/sql.js";
+/**
+ * What the add-on does with a message when the receiver's answer is lost: a 5xx, a broken connection or no answer.
+ * `send-again`: send the same message again, so the receiver may get it twice. `leave`: do not send it again, so it
+ * may be lost. The spec records the choice as the decision `delivery.lostAnswer`.
+ */
+export type LostAnswer = "send-again" | "leave";
+/** One message to an address outside Clockify. */
+export interface DeliveryMessage {
+    /**
+     * The ID of the message: 1 to 200 visible ASCII characters, the same in every call for this message. Each send
+     * carries it in the `idempotency-key` header, so a receiver can drop a repeat.
+     */
+    readonly id: string;
+    /** Where to send it. Read the setting again for each call, so that a corrected address counts. */
+    readonly url: string;
+    /** The body, sent as JSON. The first call stores its exact text, and each send posts that text, whatever a later call gives. */
+    readonly body: object;
+    /** More request headers, such as `authorization`. */
+    readonly headers?: Readonly<Record<string, string>>;
+    /** Sign each send: `header` carries `t=<unix seconds>,v1=<hex HMAC-SHA256 of "<t>.<body>">`. */
+    readonly sign?: {
+        readonly header: string;
+        readonly secret: string;
+    };
+    /**
+     * An address of the receiver that tells whether it has the message: 200 when it has it, 404 when it never accepted
+     * it and will not accept it later. After a lost answer the add-on asks there before it decides anything.
+     */
+    readonly readBack?: string;
+    /** The most sends to one address. 10 when omitted. */
+    readonly maxSends?: number;
+    /**
+     * A person's decision to try a message again: a higher number than before. It starts over a message that the
+     * receiver does not have, with the body of this call. It never repeats a delivered message or a lost answer.
+     */
+    readonly attempt?: number;
+    /** One loopback origin that may receive messages over http, for tests and local runs. */
+    readonly localOrigin?: string;
+}
+/** Where a message stands after a call of `ctx.deliver`. `sends` counts the sends to the present address. */
+export type DeliveryResult = 
+/** The receiver answered 2xx, or it has the message. Final. */
+{
+    readonly status: "delivered";
+    readonly sends: number;
+}
+/** The receiver refused this message for good, and it does not have it. Only a higher `attempt` sends it again. */
+ | {
+    readonly status: "refused";
+    readonly reason: string;
+    readonly sends: number;
+}
+/**
+ * Not delivered yet. Keep the message and call `ctx.deliver` for it in each later run: the call sends it when it is
+ * due. `until` is the time of the next send. `null` waits for a person: correct the address or raise `attempt`.
+ */
+ | {
+    readonly status: "waiting";
+    readonly reason: string;
+    readonly until: number | null;
+    /** True after a lost answer, when the receiver may have the message already. */
+    readonly mayHaveArrived: boolean;
+    readonly sends: number;
+}
+/** The answer was lost and the message is not sent again. The receiver may have it. With `readBack`, a later call asks again. */
+ | {
+    readonly status: "unknown";
+    readonly reason: string;
+    readonly sends: number;
+};
+/**
+ * Bring one message to an address outside Clockify, across job runs and restarts. Each call sends at most once and
+ * never waits: a message that has to wait stays stored, and a later call for the same `id` sends it when it is due.
+ * After a 429 or an address that does not answer, other messages to the same address wait too, so a receiver that
+ * hangs holds up a run once.
+ */
+export interface Deliver {
+    (message: DeliveryMessage): Promise<DeliveryResult>;
+}
+export declare const DELIVERIES_TABLE_SQL = "CREATE TABLE IF NOT EXISTS clockify_addon_deliveries (\n        workspace_id TEXT NOT NULL,\n        addon_id TEXT NOT NULL,\n        message_id TEXT NOT NULL,\n        attempt INTEGER NOT NULL,\n        address TEXT NOT NULL,\n        body TEXT,\n        state TEXT NOT NULL CHECK (state IN ('waiting', 'sending', 'delivered', 'refused', 'unknown')),\n        sends INTEGER NOT NULL,\n        may_have_arrived INTEGER NOT NULL,\n        claim TEXT,\n        reason TEXT,\n        due_at BIGINT,\n        hold_until BIGINT NOT NULL,\n        updated_at BIGINT NOT NULL,\n        PRIMARY KEY (workspace_id, addon_id, message_id),\n        FOREIGN KEY (workspace_id, addon_id)\n          REFERENCES clockify_installations(workspace_id, addon_id) ON DELETE CASCADE\n      )";
+export declare const DEFAULT_MAX_SENDS = 10;
+/** The time for one request, its answer included. */
+export declare const DELIVERY_DEADLINE_MS = 10000;
+/** A send without a recorded answer after this time belongs to a run that stopped. */
+export declare const DELIVERY_CLAIM_MS = 60000;
+/** The first wait before a message is sent again. It doubles up to `MAX_RETRY_MS`. */
+export declare const FIRST_RETRY_MS: number;
+/**
+ * Why the add-on may not send to this address, or `undefined` when it may. Only https addresses on public hosts receive
+ * messages. `localOrigin` allows one loopback origin over http, for tests and local runs. Check a typed address with
+ * it before you save the address.
+ */
+export declare function addressProblem(address: string, localOrigin?: string): Promise<string | undefined>;
+/** `ctx.deliver` of one job run. A send starts only in a transaction that checks that the run owns its job. */
+export declare function deliveries({ db, now, workspaceId, addonId, atomic, lostAnswer, }: {
+    readonly db: SqlDatabase;
+    readonly now: () => number;
+    readonly workspaceId: string;
+    readonly addonId: string;
+    readonly atomic: FencedAtomic;
+    readonly lostAnswer: LostAnswer | undefined;
+}): Deliver;
+```
+
+### define/secrets.d.ts
+
+```ts
+import { type ClockifyTokenCodec } from "../clockify/clockify-installation-store.js";
+import type { WorkspaceData } from "./kit.js";
+/**
+ * The add-on's own secrets of one installation, such as a signing secret, the token of a bot or a private calendar
+ * address. The kit encrypts each value with the key that protects the installation token. Uninstall deletes them.
+ */
+export interface AddonSecrets {
+    /** The secret with this name, or `undefined`. */
+    get(name: string): Promise<string | undefined>;
+    /** Save a secret, or replace it. For one secret per person, put the user ID in the name. */
+    put(name: string, value: string): Promise<void>;
+    /** Delete a secret. Returns whether there was one. */
+    delete(name: string): Promise<boolean>;
+}
+/** Secrets kept in `storage`. The name and the installation are authenticated, so a value read in another place fails. */
+export declare function addonSecrets(storage: WorkspaceData, workspaceId: string, addonId: string, codec: ClockifyTokenCodec | undefined, durable: boolean): AddonSecrets;
+```
+
 ### define/writes.d.ts
 
 ```ts
@@ -10714,6 +10886,7 @@ import { type Collection } from "./common.js";
 import { action, job, linkPage, component, type ComponentType, type DeclaredRoute, type RouteList, view, webhook, type Component, type HandlerContext, type HandlerResponse, type HostedSettings, type Result, type Route, type View, type Webhook } from "./handlers.js";
 import type { Preset } from "../jobs/preset.js";
 import { type JobDefinition } from "./jobs.js";
+import type { LostAnswer } from "./deliver.js";
 import type { Link } from "./links.js";
 import type { Allowed, OperationList, PolicyInput, UnverifiedOperation, Uses } from "./policy.js";
 import { type DeclaredProjection } from "./projections.js";
@@ -10766,6 +10939,10 @@ interface Metadata extends PolicyInput {
     readonly installMigrations?: readonly InstallMigration[];
     /** Local copies of Clockify records that the SDK keeps correct. Make each with `defineProjection`. They need an SQL store. */
     readonly projections?: readonly DeclaredProjection[];
+    /** How `ctx.deliver` treats messages to addresses outside Clockify. */
+    readonly delivery?: {
+        readonly lostAnswer: LostAnswer;
+    };
     /** Runs after the SDK deleted the installation and every row that names it. Clean up outside systems here. */
     onDeleted?(ctx: DeletedContext): Result<HandlerResponse>;
 }
@@ -10833,6 +11010,7 @@ export {};
 
 ```ts
 import type { WorkspaceData } from "./kit.js";
+import type { AddonSecrets } from "./secrets.js";
 import type { WebhookEventName, WebhookEventOf } from "@apet97/clockify115-sdk/webhook-events";
 import type { ClockifyComponent } from "../clockify/generated/v1_6.js";
 import type { ClockifyLifecycleMatchedClaims } from "../clockify/clockify-lifecycle.js";
@@ -10872,6 +11050,8 @@ export interface HandlerContext<U extends Uses = never, S = Values> {
     readonly db: SqlDatabase | undefined;
     /** JSON storage confined to this installation. Uninstall deletes it. */
     readonly storage: WorkspaceData;
+    /** The add-on's own secrets of this installation, encrypted at rest. Keep a signing secret, a bot token or a private address here, not in a table or in `storage`. Uninstall deletes them. */
+    readonly secrets: AddonSecrets;
     /**
      * The time in milliseconds since the epoch, on the add-on's clock (the `now` given to `instantiate`): the real time
      * in production, Clockify's time under `checkInvariants` and the local host. Read the time here, not from
@@ -11532,13 +11712,21 @@ import type { JobLimits, WrappedJobFields } from "../jobs/preset.js";
 import { type AddonErrorReporter } from "../shared/addon.js";
 import { type SqlDatabase } from "../stores/sql.js";
 import type { Fence } from "./context.js";
+import { type Deliver, type LostAnswer } from "./deliver.js";
 import { type JobProgress, type Kit } from "./kit.js";
 import { type Machine } from "./job-machines.js";
 import type { HandlerContext } from "./handlers.js";
 import type { OperationList, Uses } from "./policy.js";
 import type { JobPeriod } from "./schedules.js";
 import type { Values } from "./settings.js";
-export type AddonJobContext<U extends Uses = never, S = Values> = JobContext<JobStateTableSpec> & Pick<HandlerContext<U, S>, "addonId" | "workspaceId" | "settings" | "clockify" | "jobs" | "links" | "storage" | "now"> & {
+export type AddonJobContext<U extends Uses = never, S = Values> = JobContext<JobStateTableSpec> & Pick<HandlerContext<U, S>, "addonId" | "workspaceId" | "settings" | "clockify" | "jobs" | "links" | "storage" | "secrets" | "now"> & {
+    /**
+     * Send one message to an address outside Clockify, such as a webhook URL. The kit stores the message before the
+     * first send, and sends the same text again when it is safe. Each call sends at most once and never waits, so call
+     * it for each message that is not final in every scheduled run. The decision `delivery.lostAnswer` in the spec says
+     * what happens after a lost answer.
+     */
+    readonly deliver: Deliver;
     /** Record how far this run has come. `jobs.progress(subjectId)` reads the latest report of the current run. */
     progress(report: {
         readonly done: number;
@@ -11613,14 +11801,14 @@ type Identity = {
     readonly workspaceId: string;
     readonly addonId: string;
 };
-type Bind = (spec: OperationList, fence: Fence) => Promise<Pick<AddonJobContext<Uses>, "settings" | "clockify" | "links" | "storage" | "now">>;
+type Bind = (spec: OperationList, fence: Fence) => Promise<Pick<AddonJobContext<Uses>, "settings" | "clockify" | "links" | "storage" | "secrets" | "now">>;
 export type JobOptionsOverride = Omit<JobRunnerOptions<JobStateTableSpec>, "states">;
 export type JobService = Awaited<ReturnType<typeof startRunners>>;
 /** The longest real wait between two fence checks of `ctx.sleep`. */
 export declare const JOB_SLEEP_TICK_MS = 250;
 /** How long after a lease expires a start that the lease refused tries once more. */
 export declare const JOB_LEASE_EXPIRY_MARGIN_MS = 1000;
-export declare function startRunners(db: SqlDatabase | undefined, machines: readonly Machine[], options?: JobOptionsOverride, onError?: AddonErrorReporter, kit?: Kit): Promise<{
+export declare function startRunners(db: SqlDatabase | undefined, machines: readonly Machine[], options?: JobOptionsOverride, onError?: AddonErrorReporter, kit?: Kit, lostAnswer?: LostAnswer): Promise<{
     forInstallation: ({ workspaceId, addonId }: Identity, bind: Bind, waitUntil?: (task: Promise<unknown>) => void) => AddonJobs;
     repairInterrupted: () => Promise<void>;
     shutdown: () => Promise<void>;

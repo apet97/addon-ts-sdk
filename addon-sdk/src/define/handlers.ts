@@ -1,4 +1,5 @@
 import type { WorkspaceData } from "./kit";
+import type { AddonSecrets } from "./secrets";
 import type { WebhookEventName, WebhookEventOf } from "@apet97/clockify115-sdk/webhook-events";
 import type { ClockifyComponent } from "../clockify/generated/v1_6";
 import type { ClockifyLifecycleMatchedClaims } from "../clockify/clockify-lifecycle";
@@ -40,6 +41,8 @@ export interface HandlerContext<U extends Uses = never, S = Values> {
   readonly db: SqlDatabase | undefined;
   /** JSON storage confined to this installation. Uninstall deletes it. */
   readonly storage: WorkspaceData;
+  /** The add-on's own secrets of this installation, encrypted at rest. Keep a signing secret, a bot token or a private address here, not in a table or in `storage`. Uninstall deletes them. */
+  readonly secrets: AddonSecrets;
   /**
    * The time in milliseconds since the epoch, on the add-on's clock (the `now` given to `instantiate`): the real time
    * in production, Clockify's time under `checkInvariants` and the local host. Read the time here, not from

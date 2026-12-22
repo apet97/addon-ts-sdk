@@ -128,6 +128,53 @@ update that sets fields is safe to send again when it is still missing; for a cr
 marker first. On 2026-12-20 the developer workspace gave no 429 at all under bursts above the
 documented limit, so the refusal rule above rests on the production measurement only.
 
+## Messages to a service outside Clockify
+
+`ctx.deliver` of a job sends one message to an address outside Clockify, such as a webhook URL. It keeps
+the message in the table `clockify_addon_deliveries` until the message is delivered or refused.
+
+```ts
+const sent = await ctx.deliver({
+  id: report.id,
+  url: address,
+  body: report,
+  sign: { header: "x-report-signature", secret },
+});
+```
+
+- **One text for one ID.** The first call stores the exact body. Every send posts that text, and carries
+  the ID in the `idempotency-key` header.
+- **No waiting in the job.** A call sends at most once. After a 429 the message waits as long as
+  `Retry-After` says, else 5 minutes, doubled after each send. A later call for the same ID sends it.
+  So call `ctx.deliver` in a scheduled job for each message that is not final.
+- **A slow receiver holds up a run once.** A request ends after 10 seconds. The other messages to
+  that address then wait too, and messages to other addresses go out.
+- **A wrong address loses nothing.** After a redirect, 401, 403, 404 or another answer about the
+  address, the message waits with `until: null`. It goes out when `url` changes, or when `attempt` rises,
+  for example after a person saved the settings again.
+- **A lost answer is a decision.** After a 5xx, a broken connection, no answer or a process that
+  stopped during the send, the receiver may have the message. The decision `delivery.lostAnswer` in the spec
+  says whether the add-on sends it again (`send-again`) or not (`leave`). With `readBack`, the add-on asks the
+  receiver first.
+- **A limit.** After 10 sends to one address, or `maxSends`, the add-on stops.
+
+The recipe `send-outside.md` in the project's skill shows a complete job and each result.
+
+## Secrets of other services
+
+`ctx.secrets` keeps the add-on's own secrets of one installation: a signing secret, the token of a
+bot, a private calendar address. Every handler and job has it. The kit encrypts each value with the
+key that protects the installation token (`ADDON_KEY`), and uninstall deletes them.
+
+```ts
+await ctx.secrets.put("signing", secret);
+const saved = await ctx.secrets.get("signing");
+await ctx.secrets.delete("signing");
+```
+
+Do not keep a secret in a table or in `ctx.storage`. `npm run ready` types a value into each `secret`
+form field and fails when a table holds it in plain text.
+
 ## Durable jobs with progress
 
 Declare jobs with `jobs`; they need SQL storage. Inside a run, report progress:

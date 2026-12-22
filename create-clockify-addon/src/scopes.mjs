@@ -13,6 +13,7 @@ import {
   sdk,
 } from "./compile.mjs";
 import { decisionPoints } from "./decisions.mjs";
+import { deliveryFindings } from "./delivery-check.mjs";
 import { project } from "./project.mjs";
 import { refuse } from "./schema.mjs";
 
@@ -471,6 +472,8 @@ function analyse(ts, directory, catalog, library = false) {
     program,
     checker,
     walk,
+    own,
+    where,
     /** The helper manifests that name a helper for an operation: the kit's, then the client's. */
     manifests: [!library && manifestOf(sdk), sdkManifest],
     reach(name) {
@@ -692,6 +695,9 @@ export async function checkAddonScopes(options = {}) {
       calls: [...called.keys()].sort(),
     };
   }
+  findings.push(
+    ...deliveryFindings(ts, analysis, analysis.own, analysis.where, spec),
+  );
   const scopeOf = (operation) => rows.get(operation)?.addonScope.scope;
   const required = new Map();
   for (const [operation, at] of used) {

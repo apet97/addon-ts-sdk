@@ -20,6 +20,7 @@ const repository = fileURLToPath(new URL("..", import.meta.url));
 const skill = "create-clockify-addon/skill";
 const recipesPath = "node_modules/create-clockify-addon/skill/references/";
 const define = "addon-sdk/src/define/index.ts";
+const deliver = "addon-sdk/src/define/deliver.ts";
 const links = "addon-sdk/src/define/links.ts";
 const schedules = "addon-sdk/src/define/schedules.ts";
 const nodeRuntime = "addon-sdk/src/runtime/node.ts";
@@ -103,6 +104,16 @@ const specs = {
     store: "d1",
     jobs: { digest: { every: "day" } },
   },
+  outside: {
+    jobs: { summary: { every: "hour", uses: ["users.list"] } },
+    decisions: {
+      "delivery.lostAnswer": {
+        choice: "send-again",
+        by: "answered",
+        reason: "The receiver drops a message with an ID that it knows.",
+      },
+    },
+  },
   local: {
     components: {
       week: {
@@ -120,6 +131,41 @@ const specs = {
 
 // Written handlers that replace a recipe project's generated stub, so the recipe shows them and they are type-checked.
 const written = {
+  outside: {
+    "src/handlers/jobs.summary.ts": `import {
+  listAll,
+  type DeliveryResult,
+} from "@apet97/clockify-addon-sdk/define";
+import type { JobHandler } from "../generated/handlers.js";
+
+type Summary = { day: string; people: number; state: DeliveryResult["status"] };
+const DAY_MS = 86_400_000;
+
+const handler: JobHandler<"jobs.summary"> = async (ctx) => {
+  const day = new Date(ctx.now()).toISOString().slice(0, 10);
+  // The first run of a day stores its message. The key makes a second one impossible.
+  if (!(await ctx.storage.get("summaries", day))) {
+    const people = (await listAll(ctx.clockify.users.list)).length;
+    const summary: Summary = { day, people, state: "waiting" };
+    await ctx.storage.put("summaries", day, summary, { expectedRevision: 0 });
+  }
+  const address = await ctx.secrets.get("webhook-url");
+  if (address === undefined) return { status: "not-configured" };
+  // Every run goes through the messages that are not final, so one that had to wait still arrives.
+  const { items } = await ctx.storage.list<Summary>("summaries", {
+    after: new Date(ctx.now() - 30 * DAY_MS).toISOString().slice(0, 10),
+  });
+  for (const { value } of items) {
+    if (value.state !== "waiting") continue;
+    const { state: _, ...body } = value;
+    const sent = await ctx.deliver({ id: "summary-" + value.day, url: address, body });
+    await ctx.storage.put("summaries", value.day, { ...value, state: sent.status });
+  }
+  return { status: "done" };
+};
+export default handler;
+`,
+  },
   local: {
     "src/handlers/components.week.views.total.ts": `import { json } from "@apet97/clockify-addon-sdk/define";
 import {
@@ -250,6 +296,7 @@ export function loadTypes(projects) {
     [
       ...[
         define,
+        deliver,
         links,
         schedules,
         observability,
@@ -606,6 +653,31 @@ function references(types, scripts, projects) {
       exampleFile("src/handlers/jobs.backfill.ts"),
       "The signed test starts each job and, on Node SQL stores, waits until it succeeds. The SDK repository's `examples/e2e` tests stop a job during a run and check the repair.",
     ]),
+    "send-outside.md": recipe("Send to a service outside Clockify", [
+      "Send each message with `ctx.deliver` from a job. Do not call `fetch` yourself. The kit stores the exact text of a message before the first send, sends the same text again only when that is safe, signs it, follows `Retry-After`, never follows a redirect and sends only to https addresses on public hosts. A call sends at most once and never waits.",
+      "One question has no technical answer. When the answer of the receiver is lost, it may have the message or not. `send-again` can bring a message twice, and `leave` can lose one. Ask the requester, and record the answer as the decision `delivery.lostAnswer`. `npm run spec:check -- --strict` reports `E_DELIVERY_UNDECIDED` without it, and `E_DELIVERY_UNSCHEDULED` when no job runs on a schedule.",
+      json("outside"),
+      stub("outside", "jobs.summary"),
+      [
+        "| Result | What it means | What to do |",
+        "| --- | --- | --- |",
+        "| `delivered` | The receiver answered 2xx, whatever happened to the body after that. | Final. |",
+        "| `refused` | The receiver refused this message, for example with 422. It does not have it. | Final. Show `reason`. A higher `attempt` starts over with a new body. |",
+        "| `waiting`, `until` is a time | A 429, or nobody listens at the address. With `send-again` also after a lost answer. | Keep the message. A later run calls `ctx.deliver` for it again. |",
+        "| `waiting`, `until` is `null` | The address or its credentials are wrong, for example 401, 404 or a redirect, or the limit of sends is reached. | Keep the message and show `reason`. It goes out when `url` changes, or when a person asks for it and you raise `attempt`. |",
+        "| `unknown` | The answer was lost: a 5xx, a broken connection, no answer in 10 seconds, or the process stopped. The receiver may have the message. | Final without `readBack`. Show it. |",
+      ].join("\n"),
+      `The fields of a message:\n\n${members(types.members(deliver, "DeliveryMessage"))}`,
+      "Keep a signing secret, a bot token or an address that holds a token in `ctx.secrets`, not in a table or in `ctx.storage`. The kit encrypts it with the key that protects the installation token. `npm run ready` types a value into each `secret` form field and fails when a table holds it in plain text. Check a typed address with `await addressProblem(address)` before you save it.",
+      "Test it with `testReceiver` from `@apet97/clockify-addon-sdk/testing`. Pass its `origin` as `localOrigin`, which allows one loopback origin over http. Never set it in production.",
+      block(
+        "ts",
+        `const receiver = await testReceiver();
+t.after(() => receiver.close());
+receiver.answer({ status: 429, retryAfter: 60 }, 504, "broken-body", "drop", "no-answer");
+// Run the job, then read receiver.received: method, path, headers and body of each request.`,
+      ),
+    ]),
     "offline-test.md": recipe("Write an offline test", [
       [
         "## Test a view or action with a signed token",
@@ -731,7 +803,7 @@ Write the answers in \`addon.spec.json\`:
 
 The approval refuses with \`E_WORKFLOW_UNDECIDED\` while a question has no entry. An answer is part of the spec, so a changed answer needs a new approval. The generator writes the choices to \`src/generated/decisions.ts\`. Read them there (\`decisions["period.timeZone"]\`) and do not write a choice again. \`npm run spec:check\` reports \`E_DECISION_CONTRADICTED\` when a handler gives \`ctx.days\`, \`dayWindow\`, \`startOfDayIn\` or \`localPeriod\` another time zone than \`period.timeZone\` says. It cannot check the other answers, so write an invariant for each one that changes a result.`,
       '## 4. Propose, then stop for approval\n\nRun `--workflow propose` again. It formats the invariants, checks the spec and writes `workflow/PROPOSAL.md`. The plan of API effects lists each operation with its request, its effect (read, create, update, delete or action), its retry safety from the behaviour model with the evidence label, and the scope it needs. The risks list each write that a retry could apply twice, and each operation without evidence of add-on access. Fix what the risks show, then propose again.\n\nThen stop. Show `workflow/PROPOSAL.md` to the person. Ask them to run `create-clockify-addon <dir> --workflow approve --by "<their name>"` in their own terminal. The command shows the proposal digest and asks for a one-time code. It refuses without an interactive terminal. It also refuses when an agent or CI variable is set, such as `CLAUDECODE`, `CODEX_SANDBOX`, `OPENCODE`, `AI_AGENT` or `CI`. An agent never approves its own proposal.\n\n`--unattended` records an approval without a person and marks it `mode: "unattended"`. Use it only when the person explicitly tells you to record their approval for them. Say so in your report. The audit warns about an unattended approval, and the preview lists it as a blocker.\n\nThe terminal check stops an agent that follows these steps from recording a person\'s approval. It is not a security boundary against a process that fakes a terminal or writes `approval.json` itself. A team that needs proof keeps `approval.json` under review in version control.\n\nThe approval covers exactly the reviewed files. If the request, the spec or the invariants change after it, `generate`, `verify`, `audit` and `preview` refuse with `E_WORKFLOW_UNAPPROVED` until the person approves the new proposal.',
-      "## 5. Generate and complete\n\n`--workflow generate` runs the generator and adds `tests/invariants.test.ts`. The generator owns `src/generated/`, `manifest.json` and the skill copies. It refuses a directory that holds anything other than `workflow/`, the spec and `node_modules`, so write `src/lib/` after it. Run `npm install` once, unless `node_modules` is a link to an SDK checkout. The step prints the handlers that still hold the generated stub. Write them with the recipes: `webhook-handler.md`, `scheduled-job.md`, `setting.md`, `link-page.md`, `ui-block.md`, `background-job.md`, and `local-time.md` for days, weeks and months in the user's time zone. Put shared code in `src/lib/`. Make each write safe to repeat. Then run `npm run format`.",
+      "## 5. Generate and complete\n\n`--workflow generate` runs the generator and adds `tests/invariants.test.ts`. The generator owns `src/generated/`, `manifest.json` and the skill copies. It refuses a directory that holds anything other than `workflow/`, the spec and `node_modules`, so write `src/lib/` after it. Run `npm install` once, unless `node_modules` is a link to an SDK checkout. The step prints the handlers that still hold the generated stub. Write them with the recipes: `webhook-handler.md`, `scheduled-job.md`, `setting.md`, `link-page.md`, `ui-block.md`, `background-job.md`, `send-outside.md` for a message to another service, and `local-time.md` for days, weeks and months in the user's time zone. Put shared code in `src/lib/`. Make each write safe to repeat. Then run `npm run format`.",
       "## 6. Verify, audit and package\n\n`--workflow verify` does these steps in order:\n\n1. It checks that `package.json` still holds the generated verify scripts.\n2. It runs `npm run verify`.\n3. It runs the approved `workflow/invariants.ts` from a runner that it writes from the generator template. So an edited `tests/invariants.test.ts` cannot hide a broken rule. The hash of the file must still match the approval.\n4. It runs the local host with `--offline`.\n\nIn an outer sandbox where `sandbox-exec` cannot nest (`sandbox_apply: Operation not permitted`), add `--no-offline`. When an invariant fails, the report shows the steps, faults and seed that broke it. Fix the code. If the invariant itself is wrong, change it and get a new approval. Never weaken an approved invariant to make a run pass.\n\n`--workflow audit` runs the readiness audit. Fix each `fail` line (see `readiness.md`). A passing verify records `workflow/verified.json`, and a passing audit after it adds to the file.\n\n`--workflow preview --dry-run` builds `dist/preview`. It holds a self-contained Node bundle with a Dockerfile, or a Worker bundle with its `wrangler.toml`. It also holds `preview.json`, with the approval digest, the bundle hash, the deploy commands and the blockers. Blockers include a placeholder key or D1 ID, an unattended approval, and code that has not passed `--workflow verify` and then `--workflow audit` since the approval. The preview fails until verify and the audit pass for the current code. The dry run starts a Node bundle offline with throwaway settings and compares the manifest that it serves with `manifest.json`. The workflow never deploys. A person runs the deploy commands, then installs the preview from `<preview-url>/manifest` in a developer workspace.",
       [
         "| It stops at | Because | Do this |",
@@ -780,7 +852,7 @@ For a plain-language request that a person must approve, follow \`request-workfl
 1. Describe the add-on: who uses it, where Clockify shows it, which events change its data, what it stores and what runs in the background. Pick \`runtime\` and \`store\` from \`deploy.md\`.
 2. Write \`addon.spec.json\`. \`spec.md\` lists each field. In the \`uses\` list of a handler, put each Clockify operation that it calls, by its name in \`@apet97/clockify115-sdk\`.
 3. Generate. For a new project, run \`npx -p create-clockify-addon -p @apet97/clockify-addon-sdk -p @apet97/clockify115-sdk create-clockify-addon ./my-addon --spec ./addon.spec.json\`, then \`npm install\` in \`my-addon\`. In a project, run \`npm run regenerate\`, then \`npm run doctor\`, and \`npm install\` if \`package.json\` changed.
-4. Write each new handler file. Its stub lists how to call each operation in \`uses\` on \`ctx.clockify\`, and the helper to use instead where the SDK has one. Recipes: \`webhook-handler.md\`, \`scheduled-job.md\`, \`setting.md\`, \`link-page.md\`, \`ui-block.md\`, \`background-job.md\`. For totals by day, week or month in the user's time zone, \`local-time.md\`.
+4. Write each new handler file. Its stub lists how to call each operation in \`uses\` on \`ctx.clockify\`, and the helper to use instead where the SDK has one. Recipes: \`webhook-handler.md\`, \`scheduled-job.md\`, \`setting.md\`, \`link-page.md\`, \`ui-block.md\`, \`background-job.md\`. To send to a service outside Clockify, \`send-outside.md\`. For totals by day, week or month in the user's time zone, \`local-time.md\`.
 5. Test offline: \`npm test\` runs the signed tests against the emulator in seconds. For each view and action, fill in its test in \`tests/routes.test.ts\`: seed the workspace with \`twin.user\`, call the route with a signed token with \`twin.call\`, and check the reply and the workspace, including the success path. \`npm run dev\` and \`npm run studio\` help too. Recipe: \`offline-test.md\`.
 6. Finish: run \`npm run format\`, then \`npm run verify\`. The add-on is done only when \`npm run verify\` passes. It fails while a handler that lists operations in \`uses\` is still the generated stub. When it fails, fix the code. Do not change the generated scripts: \`npm run spec:check\` fails on a changed one.
 7. Check readiness with \`npm run ready\`. Recipe: \`readiness.md\`.

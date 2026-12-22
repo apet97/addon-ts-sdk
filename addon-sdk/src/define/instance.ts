@@ -219,6 +219,7 @@ export async function instantiate(definition: Definition, env: RuntimeEnv) {
     { now: options.now, ...options.jobOptions },
     report,
     kit,
+    definition.delivery?.lostAnswer,
   );
   await migrateApplication(definition, stores.db, options.now);
   // Finish the cleanup of uninstalls whose purge failed: delete rows of installations that no longer exist.

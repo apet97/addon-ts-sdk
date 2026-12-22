@@ -77,9 +77,9 @@ async function checkSettingsForm(read: typeof fromForm) {
     "http://payroll.example.com/batches",
     "https://10.0.0.1/batches",
   ])
-    assert.ok("error" in read({ destination: address }), address);
+    assert.ok("error" in (await read({ destination: address })), address);
   assert.deepEqual(
-    read({
+    await read({
       destination: " https://payroll.example.com/batches ",
       "manager-m": true,
       "payroll-p": true,
@@ -154,14 +154,15 @@ test("ignoring a change to approved time breaks the approved-value invariant", a
   );
 });
 
-test("treating a lost 5xx answer as a refusal sends a week twice", async () => {
+test("an export that takes a new ID in each run and never asks the payroll system sends a week twice", async () => {
   broke(
     await planted(
       "lib/destination.ts",
-      '? { status: "possibly-committed", cause: `HTTP ${answer.status}` }',
-      '? { status: "refused", reason: `HTTP ${answer.status}` }',
+      '    id: body.batchId,\n    url: destination,\n    body,\n    readBack: `${destination.replace(/\\/$/, "")}/${body.batchId}`,\n',
+      "    id: crypto.randomUUID(),\n    url: destination,\n    body,\n",
     ),
     "an export is sent once per period",
+    "an export carries exactly the lines a manager approved and payroll confirmed",
   );
 });
 

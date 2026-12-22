@@ -25,6 +25,7 @@ const amount = "money.amount";
 const currency = "money.currency";
 const archived = "records.archivedProjects";
 const deleted = "records.deletedEntries";
+const lostAnswer = "delivery.lostAnswer";
 
 /** Hours of all users in a range of UTC days, finished entries only. */
 const allUsers = [zone, running, covered, inactive];
@@ -134,7 +135,7 @@ export const decisionRequests: readonly DecisionRequest[] = [
       jobs: { check: { every: "day", uses: ["reports.summary"] } },
       ...stores,
     },
-    open: [zone, week, running, viewers, inactive],
+    open: [zone, week, running, viewers, inactive, lostAnswer],
     stated: [],
   },
   {
@@ -187,7 +188,7 @@ export const decisionRequests: readonly DecisionRequest[] = [
       ...stores,
     },
     // A detailed report can show amounts.
-    open: [zone, running, amount, currency],
+    open: [zone, running, amount, currency, lostAnswer],
     stated: [viewers],
   },
   {

@@ -21,4 +21,6 @@ export const decisions = {
   "money.currency": "each",
   /** Do archived projects count? Archived projects count like active ones. */
   "records.archivedProjects": "included",
+  /** The add-on sends a message to a service outside Clockify, and the answer is lost. Does it send the message again? Yes. The receiver may get a message twice, with the same ID each time, so that it can drop the second one. */
+  "delivery.lostAnswer": "send-again",
 } as const;

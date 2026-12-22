@@ -1,6 +1,4 @@
 import assert from "node:assert/strict";
-import { createServer, type ServerResponse } from "node:http";
-import type { AddressInfo } from "node:net";
 import { setTimeout as delay } from "node:timers/promises";
 import { validateClockifyManifest } from "@apet97/clockify-addon-sdk";
 import {
@@ -11,6 +9,10 @@ import {
 import { createPostgresDatabase } from "@apet97/clockify-addon-sdk/stores/postgres";
 import { sql, type SqlDatabase } from "@apet97/clockify-addon-sdk/stores/sql";
 import { createSqliteDatabase } from "@apet97/clockify-addon-sdk/stores/sqlite";
+import {
+  testReceiver,
+  type ReceiverAnswer,
+} from "@apet97/clockify-addon-sdk/testing";
 import { emulateAddon } from "@apet97/clockify115-testkit/addon";
 import { Pool } from "pg";
 import expected from "../manifest.json" with { type: "json" };
@@ -108,9 +110,14 @@ export interface SentLine {
   readonly seconds: unknown;
 }
 
-/** fail-before answers 503 without keeping the batch, fail-after keeps it and answers 503, drop-after keeps it and closes the connection, refuse answers 400, hang-after keeps it and never answers. */
+/** fail-before answers 503 without keeping the batch, fail-after keeps it and answers 503, drop-after keeps it and closes the connection, refuse answers 400, wait answers 429 for half an hour, hang-after keeps it and never answers. */
 export type SinkFault =
-  "fail-before" | "fail-after" | "drop-after" | "refuse" | "hang-after";
+  | "fail-before"
+  | "fail-after"
+  | "drop-after"
+  | "refuse"
+  | "wait"
+  | "hang-after";
 
 /**
  * An isolated payroll system on a loopback port. It keeps every batch that it commits, does not deduplicate
@@ -121,30 +128,21 @@ export async function payrollSink() {
   const committed = new Map<string, unknown>();
   const faults: SinkFault[] = [];
   let hung: (() => void) | undefined;
-  const held = new Set<ServerResponse>();
-  const server = createServer((request, response) => {
-    const id = /^\/batches\/([0-9a-f]+)$/.exec(request.url ?? "")?.[1];
-    if (request.method === "GET" && id) {
-      response.writeHead(committed.has(id) ? 200 : 404).end();
-      return;
-    }
-    if (request.method !== "POST" || request.url !== "/batches") {
-      response.writeHead(404).end();
-      return;
-    }
-    const chunks: Buffer[] = [];
-    request.on("data", (chunk: Buffer) => chunks.push(chunk));
-    request.on("end", () => {
-      const body = JSON.parse(Buffer.concat(chunks).toString()) as {
+  const { origin, close } = await testReceiver({
+    reply: ({ method, path, headers, body: text }): ReceiverAnswer => {
+      const id = /^\/batches\/([0-9a-f]+)$/.exec(path)?.[1];
+      if (method === "GET" && id) return committed.has(id) ? 200 : 404;
+      if (method !== "POST" || path !== "/batches") return 404;
+      const body = JSON.parse(text) as {
         batchId: string;
         period: { start: string; end: string };
         digest: string;
         lines?: SentLine[];
       } & Record<string, unknown>;
       const fault = faults.shift();
-      const commit = fault !== "fail-before" && fault !== "refuse";
+      const commit = fault === undefined || fault.endsWith("-after");
       received.push({
-        key: request.headers["idempotency-key"] as string | undefined,
+        key: headers["idempotency-key"] as string | undefined,
         batchId: body.batchId,
         start: body.period.start,
         digest: body.digest,
@@ -156,26 +154,21 @@ export async function payrollSink() {
       switch (fault) {
         case "fail-before":
         case "fail-after":
-          response.writeHead(503).end();
-          return;
+          return 503;
         case "refuse":
-          response.writeHead(400).end();
-          return;
+          return 400;
+        case "wait":
+          return { status: 429, retryAfter: 1800 };
         case "drop-after":
-          request.socket.destroy();
-          return;
+          return "drop";
         case "hang-after":
-          held.add(response);
           hung?.();
-          return;
+          return "no-answer";
         case undefined:
-          response.writeHead(201).end();
+          return 201;
       }
-    });
+    },
   });
-  server.listen(0, "127.0.0.1");
-  await new Promise((resolve) => server.once("listening", resolve));
-  const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   return {
     url: `${origin}/batches`,
     origin,
@@ -189,11 +182,7 @@ export async function payrollSink() {
       return received.filter((item) => item.start === start && item.committed)
         .length;
     },
-    async close() {
-      for (const response of held) response.socket?.destroy();
-      server.closeAllConnections();
-      await new Promise((resolve) => server.close(resolve));
-    },
+    close,
   };
 }
 export type Sink = Awaited<ReturnType<typeof payrollSink>>;

@@ -1,4 +1,3 @@
-import { randomBytes } from "node:crypto";
 import {
   firstRow,
   sql,
@@ -44,14 +43,14 @@ export interface Settings {
   readonly projects: readonly Project[];
 }
 
-/** The settings and the signing secret of one installation. */
+/** The saved settings of one installation. */
 export interface Saved extends Settings {
-  readonly secret: string;
+  /** How many times an admin saved the settings. */
+  readonly saves: number;
 }
 
 const OF_INSTALLATION = "workspace_id = ? AND addon_id = ?";
 const ids = ({ workspaceId, addonId }: Installation) => [workspaceId, addonId];
-const SECRET_BYTES = 32;
 
 /** The saved settings of an installation, or undefined before the first save. */
 export async function readSettings(
@@ -61,7 +60,7 @@ export async function readSettings(
   const row = await firstRow(
     db,
     sql(
-      `SELECT destination, secret, send_day, send_hour, time_zone, projects FROM report_settings WHERE ${OF_INSTALLATION}`,
+      `SELECT destination, saves, send_day, send_hour, time_zone, projects FROM report_settings WHERE ${OF_INSTALLATION}`,
       ids(installation),
     ),
   );
@@ -69,7 +68,7 @@ export async function readSettings(
   const url = sqlOptionalText(row.destination, "destination");
   return {
     destination: url === undefined ? { kind: "none" } : { kind: "url", url },
-    secret: sqlText(row.secret, "secret"),
+    saves: sqlInt(row.saves, "saves"),
     day: sqlText(row.send_day, "send_day") as Weekday,
     hour: sqlInt(row.send_hour, "send_hour"),
     timeZone: sqlText(row.time_zone, "time_zone"),
@@ -77,7 +76,7 @@ export async function readSettings(
   };
 }
 
-/** Save the settings. The first save makes the signing secret, and later saves keep it. */
+/** Save the settings. */
 export async function saveSettings(
   db: SqlDatabase,
   installation: Installation,
@@ -85,11 +84,10 @@ export async function saveSettings(
 ): Promise<void> {
   await db.run(
     sql(
-      "INSERT INTO report_settings (workspace_id, addon_id, destination, secret, send_day, send_hour, time_zone, projects) VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (workspace_id, addon_id) DO UPDATE SET destination = excluded.destination, send_day = excluded.send_day, send_hour = excluded.send_hour, time_zone = excluded.time_zone, projects = excluded.projects",
+      "INSERT INTO report_settings (workspace_id, addon_id, saves, destination, send_day, send_hour, time_zone, projects) VALUES (?, ?, 1, ?, ?, ?, ?, ?) ON CONFLICT (workspace_id, addon_id) DO UPDATE SET saves = report_settings.saves + 1, destination = excluded.destination, send_day = excluded.send_day, send_hour = excluded.send_hour, time_zone = excluded.time_zone, projects = excluded.projects",
       [
         ...ids(installation),
         settings.destination.kind === "url" ? settings.destination.url : null,
-        randomBytes(SECRET_BYTES).toString("base64url"),
         settings.day,
         settings.hour,
         settings.timeZone,
@@ -100,25 +98,20 @@ export async function saveSettings(
 }
 
 /**
- * The delivery of a ready report. `none` has no URL. `waiting` waits for its first send. `unconfirmed` has a send
- * without a recorded answer: the send runs, or its process stopped. `retrying` waits for the next send after a
- * problem. `delivered` and `failed` are final.
+ * The delivery of a ready report. `none` has no URL. `waiting` waits for its first send. `retrying` waits for the next
+ * send after a problem. `blocked` waits for an admin, who corrects the URL or saves the settings again. `delivered` and
+ * `failed` are final.
  */
 export type Delivery =
   | { readonly status: "none" }
   | { readonly status: "waiting" }
-  | { readonly status: "unconfirmed"; readonly sends: number }
   | {
       readonly status: "retrying";
-      readonly sends: number;
       readonly problem: string;
+      readonly sendAt: number;
     }
   | { readonly status: "delivered"; readonly sends: number }
-  | {
-      readonly status: "failed";
-      readonly sends: number;
-      readonly problem: string;
-    };
+  | { readonly status: "blocked" | "failed"; readonly problem: string };
 
 /** The most attempts to build the report of one week. After a failure that can pass, each hourly run tries again. */
 export const MAX_BUILD_ATTEMPTS = policy.addon.weeklyBuildAttempts;
@@ -144,22 +137,24 @@ export interface Report {
 }
 
 function delivery(row: SqlRow): Delivery {
-  const sends = sqlInt(row.sends, "sends");
-  const problem = sqlOptionalText(row.delivery_problem, "delivery_problem");
-  switch (sqlText(row.delivery, "delivery") as SendState["delivery"]) {
+  const status = sqlText(row.delivery, "delivery") as SendState["delivery"];
+  switch (status) {
     case "none":
-      return { status: "none" };
+      return { status };
     case "pending":
-      if (sends === 0) return { status: "waiting" };
-      return problem === undefined
-        ? { status: "unconfirmed", sends }
-        : { status: "retrying", sends, problem };
+      return row.send_at === null
+        ? { status: "waiting" }
+        : {
+            status: "retrying",
+            problem: sqlText(row.delivery_problem, "delivery_problem"),
+            sendAt: sqlInt(row.send_at, "send_at"),
+          };
     case "delivered":
-      return { status: "delivered", sends };
+      return { status, sends: sqlInt(row.sends, "sends") };
+    case "blocked":
     case "failed":
       return {
-        status: "failed",
-        sends,
+        status,
         problem: sqlText(row.delivery_problem, "delivery_problem"),
       };
   }
@@ -245,73 +240,64 @@ export async function storeBuild(
   return rows.length > 0;
 }
 
-/** A ready report that waits for a send. */
+/** A ready report that is not delivered yet. */
 export interface Unsent {
   readonly firstDay: string;
   readonly reportId: string;
   readonly summary: Summary;
-  readonly sends: number;
 }
 
-/** The oldest reports that wait for a send. */
+/** The reports that wait for a send, or for an admin who corrects the URL, oldest first. */
 export async function unsent(
   db: SqlDatabase,
   installation: Installation,
-  limit: number,
 ): Promise<Unsent[]> {
   const rows = await db.run(
     sql(
-      `SELECT first_day, report_id, summary, sends FROM weekly_reports WHERE ${OF_INSTALLATION} AND status = 'ready' AND delivery = 'pending' ORDER BY first_day LIMIT ?`,
-      [...ids(installation), limit],
+      `SELECT first_day, report_id, summary FROM weekly_reports WHERE ${OF_INSTALLATION} AND status = 'ready' AND delivery IN ('pending', 'blocked') ORDER BY first_day`,
+      ids(installation),
     ),
   );
   return rows.map((row) => ({
     firstDay: sqlText(row.first_day, "first_day"),
     reportId: sqlText(row.report_id, "report_id"),
     summary: JSON.parse(sqlText(row.summary, "summary")) as Summary,
-    sends: sqlInt(row.sends, "sends"),
   }));
 }
 
-const OF_SEND = `${OF_INSTALLATION} AND first_day = ? AND delivery = 'pending' AND sends = ?`;
-
-/** Count a send before it starts. False when another run changed the delivery first. */
-export async function countSend(
-  db: SqlDatabase,
-  installation: Installation,
-  report: Unsent,
-): Promise<boolean> {
-  const rows = await db.run(
-    sql(
-      `UPDATE weekly_reports SET sends = sends + 1 WHERE ${OF_SEND} RETURNING sends`,
-      [...ids(installation), report.firstDay, report.sends],
-    ),
-  );
-  return rows.length > 0;
-}
-
-/** The state of a delivery after a send, or after the URL was removed. */
+/** The state of a delivery after a run, or after the URL was removed. */
 export type SendState =
-  | { readonly delivery: "none" | "delivered" }
-  | { readonly delivery: "pending" | "failed"; readonly problem: string };
+  | { readonly delivery: "none" }
+  | { readonly delivery: "delivered"; readonly sends: number }
+  | {
+      readonly delivery: "blocked" | "failed";
+      readonly sends: number;
+      readonly problem: string;
+    }
+  | {
+      readonly delivery: "pending";
+      readonly sends: number;
+      readonly problem: string;
+      readonly sendAt: number;
+    };
 
-/** Record the state of a delivery after `sends` sends. */
+/** Record the state of a delivery that was not final. */
 export async function recordSend(
   db: SqlDatabase,
   installation: Installation,
   firstDay: string,
-  sends: number,
   state: SendState,
 ): Promise<void> {
   await db.run(
     sql(
-      `UPDATE weekly_reports SET delivery = ?, delivery_problem = ? WHERE ${OF_SEND}`,
+      `UPDATE weekly_reports SET delivery = ?, sends = ?, delivery_problem = ?, send_at = ? WHERE ${OF_INSTALLATION} AND first_day = ? AND delivery IN ('pending', 'blocked')`,
       [
         state.delivery,
+        "sends" in state ? state.sends : 0,
         "problem" in state ? state.problem : null,
+        "sendAt" in state ? state.sendAt : null,
         ...ids(installation),
         firstDay,
-        sends,
       ],
     ),
   );

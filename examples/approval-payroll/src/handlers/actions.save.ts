@@ -9,7 +9,7 @@ const handler: ActionHandler<"actions.save"> = async (ctx) => {
     settingsFields(await members(ctx.clockify)),
     ctx.body,
   );
-  const saved = fromForm(values);
+  const saved = await fromForm(values);
   if ("error" in saved) throw new FormError({ destination: saved.error });
   await ctx.storage.put(CONFIG, PEOPLE, { ...saved });
   return {

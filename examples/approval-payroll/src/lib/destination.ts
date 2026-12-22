@@ -1,32 +1,17 @@
-import type {
-  ReadbackOutcome,
-  WriteOutcome,
-} from "@apet97/clockify-addon-sdk/jobs";
-import { boundedFetch } from "@apet97/clockify115-sdk/bounded-fetch";
-import { validateWebhookUrl } from "@apet97/clockify115-sdk/webhooks";
+import {
+  addressProblem,
+  type DeliveryMessage,
+} from "@apet97/clockify-addon-sdk/define";
 import { sha256 } from "@noble/hashes/sha2.js";
 import { bytesToHex } from "@noble/hashes/utils.js";
 import { bounds, type Period } from "./periods.js";
 
-/** The header with the batch ID. The payroll system can drop a second copy by it. */
-const KEY_HEADER = "idempotency-key";
 /** One local origin that may receive exports over http, for tests and local runs. Never set it in production. */
 export const LOCAL_ORIGIN_VARIABLE = "APPROVAL_PAYROLL_LOCAL_ORIGIN";
-const DEADLINE_MS = 10_000;
-const MAX_ANSWER_BYTES = 64 * 1024;
-const UNREACHED = new Set(["ECONNREFUSED", "ENOTFOUND", "EAI_AGAIN"]);
-const request = boundedFetch({
-  deadlineMs: DEADLINE_MS,
-  maxResponseBytes: MAX_ANSWER_BYTES,
-});
 
 /** Why the add-on may not export to this address: only https addresses on public hosts receive exports. */
-export function destinationProblem(address: string): string | undefined {
-  const local = process.env[LOCAL_ORIGIN_VARIABLE];
-  if (local && URL.parse(address)?.origin === local) return undefined;
-  const checked = validateWebhookUrl(address);
-  return checked.ok ? undefined : checked.reason;
-}
+export const destinationProblem = (address: string) =>
+  addressProblem(address, process.env[LOCAL_ORIGIN_VARIABLE]);
 
 /** The same ID for every attempt to export one period of one workspace. */
 export function batchId(workspaceId: string, start: string): string {
@@ -56,75 +41,21 @@ export function batch(workspaceId: string, period: Period) {
   };
 }
 
-function unreached(error: unknown) {
-  const cause: unknown = error instanceof Error ? error.cause : undefined;
-  return (
-    cause instanceof Error &&
-    "code" in cause &&
-    typeof cause.code === "string" &&
-    UNREACHED.has(cause.code)
-  );
-}
-
 /**
- * POST the batch as JSON. 2xx exports it. A refused connection or a 3xx or 4xx answer refuses it. A 5xx answer
- * or a lost connection may have exported it, so the job reads it back before anything else.
+ * The batch as a message. After a lost answer the add-on asks GET <destination>/<batch ID>: 200 means that the payroll
+ * system has the batch, and 404 that it never accepted it and will not accept it later.
  */
-export async function send(
+export function exportMessage(
   destination: string,
   body: ReturnType<typeof batch>,
-): Promise<WriteOutcome> {
-  const problem = destinationProblem(destination);
-  if (problem) return { status: "refused", reason: problem };
-  let answer: Response;
-  try {
-    answer = await request(destination, {
-      method: "POST",
-      redirect: "manual",
-      headers: {
-        "content-type": "application/json",
-        [KEY_HEADER]: body.batchId,
-      },
-      body: JSON.stringify(body),
-    });
-  } catch (error) {
-    return unreached(error)
-      ? {
-          status: "refused",
-          reason: "The address did not accept a connection.",
-        }
-      : {
-          status: "possibly-committed",
-          cause: "The connection ended without an answer.",
-        };
-  }
-  await answer.body?.cancel();
-  if (answer.ok) return { status: "created", targetId: body.batchId };
-  return answer.status >= 500
-    ? { status: "possibly-committed", cause: `HTTP ${answer.status}` }
-    : { status: "refused", reason: `HTTP ${answer.status}` };
-}
-
-/**
- * Ask the payroll system for a batch: GET <destination>/<batch ID>. 200 means it has the batch. 404 means it
- * never accepted it, which the payroll system must answer only for a batch it will not accept later.
- */
-export async function readBack(
-  destination: string,
-  id: string,
-): Promise<ReadbackOutcome> {
-  const problem = destinationProblem(destination);
-  if (problem) return { status: "unreadable", reason: problem };
-  try {
-    const answer = await request(`${destination.replace(/\/$/, "")}/${id}`, {
-      method: "GET",
-      redirect: "manual",
-    });
-    await answer.body?.cancel();
-    if (answer.status === 200) return { status: "found", value: { id } };
-    if (answer.status === 404) return { status: "absent", confirmed: true };
-    return { status: "unreadable", reason: `HTTP ${answer.status}` };
-  } catch {
-    return { status: "unreadable", reason: "No answer." };
-  }
+  attempt: number,
+): DeliveryMessage {
+  return {
+    id: body.batchId,
+    url: destination,
+    body,
+    readBack: `${destination.replace(/\/$/, "")}/${body.batchId}`,
+    attempt,
+    localOrigin: process.env[LOCAL_ORIGIN_VARIABLE],
+  };
 }

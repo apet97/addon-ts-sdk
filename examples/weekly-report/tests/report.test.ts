@@ -253,7 +253,7 @@ for (const store of stores) {
     ]);
   });
 
-  test(`${store}: a 4xx answer ends the delivery`, async () => {
+  test(`${store}: a URL that answers 4xx gets the report once, and the corrected URL gets the same text`, async () => {
     await using run = await lab({ store });
     run.receiver.answer(410);
     assert.equal(
@@ -264,12 +264,45 @@ for (const store of stores) {
     await nextHour(run);
     assert.equal(run.receiver.received.length, 1);
     assert.deepEqual(await deliveries(run), [
-      ["2026-12-06", "ready", "failed", 1, "The receiver answered HTTP 410."],
+      ["2026-12-06", "ready", "blocked", 1, "The receiver answered HTTP 410."],
     ]);
     assert.match(
       await run.page(),
-      /Not delivered\. The receiver answered HTTP 410\./,
+      /Not delivered\. The receiver answered HTTP 410\. Correct the webhook URL/,
     );
+    const destination = run.receiver.origin + "/moved";
+    assert.equal((await run.save({ ...TOKYO, destination })).code, 200);
+    await nextHour(run);
+    assert.deepEqual(await deliveries(run), [
+      ["2026-12-06", "ready", "delivered", 1, null],
+    ]);
+    const [first, second] = run.receiver.received;
+    assert.equal(second.path, "/moved");
+    assert.equal(second.body, first.body);
+  });
+
+  test(`${store}: waits as long as the receiver asks, also in a new process`, async () => {
+    await using run = await lab({ store });
+    run.receiver.answer({ status: 429, retryAfter: 7200 }, "broken-body");
+    assert.equal(
+      (await run.save({ ...TOKYO, destination: run.receiver.url })).code,
+      200,
+    );
+    await run.run();
+    assert.match(
+      await run.page(),
+      /HTTP 429\. The add-on sends again after 2026-12-14T03:00 UTC\./,
+    );
+    await run.boot();
+    await nextHour(run);
+    assert.equal(run.receiver.received.length, 1);
+    await nextHour(run);
+    await nextHour(run);
+    // The receiver answered 200 before its body broke, so it has the report.
+    assert.deepEqual(await deliveries(run), [
+      ["2026-12-06", "ready", "delivered", 2, null],
+    ]);
+    assert.equal(run.receiver.received.length, 2);
   });
 
   test(`${store}: keeps reports without a webhook URL on the page only`, async () => {

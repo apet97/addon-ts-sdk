@@ -1,10 +1,9 @@
 import assert from "node:assert/strict";
-import { createServer } from "node:http";
-import type { AddressInfo } from "node:net";
 import { test, type TestContext } from "node:test";
 import { validateClockifyManifest } from "@apet97/clockify-addon-sdk";
 import type { AddonInstance } from "@apet97/clockify-addon-sdk/define";
 import { createSqliteDatabase } from "@apet97/clockify-addon-sdk/stores/sqlite";
+import { testReceiver } from "@apet97/clockify-addon-sdk/testing";
 import { emulateAddon } from "@apet97/clockify115-testkit/addon";
 import expected from "../manifest.json" with { type: "json" };
 import { addon } from "../src/generated/addon.js";
@@ -135,35 +134,22 @@ async function payrollSystem(t: TestContext) {
     /** The status of a lookup while the lookup itself is broken. */
     lookup: undefined as number | undefined,
   };
-  const server = createServer((request, response) => {
-    if (request.method === "GET") {
-      const id = request.url!.split("/").at(-1)!;
-      response.writeHead(system.lookup ?? (kept.has(id) ? 200 : 404)).end();
-      return;
-    }
-    let text = "";
-    request.on("data", (chunk: Buffer) => (text += chunk.toString()));
-    request.on("end", () => {
+  const { origin, close } = await testReceiver({
+    reply({ method, path, headers, body: text }) {
+      if (method === "GET")
+        return system.lookup ?? (kept.has(path.split("/").at(-1)!) ? 200 : 404);
       const body = JSON.parse(text) as Batch;
       const { keep, status } = system.answers.shift() ?? {
         keep: true,
         status: 201,
       };
-      posts.push({ key: request.headers["idempotency-key"], body });
+      posts.push({ key: headers["idempotency-key"], body });
       if (keep) kept.add(body.batchId);
-      response
-        .writeHead(status, status === 302 ? { location: "/elsewhere" } : {})
-        .end();
-    });
+      return status;
+    },
   });
-  await new Promise<void>((resolve) =>
-    server.listen(0, "127.0.0.1", () => resolve()),
-  );
-  t.after(() => {
-    server.closeAllConnections();
-    server.close();
-  });
-  system.origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  t.after(close);
+  system.origin = origin;
   system.address = system.origin + "/batches";
   return system;
 }
