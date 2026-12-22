@@ -287,6 +287,9 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   exists and, unless it reports a new record, about one that is gone. `lifecycle.cleanup` warns about each table
   that held no row to delete. Requests to addresses outside the machine are answered locally with an empty 200, and
   those to a service in `outside` with `{}`. A run that fails after such a request is a warning that names it.
+- The check `auth.foreign` of `--ready` also sends requests with a token that Clockify signed for another add-on in the
+  same workspace. Clockify signs the tokens of all add-ons with one key, so an add-on that checks the signature only
+  accepts them. The check now calls the views and the actions too, not only the installation, the pages and the webhooks.
 - `--ready` has the check `actions.access`. It calls each action that every member can call as a plain member, with the
   ID of another person's time entry, approval, user or row, and fails when a started job or a table of the add-on then
   changes for that person and nothing asked Clockify for the member. The new field `forOthers` of an action gives the
