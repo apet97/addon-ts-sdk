@@ -163,17 +163,19 @@ export async function main(load, output) {
   if (storage.skip) {
     await writeFile(
       output,
-      JSON.stringify([
-        { id: "runtime", status: "skip", message: storage.skip },
-      ]),
+      JSON.stringify({
+        checks: [{ id: "runtime", status: "skip", message: storage.skip }],
+      }),
     );
     return;
   }
-  const [{ emulateAddon }, { addon }, fixtures] = await Promise.all([
-    load("@apet97/clockify115-testkit/addon"),
-    import(file("src/generated/addon.ts")),
-    import(file("src/generated/fixtures.ts")),
-  ]);
+  const [{ emulateAddon }, { formatRefusal, refusalLog }, { addon }, fixtures] =
+    await Promise.all([
+      load("@apet97/clockify115-testkit/addon"),
+      load("@apet97/clockify-addon-sdk/testing"),
+      import(file("src/generated/addon.ts")),
+      import(file("src/generated/fixtures.ts")),
+    ]);
   const secret = Buffer.from(
     crypto.getRandomValues(new Uint8Array(keyBytes)),
   ).toString("base64");
@@ -192,17 +194,19 @@ export async function main(load, output) {
       timings.push({ label, ms: performance.now() - started });
     }
   };
+  // As checkInvariants runs the twin, so a request is refused here only if it is refused there.
   const clock = timedEmulator(
-    emulateAddon({ manifest, role: "owner", handler }),
+    emulateAddon({ manifest, role: "owner", decisions: "model", handler }),
     timed,
   );
+  const twin = refusalLog();
   const stranger = emulateAddon({ manifest, role: "owner", handler });
   const logs = capture();
   try {
     app = await addon.instantiate({
       parentOrigin,
       publicKey: clock.publicKeyPem,
-      fetch: clock.fetch,
+      fetch: twin.watch(clock.fetch),
       db: storage.db,
       codec,
       onError: (error, context) =>
@@ -481,5 +485,8 @@ export async function main(load, output) {
           message: "The add-on reported no errors.",
         },
   );
-  await writeFile(output, JSON.stringify(checks));
+  await writeFile(
+    output,
+    JSON.stringify({ checks, refusals: twin.refusals.map(formatRefusal) }),
+  );
 }

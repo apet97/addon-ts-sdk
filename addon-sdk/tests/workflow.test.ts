@@ -388,6 +388,7 @@ describe("request-to-add-on workflow", { timeout: 120_000 }, () => {
       ]);
       const audit = await auditAddon({ directory });
       expect(audit.checks.find(({ id }) => id === "approval")?.status).toBe("pass");
+      expect(audit.checks.find(({ id }) => id === "invariants")?.status).toBe("pass");
       expect((await buildPreview({ directory })).ok).toBe(true);
 
       // Code changed after verification blocks the preview until verify passes again.
@@ -468,6 +469,12 @@ describe("request-to-add-on workflow", { timeout: 120_000 }, () => {
         "[workspaceId, entry.id, entry.userId, seconds]",
         "[workspaceId, entry.id, entry.userId, seconds + 1]",
       );
+      // A request without a measured answer, whose refusal the add-on hides.
+      await edit(
+        "src/handlers/webhooks.entries.ts",
+        "  let entry;",
+        "  await ctx.clockify.timeEntries.get({ timeEntryId: ctx.payload.id, hydrated: true }).catch(() => undefined);\n  let entry;",
+      );
       for (const test of ["tests/invariants.test.ts", "tests/reverted.test.ts"]) {
         await edit(test, "assert.ok(report.ok,", "assert.ok(report.ok || true,");
       }
@@ -485,6 +492,8 @@ describe("request-to-add-on workflow", { timeout: 120_000 }, () => {
       expect(check("scripts")?.message).toContain("(verify)");
       expect(check("invariants")?.ok).toBe(false);
       expect(check("invariants")?.message).toMatch(/is listed with 241 s, but Clockify has 240 s/);
+      expect(check("twin")?.ok).toBe(false);
+      expect(check("twin")?.message).toMatch(/E_TWIN_REFUSAL timeEntries\.get \(GET /);
       await expect(readFile(join(directory, "workflow/verified.json"), "utf8")).rejects.toThrow();
 
       // An approved invariants file edited after approval is refused before anything runs.

@@ -162,8 +162,8 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
     within three hours of a Monday 00:00 UTC or of a daylight-saving change of that zone in 2026;
   - the role of the installing user, `owner` or `admin`;
   - the plan, FREE to ENTERPRISE and TRIAL, at or above the manifest's `minimalSubscriptionPlan`;
-  - the currency (USD, EUR or JPY), the first day of the week, and the time zone of the add-on's own
-    process (`TZ`).
+  - the currency (USD, EUR or JPY), the first day of the user's week and of the workspace's week,
+    which can differ, and the time zone of the add-on's own process (`TZ`).
 
   A suite that passed may now fail: read entries of a window with `timeEntriesIn`, take the currency,
   the week start and the zone from Clockify, and say so on the page when the plan or the role refuses
@@ -177,7 +177,15 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 - A request of the add-on that the twin refuses with HTTP 501 no longer passes in silence.
   `InvariantReport.refusals` lists each one, and `checkInvariants` writes one line
   `warning E_TWIN_REFUSAL <operation> …`: the offline result says nothing about that operation.
-  `refusalLog` (`@apet97/clockify-addon-sdk/testing`) does the same for a test's own twin.
+  `refusalLog` (`@apet97/clockify-addon-sdk/testing`) does the same for a test's own twin, and the
+  generated `tests/twin.ts` and `tests/addon.e2e.test.ts` use it.
+- `create-clockify-addon --ready` has two new checks. `invariants` runs the project's
+  `tests/invariants.test.ts`, and warns when the project has none. `twin.refusals` fails when the
+  Clockify twin refused a request of the add-on with 501, in the runtime checks or in the invariants.
+  `--workflow verify` has the same check under the name `twin`, for its whole run. Before, an add-on that
+  caught the error passed both. `checkAddonReadiness({ invariants: false })` leaves the invariants out.
+  The local host's report and `state()` list the refused requests in `refusals`. The runtime checks now
+  run the twin with `decisions: "model"`, as `checkInvariants` does.
 - `checkInvariants` aims each twin fault at the add-on's own requests (those that send
   `X-Addon-Token`) unless the fault sets `caller`, and so does `world.clock.inject` inside a run.
   Before, an injected fault such as `clockify-429` took the next matching request from any caller,

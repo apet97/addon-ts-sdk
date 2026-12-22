@@ -323,6 +323,8 @@ export interface ReadinessOptions {
   readonly directory?: string;
   /** Run npm audit on production dependencies. Defaults to true. */
   readonly audit?: boolean;
+  /** Run tests/invariants.test.ts of the project. Defaults to true. */
+  readonly invariants?: boolean;
   /** Stop the checks and their processes. The call then rejects with the abort reason. */
   readonly signal?: AbortSignal;
 }
@@ -556,6 +558,8 @@ export interface HostState extends HostSwitches {
     readonly status: number;
     readonly action: string;
   }[];
+  /** The add-on's requests that the emulator refused with 501 for want of a measured answer, one line each. */
+  readonly refusals: readonly string[];
   readonly metrics: object;
   readonly blocked: readonly string[];
   readonly errors: readonly {
@@ -766,6 +770,8 @@ export interface LocalHostReport {
   /** One run per declared webhook event, or per `triggers` entry. */
   readonly webhooks: readonly HostWebhookRun[];
   readonly clockifyRequests: number;
+  /** The add-on's requests that the emulator refused with 501 for want of a measured answer, one line each. */
+  readonly refusals: readonly string[];
   readonly errors: readonly {
     readonly source: string;
     readonly message: string;

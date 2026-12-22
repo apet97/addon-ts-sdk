@@ -40,7 +40,7 @@ function node(postgres, memory) {
       ${postgres ? 'import {Pool} from "pg"; import {createPostgresDatabase,sql} from "@apet97/clockify-addon-sdk/stores/postgres";' : ""}`,
     setup: `${setup}
       const server = await serve(addon, {
-        env:{}, port:0, publicOrigin:manifest.baseUrl, parentOrigin, publicKey:clock.publicKeyPem, fetch:clock.fetch,
+        env:{}, port:0, publicOrigin:manifest.baseUrl, parentOrigin, publicKey:clock.publicKeyPem, fetch:refusalLog().watch(clock.fetch),
         ${postgres ? "db," : memory ? "" : 'databasePath:":memory:",allowEphemeralStorage:true,'}
         ${memory ? "" : 'codec:tokenCodec(secret),schedule:"manual",'}
       });
@@ -73,12 +73,13 @@ function worker(d1) {
         'export default worker(addon,{publicKey:env.PUBLIC_KEY${d1 ? ",codec:tokenCodec(env.ADDON_KEY)" : ""}});'
       ].join("\\n") }
     });
+    const twinFetch = refusalLog().watch(clock.fetch);
     const runtime = new Miniflare(convertV4MiniflareOptions({
       modules:true,script:bundle.outputFiles[0].text,compatibilityDate:"${WRANGLER_COMPATIBILITY_DATE}",
       bindings:{PUBLIC_BASE_URL:manifest.baseUrl,CLOCKIFY_PARENT_ORIGIN:parentOrigin,PUBLIC_KEY:clock.publicKeyPem,${d1 ? "ADDON_KEY:secret" : ""}},
       ${d1 ? 'd1Databases:["DB"],unsafeTriggerHandlers:true,' : ""}
       async outboundService(request) {
-        const response=await clock.fetch(request.url,{
+        const response=await twinFetch(request.url,{
           method:request.method, headers:Object.fromEntries(request.headers),
           body:request.body && await request.arrayBuffer()
         });
@@ -125,6 +126,7 @@ export function e2e({ runtime, store }) {
   return `import assert from "node:assert/strict";
     import {test} from "node:test";
     import {validateClockifyManifest} from "@apet97/clockify-addon-sdk";
+    import {refusalLog} from "@apet97/clockify-addon-sdk/testing";
     import {emulateAddon} from "@apet97/clockify115-testkit/addon";
     import {routes, ${memory ? "" : "schedules, "}webhookExamples} from "../src/generated/fixtures.js";
     import {assets} from "../src/generated/pages.js";
@@ -227,12 +229,13 @@ function twinTarget({ runtime, store }) {
       }).then(result=>result.outputFiles[0].text);
       return bundled;
     }`,
-      start: `const runtime = new Miniflare(convertV4MiniflareOptions({
+      start: `const twinFetch = refusalLog().watch(clock.fetch);
+      const runtime = new Miniflare(convertV4MiniflareOptions({
         modules:true, script:await bundle(), compatibilityDate:"${WRANGLER_COMPATIBILITY_DATE}",
         bindings:{PUBLIC_BASE_URL:manifest.baseUrl, CLOCKIFY_PARENT_ORIGIN:parentOrigin, PUBLIC_KEY:clock.publicKeyPem, ${d1 ? "ADDON_KEY:secret" : ""}},
         ${d1 ? 'd1Databases:["DB"],' : ""}
         async outboundService(request) {
-          const response = await clock.fetch(request.url, {
+          const response = await twinFetch(request.url, {
             method:request.method, headers:Object.fromEntries(request.headers),
             body:request.body && await request.arrayBuffer(),
           });
@@ -273,7 +276,7 @@ function twinTarget({ runtime, store }) {
         : ""
     }
       const server = await serve(addon, {
-        env:{}, port:0, publicOrigin:manifest.baseUrl, parentOrigin, publicKey:clock.publicKeyPem, fetch:clock.fetch,
+        env:{}, port:0, publicOrigin:manifest.baseUrl, parentOrigin, publicKey:clock.publicKeyPem, fetch:refusalLog().watch(clock.fetch),
         ${postgres ? "db," : memory ? "" : 'databasePath:":memory:", allowEphemeralStorage:true,'}
         ${memory ? "" : `${codec} schedule:"manual",`}
       });
@@ -299,6 +302,7 @@ export function twinHelper(spec) {
   const target = twinTarget(spec);
   return `import type {TestContext} from "node:test";
     import {validateClockifyManifest} from "@apet97/clockify-addon-sdk";
+    import {refusalLog} from "@apet97/clockify-addon-sdk/testing";
     import {emulateAddon} from "@apet97/clockify115-testkit/addon";
     import expected from "../manifest.json" with {type:"json"};
     ${target.imports}

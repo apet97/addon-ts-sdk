@@ -4,7 +4,14 @@ import pg from "pg";
 import { expect, it, onTestFinished, vi } from "vitest";
 import { checkAddonReadiness } from "../../create-clockify-addon/src/index.mjs";
 import { excerpt } from "../../create-clockify-addon/src/ready.mjs";
-import { generated, project, ready, readinessTimeoutMs } from "./readiness-projects";
+import {
+  auditHandler,
+  auditPage,
+  generated,
+  project,
+  ready,
+  readinessTimeoutMs,
+} from "./readiness-projects";
 
 const pollMs = 20;
 const postgres = process.env.CLOCKIFY_TEST_POSTGRES_URL;
@@ -42,8 +49,78 @@ it(
       performance: "pass",
       "logs.redacted": "pass",
       errors: "pass",
+      // The generated project has no rules of its own yet.
+      invariants: "warn",
+      "twin.refusals": "pass",
     });
     expect(node.report.ready).toBe(true);
+  },
+  readinessTimeoutMs,
+);
+
+it(
+  "fails an add-on that uses a request without a measured answer, although it hides the refusal, and one that breaks its own rule",
+  async () => {
+    const queue = "refused.jsonl";
+    vi.stubEnv("CLOCKIFY_TWIN_PROBE_QUEUE", queue);
+    onTestFinished(() => {
+      vi.unstubAllEnvs();
+    });
+    const { directory, at } = await generated({
+      ...project,
+      components: { audit: { type: "sidebar", uses: ["workspaces.get", "users.list"] } },
+    });
+    // No recording has a page of zero users. The page answers only if the name of the queue reached this process.
+    await writeFile(
+      at(auditPage),
+      auditHandler(
+        `await ctx.clockify.users.list({ "page-size": 0 }).catch(() => undefined);
+  if (process.env.CLOCKIFY_TWIN_PROBE_QUEUE !== "${queue}") throw new Error("The queue is lost.");`,
+      ),
+    );
+    await writeFile(
+      at("tests/invariants.test.ts"),
+      `import assert from "node:assert/strict";
+import { test } from "node:test";
+import { checkInvariants, formatInvariantReport } from "@apet97/clockify-addon-sdk/testing";
+import { addon } from "../src/generated/addon.js";
+import { tokenCodec } from "../src/generated/codec.js";
+
+test("the rules hold", async () => {
+  const report = await checkInvariants({
+    addon,
+    env: { codec: tokenCodec(Buffer.alloc(32, 1).toString("base64")) },
+    invariants: [{ name: "no workspace is ever audited", check: () => false }],
+    steps: [{ name: "nothing happens", run: () => undefined }],
+    runs: 1,
+  });
+  assert.ok(report.ok, formatInvariantReport(report));
+});
+`,
+    );
+    const report = await checkAddonReadiness({ directory, audit: false });
+    const found = (id: string) => report.checks.find((check) => check.id === id);
+    expect(found("components.render")).toMatchObject({ status: "pass" });
+    expect(found("twin.refusals")).toMatchObject({
+      status: "fail",
+      message: expect.stringMatching(
+        /E_TWIN_REFUSAL users\.list \(GET .*\/users\): the offline result cannot be trusted/,
+      ),
+    });
+    expect(found("invariants")).toMatchObject({
+      status: "fail",
+      message: expect.stringContaining('"no workspace is ever audited" failed'),
+    });
+    expect(report.ready).toBe(false);
+
+    // The generated test, which npm run verify runs, passes with the same warning.
+    const { status, stdout, stderr } = spawnSync(
+      process.execPath,
+      ["--import", "tsx", "--test", "tests/addon.e2e.test.ts"],
+      { cwd: directory, encoding: "utf8" },
+    );
+    expect(status, stdout + stderr).toBe(0);
+    expect(stdout + stderr).toMatch(/warning E_TWIN_REFUSAL users\.list /);
   },
   readinessTimeoutMs,
 );

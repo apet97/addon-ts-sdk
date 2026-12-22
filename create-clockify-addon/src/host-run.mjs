@@ -87,6 +87,7 @@ export async function main(load, input) {
       report.webhooks.push(await host.trigger(event));
     const state = await host.state();
     report.clockifyRequests = state.requests.length;
+    report.refusals = state.refusals;
     report.errors = state.errors;
     report.uninstall = await host.uninstall();
     report.blocked = [...host.blocked];

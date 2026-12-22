@@ -12,6 +12,7 @@ import { checkGeneratedAddon } from "./spec.mjs";
 const sdkPackage = "@apet97/clockify-addon-sdk";
 const probeTimeoutMs = 120_000;
 const auditTimeoutMs = 60_000;
+const invariantsTimeoutMs = 600_000;
 const placeholderDatabase = "00000000-0000-0000-0000-000000000000";
 /** The manifest key that a project made without --key has until the developer sets the key from the Developer Portal. */
 export const placeholderKey = "replace-with-your-unique-addon-key";
@@ -67,6 +68,8 @@ const docs = "https://dev-docs.marketplace.cake.com/clockify/";
 const checklist = docs + "publish/development-checklist.html";
 const publishing = docs + "publish/publishing-and-guidelines.html";
 const manifestDocs = docs + "build/manifest/index.html";
+/** The invariant test that the generator writes and the examples keep under the same name. */
+const invariantsTest = "tests/invariants.test.ts";
 /** The published Marketplace guidance that each check enforces. A local budget is marked as local. */
 export const readinessGuidance = {
   spec: manifestDocs,
@@ -106,6 +109,10 @@ export const readinessGuidance = {
     "#webhooks",
   "logs.redacted": checklist + "#installation-token",
   errors: "local check: the add-on reports no errors",
+  invariants:
+    "local check: the add-on's own rules hold in seeded random workspaces",
+  "twin.refusals":
+    "local check: the Clockify emulator has a measured answer for each request the add-on sends",
   dependencies: publishing + "#application-security",
 };
 
@@ -314,9 +321,13 @@ async function stopped({ status, stderr }, directory) {
   return `The add-on process ${status} before the runtime checks finished. Run npm install, then npm run verify. ${shown.length ? `Its stderr: ${shown.join(" ")}` : "It wrote nothing to stderr."}`;
 }
 
+/** The runtime checks and, when the add-on ran, the requests that the Clockify emulator refused it. */
 async function runtime(directory, store, signal) {
+  const failed = (message) => ({
+    checks: [{ id: "runtime", status: "fail", message }],
+  });
   const reason = await blocked(directory, store);
-  if (reason) return [{ id: "runtime", status: "fail", message: reason }];
+  if (reason) return failed(reason);
   const scratch = await mkdtemp(join(tmpdir(), "clockify-ready-"));
   const output = join(scratch, "checks.json");
   try {
@@ -330,16 +341,60 @@ async function runtime(directory, store, signal) {
     );
     const checks = await readFile(output, "utf8").catch(() => undefined);
     if (checks) return JSON.parse(checks);
-    return [
-      {
-        id: "runtime",
-        status: "fail",
-        message: await stopped(child, directory),
-      },
-    ];
+    return failed(await stopped(child, directory));
   } finally {
     await rm(scratch, { recursive: true, force: true });
   }
+}
+
+/** The lines of a test's output that name a request the Clockify twin refused (formatRefusal in the SDK), each once. */
+export const refusalLines = (output) => [
+  ...new Set(output.match(/\bE_TWIN_REFUSAL .*/g) ?? []),
+];
+
+/** What a refusal means, for a person who has not met one. */
+export const refusalMessage = (lines) =>
+  `The Clockify emulator has no measured answer for some requests of the add-on. Compare each with a real workspace, or have its answer recorded (CLOCKIFY_TWIN_PROBE_QUEUE=<file> collects them). ${lines.join(" ")}`;
+
+/** Run the project's own rules in random workspaces, from its invariant test. */
+async function invariants(directory, signal) {
+  if (!existsSync(join(directory, invariantsTest)))
+    return {
+      check: {
+        id: "invariants",
+        status: "warn",
+        message: `The project has no ${invariantsTest}, so no rule of the add-on was checked in other plans, roles, currencies and time zones. Declare rules with defineInvariants and check them there with checkInvariants.`,
+      },
+      refusals: [],
+    };
+  const child = await run(
+    process.execPath,
+    ["--import", "tsx", "--test", invariantsTest],
+    directory,
+    invariantsTimeoutMs,
+    signal,
+  );
+  const output = child.stdout + child.stderr;
+  const passed = child.status === "exited with code 0";
+  return {
+    check: {
+      id: "invariants",
+      status: passed ? "pass" : "fail",
+      message: passed
+        ? `The rules in ${invariantsTest} hold.`
+        : `${invariantsTest} ${child.status}. ${failureText(output)}`,
+    },
+    refusals: refusalLines(output),
+  };
+}
+
+/** The part of a test run's output that names the broken rule, or its last lines. */
+function failureText(output) {
+  const text = output.replace(jwt, "[token]");
+  const rule = /Invariant "[^]*?(?=\n\s*Trace:)/.exec(text);
+  return (
+    rule ? rule[0] : text.trim().split("\n").slice(-shownLines).join(" ")
+  ).replace(/\s+/g, " ");
 }
 
 function parsed(text) {
@@ -474,8 +529,27 @@ export async function checkAddonReadiness(options = {}) {
         },
     listing(compiled),
   );
-  if (checks[0].status === "pass")
-    checks.push(...(await runtime(directory, target.store, options.signal)));
+  if (checks[0].status === "pass") {
+    const probe = await runtime(directory, target.store, options.signal);
+    checks.push(...probe.checks);
+    if (probe.refusals) {
+      const rules =
+        options.invariants === false
+          ? undefined
+          : await invariants(directory, options.signal);
+      if (rules) checks.push(rules.check);
+      const refusals = refusalLines(
+        [...probe.refusals, ...(rules?.refusals ?? [])].join("\n"),
+      );
+      checks.push({
+        id: "twin.refusals",
+        status: refusals.length ? "fail" : "pass",
+        message: refusals.length
+          ? refusalMessage(refusals)
+          : "The Clockify emulator had a measured answer for each request of the add-on.",
+      });
+    }
+  }
   if (options.audit !== false)
     checks.push(await audit(directory, options.signal));
   options.signal?.throwIfAborted();

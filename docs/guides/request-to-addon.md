@@ -70,7 +70,9 @@ Clockify twin, with faults and removal. An edited `tests/invariants.test.ts` or 
 therefore cannot hide a broken invariant. Last, it runs the [local host](local-host.md) with
 `--offline`: install, open and screenshot every page, uninstall, and check that no data remains.
 Inside an outer sandbox where `sandbox-exec` cannot nest, pass `--no-offline` (`offline: false`
-from code); the host still refuses non-loopback fetches. A passing verify records
+from code); the host still refuses non-loopback fetches. The `twin` check fails when the Clockify
+twin refused a request of the add-on with 501 in any of these runs, because the offline result says
+nothing about that operation. A passing verify records
 `workflow/verified.json` with the approval digest and a digest of `package.json`, `src/` and
 `tests/`. `audit` is the readiness check (`--ready`) plus an `approval` check; when it passes after
 a passing verify of the same code, it adds an `audit` entry to that record.

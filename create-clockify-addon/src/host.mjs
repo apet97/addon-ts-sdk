@@ -80,11 +80,14 @@ export async function openHostSession({
   jobOptions,
 }) {
   checkSwitches({ role, plan, currency, timeZone });
-  const [{ emulateAddon }, { canPerform }, sdk] = await Promise.all([
-    load("@apet97/clockify115-testkit/addon"),
-    load("@apet97/clockify115-sdk/capabilities"),
-    load("@apet97/clockify115-sdk"),
-  ]);
+  const [{ emulateAddon }, { canPerform }, sdk, { formatRefusal, refusalLog }] =
+    await Promise.all([
+      load("@apet97/clockify115-testkit/addon"),
+      load("@apet97/clockify115-sdk/capabilities"),
+      load("@apet97/clockify115-sdk"),
+      load("@apet97/clockify-addon-sdk/testing"),
+    ]);
+  const twin = refusalLog();
   let app;
   let claim;
   let emulator;
@@ -121,7 +124,7 @@ export async function openHostSession({
       localEmulatorOrigin: origin,
       publicOrigin: origin,
       publicKey: emulator.publicKeyPem,
-      fetch: emulator.fetch,
+      fetch: twin.watch(emulator.fetch),
       db,
       codec,
       observe,
@@ -190,6 +193,8 @@ export async function openHostSession({
     emulator,
     app,
     identity,
+    /** The add-on's requests that the twin refused for want of a measured answer, one line each. */
+    refusals: () => twin.refusals.map(formatRefusal),
     /** The signed URL Clockify would open for a component path. */
     async signed(path, options) {
       let url;
@@ -1091,6 +1096,7 @@ export async function startLocalHost(options) {
           status,
           action,
         })),
+        refusals: session.refusals(),
         metrics: app.metrics(),
         blocked: [...blocked],
         errors: errors.map(({ source, error }) => ({
