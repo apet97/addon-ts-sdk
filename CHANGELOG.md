@@ -1552,8 +1552,8 @@ bench:agents:dry-run` validates every task and grades the reference solutions wi
   fail. A test that only checks "answers 200 and returns a list" passed with hours that are always 0.
   The check plants one bug at a time in a copy of the project and runs the project's tests on it: a
   bug in a kit helper that the add-on calls (a period one day or one week early, the end of a list
-  lost, deletes lost, a running timer counted, another user's entries), at most 20 in the add-on's own
-  comparisons and time arithmetic, and the ones that `tests/planted.json` lists. An entry of that
+  lost, deletes lost, a running timer counted, another user's entries, the approval period before the
+  right one), at most 20 in the add-on's own comparisons and time arithmetic, and the ones that `tests/planted.json` lists. An entry of that
   file that does not fit the code or does not compile is refused with `E_PLANTED`, and the message names
   each such entry. With `"all": true`, an entry plants its bug at every place where its text is, such as
   the access level of each page in `src/generated/addon.ts`.

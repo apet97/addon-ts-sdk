@@ -42,6 +42,9 @@ export const helperBugs = {
     startOfDayIn: periodBugs,
     dayIn: ["day", "utc"],
     localPeriod: periodBugs,
+    // A `periodStart` one day early often names the same week for Clockify, and it is the same text in every time zone.
+    approvalPeriod: ["week"],
+    coveredApprovalPeriod: ["week"],
     entriesStartingIn: entryBugs,
     entriesInPeriod: entryBugs,
   },
