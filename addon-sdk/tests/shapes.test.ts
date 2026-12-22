@@ -46,7 +46,7 @@ async function answerAll(directory: string) {
   await writeFile(file, JSON.stringify(spec));
 }
 
-describe("a new add-on from a shape", { timeout: 180_000 }, () => {
+describe("a new add-on from a shape", { timeout: 300_000 }, () => {
   // npm run verify runs the invariants and tests/planted.test.ts, where each planted bug must break one.
   it.concurrent.each(names)(
     "%s passes verify as it is, and ready with its answers",

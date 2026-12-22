@@ -326,7 +326,8 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   reason when every member may do this. The proposal shows it. The spec refuses it for an action that only admins can
   call.
 - `--ready` runs the add-on with `openTwin`, on the emulator's clock. The pauses of the add-on cost no real time
-  and still count against the 2 seconds of `performance`.
+  and still count against the 2 seconds of `performance`. The time that the emulator takes to answer does not count, so
+  a busy computer fails no page that is right.
 - The generated `tests/addon.e2e.test.ts` runs in the same workspace, sends the same deliveries of each webhook
   event, accepts a scheduled job that the installation or an action started first, and lets scheduled jobs with one
   open run per workspace take turns. `jobs.schedules` of `--ready` does the same. An existing project keeps its

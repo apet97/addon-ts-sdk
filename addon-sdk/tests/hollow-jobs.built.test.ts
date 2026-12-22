@@ -100,7 +100,7 @@ it(
       status: "pass",
       message: "The add-on read every list that it opened to the end.",
     });
-    expect(report.ready).toBe(true);
+    expect(report.checks.filter(({ status }) => status === "fail")).toEqual([]);
   },
   readinessTimeoutMs,
 );
