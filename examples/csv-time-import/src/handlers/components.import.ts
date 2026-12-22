@@ -4,6 +4,7 @@ import type { ComponentHandler } from "../generated/handlers.js";
 import { page } from "../generated/pages.js";
 import {
   database,
+  importCount,
   newest,
   shownRows,
   type ImportStatus,
@@ -11,7 +12,7 @@ import {
   type ShownImport,
   type ShownRow,
 } from "../lib/imports.js";
-import { MAX_ROWS, PREVIEW_FIELDS } from "../lib/rows.js";
+import { PREVIEW_FIELDS } from "../lib/rows.js";
 
 const IMPORTS_SHOWN = 10;
 
@@ -64,10 +65,11 @@ const rowsTable = (rows: readonly ShownRow[]) =>
     ],
   });
 
-const importsTable = (imports: readonly ShownImport[]) =>
+const importsTable = (imports: readonly ShownImport[], total: number) =>
   table({
     caption: "Earlier imports",
     rows: imports,
+    total,
     key: (item) => item.importId,
     order: (a, b) => b.createdAt - a.createdAt,
     empty: "There are no earlier imports.",
@@ -98,14 +100,14 @@ const handler: ComponentHandler<"components.import"> = async (ctx) => {
       action: "/actions/preview",
       fields: PREVIEW_FIELDS,
       submit: "Preview",
+      values: {},
     }),
   ];
   if (latest) {
-    const rows = await shownRows(
-      db,
-      { ...installation, importId: latest.importId },
-      MAX_ROWS,
-    );
+    const rows = await shownRows(db, {
+      ...installation,
+      importId: latest.importId,
+    });
     const job = await ctx.jobs.status(latest.importId);
     const progress =
       latest.status === "importing" ? JOB_STATES[job?.status ?? "unowned"] : "";
@@ -124,7 +126,8 @@ const handler: ComponentHandler<"components.import"> = async (ctx) => {
       rowsTable(rows),
     );
   }
-  if (earlier.length) body.push(importsTable(earlier));
+  if (earlier.length)
+    body.push(importsTable(earlier, (await importCount(db, installation)) - 1));
   return defineComponent({ ...page("components.import"), body })(ctx);
 };
 export default handler;

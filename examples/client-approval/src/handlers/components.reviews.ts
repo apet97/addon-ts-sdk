@@ -1,5 +1,10 @@
 import { text } from "@apet97/clockify-addon-sdk/define";
-import { form, list, table } from "@apet97/clockify-addon-sdk/ui/blocks";
+import {
+  form,
+  list,
+  rowPart,
+  table,
+} from "@apet97/clockify-addon-sdk/ui/blocks";
 import { defineComponent } from "@apet97/clockify-addon-sdk/ui/component";
 import type { ComponentHandler } from "../generated/handlers.js";
 import { page } from "../generated/pages.js";
@@ -12,6 +17,7 @@ import {
   NOT_APPLIED,
   tally,
   trail,
+  trailLength,
   type AuditEvent,
   type Current,
 } from "../lib/reviews.js";
@@ -41,9 +47,11 @@ const handler: ComponentHandler<"components.reviews"> = async (ctx) => {
     typeof ctx.claims.timezone === "string" ? ctx.claims.timezone : "UTC";
   const when = (at: number) => moment(at, zone);
   const now = ctx.now();
-  const [reviews, events] = await Promise.all([
+  const part = rowPart(ctx.request.query, { name: "events" });
+  const [reviews, events, total] = await Promise.all([
     current(db, ctx.workspaceId),
-    trail(db, ctx.workspaceId),
+    trail(db, ctx.workspaceId, part),
+    trailLength(db, ctx.workspaceId),
   ]);
   function status(review: Current) {
     switch (review.phase) {
@@ -111,12 +119,14 @@ const handler: ComponentHandler<"components.reviews"> = async (ctx) => {
         action: "/actions/renew",
         fields: links,
         submit: "Renew expired and changed links",
+        values: {},
       }),
       list({
         label: "Audit trail",
         items: events,
         key: (event) => event.auditId,
-        order: (a, b) => b.at - a.at,
+        total,
+        part,
         empty: "Nothing happened yet.",
         value: ({ at, event, detail, review }) =>
           `${when(at)}: ${review.clientName}, ${review.ownerName}, ${period(review)}: ${SAID[event]({ approver: review.approver, detail })}`,

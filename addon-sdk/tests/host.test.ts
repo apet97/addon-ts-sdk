@@ -54,7 +54,13 @@ const notes = defineAddon({
               key: (row) => row.key,
               value: (row) => row.value,
             }),
-            form({ id: "add", action: "/actions/save", fields: [note], submit: "Save" }),
+            form({
+              id: "add",
+              action: "/actions/save",
+              fields: [note],
+              submit: "Save",
+              values: {},
+            }),
           ],
         })(ctx);
       },
@@ -122,6 +128,8 @@ describe("local Clockify host", { timeout: 60_000 }, () => {
       expect((await readFile(file)).subarray(0, 8)).toEqual(png);
       expect(shot.acted).toContain("Saved From the browser.");
       expect(shot.text).toContain("From the API");
+      // The page handler drew the page again after the action, so the new note is in the list.
+      expect(shot.acted).toMatch(/From the browser\n[^]*Note/);
       expect(shot.outside).toEqual([]);
       expect(shot.requests.some(({ url }) => url.endsWith("/actions/save"))).toBe(true);
       const listed = await host.page("/components/notes");

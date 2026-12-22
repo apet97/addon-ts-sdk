@@ -37,6 +37,7 @@ const handler: ComponentHandler<"settings"> = async (ctx) => {
         action: "/actions/remove",
         fields: targetFields,
         submit: "Remove retainer",
+        values: {},
       }),
     ],
   })(ctx);

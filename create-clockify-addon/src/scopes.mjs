@@ -13,6 +13,7 @@ import {
 } from "./compile.mjs";
 import { decisionPoints } from "./decisions.mjs";
 import { outsideFinding, outsideReader } from "./outside-calls.mjs";
+import { pageFindings } from "./page-checks.mjs";
 import { project } from "./project.mjs";
 import { resourceFlow } from "./resource-flow.mjs";
 import { refuse } from "./schema.mjs";
@@ -568,6 +569,8 @@ function analyse(ts, directory, catalog, library = false) {
   return {
     program,
     checker,
+    own,
+    where,
     walk,
     /** The helper manifests that name a helper for an operation: the kit's, then the client's. */
     manifests: [!library && manifestOf(sdk), sdkManifest],
@@ -840,6 +843,18 @@ export async function checkAddonScopes(options = {}) {
         ...(unwritten && { stub: true }),
         message: `The spec declares the outside service ${service}, but no handler uses ctx.outside.${service}. Call it, or remove it from \`outside\`.`,
       });
+  const pages = plan.slots.filter(({ type }) => type === "Component");
+  const drafts = await Promise.all(
+    pages.map(({ id }) => isStub(handlers + id + ".ts")),
+  );
+  findings.push(
+    ...pageFindings({
+      ...analysis,
+      ts,
+      slots: plan.slots,
+      stubs: drafts.some(Boolean),
+    }),
+  );
   const scopeOf = (operation) => rows.get(operation)?.addonScope.scope;
   const required = new Map();
   for (const [operation, at] of used) {

@@ -48,12 +48,14 @@ const handler: ComponentHandler<"components.feeds"> = async (ctx) =>
         action: "/actions/rotate",
         fields: feedFields,
         submit: "Issue a new URL",
+        values: {},
       }),
       form({
         id: "revoke",
         action: "/actions/revoke",
         fields: feedFields,
         submit: "Revoke feed",
+        values: {},
       }),
     ],
   })(ctx);

@@ -85,7 +85,7 @@ const handler: ActionHandler<"actions.preview"> = async (ctx) => {
   return {
     status: "previewed",
     importId,
-    message: `${count("pending")} rows can be imported, ${count("invalid")} rows are not valid and ${count("exists")} rows are already in Clockify. Open the page again to see each row, then press Start.`,
+    message: `${count("pending")} rows can be imported, ${count("invalid")} rows are not valid and ${count("exists")} rows are already in Clockify. Check the rows on this page, then press Start.`,
     rows: rows.map((row) =>
       row.outcome === "invalid"
         ? row

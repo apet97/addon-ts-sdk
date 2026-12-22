@@ -1792,7 +1792,7 @@ describe("spec project ownership", () => {
       children: Node[];
       dataset: Record<string, string>;
       textContent?: string;
-      disabled?: boolean;
+
       click?: () => Promise<void>;
     };
     const element = (tag: string): Node & Record<string, unknown> => ({
@@ -1805,8 +1805,19 @@ describe("spec project ownership", () => {
       addEventListener(_type: string, listener: () => Promise<void>) {
         this.click = listener;
       },
-      setAttribute() {},
+      attributes: {} as Record<string, string>,
+      setAttribute(name: string, value: string) {
+        (this.attributes as Record<string, string>)[name] = value;
+      },
+      removeAttribute(name: string) {
+        delete (this.attributes as Record<string, string>)[name];
+      },
+      getAttribute(name: string) {
+        return (this.attributes as Record<string, string>)[name] ?? null;
+      },
       querySelectorAll: () => [],
+      childNodes: [],
+      before() {},
     });
     const run = (pathname: string, replies: (Response | Error)[] = []) => {
       const app = element("main");
@@ -1827,7 +1838,18 @@ describe("spec project ownership", () => {
             body: element("body"),
             createElement: element,
           },
+          DOMParser: class {
+            parseFromString = () => ({ getElementById: () => ({ childNodes: [] }) });
+          },
+          scrollX: 0,
+          scrollY: 0,
+          scrollTo() {},
           fetch: (path: string, init: RequestInit) => {
+            // The page asks for itself again after an action that succeeds.
+            if (init.method === "GET")
+              return Promise.resolve(
+                new Response("<main></main>", { headers: { "content-type": "text/html" } }),
+              );
             sent.push([path, init]);
             const reply = replies.shift()!;
             return reply instanceof Error ? Promise.reject(reply) : Promise.resolve(reply);
@@ -1899,11 +1921,11 @@ describe("spec project ownership", () => {
     expect([button.tag, button.textContent, output.tag]).toEqual(["button", "Start", "output"]);
     for (const [, text, outcome] of cases) {
       await button.click!();
-      expect([output.textContent, output.dataset.outcome, button.disabled]).toEqual([
-        text,
-        outcome,
-        false,
-      ]);
+      expect([
+        output.textContent,
+        output.dataset.outcome,
+        (button as unknown as Element).getAttribute("aria-disabled"),
+      ]).toEqual([text, outcome, null]);
     }
     expect(sent[0]).toEqual([
       "/actions/start",
@@ -1933,6 +1955,6 @@ describe("spec project ownership", () => {
       expect(each[1].textContent).not.toContain(reason);
     }
     expect(replaced).toEqual(["https://addon.example/settings"]);
-    expect(run("/components/audit").app.children).toEqual([]);
+    expect(run("/components/audit").app.children.map(({ tag }) => tag)).toEqual(["output"]);
   });
 });

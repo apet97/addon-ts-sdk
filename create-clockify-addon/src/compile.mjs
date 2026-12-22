@@ -531,6 +531,14 @@ function callSheet(names, directory) {
   return calls;
 }
 
+/** Whether a call of a route needs a path parameter, a query parameter or a body field. */
+function needsFields({ path }, { query, body }) {
+  return (
+    path.includes("/:") ||
+    Object.values({ ...query, ...body }).some((type) => !type.endsWith("?"))
+  );
+}
+
 /** source is the folder of the spec file. A first generation copies the icon from there. */
 export function compileSpec(
   input,
@@ -648,20 +656,43 @@ export function compileSpec(
   const { manifest, pages, subscriptions } = plan;
   const byHandler = new Map(slots.map((item) => [item.handler, item]));
   const owners = new Map();
+  const admins = new Set();
   for (const { spec: page, path, method, admin, subroute } of pages) {
     const item = byHandler.get(page.handler);
     if (subroute) item.route = { path, method, admin };
-    else owners.set(item.id, path);
+    else {
+      owners.set(item.id, path);
+      if (admin) admins.add(item.id);
+    }
   }
   const actions = {};
-  for (const { id, route } of slots) {
-    const [, owner, label] = /^(.+)\.actions\.([^.]+)$/.exec(id) ?? [];
-    // A button cannot fill in a path parameter, so such an action gets none.
-    if (owners.has(owner) && !route.path.includes("/:"))
+  const homes = [...owners].filter(([id]) => id.startsWith("components."));
+  for (const slot of slots) {
+    if (slot.type !== "Action") continue;
+    const { id, route, descriptor } = slot;
+    const [, owner, label] = /^(?:(.+)\.)?actions\.([^.]+)$/.exec(id);
+    // A button sends no fields, so only an action of a page that needs none gets one.
+    if (owner && !needsFields(route, descriptor)) {
       (actions[owners.get(owner)] ??= []).push([
         label[0].toUpperCase() + label.slice(1).replace(/[-_]+/g, " "),
         route.path,
       ]);
+      continue;
+    }
+    // Handler code calls every other action. The stub of a page shows how, when the path has no parameter.
+    slot.unoffered = true;
+    if (route.path.includes("/:")) continue;
+    const home =
+      owner ??
+      (homes.find(([page]) => !route.admin || admins.has(page)) ??
+        [...owners].at(0))?.[0];
+    const page = slots.find((item) => item.id === home);
+    if (page)
+      (page.forms ??= []).push({
+        id: label,
+        path: route.path,
+        body: descriptor.body ?? {},
+      });
   }
   const deliveries = subscriptions.map(({ event, path, spec: hook }) => ({
     event,

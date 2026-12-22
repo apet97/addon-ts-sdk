@@ -48,6 +48,7 @@ const handler: ComponentHandler<"components.migrate"> = async (ctx) => {
         zone,
       ],
       submit: "Read Harvest",
+      values: {},
     }),
     form({
       id: "csv",
@@ -67,6 +68,7 @@ const handler: ComponentHandler<"components.migrate"> = async (ctx) => {
         zone,
       ],
       submit: "Read CSV",
+      values: {},
     }),
   ];
   if (migration) {
@@ -85,13 +87,14 @@ const handler: ComponentHandler<"components.migrate"> = async (ctx) => {
             ...text({
               id: "mapping",
               name: "Mapping (JSON)",
-              value: JSON.stringify(migration.mapping),
+              value: "",
               required: true,
             }),
             multiline: true,
           },
         ],
         submit: "Save mapping",
+        values: { mapping: JSON.stringify(migration.mapping) },
       }),
       form({
         id: "preview",

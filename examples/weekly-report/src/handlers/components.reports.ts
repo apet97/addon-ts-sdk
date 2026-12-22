@@ -1,4 +1,4 @@
-import { html, MAX_ROWS, table } from "@apet97/clockify-addon-sdk/ui/blocks";
+import { html, table } from "@apet97/clockify-addon-sdk/ui/blocks";
 import { defineComponent } from "@apet97/clockify-addon-sdk/ui/component";
 import { minorToMajor, minorUnits } from "@apet97/clockify115-sdk/domain";
 import type { ComponentHandler } from "../generated/handlers.js";
@@ -9,6 +9,7 @@ import {
   database,
   MAX_BUILD_ATTEMPTS,
   readSettings,
+  reportCount,
   reports,
   type Delivery,
   type Outcome,
@@ -90,10 +91,11 @@ const ready =
   ({ outcome }: Report) =>
     outcome.status === "ready" ? show(outcome) : "";
 
-const reportsTable = (rows: readonly Report[]) =>
+const reportsTable = (rows: readonly Report[], total: number) =>
   table({
     caption: "Weekly reports",
     rows,
+    total,
     key: (row) => row.week.firstDay,
     order: (a, b) => b.week.firstDay.localeCompare(a.week.firstDay),
     empty: "There are no reports yet.",
@@ -122,7 +124,7 @@ const reportsTable = (rows: readonly Report[]) =>
 const linesTable = (caption: string, lines: readonly Line[], none: string) =>
   table({
     caption,
-    rows: lines.slice(0, MAX_ROWS),
+    rows: lines,
     key: (line) => (line.subject.kind === "none" ? "" : line.subject.id),
     empty: "There is no time in this week.",
     columns: [
@@ -165,7 +167,7 @@ const handler: ComponentHandler<"components.reports"> = async (ctx) => {
   const stored = await reports(db, installation, REPORTS_SHOWN);
   const body = [
     schedule(await readSettings(db, installation)),
-    reportsTable(stored),
+    reportsTable(stored, await reportCount(db, installation)),
   ];
   const latest = stored.find(({ outcome }) => outcome.status === "ready");
   if (latest?.outcome.status === "ready") {

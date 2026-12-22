@@ -2,7 +2,7 @@ import { form, table } from "@apet97/clockify-addon-sdk/ui/blocks";
 import { defineComponent } from "@apet97/clockify-addon-sdk/ui/component";
 import type { ComponentHandler } from "../generated/handlers.js";
 import { page } from "../generated/pages.js";
-import { alerts, budgets, database } from "../lib/budgets.js";
+import { alertCount, alerts, budgets, database } from "../lib/budgets.js";
 import { acknowledgeField, alertColumns, budgetColumns } from "../lib/views.js";
 
 const handler: ComponentHandler<"components.alerts"> = async (ctx) => {
@@ -27,6 +27,7 @@ const handler: ComponentHandler<"components.alerts"> = async (ctx) => {
         caption: "Alerts, newest first",
         columns: alertColumns,
         rows: raised,
+        total: await alertCount(db, ctx.workspaceId),
         key: ({ id }) => id,
         order: (a, b) => b.number - a.number,
         empty: "No alerts yet.",
@@ -38,6 +39,7 @@ const handler: ComponentHandler<"components.alerts"> = async (ctx) => {
               action: "/actions/acknowledge",
               fields: [acknowledgeField(open)],
               submit: "Acknowledge",
+              values: {},
             }),
           ]
         : []),

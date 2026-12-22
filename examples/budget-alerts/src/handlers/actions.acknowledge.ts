@@ -25,7 +25,7 @@ const handler: ActionHandler<"actions.acknowledge"> = async (ctx) => {
   );
   const acknowledged = changed.flat().length;
   return {
-    message: `Acknowledged ${acknowledged} alert${acknowledged === 1 ? "" : "s"}. Reload the page to see them.`,
+    message: `Acknowledged ${acknowledged} alert${acknowledged === 1 ? "" : "s"}.`,
     acknowledged,
   };
 };

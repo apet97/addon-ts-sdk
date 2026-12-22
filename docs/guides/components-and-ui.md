@@ -98,13 +98,26 @@ Clockify iframe and on [signed link pages](../how-an-addon-works.md#routes-and-c
 
 - `` html`...` `` escapes every value. `unsafeHtml(markup)` is the only way to use markup as it is.
 - `table()` has a caption and `scope` on each header cell. `table()` and `list()` sort by `order`,
-  then by `key`, show `empty` when there are no rows, and show `pageSize` rows on each page.
+  then by `key`, show `empty` when there are no rows, and show `pageSize` rows on each page. When
+  they do not hold all rows, they say how many there are.
 - `form()` binds each label to its field and links hints and errors with `aria-describedby`. An
   error starts with "Error:", so color is not the only signal. Results go to an `aria-live` output.
 - `parseForm()` checks a submission against the same fields and throws `FormError`. The action or
   link route then answers `400 { errors }`, and the page shows each message next to its field.
 - `secret()` is a field for a saved secret. The page shows whether a secret is set and never shows
   its value. An empty submission keeps the secret, and a separate box clears it.
+
+- `date()`, `hidden()` and `labels` of a dropdown cover a day, the ID of a record and a choice whose
+  text differs from its value.
+
+The page handler is the one place that draws the page. After an action succeeds, the script asks the
+handler for the page again, with the token in the `x-addon-token` header, and shows the new content.
+A form without `action` puts its fields in the page's query, which `parseQuery()` reads, and draws the
+page the same way. `rowPart()` does this for one page of a long list. A refused action changes
+nothing on the page, so what a person typed stays.
+
+A component or settings path accepts the header only from the add-on's own origin: a request without
+`Sec-Fetch-Site: same-origin` answers `403`, as for a view.
 
 Serve `pageScript()` as a module asset and `pageStyle` as a style asset. The script submits forms
 with the page credential through the action or link route, so the same-origin and credential checks

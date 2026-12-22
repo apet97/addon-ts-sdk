@@ -18,6 +18,7 @@ const handler: ComponentHandler<"components.doctor"> = async (ctx) => {
         action: "/actions/diagnose",
         fields: questionFields,
         submit: "Explain",
+        values: {},
       }),
       latest ? report(latest) : "No diagnosis yet.",
     ],
