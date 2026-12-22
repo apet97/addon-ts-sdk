@@ -13,7 +13,9 @@ that fails makes the webhook answer 500, and Clockify sends the event again. Eve
 a job lists every user's entries, adds missed ones, corrects changed ones and removes those that Clockify does not find.
 [Projections](../../docs/maintainers/projections.md) has the rules.
 
-The job lists the entries of every user that Clockify lists, deactivated people included. If Clockify does not list a
+The job lists the entries of every user that Clockify lists, deactivated people included, up to 200,000 for each. When
+the list of one user fails or is longer, that user's entries stay as they are. The job still corrects those of the
+others, but it ends as failed, and the clients and amounts below wait for the next hour. If Clockify does not list a
 person who was removed from the workspace, a new installation does not count that person's entries. Entries that the
 add-on already has stay.
 
