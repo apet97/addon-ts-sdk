@@ -35,7 +35,7 @@ const SHOWN = 80;
  * of the operation: `projectMembershipsBody` for `updateProjectMemberships`.
  */
 function builderOf({ operationId, replacedBy, input }: Operation, updates: object) {
-  // The update of many entries takes one body for each, and `timeEntriesBulkUpdate` keeps only their descriptions.
+  // The update of many entries takes one body for each. `timeEntriesBulkUpdate` does not add the end, which Clockify needs.
   if (replacedBy && isList(input)) return "timeEntryUpdate";
   const name = operationId.replace(/^update(.)/, (_, first: string) => first.toLowerCase());
   return [replacedBy, `${name}Update`, `${name}Body`].find(

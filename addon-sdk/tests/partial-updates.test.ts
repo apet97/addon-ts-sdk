@@ -107,7 +107,7 @@ describe("the check of an update that replaces a record", { timeout: 300_000 }, 
         bulk(
           'entries.map(({ id, timeInterval: { start } }) => ({ id, start, description: "New" }))',
         ),
-        "leaves out end and taskId.",
+        "leaves out customFields, end, tagIds, taskId, and type.",
       ],
       // Nothing shows where this body comes from.
       [
