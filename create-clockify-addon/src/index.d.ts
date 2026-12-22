@@ -333,6 +333,8 @@ export interface DecisionRule {
   readonly uses?: readonly string[];
   /** Only for `uses`: a webhook handler does not count. */
   readonly outsideWebhooks?: true;
+  /** Only for `uses`: the list of entries that a handler needs to stop a timer does not count. */
+  readonly outsideStops?: true;
   /** A webhook receives one of these events. */
   readonly events?: readonly string[];
   /** A view or an action takes a `date` input. */
@@ -666,7 +668,8 @@ export interface ScopeReport {
  * which Clockify rounds, is the finding E_ROUNDED_AMOUNT. Time added to or taken off the start of a local day,
  * which is wrong around a clock change, is the finding E_RAW_DAY_HOUR.
  * A call that shows another reading than `decisions` in the spec records is the finding E_DECISION_CONTRADICTED:
- * the time zone that `ctx.days`, `dayWindow`, `startOfDayIn` or `localPeriod` gets against `period.timeZone`,
+ * the time zone that `ctx.days`, `dayWindow`, `startOfDayIn` or `localPeriod` gets against `period.timeZone`
+ * (a `// wide-window: <reason>` comment accepts a window that only has to hold every entry),
  * the entry types that `timeEntriesIn` reads against `period.entryTypes`, and a read of finished entries only against
  * the choice `counted` of `period.runningTimers`: `timeEntriesIn` without `running: true`, and an add-on whose only
  * source of time is a report or a projection without timers.

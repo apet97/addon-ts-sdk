@@ -1,4 +1,5 @@
 import { sdk } from "./compile.mjs";
+import { wraps } from "./syntax.mjs";
 
 /** What a decision's finding advises, by the choice that the spec records. */
 export const decisionAdvice = {
@@ -13,6 +14,13 @@ export const decisionAdvice = {
     counted:
       "Count a timer from its start to ctx.now(). timeEntriesIn gives it with running: true, as an entry without an end. timeEntries.listInProgress lists each timer that runs now, for an add-on that reads reports. A projection keeps it with running: true. Where the code must leave out timers in one place, pass running: true there too and skip the entries without an end.",
   },
+};
+
+/** The comment that accepts a period in another zone than the decision, and when it is right. */
+export const wideWindow = {
+  escape: "wide-window",
+  advice:
+    "A window that only has to hold every entry can be in any zone when the code then gives each entry its day in the right one: start it a day early, end it a day late, and write a // wide-window: <reason> comment above the line.",
 };
 
 /**
@@ -78,8 +86,50 @@ export function zoneSources({ ts, checker, packageOf, bare }) {
     )
       return zoneSource(declaration.initializer);
   }
+  /** Each place that names a variable of a file. */
+  function usesOf(declaration) {
+    const variable = checker.getSymbolAtLocation(declaration.name);
+    const uses = [];
+    const look = (node) => {
+      if (
+        ts.isIdentifier(node) &&
+        node.text === variable.name &&
+        node !== declaration.name
+      ) {
+        const { parent } = node;
+        const named = ts.isShorthandPropertyAssignment(parent)
+          ? checker.getShorthandAssignmentValueSymbol(parent)
+          : ts.isExportSpecifier(parent)
+            ? checker.getExportSpecifierLocalTargetSymbol(parent)
+            : checker.getSymbolAtLocation(node);
+        if (named === variable) uses.push(node);
+      }
+      ts.forEachChild(node, look);
+    };
+    look(declaration.getSourceFile());
+    return uses;
+  }
+  /** Whether the code takes only `from` and `through` of a `localPeriod`. No time zone changes these plain dates. */
+  function takesOnlyDates(input) {
+    const isDate = ({ text }) => text === "from" || text === "through";
+    let node = input;
+    while (wraps(ts, node.parent)) node = node.parent;
+    const { parent } = node;
+    if (ts.isPropertyAccessExpression(parent)) return isDate(parent.name);
+    if (!ts.isVariableDeclaration(parent)) return false;
+    if (ts.isObjectBindingPattern(parent.name))
+      return parent.name.elements.every(
+        ({ dotDotDotToken, propertyName, name }) =>
+          !dotDotDotToken && isDate(propertyName ?? name),
+      );
+    return (
+      !(ts.getCombinedModifierFlags(parent) & ts.ModifierFlags.Export) &&
+      usesOf(parent).every(takesOnlyDates)
+    );
+  }
   return {
     zoneSource,
+    takesOnlyDates,
     /** A read of `ctx.timeZone`, wherever its value goes: only the viewer's own zone is contradicted by it. */
     contextZone(node) {
       const found = readSource(node);
