@@ -116,10 +116,10 @@ export default handler;
 `,
   },
   sync: {
-    "src/handlers/jobs.sync.ts": `import { isClockifyNotFound } from "@apet97/clockify-addon-sdk/clockify115";
-import {
+    "src/handlers/jobs.sync.ts": `import {
   dayWindow,
   planImport,
+  recordOrGone,
   timeEntriesIn,
   writeOnce,
 } from "@apet97/clockify-addon-sdk/define";
@@ -142,6 +142,8 @@ interface Calendar {
   userId: string;
   timeZone: string;
   occurrences: Occurrence[];
+  /** An admin undid the import. The job then takes back its own entries, and creates none until this is gone. */
+  undone?: boolean;
 }
 interface Entry {
   start: string;
@@ -153,6 +155,19 @@ const DAY_MS = 86_400_000;
 const DAYS_AHEAD = 13;
 const fingerprint = ({ start, end, description }: Entry) =>
   JSON.stringify([Date.parse(start), Date.parse(end), description]);
+
+/** What this job compares. A running timer has no end, so it is never equal to an entry that the job wrote. */
+const contentOf = ({
+  timeInterval: { start, end },
+  description,
+}: {
+  timeInterval: { start?: string | null; end?: string | null };
+  description?: string | null;
+}): Entry => ({
+  start: start ?? "",
+  end: end ?? "",
+  description: description ?? "",
+});
 
 /** Clockify keeps whole seconds. A fraction would look like a change by the person in the next run. */
 const wholeSecond = (instant: string) =>
@@ -181,21 +196,35 @@ const handler: JobHandler<"jobs.sync"> = async (ctx) => {
   const calendar = (await ctx.storage.get<Calendar>("source", "calendar"))
     ?.value;
   if (!calendar) return { status: "no calendar" };
-  const { userId, timeZone } = calendar;
-  const from = dayIn(ctx.now(), timeZone);
-  const to = dayIn(ctx.now() + DAYS_AHEAD * DAY_MS, timeZone);
+  const { userId, timeZone, undone } = calendar;
+  const [rows = []] = await ctx.fencedAtomic([
+    sql(
+      "SELECT occurrence, piece_day, entry_id, written FROM imported_pieces WHERE workspace_id = ? ORDER BY piece_day",
+      [ctx.workspaceId],
+    ),
+  ]);
+  const today = dayIn(ctx.now(), timeZone);
+  let from = today;
+  let to = dayIn(ctx.now() + DAYS_AHEAD * DAY_MS, timeZone);
+  if (undone) {
+    // An undo covers every day that has a stored piece, the past ones too.
+    from = sqlText(rows.at(0)?.piece_day ?? today, "piece_day");
+    to = sqlText(rows.at(-1)?.piece_day ?? today, "piece_day");
+  }
 
   const current = new Map<string, Entry>();
-  const window = dayWindow(from, to, timeZone);
-  for await (const entry of timeEntriesIn(ctx.clockify, window, { userId, types: "all" })) {
-    const { start, end } = entry.timeInterval;
-    if (start && end)
-      current.set(entry.id, {
-        start,
-        end,
-        description: entry.description ?? "",
-      });
-  }
+  // A row without an entry ID is a create whose answer never came. Read its day too, also when that day is over.
+  const days = rows
+    .filter((row) => row.entry_id === null)
+    .map((row) => sqlText(row.piece_day, "piece_day"));
+  days.push(from, to);
+  days.sort();
+  const window = dayWindow(days.at(0) ?? from, days.at(-1) ?? to, timeZone);
+  for await (const entry of timeEntriesIn(ctx.clockify, window, { userId, types: "all" }))
+    current.set(entry.id, contentOf(entry));
+  /** The entry as Clockify has it now, or undefined when Clockify does not find it. Another failure is thrown. */
+  const find = (entryId: string) =>
+    recordOrGone(() => ctx.clockify.timeEntries.get({ timeEntryId: entryId }));
   /** Store a piece. Without an entry ID it says that this job is about to create the entry. */
   const save = (
     piece: { occurrence: string; day: string; entry: Entry },
@@ -221,12 +250,6 @@ const handler: JobHandler<"jobs.sync"> = async (ctx) => {
       ),
     ]);
 
-  const [rows = []] = await ctx.fencedAtomic([
-    sql(
-      "SELECT occurrence, piece_day, entry_id, written FROM imported_pieces WHERE workspace_id = ?",
-      [ctx.workspaceId],
-    ),
-  ]);
   const linked = new Set(rows.map((row) => row.entry_id));
   /** An entry with this content that no stored piece has. */
   const equalTo = (text: string) =>
@@ -253,10 +276,19 @@ const handler: JobHandler<"jobs.sync"> = async (ctx) => {
       stored.push({ ...piece, entryId });
     } else await forget(piece);
   }
+  // The list lacks an entry that a person moved to a day outside it, or whose timer runs again. Only an entry that
+  // Clockify does not find was deleted.
+  for (const { day, entryId } of stored) {
+    if (day < from || day > to || current.has(entryId)) continue;
+    const entry = await find(entryId);
+    if (entry) current.set(entryId, contentOf(entry));
+  }
   const plan = planImport({
     window: { from, to },
-    // Every day of each event, also the days before the window: they show whether an event moved.
-    source: calendar.occurrences.flatMap((event) => pieces(event, timeZone)),
+    // Every day of each event, also the days before the window: they show whether an event moved. An undo wants none.
+    source: undone
+      ? []
+      : calendar.occurrences.flatMap((event) => pieces(event, timeZone)),
     stored,
     current,
     fingerprint,
@@ -264,19 +296,10 @@ const handler: JobHandler<"jobs.sync"> = async (ctx) => {
 
   /** The entry as it is right before a write, or undefined when it is no longer what this job read. */
   const unchanged = async (entryId: string) => {
-    const now = await ctx.clockify.timeEntries
-      .get({ timeEntryId: entryId })
-      .catch(async (error: unknown) => {
-        if (await isClockifyNotFound(error)) return undefined;
-        throw error;
-      });
-    const { start, end } = now?.timeInterval ?? {};
+    const now = await find(entryId);
     const read = current.get(entryId);
-    if (!now || !read || !start || !end) return undefined;
-    const same =
-      fingerprint({ start, end, description: now.description ?? "" }) ===
-      fingerprint(read);
-    return same ? now : undefined;
+    if (!now || !read) return undefined;
+    return fingerprint(contentOf(now)) === fingerprint(read) ? now : undefined;
   };
 
   let created = 0;
@@ -331,6 +354,7 @@ const handler: JobHandler<"jobs.sync"> = async (ctx) => {
     updated: plan.update.length,
     removed: plan.remove.length,
     left: plan.left.length,
+    deleted: plan.left.filter(({ by }) => by === "deleted").length,
     held: plan.held.length,
     theirs,
     unresolved,
@@ -420,10 +444,11 @@ import type { WebhookHandler } from "../generated/handlers.js";
 const handler: WebhookHandler<"webhooks.timers"> = async (ctx) => {
   const entry = await deliveredEntry(ctx.clockify, ctx);
   if (!entry) return;
-  const managersOf = await projectManagers(ctx.clockify);
-  const { people, standIn } = entry.projectId
-    ? managersOf(entry.projectId)
-    : await teamManagers(ctx.clockify, ctx.payload.userId);
+  // Both read the people once. Then ask managersOf for as many projects or people as you like.
+  const managersOf = entry.projectId
+    ? await projectManagers(ctx.clockify)
+    : await teamManagers(ctx.clockify);
+  const { people, standIn } = await managersOf(entry.projectId ?? ctx.payload.userId);
   // Send the message to each person here. A project can have several managers.
   await ctx.storage.put("told", ctx.payload.id, {
     people: people.map(({ id }) => id),

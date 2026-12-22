@@ -80,8 +80,14 @@
   {
     "bug": "a page that names the wrong approver",
     "file": "src/handlers/components.payroll.ts",
-    "from": "Approved by ${period.approval?.by",
-    "to": "Approved by ${period.confirmation?.by"
+    "from": "Approved by ${nameOf(config, period.approval?.by",
+    "to": "Approved by ${nameOf(config, period.confirmation?.by"
+  },
+  {
+    "bug": "a page that shows the ID of who did what",
+    "file": "src/handlers/components.payroll.ts",
+    "from": "nameOf(config, item.by)",
+    "to": "item.by"
   },
   {
     "bug": "a confirm form that carries another digest",

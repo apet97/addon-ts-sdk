@@ -11,7 +11,7 @@ import {
 } from "../src/lib/feeds.js";
 import type { DataTable } from "../src/lib/measure.js";
 import { serialize } from "../src/lib/serialize.js";
-import { CREATE_DEFAULTS, entries, lab, lines, random } from "./lab.js";
+import { CREATE_DEFAULTS, entries, lab, lines, OTHER, random } from "./lab.js";
 
 const input = {
   name: "Hours",
@@ -201,8 +201,14 @@ async function checkPageAndActions(target: CompiledAddon) {
       "project, user",
       "2026-11-01 to 2026-11-03",
       "Europe/Belgrade",
-      l.clock.userId,
+      "Mock User",
     ]);
+    // Another admin reads who defined it, not their own name.
+    const theirs = await l.clock.sendComponent("/components/feeds", {
+      user: OTHER,
+      role: "admin",
+    });
+    assert.match(await theirs.text(), /<td>Mock User<\/td>/);
     assert.match(
       html,
       /entries and billableDuration have a number only in the total lines/,

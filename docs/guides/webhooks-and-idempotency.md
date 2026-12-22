@@ -105,6 +105,9 @@ delivery, and `currentRecord(ctx, read)` any other record. Both give `undefined`
 - Every other refusal, such as 401 or 403, says nothing about the record. It fails the delivery, and
   Clockify sends it again.
 
+Outside a delivery, for example in a job that looks after an entry whose ID it stored, `recordOrGone(read)` reads once
+and gives `undefined` when Clockify no longer has the record.
+
 A reading is as old as its request, so to compare which state is newer, take `ctx.now()` before the read.
 
 ## Which events to receive
@@ -129,8 +132,9 @@ events. An expense that comes back sends only `EXPENSE_RESTORED`.
 
 `create-clockify-addon` refuses a spec that receives one of these events and misses another that
 completes it (`E_WEBHOOK_EVENTS`). An add-on with tables of its own needs every event that changes,
-removes or restores a record that it follows. To leave an event out on purpose, write the reason in
-the webhook's `without` field. The proposal shows it.
+removes or restores a record that it follows. A time-off request is such a record: only
+`TIME_OFF_REQUEST_WITHDRAWN` tells that a person took it back. To leave an event out on purpose, write
+the reason in the webhook's `without` field. The proposal shows it.
 
 ## What your application must do
 

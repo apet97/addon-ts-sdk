@@ -263,7 +263,10 @@ export const helper = <M>(message: M) => ({ ...message, headers: { authorization
         },
         {
           "src/handlers/jobs.send.ts": job("send", send),
-          "src/handlers/jobs.middle.ts": job("middle", `await ctx.jobs.start("send");`),
+          "src/handlers/jobs.middle.ts": job(
+            "middle",
+            `return (await ctx.jobs.start("send")).status;`,
+          ),
           "src/handlers/jobs.cleanup.ts": job("cleanup", body),
         },
       );
@@ -293,7 +296,8 @@ export const helper = <M>(message: M) => ({ ...message, headers: { authorization
           [`src/handlers/${id}.ts`]: handler(
             `Projection${hook}`,
             id,
-            `await ctx.jobs.start("send");`,
+            `const { status } = await ctx.jobs.start("send");
+  if (status === "refused") return;`,
           ),
         },
       );

@@ -160,6 +160,10 @@ pool. Call `close()` to drain the server and jobs. Workers use the `DB` binding 
 Reserve memory storage for local development. SQL stores check settings revisions and cascade
 installation deletion to dependent records. Each migration element must contain one SQL statement.
 Put a table and its index in separate elements of the same migration. A trailing semicolon is valid.
+The database keeps a digest of the statements of each version that ran. If a version has other
+statements at a later start, the add-on does not start, and the error names the version. Put back the
+statements that ran, and give the change a new version. A new layout of a statement is no change: you
+can change line breaks, comments, the last semicolon, and white space beside a bracket or a comma.
 Drain old workers before applying SDK migrations `v2` through `v4`. Migration `v2` preserves
 completed once-only keys, separates reconciliation by mode and initializes the confirmed
 deadline from each stored expiry. A running legacy lease with no dirty flag is retained as
@@ -378,8 +382,8 @@ block the slot. While the lease is confirmed, they return `open-subject-exists`.
 In `defineAddon`, a start without `expectedRevision` that returns `already-running` because
 another process holds the lease tries once more one second after that lease expires, if that
 process never ended the run. A job that a crash stopped resumes soon after a restart, not at its
-next scheduled run. A live process renews its lease and keeps the job. Without lease renewal
-timers, as on D1, there is no second attempt.
+next scheduled run. A live process renews its lease and keeps the job, on every database. On D1
+there is no second attempt, because a Worker ends with its request.
 
 A receipt stays for seven days after its run started. After that, the next start of the same
 subject deletes it, at most 500 receipts in one start. The receipts of open runs and the newest

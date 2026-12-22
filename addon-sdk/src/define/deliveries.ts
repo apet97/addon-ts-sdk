@@ -60,7 +60,8 @@ export async function currentRecord<T>(
 }
 
 /**
- * The record as one read returns it, or undefined when Clockify no longer has it. Use it where the record is not new.
+ * The record as one read returns it, or undefined when Clockify no longer has it. Use it outside a delivery, for a record
+ * that is not new, such as an entry whose ID a job stored: `recordOrGone(() => ctx.clockify.timeEntries.get({ timeEntryId }))`.
  * Each other failure is thrown, because it does not say that the record is gone.
  */
 export async function recordOrGone<T>(read: () => PromiseLike<T>): Promise<T | undefined> {

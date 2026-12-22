@@ -1,6 +1,7 @@
 import { spawnSync } from "node:child_process";
 import { writeFile } from "node:fs/promises";
 import { expect, it } from "vitest";
+import { older, projectNode } from "../../create-clockify-addon/src/node-version.mjs";
 import { generated, handlerFile, ready, readinessTimeoutMs } from "./readiness-projects";
 
 type At = (name: string) => string;
@@ -120,7 +121,11 @@ it(
   readinessTimeoutMs,
 );
 
-it.each(["node", "worker"] as const)(
+// The tests of a Worker project run in miniflare, which does not load on the oldest Node of the packages.
+const runtimes = older(process.versions.node, projectNode)
+  ? (["node"] as const)
+  : (["node", "worker"] as const);
+it.each(runtimes)(
   "lets scheduled jobs with one open run per workspace take turns on %s",
   async (runtime) => {
     const spec = {

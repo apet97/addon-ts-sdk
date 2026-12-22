@@ -10,7 +10,7 @@ const timeoutMs = 300_000;
 /** A generated add-on with one job for each entry of `jobs`, whose handler has that code, and what the check says. */
 async function checked(
   jobs: Record<string, string>,
-  { uses, lib = "", decisions }: { uses: string[]; lib?: string; decisions?: object },
+  { uses, lib = "", ...spec }: { uses: string[]; lib?: string; [part: string]: unknown },
 ) {
   const directory = await mkdtemp(join(tmpdir(), "timer-checks-"));
   onTestFinished(() => rm(directory, { recursive: true, force: true }));
@@ -24,7 +24,7 @@ async function checked(
       runtime: "node",
       store: "sqlite",
       jobs: Object.fromEntries(Object.keys(jobs).map((id) => [id, { every: "hour", uses }])),
-      ...(decisions && { decisions }),
+      ...spec,
     } as never,
   });
   await symlink(join(repository, "node_modules"), join(directory, "node_modules"), "junction");
@@ -36,10 +36,8 @@ async function checked(
       `import { dayWindow, listAll, stopTimer, timeEntriesIn } from "@apet97/clockify-addon-sdk/define";
 import * as shared from "../lib/shared.js";
 import type { JobHandler } from "../generated/handlers.js";
-void [dayWindow, listAll, stopTimer, timeEntriesIn, shared];
 const userId = "5eed00000000000000000002";
 const timer = { id: "5eed00000000000000000001", userId, timeInterval: { start: "2026-11-02T08:00:00Z" } };
-void timer;
 const handler: JobHandler<"jobs.${id}"> = async (ctx) => {
 ${code}
 };
@@ -70,7 +68,7 @@ describe("a stop that ended another timer", { timeout: timeoutMs }, () => {
       Object.keys(jobs).map((id) => ["E_OTHER_STOPPED", `jobs.${id}`]),
     );
     const { message } = findings[0]!;
-    expect(message).toContain("jobs.dropped stops a timer at src/handlers/jobs.dropped.ts:9");
+    expect(message).toContain("jobs.dropped stops a timer at src/handlers/jobs.dropped.ts:7");
     expect(message).toContain('if (stopped.status === "other-stopped")');
     expect(message).toContain("// other-stopped: <reason>");
   });
@@ -113,5 +111,77 @@ describe("a stop that ended another timer", { timeout: timeoutMs }, () => {
       ["E_OTHER_STOPPED", "jobs.empty"],
     ]);
     expect(findings[0]!.message).toContain("other-stopped comment above gives no reason");
+  });
+});
+
+describe("an add-on that counts running timers", { timeout: timeoutMs }, () => {
+  const uses = ["timeEntries.listForUser", "timeEntries.listInProgress", "reports.detailed"];
+  const decided = (choice: string) => ({
+    decisions: { "period.runningTimers": { choice, by: "answered" } },
+  });
+  const contradicted = (...items: string[]) =>
+    items.map((item) => ["E_DECISION_CONTRADICTED", item, "period.runningTimers"]);
+  const found = async (jobs: Record<string, string>, spec: object = {}, choice = "counted") => {
+    const { findings } = await checked(jobs, { uses, ...decided(choice), ...spec });
+    return {
+      items: findings.map(({ code, item, decision }) => [code, item, decision]),
+      message: findings[0]?.message,
+    };
+  };
+
+  const total = (options: string, before = "") => `${before}
+  let count = 0;
+  const week = dayWindow("2026-11-02", "2026-11-08", "UTC");
+  for await (const entry of timeEntriesIn(ctx.clockify, week, ${options})) count += entry ? 1 : 0;
+  return { count };`;
+  const finished = '{ userId, types: ["REGULAR"] }';
+  const listed = "void (await listAll(ctx.clockify.timeEntries.listInProgress));";
+  const report = `await ctx.clockify.reports.detailed({
+    dateRangeStart: "2026-11-02T00:00:00.000Z",
+    dateRangeEnd: "2026-11-08T23:59:59.999Z",
+    detailedFilter: { page: 1, pageSize: 200 },
+  });`;
+  const jobs = {
+    finished: total(finished),
+    off: total('{ userId, types: ["REGULAR"], running: false }'),
+    named: total("options", `const options = ${finished} as const;`),
+    // These read the timers too, or the code decides it later.
+    running: total('{ userId, types: ["REGULAR"], running: true }'),
+    beside: total(finished, listed),
+    direct: "return { entries: await ctx.clockify.timeEntries.listForUser({ userId }) };",
+    chosen: total('{ userId, types: ["REGULAR"], running: ctx.now() > 0 }'),
+    // Another job of this add-on has the timers.
+    reported: report,
+  };
+
+  it("reads them wherever it reads entries", async () => {
+    const { items, message } = await found(jobs);
+    expect(items).toEqual(contradicted("jobs.finished", "jobs.off", "jobs.named"));
+    expect(message).toContain("timeEntriesIn without running: true");
+    expect(message).toContain("skip the entries without an end");
+  });
+
+  it("does not take the time from reports alone, which list no timer", async () => {
+    const { items, message } = await found({ reported: report });
+    expect(items).toEqual(contradicted("jobs.reported"));
+    expect(message).toContain("reports.detailed, which lists no running timer");
+    expect(message).toContain("timeEntries.listInProgress");
+    expect((await found({ reported: report, listed })).items).toEqual([]);
+  });
+
+  it("does not keep a copy of finished entries only", async () => {
+    const copy = (running: boolean) => ({
+      projections: { entries: { source: "timeEntries", running } },
+    });
+    expect((await found({ reported: report }, copy(false))).items).toEqual(
+      contradicted("projections.entries"),
+    );
+    expect((await found({ reported: report }, copy(true))).items).toEqual([]);
+    expect((await found({ listed }, copy(false))).items).toEqual([]);
+  });
+
+  it("may read them for another decision", async () => {
+    // A page can list the timers and count each one as zero seconds.
+    expect((await found(jobs, {}, "skipped")).items).toEqual([]);
   });
 });

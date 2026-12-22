@@ -1,0 +1,56 @@
+[
+  {
+    "bug": "an add-on that changes an entry that a person described since the preview",
+    "file": "src/handlers/jobs.fix.ts",
+    "from": "return entry && wrong(entry) ? entry : undefined;",
+    "to": "return entry;"
+  },
+  {
+    "bug": "an add-on that drops the other fields of an entry",
+    "file": "src/handlers/jobs.fix.ts",
+    "from": "timeEntryUpdate.body(entry, change(text))",
+    "to": "{ start: entry.timeInterval.start, end: entry.timeInterval.end ?? undefined, ...change(text) }"
+  },
+  {
+    "bug": "an add-on that skips the last entry",
+    "file": "src/handlers/jobs.fix.ts",
+    "from": "Object.entries(outcomes))",
+    "to": "Object.entries(outcomes).slice(0, -1))"
+  },
+  {
+    "bug": "an add-on that lists entries that are right",
+    "file": "src/handlers/components.fix.ts",
+    "from": "if (wrong(entry))",
+    "to": "if (entry.id)"
+  },
+  {
+    "bug": "an add-on that opens with every entry chosen",
+    "file": "src/handlers/components.fix.ts",
+    "from": "value: [],",
+    "to": "value: shown,"
+  },
+  {
+    "bug": "an add-on that calls each entry fixed",
+    "file": "src/handlers/jobs.fix.ts",
+    "from": "return deleted ? \"deleted\" : \"already right\";",
+    "to": "return \"fixed\";"
+  },
+  {
+    "bug": "an add-on that stops at an entry that Clockify does not give",
+    "file": "src/handlers/jobs.fix.ts",
+    "from": "if (!classifyClockifyError(error)) throw error;",
+    "to": "throw error;"
+  },
+  {
+    "bug": "an add-on that never goes on with a fix that stopped",
+    "file": "src/handlers/jobs.resume.ts",
+    "from": "if (!run) return",
+    "to": "if (run) return"
+  },
+  {
+    "bug": "an add-on that does not say that a fix stopped",
+    "file": "src/handlers/components.fix.ts",
+    "from": "\", which stopped. ",
+    "to": "\". "
+  }
+]

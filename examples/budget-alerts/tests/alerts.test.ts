@@ -755,6 +755,57 @@ for (const store of stores) {
     });
   });
 
+  test(`${store}: the form offers an old alert too, when the newer ones are acknowledged`, async (t) => {
+    const it = await lab(t, store);
+    await it.db.atomic(
+      Array.from({ length: 102 }, (_, index) =>
+        sql(
+          "INSERT INTO alerts (workspace_id, alert_id, number, project_id, project_name, unit, percent, period_start, crossing, used, budget, raised_at, delivery) VALUES (?, ?, ?, ?, 'Site', 'time', 50, 0, ?, 18000, 36000, ?, 'unsent')",
+          [
+            it.clock.workspaceId,
+            crypto.randomUUID(),
+            index + 1,
+            SITE,
+            index + 1,
+            Date.now(),
+          ],
+        ),
+      ),
+    );
+    const label = (number: number) =>
+      `Alert ${number}: Site, 50 % of the time budget`;
+    const offered = async () => {
+      const page = await it.clock.sendComponent("/components/alerts");
+      return new Set(
+        [...(await page.text()).matchAll(/value="(Alert \d+: [^"]+)"/g)].map(
+          ([, value]) => value,
+        ),
+      );
+    };
+    const newest = await offered();
+    assert.equal(newest.size, 100);
+    assert.equal(newest.has(label(2)), false);
+    const acknowledge = async (...numbers: number[]) =>
+      (
+        await it.action("/actions/acknowledge", {
+          alerts: numbers.map(label),
+        })
+      ).body;
+    assert.deepEqual(await acknowledge(102, 101), {
+      message: "Acknowledged 2 alerts.",
+      acknowledged: 2,
+    });
+    assert.ok((await offered()).has(label(2)));
+    // Another admin's page still offers 101.
+    assert.deepEqual(await acknowledge(101, 2, 1), {
+      message: "Acknowledged 2 alerts.",
+      acknowledged: 2,
+    });
+    const rest = await offered();
+    assert.equal(rest.size, 98);
+    assert.equal(rest.has(label(1)), false);
+  });
+
   test(`${store}: settings check each field and keep the saved secret until it is replaced or cleared`, async (t) => {
     const it = await lab(t, store);
     const valid = {

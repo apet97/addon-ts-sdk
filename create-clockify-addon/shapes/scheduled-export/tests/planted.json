@@ -1,0 +1,32 @@
+[
+  {
+    "bug": "an add-on that serves an export after its admin lost the role",
+    "file": "src/handlers/links.feed.ts",
+    "from": "!(await ownerHasAccess(",
+    "to": "false && !(await ownerHasAccess("
+  },
+  {
+    "bug": "an add-on that reads the days in UTC",
+    "file": "src/lib/rows.ts",
+    "from": "addDays(today, -1), timeZone)",
+    "to": "addDays(today, -1), \"UTC\")"
+  },
+  {
+    "bug": "an add-on that includes the day that is not over",
+    "file": "src/lib/rows.ts",
+    "from": "addDays(today, -1)",
+    "to": "today"
+  },
+  {
+    "bug": "an add-on that gives a spreadsheet a text that it runs",
+    "file": "src/lib/rows.ts",
+    "from": "line.map(csvCell)",
+    "to": "line.map((cell) => `\"${cell.replaceAll('\"', '\"\"')}\"`)"
+  },
+  {
+    "bug": "an add-on that counts breaks",
+    "file": "src/lib/rows.ts",
+    "from": "types: [\"REGULAR\"],",
+    "to": "types: \"all\","
+  }
+]

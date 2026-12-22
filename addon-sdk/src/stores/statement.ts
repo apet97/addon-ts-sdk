@@ -27,53 +27,89 @@ function endOfComment(text: string, start: number, nested: boolean) {
   return text.length;
 }
 
+interface Part {
+  readonly kind: "space" | "quote" | "other";
+  readonly text: string;
+  readonly start: number;
+}
+
+/** The parts of a statement: a white space character or a comment, a quoted text, or one other character. */
+function* partsOf(text: string, dialect?: SqlDialect): Generator<Part> {
+  const pg = dialect === "postgres";
+  for (let start = 0; start < text.length;) {
+    const ch = text[start];
+    let kind: Part["kind"] = "other";
+    let end = start + 1;
+    if (/\s/.test(ch)) kind = "space";
+    else if (text.startsWith("--", start)) {
+      const length = text.slice(start).search(pg ? /[\r\n]/ : /\n/);
+      kind = "space";
+      end = length < 0 ? text.length : start + length;
+    } else if (text.startsWith("/*", start)) {
+      kind = "space";
+      end = endOfComment(text, start, pg || !dialect);
+    } else if (ch === "'" || ch === '"' || (!pg && (ch === "[" || ch === "`"))) {
+      const escape =
+        ch === "'" &&
+        (pg || !dialect) &&
+        /(?:^|[^a-z0-9_$])e$/i.test(text.slice(Math.max(0, start - 2), start));
+      kind = "quote";
+      end = endOfQuote(text, start, escape);
+    } else if (ch === "$" && (pg || !dialect) && !/[\w$]/.test(text[start - 1] ?? "")) {
+      const tag = /^\$(?:[a-z_]\w*)?\$/i.exec(text.slice(start))?.[0];
+      if (tag) {
+        const close = text.indexOf(tag, start + tag.length);
+        if (close < 0) throw new Error("Unterminated SQL dollar quote.");
+        kind = "quote";
+        end = close + tag.length;
+      }
+    }
+    yield { kind, text: text.slice(start, end), start };
+    start = end;
+  }
+}
+
 export function singleStatement(text: string, dialect?: SqlDialect): string {
   if (text.includes("\0")) throw new Error("SQL must not contain NUL.");
   const pg = dialect === "postgres";
   if (!text.includes(";") && (!pg || !text.includes("?")) && /^\s*\w/.test(text)) return text;
   let phase: "empty" | "statement" | "ended" = "empty";
   let output = "";
-  let start = 0;
+  let copied = 0;
   let param = 0;
-  for (let i = 0; i < text.length;) {
-    const ch = text[i];
-    if (/\s/.test(ch)) {
-      i++;
-    } else if (text.startsWith("--", i)) {
-      const end = text.slice(i).search(pg ? /[\r\n]/ : /\n/);
-      i = end < 0 ? text.length : i + end;
-    } else if (text.startsWith("/*", i)) {
-      i = endOfComment(text, i, pg || !dialect);
-    } else if (ch === ";") {
+  for (const part of partsOf(text, dialect)) {
+    if (part.kind === "space") continue;
+    if (part.text === ";") {
       if (phase === "statement") phase = "ended";
-      i++;
-    } else {
-      if (phase === "ended") throw new Error("Use one SQL statement per SqlStatement.");
-      phase = "statement";
-      if (ch === "'" || ch === '"' || (!pg && (ch === "[" || ch === "`"))) {
-        const escape =
-          ch === "'" &&
-          (pg || !dialect) &&
-          /(?:^|[^a-z0-9_$])e$/i.test(text.slice(Math.max(0, i - 2), i));
-        i = endOfQuote(text, i, escape);
-      } else if (ch === "$" && (pg || !dialect) && !/[\w$]/.test(text[i - 1] ?? "")) {
-        const tag = /^\$(?:[a-z_]\w*)?\$/i.exec(text.slice(i))?.[0];
-        if (!tag) {
-          i++;
-          continue;
-        }
-        const end = text.indexOf(tag, i + tag.length);
-        if (end < 0) throw new Error("Unterminated SQL dollar quote.");
-        i = end + tag.length;
-      } else {
-        if (pg && ch === "?") {
-          output += text.slice(start, i) + "$" + ++param;
-          start = i + 1;
-        }
-        i++;
-      }
+      continue;
+    }
+    if (phase === "ended") throw new Error("Use one SQL statement per SqlStatement.");
+    phase = "statement";
+    if (pg && part.text === "?") {
+      output += text.slice(copied, part.start) + "$" + ++param;
+      copied = part.start + 1;
     }
   }
   if (phase === "empty") throw new Error("Expected one SQL statement.");
-  return output + text.slice(start);
+  return output + text.slice(copied);
+}
+
+/**
+ * The text of one statement without its layout. White space and comments count as one space, and as nothing beside a
+ * bracket or a comma. The last semicolon does not count. A quoted text stays as it is. White space beside an operator
+ * counts, because PostgreSQL reads `=-` and `= -` differently.
+ */
+export function withoutLayout(text: string, dialect: SqlDialect): string {
+  let output = "";
+  let space = false;
+  let tight = true;
+  for (const part of partsOf(text, dialect)) {
+    if (part.kind === "space") space = true;
+    if (part.kind === "space" || part.text === ";") continue;
+    const punctuation = /^[(),]$/.test(part.text);
+    output += (space && !tight && !punctuation ? " " : "") + part.text;
+    tight = punctuation;
+    space = false;
+  }
+  return output;
 }

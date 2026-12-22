@@ -1,5 +1,5 @@
-// Source and Clockify inputs that the invariant runs hold fixed (the twin admits only some shapes), each varied here
-// against values worked out by hand. tests/planted.json lists a bug for each that ignores the input.
+// Source and Clockify inputs that the invariant runs hold fixed, each varied here against values worked out by hand.
+// tests/planted.json lists a bug for each that ignores the input.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { csvAdapter } from "../src/lib/adapters/csv.js";

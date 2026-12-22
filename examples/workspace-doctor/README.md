@@ -52,7 +52,7 @@ each admin is kept in `ctx.storage`, which uninstall deletes.
   what the doctor read; uninstall leaves no rows.
 - `tests/outputs.test.ts`: the same invariants with every cause at once, and in workspaces that differ in one input:
   a member's own rate, reports that do not round, another rounding step, another period.
-- `tests/planted.json`: 21 bugs. `npm run planted` plants each in a copy of the app and warns when no test notices it.
+- `tests/planted.json` lists bugs. `npm run planted` plants each in a copy of the app and warns when no test notices it.
 - `tests/independent.test.ts`: the promises of this README as an admin meets them, with expected figures worked out
   by hand.
 - `tests/host.test.ts`: `create-clockify-addon --host --offline` installs, screenshots and removes it.

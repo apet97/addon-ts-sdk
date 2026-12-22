@@ -42,6 +42,12 @@
     "to": "wallClock(row.spent_date, DAY_START_MINUTES, \"UTC\");"
   },
   {
+    "bug": "an import that leaves the member's rate as it is",
+    "file": "src/lib/engine.ts",
+    "from": "segment.billableCents > 0 ? segment.billableCents : null,",
+    "to": "null,"
+  },
+  {
     "bug": "a page that asks for the progress under the migration's ID",
     "file": "src/handlers/components.migrate.ts",
     "from": "ctx.jobs.progress(importSubject(migration))",

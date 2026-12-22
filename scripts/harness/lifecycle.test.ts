@@ -90,6 +90,7 @@ test("a verified install stores both tokens and handles settings, status, deleti
       saved.authToken === clock.authToken &&
       saved.webhooks?.length === 20,
   );
+  // The signed URL of developer.clockify.me has no version. The emulator adds one to its own.
   assert.equal(saved.backendUrl, "https://developer.clockify.me/api");
   const details = { id: "details", name: "Show build details", value: false };
   assert.equal(
