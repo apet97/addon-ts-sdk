@@ -38,13 +38,12 @@ Run commands from the repository root. You need Node 24.15 or later to build an 
 | `npm run verify:formal`                                          | Check the bounded models of storage, leases, clients, signed requests, registration, jobs, definitions and spec generation. Every group must pass. For selectors and counterexamples, see the [verification skill](.claude/skills/verify-clockify-addon-invariants/SKILL.md).                                            |
 | `npm run bench:agents -- --dry-run`                              | Validate the benchmark tasks and grade the reference solutions. It starts no agent.                                                                                                                                                                                                                                      |
 | `npm run verify:full`                                            | Run before a push: the paired build, all tests, the type check, and the generated, docs, formal and proofs checks.                                                                                                                                                                                                       |
-| `npm run ci:verify`                                              | The complete gate, `verify:formal` included. It needs much memory and time. CI runs its parts in parallel: `ci:sdk`, `test:creator:1` to `test:creator:3`, `ci:packages`, `verify:examples:1`, `verify:examples:2` and `verify:formal`.                                                                                  |
+| `npm run ci:verify`                                              | The complete gate, `verify:formal` included. It needs much memory and time. CI runs its parts in parallel: `ci:sdk`, `test:creator:1` to `test:creator:3`, `ci:packages`, `verify:examples:1`, `verify:examples:2`, `verify:planted:1` to `verify:planted:5` and `verify:formal`.                                        |
 | `npm run proofs`                                                 | List the registered checks. `npm run proofs:check` checks that list. [Quality gates](docs/maintainers/quality-gates.md) describes every gate.                                                                                                                                                                            |
 
-Four changes need a second step:
+Three changes need a second step:
 
 - **The spec schema, the SDK types, an example or a skill source:** run `npm run docs:agents`, then `npm run docs:agents:check` and `npm run verify:docs`.
-- **A new example:** add it to `verify:examples:1` or `verify:examples:2` in `package.json`. A test fails until you do.
 - **The public declarations:** build, run `npm run verify:public-api -w @apet97/clockify-addon-sdk -- --update`, and review the snapshot diff.
 - **The `ci:verify` script:** change `docs/maintainers/quality-gates.md` too. It numbers the steps, and a test compares them. Each step belongs to one job of `.github/workflows/ci.yml`.
 
@@ -103,7 +102,8 @@ Measured on developer.clockify.me unless marked. Details: [token validation](add
 
 - A call outside the manifest's scopes answers 401 `Addon with id <id> does not have permission <SCOPE>.`, not the documented 403.
 - The owner's component (iframe) token lives 30 minutes and has no time zone claim. The installation token lives 100 years.
-- Uninstall revokes the installation token at once (401, code 4017). A reinstall issues a new token with a new `addonId` and the same `user`. Store the token from every `INSTALLED`. Never key data by `addonId`.
+- Clockify refuses the new installation token with 401 (code 4017) until the add-on has answered `INSTALLED`, and accepts it 1 to 2 ms after the answer (two installations). `TOKEN_ACTIVATION_MS` holds the limit that a job waits.
+- Uninstall revokes the installation token at once (401, code 4017). A reinstall issues a new token with a new `addonId` and the same `user`. Store the token from every `INSTALLED`. Never key data by `addonId` alone.
 - Clockify's own 429 (`message` "Too many requests!" or "Too many requests") refuses a write before it applies it (owner-stated, from a production measurement). `writeOnce` and `ClockifyAddonClient` resend only that, through the peer SDK's `resendRefusedWrite`.
 - The time-entry list reads its `start` and `end` on the caller's clock, not as instants. `create-clockify-addon --check` reports a direct call that sends them as `E_RAW_TIME_WINDOW` ([creator README](create-clockify-addon/README.md)).
 - The plan and the caller's role change answers. The local host and `--ready --plan PLAN` use the peer SDK's plan matrix (`spec/model/plans.json`) and measured role table (`spec/model/roles.json`). Owner and admin answer the same, except that an admin cannot deactivate other admins or the owner.

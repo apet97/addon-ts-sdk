@@ -40,7 +40,7 @@ The handler type is `JobHandler<"jobs.<id>">`. Return a JSON value; the SDK stor
 - `settings`: The managed setting values. A field without a saved value has its declared value.
 - `workspaceId`: The workspace ID from the verified Clockify token.
 - `addonId`: The add-on ID from the verified Clockify token.
-- `clockify`: The Clockify operations in `uses`, for this workspace. A component, a view and an action call with the viewer's token, and so with the viewer's rights. A webhook, a lifecycle hook, a job and a link page call with the installation token. Another operation throws `BridgeGuardError`.
+- `clockify`: The Clockify operations in `uses`, for this workspace. A component, a view and an action call with the viewer's token, and so with the viewer's rights. A webhook, a lifecycle hook, a job and a link page call with the installation token. `installed` and `deleted` have no client. Another operation throws `BridgeGuardError`.
 - `storage`: JSON storage confined to this installation. Uninstall deletes it.
 - `now`: The time in milliseconds since the epoch, on the add-on's clock (the `now` given to `instantiate`): the real time in production, Clockify's time under `checkInvariants` and the local host. Read the time here, not from `Date.now()` or `new Date()`, so that tests run the handler at the dates they choose. A reading of Clockify is as old as its request: to compare which state is newer, take the time before the read.
 - `outside`: The services in `outside` of the spec, by ID, such as `ctx.outside.mail.fetch("/search", init)`. A job sends them messages with `ctx.deliver`. There is no other way to call a host outside Clockify. The generated context types them with `WithOutside`; without a declaration there is nothing to call.
@@ -53,7 +53,7 @@ The handler type is `JobHandler<"jobs.<id>">`. Return a JSON value; the SDK stor
 - `subjectId`: The subject ID given to `start`, a random UUID when it gave none, or the job name for a scheduled run.
 - `kind`: The kind given to `start`, else the job's own kind.
 - `data`: The data that `start` stored when it created the subject.
-- `sleep`: Wait `ms` milliseconds on the add-on's clock (the `now` given to `instantiate`), checking the fence at least every quarter second. Throws as `fence` does when the run loses its job. Pass it as `sleep` to the peer's `createClockifyLag`, so read-backs wait on the same clock.
+- `sleep`: Wait `ms` milliseconds on the add-on's clock (the `now` given to `instantiate`), checking the fence every ten seconds and at the end. Throws as `fence` does when the run loses its job. Pass it as `sleep` to the peer's `createClockifyLag`, so read-backs wait on the same clock.
 
 ```ts
 import type { JobHandler } from "../generated/handlers.js";

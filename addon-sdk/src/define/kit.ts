@@ -8,6 +8,7 @@ import {
   sqlText,
   type SqlDatabase,
   type SqlMigration,
+  type SqlStatement,
 } from "../stores/sql";
 import { AddonDefinitionError, type JsonValue } from "./common";
 import { InstallationRemoved } from "./context";
@@ -253,13 +254,18 @@ export interface Kit {
   failedAt(workspaceId: string, addonId: string, id: string): Promise<number | undefined>;
   /** Forget a failure, because a later attempt succeeded. */
   settleFailure(workspaceId: string, addonId: string, id: string): Promise<void>;
+  /**
+   * Store how far a run has come. `owned` is a query that gives a row while the run owns its job: for a run that lost
+   * its job, it stores nothing and answers false.
+   */
   setProgress(
     workspaceId: string,
     addonId: string,
     subject: { id: string; generation: string },
     progress: Omit<JobProgress, "updatedAt">,
     generation?: string,
-  ): Promise<void>;
+    owned?: SqlStatement,
+  ): Promise<boolean>;
   progress(
     workspaceId: string,
     addonId: string,
@@ -452,6 +458,7 @@ function memoryKit(
         generation: subject.generation,
         updatedAt: now(),
       });
+      return true;
     },
     async progress(w, a, subject) {
       const found = (await slot(w, a))?.progress.get(
@@ -803,13 +810,13 @@ function sqlKit(db: SqlDatabase, now: () => number, refuse: () => InstallationRe
         ]),
       );
     },
-    async setProgress(w, a, subject, { done, total, message }, generation) {
+    async setProgress(w, a, subject, { done, total, message }, generation, owned) {
       const own = installed(w, a, generation);
       const rows = await db.run(
         sql(
           `INSERT INTO clockify_addon_job_progress
             (subject_id, generation, workspace_id, addon_id, done, total, message, updated_at)
-           SELECT ?, ?, ?, ?, ?, ?, ?, ? WHERE ${own.exists}
+           SELECT ?, ?, ?, ?, ?, ?, ?, ? WHERE ${own.exists}${owned ? ` AND EXISTS (${owned.sql})` : ""}
            ON CONFLICT (workspace_id, addon_id, subject_id, generation) DO UPDATE SET done = excluded.done,
              total = excluded.total, message = excluded.message, updated_at = excluded.updated_at
            RETURNING subject_id`,
@@ -823,10 +830,12 @@ function sqlKit(db: SqlDatabase, now: () => number, refuse: () => InstallationRe
             message ?? null,
             now(),
             ...own.params,
+            ...(owned?.params ?? []),
           ],
         ),
       );
-      if (!rows.length) await require(w, a, generation);
+      if (!rows.length && !owned) await require(w, a, generation);
+      return rows.length > 0;
     },
     async progress(w, a, subject) {
       const row = await firstRow(

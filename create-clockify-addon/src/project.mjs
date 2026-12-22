@@ -1,4 +1,5 @@
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import pkg from "../package.json" with { type: "json" };
 import { cronLine } from "./cron.mjs";
 import { e2e, projectionTest, routeTests, twinHelper } from "./e2e.mjs";
@@ -84,16 +85,19 @@ export function tokenCodec(secret:unknown): ClockifyTokenCodec {
   };
 }`;
 
-const lint = `import tseslint from "typescript-eslint";
+/** The rules that need the types, beside the recommended ones of typescript-eslint. `propose` lints the invariants with the same. */
+export const lintRules = {
+  "@typescript-eslint/switch-exhaustiveness-check": "error",
+  "@typescript-eslint/no-unnecessary-condition": "error",
+};
+
+export const eslintConfig = `import tseslint from "typescript-eslint";
 export default [
   ...tseslint.configs.recommended,
   {
     files:["**/*.ts"],
     languageOptions:{parserOptions:{projectService:true,tsconfigRootDir:import.meta.dirname}},
-    rules:{
-      "@typescript-eslint/switch-exhaustiveness-check":"error",
-      "@typescript-eslint/no-unnecessary-condition":"error"
-    }
+    rules:${JSON.stringify(lintRules)}
   }
 ];`;
 
@@ -113,7 +117,10 @@ export const tsconfig = {
   include: ["src/**/*.ts", "tests/**/*.ts"],
 };
 
-function packageJson({ name, worker, postgres, once, store }, options) {
+function packageJson(
+  { name, worker, postgres, once, store, invariants },
+  options,
+) {
   const fields = {
     engines: { node: ">=" + projectNode },
     scripts: {
@@ -127,7 +134,7 @@ function packageJson({ name, worker, postgres, once, store }, options) {
       ready: "create-clockify-addon --ready",
       studio: "create-clockify-addon --studio",
       regenerate: "create-clockify-addon --regenerate",
-      lint: "eslint src tests --max-warnings=0",
+      lint: `eslint src tests${invariants ? " workflow" : ""} --max-warnings=0`,
       format: "prettier --write .",
       // The hint has no quotes, so that sh and cmd.exe print the same line.
       "format:check":
@@ -209,7 +216,7 @@ Use the build-clockify-addon skill in .claude/skills/build-clockify-addon/SKILL.
 2. Run npm run regenerate.
 3. Write the new files in src/handlers. Keep shared code in src/lib.
 
-After each change, run npm run format, then npm run verify. The work is done only when npm run verify passes. Before you submit a version for review, run npm run ready.
+After each change, run npm run format, then npm run verify. The work is done only when npm run verify passes. An entry with "by": "open" in addon.spec.json is a question that nobody has answered, so the work is not done yet. Before you submit a version for review, run npm run ready, which lists these questions too.
 
 Do not edit src/generated, manifest.json or the skill copies: the generator owns them. It also updates its other files, such as tests/twin.ts, until you edit them.
 ${routes ? "\nTest each view and action in tests/routes.test.ts, which the generator writes once the spec has one. Seed the emulated workspace with twin.user. Call the route with a signed token with twin.call. Check the reply and the workspace. npm test needs no Clockify account.\n" : ""}
@@ -236,6 +243,8 @@ export function project(plan, options) {
       .replace(/[^a-z0-9]+/g, "-")
       .replace(/^-|-$/g, "") || "clockify-addon";
   const variables = operatorVariables(spec, plan.directory);
+  // A project of the request workflow: its lint and its type check read the invariants too.
+  const invariants = existsSync(join(plan.directory, "workflow/invariants.ts"));
   const start = worker ? "worker" : "serve";
   const routeTested = routeSamples(slots).length > 0;
   // A webhook test needs the same harness as a route test: tests/twin.ts starts the add-on and acts as a user.
@@ -261,20 +270,23 @@ export function project(plan, options) {
     }),
     "manifest.json": JSON.stringify(manifest),
     "package.json": JSON.stringify(
-      packageJson({ name, worker, postgres, once, store: spec.store }, options),
+      packageJson(
+        { name, worker, postgres, once, store: spec.store, invariants },
+        options,
+      ),
     ),
-    "tsconfig.json": JSON.stringify(
-      worker
-        ? {
-            ...tsconfig,
-            compilerOptions: {
-              ...tsconfig.compilerOptions,
-              types: ["node", "@cloudflare/workers-types"],
-            },
-          }
-        : tsconfig,
-    ),
-    "eslint.config.mjs": lint,
+    "tsconfig.json": JSON.stringify({
+      ...tsconfig,
+      compilerOptions: {
+        ...tsconfig.compilerOptions,
+        ...(worker && { types: ["node", "@cloudflare/workers-types"] }),
+      },
+      include: [
+        ...tsconfig.include,
+        ...(invariants ? ["workflow/**/*.ts"] : []),
+      ],
+    }),
+    "eslint.config.mjs": eslintConfig,
     ".gitignore": `node_modules/\n.env*\n.dev.vars*\n.wrangler*/\n*.sqlite*\ncoverage/\ndist/\nworkflow/verified.json\n${temporaryFolders}${variables.length ? `!${envExample}\n` : ""}`,
     ...(variables.length && {
       [envExample]: envExampleText(variables, worker),

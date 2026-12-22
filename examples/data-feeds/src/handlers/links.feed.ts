@@ -1,11 +1,7 @@
 import { httpResponse } from "@apet97/clockify-addon-sdk/define";
 import type { LinkHandler } from "../generated/handlers.js";
-import {
-  FEEDS,
-  ownerHasAccess,
-  queryOf,
-  type FeedDefinition,
-} from "../lib/feeds.js";
+import { ownerHasAccess } from "../lib/access.js";
+import { FEEDS, queryOf, type FeedDefinition } from "../lib/feeds.js";
 import { measureReport } from "../lib/measure.js";
 import { serialize, type Format } from "../lib/serialize.js";
 
@@ -24,12 +20,7 @@ const handler: LinkHandler<"links.feed"> = async (ctx) => {
   const asked = ctx.request.query?.get("format") ?? feed.format;
   if (asked !== "json" && asked !== "csv")
     return refuse(400, "Use format=json or format=csv.");
-  if (
-    !(await ownerHasAccess(
-      (request) => ctx.clockify.users.list(request),
-      feed.owner,
-    ))
-  )
+  if (!(await ownerHasAccess(ctx.clockify, feed.owner)))
     return refuse(
       403,
       "The admin who defined this feed is no longer an admin of the workspace. Ask an admin to define it again.",

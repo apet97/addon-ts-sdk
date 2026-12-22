@@ -12,8 +12,15 @@ import {
 import { createRequire } from "node:module";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
-import { basename, join, relative, resolve } from "node:path";
+import { join, relative, resolve } from "node:path";
 import { createInterface } from "node:readline/promises";
+import {
+  canonical,
+  read,
+  sha256,
+  specContent,
+  workflowFiles,
+} from "./approval.mjs";
 import { compileSpec, locate, peer, sdk } from "./compile.mjs";
 import {
   decisionRisks,
@@ -23,7 +30,8 @@ import {
   summarizeDecisions,
   unaskedDecisions,
 } from "./decisions.mjs";
-import { invariantHarness } from "./e2e.mjs";
+import { untestedDecisions, untestedRisks } from "./decision-proofs.mjs";
+import { invariantHarness, projectionTest } from "./e2e.mjs";
 import { returningEvents } from "./events.mjs";
 import { lateDeletionRisks } from "./late-deletions.mjs";
 import {
@@ -53,6 +61,7 @@ import {
 import { runLocalHost } from "./host.mjs";
 import { AddonSpecError, refuse } from "./schema.mjs";
 import { changeLines, reviewChanges } from "./spec-diff.mjs";
+import { identityOf, requestText, requireEmpty, shapeRows } from "./shapes.mjs";
 import { generateFromSpec } from "./spec.mjs";
 import {
   keyRule,
@@ -73,16 +82,7 @@ import { recordRisks } from "./webhook-records.mjs";
 
 const client = "@apet97/clockify115-sdk";
 
-/** The workflow's own files. The generator leaves the `workflow/` folder alone. */
-export const workflowFiles = Object.freeze({
-  request: "workflow/request.md",
-  spec: "addon.spec.json",
-  invariants: "workflow/invariants.ts",
-  proposal: "workflow/PROPOSAL.md",
-  approval: "workflow/approval.json",
-  /** Written by a passing verify, and given an `audit` entry by a passing audit after it. */
-  verified: "workflow/verified.json",
-});
+export { workflowFiles };
 
 /** The steps in order. `run` stops at the first one that is not done. */
 export const workflowSteps = Object.freeze([
@@ -97,33 +97,13 @@ export const workflowSteps = Object.freeze([
   "preview",
 ]);
 
-const invariantsTest = "tests/invariants.test.ts";
+export const invariantsTest = "tests/invariants.test.ts";
 /** Set while the workflow runs the project's tests: it runs the approved invariants itself, so their test skips. */
 const workflowRunsInvariants = "CLOCKIFY_WORKFLOW_RUNS_INVARIANTS";
 const previewFolder = "dist/preview";
 const outputTail = 40;
 
-/** JSON with sorted keys, so two spellings of the same spec hash alike. */
-function canonical(value) {
-  if (Array.isArray(value)) return `[${value.map(canonical).join(",")}]`;
-  if (value === null || typeof value !== "object") return JSON.stringify(value);
-  return `{${Object.keys(value)
-    .sort()
-    .map((key) => `${JSON.stringify(key)}:${canonical(value[key])}`)
-    .join(",")}}`;
-}
-
-const sha256 = (text) => createHash("sha256").update(text).digest("hex");
 const code = (value) => "`" + value + "`";
-
-async function read(directory, name) {
-  try {
-    return await readFile(join(directory, name), "utf8");
-  } catch (error) {
-    if (error.code === "ENOENT") return undefined;
-    throw error;
-  }
-}
 
 async function put(directory, name, text) {
   await mkdir(join(directory, name, ".."), { recursive: true });
@@ -260,40 +240,31 @@ export const invariants = defineInvariants({
 
 /** Start a request: write the request text, a starter spec and a starter invariants file. */
 export async function startAddonRequest({ directory, request, key, name }) {
-  if (typeof request !== "string" || !request.trim())
-    refuse("E_WORKFLOW", "request", "Give the feature request as text.");
+  const text = requestText(request);
   const target = resolve(directory);
-  const present = (await readdir(target).catch(() => [])).filter(
-    (entry) => entry !== "node_modules" && entry !== ".git",
+  await requireEmpty(
+    target,
+    "E_WORKFLOW",
+    "Start a request in a new or empty directory.",
   );
-  if (present.length)
-    refuse(
-      "E_WORKFLOW",
-      target,
-      "Start a request in a new or empty directory.",
-    );
-  // A manifest key has 2 to 50 characters, so a short directory name such as "1" gets the default.
-  const slug = basename(target)
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-")
-    .slice(0, 50)
-    .replace(/^-|-$/g, "");
-  const base = slug.length >= 2 ? slug : "clockify-addon";
+  const identity = identityOf(target);
   const spec = {
     $schema: "./node_modules/create-clockify-addon/addon.spec.schema.json",
     specVersion: 2,
-    key: key ?? base,
-    name:
-      name ??
-      base.replace(/-/g, " ").replace(/^./, (letter) => letter.toUpperCase()),
+    key: key ?? identity.key,
+    name: name ?? identity.name,
     description: "",
     runtime: "node",
     store: "sqlite",
   };
-  await put(target, workflowFiles.request, `# Request\n\n${request.trim()}\n`);
+  await put(target, workflowFiles.request, text);
   await put(target, workflowFiles.spec, JSON.stringify(spec));
   await put(target, workflowFiles.invariants, starterInvariants);
-  return { directory: target, files: Object.values(workflowFiles).slice(0, 3) };
+  return {
+    directory: target,
+    files: Object.values(workflowFiles).slice(0, 3),
+    shapes: shapeRows,
+  };
 }
 
 /** TypeScript, from the project, beside the creator or from the current folder. */
@@ -514,6 +485,7 @@ function risks(parts) {
   const { spec, plan, effects, outline, decisions, directory, tables } = parts;
   const found = [
     ...decisionRisks(decisions, spec),
+    ...untestedRisks(parts.untested),
     ...recordRisks(spec),
     ...outsideRisks(spec.outside),
     ...overwriteRisks(spec, plan, effects),
@@ -687,8 +659,12 @@ async function draft(directory) {
   );
   const asked = request.replace(/^# Request\s*/, "").trim();
   const decisions = decisionsOf(spec, plan, asked);
-  // The generator rewrites addon.spec.json in its own key order and adds $schema, so the spec is hashed by content.
-  const { $schema: _schema, ...content } = spec;
+  const untested = untestedDecisions(typescriptFor(directory), spec, [
+    invariantsText,
+    // The generator writes this test for a projection, so the approval need not wait for one.
+    ...(spec.projections ? [projectionTest(spec)] : []),
+  ]);
+  const content = specContent(spec);
   /** The proposal with this list of changes, and the digest that covers both. */
   const propose = async (changes) => {
     const proposal = await formatted(
@@ -700,6 +676,7 @@ async function draft(directory) {
         effects,
         outline,
         decisions,
+        untested,
         changes,
         directory,
         tables,
@@ -748,6 +725,7 @@ async function draft(directory) {
     spec,
     plan,
     decisions,
+    untested,
   };
 }
 
@@ -889,6 +867,7 @@ export async function proposeAddon({ directory = "." } = {}) {
     effects: result.effects,
     decisions: summarizeDecisions(result.decisions),
     notAsked: unaskedDecisions(result.decisions),
+    untested: result.untested,
     invariants: [
       ...result.outline.invariants,
       ...result.outline.settled,
@@ -1039,7 +1018,7 @@ export async function approveAddon({
   return { directory: target, ...approval };
 }
 
-function invariantsTestSource(store) {
+export function invariantsTestSource(store) {
   const harness = invariantHarness(store);
   return `import assert from "node:assert/strict";
 import { test } from "node:test";

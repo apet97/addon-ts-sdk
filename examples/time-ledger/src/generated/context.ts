@@ -5,11 +5,7 @@ import type { operations } from "./operations.js";
 type Uses<K extends keyof typeof operations> = (typeof operations)[K][number];
 type Settings = SDK.SettingsValues<typeof import("./settings.js").settings>;
 export interface Context {
-  "lifecycle.installed": SDK.LifecycleContext<
-    import("@apet97/clockify-addon-sdk").ClockifyInstalledLifecyclePayload,
-    Uses<"lifecycle.installed">,
-    Settings
-  >;
+  "lifecycle.installed": SDK.InstalledContext<Settings>;
   "lifecycle.statusChanged": SDK.LifecycleContext<
     import("@apet97/clockify-addon-sdk").ClockifyStatusChangedLifecyclePayload,
     Uses<"lifecycle.statusChanged">,

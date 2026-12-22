@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   agentReport,
+  failsOnBehaviour,
   isOutage,
   outcome,
   verdict,
@@ -169,4 +170,18 @@ test("a run without a sandbox fails the isolation check on macOS, and elsewhere 
   assert.equal(on("darwin", true), "not checked with --sandbox off");
   assert.equal(verdict({ ok: true }), "ok");
   assert.equal(verdict({ ok: false }), "FAIL");
+});
+
+test("a wrong solution counts as failing only when it started and every test judged it", () => {
+  const failed = (category) => ({ name: "u", passed: false, category });
+  const graded = (tests, more) => ({ tests, declared: 2, ...more });
+  assert.equal(failsOnBehaviour(graded([pass, failed("read")])), true);
+  for (const [why, result] of [
+    ["it never started", graded([failed("setup"), failed("setup")])],
+    ["the twin refused", graded([failed("read"), failed("harness")])],
+    ["a test is missing", graded([failed("read")])],
+    ["it timed out", graded([pass, failed("read")], { timedOut: true })],
+    ["it passed", graded([pass, pass])],
+  ])
+    assert.equal(failsOnBehaviour(result), false, why);
 });

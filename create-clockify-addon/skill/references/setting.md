@@ -43,7 +43,7 @@ The handler type is `LifecycleHandler<"lifecycle.settingsUpdated">`.
 - `parentOrigin`: The exact Clockify origin that frames the add-on pages.
 - `claims`: The claims of the verified Clockify token.
 - `request`: The request: method, path, headers, query and body.
-- `clockify`: The Clockify operations in `uses`, for this workspace. A component, a view and an action call with the viewer's token, and so with the viewer's rights. A webhook, a lifecycle hook, a job and a link page call with the installation token. Another operation throws `BridgeGuardError`.
+- `clockify`: The Clockify operations in `uses`, for this workspace. A component, a view and an action call with the viewer's token, and so with the viewer's rights. A webhook, a lifecycle hook, a job and a link page call with the installation token. `installed` and `deleted` have no client. Another operation throws `BridgeGuardError`.
 - `settings`: The managed setting values. A field without a saved value has its declared value.
 - `jobs`: Start this installation's declared jobs and read their subjects.
 - `links`: Signed links to this installation's public link pages.

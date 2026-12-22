@@ -9,13 +9,11 @@ const HOUR = 3_600_000;
 const EMPTY = "No flagged entries this week.";
 
 type Fields = Record<string, unknown>;
-/** Counts the entries that the splits made, for their IDs. */
-let seconds = 0;
 
 /** A workspace with two people and two public projects, each with a task. */
 async function office(t: TestContext, now = WEDNESDAY, timeZone = "UTC") {
   t.mock.timers.enable({ apis: ["Date"], now: Date.parse(now) });
-  const twin = await startTwin(t, { now, timeZone, decisions: "model" });
+  const twin = await startTwin(t, { now, timeZone });
   const { clock, user } = twin;
   const ana = clock.userId;
   const ben = clock.state.users.find((member) => member.id !== ana)!
@@ -83,45 +81,13 @@ async function office(t: TestContext, now = WEDNESDAY, timeZone = "UTC") {
         empty: html.includes(EMPTY),
       };
     },
-    /** Split an entry as Clockify does: the first part keeps the ID, the second is new. Returns the second ID. */
-    split: async (id: string, cut: string) => {
-      const first = clock.state.entries.find((entry) => entry.id === id)!;
-      const { start, end } = first.timeInterval as {
-        start: string;
-        end?: string;
-      };
-      const second = `${++seconds}`.padStart(24, "b");
-      clock.state.entries.push({
-        ...structuredClone(first),
-        id: second,
-        timeInterval: { start: cut, end: end ?? null, duration: null },
+    /** Split an entry: the first part keeps the ID, the second is new. Returns the second ID. */
+    split: async (timeEntryId: string, cut: string) => {
+      const { record } = await clock.act("timeEntries.split", {
+        timeEntryId,
+        at: cut,
       });
-      first.timeInterval = { start, end: cut, duration: null };
-      const send = async (event: string, entryId: string) => {
-        const { taskId, tagIds, ...fields } = clock.state.entries.find(
-          (entry) => entry.id === entryId,
-        )!;
-        const body = {
-          ...fields,
-          hourlyRate: null,
-          costRate: null,
-          customFieldValues: [],
-          isLocked: false,
-          task: null,
-          tags: ((tagIds ?? []) as string[]).map((tagId) => ({ id: tagId })),
-          // Only this event has the two IDs.
-          ...(event === "TIME_ENTRY_SPLIT" && { taskId, tagIds }),
-        };
-        // Without this second, the requests of all deliveries fall into one rate limit window.
-        await clock.advance(1_000);
-        const response = await clock.sendWebhook(event, body);
-        assert.ok(response.ok, `${event} answered ${response.status}`);
-      };
-      await send("TIME_ENTRY_UPDATED", id);
-      if (end) await send("TIME_ENTRY_SPLIT", id);
-      await send("NEW_TIME_ENTRY", second);
-      if (!end) await send("TIME_ENTRY_SPLIT", id);
-      return second;
+      return (record as { id: string }[])[1]!.id;
     },
     moveTo: async (instant: string) => {
       await clock.advance(Date.parse(instant) - clock.now());
@@ -650,17 +616,26 @@ test("a repeated or late webhook changes nothing: the entry as it is now decides
   assert.deepEqual(await at.tags(id), ["long-entry"]);
   assert.deepEqual((await at.page()).rows, [row]);
 
-  // The creation arrives after the deletion.
+  // The creation arrives after the deletion: its first delivery fails, and Clockify sends it again a minute later.
+  at.clock.inject({
+    kind: "server-error",
+    operation: "timeEntries.get",
+    caller: "addon",
+    remaining: 100,
+  });
   const gone = await at.benSaves({
     ...work,
     ...borealis,
     end: "2026-11-03T18:00:00Z",
   });
-  const beforeDelete = last("NEW_TIME_ENTRY");
-  assert.equal(beforeDelete.id, gone);
+  const creation = () =>
+    at.clock.events.filter((one) => one.eventType === "NEW_TIME_ENTRY").at(-1)!;
+  assert.equal((JSON.parse(creation().requestBody) as Fields).id, gone);
+  assert.equal(creation().status, "RETRYING");
+  at.clock.clearFaults();
   await at.benSends("DELETE", `/time-entries/${gone}`);
-  // The emulator has no recording of a read of a deleted entry, so the delivery may be refused here.
-  await at.clock.sendWebhook("NEW_TIME_ENTRY", beforeDelete);
+  await at.moveTo("2026-11-04T12:05:00Z");
+  assert.equal(creation().status, "SUCCEEDED");
   assert.deepEqual((await at.page()).rows, [row]);
 });
 

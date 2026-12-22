@@ -34,7 +34,7 @@ test("planted bug: an uncertain send treated as absent without a read-back write
 test("planted bug: a lost answer treated as not sent writes a row twice under faults", async () => {
   await using planted = await plantedAddon(
     "lib/engine.ts",
-    'if (outcome.status === "refused")\n    return {\n      status: "refused",\n      reason: outcome.reason.kind === "rate-limited" ? RATE_LIMITED : NOT_SENT,\n    };',
+    'if (outcome.status === "refused")\n    return {\n      status: "refused",\n      reason: outcome.reason.kind === "rate-limited" ? RATE_LIMITED : NOT_SENT,\n      error: outcome.error,\n    };',
     'return { status: "refused", reason: NOT_SENT };',
   );
   await broke(planted.addon, INVARIANTS.once);
@@ -81,6 +81,15 @@ test("planted bug: Harvest days that start at 09:00 UTC in any zone break the so
     "lib/adapters/harvest.ts",
     "wallClock(row.spent_date, DAY_START_MINUTES, timeZone);",
     'wallClock(row.spent_date, DAY_START_MINUTES, "UTC");',
+  );
+  await broke(planted.addon, INVARIANTS.source);
+});
+
+test("planted bug: an import that leaves the member's rate as it is breaks the source invariant", async () => {
+  await using planted = await plantedAddon(
+    "lib/engine.ts",
+    "segment.billableCents > 0 ? segment.billableCents : null,",
+    "null,",
   );
   await broke(planted.addon, INVARIANTS.source);
 });

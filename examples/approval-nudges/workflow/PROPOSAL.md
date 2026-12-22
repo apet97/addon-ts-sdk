@@ -16,7 +16,7 @@ Each question below has more than one valid reading of the request, and no test 
 
 Asked because `components.reminders`, `webhooks.timeOff` and `jobs.remind` call `timeOff.list`; `components.reminders`, `webhooks.timeOff` and `jobs.remind` call `holidays.list`; `jobs.remind` runs; the request says "Monday", "week", "timesheet", "Wednesday", "timesheets" and "day".
 
-**Answer: `user`, a default that the requester did not give.** Reason: Morning is 9:00 to 12:00 in the time zone of each person's own profile, and a day off is a day in that zone. A reminder that could not go out by 12:00 is not sent later, and the tab says why.
+**Answer: `user`, a default that the requester did not give.** Reason: A morning and a day off are those of each person, in the time zone of the person's own profile.
 
 Example: Ana works in Belgrade (UTC+1). She starts an entry at 00:30 on Monday 12 January 2026, her time. That is 23:30 on Sunday 11 January in UTC, and 18:30 on Sunday in New York, where Mark works.
 
@@ -44,7 +44,7 @@ Example: Ana logs 4 hours on Sunday 11 January 2026. Her Clockify profile starts
 
 Asked because `actions.switch`, `components.reminders`, `webhooks.timeOff` and `jobs.remind` call `users.list`; `jobs.remind` calls `users.findUserTeamManagers`; `components.reminders`, `webhooks.timeOff` and `jobs.remind` call `userGroups.list`; `jobs.remind` calls `approvals.list`; `components.reminders`, `webhooks.timeOff` and `jobs.remind` call `timeOff.list`; `components.reminders`, `webhooks.timeOff` and `jobs.remind` call `memberProfiles.get`; the add-on has a page; the request says "managers".
 
-**Answer: `admins`, a default that the requester did not give.** Reason: The tab names the days off of other people, which Clockify hides from members by default. On Wednesday the reminder goes to the team managers or project managers who may approve the request. When there is none, or none of them gets a reminder that day, the owner and the admins get it.
+**Answer: `admins`, a default that the requester did not give.** Reason: The tab names the days off of other people, which Clockify hides from members by default.
 
 Example: The workspace has Olga (owner), Ana (admin), Mark (team manager of Ivan and Lea), Petra (project manager of "Website"), Ivan and Lea (regular members).
 
@@ -61,7 +61,7 @@ Example: The workspace has Olga (owner), Ana (admin), Mark (team manager of Ivan
 
 Asked because `actions.switch`, `components.reminders`, `webhooks.timeOff` and `jobs.remind` call `users.list`; `jobs.remind` calls `users.findUserTeamManagers`; `components.reminders`, `webhooks.timeOff` and `jobs.remind` call `userGroups.list`; the request says "managers".
 
-**Answer: `everyone`, a default that the requester did not give.** Reason: On Monday every active person whose timesheet of last week is neither open nor approved. A rejected or withdrawn one counts as not submitted. A person with no working day in that week, because of time off and holidays, gets no reminder.
+**Answer: `everyone`, a default that the requester did not give.** Reason: On Monday every active person can get a reminder, whatever the role. The list of people has no joining date, so a person who began this week gets one too.
 
 Example: The workspace has Olga (owner), Ana (admin), Mark (team manager of Ivan and Lea), Petra (project manager of "Website"), Ivan and Lea (regular members).
 
@@ -85,7 +85,7 @@ Example: Lea logged 30 hours in March. An admin deactivated her account in April
 
 ### `delivery.lostAnswer`: The add-on sends a message to a service outside Clockify, and the answer is lost. Does it send the message again?
 
-Asked because `jobs.remind` runs; the request says "Slack".
+Asked because `jobs.remind` runs; the add-on sends data to `outside.slack`; the request says "Slack".
 
 **Answer: `leave`, a default that the requester did not give.** Reason: Slack has no way to drop a repeated message. When its answer is lost, the add-on does not send again, and the tab says that nobody knows whether the message arrived.
 
@@ -93,6 +93,60 @@ Example: The add-on posts Ana's weekly report to another service. The connection
 
 - `send-again`: Yes. The receiver may get a message twice, with the same ID each time, so that it can drop the second one. The report surely arrives when the service works again. If the service had it already and does not look at the ID, Ana's report is there twice.
 - `leave` (chosen): No. A message may be lost. The add-on shows that it does not know whether the message arrived. Ana's report is never there twice. If the service did not get it, a person must notice that and act.
+
+### `questions.morning`: Until when can a reminder come?
+
+Asked because the spec asks it.
+
+**Answer: `noon`, a default that the requester did not give.** Reason: The request says morning. After an outage of Slack, a reminder in the evening would surprise people.
+
+- `noon` (chosen): From 9:00 to 12:00 on the person's clock. One that could not go out by then is not sent, and the tab says why.
+- `evening`: From 9:00 until the end of the day.
+
+### `questions.submitted`: Is a timesheet submitted when it was rejected or withdrawn?
+
+Asked because the spec asks it.
+
+**Answer: `no`, a default that the requester did not give.** Reason: The person still has to submit it again.
+
+- `no` (chosen): No. The person gets a reminder on Monday.
+- `yes`: Yes. Only a person who never submitted the week gets one.
+
+### `questions.dayOff`: What is a day off?
+
+Asked because the spec asks it.
+
+**Answer: `whole`, a default that the requester did not give.** Reason: A person who works for a part of the day can submit or approve a timesheet.
+
+- `whole` (chosen): A holiday, a day without work in the profile, or approved time off for the whole working day.
+- `part`: Also half a day off, some hours off and a request that nobody approved yet.
+
+### `questions.weekOff`: Does a person who was off for the whole last week get a reminder on Monday?
+
+Asked because the spec asks it.
+
+**Answer: `no`, a default that the requester did not give.** Reason: There was no time to put into the timesheet.
+
+- `no` (chosen): No. The tab gives the reason.
+- `yes`: Yes, like everybody without a timesheet.
+
+### `questions.noManager`: Who gets the reminder on Wednesday when a person has no manager, or each manager is off?
+
+Asked because the spec asks it.
+
+**Answer: `admins`, a default that the requester did not give.** Reason: Only an admin can approve the timesheet then.
+
+- `admins` (chosen): The owner and the admins, with a text that says so.
+- `nobody`: Nobody.
+
+### `questions.longerPeriods`: What does the add-on do where people submit a month or half a month?
+
+Asked because the spec asks it.
+
+**Answer: `wednesday`, a default that the requester did not give.** Reason: The request asks for last week's timesheet.
+
+- `wednesday` (chosen): It sends the reminder on Wednesday, and the tab says that there is none on Monday.
+- `both`: It also reminds people on the first Monday after the period.
 
 ## Add-on
 
@@ -151,11 +205,11 @@ When no work is pending:
 
 - everybody who has something to do gets the reminder: In a week in which nothing changes, each person has exactly one message for each morning with something to do. One person whose profile Clockify refuses, or whose time zone nobody knows, keeps nobody else from it.
 
-Steps: a morning passes for somebody; somebody books time off, and it is approved; a request for time off moves or is refused after all; an admin adds a holiday, which sends no event; an admin removes a holiday; an admin switches somebody off or on; somebody submits the timesheet of last week; an approver decides about a timesheet; an admin changes a profile, which sends no event about it; Slack has trouble with the next messages; Slack gets a new token, and an admin saves it later or never; the Worker starts again.
+Steps: a morning passes for somebody; somebody books time off, and it is approved; a request for time off moves or is refused after all; an admin adds a holiday, which sends no event; an admin removes a holiday; an admin switches somebody off or on; somebody submits the timesheet of last week; an approver decides about a timesheet; an admin changes a profile, which sends no event about it; Slack answers the next message with 200, but not with a success; Slack gets a new token, and an admin saves it later or never; the Worker starts again.
 Faults: webhook-repeat; webhook-lost; clockify-429; server-error.
 Built in: uninstall removes the installation and every row of the add-on's tables.
 
 ## Risks to review
 
-- The request says "time off" and "holiday", but no part of the spec raises `period.entryTypes` (Do breaks, holidays and time off count?). If the add-on does this with its own stored records, record the answer in `decisions`.
+- No rule and no step of the invariants tries this answer, so an add-on that does something else passes them. `people.inactiveUsers` (`active-only`) needs a deactivated person. Add it to a rule or a step now, or test it when the code is there: `--ready` names what is still untested.
 - `outside.slack` gets data from Clockify: the email address of each person who gets a reminder, to find the person's Slack account, to a person: the first and the last day of the week whose timesheet is not submitted and to an approver: that timesheets wait for approval. Uninstalling the add-on does not delete it there.

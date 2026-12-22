@@ -12,17 +12,18 @@ import {
   sdk,
 } from "./compile.mjs";
 import { compilerHost } from "./compiler-host.mjs";
+import { decisionReadings } from "./decision-readings.mjs";
 import { decisionPoints } from "./decisions.mjs";
 import { deliveryFindings } from "./delivery-check.mjs";
 import { droppedStart, onSchedule } from "./job-starts.mjs";
 import { outsideFinding, outsideReader } from "./outside-calls.mjs";
 import { pageFindings } from "./page-checks.mjs";
 import { isChoice, resourceFlow } from "./resource-flow.mjs";
-import { givesReason, refuse } from "./schema.mjs";
+import { clientless, givesReason, refuse } from "./schema.mjs";
 import { handlerStubs } from "./stubs.mjs";
-import { bare, wraps } from "./syntax.mjs";
+import { bare, elementName, memberName, wraps } from "./syntax.mjs";
 import { timeChecks } from "./time-checks.mjs";
-import { decisionAdvice, zoneSources } from "./viewer-zone.mjs";
+import { decisionAdvice, wideWindow, zoneSources } from "./viewer-zone.mjs";
 import { workerGlobals } from "./worker-globals.mjs";
 
 const handlers = "src/handlers/";
@@ -85,7 +86,24 @@ const readings = {
     all: "reads entries of every type",
     chosen: "reads a list of entry types",
   },
-  "period.runningTimers": { skipped: "reads finished entries only" },
+  "period.runningTimers": {
+    skipped: "reads finished entries only",
+    counted: "counts a timer that still runs",
+  },
+  "period.weekStart": {
+    monday: "starts each week on Monday",
+    sunday: "starts each week on Sunday",
+    fixed: "starts each week on a day written in the code",
+    profile: "starts a week on the day in the viewer's profile",
+  },
+  "period.rounding": {
+    exact: "reads durations without rounding",
+    clockify: "rounds each duration by the rule of the workspace",
+  },
+  "records.archivedProjects": {
+    "active-only": "leaves out the time on archived projects",
+    "archived-only": "reads the time on archived projects only",
+  },
 };
 /** The helpers of the kit that read a person's entries and still give no running timer to the code. */
 const withoutTimers = [kitEntryReader, "stopTimer"];
@@ -95,7 +113,15 @@ const timeReports = ["reports.detailed", "reports.summary", "reports.weekly"];
 /** The events that bring a time entry or a timer to the add-on. */
 const entryEvent = /^(?:NEW_)?TIME(?:R|_ENTRY)_?/;
 
-/** The finding for code, or a part of the spec, that shows another reading than the recorded choice. */
+/** What a finding adds when the comment that could accept it has no reason. */
+const noReason = (escape) =>
+  ` The ${escape} comment above gives no reason. Write one after the colon.`;
+
+/** What code, or a part of the spec, shows about a decision. */
+const shows = (id, decision, reading, how, at) =>
+  `${id} ${readings[decision][reading]}${at ? ` at ${at}` : ""} (${how})`;
+
+/** The finding for another reading than the recorded choice. */
 function contradicted(id, decision, reading, how, choice, at) {
   const { label } = decisionPoints
     .find((point) => point.id === decision)
@@ -105,33 +131,9 @@ function contradicted(id, decision, reading, how, choice, at) {
     item: id,
     decision,
     ...(at && { at }),
-    message: `${id} ${readings[decision][reading]}${at ? ` at ${at}` : ""} (${how}), but decisions.${decision} in addon.spec.json is \`${choice}\`: ${label} ${decisionAdvice[decision]?.[choice] ?? "Change the code."} If the decision is wrong, change it and have the new proposal approved.`,
+    message: `${shows(id, decision, reading, how, at)}, but decisions.${decision} in addon.spec.json is \`${choice}\`: ${label} ${decisionAdvice[decision]?.[choice] ?? "Change the code."} If the decision is wrong, change it and have the new proposal approved.`,
   };
 }
-
-/** The text of a name that the source shows, or undefined for a computed one. */
-function nameText(ts, name) {
-  const node = ts.isComputedPropertyName(name)
-    ? bare(ts, name.expression)
-    : bare(ts, name);
-  return ts.isStringLiteralLike(node) ||
-    (node === name && ts.isIdentifier(node))
-    ? node.text
-    : undefined;
-}
-
-/** The member that `a.b` or `a["b"]` names, or undefined for another expression and for a computed name. */
-const memberName = (ts, node) =>
-  ts.isPropertyAccessExpression(node)
-    ? node.name.text
-    : ts.isElementAccessExpression(node) &&
-        !ts.isIdentifier(node.argumentExpression)
-      ? nameText(ts, node.argumentExpression)
-      : undefined;
-
-/** The member that an element of an object pattern takes, or undefined for a computed name. */
-const elementName = (ts, element) =>
-  nameText(ts, element.propertyName ?? element.name);
 
 /** Ask a question about a file or a type once. The walk through the code asks the same ones again for each name. */
 function once(answer) {
@@ -388,6 +390,12 @@ function analyse(ts, directory, catalog, library = false) {
       ? isWorkspace(parent.initializer)
       : (ts.isParameter(parent) && flow.isClient(parent)) ||
         isWorkspaceType(checker.getTypeAtLocation(parent.name));
+  /** Whether `clockify` of this object is the client, or a name that its type does not have, as in `ctx` of a hook without a client. */
+  function isClientOf(owner, node) {
+    if (owner.flags & ts.TypeFlags.Any) return false;
+    const type = member(owner, "clockify", node);
+    return !type || isWorkspaceType(type);
+  }
   const packages = new Map();
   /** The name of the package that holds a file. */
   const packageOf = (file) => {
@@ -539,7 +547,9 @@ function analyse(ts, directory, catalog, library = false) {
   function sourcesOf(input) {
     const node = bare(ts, input);
     const call = ts.isCallExpression(node);
-    const target = call ? bare(ts, node.expression) : node;
+    let target = call ? bare(ts, node.expression) : node;
+    // `lib.weekOf` of `import * as lib` is a name too.
+    if (ts.isPropertyAccessExpression(target)) target = target.name;
     if (!ts.isIdentifier(target)) return [];
     let symbol = checker.getSymbolAtLocation(target);
     if (symbol && symbol.flags & ts.SymbolFlags.Alias)
@@ -553,15 +563,19 @@ function analyse(ts, directory, catalog, library = false) {
       return ts.isVariableDeclaration(declaration)
         ? [...(value ? [value] : []), ...assignedTo(declaration)]
         : [];
-    if (!value || !ts.isFunctionLike(value) || !value.body) return [];
-    if (!ts.isBlock(value.body)) return [value.body];
+    return value && ts.isFunctionLike(value) ? returnsOf(value) : [];
+  }
+  /** The expressions that a function returns. */
+  function returnsOf({ body }) {
+    if (!body) return [];
+    if (!ts.isBlock(body)) return [body];
     const returned = [];
     const collect = (item) => {
       if (ts.isReturnStatement(item)) {
         if (item.expression) returned.push(item.expression);
       } else if (!ts.isFunctionLike(item)) ts.forEachChild(item, collect);
     };
-    collect(value.body);
+    collect(body);
     return returned;
   }
   /** The day helper of the kit or the client that an expression calls, or undefined. */
@@ -759,6 +773,7 @@ function analyse(ts, directory, catalog, library = false) {
       );
     }
     if (!Object.hasOwn(zoneArgument, name ?? "")) return;
+    if (name === "localPeriod" && zones.takesOnlyDates(call)) return;
     const decision = "period.timeZone";
     const argument = call.arguments[zoneArgument[name]];
     const given =
@@ -911,6 +926,8 @@ function analyse(ts, directory, catalog, library = false) {
     flow = resourceFlow(ts, checker, own, (node) => bare(ts, node));
     const outside = [];
     const timing = [];
+    /** The places that take the client from a context. */
+    const clients = [];
     const note = (finding, node) =>
       finding &&
       timing.push({
@@ -1034,6 +1051,11 @@ function analyse(ts, directory, catalog, library = false) {
         note(rawRead("E_RAW_DAY_HOUR", dayHour(node)), node);
       }
       const key = memberName(ts, node);
+      if (
+        key === "clockify" &&
+        isClientOf(checker.getTypeAtLocation(bare(ts, node.expression)), node)
+      )
+        clients.push(where(node));
       if (key !== undefined) {
         const held = resourcesOf(node.expression);
         for (const { name, type } of held.named)
@@ -1058,6 +1080,8 @@ function analyse(ts, directory, catalog, library = false) {
           // The use of a rest object names the operation.
           if (element.dotDotDotToken) continue;
           const name = elementName(ts, element);
+          if (name === "clockify" && isClientOf(type, element))
+            clients.push(where(element));
           if (name === undefined) {
             if (named.length || unnamed || isWorkspacePattern(node))
               dynamic.push(where(element));
@@ -1094,7 +1118,15 @@ function analyse(ts, directory, catalog, library = false) {
         for (const read of [readingOf, finishedOnly]) {
           const reading =
             declaration && !own(declaration) && read(node, declaration);
-          if (reading) shown.push({ ...reading, at: where(node) });
+          if (reading)
+            shown.push({
+              ...reading,
+              at: where(node),
+              ...(reading.decision === "period.timeZone" && {
+                wide: true,
+                reason: escapeReason(node, wideWindow.escape),
+              }),
+            });
         }
         if (time) {
           note(time.staleResend(node, declaration), node);
@@ -1120,6 +1152,7 @@ function analyse(ts, directory, catalog, library = false) {
       shown,
       outside,
       timing,
+      clients,
       nodes: [...visited.keys()],
       unfollowed: [...unfollowed].map(([node, what]) => ({
         what,
@@ -1130,6 +1163,19 @@ function analyse(ts, directory, catalog, library = false) {
       ),
     };
   }
+  const readingsIn = decisionReadings({
+    ts,
+    checker,
+    program,
+    own,
+    where,
+    packageOf,
+    sourcesOf,
+    returnsOf,
+    zoneSource: zones.zoneSource,
+    isReportRow,
+    escapeReason,
+  });
   return {
     program,
     checker,
@@ -1141,7 +1187,9 @@ function analyse(ts, directory, catalog, library = false) {
     reach(name) {
       if (!memo.has(name)) {
         const file = program.getSourceFile(join(directory, name));
-        memo.set(name, file ? walk(file) : undefined);
+        const found = file && walk(file);
+        found?.shown.push(...readingsIn(found.nodes));
+        memo.set(name, found);
       }
       return memo.get(name);
     },
@@ -1228,6 +1276,8 @@ export async function checkAddonScopes(options = {}) {
   /** Operations that a call which the check cannot follow can be. Their scopes are not reported as unused. */
   const unproven = new Set();
   const services = new Set();
+  /** The jobs that send with `ctx.deliver`, by job and service. */
+  const messages = new Map();
   /** The npm packages whose code a handler runs. Nothing here looks inside them. */
   const external = new Set();
   /** The first report of time that each handler reads. */
@@ -1244,9 +1294,19 @@ export async function checkAddonScopes(options = {}) {
   const stubs = await handlerStubs(directory, plan);
   const written = plan.slots.filter(({ start }) => !start);
   let due;
-  /** The handlers that run on a schedule. Few add-ons need the list, so it is made once and only when asked for. */
-  const scheduled = () =>
-    (due ??= onSchedule({ ...analysis, ts, jobs: spec.jobs, slots: written }));
+  /** What a finding in the code of one handler can need of the whole add-on. */
+  const addon = {
+    spec,
+    slots: plan.slots,
+    /** The handlers that run on a schedule. Few findings need the list, so it is made when one asks for it. */
+    scheduled: () =>
+      (due ??= onSchedule({
+        ...analysis,
+        ts,
+        jobs: spec.jobs,
+        slots: written,
+      })),
+  };
   for (const [id, group] of groups) {
     const declared = [...group.declared].sort();
     const stub = group.files.every((file) => stubs.untouched.has(file));
@@ -1262,6 +1322,7 @@ export async function checkAddonScopes(options = {}) {
     const raw = [];
     const shown = [];
     const timing = [];
+    const hook = Object.hasOwn(clientless, id) ? clientless[id] : undefined;
     const timersToo = group.files.some((file) =>
       analysis
         .reach(file)
@@ -1271,7 +1332,19 @@ export async function checkAddonScopes(options = {}) {
         ),
     );
     for (const file of group.files) {
-      const found = analysis.reach(file);
+      const reached = analysis.reach(file);
+      const clients = hook ? new Set(reached?.clients) : new Set();
+      for (const at of clients)
+        findings.push({
+          code: hook.code,
+          item: id,
+          at,
+          message: `${id} uses the Clockify client at ${at}, but it has none. ${hook.reason} ${hook.callAdvice}`,
+        });
+      // The hook has no uses to add an operation to, so these findings would give the wrong advice.
+      const found = clients.size
+        ? { ...reached, calls: [], dynamic: [], unfollowed: [], left: [] }
+        : reached;
       for (const { operation, at, may } of found?.calls ?? []) {
         const calls = may ? optional : called;
         if (!calls.has(operation)) calls.set(operation, at);
@@ -1289,14 +1362,20 @@ export async function checkAddonScopes(options = {}) {
       for (const call of found?.shown ?? []) {
         const choice = spec.decisions?.[call.decision]?.choice;
         if (call.against && call.against !== choice) continue;
-        if (timersToo && call.decision === "period.runningTimers") continue;
+        if (timersToo && call.reading === "skipped") continue;
         const place = `${call.decision} ${call.at}`;
         if (reported.has(place)) continue;
         reported.add(place);
         shown.push(call);
       }
       for (const seen of found?.outside ?? []) {
-        for (const service of seen.services ?? []) services.add(service);
+        for (const service of seen.services ?? []) {
+          services.add(service);
+          if (seen.kind === "message" && id.startsWith("jobs.")) {
+            const job = id.slice("jobs.".length);
+            messages.set(`${job} ${service}`, { job, service });
+          }
+        }
         if (seen.kind === "package") external.add(seen.name);
         const finding = outsideFinding(id, seen, spec.outside);
         const place =
@@ -1306,7 +1385,7 @@ export async function checkAddonScopes(options = {}) {
         (finding.reason ? escapes : findings).push(finding);
       }
       for (const item of found?.timing ?? []) {
-        if (item.applies && !item.applies(id, spec, scheduled())) continue;
+        if (item.applies && !item.applies(id, addon)) continue;
         const place = `${item.code} ${item.at} ${item.what ?? ""}`;
         if (reported.has(place)) continue;
         reported.add(place);
@@ -1414,13 +1493,27 @@ export async function checkAddonScopes(options = {}) {
               : " If the call sends no start or end, write its argument as an object literal without them."),
       });
     }
-    for (const { decision, reading, how, at } of shown) {
+    for (const { decision, reading, how, at, wide, reason } of shown) {
       const choice = spec.decisions?.[decision]?.choice;
-      // A list of types can also be sorted out in the code, after a read of all.
-      if (!choice || choice === reading || choice === "chosen") continue;
+      // A list of types can also be sorted out in the code, after a read of all. A rule of the add-on's own is in words.
+      if (!choice || [reading, "chosen", "custom"].includes(choice)) continue;
       // Who logs the time is often the viewer: on a page of their own entries, both readings are one time zone.
       if (reading === "viewer" && choice === "user") continue;
-      findings.push(contradicted(id, decision, reading, how, choice, at));
+      const finding = contradicted(id, decision, reading, how, choice, at);
+      if (reason)
+        escapes.push({
+          ...finding,
+          reason,
+          message: `${shows(id, decision, reading, how, at)}. Reason given: ${reason}`,
+        });
+      else
+        findings.push({
+          ...finding,
+          message:
+            finding.message +
+            (wide ? ` ${wideWindow.advice}` : "") +
+            (reason === "" ? noReason(wideWindow.escape) : ""),
+        });
     }
     for (const item of timing) {
       const { code, operation, at, says, advice, escape, reason } = item;
@@ -1438,9 +1531,7 @@ export async function checkAddonScopes(options = {}) {
           message:
             message +
             (advice ? ` ${advice}` : "") +
-            (reason === ""
-              ? ` The ${escape} comment above gives no reason. Write one after the colon.`
-              : ""),
+            (reason === "" ? noReason(escape) : ""),
         });
     }
     if (stub) for (const operation of declared) pending.add(operation);
@@ -1546,6 +1637,7 @@ export async function checkAddonScopes(options = {}) {
     findings,
     escapes,
     packages: [...external].sort(),
+    messages: [...messages.values()],
   };
 }
 

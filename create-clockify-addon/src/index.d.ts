@@ -33,11 +33,14 @@ export type AddonSpecErrorCode =
   | "E_WEBHOOK_EVENTS"
   | "E_WEBHOOK_MODE"
   | "E_JOB_STATES"
+  | "E_DECISION_CONTRADICTED"
   | "E_HANDLER_DELETE_CLOCKIFY"
+  | "E_HANDLER_INSTALL_CLOCKIFY"
   | "E_MISSING_HANDLER"
   | "E_UNUSED_HANDLER"
   | "E_GENERATED_DRIFT"
   | "E_SPEC_PEER"
+  | "E_SHAPE"
   | "E_SPEC_TARGET"
   | "E_IMPACT"
   | "E_WORKFLOW"
@@ -78,9 +81,15 @@ type Route = Hook & {
   readonly path?: string;
   readonly accessLevel?: "EVERYONE" | "ADMINS";
 };
+type InputKind =
+  "string" | "date" | "number" | "integer" | "boolean" | "string[]";
+/** The fields that a caller sends, by name, with the kind of each. A `?` marks one that can be missing. */
+type Inputs = Named<InputKind | `${InputKind}?`>;
 type Pages = {
   readonly actions?: Named<
     Route & {
+      readonly query?: Inputs;
+      readonly body?: Inputs;
       readonly start?: string;
       /** Who calls the action when no page of the add-on does. The proposal shows it. */
       readonly calledBy?: string;
@@ -88,7 +97,14 @@ type Pages = {
       readonly forOthers?: string;
     }
   >;
-  readonly views?: Named<Route>;
+  readonly views?: Named<Route & { readonly query?: Inputs }>;
+};
+/** A page that anyone with its address can open, without a Clockify token. */
+type Link = Hook & {
+  readonly title?: string;
+  readonly path?: string;
+  readonly submit?: boolean;
+  readonly feed?: boolean;
 };
 type Component = Route &
   Pages & {
@@ -215,7 +231,8 @@ type Setting = Readonly<
   } & (
     | { type: "NUMBER"; value: number; fractions?: boolean }
     | { type: "CHECKBOX"; value: boolean }
-    | { type: "TXT" | "LINK" | "USER_DROPDOWN_SINGLE"; value: string }
+    | { type: "TXT" | "LINK"; value?: string }
+    | { type: "USER_DROPDOWN_SINGLE"; value: string }
     | { type: "USER_DROPDOWN_MULTIPLE"; value: List<string> }
     | { type: "DROPDOWN_SINGLE"; value: string; allowedValues: List<string> }
     | {
@@ -249,10 +266,15 @@ interface Spec extends Pages {
   readonly minimalSubscriptionPlan?: CreateClockifyAddonOptions["plan"];
   readonly description?: string;
   readonly iconPath?: string;
+  /** An SVG file in the project. The add-on serves it at `iconPath`. */
+  readonly icon?: string;
+  readonly links?: Named<Link>;
   readonly scopes?: readonly string[];
   readonly acceptUnverifiedOperations?: readonly string[];
   /** The answers to the questions that the request leaves open, by decision ID. See `decisionPoints`. */
   readonly decisions?: Readonly<Record<string, SpecDecision>>;
+  /** The questions of this add-on that are not among the decisions, by ID. */
+  readonly questions?: Named<SpecQuestion>;
   /** Each service outside Clockify that the add-on talks to, by ID. */
   readonly outside?: Named<OutsideService>;
   /** The variables that the operator sets for the add-on itself, by name. */
@@ -274,7 +296,7 @@ interface Spec extends Pages {
         readonly tabs: List<Tab>;
       });
   readonly lifecycle?: {
-    readonly installed?: Hook;
+    readonly installed?: { readonly start?: string };
     readonly deleted?: Named<never>;
     readonly statusChanged?: Hook;
     readonly settingsUpdated?: Hook;
@@ -299,11 +321,14 @@ export interface OperatorVariable {
   readonly description: string;
 }
 
-/** One recorded answer. A default is the author's choice, not the requester's, and needs a reason. */
+/**
+ * One recorded answer. A default is the author's choice, not the requester's, and needs a reason. With `open` nobody
+ * decided yet, and `choice` is what the code does now.
+ */
 export type SpecDecision =
   | {
       readonly choice: string;
-      readonly by: "answered";
+      readonly by: "answered" | "open";
       readonly reason?: string;
     }
   | {
@@ -311,6 +336,12 @@ export type SpecDecision =
       readonly by: "defaulted";
       readonly reason: string;
     };
+
+/** A question of the add-on's own, with what each answer means by option ID, and where its answer stands. */
+export type SpecQuestion = SpecDecision & {
+  readonly question: string;
+  readonly options: Readonly<Record<string, string>>;
+};
 
 /**
  * When a decision point applies: every condition holds. All of them read the spec except `words`, which
@@ -321,6 +352,8 @@ export interface DecisionRule {
   readonly uses?: readonly string[];
   /** Only for `uses`: a webhook handler does not count. */
   readonly outsideWebhooks?: true;
+  /** Only for `uses`: the list of entries that a handler needs to stop a timer does not count. */
+  readonly outsideStops?: true;
   /** A webhook receives one of these events. */
   readonly events?: readonly string[];
   /** A view or an action takes a `date` input. */
@@ -333,6 +366,8 @@ export interface DecisionRule {
   readonly pages?: true;
   /** The add-on has a job. */
   readonly jobs?: true;
+  /** The add-on sends data to an outside service that it does not read. */
+  readonly sends?: true;
   /** The settings form in Clockify has a number field that a person can change. */
   readonly numberFields?: true;
   /** The request names a product, such as Cloudflare, that the runtime and the store of the spec do not use. */
@@ -381,12 +416,12 @@ export interface DecisionReport {
   readonly question: string;
   /** The spec or the request raises the question. */
   readonly required: boolean;
-  /** The question is raised and `decisions` has no entry for it. */
+  /** The question is raised and has no entry, or its entry is `open`. */
   readonly open: boolean;
   /** The parts of the spec that raise the question. Empty when only the request does. */
   readonly triggers: readonly string[];
   readonly choice?: string;
-  readonly by?: "answered" | "defaulted";
+  readonly by?: "answered" | "defaulted" | "open";
   readonly reason?: string;
 }
 
@@ -478,6 +513,41 @@ export interface GenerateReport extends AddonSpecReport {
 export function generateFromSpec(
   options?: GenerateFromSpecOptions,
 ): Promise<GenerateReport>;
+/** The kinds of add-ons that a project can start from. */
+export type ShapeName =
+  | "team-report"
+  | "threshold-alert"
+  | "bulk-fix"
+  | "import"
+  | "scheduled-export";
+
+/** A shape, with when to take it and when not. */
+export interface ShapeRow {
+  readonly name: ShapeName;
+  readonly take: string;
+  readonly leave: string;
+}
+
+/**
+ * Create a working add-on from a shape in a new directory. Its spec names each question that a request must answer
+ * with `by: "open"`. With `request`, it also writes workflow/request.md.
+ */
+export function createFromShape(
+  options: Omit<GenerateFromSpecOptions, "spec" | "directory"> & {
+    readonly directory: string;
+    readonly shape: ShapeName;
+    readonly key?: string;
+    readonly name?: string;
+    readonly request?: string;
+  },
+): Promise<
+  GenerateReport & {
+    readonly shape: ShapeName;
+    /** The IDs of the open decisions and questions. */
+    readonly open: readonly string[];
+  }
+>;
+
 export function checkGeneratedAddon(
   options?: AddonSpecOptions,
 ): Promise<AddonSpecReport>;
@@ -517,6 +587,8 @@ export interface ScopeCheckOptions {
 export interface ScopeFinding {
   readonly code:
     | "E_CALL_UNDECLARED"
+    | "E_HANDLER_DELETE_CLOCKIFY"
+    | "E_HANDLER_INSTALL_CLOCKIFY"
     | "E_OPERATION_UNUSED"
     | "E_HANDLER_STUB"
     | "E_CALL_DYNAMIC"
@@ -558,6 +630,8 @@ export interface ScopeFinding {
   readonly at?: string;
   /** The handlers involved are still the generated stubs. `--check` reports these without failing; readiness fails. */
   readonly stub?: true;
+  /** The spec has the decision with `by: "open"`. `--check` only counts it, also with `--strict`; readiness fails. */
+  readonly open?: true;
   readonly message: string;
 }
 
@@ -583,6 +657,11 @@ export interface ScopeReport {
   readonly findings: readonly ScopeFinding[];
   /** The npm packages, other than the kit and the client, whose code a handler runs. The check does not look inside them. */
   readonly packages: readonly string[];
+  /** The outside services to which each job sends messages with `ctx.deliver`. */
+  readonly messages: readonly {
+    readonly job: string;
+    readonly service: string;
+  }[];
   /**
    * Each direct time-window call that a `// raw-time-window: <reason>` comment above it accepts, each read of the
    * process's clock that a `// raw-clock: <reason>` comment accepts, each product of hours under
@@ -619,10 +698,15 @@ export interface ScopeReport {
  * which Clockify rounds, is the finding E_ROUNDED_AMOUNT. Time added to or taken off the start of a local day,
  * which is wrong around a clock change, is the finding E_RAW_DAY_HOUR.
  * A call that shows another reading than `decisions` in the spec records is the finding E_DECISION_CONTRADICTED:
- * the time zone that `ctx.days`, `dayWindow`, `startOfDayIn` or `localPeriod` gets against `period.timeZone`,
- * the entry types that `timeEntriesIn` reads against `period.entryTypes`, and a read of finished entries only against
- * the choice `counted` of `period.runningTimers`: `timeEntriesIn` without `running: true`, and an add-on whose only
- * source of time is a report or a projection without timers.
+ * the time zone that `ctx.days`, `dayWindow`, `startOfDayIn`, `localPeriod` or a report request gets against
+ * `period.timeZone` (a `// wide-window: <reason>` comment accepts a window that only has to hold every entry), the first
+ * day of a week in `localPeriod` or a report request against `period.weekStart`, and `rounding` and `archived` of a
+ * report request against `period.rounding` and `records.archivedProjects`. The entry types that `timeEntriesIn` reads
+ * count against `period.entryTypes`, and so do the rows of a detailed report when no code looks at their `type`. A read
+ * of finished entries only counts against the choice `counted` of `period.runningTimers`: `timeEntriesIn` without
+ * `running: true`, and an add-on whose only source of time is a report or a projection without timers. The clock in
+ * place of the end that a timer lacks, or a read of timers that nothing looks for, counts against `skipped`. A value that
+ * the code gets later is not judged.
  * A call to a host that does not go through `ctx.outside` or `ctx.deliver`, and a message to a service that the spec
  * does not declare, is the finding E_OUTSIDE_UNDECLARED, an address in the code E_OUTSIDE_ADDRESS, a body or a message
  * for a service without `sends` E_OUTSIDE_SENDS, a declared service without a use E_OUTSIDE_UNUSED, a message to the
@@ -717,7 +801,10 @@ export interface ReadinessReport {
   readonly checks: readonly ReadinessCheck[];
 }
 
-/** Check the spec, source, plan, deployment files, runtime behavior in the emulator and dependencies. */
+/**
+ * Check the spec, source, plan, deployment files, runtime behavior in the emulator and dependencies. The check
+ * `decisions` fails while a decision or a question of the spec is open, and lists the values of each one.
+ */
 export function checkAddonReadiness(
   options?: ReadinessOptions,
 ): Promise<ReadinessReport>;
@@ -1010,9 +1097,9 @@ export interface DeployResult {
 
 /**
  * Deploy a Workers spec project with wrangler to the Worker named in wrangler.toml, then check that its
- * /manifest answers 200 and validates. It runs npm run verify first and refuses (E_DEPLOY) when it
- * fails, unless `force`. It creates the D1 database on the first deploy, sets ADDON_KEY as a Worker
- * secret when the Worker has none, and never prints a secret.
+ * /manifest answers 200 and validates. It refuses (E_DEPLOY) while a decision or a question of the spec is
+ * open. Without `force` it runs npm run verify first and refuses when that fails. It creates the D1 database on
+ * the first deploy, sets ADDON_KEY as a Worker secret when the Worker has none, and never prints a secret.
  */
 export function deployAddon(options?: {
   readonly directory?: string;
@@ -1132,7 +1219,12 @@ export function startAddonRequest(options: {
   readonly request: string;
   readonly key?: string;
   readonly name?: string;
-}): Promise<{ readonly directory: string; readonly files: readonly string[] }>;
+}): Promise<{
+  readonly directory: string;
+  readonly files: readonly string[];
+  /** The shapes to choose from. Take the one that fits the request, or none. */
+  readonly shapes: readonly ShapeRow[];
+}>;
 
 /** One Clockify operation in the plan of API effects, with the behaviour model's claims and their evidence labels. */
 export interface WorkflowEffect {
@@ -1180,6 +1272,15 @@ export function proposeAddon(options?: {
   readonly notAsked: readonly {
     readonly id: string;
     readonly question: string;
+  }[];
+  /**
+   * The recorded answers that no rule and no step of the invariants tries, each with the record that a test of it
+   * needs. An add-on that does something else passes the invariants. They block nothing.
+   */
+  readonly untested: readonly {
+    readonly id: string;
+    readonly choice: string;
+    readonly needs: string;
   }[];
   readonly invariants: readonly string[];
 }>;

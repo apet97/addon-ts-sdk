@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { emulateAddon, type EmulateAddonOptions } from "@apet97/clockify115-testkit/addon";
-import { older, projectNode } from "../../create-clockify-addon/src/node-version.mjs";
+import { noWorker } from "./node-needs";
 import { generateFromSpec } from "../../create-clockify-addon/src/spec.mjs";
 import { defineAddon, job, json } from "../src/define";
 import type { OutsideService } from "../src/define/outside";
@@ -261,6 +261,40 @@ describe("openTwin", { timeout: 60_000 }, () => {
     );
   });
 
+  it("tells the author of a test why a handler failed, and a reporter what an operator may see", async () => {
+    const printed = vi.spyOn(console, "error").mockImplementation(() => {});
+    onTestFinished(() => printed.mockRestore());
+    const token = "eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJhZGRvbiJ9.c2lnbmF0dXJl";
+    const broken = defineAddon({
+      key: "twin-errors",
+      name: "Twin errors",
+      baseUrl: "https://twin.example",
+      actions: (action) => ({
+        show: action({
+          handler() {
+            throw new Error("Give each row a unique key.", {
+              cause: new Error(`Clockify refused ${token}.`),
+            });
+          },
+        }),
+      }),
+    });
+    const why = "Give each row a unique key. Caused by: Clockify refused [token].";
+    const alone = await twinOf({ addon: broken, database: undefined });
+    expect((await alone.call("/actions/show", { method: "POST" })).status).toBe(500);
+    expect(alone.errors).toEqual([`router: ${why}`]);
+    expect(printed.mock.calls).toEqual([[`[clockify-addon] router POST /actions/show: ${why}`]]);
+
+    const onError = vi.fn();
+    const watched = await twinOf({ addon: broken, database: undefined, env: { onError } });
+    await watched.call("/actions/show", { method: "POST" });
+    expect(watched.errors).toEqual([`router: ${why}`]);
+    expect(onError.mock.calls.map(([{ message, cause }]) => [message, cause.message])).toEqual([
+      ["[redacted]", "[redacted]"],
+    ]);
+    expect(printed).toHaveBeenCalledTimes(1);
+  });
+
   it("does not give that reason for a fault that a test injected later", async () => {
     const twin = await twinOf({
       emulator: { now: NOW, rateLimit: { limit: 1, windowMs: 86_400_000 } },
@@ -448,16 +482,12 @@ describe("the generated tests/twin.ts", { timeout: 180_000 }, () => {
     ["worker", "d1"],
     ["worker", "memory"],
   ] as const;
-  // D1 runs in miniflare, which does not load on the oldest Node of the packages.
-  const runs = {
-    postgres: Boolean(process.env.CLOCKIFY_TEST_POSTGRES_URL),
-    d1: !older(process.versions.node, projectNode),
-    sqlite: true,
-    memory: true,
-  };
-  it.concurrent.each(stores.filter(([, store]) => runs[store]))(
+  it.concurrent.for(
+    stores.filter(([, store]) => store !== "postgres" || process.env.CLOCKIFY_TEST_POSTGRES_URL),
+  )(
     "has the clock, the hook and the jobs on %s with %s, and passes the project's checks",
-    async (runtime, store) => {
+    async ([runtime, store], { skip }) => {
+      if (store === "d1" && noWorker) return skip(noWorker);
       const directory = await mkdtemp(join(tmpdir(), "generated-twin-"));
       try {
         await generateFromSpec({

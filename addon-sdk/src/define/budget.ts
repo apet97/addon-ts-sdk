@@ -1,4 +1,6 @@
+import { jobFenceErrorOf } from "../jobs/fence";
 import { requestedWait, sleepOrAbort } from "../shared/retry";
+import type { SqlStatement } from "../stores/sql";
 import { AddonDefinitionError } from "./common";
 import type { AddonEvent } from "./observe";
 import type { SharedRequestBudget } from "./shared-budget";
@@ -23,10 +25,20 @@ export interface RequestBudgetOptions {
   readonly shared?: boolean;
 }
 
+/** The run of a job that sends the requests. It sends one only while it owns its job. */
+export interface RequestOwner {
+  /** Throws the `JobFenceError` of a run that lost its job. */
+  check(): Promise<void>;
+  /** The same question as a query: it gives a row while the run owns its job. */
+  owned(): SqlStatement;
+}
+
 interface Lane {
   /** Dispatch times inside the last window, oldest first. */
   readonly sent: number[];
   pausedUntil: number;
+  /** The last slot from the database: its time there, and its time on this process's clock. */
+  slot?: { readonly at: number; readonly here: number };
   tail: Promise<unknown>;
   /** Requests waiting in line or in flight. A lane with any is never swept. */
   active: number;
@@ -46,7 +58,9 @@ const SHARED_SLACK_MS = 50;
  * dispatches, and waiting requests go out in arrival order. A 429 pauses the whole workspace for
  * the wait it asks for. With `shared`, each dispatch also reserves a slot in the database, at
  * least 1001/`perSecond` ms after the workspace's previous one from any process; the pause after a
- * 429 stays per process.
+ * 429 stays per process. The run of a job checks that it owns its job after the wait in line, before
+ * each dispatch: in the reservation itself, or by a query of its own without `shared`. When it lost its
+ * job, all its waiting requests end at once, and none of them was sent.
  */
 export function createRequestBudget(
   options: RequestBudgetOptions = {},
@@ -92,14 +106,43 @@ export function createRequestBudget(
     return current;
   }
 
+  /** Reserve a slot and check the job. Answers how long to wait for the slot. */
+  async function reserve(
+    workspaceId: string,
+    current: Lane,
+    owner: RequestOwner | undefined,
+  ): Promise<number> {
+    if (!shared) {
+      await owner?.check();
+      return 0;
+    }
+    let slot = await shared.take(workspaceId, interval, owner?.owned());
+    while (!slot) {
+      // It throws why the run may not send, or the run owns its job again: a late renewal of its lease arrived.
+      await owner?.check();
+      slot = await shared.take(workspaceId, interval, owner?.owned());
+    }
+    const time = now();
+    const last = current.slot;
+    // The database's clock can stand still beside this process's timers: a test moves only the timers. So a slot is
+    // never later than its distance from this process's last one.
+    const here = Math.min(
+      time + slot.wait,
+      last ? last.here + Math.max(interval, slot.at - last.at) : Infinity,
+    );
+    current.slot = { at: slot.at, here: Math.max(time, here) };
+    return here - time;
+  }
+
   /**
    * Wait in line for a dispatch slot of this workspace, then start the request in the same turn, so
    * the recorded slot is the dispatch time. The lane counts the request as active until `done` is
-   * called, or until the wait fails.
+   * called, or until the wait fails. Each of `signals` ends the wait.
    */
   function acquire<T>(
     workspaceId: string,
-    signal: AbortSignal | undefined,
+    owner: RequestOwner | undefined,
+    signals: readonly AbortSignal[],
     start: (waited: number) => T,
   ): Promise<{ readonly value: T; readonly done: () => void }> {
     const current = lane(workspaceId);
@@ -113,22 +156,21 @@ export function createRequestBudget(
     const queued = now();
     const turn = current.tail.then(async () => {
       for (;;) {
-        signal?.throwIfAborted();
+        for (const signal of signals) signal.throwIfAborted();
         const time = now();
         while (current.sent.length && current.sent[0]! <= time - WINDOW_MS) current.sent.shift();
         const free = current.sent.length < perSecond ? time : current.sent[0]! + WINDOW_MS;
         const at = Math.max(free, current.pausedUntil);
         if (at <= time) {
-          const retry = shared ? await shared.take(workspaceId, interval) : 0;
-          if (retry > 0) {
-            await sleepOrAbort(retry, signal ? [signal] : []);
-            continue;
-          }
-          const sent = shared ? now() : time;
+          const wait = await reserve(workspaceId, current, owner);
+          if (wait > 0) await sleepOrAbort(wait, signals);
+          const sent = now();
+          // An answer paused the workspace meanwhile. The slot passes, and the request takes another one.
+          if (current.pausedUntil > sent) continue;
           current.sent.push(sent);
           return { value: start(sent - queued), done };
         }
-        await sleepOrAbort(Math.ceil(at - time), signal ? [signal] : []);
+        await sleepOrAbort(Math.ceil(at - time), signals);
       }
     });
     current.tail = turn.catch(() => undefined);
@@ -151,13 +193,24 @@ export function createRequestBudget(
    * and is sent again, up to twice; a write is never resent here. A write Clockify refused for its
    * own rate limit is resent above this layer, by `runWrite` and `writeOnce`, so each resend waits
    * in line again and, in a job, passes the job's fence first. Pages that a person waits for use
-   * it; webhooks answer at once so that Clockify redelivers, and jobs keep their own policy.
+   * it; webhooks answer at once so that Clockify redelivers, and jobs keep their own policy and pass
+   * their run as `owner`.
    */
   function wrap(
     workspaceId: string,
     dispatch: typeof fetch = globalThis.fetch,
-    options: { readonly retryReads?: boolean } = {},
+    options: { readonly retryReads?: boolean; readonly owner?: RequestOwner } = {},
   ): typeof fetch {
+    const over = new AbortController();
+    const { owner } = options;
+    const run = owner && {
+      owned: owner.owned,
+      check: () =>
+        owner.check().catch((error: unknown) => {
+          if (jobFenceErrorOf(error)) over.abort(error);
+          throw error;
+        }),
+    };
     return async (input, init) => {
       const request = input instanceof Request ? input : undefined;
       const signal = init?.signal ?? request?.signal ?? undefined;
@@ -184,7 +237,8 @@ export function createRequestBudget(
             waitedMs: Math.round(wait),
           });
         try {
-          const sending = await acquire(workspaceId, signal, (waited) => {
+          const ends = signal ? [signal, over.signal] : [over.signal];
+          const sending = await acquire(workspaceId, run, ends, (waited) => {
             wait = waited;
             started = now();
             return dispatch(input, init);
@@ -201,7 +255,8 @@ export function createRequestBudget(
           if (response.status !== 429 || attempt >= retries) return response;
           await response.body?.cancel().catch(() => undefined);
         } catch (error) {
-          report("error");
+          // A run that lost its job sent nothing.
+          if (!jobFenceErrorOf(error)) report("error");
           throw error;
         }
       }

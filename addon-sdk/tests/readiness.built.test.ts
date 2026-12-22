@@ -32,6 +32,8 @@ it(
       deployment: "pass",
       key: "pass",
       listing: "warn",
+      decisions: "pass",
+      "decisions.tested": "pass",
       manifest: "pass",
       hsts: "pass",
       "auth.unsigned": "pass",
@@ -42,11 +44,14 @@ it(
       "components.headers": "pass",
       "components.access": "pass",
       "routes.success": "pass",
+      // Only admins can call its one action.
+      "actions.access": "skip",
       "pages.buttons": "pass",
       "tests.routes": "warn",
       webhooks: "pass",
       "jobs.schedules": "pass",
       "jobs.work": "pass",
+      "work.seen": "pass",
       "lists.complete": "pass",
       "input.wrong": "pass",
       // The page lets Clockify's error through, and the kit answers with a page that says what happened.
@@ -59,6 +64,7 @@ it(
       errors: "pass",
       // The generated project has no rules of its own yet.
       invariants: "warn",
+      "jobs.messages": "skip",
       "twin.refusals": "pass",
     });
     expect(node.report.ready).toBe(true);

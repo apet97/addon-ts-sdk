@@ -80,7 +80,8 @@ interface Post {
   readonly day: string;
   readonly kept: boolean;
 }
-type Trouble = 429 | 504 | "drop" | "broken-body" | "internal_error";
+/** What only Slack does. An outage, a 429, a refusal by status and a lost answer come from `checkInvariants`. */
+type Trouble = "broken-body" | "internal_error" | "restricted_action";
 type Rule = "once" | "morning" | "day off" | "receiver";
 
 /** What happened in one run. */
@@ -269,7 +270,11 @@ function slack(world: InvariantWorld) {
         state.posts.some((p) => p.kept && p.userId === user.id && p.day === day)
       )
         wrong("once", `A second message for ${seen}.`);
-      state.posts.push({ userId: user.id, day, kept: trouble !== 429 });
+      state.posts.push({
+        userId: user.id,
+        day,
+        kept: trouble !== "restricted_action",
+      });
       if (
         !["MONDAY", "WEDNESDAY"].includes(weekday(day)) ||
         time < "09:00:00" ||
@@ -282,10 +287,8 @@ function slack(world: InvariantWorld) {
         wrong("receiver", `${seen}: the timesheet is submitted.`);
       if (weekday(day) === "WEDNESDAY" && !toApprove(world, user, day))
         wrong("receiver", `${seen}: no timesheet waits for this person.`);
-      if (trouble === "internal_error")
-        return Response.json({ ok: false, error: trouble });
-      if (trouble)
-        return trouble === 429 ? { status: 429, retryAfter: 30 } : trouble;
+      if (trouble === "broken-body") return trouble;
+      if (trouble) return Response.json({ ok: false, error: trouble });
     }
     return Response.json({ ok: true, ts: "1.1" });
   };
@@ -782,15 +785,13 @@ export const invariants = defineInvariants({
       },
     },
     {
-      name: "Slack has trouble with the next messages",
+      name: "Slack answers the next message with 200, but not with a success",
       weight: 2,
       run(world) {
         const trouble = world.random.pick<Trouble>([
-          429,
-          504,
-          "drop",
           "broken-body",
           "internal_error",
+          "restricted_action",
         ])!;
         run(world).troubles.push(trouble);
         world.note(`Slack: ${trouble}`);

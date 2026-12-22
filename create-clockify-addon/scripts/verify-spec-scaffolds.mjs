@@ -138,7 +138,7 @@ function fixture(runtime, store, events) {
       other: { events, path: "/webhooks/other" },
     },
     lifecycle: {
-      installed: { uses: ["workspaces.get"] },
+      installed: durable ? { start: "backfill" } : {},
       deleted: {},
       settingsUpdated: {},
       statusChanged: {},
@@ -339,6 +339,21 @@ export async function verifySpecScaffolds({
     cwd: runner,
     stdio: "inherit",
   });
+  // addon-sdk/tests/shapes.test.ts verifies each shape. Only this check reads them from the packed creator.
+  for (const shape of readdirSync(join(root, "create-clockify-addon/shapes")))
+    execFileSync(
+      process.execPath,
+      [
+        join(
+          runner,
+          "node_modules/create-clockify-addon/bin/create-clockify-addon.mjs",
+        ),
+        join(runner, shape),
+        "--shape",
+        shape,
+      ],
+      { stdio: "inherit" },
+    );
   const generate = join(runner, "generate.mjs");
   writeFileSync(
     generate,
@@ -359,7 +374,7 @@ export async function verifySpecScaffolds({
     Object.groupBy(
       events,
       (name) =>
-        /PROJECT|TASK|CLIENT|TAG|EXPENSE|ASSIGNMENT|USER_GROUP|ACTIVATED/.exec(
+        /PROJECT|TASK|CLIENT|TAG|EXPENSE|ASSIGNMENT|USER_GROUP|ACTIVATED|TIME_OFF|APPROVAL_REQUEST/.exec(
           name,
         )?.[0] ?? name,
     ),

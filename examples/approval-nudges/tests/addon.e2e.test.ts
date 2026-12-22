@@ -110,6 +110,29 @@ test("signed Clockify installation, pages, actions, deliveries and removal", asy
       headers: Object.fromEntries(response.headers),
     });
   }
+  const db = await runtime.getD1Database("DB");
+  /** Wait until no job runs and done() holds, then say how the last run of each job ended. */
+  async function settled(done: (ended: Map<string, string>) => boolean) {
+    for (let poll = 0; ; poll++) {
+      const { results: runs } = await db
+        .prepare(
+          "SELECT kind, status FROM clockify_job_receipts ORDER BY started_at",
+        )
+        .all<{ kind: string; status: string }>();
+      const ended = new Map(
+        runs.map(({ kind, status }) => [
+          (JSON.parse(kind) as string[])[0]!,
+          status,
+        ]),
+      );
+      if (
+        poll === jobPolls ||
+        (runs.every(({ status }) => status !== "running") && done(ended))
+      )
+        return ended;
+      await delay(pollMs);
+    }
+  }
 
   const get = (path: string) => dispatch(new Request(manifest.baseUrl + path));
   const served = await get("/manifest");
@@ -176,29 +199,6 @@ test("signed Clockify installation, pages, actions, deliveries and removal", asy
         403,
         path,
       );
-  }
-  const db = await runtime.getD1Database("DB");
-  /** Wait until no job runs and done() holds, then say how the last run of each job ended. */
-  async function settled(done: (ended: Map<string, string>) => boolean) {
-    for (let poll = 0; ; poll++) {
-      const { results: runs } = await db
-        .prepare(
-          "SELECT kind, status FROM clockify_job_receipts ORDER BY started_at",
-        )
-        .all<{ kind: string; status: string }>();
-      const ended = new Map(
-        runs.map(({ kind, status }) => [
-          (JSON.parse(kind) as string[])[0]!,
-          status,
-        ]),
-      );
-      if (
-        poll === jobPolls ||
-        (runs.every(({ status }) => status !== "running") && done(ended))
-      )
-        return ended;
-      await delay(pollMs);
-    }
   }
   if (schedules.length) {
     const all = (ended: Map<string, string>) =>

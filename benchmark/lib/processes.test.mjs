@@ -51,6 +51,40 @@ test("a command that times out leaves a child in another process group, and the 
   assert.deepEqual(processesIn(dir), []);
 });
 
+test("the last part of an output without end stays, and the runner lives on", async () => {
+  const { stdout, timedOut } = await runCommand("yes planted", {
+    cwd: tmpdir(),
+    env: process.env,
+    timeoutMs: 2000,
+  });
+  assert.equal(timedOut, true);
+  assert.ok(stdout.length <= 20_000_000, `${stdout.length} characters`);
+  assert.match(stdout.slice(-100), /planted\nplanted\n/);
+});
+
+test(
+  "a command has ended although a server that it left still holds its output",
+  { timeout: 60_000 },
+  async (t) => {
+    const dir = folder(t);
+    writeFileSync(
+      join(dir, "verify.mjs"),
+      `import { spawn } from "node:child_process";
+spawn("sleep 300", { shell: true, detached: true, stdio: "inherit" }).unref();
+console.log("verified");
+`,
+    );
+    const { code, stdout, timedOut } = await runCommand(
+      `${JSON.stringify(process.execPath)} verify.mjs`,
+      { cwd: dir, env: process.env, timeoutMs: 20_000 },
+    );
+    assert.deepEqual(
+      { code, stdout, timedOut },
+      { code: 0, stdout: "verified\n", timedOut: false },
+    );
+  },
+);
+
 test("a folder that does not exist holds no process", () => {
   assert.deepEqual(processesIn(join(tmpdir(), "bench-processes-missing")), []);
   assert.equal(endProcessesIn(join(tmpdir(), "bench-processes-missing")), 0);

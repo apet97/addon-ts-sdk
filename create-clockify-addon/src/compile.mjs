@@ -1,7 +1,7 @@
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join, relative, resolve, sep } from "node:path";
-import { checkDecisions, checkPlatform } from "./decisions.mjs";
+import { checkDecisions, checkPlatform, checkQuestions } from "./decisions.mjs";
 import { checkWebhookEvents } from "./events.mjs";
 import { refuse, validateSpec } from "./schema.mjs";
 import { createdTables } from "./stored-tables.mjs";
@@ -333,6 +333,7 @@ function declarations(spec, directory) {
         "TypeScript reads a file named *.d.ts as a declaration. Choose another ID.",
       );
     filenames.add(filename);
+    const hook = type === "Lifecycle";
     // The proposal shows the reasons in calledBy and forOthers. The runtime does not know them.
     const { start, calledBy, forOthers, ...options } = input;
     if (
@@ -351,11 +352,13 @@ function declarations(spec, directory) {
     const descriptor =
       id === "lifecycle.deleted" || type === "LinkSubmit"
         ? handler
-        : {
-            ...options,
-            [type === "Job" ? "run" : "handler"]: handler,
-            ...(input.mode === "once" && { key: handler }),
-          };
+        : hook && start !== undefined
+          ? { start }
+          : {
+              ...options,
+              [type === "Job" ? "run" : "handler"]: handler,
+              ...(input.mode === "once" && { key: handler }),
+            };
     slots.push({
       type,
       id,
@@ -506,12 +509,12 @@ function parameters(schema, skip = []) {
 /** A short working call of each kit helper that its helper-operations.json names, and what the call gives. */
 export const helperExamples = {
   stopTimer: [
-    "const stopped = await stopTimer(ctx.clockify, entry, { end: ctx.now() });",
-    `stopTimer comes from "${sdk}/define". It takes the running entry that you decided on, reads the running timer again directly before the write, and compares the ID and the start in the answer. stopped.status is "stopped", "not-running", "other-stopped" or an outcome of writeOnce. After "other-stopped" the person's new timer has ended: tell them.`,
+    "const end = Date.parse(entry.timeInterval.start) + 12 * 3_600_000; if (end <= ctx.now()) { const stopped = await stopTimer(ctx.clockify, entry, { end }); … }",
+    `stopTimer comes from "${sdk}/define". The example keeps the first 12 hours of a timer that somebody forgot, and leaves a shorter one alone. With ctx.now() as the end, the whole night counts. stopTimer takes the running entry that you decided on, reads the running timer again directly before the write, and compares the ID and the start in the answer. stopped.status is "stopped", "not-running", "other-stopped" or an outcome of writeOnce. After "other-stopped" the person's new timer has ended: tell them.`,
   ],
   viewerCalendar: [
-    "const { timeZone, weekStart, assumed } = await viewerCalendar(ctx.clockify, ctx.claims);",
-    `viewerCalendar comes from "${sdk}/define". It gives the viewer's time zone and week start, and the page still opens when Clockify does not answer.`,
+    "const { timeZone, weekStart } = await viewerCalendar(ctx.clockify, ctx.claims);",
+    `viewerCalendar comes from "${sdk}/define". It gives the viewer's time zone and week start. When Clockify does not give the profile, it throws, so that nothing is counted or written for the wrong days.`,
   ],
   deliveredEntry: [
     "const entry = await deliveredEntry(ctx.clockify, ctx);",
@@ -519,7 +522,7 @@ export const helperExamples = {
   ],
   timeEntriesIn: [
     'for await (const entry of timeEntriesIn(ctx.clockify, dayWindow("2026-01-05", "2026-01-11", "Europe/Belgrade"), { userId, types: ["REGULAR"] })) …',
-    `timeEntriesIn and dayWindow come from "${sdk}/define". The loop gets each finished entry of working time that starts in those days of that time zone. Breaks, holidays and time off are entries too: list their types, BREAK, HOLIDAY and TIME_OFF, or pass "all", as decisions["period.entryTypes"] says. Without { userId } it reads every user, which needs users.list in uses.`,
+    `timeEntriesIn and dayWindow come from "${sdk}/define". The loop gets each finished entry of working time that starts in those days of that time zone. Breaks, holidays and time off are entries too: list their types, BREAK, HOLIDAY and TIME_OFF, or pass "all", as decisions["period.entryTypes"] says. It leaves out a timer that still runs, unless you pass { running: true }. Without { userId } it reads every user, which needs users.list in uses.`,
   ],
   userNames: [
     "const names = await userNames(ctx.clockify);",
@@ -660,6 +663,7 @@ export function compileSpec(
   }
   validateSpec(spec);
   checkDecisions(spec.decisions);
+  checkQuestions(spec.questions);
   checkWebhookEvents(spec);
   const {
     runtime,

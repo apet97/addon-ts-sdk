@@ -1,4 +1,8 @@
 import { isClockifyNotFound } from "../clockify115/failures";
+import { once } from "../shared/once";
+
+// The optional peer loads on use, not at import, so `/define` starts without it.
+const loadLag = /* @__PURE__ */ once(() => import("@apet97/clockify115-sdk/lag"));
 
 type EntryGetter<E> = {
   readonly timeEntries: { get(request: { readonly timeEntryId: string }): PromiseLike<E> };
@@ -46,8 +50,7 @@ export async function currentRecord<T>(
   if (event.endsWith("_DELETED") || delivery.now() - receivedAt >= SHOWN_WITHIN_MS)
     return recordOrGone(read);
   const created = reportsNewRecord(event);
-  // The optional peer loads here, not at import, so `/define` starts without it.
-  const { createClockifyLag } = await import("@apet97/clockify115-sdk/lag");
+  const { createClockifyLag } = await loadLag();
   const lag = createClockifyLag({ scale: LAG_SCALE });
   try {
     return await (created
@@ -60,7 +63,8 @@ export async function currentRecord<T>(
 }
 
 /**
- * The record as one read returns it, or undefined when Clockify no longer has it. Use it where the record is not new.
+ * The record as one read returns it, or undefined when Clockify no longer has it. Use it outside a delivery, for a record
+ * that is not new, such as an entry whose ID a job stored: `recordOrGone(() => ctx.clockify.timeEntries.get({ timeEntryId }))`.
  * Each other failure is thrown, because it does not say that the record is gone.
  */
 export async function recordOrGone<T>(read: () => PromiseLike<T>): Promise<T | undefined> {

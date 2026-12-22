@@ -13,20 +13,23 @@ import {
   type JobSubject,
   type RepairingJobSubject,
 } from "../jobs";
+import { fenceQuery } from "../jobs/fence";
 import type { JobLimits, WrappedJobFields } from "../jobs/preset";
 import { MAX_TIMER_MS } from "../jobs/options";
 import {
   runnerLifecycle,
   runnerWithLifecycle,
+  type JobRefusal,
   type Scheduled,
   type ScheduledRunner,
 } from "../jobs/runner";
 import { loadSubject, recoverSubject } from "../jobs/repair";
 import { isOpenConflict, openKey } from "../jobs/subjects";
 import { reportAddonError, type AddonErrorReporter } from "../shared/addon";
+import { sleepOrAbort } from "../shared/retry";
 import { firstRow, sql, sqlInt, sqlOptionalText, sqlText, type SqlDatabase } from "../stores/sql";
 import { AddonDefinitionError } from "./common";
-import type { Fence } from "./context";
+import type { Fence, WaitUntil } from "./context";
 import { deliveries, type Deliver, type DeliveryRules } from "./deliver";
 import type { SentWrites } from "./failures";
 import { boundGeneration, type JobProgress, type Kit } from "./kit";
@@ -73,8 +76,8 @@ export type AddonJobContext<U extends Uses = never, S = Values> = JobContext<Job
     /** The data that `start` stored when it created the subject. */
     readonly data: unknown;
     /**
-     * Wait `ms` milliseconds on the add-on's clock (the `now` given to `instantiate`), checking the fence at least every
-     * quarter second. Throws as `fence` does when the run loses its job. Pass it as `sleep` to the peer's
+     * Wait `ms` milliseconds on the add-on's clock (the `now` given to `instantiate`), checking the fence every ten
+     * seconds and at the end. Throws as `fence` does when the run loses its job. Pass it as `sleep` to the peer's
      * `createClockifyLag`, so read-backs wait on the same clock.
      */
     sleep(ms: number): Promise<void>;
@@ -174,8 +177,10 @@ const SLOT_PAGE_SIZE = 64;
 export const scopedSubjectId = (workspaceId: string, addonId: string, id: string) =>
   JSON.stringify([workspaceId, addonId, id]);
 
-/** The longest real wait between two fence checks of `ctx.sleep`. */
+/** The longest real wait before `ctx.sleep` looks at the clock again. */
 export const JOB_SLEEP_TICK_MS = 250;
+/** How often `ctx.sleep` checks the fence: a query each time, and a run on D1 has 1,000 in all. */
+const SLEEP_FENCE_MS = 10_000;
 /**
  * How long the add-on's clock may show the same time before `ctx.sleep` gives up. Longer than the step of a clock that
  * counts whole seconds, and shorter than the usual 5 s limit of a test.
@@ -184,6 +189,22 @@ const STILL_CLOCK_MS = 3_000;
 
 /** How long after a lease expires a start that the lease refused tries once more. */
 export const JOB_LEASE_EXPIRY_MARGIN_MS = 1_000;
+
+/** The stored mark of an installation whose set-up has not finished. Its key is the job name. */
+const SETUP_COLLECTION = "clockify:setup";
+
+/** The refusals of a set-up that end when another job ends. The other refusals of a run that is open need no wait. */
+const NO_PLACE: ReadonlySet<JobRefusal["reason"]> = new Set([
+  "too-many-jobs",
+  "open-subject-exists",
+]);
+/** The refusals of a set-up that no later try repairs. */
+const NEVER_STARTS: ReadonlySet<JobRefusal["reason"]> = new Set([
+  "conflict",
+  "invalid-kind",
+  "invalid-state",
+  "installation-removed",
+]);
 
 async function restoreOpenSlots(
   db: SqlDatabase,
@@ -261,12 +282,27 @@ export async function startRunners(
   kit?: Kit,
   observe: (event: AddonEvent) => void = () => undefined,
   delivery?: DeliveryRules,
+  /** The job that each installation starts. */
+  setup?: string,
 ) {
   const local = runnerLifecycle(options);
   const now = options?.now ?? Date.now;
   // A second attempt waits for the end of another run's lease. A Worker ends with its request before that.
   const leaseTimers = options?.autoRenew ?? db?.dialect !== "d1";
   const retrying = new Set<string>();
+  /** The set-ups that wait in this process for a place, by subject ID. */
+  const waiting = new Map<string, (waitUntil?: WaitUntil) => Promise<unknown>>();
+  let freed = 0;
+  /** A place is free: start the set-ups that wait for one, in the context of the job that gave it. */
+  async function startWaiting(waitUntil?: WaitUntil) {
+    freed++;
+    const starts = [...waiting.values()];
+    waiting.clear();
+    for (const start of starts)
+      await start(waitUntil).catch((error: unknown) =>
+        reportAddonError(onError, error, { source: "job" }),
+      );
+  }
   const runners = new Map<JobStateTableSpec, ScheduledRunner<JobStateTableSpec>>();
   const byKind = new Map<string, { machine: Machine; kind: string }>();
   if (machines.length) {
@@ -313,7 +349,7 @@ export async function startRunners(
   function forInstallation(
     { workspaceId, addonId }: Identity,
     bind: Bind,
-    waitUntil?: (task: Promise<unknown>) => void,
+    waitUntil?: WaitUntil,
     /** The route or job that these jobs belong to, for the events. */
     owner?: string,
     /** Learns that the request started a job. */
@@ -459,9 +495,22 @@ export async function startRunners(
                 throw error;
               }
             };
+            /** Remember that the set-up has ended. A run that lost its job is not an end, so the next event starts it again. */
+            const endSetup = async () => {
+              if (name !== setup || subjectId !== setup) return;
+              await context.fence();
+              await kit?.data(workspaceId, addonId).delete(SETUP_COLLECTION, name);
+            };
+            const pause = async (ms: number) => {
+              const paused = local.pause(context.subject.id, sleepOrAbort(ms, []));
+              const others = startWaiting(waitUntil);
+              await paused;
+              await others;
+            };
             try {
               const visible = publicJobContext(context, machine, subjectId, scoped);
-              const bound = await bind(machine.spec, { kind: "job", check });
+              const owned = () => fenceQuery(context.fence);
+              const bound = await bind(machine.spec, { kind: "job", check, owned, pause });
               await context.fence();
               if (!local.accepting()) throw new JobFenceError("shutting-down");
               const result = await run({
@@ -486,10 +535,15 @@ export async function startRunners(
                   if (!Number.isFinite(ms) || ms < 0)
                     throw new RangeError("Sleep a finite, non-negative number of milliseconds.");
                   const until = now() + ms;
+                  let ask = -Infinity;
                   let seen: number | undefined;
                   let still = 0;
                   for (;;) {
-                    await context.fence();
+                    if (!local.accepting()) throw new JobFenceError("shutting-down");
+                    if (now() >= Math.min(ask, until)) {
+                      await context.fence();
+                      ask = now() + SLEEP_FENCE_MS;
+                    }
                     const time = now();
                     const left = until - time;
                     if (left <= 0) return;
@@ -516,23 +570,28 @@ export async function startRunners(
                     throw new TypeError(
                       "Report progress as whole numbers with done at most total, and a message of at most 500 characters.",
                     );
-                  await context.fence();
-                  await kit?.setProgress(
+                  const stored = await kit?.setProgress(
                     workspaceId,
                     addonId,
                     { id: context.subject.id, generation: context.subject.generation },
                     { done, total, message },
                     boundGeneration(bound.storage),
+                    owned(),
                   );
+                  // It throws why the run may not report.
+                  if (!stored) await context.fence();
                   observe({ type: "job-progress", workspaceId, subjectId });
                 },
               });
               if (denied) throw denied;
+              await endSetup();
               return result;
             } catch (error) {
               const fenced = denied ?? jobFenceErrorOf(error);
               if (fenced) throw fenced;
               reportAddonError(onError, error, { source: "job" });
+              // The run has failed whatever happens here. A mark that stays starts the job once more.
+              await endSetup().catch(() => undefined);
               throw error;
             }
           },
@@ -540,6 +599,9 @@ export async function startRunners(
         if (started.status === "started") {
           if (writes) writes.startedJob = true;
           waitUntil?.(started.completion);
+          const next = () => startWaiting(waitUntil);
+          const others = started.completion.then(next, next);
+          if (setup !== undefined) waitUntil?.(others);
         } else if (
           leaseTimers &&
           started.reason === "already-running" &&
@@ -553,8 +615,68 @@ export async function startRunners(
     return jobs;
   }
 
+  /** Start the set-up. Without a place it waits for one in this process. */
+  async function trySetup(name: string, identity: Identity, bind: Bind, waitUntil?: WaitUntil) {
+    const jobs = forInstallation(identity, bind, waitUntil);
+    for (;;) {
+      const seen = freed;
+      const started = await jobs.start(name, { subjectId: name });
+      if (started.status === "started" || !NO_PLACE.has(started.reason)) return started;
+      if (freed !== seen) continue;
+      const { workspaceId, addonId } = identity;
+      waiting.set(scopedSubjectId(workspaceId, addonId, name), (next) =>
+        continueSetup(name, identity, bind, next),
+      );
+      return started;
+    }
+  }
+
+  async function continueSetup(
+    name: string,
+    identity: Identity,
+    bind: Bind,
+    waitUntil?: WaitUntil,
+  ) {
+    if (!local.accepting()) return;
+    const { workspaceId, addonId } = identity;
+    const mark = kit?.data(workspaceId, addonId).get(SETUP_COLLECTION, name);
+    if (mark && (await local.trackLookup(mark))) await trySetup(name, identity, bind, waitUntil);
+  }
+
+  /**
+   * Start the job that sets up a new installation, with its name as the subject ID. A stored mark says that the set-up
+   * has not finished. So a set-up without a place, and one whose process ended, starts later: when a job of this process
+   * ends, at the next check of the schedules, or at the next event of the installation. A Worker needs this most: it ends
+   * the work of a request 30 seconds after the answer, and a set-up can take longer.
+   * https://developers.cloudflare.com/workers/runtime-apis/context/#waituntil
+   */
+  async function startSetup(identity: Identity, bind: Bind, waitUntil?: WaitUntil) {
+    if (setup === undefined) return;
+    const { workspaceId, addonId } = identity;
+    await kit!.data(workspaceId, addonId).put(SETUP_COLLECTION, setup, true);
+    let started = await trySetup(setup, identity, bind, waitUntil);
+    // Another process can have changed the subject since this start read it.
+    if (started.status === "refused" && started.reason === "conflict")
+      started = await trySetup(setup, identity, bind, waitUntil);
+    if (started.status === "refused" && NEVER_STARTS.has(started.reason))
+      throw new Error(`The installation could not start the job ${setup}: ${started.reason}.`);
+  }
+
+  /** Start the set-up of this installation again when it has not finished. It never rejects. */
+  function resumeSetup(identity: Identity, bind: Bind, waitUntil?: WaitUntil): Promise<void> {
+    if (setup === undefined) return Promise.resolve();
+    const task = continueSetup(setup, identity, bind, waitUntil).catch((error: unknown) =>
+      reportAddonError(onError, error, { source: "job" }),
+    );
+    waitUntil?.(task);
+    return task;
+  }
+
   return {
+    setup,
     forInstallation,
+    startSetup,
+    resumeSetup,
     repairInterrupted,
     shutdown: local.shutdown,
     get accepting() {

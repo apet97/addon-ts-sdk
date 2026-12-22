@@ -38,11 +38,10 @@ function entry(
   };
 }
 
-const NEW_YORK = "America/New_York";
-
 test("GET /api/my-day", async (t) => {
   const twin = await startTwin(t, {
-    timeZone: NEW_YORK,
+    // The one in the viewer's Clockify profile. No token names a time zone.
+    timeZone: "America/New_York",
     seed: {
       entries: [
         entry("2026-11-10T04:30:00Z", 1), // New York: Nov 9, 23:30
@@ -54,20 +53,17 @@ test("GET /api/my-day", async (t) => {
       ],
     },
   });
-  const myDay = (date: string, timezone?: string) =>
-    twin.call("/api/my-day?date=" + date, { ...(timezone && { timezone }) });
+  const myDay = (date: string) => twin.call("/api/my-day?date=" + date);
 
-  const day = await myDay("2026-11-10", NEW_YORK);
+  const day = await myDay("2026-11-10");
   assert.equal(day.status, 200, JSON.stringify(day.body));
   assert.deepEqual(day.body, { date: "2026-11-10", seconds: 9900, entries: 3 });
-  assert.deepEqual((await myDay("2026-11-09", NEW_YORK)).body, {
+  assert.deepEqual((await myDay("2026-11-09")).body, {
     date: "2026-11-09",
     seconds: 3600,
     entries: 1,
   });
-  // The token of a workspace owner names no time zone. The profile gives New York.
-  assert.deepEqual((await myDay("2026-11-10")).body, day.body);
-  assert.equal((await myDay("2026-11-31", NEW_YORK)).status, 400);
+  assert.equal((await myDay("2026-11-31")).status, 400);
   assert.equal(
     (await twin.anonymous("/api/my-day?date=2026-11-10")).status,
     401,

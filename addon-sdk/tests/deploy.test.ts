@@ -79,6 +79,39 @@ describe("create-clockify-addon --deploy", { timeout: 60_000 }, () => {
     expect(await calls()).toBe("");
   });
 
+  it("refuses while nobody has answered a question of the spec, before npm run verify and with --force too", async () => {
+    const { directory, at, calls } = await project({ verify: "exit 0" });
+    const spec = (by: string) =>
+      writeFile(
+        at("addon.spec.json"),
+        JSON.stringify({
+          decisions: { "period.timeZone": { choice: "viewer", by } },
+          questions: {
+            late: {
+              question: "How long?",
+              options: { month: "One.", none: "No." },
+              choice: "month",
+              by,
+            },
+          },
+        }),
+      );
+    await spec("open");
+    for (const force of [false, true]) {
+      const lines: string[] = [];
+      const reason = await refusal(
+        deployAddon({ directory, force, log: (line) => lines.push(line) }),
+      );
+      expect(reason).toContain("2 questions are open in addon.spec.json");
+      expect(reason).toContain('decisions["period.timeZone"]: viewer | ');
+      expect(reason).toContain("questions.late: month | none (now month)");
+      expect(lines).toEqual([]);
+    }
+    expect(await calls()).toBe("");
+    await spec("answered");
+    expect(await refusal(deployAddon({ directory }))).toContain("wrangler deploy failed");
+  });
+
   it("refuses to deploy when npm run verify fails, and never calls wrangler", async () => {
     const { directory, at, calls } = await project();
     const reason = await refusal(deployAddon({ directory }));
@@ -93,6 +126,17 @@ describe("create-clockify-addon --deploy", { timeout: 60_000 }, () => {
     });
     expect(cli.status).toBe(1);
     expect(cli.stderr).toContain("npm run verify failed");
+    expect(await calls()).toBe("");
+  });
+
+  it("refuses to deploy files that the approval does not cover, and never calls wrangler", async () => {
+    const { directory, at, calls } = await project({ verify: "exit 0" });
+    await mkdir(at("workflow"));
+    await writeFile(at("workflow/request.md"), "# Request\n\nShow a page.\n");
+    await writeFile(at("workflow/approval.json"), JSON.stringify({ files: {} }));
+    expect(await refusal(deployAddon({ directory }))).toMatch(
+      /^The approval in workflow\/approval\.json is out of date\. It does not cover workflow\/request\.md, addon\.spec\.json, workflow\/invariants\.ts, .*Nothing was deployed\. Pass --force/,
+    );
     expect(await calls()).toBe("");
   });
 

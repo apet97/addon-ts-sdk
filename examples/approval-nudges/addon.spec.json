@@ -85,7 +85,7 @@
     "period.timeZone": {
       "choice": "user",
       "by": "defaulted",
-      "reason": "Morning is 9:00 to 12:00 in the time zone of each person's own profile, and a day off is a day in that zone. A reminder that could not go out by 12:00 is not sent later, and the tab says why."
+      "reason": "A morning and a day off are those of each person, in the time zone of the person's own profile."
     },
     "period.weekStart": {
       "choice": "profile",
@@ -95,12 +95,12 @@
     "people.viewers": {
       "choice": "admins",
       "by": "defaulted",
-      "reason": "The tab names the days off of other people, which Clockify hides from members by default. On Wednesday the reminder goes to the team managers or project managers who may approve the request. When there is none, or none of them gets a reminder that day, the owner and the admins get it."
+      "reason": "The tab names the days off of other people, which Clockify hides from members by default."
     },
     "people.covered": {
       "choice": "everyone",
       "by": "defaulted",
-      "reason": "On Monday every active person whose timesheet of last week is neither open nor approved. A rejected or withdrawn one counts as not submitted. A person with no working day in that week, because of time off and holidays, gets no reminder."
+      "reason": "On Monday every active person can get a reminder, whatever the role. The list of people has no joining date, so a person who began this week gets one too."
     },
     "people.inactiveUsers": {
       "choice": "active-only",
@@ -111,6 +111,68 @@
       "choice": "leave",
       "by": "defaulted",
       "reason": "Slack has no way to drop a repeated message. When its answer is lost, the add-on does not send again, and the tab says that nobody knows whether the message arrived."
+    }
+  },
+  "questions": {
+    "morning": {
+      "question": "Until when can a reminder come?",
+      "options": {
+        "noon": "From 9:00 to 12:00 on the person's clock. One that could not go out by then is not sent, and the tab says why.",
+        "evening": "From 9:00 until the end of the day."
+      },
+      "choice": "noon",
+      "by": "defaulted",
+      "reason": "The request says morning. After an outage of Slack, a reminder in the evening would surprise people."
+    },
+    "submitted": {
+      "question": "Is a timesheet submitted when it was rejected or withdrawn?",
+      "options": {
+        "no": "No. The person gets a reminder on Monday.",
+        "yes": "Yes. Only a person who never submitted the week gets one."
+      },
+      "choice": "no",
+      "by": "defaulted",
+      "reason": "The person still has to submit it again."
+    },
+    "dayOff": {
+      "question": "What is a day off?",
+      "options": {
+        "whole": "A holiday, a day without work in the profile, or approved time off for the whole working day.",
+        "part": "Also half a day off, some hours off and a request that nobody approved yet."
+      },
+      "choice": "whole",
+      "by": "defaulted",
+      "reason": "A person who works for a part of the day can submit or approve a timesheet."
+    },
+    "weekOff": {
+      "question": "Does a person who was off for the whole last week get a reminder on Monday?",
+      "options": {
+        "no": "No. The tab gives the reason.",
+        "yes": "Yes, like everybody without a timesheet."
+      },
+      "choice": "no",
+      "by": "defaulted",
+      "reason": "There was no time to put into the timesheet."
+    },
+    "noManager": {
+      "question": "Who gets the reminder on Wednesday when a person has no manager, or each manager is off?",
+      "options": {
+        "admins": "The owner and the admins, with a text that says so.",
+        "nobody": "Nobody."
+      },
+      "choice": "admins",
+      "by": "defaulted",
+      "reason": "Only an admin can approve the timesheet then."
+    },
+    "longerPeriods": {
+      "question": "What does the add-on do where people submit a month or half a month?",
+      "options": {
+        "wednesday": "It sends the reminder on Wednesday, and the tab says that there is none on Monday.",
+        "both": "It also reminds people on the first Monday after the period."
+      },
+      "choice": "wednesday",
+      "by": "defaulted",
+      "reason": "The request asks for last week's timesheet."
     }
   }
 }
