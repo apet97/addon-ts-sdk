@@ -40,5 +40,6 @@ a report over more than 31 days from BASIC on. This was not measured on a FREE w
 ## What the numbers mean
 
 - An entry counts whole in the period in which it starts, in the retainer's time zone, also when it ends in the next one.
+- Every entry on a project of the retainer uses its hours, billable or not. The amount takes billable work only.
 - "Expected by now" and "Projected" count only the working days of the workspace settings, not holidays or time off.
 - `carry` adds what the previous period left of its own hours. Hours that were carried into that period do not carry again.

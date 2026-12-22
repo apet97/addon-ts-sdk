@@ -21,4 +21,6 @@ export const decisions = {
   "money.currency": "single",
   /** Do archived projects count? Only active projects count. */
   "records.archivedProjects": "active-only",
+  /** From which day does a new rate count? From the day of the change. Time that is already logged keeps its rate. */
+  "money.rateSince": "from-now",
 } as const;

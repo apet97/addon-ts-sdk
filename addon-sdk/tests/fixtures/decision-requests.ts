@@ -28,6 +28,16 @@ const zero = "settings.zero";
 const archived = "records.archivedProjects";
 const deleted = "records.deletedEntries";
 const lostAnswer = "delivery.lostAnswer";
+const carryOver = "limits.carryOver";
+const budget = "limits.budget";
+const billable = "period.billable";
+const lateTime = "period.lateTime";
+const handEdits = "records.handEdits";
+const rateSince = "money.rateSince";
+const balance = "records.balance";
+const duplicates = "records.duplicates";
+const undo = "records.undo";
+const measure = "request.measure";
 
 /** Hours of all users in a range of UTC days, finished entries only. */
 const allUsers = [zone, running, covered, inactive];
@@ -67,19 +77,27 @@ export const decisionRequests: readonly DecisionRequest[] = [
   { task: "t09-tag-normalizer", open: [], stated: [] },
   { task: "t10-hours-by-project", open: [types, viewers, archived], stated: allUsers },
   // The amounts are in the default currency. The request does not say what an amount in another one does.
-  { task: "t11-billable-amount", open: [types, viewers, currency], stated: [...allUsers, amount] },
+  {
+    task: "t11-billable-amount",
+    open: [types, viewers, currency],
+    stated: [...allUsers, amount, billable],
+  },
   { task: "t12-my-day-local", open: [types], stated: [zone, running, viewers] },
   { task: "t13-csv-export", open: [types, viewers, archived], stated: allUsers },
   { task: "t14-rounded-time", open: [types], stated: [zone, running, rounding, viewers] },
-  { task: "t15-profit", open: [types, currency], stated: [...allUsers, viewers, amount] },
-  { task: "t16-utilization", open: [types, viewers], stated: allUsers },
+  {
+    task: "t15-profit",
+    open: [types, currency],
+    stated: [...allUsers, viewers, amount, billable],
+  },
+  { task: "t16-utilization", open: [types, viewers], stated: [...allUsers, billable] },
   { task: "t17-week-total", open: [types], stated: [zone, week, running, viewers] },
   { task: "t18-client-hours", open: [types, viewers, archived], stated: allUsers },
   // The request covers all dates, so no day starts anywhere.
   {
     task: "t19-budget-burn",
     open: [types, viewers, currency],
-    stated: [running, covered, inactive, amount],
+    stated: [running, covered, inactive, amount, billable, budget],
   },
   { task: "t20-admin-archive-tag", open: [], stated: [viewers] },
   { task: "t21-notes-uninstall", open: [], stated: [] },
@@ -97,7 +115,7 @@ export const decisionRequests: readonly DecisionRequest[] = [
   {
     task: "t29-invoice-preview",
     open: [types, running, archived],
-    stated: [zone, rounding, viewers, covered, inactive, amount, currency],
+    stated: [zone, rounding, viewers, covered, inactive, amount, currency, billable],
   },
   { task: "t30-standard-tags", open: [], stated: [] },
   { task: "t31-payroll-week", open: [types, viewers], stated: [...allUsers, week] },
@@ -124,7 +142,7 @@ export const decisionRequests: readonly DecisionRequest[] = [
       ...stores,
     },
     // Two instants overlap in every time zone.
-    open: [types, running, viewers, deleted],
+    open: [types, running, viewers, deleted, duplicates],
     stated: [],
   },
   {
@@ -138,7 +156,7 @@ export const decisionRequests: readonly DecisionRequest[] = [
       ...stores,
     },
     // A cut-off can be a time of the day.
-    open: [viewers, zone],
+    open: [viewers, zone, measure],
     stated: [running, covered],
   },
   {
@@ -149,7 +167,7 @@ export const decisionRequests: readonly DecisionRequest[] = [
       jobs: { check: { every: "day", uses: ["reports.summary"] } },
       ...stores,
     },
-    open: [types, zone, week, running, viewers, inactive, lostAnswer],
+    open: [types, zone, week, running, viewers, inactive, lostAnswer, lateTime],
     stated: [],
   },
   {
@@ -173,7 +191,7 @@ export const decisionRequests: readonly DecisionRequest[] = [
       ...stores,
     },
     // The client compares the hours with an invoice, and the invoice can be rounded.
-    open: [types, zone, running, rounding],
+    open: [types, zone, running, rounding, carryOver, billable, lateTime],
     stated: [viewers, amount],
   },
   {
@@ -189,8 +207,8 @@ export const decisionRequests: readonly DecisionRequest[] = [
       },
       ...stores,
     },
-    // The budget covers the whole project, not a period.
-    open: [types, running, amount, currency, deleted],
+    // The budget covers the whole project, or a period that Clockify repeats. A person can restore the project.
+    open: [types, running, amount, currency, deleted, budget, lateTime, handEdits],
     stated: [viewers],
   },
   {
@@ -202,7 +220,7 @@ export const decisionRequests: readonly DecisionRequest[] = [
       ...stores,
     },
     // A detailed report can show amounts.
-    open: [types, zone, running, amount, currency, lostAnswer],
+    open: [types, zone, running, amount, currency, lostAnswer, billable, lateTime],
     stated: [viewers],
   },
   {
@@ -257,7 +275,18 @@ export const decisionRequests: readonly DecisionRequest[] = [
       ...stores,
     },
     // An expense in the file has a day.
-    open: [zone, amount, currency, viewers, inactive, archived],
+    open: [
+      zone,
+      amount,
+      currency,
+      viewers,
+      inactive,
+      archived,
+      rateSince,
+      balance,
+      duplicates,
+      undo,
+    ],
     stated: [],
   },
   {
@@ -271,7 +300,7 @@ export const decisionRequests: readonly DecisionRequest[] = [
       jobs: { apply: { uses: ["projects.list", "projects.update"] } },
       ...stores,
     },
-    open: [amount, currency, archived],
+    open: [amount, currency, archived, handEdits, rateSince],
     stated: [],
   },
 ];

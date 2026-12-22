@@ -21,4 +21,10 @@ export const decisions = {
   "records.archivedProjects": "included",
   /** What happens to the add-on's own record of a time entry that is deleted or restored in Clockify? The add-on follows Clockify: a deleted entry leaves its lists and totals, and a restored entry returns. */
   "records.deletedEntries": "follow",
+  /** What happens to the part of a limit that is left when its period ends? It moves to the next period, and is lost at the end of that one. The reason names the most that can move, and the period whose terms set it. */
+  "limits.carryOver": "once",
+  /** Does time count that is not billable? Yes. Every entry counts, billable or not. */
+  "period.billable": "all",
+  /** Somebody logs or changes time after its period has ended. Does it still count for that period? Yes, at any time. The figures of a period that is over change. */
+  "period.lateTime": "follow",
 } as const;

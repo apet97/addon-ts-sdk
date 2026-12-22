@@ -365,10 +365,18 @@ export interface DecisionRule {
   readonly pages?: true;
   /** The add-on has a job. */
   readonly jobs?: true;
+  /** A job on a schedule calls Clockify, or one of these operations. */
+  readonly scheduled?: true | readonly string[];
+  /** A webhook or a job on a schedule calls one of these operations, so nobody watches the call. */
+  readonly unattended?: readonly string[];
   /** The add-on sends data to an outside service that it does not read. */
   readonly sends?: true;
+  /** People can change settings or records of the add-on: it has settings, or an action that does more than start a job. */
+  readonly saves?: true;
   /** The settings form in Clockify has a number field that a person can change. */
   readonly numberFields?: true;
+  /** The settings form in Clockify has no such field, so no setting of the spec gives a figure. */
+  readonly unmeasured?: true;
   /** The request names a product, such as Cloudflare, that the runtime and the store of the spec do not use. */
   readonly platform?: true;
   /** The request has one of the point's words. */
@@ -387,13 +395,19 @@ export interface DecisionPoint {
     | "periods"
     | "people"
     | "money"
+    | "limits"
     | "settings"
     | "records"
-    | "delivery";
+    | "delivery"
+    | "request";
   readonly question: string;
   readonly raisedBy: readonly DecisionRule[];
   /** The English words of a request that touch the point. Without them it depends on the spec alone. */
   readonly words?: RegExp;
+  /** The words say nothing without the part of the spec that a rule names, so the proposal lists no risk for them. */
+  readonly commonWords?: true;
+  /** The proposal does not list the question among those that were not asked. */
+  readonly unlisted?: true;
   /** Fixed example data that each option's `example` refers to. */
   readonly scene: string;
   readonly options: readonly {

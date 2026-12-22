@@ -24,7 +24,7 @@ Five kinds of add-ons have a working start. `create-clockify-addon <directory> -
 The spec holds each question that a request must answer, with `"by": "open"`, its options and what the code does now. `npm run verify` only counts them. `npm run ready`, `npm run deploy` and the approval refuse until each one has an answer. Answer them before you call the work done:
 
 1. When the request gives the answer, set `by` to `answered` and write the words of the request as the `reason`.
-2. When it does not, you may decide `period.runningTimers`, `period.entryTypes`, `period.rounding` and `records.deletedEntries` yourself: take the usual value, set `by` to `defaulted` and write a `reason`.
+2. When it does not, you may decide `period.runningTimers`, `period.entryTypes`, `period.rounding`, `records.deletedEntries` and `limits.budget` yourself: take the usual value, set `by` to `defaulted` and write a `reason`.
 3. Ask the person who made the request every other question, in one message. The answers decide whose time counts, who sees it and what is sent, and only that person knows them. When they tell you to choose, or nobody can answer, record your choice as `defaulted` with a `reason`. Never record a guess as `answered`.
 
 Where an answer is not what the code does now, change the code and `workflow/invariants.ts` too. `npm run ready` lists the open questions, each with its field and values.

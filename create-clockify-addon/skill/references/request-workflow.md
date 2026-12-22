@@ -377,12 +377,13 @@ export const invariants = defineInvariants({
 
 ## 3. Answer the open questions
 
-A request such as "Show managers who logged under their expected hours last week" has more than one valid reading. Whose time zone? Which day starts the week? Do running timers count? Who is a manager? Whose hours? An add-on built on the wrong reading passes its own tests. Run `--workflow propose` as soon as the spec names its operations. It prints the open questions, and the proposal shows each one with example data and with what each option does to it.
+A request such as "Show managers who logged under their expected hours last week" has more than one valid reading. Whose time zone? Which day starts the week? Do running timers count? Who is a manager? Whose hours? What if somebody logs time for last week tomorrow? An add-on built on the wrong reading passes its own tests. Run `--workflow propose` as soon as the spec names its operations. It prints the open questions, and the proposal shows each one with example data and with what each option does to it.
 
 1. Look for the answer in the request. If the request states it, record it as `answered` and give the words of the request as the `reason`.
-2. The proposal offers a usual value for `period.runningTimers`, `period.entryTypes`, `period.rounding` and `records.deletedEntries`. When the request says nothing about one of them, you may take that value: record it as `defaulted` with its `reason`. Ask the person every other question, in one message. Copy the example and the options from the proposal.
-3. Record what they say as `answered`. The choice `custom` needs a `reason` that states the rule. When they tell you to choose, or nobody can answer, record your choice as `defaulted` with a `reason`. The proposal shows the reviewer which answers are yours. Never record a guess as `answered`.
+2. The proposal offers a usual value for `period.runningTimers`, `period.entryTypes`, `period.rounding`, `records.deletedEntries` and `limits.budget`. When the request says nothing about one of them, you may take that value: record it as `defaulted` with its `reason`. Ask the person every other question, in one message. Copy the example and the options from the proposal.
+3. Record what they say as `answered`. Some choices, such as `custom`, need a `reason` that states the rule. When they tell you to choose, or nobody can answer, record your choice as `defaulted` with a `reason`. The proposal shows the reviewer which answers are yours. Never record a guess as `answered`.
 4. Read "Not asked" in the proposal. Only a word in the request is missing for those questions. `propose` prints them too. The words are English, so read this list with care for a request in another language. Record an answer when the add-on does one of those things.
+5. Look for words that need a figure, such as "far below", "forgotten" or "a normal working day". `request.measure` asks about the common ones when no number setting of the spec gives the figure. Ask about each other one yourself.
 
 Write the answers in `addon.spec.json`:
 
@@ -407,7 +408,7 @@ The approval refuses with `E_WORKFLOW_UNDECIDED` while a question has no entry. 
 - `period.entryTypes` with the `types` of `timeEntriesIn`. For `work`, code that reads the rows of a detailed report must look at their `type`.
 - `period.rounding` and `records.archivedProjects` with `rounding` and `archived` of a report request.
 
-It judges what the code writes out, and not a value that the code gets later. It cannot check the other answers, so write an invariant for each one that changes a result. Its steps need the record that tells the answers apart: an entry that still runs for `period.runningTimers`, an archived project for `records.archivedProjects`. `propose` prints each answer that no rule and no step tries, with the record that is missing. `npm run ready` warns while no test has it either.
+It judges what the code writes out, and not a value that the code gets later. It cannot check the other answers, so write an invariant for each one that changes a result. Its steps need the record that tells the answers apart: an entry that still runs for `period.runningTimers`, an archived project for `records.archivedProjects`, an entry for a period that has ended for `period.lateTime`, new settings while a message waits for `settings.change`. `propose` prints each answer that no rule and no step tries, with the record that is missing. `npm run ready` warns while no test has it either.
 
 ## 4. Propose, then stop for approval
 
