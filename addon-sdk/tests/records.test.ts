@@ -6,6 +6,7 @@ import {
   currentRecord,
   defineAddon,
   deliveredEntry,
+  distinctNames,
   entryFingerprint,
   isWorkspaceAdmin,
   planImport,
@@ -331,6 +332,8 @@ describe("people", () => {
       { id: "8", name: "Bo", email: "same@a.example" },
     ];
     const names = await userNames({ users: { list: () => Promise.resolve(rows) } });
+    // A handler that has the list already asks Clockify nothing more.
+    expect(distinctNames(rows)).toEqual(names);
     expect([...names.values()]).toEqual([
       "Ana Lee (ana@a.example)",
       "Ana Lee (ana@b.example)",

@@ -1330,6 +1330,8 @@ bench:agents:dry-run` validates every task and grades the reference solutions wi
 
 ### Added
 
+- `distinctNames(people)` gives each person of a list a name that no other one has. A page that had read the list of people
+  had to read it again through `userNames`.
 - The example `client-rates` keeps a value in step in a field that people edit too: the hourly rates of a client on all
   of its projects. It knows its own rates after a lost answer, a move and a new installation, and an admin decides about
   each rate that a person set. Rates that stood on a project before its first comparison are in a list of their own.

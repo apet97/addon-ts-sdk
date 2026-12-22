@@ -146,6 +146,7 @@ export async function teamManagers(
 /**
  * A name for each person that no other person of the list has. Two people called Ana Lee become
  * "Ana Lee (ana@a.example)" and "Ana Lee (ana@b.example)", so a table grouped by name never adds up two people.
+ * For a list of people that a handler has read already. `userNames(ctx.clockify)` reads the list itself.
  */
 export function distinctNames(users: readonly UserRow[]): Map<string, string> {
   const count = (labels: readonly string[]) => {

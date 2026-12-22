@@ -51,6 +51,7 @@ export {
   type ViewerCalendar,
 } from "./helpers";
 export {
+  distinctNames,
   isWorkspaceAdmin,
   projectManagers,
   teamManagers,

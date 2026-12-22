@@ -11255,7 +11255,7 @@ export { COMPLETE_LIST, csv, dayWindow, entryHours, entryMilliseconds, hoursToMi
 export { clockHourIn } from "./days.js";
 export { inputRefusalOf } from "../clockify115/input-refusal.js";
 export { billableAmount, entryFingerprint, isAdmin, userNames, viewerCalendar, type AssumedCalendar, type ViewerCalendar, } from "./helpers.js";
-export { isWorkspaceAdmin, projectManagers, teamManagers, type Managers, type Person, } from "./people.js";
+export { distinctNames, isWorkspaceAdmin, projectManagers, teamManagers, type Managers, type Person, } from "./people.js";
 export { currentRecord, deliveredEntry, recordOrGone, type EntryDelivery, type RecordDelivery, } from "./deliveries.js";
 export type { Deliver, DeliveryAnswer, DeliveryMessage, DeliveryResult, LostAnswer, } from "./deliver.js";
 export { forEachRecord } from "./each.js";
@@ -11786,6 +11786,7 @@ export declare function teamManagers(clockify: ManagerReader): Promise<(userId: 
 /**
  * A name for each person that no other person of the list has. Two people called Ana Lee become
  * "Ana Lee (ana@a.example)" and "Ana Lee (ana@b.example)", so a table grouped by name never adds up two people.
+ * For a list of people that a handler has read already. `userNames(ctx.clockify)` reads the list itself.
  */
 export declare function distinctNames(users: readonly UserRow[]): Map<string, string>;
 export {};

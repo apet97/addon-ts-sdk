@@ -15,7 +15,7 @@ Do not use `userNames` as the list of employees: a reminder to people without en
 
 A reminder on a working day needs `workingDays`: without it, a person who works part time gets a message on a free day. Each person takes one request, so read the profile only of those who would get the message. When a scheduled job sends reminders and no handler reads the profile, the proposal asks `delivery.freeDays`.
 
-Two people can have the same name. Group and join by user ID, and use the name only as a label. `userNames` adds the email address to a shared name, so that a table shows two different rows. `projectNames` adds the client to the name of two projects in the same way.
+Two people can have the same name. Group and join by user ID, and use the name only as a label. `userNames` adds the email address to a shared name, so that a table shows two different rows. `distinctNames(people)` does the same for a list of people that the handler has read already. `projectNames` adds the client to the name of two projects in the same way.
 
 Clockify documents that the user list omits limited and deleted accounts, also with `status: "ALL"`. `listAll(ctx.clockify.users.list, { "account-statuses": "LIMITED" })` asks for the limited ones; no recording has such an account. No list has the deleted ones: Clockify refuses that status (measured). Show an unknown `userId` with `names.get(id) ?? id`, and do not drop the row. To read the entries of such a person, give the ID in `userIds` to `timeEntriesIn`.
 
