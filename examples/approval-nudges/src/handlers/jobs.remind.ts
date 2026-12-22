@@ -1,5 +1,5 @@
 import type { JobHandler } from "../generated/handlers.js";
-import { isUnderWay, reminderDays } from "../lib/days.js";
+import { isDayUnderWay, reminderDays } from "../lib/days.js";
 import { dueReminders } from "../lib/due.js";
 import { makePlan, PROFILES } from "../lib/plan.js";
 import { sendReminder, TOKEN } from "../lib/slack.js";
@@ -24,7 +24,7 @@ const handler: JobHandler<"jobs.remind"> = async (ctx) => {
   const lookedAt = looked?.value.at ?? saved?.value.at ?? now;
   if (
     !Object.values(reminderDays(now)).some((day) =>
-      isUnderWay(day, lookedAt, now),
+      isDayUnderWay(day, lookedAt, now),
     )
   )
     return { sent: 0 };

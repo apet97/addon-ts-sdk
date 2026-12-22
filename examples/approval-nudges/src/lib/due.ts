@@ -5,7 +5,7 @@ import {
 } from "@apet97/clockify-addon-sdk/define";
 import type { Context } from "../generated/context.js";
 import { readTimesheets, type Timesheet } from "./clockify.js";
-import { isOver } from "./days.js";
+import { isUnderWay } from "./days.js";
 import { UNREAD, type Morning, type Plan } from "./plan.js";
 
 type Clockify = Context["jobs.remind"]["clockify"];
@@ -75,8 +75,8 @@ export async function dueReminders(
   plan: Plan,
   { lookedAt, now }: { readonly lookedAt: number; readonly now: number },
 ): Promise<{ due: Due[]; unread: Morning[]; failure?: unknown }> {
-  const begun = plan.mornings.filter(
-    ({ start, end }) => start <= now && !isOver(end, lookedAt),
+  const begun = plan.mornings.filter((morning) =>
+    isUnderWay(morning, lookedAt, now),
   );
   const unread = begun.filter(({ reason }) => reason === UNREAD);
   const open = begun.filter(({ reason }) => !reason);

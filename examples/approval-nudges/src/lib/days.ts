@@ -54,14 +54,27 @@ export function morningOf(
 /** Whether a morning with this end is over. At 12:00 sharp it is. */
 export const isOver = (end: number, now: number): boolean => end <= now;
 
-/** Whether a day has begun somewhere, and its last morning on earth was not over when the job looked last. */
+/** Whether a morning has begun, and was not over when the job looked last. At 9:00 sharp it has begun. */
 export const isUnderWay = (
+  { start, end }: { readonly start: number; readonly end: number },
+  lookedAt: number,
+  now: number,
+): boolean => start <= now && !isOver(end, lookedAt);
+
+/** The same for the day of a morning, from its first minute on earth to the end of its last morning. */
+export const isDayUnderWay = (
   day: string,
   lookedAt: number,
   now: number,
 ): boolean =>
-  Date.parse(`${day}T00:00+14:00`) <= now &&
-  !isOver(morningOf(day, LAST_ZONE).end, lookedAt);
+  isUnderWay(
+    {
+      start: Date.parse(`${day}T00:00+14:00`),
+      end: morningOf(day, LAST_ZONE).end,
+    },
+    lookedAt,
+    now,
+  );
 
 export function isTimeZone(name: string): boolean {
   try {

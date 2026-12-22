@@ -67,7 +67,7 @@
   },
   {
     "bug": "after a morning without a run, the tab names nobody",
-    "file": "src/lib/due.ts",
+    "file": "src/lib/days.ts",
     "from": "!isOver(end, lookedAt)",
     "to": "!isOver(end, now)"
   },

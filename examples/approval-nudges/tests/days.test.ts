@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { dayOff, type Absences, type Schedule } from "../src/lib/absence.js";
 import {
+  isDayUnderWay,
   isUnderWay,
   lastWeek,
   morningOf,
@@ -57,11 +58,15 @@ test("a morning is 9:00 to 12:00 on the person's clock, and the week begins with
     "2026-03-30T07:00:00.000Z",
     "2026-03-30T10:00:00.000Z",
   ]);
+  const nine = Date.parse("2026-03-30T07:00:00Z");
+  const morning = morningOf("2026-03-30", "Europe/Belgrade");
+  assert.equal(isUnderWay(morning, nine - 1, nine - 1), false);
+  assert.equal(isUnderWay(morning, nine - 1, nine), true);
   const last = Date.parse("2026-12-20T09:59:59Z");
   assert.equal(reminderDays(last).monday, "2026-12-14");
   assert.equal(reminderDays(last + 1000).monday, "2026-12-21");
-  assert.equal(isUnderWay("2026-12-21", last, last), false);
-  assert.equal(isUnderWay("2026-12-21", last, last + 1000), true);
+  assert.equal(isDayUnderWay("2026-12-21", last, last), false);
+  assert.equal(isDayUnderWay("2026-12-21", last, last + 1000), true);
   // The day counts until the job has looked once after the last morning on earth.
   const later = Date.parse("2026-12-22T06:00:00Z");
   for (const [lookedAt, expected] of [
@@ -69,7 +74,7 @@ test("a morning is 9:00 to 12:00 on the person's clock, and the week begins with
     ["2026-12-22T00:00:00Z", false],
   ] as const)
     assert.equal(
-      isUnderWay("2026-12-21", Date.parse(lookedAt), later),
+      isDayUnderWay("2026-12-21", Date.parse(lookedAt), later),
       expected,
     );
 });
