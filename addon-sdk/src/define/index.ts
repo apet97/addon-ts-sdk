@@ -46,6 +46,7 @@ export {
   type DeliveredEntry,
   type EntryDelivery,
 } from "./deliveries";
+export type { Deliver, DeliveryMessage, DeliveryResult, LostAnswer } from "./deliver";
 export {
   planImport,
   type ImportPiece,
@@ -53,6 +54,7 @@ export {
   type ImportPlanInput,
   type ImportedPiece,
 } from "./import-plan";
+export type { AddonSecrets } from "./secrets";
 export { workedDays, workShifts, type WorkShift } from "./shifts";
 export { stopTimer, type StopTimerResult } from "./timers";
 export {

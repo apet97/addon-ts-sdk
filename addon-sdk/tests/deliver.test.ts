@@ -1,0 +1,511 @@
+import { emulateAddon } from "@apet97/clockify115-testkit/addon";
+import { createHmac } from "node:crypto";
+import pg from "pg";
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
+import { createClockifyAesGcmTokenCodec } from "../src/clockify/clockify-installation-store";
+import {
+  defineAddon,
+  job,
+  type AddonInstance,
+  type AddonJobContext,
+  type DeliveryMessage,
+  type DeliveryResult,
+  type LostAnswer,
+} from "../src/define";
+import { DELIVERY_CLAIM_MS, FIRST_RETRY_MS } from "../src/define/deliver";
+import type { OutsideEnv } from "../src/define/outside";
+import { createPostgresDatabase } from "../src/stores/postgres";
+import { sql, type SqlDatabase } from "../src/stores/sql";
+import { createSqliteDatabase } from "../src/stores/sqlite";
+import { outsideReceiver, type OutsideAnswer, type OutsideReceiver } from "../src/testing";
+
+const HOUR = 3_600_000;
+const origin = "https://messages.example";
+/** The address that a person typed for the service `hook`. */
+const hook = "https://hooks.example.com/hook";
+const outside = {
+  hook: { address: { typedBy: "ADMINS" }, sends: ["the hours of each person"] },
+  chat: { address: { variable: "CHAT_API_URL" }, sends: ["the hours of each person"] },
+} as const;
+const postgresUrl = process.env.CLOCKIFY_TEST_POSTGRES_URL;
+
+async function database(store: "sqlite" | "postgres"): Promise<SqlDatabase> {
+  if (store === "sqlite") {
+    const db = createSqliteDatabase(":memory:");
+    onTestFinished(() => db.close());
+    return db;
+  }
+  const pool = new pg.Pool({ connectionString: postgresUrl });
+  const schema = "deliver_" + crypto.randomUUID().replaceAll("-", "");
+  await pool.query("CREATE SCHEMA " + schema);
+  onTestFinished(async () => {
+    await pool.query(`DROP SCHEMA ${schema} CASCADE`);
+    await pool.end();
+  });
+  return createPostgresDatabase(pool, { schema });
+}
+
+type Run = (ctx: AddonJobContext) => unknown;
+
+/** An installed add-on with one job that runs what a test gives it, a clock that a test moves, and a receiver. */
+async function bench(
+  lostAnswer: LostAnswer | null = "leave",
+  store: "sqlite" | "postgres" = "sqlite",
+  { answer, ...env }: OutsideEnv & Partial<Pick<OutsideReceiver, "answer">> = {},
+) {
+  const db = await database(store);
+  const receiver = await outsideReceiver(outside);
+  onTestFinished(() => receiver.close());
+  if (answer) receiver.answer = answer;
+  let run: Run = () => undefined;
+  const addon = defineAddon({
+    key: "messages",
+    name: "Messages",
+    baseUrl: origin,
+    store,
+    outside,
+    ...(lostAnswer && { delivery: { lostAnswer } }),
+    jobs: { send: job({ concurrency: "parallel", run: (ctx) => run(ctx as AddonJobContext) }) },
+  });
+  const { manifest } = await addon.compile();
+  const clock = emulateAddon({ manifest, handler: (request) => app.fetchHandler(request) });
+  onTestFinished(() => clock.close());
+  let time = Date.parse("2026-12-14T09:00:00Z");
+  const key = await crypto.subtle.generateKey({ name: "AES-GCM", length: 256 }, false, [
+    "encrypt",
+    "decrypt",
+  ]);
+  const boot = (more: OutsideEnv = env) =>
+    addon.instantiate({
+      variables: receiver.variables,
+      ...more,
+      parentOrigin: "https://app.clockify.me",
+      publicKey: clock.publicKeyPem,
+      fetch: clock.fetch,
+      db,
+      codec: createClockifyAesGcmTokenCodec(key),
+      now: () => time,
+      onError: () => undefined,
+    });
+  let app: AddonInstance = await boot();
+  onTestFinished(() => app.shutdown());
+  expect((await clock.sendLifecycle("INSTALLED")).ok).toBe(true);
+  const identity = { workspaceId: clock.workspaceId, addonId: clock.addonId };
+  async function start<T>(
+    next: (ctx: AddonJobContext) => T,
+    subjectId: string = crypto.randomUUID(),
+  ) {
+    run = next;
+    const links = app.links(identity);
+    const started = await app.jobs
+      .forInstallation(identity, async () => ({
+        settings: {},
+        clockify: {} as never,
+        links,
+        storage: {} as never,
+        secrets: {} as never,
+        outside: {} as never,
+        now: () => time,
+      }))
+      .start("send", { subjectId });
+    if (started.status !== "started") throw new Error(started.reason);
+    return started.completion;
+  }
+  const message = (fields: Partial<DeliveryMessage> = {}): DeliveryMessage => ({
+    id: "report-1",
+    to: hook,
+    body: { hours: 7.5 },
+    ...fields,
+  });
+  return {
+    db,
+    clock,
+    receiver,
+    start,
+    message,
+    /** Stop the add-on and start it again on the same database, with other variables when a test gives some. */
+    async restart(more?: OutsideEnv) {
+      await app.shutdown();
+      app = await boot(more);
+    },
+    /** Bring one message in a job run of its own. */
+    async deliver(
+      fields: Partial<DeliveryMessage> = {},
+      service: keyof typeof outside = "hook",
+    ): Promise<DeliveryResult> {
+      const done = await start((ctx) => ctx.deliver(service, message(fields)));
+      if (done.status !== "succeeded") throw new Error(JSON.stringify(done));
+      return done.result as DeliveryResult;
+    },
+    /** Why `ctx.deliver` throws for a message. A failed job does not say it. */
+    async refusal(fields: Partial<DeliveryMessage> = {}, service = "hook") {
+      const done = await start((ctx) =>
+        ctx.deliver(service, message(fields)).then(
+          () => "sent",
+          (error: Error) => error.message,
+        ),
+      );
+      return done.status === "succeeded" ? done.result : done.status;
+    },
+    later(ms: number) {
+      time += ms;
+    },
+    rows: () => db.run(sql("SELECT * FROM clockify_addon_deliveries ORDER BY message_id")),
+    get now() {
+      return time;
+    },
+  };
+}
+
+afterEach(() => vi.unstubAllGlobals());
+
+for (const store of postgresUrl ? (["sqlite", "postgres"] as const) : (["sqlite"] as const))
+  describe(`ctx.deliver on ${store}`, () => {
+    it("sends a message once, with its ID and a signature, and keeps no body afterwards", async () => {
+      const it = await bench("leave", store);
+      const sign = { header: "x-report-signature", secret: "a secret of the receiver" };
+      expect(await it.deliver({ sign, headers: { "x-report-id": "report-1" } })).toEqual({
+        status: "delivered",
+        sends: 1,
+      });
+      expect(await it.deliver({ sign, body: { hours: 9 } })).toMatchObject({ status: "delivered" });
+      expect(it.receiver.calls).toHaveLength(1);
+      const [post] = it.receiver.calls;
+      expect(post).toMatchObject({ method: "POST", path: "/hook", body: '{"hours":7.5}' });
+      expect(Object.fromEntries(post!.headers)).toMatchObject({
+        "content-type": "application/json",
+        "idempotency-key": "report-1",
+        "x-report-id": "report-1",
+      });
+      const [, timestamp, mac] = /^t=(\d+),v1=([0-9a-f]{64})$/.exec(
+        post!.headers.get("x-report-signature")!,
+      )!;
+      expect(mac).toBe(
+        createHmac("sha256", sign.secret).update(`${timestamp}.${post!.body}`).digest("hex"),
+      );
+      const [row] = await it.rows();
+      expect(row!.body).toBeNull();
+      expect(JSON.stringify(row)).not.toMatch(/hooks\.example\.com|127\.0\.0\.1/);
+    });
+
+    it("waits out a 429 across a restart, and sends the text that it stored first", async () => {
+      const it = await bench("leave", store);
+      it.receiver.answerNext({ status: 429, retryAfter: 7200 });
+      const first = await it.deliver();
+      expect(first).toEqual({
+        status: "waiting",
+        reason: "The receiver answered HTTP 429.",
+        until: it.now + 2 * HOUR,
+        mayHaveArrived: false,
+        sends: 1,
+      });
+      it.later(HOUR);
+      await it.restart();
+      expect(await it.deliver({ body: { hours: 8 } })).toEqual(first);
+      expect(it.receiver.calls).toHaveLength(1);
+      it.later(HOUR);
+      expect(await it.deliver({ body: { hours: 8 } })).toEqual({ status: "delivered", sends: 2 });
+      const { calls } = it.receiver;
+      expect(calls.map(({ body }) => body)).toEqual(['{"hours":7.5}', '{"hours":7.5}']);
+      expect(new Set(calls.map(({ headers }) => headers.get("idempotency-key"))).size).toBe(1);
+    });
+
+    it("counts a 2xx answer whose body breaks as delivered", async () => {
+      const it = await bench("send-again", store);
+      it.receiver.answerNext("broken-body");
+      expect(await it.deliver()).toEqual({ status: "delivered", sends: 1 });
+      it.later(24 * HOUR);
+      expect(await it.deliver()).toEqual({ status: "delivered", sends: 1 });
+      expect(it.receiver.calls).toHaveLength(1);
+    });
+
+    it("keeps a message that a wrong address refused, and sends it to the corrected one", async () => {
+      const it = await bench("leave", store);
+      for (const [n, status] of [301, 401, 403, 404, 410].entries()) {
+        const id = `report-${n}`;
+        it.receiver.answerNext(status);
+        const waiting = {
+          status: "waiting",
+          reason: `The receiver answered HTTP ${status}.`,
+          until: null,
+          mayHaveArrived: false,
+        };
+        expect(await it.deliver({ id })).toMatchObject(waiting);
+        it.later(48 * HOUR);
+        expect(await it.deliver({ id })).toMatchObject(waiting);
+        expect(await it.deliver({ id, to: "https://hooks.example.com/right" })).toMatchObject({
+          status: "delivered",
+        });
+      }
+      expect(it.receiver.calls.map(({ path }) => path)).toEqual(
+        Array.from({ length: 5 }, () => ["/hook", "/right"]).flat(),
+      );
+    });
+
+    it("starts over a refused message only for a higher attempt, with the body of that call", async () => {
+      const it = await bench("leave", store);
+      it.receiver.answerNext(422);
+      const refused = {
+        status: "refused",
+        reason: "The receiver answered HTTP 422.",
+        sends: 1,
+      };
+      expect(await it.deliver({ attempt: 1 })).toEqual(refused);
+      expect(await it.deliver({ attempt: 1, body: { hours: 8 } })).toEqual(refused);
+      expect(await it.deliver({ attempt: 2, body: { hours: 8 } })).toMatchObject({
+        status: "delivered",
+      });
+      expect(await it.deliver({ attempt: 3 })).toMatchObject({ status: "delivered" });
+      expect(it.receiver.calls.map(({ body }) => body)).toEqual(['{"hours":7.5}', '{"hours":8}']);
+    });
+
+    it.each<[LostAnswer, OutsideAnswer]>([
+      ["leave", 500],
+      ["leave", 504],
+      ["leave", "drop"],
+      ["send-again", 500],
+      ["send-again", 504],
+      ["send-again", "drop"],
+    ])("does what the spec decided after a lost answer: %s, %s", async (choice, answer) => {
+      const it = await bench(choice, store);
+      it.receiver.answerNext(answer);
+      const first = await it.deliver();
+      it.later(HOUR);
+      const second = await it.deliver({ body: { hours: 8 }, attempt: 2 });
+      if (choice === "leave") {
+        expect(first).toMatchObject({ status: "unknown", sends: 1 });
+        expect(second).toEqual(first);
+        expect(it.receiver.calls).toHaveLength(1);
+      } else {
+        expect(first).toMatchObject({ status: "waiting", mayHaveArrived: true, sends: 1 });
+        expect(second).toMatchObject({ status: "delivered" });
+        expect(it.receiver.calls.map(({ body }) => body)).toEqual([
+          '{"hours":7.5}',
+          '{"hours":7.5}',
+        ]);
+      }
+    });
+
+    it("stops after the most sends, and never calls a message refused that may have arrived", async () => {
+      const it = await bench("send-again", store);
+      it.receiver.answerNext(500, 500, 429, 429, 503, 422);
+      const run = async (id: string) => {
+        const result = await it.deliver({ id, maxSends: 2 });
+        it.later(24 * HOUR);
+        return result;
+      };
+      await run("a");
+      expect(await run("a")).toEqual({
+        status: "unknown",
+        reason: "The receiver answered HTTP 500. The add-on stopped after 2 sends.",
+        sends: 2,
+      });
+      expect(await run("a")).toMatchObject({ status: "unknown", sends: 2 });
+      await run("b");
+      expect(await run("b")).toMatchObject({ status: "waiting", until: null, sends: 2 });
+      await run("c");
+      expect(await run("c")).toMatchObject({ status: "unknown" });
+      expect(it.receiver.calls).toHaveLength(6);
+    });
+
+    it("asks the receiver after a lost answer when it can be asked", async () => {
+      let lookup = 500;
+      const it = await bench("leave", store, {
+        answer: ({ method }) => (method === "GET" ? lookup : 503),
+      });
+      const readBack = hook + "/report-1";
+      expect(await it.deliver({ readBack })).toMatchObject({ status: "unknown" });
+      lookup = 404;
+      expect(await it.deliver({ readBack })).toMatchObject({ status: "refused" });
+      lookup = 200;
+      expect(await it.deliver({ readBack, attempt: 2 })).toMatchObject({ status: "delivered" });
+      expect(it.receiver.calls.map(({ method }) => method)).toEqual([
+        "POST",
+        "GET",
+        "GET",
+        "POST",
+        "GET",
+      ]);
+    });
+
+    it("reads a send that a stopped process left behind as a lost answer", async () => {
+      for (const choice of ["leave", "send-again"] as const) {
+        const it = await bench(choice, store);
+        expect(await it.deliver({ id: "before" })).toMatchObject({ status: "delivered" });
+        await it.deliver({ to: "https://10.0.0.8/hook" });
+        await it.db.run(
+          sql(
+            "UPDATE clockify_addon_deliveries SET state = 'sending', claim = 'gone', sends = 1, due_at = ?, address = (SELECT address FROM clockify_addon_deliveries WHERE message_id = 'before') WHERE message_id = 'report-1'",
+            [it.now + DELIVERY_CLAIM_MS],
+          ),
+        );
+        expect(await it.deliver()).toMatchObject({ status: "waiting", mayHaveArrived: true });
+        it.later(DELIVERY_CLAIM_MS);
+        const reason = "The add-on stopped during the send.";
+        expect(await it.deliver()).toMatchObject(
+          choice === "leave" ? { status: "unknown", reason } : { status: "waiting", reason },
+        );
+        it.later(HOUR);
+        await it.deliver();
+        expect(it.receiver.calls).toHaveLength(choice === "leave" ? 1 : 2);
+      }
+    });
+
+    it("lets one of two runs send a message", async () => {
+      const it = await bench("leave", store);
+      const results = await Promise.all(
+        ["a", "b", "c"].map((subject) =>
+          it.start((ctx) => ctx.deliver("hook", it.message()), subject),
+        ),
+      );
+      expect(results.every(({ status }) => status === "succeeded")).toBe(true);
+      expect(it.receiver.calls).toHaveLength(1);
+    });
+  });
+
+describe("ctx.deliver", () => {
+  it("does not let a receiver that asks to wait or cannot be reached hold up the other messages", async () => {
+    const it = await bench();
+    it.receiver.answerNext({ status: 429, retryAfter: 60 });
+    const addresses = ["https://hooks.example.com/slow", "https://hooks.example.com/other"];
+    const done = await it.start(async (ctx) => {
+      const results = [];
+      for (const to of addresses)
+        for (const id of ["1", "2", "3"])
+          results.push(await ctx.deliver("hook", it.message({ id: to.at(-1) + id, to })));
+      return results.map(({ status }) => status);
+    });
+    expect(done).toMatchObject({
+      result: ["waiting", "waiting", "waiting", "delivered", "delivered", "delivered"],
+    });
+    expect(it.receiver.calls).toHaveLength(4);
+    it.later(FIRST_RETRY_MS);
+    expect(await it.deliver({ id: "w2", to: addresses[0] })).toMatchObject({ status: "delivered" });
+  });
+
+  it("gives up on a receiver that never answers after the deadline, once for a run", async () => {
+    const it = await bench();
+    it.receiver.answerNext("no-answer");
+    const started = performance.now();
+    const done = await it.start(async (ctx) => [
+      await ctx.deliver("hook", it.message({ id: "1" })),
+      await ctx.deliver("hook", it.message({ id: "2" })),
+      await ctx.deliver("hook", it.message({ id: "3" })),
+    ]);
+    expect(done).toMatchObject({
+      result: [
+        { status: "unknown", reason: "The receiver did not answer." },
+        { status: "waiting", mayHaveArrived: false, sends: 0 },
+        { status: "waiting", mayHaveArrived: false, sends: 0 },
+      ],
+    });
+    expect(performance.now() - started).toBeLessThan(15_000);
+  }, 30_000);
+
+  it("waits when nothing listens at the address", async () => {
+    const it = await bench();
+    await it.receiver.close();
+    expect(await it.deliver()).toMatchObject({
+      status: "waiting",
+      reason: "The receiver could not be reached.",
+      until: it.now + FIRST_RETRY_MS,
+      mayHaveArrived: false,
+    });
+  });
+
+  it("sends to a typed address only when it is https on a public host, and asks for another one", async () => {
+    const it = await bench();
+    const refused = { status: "waiting", until: null, mayHaveArrived: false, sends: 0 };
+    for (const to of [
+      "http://example.com/hook",
+      "https://10.0.0.8/hook",
+      "https://localhost/x",
+      "",
+    ])
+      expect(await it.deliver({ to })).toMatchObject({
+        ...refused,
+        reason: expect.stringMatching(/^The address is not allowed: the address /),
+      });
+    expect(it.receiver.calls).toEqual([]);
+    expect(await it.deliver()).toEqual({ status: "delivered", sends: 1 });
+    // The name of a public host can belong to a private address. The check comes before the send.
+    const inside = await bench("leave", "sqlite", {
+      variables: { CHAT_API_URL: "https://chat.example.com" },
+      resolveHost: () => Promise.resolve(["10.0.0.7"]),
+    });
+    expect(await inside.deliver()).toMatchObject({
+      ...refused,
+      reason: expect.stringContaining("private address"),
+    });
+  });
+
+  it("continues the address that the operator set, cannot leave it, and follows a corrected one", async () => {
+    const it = await bench();
+    it.receiver.answerNext(404);
+    const send = (fields: object = {}) =>
+      it.deliver({ to: "/messages?draft=1", ...fields }, "chat");
+    expect(await send()).toMatchObject({ status: "waiting", until: null, sends: 1 });
+    expect(await send()).toMatchObject({ status: "waiting", until: null, sends: 1 });
+    await it.restart({
+      variables: { ...it.receiver.variables, CHAT_API_URL: "https://chat.example.com/api/v2" },
+    });
+    expect(await send()).toEqual({ status: "delivered", sends: 1 });
+    expect(it.receiver.calls.map(({ path }) => path)).toEqual([
+      "/messages?draft=1",
+      "/api/v2/messages?draft=1",
+    ]);
+    const stored = await it.rows();
+    for (const away of ["https://other.example.com/", "../admin", "/%2e%2e/admin"])
+      for (const fields of [{ to: away }, { to: "/messages", readBack: away }])
+        expect(await it.refusal({ id: "away", ...fields }, "chat"), away).toContain(
+          "the declared address of chat",
+        );
+    expect(await it.rows()).toEqual(stored);
+    expect(it.receiver.calls).toHaveLength(2);
+  });
+
+  it("sends only to a service that the add-on declares, and says what to declare", async () => {
+    const it = await bench();
+    for (const service of ["fax", "toString"])
+      expect(await it.refusal({}, service)).toMatch(
+        new RegExp(`^ctx\\.deliver\\("${service}", .*"outside" of addon\\.spec\\.json.*typedBy`),
+      );
+    expect(await it.rows()).toEqual([]);
+  });
+
+  it("counts the same ID for two services as two messages", async () => {
+    const it = await bench();
+    expect(await it.deliver()).toMatchObject({ status: "delivered" });
+    expect(await it.deliver({ to: "/messages" }, "chat")).toMatchObject({ status: "delivered" });
+    expect(it.receiver.calls.map(({ path }) => path)).toEqual(["/hook", "/messages"]);
+  });
+
+  it("asks for the decision of the spec, and refuses a message that it could not send", async () => {
+    const undecided = await bench(null);
+    expect(await undecided.refusal()).toContain('"delivery.lostAnswer"');
+    expect(undecided.receiver.calls).toEqual([]);
+    const it = await bench();
+    const failed = async (fields: Partial<DeliveryMessage>) =>
+      (await it.start((ctx) => ctx.deliver("hook", it.message(fields)))).status;
+    for (const fields of [
+      { id: "" },
+      { id: "two\nlines" },
+      { maxSends: 0 },
+      { attempt: 1.5 },
+      { headers: { "bad header": "x" } },
+      { sign: { header: "x-signature", secret: "" } },
+      { body: undefined as never },
+      { body: ["x".repeat(1_048_577)] },
+    ])
+      expect(await failed(fields), JSON.stringify(fields).slice(0, 60)).toBe("failed");
+    expect(await it.rows()).toEqual([]);
+  });
+
+  it("deletes the messages of a removed installation", async () => {
+    const it = await bench();
+    await it.deliver();
+    expect(await it.rows()).toHaveLength(1);
+    expect((await it.clock.sendLifecycle("DELETED")).ok).toBe(true);
+    expect(await it.rows()).toEqual([]);
+  });
+});

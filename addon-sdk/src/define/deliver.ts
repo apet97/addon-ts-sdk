@@ -1,0 +1,535 @@
+import type { FencedAtomic } from "../jobs/fence";
+import { assertNever } from "../shared/assert-never";
+import {
+  sql,
+  sqlInt,
+  sqlOptionalText,
+  sqlText,
+  type SqlDatabase,
+  type SqlRow,
+} from "../stores/sql";
+import { AddonDefinitionError } from "./common";
+import type { OpenedOutside, OutsideTarget } from "./outside";
+
+/**
+ * What the add-on does with a message when the receiver's answer is lost: a 5xx, a broken connection or no answer.
+ * `send-again`: send the same message again, so the receiver may get it twice. `leave`: do not send it again, so it
+ * may be lost. The spec records the choice as the decision `delivery.lostAnswer`.
+ */
+export type LostAnswer = "send-again" | "leave";
+
+/** One message to a service outside Clockify. */
+export interface DeliveryMessage {
+  /**
+   * The ID of the message: 1 to 200 visible ASCII characters, the same in every call for this message. Each send
+   * carries it in the `idempotency-key` header, so a receiver can drop a repeat. The same ID for another service is
+   * another message.
+   */
+  readonly id: string;
+  /**
+   * Where to send it, as in `ctx.outside.<id>.fetch()`: the address that a person typed, or a path that continues the
+   * declared address (`""` is the address itself). Read a typed address again for each call, so that a corrected one counts.
+   */
+  readonly to: string;
+  /** The body, sent as JSON. The first call stores its exact text, and each send posts that text, whatever a later call gives. */
+  readonly body: object;
+  /** More request headers, such as `authorization`. */
+  readonly headers?: Readonly<Record<string, string>>;
+  /** Sign each send: `header` carries `t=<unix seconds>,v1=<hex HMAC-SHA256 of "<t>.<body>">`. */
+  readonly sign?: { readonly header: string; readonly secret: string };
+  /**
+   * Where the service tells whether it has the message, written as `to`. It must answer 200 when it has the message, and
+   * 404 when it never accepted it and will not accept it later. After a lost answer the add-on asks there before it
+   * decides anything.
+   */
+  readonly readBack?: string;
+  /** The most sends to one address. 10 when omitted. */
+  readonly maxSends?: number;
+  /**
+   * A person's decision to try a message again: a higher number than before. It starts over a message that the
+   * receiver does not have, with the body of this call. It never repeats a delivered message or a lost answer.
+   */
+  readonly attempt?: number;
+}
+
+/** Where a message stands after a call of `ctx.deliver`. `sends` counts the sends to the present address. */
+export type DeliveryResult =
+  /** The receiver answered 2xx, or it has the message. Final. */
+  | { readonly status: "delivered"; readonly sends: number }
+  /** The receiver refused this message for good, and it does not have it. Only a higher `attempt` sends it again. */
+  | { readonly status: "refused"; readonly reason: string; readonly sends: number }
+  /**
+   * Not delivered yet. Keep the message and call `ctx.deliver` for it in each later run: the call sends it when it is
+   * due. `until` is the time of the next send. `null` waits for a person: correct the address or raise `attempt`.
+   */
+  | {
+      readonly status: "waiting";
+      readonly reason: string;
+      readonly until: number | null;
+      /** True after a lost answer, when the receiver may have the message already. */
+      readonly mayHaveArrived: boolean;
+      readonly sends: number;
+    }
+  /** The answer was lost and the message is not sent again. The receiver may have it. With `readBack`, a later call asks again. */
+  | { readonly status: "unknown"; readonly reason: string; readonly sends: number };
+
+/**
+ * Bring one message to a service in `outside` of the spec, across job runs and restarts, with the checks of
+ * `ctx.outside.<id>.fetch()`. Each call sends at most once and never waits: a message that has to wait stays stored, and
+ * a later call for the same `id` sends it when it is due. After a 429 or an address that does not answer, other
+ * messages to the same address wait too, so a receiver that hangs holds up a run once. A helper that gets `ctx.deliver`
+ * as a parameter names the services that it sends to: `Deliver<"hook">`.
+ */
+export interface Deliver<Service extends string = string> {
+  (service: Service, message: DeliveryMessage): Promise<DeliveryResult>;
+}
+
+export const DELIVERIES_TABLE_SQL = `CREATE TABLE IF NOT EXISTS clockify_addon_deliveries (
+        workspace_id TEXT NOT NULL,
+        addon_id TEXT NOT NULL,
+        service TEXT NOT NULL,
+        message_id TEXT NOT NULL,
+        attempt INTEGER NOT NULL,
+        address TEXT NOT NULL,
+        body TEXT,
+        state TEXT NOT NULL CHECK (state IN ('waiting', 'sending', 'delivered', 'refused', 'unknown')),
+        sends INTEGER NOT NULL,
+        may_have_arrived INTEGER NOT NULL,
+        claim TEXT,
+        reason TEXT,
+        due_at BIGINT,
+        hold_until BIGINT NOT NULL,
+        updated_at BIGINT NOT NULL,
+        PRIMARY KEY (workspace_id, addon_id, service, message_id),
+        FOREIGN KEY (workspace_id, addon_id)
+          REFERENCES clockify_installations(workspace_id, addon_id) ON DELETE CASCADE
+      )`;
+
+const MINUTE_MS = 60_000;
+const DAY_MS = 24 * 60 * MINUTE_MS;
+export const DEFAULT_MAX_SENDS = 10;
+/** The time for one request. */
+const REQUEST_DEADLINE_MS = 10_000;
+/** A send without a recorded answer after this time belongs to a run that stopped. */
+export const DELIVERY_CLAIM_MS = 60_000;
+/** The first wait before a message is sent again. It doubles up to `MAX_RETRY_MS`. */
+export const FIRST_RETRY_MS = 5 * MINUTE_MS;
+const MAX_RETRY_MS = DAY_MS / 2;
+/** The longest `Retry-After` that the add-on follows. */
+const MAX_RETRY_AFTER_MS = 7 * DAY_MS;
+const MAX_BODY_BYTES = 1_048_576;
+const READS_OF_ROW = 5;
+const messageId = /^[\x21-\x7e]{1,200}$/;
+
+/** Answers that speak about this message: the same message gets the same answer at this address. */
+const REFUSES_MESSAGE = new Set([400, 409, 411, 412, 413, 415, 417, 422, 428, 431]);
+/** Answers that come before the receiver takes the message. */
+const TRY_LATER = new Set([408, 425, 429]);
+/** Error codes of a request that never reached the receiver: no address, no connection or no valid certificate. */
+const NEVER_CONNECTED =
+  /^(?:ECONNREFUSED|ENOTFOUND|EAI_AGAIN|UND_ERR_CONNECT_TIMEOUT|DEPTH_ZERO_SELF_SIGNED_CERT|SELF_SIGNED_CERT_IN_CHAIN|UNABLE_TO_\w+|CERT_\w+|ERR_TLS_CERT_ALTNAME_INVALID)$/;
+
+type Outcome =
+  | { readonly kind: "delivered" }
+  | { readonly kind: "refused"; readonly reason: string }
+  | { readonly kind: "address"; readonly reason: string }
+  | {
+      readonly kind: "later";
+      readonly reason: string;
+      readonly wait?: number;
+      readonly hold: boolean;
+    }
+  | {
+      readonly kind: "lost";
+      readonly reason: string;
+      readonly wait?: number;
+      readonly hold: boolean;
+    };
+
+interface Row {
+  readonly state: "waiting" | "sending" | "delivered" | "refused" | "unknown";
+  readonly body: string | undefined;
+  readonly sends: number;
+  readonly mayHaveArrived: boolean;
+  readonly claim: string | null;
+  readonly reason: string;
+  readonly dueAt: number | null;
+}
+
+function rowOf(row: SqlRow): Row {
+  return {
+    state: sqlText(row.state, "state") as Row["state"],
+    body: sqlOptionalText(row.body, "body"),
+    sends: sqlInt(row.sends, "sends"),
+    mayHaveArrived: sqlInt(row.may_have_arrived, "may_have_arrived") === 1,
+    claim: sqlOptionalText(row.claim, "claim") ?? null,
+    reason: sqlOptionalText(row.reason, "reason") ?? "The message is not sent yet.",
+    dueAt: row.due_at === null ? null : sqlInt(row.due_at, "due_at"),
+  };
+}
+
+const bytes = (value: string) => new TextEncoder().encode(value);
+const hex = (buffer: ArrayBuffer) =>
+  Array.from(new Uint8Array(buffer), (byte) => byte.toString(16).padStart(2, "0")).join("");
+
+async function signature(secret: string, body: string) {
+  // The receiver compares this time with the real clock, not with the add-on's.
+  const timestamp = Math.floor(Date.now() / 1000);
+  const key = await crypto.subtle.importKey(
+    "raw",
+    bytes(secret),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign"],
+  );
+  const mac = await crypto.subtle.sign("HMAC", key, bytes(`${timestamp}.${body}`));
+  return `t=${timestamp},v1=${hex(mac)}`;
+}
+
+function neverConnected(error: unknown): boolean {
+  for (let cause = error, depth = 0; cause instanceof Error && depth < 4; depth++) {
+    if ("code" in cause && typeof cause.code === "string" && NEVER_CONNECTED.test(cause.code))
+      return true;
+    if ("syscall" in cause && (cause.syscall === "connect" || cause.syscall === "getaddrinfo"))
+      return true;
+    if (cause instanceof AggregateError && cause.errors.length)
+      return cause.errors.every((item) => neverConnected(item));
+    cause = cause.cause;
+  }
+  return false;
+}
+
+type Answer =
+  | { readonly status: number; readonly wait: number | undefined }
+  | { readonly status: undefined; readonly error: unknown };
+
+/** Send one request. The status decides: the body of an answer is never read. */
+async function exchange(target: OutsideTarget, init: RequestInit): Promise<Answer> {
+  const { parseRetryAfterMs } = await import("@apet97/clockify115-sdk/bounded-fetch");
+  let status: number | undefined;
+  let retryAfter: string | null = null;
+  try {
+    const answer = await target.call({ ...init, signal: AbortSignal.timeout(REQUEST_DEADLINE_MS) });
+    status = answer.status;
+    retryAfter = answer.headers.get("retry-after");
+    void answer.body?.cancel().catch(() => undefined);
+  } catch (error) {
+    // An answer with a status that is too large to read is still an answer.
+    const answered =
+      error instanceof Error && "statusCode" in error ? Number(error.statusCode) : Number.NaN;
+    if (!(answered >= 200)) return { status: undefined, error };
+    status = answered;
+  }
+  const wait = parseRetryAfterMs(retryAfter);
+  return {
+    status,
+    wait: wait === undefined ? undefined : Math.min(wait, MAX_RETRY_AFTER_MS),
+  };
+}
+
+function classify(answer: Answer): Outcome {
+  if (answer.status === undefined)
+    return neverConnected(answer.error)
+      ? { kind: "later", reason: "The receiver could not be reached.", hold: true }
+      : {
+          kind: "lost",
+          reason: "The receiver did not answer.",
+          // A dropped connection says nothing about the next message. A deadline does.
+          hold: answer.error instanceof Error && /timeout/i.test(answer.error.name),
+        };
+  const { status, wait } = answer;
+  const reason = `The receiver answered HTTP ${status}.`;
+  if (status >= 200 && status < 300) return { kind: "delivered" };
+  if (TRY_LATER.has(status)) return { kind: "later", reason, wait, hold: status === 429 };
+  if (REFUSES_MESSAGE.has(status)) return { kind: "refused", reason };
+  // A redirect, or an answer about the address or the credentials, such as 401 or 404.
+  if (status < 500) return { kind: "address", reason };
+  return { kind: "lost", reason, wait, hold: wait !== undefined };
+}
+
+function checkMessage({ id, headers, sign, attempt = 1, maxSends = 1 }: DeliveryMessage) {
+  if (typeof id !== "string" || !messageId.test(id))
+    throw new TypeError("Give the message an id of 1 to 200 visible ASCII characters.");
+  if (!Number.isSafeInteger(attempt) || attempt < 0)
+    throw new RangeError("attempt must be a whole number of at least 0.");
+  if (!Number.isSafeInteger(maxSends) || maxSends < 1)
+    throw new RangeError("maxSends must be a whole number of at least 1.");
+  if (sign && (!sign.header || !sign.secret))
+    throw new TypeError("sign needs a header and a secret.");
+  // Refuse bad headers before anything is stored or claimed.
+  return new Headers(headers);
+}
+
+/** What `ctx.deliver` needs from the add-on: the answer that its spec records, and its opened services. */
+export interface DeliveryRules {
+  readonly lostAnswer: LostAnswer | undefined;
+  readonly target: OpenedOutside["target"];
+}
+
+/** `ctx.deliver` of one job run. A send starts only in a transaction that checks that the run owns its job. */
+export function deliveries({
+  db,
+  now,
+  workspaceId,
+  addonId,
+  atomic,
+  lostAnswer,
+  target,
+}: DeliveryRules & {
+  readonly db: SqlDatabase;
+  readonly now: () => number;
+  readonly workspaceId: string;
+  readonly addonId: string;
+  readonly atomic: FencedAtomic;
+}): Deliver {
+  const scope = [workspaceId, addonId];
+  const WHERE = "workspace_id = ? AND addon_id = ? AND service = ? AND message_id = ?";
+
+  return async function deliver(service, message) {
+    if (!lostAnswer)
+      throw new AddonDefinitionError(
+        'ctx.deliver needs the answer to one question: after a lost answer, send a message again or not? Record the decision "delivery.lostAnswer" in addon.spec.json and run npm run regenerate.',
+      );
+    const custom = checkMessage(message);
+    const { id, sign, attempt = 1 } = message;
+    const receiver = target(service, message.to);
+    const readBack = message.readBack === undefined ? undefined : target(service, message.readBack);
+    const maxSends = message.maxSends ?? DEFAULT_MAX_SENDS;
+    const content: unknown = message.body;
+    if (typeof content !== "object" || content === null)
+      throw new TypeError("Give the message a body that is an object or an array.");
+    const text = JSON.stringify(content);
+    if (bytes(text).byteLength > MAX_BODY_BYTES)
+      throw new RangeError(`A message must be at most ${MAX_BODY_BYTES} bytes of JSON.`);
+    const key = [...scope, service, id];
+    // The address can hold a token, as a Slack webhook URL does, so the table keeps only its digest.
+    const address = hex(await crypto.subtle.digest("SHA-256", bytes(receiver.address)));
+
+    /** Store a new message, start over one that a person changed, and read it with the hold on its address. */
+    async function open() {
+      const time = now();
+      const results = await atomic([
+        sql(
+          `INSERT INTO clockify_addon_deliveries
+            (workspace_id, addon_id, service, message_id, attempt, address, body, state, sends, may_have_arrived, due_at, hold_until, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, 'waiting', 0, 0, ?, 0, ?)
+           ON CONFLICT (workspace_id, addon_id, service, message_id) DO NOTHING`,
+          [...key, attempt, address, text, time, time],
+        ),
+        // A body that may have arrived never changes. Another body is safe only when nobody has the message.
+        sql(
+          `UPDATE clockify_addon_deliveries SET
+             body = CASE WHEN attempt < ? AND may_have_arrived = 0 THEN ? ELSE body END,
+             attempt = CASE WHEN attempt < ? THEN ? ELSE attempt END, address = ?, state = 'waiting', sends = 0,
+             reason = NULL, due_at = ?, hold_until = 0, updated_at = ?
+           WHERE ${WHERE} AND ((attempt < ? AND state IN ('waiting', 'refused')) OR (address <> ? AND state = 'waiting'))`,
+          [attempt, text, attempt, attempt, address, time, time, ...key, attempt, address],
+        ),
+        sql(`SELECT * FROM clockify_addon_deliveries WHERE ${WHERE}`, key),
+        sql(
+          "SELECT MAX(hold_until) AS hold_until FROM clockify_addon_deliveries WHERE workspace_id = ? AND addon_id = ? AND address = ?",
+          [...scope, address],
+        ),
+      ]);
+      return {
+        row: rowOf(results[2]![0]!),
+        hold: sqlInt(results[3]![0]!.hold_until, "hold_until"),
+      };
+    }
+
+    /**
+     * Record what one claim learned. It does not check the job's ownership: the answer to a send is a fact, and a run
+     * that lost its job must not lose it. Only the claim that made the send can record it.
+     */
+    async function settle(
+      claim: string,
+      next: {
+        readonly state: Row["state"];
+        readonly reason: string | null;
+        readonly mayHaveArrived: boolean;
+        readonly dueAt?: number;
+        readonly hold?: number;
+      },
+    ) {
+      // Nobody needs the body of a message that ended, and it can name people.
+      const keep = next.state === "waiting" || next.state === "unknown";
+      await db.run(
+        sql(
+          `UPDATE clockify_addon_deliveries SET state = ?, reason = ?, may_have_arrived = ?, due_at = ?,
+             hold_until = ?, claim = NULL, updated_at = ?${keep ? "" : ", body = NULL"}
+           WHERE ${WHERE} AND state = 'sending' AND claim = ?`,
+          [
+            next.state,
+            next.reason,
+            next.mayHaveArrived ? 1 : 0,
+            next.dueAt ?? null,
+            next.hold ?? 0,
+            now(),
+            ...key,
+            claim,
+          ],
+        ),
+      );
+    }
+
+    /** Take the message for one step, in a transaction that checks the job. False when another run took it. */
+    async function take(row: Row, claim: string, sending: boolean) {
+      const time = now();
+      const [taken] = await atomic([
+        sql(
+          `UPDATE clockify_addon_deliveries SET state = 'sending', claim = ?, due_at = ?, updated_at = ?,
+             sends = sends + ${sending ? 1 : 0}, may_have_arrived = ${sending ? "may_have_arrived" : 1}
+           WHERE ${WHERE} AND state = ? AND sends = ? AND claim IS NOT DISTINCT FROM ? RETURNING sends`,
+          [claim, time + DELIVERY_CLAIM_MS, time, ...key, row.state, row.sends, row.claim],
+        ),
+      ]);
+      return taken!.length > 0;
+    }
+
+    const backoff = (sends: number, wait = 0) =>
+      Math.max(wait, Math.min(FIRST_RETRY_MS * 2 ** Math.max(0, sends - 1), MAX_RETRY_MS));
+    const stopped = (reason: string, sends: number) =>
+      `${reason} The add-on stopped after ${sends} ${sends === 1 ? "send" : "sends"}.`;
+
+    /** After a lost answer: ask the receiver when it can be asked, then do what the spec decided. */
+    async function lost(
+      claim: string,
+      sends: number,
+      { reason, wait, hold }: { reason: string; wait?: number; hold?: boolean },
+    ) {
+      const held = hold ? now() + Math.max(wait ?? 0, FIRST_RETRY_MS) : 0;
+      let absent = false;
+      if (readBack !== undefined) {
+        const status = (await readBack.problem())
+          ? undefined
+          : (await exchange(readBack, { method: "GET", headers: custom })).status;
+        if (status === 200)
+          return settle(claim, { state: "delivered", reason: null, mayHaveArrived: true });
+        absent = status === 404;
+        // It cannot say: a repeat could be the second copy, so the next call asks again.
+        if (!absent)
+          return settle(claim, { state: "unknown", reason, mayHaveArrived: true, hold: held });
+      }
+      if (lostAnswer === "leave")
+        return absent
+          ? settle(claim, {
+              state: "refused",
+              reason: `${reason} It does not have the message.`,
+              mayHaveArrived: false,
+            })
+          : settle(claim, { state: "unknown", reason, mayHaveArrived: true, hold: held });
+      if (sends < maxSends)
+        return settle(claim, {
+          state: "waiting",
+          reason,
+          mayHaveArrived: !absent,
+          dueAt: now() + backoff(sends, wait),
+          hold: held,
+        });
+      return settle(claim, {
+        state: absent ? "waiting" : "unknown",
+        reason: stopped(reason, sends),
+        mayHaveArrived: !absent,
+        hold: held,
+      });
+    }
+
+    async function send(row: Row, claim: string) {
+      const sends = row.sends + 1;
+      const headers = new Headers(custom);
+      headers.set("content-type", "application/json");
+      headers.set("idempotency-key", id);
+      if (sign) headers.set(sign.header, await signature(sign.secret, row.body!));
+      if (!(await take(row, claim, true))) return;
+      const outcome = classify(
+        await exchange(receiver, { method: "POST", headers, body: row.body! }),
+      );
+      const { mayHaveArrived } = row;
+      switch (outcome.kind) {
+        case "delivered":
+          return settle(claim, { state: "delivered", reason: null, mayHaveArrived: true });
+        case "refused":
+          // An earlier send may have arrived, so this answer does not prove that the receiver lacks the message.
+          return settle(claim, {
+            state: mayHaveArrived ? "unknown" : "refused",
+            reason: outcome.reason,
+            mayHaveArrived,
+          });
+        case "address":
+          return settle(claim, { state: "waiting", reason: outcome.reason, mayHaveArrived });
+        case "later": {
+          const wait = backoff(sends, outcome.wait);
+          const last = sends >= maxSends;
+          return settle(claim, {
+            state: "waiting",
+            reason: last ? stopped(outcome.reason, sends) : outcome.reason,
+            mayHaveArrived,
+            ...(!last && { dueAt: now() + wait }),
+            hold: outcome.hold ? now() + Math.max(outcome.wait ?? 0, FIRST_RETRY_MS) : 0,
+          });
+        }
+        case "lost":
+          return lost(claim, sends, outcome);
+        default:
+          return assertNever(outcome);
+      }
+    }
+
+    const claim = crypto.randomUUID();
+    let acted = false;
+    for (let read = 0; read < READS_OF_ROW; read++) {
+      const { row, hold } = await open();
+      const { state, reason, sends, mayHaveArrived } = row;
+      switch (state) {
+        case "delivered":
+          return { status: state, sends };
+        case "refused":
+          return { status: state, reason, sends };
+        case "sending":
+          if (row.dueAt! > now())
+            return {
+              status: "waiting",
+              reason: "Another run sends the message.",
+              until: row.dueAt,
+              mayHaveArrived: true,
+              sends,
+            };
+          if (await take(row, claim, false))
+            await lost(claim, sends, { reason: "The add-on stopped during the send." });
+          acted = true;
+          continue;
+        case "unknown": {
+          const again = readBack !== undefined || (lostAnswer === "send-again" && sends < maxSends);
+          if (acted || !again) return { status: state, reason, sends };
+          if (await take(row, claim, false)) await lost(claim, sends, { reason });
+          acted = true;
+          continue;
+        }
+        case "waiting": {
+          const waiting = (until: number | null, why = reason): DeliveryResult => ({
+            status: "waiting",
+            reason: why,
+            until,
+            mayHaveArrived,
+            sends,
+          });
+          if (row.dueAt === null) return waiting(null);
+          if (acted || row.dueAt > now()) return waiting(row.dueAt);
+          if (hold > now())
+            return waiting(
+              hold,
+              "The receiver asked to wait, or it did not answer another message.",
+            );
+          const problem = await receiver.problem();
+          if (problem) return waiting(null, `The address is not allowed: ${problem}.`);
+          await send(row, claim);
+          acted = true;
+          continue;
+        }
+        default:
+          return assertNever(state);
+      }
+    }
+    throw new Error(`The state of message ${id} did not settle.`);
+  };
+}

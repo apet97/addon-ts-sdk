@@ -1,0 +1,107 @@
+import { mkdir, writeFile } from "node:fs/promises";
+import { dirname } from "node:path";
+import { expect, it } from "vitest";
+import { project, ready, readinessTimeoutMs } from "./readiness-projects";
+
+const spec = {
+  ...project,
+  components: undefined,
+  webhooks: undefined,
+  jobs: undefined,
+  lifecycle: undefined,
+  settings: { kind: "hosted" },
+  actions: { save: { accessLevel: "ADMINS" } },
+  migrations: [
+    {
+      version: 1,
+      statements: [
+        "CREATE TABLE hooks (workspace_id TEXT NOT NULL PRIMARY KEY, secret TEXT NOT NULL)",
+      ],
+    },
+  ],
+};
+
+const settings = `import { form, secret } from "@apet97/clockify-addon-sdk/ui/blocks";
+import { defineComponent } from "@apet97/clockify-addon-sdk/ui/component";
+import type { ComponentHandler } from "../generated/handlers.js";
+import { page } from "../generated/pages.js";
+import { fields } from "../lib/fields.js";
+
+const handler: ComponentHandler<"settings"> = (ctx) =>
+  defineComponent({
+    ...page("settings"),
+    body: form({ id: "save", action: "/actions/save", fields, submit: "Save" }),
+  })(ctx);
+export default handler;
+`;
+const fields = `import { link } from "@apet97/clockify-addon-sdk/define";
+import { secret } from "@apet97/clockify-addon-sdk/ui/blocks";
+export const fields = [
+  link({ id: "url", name: "Webhook URL", value: "", required: true }),
+  secret({ id: "signing", name: "Signing secret", set: false }),
+];
+`;
+const save = (
+  keep: string,
+  before = "",
+) => `import { HttpError } from "@apet97/clockify-addon-sdk/define";
+import { sql } from "@apet97/clockify-addon-sdk/stores/sql";
+import { parseForm } from "@apet97/clockify-addon-sdk/ui/blocks";
+import type { ActionHandler } from "../generated/handlers.js";
+import { fields } from "../lib/fields.js";
+
+const handler: ActionHandler<"actions.save"> = async (ctx) => {
+  ${before}
+  const { signing } = parseForm(fields, ctx.body);
+  if (signing.kind === "replace") {
+    ${keep}
+  }
+  return { message: "Saved." };
+};
+export default handler;
+export const run = [sql, HttpError];
+`;
+
+it.each([
+  [
+    "fail",
+    "a table",
+    save(
+      'await ctx.db!.run(sql("INSERT INTO hooks (workspace_id, secret) VALUES (?, ?)", [ctx.workspaceId, signing.secret]));',
+    ),
+    /signing of \/actions\/save.*plain text in hooks\. Keep it with ctx\.secrets\.put/,
+  ],
+  [
+    "fail",
+    "the JSON storage",
+    save('await ctx.storage.put("hooks", "secret", signing.secret);'),
+    /plain text in clockify_addon_data/,
+  ],
+  [
+    "pass",
+    "ctx.secrets",
+    save('await ctx.secrets.put("signing", signing.secret);'),
+    /No table holds a typed secret/,
+  ],
+  [
+    "warn",
+    "an action that refuses the example",
+    save("", "if (ctx.workspaceId) throw new HttpError(409, 'Not now.');"),
+    /did not accept an example secret in signing of \/actions\/save/,
+  ],
+])(
+  "answers %s for a typed secret in %s",
+  async (status, _where, action, message) => {
+    const { found } = await ready(spec, async (at) => {
+      await mkdir(dirname(at("src/lib/fields.ts")), { recursive: true });
+      await writeFile(at("src/lib/fields.ts"), fields);
+      await writeFile(at("src/handlers/settings.ts"), settings);
+      await writeFile(at("src/handlers/actions.save.ts"), action);
+    });
+    const check = found("secrets.stored");
+    expect(check?.status).toBe(status);
+    expect(check?.message).toMatch(message);
+    expect(found("logs.redacted")?.status).toBe("pass");
+  },
+  readinessTimeoutMs,
+);

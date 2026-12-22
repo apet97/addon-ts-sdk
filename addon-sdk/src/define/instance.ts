@@ -221,6 +221,7 @@ export async function instantiate(definition: Definition, env: RuntimeEnv) {
     { now: options.now, ...options.jobOptions },
     report,
     kit,
+    { lostAnswer: definition.delivery?.lostAnswer, target: outside.target },
   );
   await migrateApplication(definition, stores.db, options.now);
   // Finish the cleanup of uninstalls whose purge failed: delete rows of installations that no longer exist.
@@ -231,7 +232,7 @@ export async function instantiate(definition: Definition, env: RuntimeEnv) {
   }
   await jobs.repairInterrupted();
   const instance = new AddonInstance(
-    services(definition, plan, stores, jobs, options, kit, budget, observe, outside),
+    services(definition, plan, stores, jobs, options, kit, budget, observe, outside.services),
     jobs,
     counters,
   );

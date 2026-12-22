@@ -43,10 +43,20 @@ over before the add-on saw them. When the amount of an estimate that the add-on 
 that use now reaches is a crossing and raises an alert.
 
 **Delivery.** A job posts each alert as JSON to the webhook URL, with an `x-budget-alerts-id` header and an
-`x-budget-alerts-signature` header of `t=<unix seconds>,v1=<hex HMAC-SHA256 of "<t>.<body>">`. A 2xx answer
-delivers the alert. A refused connection or a 3xx or 4xx answer refuses it. A 5xx answer or a lost connection may
-have delivered it, so it is not sent again. Only https addresses on public hosts receive alerts.
+`x-budget-alerts-signature` header of `t=<unix seconds>,v1=<hex HMAC-SHA256 of "<t>.<body>">`. The kit's `ctx.deliver`
+sends it and keeps its state:
+
+- A 2xx answer delivers the alert.
+- After a 429, or when nobody listens at the address, the alert waits, as long as the receiver asks. The next hourly
+  run after that posts the same text.
+- A redirect, 401, 404 or another answer about the address blocks the alert, and the page says so. It goes out after
+  an admin corrects the webhook URL or saves the settings again.
+- An answer about the alert itself, such as 422, refuses it for good.
+- A 5xx answer or a lost connection may have delivered it, so it is not sent again. The page shows it as sent without
+  a confirmation.
+
+Only https addresses on public hosts receive alerts.
 
 **Signing secret.** The settings page shows only whether a secret is saved, never the secret. An empty field keeps
 the saved secret, also when the webhook URL is removed. Only the clear box removes it, and a webhook URL needs a
-secret.
+secret. The database holds the secret encrypted (`ctx.secrets`).

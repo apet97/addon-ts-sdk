@@ -18,7 +18,7 @@ import {
 } from "@apet97/clockify115-sdk/reports";
 import type { JobHandler } from "../generated/handlers.js";
 import {
-  alerts,
+  openAlerts,
   budgetsOf,
   configOf,
   database,
@@ -297,7 +297,7 @@ const handler: JobHandler<"jobs.recompute"> = async (ctx) => {
       [workspaceId, ...config.thresholds],
     ),
   ]);
-  if ((await alerts(db, workspaceId, { pending: true, limit: 1 })).length)
+  if ((await openAlerts(db, workspaceId, 0, 1)).length)
     await deliverAlerts(ctx.jobs);
   return { budgets: found.length, corrected, raised };
 };

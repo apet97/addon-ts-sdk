@@ -3,10 +3,12 @@ import { defineComponent } from "@apet97/clockify-addon-sdk/ui/component";
 import type { ComponentHandler } from "../generated/handlers.js";
 import { page } from "../generated/pages.js";
 import { configOf, database } from "../lib/budgets.js";
+import { SIGNING_SECRET } from "../lib/delivery.js";
 import { configFields } from "../lib/views.js";
 
 const handler: ComponentHandler<"settings"> = async (ctx) => {
   const config = await configOf(database(ctx.db), ctx.workspaceId);
+  const secret = await ctx.secrets.get(SIGNING_SECRET);
   return defineComponent({
     ...page("settings"),
     body: [
@@ -14,7 +16,7 @@ const handler: ComponentHandler<"settings"> = async (ctx) => {
       form({
         id: "configure",
         action: "/actions/configure",
-        fields: configFields(config.secret !== null),
+        fields: configFields(secret !== undefined),
         submit: "Save",
         values: {
           thresholds: config.thresholds.join(", "),

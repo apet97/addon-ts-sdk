@@ -1,6 +1,4 @@
 import assert from "node:assert/strict";
-import { createServer, type IncomingHttpHeaders } from "node:http";
-import type { AddressInfo } from "node:net";
 import type { TestContext } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { validateClockifyManifest } from "@apet97/clockify-addon-sdk";
@@ -9,6 +7,7 @@ import { serve } from "@apet97/clockify-addon-sdk/runtime/node";
 import { createPostgresDatabase } from "@apet97/clockify-addon-sdk/stores/postgres";
 import { sql, type SqlDatabase } from "@apet97/clockify-addon-sdk/stores/sql";
 import { createSqliteDatabase } from "@apet97/clockify-addon-sdk/stores/sqlite";
+import { outsideReceiver } from "@apet97/clockify-addon-sdk/testing";
 import {
   emulateAddon,
   type AddonEmulator,
@@ -110,24 +109,6 @@ export function running(id: string, projectId: string, start: number) {
 
 type Payload = ReturnType<typeof entry> | ReturnType<typeof running>;
 
-async function receiver(t: TestContext) {
-  const received: { headers: IncomingHttpHeaders; body: string }[] = [];
-  const state = { status: 204 };
-  const server = createServer((request, response) => {
-    let body = "";
-    request.setEncoding("utf8");
-    request.on("data", (chunk: string) => (body += chunk));
-    request.on("end", () => {
-      received.push({ headers: request.headers, body });
-      response.writeHead(state.status).end();
-    });
-  });
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  t.after(() => new Promise<void>((resolve) => server.close(() => resolve())));
-  const { port } = server.address() as AddressInfo;
-  return { origin: `http://127.0.0.1:${port}`, received, state };
-}
-
 function withoutRates(clock: AddonEmulator): typeof fetch {
   const report = `${clock.reportsUrl}/workspaces/${clock.workspaceId}/reports/detailed`;
   return async (input, init) => {
@@ -186,7 +167,10 @@ export async function lab(
   } = {},
 ) {
   const { db, close } = await open(store);
-  const inbox = await receiver(t);
+  const inbox = await outsideReceiver(addon.definition.outside);
+  inbox.answer = () => 204;
+  t.after(() => inbox.close());
+  let offset = 0;
   const clock = emulateAddon({
     manifest,
     role: "owner",
@@ -211,7 +195,7 @@ export async function lab(
       : // @ts-expect-error The spec fixes the store type to SQLite. The test runs the same handlers on PostgreSQL.
         defineAddon({ ...addon.definition, store }),
     {
-      env: { OUTSIDE_LOCAL_ORIGIN: inbox.origin },
+      env: inbox.variables,
       port: 0,
       publicOrigin: manifest.baseUrl,
       parentOrigin: "https://app.clockify.me",
@@ -224,6 +208,7 @@ export async function lab(
         ),
       ),
       schedule: "manual",
+      now: () => Date.now() + offset,
     },
   );
   t.after(() => server.close());
@@ -302,6 +287,10 @@ export async function lab(
     inbox,
     action,
     settled,
+    /** Move the add-on's clock. */
+    later(ms: number) {
+      offset += ms;
+    },
     /** Save the settings and wait for the recompute that the save starts. */
     async configure(values: Readonly<Record<string, string>> = {}) {
       const saved = await action("/actions/configure", {

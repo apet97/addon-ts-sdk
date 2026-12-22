@@ -2,19 +2,14 @@ import { sql } from "@apet97/clockify-addon-sdk/stores/sql";
 import { FormError, parseForm } from "@apet97/clockify-addon-sdk/ui/blocks";
 import { startOfDayIn } from "@apet97/clockify115-sdk/dates";
 import { startJob, type ActionHandler } from "../generated/handlers.js";
-import {
-  assertNever,
-  configOf,
-  database,
-  thresholdsOf,
-} from "../lib/budgets.js";
-import { MIN_SECRET_LENGTH } from "../lib/delivery.js";
+import { assertNever, database, thresholdsOf } from "../lib/budgets.js";
+import { MIN_SECRET_LENGTH, SIGNING_SECRET } from "../lib/delivery.js";
 import { configFields } from "../lib/views.js";
 
 const handler: ActionHandler<"actions.configure"> = async (ctx) => {
   const db = database(ctx.db);
-  const saved = await configOf(db, ctx.workspaceId);
-  const values = parseForm(configFields(saved.secret !== null), ctx.body);
+  const saved = (await ctx.secrets.get(SIGNING_SECRET)) !== undefined;
+  const values = parseForm(configFields(saved), ctx.body);
   const errors: Record<string, string> = {};
   const thresholds = thresholdsOf(values.thresholds);
   if ("invalid" in thresholds) errors.thresholds = thresholds.invalid;
@@ -24,22 +19,22 @@ const handler: ActionHandler<"actions.configure"> = async (ctx) => {
   if (problem)
     errors.destination = `Enter an https address on a public host (${problem}).`;
   const change = values.secret;
-  let secret = saved.secret;
+  let signed = saved;
   switch (change.kind) {
     case "keep":
       break;
     case "replace":
-      secret = change.secret.trim();
-      if (secret.length < MIN_SECRET_LENGTH)
+      signed = true;
+      if (change.secret.trim().length < MIN_SECRET_LENGTH)
         errors.secret = `Use at least ${MIN_SECRET_LENGTH} characters.`;
       break;
     case "clear":
-      secret = null;
+      signed = false;
       break;
     default:
       return assertNever(change);
   }
-  if (destination && secret === null)
+  if (destination && !signed)
     errors.secret = `Enter a signing secret of at least ${MIN_SECRET_LENGTH} characters.`;
   try {
     startOfDayIn("2000-01-01", values.timeZone);
@@ -48,18 +43,16 @@ const handler: ActionHandler<"actions.configure"> = async (ctx) => {
   }
   if (Object.keys(errors).length || "invalid" in thresholds)
     throw new FormError(errors);
+  // The secret comes before the URL that needs it, and leaves after it.
+  if (change.kind === "replace")
+    await ctx.secrets.put(SIGNING_SECRET, change.secret.trim());
   await db.run(
     sql(
-      "INSERT INTO config (workspace_id, thresholds, destination, secret, time_zone, evaluated_at) VALUES (?, ?, ?, ?, ?, 0) ON CONFLICT (workspace_id) DO UPDATE SET thresholds = excluded.thresholds, destination = excluded.destination, secret = excluded.secret, time_zone = excluded.time_zone",
-      [
-        ctx.workspaceId,
-        thresholds.join(", "),
-        destination,
-        secret,
-        values.timeZone,
-      ],
+      "INSERT INTO config (workspace_id, thresholds, destination, time_zone, evaluated_at, saves) VALUES (?, ?, ?, ?, 0, 1) ON CONFLICT (workspace_id) DO UPDATE SET thresholds = excluded.thresholds, destination = excluded.destination, time_zone = excluded.time_zone, saves = config.saves + 1",
+      [ctx.workspaceId, thresholds.join(", "), destination, values.timeZone],
     ),
   );
+  if (change.kind === "clear") await ctx.secrets.delete(SIGNING_SECRET);
   const recompute = await startJob("recompute")(ctx);
   return {
     message:

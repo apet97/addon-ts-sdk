@@ -1,57 +1,71 @@
+import type { DeliveryResult } from "@apet97/clockify-addon-sdk/define";
 import { sql } from "@apet97/clockify-addon-sdk/stores/sql";
 import type { JobHandler } from "../generated/handlers.js";
-import { alerts, configOf, database } from "../lib/budgets.js";
-import { send } from "../lib/delivery.js";
+import {
+  assertNever,
+  configOf,
+  database,
+  openAlerts,
+  type Alert,
+} from "../lib/budgets.js";
+import { alertMessage, SIGNING_SECRET } from "../lib/delivery.js";
 
 const BATCH = 100;
-const MAX_ALERTS = 1000;
-const DELIVERY = {
-  created: "delivered",
-  refused: "refused",
-  "possibly-committed": "uncertain",
-} as const;
+
+function deliveryOf(result: DeliveryResult): Alert["delivery"] {
+  switch (result.status) {
+    case "delivered":
+    case "refused":
+      return result.status;
+    case "waiting":
+      return result.until === null ? "blocked" : "pending";
+    case "unknown":
+      return "uncertain";
+    default:
+      return assertNever(result);
+  }
+}
 
 const handler: JobHandler<"jobs.deliver"> = async (ctx) => {
   const db = database(ctx.db);
   const { workspaceId } = ctx;
-  const done = { delivered: 0, refused: 0, uncertain: 0, unsent: 0 };
-  let handled = 0;
-  while (handled < MAX_ALERTS) {
-    const due = await alerts(db, workspaceId, { pending: true, limit: BATCH });
-    if (!due.length) break;
-    const { destination, secret } = await configOf(db, workspaceId);
-    for (const alert of due) {
-      const row =
-        destination && secret
-          ? await ctx.processRow({
-              rowKey: alert.id,
-              marker: alert.id,
-              send: () =>
-                send(
-                  ctx.outside.alerts,
-                  workspaceId,
-                  alert,
-                  destination,
-                  secret,
-                ),
-            })
-          : undefined;
-      const delivery = row ? DELIVERY[row.status] : "unsent";
+  const done = {
+    pending: 0,
+    blocked: 0,
+    delivered: 0,
+    refused: 0,
+    uncertain: 0,
+    unsent: 0,
+  };
+  let after = 0;
+  for (;;) {
+    const open = await openAlerts(db, workspaceId, after, BATCH);
+    if (!open.length) return done;
+    const { destination, saves } = await configOf(db, workspaceId);
+    const secret = await ctx.secrets.get(SIGNING_SECRET);
+    for (const alert of open) {
+      after = alert.number;
+      let { delivery, reason } = alert;
+      if (destination && secret !== undefined) {
+        const result = await ctx.deliver("alerts", {
+          ...alertMessage(workspaceId, alert, destination, secret),
+          // Saving the settings again sends an alert that the address refused.
+          attempt: saves,
+        });
+        delivery = deliveryOf(result);
+        reason = "reason" in result ? result.reason : null;
+      } else if (delivery === "pending") {
+        delivery = "unsent";
+        reason = null;
+      }
       await ctx.fencedAtomic([
         sql(
-          "UPDATE alerts SET delivery = ?, reason = ? WHERE workspace_id = ? AND alert_id = ? AND delivery = 'pending'",
-          [
-            delivery,
-            row && row.status !== "created" ? row.reason : null,
-            workspaceId,
-            alert.id,
-          ],
+          "UPDATE alerts SET delivery = ?, reason = ? WHERE workspace_id = ? AND alert_id = ? AND delivery IN ('pending', 'blocked')",
+          [delivery, reason, workspaceId, alert.id],
         ),
       ]);
       done[delivery]++;
-      handled++;
     }
   }
-  return done;
 };
 export default handler;

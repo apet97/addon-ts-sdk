@@ -23,6 +23,7 @@ import { reportAddonError, type AddonErrorReporter } from "../shared/addon";
 import { firstRow, sql, sqlInt, sqlOptionalText, sqlText, type SqlDatabase } from "../stores/sql";
 import { AddonDefinitionError } from "./common";
 import type { Fence } from "./context";
+import { deliveries, type Deliver, type DeliveryRules } from "./deliver";
 import { boundGeneration, type JobProgress, type Kit } from "./kit";
 import { storedKind, type Machine } from "./job-machines";
 import type { HandlerContext } from "./handlers";
@@ -41,8 +42,16 @@ export type AddonJobContext<U extends Uses = never, S = Values> = JobContext<Job
     | "links"
     | "storage"
     | "outside"
+    | "secrets"
     | "now"
   > & {
+    /**
+     * Send one message to a service in `outside` of the spec, by its ID: `ctx.deliver("hook", { id, to, body })`. The
+     * kit stores the message before the first send, and sends the same text again when it is safe. Each call sends at
+     * most once and never waits, so call it for each message that is not final in every scheduled run. The decision
+     * `delivery.lostAnswer` in the spec says what happens after a lost answer.
+     */
+    readonly deliver: Deliver;
     /** Record how far this run has come. `jobs.progress(subjectId)` reads the latest report of the current run. */
     progress(report: {
       readonly done: number;
@@ -133,7 +142,10 @@ type Bind = (
   spec: OperationList,
   fence: Fence,
 ) => Promise<
-  Pick<AddonJobContext<Uses>, "settings" | "clockify" | "links" | "storage" | "outside" | "now">
+  Pick<
+    AddonJobContext<Uses>,
+    "settings" | "clockify" | "links" | "storage" | "secrets" | "outside" | "now"
+  >
 >;
 
 export type JobOptionsOverride = Omit<JobRunnerOptions<JobStateTableSpec>, "states">;
@@ -225,6 +237,7 @@ export async function startRunners(
   options?: JobOptionsOverride,
   onError?: AddonErrorReporter,
   kit?: Kit,
+  delivery?: DeliveryRules,
 ) {
   const local = runnerLifecycle(options);
   const now = options?.now ?? Date.now;
@@ -423,6 +436,14 @@ export async function startRunners(
                 kind,
                 data: context.subject.data,
                 jobs,
+                deliver: deliveries({
+                  db: db!,
+                  now,
+                  workspaceId,
+                  addonId,
+                  atomic: context.fencedAtomic,
+                  ...delivery!,
+                }),
                 async sleep(ms) {
                   if (!Number.isFinite(ms) || ms < 0)
                     throw new RangeError("Sleep a finite, non-negative number of milliseconds.");

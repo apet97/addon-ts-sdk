@@ -12,6 +12,7 @@ import {
   sdk,
 } from "./compile.mjs";
 import { decisionPoints } from "./decisions.mjs";
+import { deliveryFindings } from "./delivery-check.mjs";
 import { outsideFinding, outsideReader } from "./outside-calls.mjs";
 import { pageFindings } from "./page-checks.mjs";
 import { project } from "./project.mjs";
@@ -762,8 +763,8 @@ export async function checkAddonScopes(options = {}) {
         shown.push(call);
       }
       for (const seen of found?.outside ?? []) {
-        if (seen.kind === "use") services.add(seen.service);
-        const finding = outsideFinding(id, seen);
+        for (const service of seen.services ?? []) services.add(service);
+        const finding = outsideFinding(id, seen, spec.outside);
         const place = finding && `${finding.code} ${seen.at}`;
         if (!finding || reported.has(place)) continue;
         reported.add(place);
@@ -912,13 +913,14 @@ export async function checkAddonScopes(options = {}) {
         code: "E_OUTSIDE_UNUSED",
         item: `outside.${service}`,
         ...(unwritten && { stub: true }),
-        message: `The spec declares the outside service ${service}, but no handler uses ctx.outside.${service}. Call it, or remove it from \`outside\`.`,
+        message: `The spec declares the outside service ${service}, but no handler uses it. Call it with ctx.outside.${service}.fetch(…), send to it with ctx.deliver("${service}", …), or remove it from \`outside\`.`,
       });
   const pages = plan.slots.filter(({ type }) => type === "Component");
   const drafts = await Promise.all(
     pages.map(({ id }) => isStub(handlers + id + ".ts")),
   );
   findings.push(
+    ...deliveryFindings({ ...analysis, ts, spec }),
     ...pageFindings({
       ...analysis,
       ts,

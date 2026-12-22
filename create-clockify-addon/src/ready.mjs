@@ -95,6 +95,7 @@ export const readinessGuidance = {
   "auth.foreign": checklist + "#token-verification",
   "lifecycle.installed": checklist + "#lifecycle",
   "tokens.stored": publishing + "#data-protection",
+  "secrets.stored": publishing + "#data-protection",
   "components.render": docs + "build/manifest/components.html",
   "components.headers": publishing + "#application-security",
   "components.access": checklist + "#testing-on-multiple-environments",

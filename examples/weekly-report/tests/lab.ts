@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
-import { createServer, type IncomingHttpHeaders } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { validateClockifyManifest } from "@apet97/clockify-addon-sdk";
@@ -17,6 +16,11 @@ import {
   type SqlRow,
 } from "@apet97/clockify-addon-sdk/stores/sql";
 import { createSqliteDatabase } from "@apet97/clockify-addon-sdk/stores/sqlite";
+import {
+  outsideReceiver,
+  type OutsideCall,
+  type OutsideReceiver,
+} from "@apet97/clockify-addon-sdk/testing";
 import {
   emulateAddon,
   type AddonEmulator,
@@ -213,54 +217,14 @@ export function weekEntries() {
   ];
 }
 
-/** One request that the receiver got. */
-export interface Received {
-  readonly headers: IncomingHttpHeaders;
-  readonly body: string;
-}
-
-/** How the receiver answers one request: with an HTTP status, or by closing the connection. */
-export type Answer = number | "drop";
-
 /** A local HTTP server that stands for the webhook URL. */
-export interface Receiver extends AsyncDisposable {
+export interface Receiver extends OutsideReceiver {
   readonly url: string;
-  readonly received: readonly Received[];
-  /** Answer the next requests in this order. After the list it answers 200. */
-  answer(...answers: Answer[]): void;
 }
 
 async function receiver(): Promise<Receiver> {
-  const received: Received[] = [];
-  const answers: Answer[] = [];
-  const server = createServer((request, response) => {
-    const chunks: Buffer[] = [];
-    request.on("data", (chunk: Buffer) => chunks.push(chunk));
-    request.on("end", () => {
-      received.push({
-        headers: request.headers,
-        body: Buffer.concat(chunks).toString("utf8"),
-      });
-      const answer = answers.shift() ?? 200;
-      if (answer === "drop") request.socket.destroy();
-      else response.writeHead(answer).end();
-    });
-  });
-  await new Promise<void>((resolve) =>
-    server.listen(0, "127.0.0.1", () => resolve()),
-  );
-  const address = server.address();
-  assert.ok(address && typeof address === "object");
-  return {
-    url: `http://127.0.0.1:${address.port}/reports`,
-    received,
-    answer: (...next) => answers.push(...next),
-    [Symbol.asyncDispose]: () =>
-      new Promise<void>((resolve) => {
-        server.closeAllConnections();
-        server.close(() => resolve());
-      }),
-  };
+  const server = await outsideReceiver(addon.definition.outside);
+  return Object.assign(server, { url: server.origin + "/reports" });
 }
 
 /** Wrap the add-on's Clockify transport. */
@@ -336,7 +300,7 @@ export async function lab(options: LabOptions): Promise<Lab> {
   );
   async function boot(transport?: Transport) {
     const server = await serve(addons[options.store], {
-      env: { OUTSIDE_LOCAL_ORIGIN: new URL(target.url).origin },
+      env: target.variables,
       port: 0,
       publicOrigin: manifest.baseUrl,
       parentOrigin: PARENT_ORIGIN,
@@ -415,8 +379,8 @@ export function secretOf(page: string): string {
 }
 
 /** Check the signature header of a received report with the secret. */
-export function assertSigned(received: Received, secret: string) {
-  const header = received.headers[SIGNATURE_HEADER];
+export function assertSigned(received: OutsideCall, secret: string) {
+  const header = received.headers.get(SIGNATURE_HEADER);
   assert.equal(typeof header, "string");
   const match = /^t=(\d+),v1=([0-9a-f]{64})$/.exec(String(header));
   assert.ok(match, `The signature header has the documented form: ${header}`);
@@ -425,9 +389,9 @@ export function assertSigned(received: Received, secret: string) {
     .update(`${timestamp}.${received.body}`)
     .digest();
   assert.ok(timingSafeEqual(Buffer.from(mac, "hex"), expected));
-  assert.equal(received.headers["content-type"], "application/json");
+  assert.equal(received.headers.get("content-type"), "application/json");
   assert.equal(
-    received.headers[ID_HEADER],
+    received.headers.get(ID_HEADER),
     (JSON.parse(received.body) as { reportId: string }).reportId,
   );
 }

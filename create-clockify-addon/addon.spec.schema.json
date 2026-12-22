@@ -166,7 +166,7 @@
       "patternProperties": {
         "^[A-Za-z][A-Za-z0-9_-]{0,63}$": { "$ref": "#/definitions/outside" }
       },
-      "description": "Each service outside Clockify that the add-on talks to, such as a mail service, a chat or a calendar, by ID. A handler calls it with ctx.outside.<id>.fetch(). The proposal shows each one, and a call to any other host is refused."
+      "description": "Each service outside Clockify that the add-on talks to, such as a mail service, a chat or a calendar, by ID. A handler calls it with ctx.outside.<id>.fetch(), and a job sends it messages with ctx.deliver. The proposal shows each one, and a call to any other host is refused."
     },
     "decisions": {
       "$ref": "#/definitions/decisions",

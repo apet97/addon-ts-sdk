@@ -21,6 +21,7 @@ const repository = fileURLToPath(new URL("..", import.meta.url));
 const skill = "create-clockify-addon/skill";
 const recipesPath = "node_modules/create-clockify-addon/skill/references/";
 const define = "addon-sdk/src/define/index.ts";
+const deliver = "addon-sdk/src/define/deliver.ts";
 const links = "addon-sdk/src/define/links.ts";
 const schedules = "addon-sdk/src/define/schedules.ts";
 const nodeRuntime = "addon-sdk/src/runtime/node.ts";
@@ -104,24 +105,33 @@ const specs = {
     outside: {
       mail: {
         address: { variable: "MAIL_API_URL" },
-        sends: ["the name and the hours of each person"],
+        sends: ["the number of people in the workspace"],
         variables: {
           MAIL_API_KEY: {
             type: "secret",
             description: "The API key of the mail service.",
           },
-          MAIL_FROM: { type: "email", description: "The sender of each mail." },
+          MAIL_TO: { type: "email", description: "Who gets the summary." },
         },
       },
       hook: {
         address: { typedBy: "ADMINS" },
-        sends: ["the hours of each project"],
+        sends: ["the number of people in the workspace"],
       },
     },
     components: {
       panel: {
         type: "sidebar",
-        actions: { share: { body: { to: "string", hook: "string" } } },
+        accessLevel: "ADMINS",
+        actions: { connect: {} },
+      },
+    },
+    jobs: { summary: { every: "hour", uses: ["users.list"] } },
+    decisions: {
+      "delivery.lostAnswer": {
+        choice: "send-again",
+        by: "answered",
+        reason: "The receiver drops a message with an ID that it knows.",
       },
     },
   },
@@ -164,45 +174,104 @@ const specs = {
 const written = {
   ...recordHandlers,
   outside: {
-    "src/handlers/components.panel.actions.share.ts": `import {
-  HttpError,
-  OutsideAddressError,
-} from "@apet97/clockify-addon-sdk/define";
+    "src/handlers/jobs.summary.ts": `import { listAll } from "@apet97/clockify-addon-sdk/define";
+import type { JobHandler } from "../generated/handlers.js";
+
+type Summary = { day: string; people: number; done?: boolean };
+const DAY_MS = 86_400_000;
+
+const handler: JobHandler<"jobs.summary"> = async (ctx) => {
+  const day = new Date(ctx.now()).toISOString().slice(0, 10);
+  // The first run of a day stores its message. The key makes a second one impossible.
+  if (!(await ctx.storage.get("summaries", day))) {
+    const people = (await listAll(ctx.clockify.users.list)).length;
+    const summary: Summary = { day, people };
+    await ctx.storage.put("summaries", day, summary, { expectedRevision: 0 });
+  }
+  const { MAIL_API_KEY, MAIL_TO } = ctx.outside.mail.variables;
+  const address = await ctx.secrets.get("hook");
+  // Every run goes through the messages that are not final, so one that had to wait still arrives.
+  const { items } = await ctx.storage.list<Summary>("summaries", {
+    after: new Date(ctx.now() - 30 * DAY_MS).toISOString().slice(0, 10),
+  });
+  for (const { value } of items) {
+    if (value.done) continue;
+    const id = "summary-" + value.day;
+    const text = \`\${value.people} people on \${value.day}\`;
+    // A path continues the declared address: MAIL_API_URL + "/messages".
+    const results = [
+      await ctx.deliver("mail", {
+        id,
+        to: "/messages",
+        headers: { authorization: \`Bearer \${MAIL_API_KEY}\` },
+        body: { to: MAIL_TO, text },
+      }),
+    ];
+    // A typed address is given whole, as it is saved now.
+    if (address)
+      results.push(await ctx.deliver("hook", { id, to: address, body: { text } }));
+    if (results.every(({ status }) => status !== "waiting"))
+      await ctx.storage.put("summaries", value.day, { ...value, done: true });
+  }
+};
+export default handler;
+`,
+    "src/handlers/components.panel.ts": `import { form, secret } from "@apet97/clockify-addon-sdk/ui/blocks";
+import { defineComponent } from "@apet97/clockify-addon-sdk/ui/component";
+import type { ComponentHandler } from "../generated/handlers.js";
+import { page } from "../generated/pages.js";
+
+const handler: ComponentHandler<"components.panel"> = async (ctx) => {
+  // The page says whether an address is saved, and never shows it.
+  const set = (await ctx.secrets.get("hook")) !== undefined;
+  return defineComponent({
+    ...page("components.panel"),
+    body: form({
+      id: "connect",
+      action: "/actions/connect",
+      fields: [secret({ id: "hook", name: "Webhook address", set })],
+      submit: "Test and save",
+    }),
+  })(ctx);
+};
+export default handler;
+`,
+    "src/handlers/components.panel.actions.connect.ts": `import {
+  FormError,
+  parseForm,
+  secret,
+} from "@apet97/clockify-addon-sdk/ui/blocks";
 import type { ActionHandler } from "../generated/handlers.js";
 
-const handler: ActionHandler<"components.panel.actions.share"> = async (
+const fields = [secret({ id: "hook", name: "Webhook address", set: false })];
+
+const handler: ActionHandler<"components.panel.actions.connect"> = async (
   ctx,
 ) => {
-  const { mail, hook } = ctx.outside;
-  const { MAIL_API_KEY, MAIL_FROM } = mail.variables;
-  // Tell the person who types an address why the add-on does not call it.
-  const problem = hook.problem(ctx.body.hook);
-  if (problem) throw new HttpError(400, problem);
-  try {
-    // The path continues the declared address: MAIL_API_URL + "/messages".
-    const sent = await mail.fetch("/messages", {
-      method: "POST",
-      headers: {
-        authorization: \`Bearer \${MAIL_API_KEY}\`,
-        "content-type": "application/json",
-      },
-      body: JSON.stringify({ from: MAIL_FROM, to: ctx.body.to, text: "Hours" }),
-    });
-    await sent.body?.cancel();
-    if (!sent.ok) throw new HttpError(502, "The mail service refused the mail.");
-    const posted = await hook.fetch(ctx.body.hook, {
-      method: "POST",
-      body: "{}",
-    });
-    await posted.body?.cancel();
-    return { message: posted.ok ? "Sent." : "The address refused the message." };
-  } catch (error) {
-    // Nothing was sent. After any other error the receiver may have the message.
-    if (error instanceof OutsideAddressError)
-      throw new HttpError(400, error.message);
-    if (error instanceof HttpError) throw error;
-    return { message: "A service did not answer. It may have the message." };
+  const change = parseForm(fields, ctx.body).hook;
+  if (change.kind === "keep") return { message: "Nothing changed." };
+  if (change.kind === "clear") {
+    await ctx.secrets.delete("hook");
+    return { message: "Removed." };
   }
+  const { hook } = ctx.outside;
+  const address = change.secret.trim();
+  // Tell the person who types an address why the add-on does not call it.
+  const problem = hook.problem(address);
+  if (problem) throw new FormError({ hook: problem });
+  // The person waits for this answer, so the add-on calls the service itself.
+  const answer = await hook
+    .fetch(address, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ text: "The summary comes here." }),
+    })
+    .catch(() => undefined);
+  await answer?.body?.cancel();
+  if (!answer?.ok)
+    throw new FormError({ hook: "The address did not accept a test message." });
+  await ctx.secrets.put("hook", address);
+  return { message: "Saved." };
 };
 export default handler;
 `,
@@ -498,6 +567,7 @@ export function loadTypes(projects) {
     [
       ...[
         define,
+        deliver,
         links,
         schedules,
         observability,
@@ -922,11 +992,54 @@ function references(types, scripts, projects) {
     "outside-service.md": recipe("Talk to a service outside Clockify", [
       "Declare each service in `outside`: whose address it is, what the add-on sends or reads, and the variables that the operator sets. See the [outside service fields](spec.md#outside-service). The proposal shows this to the person who approves the add-on.",
       json("outside"),
-      `A handler calls a service only through \`ctx.outside.<id>\`. \`npm run verify\` rejects a call of \`fetch\` by itself or of a network module (\`E_OUTSIDE_UNDECLARED\`), an address in the code (\`E_OUTSIDE_ADDRESS\`), a declared service that no handler uses (\`E_OUTSIDE_UNUSED\`) and a variable read from the environment (\`E_VARIABLE_UNDECLARED\`). It does not look inside an npm package, so do not add a package that calls the service: call its HTTP API.`,
-      stub("outside", "components.panel.actions.share"),
-      `For a service with \`url\` or \`variable\`:\n\n${members(types.members(outsideTypes, "OutsideService"), "")}\n\nFor a service with \`typedBy\`:\n\n${members(types.members(outsideTypes, "TypedOutsideService"), "")}`,
-      "The add-on refuses to start while a variable is missing or malformed, and the message names it. `.env.example` lists the variables with their meaning. Never log a secret one.",
-      "Tests and local runs send nothing to the internet. `OUTSIDE_LOCAL_ORIGIN` holds one loopback origin that gets every call to an outside service, with the path and query of the real address. The generated tests set it. `twin.outside.calls` lists what the add-on sent, and `twin.outside.answer = () => new Response(null, { status: 503 })` changes the answer. In `workflow/invariants.ts` the same receiver is `world.outside`. The local host and `npm run ready` start one too.",
+      "A handler calls only a declared service, in one of two ways. The kit gives both the same checks: https only, a typed address only on a public host, no redirect and a deadline.",
+      [
+        "| Call | Use it for |",
+        "| --- | --- |",
+        '| `ctx.deliver("<id>", message)` in a job | A message that must arrive, such as a report, an alert or an export. The kit stores it before the first send, and sends it again when that is safe. |',
+        "| `ctx.outside.<id>.fetch(…)` in every handler | A read, and a call whose answer a person waits for. After an error the service may have the request, and nothing sends it again. |",
+      ].join("\n"),
+      "`npm run verify` rejects a call of `fetch` by itself or of a network module, and a message to a service that the spec does not declare with `sends` (`E_OUTSIDE_UNDECLARED`). It also rejects an address in the code (`E_OUTSIDE_ADDRESS`), a declared service that no handler uses (`E_OUTSIDE_UNUSED`) and a variable read from the environment (`E_VARIABLE_UNDECLARED`). It does not look inside an npm package, so do not add a package that calls the service: call its HTTP API.",
+      "## Who gives each value",
+      [
+        "| Who gives it | Where it is | How a handler gets it |",
+        "| --- | --- | --- |",
+        "| The author, one address for everyone | `address.url` of the service | Give the path. The kit adds the address. |",
+        "| The operator, one value for every installation | `address.variable` and `variables` of the service | The kit adds the address. The other values are in `ctx.outside.<id>.variables`. |",
+        "| A person in the add-on, or the add-on itself, and nobody else may see it: a signing secret, a token, an address that holds a token | `ctx.secrets`; a person types it in a `secret` form field | `await ctx.secrets.get(name)` |",
+        "| A person in the add-on, any other value | `settings`, `ctx.storage` or a table | As for each other setting. |",
+      ].join("\n"),
+      "The add-on refuses to start while a variable is missing or malformed, and the message names it. `.env.example` lists the variables with their meaning. The kit encrypts each value in `ctx.secrets` with the key that protects the installation token, and uninstall deletes it. `npm run ready` types a value into each `secret` form field and fails when a table holds it in plain text. Never log a value of either kind.",
+      "## Send a message from a job",
+      "`ctx.deliver` stores the exact text of a message before the first send, sends the same text again only when that is safe, signs it and follows `Retry-After`. A call sends at most once and never waits, so call it in a scheduled job for each message that is not final.",
+      "One question has no technical answer. When the answer of the receiver is lost, it may have the message or not. `send-again` can bring a message twice, and `leave` can lose one. Ask the requester, and record the answer as the decision `delivery.lostAnswer`. `npm run spec:check -- --strict` reports `E_DELIVERY_UNDECIDED` without it, and `E_DELIVERY_UNSCHEDULED` when no job runs on a schedule.",
+      stub("outside", "jobs.summary"),
+      [
+        "| Result | What it means | What to do |",
+        "| --- | --- | --- |",
+        "| `delivered` | The receiver answered 2xx, whatever happened to the body after that. | Final. |",
+        "| `refused` | The receiver refused this message, for example with 422. It does not have it. | Final. Show `reason`. A higher `attempt` starts over with a new body. |",
+        "| `waiting`, `until` is a time | A 429, or nobody listens at the address. With `send-again` also after a lost answer. | Keep the message. A later run calls `ctx.deliver` for it again. |",
+        "| `waiting`, `until` is `null` | The address or its credentials are wrong, for example 401, 404 or a redirect, or the limit of sends is reached. | Keep the message and show `reason`. It goes out when its address changes, or when a person asks for it and you raise `attempt`. |",
+        "| `unknown` | The answer was lost: a 5xx, a broken connection, no answer in 10 seconds, or the process stopped. The receiver may have the message. | Final without `readBack`. Show it. |",
+      ].join("\n"),
+      `The fields of a message:\n\n${members(types.members(deliver, "DeliveryMessage"))}`,
+      "## Let a person type an address",
+      "The page has a `secret` field, because an address such as a chat webhook holds a token:",
+      stub("outside", "components.panel"),
+      "The action checks the address, tries it and saves it:",
+      stub("outside", "components.panel.actions.connect"),
+      `For a service with \`url\` or \`variable\`, \`ctx.outside.<id>\` has:\n\n${members(types.members(outsideTypes, "OutsideService"), "")}\n\nFor a service with \`typedBy\`:\n\n${members(types.members(outsideTypes, "TypedOutsideService"), "")}`,
+      "## Test it",
+      "Tests and local runs send nothing to the internet. `OUTSIDE_LOCAL_ORIGIN` holds one loopback origin that gets every call to an outside service, with the path and query of the real address. The generated tests set it, and `twin.outside` is the receiver there. In `workflow/invariants.ts` the same receiver is `world.outside`. The local host and `npm run ready` start one too. For a test that starts the add-on itself, `outsideReceiver` from `@apet97/clockify-addon-sdk/testing` gives one: pass its `variables` to the add-on.",
+      block(
+        "ts",
+        `// The next five calls get these answers, in this order.
+twin.outside.answerNext({ status: 429, retryAfter: 60 }, 504, "broken-body", "drop", "no-answer");
+// Every other call gets this one. The default is HTTP 200 with {}.
+twin.outside.answer = ({ path }) => (path === "/messages" ? 422 : Response.json({ ok: true }));
+// Run the job, then read twin.outside.calls: method, path, headers and body of each call.`,
+      ),
     ]),
     "import-in-step.md": recipe("Import from outside and keep in step", [
       "Use this when Clockify follows a source that changes, such as a calendar: events move, become shorter or longer, repeat and disappear. A file that a person imports once needs only a preview and a job (`examples/csv-time-import`).",
@@ -1116,7 +1229,7 @@ Write the answers in \`addon.spec.json\`:
 
 The approval refuses with \`E_WORKFLOW_UNDECIDED\` while a question has no entry. An answer is part of the spec, so a changed answer needs a new approval. The generator writes the choices to \`src/generated/decisions.ts\`. Read them there (\`decisions["period.timeZone"]\`) and do not write a choice again. \`npm run spec:check\` reports \`E_DECISION_CONTRADICTED\` when a handler gives \`ctx.days\`, \`dayWindow\`, \`startOfDayIn\` or \`localPeriod\` another time zone than \`period.timeZone\` says, or when it reads other entry types than \`period.entryTypes\` says. It cannot check the other answers, so write an invariant for each one that changes a result.`,
       '## 4. Propose, then stop for approval\n\nRun `--workflow propose` again. It formats the invariants, checks the spec and writes `workflow/PROPOSAL.md`. The plan of API effects lists each operation with its request, its effect (read, create, update, delete or action), its retry safety from the behaviour model with the evidence label, and the scope it needs. An operation that names no record, such as the stop of a timer, says so in place of a retry safety. The risks list each write that a retry could apply twice, each operation without evidence of add-on access, and the fields that need a higher plan than `minimalSubscriptionPlan`, such as `billable: true` on FREE. When the add-on sends such a field, raise the plan. Fix what the risks show, then propose again.\n\n`propose` refuses with `E_WORKFLOW_FINDINGS` what a later step would refuse: an operation above the lowest plan, memory storage, the placeholder key, a migration that fails, a type error or a wrong option in the invariants, and a step that calls an action, view, page, webhook or setting that the spec does not have. It lists every finding with its advice and writes no proposal. Correct all of them, then propose again. Set `CLOCKIFY_TEST_POSTGRES_URL` for a PostgreSQL add-on, or its migrations do not run here.\n\nThen stop. Show `workflow/PROPOSAL.md` to the person. Ask them to run `create-clockify-addon <dir> --workflow approve --by "<their name>"` in their own terminal. The command shows the proposal digest and asks for a one-time code. It refuses without an interactive terminal. It also refuses when an agent or CI variable is set, such as `CLAUDECODE`, `CODEX_SANDBOX`, `OPENCODE`, `AI_AGENT` or `CI`. An agent never approves its own proposal.\n\n`--unattended` records an approval without a person and marks it `mode: "unattended"`. Use it only when the person explicitly tells you to record their approval for them. Say so in your report. The audit warns about an unattended approval, and the preview lists it as a blocker.\n\nThe terminal check stops an agent that follows these steps from recording a person\'s approval. It is not a security boundary against a process that fakes a terminal or writes `approval.json` itself. A team that needs proof keeps `approval.json` under review in version control.\n\nThe approval covers exactly the reviewed files. If the request, the spec or the invariants change after it, `generate`, `verify`, `audit` and `preview` refuse with `E_WORKFLOW_UNAPPROVED` until the person approves the new proposal.',
-      "## 5. Generate and complete\n\n`--workflow generate` runs the generator and adds `tests/invariants.test.ts`. The generator owns `src/generated/`, `manifest.json` and the skill copies. It refuses a directory that holds anything other than `workflow/`, the spec and `node_modules`, so write `src/lib/` after it. Run `npm install` once, unless `node_modules` is a link to an SDK checkout. The step prints the handlers that still hold the generated stub. Write them with the recipes: `webhook-handler.md`, `scheduled-job.md`, `setting.md`, `link-page.md`, `ui-block.md`, `background-job.md`, and `local-time.md` for days, weeks and months in the user's time zone. Put shared code in `src/lib/`. Make each write safe to repeat. Then run `npm run format`.",
+      "## 5. Generate and complete\n\n`--workflow generate` runs the generator and adds `tests/invariants.test.ts`. The generator owns `src/generated/`, `manifest.json` and the skill copies. It refuses a directory that holds anything other than `workflow/`, the spec and `node_modules`, so write `src/lib/` after it. Run `npm install` once, unless `node_modules` is a link to an SDK checkout. The step prints the handlers that still hold the generated stub. Write them with the recipes: `webhook-handler.md`, `scheduled-job.md`, `setting.md`, `link-page.md`, `ui-block.md`, `background-job.md`, `outside-service.md` for a service outside Clockify, and `local-time.md` for days, weeks and months in the user's time zone. Put shared code in `src/lib/`. Make each write safe to repeat. Then run `npm run format`.",
       "## 6. Verify, audit and package\n\n`--workflow verify` does these steps in order:\n\n1. It checks that `package.json` still holds the generated verify scripts.\n2. It runs `npm run verify`.\n3. It runs the approved `workflow/invariants.ts` from a runner that it writes from the generator template. So an edited `tests/invariants.test.ts` cannot hide a broken rule. The hash of the file must still match the approval.\n4. It runs the local host with `--offline`.\n\nIn an outer sandbox where `sandbox-exec` cannot nest (`sandbox_apply: Operation not permitted`), add `--no-offline`. When an invariant fails, the report shows the steps, faults and seed that broke it. Fix the code. If the invariant itself is wrong, change it and get a new approval. Never weaken an approved invariant to make a run pass.\n\n`--workflow audit` runs the readiness audit. Fix each `fail` line (see `readiness.md`). A passing verify records `workflow/verified.json`, and a passing audit after it adds to the file.\n\n`--workflow preview --dry-run` builds `dist/preview`. It holds a self-contained Node bundle with a Dockerfile, or a Worker bundle with its `wrangler.toml`. It also holds `preview.json`, with the approval digest, the bundle hash, the deploy commands and the blockers. Blockers include a placeholder key or D1 ID, an unattended approval, and code that has not passed `--workflow verify` and then `--workflow audit` since the approval. The preview fails until verify and the audit pass for the current code. The dry run starts a Node bundle offline with throwaway settings and compares the manifest that it serves with `manifest.json`. The workflow never deploys. A person runs the deploy commands, then installs the preview from `<preview-url>/manifest` in a developer workspace.",
       [
         "| It stops at | Because | Do this |",

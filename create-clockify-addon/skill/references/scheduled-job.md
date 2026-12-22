@@ -42,9 +42,11 @@ The handler type is `JobHandler<"jobs.<id>">`. Return a JSON value; the SDK stor
 - `clockify`: The Clockify operations in `uses`, for this workspace. A component calls with the viewer's token, other handlers with the installation token. Another operation throws `BridgeGuardError`.
 - `storage`: JSON storage confined to this installation. Uninstall deletes it.
 - `now`: The time in milliseconds since the epoch, on the add-on's clock (the `now` given to `instantiate`): the real time in production, Clockify's time under `checkInvariants` and the local host. Read the time here, not from `Date.now()` or `new Date()`, so that tests run the handler at the dates they choose.
+- `outside`: The services in `outside` of the spec, by ID, such as `ctx.outside.mail.fetch("/search", init)`. A job sends them messages with `ctx.deliver`. There is no other way to call a host outside Clockify. The generated context types them with `WithOutside`; without a declaration there is nothing to call.
 - `jobs`: Start this installation's declared jobs and read their subjects.
 - `links`: Signed links to this installation's public link pages.
-- `outside`: The services in `outside` of the spec, by ID, such as `ctx.outside.mail.fetch("/send", init)`. It is the only way to call a host outside Clockify. The generated context types them with `WithOutside`; without a declaration there is nothing to call.
+- `secrets`: The secrets of this installation that a person types or the add-on makes, encrypted at rest. Keep a signing secret, a bot token or a private address here, not in a table or in `storage`. Uninstall deletes them. The operator's values for every installation are the `variables` of a service in `outside`.
+- `deliver`: Send one message to a service in `outside` of the spec, by its ID: `ctx.deliver("hook", { id, to, body })`. The kit stores the message before the first send, and sends the same text again when it is safe. Each call sends at most once and never waits, so call it for each message that is not final in every scheduled run. The decision `delivery.lostAnswer` in the spec says what happens after a lost answer.
 - `progress`: Record how far this run has come. `jobs.progress(subjectId)` reads the latest report of the current run.
 - `subjectId`: The subject ID given to `start`, a random UUID when it gave none, or the job name for a scheduled run.
 - `kind`: The kind given to `start`, else the job's own kind.

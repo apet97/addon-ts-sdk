@@ -756,11 +756,17 @@ describe("the generated handler stub", () => {
 });
 
 describe("the recipes", () => {
-  it(
-    "local-time.md recommends a spec and a handler that pass verify",
-    async () => {
+  it.each([
+    ["local-time.md", ["viewerCalendar(", "workedDays(", "workShifts(", "stopTimer("]],
+    [
+      "outside-service.md",
+      ["ctx.deliver(", ".fetch(address, {", "hook.problem(", "ctx.secrets.put("],
+    ],
+  ])(
+    "%s recommends a spec and handlers that pass verify",
+    async (name, calls) => {
       const recipe = await readFile(
-        resolve(kit, "../create-clockify-addon/skill/references/local-time.md"),
+        resolve(kit, "../create-clockify-addon/skill/references", name),
         "utf8",
       );
       const blocks = (language: string) =>
@@ -768,12 +774,15 @@ describe("the recipes", () => {
           ([, text]) => text!,
         );
       const sources = blocks("ts");
-      for (const name of ["viewerCalendar(", "workedDays(", "workShifts(", "stopTimer("])
-        expect(sources.join("\n")).toContain(name);
+      for (const call of calls) expect(sources.join("\n")).toContain(call);
       const directory = await project(
         JSON.parse(blocks("json")[0]!) as object,
+        // A block without a handler type is a part of a test.
         Object.fromEntries(
-          sources.map((source) => [/(?:View|Job)Handler<"([^"]+)">/.exec(source)![1]!, source]),
+          sources.flatMap((source) => {
+            const slot = /\w+Handler<"([^"]+)">/.exec(source)?.[1];
+            return slot ? [[slot, source]] : [];
+          }),
         ),
       );
       const result = verify(directory);

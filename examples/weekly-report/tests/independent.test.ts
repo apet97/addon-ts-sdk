@@ -227,7 +227,7 @@ test("The report has the time and the billable amount of each project and each u
     ["Mock User", "3.25 h", "2.00 h", "$200.00"],
     ["Other User", "2.25 h", "2.25 h", "$165.00"],
   ]);
-  const [sent, ...more] = app.receiver.received;
+  const [sent, ...more] = app.receiver.calls;
   assert.ok(sent);
   assert.equal(more.length, 0);
   assertSigned(sent, secretOf(await app.page("/settings")));
@@ -275,7 +275,7 @@ test("The billable amount equals Clockify's own total to the cent, and two curre
   });
   await save(app);
   await app.run();
-  const [sent] = app.receiver.received;
+  const [sent] = app.receiver.calls;
   assert.ok(sent, JSON.stringify(await app.weeks()));
   const report = JSON.parse(sent.body) as {
     totals: { billableAmount: { byCurrency: { currency: string }[] } };
@@ -536,7 +536,7 @@ test("An edited entry counts with its new time, a deleted entry and a timer of t
   await app.clock.advance(HOUR_MS);
   await app.run();
   assert.deepEqual(table(await app.page(), "Weekly reports"), [expected]);
-  assert.equal(app.receiver.received.length, 1);
+  assert.equal(app.receiver.calls.length, 1);
 });
 
 test("The report comes at the chosen day and hour, once a week, and after a stop of three weeks only the newest week comes", async () => {
@@ -556,14 +556,14 @@ test("The report comes at the chosen day and hour, once a week, and after a stop
     await app.clock.advance(HOUR_MS);
     await app.run();
     assert.deepEqual(await weeks(), ["2026-11-29", "2026-12-06"]);
-    assert.equal(app.receiver.received.length, 2);
+    assert.equal(app.receiver.calls.length, 2);
   }
   await app.clock.advance(21 * DAY_MS);
   await app.run();
   await app.clock.advance(HOUR_MS);
   await app.run();
   assert.deepEqual(await weeks(), ["2026-11-29", "2026-12-06", "2026-12-27"]);
-  assert.equal(app.receiver.received.length, 3);
+  assert.equal(app.receiver.calls.length, 3);
 });
 
 test("With projects in the settings, by name or by ID, the report includes only their time", async () => {
@@ -590,28 +590,28 @@ test("When the receiver fails, the page says so and the add-on sends the same re
   const delivery = async () =>
     table(await app.page(), "Weekly reports").map((row) => row.at(-1));
   await save(app);
-  app.receiver.answer(503, "drop", 200);
+  app.receiver.answerNext(503, "drop", 200);
   await app.run();
   assert.match((await delivery())[0] ?? "", /HTTP 503.*again in one hour/);
   await app.run();
-  assert.equal(app.receiver.received.length, 1, "The hour is not over.");
+  assert.equal(app.receiver.calls.length, 1, "The hour is not over.");
   await app.clock.advance(HOUR_MS);
   await app.run();
   assert.match((await delivery())[0] ?? "", /not answer.*again in one hour/);
   await app.clock.advance(HOUR_MS);
   await app.run();
   assert.deepEqual(await delivery(), ["Delivered after 3 sends"]);
-  const bodies = app.receiver.received.map(({ body }) => body);
+  const bodies = app.receiver.calls.map(({ body }) => body);
   assert.equal(bodies.length, 3);
   assert.equal(new Set(bodies).size, 1, "The receiver can drop a repeat.");
 
-  app.receiver.answer(500, 500, 500);
+  app.receiver.answerNext(500, 500, 500);
   await app.clock.advance(7 * DAY_MS);
   for (let hour = 0; hour < 5; hour++) {
     await app.run();
     await app.clock.advance(HOUR_MS);
   }
-  assert.equal(app.receiver.received.length, 6);
+  assert.equal(app.receiver.calls.length, 6);
   assert.ok(
     (await delivery()).some((text) => /^Not delivered\./.test(text ?? "")),
   );
@@ -637,14 +637,14 @@ test("When Clockify's answer lacks an entry, no report is sent, and the full rep
   const [failed = []] = table(await app.page(), "Weekly reports");
   assert.match(failed[1] ?? "", /The add-on tries again in one hour\./);
   assert.deepEqual(failed.slice(2), ["", "", "", ""]);
-  assert.equal(app.receiver.received.length, 0);
+  assert.equal(app.receiver.calls.length, 0);
   await app.clock.advance(HOUR_MS);
   await app.run();
   assert.deepEqual(
     table(await app.page(), "Weekly reports").map((row) => row.slice(1)),
     [["Ready", "7.00 h", "5.50 h", "$360.00", "Delivered"]],
   );
-  assert.equal(app.receiver.received.length, 1);
+  assert.equal(app.receiver.calls.length, 1);
 });
 
 test("A member and a manager cannot open the reports or the settings, or save", async () => {
@@ -688,5 +688,5 @@ test("Without a webhook URL the report stays on the page, and the settings refus
   const [row = []] = table(await app.page(), "Weekly reports");
   assert.deepEqual(row.slice(1, 5), ["Ready", "7.00 h", "5.50 h", "$360.00"]);
   assert.notEqual(row[5], "Delivered");
-  assert.equal(app.receiver.received.length, 0);
+  assert.equal(app.receiver.calls.length, 0);
 });

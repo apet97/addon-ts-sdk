@@ -483,9 +483,11 @@ export interface ScopeFinding {
     | "E_OUTSIDE_ADDRESS"
     | "E_OUTSIDE_UNUSED"
     | "E_VARIABLE_UNDECLARED"
+    | "E_DELIVERY_UNDECIDED"
+    | "E_DELIVERY_UNSCHEDULED"
     | "E_SCOPE_MISSING"
     | "E_SCOPE_UNUSED";
-  /** The handler slot, or the scope for a scope finding. */
+  /** The handler slot, the scope for a scope finding, or the part of the spec for a delivery finding. */
   readonly item: string;
   readonly operation?: string;
   /** The decision ID, for E_DECISION_CONTRADICTED. */
@@ -544,9 +546,9 @@ export interface ScopeReport {
  * A call that shows another reading than `decisions` in the spec records is the finding E_DECISION_CONTRADICTED:
  * the time zone that `ctx.days`, `dayWindow`, `startOfDayIn` or `localPeriod` gets against `period.timeZone`,
  * and the entry types that `timeEntriesIn` reads against `period.entryTypes`.
- * A call to a host that does not go through `ctx.outside` is the finding E_OUTSIDE_UNDECLARED, an address in the code
- * E_OUTSIDE_ADDRESS, a declared service without a use E_OUTSIDE_UNUSED, and a variable read from the environment
- * E_VARIABLE_UNDECLARED.
+ * A call to a host that does not go through `ctx.outside` or `ctx.deliver`, and a message to a service that the spec
+ * does not declare with `sends`, is the finding E_OUTSIDE_UNDECLARED, an address in the code E_OUTSIDE_ADDRESS, a
+ * declared service without a use E_OUTSIDE_UNUSED, and a variable read from the environment E_VARIABLE_UNDECLARED.
  * An update that a resend helper sends again with an old body is the finding E_STALE_RESEND, a number of hours times the
  * length of an hour E_HOURS_FRACTION, and a direct call that changes whichever record is current E_RECORD_UNNAMED.
  */

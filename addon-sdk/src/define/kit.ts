@@ -11,6 +11,7 @@ import {
 } from "../stores/sql";
 import { AddonDefinitionError, type JsonValue } from "./common";
 import { InstallationRemoved } from "./context";
+import { DELIVERIES_TABLE_SQL } from "./deliver";
 import { REQUEST_BUDGET_TABLE_SQL } from "./shared-budget";
 
 /** One stored value with the revision that a conditional write compares. */
@@ -95,6 +96,7 @@ const MAX_KEY_LENGTH = 512;
 /** The kit's own tables. Uninstall also clears every other table with a workspace_id column. */
 const KIT_TABLES = [
   "clockify_addon_data",
+  "clockify_addon_deliveries",
   "clockify_addon_job_progress",
   "clockify_addon_versions",
   "clockify_addon_webhook_failures",
@@ -183,6 +185,12 @@ export const CLOCKIFY_KIT_MIGRATIONS: readonly SqlMigration[] = [
     description:
       "Share each workspace's Clockify request budget across processes. Uninstall clears its row with the other workspace_id tables.",
     statements: [REQUEST_BUDGET_TABLE_SQL],
+  },
+  {
+    version: 4,
+    description:
+      "Keep each message to an address outside Clockify until it is delivered or refused.",
+    statements: [DELIVERIES_TABLE_SQL],
   },
 ];
 

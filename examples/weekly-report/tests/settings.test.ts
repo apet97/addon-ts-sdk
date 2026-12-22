@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { sql } from "@apet97/clockify-addon-sdk/stores/sql";
 import { MAX_PROJECTS } from "../src/lib/settings.js";
 import type { Summary } from "../src/lib/summary.js";
 import { lab, PROJECTS, secretOf, stores, TOKYO } from "./lab.js";
@@ -280,6 +281,13 @@ for (const store of stores) {
     );
     const again = await run.page("/settings");
     assert.equal(secretOf(again), secret);
+    assert.ok(
+      !JSON.stringify([
+        await run.db.run(sql("SELECT * FROM report_settings")),
+        await run.db.run(sql("SELECT * FROM clockify_addon_data")),
+      ]).includes(secret),
+      "The database holds the secret only encrypted.",
+    );
     assert.match(again, /<input[^>]* name="hour"[^>]* value="8"/);
     await run.run();
     const week = (await run.weeks()).at(0);

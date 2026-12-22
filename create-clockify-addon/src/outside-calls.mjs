@@ -1,6 +1,6 @@
 /**
- * What the code of a handler does outside Clockify: a call that goes around `ctx.outside`, a read of an operator
- * variable from the process, a use of a declared service and an address written in the code. The scope check walks
+ * What the code of a handler does outside Clockify: a call that goes around `ctx.outside` and `ctx.deliver`, a read of
+ * an operator variable from the process, a use of a service and an address written in the code. The scope check walks
  * the code and asks `read` about each node.
  */
 
@@ -29,14 +29,40 @@ export function outsideReader({ ts, checker, bare, packageOf, own, packages }) {
     ts.isIdentifier(node) && ["globalThis", "self"].includes(node.text);
   const textOf = (node) =>
     node && ts.isStringLiteralLike(node) ? node.text : undefined;
-  /** The declared kind of service that a node holds: its type comes from the kit. */
-  const serviceType = (node) => {
-    const symbol = checker.getTypeAtLocation(node).getSymbol();
-    return ["OutsideService", "TypedOutsideService"].includes(symbol?.name) &&
-      symbol.declarations.some(
-        (item) => packageOf(item.getSourceFile().fileName) === packages.sdk,
-      )
+  /** The name of a type that the kit declares. */
+  const kitType = (type) => {
+    const symbol = type?.getSymbol();
+    return symbol?.declarations?.some(
+      (item) => packageOf(item.getSourceFile().fileName) === packages.sdk,
+    )
       ? symbol.name
+      : undefined;
+  };
+  const isService = (node) =>
+    ["OutsideService", "TypedOutsideService"].includes(
+      kitType(checker.getTypeAtLocation(node)),
+    );
+  /** The texts that a value can be. Empty when its type does not say. */
+  const textsOf = (node) => {
+    // The type of `to` in `{ to }` is that of the variable, not of the property.
+    const type = ts.isShorthandPropertyAssignment(node.parent)
+      ? checker.getTypeOfSymbolAtLocation(
+          checker.getShorthandAssignmentValueSymbol(node.parent),
+          node,
+        )
+      : checker.getTypeAtLocation(node);
+    const parts = type.isUnion() ? type.types : [type];
+    return parts.every((part) => part.isStringLiteral())
+      ? parts.map(({ value }) => value)
+      : [];
+  };
+  /** An address that the code writes where the kit takes one. */
+  const address = (node) => {
+    const texts = ts.isTemplateExpression(node)
+      ? [node.head.text]
+      : textsOf(node);
+    return texts.some((text) => absolute.test(text))
+      ? { kind: "address" }
       : undefined;
   };
   /** The module and the name that an import gives to an identifier. */
@@ -114,8 +140,8 @@ export function outsideReader({ ts, checker, bare, packageOf, own, packages }) {
         name === "env"
       )
         return variable(node);
-      return name && serviceType(node)
-        ? { kind: "use", service: name }
+      return name && isService(node)
+        ? { kind: "use", services: [name] }
         : undefined;
     }
     if (ts.isBindingElement(node)) {
@@ -125,10 +151,18 @@ export function outsideReader({ ts, checker, bare, packageOf, own, packages }) {
         return networkGlobal.has(name)
           ? { kind: "call", how: name }
           : undefined;
-      return serviceType(node.name)
-        ? { kind: "use", service: name }
+      return isService(node.name)
+        ? { kind: "use", services: [name] }
         : undefined;
     }
+    // A message for ctx.deliver, wherever the code makes it.
+    if (
+      (ts.isPropertyAssignment(node) ||
+        ts.isShorthandPropertyAssignment(node)) &&
+      ["to", "readBack"].includes(node.name.text) &&
+      kitType(checker.getContextualType(node.parent)) === "DeliveryMessage"
+    )
+      return address(node.initializer ?? node.name);
     if (!ts.isCallExpression(node)) return;
     const [argument] = node.arguments;
     if (
@@ -138,53 +172,63 @@ export function outsideReader({ ts, checker, bare, packageOf, own, packages }) {
       return networkModule.test(textOf(argument) ?? "")
         ? { kind: "call", how: textOf(argument) }
         : undefined;
+    if (!argument) return;
     const callee = bare(ts, node.expression);
+    if (kitType(checker.getTypeAtLocation(callee)) === "Deliver")
+      return { kind: "message", services: textsOf(argument) };
     if (
-      !argument ||
-      !ts.isPropertyAccessExpression(callee) ||
-      callee.name.text !== "fetch"
+      ts.isPropertyAccessExpression(callee) &&
+      callee.name.text === "fetch" &&
+      isService(callee.expression)
     )
-      return;
-    const type = serviceType(callee.expression);
-    if (!type) return;
-    const value = checker.getTypeAtLocation(argument);
-    const text = value.isStringLiteral()
-      ? value.value
-      : ts.isTemplateExpression(argument)
-        ? argument.head.text
-        : "";
-    if (absolute.test(text))
-      return { kind: "address", typed: type === "TypedOutsideService" };
+      return address(argument);
   };
 }
 
-/** The finding for one thing that `read` saw in the code of a handler. */
-export function outsideFinding(item, { kind, how, name, typed, at }) {
+/** The finding for one thing that `read` saw in the code of a handler. `outside` is that block of the spec. */
+export function outsideFinding(
+  item,
+  { kind, how, name, services, at },
+  outside = {},
+) {
   switch (kind) {
     case "call":
       return {
         code: "E_OUTSIDE_UNDECLARED",
         item,
         at,
-        message: `${item} calls a host by itself with ${how} at ${at}, so nobody who approves the add-on sees where data goes. Declare the service in \`outside\` in addon.spec.json: whose address it is, what the add-on sends or reads, and its operator variables. Then call it with ctx.outside.<id>.fetch(…). Clockify itself is on ctx.clockify.`,
+        message: `${item} calls a host by itself with ${how} at ${at}, so nobody who approves the add-on sees where data goes. Declare the service in \`outside\` in addon.spec.json: whose address it is, what the add-on sends or reads, and its operator variables. Then call it with ctx.outside.<id>.fetch(…), or send it a message from a job with ctx.deliver("<id>", …). Clockify itself is on ctx.clockify.`,
       };
+    case "message": {
+      const unsaid = services.find((id) => !outside[id]?.sends?.length);
+      if (services.length && unsaid === undefined) return;
+      const unseen = "so nobody who approves the add-on sees where data goes";
+      return {
+        code: "E_OUTSIDE_UNDECLARED",
+        item,
+        at,
+        message: `${item} sends a message with ctx.deliver at ${at}${
+          unsaid === undefined
+            ? ", and the check cannot see to which service. Write the ID of the service in the call"
+            : Object.hasOwn(outside, unsaid)
+              ? `, and the spec says only what the add-on reads there, ${unseen}. Add \`sends\` to \`outside.${unsaid}\` in addon.spec.json: what the add-on sends there, in words`
+              : `, and the spec does not declare the service ${unsaid}, ${unseen}. Add "${unsaid}" to \`outside\` in addon.spec.json: whose address it is, what the add-on sends there, and its operator variables. Then run npm run regenerate`
+        }.`,
+      };
+    }
     case "address":
       return {
         code: "E_OUTSIDE_ADDRESS",
         item,
         at,
-        message: `${item} writes the address of an outside service in the code at ${at}. ${
-          typed
-            ? "Its spec entry says that a person types the address. Pass the stored address, or declare this one as address.url in `outside`."
-            : "Its address is in `outside` in addon.spec.json. Pass only the path that continues it."
-        }`,
+        message: `${item} writes the address of an outside service in the code at ${at}. The address belongs in \`outside\` in addon.spec.json, as address.url. Then pass only the path that continues it. When a person types the address, pass the stored one.`,
       };
     case "variable":
       return {
         code: "E_VARIABLE_UNDECLARED",
         item,
         at,
-        message: `${item} reads ${name ? `the variable ${name}` : "a variable"} from the environment at ${at}. The deploy command, the generated documents and the start-up check do not know it. Declare it in \`outside.<id>.variables\` in addon.spec.json and read ctx.outside.<id>.variables.${name ?? "NAME"}. A value that one workspace chooses belongs in \`settings\`.`,
+        message: `${item} reads ${name ? `the variable ${name}` : "a variable"} from the environment at ${at}. The deploy command, the generated documents and the start-up check do not know it. Declare it in \`outside.<id>.variables\` in addon.spec.json and read ctx.outside.<id>.variables.${name ?? "NAME"}. A value that one workspace chooses belongs in \`settings\`, and a secret that a person types in ctx.secrets.`,
       };
   }
 }

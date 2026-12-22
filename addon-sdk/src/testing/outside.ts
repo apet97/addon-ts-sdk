@@ -1,3 +1,4 @@
+import type { ServerResponse } from "node:http";
 import {
   OUTSIDE_LOCAL_ORIGIN,
   operatorVariables,
@@ -13,15 +14,31 @@ export interface OutsideCall {
   readonly body: string;
 }
 
-export interface OutsideReceiver {
+/**
+ * How the receiver answers one call: a response, an HTTP status, a status with `Retry-After`, or a fault. `broken-body`
+ * answers 200 and breaks the connection inside the body. `drop` takes the call and closes the connection without an
+ * answer. `no-answer` takes the call and never answers.
+ */
+export type OutsideAnswer =
+  | Response
+  | number
+  | { readonly status: number; readonly retryAfter: number | string }
+  | "broken-body"
+  | "drop"
+  | "no-answer";
+
+export interface OutsideReceiver extends AsyncDisposable {
   /** The loopback origin that gets every call to an outside service. */
   readonly origin: string;
   /** A valid example value for each operator variable, and `OUTSIDE_LOCAL_ORIGIN`. Pass it to the add-on as its `env` or `variables`. */
   readonly variables: Readonly<Record<string, string>>;
   /** The calls so far, oldest first. */
   readonly calls: readonly OutsideCall[];
-  /** How the receiver answers. Replace it in a test. The default is HTTP 200 with `{}`. */
-  answer: (call: OutsideCall) => Response | Promise<Response>;
+  /** Answer the next calls with these, in this order. After them, `answer` answers. */
+  answerNext(...answers: OutsideAnswer[]): void;
+  /** How the receiver answers each call that `answerNext` does not cover. Replace it in a test. The default is HTTP 200 with `{}`. */
+  answer: (call: OutsideCall) => OutsideAnswer | Promise<OutsideAnswer>;
+  /** Close the server and every connection that still waits. */
   close(): Promise<void>;
 }
 
@@ -32,6 +49,28 @@ const examples = {
   text: "Example",
 } as const;
 
+async function respond(response: ServerResponse, answer: OutsideAnswer) {
+  switch (answer) {
+    case "broken-body":
+      response.writeHead(200, { "content-type": "text/plain", "content-length": "1000" });
+      response.write("The first part", () => setImmediate(() => response.destroy()));
+      return;
+    case "drop":
+      response.destroy();
+      return;
+    case "no-answer":
+      return;
+    default:
+      if (typeof answer === "number") response.writeHead(answer).end();
+      else if ("retryAfter" in answer)
+        response.writeHead(answer.status, { "retry-after": String(answer.retryAfter) }).end();
+      else {
+        response.writeHead(answer.status, Object.fromEntries(answer.headers));
+        response.end(Buffer.from(await answer.arrayBuffer()));
+      }
+  }
+}
+
 /** Stand in for every outside service of an add-on on this machine, so that a test sends nothing to the internet. */
 export async function outsideReceiver(
   outside: OutsideDeclarations | undefined,
@@ -40,6 +79,7 @@ export async function outsideReceiver(
   const name: string = "node:http";
   const { createServer } = (await import(name)) as typeof import("node:http");
   const calls: OutsideCall[] = [];
+  const next: OutsideAnswer[] = [];
   const server = createServer((request, response) => {
     void (async () => {
       const chunks: Buffer[] = [];
@@ -56,9 +96,7 @@ export async function outsideReceiver(
         body: Buffer.concat(chunks).toString("utf8"),
       };
       calls.push(call);
-      const answer = await receiver.answer(call);
-      response.writeHead(answer.status, Object.fromEntries(answer.headers));
-      response.end(Buffer.from(await answer.arrayBuffer()));
+      await respond(response, next.shift() ?? (await receiver.answer(call)));
     })().catch(() => response.destroy());
   });
   await new Promise<void>((resolve, reject) =>
@@ -67,6 +105,11 @@ export async function outsideReceiver(
   const address = server.address();
   if (!address || typeof address === "string") throw new Error("The receiver has no port.");
   const origin = `http://127.0.0.1:${address.port}`;
+  const close = () =>
+    new Promise<void>((resolve) => {
+      server.close(() => resolve());
+      server.closeAllConnections();
+    });
   const receiver: OutsideReceiver = {
     origin,
     variables: {
@@ -76,12 +119,10 @@ export async function outsideReceiver(
       [OUTSIDE_LOCAL_ORIGIN]: origin,
     },
     calls,
+    answerNext: (...answers) => void next.push(...answers),
     answer: () => new Response("{}", { headers: { "content-type": "application/json" } }),
-    close: () =>
-      new Promise((resolve) => {
-        server.close(() => resolve());
-        server.closeAllConnections();
-      }),
+    close,
+    [Symbol.asyncDispose]: close,
   };
   return receiver;
 }

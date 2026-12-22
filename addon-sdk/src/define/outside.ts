@@ -1,6 +1,7 @@
 import { brandClass } from "../shared/brand";
 import { isCanonicalLoopbackUrlString } from "../shared/loopback";
 import { AddonDefinitionError } from "./common";
+import type { Deliver } from "./deliver";
 
 /** One variable that the operator sets for an outside service. */
 export interface OutsideVariable {
@@ -49,9 +50,8 @@ export interface TypedOutsideService<V extends string = string> {
   problem(address: string): string | undefined;
   /**
    * Call a typed address. Only a public host over https is called; another address throws `OutsideAddressError` and
-   * nothing is sent. The answer must be
-   * complete within 10 seconds, or 30 for a GET, and within 16 MiB. A redirect is not followed: its 3xx
-   * answer is the result.
+   * nothing is sent. The answer must be complete within 10 seconds, or 30 for a GET, and within 16 MiB. A redirect is
+   * not followed: its 3xx answer is the result.
    */
   fetch(address: string, init?: RequestInit): Promise<Response>;
 }
@@ -62,10 +62,15 @@ export type OutsideServices<D> = {
     ? TypedOutsideService<VariableNames<D[K]>>
     : OutsideService<VariableNames<D[K]>>;
 };
-/** A handler context with `ctx.outside` typed for the declarations `D`. Each member of a union keeps its own fields. */
-export type WithOutside<C, D> = C extends unknown
-  ? Omit<C, "outside"> & { readonly outside: OutsideServices<D> }
-  : never;
+/** A handler context with `ctx.outside` and a job's `ctx.deliver` typed for the declarations `D`. Each member of a union keeps its own fields. */
+export type WithOutside<C, D> = C extends { readonly deliver: Deliver }
+  ? Omit<C, "outside" | "deliver"> & {
+      readonly outside: OutsideServices<D>;
+      readonly deliver: Deliver<Extract<keyof D, string>>;
+    }
+  : C extends unknown
+    ? Omit<C, "outside"> & { readonly outside: OutsideServices<D> }
+    : never;
 type VariableNames<D> = D extends { readonly variables: infer V }
   ? Extract<keyof V, string>
   : never;
@@ -229,9 +234,28 @@ function continued(service: string, base: string, path: string): URL {
   const target = new URL(url.origin + prefix + path.replace(/^\/+/, ""));
   if (/^[a-z][a-z0-9+.-]*:/i.test(path) || !target.pathname.startsWith(prefix))
     throw new OutsideAddressError(
-      `ctx.outside.${service}.fetch takes a path that continues the declared address of ${service}, not another address.`,
+      `Give a path that continues the declared address of ${service}, not another address.`,
     );
   return target;
+}
+
+/** One address of a service, for a call with the checks of `ctx.outside.<id>.fetch()`. */
+export interface OutsideTarget {
+  /** The whole address. It can hold a token, so do not store or log it. */
+  readonly address: string;
+  /** Why the add-on does not call a typed address. Ask before each call. */
+  problem(): Promise<string | undefined>;
+  call(init?: RequestInit): Promise<Response>;
+}
+
+export interface OpenedOutside {
+  /** `ctx.outside`. Its type is `never`, which fits the typed services of every handler. */
+  readonly services: never;
+  /**
+   * The target that a service's `fetch` calls for the same first argument: a typed address, or a path that continues the
+   * declared one. Throws for a path that leaves it, and for a service that `outside` does not declare.
+   */
+  target(service: string, to: string): OutsideTarget;
 }
 
 export interface OutsideEnv {
@@ -241,12 +265,18 @@ export interface OutsideEnv {
   readonly resolveHost?: (hostname: string) => Promise<readonly string[]>;
 }
 
-/** Make `ctx.outside`. Its type is `never`, which fits the typed services of every handler. Refuses to start with a missing or malformed operator variable. */
+/** Open the outside services. Refuses to start with a missing or malformed operator variable. */
 export async function openOutside(
-  outside: OutsideDeclarations | undefined,
+  outside: OutsideDeclarations = {},
   { variables = {}, resolveHost }: OutsideEnv,
-): Promise<never> {
-  if (!outside || !Object.keys(outside).length) return Object.freeze({}) as never;
+): Promise<OpenedOutside> {
+  const declared = new Map(Object.entries(outside));
+  const undeclared = (service: string): never => {
+    throw new AddonDefinitionError(
+      `ctx.deliver("${service}", …) names no service of this add-on. Declare it in "outside" of addon.spec.json, as in "${service}": { "address": { "typedBy": "ADMINS" }, "sends": ["<what the add-on sends>"] }, and run npm run regenerate.`,
+    );
+  };
+  if (!declared.size) return { services: Object.freeze({}) as never, target: undeclared };
   const problems = variableProblems(outside, variables);
   if (problems.length)
     throw new AddonDefinitionError(
@@ -261,42 +291,59 @@ export async function openOutside(
     boundedFetch({ deadlineMs, maxResponseBytes: MAX_ANSWER_BYTES });
   const read = bounded(READ_DEADLINE_MS);
   const send = bounded(SEND_DEADLINE_MS);
-  const call = (url: URL, init?: RequestInit) =>
-    (/^(?:get|head)$/i.test(init?.method ?? "GET") ? read : send)(
+  const call = (address: string, init?: RequestInit) => {
+    const url = new URL(address);
+    return (/^(?:get|head)$/i.test(init?.method ?? "GET") ? read : send)(
       local ? local + url.pathname + url.search : url.href,
       { ...init, redirect: "manual" },
     );
+  };
 
   const problem = (address: string) => {
     if (local && parseUrl(address)?.origin === local) return;
     const checked = validateWebhookUrl(address);
     return checked.ok ? undefined : checked.reason.replace(/^webhook URL/, "the address");
   };
-  async function callTyped(address: string, init?: RequestInit) {
-    const reason = problem(address);
-    if (reason) throw new OutsideAddressError(`The add-on does not call it: ${reason}.`);
-    const url = new URL(address);
+  /** The text of an address can name a public host whose name belongs to a private address. */
+  async function privateName(address: string) {
+    if (local) return;
     // A name that cannot be resolved here fails in the call itself.
-    const found = local ? [] : ((await resolveHost?.(url.hostname).catch(() => [])) ?? []);
-    if (found.some((ip) => !validateWebhookUrl(`https://${ip.includes(":") ? `[${ip}]` : ip}`).ok))
-      throw new OutsideAddressError(
-        "The add-on does not call it: the name of the host belongs to a private address.",
-      );
-    return call(url, init);
+    const found = (await resolveHost?.(new URL(address).hostname).catch(() => [])) ?? [];
+    return found.some(
+      (ip) => !validateWebhookUrl(`https://${ip.includes(":") ? `[${ip}]` : ip}`).ok,
+    )
+      ? "the name of the host belongs to a private address"
+      : undefined;
   }
-  const services = Object.entries(outside).map(([id, { address, variables: own = {} }]) => {
+
+  function target(service: string, to: string): OutsideTarget {
+    const { address } = declared.get(service) ?? undeclared(service);
+    if ("typedBy" in address)
+      return {
+        address: to,
+        problem: async () => problem(to) ?? (await privateName(to)),
+        call: (init) => call(to, init),
+      };
+    const base = "url" in address ? address.url : (variables[address.variable] as string);
+    const { href } = continued(service, base, to);
+    return {
+      address: href,
+      problem: () => Promise.resolve(undefined),
+      call: (init) => call(href, init),
+    };
+  }
+
+  const services = [...declared].map(([id, { address, variables: own = {} }]) => {
     const values = Object.freeze(
       Object.fromEntries(Object.keys(own).map((name) => [name, variables[name]])),
     );
-    if ("typedBy" in address) return [id, { variables: values, problem, fetch: callTyped }];
-    const base = "url" in address ? address.url : (variables[address.variable] as string);
-    return [
-      id,
-      {
-        variables: values,
-        fetch: async (path: string, init?: RequestInit) => call(continued(id, base, path), init),
-      },
-    ];
+    const fetch = async (to: string, init?: RequestInit) => {
+      const found = target(id, to);
+      const reason = await found.problem();
+      if (reason) throw new OutsideAddressError(`The add-on does not call it: ${reason}.`);
+      return found.call(init);
+    };
+    return [id, { variables: values, fetch, ...("typedBy" in address && { problem }) }];
   });
-  return Object.freeze(Object.fromEntries(services)) as never;
+  return { services: Object.freeze(Object.fromEntries(services)) as never, target };
 }
