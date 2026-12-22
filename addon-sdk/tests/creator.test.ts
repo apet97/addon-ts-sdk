@@ -1457,7 +1457,7 @@ describe("spec project ownership", () => {
     });
     await generator.generateFromSpec({ directory, spec: project });
     await writeFile(at("tests/twin.ts"), "export const mine = 1;\n");
-    const { components: _, webhooks: __, settings: ___, ...plain } = project;
+    const { components: _, webhooks: __, settings: ___, jobs: ____, ...plain } = project;
     const { kept } = await generateFromSpec({ directory, spec: plain });
     expect(kept.map(({ item }) => item)).toEqual(["tests/twin.ts"]);
     expect(await readdir(at("tests"))).not.toContain("routes.test.ts");
@@ -1835,9 +1835,12 @@ describe("spec project ownership", () => {
         );
       };
       const placeholder = await ready(worker, newerMiniflare);
-      expect(placeholder.found("deployment")?.message).toBe(
-        "Before deployment, replace the D1 database ID in wrangler.toml.",
-      );
+      // The first deploy does this by itself, and only while the placeholder is there.
+      expect(placeholder.found("deployment")).toMatchObject({
+        status: "warn",
+        message:
+          "npm run deploy creates the D1 database and writes its ID to wrangler.toml. Keep the placeholder there until then.",
+      });
       expect(placeholder.found("runtime")).toMatchObject({
         id: "runtime",
         status: "fail",

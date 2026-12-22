@@ -26,6 +26,7 @@ Calls to Clockify go through `@apet97/clockify115-sdk`; its own index is at http
 - [scheduled-job.md](https://raw.githubusercontent.com/apet97/addon-ts-sdk/main/create-clockify-addon/skill/references/scheduled-job.md): Add a scheduled job
 - [setting.md](https://raw.githubusercontent.com/apet97/addon-ts-sdk/main/create-clockify-addon/skill/references/setting.md): Add a setting
 - [spec.md](https://raw.githubusercontent.com/apet97/addon-ts-sdk/main/create-clockify-addon/skill/references/spec.md): Spec fields
+- [stop-timer.md](https://raw.githubusercontent.com/apet97/addon-ts-sdk/main/create-clockify-addon/skill/references/stop-timer.md): Stop a running timer
 - [ui-block.md](https://raw.githubusercontent.com/apet97/addon-ts-sdk/main/create-clockify-addon/skill/references/ui-block.md): Add a page or UI block
 - [webhook-handler.md](https://raw.githubusercontent.com/apet97/addon-ts-sdk/main/create-clockify-addon/skill/references/webhook-handler.md): Add a webhook handler
 

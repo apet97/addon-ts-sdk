@@ -13796,8 +13796,8 @@ export interface ComponentDocument extends Pick<ClockifySecurityHeaderOptions, "
     readonly parentOrigin: string;
     readonly title: string;
     readonly heading?: string;
-    /** Text becomes escaped paragraphs. Html from the UI blocks is used as it is. */
-    readonly body?: string | Html | readonly (string | Html)[];
+    /** Text becomes escaped paragraphs. Html from the UI blocks is used as it is. False, null and undefined show nothing. */
+    readonly body?: string | Html | false | null | readonly (string | Html | false | null | undefined)[];
     readonly theme?: string;
     readonly language?: string;
     /** Same-origin ES module which calls mountClockifyComponent. */

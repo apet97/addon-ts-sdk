@@ -13,7 +13,7 @@ Clockify shows each user their days in their own time zone and starts their week
 | `viewerCalendar(ctx.clockify, ctx.claims)`                                  | The viewer's `{ timeZone, weekStart }`. It needs `users.getCurrentUser` in `uses`, and throws when Clockify does not give the profile.                                                                                                                                                                                                                                                          |
 | `hoursToMilliseconds(hours)`                                                | A limit in hours as whole milliseconds, to compare with `entryMilliseconds(entry)`.                                                                                                                                                                                                                                                                                                             |
 | `workedDays(entries, timeZone)` and `workShifts(entries, { longestPause })` | The time worked on each local day, and the shifts with the rest before each.                                                                                                                                                                                                                                                                                                                    |
-| `stopTimer(ctx.clockify, entry, { end })`                                   | Stops one running timer.                                                                                                                                                                                                                                                                                                                                                                        |
+| `stopTimer(ctx.clockify, entry, { end })`                                   | Stops one running timer. See `stop-timer.md`.                                                                                                                                                                                                                                                                                                                                                   |
 
 The first two come from `@apet97/clockify115-sdk/dates`, the others from `@apet97/clockify-addon-sdk/define`.
 
@@ -42,16 +42,6 @@ For people in several zones, read each person with a window of their own: `timeE
           "uses": ["users.getCurrentUser", "timeEntries.listForUser"]
         }
       }
-    }
-  },
-  "jobs": {
-    "overdue": {
-      "every": "hour",
-      "uses": [
-        "timeEntries.listInProgress",
-        "timeEntries.listForUser",
-        "timeEntries.updateForUser"
-      ]
     }
   }
 }
@@ -162,45 +152,6 @@ const handler: ViewHandler<"components.week.views.rest"> = async (ctx) => {
       .filter(({ restBefore = Infinity }) => restBefore < REST)
       .map(({ start, restBefore }) => ({ start, restBefore })),
   });
-};
-export default handler;
-```
-
-## Stop a timer
-
-`timeEntries.updateForUser` stops a timer and names a person, not an entry. Clockify ends whichever timer of that person runs when the request arrives. When the person starts another timer between your read and your write, that one ends. `stopTimer` takes the entry that you decided on, reads the running timer directly before each send, and compares the ID and the start in the answer. The race can still end the other timer: the answer is then `other-stopped`, with that timer in `stopped.entry`. Tell the person. `npm run verify` rejects a direct call with `E_RECORD_UNNAMED`, and code that never looks for `other-stopped` with `E_OTHER_STOPPED`.
-
-```ts
-import {
-  hoursToMilliseconds,
-  listAll,
-  stopTimer,
-} from "@apet97/clockify-addon-sdk/define";
-import type { JobHandler } from "../generated/handlers.js";
-
-const LONGEST = hoursToMilliseconds(12);
-
-const handler: JobHandler<"jobs.overdue"> = async (ctx) => {
-  const running = await listAll(ctx.clockify.timeEntries.listInProgress);
-  const results = [];
-  for (const { id, userId, timeInterval } of running) {
-    if (!id || !userId || !timeInterval?.start) continue;
-    const end = Date.parse(timeInterval.start) + LONGEST;
-    if (end > ctx.now()) continue;
-    const timer = {
-      id,
-      userId,
-      timeInterval: { start: timeInterval.start },
-    };
-    const stopped = await stopTimer(ctx.clockify, timer, { end });
-    // The person had just started another timer, and Clockify ended that one. Keep a note that their page shows, so
-    // that they start it again.
-    if (stopped.status === "other-stopped")
-      await ctx.storage.put("endedTimers", userId, { at: ctx.now() });
-    // "not-running" needs nothing. The next run looks again at a timer that still runs after any other status.
-    results.push({ id, status: stopped.status });
-  }
-  return { results };
 };
 export default handler;
 ```

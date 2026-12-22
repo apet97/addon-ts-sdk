@@ -166,8 +166,6 @@ function deployment(target, files, spec) {
   const { wrangler = "", ignore = "" } = files;
   const config = [];
   if (target.store === "d1") {
-    if (wrangler.includes(placeholderDatabase))
-      config.push("replace the D1 database ID in wrangler.toml");
     const advice = cronAdvice(wrangler, spec);
     if (advice) config.push(advice);
     if (/^ADDON_KEY\s*=/m.test(wrangler))
@@ -176,14 +174,24 @@ function deployment(target, files, spec) {
   for (const name of [".env", ".dev.vars"])
     if (!ignore.split("\n").some((line) => line.startsWith(name)))
       config.push(`ignore ${name} files in .gitignore`);
+  // Only npm run deploy knows the ID, and it creates the database only while the placeholder is there.
+  const undeployed =
+    target.store === "d1" && wrangler.includes(placeholderDatabase);
   return [
     storageRule(target.store),
-    result(
-      "deployment",
-      config,
-      "The deployment files keep secrets out of the repository.",
-      "Before deployment,",
-    ),
+    undeployed && !config.length
+      ? {
+          id: "deployment",
+          status: "warn",
+          message:
+            "npm run deploy creates the D1 database and writes its ID to wrangler.toml. Keep the placeholder there until then.",
+        }
+      : result(
+          "deployment",
+          config,
+          "The deployment files keep secrets out of the repository.",
+          "Before deployment,",
+        ),
   ];
 }
 
@@ -448,7 +456,7 @@ async function audit(directory, signal) {
   );
   const report = parsed(stdout);
   const counts = report?.metadata?.vulnerabilities;
-  if (!counts) return auditGap(report);
+  if (!counts) return auditGap(report, directory);
   const serious = counts.high + counts.critical;
   return serious
     ? {

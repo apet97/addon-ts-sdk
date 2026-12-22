@@ -57,6 +57,49 @@ describe("temporary folders in a generated project", () => {
   );
 });
 
+describe("the lint rules of a generated project", () => {
+  it(
+    "accept a guard on a value that the types call never null, and reject a switch that misses a case",
+    async () => {
+      const directory = await addon(
+        [entryList],
+        await format(withKitHelper(', { userId: ctx.userId, types: ["REGULAR"] }'), {
+          parser: "typescript",
+        }),
+      );
+      const file = join(directory, "src/lib/entries.ts");
+      const source = `type Entry = { type: "REGULAR" | "BREAK"; timeInterval: { start: string } };
+
+export const startOf = (entry: Entry) => entry.timeInterval?.start ?? "";
+
+export function label({ type }: Entry) {
+  let text = "";
+  switch (type) {
+    case "REGULAR":
+      text = "Work";
+      break;
+    case "BREAK":
+      text = "Break";
+      break;
+  }
+  return text;
+}
+`;
+      await mkdir(join(directory, "src/lib"), { recursive: true });
+      await writeFile(file, source);
+      const passed = script(directory, "verify");
+      expect(passed.status, passed.output).toBe(0);
+
+      await writeFile(file, source.replace(/ {4}case "BREAK":\n.*\n.*\n/, ""));
+      const failed = script(directory, "verify");
+      expect(failed.status).not.toBe(0);
+      expect(failed.output).toContain('Cases not matched: "BREAK"');
+      expect(failed.output).toContain("@typescript-eslint/switch-exhaustiveness-check");
+    },
+    timeoutMs,
+  );
+});
+
 describe("the Stop hook of a generated project", () => {
   it(
     "formats the project, then reports a lint error on stderr with exit code 2",
