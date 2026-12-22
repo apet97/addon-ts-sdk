@@ -3,6 +3,7 @@ import type { InvariantEmulator, InvariantFault } from "./invariants";
 import { operationAt } from "./operations";
 import { isRefusal, TWIN_HEADER } from "./refusals";
 import type { VirtualTime } from "./virtual-time";
+import { cloneOf } from "../shared/clone";
 
 const FAULT_HEADER = "X-Clockify-Emulator-Fault";
 /** Sends of one request of a person while the emulator's own request limit refuses it. */
@@ -29,8 +30,7 @@ const limitOf = (clock: Emulator) => clock.rateLimit || DEFAULT_LIMIT;
 
 /** What a refusal of the emulator says it cannot answer. */
 export async function reasonOf(response: Response): Promise<string> {
-  const body = (await response
-    .clone()
+  const body = (await cloneOf(response)
     .json()
     .catch(() => undefined)) as { message?: unknown } | undefined;
   return `emulator cannot answer ${String(body?.message ?? "this request")}`;
@@ -100,7 +100,7 @@ export function letPeopleWait(clock: Emulator, time: VirtualTime): typeof fetch 
       time.run(async () => {
         const request = new Request(input, init);
         for (let sends = 1; ; sends++) {
-          const response = await send(request.clone());
+          const response = await send(cloneOf(request));
           if (sends === MAX_SENDS || !overLimit(response)) return response;
           await response.body?.cancel();
           const { windowMs } = limitOf(clock);
