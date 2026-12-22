@@ -1014,14 +1014,15 @@ export const decisionPoints = Object.freeze([
       {
         id: "from-now",
         label:
-          "From the day of the change. Time that is already logged keeps its rate.",
-        example: "The 10 hours of January stay worth 500 USD.",
+          "From the moment of the change. Time that is already logged and started earlier keeps its rate.",
+        example:
+          "The 10 hours of January stay worth 500 USD. The hours that Ana logged on the morning of 1 February stay at 50 USD too, if the add-on sends the moment of the change. Without the moment, Clockify changes the whole day of the change, counted in UTC.",
       },
       {
         id: "from-date",
-        label: "From a day that somebody picks, which can be in the past.",
+        label: "From a day that somebody picks: today or a day in the past.",
         example:
-          "With 16 January as the day, Ana's hours since then are worth 60 USD each, and the hours before it 50 USD.",
+          "With 16 January as the day, the hours that Ana has logged since then are worth 60 USD each. The hours before it stay at 50 USD. Hours that she adds later are worth 60 USD, also for a day before 16 January.",
       },
       {
         id: "always",

@@ -115,7 +115,7 @@
     "settings.change": {
       "choice": "custom",
       "by": "defaulted",
-      "reason": "A new rate counts from the day that the admin types. Clockify then changes the time from that day on, also time that is logged, invoiced or waiting for approval. A removed rate stops counting at the moment when the add-on takes it off. Rates that a person set stay."
+      "reason": "A new rate counts from the day that the admin types. Clockify then changes the time from that day on, also time that is logged, invoiced or waiting for approval. Time that has a person's own rate keeps it when the rate for everybody changes. A removed rate stops counting at the moment when the add-on takes it off. Rates that a person set stay."
     },
     "records.handEdits": {
       "choice": "ask",
@@ -125,7 +125,7 @@
     "money.rateSince": {
       "choice": "from-date",
       "by": "defaulted",
-      "reason": "The admin types the day, which can be in the past. The form offers today, so only the time of today changes unless the admin wants more, and it says what a day in the past does. On a project that moved, the rate counts from the move."
+      "reason": "The admin types the day, which can be in the past. The form offers today, so only time from today on changes unless the admin wants more, and it says what a day in the past does. On a project that moved, the rate counts from the move."
     }
   },
   "questions": {

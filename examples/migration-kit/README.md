@@ -30,12 +30,13 @@ receipts that survive restarts, historical rates and a final reconciliation. `cr
 - It does not set rates on a project it would create, or for a person who is not a member of the project. The preview
   names both as blockers.
 - It does not leave a member at a rate of the source: the member has it in the project only while the import writes the
-  member's rows there, and then gets the own rate back, also when the import stops. It cannot take a rate away, so a
-  member who had none keeps the latest source rate.
-- It does not change the rate of time that a member logged in Clockify before the import. A rate that somebody changes in
-  Clockify during the import stays too, and the page names the member. Each rate counts from one
-  minute before the `Date` header of Clockify's answer. Without this header the add-on uses its own clock minus one
-  minute.
+  member's rows there, and then gets the own rate back, also when the import stops. The add-on takes no rate away, so a
+  member who had none keeps the latest source rate. In Clockify, `null` as the member's rate in the project's member list
+  takes the own rate away.
+- It does not change the rate of time that a member logged in Clockify and that started before the import. A logged entry
+  with a later start gets the rates of the import, and at the end the rate that the member has then. A rate that somebody
+  changes in Clockify during the import stays too, and the page names the member. Each rate counts from one minute before
+  the `Date` header of Clockify's answer. Without this header the add-on uses its own clock minus one minute.
 - It does not write a row that starts after the source was read: Clockify gives such an entry each new rate of the
   member, so the import could not keep its own. The page names these rows. Read the source again when they have started.
 - It does not prove the billable amount where Clockify shows no hourly rate for an entry: the check takes the source's

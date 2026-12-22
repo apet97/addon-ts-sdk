@@ -97,7 +97,7 @@ Example: The project "Website 2025" has 120 logged hours. An admin archived it i
 
 Asked because `jobs.sync` runs on a schedule; the add-on has tables of its own; `components.rates.actions.save` changes data of the add-on; `components.rates.actions.remove` changes data of the add-on; `components.rates.actions.use` changes data of the add-on.
 
-**Answer: `custom`, a default that the requester did not give.** Reason: A new rate counts from the day that the admin types. Clockify then changes the time from that day on, also time that is logged, invoiced or waiting for approval. A removed rate stops counting at the moment when the add-on takes it off. Rates that a person set stay.
+**Answer: `custom`, a default that the requester did not give.** Reason: A new rate counts from the day that the admin types. Clockify then changes the time from that day on, also time that is logged, invoiced or waiting for approval. Time that has a person's own rate keeps it when the rate for everybody changes. A removed rate stops counting at the moment when the add-on takes it off. Rates that a person set stay.
 
 Example: The add-on sends the hours of each month on the 3rd of the next one. On 1 February Ana changes the time zone, the limit and the address. The message for January waits, and the one for December has been sent.
 
@@ -122,12 +122,12 @@ Example: The add-on sets a rate of 50 USD on the project "Website". Then Ana set
 
 Asked because `jobs.sync` calls `projects.updateUserHourlyRate`; `jobs.sync` calls `projects.update`; the request says "hourly rates".
 
-**Answer: `from-date`, a default that the requester did not give.** Reason: The admin types the day, which can be in the past. The form offers today, so only the time of today changes unless the admin wants more, and it says what a day in the past does. On a project that moved, the rate counts from the move.
+**Answer: `from-date`, a default that the requester did not give.** Reason: The admin types the day, which can be in the past. The form offers today, so only time from today on changes unless the admin wants more, and it says what a day in the past does. On a project that moved, the rate counts from the move.
 
 Example: Ana's rate on a project is 50 USD an hour. She logs 10 hours in January. On 1 February the add-on sets 60 USD.
 
-- `from-now`: From the day of the change. Time that is already logged keeps its rate. The 10 hours of January stay worth 500 USD.
-- `from-date` (chosen): From a day that somebody picks, which can be in the past. With 16 January as the day, Ana's hours since then are worth 60 USD each, and the hours before it 50 USD.
+- `from-now`: From the moment of the change. Time that is already logged and started earlier keeps its rate. The 10 hours of January stay worth 500 USD. The hours that Ana logged on the morning of 1 February stay at 50 USD too, if the add-on sends the moment of the change. Without the moment, Clockify changes the whole day of the change, counted in UTC.
+- `from-date` (chosen): From a day that somebody picks: today or a day in the past. With 16 January as the day, the hours that Ana has logged since then are worth 60 USD each. The hours before it stay at 50 USD. Hours that she adds later are worth 60 USD, also for a day before 16 January.
 - `always`: From the beginning, also for time that is already logged. The 10 hours of January are worth 600 USD, although an invoice can say 500.
 
 ### `questions.leave`: A project leaves the client, or the client's rate is removed. What happens to the rate that the add-on put there?

@@ -211,7 +211,7 @@ const handler: ComponentHandler<"components.rates"> = async (ctx) => {
                 id: "since",
                 name: "Counts from",
                 description:
-                  "All billable time from this day on gets the rate, also time that is on an invoice or waits for approval.",
+                  "The rate changes billable time from this day on, also time that is on an invoice or waits for approval. A person's own rate comes before the one for everybody.",
                 value: day(ctx.now()),
                 required: true,
               }),

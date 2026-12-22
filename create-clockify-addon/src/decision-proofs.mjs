@@ -89,8 +89,7 @@ const records = {
       ).size > 1,
   },
   "money.rateSince": {
-    needs: "a rate that counts from another day",
-    except: ["from-now", "always"],
+    needs: "logged time from before a new rate, and the `since` of that rate",
     named: /\bsince\b/,
   },
   "limits.budget": {

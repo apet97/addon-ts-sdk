@@ -17,6 +17,6 @@ export const decisions = {
   "settings.change": "custom",
   /** The add-on writes a value that people can change in Clockify too. What happens to one that somebody set by hand? It stays until a person decides in the add-on. */
   "records.handEdits": "ask",
-  /** From which day does a new rate count? From a day that somebody picks, which can be in the past. */
+  /** From which day does a new rate count? From a day that somebody picks: today or a day in the past. */
   "money.rateSince": "from-date",
 } as const;

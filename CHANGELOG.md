@@ -1614,7 +1614,9 @@ bench:agents:dry-run` validates every task and grades the reference solutions wi
 - `period.weekStart` takes `setting`, the weekday that an admin sets in the add-on. `money.currency` takes `per-record`:
   each amount has the currency of its project or client, and nothing is added up.
 - `decisions.tested` and the proposal also name `period.billable` without an entry that is not billable, `limits.budget`
-  without a budget that has an option set, and `money.rateSince` with the choice `from-date` without such a rate.
+  without a budget that has an option set, and `money.rateSince` when no test names the `since` of a rate.
+- The answers of `money.rateSince` say what Clockify does with a new rate: without `since` it changes the whole day of the
+  change, counted in UTC, and time that somebody adds later has the new rate for every day.
 - A rule of `decisionPoints` can have the conditions `scheduled`, `unattended`, `sends`, `saves` and `unmeasured`, and a point
   the fields `commonWords` and `unlisted`.
 - The proposal lists a risk when `people.viewers` and the access level of a page or a link in the same

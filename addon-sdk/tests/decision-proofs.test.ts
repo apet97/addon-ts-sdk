@@ -120,6 +120,9 @@ describe("the answers that nothing tries", { timeout: 120_000 }, () => {
     ["money.amount", "cost", `{ costRate: 30 }`, `{ hours: 30 }`],
     ["money.currency", "each", `["USD", "EUR"]`, `["USD", "PUT"]`],
     ["money.rateSince", "from-date", `{ amount, since: "2026-01-16" }`, `{ amount: 6000 }`],
+    // Without `since` Clockify changes the whole day of the change, and no time before that day.
+    ["money.rateSince", "from-now", `{ amount, since: now }`, `{ amount: 6000 }`],
+    ["money.rateSince", "always", `{ amount, since: "2000-01-01" }`, `{ amount: 6000 }`],
     ["limits.budget", "as-set", `{ includeExpenses: true }`, `{ estimate: 100000 }`],
     ["settings.zero", "off", `save({ limit: 0 })`, `save({ limit: 0.5 }, rows[0])`],
     ["settings.zero", "value", `random.pick([2, 0])`, `new Date(2026, 0, 1)`],
@@ -157,7 +160,6 @@ describe("the answers that nothing tries", { timeout: 120_000 }, () => {
       ["people.covered", "managed"],
       ["people.inactiveUsers", "included"],
       ["money.currency", "none"],
-      ["money.rateSince", "from-now"],
       ["limits.budget", "own"],
       ["records.archivedProjects", "included"],
     ] as const)

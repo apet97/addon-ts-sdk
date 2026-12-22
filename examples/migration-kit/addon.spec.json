@@ -168,7 +168,7 @@
     "money.rateSince": {
       "choice": "from-now",
       "by": "defaulted",
-      "reason": "The import sets the rates of a member before it writes the entries that have them, and gives the member the own rates back afterwards. Each rate counts from the minute before the import began with the member, so time that is logged already keeps its rate."
+      "reason": "The import sets the rates of a member before it writes the entries that have them, and gives the member the own rates back afterwards. Each rate counts from the minute before the import began with the member, so time that is already logged and started earlier keeps its rate."
     }
   }
 }
