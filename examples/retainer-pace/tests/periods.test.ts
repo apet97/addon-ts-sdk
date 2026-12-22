@@ -5,6 +5,7 @@ import {
   calendarOf,
   counted,
   pace,
+  roundingNote,
   standing,
   type Calendar,
   type Retainer,
@@ -55,6 +56,18 @@ test("the workspace settings give the week start, the working days and the repor
     calendarOf({}).weekStart,
     1,
     "Clockify starts weeks on Monday by default.",
+  );
+});
+
+test("the page says when the hours are rounded and the amounts are not", () => {
+  assert.equal(roundingNote({ kind: "off" }), undefined);
+  assert.equal(
+    roundingNote({ kind: "on", mode: "up", step: 900 }),
+    "The workspace rounds the time in reports. The hours here are rounded too. The amounts are not.",
+  );
+  assert.equal(
+    roundingNote({ kind: "unknown", setting: "Round to x 7" }),
+    'Unknown rounding setting "Round to x 7": entries count unrounded.',
   );
 });
 

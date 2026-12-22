@@ -11445,8 +11445,9 @@ export declare function projectNames(clockify: {
     };
 }): Promise<Map<string, string>>;
 /**
- * The workspace's default currency code, such as "USD" (`workspaces.get` in `uses`). Clockify amounts such as
- * `hourlyRate.amount` are in minor units of it: 5000 is 50.00.
+ * The workspace's default currency code, such as "USD" (`workspaces.get` in `uses`), or "" when the workspace names none.
+ * An amount can have another currency, because a client can have its own: an `hourlyRate` names its `currency` beside
+ * the `amount`, which is in minor units (5000 is 50.00). Use this code only for an amount that names none.
  */
 export declare function workspaceCurrency(clockify: {
     readonly workspaces: {
@@ -11457,6 +11458,9 @@ type Cell = string | number | boolean | null | undefined;
 /**
  * A CSV file response (RFC 4180, `\n` line ends, UTF-8): the header row, then one line per row. With
  * `filename`, browsers download it under that name.
+ *
+ * A spreadsheet runs a text that starts with `=`, `+`, `-`, `@`, a tab or a carriage return as a formula, and people
+ * write such texts in Clockify. The file has an apostrophe before it. Pass a number as a number: it stays as it is.
  */
 export declare function csv(header: readonly string[], rows: Iterable<readonly Cell[]>, { filename }?: {
     readonly filename?: string;
@@ -11533,9 +11537,10 @@ type Billable = {
     } | null;
 };
 /**
- * What a finished entry bills, in major units of the workspace currency: `hours` (by default its duration) times its
- * own `hourlyRate`, which Clockify gives in minor units (5000 is 50.00 an hour). 0 for a non-billable entry or one
- * without a rate. Pass rounded hours to bill a rounded duration. Round the total, not each entry, with `round`.
+ * What a finished entry bills, in major units of `hourlyRate.currency`: `hours` (by default its duration) times its own
+ * `hourlyRate`, which Clockify gives in minor units (5000 is 50.00 an hour). 0 for a non-billable entry or one without a
+ * rate. Entries can have different currencies, because a client can have its own: keep one total for each
+ * `hourlyRate.currency`. Pass rounded hours to bill a rounded duration. Round the total, not each entry, with `round`.
  */
 export declare function billableAmount(entry: Billable, hours?: number): number;
 /**
@@ -12124,6 +12129,9 @@ export type StopTimerResult<E> = {
  * directly before each send, sends nothing when it is another one, and compares the ID and the start in the answer.
  * It needs `timeEntries.listForUser` and `timeEntries.updateForUser` in `uses`. `end` is an instant, such as
  * `ctx.now()`; Clockify stores whole seconds.
+ *
+ * One case has no name: the person starts another timer right before the send, and the answer is lost too. Clockify can
+ * then have stopped that other timer, and the result, `stopped` or `not-running`, tells only about the first one.
  */
 export declare function stopTimer<E extends Entry>(clockify: {
     readonly timeEntries: {

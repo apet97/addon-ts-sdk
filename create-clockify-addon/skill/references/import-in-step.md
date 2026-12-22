@@ -2,7 +2,7 @@
 
 Use this when Clockify follows a source that changes, such as a calendar: events move, change length, repeat and disappear. A file that a person imports once needs only a preview and a job (`examples/csv-time-import`). `parseCsv` from `@apet97/clockify-addon-sdk/define` reads the rows of a CSV file, and `parseTime` reads its [dates and times](local-time.md#a-time-that-a-person-or-a-file-wrote).
 
-`import-job.md` has the complete tested job. Its spec:
+`import-job.md` has the complete tested job. It keeps the next two weeks of one person in step. Its spec:
 
 ```json
 {
@@ -22,7 +22,7 @@ Use this when Clockify follows a source that changes, such as a calendar: events
     {
       "version": 1,
       "statements": [
-        "CREATE TABLE imported_pieces (workspace_id TEXT NOT NULL, occurrence TEXT NOT NULL, piece_day TEXT NOT NULL, entry_id TEXT, written TEXT NOT NULL, PRIMARY KEY (workspace_id, occurrence, piece_day))"
+        "CREATE TABLE imported_pieces (workspace_id TEXT NOT NULL, occurrence TEXT NOT NULL, piece_day TEXT NOT NULL, entry_id TEXT NOT NULL, written TEXT NOT NULL, sending TEXT, PRIMARY KEY (workspace_id, occurrence, piece_day))"
       ]
     }
   ]
@@ -40,11 +40,11 @@ Give each event an `occurrence`. It must stay the same in every read of the sour
 - When a person moves a whole series, or one event and all that follow it, the original starts change. `seriesOf` then says which events belong together. It must give the old and the new events the same series. Some calendars give the later part of a series a new ID: return the old one for it.
 - `seriesOf` pairs only the events that you pass. When a person accepts one week at a time, a monthly series can move to a week that is not open. `examples/calendar-import` finds such a move itself, in `src/lib/series.ts`. It also has a private address for each person and a plan that the person accepts.
 
-For each piece, store the occurrence, the day, the entry ID and a fingerprint of what the add-on wrote. The job does this:
+For each piece, store the occurrence, the day, the entry ID, a fingerprint of what the add-on wrote (`written`) and one of what an open write leaves behind (`sending`). The job does this:
 
 - It reads the source completely or throws: an incomplete read removes entries.
 - It reads each stored entry that the list of the days lacks by its ID, because a person can move it to another day. An entry is deleted only when Clockify does not find it.
-- Before each create, it stores a row, so that a run that stopped after a create finds its own entry again.
+- Before each write, it stores what the write leaves behind. A run that stops after the write, or loses its answer (`unresolved`), does not know whether Clockify applied it. The next run compares, so that it does not take the add-on's own change for one of the person.
 - An equal entry without such a row belongs to the person. The job adds no second one, and never changes or deletes it.
 - Before each send of a change or a delete, it reads the entry again (`read` of `writeOnce`).
 - Show `left` and `held` on a page: a person must decide about them.
@@ -87,6 +87,7 @@ An add-on undoes only its own change. The stored pieces say which entries it mad
 - a whole series that moves to another hour or day, and one event with all that follow it
 - an event that lost a day
 - two occurrences of a series on one day
+- a create, a change and a delete whose answer is lost (`disconnect-after-write` in the emulator), and then another change of the event
 - an entry that a person changed, and then a move of its event or its series
 - an entry that a person deleted, and then a move of its event or its series
 - an equal entry that a person made first

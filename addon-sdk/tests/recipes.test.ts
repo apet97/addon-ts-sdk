@@ -194,10 +194,27 @@ async function office(t: TestContext) {
   const clock = emulateAddon({ manifest, now: NOW, decisions: "model", handler: (request: Request) => fetch(server.url + new URL(request.url).pathname, request) } as never);
   const server = await serve(addon, {
     env: {}, port: 0, publicOrigin: manifest.baseUrl, parentOrigin: "https://app.clockify.me",
-    publicKey: clock.publicKeyPem, fetch: clock.fetch, databasePath: ":memory:", allowEphemeralStorage: true,
+    publicKey: clock.publicKeyPem, fetch: send, databasePath: ":memory:", allowEphemeralStorage: true,
     codec: tokenCodec(Buffer.alloc(32, 1).toString("base64")), schedule: "manual",
   });
   t.after(async () => { await server.close(); await clock.close(); });
+  const db = server.addon.stores.db!;
+  const stopped = () => Promise.reject(new Error("The process has stopped."));
+  let next: { method: string; what: "refuse" | "stop" } | undefined;
+  async function send(input: string | URL | Request, init?: RequestInit) {
+    const what = next?.method === (init?.method ?? (input as Request).method) ? next.what : undefined;
+    if (what) next = undefined;
+    if (what === "refuse") return Response.json({ code: 501, message: "You can't delete this entry." }, { status: 400 });
+    const answer = await clock.fetch(input, init);
+    if (what === "stop") Object.assign(db, { atomic: stopped, run: stopped });
+    return answer;
+  }
+  /** Clockify refuses the next request with this method, or the process stops after it, before the job stores the outcome. */
+  const fault = async <T>(method: string, what: "refuse" | "stop", work: () => Promise<T>) => {
+    const { atomic, run } = db;
+    next = { method, what };
+    return work().finally(() => Object.assign(db, { atomic, run }));
+  };
   clock.state.entries.length = 0;
   assert.ok((await clock.sendLifecycle("INSTALLED")).ok);
   const workspace = clock.backendUrl + "/workspaces/" + clock.workspaceId + "/time-entries";
@@ -209,21 +226,21 @@ async function office(t: TestContext) {
   const run = async (source: { occurrences: Occurrence[]; undone?: boolean; timeZone?: string }) => {
     const calendar = JSON.stringify({ userId: clock.userId, timeZone: "UTC", ...source });
     // What ctx.storage.put("source", "calendar", …) writes.
-    await server.addon.stores.db!.run(sql("INSERT INTO clockify_addon_data (workspace_id, addon_id, collection, item_key, value_json, revision, updated_at) VALUES (?, ?, 'source', 'calendar', ?, 1, 0) ON CONFLICT DO UPDATE SET value_json = excluded.value_json", [clock.workspaceId, clock.addonId, calendar]));
+    await db.run(sql("INSERT INTO clockify_addon_data (workspace_id, addon_id, collection, item_key, value_json, revision, updated_at) VALUES (?, ?, 'source', 'calendar', ?, 1, 0) ON CONFLICT DO UPDATE SET value_json = excluded.value_json", [clock.workspaceId, clock.addonId, calendar]));
     t.mock.timers.setTime(Date.parse(NOW) + ++read * 65 * 60_000);
     await clock.advance(65 * 60_000);
     const [outcome] = await server.addon.runSchedules();
     assert.equal(outcome!.status, "started");
     const done = await (outcome as { completion: Promise<{ status: string; result?: unknown }> }).completion;
     assert.equal(done.status, "succeeded", JSON.stringify(done));
-    return (done as { result: { created: number; removed: number; left: number; deleted: number; held: number; theirs: number; unresolved: number } }).result;
+    return (done as { result: { created: number; updated: number; removed: number; left: number; deleted: number; held: number; theirs: number; unresolved: number } }).result;
   };
   const find = (title: string, time = "") => clock.state.entries.find((entry) => entry.description === title && (entry.timeInterval as { start: string }).start.includes(time))!.id as string;
   const person = async (method: string, path: string, body?: unknown) => {
     const { ok, status } = await clock.fetch(workspace + path, { method, headers: { "content-type": "application/json" }, body: body ? JSON.stringify(body) : undefined });
     assert.ok(ok, String(status));
   };
-  return { clock, entries, follow, run, undo, find, person };
+  return { clock, entries, follow, run, undo, find, person, fault };
 }
 
 test("the entries follow the calendar", async (t) => {
@@ -339,6 +356,79 @@ test("an entry whose create lost its answer is found again and followed", async 
   assert.equal(entries().length, 1);
   assert.equal((await follow()).removed, 1);
   assert.deepEqual(entries(), []);
+});
+
+const until = (hour: string) => ({ ...third, end: \`2026-11-03T\${hour}:00:00Z\` });
+const lose = (clock: Awaited<ReturnType<typeof office>>["clock"], operation: string) =>
+  clock.inject({ kind: "disconnect-after-write", operation, remaining: 1 });
+
+test("a change whose answer was lost is the add-on's own when the event changes again", async (t) => {
+  const { clock, entries, follow } = await office(t);
+  await follow(third);
+  lose(clock, "timeEntries.update");
+  assert.equal((await follow(until("11"))).unresolved, 1);
+  assert.deepEqual(entries(), ["mtg 11-03T09:00 11-03T11:00"]);
+  assert.equal((await follow(until("12"))).left, 0);
+  assert.deepEqual(entries(), ["mtg 11-03T09:00 11-03T12:00"]);
+});
+
+test("a delete whose answer was lost is the add-on's own: the entry comes back with its event and after an undo", async (t) => {
+  const { clock, entries, follow, undo } = await office(t);
+  for (const remove of [() => follow(), undo]) {
+    await follow(third);
+    assert.deepEqual(entries(), ["mtg 11-03T09:00 11-03T10:00"]);
+    lose(clock, "timeEntries.delete");
+    assert.equal((await remove()).unresolved, 1);
+    assert.deepEqual(entries(), []);
+    assert.equal((await remove()).left, 0);
+  }
+  await follow(third);
+  assert.deepEqual(entries(), ["mtg 11-03T09:00 11-03T10:00"]);
+});
+
+test("a job that stops between a write and its save finds its own change in the next run", async (t) => {
+  const { entries, follow, fault } = await office(t);
+  await follow(third);
+  await assert.rejects(fault("PUT", "stop", () => follow(until("11"))));
+  assert.deepEqual(entries(), ["mtg 11-03T09:00 11-03T11:00"]);
+  assert.equal((await follow(until("12"))).left, 0);
+  assert.deepEqual(entries(), ["mtg 11-03T09:00 11-03T12:00"]);
+  await assert.rejects(fault("DELETE", "stop", () => follow()));
+  assert.deepEqual(entries(), []);
+  assert.equal((await follow(third)).created, 1);
+  assert.deepEqual(entries(), ["mtg 11-03T09:00 11-03T10:00"]);
+});
+
+test("a change by the person wins, also after a write that was lost, failed or refused", async (t) => {
+  const { clock, entries, follow, fault, find, person } = await office(t);
+  const call = { ...third, uid: "call", title: "call" };
+  const visit = { ...third, uid: "visit", title: "visit" };
+  await follow(third, call, visit);
+  lose(clock, "timeEntries.update");
+  await follow(until("11"), call, visit);
+  await person("PUT", "/" + find("mtg"), { start: third.start, end: "2026-11-03T09:30:00Z", description: "mtg" });
+  // One delete never arrives, and its event is back in the next run. Clockify refuses the other one.
+  clock.inject({ kind: "before-write", operation: "timeEntries.delete", remaining: 1 });
+  assert.equal((await follow(until("12"), visit)).unresolved, 1);
+  await follow(until("12"), call, visit);
+  assert.equal((await fault("DELETE", "refuse", () => follow(until("12"), call))).unresolved, 1);
+  // Then the person deletes both entries. No event brings them back.
+  for (const title of ["call", "visit"]) await person("DELETE", "/" + find(title));
+  const { created, left, deleted } = await follow(until("12"), call, visit);
+  assert.deepEqual({ created, left, deleted }, { created: 0, left: 3, deleted: 2 });
+  assert.deepEqual(entries(), ["mtg 11-03T09:00 11-03T09:30"]);
+});
+
+test("the result counts only the changes that were applied", async (t) => {
+  const { clock, follow } = await office(t);
+  const call = { ...third, uid: "call", title: "call" };
+  await follow(third, call);
+  for (const operation of ["timeEntries.update", "timeEntries.delete"]) lose(clock, operation);
+  const lost = await follow(until("11"));
+  assert.deepEqual([lost.updated, lost.removed, lost.unresolved], [0, 0, 2]);
+  const { updated } = await follow(until("12"), call);
+  const { removed } = await follow();
+  assert.deepEqual({ updated, removed }, { updated: 1, removed: 2 });
 });
 
 test("an undo takes back what the add-on made, and nothing that a person changed, deleted or made", async (t) => {

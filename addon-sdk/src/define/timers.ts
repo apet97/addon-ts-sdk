@@ -37,6 +37,9 @@ const sameTimer = (entry: Entry, timer: Timer) =>
  * directly before each send, sends nothing when it is another one, and compares the ID and the start in the answer.
  * It needs `timeEntries.listForUser` and `timeEntries.updateForUser` in `uses`. `end` is an instant, such as
  * `ctx.now()`; Clockify stores whole seconds.
+ *
+ * One case has no name: the person starts another timer right before the send, and the answer is lost too. Clockify can
+ * then have stopped that other timer, and the result, `stopped` or `not-running`, tells only about the first one.
  */
 export async function stopTimer<E extends Entry>(
   clockify: {

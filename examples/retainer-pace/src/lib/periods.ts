@@ -117,6 +117,21 @@ export function calendarOf(
   };
 }
 
+/**
+ * What the page says about rounding. The job asks the report for amounts of unrounded time, because no recording shows
+ * how Clockify rounds them, so with rounding on, the hours and the amounts of a retainer do not agree.
+ */
+export function roundingNote(rounding: Rounding): string | undefined {
+  switch (rounding.kind) {
+    case "off":
+      return undefined;
+    case "on":
+      return "The workspace rounds the time in reports. The hours here are rounded too. The amounts are not.";
+    case "unknown":
+      return `Unknown rounding setting "${rounding.setting}": entries count unrounded.`;
+  }
+}
+
 /** The seconds an entry adds: a finished entry with the report rounding, a running timer unrounded until now. */
 export function counted(
   { startedAt, endedAt }: Counted,

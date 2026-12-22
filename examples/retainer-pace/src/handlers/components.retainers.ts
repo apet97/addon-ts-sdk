@@ -2,7 +2,7 @@ import { html, table } from "@apet97/clockify-addon-sdk/ui/blocks";
 import { defineComponent } from "@apet97/clockify-addon-sdk/ui/component";
 import type { ComponentHandler } from "../generated/handlers.js";
 import { page } from "../generated/pages.js";
-import { calendarOf } from "../lib/periods.js";
+import { calendarOf, roundingNote } from "../lib/periods.js";
 import { database, summaries, summaryColumns } from "../lib/retainers.js";
 
 const handler: ComponentHandler<"components.retainers"> = async (ctx) => {
@@ -14,17 +14,11 @@ const handler: ComponentHandler<"components.retainers"> = async (ctx) => {
     calendar,
     ctx.now(),
   );
+  const note = roundingNote(calendar.rounding);
   return defineComponent({
     ...page("components.retainers"),
     body: [
-      ...(calendar.rounding.kind === "unknown"
-        ? [
-            html`<p>
-              Unknown rounding setting "${calendar.rounding.setting}": entries
-              count unrounded.
-            </p>`,
-          ]
-        : []),
+      ...(note ? [html`<p>${note}</p>`] : []),
       table({
         caption: "Retainers in their current period",
         columns: summaryColumns(true),

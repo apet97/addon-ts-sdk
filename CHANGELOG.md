@@ -649,6 +649,24 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 
 ### Fixed
 
+- The example retainer-pace says on its page and in its README that its amounts are for unrounded time when the workspace
+  rounds the time in reports. The hours beside them are rounded.
+- The example csv-time-import and the shape `import` store a preview on D1 also when the file has 12 rows or more. One
+  statement had up to 900 values, and D1 takes at most 100.
+- The example csv-time-import and the shape `import` send a tag once when a row of the file names it twice. The README says
+  that a time that the clock change repeats is the first of the two.
+- `workspaceCurrency` from `/define` gives an empty text when the workspace names no currency. It said "USD", which nobody
+  had set. Its text and the one of `billableAmount` no longer say that every amount is in the currency of the workspace: a
+  client can have its own, so keep one total for each `hourlyRate.currency`. `view-action.md` says so too.
+- `csv()` from `/define` puts an apostrophe before a text that starts with `=`, `+`, `-`, `@`, a tab or a carriage return.
+  A spreadsheet ran such a text as a formula, and any user can write one as the description of an entry. Numbers stay as
+  they are: pass an amount as a number, because the text `"-5.00"` gets the apostrophe too.
+- The import job of the recipe `import-job.md` knows its own change again when the answer of an update or a delete was
+  lost, or when the job stopped before it stored the result. Before, it took the change for one of the person: the entry
+  no longer followed its event, and a deleted one never came back. The job now stores what each write leaves behind in a
+  column `sending` before it sends the write, and the next run compares. `updated` and `removed` count only the changes
+  that Clockify applied. An add-on that has the old table needs a migration: `sending TEXT` is new, and a create without
+  an answer has an empty `entry_id` and its content in `sending`.
 - `twin.finished("typo")` says that no job has this subject ID, and names the IDs that there are. Before, it said that the
   job did not end in 2 hours.
 - `writeOnce` reports a refusal at once. When Clockify says no, such as 403 "Access Denied", it returns `refused` with

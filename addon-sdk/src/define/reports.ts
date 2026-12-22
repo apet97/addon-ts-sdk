@@ -272,8 +272,9 @@ export async function projectNames(clockify: {
 }
 
 /**
- * The workspace's default currency code, such as "USD" (`workspaces.get` in `uses`). Clockify amounts such as
- * `hourlyRate.amount` are in minor units of it: 5000 is 50.00.
+ * The workspace's default currency code, such as "USD" (`workspaces.get` in `uses`), or "" when the workspace names none.
+ * An amount can have another currency, because a client can have its own: an `hourlyRate` names its `currency` beside
+ * the `amount`, which is in minor units (5000 is 50.00). Use this code only for an amount that names none.
  */
 export async function workspaceCurrency(clockify: {
   readonly workspaces: { get(request?: never): PromiseLike<unknown> };
@@ -286,20 +287,24 @@ export async function workspaceCurrency(clockify: {
     workspace.currencies?.find((currency) => currency.isDefault)?.code ??
     workspace.hourlyRate?.currency ??
     workspace.currencies?.[0]?.code ??
-    "USD"
+    ""
   );
 }
 
 type Cell = string | number | boolean | null | undefined;
 
 function cell(value: Cell): string {
-  const text = value === null || value === undefined ? "" : String(value);
+  const formula = typeof value === "string" && /^[=+\-@\t\r]/.test(value);
+  const text = `${formula ? "'" : ""}${value ?? ""}`;
   return /[",\r\n]/.test(text) ? `"${text.replaceAll('"', '""')}"` : text;
 }
 
 /**
  * A CSV file response (RFC 4180, `\n` line ends, UTF-8): the header row, then one line per row. With
  * `filename`, browsers download it under that name.
+ *
+ * A spreadsheet runs a text that starts with `=`, `+`, `-`, `@`, a tab or a carriage return as a formula, and people
+ * write such texts in Clockify. The file has an apostrophe before it. Pass a number as a number: it stays as it is.
  */
 export function csv(
   header: readonly string[],

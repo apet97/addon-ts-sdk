@@ -16,9 +16,10 @@ type Billable = {
 };
 
 /**
- * What a finished entry bills, in major units of the workspace currency: `hours` (by default its duration) times its
- * own `hourlyRate`, which Clockify gives in minor units (5000 is 50.00 an hour). 0 for a non-billable entry or one
- * without a rate. Pass rounded hours to bill a rounded duration. Round the total, not each entry, with `round`.
+ * What a finished entry bills, in major units of `hourlyRate.currency`: `hours` (by default its duration) times its own
+ * `hourlyRate`, which Clockify gives in minor units (5000 is 50.00 an hour). 0 for a non-billable entry or one without a
+ * rate. Entries can have different currencies, because a client can have its own: keep one total for each
+ * `hourlyRate.currency`. Pass rounded hours to bill a rounded duration. Round the total, not each entry, with `round`.
  */
 export function billableAmount(entry: Billable, hours = entryHours(entry)): number {
   const cents = entry.hourlyRate?.amount;
