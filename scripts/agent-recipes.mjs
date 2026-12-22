@@ -117,9 +117,9 @@ export default handler;
   },
   sync: {
     "src/handlers/jobs.sync.ts": `import {
-  currentRecord,
   dayWindow,
   planImport,
+  recordOrGone,
   timeEntriesIn,
   writeOnce,
 } from "@apet97/clockify-addon-sdk/define";
@@ -216,14 +216,9 @@ const handler: JobHandler<"jobs.sync"> = async (ctx) => {
   const window = dayWindow(from, to, timeZone);
   for await (const entry of timeEntriesIn(ctx.clockify, window, { userId, types: "all" }))
     current.set(entry.id, contentOf(entry));
-  /**
-   * The entry as Clockify has it now, or undefined when Clockify does not find it. currentRecord reads it as after a
-   * deletion: once, and any other failure is thrown.
-   */
+  /** The entry as Clockify has it now, or undefined when Clockify does not find it. Another failure is thrown. */
   const find = (entryId: string) =>
-    currentRecord({ event: "TIME_ENTRY_DELETED" }, () =>
-      ctx.clockify.timeEntries.get({ timeEntryId: entryId }),
-    );
+    recordOrGone(() => ctx.clockify.timeEntries.get({ timeEntryId: entryId }));
   /** Store a piece. Without an entry ID it says that this job is about to create the entry. */
   const save = (
     piece: { occurrence: string; day: string; entry: Entry },

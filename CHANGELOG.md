@@ -1056,7 +1056,8 @@ bench:agents:dry-run` validates every task and grades the reference solutions wi
   any record. Both read again when Clockify does not show a new record yet. When a `NEW_` event still
   finds nothing, they throw, so that Clockify sends the delivery again. When a later attempt, 15 seconds
   after the first or more, finds nothing either, they give `undefined`: somebody deleted the new record.
-  The webhook stub of a new add-on starts with the one that fits its events and `uses`.
+  The webhook stub of a new add-on starts with the one that fits its events and `uses`. `recordOrGone(read)`
+  is the read for a job: once, and `undefined` when Clockify no longer has the record.
 - The proposal names a webhook that follows time entries without a scheduled job that reads them again,
   because a bulk edit can send no event.
 - `isClockifyNotFound(error)` from `/clockify115` says whether a call failed because Clockify has no such
