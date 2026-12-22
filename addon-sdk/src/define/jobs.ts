@@ -29,10 +29,10 @@ import { reportAddonError, type AddonErrorReporter } from "../shared/addon";
 import { sleepOrAbort } from "../shared/retry";
 import { firstRow, sql, sqlInt, sqlOptionalText, sqlText, type SqlDatabase } from "../stores/sql";
 import { AddonDefinitionError } from "./common";
-import type { Fence, WaitUntil } from "./context";
+import { InstallationRemoved, type Fence, type WaitUntil } from "./context";
 import { deliveries, type Deliver, type DeliveryRules } from "./deliver";
 import type { SentWrites } from "./failures";
-import { boundGeneration, type JobProgress, type Kit } from "./kit";
+import { boundGeneration, type JobProgress, type Kit, type WorkspaceData } from "./kit";
 import { storedKind, type Machine } from "./job-machines";
 import type { HandlerContext } from "./handlers";
 import type { AddonEvent } from "./observe";
@@ -547,20 +547,36 @@ export async function startRunners(
               }
             };
             const isSetup = name === setup && subjectId === setup;
-            /** Remember when the set-up goes on. */
-            const putOffSetup = async (
-              when: (mark: UnfinishedSetup) => UnfinishedSetup | Promise<UnfinishedSetup>,
-            ) => {
-              const data = kit!.own(workspaceId, addonId);
-              const mark = await data.get<UnfinishedSetup>(KIT_COLLECTIONS.setup, name);
-              // Without a mark the set-up has finished, and this is a later run of the same job, as on a schedule.
-              if (!mark) return;
-              const next = await when(mark.value);
-              await data.put(KIT_COLLECTIONS.setup, name, next, {
-                expectedRevision: mark.revision,
-              });
-              startLater(name, { workspaceId, addonId }, bind, next.nextAt);
+            /** The installation that this run sets up. */
+            let installed: string | undefined;
+            /**
+             * Change the mark of that installation. After an uninstall, another one can have the same IDs and a mark of its
+             * own, and this run has lost its job. A run that stopped before it knew its installation leaves the mark.
+             */
+            const changeMark = async (change: (data: WorkspaceData) => Promise<unknown>) => {
+              if (installed === undefined) return;
+              try {
+                await change(kit!.own(workspaceId, addonId, installed));
+              } catch (error) {
+                if (error instanceof InstallationRemoved)
+                  throw new JobFenceError("installation-removed");
+                throw error;
+              }
             };
+            /** Remember when the set-up goes on. */
+            const putOffSetup = (
+              when: (mark: UnfinishedSetup) => UnfinishedSetup | Promise<UnfinishedSetup>,
+            ) =>
+              changeMark(async (data) => {
+                const mark = await data.get<UnfinishedSetup>(KIT_COLLECTIONS.setup, name);
+                // Without a mark the set-up has finished, and this is a later run of the same job, as on a schedule.
+                if (!mark) return;
+                const next = await when(mark.value);
+                await data.put(KIT_COLLECTIONS.setup, name, next, {
+                  expectedRevision: mark.revision,
+                });
+                startLater(name, { workspaceId, addonId }, bind, next.nextAt);
+              });
             /**
              * Remember how the set-up ended. A success removes the mark, and a failure puts off the next try. A run that
              * lost its job is not an end, so the next event starts it again.
@@ -569,7 +585,7 @@ export async function startRunners(
               if (!isSetup) return;
               await context.fence();
               if (failure) await putOffSetup((mark) => afterFailure(mark, failure.error, now()));
-              else await kit!.own(workspaceId, addonId).delete(KIT_COLLECTIONS.setup, name);
+              else await changeMark((data) => data.delete(KIT_COLLECTIONS.setup, name));
             };
             /** The limit of queries stopped the run. Another run ends the work, when a whole invocation can. */
             const stoppedAtLimit = async () => {
@@ -595,6 +611,16 @@ export async function startRunners(
             try {
               const visible = publicJobContext(context, machine, subjectId, scoped);
               const owned = () => fenceQuery(context.fence);
+              if (isSetup) {
+                // One transaction with the check that the run owns its job, so no other installation can be the answer.
+                const [rows] = await context.fencedAtomic([
+                  sql(
+                    "SELECT generation FROM clockify_installations WHERE workspace_id = ? AND addon_id = ?",
+                    [workspaceId, addonId],
+                  ),
+                ]);
+                installed = sqlText(rows[0].generation, "generation");
+              }
               const bound = await bind(machine.spec, { kind: "job", check, owned, pause });
               await context.fence();
               if (!local.accepting()) throw new JobFenceError("shutting-down");

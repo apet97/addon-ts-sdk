@@ -882,6 +882,86 @@ describe("a set-up that failed", { timeout: 20_000 }, () => {
     expect(runs()).toBe(4);
   });
 
+  it.each([
+    { end: "succeeds", fails: false, change: /^DELETE FROM clockify_addon_data/ },
+    { end: "fails", fails: true, change: /^UPDATE clockify_addon_data/ },
+  ])(
+    "leaves the set-up of a new installation alone when the run before a reinstall $end late",
+    async ({ fails, change }) => {
+      const onError = vi.fn();
+      let runs = 0;
+      const addon = defineAddon({
+        ...base,
+        onInstalled: { start: "setup" },
+        jobs: {
+          setup: job({
+            run() {
+              if (++runs === 1 && fails) throw new Error("Broken.");
+            },
+          }),
+        },
+      });
+      const { manifest } = await addon.compile();
+      const keys = await generateTestKeys();
+      const ids = { workspaceId: "w1", addonId: "a1" };
+      const payload = buildInstalledPayload(ids);
+      const [signature, authToken] = await Promise.all([
+        signTestToken(keys.privateKey, base.key, ids),
+        signTestToken(keys.privateKey, base.key, {
+          ...ids,
+          user: payload.addonUserId,
+          backendUrl: payload.apiUrl,
+          reportsUrl: "https://reports.api.clockify.me",
+        }),
+      ]);
+      const db = createSqliteDatabase(":memory:");
+      const app = await addon.instantiate({
+        parentOrigin,
+        publicKey: keys.publicKey,
+        db,
+        fetch: () => Promise.reject(new Error("No request.")),
+        onError,
+      });
+      onTestFinished(async () => {
+        await app.shutdown();
+        await db.close();
+      });
+      const send = async (type: "INSTALLED" | "DELETED") => {
+        const { path } = manifest.lifecycle!.find((event) => event.type === type)!;
+        const request = createTestLifecycleRequest(signature, { ...payload, authToken }, { path });
+        expect((await app.handle(request)).status).toBe(204);
+      };
+      const write = db.run.bind(db);
+      const marks = async () =>
+        (
+          await write(
+            sql("SELECT value_json FROM clockify_addon_data WHERE collection = 'kit/setup'"),
+          )
+        ).map((row) => JSON.parse(String(row.value_json)) as unknown);
+      let left: unknown;
+      vi.spyOn(db, "run").mockImplementation(async (statement) => {
+        const late = !left && change.test(statement.sql.trim());
+        if (!late || !statement.params.includes("kit/setup")) return write(statement);
+        left = "The add-on is installed again.";
+        // The run has checked that it owns its job. Before it writes, the add-on is removed and installed again.
+        await send("DELETED");
+        await send("INSTALLED");
+        const rows = await write(statement);
+        left = await marks();
+        return rows;
+      });
+      await send("INSTALLED");
+      await vi.waitFor(() => expect(left).toEqual([{ tries: 0, nextAt: 0 }]));
+      // The new installation has no set-up yet, and only its mark starts one.
+      await vi.waitFor(async () => {
+        await app.runSchedules();
+        expect([runs, await marks()]).toEqual([2, []]);
+      });
+      const ofJobs = onError.mock.calls.filter(([, { source }]) => source === "job");
+      expect(ofJobs).toHaveLength(fails ? 1 : 0);
+    },
+  );
+
   it("stays finished when a later run of the same job fails", async () => {
     const clock = { now: Date.now() };
     let broken = false;

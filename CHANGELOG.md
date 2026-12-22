@@ -876,6 +876,8 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   sends it.
   `ctx.fencedAtomic` and `ctx.progress` cost one query each instead of two, and `ctx.sleep` checks the job every ten
   seconds and at the end instead of four times a second.
+- A set-up that ends after an uninstall and a new installation with the same IDs leaves the new one alone. Before, it
+  could remove or put off the new installation's own set-up, which then did not start again after a failure.
 - `rows()` of a projection takes any number of values in `where`, such as the IDs of 300 people. Before, a filter with
   about 100 values failed on D1, which takes 100 parameters in one statement.
 - The hourly job of a projection reads eight people at a time, and a run that ends early no longer starts over. With 300
