@@ -442,7 +442,11 @@ for (const store of stores) {
         const request = new Request(input, init);
         if (failing > 0 && isReport(request)) {
           failing--;
-          return new Response("unavailable", { status: 503 });
+          // The answer asks for no wait between the repeats. Their usual waits add up to half a minute.
+          return new Response("unavailable", {
+            status: 503,
+            headers: { "retry-after": "0" },
+          });
         }
         return clock.fetch(request);
       },
