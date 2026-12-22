@@ -137,7 +137,7 @@ The full `npm run ci:verify` sequence runs in this order.
     files of `creator` by their content. They type-check whole projects, which takes most of the
     suite's time. `npm run test:minimum` builds and then runs the `node` project.
     - **`npm run test:replay`** — focused local Clockify replay coverage for component auth-token,
-     installed lifecycle, stored-token webhook verification, and negative token/workspace cases.
+      installed lifecycle, stored-token webhook verification, and negative token/workspace cases.
 11. **`npm run lint`** — checks SDK, repository scripts, creator, and Workers source using ESLint.
     The `repo/no-after-use-effect` rule rejects references to the unsupported `afterUseEffect` API.
     TypeScript files also run `@typescript-eslint/switch-exhaustiveness-check` and
@@ -194,6 +194,7 @@ The full `npm run ci:verify` sequence runs in this order.
     linked checkout or `CLOCKIFY_TEST_POSTGRES_URL`, and prints five `PASS` lines when it
     succeeds. In the SQLite project it also replaces the generated job start with a plain reply
     and requires the generated test to fail.
+
 21. **`npm run verify:quick-start`** — packs the SDK and the creator, and packs the built
     `wrapper` and `testkit` of the clockify-ts-sdk checkout that `local:setup` linked, from
     disposable copies. The checkout must be at the commit in `.clockify-ts-sdk-ref` or a
@@ -311,14 +312,14 @@ and manual dispatches. Its jobs run at the same time. Each job runs one named sc
 `package.json`. `ci:sdk` checks the committed generated files and then builds. The other Node 24.x
 jobs build first, so `npm run build` and then `npm run <script>` repeat a red job here.
 
-| Job | Node | What it runs |
-| --- | --- | --- |
-| `ci:sdk` | 24.x | The static checks, the SDK tests with coverage and the audits |
-| `test:creator:1`, `test:creator:2` | 24.x and 22.13.0 | One shard of the creator's tests each |
-| `ci:packages` | 24.x | The package contents, lint and consumers, the scaffolds and the quick starts |
-| `verify:examples:1`, `verify:examples:2` | 24.x | One shard of the examples each |
-| `verify:formal` | 24.x | The formal checks. Only this job installs TLC. |
-| `ci:minimum` | 22.13.0 | `npm run type-check`, then `npm run test:minimum` |
+| Job                                      | Node             | What it runs                                                                 |
+| ---------------------------------------- | ---------------- | ---------------------------------------------------------------------------- |
+| `ci:sdk`                                 | 24.x             | The static checks, the SDK tests with coverage and the audits                |
+| `test:creator:1`, `test:creator:2`       | 24.x and 22.13.0 | One shard of the creator's tests each                                        |
+| `ci:packages`                            | 24.x             | The package contents, lint and consumers, the scaffolds and the quick starts |
+| `verify:examples:1`, `verify:examples:2` | 24.x             | One shard of the examples each                                               |
+| `verify:formal`                          | 24.x             | The formal checks. Only this job installs TLC.                               |
+| `ci:minimum`                             | 22.13.0          | `npm run type-check`, then `npm run test:minimum`                            |
 
 `ci:verify` is the Node 24.x scripts in this order. The jobs on the oldest Node repeat the tests
 without workerd, so `ci:verify` leaves `ci:minimum` out. `addon-sdk/tests/ci-workflow.test.ts`

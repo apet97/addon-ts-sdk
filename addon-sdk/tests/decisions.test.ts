@@ -17,6 +17,8 @@ import {
   runWorkflow,
   startAddonRequest,
 } from "create-clockify-addon";
+import { compileSpec } from "../../create-clockify-addon/src/compile.mjs";
+import { decisionsOf, summarizeDecisions } from "../../create-clockify-addon/src/decisions.mjs";
 import { decisionRequests } from "./fixtures/decision-requests.js";
 
 const repository = resolve(import.meta.dirname, "../..");
@@ -434,9 +436,9 @@ describe("the decisions of a request", { timeout: 120_000 }, () => {
       const spec = task
         ? (JSON.parse(await read(`solutions/${task}/platform/addon.spec.json`)) as object)
         : { ...base, minimalSubscriptionPlan: "PRO", ...idea.spec };
-      const { directory } = await started(request, { ...spec, decisions: {} });
-      // The doctor asks what a proposal asks, without a process that loads the invariants.
-      const found = open(await doctorAddonSpec({ directory }));
+      const draft = { ...spec, decisions: {} };
+      const states = decisionsOf(draft, compileSpec(draft).slots, request);
+      const found = open({ decisions: summarizeDecisions(states) });
       const name = task ?? request.split(".")[0]!;
       asked.set(name, found);
       for (const id of found) if (![...left, ...stated].includes(id)) alarms.push(`${name}: ${id}`);
@@ -444,6 +446,7 @@ describe("the decisions of a request", { timeout: 120_000 }, () => {
       for (const id of missed) misses.push(`${name}: ${id}`);
       // A question that the kit misses is still in the proposal, among those that were not asked.
       if (missed.length) {
+        const { directory } = await started(request, draft);
         expect(open(await proposeAddon({ directory })), name).toEqual(found);
         const rest = (await readFile(join(directory, "workflow/PROPOSAL.md"), "utf8")).split(
           "### Not asked",

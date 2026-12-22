@@ -99,9 +99,9 @@ describe("the ci:verify gate and the CI jobs", () => {
         const run = name === undefined ? "" : scripts[name]!;
         return [...run.matchAll(/--project (\S+)/g)].map(([, project]) => `${project} ${shard}`);
       });
-    const projects = [
-      ...readFileSync("vitest.config.mts", "utf8").matchAll(/ name: "(\w+)"/g),
-    ].map(([, project]) => project!);
+    const projects = [...readFileSync("vitest.config.mts", "utf8").matchAll(/ name: "(\w+)"/g)].map(
+      ([, project]) => project!,
+    );
     const all = projects.flatMap((project) =>
       ["creator", "built"].includes(project)
         ? [`${project} 1/2`, `${project} 2/2`]
