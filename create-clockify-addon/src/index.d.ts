@@ -666,6 +666,7 @@ export interface ScopeFinding {
     | "E_ROWS_UNSCOPED"
     | "E_WORKER_GLOBAL"
     | "E_ROUNDED_AMOUNT"
+    | "E_EXPENSE_UNITS"
     | "E_RAW_DAY_HOUR"
     | "E_SCOPE_MISSING"
     | "E_SCOPE_UNUSED";
@@ -716,8 +717,9 @@ export interface ScopeReport {
   /**
    * Each direct time-window call that a `// raw-time-window: <reason>` comment above it accepts, each read of the
    * process's clock that a `// raw-clock: <reason>` comment accepts, each product of hours under
-   * `// hours-fraction: <reason>`, each read of a rounded report amount under `// rounded-amount: <reason>`, each sum
-   * or difference with the start of a day under `// raw-day-hour: <reason>`, each send with `ctx.outside` under
+   * `// hours-fraction: <reason>`, each read of a rounded report amount under `// rounded-amount: <reason>`, each
+   * amount of an expense times 100 under `// expense-units: <reason>`, each sum or difference with the start of a day
+   * under `// raw-day-hour: <reason>`, each send with `ctx.outside` under
    * `// raw-send: <reason>`, each update under `// partial-update: <reason>`, each list call under
    * `// first-page: <reason>`, each write of a job under `// bare-write: <reason>`, and each write behind a method
    * under `// stale-resend: <reason>`.
@@ -732,6 +734,7 @@ export interface ScopeReport {
       | "E_RAW_CLOCK"
       | "E_HOURS_FRACTION"
       | "E_ROUNDED_AMOUNT"
+      | "E_EXPENSE_UNITS"
       | "E_RAW_DAY_HOUR"
       | "E_RAW_SEND";
     readonly item: string;
@@ -752,7 +755,8 @@ export interface ScopeReport {
  * of an operation whose time window Clockify reads on the caller's clock is the finding E_RAW_TIME_WINDOW. A read of
  * the process's own clock (`Date.now()`, `new Date()` without an argument, `performance.timeOrigin`) in that code is
  * the finding E_RAW_CLOCK: a handler reads the time from `ctx.now()`. A read of `amount` of a detailed report row,
- * which Clockify rounds, is the finding E_ROUNDED_AMOUNT. Time added to or taken off the start of a local day,
+ * which Clockify rounds, is the finding E_ROUNDED_AMOUNT. An expense whose `amount`, which Clockify takes in major
+ * units, is a value times 100 is the finding E_EXPENSE_UNITS. Time added to or taken off the start of a local day,
  * which is wrong around a clock change, is the finding E_RAW_DAY_HOUR.
  * A call that shows another reading than `decisions` in the spec records is the finding E_DECISION_CONTRADICTED:
  * the time zone that `ctx.days`, `dayWindow`, `startOfDayIn`, `localPeriod` or a report request gets against

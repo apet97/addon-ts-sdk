@@ -295,6 +295,38 @@ it(
 );
 
 it(
+  "asks an add-on without a page for the caller of its action, and nowhere for a component",
+  async () => {
+    const routes = async (sweep: object) => {
+      const directory = resolve(import.meta.dirname, `../.routes-${crypto.randomUUID()}`);
+      onTestFinished(() => rm(directory, { recursive: true, force: true }));
+      const spec = { ...SPEC, components: {}, actions: { sweep }, views: { rows: {} } };
+      await generateFromSpec({ directory, spec: spec as never });
+      const { findings } = await check(directory);
+      return findings
+        .filter(({ code }) => code !== "E_HANDLER_STUB")
+        .map(({ code, item, message }) => [code, item, message]);
+    };
+    expect(await routes({})).toEqual([
+      [
+        "E_ACTION_UNREACHABLE",
+        "actions.sweep",
+        "actions.sweep has no button, and no code names its path /actions/sweep, so nobody can call it. The add-on has no page, and an action needs none: name its caller in calledBy of the action in addon.spec.json. When a person must start it in Clockify, declare a component and move the action under its actions.",
+      ],
+    ]);
+    expect(await routes({ calledBy: "The night script of the customer calls it." })).toEqual([]);
+    const skill = resolve(import.meta.dirname, "../../create-clockify-addon/skill");
+    expect(await readFile(join(skill, "SKILL.md"), "utf8")).toContain(
+      "A view or an action needs no component",
+    );
+    const fields = await readFile(join(skill, "references/spec.md"), "utf8");
+    for (const name of ["actions", "views"])
+      expect(fields).toMatch(new RegExp(`^.*\\b${name}\\b.*They need no component\\.`, "m"));
+  },
+  timeoutMs,
+);
+
+it(
   "follows a path that a page builds, and takes a caller outside the pages from the spec",
   async () => {
     const drawn = (action: string) => `form({ id, action: ${action}, fields: [], submit: "Go" })`;
