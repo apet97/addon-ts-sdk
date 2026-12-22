@@ -6,24 +6,12 @@
   "schemaVersion": "1.3",
   "runtime": "node",
   "store": "sqlite",
-  "components": {
+  "views": {
     "utilization": {
-      "type": "sidebar",
-      "label": "Utilization",
+      "path": "/api/utilization",
       "accessLevel": "ADMINS",
-      "path": "/utilization",
-      "views": {
-        "utilization": {
-          "path": "/api/utilization",
-          "accessLevel": "ADMINS",
-          "query": {
-            "start": "date",
-            "end": "date",
-            "capacityHours": "number"
-          },
-          "uses": ["users.list", "timeEntries.listForUser"]
-        }
-      }
+      "query": { "start": "date", "end": "date", "capacityHours": "number" },
+      "uses": ["users.list", "timeEntries.listForUser"]
     }
   },
   "$schema": "./node_modules/create-clockify-addon/addon.spec.schema.json"

@@ -6,25 +6,17 @@
   "schemaVersion": "1.3",
   "runtime": "node",
   "store": "sqlite",
-  "components": {
-    "clients": {
-      "type": "sidebar",
-      "label": "Client hours",
+  "views": {
+    "clientHours": {
+      "path": "/api/client-hours",
       "accessLevel": "ADMINS",
-      "path": "/clients",
-      "views": {
-        "clientHours": {
-          "path": "/api/client-hours",
-          "accessLevel": "ADMINS",
-          "query": { "start": "date", "end": "date" },
-          "uses": [
-            "clients.list",
-            "projects.list",
-            "users.list",
-            "timeEntries.listForUser"
-          ]
-        }
-      }
+      "query": { "start": "date", "end": "date" },
+      "uses": [
+        "clients.list",
+        "projects.list",
+        "users.list",
+        "timeEntries.listForUser"
+      ]
     }
   },
   "$schema": "./node_modules/create-clockify-addon/addon.spec.schema.json"

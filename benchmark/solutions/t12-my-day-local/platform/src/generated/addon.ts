@@ -4,26 +4,17 @@ import { metadata, operations } from "./operations.js";
 import { handlers } from "./handlers.js";
 
 import { assets } from "./pages.js";
-import components$day$views$myDay from "../handlers/components.day.views.myDay.js";
-import components$day from "../handlers/components.day.js";
+import views$myDay from "../handlers/views.myDay.js";
 export const addon = defineAddon({
   ...metadata,
   assets,
-  components: {
-    day: handlers.component.sidebar({
-      label: "My day",
+  views: {
+    myDay: handlers.view({
+      path: "/api/my-day",
       accessLevel: "EVERYONE",
-      path: "/day",
-      views: {
-        myDay: handlers.view({
-          path: "/api/my-day",
-          accessLevel: "EVERYONE",
-          query: { date: "date" },
-          uses: operations["components.day.views.myDay"],
-          handler: components$day$views$myDay,
-        }),
-      },
-      handler: components$day,
+      query: { date: "date" },
+      uses: operations["views.myDay"],
+      handler: views$myDay,
     }),
   },
 });

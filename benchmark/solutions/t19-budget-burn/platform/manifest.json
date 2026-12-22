@@ -11,14 +11,7 @@
     { "type": "STATUS_CHANGED", "path": "/lifecycle/status-changed" },
     { "type": "SETTINGS_UPDATED", "path": "/lifecycle/settings-updated" }
   ],
-  "components": [
-    {
-      "type": "sidebar",
-      "label": "Budget burn",
-      "path": "/budget",
-      "accessLevel": "ADMINS"
-    }
-  ],
+  "components": [],
   "webhooks": [],
   "description": "Shows how much of a project's money budget its billable time has used."
 }

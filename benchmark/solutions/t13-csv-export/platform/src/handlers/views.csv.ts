@@ -7,7 +7,7 @@ import {
 } from "@apet97/clockify-addon-sdk/define";
 import type { ViewHandler } from "../generated/handlers.js";
 
-const handler: ViewHandler<"components.export.views.csv"> = async (ctx) => {
+const handler: ViewHandler<"views.csv"> = async (ctx) => {
   const window = ctx.days(ctx.query.start, ctx.query.end, "UTC");
   const [users, projects] = await Promise.all([
     userNames(ctx.clockify),

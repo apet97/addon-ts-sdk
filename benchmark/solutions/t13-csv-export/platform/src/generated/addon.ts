@@ -4,26 +4,17 @@ import { metadata, operations } from "./operations.js";
 import { handlers } from "./handlers.js";
 
 import { assets } from "./pages.js";
-import components$export$views$csv from "../handlers/components.export.views.csv.js";
-import components$export from "../handlers/components.export.js";
+import views$csv from "../handlers/views.csv.js";
 export const addon = defineAddon({
   ...metadata,
   assets,
-  components: {
-    export: handlers.component.sidebar({
-      label: "CSV export",
+  views: {
+    csv: handlers.view({
+      path: "/api/export.csv",
       accessLevel: "ADMINS",
-      path: "/export",
-      views: {
-        csv: handlers.view({
-          path: "/api/export.csv",
-          accessLevel: "ADMINS",
-          query: { start: "date", end: "date" },
-          uses: operations["components.export.views.csv"],
-          handler: components$export$views$csv,
-        }),
-      },
-      handler: components$export,
+      query: { start: "date", end: "date" },
+      uses: operations["views.csv"],
+      handler: views$csv,
     }),
   },
 });

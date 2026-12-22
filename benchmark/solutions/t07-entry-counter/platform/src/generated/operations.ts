@@ -11,7 +11,6 @@ export const metadata = {
   scopes: ["TIME_ENTRY_READ"],
 } as const;
 export const operations = {
-  "components.counts.views.entryCounts": [],
-  "components.counts": [],
+  "views.entryCounts": [],
   "webhooks.entries": ["timeEntries.get"],
 } as const;

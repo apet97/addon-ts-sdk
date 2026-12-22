@@ -102,7 +102,7 @@ describe("an add-on that does nothing", () => {
         ...base,
         components: {
           panel: { type: "sidebar", accessLevel: "ADMINS", views: { total: {} } },
-          empty: { type: "sidebar", uses: ["workspaces.get"] },
+          empty: { type: "widget", uses: ["workspaces.get"] },
           button: { type: "widget", actions: { go: {} } },
           form: { type: "widget", actions: { save: { body: { name: "string" } } } },
         },

@@ -7,12 +7,9 @@ import {
 import type { Context } from "./context.js";
 
 export const handlers = handlersFor();
-export type ViewHandler<K extends "components.counts.views.entryCounts"> = (
+export type ViewHandler<K extends "views.entryCounts"> = (
   ctx: Context[K],
 ) => HandlerResult | Promise<HandlerResult>;
-export type ComponentHandler<K extends "components.counts"> = (
-  ctx: Context[K],
-) => HandlerResponse | Promise<HandlerResponse>;
 export type WebhookHandler<K extends "webhooks.entries"> = (
   ctx: Context[K],
 ) => HandlerResponse | Promise<HandlerResponse>;

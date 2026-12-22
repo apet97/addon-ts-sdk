@@ -4,8 +4,7 @@ import { metadata, operations } from "./operations.js";
 import { handlers } from "./handlers.js";
 
 import { assets } from "./pages.js";
-import components$counts$views$entryCounts from "../handlers/components.counts.views.entryCounts.js";
-import components$counts from "../handlers/components.counts.js";
+import views$entryCounts from "../handlers/views.entryCounts.js";
 import webhooks$entries from "../handlers/webhooks.entries.js";
 export const addon = defineAddon({
   ...metadata,
@@ -19,19 +18,11 @@ export const addon = defineAddon({
       ],
     },
   ],
-  components: {
-    counts: handlers.component.sidebar({
-      label: "Entry counts",
+  views: {
+    entryCounts: handlers.view({
+      path: "/api/entry-counts",
       accessLevel: "ADMINS",
-      path: "/counts",
-      views: {
-        entryCounts: handlers.view({
-          path: "/api/entry-counts",
-          accessLevel: "ADMINS",
-          handler: components$counts$views$entryCounts,
-        }),
-      },
-      handler: components$counts,
+      handler: views$entryCounts,
     }),
   },
   webhooks: {

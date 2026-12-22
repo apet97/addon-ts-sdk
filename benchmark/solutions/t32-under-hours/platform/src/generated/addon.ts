@@ -4,26 +4,17 @@ import { metadata, operations } from "./operations.js";
 import { handlers } from "./handlers.js";
 import { settings } from "./settings.js";
 import { assets } from "./pages.js";
-import components$under$views$underHours from "../handlers/components.under.views.underHours.js";
-import components$under from "../handlers/components.under.js";
+import views$underHours from "../handlers/views.underHours.js";
 export const addon = defineAddon({
   ...metadata,
   assets,
-  components: {
-    under: handlers.component.sidebar({
-      label: "Under hours",
+  views: {
+    underHours: handlers.view({
+      path: "/api/under-hours",
       accessLevel: "ADMINS",
-      path: "/under",
-      views: {
-        underHours: handlers.view({
-          path: "/api/under-hours",
-          accessLevel: "ADMINS",
-          query: { weekStart: "date" },
-          uses: operations["components.under.views.underHours"],
-          handler: components$under$views$underHours,
-        }),
-      },
-      handler: components$under,
+      query: { weekStart: "date" },
+      uses: operations["views.underHours"],
+      handler: views$underHours,
     }),
   },
   settings: settings,

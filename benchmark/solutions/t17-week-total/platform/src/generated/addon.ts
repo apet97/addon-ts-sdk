@@ -4,26 +4,17 @@ import { metadata, operations } from "./operations.js";
 import { handlers } from "./handlers.js";
 
 import { assets } from "./pages.js";
-import components$week$views$weekTotal from "../handlers/components.week.views.weekTotal.js";
-import components$week from "../handlers/components.week.js";
+import views$weekTotal from "../handlers/views.weekTotal.js";
 export const addon = defineAddon({
   ...metadata,
   assets,
-  components: {
-    week: handlers.component.sidebar({
-      label: "Week total",
+  views: {
+    weekTotal: handlers.view({
+      path: "/api/week-total",
       accessLevel: "EVERYONE",
-      path: "/week",
-      views: {
-        weekTotal: handlers.view({
-          path: "/api/week-total",
-          accessLevel: "EVERYONE",
-          query: { date: "date" },
-          uses: operations["components.week.views.weekTotal"],
-          handler: components$week$views$weekTotal,
-        }),
-      },
-      handler: components$week,
+      query: { date: "date" },
+      uses: operations["views.weekTotal"],
+      handler: views$weekTotal,
     }),
   },
 });
