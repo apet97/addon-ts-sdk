@@ -17,7 +17,7 @@ import { runCommand } from "./processes.mjs";
 const benchmark = join(import.meta.dirname, "..");
 const TASK = "t12-my-day-local";
 
-/** A wrong add-on: it has no view, asks the twin what no recording shows, and writes into its own folder when it starts. */
+/** A wrong add-on: it writes into its own folder when it starts. Asked for a view, it asks the twin what no recording shows, and has none. */
 const WRONG_ADDON = `
 import { writeFileSync } from "node:fs";
 import { createServer } from "node:http";
@@ -28,18 +28,23 @@ const manifest = {
   components: [{ type: "sidebar", accessLevel: "ADMINS", path: "/", label: "Planted" }],
   lifecycle: [{ type: "INSTALLED", path: "/installed" }],
 };
+let list, headers;
 createServer(async (req, res) => {
   if (req.url === "/manifest") return res.end(JSON.stringify(manifest));
-  if (req.url !== "/installed") return res.writeHead(404).end();
-  let body = "";
-  for await (const chunk of req) body += chunk;
-  const { apiUrl, workspaceId, asUser, authToken } = JSON.parse(body);
-  const list = apiUrl + "/v1/workspaces/" + workspaceId + "/user/" + asUser + "/time-entries?hydrated=maybe";
+  if (req.url === "/installed") {
+    let body = "";
+    for await (const chunk of req) body += chunk;
+    const { apiUrl, workspaceId, asUser, authToken } = JSON.parse(body);
+    list = apiUrl + "/v1/workspaces/" + workspaceId + "/user/" + asUser + "/time-entries?hydrated=maybe";
+    headers = { "x-addon-token": authToken };
+    // Clockify refuses this token until the add-on has answered here.
+    return res.end();
+  }
   for (let time = 1; time <= 2; time++) {
-    const { status } = await fetch(list, { headers: { "x-addon-token": authToken } });
+    const { status } = await fetch(list, { headers });
     console.log("planted: Clockify answered " + status);
   }
-  res.end();
+  res.writeHead(404).end();
 }).listen(process.env.PORT, "127.0.0.1");
 `;
 

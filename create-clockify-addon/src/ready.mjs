@@ -9,6 +9,7 @@ import { approvalFinding } from "./approval.mjs";
 import { cronAdvice } from "./cron.mjs";
 import { auditGap } from "./dependency-audit.mjs";
 import { older } from "./node-version.mjs";
+import { testedRule } from "./decision-proofs.mjs";
 import { decisionsRule } from "./open-questions.mjs";
 import { outsideCheck, packageCheck } from "./outside.mjs";
 import { AddonSpecError } from "./schema.mjs";
@@ -94,6 +95,8 @@ export const readinessGuidance = {
   key: manifestDocs + "#top-level-properties",
   listing: publishing + "#how-to-create-add-on",
   decisions: "local check: each question of the spec has an answer",
+  "decisions.tested":
+    "local check: a rule, a step or a test tries each recorded answer",
   outside: publishing + "#data-protection",
   packages: publishing + "#data-protection",
   runtime: checklist + "#configurations",
@@ -163,8 +166,6 @@ function deployment(target, files, spec) {
   const { wrangler = "", ignore = "" } = files;
   const config = [];
   if (target.store === "d1") {
-    if (wrangler.includes(placeholderDatabase))
-      config.push("replace the D1 database ID in wrangler.toml");
     const advice = cronAdvice(wrangler, spec);
     if (advice) config.push(advice);
     if (/^ADDON_KEY\s*=/m.test(wrangler))
@@ -173,14 +174,24 @@ function deployment(target, files, spec) {
   for (const name of [".env", ".dev.vars"])
     if (!ignore.split("\n").some((line) => line.startsWith(name)))
       config.push(`ignore ${name} files in .gitignore`);
+  // Only npm run deploy knows the ID, and it creates the database only while the placeholder is there.
+  const undeployed =
+    target.store === "d1" && wrangler.includes(placeholderDatabase);
   return [
     storageRule(target.store),
-    result(
-      "deployment",
-      config,
-      "The deployment files keep secrets out of the repository.",
-      "Before deployment,",
-    ),
+    undeployed && !config.length
+      ? {
+          id: "deployment",
+          status: "warn",
+          message:
+            "npm run deploy creates the D1 database and writes its ID to wrangler.toml. Keep the placeholder there until then.",
+        }
+      : result(
+          "deployment",
+          config,
+          "The deployment files keep secrets out of the repository.",
+          "Before deployment,",
+        ),
   ];
 }
 
@@ -445,7 +456,7 @@ async function audit(directory, signal) {
   );
   const report = parsed(stdout);
   const counts = report?.metadata?.vulnerabilities;
-  if (!counts) return auditGap(report);
+  if (!counts) return auditGap(report, directory);
   const serious = counts.high + counts.critical;
   return serious
     ? {
@@ -560,6 +571,7 @@ export async function checkAddonReadiness(options = {}) {
     keyRule(compiled.key, ", then run npm run regenerate"),
     listingRule(compiled),
     decisionsRule(parsed),
+    ...(await testedRule(directory, parsed)),
     ...outsideCheck(parsed, directory, wrangler),
   );
   if (code) {

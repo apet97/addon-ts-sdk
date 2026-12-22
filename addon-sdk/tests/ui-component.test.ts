@@ -1,5 +1,6 @@
 import { describe, expect, expectTypeOf, it, vi } from "vitest";
 import { CLOCKIFY_WINDOW_EVENTS, type ClockifyDocumentRoot } from "../src/ui";
+import { html } from "../src/ui/blocks";
 import {
   buildComponentBootstrap,
   callAction,
@@ -56,6 +57,26 @@ describe("component document", () => {
     expect(buildComponentBootstrap("/assets/client.js")).toBe(
       'import { mountClockifyComponent } from "/assets/client.js";\nexport default mountClockifyComponent();\n',
     );
+  });
+
+  it("shows nothing for a part of the page that a condition leaves out", () => {
+    const list = (people: readonly string[]) =>
+      renderComponentDocument({
+        ...info,
+        body: [
+          people.length > 1 && html`<b>${people.length} people</b>`,
+          people.length === 0 ? "Nobody" : null,
+          people.length === 1 ? people[0] : undefined,
+        ],
+      }).body;
+    const main = (inside: string) => `<main id="app"><h1>Time &amp; costs</h1>\n${inside}</main>`;
+    expect(list(["Ana", "Mark"])).toContain(main("<b>2 people</b>\n"));
+    expect(list(["Ana"])).toContain(main("<p>Ana</p>\n"));
+    expect(list([])).toContain(main("<p>Nobody</p>\n"));
+    const single = (shown: boolean) =>
+      renderComponentDocument({ ...info, body: shown && "Shown" }).body;
+    expect(single(true)).toContain(main("<p>Shown</p>\n"));
+    expect(single(false)).toContain(main(""));
   });
 
   it("uses the verified theme, language and parent without embedding credentials", () => {

@@ -376,7 +376,7 @@ export const invariants = defineInvariants({
       "`states` drops `succeeded`, `failed`, `interrupted`",
     );
     expect(about("Migration needed: job `sum`")).toContain("`succeeded`, `failed`, `interrupted`");
-    expect(about("Changed migration `1`")).toContain("Put the change in a new version");
+    expect(about("Changed migration `1`")).toContain("put the change in a new version");
     expect(about("New migration `2`")).toContain("CREATE INDEX by_seconds");
     expect(about('Changed invariant "the total is right"')).toContain("its code changed");
     about('New invariant "a total exists"');
@@ -421,7 +421,7 @@ export const invariants = defineInvariants({
     const migrate = (id: string, dropped: string) =>
       `Migration needed: job \`${id}\` drops ${dropped}. A stored run in a dropped state or kind makes each read of it throw, so a new migration must move these rows of \`clockify_job_subjects\` first.`;
     const newVersion =
-      "The SDK applies a version once, so an installed database keeps what the approved version made. Put the change in a new version.";
+      "The SDK applies a version once. If the approved version is deployed, its database keeps what it made, so put the change in a new version. If nothing is deployed yet, change this version.";
     const labels = [
       ["invariants", "invariant"],
       ["settled", "invariant when no work is pending"],

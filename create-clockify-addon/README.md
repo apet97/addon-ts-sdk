@@ -385,8 +385,9 @@ that a tool can read. The checks are:
   uses one, because these act for the whole workspace. In a page or an action it
   is a warning, because the spec does not say whose record it is.
 - `storage` and `deployment`: the store keeps installations, `.gitignore`
-  excludes `.env` and `.dev.vars`, and a D1 project has a real database ID, a
-  cron trigger that keeps the period of each scheduled job and no `ADDON_KEY` in `wrangler.toml`.
+  excludes `.env` and `.dev.vars`, and a D1 project has a cron trigger that keeps the period of
+  each scheduled job and no `ADDON_KEY` in `wrangler.toml`. The placeholder of the D1 database ID
+  is a warning: the first `npm run deploy` creates the database and writes its ID.
   An environment with its own triggers must keep the periods too. Write triggers with numbers,
   because the check does not read names such as `MON`.
 - `scopes`: the static scope check of `--check` and `checkAddonScopes()`. Each
@@ -430,6 +431,12 @@ that a tool can read. The checks are:
   `"by": "open"`. The finding lists the field and the values of each open one,
   and which ones the author may decide. `--check` accepts them and prints one line that
   counts them.
+- `decisions.tested`: a warning names each recorded answer that no rule, step or test tries, with
+  the record that a test of it needs, such as an entry that still runs for `period.runningTimers`.
+  The check looks for the record in the code of `workflow/` and `tests/`, and comments do not count.
+  A test that tries an answer in another way can name the decision in its title. The check says
+  nothing about a question of your own, or about an answer that a rule expects without a word, such
+  as `all` for `period.entryTypes`.
 - `key`: the manifest key is not the placeholder `replace-with-your-unique-addon-key`.
 - `listing`: the manifest has a description and an icon.
 - Runtime checks: the add-on runs in the local emulator. It must serve its
@@ -685,7 +692,9 @@ counts for `user`, because on a page of the viewer's own entries both are one pe
 people in several zones needs a window that is a day longer on each side, and `dayIn` then gives each
 entry its day. Such a window can be in UTC: a `// wide-window: <reason>` comment above it accepts it. The
 proposal lists a risk when `people.viewers` and the access level of a page disagree. The kit cannot check
-the other answers in code; the reviewer and the invariants cover them.
+the other answers in code; the reviewer and the invariants cover them. So the proposal also lists as a
+risk each answer that no rule and no step of the invariants tries, and `proposeAddon` returns these as
+`untested`. The check `decisions.tested` of `--ready` looks at the project's tests too.
 `decisionPoints` exports the questions, the rules that raise them and their options.
 
 A correction after the approval costs the reviewer a second approval. So `propose` first checks
@@ -700,6 +709,8 @@ The findings are:
 | `E_INVARIANTS_TYPES`        | `workflow/invariants.ts` has a type error.                                                                                                                           |
 | `E_INVARIANTS_LINT`         | `npm run lint` of the project refuses `workflow/invariants.ts`.                                                                                                      |
 | `E_INVARIANTS_LOAD`         | `workflow/invariants.ts` does not load.                                                                                                                              |
+| `E_INVARIANTS_SETUP`        | `setup()` of the invariants throws before it needs the add-on, whose handlers do not exist yet.                                                                      |
+| `E_INVARIANTS_IMPORT`       | `workflow/invariants.ts` imports code of the project that the approval does not cover.                                                                               |
 | `E_INVARIANTS_OPTION`       | An option, a fault or `upgrade.from` has an unknown name or a value that the harness or the emulator refuses.                                                        |
 | `E_INVARIANTS_UNKNOWN_PART` | A step calls an action, view, page, webhook or setting that the spec does not have or sends the wrong method, or a fault names an operation that no `uses` list has. |
 | `E_MIGRATION_FAILS`         | A migration fails on an empty database. PostgreSQL migrations run only with `CLOCKIFY_TEST_POSTGRES_URL`.                                                            |
@@ -710,8 +721,9 @@ the arguments of a helper in the file. It cannot read a variable that is assigne
 object that other code gets, a value from another file or the result of a function. It reports nothing
 for those, and a wrong name then fails the invariants test.
 
-The invariants can import packages, files in `workflow/` and the files that `generate` writes to
-`src/generated`, also before `generate` runs.
+The invariants can import packages, types, and the files that `generate` writes to `src/generated`, also
+before `generate` runs. Other code goes into `workflow/invariants.ts` itself, because the approval covers
+no other file.
 
 These checks load `typescript`, `tsx`, `eslint`, `typescript-eslint` and `@apet97/clockify115-testkit` from the project, from beside
 the creator or from the folder that the command runs in. Before `generate`, do not run `npm install`

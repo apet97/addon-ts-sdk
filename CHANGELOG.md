@@ -214,12 +214,21 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   column". A database without digests gets them at the next start. A new layout of a statement is no change: line breaks,
   comments, the last semicolon, and white space beside a bracket or a comma.
 - New projects set `noUncheckedIndexedAccess` in `tsconfig.json`, with and without a spec. A match
-  or a list item that can be missing has `undefined` in its type, so the lint rule
-  `no-unnecessary-condition` accepts the guard. An existing project keeps its `tsconfig.json`; add
-  the option there.
+  or a list item that can be missing has `undefined` in its type. An existing project keeps its
+  `tsconfig.json`; add the option there.
+- The `eslint.config.mjs` of a new spec project no longer has the rule `no-unnecessary-condition`. The
+  rule failed `npm run verify` on a guard such as `entry.timeInterval?.start`, because the types call
+  the field never null. The types were wrong about some fields, in which Clockify sends null, so such
+  a guard is no mistake. `switch-exhaustiveness-check` stays. In an existing project
+  `npm run regenerate` removes the rule from a file that you did not edit. An edited file stays as it
+  is, so delete the rule there.
 - Every generated spec project has `engines.node` `>=24.15.0`, a Worker project too. On an older Node
   a creator command for a spec project prints which version it needs. The creator stops below 22.13,
   where it cannot run.
+- `--ready` passes a new D1 project with a warning about the placeholder of the database ID, because the first
+  `npm run deploy` creates the database and writes its ID. Before, it failed the project, and an invented ID passed.
+- `--ready` gives no advice to run `npm install` in a project that `npm run local:new` made. Its `node_modules` is a
+  link to a checkout, so that command must not run there. The check `dependencies` is skipped.
 - `--ready` reports `dependencies` as skipped when `npm audit` gets no answer from the registry,
   because that says nothing about the add-on. A project without `package-lock.json` gets a warning
   that names the missing file.
@@ -580,8 +589,9 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   of the entries is the same. An entry of a type that the kit does not know throws when `types` names some; before, it was
   left out of the total without a word.
 - A job on D1 costs far fewer queries, because Cloudflare ends a run after 1,000. One query now reserves the slot of a
-  request to Clockify and checks that the run still owns its job: 300 people's entries need fewer than 340 queries, not
-  918. The check comes after the wait in line, so a run that loses its job while a request waits no longer sends it.
+  request to Clockify and checks that the run still owns its job: 300 people's entries need fewer than 340 queries
+  instead of 918. The check comes after the wait in line, so a run that loses its job while a request waits no longer
+  sends it.
   `ctx.fencedAtomic` and `ctx.progress` cost one query each instead of two, and `ctx.sleep` checks the job every ten
   seconds and at the end instead of four times a second.
 - A stopped job leaves no row unknown that it never sent. `processRow` marks a row sent before the write, and the write
@@ -709,7 +719,7 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 - The first version of a webhook handler reads the record on a deletion too, when a person can restore it
   (`TIME_ENTRY_DELETED`, `EXPENSE_DELETED`). Clockify can send an old deletion again after the restore.
   The proposal lists a webhook that gets such a deletion and has no operation in `uses` that reads the
-  record as a risk.
+  record as a risk. It names no risk when a job of the add-on reads the records, because the webhook can start that job.
 - A pass that follows an overlap runs with the last payload of each event to arrive. Before, it ran the handler
   again with the first payload. The `retainer-pace` example reads a project's client from Clockify and not
   from the payload.
@@ -1069,7 +1079,8 @@ bench:agents:dry-run` validates every task and grades the reference solutions wi
   such as the Slack Web API: accepted, refused, or blocked by a wrong token or address. When nobody can read the answer,
   the message is `unknown` and is not sent again by itself. Without the function, each 2xx answer counts as delivered.
 - The decision `delivery.lostAnswer` (`send-again` or `leave`) says what happens to a message whose answer was lost. The
-  proposal asks it when the request names another service and the spec has a job, and the generated `addon.ts` carries it.
+  proposal asks it when the spec has a job, and either a service in `outside` gets data or the request names another
+  service. The generated `addon.ts` carries the answer.
 - `variables` in the spec declares an operator variable that belongs to no outside service. A handler reads it on
   `ctx.variables`.
 - `ctx.secrets` in every handler and job keeps the secrets that a person types in the add-on or that the add-on makes,
@@ -1117,8 +1128,12 @@ bench:agents:dry-run` validates every task and grades the reference solutions wi
 - The proposal asks whether breaks, holidays and time off count (`period.entryTypes`), and `--check` compares the answer
   with the code. The proposal and the handler stub say that the stop of a timer names no entry. The stub ends a
   forgotten timer at its limit, and no longer at `ctx.now()`.
-- The recipe `local-time.md` covers entry types, limits in hours, work over midnight, rest between shifts and stopping a
-  timer, with code that the repository type-checks.
+- The recipe `local-time.md` covers entry types, limits in hours, work over midnight and rest between shifts, with code
+  that the repository type-checks. The recipe `stop-timer.md` ends a timer that somebody forgot at its limit.
+- The recipe `scheduled-job.md` has Cloudflare's limits for one run of a Worker, such as 1,000 D1 queries, and says how a
+  job stays below them in a large workspace. `webhook-handler.md` says that no event tells of a changed holiday, `people.md`
+  where the working days of a person are, and `request-workflow.md` how an invariant waits for a job. `offline-test.md`
+  lists the records of the emulated workspace, with a time-off request that already counts.
 - `deliveredEntry(ctx.clockify, ctx)` from `/define` gives a webhook handler the time entry of a delivery
   as Clockify has it now, or `undefined` when it is gone. `currentRecord(ctx, read)` does the same for
   any record. Both read again when Clockify does not show a new record yet. When a `NEW_` event still
@@ -1187,8 +1202,27 @@ bench:agents:dry-run` validates every task and grades the reference solutions wi
   The digest covers the list. For an approved add-on without a change it prints one line. The approval record keeps
   a copy of what it approved, with a hash that finds an edit of the record. Without an intact copy the proposal says
   that the changes are unknown. A record from before this version has none.
+- `--workflow propose` prints the open questions, each with its options and the edit of the spec, before
+  `workflow/invariants.ts` has a rule or a step. Before, it asked for a rule first, so an author needed an empty rule
+  to see them.
+- `--workflow propose` refuses `workflow/invariants.ts` when it imports code of the project other than `src/generated`
+  (`E_INVARIANTS_IMPORT`). The approval covers no such file, so a change there changed the approved rules unseen.
+- `--workflow propose` runs `setup()` of the invariants in each seeded world, up to the point where it needs the add-on
+  (`E_INVARIANTS_SETUP`). Before, an error in it showed only after the approval.
+- `--workflow verify` says when `workflow/invariants.ts` declares no fault. Before, it always reported runs "with faults".
+- A project with a page or a job gets `tests/twin.ts` too, and `tests/routes.test.ts` has a test for each page. Before, a
+  project with only a page had no helper to test it.
+- An item of `body` in `defineComponent` can be `false`, `null` or `undefined` and shows nothing, as in `html`. So
+  `people.length > 1 && html` with a template is an item. Before, the type refused it.
+- `npm run local:new` refuses to start a project when `addon-sdk/dist` is not the build of the source beside it, and says
+  to run `npm run build`. Before, the project used the old build, and no error named it.
+- The proposal advises a new version for a changed migration only for an add-on that is deployed. A draft can change its
+  version 1.
 - `--workflow propose` and the prompt of `--workflow approve` print the questions that were not asked
   because the request has no word for them. `proposeAddon` returns them as `notAsked`.
+- The proposal lists as a risk each recorded answer that no rule and no step of the invariants tries, with the record
+  that is missing, such as an entry that still runs. `proposeAddon` returns them as `untested`, `--workflow propose`
+  prints them, and the readiness check `decisions.tested` warns while no test of the project has the record either.
 - The proposal lists a risk when `people.viewers` and the access level of a page or a link in the same
   spec contradict each other.
 - Worker spec projects have `npm run deploy` (`create-clockify-addon --deploy`). It runs

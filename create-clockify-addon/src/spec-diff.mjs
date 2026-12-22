@@ -176,7 +176,7 @@ function migrationChanges(before, after) {
   }
   const versions = (spec) => byKey(spec.migrations ?? [], "version");
   const applied =
-    "The SDK applies a version once, so an installed database keeps what the approved version made. Put the change in a new version.";
+    "The SDK applies a version once. If the approved version is deployed, its database keeps what it made, so put the change in a new version. If nothing is deployed yet, change this version.";
   return [
     ...compareMaps(versions(before), versions(after), {
       label: "migration",
