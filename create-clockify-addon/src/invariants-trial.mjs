@@ -117,6 +117,7 @@ const shownOf = ({
   steps = [],
   faults = [],
   defaults = {},
+  showsIds = {},
   upgrade,
   ...suite
 }) => ({
@@ -128,10 +129,18 @@ const shownOf = ({
   faults: faults.map(({ kind, operation }) =>
     operation ? `${kind} on ${operation}` : kind,
   ),
-  /** What the author says about the steps, faults and records that the harness adds. */
-  defaults: Object.entries(defaults).map(
-    ([name, { leaveOut, weight } = {}]) => ({ name, leaveOut, weight }),
-  ),
+  /** What the author says about the steps, faults and records that the harness adds, and why a page shows IDs. */
+  defaults: [
+    ...Object.entries(defaults).map(([name, { leaveOut, weight } = {}]) => ({
+      name,
+      leaveOut,
+      weight,
+    })),
+    ...Object.entries(showsIds).map(([path, leaveOut]) => ({
+      name: `names on \`${path}\``,
+      leaveOut,
+    })),
+  ],
 });
 
 async function checkSuite(suite, manifest, checkInvariants) {
@@ -223,6 +232,7 @@ async function checkSuite(suite, manifest, checkInvariants) {
     database: async () => ({ db: without({}) }),
     setting: suite.setting,
     defaults: suite.defaults,
+    showsIds: suite.showsIds,
     emulator(seed, drawn) {
       last = seed;
       const options = each ? suite.emulator(seed, drawn) : suite.emulator;

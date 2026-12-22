@@ -48,6 +48,11 @@ says which summary report (`amountShown`) and which field of its totals and grou
 - **The admin's access, checked at every pull.** A pull first reads the workspace roster. If the admin who defined
   the feed is no longer an active admin or owner, the feed answers 403 and serves nothing. A revoked or replaced URL
   answers 401. Uninstall deletes every definition and credential.
+- **An admin chooses by name.** The form lists every project, client and person, also archived projects and people who
+  left, because their time is in the reports. Of two projects with one name it adds the client, and of two people the
+  email address. The feed keeps the IDs, so a new name changes nothing.
+- **The add-on asks for read scopes only.** `REPORTS_READ` is for the data and `USER_READ` for the admin's access and the
+  names of people. `PROJECT_READ` and `CLIENT_READ` are only for the lists in the form.
 - **Stable columns.** `level, <dimension>, <dimension>_name…, metric, unit, currency, value, status, reasons`. The
   columns depend only on the grouping, so a scheduled refresh does not break when a second currency appears. CSV text
   cells that start with `=`, `+`, `-`, `@`, tab or carriage return get a leading apostrophe.
@@ -97,6 +102,7 @@ numbers worked out by hand. It also starts a timer: a feed leaves it out, as Clo
 |                          | every CSV cell                                             | the JSON field, as CSV writes it                                                                                                                               | same-answer invariant                 | —                                                                              |
 | Access                   | status of each pull                                        | revoked, rotated, owner's role                                                                                                                                 | access invariant                      | access check skipped                                                           |
 | Feeds page               | ID, name, metrics, grouping, period, time zone, defined by | the definition the admin sent                                                                                                                                  | `feeds.test.ts`                       | period, definer, grouping                                                      |
+| Create form              | the projects, clients and people to choose from            | the names in the twin, with the client or the email address where two have one name                                                                            | `feeds.test.ts`                       | —                                                                              |
 | Create, rotate, revoke   | `message`, `feed`, `url`, `rotated`, `revoked`             | the URL that serves, and the old one that answers 401                                                                                                          | `feeds.test.ts`                       | other URL; rotation not done; revoke of nothing                                |
 
 ## Input coverage
@@ -121,6 +127,7 @@ fail. Each value changes an output: a feed that ignored the input would answer d
 | Summary report totals and groups (`entriesCount`, `totalTime`, `totalBillableTime`, `duration`, `amounts` per currency, `_id`, `name`) | the twin's report on random entries (billable or not, rates 0 to 123.45/h, cost rates, two users, three projects on two clients); rewritten with a second currency, hidden amounts or no currency | same-answer, currencies and unknown invariants | one currency; hidden as 0; first currency only per row |
 | Roster `status`, `roles` of the feed's owner                                                                                           | a second admin who defined the feed: active or not, admin or not                                                                                                                                  | access invariant                               | access check skipped                                   |
 | The defining admin (`ctx.userId`)                                                                                                      | the owner, or a second admin                                                                                                                                                                      | access invariant, `feeds.test.ts` (Defined by) | the viewer named as definer                            |
+| Lists of projects, clients and people: `id`, `name`, `clientId`, `email`                                                               | three projects with one name, for two clients and for none; an archived project; 302 people, two with one name; no clients                                                                        | `feeds.test.ts`                                | —                                                      |
 
 ```sh
 npm run verify   # types, spec, lint, format and all tests

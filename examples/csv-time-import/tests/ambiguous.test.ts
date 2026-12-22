@@ -6,8 +6,8 @@ import {
   entriesNamed,
   isEntryWrite,
   lab,
+  onEachStore,
   previewed,
-  stores,
   validRows,
   type Lab,
 } from "./lab.js";
@@ -102,7 +102,7 @@ async function message(run: Lab, importId: string) {
   return String(stored.message);
 }
 
-for (const store of stores) {
+onEachStore("a create without a clear answer", (store) => {
   test(`${store}: a create Clockify refuses for its own rate limit on every send was not applied, and a later run sends it`, async () => {
     const probe: Probe = { sends: 0, lookups: 0, hide: 0, extra: "none" };
     await using run = await lab({
@@ -218,4 +218,4 @@ for (const store of stores) {
         extra === "duplicate" ? 2 : 1,
       );
     });
-}
+});
