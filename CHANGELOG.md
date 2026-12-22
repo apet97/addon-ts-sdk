@@ -327,6 +327,7 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 - A page gets no generated button for an action whose path the code of the project names, as a form of the page does.
   `npm run regenerate` takes such a button away from a page that has one.
 - The error for a `body` that declares `<field>:clear` says how an action reads the box that clears a secret.
+- `--ready` says at its end that it did not run `npm run verify`.
 - `--ready` has the check `work.seen`: it warns when the run saw no write to Clockify and no job at work, because the
   other checks then say only that nothing broke.
 - The check `auth.foreign` of `--ready` also sends requests with a token that Clockify signed for another add-on in the
