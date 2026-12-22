@@ -86,14 +86,15 @@ For daily SDK work, run `npm run verify:fast` from the root: type-check, generat
 16. **`npm run audit:all`**: `npm audit --json`. Both audits must report 0 vulnerabilities.
 17. **`npm run test:creator:1`**: the first shard of the Vitest projects `creator` and `built`. `creator` holds each test file that uses `create-clockify-addon`, and `addon-sdk/vitest.config.mts` finds them by content. `built` (`addon-sdk/tests/*.built.test.ts`) runs generated projects against the built SDK, so `npm run build` comes first. These tests type-check whole projects and take most of the suite's time. `addon-sdk/tests/by-time.mts` divides the files between the shards by the time that they take. A new test file needs no entry there.
 18. **`npm run test:creator:2`**: the second shard.
-19. **`npm run pack:dry-run`**: lists the contents of both packages, without the `prepack` scripts, because `ci:verify` runs those steps itself. The [release record](release-readiness.md#expected-package-shape) has the expected contents.
-20. **`npm run verify:package-lint`**: packs both artifacts with `--ignore-scripts`, then runs `publint --strict` and Are The Types Wrong on each tarball: the Node16 profile for the dual-format SDK, `esm-only` for the creator. Node10 findings do not block, because Node 22 is the oldest version that the packages run on.
-21. **`npm run verify:package-consumer`**: installs the packed SDK into temporary ESM and CJS consumers, runtime and TypeScript. It imports every JavaScript entry point, checks `generated.v1_5`, signs and verifies JWTs through `jose@6` dynamic imports and boots a `/manifest` server. Standalone consumers check the stores, jobs and component UI with `skipLibCheck: false` and no optional peers. When the client is available, a separate consumer links it, compiles both formats and exercises the bridge, the definition and the Node and Worker runtimes.
-22. **`npm run verify:scaffolds`**: see [Scaffold gate](#scaffold-gate).
-23. **`npm run verify:quick-start`**: see [Quick-start gate](#quick-start-gate).
-24. **`npm run verify:examples:1`**: `npm run verify` in the examples of the first shard. Each example type-checks, checks that spec, handlers and generated files agree (`spec:check`; `examples/e2e` has no spec), lints, checks formatting and runs its tests. `npm run verify:examples` runs both shards.
-25. **`npm run verify:examples:2`**: the second shard. Add a new example to the shard that takes less CI time.
-26. **`npm run verify:formal`**: the bounded models. See [Independent checks](#independent-checks).
+19. **`npm run test:creator:3`**: the third shard.
+20. **`npm run pack:dry-run`**: lists the contents of both packages, without the `prepack` scripts, because `ci:verify` runs those steps itself. The [release record](release-readiness.md#expected-package-shape) has the expected contents.
+21. **`npm run verify:package-lint`**: packs both artifacts with `--ignore-scripts`, then runs `publint --strict` and Are The Types Wrong on each tarball: the Node16 profile for the dual-format SDK, `esm-only` for the creator. Node10 findings do not block, because Node 22 is the oldest version that the packages run on.
+22. **`npm run verify:package-consumer`**: installs the packed SDK into temporary ESM and CJS consumers, runtime and TypeScript. It imports every JavaScript entry point, checks `generated.v1_5`, signs and verifies JWTs through `jose@6` dynamic imports and boots a `/manifest` server. Standalone consumers check the stores, jobs and component UI with `skipLibCheck: false` and no optional peers. When the client is available, a separate consumer links it, compiles both formats and exercises the bridge, the definition and the Node and Worker runtimes.
+23. **`npm run verify:scaffolds`**: see [Scaffold gate](#scaffold-gate).
+24. **`npm run verify:quick-start`**: see [Quick-start gate](#quick-start-gate).
+25. **`npm run verify:examples:1`**: `npm run verify` in the examples of the first shard. Each example type-checks, checks that spec, handlers and generated files agree (`spec:check`; `examples/e2e` has no spec), lints, checks formatting and runs its tests. `npm run verify:examples` runs both shards.
+26. **`npm run verify:examples:2`**: the second shard. Add a new example to the shard that takes less CI time.
+27. **`npm run verify:formal`**: the bounded models. See [Independent checks](#independent-checks).
 
 ### Scaffold gate
 
@@ -151,7 +152,7 @@ GitHub Actions runs `.github/workflows/ci.yml` for pushes to `main` and `codex/*
 | Job                                      | Node             | What it runs                                                     |
 | ---------------------------------------- | ---------------- | ---------------------------------------------------------------- |
 | `ci:sdk`                                 | 24.x             | The static checks, the SDK tests with coverage and the audits    |
-| `test:creator:1`, `test:creator:2`       | 24.x and 22.13.0 | One shard of the creator tests each                              |
+| `test:creator:1` to `test:creator:3`     | 24.x and 22.13.0 | One shard of the creator tests each                              |
 | `ci:packages`                            | 24.x             | Package contents, lint and consumers, scaffolds and quick starts |
 | `verify:examples:1`, `verify:examples:2` | 24.x             | One shard of the examples each                                   |
 | `verify:formal`                          | 24.x             | The formal checks. Only this job installs TLC.                   |
@@ -159,7 +160,7 @@ GitHub Actions runs `.github/workflows/ci.yml` for pushes to `main` and `codex/*
 
 `ci:verify` is the Node 24.x scripts in this order. The jobs on the oldest Node repeat the tests without workerd, so `ci:verify` leaves `ci:minimum` out. `addon-sdk/tests/ci-workflow.test.ts` fails when a step of `ci:verify` runs in no job or two jobs, or when a build comes before `verify:generated`. It also fails when a test project or shard has no job, or an example is in no shard or two shards.
 
-Each creator job prints the time of its test files. When one of the two takes much longer than the other, correct the times in `addon-sdk/tests/by-time.mts`. When one file alone takes most of a job, divide that file.
+Each creator job prints the time of its test files. When one of them takes much longer than the others, correct the times in `addon-sdk/tests/by-time.mts`. When one file alone takes most of a job, divide that file.
 
 The workflow has no `concurrency` setting, as in `clockify-ts-sdk`: a newer push cancels no run, and each pushed commit gets its own result.
 
