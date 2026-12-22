@@ -384,7 +384,7 @@ export async function checkAddonReadiness(options = {}) {
   checks.push(
     planRule(directory, compiled, parsed, options.plan),
     ...deployment(target, { wrangler, ignore }, parsed.jobs),
-    keyRule(compiled.key),
+    keyRule(compiled.key, ", then run npm run regenerate"),
     listingRule(compiled),
     ...outsideCheck(parsed.outside, directory, wrangler),
   );

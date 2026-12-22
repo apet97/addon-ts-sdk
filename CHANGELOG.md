@@ -543,12 +543,18 @@ bench:agents:dry-run` validates every task and grades the reference solutions wi
   no generated code. `E_WORKFLOW_FINDINGS` lists every finding with its advice, and no proposal is written:
   an operation that needs a higher plan than `minimalSubscriptionPlan`, memory storage, the placeholder
   key, a migration that fails on an empty database, a type error in `workflow/invariants.ts`, an unknown
-  or refused option of the harness, the emulator or a fault, and a step that calls an action, view, page,
-  webhook or setting that the spec does not have.
+  or refused option of the harness, the emulator, a step or a fault, and a step that calls an action, view,
+  page, webhook or setting that the spec does not have, or that calls a route with the wrong method.
+- `--workflow approve` and `--workflow run` make the checks of `propose` again. A change to the invariants or
+  to a migration that the text of the proposal does not show can therefore not reach an approval unchecked.
+- `workflow/invariants.ts` can import the files that `generate` writes to `src/generated`, such as
+  `decisions.ts` and `codec.ts`, before `generate` runs. `propose` checks it against the current spec.
 - The proposal shows each route with its method, path and access level, also an action with `start` and
-  the job that it starts. It shows the settings inside groups, and for each setting the description and who can
-  change it. "Risks to review" names the fields of each operation that need a higher plan, such as
-  `billable: true` of `timeEntries.createForUser` on FREE, and each table without a `workspace_id` column. The
+  the job that it starts, and a link, which anyone with the link can open. It shows the settings inside groups, and for each setting the description and who can
+  change it. "Risks to review" names each operation that deletes or overwrites a record in Clockify, with who
+  can start it, and the fields of each operation that need a higher plan, such as
+  `billable: true` of `timeEntries.createForUser` on FREE, and each table without a `workspace_id` column.
+  The tables are the ones that the migrations leave, after each DROP and RENAME. The
   text of every proposal changes, so an approval that covered the earlier text needs a new one.
 - `outside` in the spec names each service outside Clockify that the add-on talks to: whose address it is (`url`, `variable`
   or `typedBy`), what the add-on `sends` or `reads`, and its operator `variables`. The proposal shows each service and lists

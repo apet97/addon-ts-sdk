@@ -1,0 +1,23 @@
+{
+  "specVersion": 2,
+  "key": "paged",
+  "name": "Paged",
+  "description": "Shows entries.",
+  "runtime": "node",
+  "store": "sqlite",
+  "components": {
+    "panel": {
+      "type": "sidebar",
+      "actions": {
+        "refresh": {},
+        "rename": { "body": { "name": "string", "note": "string?" } }
+      }
+    }
+  },
+  "actions": {
+    "sweep": { "start": "sweep" },
+    "clear": { "path": "/api/rules/:id/clear" }
+  },
+  "jobs": { "sweep": {} },
+  "$schema": "./node_modules/create-clockify-addon/addon.spec.schema.json"
+}

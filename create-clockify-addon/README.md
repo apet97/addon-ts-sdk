@@ -462,21 +462,35 @@ that reads other entry types than `period.entryTypes` records. The kit cannot ch
 
 A correction after the approval costs the reviewer a second approval. So `propose` first checks
 everything that a later step would refuse and that needs no generated code. It refuses with
-`E_WORKFLOW_FINDINGS`, lists every finding with its advice and writes no proposal:
+`E_WORKFLOW_FINDINGS`, lists every finding with its advice and writes no proposal. `approve` runs the
+same checks again, because the proposal does not show each change to the invariants or a migration.
+The findings are:
 
-| Finding                     | What is wrong                                                                                                                              |
-| --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
-| `E_NOT_READY`               | An operation needs a higher plan than `minimalSubscriptionPlan`, the store is `memory`, or the key is the placeholder.                     |
-| `E_INVARIANTS_TYPES`        | `workflow/invariants.ts` has a type error.                                                                                                 |
-| `E_INVARIANTS_LOAD`         | `workflow/invariants.ts` does not load.                                                                                                    |
-| `E_INVARIANTS_OPTION`       | An option, a fault or `upgrade.from` has an unknown name or a value that the harness or the emulator refuses.                              |
-| `E_INVARIANTS_UNKNOWN_PART` | A step calls an action, view, page, webhook or setting that the spec does not have, or a fault names an operation that no `uses` list has. |
-| `E_MIGRATION_FAILS`         | A migration fails on an empty database. PostgreSQL migrations run only with `CLOCKIFY_TEST_POSTGRES_URL`.                                  |
+| Finding                     | What is wrong                                                                                                                                                        |
+| --------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `E_NOT_READY`               | An operation needs a higher plan than `minimalSubscriptionPlan`, the store is `memory`, or the key is the placeholder.                                               |
+| `E_INVARIANTS_TYPES`        | `workflow/invariants.ts` has a type error.                                                                                                                           |
+| `E_INVARIANTS_LOAD`         | `workflow/invariants.ts` does not load.                                                                                                                              |
+| `E_INVARIANTS_OPTION`       | An option, a fault or `upgrade.from` has an unknown name or a value that the harness or the emulator refuses.                                                        |
+| `E_INVARIANTS_UNKNOWN_PART` | A step calls an action, view, page, webhook or setting that the spec does not have or sends the wrong method, or a fault names an operation that no `uses` list has. |
+| `E_MIGRATION_FAILS`         | A migration fails on an empty database. PostgreSQL migrations run only with `CLOCKIFY_TEST_POSTGRES_URL`.                                                            |
 
-These checks load `typescript`, `tsx` and `@apet97/clockify115-testkit` from the project or from
-beside the creator. A point that a person can accept is in the proposal, under "Risks to review":
-the fields of an operation that need a higher plan, such as `billable: true` on FREE, and a table
-that uninstall does not empty.
+The check of the steps reads a path, an event or a setting ID as the source shows it: a text, a
+template, a sum of texts, a constant, a property of a constant object, a loop over a constant list or
+the arguments of a helper in the file. It cannot read a variable that is assigned again, a list or an
+object that other code gets, a value from another file or the result of a function. It reports nothing
+for those, and a wrong name then fails the invariants test.
+
+The invariants can import packages, files in `workflow/` and the files that `generate` writes to
+`src/generated`, also before `generate` runs.
+
+These checks load `typescript`, `tsx` and `@apet97/clockify115-testkit` from the project, from beside
+the creator or from the folder that the command runs in. Before `generate`, do not run `npm install`
+in the project's folder: `generate` refuses a folder that has another `package.json`.
+
+A point that a person can accept is in the proposal, under "Risks to review": each operation that
+deletes or overwrites a record, with who can start it, the fields of an operation that need a higher
+plan, such as `billable: true` on FREE, and a table that uninstall does not empty.
 
 The proposal then lists the spec, the plan of API effects from the behaviour model (each operation's
 effect, scope and retry safety with its evidence label), the invariants and the risks. When an

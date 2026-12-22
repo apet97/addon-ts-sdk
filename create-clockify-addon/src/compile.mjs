@@ -692,7 +692,7 @@ export function compileSpec(
   } catch (error) {
     refuse("E_SPEC_SCHEMA", key, error.message);
   }
-  const { manifest, pages, subscriptions } = plan;
+  const { manifest, pages, links, subscriptions } = plan;
   const byHandler = new Map(slots.map((item) => [item.handler, item]));
   const owners = new Map();
   const admins = new Set();
@@ -703,6 +703,10 @@ export function compileSpec(
       owners.set(item.id, path);
       if (admin) admins.add(item.id);
     }
+  }
+  for (const { path, spec: link } of links) {
+    byHandler.get(link.handler).link = { path, method: "GET" };
+    if (link.submit) byHandler.get(link.submit).link = { path, method: "POST" };
   }
   const actions = {};
   const homes = [...owners].filter(([id]) => id.startsWith("components."));

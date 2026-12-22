@@ -1,11 +1,20 @@
 import { spawn } from "node:child_process";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import {
+  mkdir,
+  mkdtemp,
+  readFile,
+  realpath,
+  rm,
+  writeFile,
+} from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { locate, sdk } from "./compile.mjs";
-import { tsconfig } from "./project.mjs";
+import { installAdvice } from "./install-advice.mjs";
+import { any, sourceReader } from "./invariants-source.mjs";
+import { project, tsconfig } from "./project.mjs";
 import { refuse } from "./schema.mjs";
 
 /**
@@ -19,17 +28,29 @@ const trialTimeoutMs = 120_000;
 const shownDiagnostics = 10;
 /** Where a module may resolve from when the project has no node_modules yet. */
 const creator = fileURLToPath(import.meta.url);
-/** The harness interfaces whose calls name a part of the add-on. A project's own function of the same name is none. */
+/** The harness interfaces whose calls name a part of the add-on or pick one. A project's own function of the same name is none. */
 const harness = new Set([
   "InvariantWorld",
   "InvariantEmulator",
   "AddonEmulator",
+  "InvariantRandom",
 ]);
-/** Any text, in a pattern of a string that the source shows only in part. */
-const any = "\u0000";
+/**
+ * The files of src that `generate` writes for this spec, by path. The invariants can import them before they exist.
+ * A handler that the author wrote stays as it is.
+ */
+function generatedFiles(directory, plan) {
+  return new Map(
+    Object.entries(project(plan, {})).filter(
+      ([name]) =>
+        name.startsWith("src/generated/") ||
+        (name.startsWith("src/") && !existsSync(join(directory, name))),
+    ),
+  );
+}
 
 /** The TypeScript program of the invariants, with the option names that the harness and the emulator know. */
-function programOf(ts, directory) {
+function programOf(ts, directory, generated) {
   const config = join(directory, "tsconfig.json");
   const { options } = existsSync(config)
     ? ts.getParsedCommandLineOfConfigFile(
@@ -48,12 +69,19 @@ export declare const known: { suite: CheckInvariantsOptions; emulator: EmulateAd
 `;
   const host = ts.createCompilerHost(settings);
   const bases = [target, creator, resolve("package.json")];
-  const { getSourceFile, fileExists, readFile: readText } = host;
-  host.fileExists = (name) => name === names || fileExists(name);
-  host.readFile = (name) => (name === names ? known : readText(name));
+  const { getSourceFile, fileExists, directoryExists } = host;
+  const { readFile: readText } = host;
+  const virtual = new Map([[names, known]]);
+  for (const [name, text] of generated)
+    virtual.set(join(directory, name), text);
+  const folders = new Set([...virtual.keys()].map(dirname));
+  folders.add(join(directory, "src"));
+  host.fileExists = (name) => virtual.has(name) || fileExists(name);
+  host.directoryExists = (name) => folders.has(name) || directoryExists(name);
+  host.readFile = (name) => virtual.get(name) ?? readText(name);
   host.getSourceFile = (name, version, ...rest) =>
-    name === names
-      ? ts.createSourceFile(name, known, version, true)
+    virtual.has(name)
+      ? ts.createSourceFile(name, virtual.get(name), version, true)
       : getSourceFile(name, version, ...rest);
   host.resolveModuleNameLiterals = (literals, from, redirect, _options, at) =>
     literals.map((literal) => {
@@ -104,7 +132,9 @@ export declare const known: { suite: CheckInvariantsOptions; emulator: EmulateAd
   };
 }
 
-/** The type errors of the invariants file, each as one line. */
+const moduleMissing = 2307;
+
+/** The type errors of the invariants file, each as one line with its advice. */
 function typeErrors(ts, program, source) {
   const found = [
     ...program.getSyntacticDiagnostics(source),
@@ -112,7 +142,11 @@ function typeErrors(ts, program, source) {
   ];
   const lines = found.slice(0, shownDiagnostics).map((diagnostic) => {
     const { line } = source.getLineAndCharacterOfPosition(diagnostic.start);
-    return `${file}:${line + 1} TS${diagnostic.code} ${ts.flattenDiagnosticMessageText(diagnostic.messageText, " ")}`;
+    return `${file}:${line + 1} TS${diagnostic.code} ${ts.flattenDiagnosticMessageText(diagnostic.messageText, " ")} ${
+      diagnostic.code === moduleMissing
+        ? "The invariants can import packages, files in workflow/ and the files that generate writes to src/generated. Move other code to workflow/."
+        : "The invariants test compiles this file. Correct the type."
+    }`;
   });
   const rest = found.length - lines.length;
   return rest > 0 ? [...lines, `and ${rest} more`] : lines;
@@ -197,7 +231,7 @@ function partsOf(plan) {
   const routes = slots.flatMap(({ route }) => (route ? [route] : []));
   return {
     posts: routes.filter(({ method }) => method === "POST").map((r) => r.path),
-    routes: routes.map((r) => r.path),
+    routes,
     pages: [
       ...(manifest.components ?? []).map(({ path }) => path),
       ...(typeof manifest.settings === "string" ? [manifest.settings] : []),
@@ -240,101 +274,65 @@ function unknownCalls(ts, program, source, plan) {
   const checker = program.getTypeChecker();
   const parts = partsOf(plan);
   const found = [];
-  const calls = [];
-  source.forEachChild(function visit(node) {
-    if (ts.isCallExpression(node)) calls.push(node);
-    node.forEachChild(visit);
-  });
-  const declarationOf = (node) => {
-    const symbol = checker.getSymbolAtLocation(node);
-    return symbol?.valueDeclaration ?? symbol?.declarations?.[0];
+  /** The harness method that a call runs, however the call names it. */
+  const methodOf = (call) => {
+    const declaration = checker.getResolvedSignature(call)?.declaration;
+    const owner = declaration?.parent;
+    if (
+      owner &&
+      ts.isInterfaceDeclaration(owner) &&
+      harness.has(owner.name.text)
+    )
+      return declaration.name?.text;
   };
-  /** The texts that an expression can hold, with `any` for a part that the source does not show. */
-  function texts(node, seen = new Set()) {
-    if (!node || seen.has(node)) return [any];
-    seen.add(node);
-    if (ts.isStringLiteralLike(node)) return [node.text];
-    if (ts.isParenthesizedExpression(node) || ts.isAsExpression(node))
-      return texts(node.expression, seen);
-    if (ts.isConditionalExpression(node))
-      return [...texts(node.whenTrue, seen), ...texts(node.whenFalse, seen)];
-    if (ts.isTemplateExpression(node))
-      return node.templateSpans.reduce(
-        (heads, span) =>
-          heads.flatMap((head) =>
-            texts(span.expression, new Set(seen)).map(
-              (value) => head + value + span.literal.text,
-            ),
-          ),
-        [node.head.text],
-      );
-    const type = checker.getTypeAtLocation(node);
-    const options = type.isUnion() ? type.types : [type];
-    if (options.every((option) => option.isStringLiteral()))
-      return options.map((option) => option.value);
-    if (!ts.isIdentifier(node)) return [any];
-    const declaration = declarationOf(node);
-    if (!declaration) return [any];
-    if (ts.isVariableDeclaration(declaration))
-      return texts(declaration.initializer, seen);
-    // A path that a helper of the file gets: what each of its callers passes.
-    if (ts.isParameter(declaration)) {
-      const index = declaration.parent.parameters.indexOf(declaration);
-      const passed = calls
-        .filter(
-          (call) =>
-            checker.getResolvedSignature(call)?.declaration ===
-            declaration.parent,
-        )
-        .map((call) => call.arguments[index] ?? declaration.initializer);
-      return passed.length
-        ? passed.flatMap((argument) => texts(argument, new Set(seen)))
-        : [any];
-    }
-    return [any];
-  }
-  const property = (node, name) =>
-    node && ts.isObjectLiteralExpression(node)
-      ? node.properties.find(
-          (item) =>
-            ts.isPropertyAssignment(item) && item.name.getText() === name,
-        )?.initializer
-      : undefined;
+  const read = sourceReader(ts, checker, source, methodOf);
   const has = (list) => (list.length ? list.join(", ") : "none");
-  for (const call of calls) {
-    const { expression, arguments: given } = call;
-    if (!ts.isPropertyAccessExpression(expression) || !given.length) continue;
-    const owner = declarationOf(expression.name)?.parent;
-    if (!owner || !ts.isInterfaceDeclaration(owner)) continue;
-    if (!harness.has(owner.name.text)) continue;
+  for (const call of read.calls) {
+    const { arguments: given } = call;
+    const method = given.length && methodOf(call);
+    if (!method) continue;
     const { line } = source.getLineAndCharacterOfPosition(call.getStart());
     const report = (text) => found.push(`${file}:${line + 1} ${text}`);
     const shown = (text) => JSON.stringify(text.replaceAll(any, "…"));
-    const missing = (node, list, say) => {
-      for (const text of new Set(texts(node)))
+    const missing = (called, list, say) => {
+      for (const text of called)
         if (!list.some((route) => reaches(text, route)))
           report(say(shown(text)));
     };
-    switch (expression.name.text) {
+    switch (method) {
       case "action":
         missing(
-          given[0],
+          read.texts(given[0]),
           parts.posts,
           (path) =>
             `calls the action ${path}, which the spec does not have. Its actions: ${has(parts.posts)}.`,
         );
         break;
-      case "sendFromComponent":
-        missing(
-          given[0],
-          parts.routes,
-          (path) =>
-            `calls ${path}, which is no action or view of the spec. It has: ${has(parts.routes)}.`,
-        );
+      case "sendFromComponent": {
+        const sent = given[1]
+          ? read.textsIn(given[1], "method", ["GET"])
+          : ["GET"];
+        for (const text of read.texts(given[0])) {
+          const own = parts.routes.filter(({ path }) => reaches(text, path));
+          if (!own.length)
+            report(
+              `calls ${shown(text)}, which is no action or view of the spec. It has: ${has(parts.routes.map(({ path }) => path))}.`,
+            );
+          // A helper can get the method and the path together, so one method that fits is enough.
+          else if (
+            !own.some((route) =>
+              sent.some((verb) => pattern(verb).test(route.method)),
+            )
+          )
+            report(
+              `sends ${sent.join(" or ")} to ${shown(text)}, which takes only ${own[0].method}. Set method in the options.`,
+            );
+        }
         break;
+      }
       case "sendComponent":
         missing(
-          given[0],
+          read.texts(given[0]),
           parts.pages,
           (path) =>
             `opens the page ${path}, which the spec does not have. Its pages: ${has(parts.pages)}.`,
@@ -342,61 +340,51 @@ function unknownCalls(ts, program, source, plan) {
         break;
       case "sendWebhook": {
         const events = parts.webhooks.map(({ event }) => event);
-        for (const event of new Set(texts(given[0])))
+        for (const event of read.texts(given[0]))
           if (!events.some((own) => pattern(event).test(own)))
             report(
               `sends the webhook ${shown(event)}, which no webhook of the spec receives. Its events: ${has(events)}.`,
             );
-        const path = property(given[2], "path");
-        if (path)
+        if (given[2])
           missing(
-            path,
-            parts.webhooks.map((hook) => hook.path),
-            (text) =>
-              `sends a webhook to ${text}, which is no webhook path of the spec.`,
+            read.textsIn(given[2], "path"),
+            parts.webhooks.map(({ path }) => path),
+            (path) =>
+              `sends a webhook to ${path}, which is no webhook path of the spec.`,
           );
         break;
       }
-      case "sendLifecycle": {
-        const list = property(given[1], "settings");
-        for (const item of list && ts.isArrayLiteralExpression(list)
-          ? list.elements
-          : [])
-          for (const id of property(item, "id")
-            ? new Set(texts(property(item, "id")))
-            : [])
-            if (!parts.settings.some((own) => pattern(id).test(own)))
-              report(
-                `changes the setting ${shown(id)}, which the spec does not have. Its settings: ${has(parts.settings)}.`,
-              );
+      case "sendLifecycle":
+        for (const id of read.idsIn(given[1], "settings"))
+          if (!parts.settings.some((own) => pattern(id).test(own)))
+            report(
+              `changes the setting ${shown(id)}, which the spec does not have. Its settings: ${has(parts.settings)}.`,
+            );
         break;
-      }
     }
   }
   return found;
 }
 
 /** Load the invariants in a process of their own, build each run's emulator, inject each fault and run the migrations. */
-async function trial(directory, spec, known) {
+async function trial(directory, spec, known, generated) {
   const loader = locate("tsx", directory);
-  if (!loader)
-    refuse(
-      "E_SPEC_PEER",
-      "tsx",
-      "Install tsx in the project to load the invariants.",
-    );
+  if (!loader) refuse("E_SPEC_PEER", "tsx", installAdvice("tsx", directory));
   if (!locate(`${testkit}/addon`, directory))
-    refuse(
-      "E_SPEC_PEER",
-      testkit,
-      "Install the testkit in the project to check the invariants' options.",
-    );
-  const scratch = await mkdtemp(join(tmpdir(), "clockify-propose-"));
+    refuse("E_SPEC_PEER", testkit, installAdvice(testkit, directory));
+  // Node resolves links in a path, and the resolver compares its paths with this one.
+  const scratch = await realpath(
+    await mkdtemp(join(tmpdir(), "clockify-propose-")),
+  );
   const [input, output] = ["input.json", "output.json"].map((name) =>
     join(scratch, name),
   );
   try {
     await writeFile(input, JSON.stringify({ directory, spec, known }));
+    for (const [name, text] of generated) {
+      await mkdir(dirname(join(scratch, name)), { recursive: true });
+      await writeFile(join(scratch, name), text);
+    }
     const child = spawn(
       process.execPath,
       [
@@ -407,9 +395,10 @@ async function trial(directory, spec, known) {
         fileURLToPath(new URL("./invariants-trial.mjs", import.meta.url)),
         input,
         output,
+        await realpath(directory),
+        scratch,
       ],
       {
-        cwd: directory,
         timeout: trialTimeoutMs,
         env: { ...process.env, NO_COLOR: "1" },
         stdio: ["ignore", "ignore", "pipe"],
@@ -436,18 +425,19 @@ async function trial(directory, spec, known) {
 
 /** Everything about the invariants and the migrations that a later step would refuse, without generated code. */
 export async function invariantFindings(ts, directory, plan) {
-  const { program, source, names } = programOf(ts, directory);
+  const generated = generatedFiles(directory, plan);
+  const { program, source, names } = programOf(ts, directory, generated);
   const errors = typeErrors(ts, program, source);
   const known = knownOptions(ts, program, names);
   return [
     ...errors.map((message) => ({
       code: "E_INVARIANTS_TYPES",
-      message: `${message} The invariants test compiles this file. Correct the type.`,
+      message,
     })),
     ...unknownCalls(ts, program, source, plan).map((message) => ({
       code: "E_INVARIANTS_UNKNOWN_PART",
       message: `${message} Correct the name, or add the part to addon.spec.json.`,
     })),
-    ...(await trial(directory, plan.spec, known)),
+    ...(await trial(directory, plan.spec, known, generated)),
   ];
 }

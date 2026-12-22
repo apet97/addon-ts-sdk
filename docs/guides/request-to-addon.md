@@ -57,7 +57,7 @@ A correction after the approval needs a second approval. So `propose` checks eve
 step would refuse and that needs no generated code: the plan that each operation needs, the store,
 the key, the migrations, the types and options of `workflow/invariants.ts`, and each action, view,
 page, webhook and setting that its steps name. It refuses with `E_WORKFLOW_FINDINGS`, gives every
-finding with its advice in one list, and writes no proposal. The
+finding with its advice in one list, and writes no proposal. `approve` checks the files again. The
 [creator README](../../create-clockify-addon/README.md#request-workflow) lists the findings.
 
 ## What the reviewer approves
@@ -75,7 +75,8 @@ matches them. It shows:
   reads or writes, the scope it needs, and whether a retry is safe, each claim with its evidence
   label from the behaviour model in `@apet97/clockify115-sdk/behavior`
 - the invariants, the steps that exercise them and the faults injected between steps
-- risks: writes that a retry could apply twice, operations without evidence of add-on access,
+- risks: each operation that deletes or overwrites a record in Clockify, with who can start it,
+  writes that a retry could apply twice, operations without evidence of add-on access,
   fields that need a higher plan than the lowest plan of the add-on, tables that uninstall does not
   empty, and a missing description or icon
 - after an earlier approval, the changes since then: scopes, operations, webhooks, handlers, job

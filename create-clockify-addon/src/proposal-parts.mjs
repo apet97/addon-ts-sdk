@@ -7,42 +7,60 @@ const code = (value) => "`" + value + "`";
 const list = (items) =>
   new Intl.ListFormat("en-GB", { type: "conjunction" }).format(items);
 
-/** Each table that the migrations create, and whether a statement gives it a workspace_id column. */
-function tablesOf(spec) {
-  const tables = new Map();
-  for (const { statements } of spec.migrations ?? [])
-    for (const statement of statements) {
-      const text =
-        typeof statement === "string"
-          ? statement
-          : (statement.sql ?? Object.values(statement).join(" "));
-      const names = [
-        ...text.matchAll(
-          /\b(?:CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?|ALTER\s+TABLE\s+)["`]?([A-Za-z_]\w*)/gi,
-        ),
-      ];
-      for (const [match, name] of names)
-        if (/^CREATE/i.test(match) || tables.has(name))
-          tables.set(name, tables.get(name) || /\bworkspace_id\b/i.test(text));
-    }
-  return tables;
-}
-
 /** The tables that uninstall cannot empty, since it deletes by the workspace_id column, and migrations that may not have run. */
-export function tableRisks(spec) {
+export function tableRisks(spec, tables) {
   const unproved =
     spec.store === "postgres" && spec.migrations?.length
       ? [
           `The migrations are for PostgreSQL. ${code("--workflow propose")} runs them only when ${code("CLOCKIFY_TEST_POSTGRES_URL")} names a test database, so ask the author whether it did. A migration that fails later needs a new approval.`,
         ]
       : [];
-  const kept = [...tablesOf(spec)]
+  const kept = [...tables]
     .filter(([, scoped]) => !scoped)
     .map(
       ([name]) =>
         `The table ${code(name)} has no ${code("workspace_id")} column, so uninstall does not delete its rows by workspace. The audit fails when such a row holds the workspace's ID.`,
     );
   return [...kept, ...unproved];
+}
+
+/** Who can open a page or call a route. */
+function access({ type, route, link, descriptor }) {
+  if (link) return "anyone with the link";
+  if (type === "Component") return descriptor.accessLevel ?? "EVERYONE";
+  return route.admin ? "ADMINS" : "EVERYONE";
+}
+
+/** Each way in which a handler starts, with the people who can start it. */
+function startsOf(slot, spec, slots) {
+  const own = code(slot.id);
+  if (slot.type === "Webhook") return [`${own} (a Clockify event)`];
+  if (slot.type === "Lifecycle") return [`${own} (a lifecycle event)`];
+  if (slot.type !== "Job") return [`${own} (${access(slot)})`];
+  const job = slot.id.slice("jobs.".length);
+  const starters = slots.filter(({ start }) => start?.job === job);
+  const by = [
+    ...(spec.jobs[job].every ? ["a schedule"] : []),
+    ...starters.map((starter) => `${code(starter.id)}, ${access(starter)}`),
+  ];
+  return [`${own} (${by.join("; ") || "started by a handler"})`];
+}
+
+/**
+ * Each operation that deletes or overwrites a record that is already in Clockify, with who can start it. The effect
+ * comes from the behaviour model, or from the method when the model does not know the operation.
+ */
+export function overwriteRisks(spec, { slots }, effects) {
+  const byId = new Map(slots.map((slot) => [slot.id, slot]));
+  return effects.flatMap(({ operation, effect, request, callers }) => {
+    const deletes = effect === "delete" || request.startsWith("DELETE ");
+    if (!deletes && effect !== "update" && !/^(?:PUT|PATCH) /.test(request))
+      return [];
+    const starts = callers.flatMap((id) => startsOf(byId.get(id), spec, slots));
+    return [
+      `${code(operation)} ${deletes ? "deletes" : "overwrites"} a record in Clockify, which can belong to another person. It runs in ${list(starts)}. Check that this is right for every record that the add-on can reach.`,
+    ];
+  });
 }
 
 /** Each request that needs a higher plan than the lowest plan of the add-on, per operation. */
@@ -75,17 +93,17 @@ export function settingLines(settings, bound) {
 }
 
 /** One line for each part of the add-on: pages, routes, webhooks, jobs, lifecycle hooks and tables. */
-export function addonLines(spec, { manifest, slots }) {
+export function addonLines(spec, { manifest, slots }, stored) {
   const slotsOf = (prefix) => slots.filter(({ id }) => id.startsWith(prefix));
   // A page's own actions and views (components.<id>.views.<view>) are routes, not pages.
   const nested = (slot) => slot.id.split(".").length > 2;
   const calls = (uses) =>
     uses?.length ? `, calls ${uses.map(code).join(", ")}` : "";
-  const access = (slot) =>
-    slot.route?.path
-      ? `, ${slot.route.method} ${code(slot.route.path)}, ${slot.route.admin ? "ADMINS" : "EVERYONE"}`
-      : "";
-  const tables = [...tablesOf(spec)];
+  const address = ({ route, link }) => {
+    const { method, path } = route ?? link;
+    return `${method} ${code(path)}`;
+  };
+  const tables = [...stored];
   const swept = tables.filter(([, scoped]) => scoped).map(([name]) => name);
   return [
     `- Runtime ${code(spec.runtime)}, store ${code(spec.store)}, manifest schema ${manifest.schemaVersion}, lowest plan ${manifest.minimalSubscriptionPlan}.`,
@@ -95,7 +113,7 @@ export function addonLines(spec, { manifest, slots }) {
       .filter((slot) => !nested(slot))
       .map(
         (slot) =>
-          `- Page ${code(slot.id)}: ${slot.descriptor.type} "${slot.descriptor.label ?? spec.name}", ${slot.descriptor.accessLevel ?? "EVERYONE"}${calls(slot.uses)}.`,
+          `- Page ${code(slot.id)}: ${slot.descriptor.type} "${slot.descriptor.label ?? spec.name}", ${access(slot)}${calls(slot.uses)}.`,
       ),
     ...[
       ...slotsOf("components.").filter(nested),
@@ -105,7 +123,7 @@ export function addonLines(spec, { manifest, slots }) {
       ...slotsOf("links."),
     ].map(
       (slot) =>
-        `- Route ${code(slot.id)}${access(slot)}${slot.start ? `, starts ${code("jobs." + slot.start.job)}` : ""}${calls(slot.uses)}.`,
+        `- Route ${code(slot.id)}, ${address(slot)}, ${access(slot)}${slot.start ? `, starts ${code("jobs." + slot.start.job)}` : ""}${calls(slot.uses)}.`,
     ),
     ...Object.entries(spec.webhooks ?? {}).map(
       ([id, hook]) =>
