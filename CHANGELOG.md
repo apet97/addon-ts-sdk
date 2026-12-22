@@ -103,6 +103,10 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   workspace owner's token names no zone, so an owner got UTC days. With an answer to `period.timeZone` in the spec they are
   `E_DECISION_CONTRADICTED`. Migration: pass the `timeZone` of `viewerCalendar(ctx.clockify, ctx.claims)`, with
   `users.getCurrentUser` in `uses`.
+- With the choice `counted` of `period.runningTimers`, `create-clockify-addon --check` reports `E_DECISION_CONTRADICTED`
+  for a `timeEntriesIn` without `running: true`, in a handler that reads no timers another way. It also reports an add-on
+  that knows time only from reports, which list no running timer, or from a projection with `running: false`. Migration:
+  read the timers, or change the decision.
 
 - `form()` of `/ui/blocks` does not type-check without `values` when it has fields to fill in, and
   needs the present value of each field when it also has a `hidden` field. A form that changes a saved
