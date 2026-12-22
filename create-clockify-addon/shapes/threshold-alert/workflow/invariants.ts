@@ -275,8 +275,14 @@ export const invariants = defineInvariants({
           .sort();
         if (shown.join() !== wanted.join())
           return `The page shows [${shown.join()}], set are [${wanted.join()}].`;
+        // A short list shows as radio buttons, and a long one as a select list.
+        const offered = new Map(
+          [
+            ...page.matchAll(/ value="(\w+)"[^>]*>(?:<label[^>]*>)?([^<]+)/g),
+          ].map(([, id, name]) => [id, name]),
+        );
         for (const { id, name } of projectsOf(world))
-          if (!page.includes(`<option value="${id}">${name}</option>`))
+          if (offered.get(id) !== name)
             return `The form does not offer the project ${name}.`;
       },
     },
