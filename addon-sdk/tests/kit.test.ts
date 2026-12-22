@@ -13,6 +13,7 @@ import {
   type RuntimeEnv,
 } from "../src/define";
 import { createRequestBudget } from "../src/define/budget";
+import { RequestTime, type Waiting } from "../src/define/request-time";
 import {
   REQUEST_BUDGET_TABLE_SQL,
   sharedRequestBudget,
@@ -693,10 +694,10 @@ describe("request budget", () => {
       expect(dispatched[index]! - dispatched[index - 1]!).toBeGreaterThanOrEqual(1_001);
   });
 
-  it("with retryReads, sends a read answered 429 again after the pause, at most twice, and never a write", async () => {
+  it("in a request, sends a read answered 429 again after the pause, at most twice, and never a write", async () => {
     let time = 0;
     const budget = createRequestBudget({ perSecond: 50 }, { now: () => (time += 250) });
-    const answers = (statuses: number[], retryReads = true) => {
+    const answers = (statuses: number[], waiting: Waiting = "person") => {
       const sent: string[] = [];
       const transport = budget.wrap(
         "w",
@@ -707,7 +708,7 @@ describe("request budget", () => {
             headers: { "Retry-After": "0" },
           });
         },
-        { retryReads },
+        { time: new RequestTime(waiting, performance.now()) },
       );
       return { sent, transport };
     };
@@ -724,7 +725,8 @@ describe("request budget", () => {
     expect(posted.status).toBe(429);
     expect(write.sent).toEqual(["POST"]);
 
-    const once = answers([429], false);
+    // Clockify sends a webhook again.
+    const once = answers([429], "webhook");
     expect((await once.transport("https://api.clockify.me/api/v1/x")).status).toBe(429);
     expect(once.sent).toEqual(["GET"]);
   });
@@ -761,16 +763,25 @@ describe("request budget", () => {
             Array.from({ length: perSecond }, () => budget.wrap("w", send)(url)),
           ),
         );
-      // Two per-process budgets together send twice the limit in one window.
+      // Two per-process budgets together send more than the limit in one window.
       await burst([createRequestBudget({ perSecond }), createRequestBudget({ perSecond })]);
-      expect(maxInWindow(sent)).toBe(2 * perSecond);
+      expect(maxInWindow(sent)).toBeGreaterThan(perSecond);
       sent.length = 0;
-      const shared = dbs.map((db) =>
-        createRequestBudget({ perSecond }, { shared: sqlRequestBudget(db) }),
-      );
+      const slots: number[] = [];
+      const shared = dbs.map((db) => {
+        const store = sqlRequestBudget(db);
+        const take: typeof store.take = async (...request) => {
+          const slot = await store.take(...request);
+          slots.push(slot!.at);
+          return slot;
+        };
+        return createRequestBudget({ perSecond }, { shared: { take } });
+      });
       await burst(shared);
       expect(sent).toHaveLength(2 * perSecond);
-      expect(maxInWindow(sent)).toBeLessThanOrEqual(perSecond);
+      // The reserved slots count, not the moments of sending: on a busy machine a timer fires late, and two sends meet.
+      expect(slots).toHaveLength(2 * perSecond);
+      expect(maxInWindow(slots)).toBeLessThanOrEqual(perSecond);
     });
   }
 

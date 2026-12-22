@@ -218,8 +218,9 @@ const LIMITED = "Clockify received too many requests.";
 const LOST = "Clockify did not answer this request.";
 const STARTED =
   "The add-on already started its work for this request. Check the result before you try again.";
-const SAVED =
-  "A part of the change can already be saved. Check it in Clockify before you try again.";
+const SAVED = "1 change is already saved in Clockify. Check Clockify before you try again.";
+const UNCLEAR =
+  "1 change got no clear answer and can be saved, so the add-on did not send it again. Check Clockify before you try again.";
 
 describe("a read of Clockify that fails in a route", () => {
   it.each<[string, () => Response, string, string]>([
@@ -240,16 +241,19 @@ describe("a read of Clockify that fails in a route", () => {
     async (_name, answer, retryAfter, text) => {
       const { readers, onError } = await start({ method: "GET", answer });
       const [cause, wait] = text.split(". in ") as [string, string];
-      for (const [name, send] of Object.entries(readers)) {
-        const response = await send();
-        expect([name, response.status, response.headers.get("retry-after")]).toEqual([
-          name,
-          503,
-          retryAfter,
-        ]);
-        const again = name === "page" ? "Reload this page" : "Try again";
-        expect(await told(response), name).toBe(`${cause}. ${again} in ${wait}`);
-      }
+      // Each of them repeats its read, so they wait together.
+      await Promise.all(
+        Object.entries(readers).map(async ([name, send]) => {
+          const response = await send();
+          expect([name, response.status, response.headers.get("retry-after")]).toEqual([
+            name,
+            503,
+            retryAfter,
+          ]);
+          const again = name === "page" ? "Reload this page" : "Try again";
+          expect(await told(response), name).toBe(`${cause}. ${again} in ${wait}`);
+        }),
+      );
       expect(onError).toHaveBeenCalledTimes(Object.keys(readers).length);
     },
     30_000,
@@ -332,7 +336,7 @@ describe("a read of Clockify that fails in a route", () => {
     expect([created.status, created.headers.get("retry-after"), await told(created)]).toEqual([
       500,
       null,
-      `${LOST} ${SAVED}`,
+      `${LOST} ${UNCLEAR}`,
     ]);
     const read = await start({ method: "GET", answer: () => own429({ "retry-after": "0" }) });
     const later = await read.post("/actions/createThenRead");

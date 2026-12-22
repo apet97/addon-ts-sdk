@@ -4,9 +4,9 @@ import { expect, it } from "vitest";
 import { defineAddon } from "../src/define";
 
 // The tests of an add-on meet these records. A new version of the testkit can change them.
-it("offline-test.md lists the records that the emulated workspace starts with", async () => {
+it("emulator.md lists the records that the emulated workspace starts with", async () => {
   const page = readFileSync(
-    new URL("../../create-clockify-addon/skill/references/offline-test.md", import.meta.url),
+    new URL("../../create-clockify-addon/skill/references/emulator.md", import.meta.url),
     "utf8",
   );
   const addon = defineAddon({

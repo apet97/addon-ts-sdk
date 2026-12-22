@@ -13,22 +13,36 @@ Calls to Clockify go through `@apet97/clockify115-sdk`; its own index is at http
 ## Recipes
 
 - [background-job.md](https://raw.githubusercontent.com/apet97/addon-ts-sdk/main/create-clockify-addon/skill/references/background-job.md): Add a background job with recovery
+- [context.md](https://raw.githubusercontent.com/apet97/addon-ts-sdk/main/create-clockify-addon/skill/references/context.md): What a handler gets in `ctx`
 - [deploy.md](https://raw.githubusercontent.com/apet97/addon-ts-sdk/main/create-clockify-addon/skill/references/deploy.md): Deploy
+- [emulator.md](https://raw.githubusercontent.com/apet97/addon-ts-sdk/main/create-clockify-addon/skill/references/emulator.md): Use the emulator: the generated test, records, clock and faults
 - [import-in-step.md](https://raw.githubusercontent.com/apet97/addon-ts-sdk/main/create-clockify-addon/skill/references/import-in-step.md): Import from outside, keep in step, and undo
+- [import-job.md](https://raw.githubusercontent.com/apet97/addon-ts-sdk/main/create-clockify-addon/skill/references/import-job.md): The job that keeps an import in step
+- [installation-job.md](https://raw.githubusercontent.com/apet97/addon-ts-sdk/main/create-clockify-addon/skill/references/installation-job.md): Set up the workspace at the installation
+- [invariants-world.md](https://raw.githubusercontent.com/apet97/addon-ts-sdk/main/create-clockify-addon/skill/references/invariants-world.md): What the harness adds to the invariants
+- [invariants.md](https://raw.githubusercontent.com/apet97/addon-ts-sdk/main/create-clockify-addon/skill/references/invariants.md): Write the invariants
 - [link-page.md](https://raw.githubusercontent.com/apet97/addon-ts-sdk/main/create-clockify-addon/skill/references/link-page.md): Add a link page
 - [local-time.md](https://raw.githubusercontent.com/apet97/addon-ts-sdk/main/create-clockify-addon/skill/references/local-time.md): Read time in the user's day, week or month
 - [offline-test.md](https://raw.githubusercontent.com/apet97/addon-ts-sdk/main/create-clockify-addon/skill/references/offline-test.md): Write an offline test
+- [open-questions.md](https://raw.githubusercontent.com/apet97/addon-ts-sdk/main/create-clockify-addon/skill/references/open-questions.md): Answer the open questions
 - [outside-service.md](https://raw.githubusercontent.com/apet97/addon-ts-sdk/main/create-clockify-addon/skill/references/outside-service.md): Talk to a service outside Clockify
 - [people.md](https://raw.githubusercontent.com/apet97/addon-ts-sdk/main/create-clockify-addon/skill/references/people.md): Find people: who works here, who left, who manages
 - [projection.md](https://raw.githubusercontent.com/apet97/addon-ts-sdk/main/create-clockify-addon/skill/references/projection.md): Keep a copy of time entries
 - [readiness.md](https://raw.githubusercontent.com/apet97/addon-ts-sdk/main/create-clockify-addon/skill/references/readiness.md): Run the readiness check
 - [request-workflow.md](https://raw.githubusercontent.com/apet97/addon-ts-sdk/main/create-clockify-addon/skill/references/request-workflow.md): Take a request to a verified add-on
 - [scheduled-job.md](https://raw.githubusercontent.com/apet97/addon-ts-sdk/main/create-clockify-addon/skill/references/scheduled-job.md): Add a scheduled job
+- [send-message.md](https://raw.githubusercontent.com/apet97/addon-ts-sdk/main/create-clockify-addon/skill/references/send-message.md): Send a message from a job
 - [setting.md](https://raw.githubusercontent.com/apet97/addon-ts-sdk/main/create-clockify-addon/skill/references/setting.md): Add a setting
+- [spec-parts.md](https://raw.githubusercontent.com/apet97/addon-ts-sdk/main/create-clockify-addon/skill/references/spec-parts.md): Spec fields: settings, links, data and decisions
 - [spec.md](https://raw.githubusercontent.com/apet97/addon-ts-sdk/main/create-clockify-addon/skill/references/spec.md): Spec fields
 - [stop-timer.md](https://raw.githubusercontent.com/apet97/addon-ts-sdk/main/create-clockify-addon/skill/references/stop-timer.md): Stop a running timer
+- [time-checks.md](https://raw.githubusercontent.com/apet97/addon-ts-sdk/main/create-clockify-addon/skill/references/time-checks.md): What the check of times rejects, and how to read a report
+- [typed-address.md](https://raw.githubusercontent.com/apet97/addon-ts-sdk/main/create-clockify-addon/skill/references/typed-address.md): Let a person type the address of a service
 - [ui-block.md](https://raw.githubusercontent.com/apet97/addon-ts-sdk/main/create-clockify-addon/skill/references/ui-block.md): Add a page or UI block
+- [view-action.md](https://raw.githubusercontent.com/apet97/addon-ts-sdk/main/create-clockify-addon/skill/references/view-action.md): Write a view or an action
 - [webhook-handler.md](https://raw.githubusercontent.com/apet97/addon-ts-sdk/main/create-clockify-addon/skill/references/webhook-handler.md): Add a webhook handler
+- [work-shifts.md](https://raw.githubusercontent.com/apet97/addon-ts-sdk/main/create-clockify-addon/skill/references/work-shifts.md): Count work over midnight, and rest
+- [workflow-verify.md](https://raw.githubusercontent.com/apet97/addon-ts-sdk/main/create-clockify-addon/skill/references/workflow-verify.md): Verify, audit and package, and change an approved add-on
 
 ## Reference
 
@@ -74,6 +88,10 @@ Values come from the client's behaviour model (`@apet97/clockify115-sdk/behavior
   after `Retry-After` or 1000 ms doubling to 10000 ms with jitter, at most 10 times, with the job's fence (or
   `beforeResend`) checked before each resend. Refused every time, it returns `rate-limited`, safe to send later. After any other
   429, a timeout or a 5xx it reads back and returns `applied` or `unresolved`; never resend those.
+- A start or a stop of a timer and the delete of an invoice line do not name the record that they change. After the pause
+  of a rate limit that can be a timer that the person started since. So the kit sends these writes once. `writeOnce` sends
+  them again only with `read`, which looks at the running timer or the lines before each send (`stopTimer` has it). Without
+  it, decide again in the next run of the job, or tell the person.
 - `ctx.clockify` does not send a write that breaks a measured input limit, such as a description that is too long. `writeOnce`
   returns `refused` with Clockify's `message`: show it and do not send the same input again. A page action that lets the
   error through answers 400 with that message.
@@ -83,8 +101,10 @@ Values come from the client's behaviour model (`@apet97/clockify115-sdk/behavior
   its marker first. For an update, pass `read`: it runs before each send, and the write builds its body
   (`timeEntryUpdate.body`) from what it returns, so a resend never overwrites a person's edit. `read` reads the record
   last: another Clockify call after it can wait as long as a resend.
-- Webhook and link handlers send each request once (0 retries). Page, action and view handlers resend a read (GET or HEAD)
-  answered 429 after the workspace pause, at most twice, and never a write. In a job a rate-limited read waits at most
+- Somebody waits for the answer to a request: a person 25 s for a page, view, action or link, Clockify 7 s for a webhook or a
+  lifecycle call. The kit starts no wait that ends later. A read (GET or HEAD) answered 429 is sent again after the pause, at
+  most twice, except in a webhook, which Clockify sends again. Give work that needs longer, such as changes of many records
+  after a setting changed, to a job that the handler starts (`ctx.jobs.start`). In a job a rate-limited read waits at most
   30000 ms and repeats up to 5 times. Clockify allows 50 requests per 1 s per add-on and workspace.
 - Walk lists with `iterPages` or `iterAll` from `@apet97/clockify115-sdk/iter` and give every walk a page bound. The first
   page index is unknown per operation, so never treat a short or truncated walk as proof of absence.

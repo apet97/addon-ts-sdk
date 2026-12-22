@@ -200,13 +200,21 @@ export function e2e({ spec, kept, slots }) {
   const own = kept.flatMap(({ uses }) =>
     uses.map((use) => JSON.stringify(use)),
   );
+  /**
+   * An add-on that works when an admin saves the settings. A scheduled job may repair what the event leaves, and only
+   * the clock of --ready can move on to its next run.
+   */
+  const saves =
+    Boolean(spec.lifecycle?.settingsUpdated) &&
+    spec.settings?.kind === "managed" &&
+    !Object.values(spec.jobs ?? {}).some(({ every }) => every);
   const uses = own.length
     ? `[...Object.values(operations).flat(),${own.join(",")}]`
     : "Object.values(operations).flat()";
   return `import assert from "node:assert/strict";
     import {test} from "node:test";
     import {validateClockifyManifest} from "@apet97/clockify-addon-sdk";
-    import {exampleDeliveries,fillWorkspace,${services.testing},watchUpdates} from "@apet97/clockify-addon-sdk/testing";
+    import {exampleDeliveries,fillWorkspace,${saves ? "limitedSettings," : ""}${services.testing},watchUpdates} from "@apet97/clockify-addon-sdk/testing";
     import {emulateAddon} from "@apet97/clockify115-testkit/addon";
     import {routes, ${memory ? "" : "schedules, "}webhookExamples} from "../src/generated/fixtures.js";
     import {${services.metadata}operations} from "../src/generated/operations.js";
@@ -227,7 +235,7 @@ export function e2e({ spec, kept, slots }) {
       });
       t.after(()=>clock.close());
       fillWorkspace(clock,${uses});
-      const updates = watchUpdates(clock);
+      const updates = watchUpdates(clock);${saves ? "\n      const limited = limitedSettings(clock,manifest.settings);" : ""}
       ${memory ? "" : 'const secret = Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString("base64");'}${services.start}
       ${local.setup}
 
@@ -282,6 +290,12 @@ export function e2e({ spec, kept, slots }) {
           const delivery = await send();
           assert.ok(delivery.ok,event+" about "+about+" returned "+delivery.status);
           if (once) assert.equal((await send()).status,204,event+" about "+about);
+        }${
+          saves
+            ? `
+      // Clockify refuses a write that comes too fast, and it must come again.
+      assert.deepEqual(await limited.lost(${memory ? "" : `{settled:()=>settled(${local.finished ? "" : "()=>true"})}`}),[]);`
+            : ""
         }
       assert.ok((await clock.sendLifecycle("DELETED")).ok);
       assert.equal((await clock.sendLifecycle("STATUS_CHANGED",{status:"ACTIVE"})).status,401);

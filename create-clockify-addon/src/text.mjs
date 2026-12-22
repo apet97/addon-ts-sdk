@@ -33,6 +33,17 @@ export async function sameText(name, one, other) {
   );
 }
 
+/** The first five names of a list, and how many more there are. */
+export function listed(names) {
+  const named = names.slice(0, 5);
+  const rest = names.length - named.length;
+  return named.join(", ") + (rest ? ` and ${rest} more` : "");
+}
+
+/** A number with its noun, as in "1 handler" and "2 handlers". */
+export const counted = (count, noun) =>
+  `${count} ${noun}${count === 1 ? "" : "s"}`;
+
 export function digest(text) {
   return createHash("sha256").update(text).digest("hex").slice(0, 16);
 }

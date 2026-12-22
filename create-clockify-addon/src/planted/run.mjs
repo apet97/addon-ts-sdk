@@ -21,6 +21,8 @@ import { helperBugs, helperBugTexts, zoneArgument } from "./helpers.mjs";
 import { chooseSites, codeSites, plantSite, probeSites } from "./sites.mjs";
 
 const CODE_BUGS = 20;
+/** How often a test runs again, without a bug and with it, before the bug counts as missed. */
+const PAIRS = 3;
 const MAX_WORKERS = 4;
 /** A test that runs this much longer with the bug than without it does not end, and somebody notices that. */
 const SLOWER = 5;
@@ -663,21 +665,34 @@ export function withoutRandomIds(seen, known) {
   return shown;
 }
 
+/** Whether all runs showed the same at one place. */
+const alike = ([first, ...others], what) =>
+  others.every((run) => same(first.get(what), run.get(what)));
+
+/** What only the first run shows at one place, and what only the second one shows there. */
+function between(what, right, wrong) {
+  const [bodies, others] = [right, wrong].map(
+    (run) => run.get(what) ?? new Set(),
+  );
+  const was = [...bodies].find((body) => !others.has(body));
+  const is = [...others].find((body) => !bodies.has(body));
+  return { what: what.slice(0, 160), ...excerpts(was, is) };
+}
+
 /**
  * The first thing that somebody can see (an answer, a request to Clockify, a stored row) and that differs with the
- * bug: the same in all runs without it (`rights`), and different in each run with it (`wrongs`).
+ * bug: the same in all runs without it (`rights`), and the same other thing in all runs with it (`wrongs`).
  */
 export function visibleDifference(rights, wrongs) {
   const [right] = rights;
   const [wrong] = wrongs;
-  for (const what of new Set([...right.keys(), ...wrong.keys()])) {
-    const bodies = right.get(what);
-    if (!rights.every((run) => same(bodies, run.get(what)))) continue;
-    if (wrongs.some((run) => same(bodies, run.get(what)))) continue;
-    const was = [...(bodies ?? [])].find((body) => !wrong.get(what)?.has(body));
-    const is = [...(wrong.get(what) ?? [])].find((body) => !bodies?.has(body));
-    return { what: what.slice(0, 160), ...excerpts(was, is) };
-  }
+  for (const what of new Set([...right.keys(), ...wrong.keys()]))
+    if (
+      alike(rights, what) &&
+      alike(wrongs, what) &&
+      !same(right.get(what), wrong.get(what))
+    )
+      return between(what, right, wrong);
 }
 
 /** The values in a page or in JSON text. */
@@ -687,25 +702,43 @@ const values = (bodies = []) =>
   );
 
 /**
- * The first answer that differs between the runs without the bug, and that holds a new value in each run with it. So
- * nobody can tell whether the new value comes from the bug. A page that a test reads until a job ends also differs from
- * run to run, but its values are the same few.
+ * The first thing that each run with the bug shows in another way than all runs without it, while the runs of one side
+ * also differ among themselves. So nobody can tell whether the bug causes it. When the runs without the bug differ, each
+ * run with it must hold a new value: a page that a test reads until a job ends also differs from run to run, but its
+ * values are the same few.
  */
 export function hiddenDifference(rights, wrongs) {
   const [right] = rights;
-  for (const [what, bodies] of right) {
-    if (rights.every((run) => same(bodies, run.get(what)))) continue;
+  const [wrong] = wrongs;
+  const places = [...rights, ...wrongs].flatMap((run) => [...run.keys()]);
+  for (const what of new Set(places)) {
+    if (alike(rights, what)) {
+      const differs = (run) => !same(right.get(what), run.get(what));
+      if (alike(wrongs, what) || !wrongs.every(differs)) continue;
+      return between(what, right, wrong);
+    }
     const shown = new Set(rights.flatMap((run) => values(run.get(what))));
-    const [is, isAgain] = wrongs.map((run) =>
+    const added = wrongs.map((run) =>
       values(run.get(what)).find((value) => !shown.has(value)),
     );
-    if (is === undefined || isAgain === undefined) continue;
+    if (added.includes(undefined)) continue;
     const others = new Set(
       rights.slice(1).flatMap((run) => values(run.get(what))),
     );
-    const was = values(bodies).find((value) => !others.has(value));
-    return { what: what.slice(0, 160), ...excerpts(was, is) };
+    const was = values(right.get(what)).find((value) => !others.has(value));
+    return { what: what.slice(0, 160), ...excerpts(was, added[0]) };
   }
+}
+
+/**
+ * The effect of a bug that no test notices: a `difference` that all runs show, or one that stays `undecided`. More runs
+ * can end an effect, but they cannot begin one.
+ */
+export function effectOf(rights, wrongs) {
+  const difference = visibleDifference(rights, wrongs);
+  if (difference) return { difference };
+  const undecided = hiddenDifference(rights, wrongs);
+  return undecided && { undecided };
 }
 
 /** The part of two texts around their first difference. */
@@ -994,21 +1027,21 @@ export async function checkPlantedBugs({
       let difference;
       let undecided;
       for (const { test, ms, shown, rights, wrong } of met ? passed : []) {
+        const runs = [[...rights], [wrong]];
         // Most bugs that no test notices show nothing in the first run, so nothing needs a second run.
-        if (!visibleDifference(rights.slice(0, 1), [wrong])) continue;
-        // The third run without the bug has the same load beside it as the second one with it.
-        const [wrongAgain, right] = await Promise.all([
-          against(test, ms),
-          trials.run(probed, test, { whole: true }),
-        ]);
-        if (trials.ended) return;
-        const runs = [
-          [...rights, shown(right)],
-          [wrong, shown(wrongAgain)],
-        ];
-        difference = visibleDifference(...runs);
+        let effect = effectOf(...runs);
+        for (let pair = 0; effect && pair < PAIRS; pair++) {
+          // In turn, so both meet the same load: it decides how many states of a page a test sees until a job ends.
+          const right = await trials.run(probed, test, { whole: true });
+          const wrongAgain = await against(test, ms);
+          if (trials.ended) return;
+          runs[0].push(shown(right));
+          runs[1].push(shown(wrongAgain));
+          effect = effectOf(...runs);
+        }
+        difference = effect?.difference;
         if (difference) break;
-        undecided ??= hiddenDifference(...runs);
+        undecided ??= effect?.undecided;
       }
       report.tried++;
       if (

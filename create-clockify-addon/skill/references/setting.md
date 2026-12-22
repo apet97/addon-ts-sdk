@@ -1,6 +1,6 @@
 # Add a setting
 
-Pick the kind. With `managed`, Clockify shows a form from the manifest. Each setting ID is a key of `ctx.settings` in every handler, with a type from the setting type. See the [setting fields](spec.md#setting).
+Pick the kind. With `managed`, Clockify shows a form from the manifest. Each setting ID is a key of `ctx.settings` in every handler, with a type from the setting type. See the [setting fields](spec-parts.md#setting).
 
 ```json
 {
@@ -27,7 +27,9 @@ Pick the kind. With `managed`, Clockify shows a form from the manifest. Each set
 }
 ```
 
-`lifecycle.settingsUpdated` runs after an admin saves the form. `npm run studio` saves managed settings from a form built from the manifest.
+`lifecycle.settingsUpdated` runs after an admin saves the form. `npm run studio` saves managed settings from a form built from the manifest. Clockify waits for its answer, so the handler has 7 s, and nobody saw Clockify send the event again. Let it start a job with `ctx.jobs.start` for work on many records, and send each write there with `writeOnce`. When the handler fails after a rate limit, or takes longer, the kit reports it with this advice.
+
+Clockify can refuse a write of this handler for its rate limit, and the handler has only a few seconds for its answer. Let the handler start a job with `ctx.jobs.start`, and send each write there with `writeOnce`, which waits and sends it again. See `background-job.md`.
 
 A `NUMBER` setting takes whole numbers only. Clockify's form accepts any number, so the add-on refuses 15.5 with HTTP 400 and a message that names the field, and `ctx.settings` keeps the earlier value. When a fraction makes sense, such as 7.5 hours, set `"fractions": true`. Then check each column and calculation that gets the value: an `INTEGER` column cannot hold 7.5 in PostgreSQL. The proposal shows which numbers the setting takes. The `number` field of a form on the add-on's own page works the same way. Clockify's form saves when a changed field loses focus, and each save sends one `SETTINGS_UPDATED`. A field that an admin empties arrives as 0, and -3 arrives as 3, so decide what 0 does. The proposal asks it as `settings.zero`.
 
@@ -35,25 +37,7 @@ A `TXT` or `LINK` setting may leave out `value`, or give `""`, for an empty defa
 
 A dropdown of people (`USER_DROPDOWN_SINGLE` or `USER_DROPDOWN_MULTIPLE`) cannot start empty. The manifest needs a `value`, and at installation Clockify sets it to the person who installs the add-on. So "nobody chosen yet" is not possible with `managed`. When the request needs it, use `hosted`: the add-on draws the form and can offer "nobody". With `managed`, give any text as the `value`, such as `"installer"`, or `["installer"]` for `USER_DROPDOWN_MULTIPLE`, and treat an ID that `users.list` does not know as the installer.
 
-The handler type is `LifecycleHandler<"lifecycle.settingsUpdated">`.
-
-- `workspaceId`: The workspace ID from the verified Clockify token.
-- `addonId`: The add-on ID from the verified Clockify token.
-- `publicOrigin`: The add-on's public base URL, which the manifest gives as `baseUrl`.
-- `parentOrigin`: The exact Clockify origin that frames the add-on pages.
-- `claims`: The claims of the verified Clockify token.
-- `request`: The request: method, path, headers, query and body.
-- `clockify`: The Clockify operations in `uses`, for this workspace. A component, a view and an action call with the viewer's token, and so with the viewer's rights. A webhook, a lifecycle hook, a job and a link page call with the installation token. `installed` and `deleted` have no client. Another operation throws `BridgeGuardError`.
-- `settings`: The managed setting values. A field without a saved value has its declared value.
-- `jobs`: Start this installation's declared jobs and read their subjects.
-- `links`: Signed links to this installation's public link pages.
-- `db`: The add-on's SQL database, or `undefined` with the memory store.
-- `storage`: JSON storage confined to this installation. Uninstall deletes it.
-- `outside`: The services in `outside` of the spec, by ID, such as `ctx.outside.mail.fetch("/search", init)`. A job sends them messages with `ctx.deliver`. There is no other way to call a host outside Clockify. The generated context types them with `WithOutside`; without a declaration there is nothing to call.
-- `variables`: The operator's values of `variables` in the spec, by name, checked at startup. Never log a secret one.
-- `secrets`: The secrets of this installation that a person types or the add-on makes, encrypted at rest. Keep a signing secret, a bot token or a private address here, not in a table or in `storage`. Uninstall deletes them. A value that the operator sets for every installation is a variable, not one of these.
-- `now`: The time in milliseconds since the epoch, on the add-on's clock (the `now` given to `instantiate`): the real time in production, Clockify's time under `checkInvariants` and the local host. Read the time here, not from `Date.now()` or `new Date()`, so that tests run the handler at the dates they choose. A reading of Clockify is as old as its request: to compare which state is newer, take the time before the read.
-- `payload`: The verified lifecycle payload.
+The handler type is `LifecycleHandler<"lifecycle.settingsUpdated">`. `ctx` has `workspaceId`, `addonId`, `publicOrigin`, `parentOrigin`, `claims`, `request`, `clockify`, `settings`, `jobs`, `links`, `db`, `storage`, `outside`, `variables`, `secrets`, `now`, `payload`. `context.md` says what each of them is.
 
 ```ts
 import type { LifecycleHandler } from "../generated/handlers.js";

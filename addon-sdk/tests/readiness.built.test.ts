@@ -59,6 +59,8 @@ it(
       "input.wrong": "pass",
       // The page lets Clockify's error through, and the kit answers with a page that says what happened.
       "pages.outage": "pass",
+      // Its settings page is its own, so Clockify sends no event for it.
+      "settings.limited": "skip",
       "workspaces.apart": "pass",
       // The page shows only the workspace's own name.
       "names.escaped": "skip",

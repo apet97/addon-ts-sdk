@@ -98,6 +98,9 @@ it adds each generated line that `.gitignore` or `.prettierignore` lacks.
 `npm run spec:check` fails while one of them lacks a line of a newer generator. It
 passes when you removed a line that the record has.
 
+`npm run verify` runs `typecheck` and `test` without the scripts that npm adds
+before and after them, such as `pretest`. Put each check of your own into `test`.
+
 Save this as `addon.spec.json`.
 
 ```json quick-start=spec:addon.spec.json
@@ -178,7 +181,10 @@ handlers run after those steps. The deletion hook has no Clockify client.
 After you change the spec, run `npm run regenerate`, implement the new handler
 files, review the files that `npm run doctor` reports as unused, run
 `npm install` if `package.json` changed, then run `npm run format` and
-`npm run verify`.
+`npm run verify`. The add-on is done only when `npm run verify` passes.
+`npm run regenerate`, `npm run typecheck` and `npm test` end with this sentence,
+because each of them checks only a part. The generator also prints what is left
+to do before it, with the handlers that are still stubs.
 
 | Command               | Behavior                                                                                                                                           |
 | --------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -425,10 +431,13 @@ try every bug, which can take some minutes in a project with slow tests.
 
 A bug in the first two kinds is missed only with a reason. Either no test runs the code or
 has the data that the bug needs, or the bug changes an answer of the add-on, a write to Clockify or a
-write to its store, `ctx.storage` included, in two runs, while the runs without the bug agree. When
-the runs without the bug differ, the bug gets `warning E_PLANTED_UNSTABLE`. An ID that the emulator
-draws at random does not count as a difference. A bug that changes nothing of
-this is printed as a `note`, because the changed code can mean the same. A run in which no test notices any
+write to its store, `ctx.storage` included. To be sure of a change, the check runs the test three more
+times without the bug and with it, in turn. All runs without the bug must agree, and all runs with it must
+show the same change. When each run with the bug shows something new, but the runs of one side differ among
+themselves, the bug gets `warning E_PLANTED_UNSTABLE`. What comes and goes from run to run is no effect of
+the bug: an ID that the emulator draws at random, the order of two rows that only such an ID decides, or one
+more state of a page that a test reads until a job ends. A bug without an effect is printed as a `note`,
+because the changed code can mean the same. A run in which no test notices any
 bug gives `warning E_PLANTED_NONE`. All these warnings except `E_PLANTED_TEST` fail `npm run ready`.
 
 All test processes start at the same time of the clock, so a shown minute is the same in each run.
@@ -621,6 +630,10 @@ that a tool can read. The checks are:
   while it answers 429. The kit answers for a page that lets Clockify's error
   through, with a page that says what happened. A page that answers HTTP 500
   without a document, or nothing, fails.
+- `settings.limited`: an admin saves other values of the managed settings while
+  Clockify refuses the first write of each kind for its rate limit, and each
+  refused write comes again. The generated end-to-end test checks it too, unless
+  the add-on has a scheduled job, which may repair the write later.
 - `tokens.stored`: no table of the database holds the installation token in
   plain text, read just before removal.
 - `secrets.stored`: no table holds a secret that a person types in plain text.

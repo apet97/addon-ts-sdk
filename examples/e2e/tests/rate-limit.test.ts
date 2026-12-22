@@ -9,6 +9,7 @@ import {
   receipts,
   seededLacks,
   stores,
+  webhookBody,
   workspace,
 } from "../src/harness.js";
 
@@ -88,7 +89,8 @@ for (const store of stores) {
         ({ id }) => id === FIXTURE_ENTRY_ID,
       );
       const delivery = { idempotencyKey: crypto.randomUUID() };
-      const send = () => clock.sendWebhook("NEW_TIME_ENTRY", entry, delivery);
+      const send = () =>
+        clock.sendWebhook("NEW_TIME_ENTRY", webhookBody(entry), delivery);
       assert.equal((await send()).status, 500, "The first attempt fails.");
       assert.ok((await send()).ok, "Clockify's redelivery succeeds.");
       assert.ok((await send()).ok, "A repeated delivery is accepted.");
