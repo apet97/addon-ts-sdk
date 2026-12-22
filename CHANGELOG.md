@@ -503,6 +503,9 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   `checkInvariants` uses `decisions: "model"`, so the host declined calls the invariants accept
   (`long-entry-flag`'s tag update, `approval-payroll`'s per-user entry list). `openHostSession` now defaults to
   `decisions: "model"` as well; pass `decisions: "recorded"` to allow only recorded answers.
+- `create-clockify-addon --workflow propose` shows the invariants under `removed`, which hold after the add-on is
+  removed, and names each one that changed since the approval. Before, the person who approved did not see them. An
+  approved add-on that has such invariants needs a new approval.
 - `--workflow verify` no longer trusts the project's own invariants test or verify script. An add-on
   that broke an approved invariant passed verify, audit and preview after
   `tests/invariants.test.ts` was edited to `assert.ok(report.ok || true)`. Verify now runs the
