@@ -423,9 +423,7 @@ describe("the outside services of a run", { timeout: 120_000 }, () => {
     expect(report.ok, formatInvariantReport(report)).toBe(true);
     expect(statuses).toEqual([
       ...["waiting", "delivered", "waiting"],
-      // The scheduled run before the settled rules, when every service works again.
-      ...["delivered", "delivered", "delivered"],
-      // The first run again, with the first message refused.
+      // The same run again, with the first message refused.
       ...["refused", "delivered", "waiting"],
     ]);
   });

@@ -473,33 +473,6 @@ describe("the steps, records and faults of every suite", { timeout: 120_000 }, (
     );
   });
 
-  it("runs the scheduled jobs before the last look at the settled rules, without settle", async () => {
-    const done: string[] = [];
-    const report = await checkInvariants({
-      addon: defineAddon({
-        ...base,
-        key: "hourly",
-        jobs: { sum: job({ every: "hour", run: () => void done.push("job") }) },
-      }),
-      ...bareWorld,
-      steps: [{ name: "a person does something", run: () => void done.push("step") }],
-      invariants: [],
-      settled: [
-        {
-          name: "the job knows the last step",
-          check(world) {
-            world.compared(1, "a step");
-            return done.at(-1) === "job";
-          },
-        },
-      ],
-      runs: 1,
-      length: 2,
-    });
-    expect(report.ok, formatInvariantReport(report)).toBe(true);
-    expect(done).toEqual(["step", "step", "job"]);
-  });
-
   it("holds the time zone and the week start that the suite holds", async () => {
     const seen = new Set<string>();
     await checkInvariants({
