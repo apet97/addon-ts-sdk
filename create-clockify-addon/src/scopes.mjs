@@ -11,6 +11,7 @@ import {
   peer,
   sdk,
 } from "./compile.mjs";
+import { compilerHost } from "./compiler-host.mjs";
 import { decisionPoints } from "./decisions.mjs";
 import { outsideFinding, outsideReader } from "./outside-calls.mjs";
 import { pageFindings } from "./page-checks.mjs";
@@ -182,6 +183,7 @@ function analyse(ts, directory, catalog, library = false) {
       resolve(name).startsWith(src),
     ),
     options,
+    host: compilerHost(ts, directory, options),
   });
   const checker = program.getTypeChecker();
   const known = new Set(catalog.map((row) => row.operation));
