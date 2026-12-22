@@ -456,7 +456,9 @@ async function startProject(project, servers, served) {
   );
   if (problems.length)
     throw new Error(`${url}/manifest in ${project}: ${problems.join(" ")}`);
-  await verifyOpenRoutes((path) => probe(url + path), project);
+  // The generator promises these answers. A server that a page writes by hand has its own routes.
+  if (existsSync(spec))
+    await verifyOpenRoutes((path) => probe(url + path), project);
   const health = await probe(`${url}/healthz`);
   if (
     health.status !== 404 &&
