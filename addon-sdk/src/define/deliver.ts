@@ -336,7 +336,7 @@ function judged(
       );
     } catch (error) {
       reportAddonError(onError, error, { source: "job" });
-      return unreadable(status, "readAnswer could not tell what its body means");
+      return unreadable(status, "its answer does not tell whether it has the message");
     }
   };
 }
@@ -401,12 +401,6 @@ export function deliveries({
     const key = [...scope, service, id];
     // The address can hold a token, as a Slack webhook URL does, so the table keeps only its digest.
     const address = hex(await crypto.subtle.digest("SHA-256", bytes(receiver.address)));
-    // After a 2xx answer that nobody could read, only a person may repeat the message, and only if the spec allows a
-    // repeat. A receiver that can be asked answers first.
-    const startsOver =
-      lostAnswer === "send-again" && !readBack
-        ? "(state IN ('waiting', 'refused') OR (state = 'unknown' AND unread = 1))"
-        : "state IN ('waiting', 'refused')";
 
     /**
      * Store a new message, start over one that a person changed, and read it with the hold on its address. `behind` is
@@ -424,13 +418,19 @@ export function deliveries({
           [...key, attempt, address, text, time, time],
         ),
         // A body that may have arrived never changes. Another body is safe only when nobody has the message.
+        // After a 2xx answer that nobody could read, only a person may repeat the message, and only if the spec allows
+        // a repeat. The receiver answers first when it can be asked about the address that got the message.
         sql(
           `UPDATE clockify_addon_deliveries SET
              body = CASE WHEN attempt < ? AND may_have_arrived = 0 THEN ? ELSE body END,
              attempt = CASE WHEN attempt < ? THEN ? ELSE attempt END, address = ?, state = 'waiting', sends = 0,
              unread = 0, reason = NULL, due_at = ?, hold_until = 0, tried_at = NULL, updated_at = ?
-           WHERE ${WHERE} AND ((attempt < ? AND ${startsOver}) OR (address <> ? AND state = 'waiting'))`,
-          [attempt, text, attempt, attempt, address, time, time, ...key, attempt, address],
+           WHERE ${WHERE} AND ((address <> ? AND state = 'waiting') OR (attempt < ? AND (state IN ('waiting', 'refused')
+             OR (state = 'unknown' AND unread = 1 AND ? = 1 AND address <> ?))))`,
+          [
+            ...[attempt, text, attempt, attempt, address, time, time, ...key],
+            ...[address, attempt, lostAnswer === "send-again" ? 1 : 0, readBack ? address : ""],
+          ],
         ),
         sql(`SELECT * FROM clockify_addon_deliveries WHERE ${WHERE}`, key),
         sql(
