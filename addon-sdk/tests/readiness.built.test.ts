@@ -48,6 +48,8 @@ it(
       "jobs.schedules": "pass",
       "jobs.work": "pass",
       "lists.complete": "pass",
+      // The add-on updates no record.
+      "updates.kept": "skip",
       "input.wrong": "pass",
       // The page lets Clockify's error through, and the kit answers with a page that says what happened.
       "pages.outage": "pass",

@@ -1,6 +1,7 @@
 export * from "./requests";
 export {
   INVARIANT_JOB_PROGRESS,
+  INVARIANT_KEPT_FIELDS,
   INVARIANT_UNINSTALL_DATA,
   INVARIANT_UNINSTALL_INSTALLATION,
   INVARIANT_UPGRADE_INSTALLATION,
@@ -32,6 +33,7 @@ export {
   type OutsideReceiver,
 } from "./outside";
 export { formatRefusal, refusalLog, type RefusalLog, type TwinRefusal } from "./refusals";
+export { updateBody, watchUpdates, type UpdateLog } from "./updates";
 export { openTwin, type OpenTwinOptions, type Twin, type TwinReply, type TwinRun } from "./twin";
 export type { TwinEmulator } from "./emulator";
 export { timeEntryFaults, timeEntrySteps } from "./entry-steps";

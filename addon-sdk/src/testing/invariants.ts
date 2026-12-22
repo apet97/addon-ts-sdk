@@ -9,6 +9,7 @@ import { progressReads } from "./job-progress";
 import { INVARIANT_PROJECTION, projectionDifference, reconcileProjections } from "./projections";
 import { outsideReceiver, type OutsideReceiver } from "./outside";
 import { formatRefusal, refusalLog, type TwinRefusal } from "./refusals";
+import { watchUpdates } from "./updates";
 import { databaseOn, virtualTime } from "./virtual-time";
 
 const PARENT_ORIGIN = "https://app.clockify.me";
@@ -425,6 +426,7 @@ export const INVARIANT_UNINSTALL_INSTALLATION = "uninstall removes the installat
 export const INVARIANT_UNINSTALL_DATA = "uninstall removes the add-on's rows";
 export const INVARIANT_UPGRADE_INSTALLATION = "upgrade keeps the installation";
 export const INVARIANT_JOB_PROGRESS = "a handler asks for the progress of a job that exists";
+export const INVARIANT_KEPT_FIELDS = "an update keeps the fields that it does not name";
 /** The name a report gives to a run that ended with an error instead of a broken rule. */
 const RUN_COMPLETES = "the run completes";
 /** Its message: the error, and what was going on. The same error at another step is the same failure. */
@@ -689,6 +691,7 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
     aimFaults(clock);
     // Watch at the twin itself, so that a transport that calls the twin past `next` hides no refusal of the add-on.
     Object.assign(clock, { fetch: watch(clock.fetch) });
+    const updates = watchUpdates(clock);
     const reasons = emulatorRefusals(clock);
     // The add-on and the twin share one clock. A wait moves it at once, and a restart may shift the add-on's.
     const time = await virtualTime(clock);
@@ -902,10 +905,14 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
       );
     };
     const immediate = options.invariants.filter((rule) => rule.immediate);
-    /** Check the rules that opted in now, then let Clockify redeliver and check every rule. */
+    /**
+     * Check the rules that opted in now, then let Clockify redeliver. An update that reset a field comes before the other
+     * rules, because one of them can fail for it.
+     */
     const settled = async (rules: readonly AddonInvariant[], phase: InvariantPhase) => {
       await verify(immediate, phase);
       await redeliver();
+      if (updates.lost.length) fail(INVARIANT_KEPT_FIELDS, phase, updates.lost.join("\n"));
       await verify(rules, phase);
     };
     const builtIn = async (

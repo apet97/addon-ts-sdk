@@ -16,10 +16,11 @@ import { decisionPoints } from "./decisions.mjs";
 import { deliveryFindings } from "./delivery-check.mjs";
 import { outsideFinding, outsideReader } from "./outside-calls.mjs";
 import { pageFindings } from "./page-checks.mjs";
+import { updateChecks } from "./partial-updates.mjs";
 import { isChoice, resourceFlow } from "./resource-flow.mjs";
 import { givesReason, refuse } from "./schema.mjs";
 import { handlerStubs } from "./stubs.mjs";
-import { bare, wraps } from "./syntax.mjs";
+import { bare, returned, wraps } from "./syntax.mjs";
 import { timeChecks } from "./time-checks.mjs";
 import { decisionAdvice, zoneSources } from "./viewer-zone.mjs";
 import { workerGlobals } from "./worker-globals.mjs";
@@ -518,7 +519,9 @@ function analyse(ts, directory, catalog, library = false) {
     const call = ts.isCallExpression(node);
     const target = call ? bare(ts, node.expression) : node;
     if (!ts.isIdentifier(target)) return [];
-    let symbol = checker.getSymbolAtLocation(target);
+    let symbol = ts.isShorthandPropertyAssignment(target.parent)
+      ? checker.getShorthandAssignmentValueSymbol(target.parent)
+      : checker.getSymbolAtLocation(target);
     if (symbol && symbol.flags & ts.SymbolFlags.Alias)
       symbol = checker.getAliasedSymbol(symbol);
     const declaration = symbol?.valueDeclaration;
@@ -530,16 +533,7 @@ function analyse(ts, directory, catalog, library = false) {
       return ts.isVariableDeclaration(declaration)
         ? [...(value ? [value] : []), ...assignedTo(declaration)]
         : [];
-    if (!value || !ts.isFunctionLike(value) || !value.body) return [];
-    if (!ts.isBlock(value.body)) return [value.body];
-    const returned = [];
-    const collect = (item) => {
-      if (ts.isReturnStatement(item)) {
-        if (item.expression) returned.push(item.expression);
-      } else if (!ts.isFunctionLike(item)) ts.forEachChild(item, collect);
-    };
-    collect(value.body);
-    return returned;
+    return value && ts.isFunctionLike(value) ? returned(ts, value) : [];
   }
   /** The day helper of the kit or the client that an expression calls, or undefined. */
   function dayHelper(node) {
@@ -852,6 +846,16 @@ function analyse(ts, directory, catalog, library = false) {
         }
       },
     });
+  const updates =
+    time &&
+    updateChecks({
+      ts,
+      checker,
+      directory,
+      packageOf,
+      sourcesOf,
+      callsTo: time.callsTo,
+    });
   /**
    * What the code reached from a node does. With `repeated`, only what runs each time that the root function runs: a
    * variable from outside the function got its value once, before.
@@ -891,7 +895,10 @@ function analyse(ts, directory, catalog, library = false) {
     /** A call that project code makes itself, which sends a time window unless its request shows none. */
     const direct = (operation, node) => {
       add(operation, node);
-      if (time) note(time.unnamedCall(operation), node);
+      if (time) {
+        note(time.unnamedCall(operation), node);
+        note(updates.partialUpdate(operation, node), node);
+      }
       if (!Object.hasOwn(windows, operation)) return;
       const keys = requestKeys(node);
       const window = keys?.includes("start") || keys?.includes("end");

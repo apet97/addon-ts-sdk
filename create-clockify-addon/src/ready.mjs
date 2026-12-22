@@ -111,6 +111,8 @@ export const readinessGuidance = {
   "jobs.work": "local check: each job runs and calls Clockify",
   "lists.complete": "local check: lists are read to their last page",
   "input.wrong": "local check: wrong input gets an answer below 500",
+  "updates.kept":
+    "local check: an update keeps the fields that its body does not name",
   "pages.outage": "local check: pages answer while Clockify fails",
   "lifecycle.deleted": checklist + "#lifecycle",
   "lifecycle.cleanup": checklist + "#lifecycle",

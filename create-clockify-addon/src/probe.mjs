@@ -441,6 +441,16 @@ export async function main(load, output) {
         },
       }).run()),
     );
+    const { lost, compared } = twin.updates;
+    checks.push({
+      id: "updates.kept",
+      status: lost.length ? "fail" : compared ? "pass" : "skip",
+      message: lost.length
+        ? `An update of the add-on reset fields that its body does not name. ${lost.join(" ")}`
+        : compared
+          ? "Each update of the add-on kept the fields that its body does not name."
+          : "The add-on sent no update that replaces a record.",
+    });
     if (storage.db) {
       // Every table, not only the installation store: a handler may copy the token anywhere.
       const plain = [];

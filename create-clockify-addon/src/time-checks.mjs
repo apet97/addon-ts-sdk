@@ -382,5 +382,5 @@ export function timeChecks({
     };
   }
 
-  return { hoursProduct, staleResend, unnamedCall, otherStopped };
+  return { hoursProduct, staleResend, unnamedCall, otherStopped, callsTo };
 }
