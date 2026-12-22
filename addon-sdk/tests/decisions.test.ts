@@ -619,7 +619,8 @@ describe("the decisions of a request", { timeout: 120_000 }, () => {
     expect(refused).toMatchObject({ code: "E_WORKFLOW_UNDECIDED", item: "settings.zero" });
 
     const group = { id: "limits", title: "Limits", settings: [field, { ...field, id: "week" }] };
-    const states = decisionsOf(form({ groups: [group] }), [], request);
+    const grouped = form({ groups: [group] });
+    const states = decisionsOf(grouped, compileSpec(grouped), request);
     expect(summarizeDecisions(states)).toMatchObject([
       { id: "settings.zero", triggers: ["the settings `limit` and `week` take a number"] },
     ]);

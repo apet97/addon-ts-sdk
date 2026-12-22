@@ -1,6 +1,6 @@
 import { parseVerifiedHttpUrl } from "../shared/loopback";
 import type { AddonRequest } from "../shared/request";
-import type { ClockifyAddonClaims } from "./clockify-signature-parser";
+import type { ClockifyAddonClaims, ClockifyWorkspaceRole } from "./clockify-signature-parser";
 
 export const ClockifyHeaders = {
   SIGNATURE: "clockify-signature",
@@ -22,7 +22,7 @@ export interface ClockifyEnvironmentContext {
   workspaceId?: string;
   addonId?: string;
   user?: string;
-  workspaceRole?: string;
+  workspaceRole?: ClockifyWorkspaceRole;
   language?: string;
   theme?: string;
 }

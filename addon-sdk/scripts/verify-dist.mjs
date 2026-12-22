@@ -273,7 +273,7 @@ try {
 
   for (const [workspaceRole, expected] of [
     [undefined, 401],
-    ["USER", 403],
+    ["REGULAR_USER", 403],
     ["OWNER", 200],
   ]) {
     const url = new URL(`http://127.0.0.1:${port}/component`);

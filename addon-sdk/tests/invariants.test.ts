@@ -552,7 +552,7 @@ describe("checkInvariants and the Clockify twin", { timeout: 60_000 }, () => {
       expect(covered.refusals).toEqual(report.refusals);
       expect(warn).toHaveBeenCalledTimes(1);
 
-      // A request that a step sends as a person is not the add-on's.
+      // A request that a step sends as a person is not the add-on's. It fails the run: the step changed nothing.
       warn.mockClear();
       const person = await checkInvariants({
         addon,
@@ -561,7 +561,7 @@ describe("checkInvariants and the Clockify twin", { timeout: 60_000 }, () => {
           {
             name: "the owner sends an update the twin does not know",
             async run(world) {
-              const { status } = await world.userFetch()(
+              await world.userFetch()(
                 `${world.clock.url}/workspaces/${world.workspaceId}/time-entries/${ENTRY}`,
                 {
                   method: "PUT",
@@ -569,7 +569,6 @@ describe("checkInvariants and the Clockify twin", { timeout: 60_000 }, () => {
                   body: JSON.stringify(body),
                 },
               );
-              expect(status).toBe(501);
             },
           },
         ],
@@ -577,6 +576,15 @@ describe("checkInvariants and the Clockify twin", { timeout: 60_000 }, () => {
         runs: 1,
         length: 1,
       });
+      expect(person.failures).toMatchObject([
+        {
+          invariant: "the run completes",
+          phase: "step",
+          message: expect.stringMatching(
+            /^PUT \S+\/time-entries\/\w+ got no answer\. The emulator cannot answer timeEntries\.update/,
+          ),
+        },
+      ]);
       expect(person.refusals).toEqual([]);
       expect(warn).not.toHaveBeenCalled();
     } finally {
@@ -1128,7 +1136,7 @@ describe("checkInvariants and the rest of the world", { timeout: 120_000 }, () =
         tell: action({
           uses: ["workspaces.get", "users.getCurrentUser"],
           async handler(ctx) {
-            const role = (ctx.claims as { workspaceRole?: string }).workspaceRole;
+            const role = ctx.claims.workspaceRole;
             // The mistake: only the owner counts as an administrator.
             if (role !== "OWNER" && (planted === "role" || role !== "ADMIN"))
               return json({ error: "Only an administrator can read this." }, 403);

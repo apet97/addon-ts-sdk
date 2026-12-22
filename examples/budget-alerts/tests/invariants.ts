@@ -1,9 +1,10 @@
 /**
  * What the budgets must be right about, checked with checkInvariants of @apet97/clockify-addon-sdk/testing against
  * the Clockify twin. The owner logs, times, moves, deletes and restores entries, an admin changes the time zone of the
- * budgets after they were counted, and hours pass. The rules read the page, and count for themselves from the entries
- * that Clockify holds.
+ * budgets after they were counted, hours pass and weeks end. The rules read the page and the alerts, and count for
+ * themselves from the entries that Clockify holds.
  */
+import { sql } from "@apet97/clockify-addon-sdk/stores/sql";
 import {
   defineInvariants,
   type InvariantSetting,
@@ -14,12 +15,14 @@ import { createClockifyClient } from "@apet97/clockify115-sdk";
 
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
+const WEEK = 7 * 24 * HOUR;
 /** A project with a time budget for good, one with a time budget each week, one with a money budget, one with none. */
 const SITE = "00000000000000000000a001";
 const WEEKLY = "00000000000000000000a002";
 const APP = "00000000000000000000a003";
 const OTHER = "00000000000000000000a004";
-const HOURS = 10;
+/** The time budgets, in hours. The one of a week is small, so that a few late entries reach its thresholds. */
+const HOURS = { [SITE]: 10, [WEEKLY]: 3 };
 const CENTS = 100_000;
 /** What an hour on the project with the money budget earns, in minor units. */
 const RATE = 5_000;
@@ -57,13 +60,18 @@ const project = (id: string, name: string, budget: object = {}) => ({
 /** What the steps of one run did: the zone the admin chose, and the deleted entries. */
 interface Run {
   zone: (typeof ZONES)[number];
+  /**
+   * The start of the first week in this zone that the add-on knew while it had no time: each threshold that it reaches
+   * raises an alert. Undefined when the recompute that takes the zone failed, so nobody knows when a later one does.
+   */
+  since: number | undefined;
   readonly deleted: string[];
 }
 const runs = new WeakMap<object, Run>();
 function runOf(world: InvariantWorld): Run {
   const known = runs.get(world.clock);
   if (known) return known;
-  const made: Run = { zone: "UTC", deleted: [] };
+  const made: Run = { zone: "UTC", since: undefined, deleted: [] };
   runs.set(world.clock, made);
   return made;
 }
@@ -72,7 +80,9 @@ const entriesOf = (world: InvariantWorld) =>
   world.clock.state.entries as readonly TwinEntry[];
 const finished = (world: InvariantWorld) =>
   entriesOf(world).filter((entry) => entry.timeInterval.end);
-const iso = (at: number) => new Date(at).toISOString();
+/** Clockify keeps the start and the end of an entry in whole seconds. */
+const iso = (at: number) =>
+  new Date(Math.floor(at / 1000) * 1000).toISOString();
 
 async function send(
   world: InvariantWorld,
@@ -87,11 +97,11 @@ async function send(
       ...(body !== undefined && { body: JSON.stringify(body) }),
     }),
   );
-  // 501: the twin has no measured answer for this change of a person, and it changed nothing. The run goes on.
-  const failure = !response.ok ? ": " + (await response.text()) : "";
-  world.note(`${method} ${path}: ${response.status}${failure}`);
-  if (failure && response.status !== 501)
-    throw new Error(`${method} ${path} returned ${response.status}${failure}`);
+  if (!response.ok)
+    throw new Error(
+      `${method} ${path} returned ${response.status}: ${await response.text()}`,
+    );
+  world.note(`${method} ${path}`);
 }
 
 const pickProject = ({ random }: InvariantWorld) =>
@@ -117,6 +127,7 @@ const stop = (world: InvariantWorld) =>
     end: iso(world.clock.now()),
   });
 
+/** Save the settings, and return whether the recompute that the save starts succeeded. */
 async function configure(world: InvariantWorld) {
   const { zone } = runOf(world);
   const saved = await world.action("/actions/configure", {
@@ -132,7 +143,8 @@ async function configure(world: InvariantWorld) {
   const { recompute } = JSON.parse(text) as {
     recompute: { subjectId?: string };
   };
-  if (recompute.subjectId) await world.finished(recompute.subjectId);
+  if (!recompute.subjectId) return false;
+  return (await world.finished(recompute.subjectId)) === "succeeded";
 }
 
 /** The instant the current week began in the zone: the last local midnight on the workspace's first day. */
@@ -164,12 +176,14 @@ const secondsIn = (
   world: InvariantWorld,
   projectId: string,
   since = Number.NEGATIVE_INFINITY,
+  until = Number.POSITIVE_INFINITY,
 ) =>
   finished(world)
     .filter(
       (entry) =>
         entry.projectId === projectId &&
         Date.parse(entry.timeInterval.start) >= since &&
+        Date.parse(entry.timeInterval.start) < until &&
         Date.parse(entry.timeInterval.start) <= world.now(),
     )
     .reduce(
@@ -234,9 +248,12 @@ export const budgetInvariants = defineInvariants({
   emulator: (_seed: number, { currency }: InvariantSetting) => ({
     seed: {
       projects: [
-        project(SITE, "Site", { timeEstimate: estimate(HOURS) }),
+        project(SITE, "Site", { timeEstimate: estimate(HOURS[SITE]) }),
         project(WEEKLY, "Weekly", {
-          timeEstimate: { ...estimate(HOURS), resetOption: "WEEKLY" },
+          timeEstimate: {
+            ...estimate(HOURS[WEEKLY]),
+            resetOption: "WEEKLY",
+          },
         }),
         project(APP, "App", {
           hourlyRate: { amount: RATE, currency },
@@ -256,6 +273,7 @@ export const budgetInvariants = defineInvariants({
     // The twin has entries of its own, without rates.
     (world.clock.state.entries as unknown[]).splice(0);
     await configure(world);
+    runOf(world).since = weekStarted(world);
   },
   steps: [
     {
@@ -346,9 +364,13 @@ export const budgetInvariants = defineInvariants({
     },
     {
       name: "an admin saves another time zone for the budgets",
-      run(world) {
-        runOf(world).zone = world.random.pick(ZONES)!;
-        return configure(world);
+      async run(world) {
+        const run = runOf(world);
+        const { zone } = run;
+        run.zone = world.random.pick(ZONES)!;
+        const recomputed = await configure(world);
+        if (run.zone !== zone)
+          run.since = recomputed ? weekStarted(world) + WEEK : undefined;
       },
     },
     {
@@ -356,6 +378,14 @@ export const budgetInvariants = defineInvariants({
       async run(world) {
         world.note(JSON.stringify(await world.runSchedules()));
       },
+    },
+    {
+      // The entries that the owner logs after this are mostly in the week that ended.
+      name: "the week ends",
+      run: (world) =>
+        world.advance(
+          weekStarted(world) + WEEK - world.now() + world.random.int(HOUR),
+        ),
     },
     {
       name: "the add-on's process restarts",
@@ -380,12 +410,16 @@ export const budgetInvariants = defineInvariants({
       name: "each time budget counts what Clockify holds in its period",
       async check(world) {
         const page = await rows(world);
-        for (const [name, seconds] of [
-          ["Site", secondsIn(world, SITE)],
-          ["Weekly", secondsIn(world, WEEKLY, weekStarted(world))],
+        for (const [name, hours, seconds] of [
+          ["Site", HOURS[SITE], secondsIn(world, SITE)],
+          [
+            "Weekly",
+            HOURS[WEEKLY],
+            secondsIn(world, WEEKLY, weekStarted(world)),
+          ],
         ] as const) {
           const used = cell(page, name, "time");
-          const expected = `${(seconds / 3600).toFixed(1)} h (${Math.floor(seconds / (HOURS * 36))} %)`;
+          const expected = `${(seconds / 3600).toFixed(1)} h (${Math.floor(seconds / (hours * 36))} %)`;
           if (!used.startsWith(expected))
             return `${name} shows "${used}", but Clockify holds ${expected}.`;
         }
@@ -424,13 +458,17 @@ export const budgetInvariants = defineInvariants({
       name: "each threshold that a time budget is over has an alert",
       async check(world) {
         const page = await rows(world);
-        for (const [name, seconds] of [
-          ["Site", secondsIn(world, SITE)],
-          ["Weekly", secondsIn(world, WEEKLY, weekStarted(world))],
+        for (const [name, hours, seconds] of [
+          ["Site", HOURS[SITE], secondsIn(world, SITE)],
+          [
+            "Weekly",
+            HOURS[WEEKLY],
+            secondsIn(world, WEEKLY, weekStarted(world)),
+          ],
         ] as const)
           for (const percent of THRESHOLDS)
             if (
-              seconds * 100 >= HOURS * 3600 * percent &&
+              seconds * 100 >= hours * 3600 * percent &&
               !cell(page, name, "time").includes("already over") &&
               !page.some(
                 ([, project, threshold]) =>
@@ -439,6 +477,36 @@ export const budgetInvariants = defineInvariants({
               )
             )
               return `${name} is over ${percent} % without an alert.`;
+      },
+    },
+    {
+      name: "each week that reached a threshold has its alert, also for time that came after its end",
+      async check(world) {
+        const { since } = runOf(world);
+        if (since === undefined) return;
+        const alerts = await world.db.run(
+          sql(
+            "SELECT percent, period_start FROM alerts WHERE workspace_id = ? AND project_id = ?",
+            [world.workspaceId, WEEKLY],
+          ),
+        );
+        const raised = new Set(
+          alerts.map(
+            ({ percent, period_start }) =>
+              `${percent} % from ${iso(Number(period_start))}`,
+          ),
+        );
+        for (let week = since; week <= world.now(); week += WEEK) {
+          const seconds = secondsIn(world, WEEKLY, week, week + WEEK);
+          for (const percent of THRESHOLDS) {
+            const alert = `${percent} % from ${iso(week)}`;
+            if (
+              seconds * 100 >= HOURS[WEEKLY] * 3600 * percent &&
+              !raised.has(alert)
+            )
+              return `Weekly has ${(seconds / 3600).toFixed(1)} h, but no alert of ${alert}.`;
+          }
+        }
       },
     },
   ],

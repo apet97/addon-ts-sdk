@@ -32,16 +32,24 @@ each crossing from the stored entries, never from a payload, so a late delivery 
 **Recompute.** After the hourly job corrected the copy, it reads the budgets of the projects and the money totals of
 each budget period from the detailed report, and evaluates every budget.
 
+**Ended periods.** The use of a period can still change after its end: someone adds an entry for last week on Monday, a
+timer runs over the end, or the event of a change never came. A webhook evaluates only the period that runs. The next
+recompute evaluates each ended period whose entries changed, however long ago it ended, for time and for money. So an
+alert about an ended period can come up to an hour later. It names its period on the page, and as `periodStart` and
+`periodEnd` in the message. The add-on keeps one estimate for each budget. It compares an ended period with the estimate
+of the recompute before this one, also when the estimate has changed since.
+
 **Plan.** BASIC is the lowest plan of the add-on. A budget period can be longer than 31 days, and Clockify's
 documentation gives a report over more than 31 days from BASIC on. This was not measured on a FREE workspace.
 
 **Alerts.** Each crossing of a threshold in a budget period raises one alert, numbered in the workspace. A threshold
-arms again when use falls below it, and a new budget period arms every threshold.
+arms again when use falls below it, and each budget period has thresholds of its own.
 
 **Setup.** The first time the add-on knows the use of a budget, at the first settings save or after a new estimate
 or threshold, it raises no alert for the thresholds that use has already reached. The same holds when a change of the
-time zone or the reset moves the start of the period, also for a threshold that raised an alert before. The tab shows
-the highest of them, for example "already over 80 % at setup", and only a later crossing raises an alert. So saving the
+time zone or the reset moves the start of the period, also for a threshold that raised an alert before, and for a period
+that ended before the add-on saw the budget or before such a change. The tab shows the highest of them for the period
+that runs, for example "already over 80 % at setup", and only a later crossing raises an alert. So saving the
 settings never posts a burst of alerts for budgets that were over before the add-on saw them. When the amount of an
 estimate that the add-on already knows is cut, each threshold that use now reaches is a crossing and raises an alert.
 
@@ -65,4 +73,4 @@ the saved secret, also when the webhook URL is removed. Only the clear box remov
 secret. The database holds the secret encrypted (`ctx.secrets`).
 
 **Upgrade.** Migration 4 moves the entries that the earlier releases stored into the copy, so the budgets are right
-before the first recompute.
+before the first recompute. Migration 5 keeps the state of each threshold, so an update raises no alert a second time.

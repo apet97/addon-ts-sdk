@@ -161,6 +161,11 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   instead of unknown. `writeOnce` returns the new status `refused` with the message. A view or action that lets the
   error through answers 400 with the message instead of 500, and so does a page or a link. `inputRefusalOf(error)` gives
   the message elsewhere.
+- The claim `workspaceRole` of a token has the type `ClockifyWorkspaceRole`: `"OWNER"`, `"ADMIN"` or
+  `"REGULAR_USER"`. `requiredRoles` of `registerVerifiedComponent`, `isAdmin(ctx)` and the claims of
+  `signTestToken` take the same type. A comparison with `"TEAM_MANAGER"` or a test token for a `"MEMBER"`
+  does not compile, because Clockify never signs these roles: the token of a team manager says
+  `REGULAR_USER`. The recipe `people.md` shows a view for team managers.
 
 ### Changed
 
@@ -369,6 +374,9 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   and the generated `tests/addon.e2e.test.ts` use it. Each watches the twin itself, so a `transport`
   that answers in its place hides no refusal, and leaves out requests without an add-on token, which
   are a person's.
+- `world.userFetch` of `checkInvariants` throws when the twin has no measured answer (HTTP 501), so the run fails
+  and names the request. Before, a step that went on after a 501 changed nothing, and nobody saw that its suite
+  checked less. Change such a step to a request that Clockify's recordings cover.
 - `create-clockify-addon --ready` has two new checks. `invariants` runs the project's
   `tests/invariants.test.ts`, and warns when the project has none. `twin.refusals` fails when the
   Clockify twin refused a request of the add-on with 501, in the runtime checks or in the invariants.
@@ -467,6 +475,9 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   import that a stopped process left goes on before a newer one starts.
 - `csv-time-import`: Start and Cancel act on the file whose rows the page shows. Before, Start ran the newest preview, also
   when another admin had made it after the page was opened. The page names the person who previewed each file.
+- `client-approval`: its list request no longer asks for a sort order, which no recording of Clockify shows, so
+  `--ready` no longer stops at it. When Clockify's event about a decision comes before the answer to it, or when the
+  answer is lost, the audit trail says that the decision is applied.
 - `client-approval`: a list that Clockify sends in part closes no review. Before, a request that was missing from such a
   list counted as withdrawn, its link ended, and the approver could not decide. The settings page fails instead of
   showing only some of the clients.
@@ -498,6 +509,9 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   read that Clockify refuses for another reason, such as a missing permission, fails the delivery and removes nothing.
 - `long-entry-flag` takes an entry off its page before it changes the tags. Before, an entry that
   became short stayed on the page with its old length when Clockify refused to save it.
+- `long-entry-flag` reads the entry again after it looked up or created its tag, directly before the save. The save sends
+  every field of the entry. Before, an edit that a person made during the tag calls was lost, and an entry that they
+  shortened became long again.
 - `time-ledger` counts a stopped timer, a restored entry and the first part of a split entry at
   once. Before, they waited for the hourly job. `short-entries` corrects a split entry.
 - `short-entries` shows the name of the person who logged an entry, not the user ID, and has a
@@ -539,6 +553,11 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 - The budget-alerts example changes the estimate, the reset and the time zone of a budget together with its use, when a
   recompute has read the report. Before, a webhook during a recompute, or after one that failed, could compare the use
   of the old period with the new estimate and post false alerts.
+- The budget-alerts example raises the alerts of a budget period also after its end. Before, it looked only at the
+  period that runs: an entry for last week that someone added on Monday, a timer that ran over the end of the week and
+  money that was earned after the last hourly run of the week raised no alert. The hourly run now evaluates each ended
+  period whose entries changed. Such an alert names its period on the page, and each message has the new `periodEnd`
+  beside `periodStart`.
 - The client-approval example reads the pending approval list once for each time-entry event, and not at all for an
   entry outside the period of each open review. Before, it read the list once for each open request of the person.
 - The client-approval example ends the review of a client that has no time left in the timesheet, and prepares a new
@@ -849,6 +868,10 @@ bench:agents:dry-run` validates every task and grades the reference solutions wi
   the CLI's structured fields and stderr prefix (never the agent's answer), t28's re-run test
   compares entry state and `changed` rather than counting update requests, and new reference
   solutions cover t12 and t19 (raw) and t26–t30 (platform).
+- The platform reference solutions of t09, t27 and t28 read the record directly before they save it, and decide again from
+  that read. Before, they wrote a tag name that a person had just changed, flagged an entry that had moved to a working
+  day, and swept an entry that had moved out of the month. `solution-edits.built.test.ts` changes the record during the
+  add-on's other calls.
 - `npm run generate:behavior` also copies the model's `errors.match` matchers. `npm run docs:agents`
   reads documented constants through the type checker, so a constant that reads the model renders
   its value.

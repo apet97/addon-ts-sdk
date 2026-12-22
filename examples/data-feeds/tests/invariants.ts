@@ -1,9 +1,9 @@
 /**
  * The data feeds' business invariants, declared with defineInvariants and checked with checkInvariants of
  * @apet97/clockify-addon-sdk/testing against the Clockify twin. Each run makes random entries and a
- * random feed definition from its seed, then random access changes: rotate, revoke, create, and the owner losing or
- * regaining admin access or membership. After each change every serving feed must match a direct report, keep
- * currencies apart and never serve an unknown value as a number, and a feed that should not serve must not.
+ * random feed definition from its seed, then random access changes: rotate, revoke, create, and the admin who defined
+ * the feed losing or regaining admin access or membership. After each change every serving feed must match a direct
+ * report, keep currencies apart and never serve an unknown value as a number, and a feed that should not serve must not.
  */
 import assert from "node:assert/strict";
 import {
@@ -16,10 +16,10 @@ import { SEMANTIC_CATALOG } from "@apet97/clockify115-sdk/semantic";
 import type { emulateAddon } from "@apet97/clockify115-testkit/addon";
 import { tokenCodec } from "../src/generated/codec.js";
 import {
+  GROUPINGS,
   METRIC_NAMES,
   METRICS,
   type DataQuery,
-  type DimensionName,
   type Filters,
   type MetricName,
 } from "../src/lib/measure.js";
@@ -48,16 +48,6 @@ export const INVARIANTS = {
   access: "a revoked feed or an owner without admin access serves nothing",
   uninstall: "uninstall leaves no rows and no working feed",
 } as const;
-/**
- * One- and two-level groupings. The twin answers summary reports grouped by project and by project then user; it has
- * no recording for USER, CLIENT or CLIENT then PROJECT as the outer group (501 even with decisions: "model"), so the
- * feed's other groupings can't be compared here.
- */
-const GROUPINGS: readonly (readonly DimensionName[])[] = [
-  [],
-  ["project"],
-  ["project", "user"],
-];
 const MONEY = ["earned", "cost", "profit"] as const;
 
 function day(offset: number) {
@@ -190,9 +180,8 @@ function directLeaves(
 /**
  * What a row must serve for one metric, read straight from the direct report's group: `currency → value` for a
  * known value (money has one entry per currency, other units one entry under ""), `"none"` for a known empty money
- * list, and `"unknown"` when the group does not carry the value. The twin's summary groups carry `duration` and the
- * requested measure's per-currency `amounts`, but no `entriesCount`, and the catalog says groups never carry billable
- * time: for those the feed's rows must be unknown, which this compares too.
+ * list, and `"unknown"` when the group does not carry the value. The catalog says that no group carries the number of
+ * entries or the billable time: for those the feed's rows must be unknown, which this compares too.
  */
 function expectedCell(
   metric: MetricName,
@@ -605,7 +594,9 @@ interface FeedRun {
   url: string;
   feed: string | undefined;
   readonly stale: string[];
-  readonly owner: { admin: boolean; active: boolean };
+  /** Who defined the feed: the workspace owner, or the second admin, whose access changes. */
+  definer: string;
+  readonly second: { admin: boolean; active: boolean };
 }
 
 const scenarios = new Map<number, ReturnType<typeof scenario>>();
@@ -636,11 +627,17 @@ function twinOf(world: InvariantWorld): FeedTwin {
   return twin;
 }
 
+const hasAccess = ({ second }: FeedRun) => second.admin && second.active;
 const serving = (run: FeedRun) =>
-  Boolean(run.feed) && run.owner.admin && run.owner.active;
+  Boolean(run.feed) && (run.definer === OWNER || hasAccess(run));
 
-async function act(world: InvariantWorld, path: string, body: unknown) {
-  const response = await world.action(path, body);
+async function act(
+  world: InvariantWorld,
+  path: string,
+  body: unknown,
+  user = OWNER,
+) {
+  const response = await world.action(path, body, { user });
   assert.equal(
     response.status,
     200,
@@ -649,13 +646,14 @@ async function act(world: InvariantWorld, path: string, body: unknown) {
   return (await response.json()) as Record<string, unknown>;
 }
 
-async function create(world: InvariantWorld, query: DataQuery) {
+async function create(world: InvariantWorld, query: DataQuery, user: string) {
   const { format } = scenarioOf(world.seed);
-  const reply = await act(world, "/actions/create", {
-    ...CREATE_DEFAULTS,
-    ...definition(query),
-    format,
-  });
+  const reply = await act(
+    world,
+    "/actions/create",
+    { ...CREATE_DEFAULTS, ...definition(query), format },
+    user,
+  );
   return { url: String(reply.url), feed: String(reply.feed) };
 }
 
@@ -686,7 +684,7 @@ export const feedInvariants = defineInvariants({
     const { query, format } = scenarioOf(world.seed);
     // The checks draw from their own stream, so the steps' choices do not move them.
     const r = random(world.seed * 7919 + 1);
-    const { url, feed } = await create(world, query);
+    const { url, feed } = await create(world, query, OTHER);
     runs.set(world, {
       twin,
       query,
@@ -695,7 +693,8 @@ export const feedInvariants = defineInvariants({
       url,
       feed,
       stale: [],
-      owner: { admin: true, active: true },
+      definer: OTHER,
+      second: { admin: true, active: true },
     });
   },
   invariants: [
@@ -724,7 +723,7 @@ export const feedInvariants = defineInvariants({
         const response = await run.twin.pull(run.url, "json");
         const body = await response.text();
         if ((response.status === 200) !== serving(run))
-          return `The current URL answered ${response.status} with feed=${Boolean(run.feed)}, admin=${run.owner.admin}, active=${run.owner.active}.`;
+          return `The current URL answered ${response.status} with feed=${Boolean(run.feed)}, definer=${run.definer}, admin=${run.second.admin}, active=${run.second.active}.`;
         if (!serving(run)) {
           if (![401, 403, 404].includes(response.status))
             return `A refused pull answered ${response.status}.`;
@@ -783,27 +782,29 @@ export const feedInvariants = defineInvariants({
         const run = feedRun(world);
         if (run.feed) return world.note("the feed exists");
         run.stale.push(run.url);
-        const made = await create(world, run.query);
+        // From now on, the access of whoever defines it counts.
+        run.definer = hasAccess(run) ? OTHER : OWNER;
+        const made = await create(world, run.query, run.definer);
         run.url = made.url;
         run.feed = made.feed;
       },
     },
     {
-      name: "the owner's admin access changes",
+      name: "the second admin's role changes",
       run(world) {
         const run = feedRun(world);
-        run.owner.admin = world.random.chance(0.5);
-        run.twin.member(OWNER, { admin: run.owner.admin });
-        world.note(`admin=${run.owner.admin}`);
+        run.second.admin = world.random.chance(0.5);
+        run.twin.member(OTHER, { admin: run.second.admin });
+        world.note(`admin=${run.second.admin}`);
       },
     },
     {
-      name: "the owner's membership changes",
+      name: "the second admin's membership changes",
       run(world) {
         const run = feedRun(world);
-        run.owner.active = world.random.chance(0.5);
-        run.twin.member(OWNER, { active: run.owner.active });
-        world.note(`active=${run.owner.active}`);
+        run.second.active = world.random.chance(0.5);
+        run.twin.member(OTHER, { active: run.second.active });
+        world.note(`active=${run.second.active}`);
       },
     },
   ],

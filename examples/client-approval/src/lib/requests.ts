@@ -127,13 +127,7 @@ export async function findAll(
   let end: Found = { kind: "unlisted" };
   const incomplete = () => (end = { kind: "unknown" });
   for await (const { items } of iterPages(
-    (page: PaginatedRequest) =>
-      clockify.approvals.list({
-        ...page,
-        status,
-        "sort-column": "ID",
-        "sort-order": "ASCENDING",
-      }),
+    (page: PaginatedRequest) => clockify.approvals.list({ ...page, status }),
     {},
     {
       pageSize: PAGE_SIZE,

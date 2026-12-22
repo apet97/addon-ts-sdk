@@ -1,11 +1,16 @@
 import { dropdown, number, text } from "@apet97/clockify-addon-sdk/define";
 import type { FormValues } from "@apet97/clockify-addon-sdk/ui/blocks";
-import { GROUPINGS, METRIC_NAMES } from "./measure.js";
+import { GROUPINGS, METRIC_NAMES, METRICS } from "./measure.js";
 
 /** The field that names one feed. */
 export const feedFields = [
   text({ id: "feed", name: "Feed ID", value: "", required: true }),
 ];
+
+/** The metrics that Clockify's summary report gives for the whole feed, but not for a group. */
+const totalOnly = METRIC_NAMES.filter(
+  (name) => METRICS[name].summary.groupInstead !== null,
+);
 
 /** The fields of the form that defines a feed. */
 export const definitionFields = [
@@ -15,7 +20,7 @@ export const definitionFields = [
     name: "Metrics",
     value: "duration, earned",
     required: true,
-    description: `Separated by commas, from: ${METRIC_NAMES.join(", ")}.`,
+    description: `Separated by commas, from: ${METRIC_NAMES.join(", ")}. ${totalOnly.join(" and ")} have a number only in the total lines, because Clockify reports none per group.`,
   }),
   dropdown({
     id: "by",

@@ -107,7 +107,7 @@ describe("the ci:verify gate and the CI jobs", () => {
     );
     const all = projects.flatMap((project) =>
       ["creator", "built"].includes(project)
-        ? [`${project} 1/2`, `${project} 2/2`]
+        ? [1, 2, 3].map((part) => `${project} ${part}/3`)
         : [`${project} 1/1`],
     );
     expect(projects).toHaveLength(4);

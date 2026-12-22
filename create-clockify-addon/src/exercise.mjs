@@ -179,7 +179,13 @@ export function createExercise(options) {
   const { directory } = options;
   const { schedules, webhookExamples } = options.fixtures;
   const slots = plan.slots.filter(({ route }) => route);
-  const jobs = plan.slots.filter(({ type }) => type === "Job");
+  /** Each job by its name, also the one with which the SDK keeps a projection. */
+  const jobs = [
+    ...plan.slots
+      .filter(({ type }) => type === "Job")
+      .map(({ id, uses }) => ({ job: id.replace(/^jobs\./, ""), uses })),
+    ...plan.kept,
+  ];
   const runs = jobRuns(jobs.length ? storage.db : undefined, traffic);
   const checks = [];
   /** What the exercise causes itself is no finding of the checks "errors" and "twin.refusals". */
@@ -437,8 +443,7 @@ export function createExercise(options) {
   function work() {
     const failures = [];
     const warnings = [];
-    for (const { id, uses } of jobs) {
-      const job = id.replace(/^jobs\./, "");
+    for (const { job, uses } of jobs) {
       const started = runs.of(job);
       for (const { status, startedBy, calls } of started) {
         if (status === "succeeded") continue;
