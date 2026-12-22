@@ -98,10 +98,7 @@ describe("tooling configuration", () => {
 
   it("checks indexed access in every generated project, example and platform solution", () => {
     const folders = [
-      // Other tests keep temporary copies in folders that start with a dot.
-      ...readdirSync(resolve(repoRoot, "examples"))
-        .filter((name) => !name.startsWith("."))
-        .map((name) => `examples/${name}`),
+      ...readdirSync(resolve(repoRoot, "examples")).map((name) => `examples/${name}`),
       ...readdirSync(resolve(repoRoot, "benchmark/solutions")).flatMap((task) => [
         `benchmark/solutions/${task}/platform`,
         `benchmark/solutions/${task}/wrong`,

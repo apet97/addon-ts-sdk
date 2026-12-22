@@ -91,7 +91,7 @@ it(
       expect(from).toBeGreaterThan(-1);
       return recipe.slice(from, recipe.indexOf("```", from));
     };
-    const directory = resolve(import.meta.dirname, `../../examples/.recipe-${crypto.randomUUID()}`);
+    const directory = resolve(import.meta.dirname, `../.recipe-${crypto.randomUUID()}`);
     onTestFinished(() => rm(directory, { recursive: true, force: true }));
     const { components } = JSON.parse(
       recipe.match(/```json\n([^`]*"rules"[^`]*)```/)![1]!,

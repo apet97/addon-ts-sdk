@@ -1,4 +1,4 @@
-import type { WorkspaceData } from "@apet97/clockify-addon-sdk/define";
+import { isDay, type WorkspaceData } from "@apet97/clockify-addon-sdk/define";
 
 /** Collections in the installation's storage. Uninstall deletes them. */
 export const PERIODS = "periods";
@@ -104,8 +104,7 @@ export function bounds(start: string): { from: number; to: number } {
 /** A period start a person may name: a Monday whose week has ended. */
 export function validPeriod(value: unknown, now: number): value is string {
   return (
-    typeof value === "string" &&
-    /^\d{4}-\d{2}-\d{2}$/.test(value) &&
+    isDay(value) &&
     periodOf(Date.parse(`${value}T00:00:00Z`)) === value &&
     bounds(value).to <= now
   );

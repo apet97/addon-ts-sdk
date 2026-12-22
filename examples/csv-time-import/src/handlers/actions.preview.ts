@@ -1,3 +1,4 @@
+import { parseCsv } from "@apet97/clockify-addon-sdk/define";
 import { FormError, parseForm } from "@apet97/clockify-addon-sdk/ui/blocks";
 import type { ActionHandler } from "../generated/handlers.js";
 import {
@@ -5,7 +6,6 @@ import {
   failureText,
   readDirectory,
 } from "../lib/clockify.js";
-import { parseCsv } from "../lib/csv.js";
 import { database, storePreview, type StoredRow } from "../lib/imports.js";
 import {
   entryKey,

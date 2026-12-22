@@ -465,7 +465,7 @@ describe("a direct call of an operation whose time window Clockify reads on the 
   );
 
   it(
-    "shows each accepted call and its reason in the verify step of the request workflow",
+    "shows each accepted finding and its reason in the verify step of the request workflow",
     async () => {
       const directory = await mkdtemp(join(tmpdir(), "creator-helpers-workflow-"));
       onTestFinished(() => rm(directory, { recursive: true, force: true }));
@@ -506,7 +506,9 @@ export const invariants = defineInvariants({
       await generateApprovedAddon({ directory });
       await symlink(resolve(kit, "../node_modules"), join(directory, "node_modules"), "junction");
       const reason = "the import replays a recorded request as it was sent";
-      const source = await format(direct(window, `  // raw-time-window: ${reason}\n`), {
+      const rate = "a rate per second";
+      const product = `  // hours-fraction: ${rate}\n  hours += (hours / 7) * 3600;\n`;
+      const source = await format(direct(window, `${product}  // raw-time-window: ${reason}\n`), {
         parser: "typescript",
       });
       await writeFile(join(directory, `src/handlers/${view}.ts`), source);
@@ -516,6 +518,9 @@ export const invariants = defineInvariants({
       expect(step?.ok, step?.message).toBe(true);
       expect(step?.message).toContain(
         `accepted E_RAW_TIME_WINDOW ${view} calls ${entryList} directly at ${place(source)}. Reason given: ${reason}`,
+      );
+      expect(step?.message).toMatch(
+        new RegExp(`^accepted E_HOURS_FRACTION ${view} .* Reason given: ${rate}$`, "m"),
       );
     },
     timeoutMs,
