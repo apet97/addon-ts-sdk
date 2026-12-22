@@ -7,12 +7,15 @@ import { checkAddonScopes, findAddonImpact } from "create-clockify-addon";
 
 const repository = resolve(import.meta.dirname, "../..");
 const examples = join(repository, "examples");
+/** The projects that a test makes are here and not in examples/, which other tests list at the same time. */
+const kit = join(repository, "addon-sdk");
 const creatorBin = join(repository, "create-clockify-addon/bin/create-clockify-addon.mjs");
 /** Two steps of a real report: `run.mjs --twin` of clockify-ts-sdk's drift check with one planted claim. */
 const driftReport = join(import.meta.dirname, "fixtures/drift-report.json");
 
-const impact = (...args: string[]) =>
-  spawnSync(process.execPath, [creatorBin, ...args], { encoding: "utf8", cwd: examples });
+const impactIn = (cwd: string, ...args: string[]) =>
+  spawnSync(process.execPath, [creatorBin, ...args], { encoding: "utf8", cwd });
+const impact = (...args: string[]) => impactIn(examples, ...args);
 
 /** The source line that a use names. */
 async function lineOf(directory: string, at: string) {
@@ -20,9 +23,9 @@ async function lineOf(directory: string, at: string) {
   return (await readFile(join(directory, file!), "utf8")).split("\n")[Number(line) - 1];
 }
 
-/** A copy of an example beside it, so that its packages resolve. */
+/** A copy of an example in this repository, so that its packages resolve. */
 async function copy(example: string) {
-  const directory = join(examples, `.impact-${crypto.randomUUID()}`);
+  const directory = join(kit, `.impact-${crypto.randomUUID()}`);
   onTestFinished(() => rm(directory, { recursive: true, force: true }));
   await cp(join(examples, example), directory, {
     recursive: true,
@@ -167,7 +170,6 @@ describe("which add-ons and handlers use an operation", { timeout: 180_000 }, ()
     // Every example passes the strict scope check, so its spec lists each operation it calls.
     const expected: string[] = [];
     for (const name of await readdir(examples)) {
-      if (name.startsWith(".")) continue;
       const spec = await readFile(join(examples, name, "addon.spec.json"), "utf8").catch(() => "");
       if (spec.includes('"projects.create"')) expected.push(join(examples, name));
     }
@@ -364,7 +366,7 @@ describe("which add-ons and handlers use an operation", { timeout: 180_000 }, ()
       },
     );
     const folder = basename(directory);
-    const run = impact(folder, "--impact", "timeEntries.get, tags.create,users.list");
+    const run = impactIn(kit, folder, "--impact", "timeEntries.get, tags.create,users.list");
     expect(run.stderr).toBe("");
     expect(run.status).toBe(0);
     const [facts, addon, end] = run.stdout.trimEnd().split("\n\n");
@@ -405,7 +407,7 @@ describe("which add-ons and handlers use an operation", { timeout: 180_000 }, ()
       }),
     );
     expect(
-      impact(folder, "--impact", "timeEntries.get").stdout.trimEnd().split("\n\n").at(-1),
+      impactIn(kit, folder, "--impact", "timeEntries.get").stdout.trimEnd().split("\n\n").at(-1),
     ).toBe("0 of 1 add-ons use it. 1 more can use it: read the lines above.");
   });
 
@@ -440,7 +442,7 @@ describe("which add-ons and handlers use an operation", { timeout: 180_000 }, ()
   });
 
   it("takes an operation from a later project when the client of the first one does not know it", async () => {
-    const folder = join(examples, `.impact-${crypto.randomUUID()}`);
+    const folder = join(kit, `.impact-${crypto.randomUUID()}`);
     onTestFinished(() => rm(folder, { recursive: true, force: true }));
     const old = join(folder, "a/node_modules/@apet97/clockify115-sdk");
     await mkdir(old, { recursive: true });

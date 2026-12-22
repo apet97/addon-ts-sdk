@@ -1,10 +1,9 @@
-import { parseCsv } from "./csv-text.js";
+import { parseCsv, parseTime } from "@apet97/clockify-addon-sdk/define";
 import {
   digest,
   fold,
   iso,
   validZone,
-  wallClock,
   type SourceAdapter,
   type SourceEntry,
   type SourcePerson,
@@ -38,23 +37,8 @@ export interface CsvInput {
   readonly timeZone: string;
 }
 
-const TIME =
-  /^(\d{4}-\d{2}-\d{2})[T ](\d{2}):(\d{2})(?::(\d{2}))?(Z|[+-]\d{2}:?\d{2})?$/i;
 const CLOCK = /^(\d+):([0-5]\d)$/;
 const HOURS = /^\d+(?:\.\d+)?$/;
-
-function instant(text: string, timeZone: string): number | undefined {
-  const match = TIME.exec(text.trim());
-  if (!match) return undefined;
-  const [, day, hours, minutes, secs, offset] = match as unknown as (
-    string | undefined
-  )[];
-  if (offset) return Date.parse(text.trim().replace(" ", "T"));
-  return (
-    wallClock(day!, Number(hours) * 60 + Number(minutes), timeZone) +
-    Number(secs || 0) * 1_000
-  );
-}
 
 function duration(text: string): number | undefined {
   const value = text.trim();
@@ -126,19 +110,29 @@ export const csvAdapter: SourceAdapter<CsvInput> = {
       const skip = (reason: string) => skipped.push({ id, reason });
       const name = cell("person");
       const email = cell("email");
-      const start = instant(cell("start"), input.timeZone);
-      const end = cell("end")
-        ? instant(cell("end"), input.timeZone)
-        : start !== undefined && duration(cell("duration")) !== undefined
-          ? start + duration(cell("duration"))!
-          : undefined;
+      const from = parseTime(cell("start"), input.timeZone);
+      const to = cell("end")
+        ? parseTime(cell("end"), input.timeZone)
+        : undefined;
+      const length = duration(cell("duration"));
+      const start = from?.time;
+      const end =
+        cell("end") || start === undefined || length === undefined
+          ? to?.time
+          : start + length;
       const billableRate = rate(cell("billable_rate"));
       const costRate = rate(cell("cost_rate"));
       const billable = fold(cell("billable"));
       if (!name) skip(`Row ${row}: the person is empty.`);
       else if (start === undefined || end === undefined)
         skip(`Row ${row}: the start or the end is not a time.`);
+      else if (from?.skipped || to?.skipped)
+        skip(
+          `Row ${row}: the start or the end does not exist in ${input.timeZone}, because the clocks went forward.`,
+        );
       else if (end <= start) skip(`Row ${row}: a correction (no time).`);
+      else if (Number.isNaN(new Date(end).getTime()))
+        skip(`Row ${row}: the duration is too long.`);
       else if (billableRate === null || costRate === null)
         skip(`Row ${row}: a rate is not an amount.`);
       else if (!["", "yes", "no", "true", "false"].includes(billable))

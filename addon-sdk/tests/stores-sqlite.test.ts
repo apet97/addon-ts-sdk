@@ -102,6 +102,35 @@ it("retries a busy WAL setup and closes the connection after a permanent setup e
   }
 });
 
+it("tries a busy WAL setup again after short random pauses, so that two connections do not stay in step", () => {
+  const exec = DatabaseSync.prototype.exec;
+  let now = 0;
+  const pauses: number[] = [];
+  const mocks = [
+    vi.spyOn(performance, "now").mockImplementation(() => now),
+    vi.spyOn(Atomics, "wait").mockImplementation((_cells, _index, _value, pause = 0) => {
+      pauses.push(pause);
+      now += pause;
+      return "timed-out";
+    }),
+    vi.spyOn(DatabaseSync.prototype, "exec").mockImplementation(function (
+      this: DatabaseSync,
+      query,
+    ) {
+      if (query === "PRAGMA journal_mode = WAL" && now < 4900)
+        throw Object.assign(new Error("busy"), { errcode: 261 });
+      return exec.call(this, query);
+    }),
+  ];
+  try {
+    createSqliteDatabase(temporaryFile()).close();
+  } finally {
+    for (const mock of mocks) mock.mockRestore();
+  }
+  expect(Math.max(...pauses)).toBeLessThanOrEqual(64);
+  expect(new Set(pauses).size).toBe(pauses.length);
+});
+
 it("races independent SQLite connections in two threads on migration, claim and both CAS paths", async () => {
   const filename = temporaryFile();
   const barriers = new Int32Array(new SharedArrayBuffer(5 * Int32Array.BYTES_PER_ELEMENT));

@@ -56,6 +56,7 @@ export {
   type ImportedPiece,
 } from "./import-plan";
 export { workedDays, workShifts, type WorkShift } from "./shifts";
+export { parseCsv, parseTime, type ParsedCsv, type ParsedTime } from "./parse";
 export { stopTimer, type StopTimerResult } from "./timers";
 export {
   writeOnce,

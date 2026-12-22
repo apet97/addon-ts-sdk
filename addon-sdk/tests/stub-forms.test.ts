@@ -50,7 +50,7 @@ it(
     timeout: 60_000,
   },
   async (test) => {
-    const directory = resolve(import.meta.dirname, `../../examples/.forms-${crypto.randomUUID()}`);
+    const directory = resolve(import.meta.dirname, `../.forms-${crypto.randomUUID()}`);
     onTestFinished(() => rm(directory, { recursive: true, force: true }));
     await generateFromSpec({ directory, spec: spec as never });
     const handlers = join(directory, "src/handlers");

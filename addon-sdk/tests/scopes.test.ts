@@ -6,17 +6,16 @@ import { checkAddonScopes, generateFromSpec } from "create-clockify-addon";
 
 const check = (directory: string) => checkAddonScopes({ directory });
 
-const examples = resolve(import.meta.dirname, "../../examples");
-const ledger = join(examples, "time-ledger");
+const ledger = resolve(import.meta.dirname, "../../examples/time-ledger");
 const creator = resolve(
   import.meta.dirname,
   "../../create-clockify-addon/bin/create-clockify-addon.mjs",
 );
 const timeoutMs = 60_000;
 
-/** A copy of the full-feature example beside it, so its packages resolve, with one change applied. */
+/** A copy of the full-feature example in this repository, so its packages resolve, with one change applied. */
 async function variant(change: (at: (name: string) => string) => Promise<void>) {
-  const directory = join(examples, `.scopes-${crypto.randomUUID()}`);
+  const directory = resolve(import.meta.dirname, `../.scopes-${crypto.randomUUID()}`);
   onTestFinished(() => rm(directory, { recursive: true, force: true }));
   await cp(ledger, directory, {
     recursive: true,
@@ -179,7 +178,7 @@ const SPEC = {
 };
 
 async function paged(body: string, change: object = {}) {
-  const directory = join(examples, `.pages-${crypto.randomUUID()}`);
+  const directory = resolve(import.meta.dirname, `../.pages-${crypto.randomUUID()}`);
   onTestFinished(() => rm(directory, { recursive: true, force: true }));
   await generateFromSpec({ directory, spec: { ...SPEC, ...change } as never });
   const file = join(directory, "src/handlers/components.panel.ts");

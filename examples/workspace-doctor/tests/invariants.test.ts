@@ -105,6 +105,27 @@ test("a member who is not in the workspace is a form error, not a guess", async 
   }
 });
 
+test("a date that does not exist is a form error at its own field", async () => {
+  const run = await lab(scenario(new Set()));
+  try {
+    for (const [from, to, field] of [
+      ["2026-13-01", "2026-13-02", "from"],
+      ["2026-02-30", "2026-03-02", "from"],
+      ["2026-03-01", "2026-00-10", "to"],
+      ["2026-03-01", "2026-03-32", "to"],
+      ["2026-03-01", "10.3.2026", "to"],
+    ] as const) {
+      const asked = await run.ask({ symptom: "any", from, to });
+      assert.equal(asked.status, 400, `${from} to ${to}`);
+      assert.deepEqual(asked.errors, {
+        [field]: "Enter a date as YYYY-MM-DD.",
+      });
+    }
+  } finally {
+    await run.close();
+  }
+});
+
 test("with nothing to explain, it says so and names no cause", async () => {
   const run = await lab(scenario(new Set()));
   try {
