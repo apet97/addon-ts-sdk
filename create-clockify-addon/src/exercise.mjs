@@ -666,15 +666,28 @@ export function createExercise(options) {
           `${operation} (page ${Math.max(...read.keys())}, in ${label})`,
       );
     const short = unique(traffic.shortLists());
+    const unopened = traffic.unopenedLists(
+      plan.slots.flatMap(({ uses = [] }) => uses),
+    );
     checks.push(
       verdict("lists.complete", {
+        none:
+          traffic.openedLists.size || unopened.length
+            ? undefined
+            : "The add-on uses no list that comes in pages.",
         warnings: open,
         warned:
           "These lists go on after the last page that the add-on read. If it needs every row, read the pages until the list ends:",
         passed: "The add-on read every list that it opened to the end.",
-        unseen: short.length
-          ? `The emulator holds one page or less of these lists, so nothing shows that the add-on reads them to the end: ${join(short)}.`
-          : undefined,
+        unseen:
+          [
+            short.length &&
+              `The emulator holds one page or less of these lists, so nothing shows that the add-on reads them to the end: ${join(short)}.`,
+            unopened.length &&
+              `This run never called these lists of \`uses\`, so nothing shows that the add-on reads them to the end: ${join(unopened)}. Test each with the settings and records that make the add-on read it.`,
+          ]
+            .filter(Boolean)
+            .join(" ") || undefined,
       }),
     );
   }

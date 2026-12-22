@@ -116,7 +116,7 @@ describe("an add-on that does nothing", () => {
       "Job",
       "jobs.nightly",
       `if (!(await ctx.storage.get("rules", "main"))) return;
-  await ctx.clockify.users.list({});
+  await ctx.clockify.users.list({ "page-size": 1 });
   throw new Error("Never seen.");`,
     ),
   };
@@ -133,6 +133,12 @@ describe("an add-on that does nothing", () => {
       expect(found("jobs.work")).toMatchObject({
         status: "warn",
         message: expect.stringContaining("nightly (it called none of users.list)."),
+      });
+      expect(found("lists.complete")).toMatchObject({
+        status: "warn",
+        message: expect.stringContaining(
+          "This run never called these lists of `uses`, so nothing shows that the add-on reads them to the end: users.list.",
+        ),
       });
       expect(found("lifecycle.cleanup")).toMatchObject({
         status: "warn",

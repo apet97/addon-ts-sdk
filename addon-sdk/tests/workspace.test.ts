@@ -1,6 +1,6 @@
 import { emulateAddon } from "@apet97/clockify115-testkit/addon";
 import { expect, it, onTestFinished } from "vitest";
-import { exampleDeliveries, fillWorkspace } from "../src/testing";
+import { exampleDeliveries, fillWorkspace, watchUpdates } from "../src/testing";
 
 const manifest = {
   key: "workspace-test",
@@ -18,6 +18,9 @@ const manifest = {
     "WORKSPACE_READ",
     "INVOICE_READ",
     "TIME_OFF_READ",
+    ...["TIME_ENTRY", "PROJECT", "CLIENT", "TASK", "EXPENSE", "INVOICE"].map(
+      (group) => `${group}_WRITE`,
+    ),
   ],
 };
 
@@ -89,6 +92,33 @@ it.each([
   );
   expect(first).toBe(50);
   expect(second).toBeGreaterThan(0);
+});
+
+// An update that names a part of a record resets the rest. A record without values would hide it.
+const day = "2026-12-22T00:00:00Z";
+const invoice = { number: "INV-1", currency: "USD", issuedDate: day, dueDate: day };
+it.each([
+  ["clients.update", "clients", "/clients/{id}", { name: "New name" }],
+  ["projects.update", "projects", "/projects/{id}", { name: "New name" }],
+  ["tasks.update", "tasks", "/projects/{projectId}/tasks/{id}", { name: "New name" }],
+  ["expenseCategories.update", "expenseCategories", "/expenses/categories/{id}", { name: "New" }],
+  ["invoices.update", "invoices", "/invoices/{id}", invoice],
+  ["timeEntries.update", "entries", "/time-entries/{id}", { start: "2026-12-21T09:00:00Z" }],
+])("gives %s a record that can lose a value", async (operation, table, path, body) => {
+  const { clock } = workspace(["invoices.list"]);
+  const { lost } = watchUpdates(clock);
+  const [record] = (clock.state as unknown as Record<string, Record<string, unknown>[]>)[table]!;
+  const place = path.replace(/\{(\w+)\}/g, (_, field: string) => String(record![field]));
+  const response = await clock.fetch(
+    `${clock.backendUrl}/workspaces/${clock.workspaceId}${place}`,
+    {
+      method: "PUT",
+      headers: { "x-addon-token": clock.authToken, "content-type": "application/json" },
+      body: JSON.stringify(body),
+    },
+  );
+  expect(response.status, await response.text()).toBe(200);
+  expect(lost.join("\n")).toContain(`E_PARTIAL_UPDATE ${operation} changed`);
 });
 
 it("holds people with no, one and two managers, and entries and a timer that a report can read", async () => {

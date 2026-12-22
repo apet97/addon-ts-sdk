@@ -6,6 +6,7 @@ import { broke, planted } from "./planted.js";
 const listed = "the page lists exactly the entries that break the rule";
 const changed = "each chosen entry has a text, and nothing else changes";
 const outcome = "the page gives the outcome of each entry of the last fix";
+const kept = "an update keeps the fields that it does not name";
 for (const [bug, file, original, replacement, ...expected] of [
   [
     "changes an entry that a person described since the preview",
@@ -19,7 +20,7 @@ for (const [bug, file, original, replacement, ...expected] of [
     "handlers/jobs.fix.ts",
     "timeEntryUpdate.body(entry, change(text))",
     "{ start: entry.timeInterval.start, end: entry.timeInterval.end ?? undefined, ...change(text) }",
-    changed,
+    kept,
   ],
   [
     "skips the last entry",

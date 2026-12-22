@@ -206,7 +206,7 @@ export function e2e({ spec, kept, slots }) {
   return `import assert from "node:assert/strict";
     import {test} from "node:test";
     import {validateClockifyManifest} from "@apet97/clockify-addon-sdk";
-    import {exampleDeliveries,fillWorkspace,${services.testing}} from "@apet97/clockify-addon-sdk/testing";
+    import {exampleDeliveries,fillWorkspace,${services.testing},watchUpdates} from "@apet97/clockify-addon-sdk/testing";
     import {emulateAddon} from "@apet97/clockify115-testkit/addon";
     import {routes, ${memory ? "" : "schedules, "}webhookExamples} from "../src/generated/fixtures.js";
     import {${services.metadata}operations} from "../src/generated/operations.js";
@@ -227,6 +227,7 @@ export function e2e({ spec, kept, slots }) {
       });
       t.after(()=>clock.close());
       fillWorkspace(clock,${uses});
+      const updates = watchUpdates(clock);
       ${memory ? "" : 'const secret = Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString("base64");'}${services.start}
       ${local.setup}
 
@@ -284,6 +285,8 @@ export function e2e({ spec, kept, slots }) {
         }
       assert.ok((await clock.sendLifecycle("DELETED")).ok);
       assert.equal((await clock.sendLifecycle("STATUS_CHANGED",{status:"ACTIVE"})).status,401);
+      // Clockify resets what the body of an update leaves out.
+      assert.deepEqual(updates.lost,[]);
     });`;
 }
 
@@ -336,7 +339,8 @@ const twinDatabase = {
  */
 export function twinHelper(spec) {
   const store = twinDatabase[spec.store];
-  return `import type {TestContext} from "node:test";
+  return `import assert from "node:assert/strict";
+    import type {TestContext} from "node:test";
     import {openTwin, type OpenTwinOptions} from "@apet97/clockify-addon-sdk/testing";
     import {emulateAddon} from "@apet97/clockify115-testkit/addon";
     import {addon} from "../src/generated/addon.js";
@@ -357,6 +361,8 @@ export function twinHelper(spec) {
      *
      * ctx.now() is the emulator's clock. It starts at the option now, and a pause of the add-on moves it
      * without waiting. transport stands between the add-on and Clockify, to count or change a request.
+     *
+     * The test fails when an update of the add-on reset a field that its body did not name.
      */
     export async function startTwin(t:TestContext, {transport, env, ...emulator}:TwinOptions = {}) {
       ${store ? 'const secret = Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString("base64");' : ""}
@@ -364,7 +370,10 @@ export function twinHelper(spec) {
         addon, emulate:emulateAddon, emulator, transport,
         ${store ? "env:{codec:tokenCodec(secret), ...env}, database," : "env,"}
       });
-      t.after(()=>twin.close());
+      t.after(async ()=>{
+        await twin.close();
+        assert.deepEqual(twin.updates.lost,[]);
+      });
       return twin;
     }`;
 }

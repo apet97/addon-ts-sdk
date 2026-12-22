@@ -5,6 +5,7 @@ import { inspect, isDeepStrictEqual } from "node:util";
 import { addonTables, cleanupCheck, tableTexts } from "./cleanup.mjs";
 import { compileSpec } from "./compile.mjs";
 import { createExercise } from "./exercise.mjs";
+import { pagesOf } from "./first-pages.mjs";
 import { acceptedForeign, refused } from "./foreign-requests.mjs";
 import { memoryCodec, watchLinks } from "./link-pages.mjs";
 import { giveOddNames, watchNames } from "./odd-names.mjs";
@@ -121,15 +122,6 @@ export async function database(store, load) {
   };
 }
 
-/** Whether the input of an operation has a field for the page: in its query, its body or a filter in the body. */
-function takesPage(schema) {
-  const { properties = {} } = schema ?? {};
-  return (
-    Object.hasOwn(properties, "page") ||
-    Object.values(properties).some(takesPage)
-  );
-}
-
 /** The same add-on with each run of a job in its own trace, so that no job counts the calls of another one. */
 export function tracedJobs(redefineAddon, addon, traffic) {
   const jobs = Object.entries(addon.definition.jobs ?? {});
@@ -205,6 +197,7 @@ export async function main(load, output, again) {
     { exampleDeliveries, fillWorkspace, openTwin, watchMessages },
     { LINK_HEADER, redefineAddon },
     { findOperation },
+    { behavior },
     { addon },
     fixtures,
   ] = await Promise.all([
@@ -213,6 +206,7 @@ export async function main(load, output, again) {
     load("@apet97/clockify-addon-sdk/testing"),
     load("@apet97/clockify-addon-sdk/define"),
     load("@apet97/clockify115-sdk/operations"),
+    load("@apet97/clockify115-sdk/behavior"),
     import(file("src/generated/addon.ts")),
     import(file("src/generated/fixtures.ts")),
   ]);
@@ -234,7 +228,8 @@ export async function main(load, output, again) {
   let emulator;
   let unlogged;
   let twin;
-  const isPaged = (operation) => takesPage(findOperation(operation)?.input);
+  const isPaged = (operation) =>
+    Boolean(findOperation(operation) && pagesOf(behavior, operation));
   const { pathname: basePath } = new URL(manifest.baseUrl);
   const names = watchNames();
   /** Let the checks look at each answer of the add-on. `other` tells that the second workspace got it. */
@@ -484,6 +479,16 @@ export async function main(load, output, again) {
         },
       }).run()),
     );
+    const { lost, compared } = twin.updates;
+    checks.push({
+      id: "updates.kept",
+      status: lost.length ? "fail" : compared ? "pass" : "skip",
+      message: lost.length
+        ? `An update of the add-on reset fields that its body does not name. ${lost.join(" ")}`
+        : compared
+          ? "Each update of the add-on kept the fields that its body does not name."
+          : "The add-on sent no update that replaces a record.",
+    });
     if (storage.db) {
       // Every table, not only the installation store: a handler may copy the token anywhere.
       const plain = [];

@@ -10,8 +10,11 @@ it(
       "deployment",
       "listing",
       "tests.routes",
+      // It reads no list with pages, and it sends no update.
+      "lists.complete",
       // Only admins can call its one action.
       "actions.access",
+      "updates.kept",
       // The page shows only the workspace's own name.
       "names.escaped",
       "invariants",
