@@ -58,7 +58,7 @@ const rows = (html: string) =>
 // action the way Clockify does, with a signed token. Run them with npm test. A failing handler prints a
 // [clockify-addon] line with the cause.
 test("the page bills the chosen client for this month, and refuses a member", async (t) => {
-  // Tokyo is UTC+9 all year.
+  // Tokyo is UTC+9 all year. There it is 1:00 on November 1. In UTC it is still October.
   const work = { projectId: JOINED, billable: true, rate: 10000 };
   const northwind = {
     clientId: NORTHWIND,
@@ -67,7 +67,7 @@ test("the page bills the chosen client for this month, and refuses a member", as
   };
   const twin = await startTwin(t, {
     timeZone: "Asia/Tokyo",
-    now: "2026-11-10T03:00:00Z",
+    now: "2026-10-31T16:00:00Z",
     seed: {
       clients: [{ id: NORTHWIND, name: "Northwind" }],
       projects: [

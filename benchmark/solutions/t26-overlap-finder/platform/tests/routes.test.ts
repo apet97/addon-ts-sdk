@@ -53,10 +53,10 @@ const rows = (html: string) =>
 // action the way Clockify does, with a signed token. Run them with npm test. A failing handler prints a
 // [clockify-addon] line with the cause.
 test("the page shows an admin everyone's overlaps of this week, and a member only their own", async (t) => {
-  // A Wednesday. Tokyo is UTC+9 all year, and the week starts on Monday, November 9.
+  // Tokyo is UTC+9 all year. There it is 1:00 on Monday, November 9, and the week has begun. In UTC it is still Sunday.
   const twin = await startTwin(t, {
     timeZone: "Asia/Tokyo",
-    now: "2026-11-11T03:00:00Z",
+    now: "2026-11-08T16:00:00Z",
     seed: {
       entries: [
         entry("2026-11-08T14:00:00Z", 2, { description: "Sunday" }),
@@ -95,14 +95,20 @@ test("the page shows an admin everyone's overlaps of this week, and a member onl
       "30",
     ],
   ]);
-  // The profile of the member has the time zone UTC.
-  assert.deepEqual(await open("/overlaps", { user: OTHER, role: "member" }), [
+  // The profile of the member has the time zone UTC, where this week is the next one.
+  assert.deepEqual(
+    await open("/overlaps?from=2026-11-09&to=2026-11-15", {
+      user: OTHER,
+      role: "member",
+    }),
     [
-      "Call<br />10 Nov 2026, 01:00–03:00",
-      "No description<br />10 Nov 2026, 02:00–02:30",
-      "30",
+      [
+        "Call<br />10 Nov 2026, 01:00–03:00",
+        "No description<br />10 Nov 2026, 02:00–02:30",
+        "30",
+      ],
     ],
-  ]);
+  );
   assert.deepEqual(await open("/overlaps?from=2026-11-16&to=2026-11-16"), [
     [
       "Mock User",
