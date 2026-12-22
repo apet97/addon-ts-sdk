@@ -470,6 +470,62 @@ function unknownCalls(ts, program, source, plan) {
   return found;
 }
 
+/** The rules of the file that never say what they compared, so the harness could not count them as proved. */
+function silentRules(ts, source) {
+  const declared = source.statements.flatMap((statement) => {
+    const nodes = ts.isVariableStatement(statement)
+      ? [...statement.declarationList.declarations]
+      : [statement];
+    return nodes.flatMap((node) =>
+      node.name && ts.isIdentifier(node.name)
+        ? [{ name: node.name.text, text: node.getText(source) }]
+        : [],
+    );
+  });
+  const imported = source.statements.flatMap((statement) => {
+    const bindings =
+      ts.isImportDeclaration(statement) && statement.importClause;
+    const named = bindings && bindings.namedBindings;
+    return [
+      ...(bindings?.name ? [bindings.name.text] : []),
+      ...(named && ts.isNamedImports(named)
+        ? named.elements.map(({ name }) => name.text)
+        : named
+          ? [named.name.text]
+          : []),
+    ];
+  });
+  /** The names that lead to a call of world.compared. A helper of another file may make it, so it counts. */
+  const leads = new Set(["compared", ...imported]);
+  const mentions = (text) =>
+    [...leads].some((name) => new RegExp(`\\b${name}\\b`).test(text));
+  for (let before = 0; before !== leads.size;) {
+    before = leads.size;
+    for (const { name, text } of declared) if (mentions(text)) leads.add(name);
+  }
+  const found = [];
+  source.forEachChild(function visit(node) {
+    const list = node.parent?.parent;
+    if (
+      ts.isObjectLiteralExpression(node) &&
+      list &&
+      ts.isPropertyAssignment(list) &&
+      ["invariants", "settled", "removed"].includes(list.name.text)
+    ) {
+      const part = (key) =>
+        node.properties.find((item) => item.name?.text === key);
+      const name = part("name")?.initializer?.text;
+      const check = part("check");
+      if (name && check && !mentions(check.getText(source))) {
+        const { line } = source.getLineAndCharacterOfPosition(check.getStart());
+        found.push(`${file}:${line + 1} the rule ${JSON.stringify(name)}`);
+      }
+    }
+    node.forEachChild(visit);
+  });
+  return found;
+}
+
 /** Load the invariants in a process of their own, build each run's emulator, inject each fault and run the migrations. */
 async function trial(directory, spec, known, generated) {
   const loader = locate("tsx", directory);
@@ -549,6 +605,10 @@ export async function invariantFindings(ts, directory, plan) {
     ...unknownCalls(ts, program, source, plan).map((message) => ({
       code: "E_INVARIANTS_UNKNOWN_PART",
       message: `${message} Correct the name, or add the part to addon.spec.json.`,
+    })),
+    ...silentRules(ts, source).map((rule) => ({
+      code: "E_INVARIANTS_NOT_COMPARED",
+      message: `${rule} never says what it compared, so a run without a matching record would count as proved. Call world.compared(records.length, "the record that the rule needs") in its check.`,
     })),
     ...(await trial(directory, plan.spec, known, generated)),
   ];

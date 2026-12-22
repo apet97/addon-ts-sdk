@@ -80,7 +80,7 @@ const suite = ({ step = "", options = "", before = "" } = {}) => `import {
 } from "@apet97/clockify-addon-sdk/testing";
 ${before}
 export const invariants = defineInvariants({
-  invariants: [{ name: "a goal is kept", check: () => undefined }],
+  invariants: [{ name: "a goal is kept", check: (world: InvariantWorld) => world.compared(1, "a goal") }],
   steps: [{ name: "an admin works", async run(world: InvariantWorld) { world.note("start"); ${step} } }],
   ${options}
 });
@@ -356,6 +356,36 @@ export default [
     expect(
       await refused(spec, suite().replace('name: "an admin works",', "$& weight: 0,")),
     ).toContain("Give at least one step a positive weight.");
+  });
+
+  it("refuses a rule that never says what it compared", async () => {
+    const rule = (check: string, before = "") =>
+      suite({ before }).replace(/check: .* }\],/, () => `check: ${check} }],`);
+    expect(await refused(spec, rule("() => undefined"))).toMatch(
+      /E_INVARIANTS_NOT_COMPARED workflow\/invariants\.ts:\d+ the rule "a goal is kept" never says what it compared.*world\.compared\(/,
+    );
+    // A helper of the file can say it.
+    const helper = `const goals = (world: InvariantWorld) => world.compared(1, "a goal");
+const check = (world: InvariantWorld) => goals(world);`;
+    expect(await proposed(spec, rule("(world: InvariantWorld) => check(world)", helper))).toContain(
+      "# Proposal",
+    );
+  });
+
+  it("shows the reviewer which defaults of the harness the author leaves out, and why", async () => {
+    const options = `defaults: {
+      "a year passes": { leaveOut: "Goals are for one month" },
+      "a week passes": { weight: 3 },
+    },`;
+    const text = await proposed(spec, suite({ options }));
+    expect(text).toContain("- Left out: a year passes. Reason: Goals are for one month");
+    expect(text).toContain("- a week passes: 3 times as often.");
+    expect(
+      await refused(spec, suite({ options: 'defaults: { "a day passes": { weight: 3 } },' })),
+    ).toContain("a day passes");
+    expect(
+      await refused(spec, suite({ options: 'defaults: { "a year passes": { leaveOut: "" } },' })),
+    ).toContain("leaveOut reason in words");
   });
 
   it("refuses invariants that throw while they load", async () => {

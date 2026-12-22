@@ -185,6 +185,29 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   does not compile, because Clockify never signs these roles: the token of a team manager says
   `REGULAR_USER`. The recipe `people.md` shows a view for team managers.
 
+- `checkInvariants` fails when a rule compared no record in all runs. Each rule says how many records it
+  compared: `world.compared(long.length, "an entry longer than the threshold")`. The report names the
+  record that was missing (`InvariantReport.unproved`, and `ok` is false), and counts the records of each
+  rule (`compared`). `--workflow propose` refuses a rule that never says it with
+  `E_INVARIANTS_NOT_COMPARED`. Migration: add the call to the check of each rule.
+- `checkInvariants` adds records, steps and faults of its own to every suite. They follow from the
+  operations, events, jobs and settings of the add-on.
+  - Records: two people and two projects with one name, a person who left, a team manager, a running timer,
+    a break, entries over midnight and over the end of a week, an archived project with time. One more run
+    has 300 people, 5,000 entries, 500 of them alike, and more than one page of each list that the add-on reads.
+  - Steps: a person logs, stops, splits, deletes and restores, duplicates, clears and moves an entry; a
+    rate goes to 0; the installing user changes the time zone and the week start; a week, a month and a year
+    end; the add-on is down for three weeks. An entry can be exactly as long as a number in the settings.
+  - Faults: one operation or one record fails for good, Clockify refuses a write or hangs on a read, a
+    delivery comes late, twice or never, two deliveries come in the wrong order or together, a new entry is not
+    found at first, a person edits the entry that the add-on writes, a record goes while a list is read, the
+    process stops in the middle of a job, and an outside service refuses a message, is down, asks to wait or loses
+    its answer.
+
+  Each run has three of these steps, every second one with a fault. Migration: let a step choose a person
+  from `world.people()`, because the workspace also has a person who left, and an entry that
+  `world.everyday(id)` does not claim.
+
 ### Changed
 
 - `--ready` and `--workflow propose` refuse a webhook, a job, a lifecycle hook or a link page that adds
@@ -499,6 +522,10 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 - Two processes that open the same new SQLite file at the same moment no longer fail with "database is locked". Both
   waited for the same doubling pauses, so they could refuse each other for the whole five seconds. The pauses are now
   random and at most 64 ms long.
+- The hourly job of a projection goes on when Clockify refuses the entries of one person. Before, everybody
+  after that person in the list kept old rows for as long as the refusal lasted.
+- `time-ledger` and `approval-payroll`: the hourly job compares everybody else when the requests of one person
+  fail. Before, it stopped at that person.
 - The type `AddonSpec` of the creator has the fields that its schema has: `links`, `icon`, and `query` and `body` of a
   view or an action. The `value` of a text or link setting is optional, as in the schema.
 - `client-approval` declared the plan FREE, but its approval operations need STANDARD. Its spec now says
@@ -1032,6 +1059,18 @@ bench:agents:dry-run` validates every task and grades the reference solutions wi
 - `parseCsv` and `parseTime` in `/define` read a file that a person imports. `parseCsv` gives the records of a CSV text, or
   the row whose quote does not close. `parseTime` reads a date and time in a time zone. It refuses one that does not
   exist, such as 30 February, and says when a clock change skipped it.
+- `defaults` of `checkInvariants` gives a default step or fault a weight, or leaves it out with a reason. The
+  report and `workflow/PROPOSAL.md` show the reason. A step in which the emulator refuses a request of the
+  add-on is left out too, and the report names the operation.
+- The report of `checkInvariants` says how often each step ran (`steps`), how often a request or a delivery met
+  each fault (`faults`) and what did not run (`leftOut`). The generated `tests/invariants.test.ts` prints it.
+- `checkInvariants` has three new built-in rules: every page answers, a record whose requests fail stops no
+  other record of a scheduled job, and an update after a 429 keeps what a person changed meanwhile.
+- A rule in `settled` with `delivered: true` is also checked before a scheduled job can repair what a late,
+  repeated or reordered delivery broke.
+- `forEachRecord` (`/define`) does the work of a job for each record. An error of one record does not stop the
+  others, and the run ends as failed. It stops when Clockify does not answer for five records in a row, and it
+  takes an async generator, which reads each record when its turn comes.
 - The recipe `import-in-step.md` says how an add-on undoes only its own import. Its job gives `planImport` an empty source
   for all days that have a stored piece: it deletes what is still as the add-on wrote it, and leaves what a person
   changed, moved, deleted or made. An entry counts as deleted only when Clockify does not find it by its ID.
@@ -1106,7 +1145,8 @@ bench:agents:dry-run` validates every task and grades the reference solutions wi
 - The outside services of a test fail by themselves. In a run of a job, `checkInvariants` can refuse a message of
   `ctx.deliver`, answer 5xx or 429, or take the message and lose the answer, as the seed chooses. Every service works
   again before the settled rules. When a job has several messages for a service, `checkInvariants` also refuses the first
-  one and fails if the job does not send the others. `create-clockify-addon --ready` shows the result as `jobs.messages`.
+  one and fails if the job does not send the others. `defaults` weighs each of these faults or leaves it out.
+  `create-clockify-addon --ready` shows the result as `jobs.messages`.
 - The recipe `outside-service.md` has a complete add-on that declares two services, sends them messages from a job and
   lets a person type an address. The examples `approval-payroll`, `budget-alerts` and `weekly-report` send with
   `ctx.deliver`, and the last two keep their signing secret in `ctx.secrets`. An installation that exists keeps its
