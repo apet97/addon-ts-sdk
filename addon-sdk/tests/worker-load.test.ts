@@ -54,6 +54,8 @@ async function verdict(
       });
     },
     {
+      // The job has no schedule.
+      week: undefined,
       async withoutStop(act: () => Promise<unknown>) {
         stops = false;
         try {
