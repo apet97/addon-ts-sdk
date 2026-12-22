@@ -105,6 +105,8 @@ export default handler;
         const added = await send("add");
         const flagged = await send("flags");
         await browser.fill("#log-hours", "7.5");
+        // The browser marks a value that the field does not take, and a screen reader says so.
+        const fits = await browser.evaluate("document.querySelector('#log-hours').validity.valid");
         const logged = await send("log");
         await browser.fill("#save-n", "one");
         const saved = await send("save");
@@ -113,12 +115,13 @@ export default handler;
         const doubled = await browser.evaluate(
           "[...document.querySelectorAll('[id]')].map(({ id }) => id).filter((id, i, all) => all.indexOf(id) !== i)",
         );
-        return { added, flagged, logged, saved, again, doubled };
+        return { added, flagged, fits, logged, saved, again, doubled };
       },
     });
     expect(acted).toEqual({
       added: 'components.open.actions.add {"name":"x"}',
       flagged: 'components.open.actions.flags {"on":false}',
+      fits: true,
       logged: 'components.open.actions.log {"hours":7.5}',
       saved: 'actions.save {"n":"one"}',
       again: 'components.open.actions.save {"n":"two"}',
