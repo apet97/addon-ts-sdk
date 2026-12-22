@@ -655,7 +655,10 @@ describe("a projection reconciles with complete lists", () => {
     for (const index of [0, 1, 2]) held.delete(idOf(index));
     failing.page = 2;
     clockAt(NOW + 60_000);
-    await expect(reconcile()).rejects.toThrow("The page failed.");
+    await expect(reconcile()).rejects.toMatchObject({
+      message: expect.stringContaining("could not read the entries of user"),
+      cause: { message: "The page failed." },
+    });
     expect(await db.run(sql("SELECT * FROM entries ORDER BY id"))).toEqual(before);
     // The next complete list removes them.
     failing.page = undefined;
@@ -723,7 +726,10 @@ describe("a projection reconciles with complete lists", () => {
       return read(request);
     };
     clockAt(NOW + 60_000);
-    await expect(reconcile()).rejects.toThrow("Access Denied");
+    await expect(reconcile()).rejects.toMatchObject({
+      message: expect.stringContaining(`could not read entry ${idOf(2)}. The next run`),
+      cause: { statusCode: 403 },
+    });
     expect(await rows()).toMatchObject([{ id: idOf(2) }]);
   });
 
@@ -810,21 +816,30 @@ describe("a projection reconciles with complete lists", () => {
       expect(await stored()).toEqual(people.slice(1));
     });
 
-    it("goes on past a person whose entries Clockify refuses, keeps their rows, and ends as failed", async () => {
-      const { failures, held, run, stored } = await crowd();
-      await run();
-      held.delete(idOf(3));
-      held.delete(idOf(12));
-      failures.set(people[3]!, refused);
-      for (const expected of [0, 1]) {
-        clockAt(NOW + (expected + 1) * 3_600_000);
-        expect(await run()).toEqual({ result: "Access Denied", read: people });
-        expect(await stored()).toEqual(people.filter((_, index) => index !== 12));
-      }
-      failures.clear();
-      clockAt(NOW + 10_800_000);
-      expect((await run()).result).toEqual({ users: 20, entries: 18, corrected: 1 });
-    });
+    it.each([
+      ["Clockify refuses", refused],
+      ["are too many for one list", () => new Error("The list has more than 200000 rows.")],
+    ])(
+      "goes on past a person whose entries %s, keeps their rows, and ends as failed",
+      async (_, failure) => {
+        const { failures, held, run, stored } = await crowd();
+        await run();
+        held.delete(idOf(3));
+        held.delete(idOf(12));
+        failures.set(people[3]!, failure);
+        for (const expected of [0, 1]) {
+          clockAt(NOW + (expected + 1) * 3_600_000);
+          expect(await run()).toEqual({
+            result: expect.stringContaining(`the entries of user ${people[3]}. The next run`),
+            read: people,
+          });
+          expect(await stored()).toEqual(people.filter((_, index) => index !== 12));
+        }
+        failures.clear();
+        clockAt(NOW + 10_800_000);
+        expect((await run()).result).toEqual({ users: 20, entries: 18, corrected: 1 });
+      },
+    );
 
     it("ends when Clockify does not answer, goes on there, and passes over the same people the second time", async () => {
       const { failures, run, stored } = await crowd();
@@ -834,7 +849,12 @@ describe("a projection reconciles with complete lists", () => {
       // Eight people whom Clockify never answers about do not hold up the four behind them.
       for (const userId of people.slice(16)) failures.delete(userId);
       clockAt(NOW + 3_600_000);
-      expect(await run()).toEqual({ result: "Clockify is down.", read: people.slice(8) });
+      expect(await run()).toEqual({
+        result: expect.stringContaining(
+          `the entries of user ${people[8]} and 7 more. The next run`,
+        ),
+        read: people.slice(8),
+      });
       expect(await stored()).toEqual([...people.slice(0, 8), ...people.slice(16)]);
       // That pass is over, so the next one reads everybody.
       failures.clear();

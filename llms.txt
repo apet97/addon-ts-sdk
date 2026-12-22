@@ -87,6 +87,10 @@ Values come from the client's behaviour model (`@apet97/clockify115-sdk/behavior
   after `Retry-After` or 1000 ms doubling to 10000 ms with jitter, at most 10 times, with the job's fence (or
   `beforeResend`) checked before each resend. Refused every time, it returns `rate-limited`, safe to send later. After any other
   429, a timeout or a 5xx it reads back and returns `applied` or `unresolved`; never resend those.
+- A start or a stop of a timer and the delete of an invoice line do not name the record that they change. After the pause
+  of a rate limit that can be a timer that the person started since. So the kit sends these writes once. `writeOnce` sends
+  them again only with `read`, which looks at the running timer or the lines before each send (`stopTimer` has it). Without
+  it, decide again in the next run of the job, or tell the person.
 - `ctx.clockify` does not send a write that breaks a measured input limit, such as a description that is too long. `writeOnce`
   returns `refused` with Clockify's `message`: show it and do not send the same input again. A page action that lets the
   error through answers 400 with that message.
@@ -96,8 +100,10 @@ Values come from the client's behaviour model (`@apet97/clockify115-sdk/behavior
   its marker first. For an update, pass `read`: it runs before each send, and the write builds its body
   (`timeEntryUpdate.body`) from what it returns, so a resend never overwrites a person's edit. `read` reads the record
   last: another Clockify call after it can wait as long as a resend.
-- Webhook and link handlers send each request once (0 retries). Page, action and view handlers resend a read (GET or HEAD)
-  answered 429 after the workspace pause, at most twice, and never a write. In a job a rate-limited read waits at most
+- Somebody waits for the answer to a request: a person 25 s for a page, view, action or link, Clockify 7 s for a webhook or a
+  lifecycle call. The kit starts no wait that ends later. A read (GET or HEAD) answered 429 is sent again after the pause, at
+  most twice, except in a webhook, which Clockify sends again. Give work that needs longer, such as changes of many records
+  after a setting changed, to a job that the handler starts (`ctx.jobs.start`). In a job a rate-limited read waits at most
   30000 ms and repeats up to 5 times. Clockify allows 50 requests per 1 s per add-on and workspace.
 - Walk lists with `iterPages` or `iterAll` from `@apet97/clockify115-sdk/iter` and give every walk a page bound. The first
   page index is unknown per operation, so never treat a short or truncated walk as proof of absence.

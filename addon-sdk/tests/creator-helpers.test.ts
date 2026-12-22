@@ -128,25 +128,31 @@ describe("operations that a kit or SDK helper calls", () => {
 });
 
 describe("the kit's helper-operations.json", () => {
-  it("lists each helper of define that calls Clockify, with what it always calls and what it may call", () => {
-    // From the helpers' own documentation in src/define: timeEntriesIn reads users only without userId or userIds.
-    const expected = {
-      package: "@apet97/clockify-addon-sdk",
-      helpers: {
-        deliveredEntry: { uses: ["timeEntries.get"] },
-        projectManagers: { uses: ["users.list"] },
-        projectNames: { uses: ["projects.list"] },
-        stopTimer: { uses: [entryList, "timeEntries.updateForUser"] },
-        teamManagers: { uses: ["users.findUserTeamManagers", "users.list"] },
-        timeEntriesIn: { uses: [entryList], mayUse: ["users.list"] },
-        userNames: { uses: ["users.list"] },
-        viewerCalendar: { uses: ["users.getCurrentUser"] },
-        workspaceCurrency: { uses: ["workspaces.get"] },
-      },
-    };
-    expect(helperOperations({ directory: kit, entry: "src/define/index.ts" })).toEqual(expected);
-    expect(JSON.parse(readFileSync(join(kit, "helper-operations.json"), "utf8"))).toEqual(expected);
-  }, 60_000);
+  it(
+    "lists each helper of define that calls Clockify, with what it always calls and what it may call",
+    () => {
+      // From the helpers' own documentation in src/define: timeEntriesIn reads users only without userId or userIds.
+      const expected = {
+        package: "@apet97/clockify-addon-sdk",
+        helpers: {
+          deliveredEntry: { uses: ["timeEntries.get"] },
+          projectManagers: { uses: ["users.list"] },
+          projectNames: { uses: ["projects.list"] },
+          stopTimer: { uses: [entryList, "timeEntries.updateForUser"] },
+          teamManagers: { uses: ["users.findUserTeamManagers", "users.list"] },
+          timeEntriesIn: { uses: [entryList], mayUse: ["users.list"] },
+          userNames: { uses: ["users.list"] },
+          viewerCalendar: { uses: ["users.getCurrentUser"] },
+          workspaceCurrency: { uses: ["workspaces.get"] },
+        },
+      };
+      expect(helperOperations({ directory: kit, entry: "src/define/index.ts" })).toEqual(expected);
+      expect(JSON.parse(readFileSync(join(kit, "helper-operations.json"), "utf8"))).toEqual(
+        expected,
+      );
+    },
+    timeoutMs,
+  );
 });
 
 describe("a direct call of an operation whose time window Clockify reads on the caller's clock", () => {

@@ -98,6 +98,9 @@ it adds each generated line that `.gitignore` or `.prettierignore` lacks.
 `npm run spec:check` fails while one of them lacks a line of a newer generator. It
 passes when you removed a line that the record has.
 
+`npm run verify` runs `typecheck` and `test` without the scripts that npm adds
+before and after them, such as `pretest`. Put each check of your own into `test`.
+
 Save this as `addon.spec.json`.
 
 ```json quick-start=spec:addon.spec.json
@@ -178,7 +181,10 @@ handlers run after those steps. The deletion hook has no Clockify client.
 After you change the spec, run `npm run regenerate`, implement the new handler
 files, review the files that `npm run doctor` reports as unused, run
 `npm install` if `package.json` changed, then run `npm run format` and
-`npm run verify`.
+`npm run verify`. The add-on is done only when `npm run verify` passes.
+`npm run regenerate`, `npm run typecheck` and `npm test` end with this sentence,
+because each of them checks only a part. The generator also prints what is left
+to do before it, with the handlers that are still stubs.
 
 | Command               | Behavior                                                                                                                                           |
 | --------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |

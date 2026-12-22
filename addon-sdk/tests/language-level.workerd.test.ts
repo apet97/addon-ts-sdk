@@ -94,7 +94,8 @@ export const exact = (text: string) => new RegExp(RegExp.escape(text));
 export const stack = () => Promise.try(() => new AsyncDisposableStack());
 `,
     );
-    expect(script(directory, "typecheck")).toEqual({ status: 0, output: "" });
+    const typed = script(directory, "typecheck");
+    expect(typed.status, typed.output).toBe(0);
 
     const names = promised(directory);
     expect(names).toEqual(

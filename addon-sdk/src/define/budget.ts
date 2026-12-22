@@ -1,8 +1,10 @@
+import { rateLimitRefusal } from "../clockify115/guard";
 import { jobFenceErrorOf } from "../jobs/fence";
 import { requestedWait, sleepOrAbort } from "../shared/retry";
 import type { SqlStatement } from "../stores/sql";
 import { AddonDefinitionError } from "./common";
 import type { AddonEvent } from "./observe";
+import type { RequestTime } from "./request-time";
 import type { SharedRequestBudget } from "./shared-budget";
 
 /** Clockify's documented limit for add-on calls is 50 requests per second per workspace. */
@@ -33,6 +35,20 @@ export interface RequestOwner {
   owned(): SqlStatement;
 }
 
+interface CallOptions {
+  /** The run of a job that sends the calls. */
+  readonly owner?: RequestOwner;
+  /** The time of the request that sends the calls. A job has none. */
+  readonly time?: RequestTime;
+}
+
+/** The pause of the workspace ends after the time of the request, so the call was not sent. */
+class PauseTooLong extends Error {
+  constructor(readonly ms: number) {
+    super("The pause of the workspace is longer than the time of the request.");
+  }
+}
+
 interface Lane {
   /** Dispatch times inside the last window, oldest first. */
   readonly sent: number[];
@@ -56,7 +72,8 @@ const SHARED_SLACK_MS = 50;
  * One budget for every Clockify request an instance sends for a workspace: requests, webhooks,
  * lifecycle hooks and jobs share it. No window of one second holds more than `perSecond`
  * dispatches, and waiting requests go out in arrival order. A 429 pauses the whole workspace for
- * the wait it asks for. With `shared`, each dispatch also reserves a slot in the database, at
+ * the wait it asks for. A call that has no time for the pause is not sent: it gets the same refusal at
+ * once. With `shared`, each dispatch also reserves a slot in the database, at
  * least 1001/`perSecond` ms after the workspace's previous one from any process; the pause after a
  * 429 stays per process. The run of a job checks that it owns its job after the wait in line, before
  * each dispatch: in the reservation itself, or by a query of its own without `shared`. When it lost its
@@ -137,15 +154,24 @@ export function createRequestBudget(
   /**
    * Wait in line for a dispatch slot of this workspace, then start the request in the same turn, so
    * the recorded slot is the dispatch time. The lane counts the request as active until `done` is
-   * called, or until the wait fails. Each of `signals` ends the wait.
+   * called, or until the wait fails. Each of `signals` ends the wait, and so does a pause that ends after
+   * the time `limit`.
    */
   function acquire<T>(
     workspaceId: string,
-    owner: RequestOwner | undefined,
+    { owner, time: limit }: CallOptions,
     signals: readonly AbortSignal[],
     start: (waited: number) => T,
   ): Promise<{ readonly value: T; readonly done: () => void }> {
     const current = lane(workspaceId);
+    const checkPause = () => {
+      const ms = current.pausedUntil - now();
+      if (!limit || ms <= 0 || ms <= limit.left()) return;
+      limit.limited = true;
+      throw new PauseTooLong(ms);
+    };
+    // The requests that wait in line do not hold up an answer that is known already.
+    checkPause();
     current.active++;
     let released = false;
     const done = () => {
@@ -157,6 +183,7 @@ export function createRequestBudget(
     const turn = current.tail.then(async () => {
       for (;;) {
         for (const signal of signals) signal.throwIfAborted();
+        checkPause();
         const time = now();
         while (current.sent.length && current.sent[0]! <= time - WINDOW_MS) current.sent.shift();
         const free = current.sent.length < perSecond ? time : current.sent[0]! + WINDOW_MS;
@@ -188,21 +215,20 @@ export function createRequestBudget(
   }
 
   /**
-   * Wrap a transport so each request waits for its slot and a 429 pauses the workspace. With
-   * `retryReads`, a read (GET or HEAD) answered 429 waits in line again for the end of the pause
+   * Wrap a transport so each request waits for its slot and a 429 pauses the workspace. In a request
+   * with a `time`, a read (GET or HEAD) answered 429 waits in line again for the end of the pause
    * and is sent again, up to twice; a write is never resent here. A write Clockify refused for its
    * own rate limit is resent above this layer, by `runWrite` and `writeOnce`, so each resend waits
-   * in line again and, in a job, passes the job's fence first. Pages that a person waits for use
-   * it; webhooks answer at once so that Clockify redelivers, and jobs keep their own policy and pass
-   * their run as `owner`.
+   * in line again and, in a job, passes the job's fence first. A webhook does not repeat a read: it fails at
+   * once, and Clockify sends it again. Jobs keep their own policy and pass their run as `owner`.
    */
   function wrap(
     workspaceId: string,
     dispatch: typeof fetch = globalThis.fetch,
-    options: { readonly retryReads?: boolean; readonly owner?: RequestOwner } = {},
+    { owner, time }: CallOptions = {},
   ): typeof fetch {
     const over = new AbortController();
-    const { owner } = options;
+    const repeatsReads = time !== undefined && time.waiting !== "webhook";
     function ends(error: unknown): never {
       if (jobFenceErrorOf(error)) over.abort(error);
       throw error;
@@ -228,7 +254,7 @@ export function createRequestBudget(
       } catch {
         path = "";
       }
-      const retries = options.retryReads && SAFE_METHODS.has(method) ? READ_RETRIES_AFTER_429 : 0;
+      const retries = repeatsReads && SAFE_METHODS.has(method) ? READ_RETRIES_AFTER_429 : 0;
       for (let attempt = 0; ; attempt++) {
         let wait = 0;
         let started = 0;
@@ -244,7 +270,7 @@ export function createRequestBudget(
           });
         try {
           const signals = signal ? [signal, over.signal] : [over.signal];
-          const sending = await acquire(workspaceId, run, signals, (waited) => {
+          const sending = await acquire(workspaceId, { owner: run, time }, signals, (waited) => {
             wait = waited;
             started = now();
             return dispatch(input, init);
@@ -255,12 +281,15 @@ export function createRequestBudget(
           } finally {
             sending.done();
           }
-          if (response.status === 429)
+          if (response.status === 429) {
+            if (time) time.limited = true;
             pause(workspaceId, requestedWait(response) ?? DEFAULT_PAUSE_MS);
+          }
           report(response.status);
           if (response.status !== 429 || attempt >= retries) return response;
           await response.body?.cancel().catch(() => undefined);
         } catch (error) {
+          if (error instanceof PauseTooLong) return rateLimitRefusal(error.ms);
           // A run that lost its job sent nothing.
           if (!jobFenceErrorOf(error)) report("error");
           throw error;

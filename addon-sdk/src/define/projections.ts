@@ -500,7 +500,7 @@ export async function reconcileProjection(
     failed,
     unconfirmed,
   } = point ?? { after: "", entries: 0, corrected: 0, failed: 0, unconfirmed: 0 };
-  let failure: unknown;
+  let failure: { readonly of: string; readonly error: unknown } | undefined;
   let silent = 0;
   // Reads that stopped the run before this one at the same place do not stop this one: others wait behind them.
   let again = point !== undefined;
@@ -519,9 +519,9 @@ export async function reconcileProjection(
     );
 
   /** Count a failed read, or end the run when Clockify does not answer at all. */
-  async function fail(error: unknown): Promise<void> {
+  async function fail(of: string, error: unknown): Promise<void> {
     if (jobFenceErrorOf(error)) throw error;
-    failure ??= error;
+    failure ??= { of, error };
     failed++;
     silent = (await isOutage(error)) ? silent + 1 : 0;
     if (silent < OUTAGE) return;
@@ -583,12 +583,12 @@ export async function reconcileProjection(
         const entry = await recordOrGone(() => ctx.clockify.timeEntries.get({ timeEntryId: id }));
         return { id, observation: observed(projection, entry, at) };
       } catch (error) {
-        return { error };
+        return { id, error };
       }
     });
     for await (const read of reads) {
       if ("error" in read) {
-        await fail(read.error);
+        await fail(`entry ${read.id}`, read.error);
         continue;
       }
       silent = 0;
@@ -651,7 +651,7 @@ export async function reconcileProjection(
   });
   if (!point) await apply(new Map(), new Map(), true);
   for await (const read of lists) {
-    if ("error" in read) await fail(read.error);
+    if ("error" in read) await fail(`the entries of user ${read.userId}`, read.error);
     else {
       silent = 0;
       step.push(read);
@@ -687,11 +687,13 @@ export async function reconcileProjection(
     ),
   ]);
   if (failed)
-    throw (
-      failure ??
-      new Error(
-        `Projection ${projection.name}: an earlier run could not read all entries, and this one went on after it. The next run reads everybody's entries again.`,
-      )
+    throw new Error(
+      `Projection ${projection.name}: ${
+        failure
+          ? `this run could not read ${failure.of}${failed > 1 ? ` and ${failed - 1} more` : ""}`
+          : "an earlier run could not read all entries, and this one went on after it"
+      }. The next run reads everybody's entries again.`,
+      failure && { cause: failure.error },
     );
   if (unconfirmed)
     throw new Error(

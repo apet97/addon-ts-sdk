@@ -42,6 +42,7 @@ import type { RequestBudget, RequestBudgetOptions, RequestOwner } from "./budget
 import type { Kit } from "./kit";
 import type { SentWrites } from "./failures";
 import { bare, type AddonEvent, type AddonObserver } from "./observe";
+import { requestTime, timedClient, type arrival, type RequestTime } from "./request-time";
 import { operatorValues, type OutsideEnv } from "./outside";
 
 export interface RuntimeEnv
@@ -90,7 +91,10 @@ export type Fence =
     } & RequestOwner);
 export const continuation = Symbol("waitUntil");
 
-type ContextRequest = AddonRequest & { readonly [continuation]?: WaitUntil };
+export type ContextRequest = AddonRequest & {
+  readonly [continuation]?: WaitUntil;
+  readonly [arrival]?: number;
+};
 
 export function errorReporter(onError: AddonErrorReporter = logAddonError): AddonErrorReporter {
   const own = takesOwnErrors(onError);
@@ -169,7 +173,14 @@ export function services(
     return values;
   }
 
-  function binding(workspaceId: string, addonId: string, viewer?: string, writes?: SentWrites) {
+  /** `time` is the time of the request that gets the first client. The runs of the jobs that it starts have none. */
+  function binding(
+    workspaceId: string,
+    addonId: string,
+    viewer?: string,
+    writes?: SentWrites,
+    time?: RequestTime,
+  ) {
     async function client(spec: OperationList, componentToken?: string, fence?: Fence) {
       if (!spec.uses?.length) return emptyWorkspace(workspaceId);
       const record = !componentToken && (await stores.installations.load(workspaceId, addonId));
@@ -179,10 +190,8 @@ export function services(
       else throw new InstallationRemoved("The installation is no longer available.");
       const run = fence?.kind === "job" ? fence : undefined;
       const budgeted = budget.wrap(workspaceId, env.fetch, {
-        // A person waits for a page: a read that meets a 429 waits out the pause and is sent again.
-        retryReads: tokenSource.kind === "viewer",
         // It asks before each dispatch, after the wait in line, so the guard needs no other question before a write.
-        owner: run,
+        ...(run ? { owner: run } : { time }),
       });
       const connect = async (source: TokenSource) => {
         const { workspace } = await createClockifyBridgeClient({
@@ -194,14 +203,14 @@ export function services(
           scopeGuard: plan.policy.guard(spec),
           fetch: budgeted,
           writeFence: run ? undefined : fence?.check,
-          writes: fence ? undefined : writes,
+          writes: run ? undefined : writes,
           repeatFence: run?.check,
         });
         return workspace;
       };
       const workspace = await connect(tokenSource);
       // A person or Clockify waits for the answer of a request, so only a job waits for the token.
-      if (!run || !record) return workspace;
+      if (!run || !record) return time && !run ? timedClient(workspace, time) : workspace;
       const reconnect = async (current: Connection<typeof workspace>) => {
         const latest = await stores.installations.load(workspaceId, addonId);
         // Without an installation the fence refuses the next send.
@@ -313,7 +322,8 @@ export function services(
         .get<{ nonce?: unknown }>(FEED_LINK_COLLECTION, feedKey(route.id, subject));
       if (current?.value.nonce !== claims.nonce) return;
     }
-    const bind = binding(workspaceId, addonId, undefined, writes);
+    const time = requestTime("person", request);
+    const bind = binding(workspaceId, addonId, undefined, writes, time);
     jobs.resumeSetup({ workspaceId, addonId }, bind, request[continuation]);
     return {
       workspaceId,
@@ -360,6 +370,7 @@ export function services(
     {
       viewer,
       writes,
+      time,
       acceptedSettings,
       generation,
       writeFence: handlerFence,
@@ -368,6 +379,8 @@ export function services(
       viewer?: string;
       /** Learns what the handler changed: the writes that it sent to Clockify, and a job that it started. */
       writes?: SentWrites;
+      /** The time that the request has for its answer. Without it, nobody waits. */
+      time?: RequestTime;
       acceptedSettings?: Values;
       /** The installation generation the caller already checked; storage binds to it. */
       generation?: string;
@@ -377,7 +390,7 @@ export function services(
     } = {},
   ): Promise<HandlerContext<Uses>> {
     const { workspaceId, addonId } = claims;
-    const bind = binding(workspaceId, addonId, viewer, writes);
+    const bind = binding(workspaceId, addonId, viewer, writes, time);
     jobs.resumeSetup({ workspaceId, addonId }, bind, request[continuation]);
     return {
       workspaceId,

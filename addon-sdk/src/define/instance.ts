@@ -29,6 +29,7 @@ import { sharedRequestBudget } from "./shared-budget";
 import { checkInstallMigrations, openKit, upgradeInstallation, type WebhookFailure } from "./kit";
 import { openOutside } from "./outside";
 import { bare, createMetrics, type AddonEvent, type AddonMetrics } from "./observe";
+import { arrival } from "./request-time";
 import {
   runSchedules,
   SCHEDULE_CLOCK_STEP_MS,
@@ -85,7 +86,7 @@ export class AddonInstance extends ClockifyAddon<AddonPlan["manifest"]> {
     this.use(createClockifyRequestIdMiddleware({ trustIncoming: env.trustIncomingRequestId }));
     this.use(async (request, next) => {
       const started = performance.now();
-      const result = await next(request);
+      const result = await next({ ...request, [arrival]: started } as AddonRequest);
       observe({
         type: "request",
         method: request.method,
