@@ -473,7 +473,8 @@ that a tool can read. The checks are:
   record. `forOthers` of the action in the spec gives the reason when this is
   meant. The check takes the fields from `body` of the action. When the spec does
   not declare them, it sends the forms that the owner sees on the pages. An action
-  without such a form about somebody else's record is a warning.
+  is a warning when no page has a form for it, or when it refuses every value that
+  the check enters.
 - `webhooks`: each event succeeds about a record of the workspace and about one
   that is gone. An event that reports a new record, such as `NEW_TIME_ENTRY`,
   comes only about a record that is there: Clockify sends it again until the

@@ -18,12 +18,12 @@ const names = (row, id) =>
 /** The person to whom a record in Clockify belongs. */
 const personOf = (table, row) =>
   table === "users" ? row.id : (row.userId ?? row.owner?.userId);
-const others = new Map([
+const substitutes = new Map([
   ["example", "changed"],
   ["1", "2"],
   [1, 2],
 ]);
-const other = (value) => others.get(value) ?? value;
+const other = (value) => substitutes.get(value) ?? value;
 /** Another word and number than the owner sent before, so that the same change shows a second time. */
 const reworded = (fields) =>
   fields &&
