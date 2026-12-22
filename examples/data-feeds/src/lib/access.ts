@@ -1,6 +1,6 @@
 import { iterPages } from "@apet97/clockify115-sdk/iter";
 
-const ADMIN_ROLES = new Set(["WORKSPACE_ADMIN", "OWNER"]);
+const ADMIN_ROLES = new Set(["WORKSPACE_OWN", "WORKSPACE_ADMIN"]);
 
 type ListUsers = (request: {
   readonly "include-roles": boolean;

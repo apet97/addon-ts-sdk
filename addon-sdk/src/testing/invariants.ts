@@ -2,7 +2,7 @@ import { redefineAddon, type CompiledAddon, type RuntimeEnv } from "../define";
 import type { AddonInstance } from "../define/instance";
 import type { AddonEvent } from "../define/observe";
 import type { SqlDatabase, SqlMigration } from "../stores/sql";
-import { aimFaults, emulatorRefusals, letPeopleWait } from "./emulator";
+import { aimFaults, answeredOnly, emulatorRefusals, letPeopleWait } from "./emulator";
 import { finishedJob } from "./finished-job";
 import { checkSuite, EMULATOR_OPTIONS, knownOptions } from "./known-options";
 import { progressReads } from "./job-progress";
@@ -204,7 +204,11 @@ export interface InvariantWorld {
   readonly events: readonly AddonEvent[];
   /** Add a line to the run's trace, which a failure report shows. */
   note(text: string): void;
-  /** Fetch as a person in the workspace, the owner by default, as the Clockify web app would. */
+  /**
+   * Fetch as a person in the workspace, the owner by default, as the Clockify web app would. It throws when the twin has
+   * no measured answer (HTTP 501), so the run fails and names the request: change the step to one that Clockify's
+   * recordings cover.
+   */
   userFetch(userId?: string): typeof globalThis.fetch;
   /** Let one virtual hour pass, as `advance` does, then start every scheduled job that is due and wait for each to end. */
   runSchedules(): Promise<readonly { readonly job: string; readonly status: string }[]>;
@@ -766,7 +770,7 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
       events,
       note: (line) => trace.push(line),
       userFetch: (userId = clock.userId) =>
-        clock.asUser(userId, { settings: clock.settings, scope: clock.scope }).fetch,
+        answeredOnly(clock.asUser(userId, { settings: clock.settings, scope: clock.scope }).fetch),
       async runSchedules() {
         await clock.advance(HOUR_MS);
         time.event();

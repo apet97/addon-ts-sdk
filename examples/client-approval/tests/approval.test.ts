@@ -635,6 +635,54 @@ for (const store of stores) {
       assert.equal(decided.status, 200, name);
       assert.deepEqual(await it.phases(), [`${ACME}:${phase}`], name);
       assert.match(await it.page("/components/reviews"), shown, name);
+      if (phase === "decided") continue;
+      // The event of the change comes before the answer in the emulator. After the answer, or again, it adds nothing.
+      await it.deliver("APPROVAL_REQUEST_STATUS_UPDATED");
+      assert.deepEqual(
+        await it.trail(),
+        { prepared: 1, viewed: 1, approved: 1, applied: 1 },
+        name,
+      );
+    }
+  });
+
+  test(`${store}: without an answer, the event of the request confirms the decision when it names the decided state and the entries did not change`, async (t) => {
+    for (const [state, changed, event] of [
+      ["APPROVED", false, "applied"],
+      ["APPROVED", true, "closed"],
+      ["REJECTED", false, "closed"],
+    ] as const) {
+      const it = await lab(t, store, { without: ["beta", "internal"] });
+      await it.deliver();
+      it.standIn.interrupt = () => 503;
+      assert.equal((await it.answer("Acme: Jane Doe", "Approve")).status, 200);
+      if (changed) {
+        const kickOff = it.state.entries.find(({ id }) => id === KICK_OFF);
+        assert.ok(kickOff);
+        kickOff.description = "Changed";
+        assert.ok((await it.touch("TIME_ENTRY_UPDATED", KICK_OFF)).ok);
+      }
+      const name = `${state}, ${changed ? "changed" : "decided"}`;
+      assert.deepEqual(
+        await it.phases(),
+        [`${ACME}:${changed ? "changed" : "decided"}`],
+        name,
+      );
+      it.request.status.state = state;
+      await it.deliver("APPROVAL_REQUEST_STATUS_UPDATED");
+      assert.deepEqual(await it.phases(), [`${ACME}:closed`], name);
+      assert.deepEqual(
+        await it.trail(),
+        {
+          prepared: 1,
+          viewed: 1,
+          approved: 1,
+          "not-applied": 1,
+          ...(changed && { changed: 1 }),
+          [event]: 1,
+        },
+        name,
+      );
     }
   });
 

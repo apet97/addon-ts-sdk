@@ -117,7 +117,9 @@ it(
       join(handlers, "components.rules.actions.save.ts"),
       block('import { FormError } from "@apet97/clockify-addon-sdk/ui/blocks";'),
     );
-    expect((await checkAddonScopes({ directory })).findings).toEqual([]);
+    // The recipe leaves the action that removes a rule as the generated stub.
+    const { findings } = await checkAddonScopes({ directory });
+    expect(findings.filter(({ code }) => code !== "E_HANDLER_STUB")).toEqual([]);
     const { addon } = (await import(join(directory, "src/generated/addon.ts"))) as {
       addon: LocalHostOptions["addon"];
     };

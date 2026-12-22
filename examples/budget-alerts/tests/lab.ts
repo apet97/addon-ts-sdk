@@ -405,7 +405,14 @@ export async function lab(
     tables: async () =>
       Object.fromEntries(
         await Promise.all(
-          ["config", "budgets", "time_entries", "thresholds", "alerts"].map(
+          [
+            "config",
+            "budgets",
+            "time_entries",
+            "late_changes",
+            "thresholds",
+            "alerts",
+          ].map(
             async (table) =>
               [
                 table,

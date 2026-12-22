@@ -28,7 +28,8 @@ test("labelling every amount with one currency breaks the currency invariant", a
   const report = await planted(
     "lib/measure.ts",
     "            currency,\n",
-    '            currency: "USD",\n',
+    // The first currency is right in a workspace with one, so only an amount in a second one shows the bug.
+    "            currency: byCurrency[0]!.currency,\n",
   );
   broke(report, INVARIANTS.currencies);
 });

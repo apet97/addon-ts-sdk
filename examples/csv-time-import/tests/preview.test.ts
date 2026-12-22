@@ -266,6 +266,31 @@ test("shows the wait that Clockify asks for when 429s outlast the page retries, 
   );
 });
 
+test("says that Clockify refused, not that it did not answer, and stores nothing", async () => {
+  await using run = await lab({
+    store: "sqlite",
+    // The recorded answer to a member who asks for the tasks of a private project without being in it.
+    transport: (clock) => async (input, init) => {
+      const request = new Request(input, init);
+      return new URL(request.url).pathname.endsWith("/tasks")
+        ? Response.json(
+            { message: "Access Denied", code: 501 },
+            { status: 403 },
+          )
+        : clock.fetch(request);
+    },
+  });
+  const row = `${OWNER.email},Joined Project,Joined Task,,Meeting,2026-12-02 09:00,,1:00,`;
+  assert.deepEqual((await run.preview(csv([row]))).body, {
+    status: "failed",
+    message: "Clockify did not let the add-on read or change these records.",
+  });
+  assert.deepEqual(
+    await run.db.run(sql("SELECT import_id FROM csv_imports", [])),
+    [],
+  );
+});
+
 test("refuses a file that it cannot read, and stores nothing", async () => {
   await using run = await lab({ store: "sqlite" });
   const [row] = validRows(1);

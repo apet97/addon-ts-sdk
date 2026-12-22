@@ -32,12 +32,16 @@ jobs:
             script: test:creator:1
           - node-version: 22.13.0
             script: test:creator:2
+          - node-version: 22.13.0
+            script: test:creator:3
           - node-version: 24.x
             script: ci:sdk
           - node-version: 24.x
             script: test:creator:1
           - node-version: 24.x
             script: test:creator:2
+          - node-version: 24.x
+            script: test:creator:3
           - node-version: 24.x
             script: ci:packages
           - node-version: 24.x

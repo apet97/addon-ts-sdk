@@ -33,11 +33,11 @@ describe("the parts of the creator tests", () => {
   it("take about the same time, and start with their slowest file", async () => {
     const time = (list: readonly string[]) =>
       list.reduce((sum, name) => sum + (seconds[name] ?? 0), 0);
-    const parts = await Promise.all([1, 2].map((index) => job(index, 2).shard(files)));
-    const [one, two] = parts.map((part) => time(names(part)));
-    expect(Math.abs(one! - two!)).toBeLessThan(time(slow) / 20);
+    const parts = await Promise.all([1, 2, 3].map((index) => job(index, 3).shard(files)));
+    const times = parts.map((part) => time(names(part)));
+    expect(Math.max(...times) - Math.min(...times)).toBeLessThan(time(slow) / 20);
     for (const part of parts) {
-      const [first, ...rest] = names(await job(1, 2).sort(part.toReversed()));
+      const [first, ...rest] = names(await job(1, 3).sort(part.toReversed()));
       expect(seconds[first!]).toBe(Math.max(...[first!, ...rest].map((name) => time([name]))));
     }
   });

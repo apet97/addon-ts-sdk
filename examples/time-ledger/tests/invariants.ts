@@ -118,7 +118,9 @@ export const ledgerInvariants = defineInvariants({
         const minimum = minimumSeconds(world);
         if (!minimum) return;
         const { clock, workspaceId } = world;
-        const start = clock.now() - (5 + world.random.int(48)) * HOUR;
+        // Clockify keeps the start and the end of an entry in whole seconds.
+        const now = Math.floor(clock.now() / 1000) * 1000;
+        const start = now - (5 + world.random.int(48)) * HOUR;
         const seconds = minimum - world.random.int(2);
         const response = await world.userFetch(clock.userId)(
           new Request(`${clock.url}/workspaces/${workspaceId}/time-entries`, {

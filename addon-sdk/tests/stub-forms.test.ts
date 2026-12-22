@@ -60,7 +60,9 @@ it(
     expect(await page("staff")).toContain("/actions/close");
     // A form sends no query, so the action keeps its finding.
     expect(await page("open")).not.toContain("/actions/report");
-    const { findings } = await checkAddonScopes({ directory });
+    const { findings: all } = await checkAddonScopes({ directory });
+    // Nobody wrote a handler here, so each one has its finding too.
+    const findings = all.filter(({ code }) => code !== "E_HANDLER_STUB");
     expect(findings.map(({ code, item }) => [code, item])).toEqual([
       ["E_ACTION_UNREACHABLE", "components.open.actions.report"],
     ]);
