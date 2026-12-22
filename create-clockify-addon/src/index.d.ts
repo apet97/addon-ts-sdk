@@ -625,7 +625,8 @@ export interface ScopeReport {
  * does not declare, is the finding E_OUTSIDE_UNDECLARED, an address in the code E_OUTSIDE_ADDRESS, a body or a message
  * for a service without `sends` E_OUTSIDE_SENDS, a declared service without a use E_OUTSIDE_UNUSED, a message to the
  * Slack Web API without `readAnswer` E_ANSWER_UNREAD, and a variable read from the environment E_VARIABLE_UNDECLARED.
- * An update that a resend helper sends again with an old body is the finding E_STALE_RESEND, a number of hours times the
+ * An update that a resend helper sends again with an old body, or after another Clockify call that ran since the last
+ * read of the record, is the finding E_STALE_RESEND, a number of hours times the
  * length of an hour E_HOURS_FRACTION, and a direct call that changes whichever record is current E_RECORD_UNNAMED.
  * A `stopTimer` in a project that never looks for the answer "other-stopped" is the finding E_OTHER_STOPPED.
  * A `ctx.jobs.start` whose answer nobody reads, although an open run can refuse it, is the finding E_START_UNREAD.

@@ -618,7 +618,7 @@ function callSheet(names, directory) {
               `body: ${operation.replacedBy}.body(current, { ...changes })`,
             )
             .join(", ")} })`,
-          "  A PUT replaces the whole record: read it first (current) and build the body with",
+          "  A PUT replaces the whole record: read it directly before, after every other call (current), and build the body with",
           `  ${operation.replacedBy} from "${client}/updates", so the fields you do not change keep their values.`,
           `  The body alone, ${call.slice(name.length + 1, -1)}, sends only what you list.`,
         ]
