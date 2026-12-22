@@ -6,6 +6,13 @@ import { inputRefusalOf } from "../clockify115/input-refusal";
 import { jobFenceErrorOf } from "../jobs/fence";
 import { findCause } from "../shared/cause";
 import { sleepOrAbort } from "../shared/retry";
+import { once } from "../shared/once";
+
+const loadLag = /* @__PURE__ */ once(() => import("@apet97/clockify115-sdk/lag"));
+const loadWriteOutcome = /* @__PURE__ */ once(
+  () => import("@apet97/clockify115-sdk/write-outcome"),
+);
+const loadUpdates = /* @__PURE__ */ once(() => import("@apet97/clockify115-sdk/updates"));
 
 const DEFAULT_ATTEMPTS = 3;
 const FIRST_PAUSE_MS = 1_000;
@@ -171,11 +178,7 @@ async function send<T, R>(
     throw new RangeError("attempts must be a whole number of at least 1.");
   // The optional peer loads here, not at import, so `/define` starts without it.
   const [{ createClockifyLag }, { resolveUncertainWrite, runWrite }, { UnsafeUpdateError }] =
-    await Promise.all([
-      import("@apet97/clockify115-sdk/lag"),
-      import("@apet97/clockify115-sdk/write-outcome"),
-      import("@apet97/clockify115-sdk/updates"),
-    ]);
+    await Promise.all([loadLag(), loadWriteOutcome(), loadUpdates()]);
   let current: R | undefined;
   const refresh = async () => {
     if (!read) return;

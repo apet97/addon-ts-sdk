@@ -1,7 +1,8 @@
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { globSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import ts from "typescript";
 import { expect, it, onTestFinished } from "vitest";
 import { once } from "../src/shared/once";
 
@@ -17,25 +18,69 @@ it("loads a module once, and again after a load that failed", async () => {
   expect(await load()).toEqual({ loads: 2 });
 });
 
-const REQUESTS = 10;
+/** Where the kit loads a module in another way: before the first request, or before the clock of the harness starts. */
+const BEFORE = {
+  "runtime/node.ts": ['"pg"', '"../stores/sqlite.js"'],
+  "testing/invariants.ts": ["name", "name"],
+  "testing/outside.ts": ["name"],
+};
 
-it("does not ask the loader for a module on each request", { timeout: 60_000 }, () => {
-  const directory = mkdtempSync(join(tmpdir(), "once-"));
-  onTestFinished(() => rmSync(directory, { recursive: true, force: true }));
-  const questions = join(directory, "questions.txt");
-  // A hook of the loader gets a question for each import(), also for a module that is loaded already.
-  const hook = `
+it("keeps each module that a request needs, so that the harness can load it before its clock starts", () => {
+  const others: Record<string, string[]> = {};
+  let kept = 0;
+  for (const path of globSync("**/*.ts", { cwd: "src" })) {
+    const file = ts.createSourceFile(path, readFileSync(join("src", path), "utf8"), 99, true);
+    const visit = (node: ts.Node, inOnce: boolean) => {
+      const called = ts.isCallExpression(node) ? node.expression : undefined;
+      if (called?.kind === ts.SyntaxKind.ImportKeyword) {
+        if (inOnce) kept++;
+        else (others[path] ??= []).push((node as ts.CallExpression).arguments[0]!.getText());
+      }
+      const inside = inOnce || called?.getText() === "once";
+      ts.forEachChild(node, (child) => visit(child, inside));
+    };
+    visit(file, false);
+  }
+  expect(others).toEqual(BEFORE);
+  expect(kept).toBeGreaterThan(20);
+});
+
+const REQUESTS = 10;
+const MARK = "The add-on works from here.\n";
+
+it(
+  "asks the loader for nothing while an add-on works, so a slow loader ends no deadline",
+  { timeout: 60_000 },
+  () => {
+    const directory = mkdtempSync(join(tmpdir(), "once-"));
+    onTestFinished(() => rmSync(directory, { recursive: true, force: true }));
+    const questions = join(directory, "questions.txt");
+    // A hook of the loader gets a question for each import(), also for a module that is loaded already. It answers from
+    // another thread, which the clock of the harness cannot see, and here as slowly as on a busy computer.
+    const hook = `
     import { appendFileSync } from "node:fs";
-    export function resolve(specifier, context, next) {
+    export async function resolve(specifier, context, next) {
       appendFileSync(${JSON.stringify(questions)}, specifier + " from " + context.parentURL + "\\n");
+      // The parts of a package name each other by path. Without a wait for them, the load at the start stays short.
+      if (!/^(?:[./]|file:)/.test(specifier)) await new Promise((resolve) => setTimeout(resolve, 200));
       return next(specifier, context);
     }`;
-  const source = (path: string) => JSON.stringify(resolve("src", path));
-  const script = `
+    const source = (path: string) => JSON.stringify(resolve("src", path));
+    const script = `
+    const { appendFileSync } = require("node:fs");
     const { register } = require("node:module");
     const { currentRecord, defineAddon, job, json, listAll, webhook } = require(${source("define/index.ts")});
-    const { checkInvariants } = require(${source("testing/index.ts")});
+    const { checkInvariants, formatInvariantReport } = require(${source("testing/index.ts")});
     const { bareWorld } = require(${JSON.stringify(resolve("tests/bare-world.ts"))});
+    let deliveries = 0;
+    // The virtual time that passes while the add-on works. runSchedules lets an hour pass before it starts the jobs.
+    let passed = 0;
+    const working = async (clock, work) => {
+      const began = clock.now();
+      const result = await work();
+      passed += clock.now() - began;
+      return result;
+    };
     const addon = defineAddon({
       key: "asking",
       name: "Asking",
@@ -61,15 +106,15 @@ it("does not ask the loader for a module on each request", { timeout: 60_000 }, 
           every: "hour",
           concurrency: "one-per-job",
           uses: ["tags.list"],
-          run: async (ctx) => {
-            for (let count = 0; count < ${REQUESTS}; count++) await ctx.clockify.tags.list();
-            return "done";
-          },
+          run: (ctx) =>
+            working(ctx, async () => {
+              for (let count = 0; count < ${REQUESTS}; count++) await ctx.clockify.tags.list();
+              return "done";
+            }),
         }),
       },
     });
     register("data:text/javascript," + ${JSON.stringify(encodeURIComponent(hook))});
-    let deliveries = 0;
     checkInvariants({
       ...bareWorld,
       addon,
@@ -80,6 +125,7 @@ it("does not ask the loader for a module on each request", { timeout: 60_000 }, 
         {
           name: "requests and deliveries",
           async run(world) {
+            appendFileSync(${JSON.stringify(questions)}, ${JSON.stringify(MARK)});
             const entries = world.clock.url + "/workspaces/" + world.workspaceId + "/time-entries";
             const send = async (url, method, body) => {
               const response = await world.userFetch()(url, {
@@ -92,32 +138,38 @@ it("does not ask the loader for a module on each request", { timeout: 60_000 }, 
             };
             const entry = { start: "2026-01-05T08:00:00Z", end: "2026-01-05T09:00:00Z" };
             const { id } = await send(entries, "POST", entry);
-            for (let count = 0; count < ${REQUESTS}; count++) {
-              if (!(await world.action("/actions/tags")).ok) throw new Error("The action failed.");
-              await send(entries + "/" + id, "PUT", { ...entry, description: "Change " + count });
-            }
+            await working(world, async () => {
+              for (let count = 0; count < ${REQUESTS}; count++) {
+                const { ok, status } = await world.action("/actions/tags");
+                if (!ok) throw new Error("The action returned " + status);
+                await send(entries + "/" + id, "PUT", { ...entry, description: "Change " + count });
+              }
+            });
             const [{ status }] = await world.runSchedules();
             if (status !== "succeeded") throw new Error("The job " + status);
             deliveries = world.clock.events.length;
           },
         },
       ],
-    }).then(({ ok }) => console.log(JSON.stringify({ ok, deliveries })));`;
-  const run = spawnSync(
-    process.execPath,
-    ["--import", "tsx", "--input-type=commonjs", "--eval", script],
-    { encoding: "utf8" },
-  );
-  expect(run.status, run.stderr).toBe(0);
-  const { ok, deliveries } = JSON.parse(run.stdout.trim().split("\n").at(-1)!) as {
-    ok: boolean;
-    deliveries: number;
-  };
-  expect(ok, run.stdout).toBe(true);
-  expect(deliveries).toBeGreaterThanOrEqual(REQUESTS);
-  const asked = new Map<string, number>();
-  for (const question of readFileSync(questions, "utf8").trim().split("\n"))
-    asked.set(question, (asked.get(question) ?? 0) + 1);
-  expect(asked.size).toBeGreaterThan(5);
-  expect([...asked].filter(([, times]) => times >= REQUESTS)).toEqual([]);
-});
+    }).then((report) =>
+      console.log(JSON.stringify({ report: formatInvariantReport(report), deliveries, passed })));`;
+    const run = spawnSync(
+      process.execPath,
+      ["--import", "tsx", "--input-type=commonjs", "--eval", script],
+      { encoding: "utf8" },
+    );
+    expect(run.status, run.stderr).toBe(0);
+    const { report, deliveries, passed } = JSON.parse(run.stdout.trim().split("\n").at(-1)!) as {
+      report: string;
+      deliveries: number;
+      passed: number;
+    };
+    expect(report).toMatch(/^All invariants held/);
+    expect(deliveries).toBeGreaterThanOrEqual(REQUESTS);
+    // The add-on waits for nothing here, and the shortest deadline of a request is 30 s.
+    expect(passed).toBeLessThan(30_000);
+    const [before, during] = readFileSync(questions, "utf8").split(MARK);
+    expect(before!.split("\n").length).toBeGreaterThan(5);
+    expect(during).toBe("");
+  },
+);

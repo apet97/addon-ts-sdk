@@ -2,7 +2,10 @@ import type { ClockifyCryptoKey, ClockifyPrivateKeyInput } from "../clockify/clo
 import type { ClockifyInstalledLifecyclePayload } from "../clockify/clockify-lifecycle";
 import { ClockifyHeaders, ClockifyQueryParams } from "../clockify/clockify-request-wire";
 import type { ClockifyAddonClaims } from "../clockify/clockify-signature-parser";
+import { once } from "../shared/once";
 import type { AddonRequest } from "../shared/request";
+
+const loadJose = /* @__PURE__ */ once(() => import("jose"));
 
 export interface ClockifyTestKeys {
   publicKey: ClockifyCryptoKey;
@@ -11,7 +14,7 @@ export interface ClockifyTestKeys {
 }
 
 export async function generateTestKeys(): Promise<ClockifyTestKeys> {
-  const { generateKeyPair, exportSPKI } = await import("jose");
+  const { generateKeyPair, exportSPKI } = await loadJose();
   const { publicKey, privateKey } = await generateKeyPair("RS256");
   const pem = await exportSPKI(publicKey);
   return { publicKey, privateKey, pem };
@@ -84,7 +87,7 @@ export async function signTestToken(
   expiresIn: string | { readonly includeExpiration?: boolean; readonly expiresIn?: string } = "30m",
   options: boolean | { readonly includeExpiration?: boolean } = true,
 ) {
-  const { SignJWT } = await import("jose");
+  const { SignJWT } = await loadJose();
 
   const policy = typeof expiresIn === "string" ? options : expiresIn;
   const includeExpiration =

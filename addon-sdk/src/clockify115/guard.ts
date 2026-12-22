@@ -14,6 +14,8 @@ import { refuseKnownInput, stoppedWrite } from "./input-refusal";
 import type { ServiceOrigins } from "./origins";
 import { once } from "../shared/once";
 
+const loadScopes = /* @__PURE__ */ once(() => import("@apet97/clockify115-sdk/addon-scopes"));
+
 /** The repeat budget that the Clockify SDK latches on each attempt, shared by its retry loop and this guard. */
 interface RepeatBudget {
   readonly fixed: boolean;
@@ -272,7 +274,7 @@ export function compileManifestScopeGuard(
         ? acceptUnverifiedOperations
         : acceptUnverifiedOperations?.slice(),
   };
-  return import("@apet97/clockify115-sdk/addon-scopes").then(({ ADDON_SCOPE_OPERATIONS }) =>
+  return loadScopes().then(({ ADDON_SCOPE_OPERATIONS }) =>
     manifestGuard(policy, ADDON_SCOPE_OPERATIONS),
   );
 }
