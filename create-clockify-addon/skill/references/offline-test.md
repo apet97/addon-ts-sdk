@@ -89,7 +89,7 @@ For a view or an action, call it as the page's script does: `clock.sendFromCompo
 
 `emulateAddon({ manifest, role, handler, now })` returns the emulator.
 
-It has `publicKeyPem`, `authToken`, `url`, `backendUrl`, `reportsUrl`, `ptoUrl`, `sendLifecycle`, `sendComponent`, `sendWebhook`, `settings`, `workspaceId`, `close`, `fetch`, `state`, `scope`, `workspace`, `userId`, `events`, `role`, `server`, `requests`, `fixtures`, `rateLimit`.
+It has `publicKeyPem`, `authToken`, `url`, `backendUrl`, `reportsUrl`, `ptoUrl`, `sendLifecycle`, `sendComponent`, `sendWebhook`, `settings`, `workspaceId`, `scope`, `close`, `fetch`, `state`, `workspace`, `userId`, `events`, `role`, `server`, `requests`, `fixtures`, `rateLimit`.
 
 - `unrecorded`: What this twin could not base on a recording, each thing once: the requests that it refused, the deliveries that it sent although no recording holds a body of their event, and what a task rate changes. A test that reads such a delivery proves nothing about Clockify.
 - `addonId`: Changes when INSTALLED follows DELETED, as a reinstall does on Clockify; the add-on user stays.

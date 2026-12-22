@@ -182,4 +182,31 @@ const handler: JobHandler<"jobs.backfill"> = async (ctx) => {
 export default handler;
 ```
 
+## Set up the workspace at the installation
+
+Clockify refuses the new installation token with 401 until the add-on has answered the installation, so a call in `lifecycle.installed` fails the installation. It accepts the token 1 to 2 ms after the answer (measured on 2026-12-22 with two installations).
+
+Do the work in a job and name it in `start` of `installed`:
+
+```json
+{
+  "lifecycle": {
+    "installed": {
+      "start": "setup"
+    }
+  },
+  "jobs": {
+    "setup": {
+      "uses": ["tags.list", "tags.create"]
+    }
+  }
+}
+```
+
+The hook then has no handler file. When the first call of the job comes before Clockify accepts the token, the SDK sends it again after 100 ms and then after longer pauses, for at most a minute. A missing scope ends the run at once, and the error names the scope.
+
+The subject ID is the job ID: when Clockify sends the installation again, one run is open at a time, and a later installation runs the job again. So make it safe to repeat. When all places for jobs are taken, the installation is answered and the job starts when a place is free. A stopped process ends the run, and so does a Worker about [30 seconds after its answer](https://developers.cloudflare.com/workers/runtime-apis/context/#waituntil). The SDK remembers that the set-up did not finish. When the lease of the ended run is over, at most two minutes later, the next event of this installation starts the job again: a page, an action, a webhook or a link. Add `every` to the job when it must finish without such an event. The check of the schedules then starts it again.
+
+When the installation also stores something of its own, store it at the start of the job. Only a handler gets the payload of the installation. For that, leave out `start`, write the handler, and start the job in it with `ctx.jobs.start("setup", { subjectId: "setup" })`.
+
 The signed test starts each job and waits until it succeeds. The SDK repository's `examples/e2e` tests stop a job during a run and check the repair.
