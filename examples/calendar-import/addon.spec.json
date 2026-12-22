@@ -1,0 +1,218 @@
+{
+  "$schema": "./node_modules/create-clockify-addon/addon.spec.schema.json",
+  "specVersion": 2,
+  "key": "calendar-import",
+  "name": "Calendar import",
+  "description": "Each person brings their own calendar into Clockify: rules choose the project and tags, and one button accepts a checked day or week.",
+  "icon": "icon.svg",
+  "minimalSubscriptionPlan": "BASIC",
+  "runtime": "node",
+  "store": "sqlite",
+  "outside": {
+    "calendar": {
+      "address": { "typedBy": "EVERYONE" },
+      "reads": [
+        "the title, the times and the repeat rules of each event in the person's own calendar"
+      ],
+      "answers": {
+        "": "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Example//Calendar//EN\r\nBEGIN:VEVENT\r\nUID:call@example.com\r\nSUMMARY:Acme call\r\nDTSTART:20260105T090000Z\r\nDTEND:20260105T100000Z\r\nRRULE:FREQ=WEEKLY\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"
+      }
+    }
+  },
+  "components": {
+    "calendar": {
+      "type": "sidebar",
+      "label": "Calendar import",
+      "accessLevel": "EVERYONE",
+      "uses": [
+        "users.getCurrentUser",
+        "workspaces.get",
+        "projects.list",
+        "tags.list",
+        "timeEntries.listForUser",
+        "timeEntries.get"
+      ],
+      "actions": {
+        "connect": {},
+        "addRule": {
+          "uses": ["projects.list", "tags.list", "tasks.list"],
+          "body": {
+            "keyword": "string",
+            "project": "string",
+            "task": "string?",
+            "tags": "string[]?"
+          }
+        },
+        "removeRule": { "body": { "keyword": "string" } },
+        "accept": {
+          "uses": [
+            "users.getCurrentUser",
+            "workspaces.get",
+            "projects.list",
+            "tags.list",
+            "timeEntries.listForUser",
+            "timeEntries.get",
+            "timeEntries.create",
+            "timeEntries.update",
+            "timeEntries.delete"
+          ],
+          "body": { "day": "date", "span": "string", "plan": "string" }
+        },
+        "choose": {
+          "uses": ["timeEntries.get"],
+          "body": { "event": "string", "day": "date", "choice": "string" }
+        }
+      }
+    }
+  },
+  "migrations": [
+    {
+      "version": 1,
+      "statements": [
+        "CREATE TABLE calendar_rules (workspace_id TEXT NOT NULL, user_id TEXT NOT NULL, keyword TEXT NOT NULL, project_id TEXT NOT NULL, task_id TEXT, task_name TEXT, tag_ids TEXT NOT NULL, PRIMARY KEY (workspace_id, user_id, keyword))",
+        "CREATE TABLE calendar_pieces (workspace_id TEXT NOT NULL, user_id TEXT NOT NULL, occurrence TEXT NOT NULL, piece_day TEXT NOT NULL, state TEXT NOT NULL CHECK (state IN ('creating', 'unsure', 'written', 'out')), entry_id TEXT, origin TEXT, written TEXT NOT NULL, next TEXT, changed_at BIGINT NOT NULL, PRIMARY KEY (workspace_id, user_id, occurrence, piece_day))",
+        "CREATE TABLE calendar_people (workspace_id TEXT NOT NULL, user_id TEXT NOT NULL, capacity_ms BIGINT, working_days TEXT, PRIMARY KEY (workspace_id, user_id))"
+      ]
+    }
+  ],
+  "decisions": {
+    "period.timeZone": {
+      "choice": "viewer",
+      "by": "defaulted",
+      "reason": "Each person sees only their own calendar and entries, so a day is a day in their own time zone."
+    },
+    "period.weekStart": {
+      "choice": "profile",
+      "by": "defaulted",
+      "reason": "The week that a person accepts is the week that Clockify shows them."
+    },
+    "period.runningTimers": {
+      "choice": "skipped",
+      "by": "defaulted",
+      "reason": "An event has an end, so a running timer is never equal to one. The entry of an event whose timer a person started again counts as their edit."
+    },
+    "period.entryTypes": {
+      "choice": "all",
+      "by": "defaulted",
+      "reason": "The add-on looks for an entry that is already there, whatever its type. It writes entries of the usual type, REGULAR."
+    },
+    "people.viewers": {
+      "choice": "own",
+      "by": "defaulted",
+      "reason": "A calendar is private. Each person sees and accepts only their own, and an admin sees no other calendar, rule or plan."
+    },
+    "records.archivedProjects": {
+      "choice": "active-only",
+      "by": "defaulted",
+      "reason": "A rule offers active projects only, because Clockify refuses a member's entry on an archived one."
+    },
+    "records.handEdits": {
+      "choice": "keep",
+      "by": "defaulted",
+      "reason": "The person decided last in Clockify, so their edit stays, also when the event changes later. The page says so."
+    },
+    "request.measure": {
+      "choice": "clockify",
+      "by": "defaulted",
+      "reason": "A normal working day starts at the start of the day in the person's profile (09:00 without one) and lasts their daily capacity, on their working days. Clockify shows a member profile to admins only, so an hourly job reads the capacity and the days of each person who connected a calendar."
+    },
+    "settings.change": {
+      "choice": "custom",
+      "by": "defaulted",
+      "reason": "A new rule or a new working day shows its changes in the plan of each day that the person opens, also a past one. No entry changes before the person accepts that plan."
+    },
+    "records.duplicates": {
+      "choice": "all-fields",
+      "by": "defaulted",
+      "reason": "An entry of the person with the same start, end, description, project, task and tags is the entry of the event. The add-on makes no second one, and never changes or deletes theirs."
+    }
+  },
+  "questions": {
+    "allDayBreak": {
+      "question": "Does a normal working day have a break?",
+      "options": {
+        "none": "One entry with the daily capacity, from the start of the day. The profile says 8 hours, so the entry is 09:00 to 17:00.",
+        "half-hour": "Two entries with a break of 30 minutes between them."
+      },
+      "choice": "none",
+      "by": "defaulted",
+      "reason": "The Clockify profile names no break. One entry of the daily capacity gives the right total."
+    },
+    "allDayFreeDay": {
+      "question": "What happens to an all-day event on a day without work, such as a Sunday?",
+      "options": {
+        "nothing": "No entry. The page names the day and says why.",
+        "entry": "An entry of a normal working day."
+      },
+      "choice": "nothing",
+      "by": "defaulted",
+      "reason": "A conference from Friday to Monday is two working days, not four."
+    },
+    "eventWithoutRule": {
+      "question": "What happens to an event without a matching rule?",
+      "options": {
+        "stays": "It stays out of Clockify. The page lists it, so that the person can add a rule.",
+        "no-project": "An entry without a project."
+      },
+      "choice": "stays",
+      "by": "defaulted",
+      "reason": "An admin can read each entry in Clockify, and a visit to the doctor must not get there by itself. An entry that is already there keeps its project when no rule matches a new title."
+    },
+    "eventOverMidnight": {
+      "question": "What happens to an event over midnight?",
+      "options": {
+        "one": "One entry on the day of its start. An event of more than 24 hours counts as whole days.",
+        "split": "One entry for each day."
+      },
+      "choice": "one",
+      "by": "defaulted",
+      "reason": "The entry then looks like the event. More than 24 hours in a row are no working time."
+    },
+    "winningRule": {
+      "question": "Which rule wins when two rules match a title?",
+      "options": {
+        "longest": "The rule with the longest keyword. Of two with the same length, the first in the alphabet.",
+        "newest": "The rule that was added last."
+      },
+      "choice": "longest",
+      "by": "defaulted",
+      "reason": "The longer keyword says more about the event, and the order of the rules then does not matter."
+    },
+    "deletedEvent": {
+      "question": "Does the entry of a deleted event go?",
+      "options": {
+        "goes": "The next accept deletes the entry. The page shows it first. An entry that the person changed stays.",
+        "stays": "The entry stays in Clockify."
+      },
+      "choice": "goes",
+      "by": "defaulted",
+      "reason": "Clockify follows the calendar, and the person sees each deletion before it happens."
+    },
+    "otherCalendar": {
+      "question": "What happens to the entries when a person saves the address of another calendar?",
+      "options": {
+        "stay": "When the new calendar has none of the imported events, the entries stay and the add-on lets go of them.",
+        "go": "The next accept deletes them, because the events are gone."
+      },
+      "choice": "stay",
+      "by": "defaulted",
+      "reason": "A new calendar does not undo the work of last month."
+    },
+    "billable": {
+      "question": "Is an entry from the calendar billable?",
+      "options": {
+        "project": "It is billable when its project is.",
+        "never": "It is never billable."
+      },
+      "choice": "project",
+      "by": "defaulted",
+      "reason": "Clockify does the same when a person picks a project."
+    }
+  },
+  "jobs": {
+    "workdays": {
+      "every": "hour",
+      "uses": ["workspaces.get", "memberProfiles.get"]
+    }
+  }
+}

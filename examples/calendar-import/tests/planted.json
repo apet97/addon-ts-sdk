@@ -1,0 +1,272 @@
+[
+  {
+    "bug": "a series that moves as a whole counts as new",
+    "file": "src/lib/plan.ts",
+    "from": "occurrence: moved.get(row.occurrence) ?? row.occurrence,",
+    "to": "occurrence: row.occurrence,"
+  },
+  {
+    "bug": "the later part of a split series counts as another event",
+    "file": "src/lib/ics.ts",
+    "from": "const event = uid.replace(SPLIT, \"\");",
+    "to": "const event = uid;"
+  },
+  {
+    "bug": "an entry whose create lost its answer is forgotten",
+    "file": "src/handlers/components.calendar.actions.accept.ts",
+    "from": "if (refusal === undefined) await settleRow(owner, place, \"unsure\");\n  else await forget",
+    "to": "await forget"
+  },
+  {
+    "bug": "a series that moves takes the nearest start, also of the day before",
+    "file": "src/lib/series.ts",
+    "from": "one.days - two.days ||",
+    "to": ""
+  },
+  {
+    "bug": "a deleted occurrence takes the place of the next one",
+    "file": "src/lib/series.ts",
+    "from": "!deleted(part, item, near)",
+    "to": "true"
+  },
+  {
+    "bug": "a monthly series that moves to another week is there twice",
+    "file": "src/lib/series.ts",
+    "from": "wall.slice(0, part.unit === \"month\" ? 7 : 4)",
+    "to": "weekOf(dayOf(wall))"
+  },
+  {
+    "bug": "the page calls a moved event in step although the person changed its entry",
+    "file": "src/lib/plan.ts",
+    "from": "...plan.left.map((row) => row.moved ?? row),",
+    "to": "...plan.left,"
+  },
+  {
+    "bug": "the page does not say from which day an entry moves",
+    "file": "src/lib/plan.ts",
+    "from": "was.day === day",
+    "to": "was.day !== undefined"
+  },
+  {
+    "bug": "a long event is written into the week that is not open",
+    "file": "src/lib/plan.ts",
+    "from": "if (!inside(line.day) && !inside(otherDay)) return;",
+    "to": ""
+  },
+  {
+    "bug": "a move that Clockify refused is stored as done",
+    "file": "src/handlers/components.calendar.actions.accept.ts",
+    "from": "  await announce(owner, entryId, next);",
+    "to": "  await follow(owner, entryId, next);"
+  },
+  {
+    "bug": "an old refusal stays on the page",
+    "file": "src/handlers/components.calendar.actions.accept.ts",
+    "from": "await ctx.storage.put(REFUSALS, ctx.userId, refusals);",
+    "to": "await ctx.storage.put(REFUSALS, ctx.userId, { ...(await ctx.storage.get<Record<string, string>>(REFUSALS, ctx.userId))?.value, ...refusals });"
+  },
+  {
+    "bug": "a workspace that requires a field is not asked about it",
+    "file": "src/lib/plan.ts",
+    "from": "if (lacks.length)",
+    "to": "if (lacks.length > 9)"
+  },
+  {
+    "bug": "an accept writes a plan that the person did not see",
+    "file": "src/handlers/components.calendar.actions.accept.ts",
+    "from": "plan.digest !== seen",
+    "to": "seen === \"\""
+  },
+  {
+    "bug": "half a calendar counts as a whole one",
+    "file": "src/lib/ics.ts",
+    "from": "if (open.length > 1)",
+    "to": "if (open.length > 99)"
+  },
+  {
+    "bug": "one calendar can keep the add-on busy",
+    "file": "src/lib/ics.ts",
+    "from": "if (work > MOST_WORK)",
+    "to": "if (work < 0)"
+  },
+  {
+    "bug": "a calendar with very many clock times keeps the add-on busy",
+    "file": "src/lib/ics.ts",
+    "from": "spend(INSTANT_WORK);",
+    "to": "spend(0);"
+  },
+  {
+    "bug": "an error page of the calendar service is read",
+    "file": "src/lib/events.ts",
+    "from": "if (answer.status !== 200)",
+    "to": "if (answer.status === 0)"
+  },
+  {
+    "bug": "an event over midnight is cut",
+    "file": "src/lib/events.ts",
+    "from": "event.end - event.start <= DAY_MS",
+    "to": "event.end - event.start <= DAY_MS / 24"
+  },
+  {
+    "bug": "a person who works on other days gets Monday to Friday",
+    "file": "src/handlers/jobs.workdays.ts",
+    "from": "profile.workingDays ?? WORKWEEK",
+    "to": "WORKWEEK"
+  },
+  {
+    "bug": "the shortest keyword wins",
+    "file": "src/lib/events.ts",
+    "from": "b.keyword.length - a.keyword.length",
+    "to": "a.keyword.length - b.keyword.length"
+  },
+  {
+    "bug": "a keyword matches inside a word",
+    "file": "src/lib/events.ts",
+    "from": "words.includes(` ${keyword} `)",
+    "to": "words.includes(keyword)"
+  },
+  {
+    "bug": "the address has one place for all people",
+    "file": "src/lib/store.ts",
+    "from": "`calendar:${userId}`",
+    "to": "`calendar:${userId.length}`"
+  },
+  {
+    "bug": "another calendar deletes the entries of the first one",
+    "file": "src/lib/plan.ts",
+    "from": "(row) => row.origin === origin || listed.has(eventOf(row)),",
+    "to": "() => true,"
+  },
+  {
+    "bug": "the entry of the event brings in a second one",
+    "file": "src/handlers/components.calendar.actions.choose.ts",
+    "from": "      continue;\n    await forget",
+    "to": "      again = true;\n    await forget"
+  },
+  {
+    "bug": "one Bring in brings back every day of a long event",
+    "file": "src/handlers/components.calendar.actions.choose.ts",
+    "from": "row.day !== day ||",
+    "to": ""
+  },
+  {
+    "bug": "an entry keeps the task of its old project",
+    "file": "src/handlers/components.calendar.actions.accept.ts",
+    "from": "...(!after.taskId && { taskId: null as never }),",
+    "to": ""
+  },
+  {
+    "bug": "an equal entry of the person gets a second one",
+    "file": "src/lib/plan.ts",
+    "from": "inside(day) && takeEqual(fingerprint(entry))",
+    "to": "inside(day) && takeEqual(day)"
+  },
+  {
+    "bug": "an entry is not billable",
+    "file": "src/handlers/components.calendar.actions.accept.ts",
+    "from": "        billable: projects.get(after.projectId ?? \"\")?.billable ?? false,\n      }),\n    { lag",
+    "to": "        billable: false,\n      }),\n    { lag"
+  },
+  {
+    "bug": "a delete without an answer counts as one of the person",
+    "file": "src/handlers/components.calendar.actions.accept.ts",
+    "from": "(await entryIn(ctx, entryId)) ? undefined : true",
+    "to": "undefined"
+  },
+  {
+    "bug": "the page does not say why Clockify refused a write",
+    "file": "src/handlers/components.calendar.actions.accept.ts",
+    "from": "return `Clockify refused it: ${result.message}`;",
+    "to": "return \"Clockify refused it.\";"
+  },
+  {
+    "bug": "a calendar at a new address forgets which entries are its own",
+    "file": "src/lib/plan.ts",
+    "from": "if (entryId && row.origin !== origin)",
+    "to": "if (entryId && !row.origin)"
+  },
+  {
+    "bug": "an entry of the first calendar gets a second one from another calendar",
+    "file": "src/lib/plan.ts",
+    "from": "new Set(own.map(({ entryId }) => entryId))",
+    "to": "new Set(all.map(({ entryId }) => entryId))"
+  },
+  {
+    "bug": "a moved event is there twice when a part of its series cannot be read",
+    "file": "src/lib/ics.ts",
+    "from": "series.filter(({ event }) => !unknown.has(event))",
+    "to": "series"
+  },
+  {
+    "bug": "an event without a rule gets an entry when one of its days was left out",
+    "file": "src/lib/plan.ts",
+    "from": "if (!rule && !kept && !mine.has(day)) {",
+    "to": "if (!rule && !mine.size) {"
+  },
+  {
+    "bug": "without a rule a day takes the project of another day",
+    "file": "src/lib/plan.ts",
+    "from": "kept = mine.get(day) ?? kept;",
+    "to": ""
+  },
+  {
+    "bug": "an added occurrence on another clock gets a wrong time",
+    "file": "src/lib/ics.ts",
+    "from": " || wall.zone !== start.zone",
+    "to": ""
+  },
+  {
+    "bug": "a day has one occurrence only",
+    "file": "src/lib/ics.ts",
+    "from": "...(added.get(at) ?? []),",
+    "to": "...(ruled ? [] : (added.get(at) ?? []).slice(0, 1)),"
+  },
+  {
+    "bug": "the second calendar of a file is dropped",
+    "file": "src/lib/ics.ts",
+    "from": "return root.parts.flatMap(({ parts }) => parts);",
+    "to": "return root.parts[0]?.parts ?? [];"
+  },
+  {
+    "bug": "a cancelled event gets an entry",
+    "file": "src/lib/ics.ts",
+    "from": "occurrences: () => (cancelled(master) ? [] : [only]),",
+    "to": "occurrences: () => [only],"
+  },
+  {
+    "bug": "a slow calendar service keeps the person waiting",
+    "file": "src/lib/events.ts",
+    "from": "const CALENDAR_MS = 10_000;",
+    "to": "const CALENDAR_MS = 1_000_000;"
+  },
+  {
+    "bug": "each week starts on Monday",
+    "file": "src/lib/events.ts",
+    "from": "localPeriod(day, { timeZone, period, weekStart })",
+    "to": "localPeriod(day, { timeZone, period, weekStart: \"MONDAY\" })"
+  },
+  {
+    "bug": "of two keywords with one length the last one wins",
+    "file": "src/lib/events.ts",
+    "from": "(a.keyword < b.keyword ? -1 : 1)",
+    "to": "(a.keyword < b.keyword ? 1 : -1)"
+  },
+  {
+    "bug": "a change without an answer counts as one of the person",
+    "file": "src/lib/plan.ts",
+    "from": "if (entryId && entry && next && fingerprint(entry) === next.written) {",
+    "to": "if (entryId && entry && next && fingerprint(entry) === \"\") {"
+  },
+  {
+    "bug": "an entry without an answer is not found from another week",
+    "file": "src/lib/plan.ts",
+    "from": "(day >= shown.from && day <= shown.to))",
+    "to": "day >= \"\")"
+  },
+  {
+    "bug": "an accept that ended early keeps its line for ever",
+    "file": "src/lib/store.ts",
+    "from": "=> state === \"creating\" && now - changedAt < SENDING_MS;",
+    "to": "=> state === \"creating\" && changedAt <= now;"
+  }
+]

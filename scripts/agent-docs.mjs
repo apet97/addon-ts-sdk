@@ -1536,6 +1536,7 @@ twin.outside.answer = ({ path }) => (path === "/messages" ? 422 : Response.json(
         "- An event of several days is one piece for each day.",
         "- Do not match by day or by row number. An event that moves by one day is then booked twice.",
         "- When a person moves a whole series, or one event and all that follow it, the original starts change. `seriesOf` then says which events belong together. It must give the old and the new events the same series. Some calendars give the later part of a series a new ID: return the old one for it.",
+        "- `seriesOf` pairs only the events that you pass. When a person accepts one week at a time, a monthly series can move to a week that is not open. `examples/calendar-import` finds such a move itself, in `src/lib/series.ts`. It also has a private address for each person and a plan that the person accepts.",
       ].join("\n"),
       "For each piece, store the occurrence, the day, the entry ID and a fingerprint of what the add-on wrote. The job does this:",
       [

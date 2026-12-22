@@ -69,6 +69,7 @@ async function started() {
  */
 const awaitingApproval: readonly string[] = [
   "approval-nudges",
+  "calendar-import",
   "client-rates",
   "long-entry-flag",
   "short-entries",
@@ -399,6 +400,7 @@ describe("request-to-add-on workflow", { timeout: 120_000 }, () => {
 
   it("has a current approval for each example, except for those that wait for the owner", async () => {
     const examples = join(repository, "examples");
+    // An example that nobody has approved yet has a proposal and no approval.
     const recorded = (await readdir(examples)).filter((name) =>
       existsSync(join(examples, name, "workflow/PROPOSAL.md")),
     );
