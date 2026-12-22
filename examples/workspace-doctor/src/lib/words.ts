@@ -1,3 +1,4 @@
+import { dayIn } from "@apet97/clockify115-sdk/dates";
 import { toMajor } from "@apet97/clockify115-sdk/money";
 import type { Money } from "./model.js";
 
@@ -25,16 +26,6 @@ export function verb(count: number, one: string, many: string): string {
   return count === 1 ? one : many;
 }
 
-/** The calendar day of an instant in a zone, as YYYY-MM-DD. */
-export function localDay(instant: string, timeZone: string): string {
-  return new Intl.DateTimeFormat("en-CA", {
-    timeZone,
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-  }).format(new Date(instant));
-}
-
 /** "8 Mar 2026". */
 export function dayText(day: string): string {
   return new Intl.DateTimeFormat("en-GB", {
@@ -57,7 +48,7 @@ export function clock(instant: string, timeZone: string): string {
 
 /** "15 Dec 2026, 09:00" in a zone. */
 export function when(instant: string, timeZone: string): string {
-  return `${dayText(localDay(instant, timeZone))}, ${clock(instant, timeZone)}`;
+  return `${dayText(dayIn(instant, timeZone))}, ${clock(instant, timeZone)}`;
 }
 
 /** The zone's offset from UTC at an instant, in minutes. */

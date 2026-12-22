@@ -120,52 +120,6 @@ export const webhookExamples: readonly {
       customFieldValues: [],
     },
   },
-  {
-    event: "TIME_ENTRY_RESTORED",
-    path: "/projections/time_entries/time-entry-restored",
-    once: false,
-    payload: {
-      id: "00000000000000006974656d",
-      userId: "000000000000000075736572",
-      projectId: null,
-      task: null,
-      tags: [],
-      description: "Test",
-      timeInterval: {
-        start: "2026-01-01T00:00:00Z",
-        end: null,
-        duration: null,
-      },
-      billable: false,
-      isLocked: false,
-      hourlyRate: null,
-      costRate: null,
-      customFieldValues: [],
-    },
-  },
-  {
-    event: "TIME_ENTRY_SPLIT",
-    path: "/projections/time_entries/time-entry-split",
-    once: false,
-    payload: {
-      id: "00000000000000006974656d",
-      userId: "000000000000000075736572",
-      projectId: null,
-      task: null,
-      tags: [],
-      description: "Test",
-      timeInterval: {
-        start: "2026-01-01T00:00:00Z",
-        end: null,
-        duration: null,
-      },
-      billable: false,
-      isLocked: false,
-      hourlyRate: null,
-      costRate: null,
-      customFieldValues: [],
-    },
-  },
 ];
 export const routes: readonly {
   path: string;

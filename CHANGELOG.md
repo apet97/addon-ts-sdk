@@ -217,6 +217,33 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   404 there too. A caller that looked for 500 must look for 503. Webhooks still answer 500.
 - The page script of the UI blocks shows the `error` text of a failed action or link page, and
   `callAction` and `callView` add it to the message of the error that they throw.
+- `create-clockify-addon --check --strict` (and so `npm run verify`) fails with `E_HANDLER_STUB` on every
+  webhook, job, action, view and link handler and every projection handler that is still the generated stub, also
+  without `uses`, and on a page with nothing on it. A stub with an edited comment is still a stub.
+  `--workflow complete` uses the same rule. A plain `--check` lists them as pending.
+- `--ready` uses the add-on in a workspace with records in it, and has new checks. `routes.success` fails when a
+  view or action answers HTTP 500 to example values, or refuses them while no test that somebody wrote calls it.
+  The test must call the whole path, with a value for each parameter, and the method. A route whose path got no ID
+  of a record is a warning. `pages.buttons` fails when an action needs fields and its page has a button for it: a
+  button sends none, so every click got HTTP 400. `input.wrong` fails on an HTTP 500 that wrong input causes;
+  another answer, such as 503 with a reason, passes. `pages.outage` opens each page while Clockify answers 500 and
+  429, and fails one that breaks. `tests.routes`, `jobs.work` and `lists.complete` warn about a route test that
+  nobody wrote, a job that failed or never called Clockify, and a list that was read in part or that the emulator
+  cannot page through. Each run of a job counts only its own calls. `webhooks` sends each event about a record that
+  exists and, unless it reports a new record, about one that is gone. `lifecycle.cleanup` warns about each table
+  that held no row to delete. Requests to addresses outside the machine are answered locally with an empty 200, and
+  those to a service in `outside` with `{}`. A run that fails after such a request is a warning that names it.
+- `--ready` runs the add-on with `openTwin`, on the emulator's clock. The pauses of the add-on cost no real time
+  and still count against the 2 seconds of `performance`.
+- The generated `tests/addon.e2e.test.ts` runs in the same workspace, sends the same deliveries of each webhook
+  event, accepts a scheduled job that the installation or an action started first, and lets scheduled jobs with one
+  open run per workspace take turns. `jobs.schedules` of `--ready` does the same. An existing project keeps its
+  file; delete it and run `npm run regenerate` to get the new one.
+- `@apet97/clockify-addon-sdk/testing` exports `fillWorkspace` and `exampleDeliveries`, which both use.
+- `parseForm` throws `FormError` for an input that is not an object, so an action answers a body without a JSON
+  object with 400 instead of 500. It threw a `TypeError`.
+- A view, action or page answers 404 for an ID with characters that no Clockify ID has, such as a space, instead
+  of 500.
 - `npm run verify` of a spec project fails while a handler that lists operations in `uses` is still
   the generated stub, and names the handler. It runs `create-clockify-addon --check --strict`.
   `npm run verify:fast` and the Stop hook still pass and print the handler as `pending`, so work in
@@ -357,6 +384,13 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 
 ### Fixed
 
+- `--host` exits 1 when the handler of a declared event did not run, and `failures` in its report names each problem in
+  a sentence. One delivered event used to be enough. Each time-off event asks for a day of its own, so all of them
+  arrive in one run.
+- The generated end-to-end test and `--ready` send an example of `TIME_ENTRY_SPLIT` with `taskId` and `tagIds`, as
+  Clockify does. The paired SDK refuses the event without them, so an add-on that follows splits answered 400.
+- The local host sends its time-off request as Clockify accepts it, with plain dates and the number of days. Before,
+  `--trigger` with a time-off event or `BALANCE_UPDATED` failed with "Value for number of days is not allowed".
 - `--ready`, `--workflow verify` and `--deploy` run the project's tests also when a `node --test` process calls
   them. Before, the tests inherited `NODE_TEST_CONTEXT`, skipped every file and passed.
 - Two processes that open the same new SQLite file at the same moment no longer fail with "database is locked". Both
@@ -400,6 +434,16 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   import that a stopped process left goes on before a newer one starts.
 - `csv-time-import`: Start and Cancel act on the file whose rows the page shows. Before, Start ran the newest preview, also
   when another admin had made it after the page was opened. The page names the person who previewed each file.
+- `client-approval`: a list that Clockify sends in part closes no review. Before, a request that was missing from such a
+  list counted as withdrawn, its link ended, and the approver could not decide. The settings page fails instead of
+  showing only some of the clients.
+- `approval-payroll`: the settings page lists every active person, and people with a duty who are no longer active. Before,
+  it listed the first 200 people without saying so. Nobody after them could get a duty, and a save took away the duty of
+  such a person. Two people with the same name now show their email address.
+- `migration-kit`: Start, Close and Save mapping act on the source whose rows the page shows. Before, Start imported the
+  newest preview, also when another admin had made it from another file after the page was opened.
+- `migration-kit`: the page shows how many rows of the running import are done. Before, it asked for the progress under
+  another name than the import has, and showed nothing.
 - `migration-kit`: a CSV row with a time that does not exist is left out and named. Before, 30 February became 2 March,
   09:75 became 10:15, a time that the clock change skips moved by an hour, and a month 13 or a huge duration stopped the
   whole file with HTTP 500. An entry of the source account that starts in the skipped hour now starts an hour later in
@@ -425,6 +469,11 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   once. Before, they waited for the hourly job. `short-entries` corrects a split entry.
 - `short-entries` shows the name of the person who logged an entry, not the user ID, and has a
   README that names its limits.
+- `long-entry-flag` shows the name of the person who logged an entry, not the user ID.
+- `long-entry-flag` flags nothing while its threshold is 0, and the page says so. Clockify sends 0 when an admin empties the
+  field, and the add-on tagged every finished entry then.
+- `required-fields-audit` and `required-fields-audit-pg` show the name of each person on the settings page, not the user
+  ID.
 - The pages of `short-entries` and `long-entry-flag` list at most 1000 entries and say when there
   are more. Before, the 1001st entry made the page answer 500.
 - An entry of exactly a fractional limit, such as 8.3 minutes or 8.7 hours, is on the right side of
@@ -516,6 +565,7 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   that failed.
 - `BILLABLE_RATE_UPDATED` and `COST_RATE_UPDATED` take their record from the person and the project.
   Before, overlapping rate changes of two members of one project counted as one change, and one was lost.
+  The change of a project's own rate, which names no person, takes its record from the project.
 - `ctx.now()` says how old a reading of Clockify is: as old as its request, so take the time before the
   read. The `required-fields-audit` examples took it after the read of a new or changed entry, so an
   answer that arrived late counted as newer than a change that came in between.
@@ -633,6 +683,9 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   `checkInvariants` uses `decisions: "model"`, so the host declined calls the invariants accept
   (`long-entry-flag`'s tag update, `approval-payroll`'s per-user entry list). `openHostSession` now defaults to
   `decisions: "model"` as well; pass `decisions: "recorded"` to allow only recorded answers.
+- `create-clockify-addon --workflow propose` shows the invariants under `removed`, which hold after the add-on is
+  removed, and names each one that changed since the approval. Before, the person who approved did not see them. An
+  approved add-on that has such invariants needs a new approval.
 - `--workflow verify` no longer trusts the project's own invariants test or verify script. An add-on
   that broke an approved invariant passed verify, audit and preview after
   `tests/invariants.test.ts` was edited to `assert.ok(report.ok || true)`. Verify now runs the
@@ -788,7 +841,7 @@ bench:agents:dry-run` validates every task and grades the reference solutions wi
 
 - Projections: a copy of the workspace's time entries that the SDK keeps correct. `defineProjection`
   from `@apet97/clockify-addon-sdk/define` declares the copy, and `defineAddon({ projections })` adds its
-  table, seven webhooks and an hourly reconcile job. `rows(ctx, filter)` reads it. `changed` runs after a
+  table, five webhooks and an hourly reconcile job. `rows(ctx, filter)` reads it. `changed` runs after a
   delivery and `reconciled` after a reconcile. `checkInvariants` checks that the copy equals Clockify's
   entries, and `timeEntrySteps` and `timeEntryFaults` from `@apet97/clockify-addon-sdk/testing` are the
   steps and faults for that check. An entry leaves the copy only when Clockify does not find it by its ID, so

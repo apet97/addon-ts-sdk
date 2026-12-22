@@ -138,7 +138,8 @@ for (const store of stores) {
       ["time 50/1", "time 50/2"],
       "A late delivery of the deleted entry does not count it again.",
     );
-    await it.deliver("TIME_ENTRY_RESTORED", entry(id(1), SITE, start, 8));
+    // Clockify reports an undone deletion with the old ID.
+    await it.deliver("NEW_TIME_ENTRY", entry(id(1), SITE, start, 8));
     assert.deepEqual(summary(await it.alerts()), [
       "time 50/1",
       "time 50/2",
@@ -738,12 +739,13 @@ for (const [store, from] of stores.flatMap((store) => [
     );
     const check = async (when: string) => {
       const site = (await it.budgets()).find(({ unit }) => unit === "time");
-      const live = (site?.used ?? 0) - 5 * 3600;
+      const live = (site?.used ?? 0) - 5.5 * 3600;
       assert.ok(live >= 3600 && live < 3600 + 60, `${when}: ${live}`);
     };
     await it.late("TIME_ENTRY_UPDATED", entry(id(3), SITE, now - 2 * HOUR, 1));
-    await it.deliver("TIME_ENTRY_UPDATED", held[0]!);
-    await check("after webhooks of a deleted and of a kept entry");
+    // Half an hour more counts at once, not only after the next recompute.
+    await it.deliver("TIME_ENTRY_UPDATED", entry(id(1), SITE, now - DAY, 2.5));
+    await check("after webhooks of a deleted and of an edited entry");
     const { users } = it.clock.state;
     users.splice(
       users.findIndex((user) => user.id === LEFT_USER),

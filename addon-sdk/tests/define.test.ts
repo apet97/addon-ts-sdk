@@ -1198,8 +1198,10 @@ describe("verified browser and application routes", () => {
     const [project] = emulator.state.projects;
     const known = await emulator.sendFromComponent("/api/project?projectId=" + project!.id);
     expect(known.status).toBe(200);
-    for (const id of ["5eedf00000000000000000ff", "not-an-id", "z".repeat(24)]) {
-      const missing = await emulator.sendFromComponent("/api/project?projectId=" + id);
+    for (const id of ["5eedf00000000000000000ff", "not-an-id", "z".repeat(24), "a b", "{}"]) {
+      const missing = await emulator.sendFromComponent(
+        "/api/project?projectId=" + encodeURIComponent(id),
+      );
       expect(missing.status, id).toBe(404);
       expect(await missing.json()).toEqual({ error: "Clockify has no record with that ID." });
     }

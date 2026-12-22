@@ -8368,6 +8368,7 @@ export { formatRefusal, refusalLog, type RefusalLog, type TwinRefusal } from "./
 export { openTwin, type OpenTwinOptions, type Twin, type TwinReply, type TwinRun } from "./twin.js";
 export type { TwinEmulator } from "./emulator.js";
 export { timeEntryFaults, timeEntrySteps } from "./entry-steps.js";
+export { exampleDeliveries, fillWorkspace, type ExampleDelivery, type FillableWorkspace, } from "./workspace.js";
 ```
 
 ### testing/requests.d.ts
@@ -9016,6 +9017,39 @@ export declare const timeEntrySteps: readonly InvariantStep[];
  * a server error, and a list page that is short or comes twice.
  */
 export declare const timeEntryFaults: readonly InvariantFault[];
+```
+
+### testing/workspace.d.ts
+
+```ts
+/** The parts of the testkit's emulator that `fillWorkspace` reads and fills. */
+export interface FillableWorkspace {
+    readonly workspaceId: string;
+    /** The person who installs the add-on. */
+    readonly userId: string;
+    /** The emulator's clock in epoch milliseconds. */
+    now(): number;
+    readonly state: object;
+}
+/**
+ * Give an add-on that calls `uses` something to do in the testkit's emulator. Each list operation in `uses` that
+ * the emulator can page through gets more rows than its default page. One person has one team manager, one has two,
+ * the owner has none, and one person left and still has an entry. One timer runs since 13 hours, the others are
+ * younger; an add-on that reads reports gets no timer. The entries lie in the days before the emulator's clock.
+ */
+export declare function fillWorkspace(clock: FillableWorkspace, uses: readonly string[]): void;
+/** One example delivery of a webhook event, and what it is about. */
+export interface ExampleDelivery {
+    readonly about: "a record of the workspace" | "a record that is gone";
+    readonly payload: object;
+}
+/**
+ * The deliveries that a handler of `event` must survive, made from an example `payload`: one about a record that is
+ * gone when the handler reads it again, and one about a record that the emulator's `state` holds, if it holds one.
+ * An event that reports a new record comes only about one that is there. `currentRecord` fails it otherwise, so that
+ * Clockify sends it again.
+ */
+export declare function exampleDeliveries(event: string, payload: object, state: object): readonly ExampleDelivery[];
 ```
 
 ## clockify115
@@ -10962,6 +10996,8 @@ export interface EntryDelivery extends RecordDelivery {
         readonly id: string;
     };
 }
+/** Whether an event reports a record that is new. Clockify sends it again when `currentRecord` does not find the record. */
+export declare const reportsNewRecord: (event: string) => boolean;
 /**
  * The record of a delivery as `read` returns it now, or undefined when Clockify no longer has it:
  * `currentRecord(ctx, () => ctx.clockify.projects.get({ projectId: id }))`.
@@ -12035,7 +12071,6 @@ export {};
 
 ```ts
 import type { WebhookEventName } from "@apet97/clockify115-sdk/webhook-events";
-import type { ClockifySchemaVersion } from "../clockify/clockify-manifest.js";
 import type { FencedAtomic } from "../jobs/fence.js";
 import { type SqlDatabase } from "../stores/sql.js";
 import { type Collection } from "./common.js";
@@ -12046,11 +12081,11 @@ import type { Uses } from "./policy.js";
 import { type EntryRow, type ProjectedEntry, type ProjectionField, type ProjectionFieldValues, type ProjectionScope } from "./projection-rules.js";
 import type { Values } from "./settings.js";
 /**
- * The deliveries that tell a time-entry projection to read one entry again. The last two are not needed in Clockify: a
- * split also sends TIME_ENTRY_UPDATED for its first part and NEW_TIME_ENTRY for its second, and an undone deletion also
- * sends NEW_TIME_ENTRY with the old ID. Remove them when the pinned emulator sends those too.
+ * The deliveries that tell a time-entry projection to read one entry again. A split sends TIME_ENTRY_UPDATED for its
+ * first part and NEW_TIME_ENTRY for its second, and an undone deletion sends NEW_TIME_ENTRY with the old ID, so
+ * TIME_ENTRY_SPLIT and TIME_ENTRY_RESTORED would add nothing.
  */
-export declare const PROJECTION_EVENTS: readonly ["NEW_TIME_ENTRY", "NEW_TIMER_STARTED", "TIMER_STOPPED", "TIME_ENTRY_UPDATED", "TIME_ENTRY_DELETED", "TIME_ENTRY_RESTORED", "TIME_ENTRY_SPLIT"];
+export declare const PROJECTION_EVENTS: readonly ["NEW_TIME_ENTRY", "NEW_TIMER_STARTED", "TIMER_STOPPED", "TIME_ENTRY_UPDATED", "TIME_ENTRY_DELETED"];
 export type ProjectionEvent = (typeof PROJECTION_EVENTS)[number];
 export interface ProjectionSpec<F extends ProjectionField = ProjectionField> {
     /** The projection name, which is also its table name: lower-case letters, digits and `_`. */
@@ -12210,7 +12245,7 @@ type AnyJob = JobDefinition<Uses, Values>;
 export declare function withProjections(projections: readonly DeclaredProjection[] | undefined, own: {
     readonly webhooks?: Collection<AnyWebhook>;
     readonly jobs?: Readonly<Record<string, AnyJob>>;
-}, schemaVersion: ClockifySchemaVersion | undefined): {
+}): {
     webhooks?: Collection<AnyWebhook>;
     jobs?: Readonly<Record<string, AnyJob>>;
 };
@@ -13625,7 +13660,8 @@ export declare class FormError extends Error {
  * Check a form submission against its fields and return the typed values.
  * Each field accepts a value or a one-item array. Read-only fields keep their declared value.
  * A secret field reads its new secret from its ID and the clear box from `<ID>:clear`.
- * Throws FormError with one message for each invalid field.
+ * Throws FormError with one message for each invalid field, and for an input that is not an object, such as the
+ * body of a request that holds no JSON.
  */
 export declare function parseForm<const F extends FormField>(fields: readonly F[], input: unknown): FormValues<F>;
 /**

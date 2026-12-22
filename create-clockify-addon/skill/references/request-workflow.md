@@ -8,7 +8,7 @@ Use this workflow when someone describes an add-on in plain language. It turns t
 | propose  | `create-clockify-addon <dir> --workflow propose`                                                           | `workflow/PROPOSAL.md` shows the request, the open questions with their answers, the spec, the plan of API effects, the invariants and the risks. No question is open, and nothing is found that a later step refuses. After an approval it also lists what changed since then.                                                                                                                                                                         |
 | approve  | The reviewer runs `create-clockify-addon <dir> --workflow approve --by "<reviewer>"` in their own terminal | `workflow/approval.json` binds the reviewer to the digest of the request, spec, invariants and proposal, with `mode: "attended"` after they typed the one-time code it showed.                                                                                                                                                                                                                                                                          |
 | generate | `create-clockify-addon <dir> --workflow generate`, then `npm install`                                      | The project, `manifest.json`, the handler stubs and `tests/invariants.test.ts` exist.                                                                                                                                                                                                                                                                                                                                                                   |
-| complete | Write the handlers it lists                                                                                | No handler that calls Clockify, or handles a webhook, job or action, is still the generated stub.                                                                                                                                                                                                                                                                                                                                                       |
+| complete | Write the handlers it lists                                                                                | No handler that calls Clockify, or handles a webhook, job, action, view, link or projection, is still the generated stub.                                                                                                                                                                                                                                                                                                                               |
 | verify   | `create-clockify-addon <dir> --workflow verify`                                                            | `package.json` keeps the generated verify scripts, `npm run verify` passes (types, spec, scope declarations, lint, format and the project's tests), the approved `workflow/invariants.ts` holds against the twin with faults when the workflow runs it itself, and the local host installs, opens and screenshots each page, uninstalls and finds no data left, offline. The `twin` check fails when the twin refused a request of the add-on with 501. |
 | audit    | `create-clockify-addon <dir> --workflow audit`                                                             | The readiness audit (`--ready`) has no failed check, including the static scope check and the project's invariants. Its `approval` check warns when the approval was recorded unattended.                                                                                                                                                                                                                                                               |
 | preview  | `create-clockify-addon <dir> --workflow preview --dry-run`                                                 | Verify and the audit have passed for the approved files and the current code; `dist/preview` holds the bundle and `preview.json` with the exact deploy commands; the dry run started the bundle offline and it served the generated manifest.                                                                                                                                                                                                           |
@@ -47,15 +47,14 @@ The harness injects faults between steps: `clockify-429`, `proxy-429`, `repeat-p
 
 The twin starts with a small seeded workspace. To add the records that a rule needs, such as projects with budgets or entries with rates, add `emulator: { seed: { projects, entries, clients }, now }` to `defineInvariants`. Seeded IDs must not repeat the default IDs.
 
-`checkInvariants` runs the twin with `decisions: "model"` by default. A request that no recording covers, such as adding a tag to an untagged entry, gets a "synthetic" reply from the observed outcomes in the behaviour model for the role and plan, not a local 501. To allow only recorded answers, set `emulator: { decisions: "recorded" }`.
+`checkInvariants` runs the twin with `decisions: "model"` by default. A request that no recording covers gets a "synthetic" reply from the observed outcomes in the behaviour model for the role and plan, not a local 501. To allow only recorded answers, set `emulator: { decisions: "recorded" }`.
 
-Reports come from recordings. Seed them as they were recorded:
+The twin answers a report only when each entry of its period has:
 
-- one default USD currency
-- entries with a `userId`
-- whole-second starts that differ
-- integer USD `hourlyRate` and `costRate`, 0 when not billable
-- no entry that crosses the report range
+- a start and an end in whole seconds
+- when the report shows amounts, a whole number as `hourlyRate` and as `costRate`, in the currency of the workspace
+
+The two entries of the default workspace, on the day before the start of the clock, have no rates. Seed your entries on other days, or let the report hide its amounts.
 
 One virtual second passes before each step, so the per-second rate limit of the twin applies to each step. A page, view or action sends a read answered 429 again at most twice. Its transport never sends a write again; `writeOnce` sends a write again only after Clockify's own refusal (`clockify-429`), never after a `proxy-429`. So a page under repeated `clockify-429` faults, or a page whose write gets a `proxy-429`, answers an error unless it handles it.
 
@@ -68,7 +67,8 @@ import {
 } from "@apet97/clockify-addon-sdk/testing";
 import { sql } from "@apet97/clockify-addon-sdk/stores/sql";
 
-const MINUTE = 60_000;
+const SECOND = 1000;
+const MINUTE = 60 * SECOND;
 const DEFAULT_MINIMUM = 5;
 
 interface TwinEntry {
@@ -96,6 +96,9 @@ function run(world: InvariantWorld) {
 const secondsOf = ({ timeInterval: { start, end } }: TwinEntry) =>
   Math.max(0, Math.round((Date.parse(end!) - Date.parse(start)) / 1000));
 
+/** The minimum in whole seconds: 8.3 * 60 is 498.00000000000006. */
+const limit = (world: InvariantWorld) => Math.round(run(world).minimum * 60);
+
 function twin(world: InvariantWorld): Map<string, TwinEntry> {
   return new Map(
     (world.clock.state.entries as TwinEntry[])
@@ -104,12 +107,12 @@ function twin(world: InvariantWorld): Map<string, TwinEntry> {
   );
 }
 
-/** The entries the page lists for the minimum the admin last set. */
+/** The entries that the add-on keeps and that are shorter than the minimum the admin last set. */
 async function listed(world: InvariantWorld) {
   const rows = await world.db.run(
     sql(
       "SELECT entry_id, seconds FROM entry_lengths WHERE workspace_id = ? AND seconds < ?",
-      [world.workspaceId, run(world).minimum * 60],
+      [world.workspaceId, limit(world)],
     ),
   );
   return rows.map((row) => ({
@@ -137,21 +140,39 @@ async function send(
   return response;
 }
 
-/** A change that people make in Clockify's own pages, where the public API has no request for it. */
+/** A change that people make in Clockify's own pages, where the public API has no request for it. Returns the record. */
 async function act(
   world: InvariantWorld,
   change: "timeEntries.restore" | "timeEntries.split",
   timeEntryId: string,
 ) {
   const clock = world.clock as unknown as {
-    act(change: string, input: { timeEntryId: string }): Promise<unknown>;
+    act(
+      change: string,
+      input: { timeEntryId: string },
+    ): Promise<{ record: unknown }>;
   };
-  await clock.act(change, { timeEntryId });
+  return (await clock.act(change, { timeEntryId })).record;
 }
 
-/** Durations around the minimum, so both sides of the boundary come up often. */
-function minutes(world: InvariantWorld) {
-  return world.random.pick([1, 2, 4, 5, 6, 10, 30, 90])!;
+/** A user gives an entry another length. */
+async function resize(world: InvariantWorld, entry: TwinEntry) {
+  const { start } = entry.timeInterval;
+  const length = seconds(world);
+  await send(world, entry.userId, "PUT", `/time-entries/${entry.id}`, {
+    start,
+    end: new Date(Date.parse(start) + length * SECOND).toISOString(),
+  });
+  world.note(`${entry.id} now ${length} s`);
+}
+
+/**
+ * A length, most often at the minimum in force. An entry of exactly the minimum is not short, and one that is a second
+ * shorter is, so a minimum that is rounded shows.
+ */
+function seconds(world: InvariantWorld) {
+  const at = limit(world);
+  return world.random.pick([at - 1, at, 5400])!;
 }
 
 function finishedTouched(world: InvariantWorld) {
@@ -169,7 +190,6 @@ export const invariants = defineInvariants({
         "Every listed entry still exists in Clockify, is finished, has the listed duration and is shorter than the current minimum.",
       async check(world) {
         const entries = twin(world);
-        const limit = run(world).minimum * 60;
         for (const row of await listed(world)) {
           const entry = entries.get(row.id);
           if (!entry)
@@ -178,8 +198,8 @@ export const invariants = defineInvariants({
             return `Entry ${row.id} is listed while its timer runs.`;
           if (secondsOf(entry) !== row.seconds)
             return `Entry ${row.id} is listed with ${row.seconds} s, but Clockify has ${secondsOf(entry)} s.`;
-          if (row.seconds >= limit)
-            return `Entry ${row.id} (${row.seconds} s) is not shorter than the minimum of ${limit} s.`;
+          if (row.seconds >= limit(world))
+            return `Entry ${row.id} (${row.seconds} s) is not shorter than the minimum of ${limit(world)} s.`;
         }
       },
     },
@@ -188,13 +208,51 @@ export const invariants = defineInvariants({
       description:
         "A finished entry saved during the run and shorter than the minimum appears on the page, once.",
       async check(world) {
-        const limit = run(world).minimum * 60;
         const ids = new Set((await listed(world)).map(({ id }) => id));
         const missing = finishedTouched(world).filter(
-          (entry) => secondsOf(entry) < limit && !ids.has(entry.id),
+          (entry) => secondsOf(entry) < limit(world) && !ids.has(entry.id),
         );
         if (missing.length)
           return `${missing.length} short entries are missing from the list, such as ${missing[0]!.id}.`;
+      },
+    },
+    {
+      name: "the admin page shows the short entries",
+      description:
+        "The page names the minimum that the admin last set. It lists exactly the finished entries that users saved during the run and that are shorter, each with its person and its length, the shortest first.",
+      async check(world) {
+        const response = await world.clock.sendComponent("/components/review");
+        if (!response.ok) return `The page answered ${response.status}.`;
+        const texts = (await response.text())
+          .split(/<[^>]+>/)
+          .map((text) => text.replace(/\s+/g, " ").trim());
+        const { minimum } = run(world);
+        const named = /entries shorter than (\S+) minutes/.exec(
+          texts.join(" "),
+        )?.[1];
+        if (Number(named) !== minimum)
+          return `The page names a minimum of ${named} min, not ${minimum} min.`;
+        const shown = texts.filter((text) => / · \d+ min \d+ s$/.test(text));
+        const people = world.clock.state.users as {
+          id: string;
+          name: string;
+        }[];
+        const expected = finishedTouched(world)
+          .map((entry) => ({ ...entry, length: secondsOf(entry) }))
+          .filter(({ length }) => length < limit(world))
+          .sort((a, b) => a.length - b.length)
+          .map(({ userId, length }) => {
+            const person = people.find(({ id }) => id === userId)?.name;
+            return `${person} · ${Math.floor(length / 60)} min ${length % 60} s`;
+          });
+        // Entries of the same length have no order among them.
+        const lengths = (rows: string[]) =>
+          rows.map((row) => row.split("·")[1]);
+        if (
+          [...shown].sort().join() !== [...expected].sort().join() ||
+          lengths(shown).join() !== lengths(expected).join()
+        )
+          return `With a minimum of ${minimum} min the page shows [${shown.join("; ")}], but the short entries are [${expected.join("; ")}].`;
       },
     },
   ],
@@ -212,15 +270,15 @@ export const invariants = defineInvariants({
           1 + world.random.int(28),
           8 + world.random.int(8),
         );
-        const length = minutes(world);
+        const length = seconds(world);
         const response = await send(world, userId, "POST", "/time-entries", {
           start: new Date(start).toISOString(),
-          end: new Date(start + length * MINUTE).toISOString(),
+          end: new Date(start + length * SECOND).toISOString(),
           description: "Invariant step",
         });
         const created = (await response.json()) as TwinEntry;
         run(world).touched.add(created.id);
-        world.note(`${userId} saved ${created.id} (${length} min)`);
+        world.note(`${userId} saved ${created.id} (${length} s)`);
       },
     },
     {
@@ -228,15 +286,7 @@ export const invariants = defineInvariants({
       weight: 2,
       async run(world) {
         const entry = world.random.pick(finishedTouched(world));
-        if (!entry) return;
-        const length = minutes(world);
-        await send(world, entry.userId, "PUT", `/time-entries/${entry.id}`, {
-          start: entry.timeInterval.start,
-          end: new Date(
-            Date.parse(entry.timeInterval.start) + length * MINUTE,
-          ).toISOString(),
-        });
-        world.note(`${entry.id} now ${length} min`);
+        if (entry) await resize(world, entry);
       },
     },
     {
@@ -255,10 +305,10 @@ export const invariants = defineInvariants({
         const userId = world.random.pick(
           (world.clock.state.users as { id: string }[]).map(({ id }) => id),
         )!;
-        const length = minutes(world);
+        const length = seconds(world);
         const end = Math.floor(world.now() / MINUTE) * MINUTE;
         const response = await send(world, userId, "POST", "/time-entries", {
-          start: new Date(end - length * MINUTE).toISOString(),
+          start: new Date(end - length * SECOND).toISOString(),
           description: "Invariant step",
         });
         const started = (await response.json()) as TwinEntry;
@@ -266,7 +316,7 @@ export const invariants = defineInvariants({
           end: new Date(end).toISOString(),
         });
         run(world).touched.add(started.id);
-        world.note(`${userId} stopped ${started.id} after ${length} min`);
+        world.note(`${userId} stopped ${started.id} after ${length} s`);
       },
     },
     {
@@ -280,13 +330,16 @@ export const invariants = defineInvariants({
       },
     },
     {
-      name: "a user splits an entry in half",
+      name: "a user splits an entry in half and changes the new half",
       async run(world) {
         const entry = world.random.pick(finishedTouched(world));
         // The page counts whole seconds, so each half gets whole seconds.
         if (!entry || !secondsOf(entry) || secondsOf(entry) % 2) return;
-        await act(world, "timeEntries.split", entry.id);
+        const parts = await act(world, "timeEntries.split", entry.id);
         world.note(`split ${entry.id}`);
+        const half = (parts as TwinEntry[])[1]!;
+        await resize(world, half);
+        run(world).touched.add(half.id);
       },
     },
     {
@@ -299,7 +352,8 @@ export const invariants = defineInvariants({
     {
       name: "an admin changes the minimum",
       async run(world) {
-        const value = world.random.pick([1, 5, 10, 60])!;
+        // The setting takes fractions.
+        const value = world.random.pick([1, 2.5, 8.3, 60])!;
         const response = await world.clock.sendLifecycle("SETTINGS_UPDATED", {
           settings: [
             {

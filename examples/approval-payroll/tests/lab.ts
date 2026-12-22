@@ -58,7 +58,16 @@ function user(id: string) {
     name,
     email: `${name.split(" ")[0]?.toLowerCase()}@example.com`,
     status: "ACTIVE",
-    memberships: [],
+    roles: [],
+    // The emulator lists the active people only when it knows who is active in its workspace.
+    memberships: [
+      {
+        userId: id,
+        targetId: "000000000000000000000001",
+        membershipType: "WORKSPACE",
+        membershipStatus: "ACTIVE",
+      },
+    ],
     settings: { timeZone: "UTC", weekStart: "MONDAY" },
   };
 }

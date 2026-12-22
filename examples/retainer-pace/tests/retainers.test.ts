@@ -100,7 +100,8 @@ for (const store of stores) {
       "TIME_ENTRY_UPDATED",
       entry(id(1), OTHER, now - 3 * HOUR, now),
     );
-    await it.deliver("TIME_ENTRY_RESTORED", deleted);
+    // Clockify reports an undone deletion with the old ID.
+    await it.deliver("NEW_TIME_ENTRY", deleted);
     assert.equal(
       await used(),
       2.5 * 3600,

@@ -1,5 +1,4 @@
 import type { WebhookEventName } from "@apet97/clockify115-sdk/webhook-events";
-import type { ClockifySchemaVersion } from "../clockify/clockify-manifest";
 import type { FencedAtomic } from "../jobs/fence";
 import { installationSource } from "../stores/schema";
 import {
@@ -37,9 +36,9 @@ import { listAll } from "./reports";
 import type { Values } from "./settings";
 
 /**
- * The deliveries that tell a time-entry projection to read one entry again. The last two are not needed in Clockify: a
- * split also sends TIME_ENTRY_UPDATED for its first part and NEW_TIME_ENTRY for its second, and an undone deletion also
- * sends NEW_TIME_ENTRY with the old ID. Remove them when the pinned emulator sends those too.
+ * The deliveries that tell a time-entry projection to read one entry again. A split sends TIME_ENTRY_UPDATED for its
+ * first part and NEW_TIME_ENTRY for its second, and an undone deletion sends NEW_TIME_ENTRY with the old ID, so
+ * TIME_ENTRY_SPLIT and TIME_ENTRY_RESTORED would add nothing.
  */
 export const PROJECTION_EVENTS = [
   "NEW_TIME_ENTRY",
@@ -47,13 +46,8 @@ export const PROJECTION_EVENTS = [
   "TIMER_STOPPED",
   "TIME_ENTRY_UPDATED",
   "TIME_ENTRY_DELETED",
-  "TIME_ENTRY_RESTORED",
-  "TIME_ENTRY_SPLIT",
 ] as const satisfies readonly WebhookEventName[];
 export type ProjectionEvent = (typeof PROJECTION_EVENTS)[number];
-/** Events that a manifest schema before 1.5 does not have. */
-const LATER_EVENTS: readonly ProjectionEvent[] = ["TIME_ENTRY_RESTORED", "TIME_ENTRY_SPLIT"];
-const EARLIER_SCHEMAS: readonly ClockifySchemaVersion[] = ["1.2", "1.3", "1.4"];
 
 const DAY_MS = 86_400_000;
 /** The operations that a delivery and the reconcile job of a time-entry projection call. */
@@ -672,7 +666,6 @@ export function withProjections(
     readonly webhooks?: Collection<AnyWebhook>;
     readonly jobs?: Readonly<Record<string, AnyJob>>;
   },
-  schemaVersion: ClockifySchemaVersion | undefined,
 ): { webhooks?: Collection<AnyWebhook>; jobs?: Readonly<Record<string, AnyJob>> } {
   if (projections === undefined) return own;
   if (!Array.isArray(projections))
@@ -699,8 +692,6 @@ export function withProjections(
         `Projection ${name} receives ${taken}. Remove the webhook on it and react in the projection's changed handler.`,
       );
     for (const event of PROJECTION_EVENTS) {
-      if (LATER_EVENTS.includes(event) && schemaVersion && EARLIER_SCHEMAS.includes(schemaVersion))
-        continue;
       const spec: Webhook<ProjectionEvent, Uses, Values> = {
         id: `${job}.${event}`,
         events: event,

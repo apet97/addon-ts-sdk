@@ -3,6 +3,7 @@
  * constants, templates, helpers of the file and loops. Whatever the source does not show stays unknown, so a
  * check that reads it refuses no correct file.
  */
+import { wraps } from "./syntax.mjs";
 
 /** Any text, in a string that the source shows only in part. */
 export const any = "\u0000";
@@ -49,11 +50,7 @@ export function sourceReader(ts, checker, source, reads) {
 
   const isAccess = (node) =>
     ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node);
-  const isWrapper = (node) =>
-    ts.isParenthesizedExpression(node) ||
-    ts.isAsExpression(node) ||
-    ts.isSatisfiesExpression(node) ||
-    ts.isNonNullExpression(node);
+  const isWrapper = (node) => wraps(ts, node);
 
   /** Whether a name, or a property of it, is the target of an assignment. */
   function isTarget(node) {

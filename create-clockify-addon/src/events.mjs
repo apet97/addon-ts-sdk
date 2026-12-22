@@ -165,8 +165,8 @@ export function checkWebhookEvents(spec) {
   const left = new Set(
     hooks.flatMap(([, hook]) => Object.keys(hook.without ?? {})),
   );
-  // A projection receives every event of a time entry. The SDK refuses a webhook of the add-on on one of them.
-  const kept = spec.projections ? [...stories["time entry"], ...repeated] : [];
+  // A projection receives the whole story of a time entry. The SDK refuses a webhook of the add-on on one of its events.
+  const kept = spec.projections ? stories["time entry"] : [];
   const needed = completing(hooks, keeps, left, kept);
   const wanted = new Set([
     ...needed.keys(),

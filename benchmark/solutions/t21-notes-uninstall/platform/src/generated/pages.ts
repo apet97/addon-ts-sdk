@@ -2,10 +2,7 @@
 import type { ComponentAsset } from "@apet97/clockify-addon-sdk/define";
 import { pageScript, pageStyle } from "@apet97/clockify-addon-sdk/ui/blocks";
 export const assets: Readonly<Record<string, ComponentAsset>> = {
-  "/assets/actions.js": {
-    type: "module",
-    body: pageScript({ "/notes": [["AddNote", "/api/notes"]] }),
-  },
+  "/assets/actions.js": { type: "module", body: pageScript({}) },
   "/assets/page.css": { type: "style", body: pageStyle },
 };
 const titles = { "components.notes": "Notes" } as const;

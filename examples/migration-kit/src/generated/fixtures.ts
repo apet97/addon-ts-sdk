@@ -15,10 +15,25 @@ export const routes: readonly {
   start?: { job: string; succeeded: string };
 }[] = [
   { path: "/actions/read", method: "POST", admin: true },
-  { path: "/actions/mapping", method: "POST", admin: true },
+  {
+    path: "/actions/mapping",
+    method: "POST",
+    admin: true,
+    body: { migrationId: "example", mapping: "example" },
+  },
   { path: "/actions/preview", method: "POST", admin: true },
   { path: "/actions/reconcile", method: "POST", admin: true },
-  { path: "/actions/start", method: "POST", admin: true },
-  { path: "/actions/close", method: "POST", admin: true },
+  {
+    path: "/actions/start",
+    method: "POST",
+    admin: true,
+    body: { digest: "example" },
+  },
+  {
+    path: "/actions/close",
+    method: "POST",
+    admin: true,
+    body: { migrationId: "example" },
+  },
 ];
 export const schedules: readonly string[] = ["resume"];

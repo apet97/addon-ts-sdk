@@ -314,7 +314,7 @@ ${cronLine}
       ${memory ? "" : 'import {tokenCodec} from "./generated/codec.js";'}
       ${worker ? "export default" : "await"} ${start}(addon${memory ? "" : `, {codec:tokenCodec(${d1 ? 'Reflect.get(env,"ADDON_KEY")' : "process.env.ADDON_KEY"})}`});`,
     ...(!memory && { "src/generated/codec.ts": header + codec }),
-    "tests/addon.e2e.test.ts": e2e(spec),
+    "tests/addon.e2e.test.ts": e2e(plan),
     ...(harness && { "tests/twin.ts": twinHelper(spec) }),
     ...(plan.kept.length > 0 && {
       "tests/projections.test.ts": projectionTest(spec),

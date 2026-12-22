@@ -151,7 +151,9 @@ describe("the rule that every declared projection gets", { timeout: 240_000 }, (
             const before = (await entries.rows(world)).length;
             await log.run(world);
             const after = (await entries.rows(world)).length;
-            if (after !== before + 1) return `The table had ${before} rows and has ${after}.`;
+            return after === before + 1
+              ? undefined
+              : `The table had ${before} rows and has ${after}.`;
           },
         },
       ],

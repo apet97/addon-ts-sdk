@@ -110,8 +110,9 @@ After every step:
 
 - only entries shorter than the minimum are listed: Every listed entry still exists in Clockify, is finished, has the listed duration and is shorter than the current minimum.
 - every short entry a user saved is listed: A finished entry saved during the run and shorter than the minimum appears on the page, once.
+- the admin page shows the short entries: The page names the minimum that the admin last set. It lists exactly the finished entries that users saved during the run and that are shorter, each with its person and its length, the shortest first.
 
-Steps: a user saves a finished entry; a user changes the length of an entry; a user deletes an entry; a user starts a timer and stops it; a user deletes an entry and restores it; a user splits an entry in half; a delivery arrives twice; an admin changes the minimum.
+Steps: a user saves a finished entry; a user changes the length of an entry; a user deletes an entry; a user starts a timer and stops it; a user deletes an entry and restores it; a user splits an entry in half and changes the new half; a delivery arrives twice; an admin changes the minimum.
 Faults: webhook-repeat.
 Built in: uninstall removes the installation and every row of the add-on's tables.
 

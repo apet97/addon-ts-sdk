@@ -30,3 +30,9 @@ export { formatRefusal, refusalLog, type RefusalLog, type TwinRefusal } from "./
 export { openTwin, type OpenTwinOptions, type Twin, type TwinReply, type TwinRun } from "./twin";
 export type { TwinEmulator } from "./emulator";
 export { timeEntryFaults, timeEntrySteps } from "./entry-steps";
+export {
+  exampleDeliveries,
+  fillWorkspace,
+  type ExampleDelivery,
+  type FillableWorkspace,
+} from "./workspace";

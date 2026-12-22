@@ -1,7 +1,7 @@
 import { realpathSync } from "node:fs";
 import { readFile } from "node:fs/promises";
-import { createRequire } from "node:module";
 import { dirname, join, relative, resolve, sep } from "node:path";
+import { loadTypeScript } from "./code.mjs";
 import {
   client,
   compileSpec,
@@ -11,13 +11,14 @@ import {
   peer,
   sdk,
 } from "./compile.mjs";
+import { compilerHost } from "./compiler-host.mjs";
 import { decisionPoints } from "./decisions.mjs";
 import { outsideFinding, outsideReader } from "./outside-calls.mjs";
 import { pageFindings } from "./page-checks.mjs";
-import { project } from "./project.mjs";
 import { isChoice, resourceFlow } from "./resource-flow.mjs";
 import { givesReason, refuse } from "./schema.mjs";
-import { formatted, sameText } from "./text.mjs";
+import { handlerStubs } from "./stubs.mjs";
+import { bare, wraps } from "./syntax.mjs";
 import { timeChecks } from "./time-checks.mjs";
 import { decisionAdvice, zoneSources } from "./viewer-zone.mjs";
 import { workerGlobals } from "./worker-globals.mjs";
@@ -84,20 +85,6 @@ const readings = {
   },
 };
 
-/** Parentheses, a cast or a non-null assertion around an expression. */
-const wraps = (ts, node) =>
-  ts.isParenthesizedExpression(node) ||
-  ts.isAsExpression(node) ||
-  ts.isTypeAssertionExpression(node) ||
-  ts.isNonNullExpression(node) ||
-  (ts.isSatisfiesExpression && ts.isSatisfiesExpression(node));
-
-/** Strip parentheses, casts and non-null assertions, so `(ctx.clockify as any).x.y` still resolves. */
-function bare(ts, node) {
-  while (wraps(ts, node)) node = node.expression;
-  return node;
-}
-
 /** The text of a name that the source shows, or undefined for a computed one. */
 function nameText(ts, name) {
   const node = ts.isComputedPropertyName(name)
@@ -122,14 +109,13 @@ const memberName = (ts, node) =>
 const elementName = (ts, element) =>
   nameText(ts, element.propertyName ?? element.name);
 
-function loadTypeScript(directory) {
-  for (const base of [join(directory, "package.json"), import.meta.url]) {
-    try {
-      return createRequire(base)("typescript");
-    } catch (error) {
-      if (error.code !== "MODULE_NOT_FOUND") throw error;
-    }
-  }
+/** Ask a question about a file or a type once. The walk through the code asks the same ones again for each name. */
+function once(answer) {
+  const answers = new Map();
+  return (item) => {
+    if (!answers.has(item)) answers.set(item, answer(item));
+    return answers.get(item);
+  };
 }
 
 /**
@@ -182,6 +168,7 @@ function analyse(ts, directory, catalog, library = false) {
       resolve(name).startsWith(src),
     ),
     options,
+    host: compilerHost(ts, directory, options),
   });
   const checker = program.getTypeChecker();
   const known = new Set(catalog.map((row) => row.operation));
@@ -191,10 +178,10 @@ function analyse(ts, directory, catalog, library = false) {
   const methods = new Set(
     [...known].map((operation) => operation.split(".")[1]),
   );
-  const own = (node) => {
-    const file = resolve(node.getSourceFile().fileName);
-    return file.startsWith(src) && !node.getSourceFile().isDeclarationFile;
-  };
+  const ownFile = once(
+    (file) => resolve(file.fileName).startsWith(src) && !file.isDeclarationFile,
+  );
+  const own = (node) => ownFile(node.getSourceFile());
   const where = (node) => {
     const file = node.getSourceFile();
     const { line } = file.getLineAndCharacterOfPosition(node.getStart());
@@ -209,12 +196,11 @@ function analyse(ts, directory, catalog, library = false) {
     const property = type?.getProperty(name);
     return property && checker.getTypeOfSymbolAtLocation(property, node);
   };
-  const isResource = (type, node) =>
+  const isResource = once((type) =>
     type
       .getProperties()
-      .some((property) =>
-        isClientFn(checker.getTypeOfSymbolAtLocation(property, node)),
-      );
+      .some((property) => isClientFn(checker.getTypeOfSymbol(property))),
+  );
   /** Whether a type is a resource of the client: its own type, `Pick` and such of it, or a choice of several. */
   const isClientResource = (type, node) =>
     type.isUnion()
@@ -260,7 +246,7 @@ function analyse(ts, directory, catalog, library = false) {
         key,
         node,
       );
-      if (type && isResource(type, node)) return one(key, type, node);
+      if (type && isResource(type)) return one(key, type, node);
       // A cast or a narrower type hides the resource. The name still says which operation runs.
       return isWorkspace(node.expression)
         ? one(key, undefined, node)
@@ -272,7 +258,7 @@ function analyse(ts, directory, catalog, library = false) {
     const declaration = declarationOf(node);
     if (!declaration) return unnamed(node);
     const found = checker.getTypeAtLocation(node);
-    const type = isResource(found, node) ? found : undefined;
+    const type = isResource(found) ? found : undefined;
     const typed = ({ named, ...held }) => ({
       ...held,
       named: named.map(({ name }) => ({ name, type })),
@@ -344,11 +330,7 @@ function analyse(ts, directory, catalog, library = false) {
         : unnamed(pattern);
     if (!ts.isObjectBindingPattern(owner.parent)) return unnamed(pattern);
     const type = checker.getTypeAtLocation(pattern);
-    return elementOf(
-      owner,
-      isResource(type, pattern) ? type : undefined,
-      pattern,
-    );
+    return elementOf(owner, isResource(type) ? type : undefined, pattern);
   }
   /** The declaration of the variable, parameter or pattern element that a name stands for. */
   function declarationOf(name) {
@@ -357,20 +339,20 @@ function analyse(ts, directory, catalog, library = false) {
       : checker.getSymbolAtLocation(name);
     return symbol?.valueDeclaration ?? symbol?.declarations?.[0];
   }
-  const isWorkspaceType = (type, node) =>
-    /\bBridgeWorkspace</.test(checker.typeToString(type)) ||
-    type
-      .getProperties()
-      .some((property) =>
-        isResource(checker.getTypeOfSymbolAtLocation(property, node), node),
-      );
+  const isWorkspaceType = once(
+    (type) =>
+      /\bBridgeWorkspace</.test(checker.typeToString(type)) ||
+      type
+        .getProperties()
+        .some((property) => isResource(checker.getTypeOfSymbol(property))),
+  );
   function isWorkspace(node) {
     const target = bare(ts, node);
     const declaration = ts.isIdentifier(target)
       ? declarationOf(target)
       : undefined;
     return (
-      isWorkspaceType(checker.getTypeAtLocation(target), node) ||
+      isWorkspaceType(checker.getTypeAtLocation(target)) ||
       (declaration !== undefined &&
         ts.isParameter(declaration) &&
         (library || flow.isClient(declaration)))
@@ -381,7 +363,7 @@ function analyse(ts, directory, catalog, library = false) {
     ts.isVariableDeclaration(parent) && parent.initializer
       ? isWorkspace(parent.initializer)
       : (ts.isParameter(parent) && flow.isClient(parent)) ||
-        isWorkspaceType(checker.getTypeAtLocation(parent.name), parent.name);
+        isWorkspaceType(checker.getTypeAtLocation(parent.name));
   const packages = new Map();
   /** The name of the package that holds a file. */
   const packageOf = (file) => {
@@ -1158,6 +1140,7 @@ export async function analyseAddon(directory) {
  * hour (`// hours-fraction: <reason>`), a read of the rounded `amount` of a detailed report row
  * (`// rounded-amount: <reason>`), and a sum or difference with the start of a local day (`// raw-day-hour: <reason>`).
  * The result lists the accepted ones as escapes.
+ * So is a handler that nobody wrote: it still has the code of the generated stub.
  * A call that shows another reading than the spec's `decisions` block records is a finding as well.
  */
 export async function checkAddonScopes(options = {}) {
@@ -1197,17 +1180,10 @@ export async function checkAddonScopes(options = {}) {
     for (const operation of slot.uses) group.declared.add(operation);
     groups.set(id, group);
   }
-  const stubs = project(plan, {});
-  const isStub = async (file) => {
-    const text = await readFile(join(directory, file), "utf8").catch(() => "");
-    return (
-      Object.hasOwn(stubs, file) &&
-      (await sameText(file, text, await formatted(file, stubs[file])))
-    );
-  };
+  const stubs = await handlerStubs(directory, plan);
   for (const [id, group] of groups) {
     const declared = [...group.declared].sort();
-    const stub = (await Promise.all(group.files.map(isStub))).every(Boolean);
+    const stub = group.files.every((file) => stubs.untouched.has(file));
     unwritten ||= stub;
     const called = new Map();
     /** Operations that a called helper uses only for some arguments. */
@@ -1410,19 +1386,30 @@ export async function checkAddonScopes(options = {}) {
         message: `The spec declares the outside service ${service}, but no handler uses ctx.outside.${service}. Call it, or remove it from \`outside\`.`,
       });
   const pages = plan.slots.filter(({ type }) => type === "Component");
-  const drafts = await Promise.all(
-    pages.map(({ id }) => isStub(handlers + id + ".ts")),
-  );
   findings.push(
     ...pageFindings({
       ...analysis,
       ts,
       slots: plan.slots,
-      stubs: drafts.some(Boolean),
+      stubs: pages.some((page) => stubs.untouched.has(handlerFile(page))),
     }),
   );
   if (plan.spec.runtime === "worker")
     findings.push(...(await workerGlobals(ts, analysis, directory)));
+  for (const { id, type, file, uses } of stubs.hollow) {
+    // A stub that lists operations is reported above, once for each operation. The page of a link and its form share
+    // one list, so there only two stubs are.
+    const { files } = groups.get(handlerOf({ id, type }));
+    if (uses.length && files.every((name) => stubs.untouched.has(name)))
+      continue;
+    findings.push({
+      code: "E_HANDLER_STUB",
+      item: id,
+      at: file,
+      stub: true,
+      message: `${id} is still the generated stub in ${file}, so it does nothing. Implement it, or remove it from addon.spec.json.`,
+    });
+  }
   const scopeOf = (operation) => rows.get(operation)?.addonScope.scope;
   const required = new Map();
   for (const [operation, at] of used) {

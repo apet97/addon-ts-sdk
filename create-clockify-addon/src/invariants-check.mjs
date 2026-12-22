@@ -12,6 +12,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { locate, sdk } from "./compile.mjs";
+import { compilerHost } from "./compiler-host.mjs";
 import { installAdvice } from "./install-advice.mjs";
 import { any, sourceReader } from "./invariants-source.mjs";
 import { project, tsconfig } from "./project.mjs";
@@ -67,7 +68,7 @@ import type { EmulateAddonOptions } from "${testkit}/addon";
 import type { EmulatorFault } from "${testkit}/emulator";
 export declare const known: { suite: CheckInvariantsOptions; emulator: EmulateAddonOptions; fault: EmulatorFault };
 `;
-  const host = ts.createCompilerHost(settings);
+  const host = compilerHost(ts, directory, settings);
   const bases = [target, creator, resolve("package.json")];
   const { getSourceFile, fileExists, directoryExists } = host;
   const { readFile: readText } = host;
@@ -83,6 +84,12 @@ export declare const known: { suite: CheckInvariantsOptions; emulator: EmulateAd
     virtual.has(name)
       ? ts.createSourceFile(name, virtual.get(name), version, true)
       : getSourceFile(name, version, ...rest);
+  const cache = ts.createModuleResolutionCache(
+    directory,
+    host.getCanonicalFileName,
+    settings,
+  );
+  host.getModuleResolutionCache = () => cache;
   host.resolveModuleNameLiterals = (literals, from, redirect, _options, at) =>
     literals.map((literal) => {
       const mode = ts.getModeForUsageLocation(at, literal, settings);
@@ -95,7 +102,7 @@ export declare const known: { suite: CheckInvariantsOptions; emulator: EmulateAd
           base,
           settings,
           host,
-          undefined,
+          cache,
           redirect,
           mode,
         );

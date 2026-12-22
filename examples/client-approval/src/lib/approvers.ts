@@ -1,4 +1,4 @@
-import { text } from "@apet97/clockify-addon-sdk/define";
+import { COMPLETE_LIST, text } from "@apet97/clockify-addon-sdk/define";
 import {
   sql,
   sqlText,
@@ -18,7 +18,7 @@ type Clients = Awaited<
   ReturnType<Context["settings"]["clockify"]["clients"]["list"]>
 >;
 
-/** The active clients, by name, and whether the bounded walk read all of them. */
+/** The active clients, by name, and whether the bounded walk read all of them. A page that comes incomplete throws. */
 export async function activeClients(
   clockify: Pick<Context["settings"]["clockify"], "clients">,
 ) {
@@ -29,6 +29,7 @@ export async function activeClients(
       clockify.clients.list({ ...page, archived: false }),
     {},
     {
+      ...COMPLETE_LIST,
       pageSize: PAGE_SIZE,
       maxPages: MAX_CLIENT_PAGES,
       onTruncated: () => (complete = false),

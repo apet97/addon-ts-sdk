@@ -29,7 +29,7 @@ Pick the kind. With `managed`, Clockify shows a form from the manifest. Each set
 
 `lifecycle.settingsUpdated` runs after an admin saves the form. `npm run studio` saves managed settings from a form built from the manifest.
 
-A `NUMBER` setting takes whole numbers only. Clockify's form accepts any number, so the add-on refuses 15.5 with HTTP 400 and a message that names the field, and `ctx.settings` keeps the earlier value. When a fraction makes sense, such as 7.5 hours, set `"fractions": true`. Then check each column and calculation that gets the value: an `INTEGER` column cannot hold 7.5 in PostgreSQL. The proposal shows which numbers the setting takes. The `number` field of a form on the add-on's own page works the same way.
+A `NUMBER` setting takes whole numbers only. Clockify's form accepts any number, so the add-on refuses 15.5 with HTTP 400 and a message that names the field, and `ctx.settings` keeps the earlier value. When a fraction makes sense, such as 7.5 hours, set `"fractions": true`. Then check each column and calculation that gets the value: an `INTEGER` column cannot hold 7.5 in PostgreSQL. The proposal shows which numbers the setting takes. The `number` field of a form on the add-on's own page works the same way. Clockify's form saves when a changed field loses focus, and each save sends one `SETTINGS_UPDATED`. A field that an admin empties arrives as 0, and -3 arrives as 3, so decide what 0 does.
 
 A `TXT` or `LINK` setting may leave out `value`, or give `""`, for an empty default. Clockify needs at least one character, so the manifest carries a single space, and `ctx.settings` reads a value of exactly one space as `""`.
 
@@ -84,6 +84,7 @@ With `hosted`, the add-on serves its own settings page. The generator adds `src/
 From the required-fields-audit example, `src/handlers/settings.ts`:
 
 ```ts
+import { userNames } from "@apet97/clockify-addon-sdk/define";
 import { sql, sqlInt, sqlText } from "@apet97/clockify-addon-sdk/stores/sql";
 import { defineComponent } from "@apet97/clockify-addon-sdk/ui/component";
 import { requiredEntryFields } from "@apet97/clockify115-sdk/timer";
@@ -92,25 +93,33 @@ import { page } from "../generated/pages.js";
 import { database, lacksAny } from "../lib/entries.js";
 
 const handler: ComponentHandler<"settings"> = async (ctx) => {
-  const { workspaceSettings } = await ctx.clockify.workspaces.get();
+  const [{ workspaceSettings }, names] = await Promise.all([
+    ctx.clockify.workspaces.get(),
+    userNames(ctx.clockify),
+  ]);
   const required = requiredEntryFields(workspaceSettings);
   const rows = await database(ctx.db).run(
     sql(
-      `SELECT user_id, CAST(COUNT(*) AS INTEGER) AS missing FROM audited_entries WHERE workspace_id = ? AND ${lacksAny(required)} GROUP BY user_id ORDER BY user_id`,
+      `SELECT user_id, CAST(COUNT(*) AS INTEGER) AS missing FROM audited_entries WHERE workspace_id = ? AND ${lacksAny(required)} GROUP BY user_id`,
       [ctx.workspaceId],
     ),
   );
-  const counts = rows.map((row) => ({
-    userId: sqlText(row.user_id, "user_id"),
-    missing: sqlInt(row.missing, "missing"),
-  }));
+  const counts = rows
+    .map((row) => {
+      const userId = sqlText(row.user_id, "user_id");
+      return {
+        name: names.get(userId) ?? userId,
+        missing: sqlInt(row.missing, "missing"),
+      };
+    })
+    .sort((a, b) => a.name.localeCompare(b.name));
   const total = counts.reduce((sum, { missing }) => sum + missing, 0);
   return defineComponent({
     ...page("settings"),
     body: [
       "Run backfill to check the last 30 days of entries for every user. Webhooks keep the result current. Run it again after the workspace requires another field.",
       `${total} entries miss a required field.`,
-      ...counts.map(({ userId, missing }) => `User ${userId}: ${missing}`),
+      ...counts.map(({ name, missing }) => `${name}: ${missing}`),
     ],
   })(ctx);
 };

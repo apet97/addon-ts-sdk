@@ -1,3 +1,4 @@
+import { dayIn } from "@apet97/clockify115-sdk/dates";
 import {
   durationSeconds,
   reportedMinorUnits,
@@ -22,7 +23,6 @@ import {
   dayText,
   duration,
   elapsedSeconds,
-  localDay,
   money,
   offsetMinutes,
   plural,
@@ -373,7 +373,7 @@ const CHECKS: Readonly<Record<Cause, Check>> = {
     return {
       title: "Daylight saving time changed during the work",
       explanation:
-        `On ${dayText(localDay(entry.end, zone))} the clocks in ${zone} went ${forward ? "forward" : "back"} by ${duration(Math.abs(change) * 60)} ` +
+        `On ${dayText(dayIn(entry.end, zone))} the clocks in ${zone} went ${forward ? "forward" : "back"} by ${duration(Math.abs(change) * 60)} ` +
         `while "${entry.description || "No description"}" was running. It ran from ${clock(entry.start, zone)} to ${clock(entry.end, zone)} on the clock, ` +
         `but ${duration(worked)} actually passed, and Clockify records the ${duration(worked)} worked, not the ${duration(worked + change * 60)} the clock suggests.` +
         (shifted.length > 1
@@ -393,7 +393,7 @@ const CHECKS: Readonly<Record<Cause, Check>> = {
     if (!own || !viewer || !theirs || viewer.id === snapshot.subject.id)
       return undefined;
     const moved = snapshot.entries.filter(
-      (entry) => localDay(entry.start, own) !== localDay(entry.start, theirs),
+      (entry) => dayIn(entry.start, own) !== dayIn(entry.start, theirs),
     );
     const [first] = moved;
     if (!first) return undefined;
@@ -402,8 +402,8 @@ const CHECKS: Readonly<Record<Cause, Check>> = {
       explanation:
         `Reports place each entry on the day it started in the time zone of the person viewing them. ${snapshot.subject.name} tracks time in ${own} ` +
         `and you view reports in ${theirs}, so ${plural(moved.length, "entry", "entries")} ${verb(moved.length, "appears", "appear")} on a different day: ` +
-        `"${first.description || "No description"}" started on ${dayText(localDay(first.start, own))} in ${own} ` +
-        `but shows on ${dayText(localDay(first.start, theirs))} for you.`,
+        `"${first.description || "No description"}" started on ${dayText(dayIn(first.start, own))} in ${own} ` +
+        `but shows on ${dayText(dayIn(first.start, theirs))} for you.`,
       next: "Widen the report by a day on each side, or view it with the same time zone as the member.",
       evidence: [
         cite.member(snapshot.subject),

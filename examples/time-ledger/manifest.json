@@ -37,14 +37,6 @@
     {
       "event": "TIME_ENTRY_DELETED",
       "path": "/projections/entries/time-entry-deleted"
-    },
-    {
-      "event": "TIME_ENTRY_RESTORED",
-      "path": "/projections/entries/time-entry-restored"
-    },
-    {
-      "event": "TIME_ENTRY_SPLIT",
-      "path": "/projections/entries/time-entry-split"
     }
   ],
   "settings": {

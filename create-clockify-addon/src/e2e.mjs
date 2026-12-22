@@ -5,8 +5,7 @@ function receiver({ outside, variables }) {
   return outside || variables
     ? {
         testing: "outsideReceiver,refusalLog",
-        imports: `
-      import {metadata} from "../src/generated/operations.js";`,
+        metadata: "metadata,",
         start: `
       const outside = await outsideReceiver(${outside ? "metadata.outside" : "undefined"}${variables ? ", metadata.variables" : ""});
       t.after(()=>outside.close());`,
@@ -16,7 +15,7 @@ function receiver({ outside, variables }) {
       }
     : {
         testing: "refusalLog",
-        imports: "",
+        metadata: "",
         start: "",
         env: "env:{},",
         bindings: "",
@@ -24,13 +23,23 @@ function receiver({ outside, variables }) {
       };
 }
 
-function node(postgres, memory, local, installs) {
+function node(postgres, memory, local) {
   const observe = memory
     ? ""
     : `const jobs = server.addon.jobs.forInstallation(
         {workspaceId:clock.workspaceId,addonId:clock.addonId},
         ()=>Promise.reject(new Error("A status read needs no Clockify client.")),
       );
+      const {db:jobStore} = server.addon.stores;
+      /** Wait until no job runs, then say how the last run of each job ended. */
+      async function settled() {
+        for (let poll=0;;poll++) {
+          const runs = await jobStore?.run({sql:"SELECT kind, status FROM clockify_job_receipts ORDER BY started_at",params:[]}) ?? [];
+          if (poll===jobPolls || runs.every(({status})=>status!=="running"))
+            return new Map(runs.map(({kind,status})=>[(JSON.parse(String(kind)) as string[])[0],status]));
+          await delay(pollMs);
+        }
+      }
       async function finished(subjectId:string,succeeded:string) {
         let subject = await jobs.status(subjectId);
         for (let poll=0; poll<jobPolls && subject?.status!=="unowned"; poll++) {
@@ -72,33 +81,22 @@ function node(postgres, memory, local, installs) {
       function dispatch(request:Request): Promise<Response> {return fetch(server.url+request.url.slice(manifest.baseUrl.length),request);}
       ${observe}`,
     constants: memory ? "" : "const jobPolls = 500; const pollMs = 10;",
-    finished: memory
-      ? ""
-      : "await finished(String(reply.subjectId),start.succeeded);",
+    finished: !memory,
     scheduled: memory
       ? ""
-      : installs
-        ? `// The installed handler may have started a scheduled job. Its run ends before the job is started again.
-      const waiting = new Map(schedules.map(job=>[job,"not started"]));
-      for (let poll=0; poll<jobPolls && waiting.size; poll++) {
-        for (const outcome of await server.addon.runSchedules()) {
-          if (outcome.status==="started") assert.equal((await outcome.completion).status,"succeeded",outcome.job);
-          else if (outcome.reason==="not-due") {
-            const state = (await jobs.status(outcome.job))?.state;
-            assert.ok(state!=="failed" && state!=="interrupted",outcome.job + " " + state);
-          } else {
-            waiting.set(outcome.job,outcome.reason);
-            continue;
-          }
-          waiting.delete(outcome.job);
+      : `if (schedules.length) {
+        await settled();
+        // Jobs with one open run per workspace take turns: a refused one starts when the other has ended.
+        for (const turn of schedules.keys()) {
+          const outcomes = await server.addon.runSchedules();
+          if (turn===0) assert.deepEqual(outcomes.map(({job})=>job),schedules);
+          for (const outcome of outcomes) if (outcome.status==="started") await outcome.completion;
+          if (!outcomes.some(({status})=>status==="refused")) break;
         }
-        if (waiting.size) await delay(pollMs);
-      }
-      assert.deepEqual([...waiting],[]);`
-        : `const started = await server.addon.runSchedules();
-      assert.deepEqual(started.map(({job,status})=>[job,status]),schedules.map(job=>[job,"started"]));
-      for (const outcome of started)
-        if (outcome.status==="started") assert.equal((await outcome.completion).status,"succeeded",outcome.job);`,
+        // The installation or an action may have started a job already, so it is not due again. That run counts.
+        const ended = await settled();
+        for (const job of schedules) assert.equal(ended.get(job),"succeeded",job);
+      }`,
   };
 }
 
@@ -141,59 +139,62 @@ function worker(d1, local) {
       return new Response(response.body && await response.arrayBuffer(),{
         status:response.status,headers:Object.fromEntries(response.headers)
       });
-    };
-    ${
-      d1
-        ? `const db = await runtime.getD1Database("DB");
-    async function finished(subjectId:string) {
-      const subject = JSON.stringify([clock.workspaceId,clock.addonId,subjectId]);
-      let status: string | undefined;
-      for (let poll=0; poll<jobPolls && (status===undefined || status==="running"); poll++) {
-        await delay(pollMs);
-        const receipt = await db.prepare("SELECT status FROM clockify_job_receipts WHERE subject_id = ?").bind(subject).first<{status:string}>();
-        status = receipt?.status;
-      }
-      assert.equal(status,"succeeded",subjectId);
-    }`
-        : ""
-    }`,
+    };`,
     constants: d1 ? "const jobPolls = 500; const pollMs = 10;" : "",
-    finished: d1 ? "await finished(String(reply.subjectId));" : "",
+    finished: false,
     scheduled: d1
-      ? `assert.equal((await runtime.dispatchFetch("http://localhost/cdn-cgi/local/scheduled")).status,200);
-      for (const job of schedules) await finished(job);`
+      ? `const db = await runtime.getD1Database("DB");
+      /** Wait until no job runs and done() holds, then say how the last run of each job ended. */
+      async function settled(done:(ended:Map<string,string>)=>boolean) {
+        for (let poll=0;;poll++) {
+          const {results:runs} = await db.prepare("SELECT kind, status FROM clockify_job_receipts ORDER BY started_at").all<{kind:string;status:string}>();
+          const ended = new Map(runs.map(({kind,status})=>[(JSON.parse(kind) as string[])[0]!,status]));
+          if (poll===jobPolls || (runs.every(({status})=>status!=="running") && done(ended))) return ended;
+          await delay(pollMs);
+        }
+      }
+      if (schedules.length) {
+        const all = (ended:Map<string,string>)=>schedules.every(job=>ended.has(job));
+        // The installation or an action may have started a scheduled job already. That run counts.
+        let ended = await settled(()=>true);
+        // Jobs with one open run per workspace take turns: a refused one starts when the other has ended.
+        for (const turn of schedules.keys()) {
+          if (turn>0 && all(ended)) break;
+          assert.equal((await runtime.dispatchFetch("http://localhost/cdn-cgi/local/scheduled")).status,200);
+          const {size} = ended;
+          ended = await settled(now=>all(now) || now.size>size);
+        }
+        for (const job of schedules) assert.equal(ended.get(job),"succeeded",job);
+      }`
       : "",
   };
 }
 
-export function e2e({
-  runtime,
-  store,
-  outside,
-  variables,
-  lifecycle,
-  jobs,
-  projections,
-}) {
+export function e2e({ spec, kept }) {
+  const { runtime, store, outside, variables } = spec;
   const services = receiver({ outside, variables });
   const memory = store === "memory";
-  const installs =
-    lifecycle?.installed !== undefined &&
-    (projections !== undefined ||
-      Object.values(jobs ?? {}).some(({ every }) => every));
   const local =
     runtime === "worker"
       ? worker(store === "d1", services)
-      : node(store === "postgres", memory, services, installs);
+      : node(store === "postgres", memory, services);
+  /** What the SDK calls to keep a projection stands in no handler's uses. */
+  const own = kept.flatMap(({ uses }) =>
+    uses.map((use) => JSON.stringify(use)),
+  );
+  const uses = own.length
+    ? `[...Object.values(operations).flat(),${own.join(",")}]`
+    : "Object.values(operations).flat()";
   return `import assert from "node:assert/strict";
     import {test} from "node:test";
     import {validateClockifyManifest} from "@apet97/clockify-addon-sdk";
-    import {${services.testing}} from "@apet97/clockify-addon-sdk/testing";
+    import {exampleDeliveries,fillWorkspace,${services.testing}} from "@apet97/clockify-addon-sdk/testing";
     import {emulateAddon} from "@apet97/clockify115-testkit/addon";
     import {routes, ${memory ? "" : "schedules, "}webhookExamples} from "../src/generated/fixtures.js";
+    import {${services.metadata}operations} from "../src/generated/operations.js";
     import {assets} from "../src/generated/pages.js";
     import expected from "../manifest.json" with {type:"json"};
-    ${local.imports}${services.imports}
+    ${local.imports}
     ${local.constants}
 
     test("signed Clockify installation, pages, actions, deliveries and removal",async t=>{
@@ -201,8 +202,13 @@ export function e2e({
       assert.ok(validated.ok);
       const manifest = validated.value;
       const parentOrigin="https://app.clockify.me";
-      const clock = emulateAddon({manifest,role:"owner",decisions:"model",handler:req=>dispatch(req)});
+      // The add-on runs on this machine's clock, so its workspace does too. The emulator's own clock stands still, so
+      // its limit of requests in one second is off. It holds more rows than one page of each list ${own.length ? "in uses or of the projection" : "in uses"}.
+      const clock = emulateAddon({
+        manifest,role:"owner",handler:req=>dispatch(req),now:new Date().toISOString(),rateLimit:false,decisions:"model",
+      });
       t.after(()=>clock.close());
+      fillWorkspace(clock,${uses});
       ${memory ? "" : 'const secret = Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString("base64");'}${services.start}
       ${local.setup}
 
@@ -240,7 +246,7 @@ export function e2e({
         if (!json) await response.body?.cancel();
         if (start) {
           assert.equal(reply.status,"started",path);
-          ${local.finished}
+          ${local.finished ? "await finished(String(reply.subjectId),start.succeeded);" : ""}
         }
         if (admin) assert.equal((await clock.sendFromComponent(url,{method,body,role:"member"})).status,403,path);
       }
@@ -249,19 +255,15 @@ export function e2e({
         if (type==="STATUS_CHANGED") assert.ok((await clock.sendLifecycle(type,{status:"ACTIVE"})).ok,type);
         if (type==="SETTINGS_UPDATED") assert.ok((await clock.sendLifecycle(type,{settings:[]})).ok,type);
       }
-      // Each example names a record the emulator holds, so a handler that reads the entity again finds it.
-      const tables=[[/TIMER|TIME_ENTRY/,"entries"],[/PROJECT/,"projects"],[/CLIENT/,"clients"],[/TAG/,"tags"]] as const;
-      const seeded=(event:string)=>{
-        const table=tables.find(([pattern])=>pattern.test(event))?.[1];
-        const record=table?clock.state[table][0]:undefined;
-        return record?{id:record.id,...(typeof record.userId==="string"&&{userId:record.userId})}:{};
-      };
-      for (const {event,path,payload,once} of webhookExamples) {
-        const send=()=>clock.sendWebhook(event,{...payload,...seeded(event),workspaceId:clock.workspaceId},{path});
-        const delivery = await send();
-        assert.ok(delivery.ok,event+" returned "+delivery.status);
-        if (once) assert.equal((await send()).status,204,event);
-      }
+      // A handler reads the record again, and it may be gone by then: each event comes about a record that the emulator
+      // holds and, unless it reports a new record, also about one that nobody has.
+      for (const {event,path,payload:example,once} of webhookExamples)
+        for (const {about,payload} of exampleDeliveries(event,example,clock.state)) {
+          const send=()=>clock.sendWebhook(event,{...payload,workspaceId:clock.workspaceId},{path});
+          const delivery = await send();
+          assert.ok(delivery.ok,event+" about "+about+" returned "+delivery.status);
+          if (once) assert.equal((await send()).status,204,event+" about "+about);
+        }
       assert.ok((await clock.sendLifecycle("DELETED")).ok);
       assert.equal((await clock.sendLifecycle("STATUS_CHANGED",{status:"ACTIVE"})).status,401);
     });`;

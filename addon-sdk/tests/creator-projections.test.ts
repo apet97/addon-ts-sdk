@@ -68,6 +68,18 @@ describe("a spec with a projection", () => {
     expect(schedules).toEqual(["projection.entries"]);
   });
 
+  it("leaves the event of a split to a webhook of the add-on, which needs no other event then", () => {
+    const { manifest } = compileSpec({
+      ...base,
+      ...declared,
+      webhooks: { splits: { events: "TIME_ENTRY_SPLIT" } },
+    });
+    expect(manifest.webhooks.map(({ event }: { event: string }) => event)).toEqual([
+      "TIME_ENTRY_SPLIT",
+      ...PROJECTION_EVENTS,
+    ]);
+  });
+
   it("lets an action start the hourly job now", () => {
     const { slots } = compileSpec({
       ...base,
@@ -181,6 +193,10 @@ export default handler;`;
       expect(fast.status, fast.output).toBe(0);
       expect(fast.output).toContain(
         "pending E_OPERATION_UNUSED projections.entries.changed lists projects.get in uses",
+      );
+      // One that lists none is pending too, because it does nothing.
+      expect(fast.output).toContain(
+        "pending E_HANDLER_STUB projections.entries.reconciled is still the generated stub",
       );
 
       const at = (name: string) => join(directory, "src/handlers", name);

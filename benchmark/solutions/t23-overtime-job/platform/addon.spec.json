@@ -31,7 +31,11 @@
       "accessLevel": "ADMINS",
       "path": "/overtime",
       "actions": {
-        "run": { "path": "/api/overtime/run", "accessLevel": "ADMINS" }
+        "run": {
+          "path": "/api/overtime/run",
+          "accessLevel": "ADMINS",
+          "body": { "weekStart": "date" }
+        }
       },
       "views": {
         "result": {

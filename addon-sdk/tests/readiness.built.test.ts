@@ -41,8 +41,16 @@ it(
       "components.render": "pass",
       "components.headers": "pass",
       "components.access": "pass",
+      "routes.success": "pass",
+      "pages.buttons": "pass",
+      "tests.routes": "warn",
       webhooks: "pass",
       "jobs.schedules": "pass",
+      "jobs.work": "pass",
+      "lists.complete": "pass",
+      "input.wrong": "pass",
+      // The page lets Clockify's error through, and the kit answers with a page that says what happened.
+      "pages.outage": "pass",
       "lifecycle.deleted": "pass",
       // The scheduled job stores rows of the workspace, and removal deletes them.
       "lifecycle.cleanup": "pass",
@@ -134,12 +142,13 @@ it(
       actions: { peek: { accessLevel: "ADMINS", uses: ["users.list"] } },
     });
     await writeFile(at(auditPage), auditHandler());
-    // The runtime checks open pages and send events. Only the step below sends this action.
+    // The runtime checks call this action too, but only the step below asks for the read that the twin refuses.
     await writeFile(
       at("src/handlers/actions.peek.ts"),
       `import type { ActionHandler } from "../generated/handlers.js";
 const handler: ActionHandler<"actions.peek"> = async (ctx) => {
-  await ctx.clockify.users.list({ "page-size": 0 }).catch(() => undefined);
+  if ((ctx.body as { deep?: boolean } | null)?.deep)
+    await ctx.clockify.users.list({ "page-size": 0 }).catch(() => undefined);
   return { message: "Done." };
 };
 export default handler;
@@ -156,7 +165,7 @@ test("the rules hold", ${options}async () => {
     addon,
     env: { codec: tokenCodec(Buffer.alloc(32, 1).toString("base64")) },
     invariants: [{ name: "a planted rule", check: () => ${String(holds)} }],
-    steps: [{ name: "an admin peeks", run: (world) => world.action("/actions/peek") }],
+    steps: [{ name: "an admin peeks", run: (world) => world.action("/actions/peek", { deep: true }) }],
     runs: 1,
     length: 1,
   });

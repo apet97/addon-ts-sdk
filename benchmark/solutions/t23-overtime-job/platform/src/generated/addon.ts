@@ -20,6 +20,7 @@ export const addon = defineAddon({
         run: handlers.action({
           path: "/api/overtime/run",
           accessLevel: "ADMINS",
+          body: { weekStart: "date" },
           handler: components$overtime$actions$run,
         }),
       },

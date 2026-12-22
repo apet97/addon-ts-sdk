@@ -106,7 +106,7 @@ Example: The add-on has counted a 3-hour entry of Ana. Ana deletes the entry. Th
 
 ## Settings
 
-- `thresholdHours` "Flag entries longer than this many hours" (NUMBER, fractions allowed, default 10, ADMINS can change it)
+- `thresholdHours` "Flag entries longer than this many hours" (NUMBER, fractions allowed, default 10, ADMINS can change it): An empty field counts as 0. With 0, nothing is flagged.
 
 ## Outside services
 
@@ -131,11 +131,11 @@ Checked by `tests/invariants.test.ts` against the Clockify twin with seeded rand
 
 After every step:
 
-- an entry carries the long-entry tag exactly when it was longer than the threshold: Each entry a user saved carries the long-entry tag if and only if it was longer than the threshold in force when the user last saved it.
+- an entry carries the long-entry tag exactly when it was longer than the threshold: Each entry a user saved carries the long-entry tag if and only if it was longer than the threshold in force when the user last saved it. With a threshold of 0, which Clockify sends for an empty field, no entry gets the tag.
 - flagging changes nothing else on the entry: The description, start and end of each entry are what the user last saved.
 - the workspace has at most one long-entry tag: Repeated or concurrent deliveries never create a second tag named long-entry.
 - the admin page lists exactly the flagged entries: The add-on's list holds every existing entry that carries the long-entry tag, with its user, start and length, and nothing else.
-- the admin page shows the flagged entries of the current week: The page names the week (Monday to Sunday, UTC) that holds the current time, and lists exactly the flagged entries that start in that week.
+- the admin page shows the flagged entries of the current week: The page names the week (Monday to Sunday, UTC) that holds the current time, and lists exactly the flagged entries that start in that week, each with the name of its person.
 
 Steps: a user saves a finished entry; a user changes the length of an entry; a user deletes an entry; a delivery arrives twice; an admin changes the threshold.
 Faults: webhook-repeat.

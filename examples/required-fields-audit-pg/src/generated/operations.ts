@@ -15,7 +15,7 @@ export const operations = {
   "components.audit": ["workspaces.get"],
   "webhooks.count": ["workspaces.get", "timeEntries.get"],
   "webhooks.changes": ["workspaces.get", "timeEntries.get"],
-  settings: ["workspaces.get"],
+  settings: ["workspaces.get", "users.list"],
   "jobs.backfill": [
     "workspaces.get",
     "users.list",

@@ -158,6 +158,11 @@ export const invariants = defineInvariants({
       expect(await propose(hook(["TIMER_STOPPED", "TIME_ENTRY_UPDATED"], []))).toContain(point);
       expect(await propose(job())).toContain(point);
       expect(await propose(job("hour"))).not.toContain(point);
+      // The hourly job of a projection reads the entries again too.
+      const projections = { entries: { source: "timeEntries", running: true } };
+      expect(await propose({ ...hook(["TIME_ENTRY_SPLIT"], []), projections })).not.toContain(
+        "follows time entries",
+      );
     },
     timeoutMs,
   );

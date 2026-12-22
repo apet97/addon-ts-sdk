@@ -12,7 +12,7 @@ export async function formatted(name, source) {
  * A text without the choices that Prettier leaves to a project or keeps from the source: line endings, line
  * width, quotes and expanded objects. A text that Prettier cannot parse stands for itself.
  */
-async function unstyled(name, text) {
+export async function unstyled(name, text) {
   const lines = text.replaceAll("\r\n", "\n");
   if (!formattable.test(name)) return lines;
   const options = {

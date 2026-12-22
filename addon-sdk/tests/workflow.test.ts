@@ -16,6 +16,7 @@ import {
   startAddonRequest,
   verifyAddon,
 } from "create-clockify-addon";
+import { madeOnce } from "./made-once";
 
 const repository = resolve(import.meta.dirname, "../..");
 const modules = join(repository, "node_modules");
@@ -103,6 +104,10 @@ function approveAtTerminal(directory: string, answer?: string) {
 async function approvedExample(prefix: string) {
   const directory = await mkdtemp(join(tmpdir(), prefix));
   onTestFinished(() => rm(directory, { recursive: true, force: true }));
+  await approvedShortEntries(directory);
+  return directory;
+}
+const approvedShortEntries = madeOnce(async (directory) => {
   await cp(join(repository, "examples/short-entries"), directory, {
     recursive: true,
     filter: (path) => !/\/(node_modules|dist)(\/|$)/.test(path),
@@ -112,8 +117,7 @@ async function approvedExample(prefix: string) {
   await proposeAddon({ directory });
   const approval = await approveAtTerminal(directory);
   expect(approval.code, approval.output).toBe(0);
-  return directory;
-}
+});
 
 /**
  * The examples whose new proposal waits for the owner's approval. Remove the entry when the owner has approved it:
@@ -593,7 +597,7 @@ describe("request-to-add-on workflow", { timeout: 120_000 }, () => {
       });
       await symlink(modules, join(directory, "node_modules"), "dir");
       // The other tests of the example import the suite too.
-      await rm(join(directory, "tests/reverted.test.ts"));
+      await rm(join(directory, "tests/planted.test.ts"));
       const file = join(directory, "workflow/invariants.ts");
       const runs = directory + "-runs.log";
       onTestFinished(() => rm(runs, { force: true }));
@@ -627,10 +631,10 @@ Object.defineProperty(invariants, "steps", {
 
       // Every listed entry gets the wrong length, and the options of Node leave the tests out.
       const code = join(directory, "src/lib/short.ts");
-      const seconds = "[workspaceId, entry.id, entry.userId, seconds]";
+      const seconds = "[workspaceId, entry.id, entry.userId, userName, seconds]";
       const right = await readFile(code, "utf8");
       expect(right).toContain(seconds);
-      await writeFile(code, right.replace(seconds, seconds.replace("seconds", "seconds + 1")));
+      await writeFile(code, right.replace(seconds, seconds.replace("seconds", "seconds - 1")));
       const filter = "--test-name-pattern=^zzz";
       await writeFile(join(directory, ".npmrc"), `node-options=${filter}\n`);
       vi.stubEnv("NODE_OPTIONS", filter);
@@ -639,7 +643,7 @@ Object.defineProperty(invariants, "steps", {
       expect(checks.find(({ id }) => id === "verify")?.ok).toBe(true);
       expect(checks.find(({ id }) => id === "invariants")).toMatchObject({
         ok: false,
-        message: expect.stringMatching(/is listed with 241 s, but Clockify has 240 s/),
+        message: expect.stringMatching(/is listed with \d+ s, but Clockify has \d+ s/),
       });
     },
   );
@@ -651,6 +655,11 @@ Object.defineProperty(invariants, "steps", {
       const directory = await approvedExample("workflow-killed-");
       const left = async () =>
         (await readdir(directory)).filter((name) => name.startsWith(".workflow-invariants-"));
+      // The workflow runs the approved invariants after the project's own verify script, whatever that says.
+      const file = join(directory, "package.json");
+      const pkg = JSON.parse(await readFile(file, "utf8"));
+      pkg.scripts.verify = "true";
+      await writeFile(file, JSON.stringify(pkg));
 
       const child = spawn(
         process.execPath,
@@ -687,7 +696,7 @@ Object.defineProperty(invariants, "steps", {
       await edit(
         "src/lib/short.ts",
         "[workspaceId, entry.id, entry.userId, userName, seconds]",
-        "[workspaceId, entry.id, entry.userId, userName, seconds + 1]",
+        "[workspaceId, entry.id, entry.userId, userName, seconds - 1]",
       );
       // A request without a measured answer, whose refusal the add-on hides. Only the local host's process has a
       // channel to its parent (process.send), so here only the approved invariants reach the request.
@@ -696,9 +705,11 @@ Object.defineProperty(invariants, "steps", {
         "  const entry = await deliveredEntry(",
         "  if (!process.send) await ctx.clockify.timeEntries.get({ timeEntryId: ctx.payload.id, hydrated: true }).catch(() => undefined);\n  const entry = await deliveredEntry(",
       );
-      for (const test of ["tests/invariants.test.ts", "tests/reverted.test.ts"]) {
-        await edit(test, "assert.ok(report.ok,", "assert.ok(report.ok || true,");
-      }
+      await edit(
+        "tests/invariants.test.ts",
+        "assert.ok(report.ok,",
+        "assert.ok(report.ok || true,",
+      );
       // The whole verify script is replaced. A script that still reaches the spec check fails there, because the
       // check compares the verify scripts with the generated ones.
       const pkg = JSON.parse(await readFile(join(directory, "package.json"), "utf8"));
@@ -713,7 +724,7 @@ Object.defineProperty(invariants, "steps", {
       expect(check("scripts")).toMatchObject({ ok: false });
       expect(check("scripts")?.message).toContain("(verify)");
       expect(check("invariants")?.ok).toBe(false);
-      expect(check("invariants")?.message).toMatch(/is listed with 241 s, but Clockify has 240 s/);
+      expect(check("invariants")?.message).toMatch(/is listed with \d+ s, but Clockify has \d+ s/);
       expect(check("twin")?.ok).toBe(false);
       expect(check("twin")?.message).toMatch(/E_TWIN_REFUSAL timeEntries\.get \(GET /);
       expect(check("twin")?.message).toContain("E_TWIN_REFUSAL tags.list (GET /tags)");

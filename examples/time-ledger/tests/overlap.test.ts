@@ -94,7 +94,7 @@ test("a deletion that overlaps the restoring of its entry does not take the entr
   assert.equal(await at.rows(), 1);
   assert.deepEqual(at.webhooks(), [
     ["TIME_ENTRY_DELETED", 204],
-    ["TIME_ENTRY_RESTORED", 202],
+    ["NEW_TIME_ENTRY", 202],
   ]);
 });
 

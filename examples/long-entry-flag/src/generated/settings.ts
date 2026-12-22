@@ -10,6 +10,8 @@ export const settings = managedSettings({
           accessLevel: "ADMINS",
           id: "thresholdHours",
           name: "Flag entries longer than this many hours",
+          description:
+            "An empty field counts as 0. With 0, nothing is flagged.",
           type: "NUMBER",
           value: 10,
           fractions: true,

@@ -163,7 +163,7 @@ describe("local Clockify host", { timeout: 60_000 }, () => {
     await host.switch({ role: "member", plan: "PRO", currency: "GBP", timeZone: "Asia/Tokyo" });
     expect((await host.state()).installation).toBe("not installed");
     await host.install();
-    expect((await host.page("/components/notes")).html).toMatch(/MEMBER · GBP · Asia\/Tokyo/);
+    expect((await host.page("/components/notes")).html).toMatch(/REGULAR_USER · GBP · Asia\/Tokyo/);
     // The plan switch uses the SDK's plan matrix: the Feature flags follow the plan.
     expect((await host.state()).features).toContain("DISABLE_MANUAL_MODE");
     await host.switch({ plan: "BASIC" });
@@ -257,8 +257,15 @@ describe("local Clockify host", { timeout: 60_000 }, () => {
         "NEW_TIME_ENTRY",
         "TIME_ENTRY_DELETED",
         "TIME_ENTRY_RESTORED",
+        "NEW_TIME_ENTRY",
       ]);
-      expect(seen.at(-1)).toBe(`TIME_ENTRY_RESTORED:${seen.at(-2)!.split(":")[1]}`);
+      // Clockify reports an undone deletion with two events, and both name the entry by its old ID.
+      const id = seen.at(-1)!.split(":")[1];
+      expect(seen.slice(-3)).toEqual([
+        `TIME_ENTRY_DELETED:${id}`,
+        `TIME_ENTRY_RESTORED:${id}`,
+        `NEW_TIME_ENTRY:${id}`,
+      ]);
       await expect(host.trigger("NEW_TAG")).rejects.toThrow(/declares no NEW_TAG/);
       fail = true;
       const broken = await host.trigger("NEW_TIME_ENTRY");
@@ -301,6 +308,30 @@ describe("local Clockify host", { timeout: 60_000 }, () => {
       if ("workspaceId" in payload) expect(payload.workspaceId).toBe(host.identity.workspaceId);
       const { event: _event, signedWorkspace: _signed, ...body } = payload;
       expect(decodeWebhookPayload(event, body).ok).toBe(true);
+    },
+  );
+
+  // A manifest takes at most 20 webhooks. The second group has every time-off event and BALANCE_UPDATED.
+  it.each([0, 20, 40])(
+    "delivers the 20 events from number %i on, one after the other on one host",
+    { timeout: 60_000 },
+    async (first) => {
+      const events = CLOCKIFY_WEBHOOK_EVENT_NAMES.slice(first, first + 20);
+      const host = await started({
+        addon: defineAddon({
+          key: "host-many-events",
+          name: "Host many events",
+          store: "sqlite",
+          webhooks: { all: webhook({ events, handler: () => "ok" }) },
+        }),
+      });
+      await host.install();
+      const began = host.emulator.now();
+      const runs = [];
+      for (const event of events) runs.push(await host.trigger(event));
+      expect(runs.filter(({ status }) => status !== "delivered")).toEqual([]);
+      // Time off that lies ahead would move the clock when it starts, and with it all later work of the add-on.
+      expect(host.emulator.now()).toBe(began);
     },
   );
 
@@ -356,6 +387,32 @@ describe("local Clockify host", { timeout: 60_000 }, () => {
         triggers: ["TIME_ENTRY_DELETED"],
       });
       expect(only.webhooks.map(({ event }) => event)).toEqual(["TIME_ENTRY_DELETED"]);
+    },
+  );
+
+  it(
+    "fails --host when a declared event was not triggered, and names the handler that did not run",
+    { timeout: 180_000 },
+    async () => {
+      // A member submits time, but only an owner or admin decides on it.
+      const report = await runLocalHost({
+        directory: join(import.meta.dirname, "../../examples/client-approval"),
+        role: "member",
+        triggers: ["NEW_TIME_ENTRY", "APPROVAL_REQUEST_STATUS_UPDATED"],
+      });
+      expect(report.webhooks).toMatchObject([
+        { event: "NEW_TIME_ENTRY", status: "delivered" },
+        {
+          event: "APPROVAL_REQUEST_STATUS_UPDATED",
+          paths: ["/webhooks/approval-request-status-updated"],
+          status: "not-triggered",
+          reason: expect.stringContaining("Only an owner or admin makes the change"),
+        },
+      ]);
+      expect(report.failures).toEqual([
+        "The handler of APPROVAL_REQUEST_STATUS_UPDATED at /webhooks/approval-request-status-updated did not run: Only an owner or admin makes the change behind APPROVAL_REQUEST_STATUS_UPDATED; switch the role to owner or admin.",
+      ]);
+      expect(report.ok).toBe(false);
     },
   );
 

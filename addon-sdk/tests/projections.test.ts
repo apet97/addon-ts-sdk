@@ -523,7 +523,8 @@ describe("a projection applies webhook deliveries", () => {
     expect(await rows()).toEqual([]);
     held.set(ENTRY, entry(ENTRY));
     clockAt(NOW + 2_000);
-    await deliver("TIME_ENTRY_RESTORED");
+    // Clockify reports an undone deletion with the old ID.
+    await deliver("NEW_TIME_ENTRY");
     expect(await rows()).toMatchObject([{ id: ENTRY }]);
   });
 
@@ -531,7 +532,7 @@ describe("a projection applies webhook deliveries", () => {
     const { held, deliver, rows } = await workspace();
     held.set(ENTRY, entry(ENTRY));
     clockAt(NOW);
-    await deliver("TIME_ENTRY_RESTORED");
+    await deliver("NEW_TIME_ENTRY");
     // Clockify sends the refused delete again after the restore.
     clockAt(NOW + 60_000);
     await deliver("TIME_ENTRY_DELETED");
@@ -930,7 +931,7 @@ describe("reading a projection", () => {
 describe("declaring a projection", () => {
   const base = { key: "projected", name: "Projected", baseUrl: "https://projected.example" };
 
-  it("adds one subscription for each time-entry event and one hourly job", async () => {
+  it("adds a subscription for each event that a copy of the entries needs, and one hourly job", async () => {
     const addon = defineAddon({ ...base, store: "sqlite", projections: [entries] });
     const plan = await addon.compile();
     expect(plan.manifest.webhooks).toEqual([
@@ -939,22 +940,10 @@ describe("declaring a projection", () => {
       { event: "TIMER_STOPPED", path: "/projections/entries/timer-stopped" },
       { event: "TIME_ENTRY_UPDATED", path: "/projections/entries/time-entry-updated" },
       { event: "TIME_ENTRY_DELETED", path: "/projections/entries/time-entry-deleted" },
-      { event: "TIME_ENTRY_RESTORED", path: "/projections/entries/time-entry-restored" },
-      { event: "TIME_ENTRY_SPLIT", path: "/projections/entries/time-entry-split" },
     ]);
     expect(plan.machines.map(({ name, spec }) => [name, spec.every])).toEqual([
       [entries.job, "hour"],
     ]);
-    // A manifest schema before 1.5 has no restore and no split event. Two of the other events report both.
-    for (const schemaVersion of ["1.2", "1.3", "1.4"] as const) {
-      const older = await defineAddon({
-        ...base,
-        store: "sqlite",
-        projections: [entries],
-        schemaVersion,
-      }).compile();
-      expect(older.manifest.webhooks).toEqual(plan.manifest.webhooks!.slice(0, 5));
-    }
     expect(entries.job).toBe("projection.entries");
     // Each call of with() adds to the handlers of the one before.
     const both = entries.with({ changed: { handler() {} } }).with({ reconciled: { handler() {} } });
@@ -1073,18 +1062,25 @@ describe("an add-on with a projection, against the Clockify twin", { timeout: 60
         billable: true,
       },
     ]);
-    // The emulator names only the entry that was split, so here the hourly job adds the new part.
-    await twin.act("timeEntries.split", { timeEntryId: created.id, at: "2026-03-02T09:30:00Z" });
+    const cut = "2026-03-02T09:30:00Z";
+    const { record } = await twin.act("timeEntries.split", { timeEntryId: created.id, at: cut });
+    const second = {
+      id: (record as { id: string }[])[1]!.id,
+      startedAt: Date.parse(cut),
+      endedAt: Date.parse("2026-03-02T10:00:00Z"),
+    };
     await twin.advance(1_000);
     expect(await entries.rows(ctx)).toMatchObject([
-      { id: created.id, endedAt: Date.parse("2026-03-02T09:30:00Z") },
+      { id: created.id, endedAt: Date.parse(cut) },
+      second,
     ]);
     await send("DELETE", `/time-entries/${created.id}`);
-    expect(await entries.rows(ctx)).toEqual([]);
+    expect(await entries.rows(ctx)).toMatchObject([second]);
     expect(changes).toEqual([
       { event: "NEW_TIME_ENTRY", before: undefined, after: true, stored: 1 },
-      { event: "TIME_ENTRY_SPLIT", before: true, after: true, stored: 1 },
-      { event: "TIME_ENTRY_DELETED", before: true, after: undefined, stored: 0 },
+      { event: "TIME_ENTRY_UPDATED", before: true, after: true, stored: 1 },
+      { event: "NEW_TIME_ENTRY", before: undefined, after: true, stored: 2 },
+      { event: "TIME_ENTRY_DELETED", before: true, after: undefined, stored: 1 },
     ]);
 
     // An entry that no delivery reported: the hourly job adds it.
@@ -1115,8 +1111,9 @@ describe("an add-on with a projection, against the Clockify twin", { timeout: 60
       billable: false,
     });
     const users = (twin.state.users as unknown[]).length;
+    // The table already had the second part of the split entry.
     expect(reconciled).toEqual([
-      { users, entries: held.length, corrected: held.length, workspaceId: twin.workspaceId },
+      { users, entries: held.length, corrected: held.length - 1, workspaceId: twin.workspaceId },
     ]);
     expect(errors).toEqual([]);
 

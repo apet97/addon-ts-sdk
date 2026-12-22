@@ -24,6 +24,9 @@ const LAG_SCALE = 0.25;
 /** Clockify shows a new record long before this time. What it does not show then, somebody deleted. */
 const SHOWN_WITHIN_MS = 15_000;
 
+/** Whether an event reports a record that is new. Clockify sends it again when `currentRecord` does not find the record. */
+export const reportsNewRecord = (event: string): boolean => /^NEW_|_CREATED$/.test(event);
+
 /**
  * The record of a delivery as `read` returns it now, or undefined when Clockify no longer has it:
  * `currentRecord(ctx, () => ctx.clockify.projects.get({ projectId: id }))`.
@@ -42,10 +45,10 @@ export async function currentRecord<T>(
   const { event, receivedAt } = delivery;
   if (event.endsWith("_DELETED") || delivery.now() - receivedAt >= SHOWN_WITHIN_MS)
     return recordOrGone(read);
+  const created = reportsNewRecord(event);
   // The optional peer loads here, not at import, so `/define` starts without it.
   const { createClockifyLag } = await import("@apet97/clockify115-sdk/lag");
   const lag = createClockifyLag({ scale: LAG_SCALE });
-  const created = /^NEW_|_CREATED$/.test(event);
   try {
     return await (created
       ? lag.readJustCreated(async () => read())
@@ -65,9 +68,6 @@ export async function recordOrGone<T>(read: () => PromiseLike<T>): Promise<T | u
     return await read();
   } catch (error) {
     if (await isClockifyNotFound(error)) return undefined;
-    const { classifyClockifyError } = await import("@apet97/clockify115-sdk/errors");
-    // The emulator refuses the read of a deleted entry with its own 501, where Clockify answers "not found".
-    if (classifyClockifyError(error)?.serverCode === "emulator_unknown") return undefined;
     throw error;
   }
 }

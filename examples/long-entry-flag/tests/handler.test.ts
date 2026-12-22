@@ -20,8 +20,8 @@ const refusal = () =>
 
 test("the tag create and the entry update Clockify refused for its own rate limit are sent again", async () => {
   const db = createSqliteDatabase(":memory:");
-  for (const statement of spec.migrations[0]!.statements)
-    await db.run(sql(statement, []));
+  for (const { statements } of spec.migrations)
+    for (const statement of statements) await db.run(sql(statement, []));
   const entry = {
     id: "e1",
     userId: "u1",
@@ -83,8 +83,8 @@ test("the tag create and the entry update Clockify refused for its own rate limi
 
 test("a refusal whose pause would outlive the delivery's deadline fails the delivery", async () => {
   const db = createSqliteDatabase(":memory:");
-  for (const statement of spec.migrations[0]!.statements)
-    await db.run(sql(statement, []));
+  for (const { statements } of spec.migrations)
+    for (const statement of statements) await db.run(sql(statement, []));
   let creates = 0;
   const clockify = {
     tags: {
@@ -135,8 +135,8 @@ test("a refusal whose pause would outlive the delivery's deadline fails the deli
 
 test("an edit that a person makes while the tag waits for a rate limit stays", async () => {
   const db = createSqliteDatabase(":memory:");
-  for (const statement of spec.migrations[0]!.statements)
-    await db.run(sql(statement, []));
+  for (const { statements } of spec.migrations)
+    for (const statement of statements) await db.run(sql(statement, []));
   let entry = {
     id: "e1",
     userId: "u1",

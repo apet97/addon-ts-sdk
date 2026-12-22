@@ -364,7 +364,7 @@ test("a running timer counts until now, and its stop fixes the hours", async (t)
 });
 
 test("a split entry counts as its two parts, so a part that moves to another project leaves the first", async (t) => {
-  const { clock, save, track, change, pass, row, sent } = await workspace(
+  const { clock, save, track, change, pass, row } = await workspace(
     t,
     WEDNESDAY,
   );
@@ -372,20 +372,10 @@ test("a split entry counts as its two parts, so a part that moves to another pro
   await save({ id: APP });
   const start = "2026-11-16T09:00:00Z";
   const timeEntryId = await track(ANA, SITE, start, "2026-11-16T13:00:00Z");
-  const created = JSON.parse(sent("NEW_TIME_ENTRY").requestBody) as object;
   const at = "2026-11-16T10:00:00Z";
   const { record } = await clock.act("timeEntries.split", { timeEntryId, at });
-  // Clockify reports the first part as updated and the second as new (measured 2026-12-22). The emulator sends only
-  // TIME_ENTRY_SPLIT, about the first part.
-  const [first, second] = record as Entry[];
-  for (const [event, { id, timeInterval }] of [
-    ["TIME_ENTRY_UPDATED", first!],
-    ["NEW_TIME_ENTRY", second!],
-  ] as const) {
-    const body = { ...created, id, timeInterval };
-    assert.equal((await clock.sendWebhook(event, body)).status, 204, event);
-    await pass(SECOND);
-  }
+  const [, second] = record as Entry[];
+  await pass(SECOND);
   assert.equal((await row("Site (project)")).Used, "4.0 h of 10.0 h");
   await change(ANA, "PUT", "/" + second!.id, {
     start: at,

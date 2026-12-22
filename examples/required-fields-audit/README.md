@@ -17,7 +17,6 @@ these fields when an entry is saved, so entries from before the requirement can 
 
 - It does not list a running timer. Clockify does not let a timer stop before the required fields are set.
 - It does not check required custom fields.
-- When an entry is split, Clockify names its first part. The second part shows after its next change or the next backfill.
 - When the workspace requires another field, entries that were checked before show it only after the next backfill. When
   the workspace no longer requires a field, it leaves the list at once.
 - For one minute after a webhook, the webhook's result outranks a backfill, because a list can trail a change. Run the
@@ -25,7 +24,8 @@ these fields when an entry is saved, so entries from before the requirement can 
 - When Clockify does not return a new, edited or restored entry yet, the add-on uses the delivery for an entry that it
   does not know, and keeps what it has for an entry that it knows. So a restored entry can stay off the list. The next
   change of the entry or a backfill corrects this.
-- When Clockify still returns an entry right after its deletion, the entry stays on the list until the next backfill.
+- When Clockify still returns an entry right after its deletion, the entry stays on the list until an admin starts the
+  next backfill. When the entry started more than 30 days ago, a backfill does not check it, and it stays.
 - When entries are deleted while a backfill reads the lists, the backfill can miss an entry that it did not know before.
   Run it again.
 - An entry older than 30 days is checked only when it changes.

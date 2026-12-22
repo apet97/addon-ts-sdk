@@ -62,12 +62,10 @@ its `id` (`spec/model/resources/timeEntry.json`, `identity`).
 
 The declaration adds these parts to the add-on. The add-on declares none of them.
 
-- Seven webhook subscriptions, one path each (`/projections/<name>/<event>`): `NEW_TIME_ENTRY`, `NEW_TIMER_STARTED`,
-  `TIMER_STOPPED`, `TIME_ENTRY_UPDATED`, `TIME_ENTRY_DELETED`, `TIME_ENTRY_RESTORED`, `TIME_ENTRY_SPLIT`. They use
-  `timeEntries.get`. Clockify needs neither of the last two: a split also sends `TIME_ENTRY_UPDATED` for its first part
-  and `NEW_TIME_ENTRY` for its second, and an undone deletion also sends `NEW_TIME_ENTRY` with the old ID. The pinned
-  emulator does not send those yet. A manifest schema before 1.5 has no restore and no split event, so an add-on on it
-  gets five.
+- Five webhook subscriptions, one path each (`/projections/<name>/<event>`): `NEW_TIME_ENTRY`, `NEW_TIMER_STARTED`,
+  `TIMER_STOPPED`, `TIME_ENTRY_UPDATED`, `TIME_ENTRY_DELETED`. They use `timeEntries.get`. `TIME_ENTRY_SPLIT` and
+  `TIME_ENTRY_RESTORED` would add nothing: a split sends `TIME_ENTRY_UPDATED` for its first part and `NEW_TIME_ENTRY`
+  for its second, and an undone deletion sends `NEW_TIME_ENTRY` with the old ID.
 - One job, `projection.<name>`, that runs each hour for each installation. It uses `users.list` and
   `timeEntries.listForUser`, and `timeEntries.get` for a row that no list has. `ctx.jobs.start(entries.job)` starts it
   by hand.

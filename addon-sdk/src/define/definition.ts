@@ -262,13 +262,9 @@ export function resolveDefinition(input: AddonDefinition): Definition {
     actions: typeof actions === "function" ? actions(action) : actions,
     views: typeof views === "function" ? views(view) : views,
     links: typeof links === "function" ? links(linkPage) : links,
-    ...withProjections(
-      input.projections,
-      {
-        webhooks: typeof webhooks === "function" ? webhooks(webhook) : webhooks,
-        jobs: typeof jobs === "function" ? jobs(job) : jobs,
-      } as Parameters<typeof withProjections>[1],
-      input.schemaVersion,
-    ),
+    ...withProjections(input.projections, {
+      webhooks: typeof webhooks === "function" ? webhooks(webhook) : webhooks,
+      jobs: typeof jobs === "function" ? jobs(job) : jobs,
+    } as Parameters<typeof withProjections>[1]),
   }) as Definition;
 }
