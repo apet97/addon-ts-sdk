@@ -1965,7 +1965,8 @@ describe("spec project ownership", () => {
     expect(await read("src/generated/handlers.ts")).not.toContain("startJob");
     const signed = await read("tests/addon.e2e.test.ts");
     expect(signed).toContain('await finished("setup", "succeeded");');
-    expect(signed).toContain('job === "setup" ? "skipped" : "started"');
+    // The installation started it already, so the scheduled part asks only how its run ended.
+    expect(signed).toContain('assert.equal(ended.get(job), "succeeded", job);');
     await generatedPages(at);
     const { addon } = (await import(at("src/generated/addon.ts"))) as {
       addon: { compile(): Promise<{ manifest: { scopes: string[] } }> };

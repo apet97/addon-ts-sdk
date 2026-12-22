@@ -422,7 +422,9 @@ The default `maxConcurrentJobs` is four across all state graphs of one instance.
 before any claim. Submit large imports in batches.
 
 Keep each row marker stable. A sent row is never sent again. One statement checks that the run
-still owns the job and marks the row sent; `send(marker, { signal })` runs right after it. Pass
+still owns the job and marks the row sent; `send(marker, { signal })` runs right after it and sends
+one write. When the run stops before that write leaves the add-on, the mark is taken back, and the
+next run sends the row. Pass
 `signal` to the request: it aborts when the run's lease ends. A worker that takes the job over
 reads an attempt it did not make back only after that lease end plus the 15 s attempt deadline,
 so a send still in flight is not mistaken for a refusal. Use `readBack(marker, row)` to find
@@ -443,7 +445,7 @@ and, from any handler, `ctx.jobs.rows(subjectId, { after, limit })` list up to `
 (default 500, at most 1,000) of the subject's current generation in row key order.
 
 `ctx.sleep(ms)` waits on the add-on's clock, the `now` given to `instantiate`, and checks the fence
-at least every quarter second, so a run that loses its job stops waiting. On a clock that stands
+every ten seconds and at the end, so a run that loses its job stops waiting. On a clock that stands
 still for three seconds, as in a test with a fixed `now`, it fails and says so. Pass it as `sleep` to the
 peer's `createClockifyLag` so read-backs and `resolveUncertainWrite` wait on the same clock in
 production and under a test's virtual time.

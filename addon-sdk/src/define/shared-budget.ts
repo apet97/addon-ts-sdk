@@ -1,57 +1,73 @@
-import { firstRow, sql, sqlInt, sqlText, type SqlDatabase } from "../stores/sql";
+import { firstRow, sql, sqlInt, type SqlDatabase, type SqlStatement } from "../stores/sql";
 import { AddonDefinitionError } from "./common";
+
+/** A dispatch slot: its time on the database's clock, and the milliseconds from now until then. */
+export interface RequestSlot {
+  readonly at: number;
+  readonly wait: number;
+}
 
 /**
  * The dispatch slots of one workspace, shared by every process and isolate that uses the same
- * database. `take` reserves the next slot and answers 0, or answers how many milliseconds to wait
- * before asking again.
+ * database. `take` reserves the next free slot. `owned` is a query that gives a row while a run owns
+ * its job: for a run that lost its job, `take` reserves nothing and answers undefined.
  */
 export interface SharedRequestBudget {
-  take(workspaceId: string, intervalMs: number): Promise<number>;
+  take(
+    workspaceId: string,
+    intervalMs: number,
+    owned?: SqlStatement,
+  ): Promise<RequestSlot | undefined>;
 }
 
-/** The kit migration that creates the shared budget table (see kit.ts). */
+/** The kit migration that creates the shared budget table (see kit.ts). Nothing reads `holder`. */
 export const REQUEST_BUDGET_TABLE_SQL = `CREATE TABLE IF NOT EXISTS clockify_addon_request_budget (
   workspace_id TEXT PRIMARY KEY,
   next_at BIGINT NOT NULL,
   holder TEXT NOT NULL
 )`;
 
-/**
- * A slot this much further ahead than one interval was reserved by a clock that runs ahead of this one, or before this
- * clock was set back.
- */
-const CLOCK_AHEAD_MS = 1_000;
+/** The queue for slots is never this long. A slot further ahead was reserved before the clock was set back. */
+const LONGEST_QUEUE_MS = 10_000;
 
-const TAKE = `INSERT INTO clockify_addon_request_budget (workspace_id, next_at, holder) VALUES (?, ?, ?)
-  ON CONFLICT (workspace_id) DO UPDATE SET
-    next_at = CASE WHEN clockify_addon_request_budget.next_at BETWEEN ? AND ? THEN clockify_addon_request_budget.next_at
-      ELSE excluded.next_at END,
-    holder = CASE WHEN clockify_addon_request_budget.next_at BETWEEN ? AND ? THEN clockify_addon_request_budget.holder
-      ELSE excluded.holder END
-  RETURNING next_at, holder`;
+/** The database's clock in epoch milliseconds. It stands still within one statement. */
+const SQLITE_CLOCK = "CAST(unixepoch('subsec') * 1000 AS INTEGER)";
+const DATABASE_CLOCK: Readonly<Record<SqlDatabase["dialect"], string>> = {
+  sqlite: SQLITE_CLOCK,
+  d1: SQLITE_CLOCK,
+  postgres: "CAST(EXTRACT(EPOCH FROM statement_timestamp()) * 1000 AS BIGINT)",
+};
 
 /**
- * One row per workspace holds the earliest time of the next dispatch, so slots are at least
+ * One row per workspace holds the time from which the next slot is free, so slots are at least
  * `intervalMs` apart across every process. The reservation is one upsert, which PostgreSQL, SQLite
- * and D1 (one primary) each apply atomically, so two processes never take the same slot. The clock
- * is each process's wall clock: keep servers in sync to a few milliseconds. A clock that is behind
- * by more than a second does not wait for the slots of the others, which could stop its requests.
+ * and D1 (one primary) each apply atomically, so two processes never take the same slot, and each
+ * request costs one query, however many wait. The database's clock counts for every process, so
+ * their own clocks need not agree.
  */
-export function sqlRequestBudget(
-  db: SqlDatabase,
-  now: () => number = Date.now,
-): SharedRequestBudget {
+export function sqlRequestBudget(db: SqlDatabase): SharedRequestBudget {
+  const clock = DATABASE_CLOCK[db.dialect];
   return {
-    async take(workspaceId, intervalMs) {
-      const time = now();
-      const holder = crypto.randomUUID();
-      const next = time + intervalMs;
-      const taken = [time + 1, next + CLOCK_AHEAD_MS];
-      const row = await firstRow(db, sql(TAKE, [workspaceId, next, holder, ...taken, ...taken]));
-      if (!row) throw new Error("The request budget reservation returned no row.");
-      if (sqlText(row.holder, "holder") === holder) return 0;
-      return Math.max(1, sqlInt(row.next_at, "next_at") - time);
+    async take(workspaceId, intervalMs, owned) {
+      const row = await firstRow(
+        db,
+        sql(
+          // SQLite needs a WHERE before ON CONFLICT.
+          `INSERT INTO clockify_addon_request_budget AS budget (workspace_id, next_at, holder)
+           SELECT ?, ${clock} + ?, '' WHERE ${owned ? `EXISTS (${owned.sql})` : "1 = 1"}
+           ON CONFLICT (workspace_id) DO UPDATE SET next_at =
+             CASE WHEN budget.next_at BETWEEN ${clock} AND ${clock} + ${LONGEST_QUEUE_MS} THEN budget.next_at + ?
+             ELSE excluded.next_at END
+           RETURNING next_at, ${clock} AS now`,
+          [workspaceId, intervalMs, ...(owned?.params ?? []), intervalMs],
+        ),
+      );
+      if (row) {
+        const at = sqlInt(row.next_at, "next_at") - intervalMs;
+        return { at, wait: at - sqlInt(row.now, "now") };
+      }
+      if (!owned) throw new Error("The request budget reservation returned no row.");
+      return undefined;
     },
   };
 }
@@ -63,7 +79,6 @@ export function sqlRequestBudget(
 export function sharedRequestBudget(
   db: SqlDatabase | undefined,
   shared: boolean | undefined,
-  now?: () => number,
 ): SharedRequestBudget | undefined {
   if (shared !== undefined && typeof shared !== "boolean")
     throw new AddonDefinitionError("requestBudget.shared must be true or false.");
@@ -72,5 +87,5 @@ export function sharedRequestBudget(
       "requestBudget.shared needs a database store: D1, PostgreSQL or SQLite.",
     );
   const on = shared ?? (db?.dialect === "d1" || db?.dialect === "postgres");
-  return on && db ? sqlRequestBudget(db, now) : undefined;
+  return on && db ? sqlRequestBudget(db) : undefined;
 }

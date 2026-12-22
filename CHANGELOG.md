@@ -156,7 +156,8 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   needs all three. An add-on with `migrations` that follows a record needs every event that adds, changes, removes or
   restores it. To leave an event out on purpose, give the reason in the new webhook field `without`; the proposal shows
   it. The events of a time-off request are one record too: a policy without approval approves a request at the moment that
-  a person makes it, and only `TIME_OFF_REQUEST_WITHDRAWN` tells of a request that a person takes back. Every command that
+  a person makes it, and only `TIME_OFF_REQUEST_WITHDRAWN` tells of a request that a person takes back. An add-on with
+  `migrations` that receives `NEW_APPROVAL_REQUEST` needs `APPROVAL_REQUEST_STATUS_UPDATED`, which brings the decision. Every command that
   reads the spec gives the error. A blank reason, or the `<…>` placeholder of an advice copied as it is, is refused here, in
   `decisions` and in the comments that accept a finding, such as `// raw-clock: <reason>`.
 - The creator refuses `mode: "once"` for an event that can repeat an earlier body for a new change
@@ -300,6 +301,13 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   exists and, unless it reports a new record, about one that is gone. `lifecycle.cleanup` warns about each table
   that held no row to delete. Requests to addresses outside the machine are answered locally with an empty 200, and
   those to a service in `outside` with `{}`. A run that fails after such a request is a warning that names it.
+- `--ready` uses the pages of an add-on as a person does. It fills in each form with what the page offers, corrects a
+  field that the action refuses by what `errors` says about it, lets the jobs work on what was saved, and presses
+  the buttons that the pages show then. An action that no page shows still gets example values. So a job that waits
+  for the data of a form is no warning, and an error that needs a saved row is found. `pages.buttons` names the
+  forms and buttons, and fails for a page that breaks after one was used and for a form that sends to no action.
+- `--ready` has the check `work.seen`: it warns when the run saw no write to Clockify and no job at work, because the
+  other checks then say only that nothing broke.
 - The check `auth.foreign` of `--ready` also sends requests with a token that Clockify signed for another add-on in the
   same workspace. Clockify signs the tokens of all add-ons with one key, so an add-on that checks the signature only
   accepts them. The check now calls the views and the actions too, not only the installation, the pages and the webhooks.
@@ -571,9 +579,17 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   150 ms, a page for 300 users got no answer within the 30 seconds that Clockify waits. Now it takes 9 seconds. The order
   of the entries is the same. An entry of a type that the kit does not know throws when `types` names some; before, it was
   left out of the total without a word.
-- The request budget that processes share through the database counts on the add-on's clock, the `now` given to
-  `instantiate`, as the rest of the kit does. A process whose clock is more than a second behind the others, or was set
-  back, no longer waits for their slots. Before, all its requests waited until its clock had caught up.
+- A job on D1 costs far fewer queries, because Cloudflare ends a run after 1,000. One query now reserves the slot of a
+  request to Clockify and checks that the run still owns its job: 300 people's entries need fewer than 340 queries, not
+  918. The check comes after the wait in line, so a run that loses its job while a request waits no longer sends it.
+  `ctx.fencedAtomic` and `ctx.progress` cost one query each instead of two, and `ctx.sleep` checks the job every ten
+  seconds and at the end instead of four times a second.
+- A stopped job leaves no row unknown that it never sent. `processRow` marks a row sent before the write, and the write
+  can still wait in line when the process stops or the run loses its job. Now that mark is taken back, and the next run
+  sends the row. Before, an import showed such rows as unknown for ever. `JobFenceError.notSent` says that the write did
+  not leave the add-on, and the Clockify SDK's `runWrite` answers it as `refused` with `not-sent`.
+- The request budget that processes share through the database counts on the database's clock. So the clocks of the
+  servers need not agree, and no request waits for ever because the clock of its process, or of a test, stands still.
 - `long-entry-flag` takes an entry off its page before it changes the tags. Before, an entry that
   became short stayed on the page with its old length when Clockify refused to save it.
 - `long-entry-flag` reads the entry again after it looked up or created its tag, directly before the save. The save sends
@@ -1079,6 +1095,10 @@ bench:agents:dry-run` validates every task and grades the reference solutions wi
   `outsideReceiver()` in `/testing` provides one. It records each call and can refuse or redirect it, answer 429 with
   `Retry-After`, break the body after the status, close the connection or never answer. The generated tests, `checkInvariants`
   (`world.outside`), the local host and the readiness check use it.
+- The outside services of a test fail by themselves. In a run of a job, `checkInvariants` can refuse a message of
+  `ctx.deliver`, answer 5xx or 429, or take the message and lose the answer, as the seed chooses. Every service works
+  again before the settled rules. When a job has several messages for a service, `checkInvariants` also refuses the first
+  one and fails if the job does not send the others. `create-clockify-addon --ready` shows the result as `jobs.messages`.
 - The recipe `outside-service.md` has a complete add-on that declares two services, sends them messages from a job and
   lets a person type an address. The examples `approval-payroll`, `budget-alerts` and `weekly-report` send with
   `ctx.deliver`, and the last two keep their signing secret in `ctx.secrets`. An installation that exists keeps its
@@ -1095,7 +1115,8 @@ bench:agents:dry-run` validates every task and grades the reference solutions wi
   profile, so that an action never writes for the wrong days. A page that shows something rather than nothing passes
   `{ assumeUtc: true }`: UTC and Monday then stand in, and `assumed` says so.
 - The proposal asks whether breaks, holidays and time off count (`period.entryTypes`), and `--check` compares the answer
-  with the code. The proposal and the handler stub say that the stop of a timer names no entry.
+  with the code. The proposal and the handler stub say that the stop of a timer names no entry. The stub ends a
+  forgotten timer at its limit, and no longer at `ctx.now()`.
 - The recipe `local-time.md` covers entry types, limits in hours, work over midnight, rest between shifts and stopping a
   timer, with code that the repository type-checks.
 - `deliveredEntry(ctx.clockify, ctx)` from `/define` gives a webhook handler the time entry of a delivery
@@ -1502,6 +1523,10 @@ bench:agents:dry-run` validates every task and grades the reference solutions wi
   `invalid headers`, for `onError` and the stderr line. Before, it replaced the whole message with
   `[redacted]`. Tokens, JWTs, long IDs, query strings, claims and the other credential patterns are
   still redacted.
+- The line of a failure keeps the code that a service answers at the end of a text, such as `token_revoked`, and names
+  the route of a failed Clockify request also when the request had a query. Before, both were `[redacted]`.
+- `startTwin`, `checkInvariants` and `--ready` show an error of the add-on with its own text, without tokens. The author
+  of a test needs it, and a log hides a text such as "Give each row a unique key."
 - A parent origin that is not exact, such as one with a trailing slash, fails with a message that
   names `parentOrigin` and `CLOCKIFY_PARENT_ORIGIN` and asks "Did you mean" with the parsed origin.
 - A signed request for services outside the parent origin is reported to `onError` with source

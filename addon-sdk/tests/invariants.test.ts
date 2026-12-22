@@ -551,6 +551,35 @@ describe("checkInvariants and the Clockify twin", { timeout: 60_000 }, () => {
     );
   });
 
+  it("says why a handler failed, with a text that a log would hide", async () => {
+    const broken = defineAddon({
+      ...base,
+      actions: (action) => ({
+        show: action({
+          handler() {
+            throw new Error("Give each row a unique key.");
+          },
+        }),
+      }),
+    });
+    const report = await checkInvariants({
+      addon: broken,
+      steps: [
+        {
+          name: "the owner opens the table",
+          async run(world) {
+            const { status } = await world.action("/actions/show");
+            if (status !== 200) throw new Error(`The action answered ${status}.`);
+          },
+        },
+      ],
+      invariants: [],
+      runs: 1,
+      length: 1,
+    });
+    expect(report.failures[0]!.trace).toContain("reported: router: Give each row a unique key.");
+  });
+
   it("lists each operation the twin refused, although every rule holds, and warns once for each", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     // Every recorded update sends whole seconds.

@@ -522,6 +522,7 @@ describe("the readiness check of typed secrets", () => {
       action: "/actions/save",
       fields: [
         link({ id: "url", name: "URL", value: "" }),
+        text({ id: "title", name: "Title", value: "" }),
         number({ id: "hour", name: "Hour", value: 9 }),
         checkbox({ id: "on", name: "On", value: true }),
         checkbox({ id: "off", name: "Off", value: false }),
@@ -534,11 +535,35 @@ describe("the readiness check of typed secrets", () => {
     const [found, ...more] = secretForms(`<form id="plain"></form>${html}`);
     expect(more).toEqual([]);
     expect(found).toMatchObject({ action: "/actions/save", secrets: ["signing"] });
-    const shown = { url: "", hour: "9", on: "true", note: 'a "b" & <c>', signing: "typed" };
+    const shown = {
+      ...{ url: "", title: "", hour: "9", on: "true" },
+      ...{ note: 'a "b" & <c>', signing: "typed" },
+    };
+    const url = "https://receiver.invalid/";
     expect(submissions(found!, "typed")).toEqual([
+      // With an address the add-on has a receiver for its messages.
+      { ...shown, url },
       shown,
-      { ...shown, url: "https://receiver.invalid/" },
-      { ...shown, url: "https://receiver.invalid/", signing: "https://receiver.invalid/typed" },
+      { ...shown, url, title: "Example" },
+      { ...shown, url, title: "Example", signing: "https://receiver.invalid/typed" },
     ]);
+  });
+
+  it("fills a form that asks for an address and no secret", async () => {
+    const { value: html } = form({
+      id: "save",
+      action: "/actions/save",
+      fields: [link({ id: "url", name: "URL", value: "" })],
+      submit: "Save",
+      values: {},
+    });
+    const posted: unknown[] = [];
+    const result = await saveSecrets(
+      [html],
+      (action: string, body: object) => Promise.resolve(posted.push([action, body]) > 0),
+      "typed",
+    );
+    expect(posted).toEqual([["/actions/save", { url: "https://receiver.invalid/" }]]);
+    expect(result).toEqual({ saved: [], refused: [] });
   });
 });

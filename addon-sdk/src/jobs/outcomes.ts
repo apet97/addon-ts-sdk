@@ -4,7 +4,12 @@ import { assertNever } from "../shared/assert-never";
 export type WriteOutcome<T = unknown> =
   | { readonly status: "created"; readonly value: T }
   | { readonly status: "created"; readonly targetId: string }
-  | { readonly status: "refused"; readonly reason: string | { readonly kind: string } }
+  | {
+      readonly status: "refused";
+      readonly reason: string | { readonly kind: string };
+      /** The error that the Clockify SDK's `runWrite` gives. A `JobFenceError` in it counts as thrown. */
+      readonly error?: unknown;
+    }
   | { readonly status: "possibly-committed"; readonly cause: string };
 
 export type ReadbackOutcome<T = unknown> =
@@ -18,9 +23,10 @@ export interface ProcessRow<T = unknown> {
   readonly rowKey: string;
   readonly marker: string;
   /**
-   * Send the row's write. It runs right after the claim that checks ownership and marks the row sent,
+   * Send the row's one write. It runs right after the claim that checks ownership and marks the row sent,
    * in one statement. Pass `signal` to the request: it aborts when this run's lease ends, after which
-   * another worker may take the job over and read the row back.
+   * another worker may take the job over and read the row back. When the job's fence stopped the
+   * write before it left the add-on (`JobFenceError.notSent`), the next run sends the row.
    */
   readonly send: (
     marker: string,

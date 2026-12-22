@@ -8374,8 +8374,9 @@ export declare function formatClockifyDate(value: Date | number, locale: string,
 
 ```ts
 export * from "./requests.js";
-export { INVARIANT_JOB_PROGRESS, INVARIANT_UNINSTALL_DATA, INVARIANT_UNINSTALL_INSTALLATION, INVARIANT_UPGRADE_INSTALLATION, assertInvariants, checkInvariants, defineInvariants, formatInvariantReport, migrationTables, seededRandom, type AddonInvariant, type InvariantActor, type CheckInvariantsOptions, type InvariantEmulator, type InvariantFailure, type InvariantFault, type InvariantPhase, type InvariantRandom, type InvariantReport, type InvariantSetting, type InvariantStep, type InvariantUpgrade, type InvariantWorld, } from "./invariants.js";
+export { INVARIANT_JOB_PROGRESS, INVARIANT_REFUSED_MESSAGE, INVARIANT_UNINSTALL_DATA, INVARIANT_UNINSTALL_INSTALLATION, INVARIANT_UPGRADE_INSTALLATION, assertInvariants, checkInvariants, defineInvariants, formatInvariantReport, migrationTables, seededRandom, type AddonInvariant, type InvariantActor, type CheckInvariantsOptions, type InvariantEmulator, type InvariantFailure, type InvariantFault, type InvariantPhase, type InvariantRandom, type InvariantReport, type InvariantSetting, type InvariantStep, type InvariantUpgrade, type InvariantWorld, } from "./invariants.js";
 export { INVARIANT_PROJECTION } from "./projections.js";
+export { watchMessages, type FirstMessage, type JobMessage, type MessageAnswer, type MessageSender, type WatchedMessages, } from "./messages.js";
 export { outsideReceiver, type OutsideAnswer, type OutsideCall, type OutsideReceiver, } from "./outside.js";
 export { formatRefusal, refusalLog, type RefusalLog, type TwinRefusal } from "./refusals.js";
 export { openTwin, type OpenTwinOptions, type Twin, type TwinReply, type TwinRun } from "./twin.js";
@@ -8649,7 +8650,7 @@ export interface CheckInvariantsOptions {
     settle?(world: InvariantWorld): unknown;
     /** Faults the twin may apply before a step. Each is injected for one matching request unless it sets `remaining`. */
     readonly faults?: readonly InvariantFault[];
-    /** The chance of injecting a fault before each step. The default is 0.3. */
+    /** The chance of a fault before each step, and of one of an outside service for each message. The default is 0.3. */
     readonly faultRate?: number;
     /** Independent runs, each in a fresh workspace and database. The default is 20. */
     readonly runs?: number;
@@ -8767,6 +8768,7 @@ export declare const INVARIANT_UNINSTALL_INSTALLATION = "uninstall removes the i
 export declare const INVARIANT_UNINSTALL_DATA = "uninstall removes the add-on's rows";
 export declare const INVARIANT_UPGRADE_INSTALLATION = "upgrade keeps the installation";
 export declare const INVARIANT_JOB_PROGRESS = "a handler asks for the progress of a job that exists";
+export declare const INVARIANT_REFUSED_MESSAGE = "a job goes on to its other messages when a service refuses one";
 /** Group rules and steps for reuse across tests. It only checks the names. */
 export declare function defineInvariants<const T extends Omit<CheckInvariantsOptions, "addon">>(suite: T): T;
 /** Mulberry32: small, fast and deterministic. */
@@ -8783,6 +8785,10 @@ export declare function migrationTables(migrations?: readonly SqlMigration[]): s
  * checked before that.
  * With `upgrade`, the first seed also gets a run that installs the earlier release, stores its data and upgrades before
  * the steps.
+ * The outside services fail too. In a run of a job, one message of `ctx.deliver` can be refused with HTTP 422, get
+ * HTTP 503 or 429, or lose its answer. The trace names it, and before `settle` the services recover. When a job had
+ * several messages for a service in one run, the seed comes once more with the first one refused, and the job must
+ * still bring the others.
  * The first failure ends the runs. Its seed then runs again in simpler worlds, and the report gives the simplest one
  * that still fails.
  * A request of the add-on that the twin refuses with HTTP 501 is in `refusals`, and is written as a warning, also when
@@ -8821,6 +8827,76 @@ export declare function reconcileProjections(world: InvariantWorld, projections:
  * undefined when the two are equal. An entry of a user who left the workspace is not compared: no list names it.
  */
 export declare function projectionDifference(world: InvariantWorld, projection: DeclaredProjection): Promise<string | undefined>;
+```
+
+### testing/messages.d.ts
+
+```ts
+/**
+ * The messages that jobs give to `ctx.deliver` in a test, and what the outside services answer to them. A job sends to
+ * many receivers, and one that refuses its message must not keep the others from theirs.
+ */
+import { type CompiledAddon } from "../define/index.js";
+import type { InvariantRandom } from "./invariants.js";
+import type { OutsideAnswer, OutsideReceiver } from "./outside.js";
+/** A message that a run of a job gave to `ctx.deliver`. */
+export interface JobMessage {
+    readonly job: string;
+    /** The number of the run. All runs of all jobs count, from 0. */
+    readonly run: number;
+    readonly service: string;
+    /** The ID of the message. */
+    readonly id: string;
+    /** Whether this run sent it. A message that is final, or that waits, is not sent. */
+    readonly sent: boolean;
+}
+/** What a service answers to a message. `accept` gives the answer of a service that takes it. */
+export type MessageAnswer = (message: JobMessage, accept: () => Promise<OutsideAnswer>) => OutsideAnswer | Promise<OutsideAnswer>;
+/** The first message that a run of a job sent to a service, when it had more for the service after it. */
+export interface FirstMessage {
+    readonly job: string;
+    readonly service: string;
+    readonly run: number;
+    /** Its place among the messages of the run, from 0. */
+    readonly place: number;
+    /** How many other messages the run gave to the service after it. */
+    readonly others: number;
+}
+/** A job that had messages for a service. */
+export interface MessageSender {
+    readonly job: string;
+    readonly service: string;
+    /** Whether it had several in one run. */
+    readonly several: boolean;
+    /** The first message of the first such run that can come again. */
+    readonly first?: FirstMessage;
+}
+export interface WatchedMessages {
+    /** The add-on to start. Its jobs note each message. */
+    readonly addon: CompiledAddon;
+    /** Answer the messages at this receiver. The result is the receiver for the test, which sets its own answers there. */
+    attach(receiver: OutsideReceiver): OutsideReceiver;
+    /** Each job and service that had a message. A run that failed at its only message does not say how many it had. */
+    senders(): MessageSender[];
+    /** Whether the run whose first message was refused has ended. */
+    readonly over: boolean;
+    /** What that run left undone, as a sentence. */
+    leftUndone(): string | undefined;
+}
+/**
+ * Note the messages of the add-on's jobs. `answer` decides what a service says to each. With `refused`, a message of
+ * an earlier test with the same steps, the service refuses this one for good and then takes every other one.
+ */
+export declare function watchMessages(addon: CompiledAddon, answer?: MessageAnswer, refused?: FirstMessage): WatchedMessages;
+/**
+ * Services that fail as a seed chooses. In each run of a job, a message that arrives is hit with the chance `rate`,
+ * until one was: the service refuses it, is down for it and for up to two more, asks to wait, or takes it and loses its
+ * answer. After `recover`, the services take everything.
+ */
+export declare function failingServices(randomOf: (run: number) => InvariantRandom, rate: number, note: (line: string) => void): {
+    readonly answer: MessageAnswer;
+    recover(): void;
+};
 ```
 
 ### testing/outside.d.ts
@@ -9238,6 +9314,7 @@ export interface BridgeGuardOptions {
     readonly workspaceId: string;
     readonly origins: ServiceOrigins;
     readonly scopeGuard: ManifestScopeGuard;
+    /** Throws a `JobFenceError` only for a request that it did not send. */
     readonly fetch?: typeof fetch;
     readonly writeFence?: () => Promise<void> | void;
     /** Counts each write that Clockify can have applied: every write sent, less those that Clockify refused with a 4xx answer. A timeout (408) and a 429 that is not Clockify's own rate limit do not show that. */
@@ -10338,8 +10415,12 @@ import { type Storage } from "./subjects.js";
 export type JobFenceReason = "shutting-down" | "lost-lease" | "installation-removed";
 export declare class JobFenceError extends Error {
     readonly reason: JobFenceReason;
+    /** The job's fence stopped a write before the request left, so Clockify got nothing of it. */
+    readonly notSent: boolean;
     readonly name = "JobFenceError";
-    constructor(reason: JobFenceReason);
+    constructor(reason: JobFenceReason, 
+    /** The job's fence stopped a write before the request left, so Clockify got nothing of it. */
+    notSent?: boolean);
 }
 export type JobFence = () => Promise<{
     readonly ok: true;
@@ -10349,12 +10430,17 @@ export type FencedAtomic = (statements: readonly SqlStatement[]) => Promise<read
 /** The `JobFenceError` in the cause chain of `error`, or `undefined`. A client can wrap the error of a fence that its transport calls. */
 export declare function jobFenceErrorOf(error: unknown): JobFenceError | undefined;
 /**
+ * What a job's fence asks, as a query that gives a row while the run owns its job. In `WHERE EXISTS (…)` it lets one
+ * statement ask and act: D1 counts the queries of a run. When it gives no row, the fence throws the reason.
+ */
+export declare const fenceQuery: (fence: JobFence) => SqlStatement;
+/**
  * Run the ownership check as the first statement of the transaction. Without ownership it inserts a lease row with
  * missing required values, which fails the transaction in every dialect, so no later statement commits. PostgreSQL
  * locks the rows it checked until commit.
  */
-export declare function fencedAtomic<T extends JobStateTableSpec>({ db, now }: Storage<T>, run: JobRun<T>, fence: JobFence): FencedAtomic;
-export declare function jobFence<T extends JobStateTableSpec>({ db, now }: Storage<T>, { subject, owner }: JobRun<T>, accepting: () => boolean): JobFence;
+export declare function fencedAtomic<T extends JobStateTableSpec>({ db, now }: Storage<T>, run: JobRun<T>, fence: JobFence, accepting: () => boolean): FencedAtomic;
+export declare function jobFence<T extends JobStateTableSpec>({ db, now }: Storage<T>, run: JobRun<T>, accepting: () => boolean): JobFence;
 ```
 
 ### jobs/ledger.d.ts
@@ -10407,6 +10493,8 @@ export type WriteOutcome<T = unknown> = {
     readonly reason: string | {
         readonly kind: string;
     };
+    /** The error that the Clockify SDK's `runWrite` gives. A `JobFenceError` in it counts as thrown. */
+    readonly error?: unknown;
 } | {
     readonly status: "possibly-committed";
     readonly cause: string;
@@ -10426,9 +10514,10 @@ export interface ProcessRow<T = unknown> {
     readonly rowKey: string;
     readonly marker: string;
     /**
-     * Send the row's write. It runs right after the claim that checks ownership and marks the row sent,
+     * Send the row's one write. It runs right after the claim that checks ownership and marks the row sent,
      * in one statement. Pass `signal` to the request: it aborts when this run's lease ends, after which
-     * another worker may take the job over and read the row back.
+     * another worker may take the job over and read the row back. When the job's fence stopped the
+     * write before it left the add-on (`JobFenceError.notSent`), the next run sends the row.
      */
     readonly send: (marker: string, options: {
         readonly signal: AbortSignal;
@@ -10963,12 +11052,19 @@ export declare function clockHourIn(day: string, hour: number, timeZone: string)
 ### clockify115/input-refusal.d.ts
 
 ```ts
+import { JobFenceError } from "../jobs/fence.js";
 /**
  * Refuse a request that Clockify is known to refuse, before it is sent. The error is the one that Clockify's own
  * answer gives, a `BadRequestError` with Clockify's message, marked as not sent. After a send, an
  * error reply does not prove that a write was not applied, so a job would have to report the row as unknown.
  */
 export declare function refuseKnownInput(operation: string, request: Request): Promise<void>;
+/**
+ * The error of a write that the job's fence stopped before the request left. The Clockify client wraps an error of its
+ * transport, but passes its own class for a lost connection on as it is. So the mark reaches `runWrite`, and the row of
+ * a job can be sent again.
+ */
+export declare function stoppedWrite({ reason }: JobFenceError): Promise<Error>;
 /** Clockify's message about an input that the client refused to send, or undefined for another error. */
 export declare function inputRefusalOf(error: unknown): string | undefined;
 ```
@@ -11738,7 +11834,7 @@ import { type AddonLinks, type LinkContext, type LinkRoute } from "./links.js";
 import type { OperationList, Uses } from "./policy.js";
 import { type Values } from "./settings.js";
 import type { AddonStores, StorageOptions } from "./storage.js";
-import type { RequestBudget, RequestBudgetOptions } from "./budget.js";
+import type { RequestBudget, RequestBudgetOptions, RequestOwner } from "./budget.js";
 import type { Kit } from "./kit.js";
 import type { SentWrites } from "./failures.js";
 import { type AddonEvent, type AddonObserver } from "./observe.js";
@@ -11766,13 +11862,19 @@ export interface RuntimeEnv extends StorageOptions, CompileOptions, BodyLimitOpt
 export declare class InstallationRemoved extends Error {
 }
 export type WaitUntil = (task: Promise<unknown>) => void;
-/** A request's client checks the fence before each write. A job's client also waits out a rate-limited read and checks the fence before it sends the read again. */
-export interface Fence {
-    readonly kind: "request" | "job";
+/**
+ * A request's client checks the fence before each write. A job's client checks that its run owns the job before every
+ * request it sends: a first send, a repeat, or a changed follow-up such as a report with hidden amounts. It also waits
+ * out a rate-limited read, and the time until the token of a new installation works.
+ */
+export type Fence = {
+    readonly kind: "request";
     readonly check: () => Promise<void>;
+} | ({
+    readonly kind: "job";
     /** Wait without a place among the running jobs. */
     readonly pause?: (ms: number) => Promise<void>;
-}
+} & RequestOwner);
 export declare const continuation: unique symbol;
 type ContextRequest = AddonRequest & {
     readonly [continuation]?: WaitUntil;
@@ -12941,8 +13043,8 @@ export type AddonJobContext<U extends Uses = never, S = Values> = JobContext<Job
     /** The data that `start` stored when it created the subject. */
     readonly data: unknown;
     /**
-     * Wait `ms` milliseconds on the add-on's clock (the `now` given to `instantiate`), checking the fence at least every
-     * quarter second. Throws as `fence` does when the run loses its job. Pass it as `sleep` to the peer's
+     * Wait `ms` milliseconds on the add-on's clock (the `now` given to `instantiate`), checking the fence every ten
+     * seconds and at the end. Throws as `fence` does when the run loses its job. Pass it as `sleep` to the peer's
      * `createClockifyLag`, so read-backs wait on the same clock.
      */
     sleep(ms: number): Promise<void>;
@@ -13022,7 +13124,7 @@ export type JobOptionsOverride = Omit<JobRunnerOptions<JobStateTableSpec>, "stat
 export type JobService = Awaited<ReturnType<typeof startRunners>>;
 /** The stored ID of a subject: subject IDs are unique within one installation. */
 export declare const scopedSubjectId: (workspaceId: string, addonId: string, id: string) => string;
-/** The longest real wait between two fence checks of `ctx.sleep`. */
+/** The longest real wait before `ctx.sleep` looks at the clock again. */
 export declare const JOB_SLEEP_TICK_MS = 250;
 /** How long after a lease expires a start that the lease refused tries once more. */
 export declare const JOB_LEASE_EXPIRY_MARGIN_MS = 1000;
@@ -13354,7 +13456,7 @@ export {};
 ### define/kit.d.ts
 
 ```ts
-import { type SqlDatabase, type SqlMigration } from "../stores/sql.js";
+import { type SqlDatabase, type SqlMigration, type SqlStatement } from "../stores/sql.js";
 import { type JsonValue } from "./common.js";
 import { InstallationRemoved } from "./context.js";
 /** One stored value with the revision that a conditional write compares. */
@@ -13450,10 +13552,14 @@ export interface Kit {
     failedAt(workspaceId: string, addonId: string, id: string): Promise<number | undefined>;
     /** Forget a failure, because a later attempt succeeded. */
     settleFailure(workspaceId: string, addonId: string, id: string): Promise<void>;
+    /**
+     * Store how far a run has come. `owned` is a query that gives a row while the run owns its job: for a run that lost
+     * its job, it stores nothing and answers false.
+     */
     setProgress(workspaceId: string, addonId: string, subject: {
         id: string;
         generation: string;
-    }, progress: Omit<JobProgress, "updatedAt">, generation?: string): Promise<void>;
+    }, progress: Omit<JobProgress, "updatedAt">, generation?: string, owned?: SqlStatement): Promise<boolean>;
     progress(workspaceId: string, addonId: string, subject: {
         id: string;
         generation: string;
@@ -13507,6 +13613,7 @@ export declare function registerWebhooks(router: Router, services: Services): (w
 ### define/budget.d.ts
 
 ```ts
+import type { SqlStatement } from "../stores/sql.js";
 import type { AddonEvent } from "./observe.js";
 import type { SharedRequestBudget } from "./shared-budget.js";
 /** Clockify's documented limit for add-on calls is 50 requests per second per workspace. */
@@ -13522,13 +13629,22 @@ export interface RequestBudgetOptions {
      */
     readonly shared?: boolean;
 }
+/** The run of a job that sends the requests. It sends one only while it owns its job. */
+export interface RequestOwner {
+    /** Throws the `JobFenceError` of a run that lost its job. */
+    check(): Promise<void>;
+    /** The same question as a query: it gives a row while the run owns its job. */
+    owned(): SqlStatement;
+}
 /**
  * One budget for every Clockify request an instance sends for a workspace: requests, webhooks,
  * lifecycle hooks and jobs share it. No window of one second holds more than `perSecond`
  * dispatches, and waiting requests go out in arrival order. A 429 pauses the whole workspace for
  * the wait it asks for. With `shared`, each dispatch also reserves a slot in the database, at
  * least 1001/`perSecond` ms after the workspace's previous one from any process; the pause after a
- * 429 stays per process.
+ * 429 stays per process. The run of a job checks that it owns its job after the wait in line, before
+ * each dispatch: in the reservation itself, or by a query of its own without `shared`. When it lost its
+ * job, all its waiting requests end at once, and none of them was sent.
  */
 export declare function createRequestBudget(options?: RequestBudgetOptions, hooks?: {
     readonly now?: () => number;
@@ -13538,6 +13654,7 @@ export declare function createRequestBudget(options?: RequestBudgetOptions, hook
     perSecond: number;
     wrap: (workspaceId: string, dispatch?: typeof fetch, options?: {
         readonly retryReads?: boolean;
+        readonly owner?: RequestOwner;
     }) => typeof fetch;
     pause: (workspaceId: string, ms: number) => void;
 };

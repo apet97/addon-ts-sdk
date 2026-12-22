@@ -229,7 +229,7 @@ export async function instantiate(definition: Definition, env: RuntimeEnv) {
   // After openKit, whose migrations create the shared budget table.
   const budget = createRequestBudget(options.requestBudget, {
     observe,
-    shared: sharedRequestBudget(stores.db, options.requestBudget?.shared, options.now),
+    shared: sharedRequestBudget(stores.db, options.requestBudget?.shared),
   });
   const jobs = await startRunners(
     stores.db,
