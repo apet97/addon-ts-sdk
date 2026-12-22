@@ -106,8 +106,10 @@ export async function api(
   path: string,
   body?: unknown,
 ): Promise<{ status: number; headers: Headers; body: any }> {
+  // The address that Clockify sends ends before the version.
   const url =
     install.apiUrl.replace(/\/$/, "") +
+    "/v1" +
     path.replace("{ws}", `/workspaces/${install.workspaceId}`);
   for (let attempt = 0; ; attempt++) {
     const response = await fetch(url, {
