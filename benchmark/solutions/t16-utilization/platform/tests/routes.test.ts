@@ -71,3 +71,35 @@ test("GET /api/utilization", async (t) => {
   assert.equal((await twin.call(path(40), { role: "member" })).status, 403);
   assert.equal((await twin.anonymous(path(40))).status, 401);
 });
+
+// Clockify reads the bounds of an entry list on the clock of the user who installed the add-on.
+test("the dates are days in UTC, also when the add-on is installed from New York, and a running timer does not count", async (t) => {
+  const twin = await startTwin(t, {
+    timeZone: "America/New_York",
+    seed: {
+      entries: [
+        entry("2026-11-01T23:59:00Z", 16), // the day before
+        entry("2026-11-02T00:00:00Z", 2), // the first instant. New York: Nov 1, 19:00
+        entry("2026-11-03T23:59:00Z", 4, { userId: OTHER }), // the last minute
+        entry("2026-11-04T00:00:00Z", 8, { userId: OTHER }), // the next day. New York: Nov 3, 19:00
+        {
+          ...entry("2026-11-03T09:00:00Z", 1), // a running timer
+          timeInterval: {
+            start: "2026-11-03T09:00:00Z",
+            end: null,
+            duration: null,
+          },
+        },
+      ],
+    },
+  });
+  const { body } = await twin.call(
+    "/api/utilization?start=2026-11-02&end=2026-11-03&capacityHours=40",
+  );
+  assert.deepEqual(body, {
+    users: [
+      { userId: OWNER, name: "Mock User", hours: 2, utilization: 5 },
+      { userId: OTHER, name: "Other User", hours: 4, utilization: 10 },
+    ],
+  });
+});

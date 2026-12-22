@@ -76,3 +76,39 @@ test("GET /api/target", async (t) => {
     401,
   );
 });
+
+// Clockify reads the bounds of an entry list on the clock of the user who installed the add-on.
+test("the date is a day in UTC, also when the add-on is installed from New York, and a running timer does not count", async (t) => {
+  const twin = await startTwin(t, {
+    timeZone: "America/New_York",
+    seed: {
+      entries: [
+        entry("2026-11-01T23:59:00Z", 16), // the day before
+        entry("2026-11-02T00:00:00Z", 2), // the first instant. New York: Nov 1, 19:00
+        entry("2026-11-02T23:59:00Z", 4), // the last minute
+        entry("2026-11-03T00:00:00Z", 8), // the next day. New York: Nov 2, 19:00
+        {
+          ...entry("2026-11-02T09:00:00Z", 1), // a running timer
+          timeInterval: {
+            start: "2026-11-02T09:00:00Z",
+            end: null,
+            duration: null,
+          },
+        },
+        entry("2026-11-02T12:00:00Z", 5, { userId: OTHER }),
+      ],
+    },
+  });
+  const target = async (user: string) =>
+    (await twin.call("/api/target?date=2026-11-02", { user })).body;
+  assert.deepEqual(await target(OWNER), {
+    targetHours: 8,
+    loggedHours: 6,
+    remainingHours: 2,
+  });
+  assert.deepEqual(await target(OTHER), {
+    targetHours: 8,
+    loggedHours: 5,
+    remainingHours: 3,
+  });
+});
