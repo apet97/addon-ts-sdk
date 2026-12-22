@@ -61,12 +61,24 @@ test("GET /api/utilization", async (t) => {
   });
   assert.equal((await twin.call(path(0))).status, 400);
 
-  // A person who was invited and never registered is not an active user.
-  const users = twin.clock.state.users as { id: string; status: string }[];
-  users.find((user) => user.id === OTHER)!.status = "NOT_REGISTERED";
-  assert.deepEqual((await twin.call(path(25))).body, {
-    users: [{ userId: OWNER, name: "Mock User", hours: 12.5, utilization: 50 }],
-  });
+  // An invited person and a member whom an admin deactivated are not active users of the workspace.
+  const users = twin.clock.state.users as {
+    id: string;
+    memberships: { membershipStatus: string }[];
+  }[];
+  const [membership] = users.find((user) => user.id === OTHER)!.memberships;
+  for (const status of ["PENDING", "INACTIVE"]) {
+    membership!.membershipStatus = status;
+    assert.deepEqual(
+      (await twin.call(path(25))).body,
+      {
+        users: [
+          { userId: OWNER, name: "Mock User", hours: 12.5, utilization: 50 },
+        ],
+      },
+      status,
+    );
+  }
 
   assert.equal((await twin.call(path(40), { role: "member" })).status, 403);
   assert.equal((await twin.anonymous(path(40))).status, 401);
