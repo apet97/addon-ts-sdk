@@ -933,6 +933,15 @@ bench:agents:dry-run` validates every task and grades the reference solutions wi
 - `redefineAddon(addon, changes)` in `/define` gives the same add-on with other parts: the migrations of an earlier
   release, another store, or jobs that a tool watches. `checkInvariants` uses it for `upgrade`, which refused an add-on
   with a projection.
+- `create-clockify-addon <directory> --shape <shape>` (and `createFromShape`) creates a working add-on of one
+  kind: `team-report`, `threshold-alert`, `bulk-fix`, `import` or `scheduled-export`. The project has its spec,
+  handlers, page, invariants and planted bugs, and passes `npm run verify` and `npm run ready` as it is. The
+  skill lists when to take each shape and when not.
+- `--workflow start` lists the shapes, with when to take each one and when not. The reader chooses one, or none.
+- An entry of `decisions` in the spec can say `"by": "open"`: nobody has decided, and `choice` is what the code
+  does now. `--workflow approve` refuses while one is open.
+- `questions` in the spec holds the questions of one add-on that are not among the decisions, each with its
+  options and the state of its answer. The proposal shows them, and `--workflow approve` refuses while one is open.
 - `parseCsv` and `parseTime` in `/define` read a file that a person imports. `parseCsv` gives the records of a CSV text, or
   the row whose quote does not close. `parseTime` reads a date and time in a time zone. It refuses one that does not
   exist, such as 30 February, and says when a clock change skipped it.
