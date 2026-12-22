@@ -528,6 +528,7 @@ export interface ScopeFinding {
     | "E_DELIVERY_UNSCHEDULED"
     | "E_ACTION_UNREACHABLE"
     | "E_ROWS_CUT"
+    | "E_FIELD_EMPTY"
     | "E_WORKER_GLOBAL"
     | "E_ROUNDED_AMOUNT"
     | "E_RAW_DAY_HOUR"

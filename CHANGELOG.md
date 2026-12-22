@@ -121,7 +121,9 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   pages uses names that caller in the new spec field `calledBy`, and the proposal shows it. `--check`
   reports `E_ROWS_CUT` for a `table` or `list` whose rows come from `.slice(0, …)`, an SQL `LIMIT` or the
   first page of `ctx.storage.list` and that does not give `total`. It follows variables, helpers and
-  spreads. A query in a loop reads all rows and passes.
+  spreads. A query in a loop reads all rows and passes. `--check` reports `E_FIELD_EMPTY` for a form field without
+  `required: true` whose action declares it in `body` without `?`. The kit refuses an empty field there, so a person
+  could not switch off a rule by emptying its field. Migration: declare `string?`, or mark the field as required.
 - The creator refuses a spec that receives one event of a record and misses another that completes it
   (`E_WEBHOOK_EVENTS`). A stopped timer sends only `TIMER_STOPPED`, only `NEW_TIME_ENTRY` names the second part of a
   split, and only `TIME_ENTRY_UPDATED` reports the end of the first part when a person splits a running timer. So

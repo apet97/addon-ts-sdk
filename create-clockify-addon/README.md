@@ -184,7 +184,11 @@ the HTTP error. After a success it draws the page again, so the page handler
 shows the new state. The generated page draws a form for each other action.
 `--check` reports `E_ACTION_UNREACHABLE` for an action that no page can call. When
 only a caller outside the pages uses the action, name that caller in `calledBy`
-of the action in the spec. The proposal shows it. Nested actions and views use the global paths `/actions/<id>` and `/views/<id>`. Set
+of the action in the spec. The proposal shows it. `--check` reports `E_FIELD_EMPTY`
+for a form field that a person may leave empty when the `body` of its action refuses
+an empty one: declare `string?`, or give the field `required: true`.
+
+Nested actions and views use the global paths `/actions/<id>` and `/views/<id>`. Set
 `path` when two pages declare the same ID.
 
 An action with `start` has no handler file. The generated handler starts the
