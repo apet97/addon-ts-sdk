@@ -113,7 +113,7 @@ npm install @apet97/clockify-addon-sdk
 
 ## Examples
 
-`create-clockify-addon` built each example from its `addon.spec.json`. `npm run verify:examples` checks each example against its spec and runs its tests. `npm run bench` measures the SDK hot paths.
+`create-clockify-addon` built each example from its `addon.spec.json`. `npm run verify:examples` checks each example against its spec and runs its tests. `npm run verify:planted` checks that those tests notice [planted bugs](create-clockify-addon/README.md#planted-bugs). `npm run bench` measures the SDK hot paths.
 
 | Example | What it does |
 | --- | --- |

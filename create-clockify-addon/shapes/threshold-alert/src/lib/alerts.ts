@@ -76,7 +76,7 @@ export async function alertCount(
   return sqlInt(row?.n, "n");
 }
 
-/** The 100 newest alerts, or every alert whose message waits, oldest first. */
+/** The 100 newest alerts, or every alert whose message waits, oldest first. Alerts of one check have a fixed order too. */
 export async function alerts(
   db: SqlDatabase,
   workspaceId: string,
@@ -84,7 +84,7 @@ export async function alerts(
 ): Promise<Alert[]> {
   const rows = await db.run(
     sql(
-      `SELECT * FROM alerts WHERE workspace_id = ? ${waiting ? "AND delivery = 'waiting' ORDER BY raised_at, alert_id" : "ORDER BY raised_at DESC, alert_id LIMIT 100"}`,
+      `SELECT * FROM alerts WHERE workspace_id = ? ${waiting ? "AND delivery = 'waiting' ORDER BY raised_at, period, project_id, percent" : "ORDER BY raised_at DESC, period DESC, project_id, percent DESC LIMIT 100"}`,
       [workspaceId],
     ),
   );

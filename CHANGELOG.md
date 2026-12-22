@@ -106,6 +106,13 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   `other-stopped`. The person had then just started another timer, and Clockify ended that one. A job that only stored
   the status passed every check, and nobody told the person. Migration: compare the status with `"other-stopped"` and
   tell the person, or give the reason in a `// other-stopped: <reason>` comment above the call.
+- `create-clockify-addon --check` reports `E_ROWS_UNSCOPED` for a query on a table with a `workspace_id` column that
+  does not choose its rows by it. One database holds the rows of all customers, so such a query shows, changes or
+  deletes the data of another one. Migration: add `workspace_id = ?` to the `WHERE`, with `ctx.workspaceId`.
+- `create-clockify-addon --check` reports `E_BODY_UNDECLARED` for an action whose form has a field that its `body` in
+  the spec does not declare, because the kit drops such a field, and for one that reads the body although its page has
+  only a button without fields. Migration: declare each field of the form, and leave `body` out for a form with a
+  `secret` field.
 - `create-clockify-addon --check` reports `E_START_UNREAD` for a `ctx.jobs.start` whose answer nobody reads, when another
   run can refuse it: the `subjectId` is one fixed text, or the job has `concurrency` `one-per-job` or `one-per-workspace`.
   The open run may be past the data that the handler changed, and the page said that the add-on checks it now. A handler
@@ -252,6 +259,10 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 - New projects set `noUncheckedIndexedAccess` in `tsconfig.json`, with and without a spec. A match
   or a list item that can be missing has `undefined` in its type. An existing project keeps its
   `tsconfig.json`; add the option there.
+- The `tsconfig.json` of a new spec project has the language level of its Node version: `target` and `lib` are `ES2025`.
+  Before, `findLast` or `Object.groupBy` failed the type check, and in `workflow/invariants.ts` they failed `propose`,
+  although Node and Workers have them. In an existing project `npm run regenerate` changes a `tsconfig.json` that you
+  did not edit.
 - The `eslint.config.mjs` of a new spec project no longer has the rule `no-unnecessary-condition`. The
   rule failed `npm run verify` on a guard such as `entry.timeInterval?.start`, because the types call
   the field never null. The types were wrong about some fields, in which Clockify sends null, so such
@@ -351,16 +362,38 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   the buttons that the pages show then. An action that no page shows still gets example values. So a job that waits
   for the data of a form is no warning, and an error that needs a saved row is found. `pages.buttons` names the
   forms and buttons, and fails for a page that breaks after one was used and for a form that sends to no action.
+- `routes.success` of `--ready` counts the routes that answered with success while the project's own tests ran, and no
+  longer reads the text of the tests. So a test can call a route through a helper of its own, and a test that only
+  sees a refusal shows nothing. The tests run only when a route refused what the check itself sent.
+- `--ready` has the check `links.open` for an add-on with `links`: it opens the links that the add-on made as a person
+  who has only the link, sends the form of the page, and fails one that breaks. It warns about a link page to which
+  the run made no link.
+- `--ready` has the check `names.escaped`. In the emulator, the names of clients, projects, tasks and people and the
+  descriptions of time entries end with `&lt;b&gt;` and quotes, and a page or an HTML message that shows a tag there or
+  an attribute that ends at a quote fails.
+- `--ready` has the check `workspaces.apart`: it installs the add-on in a second workspace with the same database, and
+  fails when one of the two sees, sends or deletes a record of the other.
+- A page gets no generated button for an action whose path the code of the project names, as a form of the page does.
+  `npm run regenerate` takes such a button away from a page that has one.
+- The error for a `body` that declares `<field>:clear` says how an action reads the box that clears a secret.
+- `--ready` says at its end that it did not run `npm run verify`.
+- `--ready` has the check `jobs.people` for a Worker: it runs the jobs in a workspace with 300 people, and fails one
+  that sends more than 1,000 queries to D1 in one run or that breaks only there. It only warns about the queries of
+  the job with which the SDK keeps a projection.
+- `input.wrong` of `--ready` names the action that accepted a wrong value when a page breaks on that value later. It
+  blamed the query of the page before.
+- `secrets.stored` of `--ready` looks at the forms that the check fills in, so it also covers a form with a list or a
+  date that the action needs.
 - `--ready` has the check `work.seen`: it warns when the run saw no write to Clockify and no job at work, because the
   other checks then say only that nothing broke.
 - The check `auth.foreign` of `--ready` also sends requests with a token that Clockify signed for another add-on in the
   same workspace. Clockify signs the tokens of all add-ons with one key, so an add-on that checks the signature only
   accepts them. The check now calls the views and the actions too, not only the installation, the pages and the webhooks.
-- `--ready` has the check `actions.access`. It calls each action that every member can call as a plain member, with the
-  ID of another person's time entry, approval, user or row, and fails when a started job or a table of the add-on then
-  changes for that person and nothing asked Clockify for the member. The new field `forOthers` of an action gives the
-  reason when every member may do this. The proposal shows it. The spec refuses it for an action that only admins can
-  call.
+- `--ready` has the check `actions.access`. It calls each action that every member can call as a plain member who just
+  joined, with the ID of another person's time entry, approval, user or row, and fails when a started job or a table of
+  the add-on then changes for that person and nothing asked Clockify for the member. When the spec does not declare the
+  fields of the action, the check sends the forms that the owner sees. The new field `forOthers` of an action gives the
+  reason when every member may do this. The proposal shows it. The spec refuses it for an action that only admins can call.
 - `lists.complete` of `--ready` also names each list of `uses` that the run never called, and a detailed report of which
   the add-on saw only one page. It skips an add-on that uses no list with pages. Before, all of these passed. Clockify's
   recordings say which lists have pages: the holidays come all at once.
@@ -527,8 +560,9 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 ### Fixed
 
 - `--host` exits 1 when the handler of a declared event did not run, and `failures` in its report names each problem in
-  a sentence. One delivered event used to be enough. Each time-off event asks for a day of its own, so all of them
-  arrive in one run.
+  a sentence. One delivered event used to be enough. Each time-off event asks for a day of its own, and each approval
+  event submits a week of its own with an hour on a project, so all of them arrive in one run, in any order, and a
+  handler can read the approval request that it hears of.
 - The generated end-to-end test and `--ready` send an example of `TIME_ENTRY_SPLIT` with `taskId` and `tagIds`, as
   Clockify does. The paired SDK refuses the event without them, so an add-on that follows splits answered 400.
 - The local host sends its time-off request as Clockify accepts it, with plain dates and the number of days. Before,
@@ -544,6 +578,8 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 - When Clockify refuses a call because the installation lacks a scope, the error that the kit reports names the scope.
 - In a SQL store, `ctx.storage.put` with an `expectedRevision` above 0 no longer writes a key that does not exist, so a
   value that another request deleted does not come back. It returns `{ ok: false }`, as the memory store did.
+- A page, view, action, link or feed that reads a whole list with `listAll` or `timeEntriesIn` says that Clockify's
+  answer was not complete, when that is what stopped it. Before, it answered 500 without a reason.
 - `time-ledger` installs without a call to Clockify. It needs the scope `WORKSPACE_READ` no more.
 - Two processes that open the same new SQLite file at the same moment no longer fail with "database is locked". Both
   waited for the same doubling pauses, so they could refuse each other for the whole five seconds. The pauses are now
@@ -1312,6 +1348,20 @@ bench:agents:dry-run` validates every task and grades the reference solutions wi
   the fields `commonWords` and `unlisted`.
 - The proposal lists a risk when `people.viewers` and the access level of a page or a link in the same
   spec contradict each other.
+- `create-clockify-addon --planted` (`npm run planted`, `checkPlantedBugs()`) finds tests that cannot
+  fail. A test that only checks "answers 200 and returns a list" passed with hours that are always 0.
+  The check plants one bug at a time in a copy of the project and runs the project's tests on it: a
+  bug in a kit helper that the add-on calls (a period one day or one week early, the end of a list
+  lost, deletes lost, a running timer counted, another user's entries), at most 20 in the add-on's own
+  comparisons and time arithmetic, and the ones that `tests/planted.json` lists. An entry of that
+  file that does not compile is refused with `E_PLANTED`.
+  It prints `warning E_PLANTED_BUG` for each bug that no test notices, with the place and what to
+  check. `E_PLANTED_UNSTABLE` names a bug whose effect changing test data hides, `E_PLANTED_NONE` a
+  run in which no test noticed any bug, and `E_PLANTED_TEST` a test that could not be used.
+  `npm run verify` ends with `npm run planted -- --within 60`, which stops after 60 s and prints how
+  many bugs it tried. `--ready` and `--workflow verify` try every bug and fail with the check `planted`.
+  `checkAddonReadiness({ planted: false })` leaves it out. The verify script of a project changes: run
+  `npm run regenerate` once.
 - Worker spec projects have `npm run deploy` (`create-clockify-addon --deploy`). It runs
   `npm run verify` and refuses to deploy when it fails, unless `--force`. Then it creates the D1
   database on the first deploy and writes its ID to `wrangler.toml`, applies a `migrations/` folder,

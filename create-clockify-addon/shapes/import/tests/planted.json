@@ -1,0 +1,26 @@
+[
+  {
+    "bug": "an add-on that does not look in Clockify again at the start",
+    "file": "src/handlers/jobs.import.ts",
+    "from": "    await markExisting(ctx, ref);\n",
+    "to": ""
+  },
+  {
+    "bug": "an add-on that sends a row again when its answer is lost",
+    "file": "src/handlers/jobs.import.ts",
+    "from": "if (outcome.status !== \"refused\") return outcome;",
+    "to": "if (outcome.status === \"possibly-committed\") return runWrite(() => ctx.clockify.timeEntries.createForUser(body));\n  if (outcome.status !== \"refused\") return outcome;"
+  },
+  {
+    "bug": "an add-on that imports a repeated row",
+    "file": "src/lib/rows.ts",
+    "from": "  seen.set(key, row);\n",
+    "to": ""
+  },
+  {
+    "bug": "an add-on that reads the times in UTC",
+    "file": "src/lib/rows.ts",
+    "from": "const timeZone = user?.timeZone ?? \"UTC\";",
+    "to": "const timeZone = \"UTC\";"
+  }
+]

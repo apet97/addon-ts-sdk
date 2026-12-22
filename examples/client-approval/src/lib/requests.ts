@@ -15,11 +15,11 @@ export const PAGE_SIZE = policy.addon.approvalSize;
 /** Pages of pending approval requests that one look-up reads before it stops. */
 export const MAX_PAGES = policy.addon.approvalPages;
 
-/** One time entry of a submitted timesheet on a project of a client. seconds is null while the timer runs. */
+/** One time entry of a submitted timesheet on a project of a client. */
 export interface Entry {
   readonly id: string;
   readonly start: number;
-  readonly seconds: number | null;
+  readonly seconds: number;
   readonly project: string;
   readonly description: string | null;
   readonly clientId: string;
@@ -101,9 +101,7 @@ export function submission(item: Listed): Submission {
         {
           id: known(entry.id, "entry id"),
           start,
-          seconds: interval.end
-            ? (instant(interval.end, "timeInterval.end") - start) / 1000
-            : null,
+          seconds: (instant(interval.end, "timeInterval.end") - start) / 1000,
           project: known(project.name, "project.name"),
           description: entry.description ?? null,
           clientId: project.clientId,

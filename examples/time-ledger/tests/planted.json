@@ -1,0 +1,38 @@
+[
+  {
+    "bug": "a removal that only marks the workspace inactive",
+    "file": "src/lib/ledger.ts",
+    "from": "sql(\"DELETE FROM ledger_workspaces WHERE workspace_id = ?\", [workspaceId])",
+    "to": "sql(\"INSERT INTO ledger_workspaces (workspace_id, name, active, minimum_minutes, backfilled_users, backfill_total) VALUES (?, '', 0, 0, 0, 0)\", [workspaceId])"
+  },
+  {
+    "bug": "an upgrade that drops the old ledger without copying it",
+    "file": "src/generated/addon.ts",
+    "from": "FROM ledger_entries",
+    "to": "FROM ledger_entries WHERE 1 = 0"
+  },
+  {
+    "bug": "a page that counts one entry too many",
+    "file": "src/handlers/components.ledger.ts",
+    "from": "${String(entries)} finished",
+    "to": "${String(entries + 1)} finished"
+  },
+  {
+    "bug": "a page that counts deleted entries",
+    "file": "src/lib/ledger.ts",
+    "from": " AND gone = 0",
+    "to": ""
+  },
+  {
+    "bug": "a page that ignores the admin's minimum",
+    "file": "src/lib/ledger.ts",
+    "from": "ended_at - started_at >=",
+    "to": "ended_at - started_at >= 0 *"
+  },
+  {
+    "bug": "a page that rounds the hours down",
+    "file": "src/handlers/components.ledger.ts",
+    "from": "(seconds / 3600).toFixed(2)",
+    "to": "Math.floor(seconds / 3600).toFixed(2)"
+  }
+]

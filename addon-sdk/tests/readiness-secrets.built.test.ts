@@ -34,10 +34,13 @@ const handler: ComponentHandler<"settings"> = (ctx) =>
   })(ctx);
 export default handler;
 `;
-const fields = `import { link } from "@apet97/clockify-addon-sdk/define";
-import { secret } from "@apet97/clockify-addon-sdk/ui/blocks";
+/** `parseForm` refuses the form without a region and without a date. */
+const fields = `import { dropdown, link } from "@apet97/clockify-addon-sdk/define";
+import { date, secret } from "@apet97/clockify-addon-sdk/ui/blocks";
 export const fields = [
   link({ id: "url", name: "Webhook URL", value: "", required: true }),
+  dropdown({ id: "region", name: "Region", value: "", allowedValues: ["eu", "us"], required: true }),
+  { ...date({ id: "from", name: "From" }), required: true },
   secret({ id: "signing", name: "Signing secret", set: false }),
 ];
 `;
@@ -107,7 +110,10 @@ export default handler;
 import type { ActionHandler } from "../generated/handlers.js";
 
 const handler: ActionHandler<"actions.save"> = async (ctx) => {
-  const { slack, teams } = ctx.body as { slack?: string; teams?: string };
+  // The page of the kit sends each value of a form in a list.
+  const [slack, teams] = ["slack", "teams"].map(
+    (name) => (ctx.body as Record<string, string[] | undefined>)[name]?.[0],
+  );
   if (slack) await ctx.secrets.put("slack", slack);
   await ctx.db!.run(
     sql("INSERT INTO hooks (workspace_id, teams) VALUES (?, ?) ON CONFLICT (workspace_id) DO UPDATE SET teams = excluded.teams", [ctx.workspaceId, teams ?? null]),

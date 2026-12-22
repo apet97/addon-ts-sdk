@@ -136,7 +136,7 @@ async function start(t: TestContext, entries: readonly Seed[]) {
   person(ANA).name = "Ana";
   person(BEN).name = "Ben";
 
-  // The entries that a request covers: those of the period at the submission. A later entry is not in it.
+  // The entries that a request covers: those of the period that had ended at the submission. A later entry is not in it.
   const covered = new Map<string, readonly string[]>();
   const inside = ({ id, dateRange, owner }: Approval) => {
     let ids = covered.get(id);
@@ -145,6 +145,7 @@ async function start(t: TestContext, entries: readonly Seed[]) {
         .filter(
           ({ userId, timeInterval }) =>
             userId === owner.userId &&
+            timeInterval.end !== null &&
             Date.parse(timeInterval.start) >= Date.parse(dateRange.start) &&
             Date.parse(timeInterval.start) <= Date.parse(dateRange.end),
         )
@@ -313,6 +314,10 @@ async function start(t: TestContext, entries: readonly Seed[]) {
       assert.ok(request);
       return request;
     },
+    /** The person submits the pending week again: the same request then also holds what ended since. */
+    submitAgain({ id }: Approval) {
+      covered.delete(id);
+    },
     /** Send the webhook of a request as Clockify recorded it, once more or late. */
     async deliver(event: string, request: Approval) {
       const { userId, userName, timeZone } = request.owner;
@@ -476,19 +481,23 @@ test("The page shows each entry on its day in the time zone of the person, acros
   assert.doesNotMatch(text, /Next week/);
 });
 
-test("A running timer adds nothing to the total, and after it stops the approver must reload before a decision counts", async (t) => {
+test("A running timer is not on the page, also after it stops, until the week is submitted again", async (t) => {
   const app = await start(t, [
     ...BEN_ACME,
     [BEN, SITE, "2026-12-11T09:00:00Z", null, "Still going"],
   ]);
   const request = await app.submit(BEN);
   const link = (await app.links())["Ben/Acme"];
-  const before = await app.open(link);
-  assert.match(before.text, /Still going Running/);
-  assert.match(before.text, /Total: 5:30/);
+  const total = async () => {
+    const { text } = await app.open(link);
+    return [/Total: (\d+:\d+)/.exec(text)?.[1], text.includes("Still going")];
+  };
+  assert.deepEqual(await total(), ["5:30", false]);
   await app.change(ANA, "PATCH", `/user/${BEN}/time-entries`, {
     end: "2026-12-11T10:15:00Z",
   });
+  assert.deepEqual(await total(), ["5:30", false]);
+  app.submitAgain(request);
   const refused = await app.decide(link);
   assert.ok(
     refused.status >= 400,
@@ -496,10 +505,36 @@ test("A running timer adds nothing to the total, and after it stops the approver
   );
   assert.match(refused.text, /reload/i);
   assert.equal(request.status.state, "PENDING");
-  const after = await app.open(link);
-  assert.match(after.text, /Total: 6:45/);
+  assert.deepEqual(await total(), ["6:45", true]);
   assert.equal((await app.decide(link)).status, 200);
   assert.equal(request.status.state, "APPROVED");
+});
+
+test("Time that joins the request after one client approved needs the approval of that client again", async (t) => {
+  // No recording shows whether Clockify sends an event for a second submission.
+  for (const event of [undefined, "NEW_APPROVAL_REQUEST"]) {
+    const app = await start(t, [
+      ...BEN_WEEK,
+      [BEN, SITE, "2026-12-11T09:00:00Z", null, "Still going"],
+    ]);
+    const request = await app.submit(BEN);
+    const links = await app.links();
+    await app.answer(links["Ben/Acme"]);
+    await app.change(ANA, "PATCH", `/user/${BEN}/time-entries`, {
+      end: "2026-12-11T10:15:00Z",
+    });
+    assert.doesNotMatch(await app.status("Ben", "Acme"), /changed/);
+    app.submitAgain(request);
+    if (event) await app.deliver(event, request);
+    await app.answer(links["Ben/Beta"]);
+    assert.equal(request.status.state, "PENDING", "Acme approved less time");
+    assert.match(await app.status("Ben", "Acme"), /entries changed after that/);
+    assert.equal((await app.post("/actions/renew")).status, 200);
+    const renewed = (await app.links())["Ben/Acme"];
+    assert.match((await app.open(renewed)).text, /Total: 6:45/);
+    await app.answer(renewed);
+    assert.equal(request.status.state, "APPROVED");
+  }
 });
 
 test("The add-on approves the request in Clockify once, and only when the approvers of all clients approved", async (t) => {
@@ -853,18 +888,9 @@ test("The tab shows a change to a value that the entry had before", async (t) =>
   assert.match(await app.status("Ben", "Acme"), /entries changed after that/);
 });
 
-test("A timer that stops and an entry that is split after the approval show as a change", async (t) => {
-  const app = await start(t, [
-    ...BEN_WEEK,
-    [BEN, SITE, "2026-12-11T09:00:00Z", null, "Still going"],
-  ]);
+test("An entry that is split after the approval shows as a change", async (t) => {
+  const app = await start(t, BEN_WEEK);
   await app.submit(BEN);
-  await app.answer((await app.links())["Ben/Acme"]);
-  await app.change(ANA, "PATCH", `/user/${BEN}/time-entries`, {
-    end: "2026-12-11T10:15:00Z",
-  });
-  assert.match(await app.status("Ben", "Acme"), /entries changed after that/);
-  assert.equal((await app.post("/actions/renew")).status, 200);
   await app.answer((await app.links())["Ben/Acme"]);
   await app.clock.act("timeEntries.split", {
     timeEntryId: entryId(1),

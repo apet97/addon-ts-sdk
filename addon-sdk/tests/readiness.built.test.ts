@@ -59,6 +59,9 @@ it(
       "input.wrong": "pass",
       // The page lets Clockify's error through, and the kit answers with a page that says what happened.
       "pages.outage": "pass",
+      "workspaces.apart": "pass",
+      // The page shows only the workspace's own name.
+      "names.escaped": "skip",
       "lifecycle.deleted": "pass",
       // The scheduled job stores rows of the workspace, and removal deletes them.
       "lifecycle.cleanup": "pass",
@@ -124,7 +127,7 @@ test("the rules hold", async () => {
 });
 `,
     );
-    const report = await checkAddonReadiness({ directory, audit: false });
+    const report = await checkAddonReadiness({ directory, audit: false, planted: false });
     const found = (id: string) => report.checks.find((check) => check.id === id);
     expect(found("components.render")).toMatchObject({ status: "pass" });
     expect(found("twin.refusals")).toMatchObject({
@@ -200,7 +203,7 @@ test("the rules hold", ${options}async () => {
 `;
     const outcome = async (test: string) => {
       await writeFile(at("tests/invariants.test.ts"), test);
-      const { checks } = await checkAddonReadiness({ directory, audit: false });
+      const { checks } = await checkAddonReadiness({ directory, audit: false, planted: false });
       return (id: string) => checks.find((check) => check.id === id);
     };
     for (const empty of [suite("{ skip: true }, ", true), "export {};\n"])
@@ -286,6 +289,7 @@ it.runIf(postgres)(
     const outcome = checkAddonReadiness({
       directory,
       audit: false,
+      planted: false,
       signal: controller.signal,
     }).then(
       () => undefined,

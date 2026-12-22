@@ -1,0 +1,80 @@
+import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { expect, it, onTestFinished } from "vitest";
+import { checkAddonScopes, generateFromSpec, type AddonSpec } from "create-clockify-addon";
+
+const modules = resolve(import.meta.dirname, "../../node_modules");
+const spec = {
+  specVersion: 2,
+  key: "client-notes",
+  name: "Client notes",
+  runtime: "node",
+  jobs: { send: { concurrency: "one-per-workspace" } },
+  lifecycle: { deleted: {} },
+  migrations: [
+    {
+      version: 1,
+      statements: [
+        "CREATE TABLE notes (workspace_id TEXT NOT NULL, id TEXT NOT NULL, text TEXT NOT NULL)",
+        "CREATE TABLE currencies (code TEXT NOT NULL PRIMARY KEY, digits INTEGER NOT NULL)",
+      ],
+    },
+  ],
+};
+
+const wrong = [
+  'sql("SELECT text FROM notes")',
+  'sql("SELECT text FROM notes WHERE id = ?", [id])',
+  'sql("SELECT workspace_id, text FROM notes WHERE id = ?", [id])',
+  "sql(`SELECT n.text FROM currencies c JOIN notes n ON n.id = c.code`)",
+  'sql(NEWEST + " LIMIT 1")',
+  '{ sql: "UPDATE notes SET text = ? WHERE id = ?", params: ["", id] }',
+  'sql("DELETE FROM notes")',
+  'sql(`delete from "notes" where ${BY_ID}`, [id])',
+];
+const right = [
+  'sql("SELECT text FROM notes WHERE workspace_id = ?", [id])',
+  "sql(`SELECT text FROM notes WHERE ${OWN} AND id = ?`, [id, id])",
+  "sql(`WITH own AS (SELECT * FROM notes WHERE workspace_id = ?) SELECT text FROM own`, [id])",
+  'sql("INSERT INTO notes (workspace_id, id, text) VALUES (?, ?, ?)", [id, id, ""])',
+  'sql("SELECT digits FROM currencies WHERE code = ?", [id])',
+  // The check does not see each part of these.
+  'sql("SELECT text FROM notes WHERE " + condition, [id])',
+  "sql(query, [id])",
+  // No query, only a text about one.
+  '{ sql: "", params: [], label: "Delete from notes" }',
+];
+
+it.each(["sqlite", "postgres"])(
+  "finds a query in %s that takes the rows of every workspace",
+  async (store) => {
+    const directory = await mkdtemp(join(tmpdir(), "row-scope-"));
+    onTestFinished(() => rm(directory, { recursive: true, force: true }));
+    await generateFromSpec({ directory, spec: { ...spec, store } as unknown as AddonSpec });
+    await symlink(modules, join(directory, "node_modules"), "dir");
+    const source = [
+      'import { sql } from "@apet97/clockify-addon-sdk/stores/sql";',
+      "",
+      'const OWN = "workspace_id = ?";',
+      'const BY_ID = "id = ?";',
+      'const NEWEST = "SELECT text FROM notes ORDER BY id DESC";',
+      "",
+      "export const all = (id: string, condition: string, query: string) => [",
+      ...[...wrong, ...right].map((statement) => `  ${statement},`),
+      "];",
+      "",
+    ];
+    await mkdir(join(directory, "src/lib"), { recursive: true });
+    await writeFile(join(directory, "src/lib/notes.ts"), source.join("\n"));
+    const { findings } = await checkAddonScopes({ directory });
+    const found = findings.filter(({ code }) => code === "E_ROWS_UNSCOPED");
+    expect(found.map(({ at }) => source[Number(at?.split(":")[1]) - 1]?.trim())).toEqual(
+      wrong.map((statement) => `${statement},`),
+    );
+    expect(found[0]?.message).toBe(
+      "The query at src/lib/notes.ts:8 takes the rows of every workspace in notes, so one customer sees or changes the data of another. Add workspace_id = ? to its WHERE, and give it ctx.workspaceId.",
+    );
+  },
+  60_000,
+);

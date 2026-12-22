@@ -137,6 +137,11 @@ function issue(rule, value, path) {
         for (const [id, { code, reason, advice }] of Object.entries(clientless))
           if (item === `$.${id}.uses`)
             return new AddonSpecError(code, item, `${reason} ${advice}`.trim());
+        if (/\.body\.[^.]+:clear$/.test(item))
+          return invalid(
+            "A body cannot declare the box that clears a secret. Leave body out of this action: parseForm with the secret field then reads the new secret and the box.",
+            item,
+          );
         return invalid("Unknown field or invalid ID.", item);
       }
       const error = issue(shape, field, item);

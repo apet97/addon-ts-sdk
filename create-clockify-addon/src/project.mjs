@@ -24,7 +24,7 @@ export const dependencyOptions = {
 export const settingsFile = ".claude/settings.json";
 /**
  * Ignore lines for the folders that a run writes into the project root and removes when it ends: the invariants
- * run of --workflow verify, and the copies of src that a planted-bug test makes. A killed run leaves its folder.
+ * run of --workflow verify, and the copies of the project that --planted makes. A killed run leaves its folder.
  */
 const temporaryFolders = ".workflow-invariants-*/\n.planted-*/\n";
 /**
@@ -106,9 +106,10 @@ export default [
 
 export const tsconfig = {
   compilerOptions: {
-    target: "ES2022",
+    // What Node has from projectNode on. workerd has it too.
+    target: "ES2025",
     module: "NodeNext",
-    lib: ["ES2022", "DOM", "DOM.Iterable", "ESNext.Disposable"],
+    lib: ["ES2025", "DOM", "DOM.Iterable", "ESNext.Disposable"],
     types: ["node"],
     strict: true,
     // An index can miss: without this the type says that it never does.
@@ -142,12 +143,13 @@ function packageJson(
       // The hint has no quotes, so that sh and cmd.exe print the same line.
       "format:check":
         "prettier --check . || (echo Run npm run format to fix the formatting. >&2 && exit 1)",
+      planted: "create-clockify-addon --planted",
       test: "node --import tsx --test tests/*.test.ts",
       "verify:fast": "npm run typecheck && npm run spec:check",
       // verify:fast lists an unwritten handler as pending, so that the Stop hook passes while the work goes on.
       // verify runs the same checks and fails on it.
       verify:
-        "npm run typecheck && npm run spec:check -- --strict && npm test && npm run lint && npm run format:check",
+        "npm run typecheck && npm run spec:check -- --strict && npm test && npm run lint && npm run format:check && npm run planted -- --within 60",
       ...(worker && { deploy: "create-clockify-addon --deploy" }),
     },
     dependencies: {
