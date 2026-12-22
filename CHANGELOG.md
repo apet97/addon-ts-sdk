@@ -1127,6 +1127,8 @@ bench:agents:dry-run` validates every task and grades the reference solutions wi
   The digest covers the list. For an approved add-on without a change it prints one line. The approval record keeps
   a copy of what it approved, with a hash that finds an edit of the record. Without an intact copy the proposal says
   that the changes are unknown. A record from before this version has none.
+- A project with a page or a job gets `tests/twin.ts` too, and `tests/routes.test.ts` has a test for each page. Before, a
+  project with only a page had no helper to test it.
 - `--workflow propose` and the prompt of `--workflow approve` print the questions that were not asked
   because the request has no word for them. `proposeAddon` returns them as `notAsked`.
 - The proposal lists a risk when `people.viewers` and the access level of a page or a link in the same

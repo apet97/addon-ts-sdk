@@ -219,7 +219,7 @@ Use the build-clockify-addon skill in .claude/skills/build-clockify-addon/SKILL.
 After each change, run npm run format, then npm run verify. The work is done only when npm run verify passes. Before you submit a version for review, run npm run ready.
 
 Do not edit src/generated, manifest.json or the skill copies: the generator owns them. It also updates its other files, such as tests/twin.ts, until you edit them.
-${routes ? "\nTest each view and action in tests/routes.test.ts, which the generator writes once the spec has one. Seed the emulated workspace with twin.user. Call the route with a signed token with twin.call. Check the reply and the workspace. npm test needs no Clockify account.\n" : ""}
+${routes ? "\nTest each page, view and action in tests/routes.test.ts, which the generator writes once the spec has one. Seed the emulated workspace with twin.user. Call the route with a signed token with twin.call. Check the reply and the workspace. npm test needs no Clockify account.\n" : ""}
 ## Run the add-on
 
 This project runs on ${runtime} with the ${store} store. For npm start, set these in ${runtime === "node" ? ".env" : ".dev.vars"} or in the host environment:
@@ -246,12 +246,18 @@ export function project(plan, options) {
   // A project of the request workflow: its lint and its type check read the invariants too.
   const invariants = existsSync(join(plan.directory, "workflow/invariants.ts"));
   const start = worker ? "worker" : "serve";
-  const routeTested = routeSamples(slots).length > 0;
-  // A webhook test needs the same harness as a route test: tests/twin.ts starts the add-on and acts as a user.
+  const pages = [
+    ...(manifest.components ?? []),
+    ...(typeof manifest.settings === "string"
+      ? [{ path: manifest.settings, accessLevel: "ADMINS" }]
+      : []),
+  ];
+  const routeTested = pages.length > 0 || routeSamples(slots).length > 0;
+  // The test of a webhook or a job needs the same harness: tests/twin.ts starts the add-on and acts as a user.
   const harness =
     routeTested ||
     plan.kept.length > 0 ||
-    slots.some((s) => s.type === "Webhook");
+    slots.some(({ type }) => type === "Webhook" || type === "Job");
   const modules = [
     sdk + "/define",
     sdk + "/runtime/" + spec.runtime,
@@ -332,7 +338,7 @@ ${cronLine}
       "tests/projections.test.ts": projectionTest(spec),
     }),
     ...(routeTested && {
-      "tests/routes.test.ts": routeTests(routeSamples(slots)),
+      "tests/routes.test.ts": routeTests(routeSamples(slots), pages),
     }),
     ...(plan.icon && { [plan.icon.file]: plan.icon.body }),
     ...sources(plan),
