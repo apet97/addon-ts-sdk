@@ -1581,18 +1581,20 @@ export function jobDatabaseTests(connect: () => Connections | Promise<Connection
       kind: "run",
       async run({ processRow, releaseRow }) {
         const created = await processRow({ rowKey: "b", marker: "first", send });
+        const known = await processRow({ rowKey: "b", marker: "other", send });
         await processRow({ rowKey: "a", marker: "lost", send });
         const uncertain = await releaseRow("a");
         const missing = await releaseRow("none");
         const reopened = await releaseRow("b");
         const again = await processRow({ rowKey: "b", marker: "second", send });
-        return { created, uncertain, missing, reopened, again };
+        return { created, known, uncertain, missing, reopened, again };
       },
     });
     expect(result).toMatchObject({
       status: "succeeded",
       result: {
         created: { status: "created", targetId: "id-first" },
+        known: { status: "created", targetId: "id-first", marker: "first" },
         uncertain: false,
         missing: false,
         reopened: true,

@@ -2,21 +2,22 @@
 
 This matrix maps the vendored `MARKETPLACE_DOCS` snapshot to SDK behavior and recorded proof. It is not a claim of fresh Marketplace acceptance. "Application responsibility" means that no SDK success response stands for the work.
 
-| Marketplace area         | SDK coverage                                                                                                                            | Proof                                               |
-| ------------------------ | --------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------- |
-| Introduction             | Manifest, runtime, lifecycle, webhook, component, client and UI layers                                                                  | API reference and packed scaffolds                  |
-| Quick start              | Packed Node/Worker minimal/all: valid manifests, fail-closed paths, real `workerd` routes, and compilable Worker entries                | executable `verify:scaffolds`                       |
-| Lifecycle                | Typed payload guards, verified wrappers, encrypted storage, and caller-qualified generation deletes                                     | lifecycle, creator and installation-store suites    |
-| UI components            | Generated component builders and hardened HTML responses                                                                                | builder, security and creator suites                |
-| Webhooks                 | Fixed-token raw verification, exactly-one-source wrappers, signed installation context, 1 MiB limits and owner leases                   | request-verification and webhook-idempotency suites |
-| Structured settings      | Typed builders plus claim-driven GET/PATCH clients with bounded timeouts, bounded retry fallback, and response cleanup                  | settings and add-on-client suites                   |
-| Developer account        | Application responsibility; authenticated installation remains outside deterministic repo gates                                         | [authenticated evidence](release-readiness.md)      |
-| Authentication           | RS256, issuer/type/subject pinning, expiry profiles and context matching                                                                | request-verification suite                          |
-| Environments and regions | Absolute HTTPS/canonical loopback URLs, exact direct-client loopback spellings, encoded nondegenerate segments, and fail-closed origins | request-wire, client and origin suites              |
-| Window events            | Source/origin-checked subscriptions and typed actions                                                                                   | UI suite                                            |
-| Development checklist    | Security responses, redaction boundary, package/scaffold/audit gates                                                                    | `ci:verify`                                         |
-| Publishing and privacy   | Security and release checklists; no automatic Marketplace submission                                                                    | release-readiness and SECURITY                      |
-| Private add-ons          | Same manifest/runtime contract; workspace whitelisting remains a portal responsibility                                                  | deployment guide                                    |
+| Marketplace area         | SDK coverage                                                                                                                                                | Proof                                                                             |
+| ------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------- |
+| Introduction             | Manifest, runtime, lifecycle, webhook, component, client and UI layers                                                                                      | API reference and packed scaffolds                                                |
+| Quick start              | Packed Node/Worker minimal/all: valid manifests, fail-closed paths, real `workerd` routes, and compilable Worker entries                                    | executable `verify:scaffolds`                                                     |
+| Lifecycle                | Typed payload guards, verified wrappers, encrypted storage, and caller-qualified generation deletes                                                         | lifecycle, creator and installation-store suites                                  |
+| UI components            | Generated component builders and hardened HTML responses                                                                                                    | builder, security and creator suites                                              |
+| Webhooks                 | Fixed-token raw verification, exactly-one-source wrappers, signed installation context, 1 MiB limits and owner leases                                       | request-verification and webhook-idempotency suites                               |
+| Structured settings      | Typed builders plus claim-driven GET/PATCH clients with bounded timeouts, bounded retry fallback, and response cleanup                                      | settings and add-on-client suites                                                 |
+| Developer account        | Application responsibility; authenticated installation remains outside deterministic repo gates                                                             | [authenticated evidence](release-readiness.md)                                    |
+| Authentication           | RS256, issuer/type/subject pinning, expiry profiles and context matching                                                                                    | request-verification suite                                                        |
+| Environments and regions | Absolute HTTPS/canonical loopback URLs, exact direct-client loopback spellings, encoded nondegenerate segments, and fail-closed origins                     | request-wire, client and origin suites                                            |
+| Window events            | Source/origin-checked subscriptions and typed actions. Pages with UI blocks [do not renew their token](../guides/components-and-ui.md#pages-with-ui-blocks) | UI suite                                                                          |
+| Development checklist    | Security responses, redaction boundary, package/scaffold/audit gates                                                                                        | `ci:verify`                                                                       |
+| Publishing and privacy   | Security and release checklists; no automatic Marketplace submission                                                                                        | release-readiness and SECURITY                                                    |
+| Private add-ons          | Same manifest/runtime contract. The visibility and the allowed workspaces are set in the developer portal                                                   | none here: [vendored page](../../MARKETPLACE_DOCS/13-private-addon-deployment.md) |
+| Manifest                 | Builders and static validators from the vendored schemas 1.2 to 1.6, typed settings, and scopes derived from the declared operations                        | builder, manifest-validation, schema-provenance and scopes suites                 |
 
 Each vendored document keeps its source URL and capture marker. Network checks of schema and documentation freshness run outside the root CI gate.
 
@@ -25,10 +26,13 @@ Clockify's real `DELETED` payload has `addonId`, `workspaceId` and `asUser`, but
 ## Evidence boundaries
 
 The [release record](release-readiness.md) owns exact published versions, registry hashes,
-CI receipts, and the release-by-release scope of authenticated checks. The most recent recorded
-authenticated developer-workspace pass covered installation, deletion, the signed component, and
-five of seven registered time-entry webhooks. `TIME_ENTRY_SPLIT` and `TIME_ENTRY_RESTORED`
-were unexercised in that pass.
+CI receipts, and the release-by-release scope of authenticated checks. The most recent
+authenticated developer-workspace pass of a release, that of 1.2.0, covered installation, deletion,
+the signed component, and five of seven registered time-entry webhooks. `TIME_ENTRY_SPLIT` and
+`TIME_ENTRY_RESTORED` were not in it, because only Clockify's page can raise them. They were recorded
+later, on 2026-12-22, from the webhooks of a developer workspace and without an add-on
+(clockify-ts-sdk `spec/evidence/webhook-log/page.json`). The
+[table of events](../guides/webhooks-and-idempotency.md#which-events-to-receive) follows that recording.
 
 ## Sanitized developer-workspace route receipt (2026-07-14)
 

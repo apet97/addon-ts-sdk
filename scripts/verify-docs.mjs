@@ -62,14 +62,12 @@ async function walk(root, directory, output) {
   }
 }
 
-/** Each example add-on, a folder of `examples/` with a spec, needs a README. */
+/** Each example add-on, a folder of `examples/` with a spec, needs a README and a link in the root README. */
 export async function exampleReadmeErrors(root) {
   const examples = path.join(path.resolve(root), "examples");
-  const has = (file) =>
-    readFile(file, "utf8").then(
-      (text) => text.trim() !== "",
-      () => false,
-    );
+  const read = (file) => readFile(file, "utf8").catch(() => "");
+  const has = async (file) => (await read(file)).trim() !== "";
+  const index = await read(path.join(path.resolve(root), "README.md"));
   const errors = [];
   for (const name of (await readdir(examples).catch(() => [])).sort()) {
     if (name.startsWith(".")) continue;
@@ -77,6 +75,10 @@ export async function exampleReadmeErrors(root) {
     if (!(await has(path.join(examples, name, "README.md"))))
       errors.push(
         `examples/${name}: missing README.md. Write what the add-on does, what it does not do and how it decides.`,
+      );
+    if (!index.includes(`](examples/${name}/`))
+      errors.push(
+        `README.md: no link to examples/${name}. Add a row to the table of examples.`,
       );
   }
   return errors;

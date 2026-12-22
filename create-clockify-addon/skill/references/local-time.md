@@ -83,6 +83,13 @@ export default handler;
 - A job or webhook handler has no viewer. Read the `settings` of the user from `users.list`.
 - For people in several zones, read each person with their own window: `timeEntriesIn(ctx.clockify, localPeriod(day, { timeZone: user.settings.timeZone }), { userId: user.id, types })`. One read for all needs a window that is one day longer on each side; `dayIn(start, timeZone)` then gives each entry its day. Such a window can be in UTC: write `// wide-window: <reason>` above it, because `npm run spec:check` refuses a zone that the decision does not name.
 
+## The week of a timesheet
+
+- An approval request covers one week of the person who submits it: seven days from midnight to midnight in that person's time zone, from the first day of the week in that person's profile (measured). The week start of the workspace and of the viewer do not count.
+- Read the week start with `memberProfiles.get({ userId })`, one request for each person. `users.list` says `MONDAY` for everybody.
+- `localPeriod(day, { timeZone, period: "week", weekStart })` is the week that contains the day. The day before its `from` lies in the last full week.
+- Some profiles name no week start, and no recording shows which week Clockify takes for them. `examples/approval-nudges` takes the week start of the workspace. Its `src/lib/days.ts` has the last full week as a function, and its tests have the recorded weeks.
+
 ## Helpers
 
 | Helper | What it gives |

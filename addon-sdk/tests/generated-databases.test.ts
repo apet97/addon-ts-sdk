@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { expect, it, onTestFinished } from "vitest";
-import { generateFromSpec } from "create-clockify-addon";
+import { generateFromSpec, type AddonSpec } from "create-clockify-addon";
 import { invariantsTestSource } from "../../create-clockify-addon/src/workflow.mjs";
 import { noWorker } from "./node-needs";
 
@@ -127,7 +127,7 @@ it.for(
         runtime: store === "d1" ? "worker" : "node",
         store,
         ...spec,
-      },
+      } as AddonSpec,
     });
     const modules = resolve(import.meta.dirname, "../../node_modules");
     await symlink(modules, join(directory, "node_modules"), "junction");

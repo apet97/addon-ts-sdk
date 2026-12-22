@@ -30,7 +30,8 @@ const project = "00000000000000000000aa01";
 
 /**
  * Exercise an add-on that is only a few functions. `answer` is its view or action, `page` its page, `buttons` the
- * paths of the actions that the page has a button for, and `webhook` its handler of `event`.
+ * paths of the actions that the page has a button for, and `webhook` its handler of `event`. `addPeople` fills the
+ * workspace.
  */
 async function exercise({
   slots = [],
@@ -40,6 +41,7 @@ async function exercise({
   webhook,
   event = "TAG_UPDATED",
   files = {},
+  addPeople,
 }: {
   slots?: { id: string }[];
   answer?: Answer;
@@ -48,6 +50,7 @@ async function exercise({
   webhook?: (payload: { id: string }) => Response;
   event?: string;
   files?: Record<string, string>;
+  addPeople?: () => void;
 }) {
   const directory = await mkdtemp(join(tmpdir(), "exercise-"));
   onTestFinished(() => rm(directory, { recursive: true, force: true }));
@@ -103,6 +106,7 @@ async function exercise({
       webhookExamples: webhook ? [{ event, path: "/webhooks/tags", payload: { id: "gone" } }] : [],
     },
     exampleDeliveries,
+    addPeople,
     isWrite: () => false,
     sendRoute: async (path: string, { body, raw }: { body?: unknown; raw?: string }) =>
       answer({ path, body, raw }, clockify),
@@ -248,6 +252,20 @@ it("fails a page that breaks while Clockify answers 500 or 429, and accepts the 
     new Response("<p>Try again.</p>", { status, headers: { "content-type": "text/html" } });
   // After a write that Clockify can have applied, the kit's page has the status 500.
   for (const status of [503, 500]) expect((await outage(document(status))).status).toBe("pass");
+});
+
+it("fails a page that opens with a few people and breaks with many", async () => {
+  let many = false;
+  const { found } = await exercise({
+    page: () => (many ? failed() : new Response("<p>People</p>")),
+    addPeople: () => {
+      many = true;
+    },
+  });
+  expect(found("pages.people")).toMatchObject({
+    status: "fail",
+    message: expect.stringContaining(": GET /components/panel (500 Internal Server Error)."),
+  });
 });
 
 it("sends each event about a record that is gone and about one that is there", async () => {
