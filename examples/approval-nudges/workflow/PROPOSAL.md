@@ -30,7 +30,7 @@ Example: Ana works in Belgrade (UTC+1). She starts an entry at 00:30 on Monday 1
 
 Asked because `components.reminders`, `webhooks.timeOff` and `jobs.remind` call `timeOff.list`; `jobs.remind` runs; the request says "Monday" and "week".
 
-**Answer: `profile`, a default that the requester did not give.** Reason: Last week is the last full week of the person's own profile, from midnight to midnight in the person's zone, because Clockify makes an approval request for that week. The add-on reads the first day from the member profile: the list of people shows Monday for everybody.
+**Answer: `profile`, a default that the requester did not give.** Reason: Last week is the last full week of the person's own profile, from midnight to midnight in the person's zone, because Clockify makes an approval request for that week. The add-on reads the first day from the member profile, because the list of people names another one for some of them.
 
 Example: Ana logs 4 hours on Sunday 11 January 2026. Her Clockify profile starts the week on Monday. Mark's profile starts it on Sunday.
 
@@ -38,6 +38,7 @@ Example: Ana logs 4 hours on Sunday 11 January 2026. Her Clockify profile starts
 - `sunday`: Every week runs from Sunday to Saturday. Ana's 4 hours open the week of 11 to 17 January, for everyone.
 - `profile` (chosen): The week start in the Clockify profile of the person whose time zone the period uses. On Ana's own page the 4 hours close the week of 5 to 11 January. On Mark's page the same Sunday opens the week of 11 to 17 January.
 - `workspace`: The week start in the Clockify settings of the workspace. With Sunday set for the workspace, Ana's 4 hours open the week of 11 to 17 January, although her own profile says Monday.
+- `setting`: The weekday that an admin sets in the add-on. With Thursday set, Ana's 4 hours belong to the week of 8 to 14 January, for everyone.
 - `no-weeks`: The add-on shows and totals no week. Ana's 4 hours appear under their day, their month or a range that the user picks, never under a week.
 
 ### `people.viewers`: Who may see the result or get the message? Who counts as a "manager" or a "team lead"?
@@ -94,14 +95,30 @@ Example: The add-on posts Ana's weekly report to another service. The connection
 - `send-again`: Yes. The receiver may get a message twice, with the same ID each time, so that it can drop the second one. The report surely arrives when the service works again. If the service had it already and does not look at the ID, Ana's report is there twice.
 - `leave` (chosen): No. A message may be lost. The add-on shows that it does not know whether the message arrived. Ana's report is never there twice. If the service did not get it, a person must notice that and act.
 
-### `questions.morning`: Until when can a reminder come?
+### `settings.change`: Somebody changes a setting of the add-on. What does that do to a period that is over, and to a message that waits?
 
-Asked because the spec asks it.
+Asked because `jobs.remind` runs on a schedule; the add-on has tables of its own; `actions.switch` changes data of the add-on; `actions.connect` changes data of the add-on; the add-on sends data to `outside.slack`; `jobs.remind` runs.
 
-**Answer: `noon`, a default that the requester did not give.** Reason: The request says morning. After an outage of Slack, a reminder in the evening would surprise people.
+**Answer: `waiting-too`, a default that the requester did not give.** Reason: An admin who switches somebody off or saves a new token expects that it counts at once. A reminder that waits is taken back, or goes out with the new token.
 
-- `noon` (chosen): From 9:00 to 12:00 on the person's clock. One that could not go out by then is not sent, and the tab says why.
-- `evening`: From 9:00 until the end of the day.
+Example: The add-on sends the hours of each month on the 3rd of the next one. On 1 February Ana changes the time zone, the limit and the address. The message for January waits, and the one for December has been sent.
+
+- `later-only`: Nothing. A new setting counts for what begins after the change. The message for January goes to the old address, with the old zone and limit. The one for February is the first with the new settings.
+- `waiting-too` (chosen): What is not finished or sent yet follows the new setting. What was sent stays. The message for January goes to the new address, with the new zone and limit. Nothing changes for December.
+- `everything`: The add-on works everything out again, also what it has shown or sent. January and December both follow the new zone and limit, so figures that people have seen change.
+- `custom`: One rule for each setting. The reason states them. With the rule that an address counts at once and a zone from the next month, the message for January goes to the new address, with the old zone.
+
+### `request.measure`: The request has a word without a measure. Which figure or rule does the word stand for?
+
+Asked because no number setting of the spec gives the figure; the request says "Monday morning".
+
+**Answer: `fixed`, a default that the requester did not give.** Reason: "Morning" is 9:00 to 12:00 on the person's clock. A reminder that could not go out by then is not sent, because one in the evening would surprise people.
+
+Example: A request asks for a message when somebody is "far below" the target. Ana has a target of 40 hours, and logs 33.
+
+- `setting`: A figure that people set in the add-on. The reason names the word, and the figure at the start. It starts at 75%. Ana has 82%, so there is no message. When an admin sets 90%, there is one.
+- `fixed` (chosen): A figure in the code. The reason names the word and the figure. With 90% in the code there is a message about Ana. Only a new version of the add-on changes that.
+- `clockify`: A figure that Clockify has. The reason names the word and the field. A "normal working day" is then the daily capacity in the profile of each person: 7 hours for Ana, and 8 for Mark.
 
 ### `questions.submitted`: Is a timesheet submitted when it was rejected or withdrawn?
 

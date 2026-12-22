@@ -90,7 +90,7 @@
     "period.weekStart": {
       "choice": "profile",
       "by": "defaulted",
-      "reason": "Last week is the last full week of the person's own profile, from midnight to midnight in the person's zone, because Clockify makes an approval request for that week. The add-on reads the first day from the member profile: the list of people shows Monday for everybody."
+      "reason": "Last week is the last full week of the person's own profile, from midnight to midnight in the person's zone, because Clockify makes an approval request for that week. The add-on reads the first day from the member profile, because the list of people names another one for some of them."
     },
     "people.viewers": {
       "choice": "admins",
@@ -111,19 +111,19 @@
       "choice": "leave",
       "by": "defaulted",
       "reason": "Slack has no way to drop a repeated message. When its answer is lost, the add-on does not send again, and the tab says that nobody knows whether the message arrived."
+    },
+    "settings.change": {
+      "choice": "waiting-too",
+      "by": "defaulted",
+      "reason": "An admin who switches somebody off or saves a new token expects that it counts at once. A reminder that waits is taken back, or goes out with the new token."
+    },
+    "request.measure": {
+      "choice": "fixed",
+      "by": "defaulted",
+      "reason": "\"Morning\" is 9:00 to 12:00 on the person's clock. A reminder that could not go out by then is not sent, because one in the evening would surprise people."
     }
   },
   "questions": {
-    "morning": {
-      "question": "Until when can a reminder come?",
-      "options": {
-        "noon": "From 9:00 to 12:00 on the person's clock. One that could not go out by then is not sent, and the tab says why.",
-        "evening": "From 9:00 until the end of the day."
-      },
-      "choice": "noon",
-      "by": "defaulted",
-      "reason": "The request says morning. After an outage of Slack, a reminder in the evening would surprise people."
-    },
     "submitted": {
       "question": "Is a timesheet submitted when it was rejected or withdrawn?",
       "options": {

@@ -13,4 +13,8 @@ export const decisions = {
   "people.inactiveUsers": "active-only",
   /** The add-on sends a message to a service outside Clockify, and the answer is lost. Does it send the message again? No. A message may be lost. The add-on shows that it does not know whether the message arrived. */
   "delivery.lostAnswer": "leave",
+  /** Somebody changes a setting of the add-on. What does that do to a period that is over, and to a message that waits? What is not finished or sent yet follows the new setting. What was sent stays. */
+  "settings.change": "waiting-too",
+  /** The request has a word without a measure. Which figure or rule does the word stand for? A figure in the code. The reason names the word and the figure. */
+  "request.measure": "fixed",
 } as const;

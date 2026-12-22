@@ -5,6 +5,8 @@ import { createD1Database } from "@apet97/clockify-addon-sdk/stores/d1";
 import {
   checkInvariants,
   formatInvariantReport,
+  localD1,
+  localD1Options,
 } from "@apet97/clockify-addon-sdk/testing";
 import { convertV4MiniflareOptions, Miniflare } from "miniflare";
 import { addon } from "../src/generated/addon.js";
@@ -15,15 +17,9 @@ import { invariants } from "../workflow/invariants.js";
 const skip = process.env.CLOCKIFY_WORKFLOW_RUNS_INVARIANTS !== undefined;
 
 async function database() {
-  const runtime = new Miniflare(
-    convertV4MiniflareOptions({
-      modules: true,
-      script: "export default {}",
-      d1Databases: ["DB"],
-    }),
-  );
+  const runtime = new Miniflare(convertV4MiniflareOptions(localD1Options));
   return {
-    db: createD1Database(await runtime.getD1Database("DB")),
+    db: createD1Database(localD1(runtime)),
     close: () => runtime.dispose(),
   };
 }

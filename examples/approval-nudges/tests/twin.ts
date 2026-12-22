@@ -1,7 +1,10 @@
+import assert from "node:assert/strict";
 import type { TestContext } from "node:test";
 import {
   openTwin,
   type OpenTwinOptions,
+  localD1,
+  localD1Options,
 } from "@apet97/clockify-addon-sdk/testing";
 import { emulateAddon } from "@apet97/clockify115-testkit/addon";
 import { addon } from "../src/generated/addon.js";
@@ -18,15 +21,9 @@ export type TwinOptions = Partial<
 
 /** Each test gets its own local D1 database. */
 async function database() {
-  const runtime = new Miniflare(
-    convertV4MiniflareOptions({
-      modules: true,
-      script: "export default {}",
-      d1Databases: ["DB"],
-    }),
-  );
+  const runtime = new Miniflare(convertV4MiniflareOptions(localD1Options));
   return {
-    db: createD1Database(await runtime.getD1Database("DB")),
+    db: createD1Database(localD1(runtime)),
     close: () => runtime.dispose(),
   };
 }
@@ -38,6 +35,8 @@ async function database() {
  *
  * ctx.now() is the emulator's clock. It starts at the option now, and a pause of the add-on moves it
  * without waiting. transport stands between the add-on and Clockify, to count or change a request.
+ *
+ * The test fails when an update of the add-on reset a field that its body did not name.
  */
 export async function startTwin(
   t: TestContext,
@@ -54,6 +53,9 @@ export async function startTwin(
     env: { codec: tokenCodec(secret), ...env },
     database,
   });
-  t.after(() => twin.close());
+  t.after(async () => {
+    await twin.close();
+    assert.deepEqual(twin.updates.lost, []);
+  });
   return twin;
 }

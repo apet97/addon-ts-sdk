@@ -867,7 +867,8 @@ export const invariants = defineInvariants({
       })),
       memberProfiles: [
         { id: ANA, weekStart: "MONDAY" },
-        { id: IVAN, weekStart: "SUNDAY" },
+        // The middle of his last week lies outside the last week of somebody who starts on Monday.
+        { id: IVAN, weekStart: "THURSDAY" },
         {
           id: LEA,
           weekStart: "WEDNESDAY",
