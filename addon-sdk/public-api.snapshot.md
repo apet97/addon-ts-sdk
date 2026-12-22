@@ -10490,6 +10490,12 @@ export interface CompiledAddon {
  * Use handlersFor(settings) to type helpers declared outside the definition.
  */
 export declare function defineAddon<const T extends ManagedSettings | undefined = undefined, const A extends UnverifiedOperation = never, const I extends Allowed<NoInfer<A>> = never, const C extends Allowed<NoInfer<A>> = never, const M extends Allowed<NoInfer<A>> = never, const G extends object = object, const H extends object = object>(input: AuthorInput<T, A, I, C, M, G, H>): CompiledAddon;
+/**
+ * The same add-on with other parts: the migrations of an earlier release, another store, or jobs that a tool watches.
+ * Use it and not `defineAddon({ ...addon.definition })`. A compiled definition already holds the webhooks and the job
+ * of its projection, and defineAddon adds them.
+ */
+export declare function redefineAddon(addon: CompiledAddon, changes: Partial<Omit<Definition, "projections">>): CompiledAddon;
 ```
 
 ### define/common.d.ts

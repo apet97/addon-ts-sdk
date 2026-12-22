@@ -1,4 +1,5 @@
 import type { AddonScopeOperation } from "@apet97/clockify115-sdk/addon-scopes";
+import { snapshot } from "./common";
 import { buildPlan, type AddonPlan, type CompileOptions } from "./compile";
 import type { RuntimeEnv } from "./context";
 import {
@@ -201,7 +202,22 @@ export function defineAddon<
   const G extends object = object,
   const H extends object = object,
 >(input: AuthorInput<T, A, I, C, M, G, H>): CompiledAddon {
-  const definition = resolveDefinition(input as AddonDefinition);
+  return compiled(resolveDefinition(input as AddonDefinition));
+}
+
+/**
+ * The same add-on with other parts: the migrations of an earlier release, another store, or jobs that a tool watches.
+ * Use it and not `defineAddon({ ...addon.definition })`. A compiled definition already holds the webhooks and the job
+ * of its projection, and defineAddon adds them.
+ */
+export function redefineAddon(
+  addon: CompiledAddon,
+  changes: Partial<Omit<Definition, "projections">>,
+): CompiledAddon {
+  return compiled(snapshot({ ...addon.definition, ...changes }));
+}
+
+function compiled(definition: Definition): CompiledAddon {
   function compile(options: SyncOptions): AddonPlan;
   function compile(options?: LazyOptions): Promise<AddonPlan>;
   function compile(options: CompileOptions): AddonPlan | Promise<AddonPlan>;
