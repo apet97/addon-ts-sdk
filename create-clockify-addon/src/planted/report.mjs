@@ -75,19 +75,28 @@ function numbers(report) {
   );
 }
 
+const noTest = (worker) => (worker ? "No test in Node" : "No test");
+
 /** What the tests do not show, although it is no failure. */
-const notes = ({ untested, unreached, untried }) => [
+const notes = ({ untested, unreached, untried, worker }) => [
   ...(untested.length
     ? [
-        `No test has a value exactly on these limits, or a number that changes these results, so no bug was tried there: ${some(untested)}.`,
+        `${noTest(worker)} has a value exactly on these limits, or a number that changes these results, so no bug was tried there: ${some(untested)}.`,
       ]
     : []),
   ...(unreached.length
-    ? [`No test runs these comparisons and lengths: ${some(unreached)}.`]
+    ? [
+        `${noTest(worker)} runs these comparisons and lengths: ${some(unreached)}.`,
+      ]
     : []),
   ...(untried.length
     ? [
         `No bug was tried here, because a run takes at most 20 places of the add-on's own code: ${some(untried)}.`,
+      ]
+    : []),
+  ...(worker
+    ? [
+        "This check records only what runs in Node. A test that runs the add-on in a Worker counts when it fails.",
       ]
     : []),
 ];
@@ -97,8 +106,11 @@ export const plantedLines = (report) => [
   ...failures(report).map(([code, text]) => `warning ${code} ${text}`),
   ...report.skipped.map(leftOut),
   ...report.unseen.map(
-    ({ places, bug, why = "This changed nothing that a test could see." }) =>
-      `note ${places.join(", ")}: ${bug} ${why}`,
+    ({
+      places,
+      bug,
+      why = `This changed nothing that a test ${report.worker ? "in Node " : ""}could see.`,
+    }) => `note ${places.join(", ")}: ${bug} ${why}`,
   ),
   ...notes(report).map((text) => `note ${text}`),
   ...(complete(report)
