@@ -2,9 +2,9 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { CompiledAddon } from "@apet97/clockify-addon-sdk/define";
 import { addon } from "../src/generated/addon.js";
+import { ownerHasAccess } from "../src/lib/access.js";
 import {
   FeedInputError,
-  ownerHasAccess,
   parseDefinition,
   queryOf,
   type FeedDefinition,
@@ -275,7 +275,10 @@ test("a feed's owner has access when they are the last admin of a long user list
     readonly page?: number;
     readonly "page-size"?: number;
   }) => Promise.resolve(users.slice((page - 1) * size, page * size));
-  assert.equal(await ownerHasAccess(list, "owner"), true);
-  assert.equal(await ownerHasAccess(list, "member"), false);
-  assert.equal(await ownerHasAccess(list, "nobody"), false);
+  const clockify = { users: { list } } as unknown as Parameters<
+    typeof ownerHasAccess
+  >[0];
+  assert.equal(await ownerHasAccess(clockify, "owner"), true);
+  assert.equal(await ownerHasAccess(clockify, "member"), false);
+  assert.equal(await ownerHasAccess(clockify, "nobody"), false);
 });
