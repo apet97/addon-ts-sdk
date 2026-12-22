@@ -103,12 +103,13 @@ it.each([
   // The Worker ends without a word, and an open run stays open until its lease is over.
   await runtime.dispose();
   works = true;
-  runtime = start(failed ? JOB_PERIOD_MS.day : DEFAULT_JOB_LEASE_MS + 1_000);
-  if (at === "the cron trigger")
-    expect((await runtime.dispatchFetch("http://localhost/cdn-cgi/local/scheduled")).status).toBe(
-      200,
-    );
-  else
+  const later = failed ? JOB_PERIOD_MS.day : DEFAULT_JOB_LEASE_MS + 1_000;
+  runtime = start(later);
+  if (at === "the cron trigger") {
+    // The time of the trigger is that of the Worker's clock, as at Cloudflare.
+    const trigger = `http://localhost/cdn-cgi/local/scheduled?time=${Date.now() + later}`;
+    expect((await runtime.dispatchFetch(trigger)).status).toBe(200);
+  } else
     expect((await emulator.sendLifecycle("STATUS_CHANGED", { status: "ACTIVE" })).status).toBe(204);
   await vi.waitFor(
     async () => expect(await receipts()).toEqual([failed ? "failed" : "interrupted", "succeeded"]),

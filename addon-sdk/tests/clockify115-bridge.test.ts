@@ -935,7 +935,8 @@ describe("signed bridge client", () => {
         repeatFence,
         allowedOperations: ["timeEntries.listForUser"],
       });
-      const once = { maxRetries: 1 };
+      // The type of the bound client has no such option, but plain JavaScript can pass it.
+      const once: object = { maxRetries: 1 };
       const read =
         surface === "bound"
           ? bridge.workspace.timeEntries.listForUser({ userId }, once)

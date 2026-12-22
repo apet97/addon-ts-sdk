@@ -53,8 +53,7 @@ function clones(root: string, pattern: string) {
 
 it("is the only place that clones a request or an answer, so every original keeps its body", () => {
   const kit = clones("src", "**/*.ts");
-  // The harness reads its originals at once.
-  expect(kit.found.filter((path) => !path.startsWith("testing/"))).toEqual(["shared/clone.ts"]);
+  expect(kit.found).toEqual(["shared/clone.ts"]);
   const creator = clones("../create-clockify-addon/src", "**/*.mjs");
   expect(creator.found).toEqual(["planted/clone.mjs"]);
   expect(Math.min(kit.read, creator.read)).toBeGreaterThan(50);

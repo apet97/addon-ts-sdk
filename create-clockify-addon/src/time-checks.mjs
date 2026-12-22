@@ -303,6 +303,33 @@ export function timeChecks({
         )
       : [undefined];
   }
+  const isRead = (operation) => rows.get(operation)?.method === "GET";
+  /**
+   * The write functions that an argument can hold. A function that only calls another one, as `() => send()` does, stands
+   * for that one. `undefined` in the list is a write that the code does not show, such as the method of an object that
+   * only an interface describes.
+   */
+  function writesOf(input, seen = new Set()) {
+    return functionsOf(input).flatMap((write) => {
+      if (!write || seen.has(write)) return [write];
+      seen.add(write);
+      if (!callsOf(write).every(({ operation }) => isRead(operation)))
+        return [write];
+      const behind = [];
+      const look = (node) => {
+        const declaration =
+          ts.isCallExpression(node) &&
+          checker.getResolvedSignature(node)?.declaration;
+        if (declaration && own(declaration) && !declaration.body)
+          behind.push(node.expression);
+        ts.forEachChild(node, look);
+      };
+      look(write.body);
+      return behind.length
+        ? behind.flatMap((callee) => writesOf(callee, seen))
+        : [write];
+    });
+  }
   /** Whether a write function builds something from the record that it gets. The ID alone is no content. */
   function usesRecord(write) {
     const parameter = write?.parameters[0];
@@ -373,30 +400,38 @@ export function timeChecks({
     );
   }
 
+  /** The name of the helper that a declaration is, when it is one that sends a write again. */
+  function resenderOf(declaration) {
+    const name = declaration?.name?.getText?.();
+    const from = name && packageOf(declaration.getSourceFile().fileName);
+    return Object.hasOwn(resenders, from ?? "") &&
+      resenders[from].includes(name)
+      ? name
+      : undefined;
+  }
   /** An update that replaces a record, sent again after a pause with the body from before the pause. */
   function staleResend(node, declaration) {
     if (!ts.isCallExpression(node) || !node.arguments.length) return;
-    const name = declaration?.name?.getText?.();
+    const name = resenderOf(declaration);
     if (!name) return;
-    const from = packageOf(declaration.getSourceFile().fileName);
-    if (!Object.hasOwn(resenders, from ?? "")) return;
-    if (!resenders[from].includes(name)) return;
     const options = node.arguments[1];
     const read =
       name === "writeOnce" &&
       options &&
       checker.getTypeAtLocation(options).getProperty("read");
     const use = `Use writeOnce((current) => …, { read }) from ${sdk}/define: read runs before each send and returns the record, or undefined when it no longer needs the write. Build the body from current.`;
-    for (const write of functionsOf(node.arguments[0])) {
+    for (const write of writesOf(node.arguments[0])) {
       const sent = callsOf(write ?? node.arguments[0]).map(
         ({ operation }) => operation,
       );
       const operation = sent.find((item) => replacing.has(item));
-      if (!write && (!sent.length || (operation && read)))
+      if (!write && (sent.every(isRead) || (operation && read)))
         return {
           code: "E_STALE_RESEND",
+          escape: "stale-resend",
           says: (id, at) =>
-            `${id} gives ${name} a write at ${at} that the check cannot follow, so an update could be sent again with an old body. Write the function where ${name} is called, or give it by the name of a function of the project.`,
+            `${id} gives ${name} a write at ${at} that the check cannot follow, so an update could be sent again with an old body.`,
+          advice: `Write the function where ${name} is called, or give it by the name of a function of the project. If it sends no update, write a // stale-resend: <reason> comment above the line.`,
         };
       if (!operation) continue;
       // A write function that reads the record itself does so before every send.
@@ -458,5 +493,12 @@ export function timeChecks({
     };
   }
 
-  return { hoursProduct, staleResend, unnamedCall, otherStopped, callsTo };
+  return {
+    hoursProduct,
+    staleResend,
+    unnamedCall,
+    otherStopped,
+    callsTo,
+    resenderOf,
+  };
 }

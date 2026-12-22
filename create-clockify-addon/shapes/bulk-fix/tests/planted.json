@@ -14,14 +14,38 @@
   {
     "bug": "an add-on that skips the last entry",
     "file": "src/handlers/jobs.fix.ts",
-    "from": "Object.entries(outcomes))",
-    "to": "Object.entries(outcomes).slice(0, -1))"
+    "from": "run.entries.entries())",
+    "to": "run.entries.slice(0, -1).entries())"
+  },
+  {
+    "bug": "an add-on that takes an entry twice from one request",
+    "file": "src/handlers/components.fix.actions.apply.ts",
+    "from": "...new Map(chosen.map((entry) => [entry?.id, entry])).values(),",
+    "to": "...chosen,"
   },
   {
     "bug": "an add-on that lists entries that are right",
     "file": "src/handlers/components.fix.ts",
     "from": "if (wrong(entry))",
     "to": "if (entry.id)"
+  },
+  {
+    "bug": "an add-on that shows the start of an entry in UTC",
+    "file": "src/handlers/components.fix.ts",
+    "from": "timeStyle: \"short\",\n    timeZone,",
+    "to": "timeStyle: \"short\",\n    timeZone: \"UTC\","
+  },
+  {
+    "bug": "an add-on that names an entry of the last fix by its ID",
+    "file": "src/handlers/components.fix.ts",
+    "from": "value: label, rowHeader",
+    "to": "value: ({ id }) => id, rowHeader"
+  },
+  {
+    "bug": "an add-on that sorts the last fix by the IDs of the entries",
+    "file": "src/handlers/components.fix.ts",
+    "from": "last.entries.indexOf(a) - last.entries.indexOf(b)",
+    "to": "a.id < b.id ? -1 : 1"
   },
   {
     "bug": "an add-on that opens with every entry chosen",

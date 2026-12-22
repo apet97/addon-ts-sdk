@@ -586,6 +586,7 @@ export function databaseOn(time: VirtualTime, db: SqlDatabase): SqlDatabase {
     dialect: db.dialect,
     run: (statement) => time.outside(() => db.run(statement)),
     atomic: (statements) => time.outside(() => db.atomic(statements)),
+    ...(db.queries && { queries: db.queries }),
     ...(db.withMigrationLock && {
       withMigrationLock: (namespace, work) =>
         time.outside(() =>

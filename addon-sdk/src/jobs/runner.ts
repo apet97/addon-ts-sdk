@@ -5,9 +5,11 @@ import { recoverSubject, repairOpenSlots } from "./repair";
 import { assertNever } from "../shared/assert-never";
 import {
   fencedAtomic,
+  hasAdvanced,
   jobFence,
   JobFenceError,
   jobFenceErrorOf,
+  markAdvanced,
   type FencedAtomic,
   type JobFence,
   type JobFenceReason,
@@ -23,6 +25,7 @@ import {
   DEFAULT_JOB_RENEW_INTERVAL_MS,
   DEFAULT_JOB_SHUTDOWN_WAIT_MS,
   MAX_TIMER_MS,
+  QUERY_LIMIT_MESSAGE,
 } from "./options";
 import { beginRun, finishRun, interruption, type Outcome, type JobRun } from "./receipts";
 import type { JobStateTableSpec, Kind, STANDARD_JOB_STATES } from "./states";
@@ -51,7 +54,7 @@ interface Identity {
 export interface JobContext<
   T extends JobStateTableSpec = typeof STANDARD_JOB_STATES,
 > extends Identity {
-  /** Check ownership at this instant. The check and a later write cannot be atomic; use `fencedAtomic` for database writes. Throws `JobFenceError` with the reason `lost-lease`, `installation-removed` or `shutting-down`. */
+  /** Check ownership at this instant. The check and a later write cannot be atomic; use `fencedAtomic` for database writes. Throws `JobFenceError` with the reason `lost-lease`, `installation-removed`, `shutting-down` or `query-limit`. */
   readonly fence: JobFence;
   /** Pass this hook to the Clockify bridge to check each transport write. It throws as `fence` does. */
   readonly writeFence: () => Promise<void>;
@@ -99,13 +102,19 @@ export type JobRefusal = {
     | "conflict"
     | "open-subject-exists"
     | "installation-removed"
-    | "lost-lease";
+    | "lost-lease"
+    /** The invocation of the Worker has almost no D1 queries left. */
+    | "query-limit";
 };
 
 type LiveOutcome<R> = Outcome<R, { readonly reason: JobFenceReason }>;
-type Invocation<R> =
+type Invocation<R> = (
   | (Extract<LiveOutcome<R>, { status: "succeeded" }> & { resultJson: string })
-  | Exclude<LiveOutcome<R>, { status: "succeeded" }>;
+  | Exclude<LiveOutcome<R>, { status: "succeeded" }>
+) & {
+  /** From when the next period of a scheduled job counts, when it is not the check that started this run. */
+  countedFrom?: number;
+};
 export type JobCompletion<R> = Identity & LiveOutcome<R>;
 
 export type JobStart<R> =
@@ -123,9 +132,17 @@ export interface JobRunner<T extends JobStateTableSpec = typeof STANDARD_JOB_STA
   shutdown(): Promise<void>;
 }
 
-/** What the schedule adds to a start: the time of the check that found the job due. The next period counts from it. */
+/** What the kit adds to a start of its own. */
 export interface Scheduled {
+  /** The time of the check that found the job due. The next period counts from it. */
   readonly scheduledAt?: number;
+  /** False when the invocation has sent almost all the queries that the host allows. */
+  readonly room?: () => boolean;
+  /**
+   * From when the next period counts after a run that stopped for want of room. `advanced`: it finished a part that the
+   * next run does not do again.
+   */
+  readonly countFrom?: (advanced: boolean) => number;
 }
 
 /** A runner for the kit's own schedule. */
@@ -187,12 +204,22 @@ export function runnerWithLifecycle<T extends JobStateTableSpec>(
     }
   }
 
-  async function invoke<R>(job: StartJob<T, R>, run: JobRun<T>): Promise<Invocation<R>> {
+  async function invoke<R>(
+    job: StartJob<T, R> & Scheduled,
+    run: JobRun<T>,
+  ): Promise<Invocation<R>> {
     const { owner, receiptId } = run;
-    const fence = jobFence(store, run, local.accepting);
+    let stopped: JobFenceError | undefined;
+    const proceed = () => {
+      if (!local.accepting()) throw new JobFenceError("shutting-down");
+      if (job.room?.() === false) throw (stopped = new JobFenceError("query-limit"));
+    };
+    const fence = jobFence(store, run, proceed);
+    const atomic = fencedAtomic(store, run, fence, proceed);
     try {
       await fence();
-      if (!local.accepting()) throw new JobFenceError("shutting-down");
+      // The process can shut down while the fence reads the lease.
+      proceed();
       const result = await job.run({
         owner,
         receiptId,
@@ -203,26 +230,33 @@ export function runnerWithLifecycle<T extends JobStateTableSpec>(
         writeFence: async () => {
           await fence();
         },
-        fencedAtomic: fencedAtomic(store, run, fence, local.accepting),
-        ...rowProcessor(store, run, fence, rowLimit, queueLimit),
+        fencedAtomic: atomic,
+        ...rowProcessor(store, run, fence, rowLimit, queueLimit, () => markAdvanced(atomic)),
       });
+      // The run caught the error, and what it asked for is not done.
+      if (stopped) throw stopped;
       const resultJson = JSON.stringify(result ?? null);
       if (!resultJson) return { status: "failed", error: "The job result must be JSON." };
       return { status: "succeeded", result, resultJson };
     } catch (error) {
-      const fenced = jobFenceErrorOf(error);
-      return fenced
-        ? { ...interrupted, reason: fenced.reason }
-        : { status: "failed", error: "The job failed." };
+      const reason = jobFenceErrorOf(error)?.reason;
+      if (!reason) return { status: "failed", error: "The job failed." };
+      if (reason !== "query-limit") return { ...interrupted, reason };
+      return {
+        ...interrupted,
+        error: QUERY_LIMIT_MESSAGE,
+        reason,
+        countedFrom: job.countFrom?.(hasAdvanced(atomic)),
+      };
     }
   }
 
-  function launch<R>(job: StartJob<T, R>, run: JobRun<T>): JobStart<R> {
+  function launch<R>(job: StartJob<T, R> & Scheduled, run: JobRun<T>): JobStart<R> {
     const { owner, receiptId, subject } = run;
     const stop = autoRenew ? renewLease(store, subject, owner, renewMs, leaseMs) : () => {};
     const aborted = { ...interrupted, reason: "shutting-down" } as const;
     let interrupt!: () => void;
-    const timeout = new Promise<typeof aborted>((resolve) => {
+    const timeout = new Promise<Invocation<R>>((resolve) => {
       interrupt = () => {
         stop();
         resolve(aborted);
@@ -237,8 +271,8 @@ export function runnerWithLifecycle<T extends JobStateTableSpec>(
       };
     });
     const finalize = Promise.race([invoke(job, run), timeout])
-      .then(async (outcome): Promise<JobCompletion<R>> => {
-        const persisted = await finishRun(store, run, outcome);
+      .then(async ({ countedFrom, ...outcome }): Promise<JobCompletion<R>> => {
+        const persisted = await finishRun(store, run, outcome, { countedFrom });
         if (!persisted && outcome.status !== "interrupted")
           return { owner, receiptId, ...interrupted, reason: "lost-lease" };
         return outcome.status === "succeeded"

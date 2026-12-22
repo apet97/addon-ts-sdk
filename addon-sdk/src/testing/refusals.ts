@@ -1,3 +1,6 @@
+import { operationAt } from "./operations";
+import { cloneOf } from "../shared/clone";
+
 /** The header that the Clockify twin puts on each answer of its own. */
 export const TWIN_HEADER = "X-Clockify-Emulator";
 /** The twin refused the request, because it has no measured answer. */
@@ -27,26 +30,45 @@ export interface RefusalLog {
   readonly refusals: readonly TwinRefusal[];
   /**
    * Give the add-on the result in place of the twin's `fetch`. It answers the same. Each refusal that is new to the
-   * log is added and written as a warning. A request without an add-on token is a person's and is not logged.
+   * log is added and written as a warning. A request without an add-on token is a person's and is not logged, and
+   * neither is one that comes while `quiet` says so.
    */
-  watch(fetch: typeof globalThis.fetch): typeof globalThis.fetch;
+  watch(fetch: typeof globalThis.fetch, quiet?: () => boolean): typeof globalThis.fetch;
+  /**
+   * Put the result in the place of a test's `transport`. It answers the same. When the transport itself answers a write
+   * of the add-on with a success, the twin never gets the write, so no refusal can say that its answer is not measured.
+   * Each such operation is written as a warning, once.
+   */
+  standIns<T extends readonly unknown[]>(transport: Transport<T>): Transport<T>;
 }
+
+type Transport<T extends readonly unknown[]> = (
+  request: Request,
+  ...others: T
+) => Promise<Response>;
 
 /** Collect the requests of an add-on that the twin refuses. */
 export function refusalLog(): RefusalLog {
   const refusals = new Map<string, TwinRefusal>();
+  const replaced = new Set<string>();
+  /** How often each request came to the twin through its watched `fetch`. */
+  const arrived = new Map<string, number>();
   return {
     get refusals() {
       return [...refusals.values()];
     },
-    watch: (fetch) => async (input, init) => {
+    watch: (fetch, quiet) => async (input, init) => {
       const request = new Request(input, init);
       if (!request.headers.has(TOKEN)) return fetch(request);
       const { method } = request;
-      const path = new URL(request.url).pathname.replace(ID, "{id}");
+      const { pathname } = new URL(request.url);
+      const path = pathname.replace(ID, "{id}");
+      const place = `${method} ${pathname}`;
+      arrived.set(place, (arrived.get(place) ?? 0) + 1);
+      const isQuiet = quiet?.();
       const response = await fetch(request);
-      if (!isRefusal(response)) return response;
-      const body = (await response.clone().json()) as {
+      if (isQuiet || !isRefusal(response)) return response;
+      const body = (await cloneOf(response).json()) as {
         operation: string | null;
         parameter: string | null;
         reason: string;
@@ -64,12 +86,35 @@ export function refusalLog(): RefusalLog {
       }
       return response;
     },
+    standIns:
+      (transport) =>
+      async (request, ...others) => {
+        const { method, url, headers } = request;
+        const { pathname } = new URL(url);
+        const place = `${method} ${pathname}`;
+        const before = arrived.get(place);
+        const response = await transport(request, ...others);
+        // A transport that changes the twin's answer can lose the header of the twin.
+        const isTwins = response.headers.has(TWIN_HEADER) || arrived.get(place) !== before;
+        if (method === "GET" || !response.ok || !headers.has(TOKEN) || isTwins) return response;
+        const operation = await operationAt(method, pathname);
+        const path = `${method} ${pathname.replace(ID, "{id}")}`;
+        if (operation?.effect === "read" || replaced.has(path)) return response;
+        replaced.add(path);
+        console.warn(
+          `warning E_TWIN_STAND_IN ${operation?.name ?? "no operation"} (${path}): the project's own transport answered ` +
+            `this write with HTTP ${response.status}, and the Clockify twin never got it. Nothing here shows what Clockify ` +
+            "does with it.",
+        );
+        return response;
+      },
   };
 }
 
 /**
  * One line that starts with `warning E_TWIN_REFUSAL`. `create-clockify-addon` finds it in the output of a project's
- * tests: `npm run verify` shows it, and `--ready` and `--workflow verify` fail.
+ * tests: `npm run verify` shows it, and `--ready` and `--workflow verify` fail. They only name the lines with
+ * `warning E_TWIN_STAND_IN`.
  */
 export function formatRefusal({ operation, method, path, reason }: TwinRefusal): string {
   return (

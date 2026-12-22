@@ -559,8 +559,12 @@ function silentRules(ts, program, source) {
     });
 }
 
-/** Load the invariants in a process of their own, build each run's emulator, inject each fault and run the migrations. */
-async function trial(directory, input, generated) {
+/**
+ * Load the invariants in a process of their own: their rules, steps and faults (`suite`, absent when they do not load).
+ * With the `known` options of a suite, that process also builds each run's emulator, injects each fault and runs the
+ * migrations.
+ */
+async function trial(directory, spec, generated, known) {
   const loader = locate("tsx", directory);
   if (!loader) refuse("E_SPEC_PEER", "tsx", installAdvice("tsx", directory));
   if (!locate(`${testkit}/addon`, directory))
@@ -569,11 +573,11 @@ async function trial(directory, input, generated) {
   const scratch = await realpath(
     await mkdtemp(join(tmpdir(), "clockify-propose-")),
   );
-  const [given, output] = ["input.json", "output.json"].map((name) =>
+  const [input, output] = ["input.json", "output.json"].map((name) =>
     join(scratch, name),
   );
   try {
-    await writeFile(given, JSON.stringify({ directory, ...input }));
+    await writeFile(input, JSON.stringify({ directory, spec, known }));
     for (const [name, text] of generated) {
       await mkdir(dirname(join(scratch, name)), { recursive: true });
       await writeFile(join(scratch, name), text);
@@ -586,7 +590,7 @@ async function trial(directory, input, generated) {
         "--import",
         new URL("./invariants-trial-resolve.mjs", import.meta.url).href,
         fileURLToPath(new URL("./invariants-trial.mjs", import.meta.url)),
-        given,
+        input,
         output,
         await realpath(directory),
         scratch,
@@ -605,22 +609,25 @@ async function trial(directory, input, generated) {
     });
     const written = await readFile(output, "utf8").catch(() => undefined);
     if (written) return JSON.parse(written);
-    return [
-      {
-        code: "E_INVARIANTS_LOAD",
-        message: `${file} did not load and answer in ${trialTimeoutMs / 1000} seconds (${ended}). ${stderr.trim().split("\n").slice(-3).join(" ")}`,
-      },
-    ];
+    return {
+      findings: [
+        {
+          code: "E_INVARIANTS_LOAD",
+          message: `${file} did not load and answer in ${trialTimeoutMs / 1000} seconds (${ended}). ${stderr.trim().split("\n").slice(-3).join(" ")}`,
+        },
+      ],
+    };
   } finally {
     await rm(scratch, { recursive: true, force: true });
   }
 }
 
-/**
- * Everything about the invariants and the migrations that a later step would refuse, without generated code. `shown` are
- * the defaults of the harness that the proposal names, as it reads them from the file.
- */
-export async function invariantFindings(ts, directory, plan, shown) {
+/** The rules, steps and faults of the loaded invariants (`suite`), or why they do not load (`findings`). */
+export const loadInvariants = (directory, plan) =>
+  trial(directory, plan.spec, generatedFiles(directory, plan));
+
+/** Everything about the invariants and the migrations that a later step would refuse, without generated code. */
+export async function invariantFindings(ts, directory, plan) {
   const generated = generatedFiles(directory, plan);
   const { program, source, names } = programOf(ts, directory, generated);
   const errors = typeErrors(ts, program, source);
@@ -646,6 +653,6 @@ export async function invariantFindings(ts, directory, plan, shown) {
       code: "E_INVARIANTS_NOT_COMPARED",
       message: `${rule} never says what it compared, so a run without a matching record would count as proved. Call world.compared(records.length, "the record that the rule needs") in its check.`,
     })),
-    ...(await trial(directory, { spec: plan.spec, known, shown }, generated)),
+    ...(await trial(directory, plan.spec, generated, known)).findings,
   ];
 }
