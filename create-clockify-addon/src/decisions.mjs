@@ -7,7 +7,8 @@ import { settingFields } from "./setting-advice.mjs";
  * reads the spec, except `words`, which needs a word of the point in the request, and `platform`, which
  * compares the products that the request names with the spec. A word can so raise a question, and no word
  * answers or removes one. A rule that lacks only the word puts the point in the proposal's list of
- * questions that were not asked. A point without `words` depends on the spec, or on the spec and a product.
+ * questions that were not asked, unless the point is `unlisted`. A point without `words` depends on the spec, or on
+ * the spec and a product. `commonWords` say nothing without that part of the spec, so no risk names them.
  */
 
 /** Operations that read records of a period, so the period's bounds need a time zone. */
@@ -108,6 +109,46 @@ const entryEvents = [
   "TIME_ENTRY_UPDATED",
   "TIME_ENTRY_DELETED",
   "TIME_ENTRY_RESTORED",
+];
+/** Operations that set a rate. Each takes a `since` date, from which the rate counts. */
+const rateWrites = [
+  "projects.updateUserHourlyRate",
+  "projects.updateUserCostRate",
+  "tasks.updateBillableRate",
+  "tasks.updateCostRate",
+  "workspaces.updateBillableRate",
+  "workspaces.updateCostRate",
+  "workspaces.updateUserHourlyRate",
+  "workspaces.updateUserCostRate",
+];
+/** Operations that write a value which people set in Clockify too: a rate, a budget, the members or the state of a project. */
+const sharedValues = [
+  ...rateWrites,
+  "projects.update",
+  "projects.updateEstimate",
+  "projects.updateMemberships",
+  "tasks.update",
+  "clients.update",
+  "users.updateUserCustomFieldValue",
+];
+/** Operations that make a record which can be there already. */
+const recordCreates = [
+  "timeEntries.create",
+  "timeEntries.createForUser",
+  "expenses.create",
+];
+/** Operations that an add-on can be asked to take back. */
+const recordWrites = [
+  ...recordCreates,
+  ...sharedValues,
+  "timeEntries.update",
+  "timeEntries.updateForUser",
+  "expenses.update",
+  "balances.update",
+  "projects.create",
+  "tasks.create",
+  "clients.create",
+  "invoices.create",
 ];
 /** The words for a role that Clockify has no single setting for. "Admin" and "project manager" name one. */
 const roleWords =
@@ -276,6 +317,12 @@ export const decisionPoints = Object.freeze([
         label: "The week start in the Clockify settings of the workspace.",
         example:
           "With Sunday set for the workspace, Ana's 4 hours open the week of 11 to 17 January, although her own profile says Monday.",
+      },
+      {
+        id: "setting",
+        label: "The weekday that an admin sets in the add-on.",
+        example:
+          "With Thursday set, Ana's 4 hours belong to the week of 8 to 14 January, for everyone.",
       },
       {
         id: "no-weeks",
@@ -589,6 +636,13 @@ export const decisionPoints = Object.freeze([
           "The add-on shows 900 USD. This is correct only in a workspace that has one currency.",
       },
       {
+        id: "per-record",
+        label:
+          "Each amount or rate has the currency of its project or client. The add-on adds none of them up.",
+        example:
+          'A rate that the add-on shows or sets on "Berlin" is in EUR, and one on another project is in USD.',
+      },
+      {
         id: "none",
         label: "No money. The add-on shows no amount.",
         example: "The add-on shows hours only.",
@@ -688,8 +742,8 @@ export const decisionPoints = Object.freeze([
       { jobs: true, sends: true },
       { jobs: true, words: true },
     ],
-    // The strict check finds each ctx.deliver without an answer, so the proposal does not list it as not asked.
-    checkedInCode: true,
+    // The strict check finds each ctx.deliver without an answer.
+    unlisted: true,
     words:
       /\b(?:slack|discord|(?:microsoft|ms) teams|e-?mails?|mails?|sms|webhook (?:url|address)|outgoing webhooks?|zapier|payroll (?:system|service|provider)|notif(?:y|ies|ied|ications?))\b/gi,
     scene:
@@ -708,6 +762,404 @@ export const decisionPoints = Object.freeze([
           "No. A message may be lost. The add-on shows that it does not know whether the message arrived.",
         example:
           "Ana's report is never there twice. If the service did not get it, a person must notice that and act.",
+      },
+    ],
+  },
+  {
+    id: "limits.carryOver",
+    group: "limits",
+    question:
+      "What happens to the part of a limit that is left when its period ends?",
+    raisedBy: [{ uses: [...timeReads, "balances.update"], words: true }],
+    words:
+      /\b(?:retainers?|allowances?|roll(?:s|ed|ing)?[- ]?overs?|carr(?:y|ies|ied|ying)(?:[- ]?overs?| (?:\w+ ){0,3}(?:over|forward|to the next))|(?:unused|leftover|left[- ]over) (?:hours|time|days|balances?|budgets?)|(?:mov|pass|go|transfer)(?:e|es|ed|ing)? (?:on )?to the (?:next|following) (?:day|week|month|quarter|year|period|cycle))\b/gi,
+    scene:
+      "Ana's company sells a client 10 hours for each month, and at most 15 hours may move on. The client uses nothing in January and February, and 30 hours in March.",
+    options: [
+      {
+        id: "lapses",
+        label: "It is lost. Each period starts with its own limit.",
+        example: "Every month starts with 10 hours. March is 20 hours over.",
+      },
+      {
+        id: "once",
+        needsReason: true,
+        label:
+          "It moves to the next period, and is lost at the end of that one. The reason names the most that can move, and the period whose terms set it.",
+        example:
+          "February and March start with 20 hours each, because what came from January is lost at the end of February. March is 10 hours over, and April starts with 10.",
+      },
+      {
+        id: "adds-up",
+        needsReason: true,
+        label:
+          "It moves to the next period, and what is left there moves again. The reason names the most that can move, and the period whose terms set it.",
+        example:
+          "February starts with 20 hours. March starts with 25: its own 10, and the 15 that may move. March is 5 hours over, and April starts with 10.",
+      },
+      {
+        id: "both-ways",
+        needsReason: true,
+        label:
+          "It moves to the next period, and what was used above the limit is taken off the next period. The reason names the most that can move, the period whose terms set it, and whether it can move again.",
+        example:
+          "When what is left can move again, March starts with 25 hours and is 5 hours over. April then starts with 5 hours.",
+      },
+    ],
+  },
+  {
+    id: "limits.budget",
+    group: "limits",
+    question:
+      "A project in Clockify can have one budget or a budget for each task, and it says whether expenses and time that is not billable count. Which budget does the add-on follow?",
+    raisedBy: [
+      {
+        uses: ["projects.list", "projects.get", "projects.updateEstimate"],
+        noBudget: true,
+        words: true,
+      },
+    ],
+    commonWords: true,
+    words: /\b(?:budget(?:s|ed)?|estimate[sd]?)\b/gi,
+    scene:
+      'The project "Website" has a budget of 1,000 USD, and its expenses count. Ana\'s time on it is worth 900 USD, and she adds an expense of 200 USD. The project "Shop" has no budget of its own, but each of its tasks has one.',
+    options: [
+      {
+        id: "as-set",
+        label:
+          "The budget that Clockify shows, with all options of each project: for the project or for each task, for each month or for all time, and what counts in it.",
+        example:
+          '"Website" has used 1,100 of 1,000 USD. The add-on watches each task of "Shop".',
+      },
+      {
+        id: "part",
+        needsReason: true,
+        label:
+          "The budget in Clockify, but not all of these options. The reason names what the add-on leaves out, and the add-on says so.",
+        example:
+          'Without expenses, "Website" has used 900 of 1,000 USD, while Clockify shows 1,100.',
+      },
+      {
+        id: "own",
+        label:
+          "A budget that people type in the add-on. The one in Clockify does not count.",
+        example:
+          'Ana types 500 USD for "Website". The add-on compares with these 500 USD, and not with the 1,000 USD in Clockify.',
+      },
+    ],
+    suggestion: {
+      choice: "as-set",
+      reason:
+        "Clockify keeps the budget and these options, so the figures of the add-on must agree with it.",
+    },
+  },
+  {
+    id: "period.billable",
+    group: "periods",
+    question: "Does time count that is not billable?",
+    raisedBy: [{ uses: timeReads, words: true }],
+    commonWords: true,
+    // Not "billable": a request with that word says what counts.
+    words:
+      /\b(?:billing (?:cycle|period)s?|retainers?|(?:hours|time) (?:used|left|sold|bought)|(?:used|unused|sold|bought|prepaid) hours|(?:clients?|customers?)(?:'s?)? (?:an? |the |their )?(?:\w+ )?(?:reports?|statements?)|(?:reports?|statements?) (?:to|for) (?:\w+ )?(?:clients?|customers?))\b/gi,
+    scene:
+      "On the project of a client, Ana logs 10 billable hours, and 2 hours that are not billable for a meeting inside the company.",
+    options: [
+      {
+        id: "all",
+        label: "Yes. Every entry counts, billable or not.",
+        example: "The add-on shows 12 hours.",
+      },
+      {
+        id: "billable-only",
+        label: "No. Only billable entries count.",
+        example: "The add-on shows 10 hours. The meeting appears nowhere.",
+      },
+      {
+        id: "split",
+        label: "Both count, each with a figure of its own.",
+        example:
+          "The add-on shows 10 billable hours, and 2 hours that are not billable.",
+      },
+    ],
+  },
+  {
+    id: "period.lateTime",
+    group: "periods",
+    question:
+      "Somebody logs or changes time after its period has ended. Does it still count for that period?",
+    raisedBy: [{ scheduled: timeReads, stores: true, words: true }],
+    commonWords: true,
+    words:
+      /\b(?:weekly|monthly|quarterly|yearly|budgets?|retainers?|targets?|cycles?|(?:billing|budget|pay|payroll|reporting) periods?|(?:each|every|by|last|next|this|of the) (?:week|month|quarter(?![- ]?hour)|year)|(?:week|month|quarter|year)-?ends?|payroll|overtime)\b/gi,
+    scene:
+      "January is over, and the add-on has 40 hours for Ana. On 5 February Ana logs 3 more hours for 30 January.",
+    options: [
+      {
+        id: "follow",
+        label: "Yes, at any time. The figures of a period that is over change.",
+        example:
+          "January goes from 40 to 43 hours. When the 3 hours pass a limit for January, the add-on reports that in February.",
+      },
+      {
+        id: "days",
+        needsReason: true,
+        label: "Yes, for some days after the end. The reason names how many.",
+        example:
+          "With 7 days, January goes to 43 hours. An entry for January that Ana logs on 10 February changes nothing.",
+      },
+      {
+        id: "closed",
+        label: "No. What the add-on had at the end of the period stays.",
+        example:
+          "January stays at 40 hours in the add-on, while Clockify shows 43.",
+      },
+    ],
+  },
+  {
+    id: "settings.change",
+    group: "settings",
+    question:
+      "Somebody changes a setting of the add-on. What does that do to a period that is over, and to a message that waits?",
+    raisedBy: [
+      { scheduled: true, stores: true, saves: true },
+      { sends: true, jobs: true, saves: true },
+    ],
+    scene:
+      "The add-on sends the hours of each month on the 3rd of the next one. On 1 February Ana changes the time zone, the limit and the address. The message for January waits, and the one for December has been sent.",
+    options: [
+      {
+        id: "later-only",
+        label:
+          "Nothing. A new setting counts for what begins after the change.",
+        example:
+          "The message for January goes to the old address, with the old zone and limit. The one for February is the first with the new settings.",
+      },
+      {
+        id: "waiting-too",
+        label:
+          "What is not finished or sent yet follows the new setting. What was sent stays.",
+        example:
+          "The message for January goes to the new address, with the new zone and limit. Nothing changes for December.",
+      },
+      {
+        id: "everything",
+        label:
+          "The add-on works everything out again, also what it has shown or sent.",
+        example:
+          "January and December both follow the new zone and limit, so figures that people have seen change.",
+      },
+      {
+        id: "custom",
+        needsReason: true,
+        label: "One rule for each setting. The reason states them.",
+        example:
+          "With the rule that an address counts at once and a zone from the next month, the message for January goes to the new address, with the old zone.",
+      },
+    ],
+  },
+  {
+    id: "records.handEdits",
+    group: "records",
+    question:
+      "The add-on writes a value that people can change in Clockify too. What happens to one that somebody set by hand?",
+    raisedBy: [
+      { unattended: sharedValues },
+      {
+        uses: ["timeEntries.update", "timeEntries.updateForUser"],
+        words: true,
+      },
+    ],
+    commonWords: true,
+    words:
+      /\b(?:(?:by|per) hand|manual(?:ly)?|overwrit(?:e|es|ing|ten)|overrid(?:e|es|ing|den)|(?:edited|changed|moved|deleted) in (?:clockify|the calendar)|(?:keep|stay)s? (?:\w+ )?in sync|sync(?:s|ed|ing|hroni[sz]e[sd]?)?)\b/gi,
+    scene:
+      'The add-on sets a rate of 50 USD on the project "Website". Then Ana sets 60 USD there in Clockify.',
+    options: [
+      {
+        id: "keep",
+        label: "It stays, and the add-on shows it.",
+        example:
+          'The rate stays 60 USD. The page of the add-on says that "Website" has a rate of its own.',
+      },
+      {
+        id: "overwrite",
+        label:
+          "The add-on writes its own value again, and shows what it replaced.",
+        example:
+          "The rate goes back to 50 USD. The page of the add-on says that it was 60 USD.",
+      },
+      {
+        id: "ask",
+        label: "It stays until a person decides in the add-on.",
+        example:
+          "The rate stays 60 USD. The add-on asks Ana whether it may set 50 USD again.",
+      },
+    ],
+  },
+  {
+    id: "money.rateSince",
+    group: "money",
+    question: "From which day does a new rate count?",
+    raisedBy: [
+      { uses: rateWrites },
+      { uses: ["projects.update"], words: true },
+    ],
+    commonWords: true,
+    words:
+      /\b(?:(?:hourly|billable|billing|cost|pay|labou?r|new|our|their|(?:client|project|task|user|member|person|employee|contractor)(?:'s)?) rates?(?![- ]limit))\b/gi,
+    scene:
+      "Ana's rate on a project is 50 USD an hour. She logs 10 hours in January. On 1 February the add-on sets 60 USD.",
+    options: [
+      {
+        id: "from-now",
+        label:
+          "From the day of the change. Time that is already logged keeps its rate.",
+        example: "The 10 hours of January stay worth 500 USD.",
+      },
+      {
+        id: "from-date",
+        label: "From a day that somebody picks, which can be in the past.",
+        example:
+          "With 16 January as the day, Ana's hours since then are worth 60 USD each, and the hours before it 50 USD.",
+      },
+      {
+        id: "always",
+        label: "From the beginning, also for time that is already logged.",
+        example:
+          "The 10 hours of January are worth 600 USD, although an invoice can say 500.",
+      },
+    ],
+  },
+  {
+    id: "records.balance",
+    group: "records",
+    question: "What does a figure for a time-off balance mean?",
+    raisedBy: [{ uses: ["balances.update"] }],
+    scene: "Ana has 5 days left. The figure for her is 3.",
+    options: [
+      {
+        id: "replace",
+        label: "It is her new balance.",
+        example:
+          "Ana has 3 days left. When the same figure comes again, she still has 3.",
+      },
+      {
+        id: "add",
+        label: "It is added to the balance that she has.",
+        example:
+          "Ana has 8 days left. When the same figure comes again, she has 11.",
+      },
+    ],
+  },
+  {
+    id: "records.duplicates",
+    group: "records",
+    question: "When is a record a duplicate of another one?",
+    raisedBy: [
+      {
+        uses: [
+          ...recordCreates,
+          "timeEntries.delete",
+          "timeEntries.deleteMany",
+        ],
+        words: true,
+      },
+    ],
+    words:
+      /\b(?:duplicat(?:es?|ed|ion)|(?:imported|booked|entered|logged|saved|created) twice|same (?:time )?(?:entry|entries|expense|record|row)s? (?:twice|again)|already (?:there|exists?|imported))\b/gi,
+    scene:
+      'Ana has two bus tickets of 3 EUR on the same day. One has the note "Airport", and the other has no note.',
+    options: [
+      {
+        id: "all-fields",
+        label: "When all the fields that the add-on shows or writes are equal.",
+        example:
+          "Both tickets count, because the notes differ. With equal notes, the second one is a duplicate.",
+      },
+      {
+        id: "fields",
+        needsReason: true,
+        label: "When the fields that the reason names are equal.",
+        example:
+          "With person, day and amount, the second ticket is a duplicate, although its note differs.",
+      },
+      {
+        id: "source",
+        label:
+          "When both come from the same line, event or ID of the source, whatever their fields are.",
+        example:
+          "Both tickets count, because they are two lines of the file. When the same file comes again, neither comes in twice.",
+      },
+    ],
+  },
+  {
+    id: "records.undo",
+    group: "records",
+    question:
+      "Somebody changed a record in Clockify after the add-on wrote it. What does taking back do with it?",
+    raisedBy: [{ uses: recordWrites, words: true }],
+    words:
+      /\b(?:undo(?:es|ne|ing)?|tak(?:e|es|en|ing) (?:\w+ ){0,3}back|roll(?:s|ed|ing)? ?back|revert(?:s|ed|ing)?)\b/gi,
+    scene:
+      "The add-on writes an expense of 30 EUR for Ana. Ana corrects it to 35 EUR in Clockify. Then an admin takes the import back.",
+    options: [
+      {
+        id: "keep",
+        label: "It stays, and the add-on says so.",
+        example:
+          "The expense of 35 EUR stays. The add-on lists it as not taken back.",
+      },
+      {
+        id: "remove",
+        label: "It is taken back like the others.",
+        example: "The expense is gone, and Ana's correction with it.",
+      },
+      {
+        id: "ask",
+        label: "A person decides for each one.",
+        example:
+          "The add-on shows the expense with both amounts. The admin keeps it or takes it back.",
+      },
+    ],
+  },
+  {
+    id: "request.measure",
+    group: "request",
+    question:
+      "The request has a word without a measure. Which figure or rule does the word stand for?",
+    raisedBy: [{ words: true, unmeasured: true }],
+    // Without such a word there is nothing to ask.
+    unlisted: true,
+    commonWords: true,
+    words:
+      /\b(?:(?:far|much|way|well) (?:below|above|under|over|behind|ahead|beyond)|(?:too|very|unusually|suspiciously|abnormally|extremely) (?:long|short|late|early|high|low|many|much|few|little|large|big|often|old)|forgotten|(?:normal|usual|regular|standard|typical) (?:working |work |business )?(?:day|week|hours|shift)s?|suspicious(?:ly)?|unusual(?:ly)?|abnormal(?:ly)?|excessive(?:ly)?|recent(?:ly)?|for a (?:long )?while|for a long time|(?:(?:mon|tues|wednes|thurs|fri|satur|sun)day|in the|every|each) (?:morning|afternoon|evening)s?|(?:nearly|almost) (?:used|full|reached|empty|over))\b/gi,
+    scene:
+      'A request asks for a message when somebody is "far below" the target. Ana has a target of 40 hours, and logs 33.',
+    options: [
+      {
+        id: "setting",
+        needsReason: true,
+        label:
+          "A figure that people set in the add-on. The reason names the word, and the figure at the start.",
+        example:
+          "It starts at 75%. Ana has 82%, so there is no message. When an admin sets 90%, there is one.",
+      },
+      {
+        id: "fixed",
+        needsReason: true,
+        label:
+          "A figure in the code. The reason names the word and the figure.",
+        example:
+          "With 90% in the code there is a message about Ana. Only a new version of the add-on changes that.",
+      },
+      {
+        id: "clockify",
+        needsReason: true,
+        label:
+          "A figure that Clockify has. The reason names the word and the field.",
+        example:
+          'A "normal working day" is then the daily capacity in the profile of each person: 7 hours for Ana, and 8 for Mark.',
       },
     ],
   },
@@ -797,6 +1249,15 @@ const withoutStop = (slot) =>
       }
     : slot;
 
+/** The jobs that call Clockify on a schedule. One that only wakes up another job, as after a restart, calls nothing. */
+const scheduledJobs = (spec, slots) =>
+  slots.filter(
+    ({ type, id, uses }) =>
+      type === "Job" &&
+      spec.jobs[id.slice("jobs.".length)].every &&
+      uses.length,
+  );
+
 /** The inputs of a view or an action that a test accepts, by slot. */
 const inputs = (slots, accepts) =>
   slots.flatMap((slot) => {
@@ -807,6 +1268,12 @@ const inputs = (slots, accepts) =>
     );
     return names.length ? [`${quoted(slot.id)} takes ${list(names)}`] : [];
   });
+
+/** The IDs of the number fields that people can change in the form that Clockify shows. */
+const numberSettings = ({ settings }) =>
+  (settings?.kind === "managed" ? settingFields(settings) : [])
+    .filter(({ field }) => field.type === "NUMBER" && !field.readOnly)
+    .map(({ field }) => field.id);
 
 /**
  * Each condition of a rule: the parts of the spec that meet it, as short phrases for the reviewer. An
@@ -867,23 +1334,57 @@ const conditions = {
     ...Object.keys(spec.jobs ?? {}).map((id) => `${quoted("jobs." + id)} runs`),
     ...kept.map(({ id }) => `${quoted(id)} has an hourly job`),
   ],
-  // A service that the add-on also reads can get no more than the request of that read. There a word decides.
-  sends: (_, { spec }) =>
-    Object.entries(spec.outside ?? {})
-      .filter(([, { sends, reads }]) => sends?.length && !reads?.length)
-      .map(([id]) => `the add-on sends data to ${quoted("outside." + id)}`),
   numberFields: (_, { spec }) => {
-    const fields =
-      spec.settings?.kind === "managed" ? settingFields(spec.settings) : [];
-    const ids = fields
-      .filter(({ field }) => field.type === "NUMBER" && !field.readOnly)
-      .map(({ field }) => quoted(field.id));
+    const ids = numberSettings(spec).map(quoted);
     return ids.length
       ? [
           `the setting${ids.length > 1 ? "s" : ""} ${list(ids)} ${ids.length > 1 ? "take" : "takes"} a number`,
         ]
       : [];
   },
+  // A budget that somebody types in the add-on, or hands over to a view, is the one that counts.
+  noBudget: (_, { spec, slots }) => {
+    const budget =
+      /(?:budget|estimate)(?:amount|hours|minutes|seconds|cents)?$/i;
+    return numberSettings(spec).some((id) => budget.test(id)) ||
+      inputs(
+        slots,
+        (name, type) => budget.test(name) && !type.startsWith("boolean"),
+      ).length
+      ? []
+      : ["no setting and no input of the spec is a budget"];
+  },
+  // A number field of the settings form is the measure, and the proposal shows it.
+  unmeasured: (_, facts) =>
+    conditions.numberFields(true, facts).length
+      ? []
+      : ["no number setting of the spec gives the figure"],
+  // A job on a schedule can also read the entries from a projection. The projection alone finishes no period.
+  scheduled: (operations, { spec, slots, kept }) => {
+    const jobs = scheduledJobs(spec, slots);
+    return operations === true
+      ? jobs.map(({ id }) => `${quoted(id)} runs on a schedule`)
+      : calls(jobs.length ? [...jobs, ...kept] : [], operations);
+  },
+  unattended: (operations, { spec, slots }) =>
+    calls(
+      [
+        ...slots.filter(({ type }) => type === "Webhook"),
+        ...scheduledJobs(spec, slots),
+      ],
+      operations,
+    ),
+  // A service that the add-on also reads can get no more than the request of that read. There a word decides.
+  sends: (_, { spec }) =>
+    Object.entries(spec.outside ?? {})
+      .filter(([, { sends, reads }]) => sends?.length && !reads?.length)
+      .map(([id]) => `the add-on sends data to ${quoted("outside." + id)}`),
+  saves: (_, { spec, slots }) => [
+    ...(spec.settings ? ["the add-on has settings"] : []),
+    ...slots
+      .filter(({ type, start }) => type === "Action" && !start)
+      .map(({ id }) => `${quoted(id)} changes data of the add-on`),
+  ],
 };
 
 /** What the spec says about a point: the reasons that it applies, and those that need a word of the request. */
@@ -933,7 +1434,7 @@ export function decisionsOf(spec, { slots, kept }, request = "") {
       required,
       ...(entry && { entry }),
       open: entry ? entry.by === "open" : required,
-      unasked: !required && !entry && lacksWord && !point.checkedInCode,
+      unasked: !required && !entry && lacksWord && !point.unlisted,
     };
   });
   const own = Object.entries(spec.questions ?? {}).map(
@@ -1126,7 +1627,7 @@ export function decisionRisks(states, spec) {
   const viewers = spec.decisions?.["people.viewers"]?.choice;
   const found = viewers ? viewerRisks(viewers, spec) : [];
   for (const { point, hints, required, entry } of states)
-    if (!required && !entry && hints.length)
+    if (!required && !entry && hints.length && !point.commonWords)
       found.push(
         `T${said(hints).slice(1)}, but no part of the spec raises ${quoted(point.id)} (${point.question}). If the add-on does this with its own stored records, record the answer in ${quoted("decisions")}.`,
       );

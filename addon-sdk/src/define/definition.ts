@@ -160,7 +160,8 @@ export interface AddonDefinition<
   readonly links?: Built<Readonly<Record<string, Link<U, S>>>, typeof linkPage>;
   /**
    * Runs after the SDK stored the installation. A handler has no Clockify client. With `{ start: "<job>" }` the SDK starts
-   * that job with its name as the subject ID, so it never runs twice at the same time for one installation.
+   * that job with its name as the subject ID, so it never runs twice at the same time for one installation. A run that
+   * fails starts again: first after about 5 minutes, then after pauses that double, at most once a day.
    */
   readonly onInstalled?: InstalledHook<S>;
   readonly onStatusChanged?: Hook<ClockifyStatusChangedLifecyclePayload, C, S>;

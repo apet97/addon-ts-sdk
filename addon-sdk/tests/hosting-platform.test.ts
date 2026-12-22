@@ -77,7 +77,11 @@ export const invariants = defineInvariants({
 `,
     );
     const { decisions } = await proposeAddon({ directory });
-    expect(decisions.filter(({ open }) => open).map(({ id }) => id)).toEqual(["hosting.platform"]);
+    // The other question is the hour of "every morning".
+    expect(decisions.filter(({ open }) => open).map(({ id }) => id)).toEqual([
+      "hosting.platform",
+      "request.measure",
+    ]);
     const proposal = await readFile(join(directory, "workflow/PROPOSAL.md"), "utf8");
     expect(proposal).toContain("### `hosting.platform`: Where does the add-on run");
     expect(proposal).toContain("the request names Cloudflare");

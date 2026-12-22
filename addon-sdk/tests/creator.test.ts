@@ -1457,7 +1457,7 @@ describe("spec project ownership", () => {
     });
     await generator.generateFromSpec({ directory, spec: project });
     await writeFile(at("tests/twin.ts"), "export const mine = 1;\n");
-    const { components: _, webhooks: __, settings: ___, ...plain } = project;
+    const { components: _, webhooks: __, settings: ___, jobs: ____, ...plain } = project;
     const { kept } = await generateFromSpec({ directory, spec: plain });
     expect(kept.map(({ item }) => item)).toEqual(["tests/twin.ts"]);
     expect(await readdir(at("tests"))).not.toContain("routes.test.ts");

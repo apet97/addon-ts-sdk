@@ -1,3 +1,4 @@
+import assert from "node:assert/strict";
 import type { TestContext } from "node:test";
 import {
   openTwin,
@@ -27,6 +28,8 @@ async function database() {
  *
  * ctx.now() is the emulator's clock. It starts at the option now, and a pause of the add-on moves it
  * without waiting. transport stands between the add-on and Clockify, to count or change a request.
+ *
+ * The test fails when an update of the add-on reset a field that its body did not name.
  */
 export async function startTwin(
   t: TestContext,
@@ -43,6 +46,9 @@ export async function startTwin(
     env: { codec: tokenCodec(secret), ...env },
     database,
   });
-  t.after(() => twin.close());
+  t.after(async () => {
+    await twin.close();
+    assert.deepEqual(twin.updates.lost, []);
+  });
   return twin;
 }

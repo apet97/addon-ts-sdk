@@ -23,4 +23,10 @@ export const decisions = {
   "records.deletedEntries": "follow",
   /** The add-on sends a message to a service outside Clockify, and the answer is lost. Does it send the message again? No. A message may be lost. The add-on shows that it does not know whether the message arrived. */
   "delivery.lostAnswer": "leave",
+  /** A project in Clockify can have one budget or a budget for each task, and it says whether expenses and time that is not billable count. Which budget does the add-on follow? The budget in Clockify, but not all of these options. The reason names what the add-on leaves out, and the add-on says so. */
+  "limits.budget": "part",
+  /** Somebody logs or changes time after its period has ended. Does it still count for that period? Yes, at any time. The figures of a period that is over change. */
+  "period.lateTime": "follow",
+  /** Somebody changes a setting of the add-on. What does that do to a period that is over, and to a message that waits? One rule for each setting. The reason states them. */
+  "settings.change": "custom",
 } as const;

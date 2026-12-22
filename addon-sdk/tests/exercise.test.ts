@@ -353,15 +353,18 @@ it("does not call it a mistake when an action needs more than the empty answer o
 
 it("ends a list where Clockify says so: by its header, its total or a page that is not full", async () => {
   const row = { id: project };
-  const read = async (answer: Response) => {
-    const tags = { method: "GET", status: 200, path: "/tags", action: "tags.list" };
+  const read = async (
+    answer: Response,
+    request = new Request("https://api.example/v1/tags?page=1"),
+  ) => {
+    const { method } = request;
+    const { pathname } = new URL(request.url);
     const traffic = watchTraffic(
-      () => [tags],
+      () => [{ method, status: 200, path: pathname, action: "tags.list" }],
       () => true,
     );
-    await traffic.transport(new Request("https://api.example/v1/tags?page=1"), () =>
-      Promise.resolve(answer),
-    );
+    await traffic.transport(request, () => Promise.resolve(answer));
+    expect(traffic.unopenedLists(["tags.list", "users.list"])).toEqual(["users.list"]);
     return [traffic.openLists().length, traffic.shortLists().length];
   };
   const rows = (count: number) => Array.from({ length: count }, () => row);
@@ -372,6 +375,45 @@ it("ends a list where Clockify says so: by its header, its total or a page that 
   expect(await read(Response.json({ total: 50, invoices: rows(50) }))).toEqual([0, 1]);
   expect(await read(Response.json(rows(50)))).toEqual([1, 0]);
   expect(await read(Response.json(rows(49)))).toEqual([0, 1]);
+  // A report has its page in a filter, and it always names its days. Without a second page nothing shows how it goes on.
+  const report = (pageSize: number) =>
+    new Request("https://reports.example/v1/reports/detailed", {
+      method: "POST",
+      body: JSON.stringify({
+        dateRangeStart: "2026-12-01T00:00:00Z",
+        dateRangeEnd: "2026-12-31T23:59:59Z",
+        detailedFilter: { page: 1, pageSize },
+      }),
+    });
+  const entries = () => Response.json({ totals: [row], timeentries: rows(60) });
+  expect(await read(entries(), report(60))).toEqual([1, 0]);
+  expect(await read(entries(), report(200))).toEqual([0, 1]);
+});
+
+it("tells the work of the add-on from the answers of the emulator, also when these overlap", async () => {
+  const traffic = watchTraffic(
+    () => [],
+    () => false,
+  );
+  const pause = (ms: number) => new Promise((done) => setTimeout(done, ms));
+  const ask = (answer: () => Response) =>
+    traffic.transport(new Request("https://api.example/v1/tags"), async () => {
+      await pause(500);
+      return answer();
+    });
+  const began = traffic.workMs();
+  await pause(40);
+  await Promise.all([ask(() => Response.json([])), ask(() => Response.json([]))]);
+  await expect(
+    ask(() => {
+      throw new Error("The emulator failed.");
+    }),
+  ).rejects.toThrow("The emulator failed.");
+  await pause(40);
+  const worked = traffic.workMs() - began;
+  // A timer can fire up to a millisecond early.
+  expect(worked).toBeGreaterThan(75);
+  expect(worked).toBeLessThan(500);
 });
 
 it("watches the jobs of an add-on and keeps the table of its projection", async () => {

@@ -615,6 +615,30 @@ describe("scheduled jobs", () => {
     expect(await trigger(7_201, 7_202)).toBe(1);
   });
 
+  it("checks on the Node timer for a set-up that has not finished when no job has a period", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    onTestFinished(() => void vi.useRealTimers());
+    const jobs = { setup: job({ run: () => undefined }) };
+    for (const [definition, checks] of [
+      [{ onInstalled: { start: "setup" }, jobs }, 1],
+      [{ jobs }, 0],
+    ] as const) {
+      const addon = defineAddon({ ...base, store: "sqlite", ...definition });
+      const { publicKeyPem: publicKey, close } = emulateAddon({
+        manifest: (await addon.compile()).manifest,
+        handler: () => new Response(),
+      });
+      const running = await serve(addon, { env, listener: false, db: sqlite(), publicKey });
+      onTestFinished(async () => {
+        await running.close();
+        await close();
+      });
+      const spy = vi.spyOn(running.addon, "runSchedules");
+      await vi.advanceTimersByTimeAsync(SCHEDULE_TICK_MS);
+      expect(spy).toHaveBeenCalledTimes(checks);
+    }
+  });
+
   it("runs from a Worker cron trigger and keeps each started job alive with waitUntil", async () => {
     const { addon, reads } = summaryAddon(undefined, "d1");
     const db = createD1Database(d1());

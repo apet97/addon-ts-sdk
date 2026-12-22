@@ -35,6 +35,7 @@ import {
 import { INVARIANT_PROJECTION, projectionDifference, reconcileProjections } from "./projections";
 import { outsideReceiver, type OutsideReceiver } from "./outside";
 import { formatRefusal, isRefusal, refusalLog, type TwinRefusal } from "./refusals";
+import { watchUpdates } from "./updates";
 import { databaseOn, virtualTime } from "./virtual-time";
 
 const PARENT_ORIGIN = "https://app.clockify.me";
@@ -546,6 +547,7 @@ export const INVARIANT_UNINSTALL_INSTALLATION = "uninstall removes the installat
 export const INVARIANT_UNINSTALL_DATA = "uninstall removes the add-on's rows";
 export const INVARIANT_UPGRADE_INSTALLATION = "upgrade keeps the installation";
 export const INVARIANT_JOB_PROGRESS = "a handler asks for the progress of a job that exists";
+export const INVARIANT_KEPT_FIELDS = "an update keeps the fields that it does not name";
 export const INVARIANT_REFUSED_MESSAGE =
   "a job goes on to its other messages when a service refuses one";
 export const INVARIANT_PAGES = "every page answers";
@@ -941,6 +943,8 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
           return dropped;
         });
     const dropAll = clock.clearFaults;
+    // After the line that takes the twin's fetch, so that it sees the add-on in the default steps too.
+    const updates = watchUpdates(clock);
     const reasons = emulatorRefusals(clock);
     // The add-on and the twin share one clock. A wait moves it at once, and a restart may shift the add-on's.
     const time = await virtualTime(clock);
@@ -1285,10 +1289,14 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
     };
     const immediate = options.invariants.filter((rule) => rule.immediate);
     const delivered = (options.settled ?? []).filter((rule) => rule.delivered);
-    /** Check the rules that opted in now, then let Clockify redeliver and check every rule. */
+    /**
+     * Check the rules that opted in now, then let Clockify redeliver and check every rule. An update that reset a field
+     * comes before the other rules, because one of them can fail for it.
+     */
     const settled = async (rules: readonly AddonInvariant[], phase: InvariantPhase) => {
       await verify(immediate, phase);
       await redeliver();
+      if (updates.lost.length) fail(INVARIANT_KEPT_FIELDS, phase, updates.lost.join("\n"));
       await verify(rules, phase);
     };
     const builtIn = async (

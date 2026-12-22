@@ -94,6 +94,16 @@
       "choice": "leave",
       "by": "open",
       "reason": "A second copy looks like a second alert. The page shows a message without a confirmation."
+    },
+    "period.lateTime": {
+      "choice": "days",
+      "by": "open",
+      "reason": "Until the next month ends. Each check reads this month and the one before. LATE_MONTHS in src/lib/usage.ts sets how many."
+    },
+    "settings.change": {
+      "choice": "custom",
+      "by": "open",
+      "reason": "A new limit and new thresholds count from the month of the change, and a month that has ended keeps its own. A new time zone and a new address count at the next check."
     }
   },
   "questions": {
@@ -158,17 +168,6 @@
       "choice": "webhook",
       "by": "open",
       "reason": "src/lib/alerts.ts has the content."
-    },
-    "late": {
-      "question": "How long does time count that somebody saves for a month that has ended?",
-      "options": {
-        "month": "Until the next month ends. A message for the ended month names it.",
-        "none": "Not at all. Time that is saved after the last check of a month sends nothing.",
-        "other": "For more months. Change LATE_MONTHS in src/lib/usage.ts."
-      },
-      "choice": "month",
-      "by": "open",
-      "reason": "Each check reads this month and the one before, with the limit and the thresholds that each of them had."
     },
     "overnight": {
       "question": "To which month belongs an entry that starts on the last day of a month and ends after midnight?",

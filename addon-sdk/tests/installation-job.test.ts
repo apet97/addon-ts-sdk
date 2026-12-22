@@ -10,12 +10,13 @@ import {
   type RuntimeEnv,
 } from "../src/define";
 import { awaitActivation, TOKEN_ACTIVATION_MS } from "../src/define/activation";
-import { createSqliteDatabase, sql } from "../src/stores/sqlite";
+import { createSqliteDatabase, sql, type SqlDatabase } from "../src/stores/sqlite";
 import {
   buildInstalledPayload,
   createTestLifecycleRequest,
   generateTestKeys,
   signTestToken,
+  openTwin,
 } from "../src/testing";
 
 const base = {
@@ -28,7 +29,10 @@ const parentOrigin = "https://app.clockify.me";
 /** Clockify's answer to a token that does not work yet, or not any more. */
 const refusal = () => Response.json({ code: 4017, message: "Token is not valid" }, { status: 401 });
 
-/** A Clockify that refuses the installation token until the add-on has answered INSTALLED, and then `lag` more calls. */
+/**
+ * A Clockify that refuses the installation token until the add-on has answered INSTALLED, and then `lag` more calls.
+ * With `state.answer` it answers every later call so.
+ */
 async function install(addon: CompiledAddon, { lag = 0, env = {} as RuntimeEnv } = {}) {
   const { manifest } = await addon.compile();
   const db = createSqliteDatabase(":memory:");
@@ -36,23 +40,25 @@ async function install(addon: CompiledAddon, { lag = 0, env = {} as RuntimeEnv }
     answered: false,
     refused: 0,
     gone: false,
-    app: undefined as AddonInstance | undefined,
+    answer: undefined as (() => Response) | undefined,
+    app: undefined as Pick<AddonInstance, "fetchHandler"> | undefined,
   };
   const emulator = emulateAddon({
     manifest,
     handler: (request) => (state.app ?? addon).fetchHandler(request),
   });
+  const clockify: typeof fetch = async (input, init) => {
+    if (state.gone || !state.answered || state.refused < lag) {
+      state.refused++;
+      return refusal();
+    }
+    return state.answer?.() ?? emulator.fetch(input, init);
+  };
   const app = await addon.ready({
     parentOrigin,
     publicKey: emulator.publicKeyPem,
     db,
-    fetch: async (input, init) => {
-      if (state.gone || !state.answered || state.refused < lag) {
-        state.refused++;
-        return refusal();
-      }
-      return emulator.fetch(input, init);
-    },
+    fetch: clockify,
     ...env,
   });
   onTestFinished(async () => {
@@ -86,13 +92,24 @@ async function install(addon: CompiledAddon, { lag = 0, env = {} as RuntimeEnv }
         sql("SELECT item_key FROM clockify_addon_data WHERE collection = 'clockify:setup'"),
       )
     ).length;
-  return { app, db, emulator, state, send, ended, receipts, marks };
+  return { app, db, emulator, clockify, ids, state, send, ended, receipts, marks };
 }
 
 function latch() {
   let release!: () => void;
   const ready = new Promise<void>((resolve) => (release = resolve));
   return { ready, release };
+}
+
+/** A `waitUntil`, and the end of all that it was given. */
+function background() {
+  const tasks: Promise<unknown>[] = [];
+  return {
+    waitUntil: (task: Promise<unknown>) => void tasks.push(task),
+    async finished() {
+      while (tasks.length) await Promise.allSettled(tasks.splice(0));
+    },
+  };
 }
 
 describe("onInstalled: { start }", { timeout: 20_000 }, () => {
@@ -558,6 +575,299 @@ describe("onInstalled: { start }", { timeout: 20_000 }, () => {
       jobs: { setup: { run: () => undefined }, once: { states, run: () => undefined } },
     });
     expect(() => addon.compile({ operations: [] })).toThrow(message);
+  });
+});
+
+describe("a set-up that failed", { timeout: 20_000 }, () => {
+  const MINUTE = 60_000;
+  const down = () => Response.json({ message: "Internal Server Error" }, { status: 500 });
+  const noScope = () =>
+    Response.json(
+      { code: 401, message: "Addon with id 64a does not have permission TAG_WRITE." },
+      { status: 401 },
+    );
+
+  /**
+   * An add-on with a set-up that adds a tag, installed while Clockify gives `answer`. Only the test and a run move its
+   * clock: each run takes 20 seconds.
+   */
+  async function failedSetup(answer: () => Response) {
+    const onError = vi.fn();
+    const clock = { now: Date.now() };
+    let runs = 0;
+    const addon = defineAddon({
+      ...base,
+      onInstalled: { start: "setup" },
+      onStatusChanged: () => undefined,
+      jobs: {
+        setup: job({
+          uses: ["tags.create"],
+          async run(ctx) {
+            runs++;
+            clock.now += 20_000;
+            // Unlike a read, a write is not sent again when Clockify answers 500.
+            await ctx.clockify.tags.create({ name: "Travel" });
+          },
+        }),
+        other: job({ run: () => undefined }),
+      },
+    });
+    const env = { onError, now: () => clock.now };
+    const context = await install(addon, { env });
+    const { app, db, emulator, clockify, state, ids, send, ended } = context;
+    const { waitUntil, finished } = background();
+    state.app = { fetchHandler: (request) => app.fetchHandler(request, waitUntil) };
+    /** One check of the schedules, with all that it starts. */
+    const check = async (instance = app) => {
+      const { waitUntil, finished } = background();
+      await instance.runSchedules({ waitUntil });
+      await finished();
+    };
+    /** Another process with the same database. */
+    const another = async (database: SqlDatabase = db) => {
+      const instance = await addon.instantiate({
+        parentOrigin,
+        publicKey: emulator.publicKeyPem,
+        db: database,
+        fetch: clockify,
+        ...env,
+      });
+      onTestFinished(() => instance.shutdown());
+      return instance;
+    };
+    /** Run another job, of this installation or of one more in the same process. */
+    const otherJob = async (workspaceId = ids.workspaceId) => {
+      const bind = () => Promise.resolve({} as never);
+      const jobs = app.jobs.forInstallation({ ...ids, workspaceId }, bind, waitUntil);
+      expect((await jobs.start("other")).status).toBe("started");
+      await finished();
+    };
+    const triggers = {
+      "the next event": async () => {
+        const event = await emulator.sendLifecycle("STATUS_CHANGED", { status: "ACTIVE" });
+        expect(event.status).toBe(204);
+        await finished();
+      },
+      "a check of the schedules": () => check(),
+      "the end of another job": () => otherJob(),
+    };
+    /** Install the add-on, and wait until its set-up has failed. */
+    const installed = async () => {
+      expect(await send()).toBe(204);
+      expect(await ended()).toBe("failed");
+      await finished();
+    };
+    state.answer = answer;
+    await installed();
+    return {
+      ...context,
+      onError,
+      clock,
+      check,
+      installed,
+      another,
+      otherJob,
+      triggers,
+      runs: () => runs,
+    };
+  }
+
+  it.each(["the next event", "a check of the schedules", "the end of another job"] as const)(
+    "starts again at %s after its pause, until a run succeeds",
+    async (name) => {
+      const { triggers, clock, state, runs, marks, onError } = await failedSetup(down);
+      const trigger = triggers[name];
+      await trigger();
+      expect(runs()).toBe(1);
+      clock.now += 5 * MINUTE;
+      await trigger();
+      expect(runs()).toBe(2);
+      // The second pause is longer.
+      clock.now += 5 * MINUTE;
+      await trigger();
+      expect(runs()).toBe(2);
+      expect(onError).toHaveBeenCalledTimes(2);
+      state.answer = undefined;
+      clock.now += 5 * MINUTE;
+      await trigger();
+      expect(runs()).toBe(3);
+      expect(await marks()).toBe(0);
+      clock.now += 1_440 * MINUTE;
+      await trigger();
+      expect(runs()).toBe(3);
+      expect(onError).toHaveBeenCalledTimes(2);
+    },
+  );
+
+  it("is among the runs that a check of the schedules returns", async () => {
+    const { app, clock, state } = await failedSetup(down);
+    expect(await app.runSchedules()).toEqual([]);
+    state.answer = undefined;
+    clock.now += 5 * MINUTE;
+    const [outcome, ...others] = await app.runSchedules();
+    if (outcome.status !== "started") throw new Error("The set-up did not start.");
+    expect(outcome.job).toBe("setup");
+    expect((await outcome.completion).status).toBe("succeeded");
+    expect(others).toEqual([]);
+  });
+
+  it("ends before the twin's runSchedules() does", async () => {
+    let answer: (() => Response) | undefined = down;
+    const addon = defineAddon({
+      ...base,
+      onInstalled: { start: "setup" },
+      jobs: {
+        setup: job({
+          uses: ["tags.create"],
+          run: async (ctx) => (await ctx.clockify.tags.create({ name: "Travel" })).name,
+        }),
+      },
+    });
+    const twin = await openTwin({
+      addon,
+      emulate: emulateAddon,
+      database: async () => ({ db: createSqliteDatabase(":memory:") }),
+      transport: async (request, next) => answer?.() ?? next(request),
+      env: { onError: vi.fn() },
+    });
+    onTestFinished(() => twin.close());
+    expect(await twin.finished("setup")).toBe("failed");
+    answer = undefined;
+    expect(await twin.runSchedules()).toEqual([
+      { job: "setup", status: "succeeded", result: "Travel" },
+    ]);
+    expect(await twin.runSchedules()).toEqual([]);
+  });
+
+  it.each([
+    [
+      "with pauses that double up to a day while Clockify is down",
+      down,
+      [5, 10, 20, 40, 80, 160, 320, 640, 1_280, 1_440, 1_440],
+      "Clockify request failed (HTTP 500).",
+    ],
+    [
+      "once a day while a scope is missing, and the report names the scope",
+      noScope,
+      [1_440, 1_440],
+      "Clockify request failed (HTTP 401). The add-on lacks the scope TAG_WRITE.",
+    ],
+  ])("starts again %s", async (_, answer, pauses, message) => {
+    const { check, clock, runs, onError } = await failedSetup(answer);
+    const start = clock.now - 20_000;
+    const starts = [0];
+    const end = pauses.reduce((sum, pause) => sum + pause);
+    for (let minute = 5; minute <= end; minute += 5) {
+      const before = runs();
+      clock.now = start + minute * MINUTE;
+      await check();
+      if (runs() > before) starts.push(minute);
+    }
+    const waits = starts.slice(1).map((minute, index) => minute - starts[index]!);
+    expect(waits).toEqual(pauses);
+    expect(new Set(onError.mock.calls.map(([error]) => error.message))).toEqual(new Set([message]));
+    expect(onError).toHaveBeenCalledTimes(pauses.length + 1);
+  });
+
+  it("has one try for each pause when two processes check at the same time", async () => {
+    // The second process stops before its first query, then before its second one, and so on. The first process does its
+    // whole check meanwhile.
+    for (let query = 1, stopped = true; stopped; query++) {
+      const { db, another, check, clock, runs } = await failedSetup(down);
+      const stop = latch();
+      const go = latch();
+      let left = Infinity;
+      const step = async () => {
+        if (--left) return;
+        stop.release();
+        await go.ready;
+      };
+      const second = await another({
+        dialect: db.dialect,
+        run: (statement) => step().then(() => db.run(statement)),
+        atomic: (statements) => step().then(() => db.atomic(statements)),
+      });
+      clock.now += 5 * MINUTE;
+      left = query;
+      const checked = check(second).then(() => false);
+      stopped = await Promise.race([stop.ready.then(() => true), checked]);
+      await check();
+      go.release();
+      await checked;
+      expect([query, runs()]).toEqual([query, 2]);
+    }
+  });
+
+  it("goes on with its pauses in another process", async () => {
+    const { app, another, check, clock, runs, state, marks } = await failedSetup(down);
+    clock.now += 5 * MINUTE;
+    await check();
+    expect(runs()).toBe(2);
+    await app.shutdown();
+    const second = await another();
+    clock.now += 5 * MINUTE;
+    await check(second);
+    expect(runs()).toBe(2);
+    state.answer = undefined;
+    clock.now += 5 * MINUTE;
+    await check(second);
+    expect(runs()).toBe(3);
+    expect(await marks()).toBe(0);
+  });
+
+  it("ends when the add-on is removed during the pause", async () => {
+    const setup = await failedSetup(down);
+    const { app, emulator, ids, state, clock, check, otherJob, runs, onError } = setup;
+    const { installations } = app.stores;
+    const installation = (await installations.load(ids.workspaceId, ids.addonId))!;
+    await installations.save({ ...installation, workspaceId: "another" });
+    expect((await emulator.sendLifecycle("DELETED")).status).toBe(204);
+    state.answer = undefined;
+    clock.now += 5 * MINUTE;
+    await check();
+    await otherJob("another");
+    expect(runs()).toBe(1);
+    expect(onError).toHaveBeenCalledTimes(1);
+    expect(await app.residualData(ids)).toEqual({});
+  });
+
+  it("starts at once when Clockify installs the add-on again, and counts its pauses anew", async () => {
+    const { installed, check, clock, runs } = await failedSetup(down);
+    clock.now += 5 * MINUTE;
+    await check();
+    expect(runs()).toBe(2);
+    await installed();
+    expect(runs()).toBe(3);
+    clock.now += 5 * MINUTE;
+    await check();
+    expect(runs()).toBe(4);
+  });
+
+  it("stays finished when a later run of the same job fails", async () => {
+    const clock = { now: Date.now() };
+    let broken = false;
+    const addon = defineAddon({
+      ...base,
+      onInstalled: { start: "sync" },
+      jobs: {
+        sync: job({
+          every: "hour",
+          run() {
+            if (broken) throw new Error("Broken.");
+          },
+        }),
+      },
+    });
+    const env = { onError: vi.fn(), now: () => clock.now };
+    const { app, send, ended, marks } = await install(addon, { env });
+    expect(await send()).toBe(204);
+    expect(await ended("sync")).toBe("succeeded");
+    broken = true;
+    clock.now += 60 * MINUTE;
+    const [outcome] = await app.runSchedules();
+    if (outcome.status !== "started") throw new Error("The job did not start.");
+    expect((await outcome.completion).status).toBe("failed");
+    expect(await marks()).toBe(0);
   });
 });
 

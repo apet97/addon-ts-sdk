@@ -178,9 +178,10 @@ export class AddonInstance extends ClockifyAddon<AddonPlan["manifest"]> {
   };
 
   /**
-   * Start each due scheduled job. The Node runtime calls this on a timer and a Worker from its cron trigger. When your
-   * own scheduler calls it, give `now`, the time for which it planned the call: then no job starts before its period
-   * ends. Without `now` a job can start up to a minute early, because such calls are late by a different time each time.
+   * Start each due scheduled job, and each set-up of an installation that has not finished. The Node runtime calls this
+   * on a timer and a Worker from its cron trigger. When your own scheduler calls it, give `now`, the time for which it
+   * planned the call: then no job starts before its period ends. Without `now` a job can start up to a minute early,
+   * because such calls are late by a different time each time.
    */
   runSchedules(
     options: { readonly now?: number; readonly waitUntil?: WaitUntil } = {},

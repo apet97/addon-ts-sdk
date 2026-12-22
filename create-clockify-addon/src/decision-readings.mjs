@@ -1,6 +1,6 @@
 import { client, sdk } from "./compile.mjs";
 import { isChoice } from "./resource-flow.mjs";
-import { bare, elementName, memberName } from "./syntax.mjs";
+import { bare, elementName, memberName, returned } from "./syntax.mjs";
 import { wideWindow } from "./viewer-zone.mjs";
 
 /** The helpers of the client that give a person's entries, running timers too. */
@@ -31,7 +31,6 @@ export function decisionReadings({
   where,
   packageOf,
   sourcesOf,
-  returnsOf,
   zoneSource,
   isReportRow,
   escapeReason,
@@ -130,7 +129,7 @@ export function decisionReadings({
       return [node.whenTrue, node.whenFalse];
     if (ts.isBinaryExpression(node) && isChoice(ts, node))
       return [node.left, node.right];
-    if (ts.isFunctionLike(node)) return returnsOf(node);
+    if (ts.isFunctionLike(node)) return returned(ts, node);
     return ts.isVariableDeclaration(node) && ts.isIdentifier(node.name)
       ? sourcesOf(node.name)
       : [];
