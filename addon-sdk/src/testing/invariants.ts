@@ -352,6 +352,7 @@ export type DefaultName =
   | "an outside service asks to wait"
   | "the answer of an outside service gets lost"
   | "a person changes an entry while an outside service answers"
+  | "an admin decides on a request while an outside service answers"
   | "an outside service refuses the first of several messages";
 
 /** What an author says about a default step or fault: how often it comes, or why it never does. */
@@ -1116,9 +1117,15 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
         trace.push(line);
         count(faultCounts, name);
       },
-      (random, about) => {
-        jobs.changes();
-        return people.change(random, about);
+      {
+        change(random, about) {
+          jobs.changes();
+          return people.change(random, about);
+        },
+        decide(random) {
+          jobs.changes();
+          return people.decide(random);
+        },
       },
     );
     const jobs = watchMessages(addon, services.answer, refuse);

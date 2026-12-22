@@ -100,6 +100,10 @@ const WITH_CLIENT = id("c", 1);
 const WITHOUT_CLIENT = id("c", 2);
 const ARCHIVED = id("c", 3);
 /** Whether the harness made the record, so an author's steps and rules do not count on it. */
+/** The policy for time off that every emulator has. */
+const POLICY = "000000000000000000000f01";
+const REQUEST = id("f", 0x2000);
+const TIMESHEET = id("f", 0x2001);
 const seeded = (record: string) => record.startsWith("eda1");
 
 type Row = Readonly<Record<string, unknown>>;
@@ -169,6 +173,11 @@ const LEADS = {
     { id: TIMEKEEPER, name: "Everyday Timekeeper" },
   ],
 };
+/** Whether a job sends messages, and the add-on hears of a decision on a request of this kind. */
+const hears = ({ messages, events }: Declared, event: string) => messages && events.includes(event);
+export const hearsOfTimeOff = (facts: Declared) => hears(facts, "TIME_OFF_REQUEST_APPROVED");
+export const hearsOfTimesheets = (facts: Declared) =>
+  hears(facts, "APPROVAL_REQUEST_STATUS_UPDATED");
 const readsAttendance = ({ operations }: Declared) => operations.includes("reports.attendance");
 /** The ordinary records that this add-on does without. */
 export const missingRecords = (facts: Declared) =>
@@ -201,6 +210,45 @@ export function ordinaryRecords(
       person(MANAGER, "Everyday Manager", WITHOUT_MANAGERS.includes(plan) ? [] : [LEADS]),
       person(TIMEKEEPER, "Everyday Timekeeper"),
     ],
+    // Somebody waits for an answer about this week and the next one.
+    ...(hearsOfTimeOff(facts) && {
+      timeOffRequests: [
+        {
+          id: REQUEST,
+          policyId: POLICY,
+          userId: NAMESAKE,
+          timeUnit: "DAYS",
+          status: { statusType: "PENDING" },
+          timeOffPeriod: {
+            period: { start: iso(monday), end: iso(monday + 12 * DAY - 1_000) },
+            halfDay: false,
+          },
+        },
+      ],
+    }),
+    // The emulator lists a timesheet when each entry of its week has a project, so it is one of a week without entries.
+    ...(hearsOfTimesheets(facts) && {
+      approvals: [
+        {
+          id: TIMESHEET,
+          dateRange: { start: iso(monday - 42 * DAY), end: iso(monday - 35 * DAY - 1_000) },
+          owner: {
+            userId: NAMESAKE,
+            userName: "Everyday Person",
+            timeZone: "UTC",
+            startOfWeek: "MONDAY",
+          },
+          status: {
+            state: "PENDING",
+            updatedBy: NAMESAKE,
+            updatedByUserName: "Everyday Person",
+            updatedAt: iso(monday - 35 * DAY),
+            note: "",
+          },
+          type: "TIMESHEET",
+        },
+      ],
+    }),
     ...((entries || projects) && {
       clients: [{ id: CLIENT, name: "Everyday client", archived: false }],
       projects: [
@@ -581,6 +629,40 @@ export class People {
     const now = this.entry(entryId)?.timeInterval.end;
     const taken = deletes ? !now : Date.parse(now!) === half;
     return taken ? `${userId} ${deletes ? "deletes" : "halves"} ${entryId}` : undefined;
+  }
+
+  /**
+   * The installing user approves or rejects a request of the harness that waits: time off, or a timesheet. As with
+   * `change`, the add-on has the delivery when this returns, unless it has to wait for work of the add-on.
+   */
+  async decide(random: InvariantRandom): Promise<string | undefined> {
+    const { state, userId } = this.world.clock;
+    const timeOff = (
+      state.timeOffRequests as { id: string; policyId: string; status: { statusType: string } }[]
+    ).find(({ id: request, status }) => request === REQUEST && status.statusType === "PENDING");
+    const timesheet = (state.approvals as { id: string; status: { state: string } }[]).find(
+      ({ id: request, status }) => request === TIMESHEET && status.state === "PENDING",
+    );
+    const request = random.pick([timeOff, timesheet].filter((one) => one !== undefined));
+    if (!request) return undefined;
+    const answer = random.pick(["APPROVED", "REJECTED"]);
+    const path =
+      request === timeOff
+        ? `/time-off/policies/${timeOff.policyId}/requests/${REQUEST}`
+        : `/approval-requests/${TIMESHEET}`;
+    let over = false;
+    this.changes.push(
+      this.send(userId, "PATCH", path, request === timeOff ? { status: answer } : { state: answer })
+        .catch(() => undefined)
+        .then(() => {
+          over = true;
+        }),
+    );
+    await until(() => over);
+    const now =
+      timeOff && request === timeOff ? timeOff.status.statusType : timesheet?.status.state;
+    if (now !== answer) return undefined;
+    return `${userId} answers ${answer} to the ${request === timeOff ? "time off" : "timesheet"} ${request.id}`;
   }
 
   /** The deliveries of all these changes came to the add-on. */

@@ -77,7 +77,10 @@ const hourly = {
 const suite = (invariants: readonly AddonInvariant[] = []) =>
   defineInvariants({ ...failingWorld, steps: [hourly], invariants, runs: 4, length: 6 });
 
-const nobodyActs = () => Promise.resolve(undefined);
+const nobodyActs = {
+  change: () => Promise.resolve(undefined),
+  decide: () => Promise.resolve(undefined),
+};
 
 /** The add-on, which also hears of each entry that a person changes. */
 const hearing = (addon: CompiledAddon, heard: () => void = () => undefined) =>
@@ -282,8 +285,9 @@ describe("the outside services of a run", { timeout: 120_000 }, () => {
     ]);
     expect(waiting).toEqual([]);
     for (const { name } of SERVICE_FAULTS)
-      // This add-on reads no entries that a person could change.
-      if (!name.startsWith("a person")) expect(report.faults[name], name).toBeGreaterThan(0);
+      // This add-on reads no entries and no requests that a person could change.
+      if (!name.endsWith("while an outside service answers"))
+        expect(report.faults[name], name).toBeGreaterThan(0);
     expect(report.faults["an outside service refuses the first of several messages"]).toBe(1);
   });
 

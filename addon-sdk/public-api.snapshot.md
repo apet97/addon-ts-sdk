@@ -8617,7 +8617,7 @@ export interface InvariantWorld {
     compared(count: number, what: string): void;
 }
 /** A step, a fault or a group of records that the harness adds to every suite. */
-export type DefaultName = "the ordinary records of a workspace" | "one big workspace" | "a person logs an entry" | "a person starts a timer and stops it" | "a person deletes an entry and restores it" | "a person splits an entry" | "a person edits an entry to nothing and back" | "a person duplicates an entry" | "a person moves an entry to another project and day" | "a person logs an entry over midnight" | "an admin sets a project's rate to 0 or back" | "an admin saves the settings without a change" | "a project loses its client, its task and its members" | "a new member joins and logs time" | "the installing user changes the time zone and the week start" | "a week passes" | "a month passes" | "a year passes" | "the add-on is down for three weeks" | "the add-on is down for ten weeks" | "one operation fails while the others work" | "the requests of one record fail" | "Clockify refuses a write" | "Clockify limits the rate of writes for a second" | "Clockify hangs on a read" | "a delivery comes late" | "a delivery comes twice" | "a delivery never comes" | "two deliveries come in the wrong order" | "two deliveries come at the same time" | "a new entry is not found at first" | "a person edits the entry while its delivery is on the way" | "a person edits the entry while a 429 is waited out" | "a person edits the entry after a write whose answer got lost" | "a record goes while a list is read" | "a record goes while a list is read, and the second look fails" | "the process stops in the middle of a job" | "an outside service refuses a message" | "an outside service is down" | "an outside service asks to wait" | "the answer of an outside service gets lost" | "a person changes an entry while an outside service answers" | "an outside service refuses the first of several messages";
+export type DefaultName = "the ordinary records of a workspace" | "one big workspace" | "a person logs an entry" | "a person starts a timer and stops it" | "a person deletes an entry and restores it" | "a person splits an entry" | "a person edits an entry to nothing and back" | "a person duplicates an entry" | "a person moves an entry to another project and day" | "a person logs an entry over midnight" | "an admin sets a project's rate to 0 or back" | "an admin saves the settings without a change" | "a project loses its client, its task and its members" | "a new member joins and logs time" | "the installing user changes the time zone and the week start" | "a week passes" | "a month passes" | "a year passes" | "the add-on is down for three weeks" | "the add-on is down for ten weeks" | "one operation fails while the others work" | "the requests of one record fail" | "Clockify refuses a write" | "Clockify limits the rate of writes for a second" | "Clockify hangs on a read" | "a delivery comes late" | "a delivery comes twice" | "a delivery never comes" | "two deliveries come in the wrong order" | "two deliveries come at the same time" | "a new entry is not found at first" | "a person edits the entry while its delivery is on the way" | "a person edits the entry while a 429 is waited out" | "a person edits the entry after a write whose answer got lost" | "a record goes while a list is read" | "a record goes while a list is read, and the second look fails" | "the process stops in the middle of a job" | "an outside service refuses a message" | "an outside service is down" | "an outside service asks to wait" | "the answer of an outside service gets lost" | "a person changes an entry while an outside service answers" | "an admin decides on a request while an outside service answers" | "an outside service refuses the first of several messages";
 /** What an author says about a default step or fault: how often it comes, or why it never does. */
 export type DefaultChoice = {
     /** How often it comes for each time that another default comes: a whole number from 1. */
@@ -9098,7 +9098,7 @@ export declare function projectionDifference(world: InvariantWorld, projection: 
  * many receivers, and one that refuses its message must not keep the others from theirs.
  */
 import { type CompiledAddon } from "../define/index.js";
-import type { Declared } from "./everyday.js";
+import { type Declared } from "./everyday.js";
 import type { DefaultName, InvariantRandom } from "./invariants.js";
 import type { OutsideAnswer, OutsideReceiver } from "./outside.js";
 /** A message that a run of a job gave to `ctx.deliver`. */
@@ -9163,6 +9163,8 @@ interface Meeting {
     stayDown(messages: number): void;
     /** Let a person change the entry that the message names, or another one, and say what they did. */
     change(): Promise<string | undefined>;
+    /** Let an admin decide on a request for time off or on a timesheet, and say what they did. */
+    decide(): Promise<string | undefined>;
 }
 /** What goes wrong at an outside service when a message of a job arrives. */
 export interface ServiceFault {
@@ -9181,7 +9183,10 @@ export declare const FIRST_REFUSED: {
  * Services that fail as a seed chooses. In each run of a job, a message that arrives meets one of `faults` with the
  * chance `rate`, until one did. After `recover` the services take everything, until `failAgain`.
  */
-export declare function failingServices(faults: readonly ServiceFault[], randomOf: (run: number) => InvariantRandom, rate: number, met: (name: DefaultName, line: string) => void, change: (random: InvariantRandom, about: string) => Promise<string | undefined>): {
+export declare function failingServices(faults: readonly ServiceFault[], randomOf: (run: number) => InvariantRandom, rate: number, met: (name: DefaultName, line: string) => void, people: {
+    change(random: InvariantRandom, about: string): Promise<string | undefined>;
+    decide(random: InvariantRandom): Promise<string | undefined>;
+}): {
     readonly answer: MessageAnswer;
     recover(): void;
     failAgain(): void;

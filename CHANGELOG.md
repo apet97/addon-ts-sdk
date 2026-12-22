@@ -263,7 +263,7 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
     not found at first, a person edits the entry that the add-on writes, also when the answer to the write got lost, a
     record goes while a list is read, and the second look can fail, the process stops in the middle of a job, and an
     outside service refuses a message, is down, asks to wait, loses its answer, or answers after a person changed an
-    entry.
+    entry or an admin decided on time off or a timesheet.
 
   Each run has three of these steps, every second one with a fault. `defaults` of the suite weighs one or leaves it
   out with a reason. The proposal shows each reason to the person who approves, and refuses a reason or a weight that

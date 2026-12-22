@@ -4,7 +4,7 @@
  */
 import { redefineAddon, type AddonJobContext, type CompiledAddon } from "../define";
 import type { DeliveryMessage } from "../define/deliver";
-import type { Declared } from "./everyday";
+import { hearsOfTimeOff, hearsOfTimesheets, type Declared } from "./everyday";
 import type { DefaultName, InvariantRandom } from "./invariants";
 import type { OutsideAnswer, OutsideReceiver } from "./outside";
 
@@ -210,6 +210,8 @@ interface Meeting {
   stayDown(messages: number): void;
   /** Let a person change the entry that the message names, or another one, and say what they did. */
   change(): Promise<string | undefined>;
+  /** Let an admin decide on a request for time off or on a timesheet, and say what they did. */
+  decide(): Promise<string | undefined>;
 }
 
 /** What goes wrong at an outside service when a message of a job arrives. */
@@ -271,6 +273,15 @@ export const SERVICE_FAULTS: readonly ServiceFault[] = [
       return accept();
     },
   },
+  {
+    name: "an admin decides on a request while an outside service answers",
+    applies: (facts) => hearsOfTimeOff(facts) || hearsOfTimesheets(facts),
+    async answer({ accept, tell, decide }) {
+      const what = await decide();
+      if (what) tell(`answers late, and meanwhile ${what}`);
+      return accept();
+    },
+  },
 ];
 
 /** The fault that plays a run once more: see `refused` of {@link watchMessages}. */
@@ -288,7 +299,10 @@ export function failingServices(
   randomOf: (run: number) => InvariantRandom,
   rate: number,
   met: (name: DefaultName, line: string) => void,
-  change: (random: InvariantRandom, about: string) => Promise<string | undefined>,
+  people: {
+    change(random: InvariantRandom, about: string): Promise<string | undefined>;
+    decide(random: InvariantRandom): Promise<string | undefined>;
+  },
 ): { readonly answer: MessageAnswer; recover(): void; failAgain(): void } {
   /** The random source of each run without a fault so far. Runs at the same time do not change each other's. */
   const sources = new Map<number, InvariantRandom | undefined>();
@@ -317,7 +331,8 @@ export function failingServices(
             `${service} ${what}: the message ${JSON.stringify(id)} of the job ${job}`,
           ),
         stayDown: (messages) => void down.set(service, messages),
-        change: () => change(random, `${id} ${body}`),
+        change: () => people.change(random, `${id} ${body}`),
+        decide: () => people.decide(random),
       });
     },
     recover() {

@@ -908,6 +908,106 @@ const reported = {
   length: 6,
 };
 
+interface RequestLists {
+  readonly timeOff: {
+    list(request: object): Promise<{ requests: { id: string; status: { statusType: string } }[] }>;
+  };
+  readonly approvals: {
+    list(
+      request: object,
+    ): Promise<{ approvalRequest: { id: string; status: { state: string } } }[]>;
+  };
+}
+/** An add-on whose hourly job tells a service how each request stands, again when that changes. */
+const answers = (kind: "time off" | "timesheet", bug?: "keeps what is true after the message") => {
+  const read = async (ctx: AddonJobContext) => {
+    const { timeOff, approvals } = ctx.clockify as unknown as RequestLists;
+    if (kind === "time off") {
+      const { requests } = await timeOff.list({ statuses: ["ALL"], page: 1, pageSize: 200 });
+      return new Map(requests.map(({ id, status }) => [id, status.statusType]));
+    }
+    // No recording lists the rejected ones.
+    const lists = ["PENDING", "APPROVED"].map((status) =>
+      approvals.list({ status, page: 1, "page-size": 200 }),
+    );
+    return new Map(
+      (await Promise.all(lists))
+        .flat()
+        .map(({ approvalRequest: { id, status } }) => [id, status.state]),
+    );
+  };
+  return defineAddon({
+    ...base,
+    key: "answers",
+    minimalSubscriptionPlan: "ENTERPRISE",
+    outside: { chat: { ...outside.chat, sends: ["the state of each request"] } },
+    delivery: { lostAnswer: "send-again" },
+    webhooks: {
+      decided: webhook({
+        events: [
+          kind === "time off" ? "TIME_OFF_REQUEST_APPROVED" : "APPROVAL_REQUEST_STATUS_UPDATED",
+        ],
+        // The hourly job reads each request again.
+        handler() {},
+      }),
+    },
+    jobs: {
+      tell: job({
+        every: "hour",
+        concurrency: "one-per-workspace",
+        uses: [kind === "time off" ? "timeOff.list" : "approvals.list"],
+        async run(ctx) {
+          const { deliver } = ctx as unknown as WithOutside<AddonJobContext, typeof outside>;
+          const all = ctx as unknown as AddonJobContext;
+          for (const [id, state] of await read(all)) {
+            const told = (await ctx.storage.get<{ state: string; times: number }>("told", id))
+              ?.value;
+            if (told?.state === state) continue;
+            const times = (told?.times ?? 0) + 1;
+            const body = { id, state };
+            const sent = await deliver("chat", { id: `${id}-${times}`, to: "requests", body });
+            if (sent.status !== "delivered") continue;
+            const now = bug ? ((await read(all)).get(id) ?? state) : state;
+            await ctx.storage.put("told", id, { state: now, times });
+          }
+        },
+      }),
+    },
+  } as never) as CompiledAddon;
+};
+const answered = (list: "timeOffRequests" | "approvals") => ({
+  // The emulator lists a timesheet only when each entry of its week has a project.
+  setup: (world: InvariantWorld) => void (recordsOf<Entry>(world, "entries").length = 0),
+  invariants: [],
+  settled: [
+    {
+      name: "the service knows how each request stands",
+      check(world: InvariantWorld) {
+        const last = new Map(
+          world.outside.calls
+            .map(({ body }) => JSON.parse(body) as { id: string; state: string })
+            .map(({ id, state }) => [id, state]),
+        );
+        const requests = recordsOf<{ id: string; status: { state?: string; statusType?: string } }>(
+          world,
+          list,
+        );
+        world.compared(requests.length, "a request");
+        for (const { id, status } of requests) {
+          const should = status.statusType ?? status.state;
+          if (status.state === "REJECTED") continue;
+          if (last.get(id) !== should)
+            return `The service has ${last.get(id)} for ${id}, not ${should}.`;
+        }
+        return undefined;
+      },
+    },
+  ],
+  steps: [anHour],
+  settle,
+  faultRate: 1,
+});
+
 const limits = managedSettings({
   tabs: {
     limits: tab({
@@ -1338,6 +1438,20 @@ const CASES: readonly Case[] = [
     wrong: reporter("keeps what is true after the message"),
     right: reporter(),
     suite: reported,
+  },
+  {
+    bug: "takes what it knows of time off after a message for what it sent",
+    world: ["an admin decides on a request while an outside service answers", RECORDS],
+    wrong: answers("time off", "keeps what is true after the message"),
+    right: answers("time off"),
+    suite: answered("timeOffRequests"),
+  },
+  {
+    bug: "takes what it knows of a timesheet after a message for what it sent",
+    world: ["an admin decides on a request while an outside service answers", RECORDS],
+    wrong: answers("timesheet", "keeps what is true after the message"),
+    right: answers("timesheet"),
+    suite: answered("approvals"),
   },
 ];
 
