@@ -270,6 +270,9 @@ export async function trailLength(db: SqlDatabase, workspaceId: string) {
   return sqlInt(row?.n, "n");
 }
 
+/** Events of one moment follow the order of EVENTS, so what came of a decision stands above the decision. */
+const STEP = `CASE a.event ${EVENTS.map((event, step) => `WHEN '${event}' THEN ${step}`).join(" ")} END`;
+
 /** One part of the audit events, newest first. */
 export async function trail(
   db: SqlDatabase,
@@ -278,7 +281,7 @@ export async function trail(
 ) {
   const rows = await db.run(
     sql(
-      "SELECT a.audit_id, a.at, a.event, a.detail, r.* FROM audit a JOIN reviews r ON r.workspace_id = a.workspace_id AND r.review_id = a.review_id WHERE a.workspace_id = ? ORDER BY a.at DESC, a.audit_id LIMIT ? OFFSET ?",
+      `SELECT a.audit_id, a.at, a.event, a.detail, r.* FROM audit a JOIN reviews r ON r.workspace_id = a.workspace_id AND r.review_id = a.review_id WHERE a.workspace_id = ? ORDER BY a.at DESC, ${STEP} DESC, r.client_name, a.audit_id LIMIT ? OFFSET ?`,
       [workspaceId, limit, offset],
     ),
   );

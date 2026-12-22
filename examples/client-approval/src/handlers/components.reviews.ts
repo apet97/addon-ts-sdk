@@ -43,6 +43,12 @@ const SAID: Readonly<
   superseded: () => "a newer submission replaced this one.",
 };
 
+/** The newest period first, then by person and client. The table and the links have this order. */
+const inOrder = (a: Current, b: Current) =>
+  b.periodStart - a.periodStart ||
+  a.ownerName.localeCompare(b.ownerName) ||
+  a.clientName.localeCompare(b.clientName);
+
 const handler: ComponentHandler<"components.reviews"> = async (ctx) => {
   const db = database(ctx.db);
   const { timeZone } = await viewerCalendar(ctx.clockify, ctx.claims);
@@ -77,6 +83,7 @@ const handler: ComponentHandler<"components.reviews"> = async (ctx) => {
   const links = await Promise.all(
     reviews
       .filter((review) => review.phase === "open" && !expired(review, now))
+      .sort(inOrder)
       .map(async (review) =>
         text({
           id: `link-${review.reviewId}`,
@@ -109,10 +116,7 @@ const handler: ComponentHandler<"components.reviews"> = async (ctx) => {
         ],
         rows: reviews,
         key: (review) => review.reviewId,
-        order: (a, b) =>
-          b.periodStart - a.periodStart ||
-          a.ownerName.localeCompare(b.ownerName) ||
-          a.clientName.localeCompare(b.clientName),
+        order: inOrder,
         empty: "No submitted timesheet waits for a client.",
       }),
       form({

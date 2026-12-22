@@ -84,6 +84,50 @@ for (const store of stores) {
     });
   });
 
+  test(`${store}: the page lists the links as its table does, and what came of a decision above the decision`, async (t) => {
+    const it = await lab(t, store, { beta: "Ben Roe", without: ["internal"] });
+    await it.deliver();
+    // The IDs are random. Give Beta the first one, and later all events one time and IDs in the order of their names.
+    const first = sql(
+      "SELECT review_id FROM reviews ORDER BY client_name DESC LIMIT 1",
+    );
+    const [beta] = await it.db.run(first);
+    await it.db.run(
+      sql("UPDATE audit SET review_id = '0' WHERE review_id = ?", [
+        sqlText(beta?.review_id, "review_id"),
+      ]),
+    );
+    await it.db.run(
+      sql("UPDATE reviews SET review_id = '0' WHERE review_id = ?", [
+        sqlText(beta?.review_id, "review_id"),
+      ]),
+    );
+    const approvers = ["Acme: Jane Doe", "Beta: Ben Roe"];
+    assert.deepEqual([...(await it.links()).keys()], approvers);
+    for (const approver of approvers)
+      assert.equal((await it.answer(approver, "Approve")).status, 200);
+    await it.db.run(
+      sql("UPDATE audit SET at = 0, audit_id = event || review_id"),
+    );
+    const page = await it.page("/components/reviews");
+    assert.deepEqual(
+      [...page.matchAll(/<li>[^<]+?: (Acme|Beta), [^<]+?: ([^<]+)<\/li>/g)].map(
+        ([, client, said]) => `${client}: ${said}`,
+      ),
+      [
+        "Acme: the decision is applied in Clockify.",
+        "Beta: the decision is applied in Clockify.",
+        "Acme: Approved by 1 of 2 clients; waiting for: Beta.",
+        "Acme: Jane Doe approved.",
+        "Beta: Ben Roe approved.",
+        "Acme: Jane Doe opened the link.",
+        "Beta: Ben Roe opened the link.",
+        "Acme: prepared a link for Jane Doe.",
+        "Beta: prepared a link for Ben Roe.",
+      ],
+    );
+  });
+
   test(`${store}: two decisions that pass the page checks at the same time record one`, async (t) => {
     const it = await lab(t, store);
     await it.deliver();
