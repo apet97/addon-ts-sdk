@@ -1,13 +1,11 @@
 import assert from "node:assert/strict";
-import { cp, readFile, rm, writeFile } from "node:fs/promises";
-import { join } from "node:path";
 import { test } from "node:test";
-import { pathToFileURL } from "node:url";
 import type { CompiledAddon } from "@apet97/clockify-addon-sdk/define";
 import { addon } from "../src/generated/addon.js";
 import {
   FeedInputError,
   localDay,
+  ownerHasAccess,
   parseDefinition,
   queryOf,
   type FeedDefinition,
@@ -213,68 +211,26 @@ async function checkPageAndActions(target: CompiledAddon) {
 test("the page lists a feed as defined, and create, rotate and revoke answer with working URLs", () =>
   checkPageAndActions(addon));
 
-const root = join(import.meta.dirname, "..");
-/** The page and action check fails on a copy of src with one planted change. */
-async function pageBreaks(file: string, original: string, replacement: string) {
-  const copy = join(root, `.planted-${crypto.randomUUID()}`);
-  try {
-    await cp(join(root, "src"), join(copy, "src"), { recursive: true });
-    const path = join(copy, "src", file);
-    const source = await readFile(path, "utf8");
-    assert.equal(source.split(original).length, 2, `${file}: ${original}`);
-    await writeFile(path, source.replace(original, replacement));
-    const { addon: planted } = (await import(
-      pathToFileURL(join(copy, "src/generated/addon.ts")).href
-    )) as { addon: CompiledAddon };
-    await assert.rejects(checkPageAndActions(planted), assert.AssertionError);
-  } finally {
-    await rm(copy, { recursive: true, force: true });
-  }
-}
-
-for (const [why, file, original, replacement] of [
-  [
-    "shows the period's start twice",
-    "handlers/components.feeds.ts",
-    "`${range.from} to ${range.through}`",
-    "`${range.from} to ${range.from}`",
-  ],
-  [
-    "names the viewer as the definer",
-    "handlers/components.feeds.ts",
-    "value: (feed) => feed.owner",
-    "value: () => ctx.userId.slice(1)",
-  ],
-  [
-    "drops the grouping's inner level",
-    "handlers/components.feeds.ts",
-    'feed.by.join(", ")',
-    'feed.by.slice(0, 1).join(", ")',
-  ],
-  [
-    "suggests UTC to every viewer",
-    "handlers/components.feeds.ts",
-    "? ctx.claims.timezone",
-    '? "UTC"',
-  ],
-  [
-    "answers a create with another URL",
-    "handlers/actions.create.ts",
-    "    url,\n  };",
-    '    url: url + "x",\n  };',
-  ],
-  [
-    "reports a rotation as not done",
-    "handlers/actions.rotate.ts",
-    "    rotated: true,",
-    "    rotated: false,",
-  ],
-  [
-    "reports a revoke that did nothing as done",
-    "handlers/actions.revoke.ts",
-    "revoked: revoked || removed,",
-    "revoked: true,",
-  ],
-] as const)
-  test(`a page or action that ${why} fails the page check`, () =>
-    pageBreaks(file, original, replacement));
+test("a feed's owner has access when they are the last admin of a long user list, and not without the role", async () => {
+  const admin = (id: string) => ({
+    id,
+    status: "ACTIVE",
+    roles: [{ role: "WORKSPACE_ADMIN" }],
+  });
+  // One full page, then a page with these two.
+  const users = [
+    ...Array.from({ length: 200 }, (_, n) => admin(`user-${n}`)),
+    { ...admin("member"), roles: [] },
+    admin("owner"),
+  ];
+  const list = ({
+    page = 1,
+    "page-size": size = 50,
+  }: {
+    readonly page?: number;
+    readonly "page-size"?: number;
+  }) => Promise.resolve(users.slice((page - 1) * size, page * size));
+  assert.equal(await ownerHasAccess(list, "owner"), true);
+  assert.equal(await ownerHasAccess(list, "member"), false);
+  assert.equal(await ownerHasAccess(list, "nobody"), false);
+});

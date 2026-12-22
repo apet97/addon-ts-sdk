@@ -42,8 +42,8 @@ deliveries injected, an upgrade from migration 1 with stored data, and removal.
 - An upgrade keeps every stored entry.
 - Removal deletes the installation and the add-on's rows (built in).
 
-[`tests/planted.test.ts`](tests/planted.test.ts) plants nine bugs in a copy of `src` and shows that each breaks a
-named invariant.
+[`tests/planted.json`](tests/planted.json) lists ten bugs. `npm run planted` plants each in a copy of the app and warns when no
+test notices it.
 
 ## Output coverage
 

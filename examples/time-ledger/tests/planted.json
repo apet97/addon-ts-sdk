@@ -1,0 +1,62 @@
+[
+  {
+    "bug": "a removal that forgets to lower the total",
+    "file": "src/lib/ledger.ts",
+    "from": "seconds = seconds - ${STORED_SECONDS}, entries = entries - ${STORED_COUNT}",
+    "to": "seconds = seconds - 0 * ${STORED_SECONDS}, entries = entries - 0 * ${STORED_COUNT}"
+  },
+  {
+    "bug": "a reconcile that never removes rows",
+    "file": "src/lib/ledger.ts",
+    "from": "    if (!listed.has(id)) await remove(db, workspaceId, id);",
+    "to": ""
+  },
+  {
+    "bug": "a removal that only marks the workspace inactive",
+    "file": "src/lib/ledger.ts",
+    "from": "    TABLES.map((table) =>\n      sql(`DELETE FROM ${table} WHERE workspace_id = ?`, [workspaceId]),\n    ),",
+    "to": "    [\n      sql(\n        \"INSERT INTO ledger_workspaces (workspace_id, name, active, minimum_minutes, backfilled_users, backfill_total) VALUES (?, '', 0, 0, 0, 0) ON CONFLICT (workspace_id) DO UPDATE SET active = 0\",\n        [workspaceId],\n      ),\n    ],"
+  },
+  {
+    "bug": "a ledger that records the wrong person",
+    "file": "src/lib/ledger.ts",
+    "from": "        entry.userId,\n        entry.seconds,",
+    "to": "        workspaceId,\n        entry.seconds,"
+  },
+  {
+    "bug": "minutes rounded to the nearest minute",
+    "file": "src/lib/ledger.ts",
+    "from": "Math.ceil(seconds / 60)",
+    "to": "Math.round(seconds / 60)"
+  },
+  {
+    "bug": "a ledger that ignores the admin's minimum",
+    "file": "src/lib/ledger.ts",
+    "from": "  if (entry.seconds < (await minimumSeconds(db, workspaceId)))",
+    "to": "  if (entry.seconds < 0)"
+  },
+  {
+    "bug": "a list walk that takes a rate-limited page for the end of the list",
+    "file": "src/lib/sync.ts",
+    "from": "        \"page-size\": page[\"page-size\"],\n      }),",
+    "to": "        \"page-size\": page[\"page-size\"],\n      }).catch((error: { statusCode?: number }) => {\n          if (error.statusCode === 429) return [];\n          throw error;\n        }),"
+  },
+  {
+    "bug": "a running entry recorded as zero seconds",
+    "file": "src/lib/ledger.ts",
+    "from": "  if (!end) return;",
+    "to": "  if (!end) return { id: fields.id, userId: fields.userId, seconds: 0 };"
+  },
+  {
+    "bug": "a page that counts one entry too many",
+    "file": "src/handlers/components.ledger.ts",
+    "from": "${String(entries)} finished",
+    "to": "${String(entries + 1)} finished"
+  },
+  {
+    "bug": "a page that rounds the hours down",
+    "file": "src/handlers/components.ledger.ts",
+    "from": "(seconds / 3600).toFixed(2)",
+    "to": "Math.floor(seconds / 3600).toFixed(2)"
+  }
+]

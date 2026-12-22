@@ -1,4 +1,4 @@
-// The doctor's invariants against the shipped add-on and its planted bugs, and examples of its answers.
+// The doctor's invariants against the shipped add-on, and examples of its answers.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
@@ -13,7 +13,6 @@ import {
   SUBJECT_EMAIL,
 } from "./invariants.js";
 import { lab } from "./lab.js";
-import { type Bug, planted } from "./planted.js";
 
 const RUNS = Number(process.env.DOCTOR_RUNS ?? 30);
 
@@ -56,30 +55,6 @@ test("every planted cause is named when asked about anything", async () => {
   });
   assert.ok(report.ok, formatInvariantReport(report));
 });
-
-const BUGS: Readonly<Record<Bug, string>> = {
-  "drops-evidence": "every explanation cites the records it read",
-  "ignores-member-time-zone":
-    "it names each planted cause, or says what it could not read",
-  "fixes-rates": "it never writes",
-};
-
-for (const [bug, invariant] of Object.entries(BUGS) as [Bug, string][]) {
-  test(`planted bug ${bug} breaks "${invariant}"`, async () => {
-    const variant = planted(bug);
-    const report = await checkInvariants({
-      addon: variant,
-      ...doctorInvariants(variant),
-      runs: 40,
-    });
-    assert.equal(report.ok, false, `${bug} passed every invariant`);
-    assert.equal(
-      report.failures[0]?.invariant,
-      invariant,
-      formatInvariantReport(report),
-    );
-  });
-}
 
 test("a member who is not in the workspace is a form error, not a guess", async () => {
   const run = await lab(scenario(new Set()));

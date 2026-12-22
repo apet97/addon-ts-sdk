@@ -99,6 +99,15 @@ for (const store of stores) {
     );
   });
 
+  test(`${store}: reconciliation finds a running timer whose start was never delivered`, async (t) => {
+    const it = await lab(t, store);
+    await it.save({ target: "project", id: SITE });
+    it.change(entry(id(1), SITE, Date.now() - 2 * HOUR, null), true);
+    await it.reconcile();
+    const { used } = active((await it.totals())[0]);
+    assert.ok(used >= 7200 && used < 7200 + 60, `The timer counts: ${used}`);
+  });
+
   test(`${store}: reconciliation corrects missed, changed and removed entries from the detailed report`, async (t) => {
     const now = Date.now();
     const it = await lab(t, store, {

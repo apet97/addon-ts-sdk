@@ -171,3 +171,23 @@ test("pace compares use with the working time that has passed and projects an ov
     { kind: "reached" },
   );
 });
+
+test("pace leaves out the first day after the period, also when it is a working day", () => {
+  const week = standing(
+    retainer({ period: { kind: "week" }, startDay: "2026-01-01" }),
+    { ...weekdays, weekStart: 1 },
+    at("2026-12-09T17:00:00Z"),
+  );
+  assert.equal(week.kind, "active");
+  assert.equal(week.current.endDay, "2026-12-14");
+  const hours = 3_600;
+  const result = pace(
+    week.current,
+    weekdays,
+    40 * hours,
+    20 * hours,
+    at("2026-12-09T17:00:00Z"),
+  );
+  assert.equal(result.expected, 20 * hours);
+  assert.equal(result.projected, 40 * hours);
+});

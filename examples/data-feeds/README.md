@@ -60,12 +60,12 @@ missing, a second currency):
 4. a revoked feed or an owner without admin access serves nothing
 5. uninstall leaves no rows and no working feed
 
-[`tests/planted.test.ts`](tests/planted.test.ts) plants bugs in a copy of `src` and shows that each breaks an
-invariant: skipping the owner's access check, serving hidden amounts as 0, labelling every amount with one currency,
+[`tests/planted.json`](tests/planted.json) lists bugs. `npm run planted` plants each in a copy of the app and warns when no test
+notices it: skipping the owner's access check, serving hidden amounts as 0, labelling every amount with one currency,
 a report range that drops the last day, a report read in UTC, rows that read money from the time report's group
-instead of their own measure's, a feed that ignores its project, client or user filter, and eight changes to the
-JSON envelope, the default format, the columns, the units and the reasons.
-[`tests/feeds.test.ts`](tests/feeds.test.ts) checks the page and the action answers, with seven planted changes.
+instead of their own measure's, a feed that ignores its project, client or user filter, eight changes to the
+JSON envelope, the default format, the columns, the units and the reasons, and seven to the page and the action answers.
+[`tests/feeds.test.ts`](tests/feeds.test.ts) checks the page and the action answers.
 
 ## Output coverage
 

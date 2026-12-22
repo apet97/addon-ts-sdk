@@ -147,6 +147,8 @@ test("skips a row whose entry is already in Clockify", async () => {
   await using run = await lab({
     store: "sqlite",
     emulator: {
+      // Clockify reads the bounds of an entry list in this zone.
+      timeZone: "Asia/Tokyo",
       seed: {
         entries: [
           {
@@ -171,6 +173,25 @@ test("skips a row whose entry is already in Clockify", async () => {
               duration: "PT1H",
             },
           },
+          {
+            id: "000000000000000000003003",
+            userId: OWNER.id,
+            description: "Still running",
+            projectId: null,
+            timeInterval: { start: "2026-12-04T11:00:00Z", end: null },
+          },
+          // It starts as the span of the file's rows ends.
+          {
+            id: "000000000000000000003004",
+            userId: OWNER.id,
+            description: "Later",
+            projectId: null,
+            timeInterval: {
+              start: "2026-12-04T12:00:01Z",
+              end: "2026-12-04T13:00:00Z",
+              duration: "PT59M59S",
+            },
+          },
         ],
       },
     },
@@ -178,10 +199,11 @@ test("skips a row whose entry is already in Clockify", async () => {
   const preview = await previewed(
     run,
     csv([
-      "mock@example.com,,,,Already there,2026-12-04 09:00,2026-12-04 10:00,,",
-      "mock@example.com,,,,Not there,2026-12-04 10:00,2026-12-04 11:00,,",
-      "mock@example.com,,,,,2026-12-04 12:00,2026-12-04 13:00,,",
-      "mock@example.com,,,,Other,2026-12-04 12:00,2026-12-04 13:00,,",
+      "mock@example.com,,,,Already there,2026-12-04T09:00:00Z,2026-12-04T10:00:00Z,,",
+      "mock@example.com,,,,Not there,2026-12-04T10:00:00Z,2026-12-04T11:00:00Z,,",
+      "mock@example.com,,,,,2026-12-04T12:00:00Z,2026-12-04T13:00:00Z,,",
+      "mock@example.com,,,,Other,2026-12-04T12:00:00Z,2026-12-04T13:00:00Z,,",
+      "mock@example.com,,,,Still running,2026-12-04T11:00:00Z,2026-12-04T12:00:00Z,,",
     ]),
   );
   assert.deepEqual(problems(preview), {
@@ -189,6 +211,7 @@ test("skips a row whose entry is already in Clockify", async () => {
     3: "pending",
     4: "exists",
     5: "pending",
+    6: "pending",
   });
 });
 

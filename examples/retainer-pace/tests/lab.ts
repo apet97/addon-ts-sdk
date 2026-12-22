@@ -111,6 +111,24 @@ async function open(store: (typeof stores)[number]): Promise<{
   };
 }
 
+/** Clockify's detailed report leaves out running timers. The emulator's refuses them, so it does not see them here. */
+const reportWithoutTimers =
+  (clock: AddonEmulator): typeof fetch =>
+  async (input, init) => {
+    const request = new Request(input, init);
+    if (!request.url.endsWith("/reports/detailed")) return clock.fetch(request);
+    const { entries } = clock.state as unknown as {
+      entries: { timeInterval: { end: string | null } }[];
+    };
+    const timers = entries.filter((row) => row.timeInterval.end === null);
+    for (const timer of timers) entries.splice(entries.indexOf(timer), 1);
+    try {
+      return await clock.fetch(request);
+    } finally {
+      entries.push(...timers);
+    }
+  };
+
 /** Run the add-on in one store against an emulated workspace that has client Acme with two projects. */
 export async function lab(
   t: TestContext,
@@ -156,7 +174,9 @@ export async function lab(
       publicOrigin: manifest.baseUrl,
       parentOrigin: "https://app.clockify.me",
       publicKey: clock.publicKeyPem,
-      fetch: options.amountsForbidden ? withoutRates(clock) : clock.fetch,
+      fetch: options.amountsForbidden
+        ? withoutRates(clock)
+        : reportWithoutTimers(clock),
       db: options.wrap ? options.wrap(db) : db,
       codec: tokenCodec(
         Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString(
