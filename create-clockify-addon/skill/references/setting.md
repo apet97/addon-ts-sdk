@@ -45,6 +45,7 @@ The handler type is `LifecycleHandler<"lifecycle.settingsUpdated">`.
 - `links`: Signed links to this installation's public link pages.
 - `db`: The add-on's SQL database, or `undefined` with the memory store.
 - `storage`: JSON storage confined to this installation. Uninstall deletes it.
+- `outside`: The services in `outside` of the spec, by ID, such as `ctx.outside.mail.fetch("/send", init)`. It is the only way to call a host outside Clockify. The generated context types them with `WithOutside`; without a declaration there is nothing to call.
 - `now`: The time in milliseconds since the epoch, on the add-on's clock (the `now` given to `instantiate`): the real time in production, Clockify's time under `checkInvariants` and the local host. Read the time here, not from `Date.now()` or `new Date()`, so that tests run the handler at the dates they choose.
 - `payload`: The verified lifecycle payload.
 

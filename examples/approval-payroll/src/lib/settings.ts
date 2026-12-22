@@ -1,5 +1,8 @@
-import { checkbox, text } from "@apet97/clockify-addon-sdk/define";
-import { destinationProblem } from "./destination.js";
+import {
+  checkbox,
+  text,
+  type TypedOutsideService,
+} from "@apet97/clockify-addon-sdk/define";
 import type { People } from "./people.js";
 
 /** The largest roster that the settings page lists. */
@@ -43,9 +46,10 @@ export function settingsValues(config: People) {
 /** The saved settings from a submitted form, or the error of the address field. */
 export function fromForm(
   values: Readonly<Record<string, unknown>>,
+  service: TypedOutsideService,
 ): People | { readonly error: string } {
   const destination = String(values.destination ?? "").trim();
-  const problem = destination ? destinationProblem(destination) : undefined;
+  const problem = destination ? service.problem(destination) : undefined;
   if (problem) return { error: problem };
   const ticked = (prefix: string) =>
     Object.entries(values)

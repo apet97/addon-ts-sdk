@@ -5,12 +5,9 @@
  */
 import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
-import { createServer, type IncomingHttpHeaders } from "node:http";
-import type { AddressInfo } from "node:net";
 import { test, type TestContext } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { emulatorSettings } from "@apet97/clockify115-testkit/emulator";
-import { LOCAL_ORIGIN_VARIABLE } from "../src/lib/delivery.js";
 import { startTwin } from "./twin.js";
 
 const NOW = "2026-11-04T17:00:00Z";
@@ -99,25 +96,25 @@ const text = (html: string) =>
     .split("|")
     .filter(Boolean);
 
-async function receiver(t: TestContext) {
-  const received: { headers: IncomingHttpHeaders; body: string }[] = [];
-  const answer = { status: 204 };
-  const server = createServer((request, response) => {
-    let body = "";
-    request.on("data", (chunk: Buffer) => (body += chunk.toString()));
-    request.on("end", () => {
-      received.push({ headers: request.headers, body });
-      response.writeHead(answer.status).end();
-    });
-  });
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  t.after(() => new Promise<void>((resolve) => server.close(() => resolve())));
-  const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-  process.env[LOCAL_ORIGIN_VARIABLE] = origin;
-  t.after(() => {
-    delete process.env[LOCAL_ORIGIN_VARIABLE];
-  });
-  return { url: origin + "/alerts", received, answer };
+interface Inbox {
+  readonly url: string;
+  readonly received: {
+    headers: Readonly<Record<string, string>>;
+    body: string;
+  }[];
+  readonly answer: { status: number };
+}
+const inboxes = new WeakMap<TestContext, Inbox>();
+
+/** The service that gets the alerts of this test. The add-on's calls to it stay on this machine. */
+function receiver(t: TestContext): Inbox {
+  const inbox = {
+    url: "https://alerts.example.com/alerts",
+    received: [],
+    answer: { status: 204 },
+  };
+  inboxes.set(t, inbox);
+  return inbox;
 }
 
 /** The workspace with its add-on installed and, unless `save` is false, its settings saved. */
@@ -137,6 +134,12 @@ async function office(
     seed: seed as never,
   });
   const { clock, server } = twin;
+  const inbox = inboxes.get(t);
+  if (inbox)
+    twin.outside.answer = ({ headers, body }) => {
+      inbox.received.push({ headers: Object.fromEntries(headers), body });
+      return new Response(null, { status: inbox.answer.status });
+    };
   const jobs = server.addon.jobs.forInstallation(
     { workspaceId: clock.workspaceId, addonId: clock.addonId },
     () => Promise.reject(new Error("A status read calls no Clockify.")),
@@ -300,7 +303,7 @@ test("Each budget shows what both people used in its own period, cut at the loca
 });
 
 test("Each crossing raises one numbered alert, posted once with a signature, and the threshold arms again below it", async (t) => {
-  const inbox = await receiver(t);
+  const inbox = receiver(t);
   const { track, edit, settled } = await office(
     t,
     [{ project: SITE, start: at(3, "14:00"), end: at(3, "17:00") }],
@@ -561,7 +564,7 @@ test("A money budget waits for the hourly recompute, which raises its alert once
 });
 
 test("An alert that the receiver refuses or may have received is never sent again", async (t) => {
-  const inbox = await receiver(t);
+  const inbox = receiver(t);
   const { track, settled, pass } = await office(t, [], {
     destination: inbox.url,
     secret: SECRET,
@@ -608,7 +611,7 @@ test("Only admins see the alerts, save the settings and acknowledge, and a stran
 });
 
 test("The settings never show the secret, keep it when the field is empty and take only public https addresses", async (t) => {
-  const inbox = await receiver(t);
+  const inbox = receiver(t);
   const { save, configure, page, track, settled } = await office(t, [], false);
   const refused = async (fields: Readonly<Record<string, string>>) => {
     const { status, body } = await save(fields);

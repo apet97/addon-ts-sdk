@@ -103,8 +103,8 @@ export async function exportJob(ctx: Job) {
   const row = await ctx.processRow({
     rowKey: `attempt-${attempt}`,
     marker: batchId(ctx.workspaceId, start),
-    send: () => send(destination, body),
-    readBack: (marker) => readBack(destination, marker),
+    send: () => send(ctx.outside.payroll, destination, body),
+    readBack: (marker) => readBack(ctx.outside.payroll, destination, marker),
   });
   await ctx.fence();
   const at = ctx.now();

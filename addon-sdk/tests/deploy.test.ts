@@ -121,4 +121,38 @@ describe("create-clockify-addon --deploy", { timeout: 60_000 }, () => {
     // The bundle is built and its config points at it.
     expect(await readFile(at("dist/deploy/wrangler.toml"), "utf8")).toContain('main = "worker.js"');
   });
+
+  it("names a missing or malformed variable of an outside service, and sends the secret ones as Worker secrets", async () => {
+    const { directory, at, calls } = await project({ verify: "true" });
+    await writeFile(
+      at("addon.spec.json"),
+      JSON.stringify({
+        outside: {
+          mail: {
+            address: { variable: "MAIL_API_URL" },
+            sends: ["hours"],
+            variables: { MAIL_FROM: { type: "email", description: "The sender." } },
+          },
+        },
+      }),
+    );
+    const missing = await deployAddon({ directory }).catch((error: unknown) => error);
+    expect((missing as Error).message).toContain("Set MAIL_API_URL");
+    expect((missing as Error).message).toContain("Set MAIL_FROM");
+    expect(await calls()).not.toContain("deploy --config");
+    const text = await readFile(at("wrangler.toml"), "utf8");
+    await writeFile(at("wrangler.toml"), `${text}\n[vars]\nMAIL_FROM = "a@example.com"\n`);
+    const url = "https://mail.example.com/secret-path";
+    process.env.MAIL_API_URL = url;
+    onTestFinished(() => {
+      delete process.env.MAIL_API_URL;
+    });
+    const refused = await deployAddon({ directory }).catch((error: unknown) => error);
+    expect((refused as Error).message).toContain("deploy refused by the fake");
+    expect((refused as Error).message).not.toContain(url);
+    expect(JSON.parse(await readFile(at("secret.seen"), "utf8"))).toMatchObject({
+      MAIL_API_URL: url,
+      ADDON_KEY: expect.any(String),
+    });
+  });
 });

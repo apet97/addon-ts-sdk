@@ -8,7 +8,7 @@ import {
   database,
   thresholdsOf,
 } from "../lib/budgets.js";
-import { destinationProblem, MIN_SECRET_LENGTH } from "../lib/delivery.js";
+import { MIN_SECRET_LENGTH } from "../lib/delivery.js";
 import { configFields } from "../lib/views.js";
 
 const handler: ActionHandler<"actions.configure"> = async (ctx) => {
@@ -20,7 +20,7 @@ const handler: ActionHandler<"actions.configure"> = async (ctx) => {
   if ("invalid" in thresholds) errors.thresholds = thresholds.invalid;
   const destination = values.destination.trim() || null;
   const problem =
-    destination === null ? undefined : destinationProblem(destination);
+    destination === null ? undefined : ctx.outside.alerts.problem(destination);
   if (problem)
     errors.destination = `Enter an https address on a public host (${problem}).`;
   const change = values.secret;

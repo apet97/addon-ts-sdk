@@ -39,7 +39,7 @@ const handler: ActionHandler<"actions.read"> = async (ctx) => {
             account: text(body.account),
             timeZone,
           })
-        : await harvestAdapter().read({
+        : await harvestAdapter(ctx.outside.harvest).read({
             token: text(body.token),
             accountId: text(body.accountId),
             timeZone,

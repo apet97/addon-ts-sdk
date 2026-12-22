@@ -1,3 +1,4 @@
+import type { OutsideService } from "@apet97/clockify-addon-sdk/define";
 import {
   dayIn,
   iso,
@@ -11,8 +12,6 @@ import {
   type SourceSkip,
 } from "../source.js";
 
-/** The Harvest API v2. The adapter only reads it. */
-export const HARVEST_API = "https://api.harvestapp.com/v2";
 /** The most time entries one read takes. Split a larger account by date range. */
 export const MAX_HARVEST_ENTRIES = 20_000;
 const PER_PAGE = 2_000;
@@ -211,10 +210,9 @@ function projectNames(projects: readonly HarvestProject[]): SourceProject[] {
     });
 }
 
-/** The Harvest adapter. `fetch` is the transport, so tests can serve a fake Harvest. */
+/** The Harvest adapter. It only reads Harvest, through `ctx.outside.harvest`. */
 export function harvestAdapter(
-  transport: typeof fetch = globalThis.fetch,
-  base: string = HARVEST_API,
+  harvest: Pick<OutsideService, "fetch">,
 ): SourceAdapter<HarvestInput> {
   return {
     source: "harvest",
@@ -231,19 +229,19 @@ export function harvestAdapter(
         };
       const accountId = input.accountId.trim();
       const get = async (path: string, query: Record<string, string>) => {
-        const url = new URL(base + path);
-        for (const [key, value] of Object.entries(query))
-          url.searchParams.set(key, value);
         let response: Response;
         try {
-          response = await transport(url, {
-            headers: {
-              authorization: `Bearer ${input.token.trim()}`,
-              "harvest-account-id": accountId,
-              "user-agent": "Clockify migration kit",
-              accept: "application/json",
+          response = await harvest.fetch(
+            `${path}?${new URLSearchParams(query).toString()}`,
+            {
+              headers: {
+                authorization: `Bearer ${input.token.trim()}`,
+                "harvest-account-id": accountId,
+                "user-agent": "Clockify migration kit",
+                accept: "application/json",
+              },
             },
-          });
+          );
         } catch {
           throw new HarvestRefused(
             "HARVEST_UNAVAILABLE",

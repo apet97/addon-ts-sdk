@@ -6,7 +6,7 @@ import {
   type InvariantWorld,
 } from "@apet97/clockify-addon-sdk/testing";
 import { tokenCodec } from "../src/generated/codec.js";
-import { batchId, LOCAL_ORIGIN_VARIABLE } from "../src/lib/destination.js";
+import { batchId } from "../src/lib/destination.js";
 import type { Period, Transition } from "../src/lib/periods.js";
 import {
   MANAGER,
@@ -569,13 +569,13 @@ function edgeEntries(weeks: Weeks) {
 
 /** The payroll suite, exporting to `sink`. Each run starts with an empty payroll system. */
 export function payrollInvariants(sink: Sink) {
-  process.env[LOCAL_ORIGIN_VARIABLE] = sink.origin;
   return defineInvariants({
     emulator: (_seed, drawn) => {
       const weeks = endedWeeks(Date.parse(drawn.now));
       return payrollTwin([runningEntry(weeks), ...edgeEntries(weeks)], weeks);
     },
     env: {
+      variables: { OUTSIDE_LOCAL_ORIGIN: sink.origin },
       codec: tokenCodec(
         Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString(
           "base64",

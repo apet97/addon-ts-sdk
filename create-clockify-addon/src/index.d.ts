@@ -239,6 +239,8 @@ interface Spec extends Pages {
   readonly acceptUnverifiedOperations?: readonly string[];
   /** The answers to the questions that the request leaves open, by decision ID. See `decisionPoints`. */
   readonly decisions?: Readonly<Record<string, SpecDecision>>;
+  /** Each service outside Clockify that the add-on talks to, by ID. */
+  readonly outside?: Named<OutsideService>;
   readonly components?: Named<Component>;
   readonly webhooks?: Named<
     Hook & {
@@ -259,6 +261,21 @@ interface Spec extends Pages {
     readonly statusChanged?: Hook;
     readonly settingsUpdated?: Hook;
   };
+}
+
+/** A service outside Clockify. Say in `sends` or `reads` what crosses, for the person who approves it. */
+export interface OutsideService {
+  /** Fixed by the author, set by the operator in a variable, or typed by a person in the add-on. */
+  readonly address:
+    | { readonly url: string }
+    | { readonly variable: string }
+    | { readonly typedBy: "ADMINS" | "EVERYONE" };
+  readonly sends?: readonly string[];
+  readonly reads?: readonly string[];
+  readonly variables?: Named<{
+    readonly type: "secret" | "email" | "text";
+    readonly description: string;
+  }>;
 }
 
 /** One recorded answer. A default is the author's choice, not the requester's, and needs a reason. */
@@ -445,6 +462,10 @@ export interface ScopeFinding {
     | "E_RAW_TIME_WINDOW"
     | "E_DECISION_CONTRADICTED"
     | "E_RAW_CLOCK"
+    | "E_OUTSIDE_UNDECLARED"
+    | "E_OUTSIDE_ADDRESS"
+    | "E_OUTSIDE_UNUSED"
+    | "E_VARIABLE_UNDECLARED"
     | "E_SCOPE_MISSING"
     | "E_SCOPE_UNUSED";
   /** The handler slot, or the scope for a scope finding. */
@@ -505,6 +526,9 @@ export interface ScopeReport {
  * the finding E_RAW_CLOCK: a handler reads the time from `ctx.now()`.
  * A call that shows another reading than `decisions` in the spec records is the finding E_DECISION_CONTRADICTED:
  * the time zone that `ctx.days`, `dayWindow`, `startOfDayIn` or `localPeriod` gets against `period.timeZone`.
+ * A call to a host that does not go through `ctx.outside` is the finding E_OUTSIDE_UNDECLARED, an address in the code
+ * E_OUTSIDE_ADDRESS, a declared service without a use E_OUTSIDE_UNUSED, and a variable read from the environment
+ * E_VARIABLE_UNDECLARED.
  */
 export function checkAddonScopes(
   options: ScopeCheckOptions & { readonly optional: true },

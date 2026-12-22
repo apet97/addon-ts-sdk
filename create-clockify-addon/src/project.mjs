@@ -3,6 +3,7 @@ import pkg from "../package.json" with { type: "json" };
 import { cronLine } from "./cron.mjs";
 import { e2e, routeTests, twinHelper } from "./e2e.mjs";
 import { projectNode } from "./node-version.mjs";
+import { envExample, envExampleText, operatorVariables } from "./outside.mjs";
 import { header, routeSamples, sources } from "./typescript.mjs";
 import { WRANGLER_COMPATIBILITY_DATE } from "./wrangler-date.mjs";
 
@@ -185,7 +186,7 @@ function packageJson({ name, worker, postgres, once, store }, options) {
 }
 
 // AGENTS.md depends on the target only, never on the routes, so switching targets can tell an edited copy from a generated one.
-function instructions({ runtime, store }, routes) {
+function instructions({ runtime, store }, routes, variables) {
   const config = {
     memory: "Memory storage is for local use only.",
     sqlite: "Set DATABASE_PATH to the SQLite file.",
@@ -199,7 +200,7 @@ Use the build-clockify-addon skill in .claude/skills/build-clockify-addon/SKILL.
 
 Edit addon.spec.json, run npm run regenerate and write the new files in src/handlers. Keep shared code in src/lib. The generator owns src/generated, manifest.json and the skill copies. After each change, run npm run format, then npm run verify. The work is done only when npm run verify passes. Before you submit a version for review, run npm run ready.
 ${routes ? "\nTest each view and action in tests/routes.test.ts, which the generator writes once the spec has one: seed the emulated workspace with twin.user, call the route with a signed token with twin.call and check the reply and the workspace. npm test runs it with no Clockify account.\n" : ""}
-This project runs on ${runtime} with the ${store} store. For npm start set PUBLIC_BASE_URL and CLOCKIFY_PARENT_ORIGIN in ${runtime === "node" ? ".env" : ".dev.vars"} or the host environment. Use exact HTTPS origins. Add DEVELOPER_MODE=true for the parent origin https://developer.clockify.me. ${config[store]} ${store === "memory" ? "" : "Keep ADDON_KEY stable in the host secret store. Use 32 random bytes encoded as base64."}
+This project runs on ${runtime} with the ${store} store. For npm start set PUBLIC_BASE_URL and CLOCKIFY_PARENT_ORIGIN in ${runtime === "node" ? ".env" : ".dev.vars"} or the host environment. Use exact HTTPS origins. Add DEVELOPER_MODE=true for the parent origin https://developer.clockify.me. ${config[store]} ${store === "memory" ? "" : "Keep ADDON_KEY stable in the host secret store. Use 32 random bytes encoded as base64."}${variables ? " The add-on also needs the variables in .env.example, which the generator writes from outside in the spec." : ""}
 
 Keep credentials and tokens out of logs and browser responses.
 `;
@@ -223,6 +224,7 @@ export function project(plan, options, previous) {
       .replace(/[^a-z0-9]+/g, "-")
       .replace(/^-|-$/g, "") ||
       "clockify-addon");
+  const variables = operatorVariables(spec.outside, plan.directory);
   const start = worker ? "worker" : "serve";
   const routeTested = routeSamples(slots).length > 0;
   // A webhook test needs the same harness as a route test: tests/twin.ts starts the add-on and acts as a user.
@@ -259,9 +261,12 @@ export function project(plan, options, previous) {
         : tsconfig,
     ),
     "eslint.config.mjs": lint,
-    ".gitignore": `node_modules/\n.env*\n.dev.vars*\n.wrangler*/\n*.sqlite*\ncoverage/\ndist/\nworkflow/verified.json\n${temporaryFolders}`,
+    ".gitignore": `node_modules/\n.env*\n.dev.vars*\n.wrangler*/\n*.sqlite*\ncoverage/\ndist/\nworkflow/verified.json\n${temporaryFolders}${variables.length ? `!${envExample}\n` : ""}`,
+    ...(variables.length && {
+      [envExample]: envExampleText(variables, worker),
+    }),
     ".prettierignore": `package-lock.json\n${temporaryFolders}`,
-    "AGENTS.md": instructions(spec, !worker && !postgres),
+    "AGENTS.md": instructions(spec, !worker && !postgres, variables.length > 0),
     "CLAUDE.md": "@AGENTS.md\n",
     "llms.txt": modules.join("\n") + "\n",
     ...Object.fromEntries(

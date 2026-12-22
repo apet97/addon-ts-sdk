@@ -11,6 +11,7 @@ import { tmpdir } from "node:os";
 import { delimiter, join, resolve } from "node:path";
 import { peer } from "./compile.mjs";
 import { hideSecrets } from "./host.mjs";
+import { workerVariables } from "./outside.mjs";
 import { placeholderKey } from "./spec-rules.mjs";
 import { refuse } from "./schema.mjs";
 import {
@@ -125,6 +126,10 @@ export async function deployAddon({
   const name = wrangler && tomlValue(wrangler, "name");
   if (!name) fail("wrangler.toml must name the Worker (name = ...).");
 
+  const { outside } = JSON.parse(
+    (await read(target, "addon.spec.json")) ?? "{}",
+  );
+
   if (force)
     log(
       "--force: deploying without npm run verify. Run it before the next deploy.",
@@ -212,7 +217,7 @@ export async function deployAddon({
   const scratch = await mkdtemp(join(tmpdir(), "clockify-deploy-"));
   try {
     const secretArgs = [];
-    if (store !== "memory") {
+    if (store !== "memory" || outside) {
       const listed = await wranglerRun(
         ["secret", "list", "--name", name, "--format", "json"],
         "wrangler secret list",
@@ -220,22 +225,31 @@ export async function deployAddon({
       // A Worker that does not exist yet has no secrets; any other failure must not replace the key.
       if (listed.code !== 0 && !/not found|10007/i.test(listed.output))
         listed.failed();
-      if (
-        listed.code !== 0 ||
-        !/"name"\s*:\s*"ADDON_KEY"/.test(listed.output)
-      ) {
+      const stored = (secret) =>
+        listed.code === 0 &&
+        new RegExp(`"name"\\s*:\\s*"${secret}"`).test(listed.output);
+      const values = workerVariables({
+        outside,
+        directory: target,
+        vars: (variable) => tomlValue(wrangler, variable),
+        env: process.env,
+        stored,
+        fail,
+      });
+      if (store !== "memory" && !stored("ADDON_KEY")) {
         const key = process.env.ADDON_KEY || randomBytes(32).toString("base64");
         if (Buffer.from(key, "base64").length !== 32)
           fail("ADDON_KEY must be 32 random bytes in base64.");
-        secrets.push(key);
-        const file = join(scratch, "secrets.json");
-        await writeFile(file, JSON.stringify({ ADDON_KEY: key }), {
-          mode: 0o600,
-        });
-        secretArgs.push("--secrets-file", file);
+        values.ADDON_KEY = key;
         log(
           `Setting ADDON_KEY as a Worker secret (${process.env.ADDON_KEY ? "from the environment" : "new random key"}; never printed or saved here).`,
         );
+      }
+      if (Object.keys(values).length) {
+        secrets.push(...Object.values(values));
+        const file = join(scratch, "secrets.json");
+        await writeFile(file, JSON.stringify(values), { mode: 0o600 });
+        secretArgs.push("--secrets-file", file);
       }
     }
     const deploy = async (extra) => {

@@ -1,6 +1,8 @@
+import {
+  OutsideAddressError,
+  type TypedOutsideService,
+} from "@apet97/clockify-addon-sdk/define";
 import type { WriteOutcome } from "@apet97/clockify-addon-sdk/jobs";
-import { boundedFetch } from "@apet97/clockify115-sdk/bounded-fetch";
-import { validateWebhookUrl } from "@apet97/clockify115-sdk/webhooks";
 import { hmac } from "@noble/hashes/hmac.js";
 import { sha256 } from "@noble/hashes/sha2.js";
 import { bytesToHex } from "@noble/hashes/utils.js";
@@ -12,23 +14,7 @@ export const ID_HEADER = "x-budget-alerts-id";
 export const SIGNATURE_HEADER = "x-budget-alerts-signature";
 /** The shortest signing secret that the settings accept. */
 export const MIN_SECRET_LENGTH = 32;
-/** One local origin that may receive alerts over http, for tests and local runs. Never set it in production. */
-export const LOCAL_ORIGIN_VARIABLE = "BUDGET_ALERTS_LOCAL_ORIGIN";
-const DEADLINE_MS = 10_000;
-const MAX_ANSWER_BYTES = 64 * 1024;
 const UNREACHED = new Set(["ECONNREFUSED", "ENOTFOUND", "EAI_AGAIN"]);
-const post = boundedFetch({
-  deadlineMs: DEADLINE_MS,
-  maxResponseBytes: MAX_ANSWER_BYTES,
-});
-
-/** Why the add-on may not post to this address: only https addresses on public hosts receive alerts. */
-export function destinationProblem(address: string): string | undefined {
-  const local = process.env[LOCAL_ORIGIN_VARIABLE];
-  if (local && URL.parse(address)?.origin === local) return undefined;
-  const checked = validateWebhookUrl(address);
-  return checked.ok ? undefined : checked.reason;
-}
 
 /**
  * Post one signed alert as JSON, with time in seconds and money in minor units of `currency`. A 2xx answer delivers
@@ -36,13 +22,12 @@ export function destinationProblem(address: string): string | undefined {
  * it, so it is not sent again.
  */
 export async function send(
+  service: TypedOutsideService,
   workspaceId: string,
   alert: Alert,
   destination: string,
   secret: string,
 ): Promise<WriteOutcome> {
-  const problem = destinationProblem(destination);
-  if (problem) return { status: "refused", reason: problem };
   const body = JSON.stringify({
     id: alert.id,
     workspaceId,
@@ -65,9 +50,8 @@ export async function send(
   );
   let answer: Response;
   try {
-    answer = await post(destination, {
+    answer = await service.fetch(destination, {
       method: "POST",
-      redirect: "manual",
       headers: {
         "content-type": "application/json",
         [ID_HEADER]: alert.id,
@@ -76,6 +60,8 @@ export async function send(
       body,
     });
   } catch (error) {
+    if (error instanceof OutsideAddressError)
+      return { status: "refused", reason: error.message };
     const cause: unknown = error instanceof Error ? error.cause : undefined;
     return cause instanceof Error &&
       "code" in cause &&

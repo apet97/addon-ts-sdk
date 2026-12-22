@@ -8,7 +8,6 @@ import {
 import type { Context } from "../generated/context.js";
 import type { ActionHandler } from "../generated/handlers.js";
 import { LIST_LIMIT, listed, readFailure } from "../lib/clockify.js";
-import { destinationProblem } from "../lib/delivery.js";
 import {
   dayNamed,
   MAX_PROJECTS,
@@ -105,7 +104,7 @@ const handler: ActionHandler<"actions.save"> = async (ctx) => {
   const values = parseForm(settingsFields, ctx.body);
   const destination = values.destination.trim();
   const errors: Partial<Record<keyof SettingsValues, string>> = {};
-  const unsafe = destination && destinationProblem(destination);
+  const unsafe = destination && ctx.outside.receiver.problem(destination);
   if (unsafe)
     errors.destination = `The add-on does not send to this URL: ${unsafe}.`;
   if (

@@ -42,6 +42,16 @@
       ]
     }
   ],
+  "outside": {
+    "receiver": {
+      "address": { "typedBy": "ADMINS" },
+      "sends": [
+        "the time and billable amount of each project and each person in a week",
+        "the names of these projects and people",
+        "the workspace ID"
+      ]
+    }
+  },
   "$schema": "./node_modules/create-clockify-addon/addon.spec.schema.json",
   "decisions": {
     "period.timeZone": {

@@ -8,6 +8,7 @@ import { pathToFileURL } from "node:url";
 import { cronLine, unkeptPeriods } from "./cron.mjs";
 import { auditGap } from "./dependency-audit.mjs";
 import { older } from "./node-version.mjs";
+import { outsideCheck } from "./outside.mjs";
 import { AddonSpecError } from "./schema.mjs";
 import { checkAddonScopes } from "./scopes.mjs";
 import { checkGeneratedAddon } from "./spec.mjs";
@@ -86,6 +87,7 @@ export const readinessGuidance = {
   deployment: publishing + "#data-protection",
   key: manifestDocs + "#top-level-properties",
   listing: publishing + "#how-to-create-add-on",
+  outside: publishing + "#data-protection",
   runtime: checklist + "#configurations",
   manifest: manifestDocs,
   hsts: publishing + "#data-protection",
@@ -384,6 +386,7 @@ export async function checkAddonReadiness(options = {}) {
     ...deployment(target, { wrangler, ignore }, parsed.jobs),
     keyRule(compiled.key),
     listingRule(compiled),
+    ...outsideCheck(parsed.outside, directory, wrangler),
   );
   if (checks[0].status === "pass")
     checks.push(...(await runtime(directory, target.store, options.signal)));

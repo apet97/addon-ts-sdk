@@ -26,7 +26,14 @@ const handler: JobHandler<"jobs.deliver"> = async (ctx) => {
           ? await ctx.processRow({
               rowKey: alert.id,
               marker: alert.id,
-              send: () => send(workspaceId, alert, destination, secret),
+              send: () =>
+                send(
+                  ctx.outside.alerts,
+                  workspaceId,
+                  alert,
+                  destination,
+                  secret,
+                ),
             })
           : undefined;
       const delivery = row ? DELIVERY[row.status] : "unsent";

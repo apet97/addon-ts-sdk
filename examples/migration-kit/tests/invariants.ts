@@ -17,7 +17,7 @@ import type { Migration } from "../src/lib/store.js";
 import {
   csvRows,
   entriesNamed,
-  fakeHarvestFetch,
+  harvestResponse,
   harvestAccount,
   JOB_OPTIONS,
   LEASE_MS,
@@ -349,8 +349,7 @@ export const migrationInvariants = defineInvariants({
         );
         run.names.push(...harvest.names);
         for (const fact of harvest.facts) run.facts.set(fact.name, fact);
-        using fake = fakeHarvestFetch(harvest);
-        void fake;
+        world.outside.answer = (call) => harvestResponse(harvest, call);
         const read = await post(world, "/actions/read", {
           token: "harvest-token",
           accountId: "42",

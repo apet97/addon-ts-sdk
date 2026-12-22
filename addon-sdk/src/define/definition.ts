@@ -35,6 +35,7 @@ import { type JobDefinition } from "./jobs";
 import type { Link } from "./links";
 import type { Allowed, OperationList, PolicyInput, UnverifiedOperation, Uses } from "./policy";
 import { withProjections, type DeclaredProjection } from "./projections";
+import type { OutsideDeclarations } from "./outside";
 import type { ManagedSettings, SettingsValues, Values } from "./settings";
 
 export type Store = "memory" | SqlDialect;
@@ -70,6 +71,8 @@ export interface DeletedContext {
   readonly payload: ClockifyDeletedLifecyclePayload;
   /** The add-on's SQL database, or `undefined` with the memory store. */
   readonly db: SqlDatabase | undefined;
+  /** The declared outside services, by ID. `WithOutside` types them. */
+  readonly outside: never;
 }
 
 export type LifecycleContext<P, U extends Uses = never, S = Values> = HandlerContext<U, S> & {
@@ -110,6 +113,8 @@ interface Metadata extends PolicyInput {
   readonly installMigrations?: readonly InstallMigration[];
   /** Local copies of Clockify records that the SDK keeps correct. Make each with `defineProjection`. They need an SQL store. */
   readonly projections?: readonly DeclaredProjection[];
+  /** The services outside Clockify that the add-on talks to, by ID. A handler calls them on `ctx.outside`. */
+  readonly outside?: OutsideDeclarations;
   /** Runs after the SDK deleted the installation and every row that names it. Clean up outside systems here. */
   onDeleted?(ctx: DeletedContext): Result<HandlerResponse>;
 }

@@ -24,3 +24,4 @@ export {
   type InvariantWorld,
 } from "./invariants";
 export { INVARIANT_PROJECTION } from "./projections";
+export { outsideReceiver, type OutsideCall, type OutsideReceiver } from "./outside";

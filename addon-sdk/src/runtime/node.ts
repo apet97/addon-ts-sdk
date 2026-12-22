@@ -1,3 +1,4 @@
+import { lookup } from "node:dns/promises";
 import { once } from "node:events";
 import type { Server } from "node:http";
 import { createClockifyRequestIdMiddleware } from "../clockify/clockify-observability";
@@ -152,7 +153,14 @@ export async function serve(
     const config = configuration(compiled, options, env, url);
     addStrictTransportSecurity(router, config.publicOrigin);
     owned = await database(compiled, options, env);
-    instance = await compiled.instantiate({ ...options, ...config, db: owned ?? options.db });
+    instance = await compiled.instantiate({
+      variables: env,
+      resolveHost: async (hostname) =>
+        (await lookup(hostname, { all: true })).map(({ address }) => address),
+      ...options,
+      ...config,
+      db: owned ?? options.db,
+    });
     if (listener) {
       process.once("SIGINT", signal);
       process.once("SIGTERM", signal);

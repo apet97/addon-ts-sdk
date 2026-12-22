@@ -83,6 +83,20 @@ export {
   type ProjectionSpec,
 } from "./projections";
 export type { ProjectedEntry, ProjectionField } from "./projection-rules";
+export {
+  OUTSIDE_LOCAL_ORIGIN,
+  OutsideAddressError,
+  operatorVariables,
+  variableProblems,
+  type OutsideAddress,
+  type OutsideDeclaration,
+  type OutsideDeclarations,
+  type OutsideService,
+  type OutsideServices,
+  type OutsideVariable,
+  type TypedOutsideService,
+  type WithOutside,
+} from "./outside";
 export type { JobPeriod, ScheduleOutcome } from "./schedules";
 export {
   type AddonJobContext,

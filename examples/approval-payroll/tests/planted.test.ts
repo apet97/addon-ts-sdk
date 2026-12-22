@@ -3,12 +3,16 @@ import { cp, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
 import { pathToFileURL } from "node:url";
-import type { CompiledAddon } from "@apet97/clockify-addon-sdk/define";
+import type {
+  CompiledAddon,
+  TypedOutsideService,
+} from "@apet97/clockify-addon-sdk/define";
 import {
   checkInvariants,
   formatInvariantReport,
   type InvariantReport,
 } from "@apet97/clockify-addon-sdk/testing";
+import { validateWebhookUrl } from "@apet97/clockify115-sdk/webhooks";
 import { payrollInvariants } from "./invariants.js";
 import {
   checkReapprovalByAnotherManager,
@@ -71,8 +75,20 @@ async function plantModule<M>(
   }
 }
 
+/** `ctx.outside.payroll` as the settings form uses it: the client's own rule for an address. */
+const payroll: TypedOutsideService<never> = {
+  variables: {},
+  problem(address) {
+    const checked = validateWebhookUrl(address);
+    return checked.ok ? undefined : checked.reason;
+  },
+  fetch: () => Promise.reject(new Error("The settings form sends nothing.")),
+};
+
 /** The settings form keeps the ticked people and refuses an export address that is not https on a public host. */
-async function checkSettingsForm(read: typeof fromForm) {
+async function checkSettingsForm(parse: typeof fromForm) {
+  const read = (values: Readonly<Record<string, unknown>>) =>
+    parse(values, payroll);
   for (const address of [
     "http://payroll.example.com/batches",
     "https://10.0.0.1/batches",

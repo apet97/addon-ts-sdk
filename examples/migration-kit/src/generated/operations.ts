@@ -16,6 +16,17 @@ export const metadata = {
     "TIME_ENTRY_WRITE",
     "USER_READ",
   ],
+  outside: {
+    harvest: {
+      address: { url: "https://api.harvestapp.com/v2" },
+      sends: [
+        "the Harvest access token and account ID that an admin types for one read",
+      ],
+      reads: [
+        "the people, projects and time entries of that account, with rates",
+      ],
+    },
+  },
 } as const;
 export const operations = {
   "actions.read": ["users.list", "projects.list"],

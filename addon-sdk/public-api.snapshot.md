@@ -8363,6 +8363,7 @@ export declare function formatClockifyDate(value: Date | number, locale: string,
 export * from "./requests.js";
 export { INVARIANT_UNINSTALL_DATA, INVARIANT_UNINSTALL_INSTALLATION, INVARIANT_UPGRADE_INSTALLATION, assertInvariants, checkInvariants, defineInvariants, formatInvariantReport, migrationTables, seededRandom, type AddonInvariant, type InvariantActor, type CheckInvariantsOptions, type InvariantEmulator, type InvariantFailure, type InvariantFault, type InvariantPhase, type InvariantRandom, type InvariantReport, type InvariantSetting, type InvariantStep, type InvariantUpgrade, type InvariantWorld, } from "./invariants.js";
 export { INVARIANT_PROJECTION } from "./projections.js";
+export { outsideReceiver, type OutsideCall, type OutsideReceiver } from "./outside.js";
 ```
 
 ### testing/requests.d.ts
@@ -8396,6 +8397,7 @@ import { type CompiledAddon, type RuntimeEnv } from "../define/index.js";
 import type { AddonInstance } from "../define/instance.js";
 import type { AddonEvent } from "../define/observe.js";
 import type { SqlDatabase, SqlMigration } from "../stores/sql.js";
+import { type OutsideReceiver } from "./outside.js";
 /**
  * A fault the Clockify twin applies to the next matching request. See EmulatorFault in @apet97/clockify115-testkit.
  * Two kinds act on Clockify's deliveries to the add-on instead: `webhook-lost` drops a delivery and `webhook-repeat` sends it twice.
@@ -8491,6 +8493,8 @@ export interface InvariantWorld {
     readonly app: AddonInstance;
     readonly clock: InvariantEmulator;
     readonly db: SqlDatabase;
+    /** What stands in for the outside services of the add-on: the calls of this run, and how it answers. */
+    readonly outside: OutsideReceiver;
     readonly workspaceId: string;
     readonly addonId: string;
     readonly random: InvariantRandom;
@@ -8717,6 +8721,33 @@ export declare function reconcileProjections(world: InvariantWorld, projections:
  * undefined when the two are equal. An entry of a user who left the workspace is not compared: no list names it.
  */
 export declare function projectionDifference(world: InvariantWorld, projection: DeclaredProjection): Promise<string | undefined>;
+```
+
+### testing/outside.d.ts
+
+```ts
+import { type OutsideDeclarations } from "../define/outside.js";
+/** A call of the add-on to an outside service, as the receiver got it. */
+export interface OutsideCall {
+    readonly method: string;
+    /** The path and query of the service's address, without its host. */
+    readonly path: string;
+    readonly headers: Headers;
+    readonly body: string;
+}
+export interface OutsideReceiver {
+    /** The loopback origin that gets every call to an outside service. */
+    readonly origin: string;
+    /** A valid example value for each operator variable, and `OUTSIDE_LOCAL_ORIGIN`. Pass it to the add-on as its `env` or `variables`. */
+    readonly variables: Readonly<Record<string, string>>;
+    /** The calls so far, oldest first. */
+    readonly calls: readonly OutsideCall[];
+    /** How the receiver answers. Replace it in a test. The default is HTTP 200 with `{}`. */
+    answer: (call: OutsideCall) => Response | Promise<Response>;
+    close(): Promise<void>;
+}
+/** Stand in for every outside service of an add-on on this machine, so that a test sends nothing to the internet. */
+export declare function outsideReceiver(outside: OutsideDeclarations | undefined): Promise<OutsideReceiver>;
 ```
 
 ## clockify115
@@ -10159,6 +10190,7 @@ export type { AddonInstance } from "./instance.js";
 export { DEFAULT_LINK_EXPIRY_SECONDS, FEED_KEY_PARAMETER, LINK_HEADER, MAX_LINK_EXPIRY_SECONDS, type AddonLinks, type Link, type LinkContext, } from "./links.js";
 export { defineProjection, type Projection, type ProjectionChange, type ProjectionFilter, type ProjectionReconciled, type ProjectionSpec, } from "./projections.js";
 export type { ProjectedEntry, ProjectionField } from "./projection-rules.js";
+export { OUTSIDE_LOCAL_ORIGIN, OutsideAddressError, operatorVariables, variableProblems, type OutsideAddress, type OutsideDeclaration, type OutsideDeclarations, type OutsideService, type OutsideServices, type OutsideVariable, type TypedOutsideService, type WithOutside, } from "./outside.js";
 export type { JobPeriod, ScheduleOutcome } from "./schedules.js";
 export { type AddonJobContext, type AddonJobs, type JobOptionsOverride, type StartOptions, } from "./jobs.js";
 export type { Uses, UnverifiedOperation } from "./policy.js";
@@ -10625,7 +10657,8 @@ import type { AddonStores, StorageOptions } from "./storage.js";
 import type { RequestBudget, RequestBudgetOptions } from "./budget.js";
 import type { Kit } from "./kit.js";
 import type { AddonEvent, AddonObserver } from "./observe.js";
-export interface RuntimeEnv extends StorageOptions, CompileOptions, BodyLimitOptions, ServiceOriginOptions {
+import type { OutsideEnv } from "./outside.js";
+export interface RuntimeEnv extends StorageOptions, CompileOptions, BodyLimitOptions, ServiceOriginOptions, OutsideEnv {
     /** Exact Clockify iframe parent. Required to verify the signed service origins. */
     readonly parentOrigin?: string;
     readonly parser?: ClockifySignatureParser;
@@ -10660,7 +10693,7 @@ type ContextRequest = AddonRequest & {
 export declare function errorReporter(onError?: AddonErrorReporter): AddonErrorReporter;
 export declare function services(definition: Definition, plan: AddonPlan, stores: AddonStores, jobs: JobService, env: RuntimeEnv & {
     readonly parentOrigin: string;
-}, kit: Kit, budget: RequestBudget, observe: (event: AddonEvent) => void): {
+}, kit: Kit, budget: RequestBudget, observe: (event: AddonEvent) => void, declared: object): {
     plan: {
         manifest: import("../index.js").ClockifyManifest<import("../index.js").ClockifyManifestSchemaVersion>;
         policy: import("./policy.js").Policy;
@@ -10698,6 +10731,7 @@ export declare function services(definition: Definition, plan: AddonPlan, stores
     onError: AddonErrorReporter;
     kit: Kit;
     observe: (event: AddonEvent) => void;
+    outside: never;
 };
 export type Services = ReturnType<typeof services>;
 export {};
@@ -10719,6 +10753,7 @@ import { type JobDefinition } from "./jobs.js";
 import type { Link } from "./links.js";
 import type { Allowed, OperationList, PolicyInput, UnverifiedOperation, Uses } from "./policy.js";
 import { type DeclaredProjection } from "./projections.js";
+import type { OutsideDeclarations } from "./outside.js";
 import type { ManagedSettings, SettingsValues, Values } from "./settings.js";
 export type Store = "memory" | SqlDialect;
 export declare function checkTarget(runtime?: unknown, store?: Store): void;
@@ -10734,6 +10769,8 @@ export interface DeletedContext {
     readonly payload: ClockifyDeletedLifecyclePayload;
     /** The add-on's SQL database, or `undefined` with the memory store. */
     readonly db: SqlDatabase | undefined;
+    /** The declared outside services, by ID. `WithOutside` types them. */
+    readonly outside: never;
 }
 export type LifecycleContext<P, U extends Uses = never, S = Values> = HandlerContext<U, S> & {
     /** The verified lifecycle payload. */
@@ -10768,6 +10805,8 @@ interface Metadata extends PolicyInput {
     readonly installMigrations?: readonly InstallMigration[];
     /** Local copies of Clockify records that the SDK keeps correct. Make each with `defineProjection`. They need an SQL store. */
     readonly projections?: readonly DeclaredProjection[];
+    /** The services outside Clockify that the add-on talks to, by ID. A handler calls them on `ctx.outside`. */
+    readonly outside?: OutsideDeclarations;
     /** Runs after the SDK deleted the installation and every row that names it. Clean up outside systems here. */
     onDeleted?(ctx: DeletedContext): Result<HandlerResponse>;
 }
@@ -10874,6 +10913,8 @@ export interface HandlerContext<U extends Uses = never, S = Values> {
     readonly db: SqlDatabase | undefined;
     /** JSON storage confined to this installation. Uninstall deletes it. */
     readonly storage: WorkspaceData;
+    /** The services in `outside` of the spec, by ID, such as `ctx.outside.mail.fetch("/send", init)`. It is the only way to call a host outside Clockify. The generated context types them with `WithOutside`; without a declaration there is nothing to call. */
+    readonly outside: never;
     /**
      * The time in milliseconds since the epoch, on the add-on's clock (the `now` given to `instantiate`): the real time
      * in production, Clockify's time under `checkInvariants` and the local host. Read the time here, not from
@@ -11486,6 +11527,108 @@ export declare function observe(read: DeliveryRead, scope: ProjectionScope, at: 
 export declare function decide(stored: StoredEntry | undefined, seen: Observation): ProjectionWrite;
 ```
 
+### define/outside.d.ts
+
+```ts
+/** One variable that the operator sets for an outside service. */
+export interface OutsideVariable {
+    /** `secret`: printable ASCII, kept in a secret store. `email`: `a@b.example` or `Name <a@b.example>`. `text`: one line. */
+    readonly type: "secret" | "email" | "text";
+    readonly description: string;
+}
+/**
+ * Whose address an outside service has: `url`, fixed by the author; `variable`, the name of the variable in which the
+ * operator sets it; or `typedBy`, the people who type it into the add-on.
+ */
+export type OutsideAddress = {
+    readonly url: string;
+} | {
+    readonly variable: string;
+} | {
+    readonly typedBy: "ADMINS" | "EVERYONE";
+};
+/** A service outside Clockify that the add-on talks to. */
+export interface OutsideDeclaration {
+    readonly address: OutsideAddress;
+    /** What the add-on sends there, such as "the name of each person". */
+    readonly sends?: readonly string[];
+    /** What the add-on reads there. */
+    readonly reads?: readonly string[];
+    readonly variables?: Readonly<Record<string, OutsideVariable>>;
+}
+export type OutsideDeclarations = Readonly<Record<string, OutsideDeclaration>>;
+/** An outside service whose address the author or the operator fixed. */
+export interface OutsideService<V extends string = string> {
+    /** The operator's values, checked at startup. Never log a secret one. */
+    readonly variables: Readonly<Record<V, string>>;
+    /**
+     * Call the service. `path` continues its declared address, and `""` is the address itself. The answer must be
+     * complete within 10 seconds, or 30 for a GET, and within 16 MiB. A redirect is not followed: its 3xx answer is the result.
+     */
+    fetch(path: string, init?: RequestInit): Promise<Response>;
+}
+/** An outside service whose address a person types. Store the address, and give it with each call. */
+export interface TypedOutsideService<V extends string = string> {
+    /** The operator's values, checked at startup. Never log a secret one. */
+    readonly variables: Readonly<Record<V, string>>;
+    /** Why the add-on does not call this address, for the person who typed it, or `undefined` for a public https address. */
+    problem(address: string): string | undefined;
+    /**
+     * Call a typed address. Only a public host over https is called; another address throws `OutsideAddressError` and
+     * nothing is sent. The answer must be
+     * complete within 10 seconds, or 30 for a GET, and within 16 MiB. A redirect is not followed: its 3xx
+     * answer is the result.
+     */
+    fetch(address: string, init?: RequestInit): Promise<Response>;
+}
+/** The type of `ctx.outside` for the `outside` declarations of an add-on. */
+export type OutsideServices<D> = {
+    readonly [K in keyof D]: D[K] extends {
+        readonly address: {
+            readonly typedBy: unknown;
+        };
+    } ? TypedOutsideService<VariableNames<D[K]>> : OutsideService<VariableNames<D[K]>>;
+};
+/** A handler context with `ctx.outside` typed for the declarations `D`. Each member of a union keeps its own fields. */
+export type WithOutside<C, D> = C extends unknown ? Omit<C, "outside"> & {
+    readonly outside: OutsideServices<D>;
+} : never;
+type VariableNames<D> = D extends {
+    readonly variables: infer V;
+} ? Extract<keyof V, string> : never;
+/** The add-on does not call this address, so nothing was sent. */
+export declare class OutsideAddressError extends Error {
+}
+/**
+ * The one variable for tests and local runs: a loopback origin, such as `http://127.0.0.1:4000`, that gets every call
+ * to an outside service, with the path and query of the real address. Never set it in production.
+ */
+export declare const OUTSIDE_LOCAL_ORIGIN = "OUTSIDE_LOCAL_ORIGIN";
+/** Each variable that the operator sets, once, in the order of the declarations. */
+export declare function operatorVariables(outside?: OutsideDeclarations): {
+    name: string;
+    type: OutsideVariable["type"] | "address";
+    description: string;
+    service: string;
+}[];
+/** Refuse a declaration that contradicts itself. */
+export declare function checkOutside(outside?: OutsideDeclarations): void;
+/** What is wrong with the operator's variables. A message names the variable and never holds its value. */
+export declare function variableProblems(outside: OutsideDeclarations | undefined, values: Readonly<Record<string, unknown>>): {
+    readonly name: string;
+    readonly message: string;
+}[];
+export interface OutsideEnv {
+    /** The variables of the process or Worker. `serve` and `worker` pass their own. */
+    readonly variables?: Readonly<Record<string, unknown>>;
+    /** Find the IP addresses of a host name, so that a typed name of a private host is refused. The Node runtime supplies it. */
+    readonly resolveHost?: (hostname: string) => Promise<readonly string[]>;
+}
+/** Make `ctx.outside`. Its type is `never`, which fits the typed services of every handler. Refuses to start with a missing or malformed operator variable. */
+export declare function openOutside(outside: OutsideDeclarations | undefined, { variables, resolveHost }: OutsideEnv): Promise<never>;
+export {};
+```
+
 ### define/schedules.d.ts
 
 ```ts
@@ -11550,7 +11693,7 @@ import type { HandlerContext } from "./handlers.js";
 import type { OperationList, Uses } from "./policy.js";
 import type { JobPeriod } from "./schedules.js";
 import type { Values } from "./settings.js";
-export type AddonJobContext<U extends Uses = never, S = Values> = JobContext<JobStateTableSpec> & Pick<HandlerContext<U, S>, "addonId" | "workspaceId" | "settings" | "clockify" | "jobs" | "links" | "storage" | "now"> & {
+export type AddonJobContext<U extends Uses = never, S = Values> = JobContext<JobStateTableSpec> & Pick<HandlerContext<U, S>, "addonId" | "workspaceId" | "settings" | "clockify" | "jobs" | "links" | "storage" | "outside" | "now"> & {
     /** Record how far this run has come. `jobs.progress(subjectId)` reads the latest report of the current run. */
     progress(report: {
         readonly done: number;
@@ -11625,7 +11768,7 @@ type Identity = {
     readonly workspaceId: string;
     readonly addonId: string;
 };
-type Bind = (spec: OperationList, fence: Fence) => Promise<Pick<AddonJobContext<Uses>, "settings" | "clockify" | "links" | "storage" | "now">>;
+type Bind = (spec: OperationList, fence: Fence) => Promise<Pick<AddonJobContext<Uses>, "settings" | "clockify" | "links" | "storage" | "outside" | "now">>;
 export type JobOptionsOverride = Omit<JobRunnerOptions<JobStateTableSpec>, "states">;
 export type JobService = Awaited<ReturnType<typeof startRunners>>;
 /** The stored ID of a subject: subject IDs are unique within one installation. */

@@ -4,12 +4,23 @@ import type * as SDK from "@apet97/clockify-addon-sdk/define";
 import type { operations } from "./operations.js";
 type Uses<K extends keyof typeof operations> = (typeof operations)[K][number];
 type Settings = SDK.SettingsValues<undefined>;
+import type { metadata } from "./operations.js";
+type Outside = (typeof metadata)["outside"];
 export interface Context {
-  "actions.save": SDK.ComponentContext<Uses<"actions.save">, Settings>;
-  "components.reports": SDK.ComponentContext<
-    Uses<"components.reports">,
-    Settings
+  "actions.save": SDK.WithOutside<
+    SDK.ComponentContext<Uses<"actions.save">, Settings>,
+    Outside
   >;
-  settings: SDK.ComponentContext<Uses<"settings">, Settings>;
-  "jobs.report": SDK.AddonJobContext<Uses<"jobs.report">, Settings>;
+  "components.reports": SDK.WithOutside<
+    SDK.ComponentContext<Uses<"components.reports">, Settings>,
+    Outside
+  >;
+  settings: SDK.WithOutside<
+    SDK.ComponentContext<Uses<"settings">, Settings>,
+    Outside
+  >;
+  "jobs.report": SDK.WithOutside<
+    SDK.AddonJobContext<Uses<"jobs.report">, Settings>,
+    Outside
+  >;
 }

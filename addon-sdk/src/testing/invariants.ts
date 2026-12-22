@@ -3,6 +3,7 @@ import type { AddonInstance } from "../define/instance";
 import type { AddonEvent } from "../define/observe";
 import type { SqlDatabase, SqlMigration } from "../stores/sql";
 import { INVARIANT_PROJECTION, projectionDifference, reconcileProjections } from "./projections";
+import { outsideReceiver, type OutsideReceiver } from "./outside";
 
 const PARENT_ORIGIN = "https://app.clockify.me";
 const HOUR_MS = 3_600_000;
@@ -140,6 +141,8 @@ export interface InvariantWorld {
   readonly app: AddonInstance;
   readonly clock: InvariantEmulator;
   readonly db: SqlDatabase;
+  /** What stands in for the outside services of the add-on: the calls of this run, and how it answers. */
+  readonly outside: OutsideReceiver;
   readonly workspaceId: string;
   readonly addonId: string;
   readonly random: InvariantRandom;
@@ -476,6 +479,7 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
     const errors: string[] = [];
     const events: AddonEvent[] = [];
     const storage = await open();
+    const outside = await outsideReceiver(options.addon.definition.outside);
     let app: AddonInstance | undefined;
     const inbound = { lose: 0, repeat: 0 };
     const drawn = setting(seed);
@@ -526,6 +530,7 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
     const start = (addon: CompiledAddon) =>
       addon.instantiate({
         ...options.env,
+        variables: { ...outside.variables, ...options.env?.variables },
         now,
         parentOrigin: PARENT_ORIGIN,
         publicKey: clock.publicKeyPem,
@@ -545,6 +550,7 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
       },
       clock,
       db: storage.db,
+      outside,
       ...identity,
       random,
       seed,
@@ -806,6 +812,7 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
     } finally {
       await app?.shutdown();
       await clock.close();
+      await outside.close();
       await storage.close?.();
     }
   }

@@ -48,6 +48,17 @@
       "uses": ["users.list", "timeEntries.listForUser"]
     }
   },
+  "outside": {
+    "payroll": {
+      "address": { "typedBy": "ADMINS" },
+      "sends": [
+        "the name, ID and worked seconds of each person in a confirmed week",
+        "the IDs of the manager who approved it and of the payroll officer who confirmed it",
+        "the workspace ID"
+      ],
+      "reads": ["whether the payroll system has a week"]
+    }
+  },
   "$schema": "./node_modules/create-clockify-addon/addon.spec.schema.json",
   "decisions": {
     "period.timeZone": {
