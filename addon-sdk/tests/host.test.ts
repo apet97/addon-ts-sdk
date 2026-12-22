@@ -16,6 +16,7 @@ import { CLOCKIFY_WEBHOOK_EVENT_NAMES } from "@apet97/clockify115-sdk/webhook-ev
 import { action, component, defineAddon, text, webhook, type OutsideService } from "../src/define";
 import { createSqliteDatabase } from "../src/stores/sqlite";
 import { form, html, list, pageScript, pageStyle, parseForm } from "../src/ui/blocks";
+import { refusalLog } from "../src/testing/refusals";
 import { defineComponent } from "../src/ui/component";
 
 const scriptPath = "/assets/page.js";
@@ -435,7 +436,7 @@ describe("local Clockify host", { timeout: 60_000 }, () => {
                   throw new Error("stop");
                 },
               }
-            : { canPerform: () => ({}) },
+            : { canPerform: () => ({}), refusalLog },
       } as never);
     await expect(open()).rejects.toThrow("stop");
     await expect(open("recorded")).rejects.toThrow("stop");

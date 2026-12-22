@@ -42,7 +42,8 @@ function weekAddon() {
       for await (const entry of entriesStartingIn(ctx.clockify.timeEntries, ctx.userId, week))
         found.push(String(entry.description));
     } else {
-      // The mistake: the window's own instants as list bounds. Clockify reads them on the user's clock.
+      // The mistake: the window's own instants as list bounds. Clockify reads them as wall-clock time in the zone
+      // of the user who installed the add-on, since its token calls as that user.
       const rows = await ctx.clockify.timeEntries.listForUser({
         userId: ctx.userId,
         start: week.start,
@@ -113,7 +114,7 @@ async function installed() {
 
 // The first request loads the twin's behaviour model, which takes seconds under load.
 describe("a view of the viewer's local week", () => {
-  it("counts exactly the entries that start in the week, by the user's zone and week start", async () => {
+  it("counts exactly the entries that start in the week, by the installing user's zone and week start", async () => {
     const emulator = await installed();
     const reply = await emulator.sendFromComponent("/api/helper?date=2026-11-11");
     expect(reply.status).toBe(200);

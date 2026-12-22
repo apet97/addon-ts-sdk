@@ -338,6 +338,11 @@ that a tool can read. The checks are:
   budget is local.
 - `logs.redacted` and `errors`: no token or key appears in the output or in an
   error report during the run.
+- `invariants`: `tests/invariants.test.ts` passes. The check warns when the
+  project has no such file.
+- `twin.refusals`: the emulator had a measured answer for each request of the
+  add-on. When it answers 501, the offline result says nothing about that
+  operation, so compare it with a real workspace.
 - `dependencies`: `npm audit` finds no high or critical vulnerability in
   production dependencies. A machine that does not reach the npm registry skips
   it, because that says nothing about the add-on. Run it elsewhere before you
@@ -528,7 +533,7 @@ code at an interactive terminal, and refuses in agent or CI runs; `--unattended`
 approval marked `mode: "unattended"`, which the audit reports as a warning and the preview as a
 blocker. `verify` runs `npm run verify` with the generated scripts, then the approved
 `workflow/invariants.ts` from its own runner, so an edited invariants test cannot hide a broken
-rule. `preview` writes `dist/preview/` with a self-contained bundle and `preview.json` holding the
+rule. It fails when the emulator refused a request of the add-on with 501. `preview` writes `dist/preview/` with a self-contained bundle and `preview.json` holding the
 exact deploy commands, and fails until verify and the audit have passed for the current code;
 `--dry-run` starts a Node bundle offline and compares its manifest. The functions `startAddonRequest`, `proposeAddon`, `approveAddon`,
 `generateApprovedAddon`, `verifyAddon`, `auditAddon`, `buildPreview` and `runWorkflow` do the same

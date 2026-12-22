@@ -1,0 +1,380 @@
+/**
+ * What the retainers must be right about, checked with checkInvariants of @apet97/clockify-addon-sdk/testing against
+ * the Clockify twin. The owner logs, times, moves, deletes and restores entries, an admin gives a project to the
+ * client and takes it away, an admin saves another time zone after the hours were counted, and hours pass. The rule
+ * reads the page, and counts for itself from the entries and projects that Clockify holds.
+ */
+import {
+  defineInvariants,
+  type InvariantWorld,
+} from "@apet97/clockify-addon-sdk/testing";
+
+const MINUTE = 60_000;
+const HOUR = 60 * MINUTE;
+const DAY = 24 * HOUR;
+const CLIENT = "00000000000000000000c001";
+const SITE = "00000000000000000000a001";
+const APP = "00000000000000000000a002";
+const OTHER = "00000000000000000000a003";
+const ZONES = ["UTC", "Asia/Tokyo", "America/New_York"] as const;
+const HOURS = 40;
+
+interface TwinEntry {
+  readonly id: string;
+  readonly projectId?: string | null;
+  readonly billable?: boolean;
+  readonly timeInterval: {
+    readonly start: string;
+    readonly end?: string | null;
+  };
+}
+interface TwinProject {
+  readonly id: string;
+  readonly name: string;
+  readonly clientId?: string | null;
+}
+
+const project = (id: string, name: string, clientId: string) => ({
+  id,
+  name,
+  clientId,
+  billable: true,
+  public: true,
+  archived: false,
+  color: "#03a9f4",
+  template: false,
+});
+
+/** What the steps of one run did: the zone the admin chose, and the deleted entries. */
+interface Run {
+  zone: (typeof ZONES)[number];
+  readonly deleted: string[];
+}
+const runs = new WeakMap<object, Run>();
+function runOf(world: InvariantWorld): Run {
+  const known = runs.get(world.clock);
+  if (known) return known;
+  const made: Run = { zone: "UTC", deleted: [] };
+  runs.set(world.clock, made);
+  return made;
+}
+
+const finished = (world: InvariantWorld) =>
+  (world.clock.state.entries as readonly TwinEntry[]).filter(
+    (entry) => entry.timeInterval.end,
+  );
+const iso = (at: number) => new Date(at).toISOString();
+
+async function send(
+  world: InvariantWorld,
+  method: string,
+  path: string,
+  body?: unknown,
+) {
+  const response = await world.userFetch()(
+    new Request(`${world.clock.url}/workspaces/${world.workspaceId}${path}`, {
+      method,
+      headers: { "x-api-key": "local", "content-type": "application/json" },
+      ...(body !== undefined && { body: JSON.stringify(body) }),
+    }),
+  );
+  // 501: the twin has no measured answer for this change of a person, and it changed nothing. The run goes on.
+  const failure = !response.ok ? ": " + (await response.text()) : "";
+  world.note(`${method} ${path}: ${response.status}${failure}`);
+  if (failure && response.status !== 501)
+    throw new Error(`${method} ${path} returned ${response.status}${failure}`);
+}
+
+const pickProject = ({ random }: InvariantWorld) =>
+  random.pick([SITE, APP, OTHER])!;
+/** The hours of the day in UTC at which a day starts in one of the zones. */
+const MIDNIGHTS = [0, 4, 5, 15, 24];
+/**
+ * Up to four hours in whole seconds, but not past a midnight of one of the zones: the twin has no recorded report with
+ * an entry that crosses the end of its range.
+ */
+function length({ random }: InvariantWorld, start: number) {
+  const day = Math.floor(start / (24 * HOUR)) * 24 * HOUR;
+  const next = MIDNIGHTS.map((hour) => day + hour * HOUR).find(
+    (at) => at > start,
+  )!;
+  return Math.min((1 + random.int(14_400)) * 1000, next - start);
+}
+
+/** Save both retainers in the run's time zone, as an admin does: a month for the project, a week for the client. */
+async function save(world: InvariantWorld) {
+  const { zone } = runOf(world);
+  for (const retainer of [
+    { target: "project", id: SITE, period: "month" },
+    { target: "client", id: CLIENT, period: "week" },
+  ]) {
+    const saved = await world.action("/actions/save", {
+      ...retainer,
+      hours: HOURS,
+      days: 30,
+      startDay: iso(world.now() - 60 * DAY).slice(0, 10),
+      timeZone: zone,
+      rollover: "none",
+    });
+    const text = await saved.text();
+    if (saved.status !== 200)
+      throw new Error(`The settings answered ${saved.status}: ${text}`);
+    const { reconcile } = JSON.parse(text) as {
+      reconcile: { subjectId?: string };
+    };
+    if (reconcile.subjectId) await world.finished(reconcile.subjectId);
+  }
+  world.note(`retainers in ${zone}`);
+}
+
+/** The last local midnight in the run's zone on a day that starts a period. */
+function periodStart(
+  world: InvariantWorld,
+  starts: (day: { weekday: string; day: string }) => boolean,
+) {
+  const format = new Intl.DateTimeFormat("en-GB", {
+    timeZone: runOf(world).zone,
+    weekday: "long",
+    day: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+  });
+  let at = Math.floor(world.now() / (15 * MINUTE)) * 15 * MINUTE;
+  for (;;) {
+    const parts = new Map(
+      format.formatToParts(at).map(({ type, value }) => [type, value]),
+    );
+    if (
+      parts.get("hour") === "00" &&
+      parts.get("minute") === "00" &&
+      starts({
+        weekday: parts.get("weekday")!.toUpperCase(),
+        day: parts.get("day")!,
+      })
+    )
+      return at;
+    at -= 15 * MINUTE;
+  }
+}
+
+/** The hours that Clockify holds on these projects since the start of the period, as the page writes them. */
+function held(
+  world: InvariantWorld,
+  projects: readonly string[],
+  since: number,
+) {
+  const seconds = finished(world)
+    .filter(
+      ({ projectId, timeInterval: { start } }) =>
+        projectId &&
+        projects.includes(projectId) &&
+        Date.parse(start) >= since &&
+        Date.parse(start) <= world.now(),
+    )
+    .reduce(
+      (sum, { timeInterval: { start, end } }) =>
+        sum + (Date.parse(end!) - Date.parse(start)) / 1000,
+      0,
+    );
+  return `${(seconds / 3600).toFixed(1)} h of ${HOURS.toFixed(1)} h`;
+}
+
+/** The used hours that the page shows for each retainer, by its name. */
+async function used(world: InvariantWorld) {
+  const response = await world.clock.sendComponent("/components/overview");
+  const html = await response.text();
+  if (response.status !== 200)
+    throw new Error(`The page returned ${response.status}: ${html}`);
+  return new Map(
+    [...html.matchAll(/<tr>([^]*?)<\/tr>/g)].map(([, row]) => {
+      const cells = [...row!.matchAll(/<t[hd][^>]*>([^<]*)<\/t[hd]>/g)].map(
+        ([, cell]) => cell!,
+      );
+      return [cells[0]!, cells[1]!] as const;
+    }),
+  );
+}
+
+export const retainerInvariants = defineInvariants({
+  // Twelve seeds have each plan, zone, currency and role at least once.
+  runs: 12,
+  emulator: {
+    seed: {
+      clients: [{ id: CLIENT, name: "Acme" }],
+      projects: [
+        project(SITE, "Site", CLIENT),
+        project(APP, "App", CLIENT),
+        project(OTHER, "Other", ""),
+      ],
+      entries: [],
+    },
+  },
+  async setup(world) {
+    // The twin has entries of its own, without rates.
+    (world.clock.state.entries as unknown[]).splice(0);
+    await save(world);
+  },
+  steps: [
+    {
+      name: "the owner logs an entry",
+      weight: 4,
+      run(world) {
+        // Two entries that start together have no recorded order in a report.
+        const start =
+          world.clock.now() -
+          (4 + world.random.int(240)) * HOUR -
+          world.random.int(3600) * 1000;
+        return send(world, "POST", "/time-entries", {
+          start: iso(start),
+          end: iso(start + length(world, start)),
+          description: "Work",
+          projectId: pickProject(world),
+        });
+      },
+    },
+    {
+      name: "the owner starts a timer and stops it",
+      weight: 2,
+      async run(world) {
+        await send(world, "POST", "/time-entries", {
+          start: iso(world.clock.now()),
+          description: "Timer",
+          projectId: pickProject(world),
+        });
+        await world.advance(length(world, world.clock.now()));
+        await send(world, "PATCH", `/user/${world.clock.userId}/time-entries`, {
+          end: iso(world.clock.now()),
+        });
+      },
+    },
+    {
+      name: "the owner changes the length of an entry, and may change it back",
+      weight: 2,
+      async run(world) {
+        const entry = world.random.pick(finished(world));
+        if (!entry) return;
+        const { start, end } = entry.timeInterval;
+        const change = (to: string) =>
+          send(world, "PUT", `/time-entries/${entry.id}`, {
+            start,
+            end: to,
+            billable: entry.billable ?? false,
+            description: "Work",
+            projectId: entry.projectId,
+          });
+        const from = Date.parse(start);
+        await change(iso(from + length(world, from)));
+        if (world.random.chance(0.5)) await change(end!);
+      },
+    },
+    {
+      // The twin has no recording of an update that changes the project, so the event of this change is lost too.
+      name: "the owner moves an entry to another project, and no event arrives",
+      run(world) {
+        const entry = world.random.pick(finished(world));
+        if (!entry) return;
+        const projectId = pickProject(world);
+        Object.assign(entry, { projectId });
+        world.note(`${entry.id} is on ${projectId}`);
+      },
+    },
+    {
+      name: "the owner deletes an entry",
+      async run(world) {
+        const entry = world.random.pick(finished(world));
+        if (!entry) return;
+        await send(world, "DELETE", `/time-entries/${entry.id}`);
+        runOf(world).deleted.push(entry.id);
+      },
+    },
+    {
+      name: "the owner restores a deleted entry",
+      async run(world) {
+        const timeEntryId = runOf(world).deleted.pop();
+        if (!timeEntryId) return;
+        const twin = world.clock as unknown as {
+          act(name: string, input: object): Promise<unknown>;
+        };
+        await twin.act("timeEntries.restore", { timeEntryId });
+        world.note(`restored ${timeEntryId}`);
+      },
+    },
+    {
+      name: "an admin gives a project to the client, or takes it away",
+      run(world) {
+        const { id, name, clientId } = world.random.pick(
+          world.clock.state.projects as readonly TwinProject[],
+        )!;
+        return send(world, "PUT", `/projects/${id}`, {
+          name,
+          clientId: clientId ? "" : CLIENT,
+          isPublic: true,
+        });
+      },
+    },
+    {
+      name: "an admin saves another time zone for the retainers",
+      run(world) {
+        runOf(world).zone = world.random.pick(ZONES)!;
+        return save(world);
+      },
+    },
+    {
+      name: "an hour passes",
+      async run(world) {
+        world.note(JSON.stringify(await world.runSchedules()));
+      },
+    },
+    {
+      name: "the add-on's process restarts",
+      run: (world) => world.restart({ crash: world.random.chance(0.5) }),
+    },
+  ],
+  faults: [
+    { kind: "webhook-lost" },
+    { kind: "webhook-repeat" },
+    { kind: "clockify-429", operation: "timeEntries.get", retryAfter: 0 },
+    { kind: "server-error", operation: "reports.detailed" },
+  ],
+  async settle(world) {
+    // The first hour ends the 15 minutes for which a webhook wins over the report; the job after it is the last word.
+    for (let hour = 0; hour < 2; hour++)
+      world.note(JSON.stringify(await world.runSchedules()));
+  },
+  invariants: [{ name: "the page answers in every world", check: used }],
+  settled: [
+    {
+      name: "each retainer counts what Clockify holds in its period",
+      async check(world) {
+        const shown = await used(world);
+        const ofClient = (world.clock.state.projects as readonly TwinProject[])
+          .filter(({ clientId }) => clientId === CLIENT)
+          .map(({ id }) => id);
+        for (const [name, expected] of [
+          [
+            "Site (project)",
+            held(
+              world,
+              [SITE],
+              periodStart(world, ({ day }) => day === "1"),
+            ),
+          ],
+          [
+            "Acme (client)",
+            held(
+              world,
+              ofClient,
+              periodStart(
+                world,
+                ({ weekday }) => weekday === world.setting.workspaceWeekStart,
+              ),
+            ),
+          ],
+        ] as const)
+          if (shown.get(name) !== expected)
+            return `${name} shows "${shown.get(name)}", but Clockify holds ${expected}.`;
+      },
+    },
+  ],
+});

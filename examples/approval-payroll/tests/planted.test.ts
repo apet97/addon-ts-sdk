@@ -273,7 +273,7 @@ test("a line that sends the week's two instants to the entry list as they are br
     "  for (const entry of (await clockify.timeEntries.listForUser({ userId: user.id, start: new Date(from).toISOString(), end: new Date(to).toISOString(), 'page-size': 200 })).filter((item) => Date.parse(item.timeInterval.start) >= from && Date.parse(item.timeInterval.start) < to)) {",
   );
   broke(report, "an approved value never changes silently");
-  assert.notEqual(report.failures[0]?.timeZone, "UTC");
+  assert.notEqual(report.failures[0]?.setting.timeZone, "UTC");
 });
 
 const FIRST_APPROVER = [

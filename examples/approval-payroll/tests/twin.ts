@@ -5,7 +5,7 @@ import expected from "../manifest.json" with { type: "json" };
 import { serve } from "@apet97/clockify-addon-sdk/runtime/node";
 import { addon } from "../src/generated/addon.js";
 
-import { outsideReceiver } from "@apet97/clockify-addon-sdk/testing";
+import { outsideReceiver, refusalLog } from "@apet97/clockify-addon-sdk/testing";
 import { metadata } from "../src/generated/operations.js";
 import { tokenCodec } from "../src/generated/codec.js";
 
@@ -63,7 +63,7 @@ export async function startTwin(
     publicOrigin: manifest.baseUrl,
     parentOrigin,
     publicKey: clock.publicKeyPem,
-    fetch: clock.fetch,
+    fetch: refusalLog().watch(clock.fetch),
     databasePath: ":memory:",
     allowEphemeralStorage: true,
     codec: tokenCodec(secret),

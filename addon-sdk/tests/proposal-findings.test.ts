@@ -203,12 +203,17 @@ const kinds = ["save"] as const;`,
   it("builds the emulator of each run, so a wrong value shows before the approval", async () => {
     const options = async (emulator: string, faults = "[]") =>
       refused(spec, suite({ options: `emulator: ${emulator}, faults: ${faults},` }));
-    const [names, ranges, plan, seeded, fault] = await Promise.all([
+    const setting = async (world: string) =>
+      refused(spec, suite({ options: `setting: ${world},` }));
+    const [names, ranges, plan, seeded, fault, heldPlan, heldNames, heldZone] = await Promise.all([
       options('{ timezone: "UTC", seed: { entris: [] }, decisions: "guess" }'),
       options("{ dispatchTimeoutMs: 60_000 }"),
       options('{ plan: "GOLD" }'),
       options('(seed) => ({ timeZone: seed === 7 ? "Mars/Olympus" : "UTC" })'),
       options("{}", '[{ kind: "server-error", status: 404 }]'),
+      setting('{ plan: "GOLD" }'),
+      setting('{ weekstart: "SUNDAY" }'),
+      setting('{ timeZone: "Mars/Olympus" }'),
     ]);
     expect(names).toContain('emulator has the unknown name "timezone"');
     expect(names).toContain('emulator.seed has the unknown name "entris"');
@@ -217,6 +222,9 @@ const kinds = ["save"] as const;`,
     expect(plan).toContain('emulator.plan is "GOLD". Use one of FREE, ');
     expect(seeded).toMatch(/E_INVARIANTS_OPTION .*seed 7: Use an IANA timeZone/);
     expect(fault).toContain("status must be an integer from 500 to 599.");
+    expect(heldPlan).toContain('setting.plan is "GOLD". Use one of FREE, ');
+    expect(heldNames).toContain('invariants.setting has the unknown name "weekstart"');
+    expect(heldZone).toMatch(/E_INVARIANTS_OPTION .*Use an IANA timeZone/);
   });
 
   it("refuses numbers and names that make the harness test less than they say", async () => {

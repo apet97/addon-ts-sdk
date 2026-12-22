@@ -80,11 +80,18 @@ export async function openHostSession({
   jobOptions,
 }) {
   checkSwitches({ role, plan, currency, timeZone });
-  const [{ emulateAddon }, { canPerform }, sdk] = await Promise.all([
+  const [
+    { emulateAddon },
+    { canPerform },
+    sdk,
+    { formatRefusal, outsideReceiver, refusalLog },
+  ] = await Promise.all([
     load("@apet97/clockify115-testkit/addon"),
     load("@apet97/clockify115-sdk/capabilities"),
     load("@apet97/clockify115-sdk"),
+    load("@apet97/clockify-addon-sdk/testing"),
   ]);
+  const twin = refusalLog();
   let app;
   let claim;
   let emulator;
@@ -100,9 +107,10 @@ export async function openHostSession({
   try {
     // Stands in for the outside services and gives each operator variable an example value, unless OUTSIDE_LOCAL_ORIGIN names a receiver of the developer.
     if (addon.definition?.outside || addon.definition?.variables)
-      outside = await (
-        await load("@apet97/clockify-addon-sdk/testing")
-      ).outsideReceiver(addon.definition.outside, addon.definition.variables);
+      outside = await outsideReceiver(
+        addon.definition.outside,
+        addon.definition.variables,
+      );
     emulator = emulateAddon({
       manifest: { ...manifest, baseUrl: origin },
       serviceOrigin: origin,
@@ -128,7 +136,7 @@ export async function openHostSession({
       localEmulatorOrigin: origin,
       publicOrigin: origin,
       publicKey: emulator.publicKeyPem,
-      fetch: emulator.fetch,
+      fetch: twin.watch(emulator.fetch),
       variables: { ...outside?.variables, ...process.env },
       db,
       codec,
@@ -198,6 +206,8 @@ export async function openHostSession({
     emulator,
     app,
     identity,
+    /** The add-on's requests that the twin refused for want of a measured answer, one line each. */
+    refusals: () => twin.refusals.map(formatRefusal),
     /** The signed URL Clockify would open for a component path. */
     async signed(path, options) {
       let url;
@@ -1099,6 +1109,7 @@ export async function startLocalHost(options) {
           status,
           action,
         })),
+        refusals: session.refusals(),
         metrics: app.metrics(),
         blocked: [...blocked],
         errors: errors.map(({ source, error }) => ({

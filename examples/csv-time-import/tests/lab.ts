@@ -47,7 +47,7 @@ const POLLS = 2_000;
 const POLL_MS = 10;
 /** The job lease in virtual time. Leases renew often in real time, because the status polls move the clock fast. */
 export const LEASE_MS = 120_000;
-const JOB_OPTIONS = {
+export const JOB_OPTIONS = {
   leaseMs: LEASE_MS,
   renewIntervalMs: 100,
   shutdownWaitMs: 200,

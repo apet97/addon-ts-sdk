@@ -14,7 +14,7 @@ import {
 } from "../src/lib/feeds.js";
 import type { DataTable } from "../src/lib/measure.js";
 import { serialize } from "../src/lib/serialize.js";
-import { CREATE_DEFAULTS, entries, lab, random } from "./lab.js";
+import { CREATE_DEFAULTS, entries, lab, lines, random } from "./lab.js";
 
 const input = {
   name: "Hours",
@@ -131,6 +131,32 @@ test("a member cannot define a feed, and a feed refuses an unknown format", asyn
     const csv = await l.pull(url, "csv");
     assert.equal(csv.headers.get("cache-control"), "no-store");
     assert.match(await csv.text(), /^level,project,project_name,metric,/);
+  } finally {
+    await l.close();
+  }
+});
+
+test("a money feed whose amounts Clockify refuses still names its rows", async () => {
+  const l = await lab(addon, { entries: entries(random(4), "2026-11-01", 3) });
+  try {
+    const { url } = await l.create({
+      metrics: "earned",
+      from: "2026-11-01",
+      through: "2026-11-03",
+    });
+    const projects = async () =>
+      (await lines(await l.pull(url, "json")))
+        .filter((line) => line.level === "row")
+        .map((line) => line.project);
+    const named = await projects();
+    assert.ok(named.length);
+    // A plan or a role without the money feature gets 403 for every report with amounts.
+    l.rewrite(async (body, answer) =>
+      body.amountShown === "HIDE_AMOUNT"
+        ? answer()
+        : Response.json({ code: 403, message: "Forbidden" }, { status: 403 }),
+    );
+    assert.deepEqual(new Set(await projects()), new Set(named));
   } finally {
     await l.close();
   }

@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   dayWindow,
   defineAddon,
@@ -453,6 +453,87 @@ describe("checkInvariants and the Clockify twin", { timeout: 60_000 }, () => {
     );
   });
 
+  it("lists each operation the twin refused, although every rule holds, and warns once for each", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    // As above: a time with a part of a second is outside every recorded update.
+    const body = { start: "2026-01-05T08:00:00.5Z", end: "2026-01-05T09:00:00.5Z" };
+    try {
+      // The add-on swallows the refusal, so no rule notices that the twin never answered.
+      const careless = defineAddon({
+        ...base,
+        actions: (action) => ({
+          peek: action({
+            uses: ["timeEntries.update"],
+            async handler(ctx) {
+              await ctx.clockify.timeEntries
+                .update({ timeEntryId: ENTRY, body })
+                .catch(() => undefined);
+              return json({ ok: true });
+            },
+          }),
+        }),
+      });
+      const suite = defineInvariants({
+        invariants: [
+          {
+            name: "the page answers",
+            check: async (world) => (await world.action("/actions/peek")).ok,
+          },
+        ],
+        steps: [{ name: "a minute passes", run: (world) => world.advance(60_000) }],
+        emulator: { decisions: "recorded" },
+        runs: 2,
+        length: 1,
+      });
+      const report = await checkInvariants({ addon: careless, ...suite });
+      expect(report.ok, formatInvariantReport(report)).toBe(true);
+      expect(report.refusals).toEqual([
+        {
+          operation: "timeEntries.update",
+          method: "PUT",
+          path: expect.stringMatching(/\/workspaces\/\{id\}\/time-entries\/\{id\}$/),
+          reason: expect.stringMatching(/./),
+        },
+      ]);
+      const lines = warn.mock.calls.map(([line]) => String(line));
+      expect(lines).toHaveLength(1);
+      expect(lines[0]).toMatch(
+        /^warning E_TWIN_REFUSAL timeEntries\.update \(PUT .*\): the offline result cannot be trusted for this operation/,
+      );
+      expect(formatInvariantReport(report)).toContain(lines[0]);
+
+      // A request that a step sends as a person is not the add-on's.
+      warn.mockClear();
+      const person = await checkInvariants({
+        addon,
+        invariants: [],
+        steps: [
+          {
+            name: "the owner sends an update the twin does not know",
+            async run(world) {
+              const { status } = await world.userFetch()(
+                `${world.clock.url}/workspaces/${world.workspaceId}/time-entries/${ENTRY}`,
+                {
+                  method: "PUT",
+                  headers: { "x-api-key": "local", "content-type": "application/json" },
+                  body: JSON.stringify(body),
+                },
+              );
+              expect(status).toBe(501);
+            },
+          },
+        ],
+        emulator: { decisions: "recorded" },
+        runs: 1,
+        length: 1,
+      });
+      expect(person.refusals).toEqual([]);
+      expect(warn).not.toHaveBeenCalled();
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
   /**
    * An add-on that records each new entry after reading it from Clockify. With `swallow`, a refused read is dropped
    * with a 2xx answer, so Clockify never redelivers it.
@@ -594,7 +675,7 @@ describe("checkInvariants and the installing user's time zone", { timeout: 120_0
       world.clock.state.users as { id: string; settings: { timeZone: string } }[]
     ).find((user) => user.id === world.clock.userId)!;
     // The world names the zone the twin holds.
-    expect(world.timeZone).toBe(installer.settings.timeZone);
+    expect(world.setting.timeZone).toBe(installer.settings.timeZone);
     return { timeZone: installer.settings.timeZone, now: world.clock.now() };
   }
 
@@ -666,7 +747,7 @@ describe("checkInvariants and the installing user's time zone", { timeout: 120_0
       },
       runs: 6,
     });
-    expect(drawn).toEqual(
+    expect(drawn).toMatchObject(
       told.map(({ timeZone, now }) => ({ timeZone, now: new Date(now).toISOString() })),
     );
 
@@ -769,12 +850,12 @@ describe("checkInvariants and the installing user's time zone", { timeout: 120_0
       invariant: "a day's hours are the hours of the entries that start in that UTC day",
       phase: "step",
     });
-    expect(ZONES.slice(1)).toContain(failure!.timeZone);
-    expect(Number.isFinite(Date.parse(failure!.startedAt))).toBe(true);
-    expect(formatInvariantReport(report)).toContain(
-      `Replay with seed ${failure!.seed} and runs 1: the installing user is in ${failure!.timeZone} ` +
-        `and Clockify's clock starts at ${failure!.startedAt}.`,
-    );
+    expect(ZONES.slice(1)).toContain(failure!.setting.timeZone);
+    expect(Number.isFinite(Date.parse(failure!.setting.now))).toBe(true);
+    const text = formatInvariantReport(report);
+    expect(text).toContain(`Replay with seed ${failure!.seed} and runs 1.`);
+    expect(text).toContain(`in the time zone ${failure!.setting.timeZone}`);
+    expect(text).toContain(`Clockify's clock starts at ${failure!.setting.now}`);
 
     // The seed alone replays the run, zone and start included.
     const replayed = await checkInvariants({
@@ -799,4 +880,406 @@ describe("checkInvariants and the installing user's time zone", { timeout: 120_0
     const report = await checkInvariants({ addon: dayHours(false), ...logged });
     expect(report.ok, formatInvariantReport(report)).toBe(true);
   });
+});
+
+describe("checkInvariants and the rest of the world", { timeout: 120_000 }, () => {
+  const DAY = 86_400_000;
+  type Setting = InvariantWorld["setting"];
+  type Dimension =
+    "role" | "plan" | "currency" | "weekStart" | "workspaceWeekStart" | "processTimeZone";
+  const DAYS = ["SUNDAY", "MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY", "SATURDAY"];
+  /** The name Intl gives a zone, so an alias such as Asia/Calcutta compares equal. */
+  const zoneName = (timeZone?: string) =>
+    new Intl.DateTimeFormat("en-GB", { timeZone }).resolvedOptions().timeZone;
+
+  /** What the twin and the process hold in a run, read from them and not from the harness. */
+  function held(world: InvariantWorld) {
+    const clock = world.clock as unknown as {
+      environment(): {
+        role: string;
+        plan: string;
+        currencies: { code: string; isDefault: boolean }[];
+      };
+      state: { users: { id: string; settings: { weekStart: string } }[] };
+    };
+    const { role, plan, currencies } = clock.environment();
+    const installer = clock.state.users.find((user) => user.id === world.clock.userId)!;
+    return {
+      role,
+      plan,
+      currency: currencies.find((currency) => currency.isDefault)!.code,
+      weekStart: installer.settings.weekStart,
+      workspaceWeekStart: (world.clock.settings as { weekStart: string }).weekStart,
+      processTimeZone: zoneName(),
+    };
+  }
+
+  /** What each run of an idle suite starts with. */
+  async function worlds(target = addon, options: Partial<CheckInvariantsOptions> = {}) {
+    const seen: ReturnType<typeof held>[] = [];
+    const report = await checkInvariants({
+      addon: target,
+      invariants: [],
+      steps: [{ name: "nothing happens", run() {} }],
+      setup(world) {
+        const twin = held(world);
+        // The world names what the twin and the process hold.
+        expect({
+          ...world.setting,
+          processTimeZone: zoneName(world.setting.processTimeZone),
+        }).toMatchObject(twin);
+        seen.push(twin);
+      },
+      length: 1,
+      ...options,
+    });
+    expect(report.ok, formatInvariantReport(report)).toBe(true);
+    return seen;
+  }
+  const values = (seen: readonly ReturnType<typeof held>[], dimension: Dimension) =>
+    new Set(seen.map((world) => world[dimension]));
+
+  it("chooses the installer's role, the plan, the currency, the week start and the process's time zone from the seed", async () => {
+    const before = [process.env.TZ, zoneName()];
+    const first = await worlds();
+    expect(await worlds()).toEqual(first);
+    expect(first).toHaveLength(20);
+    expect(values(first, "role")).toEqual(new Set(["owner", "admin"]));
+    expect(values(first, "plan")).toEqual(
+      new Set(["FREE", "TRIAL", "BASIC", "STANDARD", "PRO", "ENTERPRISE"]),
+    );
+    expect(values(first, "currency")).toEqual(new Set(["USD", "EUR", "JPY"]));
+    expect(values(first, "weekStart")).toEqual(new Set(["MONDAY", "SUNDAY", "SATURDAY"]));
+    expect(values(first, "workspaceWeekStart")).toEqual(new Set(["MONDAY", "SUNDAY", "SATURDAY"]));
+    expect(first.some((world) => world.weekStart !== world.workspaceWeekStart)).toBe(true);
+    expect(values(first, "processTimeZone")).toEqual(
+      new Set(["UTC", "America/Los_Angeles", "Europe/Belgrade", "Asia/Kolkata"].map(zoneName)),
+    );
+    // The dimensions do not move in step: an admin and an owner each meet more than one plan and one zone.
+    for (const role of ["owner", "admin"]) {
+      const theirs = first.filter((world) => world.role === role);
+      expect(values(theirs, "plan").size).toBeGreaterThan(1);
+      expect(values(theirs, "processTimeZone").size).toBeGreaterThan(1);
+    }
+    // The process has its own zone again after the runs.
+    expect([process.env.TZ, zoneName()]).toEqual(before);
+
+    // Every value of a dimension comes within as many runs as it has values, wherever the seeds start.
+    expect(values(await worlds(addon, { seed: 4711, runs: 11 }), "plan").size).toBe(6);
+  });
+
+  it("chooses only plans at or above the plan the manifest names", async () => {
+    const pro = defineAddon({ ...base, minimalSubscriptionPlan: "PRO" });
+    expect(values(await worlds(pro), "plan")).toEqual(new Set(["PRO", "TRIAL", "ENTERPRISE"]));
+    const enterprise = defineAddon({ ...base, minimalSubscriptionPlan: "ENTERPRISE" });
+    expect(values(await worlds(enterprise, { runs: 4 }), "plan")).toEqual(new Set(["ENTERPRISE"]));
+  });
+
+  it("holds a dimension at the value the suite gives", async () => {
+    const setting = {
+      role: "admin",
+      plan: "STANDARD",
+      currency: "JPY",
+      weekStart: "SATURDAY",
+      workspaceWeekStart: "SUNDAY",
+      processTimeZone: "Asia/Kolkata",
+    } as const;
+    const seen = await worlds(addon, { setting, runs: 4 });
+    expect(seen).toEqual(
+      Array.from({ length: 4 }, () => ({ ...setting, processTimeZone: zoneName("Asia/Kolkata") })),
+    );
+  });
+
+  /** The first day of the week that holds an instant, as a UTC date, for a week that starts on `weekStart`. */
+  function weekOf(instant: number, weekStart: string) {
+    const day = Math.floor(instant / DAY);
+    // 1970-01-01 was a Thursday.
+    const back = (((day + 4 - DAYS.indexOf(weekStart)) % 7) + 7) % 7;
+    return new Date((day - back) * DAY).toISOString().slice(0, 10);
+  }
+  const price = (currency: string, digits?: number) =>
+    new Intl.NumberFormat("en-GB", {
+      style: "currency",
+      currency,
+      currencyDisplay: "code",
+      ...(digits !== undefined && { minimumFractionDigits: digits, maximumFractionDigits: digits }),
+    }).format(1250);
+
+  /**
+   * An add-on whose page action tells the installer about the workspace. `planted` puts in one mistake, which shows
+   * for one value of one dimension only.
+   */
+  const teller = (planted?: Dimension) =>
+    defineAddon({
+      ...base,
+      actions: (action) => ({
+        tell: action({
+          uses: ["workspaces.get", "users.getCurrentUser"],
+          async handler(ctx) {
+            const role = (ctx.claims as { workspaceRole?: string }).workspaceRole;
+            // The mistake: only the owner counts as an administrator.
+            if (role !== "OWNER" && (planted === "role" || role !== "ADMIN"))
+              return json({ error: "Only an administrator can read this." }, 403);
+            const workspace = (await ctx.clockify.workspaces.get()) as {
+              featureSubscriptionType: string;
+              currencies: { code: string; isDefault: boolean }[];
+              workspaceSettings: { weekStart: string };
+            };
+            const user = (await ctx.clockify.users.getCurrentUser()) as {
+              settings: { weekStart: string };
+            };
+            const plan = workspace.featureSubscriptionType;
+            const currency = workspace.currencies.find((item) => item.isDefault)!.code;
+            const { weekStart } = user.settings;
+            const { weekStart: teamStart } = workspace.workspaceSettings;
+            const now = new Date(ctx.now());
+            return json({
+              // The mistake: a trial, which has the paid features, counts as the free plan.
+              paid: plan !== "FREE" && !(planted === "plan" && plan === "TRIAL"),
+              // The mistake: two decimals for every currency, and the yen has none.
+              price: price(currency, planted === "currency" ? 2 : undefined),
+              // The mistake: a week can start on Monday or Saturday only.
+              week: weekOf(
+                ctx.now(),
+                planted === "weekStart" && weekStart === "SUNDAY" ? "MONDAY" : weekStart,
+              ),
+              // The mistake: the workspace's week can start on Monday or Sunday only.
+              teamWeek: weekOf(
+                ctx.now(),
+                planted === "workspaceWeekStart" && teamStart === "SATURDAY" ? "MONDAY" : teamStart,
+              ),
+              // The mistake: the process's wall clock, which is the UTC minute in a zone of whole hours.
+              minute: planted === "processTimeZone" ? now.getMinutes() : now.getUTCMinutes(),
+            });
+          },
+        }),
+      }),
+    });
+
+  /** One rule for each dimension: what the add-on tells is what the twin holds. */
+  const told = (world: InvariantWorld) =>
+    world.action("/actions/tell").then(async (response) => ({
+      status: response.status,
+      ...((await response.json()) as {
+        paid: boolean;
+        price: string;
+        week: string;
+        teamWeek: string;
+        minute: number;
+      }),
+    }));
+  const rule = (
+    name: string,
+    check: (
+      answer: Awaited<ReturnType<typeof told>>,
+      twin: ReturnType<typeof held>,
+      world: InvariantWorld,
+    ) => unknown,
+  ) => ({
+    name,
+    async check(world: InvariantWorld) {
+      const before = world.now();
+      const answer = await told(world);
+      // The minute or the week changed while the add-on answered: the next check compares it.
+      if (Math.floor(before / 60_000) !== Math.floor(world.now() / 60_000)) return undefined;
+      return check(answer, held(world), world);
+    },
+  });
+  const RULES: Record<Dimension, ReturnType<typeof rule>> = {
+    role: rule("the person who installed the add-on can read the page", (answer) =>
+      answer.status === 200 ? undefined : `The installer got ${answer.status}.`,
+    ),
+    plan: rule("the page says paid when the plan has the paid features", (answer, twin) =>
+      answer.status !== 200 || answer.paid === (twin.plan !== "FREE")
+        ? undefined
+        : `The page says paid=${answer.paid} on the ${twin.plan} plan.`,
+    ),
+    currency: rule("the page shows a price as the workspace currency writes it", (answer, twin) =>
+      answer.status !== 200 || answer.price === price(twin.currency)
+        ? undefined
+        : `The page shows ${answer.price}, but 1250 in ${twin.currency} is ${price(twin.currency)}.`,
+    ),
+    weekStart: rule(
+      "the page names the week by the installer's first day of the week",
+      (answer, twin, world) =>
+        answer.status !== 200 || answer.week === weekOf(world.now(), twin.weekStart)
+          ? undefined
+          : `The page names the week of ${answer.week}, but a week that starts on ${twin.weekStart} began on ${weekOf(world.now(), twin.weekStart)}.`,
+    ),
+    workspaceWeekStart: rule(
+      "the page names the team's week by the workspace's first day of the week",
+      (answer, twin, world) =>
+        answer.status !== 200 || answer.teamWeek === weekOf(world.now(), twin.workspaceWeekStart)
+          ? undefined
+          : `The page names the week of ${answer.teamWeek}, but the workspace's week starts on ${twin.workspaceWeekStart}.`,
+    ),
+    processTimeZone: rule("the page shows the UTC minute", (answer, _twin, world) => {
+      const minute = new Date(world.now()).getUTCMinutes();
+      return answer.status !== 200 || answer.minute === minute
+        ? undefined
+        : `The page shows minute ${answer.minute}, but the UTC minute is ${minute}.`;
+    }),
+  };
+  const suite = defineInvariants({
+    invariants: Object.values(RULES),
+    steps: [{ name: "an hour passes", run: (world) => world.advance(3_600_000) }],
+    length: 2,
+  });
+
+  it("passes an add-on that reads each of them from Clockify", async () => {
+    const report = await checkInvariants({ addon: teller(), ...suite });
+    expect(report.ok, formatInvariantReport(report)).toBe(true);
+  });
+
+  /** What a report shows for each part of the world that a failure does not need. */
+  const PLAINEST: Setting = {
+    timeZone: "UTC",
+    now: "2026-12-16T12:00:00.000Z",
+    role: "owner",
+    plan: "ENTERPRISE",
+    currency: "USD",
+    weekStart: "MONDAY",
+    workspaceWeekStart: "MONDAY",
+    processTimeZone: "UTC",
+  };
+  /** A suite whose one rule holds unless the world matches, whatever the steps did. */
+  const failsIn = (matches: (setting: Setting) => boolean, message = () => "It matches.") =>
+    defineInvariants({
+      invariants: [
+        {
+          name: "the world does not match",
+          check: ({ setting }) => (matches(setting) ? message() : undefined),
+        },
+      ],
+      steps: [{ name: "nothing happens", run() {} }],
+      length: 1,
+    });
+
+  it("reports the simplest world that still fails, and each part of the world that the failure needs", async () => {
+    // A mistake that needs two parts together.
+    const both = await checkInvariants({
+      addon,
+      ...failsIn(({ role, plan }) => role === "admin" && ["FREE", "BASIC"].includes(plan)),
+      runs: 60,
+    });
+    const [failure] = both.failures;
+    expect(failure!.needs).toEqual(["role", "plan"]);
+    expect(failure!.setting).toEqual({
+      ...PLAINEST,
+      role: "admin",
+      plan: expect.stringMatching(/^(FREE|BASIC)$/),
+    });
+    expect(formatInvariantReport(both)).toContain(
+      "The failure needs the installing user's role and the plan.",
+    );
+
+    // A mistake that shows in every world.
+    const always = await checkInvariants({ addon, ...failsIn(() => true) });
+    expect(always.failures[0]).toMatchObject({ seed: 1, setting: PLAINEST, needs: [] });
+    expect(formatInvariantReport(always)).toContain(
+      "The failure needs no special part of the world.",
+    );
+
+    // A part that the suite holds stays, and is not a finding.
+    const held = await checkInvariants({
+      addon,
+      ...failsIn(() => true),
+      setting: { plan: "FREE" },
+    });
+    expect(held.failures[0]).toMatchObject({ setting: { ...PLAINEST, plan: "FREE" }, needs: [] });
+  });
+
+  it("does not take another error in a simpler world for the same failure", async () => {
+    const report = await checkInvariants({
+      addon,
+      invariants: [],
+      steps: [
+        {
+          name: "the page opens",
+          run({ setting: { role, now } }) {
+            if (role === "admin") throw new Error("The admin's page broke.");
+            if (now === PLAINEST.now) throw new Error("The owner's page broke.");
+          },
+        },
+      ],
+      length: 1,
+    });
+    expect(report.failures[0]).toMatchObject({
+      message: "The admin's page broke.",
+      setting: { ...PLAINEST, role: "admin" },
+      needs: ["role"],
+    });
+  });
+
+  it("replays a failure after the upgrade run from its seed alone", async () => {
+    const migrations = [
+      { version: 1, statements: ["CREATE TABLE old (workspace_id TEXT NOT NULL)"] },
+      { version: 2, statements: ["CREATE TABLE new (workspace_id TEXT NOT NULL)"] },
+    ];
+    const target = defineAddon({ ...base, store: "sqlite", migrations });
+    const suite = {
+      addon: target,
+      ...failsIn(({ currency }) => currency === "JPY"),
+      upgrade: { from: 1 },
+    };
+    const report = await checkInvariants(suite);
+    const [failure] = report.failures;
+    // A later seed than the first, which is the only one that gets the upgrade.
+    expect(failure!.seed).toBeGreaterThan(1);
+    const replayed = await checkInvariants({ ...suite, seed: failure!.seed, runs: 1 });
+    expect(replayed.failures).toEqual(report.failures);
+  });
+
+  /** The one value that shows each planted mistake, the words the report uses for it, and a value that hides it. */
+  const PLANTED: Record<Dimension, { shows: string; words: string; hides: string }> = {
+    role: { shows: "admin", words: "The installing user is an admin", hides: "owner" },
+    plan: { shows: "TRIAL", words: "the workspace is on the TRIAL plan", hides: "PRO" },
+    currency: { shows: "JPY", words: "its currency is JPY", hides: "EUR" },
+    weekStart: { shows: "SUNDAY", words: "whose week starts on SUNDAY", hides: "SATURDAY" },
+    workspaceWeekStart: {
+      shows: "SATURDAY",
+      words: "its week starts on SATURDAY",
+      hides: "SUNDAY",
+    },
+    processTimeZone: {
+      shows: "Asia/Kolkata",
+      words: "the add-on's process is in the time zone Asia/Kolkata",
+      hides: "America/Los_Angeles",
+    },
+  };
+  for (const dimension of Object.keys(PLANTED) as Dimension[])
+    it(`finds a mistake that shows for one ${dimension} only, names that world, and passes when the ${dimension} is held at another`, async () => {
+      const { shows, words, hides } = PLANTED[dimension];
+      const report = await checkInvariants({ addon: teller(dimension), ...suite });
+      expect(report.ok).toBe(false);
+      const [failure] = report.failures;
+      expect(failure!.invariant).toBe(RULES[dimension].name);
+      // The report gives the simplest world that still fails: only the part that shows the mistake is special.
+      expect(failure!.setting).toEqual({ ...PLAINEST, [dimension]: shows });
+      expect(failure!.needs).toEqual([dimension]);
+      const text = formatInvariantReport(report);
+      expect(text).toContain(`Replay with seed ${failure!.seed} and runs 1.`);
+      expect(text).toContain("The simplest world that still fails:");
+      expect(text).toContain(words);
+      // The whole world is in the report, not only the dimension that failed.
+      const setting: Setting = failure!.setting;
+      for (const value of [setting.timeZone, setting.now, setting.plan, setting.currency])
+        expect(text).toContain(value);
+
+      // The seed alone replays the run, world included.
+      const replayed = await checkInvariants({
+        addon: teller(dimension),
+        ...suite,
+        seed: failure!.seed,
+        runs: 1,
+      });
+      expect(replayed.failures).toEqual(report.failures);
+      // With the dimension held at another value, no run shows the mistake.
+      const held = await checkInvariants({
+        addon: teller(dimension),
+        ...suite,
+        setting: { [dimension]: hides },
+      });
+      expect(held.ok, formatInvariantReport(held)).toBe(true);
+    });
 });

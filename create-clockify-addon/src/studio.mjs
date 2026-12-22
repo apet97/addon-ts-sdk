@@ -64,6 +64,8 @@ export async function startAddonStudio(options = {}) {
       return checkAddonReadiness({
         directory,
         audit: false,
+        // They take from seconds to a minute, too long after each saved file.
+        invariants: false,
         signal: run.signal,
       }).catch((error) => ({
         ready: false,

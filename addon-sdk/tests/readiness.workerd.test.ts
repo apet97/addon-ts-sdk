@@ -12,6 +12,7 @@ it(
     expect(worker.report.checks.filter((c) => c.status !== "pass").map((c) => c.id)).toEqual([
       "deployment",
       "listing",
+      "invariants",
     ]);
     expect(worker.found("deployment")?.message).toBe(
       "Before deployment, replace the D1 database ID in wrangler.toml.",

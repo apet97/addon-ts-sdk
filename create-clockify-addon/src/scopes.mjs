@@ -22,6 +22,8 @@ import { timeChecks } from "./time-checks.mjs";
 import { decisionAdvice, zoneSources } from "./viewer-zone.mjs";
 
 const handlers = "src/handlers/";
+/** The SDK's helper that reads time entries. The other helpers for the same list belong to the client. */
+const kitEntryReader = "timeEntriesIn";
 
 /** The argument that holds the time zone in each day helper of the kit and of the client. */
 const zoneArgument = { days: 2, dayWindow: 2, startOfDayIn: 1, localPeriod: 1 };
@@ -1082,18 +1084,24 @@ export async function checkAddonScopes(options = {}) {
         });
         continue;
       }
-      const helpers = new Intl.ListFormat("en-GB", {
-        type: "disjunction",
-      }).format(
-        helpersFor(operation, analysis.manifests).map(({ name }) => name),
+      const names = helpersFor(operation, analysis.manifests).map(
+        ({ name }) => name,
       );
+      const list = (type, of) =>
+        new Intl.ListFormat("en-GB", { type }).format(of);
+      const others = names.filter((name) => name !== kitEntryReader);
+      // The kit's helper and the client's differ on one point, which changes a total without an error.
+      const timers =
+        others.length && names.includes(kitEntryReader)
+          ? ` They differ on running timers: ${kitEntryReader} skips them unless you pass running: true, and ${list("conjunction", others)} ${others.length > 1 ? "yield" : "yields"} them with end null.`
+          : "";
       findings.push({
         code: "E_RAW_TIME_WINDOW",
         item: id,
         operation,
         at,
         message:
-          `${id} calls ${operation} directly at ${at}. Clockify reads its start and end as wall-clock time in the caller's time zone, so a UTC window is shifted by the installing user's offset. Use ${helpers} instead.` +
+          `${id} calls ${operation} directly at ${at}. Clockify reads its start and end as wall-clock time in the caller's time zone, so a UTC window is shifted by the installing user's offset. Use ${list("disjunction", names)} instead.${timers}` +
           (reason === ""
             ? " The raw-time-window comment above the call gives no reason. Write one after the colon."
             : window

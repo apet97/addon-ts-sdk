@@ -61,7 +61,8 @@ test("hidden amounts served as zero break the unknown invariant", async () => {
     'if (hidden) return [unknown(metric, "hidden")];',
     'if (hidden) return [{ ...unknown(metric), value: 0, status: "known" }];',
   );
-  broke(report, INVARIANTS.unknown);
+  // On a plan without the money feature the zero also differs from the direct report.
+  broke(report, INVARIANTS.unknown, INVARIANTS.same);
 });
 
 test("labelling every amount with one currency breaks the currency invariant", async () => {

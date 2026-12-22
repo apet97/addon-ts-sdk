@@ -163,10 +163,8 @@ async function runs(query: DataQuery, send: SendSummary): Promise<Run[]> {
       }
     }
   }
-  const timeNeeded = query.metrics.some(
-    (name) => METRICS[name].summary.amountShown === "HIDE_AMOUNT",
-  );
-  if (timeNeeded && !done.some((run) => run.data))
+  // With every measure refused, a report without amounts still names the rows and their time.
+  if (!done.some((run) => run.data))
     done.push({
       measure: "HIDE_AMOUNT",
       data: await read("HIDE_AMOUNT"),

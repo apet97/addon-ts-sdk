@@ -8,6 +8,7 @@
 import assert from "node:assert/strict";
 import {
   defineInvariants,
+  type InvariantSetting,
   type InvariantWorld,
 } from "@apet97/clockify-addon-sdk/testing";
 import { roundMinorUnits } from "@apet97/clockify115-sdk/domain";
@@ -31,6 +32,7 @@ import {
   entries,
   expectedTotals,
   feedTwin,
+  inCurrency,
   lines,
   random,
   twinOptions,
@@ -462,18 +464,20 @@ async function currencies(
   url: string,
   query: DataQuery,
   r: Random,
+  base: string,
 ) {
   const share = 0.1 + r.int(8) / 10;
-  /** Split every USD amount, in the totals and in every group, into a USD and a EUR part. */
+  const other = base === "EUR" ? "USD" : "EUR";
+  /** Split every amount in the workspace's currency, in the totals and in every group, into two currencies. */
   const split = (data: Record<string, unknown>) =>
     eachList(data, (list) =>
       list.flatMap((item) => {
-        if (item.currency !== "USD" || typeof item.amount !== "number")
+        if (item.currency !== base || typeof item.amount !== "number")
           return [item];
-        const usd = Math.trunc(item.amount * share);
+        const part = Math.trunc(item.amount * share);
         return [
-          { currency: "USD", amount: usd },
-          { currency: "EUR", amount: item.amount - usd },
+          { currency: base, amount: part },
+          { currency: other, amount: item.amount - part },
         ];
       }),
     );
@@ -536,12 +540,16 @@ async function unknowns(l: FeedTwin, url: string, query: DataQuery, r: Random) {
   const fault = r.pick(["hidden", "missing-currency"] as const);
   // An empty report has no amount to strip, so its money stays not reported.
   const report = { stripped: false };
+  // The measures that the workspace's plan does not include: Clockify refuses their reports with 403.
+  const refused = new Set<string>();
   l.rewrite(async (body, answer) => {
     if (fault === "hidden")
       return body.amountShown === "HIDE_AMOUNT"
         ? answer()
         : Response.json({ code: 403, message: "Forbidden" }, { status: 403 });
     const response = await answer();
+    if (response.status === 403)
+      refused.add(String(body.amountShown ?? "EARNED"));
     if (!response.ok) return response;
     const data = (await response.json()) as Record<string, unknown>;
     if ((data.totals as unknown[] | undefined)?.length) report.stripped = true;
@@ -558,12 +566,15 @@ async function unknowns(l: FeedTwin, url: string, query: DataQuery, r: Random) {
     for (const line of served) {
       const money = (MONEY as readonly string[]).includes(String(line.metric));
       const billable = line.metric === "billableDuration";
-      if (!money && !(billable && fault === "hidden")) continue;
+      const hidden =
+        fault === "hidden" ||
+        refused.has(METRICS[line.metric as MetricName].summary.amountShown);
+      if (!money && !(billable && hidden)) continue;
       assert.equal(line.status, "unknown", `${fault}: ${JSON.stringify(line)}`);
       // The reason names what made it unknown: hidden from the caller, or reported without a currency.
       assert.match(
         String(line.reasons),
-        fault === "hidden"
+        hidden
           ? /\bhidden\b/
           : report.stripped
             ? /\bmissing-currency\b/
@@ -650,15 +661,16 @@ async function create(world: InvariantWorld, query: DataQuery) {
 
 /** Only a serving feed is compared with Clockify; the access rule covers the rest. */
 const whenServing =
-  (check: (run: FeedRun) => Promise<unknown>) => (world: InvariantWorld) => {
+  (check: (run: FeedRun, world: InvariantWorld) => Promise<unknown>) =>
+  (world: InvariantWorld) => {
     const run = feedRun(world);
-    return serving(run) ? check(run) : undefined;
+    return serving(run) ? check(run, world) : undefined;
   };
 
 export const feedInvariants = defineInvariants({
   // Every step pulls each serving feed several times at one virtual instant, so the twin's request budget is off.
-  emulator: (seed: number) => ({
-    ...twinOptions(scenarioOf(seed)),
+  emulator: (seed: number, { currency }: InvariantSetting) => ({
+    ...twinOptions({ entries: inCurrency(scenarioOf(seed).entries, currency) }),
     rateLimit: false,
   }),
   env: {
@@ -695,8 +707,8 @@ export const feedInvariants = defineInvariants({
     },
     {
       name: INVARIANTS.currencies,
-      check: whenServing((run) =>
-        currencies(run.twin, run.url, run.query, run.r),
+      check: whenServing((run, { setting }) =>
+        currencies(run.twin, run.url, run.query, run.r, setting.currency),
       ),
     },
     {

@@ -145,6 +145,7 @@ async function checkSuite(suite, manifest, checkInvariants) {
     }),
   };
   let last = suite.seed;
+  let planOf;
   const refuses = (seed, message) =>
     report(
       "E_INVARIANTS_OPTION",
@@ -159,10 +160,12 @@ async function checkSuite(suite, manifest, checkInvariants) {
     seed: suite.seed,
     cleanup: false,
     database: async () => ({ db: {} }),
+    setting: suite.setting,
     emulator(seed, drawn) {
       last = seed;
       const options = each ? suite.emulator(seed, drawn) : suite.emulator;
       names(options, known.emulator, "emulator");
+      planOf = options?.plan === undefined ? "setting" : "emulator";
       return options;
     },
     setup({ clock }) {
@@ -170,7 +173,7 @@ async function checkSuite(suite, manifest, checkInvariants) {
       if (!clock.plans.includes(plan))
         report(
           "E_INVARIANTS_OPTION",
-          `${file}: emulator.plan is ${JSON.stringify(plan)}. Use one of ${clock.plans.join(", ")}.`,
+          `${file}: ${planOf}.plan is ${JSON.stringify(plan)}. Use one of ${clock.plans.join(", ")}.`,
         );
       for (const fault of faults) {
         try {

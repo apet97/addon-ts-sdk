@@ -280,7 +280,7 @@ function onAnotherDay(
       userId === SUBJECT &&
       Date.parse(start) >= Date.parse(period.start) &&
       Date.parse(start) < Date.parse(period.end) &&
-      dayIn(start, ZONE) !== dayIn(start, world.timeZone),
+      dayIn(start, ZONE) !== dayIn(start, world.setting.timeZone),
   );
 }
 

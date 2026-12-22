@@ -8,6 +8,7 @@ import type { CompiledAddon } from "@apet97/clockify-addon-sdk/define";
 import {
   checkInvariants,
   formatInvariantReport,
+  refusalLog,
 } from "@apet97/clockify-addon-sdk/testing";
 import { createSqliteDatabase } from "@apet97/clockify-addon-sdk/stores/sqlite";
 import { emulateAddon } from "@apet97/clockify115-testkit/addon";
@@ -64,7 +65,7 @@ async function withAddon(
   const app = await addon.instantiate({
     parentOrigin: "https://app.clockify.me",
     publicKey: clock.publicKeyPem,
-    fetch: clock.fetch,
+    fetch: refusalLog().watch(clock.fetch),
     db,
     onError: (error: unknown) => errors.push(String(error)),
     ...(now !== undefined && { now: () => now }),
@@ -442,7 +443,11 @@ test("a week start that is wrong only on a Sunday breaks the week invariant, at 
     const [failure] = report.failures;
     assert.ok(failure);
     assert.equal(failure.invariant, WEEK_RULE, formatInvariantReport(report));
-    assert.equal(new Date(failure.startedAt).getUTCDay(), 0, failure.startedAt);
+    assert.equal(
+      new Date(failure.setting.now).getUTCDay(),
+      0,
+      failure.setting.now,
+    );
     // The same run on a clock held at a Wednesday passes: only the date the seed chose shows the mistake.
     const midweek = await checkInvariants({
       addon,

@@ -4,22 +4,23 @@ import { WRANGLER_COMPATIBILITY_DATE } from "./wrangler-date.mjs";
 function receiver({ outside, variables }) {
   return outside || variables
     ? {
+        testing: "outsideReceiver,refusalLog",
         imports: `
-      import {outsideReceiver} from "@apet97/clockify-addon-sdk/testing";
       import {metadata} from "../src/generated/operations.js";`,
         start: `
       const outside = await outsideReceiver(${outside ? "metadata.outside" : "undefined"}${variables ? ", metadata.variables" : ""});
       t.after(()=>outside.close());`,
         env: "env:outside.variables,",
         bindings: "...outside.variables,",
-        fetch: "(request.url.startsWith(outside.origin) ? fetch : clock.fetch)",
+        fetch: "(request.url.startsWith(outside.origin) ? fetch : twinFetch)",
       }
     : {
+        testing: "refusalLog",
         imports: "",
         start: "",
         env: "env:{},",
         bindings: "",
-        fetch: "clock.fetch",
+        fetch: "twinFetch",
       };
 }
 
@@ -63,7 +64,7 @@ function node(postgres, memory, local) {
       ${postgres ? 'import {Pool} from "pg"; import {createPostgresDatabase,sql} from "@apet97/clockify-addon-sdk/stores/postgres";' : ""}`,
     setup: `${setup}
       const server = await serve(addon, {
-        ${local.env} port:0, publicOrigin:manifest.baseUrl, parentOrigin, publicKey:clock.publicKeyPem, fetch:clock.fetch,
+        ${local.env} port:0, publicOrigin:manifest.baseUrl, parentOrigin, publicKey:clock.publicKeyPem, fetch:refusalLog().watch(clock.fetch),
         ${postgres ? "db," : memory ? "" : 'databasePath:":memory:",allowEphemeralStorage:true,'}
         ${memory ? "" : 'codec:tokenCodec(secret),schedule:"manual",'}
       });
@@ -96,6 +97,7 @@ function worker(d1, local) {
         'export default worker(addon,{publicKey:env.PUBLIC_KEY${d1 ? ",codec:tokenCodec(env.ADDON_KEY)" : ""}});'
       ].join("\\n") }
     });
+    const twinFetch = refusalLog().watch(clock.fetch);
     const runtime = new Miniflare(convertV4MiniflareOptions({
       modules:true,script:bundle.outputFiles[0]!.text,compatibilityDate:"${WRANGLER_COMPATIBILITY_DATE}",
       bindings:{PUBLIC_BASE_URL:manifest.baseUrl,CLOCKIFY_PARENT_ORIGIN:parentOrigin,PUBLIC_KEY:clock.publicKeyPem,${local.bindings}${d1 ? "ADDON_KEY:secret" : ""}},
@@ -149,6 +151,7 @@ export function e2e({ runtime, store, outside, variables }) {
   return `import assert from "node:assert/strict";
     import {test} from "node:test";
     import {validateClockifyManifest} from "@apet97/clockify-addon-sdk";
+    import {${services.testing}} from "@apet97/clockify-addon-sdk/testing";
     import {emulateAddon} from "@apet97/clockify115-testkit/addon";
     import {routes, ${memory ? "" : "schedules, "}webhookExamples} from "../src/generated/fixtures.js";
     import {assets} from "../src/generated/pages.js";
@@ -251,7 +254,8 @@ function twinTarget({ runtime, store }, local) {
       }).then(result=>result.outputFiles[0]!.text);
       return bundled;
     }`,
-      start: `const runtime = new Miniflare(convertV4MiniflareOptions({
+      start: `const twinFetch = refusalLog().watch(clock.fetch);
+      const runtime = new Miniflare(convertV4MiniflareOptions({
         modules:true, script:await bundle(), compatibilityDate:"${WRANGLER_COMPATIBILITY_DATE}",
         bindings:{PUBLIC_BASE_URL:manifest.baseUrl, CLOCKIFY_PARENT_ORIGIN:parentOrigin, PUBLIC_KEY:clock.publicKeyPem, ${local.bindings} ${d1 ? "ADDON_KEY:secret" : ""}},
         ${d1 ? 'd1Databases:["DB"],' : ""}
@@ -297,7 +301,7 @@ function twinTarget({ runtime, store }, local) {
         : ""
     }
       const server = await serve(addon, {
-        ${local.env} port:0, publicOrigin:manifest.baseUrl, parentOrigin, publicKey:clock.publicKeyPem, fetch:clock.fetch,
+        ${local.env} port:0, publicOrigin:manifest.baseUrl, parentOrigin, publicKey:clock.publicKeyPem, fetch:refusalLog().watch(clock.fetch),
         ${postgres ? "db," : memory ? "" : 'databasePath:":memory:", allowEphemeralStorage:true,'}
         ${memory ? "" : `${codec} schedule:"manual",`}
       });
@@ -324,6 +328,7 @@ export function twinHelper(spec) {
   const target = twinTarget(spec, services);
   return `import type {TestContext} from "node:test";
     import {validateClockifyManifest} from "@apet97/clockify-addon-sdk";
+    import {${services.testing}} from "@apet97/clockify-addon-sdk/testing";
     import {emulateAddon} from "@apet97/clockify115-testkit/addon";
     import expected from "../manifest.json" with {type:"json"};
     ${target.imports}${services.imports}

@@ -77,6 +77,10 @@
           ".workflow-invariants-*/",
           ".planted-*/"
         ]
+      },
+      "kept": {
+        "tests/addon.e2e.test.ts": "75b5b890471a8074",
+        "tests/twin.ts": "909b22d52711bb0b"
       }
     }
   },

@@ -5,6 +5,7 @@ import { createSqliteDatabase } from "@apet97/clockify-addon-sdk/stores/sqlite";
 import { createClockifyClient } from "@apet97/clockify115-sdk/create-client";
 import { reportQuery } from "@apet97/clockify115-sdk/report-query";
 import { roundMinorUnits } from "@apet97/clockify115-sdk/domain";
+import { refusalLog } from "@apet97/clockify-addon-sdk/testing";
 import { emulateAddon } from "@apet97/clockify115-testkit/addon";
 import { emulatorSettings } from "@apet97/clockify115-testkit/emulator";
 import expected from "../manifest.json" with { type: "json" };
@@ -88,6 +89,14 @@ function entry(
 }
 
 export type Entry = ReturnType<typeof entry>;
+
+/** The same entries with their rates in another currency. */
+export const inCurrency = (made: readonly Entry[], currency: string): Entry[] =>
+  made.map((item) => ({
+    ...item,
+    hourlyRate: { ...item.hourlyRate, currency },
+    costRate: { ...item.costRate, currency },
+  }));
 
 /** The zones the scenarios read reports in. */
 export const ZONES = ["UTC", "Europe/Belgrade", "America/New_York"] as const;
@@ -218,7 +227,6 @@ export interface Lab extends FeedTwin {
 /** The twin's options: cost rates on, two clients, three projects and the given entries. */
 export function twinOptions(seed: { readonly entries: readonly Entry[] }) {
   return {
-    role: "owner",
     settings: { ...emulatorSettings(), isCostRateActive: true },
     seed: {
       clients: [
@@ -304,7 +312,7 @@ export function feedTwin(
   }
   const client = createClockifyClient({
     addonToken: clock.authToken,
-    fetch: clock.fetch,
+    fetch: refusalLog().watch(clock.fetch),
     maxRetries: 0,
   });
   const workspace = client.workspace(clock.workspaceId);
@@ -338,7 +346,18 @@ export function feedTwin(
       const where = query.where ?? {};
       if (Object.values(where).some((ids) => ids?.length))
         built = built.where(where as never);
-      return (measure === "EARNED" ? built : built.amounts(measure)).summary();
+      const report = (asked: typeof measure) =>
+        (asked === "EARNED" ? built : built.amounts(asked)).summary();
+      // A plan without the measure's feature refuses the report (403). The feed must then serve the time and no
+      // money, which is what the report without amounts holds.
+      return report(measure).catch(async (error: unknown) => {
+        if (
+          measure === "HIDE_AMOUNT" ||
+          (error as { statusCode?: unknown } | null)?.statusCode !== 403
+        )
+          throw error;
+        return { ...(await report("HIDE_AMOUNT")), amountsHidden: true };
+      });
     },
     rewrite(change) {
       rewriting = change;
@@ -440,7 +459,12 @@ export async function expectedTotals(
     else if (metric === "duration")
       expectations.set(metric, run.totals.seconds ?? null);
     else if (metric === "billableDuration")
-      expectations.set(metric, run.totals.billableSeconds ?? null);
+      // Clockify reports 0 billable time in every report without amounts (its behaviour model, data.earned-time), so
+      // that 0 says nothing.
+      expectations.set(
+        metric,
+        run.amountsHidden ? null : (run.totals.billableSeconds ?? null),
+      );
     else {
       for (const { currency, amounts } of run.amounts.byCurrency) {
         const value = amounts[measure as "EARNED"];
