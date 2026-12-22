@@ -18,6 +18,7 @@ import { helperBugs, helpersWithoutBug } from "../../create-clockify-addon/src/p
 import { plantedCheck, plantedVerdict } from "../../create-clockify-addon/src/planted/report.mjs";
 import {
   commonIds,
+  effectOf,
   hiddenDifference,
   visibleDifference,
   withoutRandomIds,
@@ -128,17 +129,6 @@ describe("whether a bug has an effect", () => {
     });
   });
 
-  it("tells a changed order from a changed value", () => {
-    const page = (...rows: string[]) =>
-      saw({ page: [rows.map((row) => `<li>${row}</li>`).join("\n")] });
-    const right = page("Ana · 4 min 59 s", "Bo · 4 min 59 s");
-    const order = (wrong: typeof right) => visibleDifference([right], [wrong])?.order;
-    expect(order(page("Bo · 4 min 59 s", "Ana · 4 min 59 s"))).toBe(true);
-    expect(order(page("Bo · 4 min 59 s", "Ana · 5 min 0 s"))).toBe(undefined);
-    expect(order(page("Ana · 4 min 59 s"))).toBe(undefined);
-    expect(order(new Map())).toBe(undefined);
-  });
-
   it("does not count an answer that differs from run to run without the bug", () => {
     const right = saw({ page: ["1"] });
     const wrongs = [saw({ page: ["3"] }), saw({ page: ["4"] })];
@@ -159,6 +149,41 @@ describe("whether a bug has an effect", () => {
     expect(hiddenDifference(polled, [states("wait"), saw({ page: ["<p>done</p>"] })])).toBe(
       undefined,
     );
+  });
+
+  it("names a wrong value that is another one in each run, and nothing that one run with the bug lacks", () => {
+    const [right, wrong, again] = ["1", "2", "3"].map((value) => saw({ page: [value] }));
+    expect(effectOf([right!, right!], [wrong!, wrong!])).toEqual({
+      difference: { what: "page", was: "1", is: "2" },
+    });
+    expect(effectOf([right!, right!], [wrong!, again!])).toEqual({
+      undecided: { what: "page", was: "1", is: "2" },
+    });
+    const more = (value: string) => saw({ page: ["1"], "PUT /entries": [value] });
+    expect(effectOf([right!, right!], [more("2"), more("3")])).toEqual({
+      undecided: { what: "PUT /entries", was: undefined, is: "2" },
+    });
+    expect(effectOf([right!, right!], [wrong!, again!, right!])).toBe(undefined);
+    expect(effectOf([right!, right!], [more("2"), more("2"), right!])).toBe(undefined);
+  });
+
+  it("needs no more runs once the runs so far show no effect", () => {
+    // A run shows one of these answers. So this tries each combination of three runs without the bug and two with it.
+    const runs = [undefined, ["1"], ["2"], ["1", "2"], ["3"]].map((page) =>
+      saw(page ? { page } : {}),
+    );
+    const settled = [];
+    for (const right of runs)
+      for (const second of runs)
+        for (const wrong of runs)
+          if (!effectOf([right, second], [wrong])) settled.push([right, second, wrong] as const);
+    for (const [right, second, wrong] of settled)
+      for (const third of runs)
+        for (const again of runs)
+          expect(effectOf([right, second, third], [wrong, again])).toBe(undefined);
+    // A page that differs without the bug too is enough for that.
+    const [, one, two, both] = runs;
+    expect(settled).toContainEqual([both, one, two]);
   });
 
   it("does not count an ID that the emulator draws at random, and counts another wrong ID", () => {
@@ -824,56 +849,72 @@ test("two", () => {
   });
 
   it.each([
-    ["does not count an order that comes from chance", false],
-    ["counts an order that the bug turns around", true],
-  ])("%s", async (_, real) => {
-    const turns = await mkdtemp(join(tmpdir(), "planted-turns-"));
-    onTestFinished(() => rm(turns, { recursive: true, force: true }));
-    // As when a random ID decides which of two equal rows is first, and three runs without the bug and two with it
-    // happen to agree. The turns make that certain here.
-    const chance = `const wrong = byLength(ana, bo) !== 0;
-  const runs = ${JSON.stringify(turns)} + "/" + wrong;
-  appendFileSync(runs, "x");
-  const turn = readFileSync(runs, "utf8").length;
-  const rows = (wrong ? turn <= 2 : turn > 3) ? [bo, ana] : [ana, bo];`;
-    const sorted = "const rows = [{ ...bo, seconds: 600 }, ana].sort(byLength);";
+    {
+      name: "does not count one more state of a page that slow runs see until a job ends",
+      shows: "wrong && turn <= 2 ? ['Checking', 'Done'] : ['Done']",
+      counts: "unseen",
+      pairs: 2,
+    },
+    {
+      name: "does not count an order that a random ID decides",
+      shows: "[(wrong ? turn <= 2 : turn > 3) ? 'Bo, Ana' : 'Ana, Bo']",
+      counts: "unseen",
+      pairs: 2,
+    },
+    {
+      name: "counts what all runs with the bug show in the same way",
+      shows: "[wrong ? 'Bo, Ana' : 'Ana, Bo']",
+      counts: "missed",
+      line: /^warning E_PLANTED_BUG src\/a\.ts:2: .* With it, GET \/manifest answered 200: .*Bo, Ana.* instead of .*Ana, Bo/,
+      pairs: 3,
+    },
+    {
+      name: "names a bug with another wrong value in each run",
+      shows: "[wrong ? 'Bo ' + turn : 'Ana']",
+      counts: "undecided",
+      line: /^warning E_PLANTED_UNSTABLE src\/a\.ts:2: .* the answers differ from run to run: GET \/manifest answered 200 gives .*Bo 1.* or .*Ana/,
+      pairs: 3,
+    },
+  ] as const)("$name", async ({ shows, counts, pairs, ...expected }) => {
+    // Each run writes R (without the bug) or W (with it) when it starts, and a dot when it ends. By its turn it knows
+    // what to show, so nothing here depends on chance.
+    const log = join(await mkdtemp(join(tmpdir(), "planted-turns-")), "log");
+    onTestFinished(() => rm(dirname(log), { recursive: true, force: true }));
     const directory = await project({
       "src/a.ts": `import { defineAddon } from "@apet97/clockify-addon-sdk/define";
-export interface Row { readonly name: string; readonly seconds: number }
-export const byLength = (a: Row, b: Row) => a.seconds - b.seconds;
-/** An add-on that lists the rows in its manifest, which anybody can read. */
-export const addon = (rows: readonly Row[]) =>
-  defineAddon({
-    key: "rows",
-    name: "Rows",
-    description: rows.map(({ name }) => name).join(", "),
-    baseUrl: "https://rows.example",
-    store: "memory",
-  });
+export const left = (seconds: number, worked: number) => seconds - worked;
+/** An add-on that shows a text in its manifest, which anybody can read. */
+export const addon = (description: string) =>
+  defineAddon({ key: "texts", name: "Texts", description, baseUrl: "https://texts.example", store: "memory" });
 `,
       "tests/a.test.ts": testFile(`import { appendFileSync, readFileSync } from "node:fs";
-import { addon, byLength } from "../src/a.js";
-const ana = { name: "Ana", seconds: 299 };
-const bo = { name: "Bo", seconds: 299 };
+import { addon, left } from "../src/a.js";
+const log = ${JSON.stringify(log)};
 test("answers", async () => {
-  ${real ? sorted : chance}
-  const app = await addon(rows).instantiate({ publicKey: "none" });
-  const answer = await app.handle({ method: "GET", path: "/manifest", headers: {} });
-  await app.shutdown();
-  assert.equal(answer.status, 200);
+  const wrong = left(60, 60) !== 0;
+  const side = wrong ? "W" : "R";
+  appendFileSync(log, side);
+  const turn = readFileSync(log, "utf8").split(side).length - 1;
+  for (const text of ${shows}) {
+    const app = await addon(text).instantiate({ parentOrigin: "https://app.clockify.me" });
+    const answer = await app.handle({ method: "GET", path: "/manifest", headers: {} });
+    await app.shutdown();
+    assert.equal(answer.status, 200);
+  }
+  appendFileSync(log, ".");
 });`),
     });
     const report = await checkPlantedBugs({ directory });
     expect(report.skipped).toEqual([]);
-    const bugs = [...report.missed, ...report.undecided, ...report.unseen];
-    expect(bugs.map(({ bug }) => bug)).toEqual([
-      "`a.seconds - b.seconds` is `a.seconds + b.seconds`.",
+    const { missed, undecided, unseen } = report;
+    const count = Object.entries({ missed, undecided, unseen }).map(([kind, bugs]) => [
+      kind,
+      bugs.length,
     ]);
-    expect(report.unseen).toHaveLength(real ? 0 : 1);
-    if (real)
-      expect(plantedLines(report)[0]).toMatch(
-        /GET \/manifest answered 200: .* Only the order differs, so check the order\./,
-      );
+    expect(Object.fromEntries(count)).toEqual({ missed: 0, undecided: 0, unseen: 0, [counts]: 1 });
+    if ("line" in expected) expect(plantedLines(report)[0]).toMatch(expected.line);
+    // After two runs side by side and the first one with the bug, the pairs run in turn.
+    expect((await readFile(log, "utf8")).slice("RR..".length)).toBe(`W.${"R.W.".repeat(pairs)}`);
   });
 
   it("says when changing test data hides the effect of a bug", () => {
