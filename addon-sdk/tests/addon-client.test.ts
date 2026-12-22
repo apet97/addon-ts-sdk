@@ -156,18 +156,11 @@ describe("ClockifyAddonClient", () => {
       backendUrl: "https://api.example/api",
       fetch,
       maxAttempts: 1,
-      timeoutMs: 1,
+      timeoutMs: 10_000,
     });
 
-    const outcome = await Promise.race([
-      client.request(["v1"]).then(
-        () => "resolved",
-        () => "rejected",
-      ),
-      new Promise<string>((resolve) => setTimeout(() => resolve("still pending"), 20)),
-    ]);
-
-    expect(outcome).toBe("rejected");
+    // A request that waited for the cancellation would end with the error of its own time limit.
+    await expect(client.request(["v1"])).rejects.toThrow(/redirect/i);
     expect(cancel).toHaveBeenCalledOnce();
   });
 
