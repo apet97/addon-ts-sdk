@@ -1667,7 +1667,7 @@ const page = await twin.call("/api/team", { user: lea });`,
       "## Rules",
       [
         "- **Make each run safe to repeat.** Call `ctx.fence()` before each write outside the database. Write the rows of a page in one transaction. Give every loop, page walk and retry a named bound.",
-        "- **Send a new record with `ctx.processRow`**, such as an expense or an entry. It stores the row key and a marker before the send, and sends at most once for each key. Its `send` makes the create with `runWrite`. After a lost answer, its `readBack` looks for the record. `src/handlers/jobs.import.ts` of the shape `import` and of `examples/csv-time-import` shows this.",
+        "- **Send a new record with `ctx.processRow`**, such as an expense or an entry. It stores the row key and a marker before the send, and sends at most once for each key of one `subjectId`. Its `send` makes the create with `runWrite`. After a lost answer, its `readBack` looks for the record. `src/handlers/jobs.import.ts` of the shape `import` and of `examples/csv-time-import` shows this.",
         "- **Send a change of a record with `writeOnce`** from `@apet97/clockify-addon-sdk/define`. `ctx.clockify` never repeats a write itself. `npm run verify` rejects a bare write when Clockify applies each repeat (`E_BARE_WRITE`), because a job runs again after an error. A `// bare-write: <reason>` comment accepts a write whose repeat does no harm.",
         "- **Read the answer of `ctx.jobs.start`.** `--check` reports `E_START_UNREAD` when nobody reads it.",
       ].join("\n"),
@@ -2077,7 +2077,7 @@ ${Object.keys(scripts)
   .map((name) => `- \`npm run ${name}\`: ${commands[name]}`)
   .join("\n")}
 
-\`node_modules/create-clockify-addon/README.md\` lists the refusal codes. \`npx create-clockify-addon --help\` lists the commands and options. The recipes \`spec.md\` and \`spec-parts.md\` list the spec fields.
+\`grep <code> node_modules/create-clockify-addon/README.md\` explains a refusal code. \`npx create-clockify-addon --help\` lists the commands and options. The recipes \`spec.md\` and \`spec-parts.md\` list the spec fields.
 
 ## Limits
 
@@ -2245,7 +2245,7 @@ export async function renderLlms(
     "Values come from the client's behaviour model (`@apet97/clockify115-sdk/behavior-model.json`); the SDK applies them.",
     "",
     `- Never send a write again after Clockify may have applied it (AM-4): transport repeats after a 429 are ${value("addon.replayAfter429")}.`,
-    "  In a job, send a new record with `ctx.processRow`, which sends at most once for each key. Send a change with `writeOnce`",
+    "  In a job, send a new record with `ctx.processRow`, which sends at most once for each key of a `subjectId`. Send a change with `writeOnce`",
     "  (`@apet97/clockify-addon-sdk/define`). It resends a request that never left the add-on, and a",
     '  write Clockify refused with its own 429 (`message` "Too many requests!" or "Too many requests"), which applies nothing:',
     `  after \`Retry-After\` or ${value("retry.refusedWritePause")} ms doubling to ${value("retry.refusedWritePause") * value("retry.refusedWriteCap")} ms with jitter, at most ${value("retry.refusedWrites")} times, with the job's fence (or`,
