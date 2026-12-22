@@ -1263,7 +1263,8 @@ export async function verifyAddon({ directory = ".", offline } = {}) {
           ].join("\n")
         : `npm run verify failed:\n${tail(verify.output)}`,
   });
-  // npm run verify only warns about a bug that no check notices, and it has a time limit. Here every bug is tried.
+  // npm run verify only warns about a bug that no check notices. Here it has no time limit, so its verdict covers every
+  // bug. A script that the project changed may print none.
   if (verify.code === 0)
     checks.push({
       id: "planted",

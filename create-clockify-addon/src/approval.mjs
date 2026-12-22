@@ -13,7 +13,10 @@ export const workflowFiles = Object.freeze({
   verified: "workflow/verified.json",
 });
 
-/** Set while the workflow runs the project's tests: it runs the approved invariants itself, so their test skips. */
+/**
+ * Set while the workflow runs `npm run verify`. It runs the approved invariants itself, so their test skips, and it
+ * needs the verdict on every planted bug, so `--within` does not end that run.
+ */
 export const workflowRunsInvariants = "CLOCKIFY_WORKFLOW_RUNS_INVARIANTS";
 
 /** JSON with sorted keys, so two spellings of the same spec hash alike. */

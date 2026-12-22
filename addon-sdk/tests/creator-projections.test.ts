@@ -1,4 +1,3 @@
-import { spawnSync } from "node:child_process";
 import { mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -15,6 +14,7 @@ import { compileSpec } from "../../create-clockify-addon/src/compile.mjs";
 import { projectNode } from "../../create-clockify-addon/src/node-version.mjs";
 import { PROJECTION_EVENTS } from "../src/define/projections";
 import { INVARIANT_PROJECTION } from "../src/testing";
+import { run, script, verifyWithoutPlanted } from "./creator-projects";
 import { noWorker, tooOldFor } from "./node-needs";
 
 const base = {
@@ -48,17 +48,6 @@ async function project(fields: object, files: Readonly<Record<string, string>> =
   return directory;
 }
 
-function run(directory: string, command: string, args: readonly string[]) {
-  // Prettier and ESLint colour their output when CI is set. The assertions read the plain text.
-  const { status, stdout, stderr } = spawnSync(command, args, {
-    cwd: directory,
-    encoding: "utf8",
-    env: { ...process.env, NO_COLOR: "1", FORCE_COLOR: undefined },
-  });
-  return { status, output: stdout + stderr };
-}
-const script = (directory: string, name: string) =>
-  run(directory, "npm", ["run", "--silent", name]);
 const test = (directory: string, name: string) =>
   run(directory, process.execPath, ["--import", "tsx", "--test", `tests/${name}.test.ts`]);
 
@@ -147,7 +136,7 @@ describe("a new add-on with one projection", () => {
     async () => {
       const directory = await project(declared);
       expect(await readdir(join(directory, "src/handlers")).catch(() => [])).toEqual([]);
-      const verified = script(directory, "verify");
+      const verified = verifyWithoutPlanted(directory);
       expect(verified.status, verified.output).toBe(0);
       expect(await checkAddonScopes({ directory })).toMatchObject({
         findings: [],
@@ -231,7 +220,7 @@ const handler: ComponentHandler<"components.panel"> = async (ctx) => {
 };
 export default handler;`,
       );
-      const verified = script(directory, "verify");
+      const verified = verifyWithoutPlanted(directory);
       expect(verified.status, verified.output).toBe(0);
       const ready = await checkAddonReadiness({ directory, audit: false, planted: false });
       expect(ready.checks.find(({ id }) => id === "scopes")).toMatchObject({ status: "pass" });
@@ -267,7 +256,7 @@ export default handler;`,
             { parser: "typescript" },
           ),
         );
-        const verified = script(directory, "verify");
+        const verified = verifyWithoutPlanted(directory);
         expect(verified.status, verified.output).toBe(0);
       }
     },
@@ -278,14 +267,13 @@ export default handler;`,
     "keeps the table on a Worker with D1",
     async ({ skip }) => {
       if (noWorker) return skip(noWorker);
-      const verified = script(
+      const verified = verifyWithoutPlanted(
         await project({
           ...declared,
           actions: { refresh: { start: "projection.entries", calledBy: "A script of the owner." } },
           runtime: "worker",
           store: "d1",
         }),
-        "verify",
       );
       expect(verified.status, verified.output).toBe(0);
     },
@@ -296,7 +284,7 @@ export default handler;`,
     "keeps the table on Node with PostgreSQL",
     async ({ skip }) => {
       if (noPostgres) return skip(noPostgres);
-      const verified = script(await project({ ...declared, store: "postgres" }), "verify");
+      const verified = verifyWithoutPlanted(await project({ ...declared, store: "postgres" }));
       expect(verified.status, verified.output).toBe(0);
     },
     timeoutMs,

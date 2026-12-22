@@ -12,7 +12,8 @@ if (notice?.stop) {
 }
 
 // Loaded after the version check, because an older Node cannot load the creator and names another reason.
-const { approvalFinding } = await import("../src/approval.mjs");
+const { approvalFinding, workflowRunsInvariants } =
+  await import("../src/approval.mjs");
 const {
   AddonSpecError,
   approveAddon,
@@ -544,7 +545,8 @@ try {
       throw new Error("Give --within a number of seconds above 0.");
     const report = await checkPlantedBugs({
       directory: positionals[0],
-      within,
+      // The workflow would try every bug again after a run that the limit ended.
+      within: workflowRunsInvariants in process.env ? undefined : within,
     });
     console.log(
       values.json

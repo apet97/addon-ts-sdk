@@ -4,7 +4,15 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { format } from "prettier";
 import { checkAddonReadiness, checkAddonScopes } from "create-clockify-addon";
-import { addon, entryList, script, timeoutMs, view, withKitHelper } from "./creator-projects";
+import {
+  addon,
+  entryList,
+  script,
+  timeoutMs,
+  verifyWithoutPlanted,
+  view,
+  withKitHelper,
+} from "./creator-projects";
 
 describe("the format of a generated project", () => {
   it(
@@ -23,7 +31,7 @@ describe("the format of a generated project", () => {
         await format(source, { parser: "typescript" }),
       );
       expect(script(directory, "format:check")).toMatchObject({ status: 0 });
-      const passed = script(directory, "verify");
+      const passed = verifyWithoutPlanted(directory);
       expect(passed.status, passed.output).toBe(0);
     },
     timeoutMs,
@@ -87,7 +95,7 @@ export function label({ type }: Entry) {
 `;
       await mkdir(join(directory, "src/lib"), { recursive: true });
       await writeFile(file, source);
-      const passed = script(directory, "verify");
+      const passed = verifyWithoutPlanted(directory);
       expect(passed.status, passed.output).toBe(0);
 
       await writeFile(file, source.replace(/ {4}case "BREAK":\n.*\n.*\n/, ""));

@@ -1,3 +1,4 @@
+import { spawnSync } from "node:child_process";
 import { cp, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
@@ -929,6 +930,21 @@ test("each limit", () => {
     // The workflow does not take such a run as an answer.
     expect(plantedVerdict(lines.join("\n"))).toBe(undefined);
     expect((await readdir(directory)).filter((name) => name.startsWith(".planted"))).toEqual([]);
+  });
+
+  it("has no time limit in the workflow's verify, which would try every bug again after it", async () => {
+    const directory = await project(quiet);
+    const creator = join(repository, "create-clockify-addon/bin/create-clockify-addon.mjs");
+    const summary = (inWorkflow?: string) =>
+      spawnSync(process.execPath, [creator, directory, "--planted", "--within", "0.001"], {
+        encoding: "utf8",
+        env: { ...process.env, CLOCKIFY_WORKFLOW_RUNS_INVARIANTS: inWorkflow },
+      })
+        .stdout.trim()
+        .split("\n")
+        .at(-1);
+    expect(summary()).toMatch(/^Planted bugs: 0 of 1 tried/);
+    expect(summary("1")).toMatch(/^Planted bugs: 1 tried/);
   });
 
   it("says when changing test data hides the effect of a bug", () => {
