@@ -1131,6 +1131,8 @@ bench:agents:dry-run` validates every task and grades the reference solutions wi
   project with only a page had no helper to test it.
 - An item of `body` in `defineComponent` can be `false`, `null` or `undefined` and shows nothing, as in `html`. So
   `people.length > 1 && html` with a template is an item. Before, the type refused it.
+- `npm run local:new` refuses to start a project when `addon-sdk/dist` is not the build of the source beside it, and says
+  to run `npm run build`. Before, the project used the old build, and no error named it.
 - `--workflow propose` and the prompt of `--workflow approve` print the questions that were not asked
   because the request has no word for them. `proposeAddon` returns them as `notAsked`.
 - The proposal lists a risk when `people.viewers` and the access level of a page or a link in the same
