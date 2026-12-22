@@ -338,8 +338,8 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 - The error for a `body` that declares `<field>:clear` says how an action reads the box that clears a secret.
 - `--ready` says at its end that it did not run `npm run verify`.
 - `--ready` has the check `jobs.people` for a Worker: it runs the jobs in a workspace with 300 people, and fails one
-  that sends more than 1,000 queries to D1 in one run or that breaks only there. It only warns about the job with which
-  the SDK keeps a projection.
+  that sends more than 1,000 queries to D1 in one run or that breaks only there. It only warns about the queries of
+  the job with which the SDK keeps a projection.
 - `input.wrong` of `--ready` names the action that accepted a wrong value when a page breaks on that value later. It
   blamed the query of the page before.
 - `secrets.stored` of `--ready` looks at the forms that the check fills in, so it also covers a form with a list or a

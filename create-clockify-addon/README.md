@@ -521,8 +521,9 @@ that a tool can read. The checks are:
   and runs the jobs once more. A run that sends more than 1,000 queries to D1
   fails, because Cloudflare ends a Worker there. One `ctx.db.atomic([…])` counts
   as one query. A job that worked with a few people and breaks with 300 fails too:
-  D1 takes at most 100 parameters in one query. It is a warning for the job with
-  which the SDK keeps a projection, because no code of the project can change it.
+  D1 takes at most 100 parameters in one query. The number of queries is only a
+  warning for the job with which the SDK keeps a projection, because most of them
+  are the SDK's own.
 - `work.seen`: a warning when the run saw no write of the add-on to Clockify and no
   job that did its work. The other checks then say only that nothing broke.
 - `lists.complete`: a warning names each list of which the add-on read a page

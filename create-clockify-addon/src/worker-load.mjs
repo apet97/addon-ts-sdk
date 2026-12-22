@@ -62,8 +62,8 @@ export function addPeople({ state, userId: owner }) {
 
 /**
  * The verdict about the jobs in that workspace. Each has its name, its `runs` there, `worked`: whether it succeeded
- * before, with few people, and `kept` when it is the job with which the SDK keeps a projection. No code of the project
- * can change that one, so it is a warning.
+ * before, with few people, and `kept` when it is the job with which the SDK keeps a projection. Most queries of that one
+ * are the SDK's own, so their number is a warning.
  */
 export function peopleCheck(jobs) {
   const id = "jobs.people";
@@ -88,7 +88,7 @@ export function peopleCheck(jobs) {
       message: `No job ran in a workspace with ${people} people.`,
     };
   const heavy = ran.filter((one) => !one.kept && one.queries > maxQueries);
-  const broken = ran.filter(({ broke, kept }) => broke && !kept);
+  const broken = ran.filter(({ broke }) => broke);
   const slow = ran.filter(({ kept, queries }) => kept && queries > maxQueries);
   const wrong = [
     heavy.length &&
@@ -98,7 +98,7 @@ export function peopleCheck(jobs) {
   ].filter(Boolean);
   const noted = slow.length
     ? [
-        `The SDK's own job for a projection sends more than ${number(maxQueries)} queries to D1 in a workspace with ${people} people: ${slow.map(({ text }) => text).join(", ")}. Cloudflare ends a Worker there. For a workspace of this size take a newer version of @apet97/clockify-addon-sdk, or the runtime node.`,
+        `The SDK's own job for a projection sends more than ${number(maxQueries)} queries to D1 in a workspace with ${people} people: ${slow.map(({ text }) => text).join(", ")}. Cloudflare ends a Worker there. Your handlers of the projection run in this job too, so write their rows with one ctx.db.atomic([…]). For the SDK's part take a newer version of @apet97/clockify-addon-sdk, or the runtime node.`,
       ]
     : [];
   if (wrong.length || noted.length)

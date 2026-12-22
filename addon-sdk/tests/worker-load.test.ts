@@ -17,16 +17,30 @@ it("fails a job of the add-on that sends more queries than D1 takes from one run
   });
 });
 
-it("only warns about the job with which the SDK keeps a projection, because no code of the project can change it", () => {
+it("only warns about the queries of the job with which the SDK keeps a projection", () => {
   const kept = job("projection.time_entries", 1_526, true);
   expect(peopleCheck([job("store", 10), kept])).toMatchObject({
     status: "warn",
     message: expect.stringMatching(
-      /^The SDK's own job .*: projection\.time_entries \(1,526 queries and .*newer version of @apet97\/clockify-addon-sdk/,
+      /^The SDK's own job .*: projection\.time_entries \(1,526 queries and .*Your handlers of the projection .*newer version of @apet97\/clockify-addon-sdk/,
     ),
   });
   const { message, status } = peopleCheck([job("store", 1_001), kept]);
   expect(status).toBe("fail");
   expect(message).toContain("too many queries to D1: store (1,001 queries and 0 requests). ");
   expect(message).toContain("The SDK's own job");
+});
+
+it("fails that job when it breaks only with many people, because it runs the project's own handlers", () => {
+  const reason = "D1_ERROR: too many SQL variables";
+  const kept = {
+    ...job("projection.time_entries", 40, true),
+    runs: [{ ...run(40), status: "failed", reason }],
+  };
+  expect(peopleCheck([kept])).toMatchObject({
+    status: "fail",
+    message: expect.stringContaining(`fail with 300: projection.time_entries (${reason})`),
+  });
+  // One that failed before, with few people, is a finding of jobs.work.
+  expect(peopleCheck([{ ...kept, worked: false }])).toMatchObject({ status: "pass" });
 });
