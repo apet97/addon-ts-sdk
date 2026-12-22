@@ -2,7 +2,7 @@ import type { ActionHandler } from "../generated/handlers.js";
 import { failureOf, readProjects, readUsers } from "../lib/clockify.js";
 import { currentPlan } from "../lib/engine.js";
 import { importSubject } from "../lib/rows.js";
-import { planDigest, preImportRates } from "../lib/plan.js";
+import { planDigest } from "../lib/plan.js";
 import {
   MigrationChanged,
   openMigration,
@@ -12,7 +12,7 @@ import {
 /**
  * Start or continue the import. The start is refused when the preview is not the one on the page of the admin, or when
  * anything the plan uses changed since (PLAN_STALE), and when the plan has blockers (MAPPING_BLOCKED). The first start
- * locks the mapping and records the project member rates the import restores at the end.
+ * locks the mapping.
  */
 const handler: ActionHandler<"components.migrate.actions.start"> = async (
   ctx,
@@ -61,9 +61,9 @@ const handler: ActionHandler<"components.migrate.actions.start"> = async (
         ...migration,
         status: "importing",
         locked: true,
-        preRates: migration.preRates ?? preImportRates(plan, projects),
         starts: (migration.starts ?? 0) + 1,
-        // An earlier check says nothing about what this import writes.
+        // What an earlier run found says nothing about this one.
+        ratesLeft: undefined,
         report: undefined,
         stop: undefined,
       },

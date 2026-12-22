@@ -1,4 +1,5 @@
 import type { DestProject, DestUser } from "./clockify.js";
+import { ratesFrom } from "./rates.js";
 import {
   digest,
   fold,
@@ -35,6 +36,8 @@ export interface Segment {
 export interface RateStream {
   readonly projectSourceId: string;
   readonly userId: string;
+  /** The person and the project, as the source names them. */
+  readonly who: string;
   readonly segments: readonly Segment[];
   readonly latestHourlyCents: number | null;
   readonly latestCostCents: number;
@@ -66,7 +69,7 @@ export function rows(plan: Plan): PlannedRow[] {
 }
 
 /** Whether a stream needs project member rates: a billable row with a rate, or cost rates at all. */
-export function needsRates(stream: RateStream, costRates: boolean): boolean {
+function needsRates(stream: RateStream, costRates: boolean): boolean {
   return (
     costRates ||
     stream.segments.some((segment) =>
@@ -167,6 +170,8 @@ export function buildPlan(input: {
   readonly destProjects: readonly DestProject[];
   readonly receipts: ReadonlyMap<string, Receipt>;
   readonly migrationId: string;
+  /** When the source was read. */
+  readonly readAt: number;
 }): Plan {
   const { mapping, users, destProjects, receipts } = input;
   const blockers = new Map<string, Blocker>();
@@ -221,6 +226,11 @@ export function buildPlan(input: {
       (a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
   );
   for (const entry of ordered) {
+    // Each rate that the import sets for the member would reach such an entry too.
+    if (entry.start >= ratesFrom(input.readAt)) {
+      skipped.push({ id: entry.id, reason: "STARTS_LATER" });
+      continue;
+    }
     const target = mapping.people[entry.personId];
     const person = personName.get(entry.personId) ?? entry.personId;
     if (target === SKIP) {
@@ -294,6 +304,7 @@ export function buildPlan(input: {
     {
       projectSourceId: string;
       userId: string;
+      who: string;
       grouper: Grouper;
       rows: PlannedRow[][];
       latestHourly: number | null;
@@ -309,6 +320,7 @@ export function buildPlan(input: {
       state = {
         projectSourceId: row.entry.projectId,
         userId: row.userId,
+        who: `${personName.get(row.entry.personId) ?? row.entry.personId} in ${projectName.get(row.entry.projectId) ?? row.entry.projectId}`,
         grouper: new Grouper(),
         rows: [],
         latestHourly: null,
@@ -334,6 +346,7 @@ export function buildPlan(input: {
     .map((state) => ({
       projectSourceId: state.projectSourceId,
       userId: state.userId,
+      who: state.who,
       segments: state.grouper.groups.map((group, index) => ({
         billableCents: group.hourly,
         costCents: group.cost,
@@ -377,62 +390,31 @@ export function buildPlan(input: {
 }
 
 /** The key of a project member's rates: the source project and the Clockify member. */
-export function pairKey(projectSourceId: string, userId: string): string {
-  return `${projectSourceId}|${userId}`;
-}
-
-/** Project member rates before the import, for every stream that sets rates on an existing project. */
-export function preImportRates(
-  plan: Plan,
-  projects: readonly DestProject[],
-): Record<string, MemberRates> {
-  const byId = new Map(projects.map((project) => [project.id, project]));
-  const rates: Record<string, MemberRates> = {};
-  for (const stream of plan.streams) {
-    const project = stream.segments[0]?.rows[0]?.project;
-    if (!project || !("id" in project)) continue;
-    const member = byId
-      .get(project.id)
-      ?.members.find((m) => m.userId === stream.userId);
-    rates[pairKey(stream.projectSourceId, stream.userId)] = {
-      hourlyCents: member?.hourlyCents ?? null,
-      costCents: member?.costCents ?? null,
-    };
-  }
-  return rates;
+export function pairKey(
+  stream: Pick<RateStream, "projectSourceId" | "userId">,
+): string {
+  return `${stream.projectSourceId}|${stream.userId}`;
 }
 
 /**
- * The rates each project member keeps after the import: the rate before the import, or the latest source rate when
- * there was none. When several source people map to one member, the stream with the latest work wins.
+ * The source rates that a member without an own rate keeps after the import: the latest ones. When several source
+ * people map to one member, the stream with the latest work wins.
  */
-export function finalRates(
-  plan: Plan,
-  preRates: Readonly<Partial<Record<string, MemberRates>>>,
-): Map<
-  string,
-  { stream: RateStream; hourlyCents: number | null; costCents: number | null }
-> {
-  const byPair = new Map<string, RateStream>();
+export function latestRates(plan: Plan): ReadonlyMap<string, MemberRates> {
+  const latest = new Map<string, RateStream>();
   for (const stream of plan.streams) {
     if (!needsRates(stream, plan.costRates)) continue;
-    const key = pairKey(stream.projectSourceId, stream.userId);
-    const kept = byPair.get(key);
-    if (!kept || stream.lastDate >= kept.lastDate) byPair.set(key, stream);
+    const kept = latest.get(pairKey(stream));
+    if (!kept || stream.lastDate >= kept.lastDate)
+      latest.set(pairKey(stream), stream);
   }
-  const result = new Map<
-    string,
-    { stream: RateStream; hourlyCents: number | null; costCents: number | null }
-  >();
-  for (const [key, stream] of byPair) {
-    const before = preRates[key];
-    result.set(key, {
-      stream,
-      hourlyCents: before?.hourlyCents ?? stream.latestHourlyCents,
-      costCents: plan.costRates
-        ? (before?.costCents ?? stream.latestCostCents)
-        : null,
-    });
-  }
-  return result;
+  return new Map(
+    [...latest].map(([key, stream]) => [
+      key,
+      {
+        hourlyCents: stream.latestHourlyCents,
+        costCents: stream.latestCostCents,
+      },
+    ]),
+  );
 }

@@ -76,6 +76,23 @@ export type MemberRates = {
   readonly costCents: number | null;
 };
 
+/** The one member whose rates in a project are those of the import now, for the rows that it writes. */
+export interface LentRates {
+  readonly projectId: string;
+  readonly userId: string;
+  /** The person and the project, as the source names them. */
+  readonly who: string;
+  /** From when the rates of the import count. The time that the member logged before keeps its rate. */
+  readonly since: string;
+  /**
+   * What the import sent last, and before that: a process can die before the last rates arrive. Null is a rate that the
+   * import did not send.
+   */
+  readonly sent: readonly MemberRates[];
+  /** What the member gets back. */
+  readonly back: MemberRates;
+}
+
 export type MigrationStatus =
   | "read"
   | "previewed"
@@ -97,8 +114,10 @@ export interface Migration {
   /** Set when the first import starts. A locked mapping cannot change. */
   readonly locked: boolean;
   readonly preview?: PreviewSummary;
-  /** Project member rates before the first import started, by "projectId|userId". */
-  readonly preRates?: Readonly<Record<string, MemberRates>>;
+  /** Set while a member has rates of the import, so that another process can give the own ones back. */
+  readonly lent?: LentRates;
+  /** The members, each with the project, whose rate somebody changed during the import. The import left it. */
+  readonly ratesLeft?: readonly string[];
   /** How often an admin started the import. Each start sends the rows again that Clockify refused before. */
   readonly starts?: number;
   readonly importedAt?: number;

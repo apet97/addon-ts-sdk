@@ -21,7 +21,6 @@ import {
   harvestAccount,
   JOINED_PROJECT,
   JOB_OPTIONS,
-  LEASE_MS,
   settledJob,
   type Reply,
   type SourceFact,
@@ -397,7 +396,9 @@ export const migrationInvariants = defineInvariants({
           world.note("the import ended before the crash");
           return finish(world, names, ended!);
         }
-        await world.restart({ crash: true, laterMs: LEASE_MS * 2 });
+        // The hour until the next schedule outlasts the lease of the dead process. It passes on both clocks: `laterMs`
+        // would put only the add-on's clock ahead, and Clockify refuses a rate that counts from the future.
+        await world.restart({ crash: true });
         const resumed = await world.runSchedules();
         assert.ok(
           resumed.length,
