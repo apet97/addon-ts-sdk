@@ -19,6 +19,7 @@ const SUBSET = Object.freeze({
     "dates.midnightBefore",
     "dates.midnightAfter",
     "dates.offsetCorrections",
+    "paging.cap",
   ],
 });
 

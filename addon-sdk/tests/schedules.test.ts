@@ -20,6 +20,7 @@ import {
 } from "../src/stores/d1";
 import { sql, type SqlDatabase, type SqlRow, type SqlValue } from "../src/stores/sql";
 import { createSqliteDatabase } from "../src/stores/sqlite";
+import { generateTestKeys } from "../src/testing";
 
 const base = { key: "weekly-summary", name: "Weekly summary", baseUrl: "https://summary.example" };
 const parentOrigin = "https://app.clockify.me";
@@ -310,7 +311,7 @@ describe("scheduled jobs", () => {
       const shared = sqlite();
       let clock = start;
       const { app: first, emulator } = await installed(addon, { db: shared, now: () => clock });
-      let pause = { lookups: 0, reached: latch(), resume: latch() };
+      let pause = { found: false, reached: latch(), resume: latch() };
       async function hold() {
         pause.reached.release();
         await pause.resume.ready;
@@ -319,8 +320,9 @@ describe("scheduled jobs", () => {
         ...shared,
         async run(statement) {
           const lookup =
-            statement.sql.startsWith("SELECT kind, generation FROM clockify_job_subjects") &&
-            ++pause.lookups === 2;
+            !pause.found &&
+            statement.sql.startsWith("SELECT kind, generation FROM clockify_job_subjects");
+          if (lookup) pause.found = true;
           if (lookup && when === "before") await hold();
           const rows = await shared.run(statement);
           if (lookup && when === "after") await hold();
@@ -337,7 +339,7 @@ describe("scheduled jobs", () => {
       onTestFinished(() => second.shutdown());
       for (const period of [0, 1]) {
         clock = start + period * JOB_PERIOD_MS.hour;
-        pause = { lookups: 0, reached: latch(), resume: latch() };
+        pause = { found: false, reached: latch(), resume: latch() };
         const late = second.runSchedules();
         await pause.reached.ready;
         const early = await first.runSchedules();
@@ -353,6 +355,70 @@ describe("scheduled jobs", () => {
       }
     },
   );
+
+  it("gives 40 workspaces one run each from two processes, and starts after a stop with those that waited longest", async () => {
+    let clock = start;
+    const order: string[] = [];
+    let stop = () => {};
+    const addon = defineAddon({
+      ...base,
+      store: "sqlite",
+      jobs: {
+        report: job({
+          every: "hour",
+          async run({ workspaceId }) {
+            order.push(workspaceId);
+            if (order.length === 10) stop();
+            await new Promise((done) => setTimeout(done, 2));
+          },
+        }),
+      },
+    });
+    const shared = {
+      db: sqlite(),
+      now: () => clock,
+      jobOptions: { maxConcurrentJobs: 2 },
+    };
+    const { app: first, emulator } = await installed(addon, shared);
+    const boot = async () => {
+      const app = await addon.instantiate({
+        parentOrigin,
+        publicKey: emulator.publicKeyPem,
+        fetch: emulator.fetch,
+        ...shared,
+      });
+      onTestFinished(() => app.shutdown());
+      return app;
+    };
+    const second = await boot();
+    const { installations } = first.stores;
+    const { workspaceId, addonId } = emulator;
+    const installation = (await installations.load(workspaceId, addonId))!;
+    const workspaces = [workspaceId];
+    for (let index = 10; index < 49; index++) {
+      const id = `f${index}`;
+      workspaces.push(id);
+      await installations.save({ ...installation, workspaceId: id });
+    }
+    const check = async (...processes: readonly AddonInstance[]) => {
+      order.length = 0;
+      const outcomes = await Promise.all(processes.map((app) => app.runSchedules({ now: clock })));
+      await settle(outcomes.flat());
+      return [...order];
+    };
+    expect((await check(first, second)).sort()).toEqual([...workspaces].sort());
+    // An hour later one of them stops in the middle of its check, before the other one has made its own.
+    clock += JOB_PERIOD_MS.hour;
+    stop = () => void first.shutdown();
+    const served = await check(first);
+    stop = () => {};
+    expect(served.length).toBeGreaterThanOrEqual(10);
+    expect(served.length).toBeLessThan(13);
+    clock += JOB_PERIOD_MS.hour;
+    const next = await check(await boot());
+    expect(next).toHaveLength(workspaces.length);
+    expect(next.slice(0, -served.length).filter((id) => served.includes(id))).toEqual([]);
+  });
 
   async function restartWithinLease(
     restart: { readonly jobOptions?: RuntimeEnv["jobOptions"]; readonly pinned?: boolean } = {},
@@ -482,6 +548,32 @@ describe("scheduled jobs", () => {
       await vi.advanceTimersByTimeAsync(SCHEDULE_TICK_MS);
       expect(spy).toHaveBeenCalledTimes(schedule === "timer" ? 1 : 0);
     }
+  });
+
+  it("makes a check that the Node timer missed right after the check that took so long", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "Date"], now: start });
+    const { addon } = summaryAddon();
+    const { pem } = await generateTestKeys();
+    const running = await serve(addon, { env, listener: false, db: sqlite(), publicKey: pem });
+    onTestFinished(async () => {
+      vi.useRealTimers();
+      await running.close();
+    });
+    const times: number[] = [];
+    const first = latch();
+    vi.spyOn(running.addon, "runSchedules").mockImplementation(async ({ now } = {}) => {
+      times.push((now! - start) / SCHEDULE_TICK_MS);
+      if (times.length === 1) await first.ready;
+      return [];
+    });
+    await vi.advanceTimersByTimeAsync(3.5 * SCHEDULE_TICK_MS);
+    expect(times).toEqual([1]);
+    first.release();
+    // It counts from the time at which the timer asked for it, so the periods stay in step with the timer.
+    await vi.advanceTimersByTimeAsync(1);
+    expect(times).toEqual([1, 3]);
+    await vi.advanceTimersByTimeAsync(SCHEDULE_TICK_MS);
+    expect(times).toEqual([1, 3, 4]);
   });
 
   /**

@@ -40,11 +40,11 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 - `@apet97/clockify-addon-sdk/define` no longer exports `JOB_RATE_LIMIT_WAITS`. The job bridge's
   limits now come from the paired Clockify SDK's behaviour model, and a job's read repeats within
   one budget per call, shared by the bridge guard and the Clockify SDK's retry loop:
-  `policy.addon.waits` (5). `ctx.clockify` and `bridge.workspace` ignore a call's own `maxRetries`;
-  on the full client, `bridge.client`, it sets the budget. Before, the guard's 5 waits came on
-  top of any SDK retries, and a per-call `maxRetries` could multiply them. A job read answered with
-  a 5xx is now repeated too, after the fence check; a failed fence check ends the call. Bound
-  workspace calls no longer pass an explicit `maxRetries: 0`; the client's 0 still applies outside
+  `policy.addon.waits` (5). The calls of `ctx.clockify` and `bridge.workspace` take no `maxRetries` and no
+  `retryMutationMethods`, which change nothing there; on the full client, `bridge.client`, `maxRetries` sets
+  the budget. Before, the guard's 5 waits came on top of any SDK retries, and a per-call `maxRetries` could
+  multiply them. A job read answered with a 5xx is now repeated too, after the fence check; a failed fence
+  check ends the call. Bound workspace calls no longer pass an explicit `maxRetries: 0`; the client's 0 still applies outside
   jobs. Before: `import { JOB_RATE_LIMIT_WAITS } from "@apet97/clockify-addon-sdk/define"`. After:
   `import { policy } from "@apet97/clockify115-sdk/behavior"` and `policy.addon.waits`.
 - `AddonJobContext` gained the required members `deliver`, `outside`, `variables` and `secrets`, every other handler
@@ -559,7 +559,7 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 - The bridge guard and `requestedWait` read the rate-limit status (`policy.errors.rateStatus`),
   a job read's default repeat budget (`policy.addon.waits`), the default wait
   (`policy.addon.fallback`) and the longest server-directed wait (`policy.addon.hintCap`) from
-  `src/generated/behavior-policy.ts`. `npm run generate:behavior -w @apet97/clockify-addon-sdk`
+  `src/generated/behavior-policy.ts`, and `listAll` and `timeEntriesIn` their page size (`policy.paging.cap`). `npm run generate:behavior -w @apet97/clockify-addon-sdk`
   writes that file from the paired SDK's `behavior-model.json`, so the add-on runs without the
   optional SDK peer, and `verify:generated` fails when it differs from the paired model. The values
   are the same.
@@ -698,6 +698,29 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   sends it.
   `ctx.fencedAtomic` and `ctx.progress` cost one query each instead of two, and `ctx.sleep` checks the job every ten
   seconds and at the end instead of four times a second.
+- The hourly job of a projection reads eight people at a time, and a run that ends early no longer starts over. With 300
+  people and an answer of Clockify after 150 ms, the first copy takes 9 seconds and 431 D1 queries, not 45 seconds and
+  2,121: Cloudflare ends a run after 1,000. Each group of eight stores how far the copy came, so the next run goes on
+  there after a restart or a limit. When Clockify refuses one person's entries, their rows stay and the others are still
+  read. The run then ends as failed, as before, also when it went on after a run that ended early. After eight reads in
+  a row without an answer of Clockify, the run ends at once.
+  [Cloudflare limits](docs/guides/production-kit.md#cloudflare-limits) has the numbers.
+- Every installation gets its turn in the schedules, however many there are. The job that is due longest starts first,
+  and the next one starts as soon as a place is free. The order comes from the database, so it survives a restart.
+  Before, each check began with the lowest workspace ID and skipped the jobs that found no place: of 60 installations
+  with an hourly job of a minute, 12 never got it in six hours. One check of 400 installations with nothing due costs 9
+  queries, not 1,205. On Node, a check that the timer asks for during a long check comes right after that one.
+- A job on D1 stops before Cloudflare ends the Worker. After 850 of the 1,000 queries of an invocation, the kit stops the
+  open job as `interrupted` with the reason `query-limit` and starts no more. At the next check the first copy of a
+  projection, a job with `ctx.processRow` or `ctx.deliver` and a set-up go on, and the jobs that did not start go first.
+  The log says how many jobs wait, and names a job that starts over each time. Before, D1 refused the next query in the
+  middle of the work, the run stayed open until its lease ended, and the installations behind it got nothing.
+  `JobFenceReason` and `JobRefusal` have the new reason.
+  [Cloudflare limits](docs/guides/production-kit.md#cloudflare-limits) says how many installations one run serves.
+- `ctx.deliver` needs three D1 queries for a message that it sends, not four, and none for one that was delivered, was
+  refused or waits for a person. So an hourly job whose 300 messages are all delivered costs 13 queries, not 311. A job
+  with more messages than one run of a Worker can send goes on at the next check: 1,000 people get one message each in
+  four runs, nobody is left out and nobody gets it twice.
 - A stopped job leaves no row unknown that it never sent. `processRow` marks a row sent before the write, and the write
   can still wait in line when the process stops or the run loses its job. Now that mark is taken back, and the next run
   sends the row. Before, an import showed such rows as unknown for ever. `JobFenceError.notSent` says that the write did

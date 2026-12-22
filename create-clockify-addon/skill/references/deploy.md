@@ -21,7 +21,7 @@ On Node, `npm start` runs `node --env-file-if-exists=.env --import tsx src/index
 
 ## Deploy a Workers project
 
-Keep the cron trigger in `wrangler.toml`, or scheduled jobs do not run. Never put `ADDON_KEY` in `wrangler.toml`.
+Keep the cron trigger in `wrangler.toml`, or scheduled jobs do not run. One run of it serves about 75 installations with a small job: `scheduled-job.md` says how to get more. Never put `ADDON_KEY` in `wrangler.toml`.
 
 1. Sign in with `wrangler login`. The deploy goes to that Cloudflare account.
 2. Set each secret and service address from `.env.example` in the environment of the deploy command. The command stores them as Worker secrets.

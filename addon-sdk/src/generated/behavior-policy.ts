@@ -117,6 +117,11 @@ export const lag = /* @__PURE__ */ freeze({
   "absence": 30000,
 } as const);
 
+export const paging = /* @__PURE__ */ freeze({
+  /** Bound the size accepted by the generic client at the lowest measured server maximum: 200, where time-off, approval, expense and scheduling-total lists refuse 201; most other lists accept 5000. Unit: rows. Policy `paging.cap`. */
+  "cap": 200,
+} as const);
+
 export const dates = /* @__PURE__ */ freeze({
   /** Search backward through the zone offset window. Unit: milliseconds. Policy `dates.midnightBefore`. */
   "midnightBefore": 61200000,
@@ -127,4 +132,4 @@ export const dates = /* @__PURE__ */ freeze({
 } as const);
 
 /** The add-on's subset of the SDK policy. */
-export const policy = /* @__PURE__ */ freeze({ errors, addon, lag, dates } as const);
+export const policy = /* @__PURE__ */ freeze({ errors, addon, lag, paging, dates } as const);
