@@ -107,6 +107,7 @@ export function watchMessages(
   type Noted = { -readonly [Key in keyof JobMessage]: JobMessage[Key] };
   const runs: {
     readonly job: string;
+    readonly workspaceId: string;
     readonly messages: Noted[];
     readonly began: number;
     /** When it stopped, also when it was cut off. */
@@ -116,7 +117,7 @@ export function watchMessages(
     changed: boolean;
   }[] = [];
   const watched =
-    <C extends Pick<AddonJobContext, "deliver" | "fence" | "now">>(
+    <C extends Pick<AddonJobContext, "deliver" | "fence" | "now" | "workspaceId">>(
       job: string,
       work: (ctx: C) => unknown,
     ) =>
@@ -124,6 +125,7 @@ export function watchMessages(
       const run = runs.length;
       const noted = {
         job,
+        workspaceId: ctx.workspaceId,
         messages: [] as Noted[],
         began: ctx.now(),
         stopped: Number.POSITIVE_INFINITY,
@@ -162,13 +164,14 @@ export function watchMessages(
       ? message
       : undefined;
   };
-  /** The other runs of the job beside this one that had messages for the service. */
+  /** The other runs of the job in the same workspace beside this one that had messages for the service. */
   const besides = (run: number, service: string) => {
-    const { job, began, stopped } = runs[run]!;
+    const { job, workspaceId, began, stopped } = runs[run]!;
     return runs.filter(
       (other, index) =>
         index !== run &&
         other.job === job &&
+        other.workspaceId === workspaceId &&
         other.began <= stopped + BESIDE_MS &&
         began <= other.stopped + BESIDE_MS &&
         other.messages.some((message) => message.service === service),
