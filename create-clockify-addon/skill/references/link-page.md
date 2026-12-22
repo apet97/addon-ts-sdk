@@ -2,7 +2,7 @@
 
 A link page is a public page for a person without a Clockify account. Only a signed link opens it. The link is for one subject of one installation and it expires.
 
-Declare it in `links`. The generator adds `src/handlers/links.<id>.ts`, which renders the page content. With `submit`, it also adds `src/handlers/links.<id>.submit.ts`, which handles a same-origin POST from the page. The page loads the generated script and style, so the forms, tables and lists of `@apet97/clockify-addon-sdk/ui/blocks` work on it. See the [link page fields](spec.md#link-page).
+Declare it in `links`. The generator adds `src/handlers/links.<id>.ts`, which renders the page content. With `submit`, it also adds `src/handlers/links.<id>.submit.ts`, which handles a same-origin POST from the page. The page loads the generated script and style, so the forms, tables and lists of `@apet97/clockify-addon-sdk/ui/blocks` work on it. See the [link page fields](spec-parts.md#link-page).
 
 ```json
 {
@@ -35,21 +35,7 @@ A handler makes a link with `ctx.links.url(id, { subject, expiresIn })`. A link 
 
 With `"feed": true` the link is a pull endpoint for Excel, Power BI or another tool instead of a page. `ctx.links.url` returns a URL with the credential in the `key` query parameter; a client can send it as `Authorization: Bearer <key>` instead. A GET returns the handler's response as it is, so return `json(value)` or `httpResponse({ headers: { "content-type": "text/csv" }, body })`. A feed URL has no expiry. A new `url` for the same subject replaces it and `ctx.links.revoke` stops it. A feed answers GET only, so it takes no `submit`. Let a failed Clockify call throw: the kit answers 503 with `Retry-After` when a later pull can succeed, and a status without it when not. See `examples/data-feeds`.
 
-The handler types are `LinkHandler<"links.<id>">` and `LinkSubmitHandler<"links.<id>.submit">`. The submit handler also gets `body`. A `FormError` from `parseForm` becomes HTTP 400 with the field errors.
-
-- `settings`: The managed setting values. A field without a saved value has its declared value.
-- `workspaceId`: The workspace ID from the verified Clockify token.
-- `addonId`: The add-on ID from the verified Clockify token.
-- `clockify`: The Clockify operations in `uses`, for this workspace. A component, a view and an action call with the viewer's token, and so with the viewer's rights. A webhook, a lifecycle hook, a job and a link page call with the installation token. `installed` and `deleted` have no client. Another operation throws `BridgeGuardError`.
-- `storage`: JSON storage confined to this installation. Uninstall deletes it.
-- `request`: The request: method, path, headers, query and body.
-- `db`: The add-on's SQL database, or `undefined` with the memory store.
-- `now`: The time in milliseconds since the epoch, on the add-on's clock (the `now` given to `instantiate`): the real time in production, Clockify's time under `checkInvariants` and the local host. Read the time here, not from `Date.now()` or `new Date()`, so that tests run the handler at the dates they choose. A reading of Clockify is as old as its request: to compare which state is newer, take the time before the read.
-- `jobs`: Start this installation's declared jobs and read their subjects.
-- `links`: Signed links to this installation's public link pages.
-- `publicOrigin`: The add-on's public base URL, which the manifest gives as `baseUrl`.
-- `subject`: The one subject that the link acts on.
-- `expiresAt`: When the link stops working, in milliseconds since the epoch. `Infinity` for a feed link, which works until revoked.
+The handler types are `LinkHandler<"links.<id>">` and `LinkSubmitHandler<"links.<id>.submit">`. The submit handler also gets `body`. A `FormError` from `parseForm` becomes HTTP 400 with the field errors. `ctx` has `settings`, `workspaceId`, `addonId`, `clockify`, `storage`, `request`, `db`, `now`, `jobs`, `links`, `publicOrigin`, `subject`, `expiresAt`. `context.md` says what each of them is.
 
 ```ts
 import type { LinkHandler } from "../generated/handlers.js";
@@ -68,11 +54,11 @@ export default handler;
 
 ## A page for a client who comes back
 
-| The request                                   | Take                             | Why                                                                                    |
-| --------------------------------------------- | -------------------------------- | -------------------------------------------------------------------------------------- |
-| A client decides or looks once                | A page link                      | It ends by itself, so a forwarded link does not stay open.                             |
-| A client opens their page again and again     | A page link that an admin renews | The credential stays in the fragment, which no server log holds. Each link still ends. |
-| A tool such as Excel reads data on a schedule | A `feed` link                    | It has no end, and a tool cannot ask for a new link.                                   |
+| The request | Take | Why |
+| --- | --- | --- |
+| A client decides or looks once | A page link | It ends by itself, so a forwarded link does not stay open. |
+| A client opens their page again and again | A page link that an admin renews | The credential stays in the fragment, which no server log holds. Each link still ends. |
+| A tool such as Excel reads data on a schedule | A `feed` link | It has no end, and a tool cannot ask for a new link. |
 
 Do not take a feed link for a person only because it never ends. Its credential is in the query, so it lands in browser history and in logs, and it works until `ctx.links.revoke`. It has no page script and no `submit`.
 

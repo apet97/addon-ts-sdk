@@ -2033,6 +2033,28 @@ describe.each(["memory", "sqlite"] as const)("%s webhook delivery", (store) => {
     expect(calls).toBe(5);
   });
 
+  it("reports a signed webhook whose body it refuses, because Clockify sends the same body again", async () => {
+    const onError = vi.fn();
+    const handler = vi.fn();
+    const addon = defineAddon({
+      ...base,
+      webhooks: { entry: webhook({ events: "NEW_TIME_ENTRY", handler }) },
+    });
+    const { emulator, ids } = await emulate(addon, { onError });
+    await emulator.sendLifecycle("INSTALLED");
+    const deliver = (payload: object) => emulator.sendWebhook("NEW_TIME_ENTRY", payload);
+    // The API gives a rate as an object, and a webhook gives it as a number.
+    const record = { ...entry(ids.workspaceId), hourlyRate: { amount: 5000, currency: "USD" } };
+    expect((await deliver(record)).status).toBe(400);
+    expect((await deliver(entry("other"))).status).toBe(401);
+    expect(handler).not.toHaveBeenCalled();
+    const refusal = "A signed NEW_TIME_ENTRY webhook was refused, and no handler ran: ";
+    expect(onError.mock.calls.map(([{ message }, { source }]) => [source, message])).toEqual([
+      ["router", refusal + "Invalid payload for NEW_TIME_ENTRY."],
+      ["router", refusal + "Missing or conflicting webhook workspace."],
+    ]);
+  });
+
   it("derives stable keys from assignment, rate and balance events and releases expired leases", async () => {
     let now = 10;
     const seen: string[] = [];
