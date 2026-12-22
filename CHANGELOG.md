@@ -330,6 +330,8 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 - `--ready` says at its end that it did not run `npm run verify`.
 - `--ready` has the check `jobs.people` for a Worker: it runs the jobs in a workspace with 300 people, and fails one
   that sends more than 1,000 queries to D1 in one run or that breaks only there.
+- `input.wrong` of `--ready` names the action that accepted a wrong value when a page breaks on that value later. It
+  blamed the query of the page before.
 - `secrets.stored` of `--ready` looks at the forms that the check fills in, so it also covers a form with a list or a
   date that the action needs.
 - `--ready` has the check `work.seen`: it warns when the run saw no write to Clockify and no job at work, because the

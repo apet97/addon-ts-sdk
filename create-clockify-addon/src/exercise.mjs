@@ -307,17 +307,19 @@ export function createExercise(options) {
 
   /**
    * Judge a request that a wrong input must not break. One that breaks without it too is named by "routes.success" or
-   * "components.render". What the add-on needed counts only when the correct request did not get it either.
+   * "components.render". What the add-on needed counts only when the correct request did not get it either. Returns the
+   * answer.
    */
   async function judge(name, label, act, { failures, warnings }) {
     const { value } = await expecting(() => runs.during(name, act));
     const before = usual.get(name);
-    if (!broke(value.value) || broke(before.response)) return;
+    if (!broke(value.value) || broke(before.response)) return value.value;
     const missing =
       value.calls.find((each) => each.unanswered)?.unanswered ??
       (before.response.ok ? undefined : unmet(value.calls));
     if (missing) warnings.push(`${name} ${label}: ${missing}`);
     else failures.push(`${name} ${label}`);
+    return value.value;
   }
 
   /** The paths of the actions that a page has a button for. The page's script adds the buttons. */
@@ -679,26 +681,36 @@ export function createExercise(options) {
 
   async function wrongInput() {
     const found = { failures: [], warnings: [] };
+    const accepted = new Set();
     for (const slot of slots) {
       const { path, body } = formOf(slot) ?? {};
       const sample = { ...sampleOf(slot, clock), ...(body && { path, body }) };
-      for (const { label, ...wrong } of wrongRequests(slot, sample))
-        await judge(
+      for (const { label, ...wrong } of wrongRequests(slot, sample)) {
+        const response = await judge(
           nameOf(slot),
           label,
           () => call(slot, { ...sample, ...wrong }),
           found,
         );
+        if (response.ok) accepted.add(nameOf(slot));
+      }
     }
     const queries = await wrongQueries(directory);
-    for (const { path } of pages)
-      for (const { label, query } of queries)
+    for (const { path } of pages) {
+      const name = `GET ${path}`;
+      const before = found.failures.length;
+      // An action can have saved a value that the page cannot show. Then no query is the cause.
+      if (accepted.size)
         await judge(
-          `GET ${path}`,
-          label,
-          () => visit(urlOf(path, query)),
+          name,
+          `because ${join([...accepted])} accepted wrong input that it cannot show`,
+          () => visit(path),
           found,
         );
+      if (found.failures.length > before) continue;
+      for (const { label, query } of queries)
+        await judge(name, label, () => visit(urlOf(path, query)), found);
+    }
     checks.push(
       verdict("input.wrong", {
         none:

@@ -160,10 +160,11 @@ it("does not take a start that the job refused for a success", async () => {
   });
 });
 
+const correct = (sent: Sent) =>
+  sent.raw === undefined && (sent.body as { name?: unknown }).name === "example";
+
 it("fails each kind of wrong body and accepts an answer other than HTTP 500", async () => {
   const slots = [action("/actions/save", { body: { name: "string" } })];
-  const correct = (sent: Sent) =>
-    sent.raw === undefined && (sent.body as { name?: unknown }).name === "example";
   const wrong = (status: number) =>
     exercise({
       slots,
@@ -182,6 +183,24 @@ it("fails each kind of wrong body and accepts an answer other than HTTP 500", as
   ])
     expect(message).toContain("POST /actions/save " + label);
   expect((await wrong(503)).found("input.wrong").status).toBe("pass");
+});
+
+it("names the action whose wrong input breaks a page, not the query of the page", async () => {
+  let spoiled = false;
+  const { found } = await exercise({
+    slots: [action("/actions/save", { body: { name: "string" } })],
+    answer: (sent) => {
+      spoiled ||= !correct(sent);
+      return Response.json({});
+    },
+    page: () => (spoiled ? failed() : new Response("")),
+  });
+  const { message, status } = found("input.wrong");
+  expect(status).toBe("fail");
+  expect(message).toContain(
+    "GET /components/panel because POST /actions/save accepted wrong input that it cannot show.",
+  );
+  expect(message).not.toContain("in its query");
 });
 
 it("opens a page with words, nothing and a long text in the query that it reads", async () => {
