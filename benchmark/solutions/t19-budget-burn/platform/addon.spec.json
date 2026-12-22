@@ -6,25 +6,17 @@
   "schemaVersion": "1.3",
   "runtime": "node",
   "store": "sqlite",
-  "components": {
+  "views": {
     "budget": {
-      "type": "sidebar",
-      "label": "Budget burn",
+      "path": "/api/budget",
       "accessLevel": "ADMINS",
-      "path": "/budget",
-      "views": {
-        "budget": {
-          "path": "/api/budget",
-          "accessLevel": "ADMINS",
-          "query": { "projectId": "string", "budget": "number" },
-          "uses": [
-            "workspaces.get",
-            "projects.get",
-            "users.list",
-            "timeEntries.listForUser"
-          ]
-        }
-      }
+      "query": { "projectId": "string", "budget": "number" },
+      "uses": [
+        "workspaces.get",
+        "projects.get",
+        "users.list",
+        "timeEntries.listForUser"
+      ]
     }
   },
   "$schema": "./node_modules/create-clockify-addon/addon.spec.schema.json"

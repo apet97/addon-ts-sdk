@@ -69,7 +69,7 @@ describe("the audit's lazy invariant", { timeout: runTimeoutMs }, () => {
     await writeInvariants(lazyInvariants);
     await generateApprovedAddon({ directory });
     await writeFile(
-      join(directory, "src/handlers/components.hours.views.lastWeek.ts"),
+      join(directory, "src/handlers/views.lastWeek.ts"),
       await format(handler, { parser: "typescript" }),
     );
     await writeFile(join(directory, "src/handlers/jobs.hourly.ts"), idleJob);
@@ -83,11 +83,11 @@ describe("the audit's lazy invariant", { timeout: runTimeoutMs }, () => {
   it("is reported for hours that are always 0, with the place and the hours that somebody would see", () => {
     expect(report.ok).toBe(false);
     const [zero] = missed(report, /3600` is always 0/);
-    expect(zero.places).toEqual(["src/handlers/components.hours.views.lastWeek.ts:39"]);
+    expect(zero.places).toEqual(["src/handlers/views.lastWeek.ts:39"]);
     expect(zero.difference?.what).toBe("GET /api/last-week answered 200");
     expect(zero.difference?.is).toContain('"hours":0');
     expect(plantedLines(report).join("\n")).toMatch(
-      /^warning E_PLANTED_BUG src\/handlers\/components\.hours\.views\.lastWeek\.ts:39: .* is always 0\. With it, GET \/api\/last-week answered 200: .* Compare the number with one that the test works out itself\.$/m,
+      /^warning E_PLANTED_BUG src\/handlers\/views\.lastWeek\.ts:39: .* is always 0\. With it, GET \/api\/last-week answered 200: .* Compare the number with one that the test works out itself\.$/m,
     );
   });
 

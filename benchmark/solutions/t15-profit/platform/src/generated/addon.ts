@@ -4,26 +4,17 @@ import { metadata, operations } from "./operations.js";
 import { handlers } from "./handlers.js";
 
 import { assets } from "./pages.js";
-import components$profit$views$profit from "../handlers/components.profit.views.profit.js";
-import components$profit from "../handlers/components.profit.js";
+import views$profit from "../handlers/views.profit.js";
 export const addon = defineAddon({
   ...metadata,
   assets,
-  components: {
-    profit: handlers.component.sidebar({
-      label: "Profit",
+  views: {
+    profit: handlers.view({
+      path: "/api/profit",
       accessLevel: "ADMINS",
-      path: "/profit",
-      views: {
-        profit: handlers.view({
-          path: "/api/profit",
-          accessLevel: "ADMINS",
-          query: { start: "date", end: "date" },
-          uses: operations["components.profit.views.profit"],
-          handler: components$profit$views$profit,
-        }),
-      },
-      handler: components$profit,
+      query: { start: "date", end: "date" },
+      uses: operations["views.profit"],
+      handler: views$profit,
     }),
   },
 });

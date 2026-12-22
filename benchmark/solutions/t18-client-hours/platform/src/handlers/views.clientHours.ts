@@ -12,9 +12,7 @@ interface Client {
 }
 const NO_CLIENT: Client = { clientId: null, clientName: "No client" };
 
-const handler: ViewHandler<"components.clients.views.clientHours"> = async (
-  ctx,
-) => {
+const handler: ViewHandler<"views.clientHours"> = async (ctx) => {
   const window = ctx.days(ctx.query.start, ctx.query.end, "UTC");
   const names = new Map(
     (await listAll(ctx.clockify.clients.list)).map((client) => [

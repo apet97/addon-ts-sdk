@@ -5,26 +5,17 @@ import { handlers } from "./handlers.js";
 
 import { assets } from "./pages.js";
 import { projections } from "./projections.js";
-import components$board$views$teamHours from "../handlers/components.board.views.teamHours.js";
-import components$board from "../handlers/components.board.js";
+import views$teamHours from "../handlers/views.teamHours.js";
 export const addon = defineAddon({
   ...metadata,
   assets,
   projections: [projections.entries],
   onInstalled: { start: "projection.entries" },
-  components: {
-    board: handlers.component.sidebar({
-      label: "Team hours",
+  views: {
+    teamHours: handlers.view({
+      path: "/api/team-hours",
       accessLevel: "EVERYONE",
-      path: "/board",
-      views: {
-        teamHours: handlers.view({
-          path: "/api/team-hours",
-          accessLevel: "EVERYONE",
-          handler: components$board$views$teamHours,
-        }),
-      },
-      handler: components$board,
+      handler: views$teamHours,
     }),
   },
 });

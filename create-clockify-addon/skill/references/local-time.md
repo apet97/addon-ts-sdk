@@ -4,23 +4,18 @@ Use this for a total or a list of a day, a week or a month. Clockify shows each 
 
 ```json
 {
-  "components": {
-    "week": {
-      "type": "sidebar",
-      "views": {
-        "total": {
-          "path": "/api/week",
-          "uses": ["users.getCurrentUser", "timeEntries.listForUser"]
-        },
-        "rest": {
-          "path": "/api/rest",
-          "query": {
-            "from": "date",
-            "to": "date"
-          },
-          "uses": ["users.getCurrentUser", "timeEntries.listForUser"]
-        }
-      }
+  "views": {
+    "total": {
+      "path": "/api/week",
+      "uses": ["users.getCurrentUser", "timeEntries.listForUser"]
+    },
+    "rest": {
+      "path": "/api/rest",
+      "query": {
+        "from": "date",
+        "to": "date"
+      },
+      "uses": ["users.getCurrentUser", "timeEntries.listForUser"]
     }
   }
 }
@@ -36,7 +31,7 @@ import {
 import { dayIn, localPeriod } from "@apet97/clockify115-sdk/dates";
 import type { ViewHandler } from "../generated/handlers.js";
 
-const handler: ViewHandler<"components.week.views.total"> = async (ctx) => {
+const handler: ViewHandler<"views.total"> = async (ctx) => {
   // The viewer's own time zone and week start, as Clockify shows them their days.
   const { timeZone, weekStart } = await viewerCalendar(
     ctx.clockify,

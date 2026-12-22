@@ -300,6 +300,9 @@ describe("the decisions of a request", { timeout: 120_000 }, () => {
       expect(asks(claimed, viewPage([operation])), operation).toContain("people.viewers");
     const link = { ...base, links: { status: { uses: ["approvals.list"] } } };
     expect(asks("Show the status of a timesheet.", link)).toContain("people.viewers");
+    // A view without a page answers whoever may call it.
+    const view = { ...base, views: { status: { uses: ["approvals.list"] } } };
+    expect(asks("Show the status of a timesheet.", view)).toContain("people.viewers");
 
     // Tags are no records of people. A question that needs only a word is still visible.
     const tags = await proposed("Show the tags.", viewPage(["tags.list"]));
@@ -679,6 +682,19 @@ describe("the decisions of a request", { timeout: 120_000 }, () => {
     expect(risks("everyone", openPage)).toEqual([]);
     expect(risks("own", openPage)).toEqual([]);
 
+    // A view without a page has an access level of its own.
+    const view = (accessLevel?: string) => ({
+      ...base,
+      views: { list: { uses: reads, accessLevel } },
+    });
+    expect(await risks("admins", view())).toEqual([
+      expect.stringContaining("every person can open `views.list`"),
+    ]);
+    expect(await risks("everyone", view("ADMINS"))).toEqual([
+      expect.stringContaining("only admins can open the pages and views"),
+    ]);
+    expect(await risks("admins", view("ADMINS"))).toEqual([]);
+
     // A view that is for admins only, in a page without reads that every person can open.
     const adminView = structuredClone(openPage);
     Object.assign(adminView.components.page.views.list, { accessLevel: "ADMINS" });
@@ -727,7 +743,7 @@ describe("the decisions of a request", { timeout: 120_000 }, () => {
 });
 
 describe("a handler that contradicts a recorded decision", () => {
-  const view = "components.hours.views.week";
+  const view = "views.week";
   const handler = (
     window: string,
     options = `{ userId: ctx.userId, types: ["REGULAR"] }`,
@@ -744,13 +760,8 @@ export default handler;
 `;
   const spec = (decisions: object) => ({
     ...base,
-    components: {
-      hours: {
-        type: "sidebar",
-        views: {
-          week: { uses: ["timeEntries.listForUser"], query: { from: "date", to: "date" } },
-        },
-      },
+    views: {
+      week: { uses: ["timeEntries.listForUser"], query: { from: "date", to: "date" } },
     },
     decisions,
   });

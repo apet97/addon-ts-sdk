@@ -140,8 +140,10 @@ npm run studio
 A new project passes `npm run verify:fast`. It prints a `pending` line for each
 handler that is still the generated stub and has work to do: a handler that
 lists operations in `uses`, a webhook, job, action, view or link, the handlers of
-a projection, and a page with nothing on it.
-`npm run verify` fails on those handlers until you write them.
+a projection, and a page that shows only its title. The generated page has a form
+or a button for each action that a page can call, and nothing for a view.
+`npm run verify` fails on those handlers until you write them. A view and an action
+work without a page, so remove a page that nobody needs to see.
 
 With no directory argument, `--spec` generates beside the input file. A spec
 inside the target directory must be named `addon.spec.json`. The project

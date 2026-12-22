@@ -11,14 +11,7 @@
     { "type": "STATUS_CHANGED", "path": "/lifecycle/status-changed" },
     { "type": "SETTINGS_UPDATED", "path": "/lifecycle/settings-updated" }
   ],
-  "components": [
-    {
-      "type": "sidebar",
-      "label": "Client hours",
-      "path": "/clients",
-      "accessLevel": "ADMINS"
-    }
-  ],
+  "components": [],
   "webhooks": [],
   "description": "Totals the hours of all users in a date range by client."
 }

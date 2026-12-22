@@ -13,9 +13,7 @@ const lastDay = (weekStart: string) =>
     .toISOString()
     .slice(0, 10);
 
-const handler: ViewHandler<"components.payroll.views.payroll"> = async (
-  ctx,
-) => {
+const handler: ViewHandler<"views.payroll"> = async (ctx) => {
   const { weekStart } = ctx.query;
   const week = ctx.days(weekStart, lastDay(weekStart), "UTC");
   const hours = new Map<string, number>();

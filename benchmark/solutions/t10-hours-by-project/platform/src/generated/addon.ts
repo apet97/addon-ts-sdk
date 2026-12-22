@@ -4,25 +4,17 @@ import { metadata, operations } from "./operations.js";
 import { handlers } from "./handlers.js";
 
 import { assets } from "./pages.js";
-import components$hours$views$hoursByProject from "../handlers/components.hours.views.hoursByProject.js";
-import components$hours from "../handlers/components.hours.js";
+import views$hoursByProject from "../handlers/views.hoursByProject.js";
 export const addon = defineAddon({
   ...metadata,
   assets,
-  components: {
-    hours: handlers.component.sidebar({
-      label: "Hours by project",
+  views: {
+    hoursByProject: handlers.view({
+      path: "/api/hours-by-project",
       accessLevel: "ADMINS",
-      views: {
-        hoursByProject: handlers.view({
-          path: "/api/hours-by-project",
-          accessLevel: "ADMINS",
-          query: { start: "date", end: "date" },
-          uses: operations["components.hours.views.hoursByProject"],
-          handler: components$hours$views$hoursByProject,
-        }),
-      },
-      handler: components$hours,
+      query: { start: "date", end: "date" },
+      uses: operations["views.hoursByProject"],
+      handler: views$hoursByProject,
     }),
   },
 });

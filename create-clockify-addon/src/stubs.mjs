@@ -38,11 +38,23 @@ function typescript(directory) {
   );
 }
 
+/** Whether the generator put a form or a button on a page. A view of the page only answers requests. */
+const drawsAction = (page, slots) =>
+  Boolean(page.forms) ||
+  slots.some(
+    ({ type, id, calledBy, unoffered }) =>
+      type === "Action" &&
+      id.startsWith(page.id + ".") &&
+      !calledBy &&
+      !unoffered,
+  );
+
 /**
  * The one rule for a handler that nobody wrote. `untouched` holds each handler file that still has the code of the
  * generated stub. `hollow` lists those that the add-on cannot do its work with: a handler that declares Clockify
- * calls, a webhook, job, action, view or link, a hook of a projection, and a page that neither has something on it nor
- * an action or view of its own. A lifecycle hook may stay empty, and so may a page that shows its action buttons.
+ * calls, a webhook, job, action, view or link, a hook of a projection, and a page that shows only its title
+ * (`titleOnly`), also when it has a view of its own. A lifecycle hook may stay empty, and so may a page on which the
+ * generator put a form or a button.
  */
 export async function handlerStubs(directory, plan) {
   // Before the first npm install there can be no TypeScript. Then a changed comment counts as code.
@@ -60,11 +72,16 @@ export async function handlerStubs(directory, plan) {
     if ((await codeOf(file, text)) !== (await codeOf(file, generated[file])))
       continue;
     untouched.add(file);
-    const empty =
-      slot.type === "Component" &&
-      !plan.slots.some(({ id }) => id.startsWith(slot.id + "."));
-    if (slot.uses.length || logicSlots.has(slot.type) || empty)
-      hollow.push({ id: slot.id, type: slot.type, file, uses: slot.uses });
+    const titleOnly =
+      slot.type === "Component" && !drawsAction(slot, plan.slots);
+    if (slot.uses.length || logicSlots.has(slot.type) || titleOnly)
+      hollow.push({
+        id: slot.id,
+        type: slot.type,
+        file,
+        uses: slot.uses,
+        titleOnly,
+      });
   }
   return { untouched, hollow };
 }

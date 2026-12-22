@@ -16,5 +16,9 @@ export const operations = {
     "users.list",
     "timeEntries.listForUser",
   ],
-  "components.overlaps": [],
+  "components.overlaps": [
+    "users.getCurrentUser",
+    "users.list",
+    "timeEntries.listForUser",
+  ],
 } as const;

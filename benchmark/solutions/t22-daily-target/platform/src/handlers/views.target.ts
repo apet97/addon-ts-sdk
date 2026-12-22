@@ -5,7 +5,7 @@ import {
 } from "@apet97/clockify-addon-sdk/define";
 import type { ViewHandler } from "../generated/handlers.js";
 
-const handler: ViewHandler<"components.target.views.target"> = async (ctx) => {
+const handler: ViewHandler<"views.target"> = async (ctx) => {
   const day = ctx.days(ctx.query.date, ctx.query.date, "UTC");
   const targetHours = ctx.settings.dailyTargetHours;
   let logged = 0;

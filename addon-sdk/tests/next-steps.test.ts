@@ -3,6 +3,7 @@ import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { describe, expect, it, onTestFinished } from "vitest";
+import { nodeNotice } from "../../create-clockify-addon/src/node-version.mjs";
 import { project, run, timeoutMs } from "./creator-projects.js";
 
 const repository = resolve(import.meta.dirname, "../..");
@@ -10,16 +11,14 @@ const packages = join(repository, "node_modules");
 const creator = "create-clockify-addon/bin/create-clockify-addon.mjs";
 const finish = "The add-on is done only when npm run verify passes.";
 const commands = "Run npm test, then npm run format, then npm run verify.";
-/** Nine handlers. A page with a view and a lifecycle hook may stay empty, so seven are work. */
+/** Eight handlers. A lifecycle hook may stay empty, so seven are work. */
 const spec = {
   specVersion: 2,
   key: "week-hours",
   name: "Week hours",
   runtime: "node",
   store: "sqlite",
-  components: {
-    hours: { type: "sidebar", views: { week: { uses: ["timeEntries.listForUser"] } } },
-  },
+  views: { week: { uses: ["timeEntries.listForUser"] } },
   webhooks: {
     projects: { events: ["NEW_PROJECT"] },
     tags: { events: ["NEW_TAG"] },
@@ -36,11 +35,19 @@ async function temporary() {
   return directory;
 }
 
+const notice = nodeNotice(process.versions.node)?.message;
+/** The printed lines. On a Node version older than a project needs, the creator says so on stderr, which `run` puts last. */
+const printed = (output: string) =>
+  output
+    .trimEnd()
+    .split("\n")
+    .filter((line) => line !== notice);
+
 /** The lines that the creator prints for a project. */
 function lines(directory: string, args: readonly string[], bin = join(repository, creator)) {
   const { status, output } = run(directory, process.execPath, [bin, directory, ...args]);
   expect(status, output).toBe(0);
-  return output.trimEnd().split("\n");
+  return printed(output);
 }
 
 async function withSpec(content: object) {
@@ -53,7 +60,7 @@ describe("the last lines of the generator", { timeout: timeoutMs }, () => {
   const seven = [
     "Next steps:",
     "1. Run npm install.",
-    "2. Write each handler that is still a stub: src/handlers/components.hours.views.week.ts, src/handlers/webhooks.projects.ts, src/handlers/webhooks.tags.ts, src/handlers/webhooks.tasks.ts, src/handlers/webhooks.clients.ts and 2 more.",
+    "2. Write each handler that is still a stub: src/handlers/views.week.ts, src/handlers/webhooks.projects.ts, src/handlers/webhooks.tags.ts, src/handlers/webhooks.tasks.ts, src/handlers/webhooks.clients.ts and 2 more.",
     `3. ${commands}`,
     finish,
   ];
@@ -62,17 +69,17 @@ describe("the last lines of the generator", { timeout: timeoutMs }, () => {
     const directory = await temporary();
     const at = (id: string) => join(directory, `src/handlers/${id}.ts`);
     expect(lines(directory, await withSpec(spec))).toEqual([
-      `Generated ${directory} (9 handlers, 1 scope)`,
+      `Generated ${directory} (8 handlers, 1 scope)`,
       ...seven,
     ]);
     // A check is a step of its own, so it does not repeat them.
     for (const option of ["--check", "--doctor"])
-      expect(lines(directory, [option]).at(-1)).toBe(`Checked ${directory} (9 handlers, 1 scope)`);
+      expect(lines(directory, [option]).at(-1)).toBe(`Checked ${directory} (8 handlers, 1 scope)`);
 
     await symlink(packages, join(directory, "node_modules"), "junction");
     const { webhooks, jobs } = spec;
     for (const id of [
-      "components.hours.views.week",
+      "views.week",
       ...Object.keys(webhooks).map((name) => `webhooks.${name}`),
       ...Object.keys(jobs).map((name) => `jobs.${name}`),
     ].slice(0, -1))
@@ -148,7 +155,7 @@ describe("the last line of a command in a generated project", { timeout: timeout
     for (const args of [["run", "typecheck"], ["test"], ["run", "regenerate"]]) {
       const { status, output } = run(directory, "npm", args);
       expect(status, output).toBe(0);
-      expect(output.trimEnd().split("\n").at(-1), args.join(" ")).toBe(finish);
+      expect(printed(output).at(-1), args.join(" ")).toBe(finish);
     }
   });
 

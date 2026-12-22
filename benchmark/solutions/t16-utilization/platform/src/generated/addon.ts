@@ -4,26 +4,17 @@ import { metadata, operations } from "./operations.js";
 import { handlers } from "./handlers.js";
 
 import { assets } from "./pages.js";
-import components$utilization$views$utilization from "../handlers/components.utilization.views.utilization.js";
-import components$utilization from "../handlers/components.utilization.js";
+import views$utilization from "../handlers/views.utilization.js";
 export const addon = defineAddon({
   ...metadata,
   assets,
-  components: {
-    utilization: handlers.component.sidebar({
-      label: "Utilization",
+  views: {
+    utilization: handlers.view({
+      path: "/api/utilization",
       accessLevel: "ADMINS",
-      path: "/utilization",
-      views: {
-        utilization: handlers.view({
-          path: "/api/utilization",
-          accessLevel: "ADMINS",
-          query: { start: "date", end: "date", capacityHours: "number" },
-          uses: operations["components.utilization.views.utilization"],
-          handler: components$utilization$views$utilization,
-        }),
-      },
-      handler: components$utilization,
+      query: { start: "date", end: "date", capacityHours: "number" },
+      uses: operations["views.utilization"],
+      handler: views$utilization,
     }),
   },
 });

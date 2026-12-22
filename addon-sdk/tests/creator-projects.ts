@@ -9,7 +9,7 @@ import { generateFromSpec } from "create-clockify-addon";
 export const entryList = "timeEntries.listForUser";
 // Each test type-checks a generated project in a child process, which a loaded machine slows several times over.
 export const timeoutMs = 300_000;
-export const view = "components.hours.views.week";
+export const view = "views.week";
 
 /** A new add-on from these spec fields, with these handler files in place of their generated stubs. */
 export async function project(fields: object, handlers: Readonly<Record<string, string>> = {}) {
@@ -38,10 +38,7 @@ export async function project(fields: object, handlers: Readonly<Record<string, 
 
 /** A new add-on with one view that declares `uses`. Without a handler, the view keeps its generated stub. */
 export const addon = (uses: readonly string[], handler?: string) =>
-  project(
-    { components: { hours: { type: "sidebar", views: { week: { uses } } } } },
-    handler === undefined ? {} : { [view]: handler },
-  );
+  project({ views: { week: { uses } } }, handler === undefined ? {} : { [view]: handler });
 
 /** The project's own `npm run verify:fast`: the type check, then `create-clockify-addon --check`. */
 export const verify = (directory: string) =>

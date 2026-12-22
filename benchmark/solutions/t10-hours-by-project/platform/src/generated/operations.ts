@@ -10,10 +10,9 @@ export const metadata = {
   scopes: ["PROJECT_READ", "TIME_ENTRY_READ", "USER_READ"],
 } as const;
 export const operations = {
-  "components.hours.views.hoursByProject": [
+  "views.hoursByProject": [
     "users.list",
     "projects.list",
     "timeEntries.listForUser",
   ],
-  "components.hours": [],
 } as const;

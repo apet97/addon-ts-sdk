@@ -23,6 +23,7 @@ export const addon = defineAddon({
           handler: components$overlaps$views$overlaps,
         }),
       },
+      uses: operations["components.overlaps"],
       handler: components$overlaps,
     }),
   },

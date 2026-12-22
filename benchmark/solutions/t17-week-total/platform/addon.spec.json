@@ -6,20 +6,12 @@
   "schemaVersion": "1.3",
   "runtime": "node",
   "store": "sqlite",
-  "components": {
-    "week": {
-      "type": "sidebar",
-      "label": "Week total",
+  "views": {
+    "weekTotal": {
+      "path": "/api/week-total",
       "accessLevel": "EVERYONE",
-      "path": "/week",
-      "views": {
-        "weekTotal": {
-          "path": "/api/week-total",
-          "accessLevel": "EVERYONE",
-          "query": { "date": "date" },
-          "uses": ["users.getCurrentUser", "timeEntries.listForUser"]
-        }
-      }
+      "query": { "date": "date" },
+      "uses": ["users.getCurrentUser", "timeEntries.listForUser"]
     }
   },
   "$schema": "./node_modules/create-clockify-addon/addon.spec.schema.json"

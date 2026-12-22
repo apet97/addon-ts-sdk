@@ -9,7 +9,4 @@ export const metadata = {
   store: "sqlite",
   scopes: ["TIME_ENTRY_READ", "USER_READ"],
 } as const;
-export const operations = {
-  "components.board.views.teamHours": [],
-  "components.board": [],
-} as const;
+export const operations = { "views.teamHours": [] } as const;

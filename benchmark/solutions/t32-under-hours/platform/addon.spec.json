@@ -24,20 +24,12 @@
       }
     ]
   },
-  "components": {
-    "under": {
-      "type": "sidebar",
-      "label": "Under hours",
+  "views": {
+    "underHours": {
+      "path": "/api/under-hours",
       "accessLevel": "ADMINS",
-      "path": "/under",
-      "views": {
-        "underHours": {
-          "path": "/api/under-hours",
-          "accessLevel": "ADMINS",
-          "query": { "weekStart": "date" },
-          "uses": ["users.list", "timeEntries.listForUser"]
-        }
-      }
+      "query": { "weekStart": "date" },
+      "uses": ["users.list", "timeEntries.listForUser"]
     }
   },
   "$schema": "./node_modules/create-clockify-addon/addon.spec.schema.json"

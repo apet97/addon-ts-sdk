@@ -5,12 +5,7 @@ import type { operations } from "./operations.js";
 type Uses<K extends keyof typeof operations> = (typeof operations)[K][number];
 type Settings = SDK.SettingsValues<undefined>;
 export interface Context {
-  "components.rounded.views.rounded": SDK.ComponentContext<
-    Uses<"components.rounded.views.rounded">,
-    Settings
-  > & { readonly query: SDK.InputValues<{ start: "date"; end: "date" }> };
-  "components.rounded": SDK.ComponentContext<
-    Uses<"components.rounded">,
-    Settings
-  >;
+  "views.rounded": SDK.ComponentContext<Uses<"views.rounded">, Settings> & {
+    readonly query: SDK.InputValues<{ start: "date"; end: "date" }>;
+  };
 }
