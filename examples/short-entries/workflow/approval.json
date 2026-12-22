@@ -1,12 +1,12 @@
 {
-  "approvedBy": "Your Name",
-  "approvedAt": "2026-12-19T21:12:28.880Z",
-  "mode": "attended",
-  "digest": "23e96fbe8cb15b99c934709a4de774bb7472a6d83708d2ab5f4625ca09faf7d1",
+  "approvedBy": "Unattended record, no person reviewed it",
+  "approvedAt": "2026-12-22T00:26:28.587Z",
+  "mode": "unattended",
+  "digest": "a926672784d617015135005163c99bc4cb04123fad2ee4f1f62b6b507f4b729d",
   "files": {
     "workflow/request.md": "d37a197b2f6c7b22c2c73d25927ae25b21e66ce0177963895f88c2449475fff5",
-    "addon.spec.json": "ea2e179b2552feee44aa3b8dd56e15be590c26b1bfc165450b869a12527283b2",
+    "addon.spec.json": "02da3a72de7a287d4d4ef1149f3edd79565bb1a39ae97a0e1acb37868f798a01",
     "workflow/invariants.ts": "81d94931e96cd4137fec957270cf260a3c2a8be550402fce9564a678b15bf023",
-    "workflow/PROPOSAL.md": "52130815754bafc3793a604089304e1d4b9ae74b55a37efa7405b1b2da3270cd"
+    "workflow/PROPOSAL.md": "cc5002cc3ffb1869b252129e348eb12c52a263c8647632b56db64d4674ffba85"
   }
 }
