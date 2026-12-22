@@ -1,4 +1,3 @@
-import { decodeWebhookPayload } from "@apet97/clockify115-sdk/webhook-codecs";
 import { describe, expect, it } from "vitest";
 import { defineAddon, json, webhook, type HandlerResponse } from "../src/define";
 import {
@@ -30,12 +29,13 @@ const newEntry = {
   },
 };
 /** A reader that does not know a form of the event which Clockify sends. */
-const cannotRead = {
-  decodeWebhookPayload: ((event, ...rest) =>
-    event === EVENT
-      ? { ok: false, reason: "invalid-payload", message: "Invalid payload" }
-      : decodeWebhookPayload(event, ...rest)) as typeof decodeWebhookPayload<typeof EVENT>,
-} as CheckInvariantsOptions["env"];
+const cannotRead: CheckInvariantsOptions["env"] = {
+  decodeWebhookPayload: () => ({
+    ok: false,
+    reason: "invalid-payload",
+    message: "Invalid payload",
+  }),
+};
 
 /** One run in which the steps happen, for an add-on that hears of new entries. */
 const check = (
