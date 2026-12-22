@@ -1,6 +1,13 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { agentReport, isOutage, outcome, verifyCheck } from "./outcome.mjs";
+import {
+  agentReport,
+  isOutage,
+  outcome,
+  verdict,
+  verifyCheck,
+  withoutSandbox,
+} from "./outcome.mjs";
 
 const cli = (fields) =>
   JSON.stringify({
@@ -150,4 +157,16 @@ test("a solution passes its own verify only when the command ends by itself with
   assert.match(late.detail, /timed out/);
   // A signal leaves no exit code.
   assert.equal(verifyCheck(finished("", { code: null })).ok, false);
+});
+
+test("a run without a sandbox fails the isolation check on macOS, and elsewhere says that nothing checked it", () => {
+  const on = (platform, off = false) =>
+    verdict(withoutSandbox({ platform, off }));
+  assert.equal(on("darwin"), "FAIL");
+  assert.equal(on("linux"), "not checked on this system");
+  assert.equal(on("linux", true), "not checked on this system");
+  // The person who turned the sandbox off gets no "ok" for it.
+  assert.equal(on("darwin", true), "not checked with --sandbox off");
+  assert.equal(verdict({ ok: true }), "ok");
+  assert.equal(verdict({ ok: false }), "FAIL");
 });

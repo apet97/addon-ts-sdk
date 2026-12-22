@@ -7,7 +7,13 @@ import {
   signTestToken,
 } from "../src/testing";
 import { describe, it, expect, vi } from "vitest";
-import { ClockifyAddon, ClockifySignatureParser, ClockifyManifest, generated } from "../src";
+import {
+  ClockifyAddon,
+  ClockifySignatureParser,
+  ClockifyManifest,
+  generated,
+  type ClockifyWorkspaceRole,
+} from "../src";
 
 describe("Clockify dispatch through handle()", () => {
   const base = () =>
@@ -79,7 +85,7 @@ describe("verified endpoint registration", () => {
       workspaceRole: "ADMIN",
     });
     const addon = new ClockifyAddon({ ...base });
-    const roles = ["ADMIN"];
+    const roles: ClockifyWorkspaceRole[] = ["ADMIN"];
     const component = {
       type: "sidebar",
       label: "Panel",

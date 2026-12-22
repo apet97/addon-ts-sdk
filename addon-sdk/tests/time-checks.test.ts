@@ -308,7 +308,8 @@ const newest = (entries: Pick<Entries, "listForUser">, userId: string) => entrie
     expect(
       await checked(
         directory,
-        `await stopTimer(ctx.clockify, { id: timeEntryId, userId, timeInterval: { start: ${end} } }, { end: ctx.now() });`,
+        `const stopped = await stopTimer(ctx.clockify, { id: timeEntryId, userId, timeInterval: { start: ${end} } }, { end: ctx.now() });
+  if (stopped.status === "other-stopped") return { tell: stopped.entry };`,
       ),
     ).toEqual([]);
   });

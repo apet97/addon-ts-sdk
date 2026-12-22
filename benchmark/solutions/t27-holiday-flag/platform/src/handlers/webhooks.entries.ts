@@ -50,17 +50,18 @@ const handler: WebhookHandler<"webhooks.entries"> = async (ctx) => {
   ))
     for (const user of items)
       if (user.id === userId) timeZone = user.settings?.timeZone || "UTC";
-  const day = localDay(entry.timeInterval.start, timeZone);
   const holidays = (await ctx.clockify.holidays.list({})) as Holiday[];
-  const applies = holidays.some(
-    (holiday) =>
-      (holiday.everyoneIncludingNew ||
-        (holiday.userIds ?? []).includes(userId)) &&
-      covers(holiday, day),
-  );
-  if (!applies) return;
+  const onHoliday = ({ timeInterval }: typeof entry) =>
+    holidays.some(
+      (holiday) =>
+        (holiday.everyoneIncludingNew ||
+          (holiday.userIds ?? []).includes(userId)) &&
+        covers(holiday, localDay(timeInterval.start, timeZone)),
+    );
+  if (!onHoliday(entry)) return;
   // A write answered 429 or 5xx may have been applied (AM-4), so it is never resent as such. Each pass and
-  // each send reads the entry again and writes only if it is still not flagged: the prefix never doubles.
+  // each send reads the entry again and writes only if it is still on a holiday and not flagged: a person's change
+  // stays, and the prefix never doubles.
   for (let pass = 1; pass <= PASSES; pass++) {
     const result = await writeOnce(
       (current) => {
@@ -78,10 +79,10 @@ const handler: WebhookHandler<"webhooks.entries"> = async (ctx) => {
       {
         read: async () => {
           const current = await read();
-          return current.description?.startsWith(PREFIX) &&
-            current.billable === false
-            ? undefined
-            : current;
+          const flagged =
+            current.description?.startsWith(PREFIX) &&
+            current.billable === false;
+          return flagged || !onHoliday(current) ? undefined : current;
         },
       },
     );

@@ -1136,7 +1136,7 @@ describe("checkInvariants and the rest of the world", { timeout: 120_000 }, () =
         tell: action({
           uses: ["workspaces.get", "users.getCurrentUser"],
           async handler(ctx) {
-            const role = (ctx.claims as { workspaceRole?: string }).workspaceRole;
+            const role = ctx.claims.workspaceRole;
             // The mistake: only the owner counts as an administrator.
             if (role !== "OWNER" && (planted === "role" || role !== "ADMIN"))
               return json({ error: "Only an administrator can read this." }, 403);
