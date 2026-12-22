@@ -1184,6 +1184,8 @@ bench:agents:dry-run` validates every task and grades the reference solutions wi
 
 ### Added
 
+- The skill has a recipe for a value that people change too (`own-values.md`): what to store, whose value Clockify shows,
+  and what an undo may take back.
 - `startLocalHost` returns `outside`, the stand-in for the services that the add-on declares. Without a `codec` it makes a
   key, so `ctx.secrets` works, and `host.errors` holds the text of each error and of its causes in `message`.
 - `twin.open(link)` and `world.open(link)` open a link of `ctx.links.url` in a test, as a person without an account does.
