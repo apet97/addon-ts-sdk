@@ -1,9 +1,11 @@
 import { execFile } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
+import { copyFile, mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { createServer, type RequestListener, type Server } from "node:http";
-import { resolve } from "node:path";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
 import { promisify } from "node:util";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, onTestFinished } from "vitest";
 
 import { pinGeneratedSdk } from "../../scripts/verify-registry-consumer.mjs";
 import { waitForVersionsPublished } from "../../scripts/release-preflight.mjs";
@@ -44,10 +46,10 @@ function close(server: Server): Promise<void> {
   });
 }
 
-async function runPreflight(server: Server) {
+async function runPreflight(server: Server, script = scriptPath) {
   const port = await listen(server);
   try {
-    return await execFileAsync(process.execPath, [scriptPath], {
+    return await execFileAsync(process.execPath, [script], {
       cwd: repoRoot,
       encoding: "utf8",
       env: { ...process.env, NPM_CONFIG_REGISTRY: `http://127.0.0.1:${port}/` },
@@ -300,6 +302,68 @@ describe("release registry verification", () => {
     const { stdout } = await runPreflight(server);
     expect(stdout).toContain(`${sdkPackageJson.name}@${sdkPackageJson.version}`);
     expect(stdout).toContain(`${creatorPackageJson.name}@${creatorPackageJson.version}`);
+  });
+
+  /** Run the preflight for a kit and a creator of one version, with the kit's real changelog and 1.3.1 on npm. */
+  async function preflightFor(version: string, range: string) {
+    const root = await realpath(await mkdtemp(join(tmpdir(), "release-preflight-")));
+    onTestFinished(() => rm(root, { recursive: true, force: true }));
+    for (const [folder, manifest] of [
+      ["addon-sdk", { ...sdkPackageJson, version }],
+      [
+        "create-clockify-addon",
+        { ...creatorPackageJson, version, peerDependencies: { [sdkPackageJson.name]: range } },
+      ],
+    ] as const) {
+      await mkdir(join(root, folder));
+      await writeFile(join(root, folder, "package.json"), JSON.stringify(manifest));
+    }
+    // The breaking changes stand under Unreleased until the release, and then under its version.
+    await writeFile(
+      join(root, "CHANGELOG.md"),
+      readFileSync(resolve(repoRoot, "CHANGELOG.md"), "utf8").replace(
+        /^## 2\.0\.0\b.*$/m,
+        "## Unreleased",
+      ),
+    );
+    await mkdir(join(root, "scripts"));
+    const script = join(root, "scripts", "release-preflight.mjs");
+    await copyFile(scriptPath, script);
+    const server = createServer((_request, response) => {
+      response.writeHead(200, { "content-type": "application/json" });
+      response.end(JSON.stringify({ versions: { "1.3.0": {}, "1.3.1": {} } }));
+    });
+    return runPreflight(server, script);
+  }
+
+  it("refuses the breaking changes of the changelog in a version on the line of the last release", async () => {
+    await expect(preflightFor("1.4.0", "^1.4.0")).rejects.toMatchObject({
+      code: 1,
+      stderr: expect.stringMatching(
+        /^@apet97\/clockify-addon-sdk 1\.4\.0 has \d\d breaking changes\. Release them on a new line after 1\.3\.1\.$/m,
+      ),
+    });
+    const { stdout } = await preflightFor("2.0.0", "^2.0.0");
+    for (const name of [sdkPackageJson.name, creatorPackageJson.name])
+      expect(stdout).toMatch(
+        new RegExp(
+          `^- ${name} 2\\.0\\.0 \\(local candidate, line 2\\): \\d\\d breaking changes; npm has 1\\.3\\.1 on line 1\\.$`,
+          "m",
+        ),
+      );
+  });
+
+  it("refuses a creator whose range does not accept the kit", async () => {
+    await expect(preflightFor("2.0.0", "^1.4.0")).rejects.toMatchObject({
+      code: 1,
+      stderr: expect.stringContaining(
+        "create-clockify-addon writes @apet97/clockify-addon-sdk ^1.4.0 into every project, and that range does not accept 2.0.0.",
+      ),
+    });
+    await expect(preflightFor("2.0.0", "^2.1.0")).rejects.toMatchObject({ code: 1 });
+    await expect(preflightFor("2.1.0", "^2.0.0")).resolves.toMatchObject({
+      stdout: expect.stringContaining("Release preflight OK"),
+    });
   });
 
   it("reports every exact version that already exists", async () => {

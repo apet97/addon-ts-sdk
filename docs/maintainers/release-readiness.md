@@ -6,10 +6,10 @@ This maintainer record owns exact published versions, release procedures and evi
 
 The current release candidate is:
 
-- `@apet97/clockify-addon-sdk@1.4.0`
-- `create-clockify-addon@1.4.0`
+- `@apet97/clockify-addon-sdk@2.0.0`
+- `create-clockify-addon@2.0.0`
 
-The latest registry publication remains 1.3.1 until the 1.4.0 publish receipt is recorded below.
+The latest registry publication remains 1.3.1 until the 2.0.0 publish receipt is recorded below. Version 1.4.0 was prepared but never published.
 
 Install the SDK with `npm install @apet97/clockify-addon-sdk` or create a project with `npm create clockify-addon@latest`. npm versions are immutable: each release needs a new version and explicit npm-owner approval for that exact publish attempt.
 
@@ -34,7 +34,7 @@ npm run release:preflight
 npm run release:verify
 ```
 
-- `release:preflight` reads both package versions and fails unless the configured registry has neither. Run it immediately before you publish. It fails fast, so an accidental reused version fails before the long gates. It needs the network, and is not part of `ci:verify` or `release:verify`.
+- `release:preflight` reads both package versions and fails unless the configured registry has neither. It also fails when `CHANGELOG.md` has breaking changes and a version stays on the line of the last release, and when the range of the SDK that the creator writes into each project does not accept the SDK's version. Run it immediately before you publish. It fails fast, so an accidental reused version fails before the long gates. It needs the network, and is not part of `ci:verify` or `release:verify`.
 - `release:verify` runs `ci:verify` (public API snapshot check included), `verify:schema-live` and the publish dry runs. `verify:schema-live` reads Clockify's live schema endpoint, so keep it out of deterministic CI. Dry runs upload nothing.
 - Run `release:verify` only for unpublished workspace versions. After publication, `release:dry-run` fails at npm's immutable-version check. Use `verify:registry` instead.
 - A release with a change under `src/**` since the last live receipt needs a new one (install, component authentication, webhook delivery, uninstall cleanup) before it counts as Marketplace-proven. A documentation-only release can stay registry-only and reuse the last live receipt.
@@ -51,6 +51,9 @@ npm publish --dry-run -w create-clockify-addon --access public
 Before you publish a new version, confirm:
 
 - The working tree is clean after `npm run release:verify`.
+- `CHANGELOG.md` has the version and its date in place of `Unreleased`. From then on `distribution-docs.test.ts` names
+  each page that still says that the version is not on npm. The READMEs and the skill go into the packages, so remove
+  the notes before you publish.
 - `addon-sdk/public-api.snapshot.md` matches the built declarations.
 - `npm whoami` identifies the intended owner account, and that owner has given explicit npm-owner
   approval for the exact package name, version, and publish command.

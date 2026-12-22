@@ -20,7 +20,7 @@ component and the settings page must answer 403 when the role is neither owner n
 Clockify shows them only to those two. On macOS, `--offline` also denies all outbound connections at
 the operating-system level, including raw sockets and `node:http(s)`.
 
-The host needs the testkit, `@apet97/clockify115-testkit`. Until version 1.4 is on npm, use a
+The host needs the testkit, `@apet97/clockify115-testkit`. Until version 2 is on npm, use a
 project that `npm run local:new` made from a source checkout: its `node_modules` links to the
 checkout, where `npm run local:setup` linked the pinned testkit
 ([README](../../README.md#build-your-first-add-on)).

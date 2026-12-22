@@ -1,4 +1,4 @@
-import { execSync } from "node:child_process";
+import { execFileSync, execSync } from "node:child_process";
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -58,6 +58,21 @@ describe("the ci:verify gate and the CI jobs", () => {
     const tests = Object.keys(rootScripts).filter((name) => name.endsWith(":test"));
     expect(tests).toContain("pair:test");
     for (const name of tests) expect(ciSteps("ci:verify")).toContain(`npm run ${name}`);
+  });
+
+  it("runs each check of ci:sdk before a push, except the slow and the online ones", () => {
+    const plan = execFileSync(process.execPath, ["scripts/verify-full.mjs", "--list"], {
+      cwd: repoRoot,
+      encoding: "utf8",
+    }).match(/npm (run )?[\w:-]+/g);
+    expect(ciSteps("ci:sdk").filter((step) => !plan!.includes(step))).toEqual([
+      "npm run verify:deps",
+      "npm run verify:marketplace-docs",
+      "npm run test:coverage", // verify:full runs the same tests without the coverage.
+      "npm run verify:dist",
+      "npm run audit:prod",
+      "npm run audit:all",
+    ]);
   });
 
   it("checks the committed generated files before a build writes them again", () => {
