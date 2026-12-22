@@ -60,12 +60,6 @@
     "to": "? Promise.reject(error)"
   },
   {
-    "bug": "a request for expenses alone counts as a timesheet",
-    "file": "src/lib/clockify.ts",
-    "from": "if (type === \"EXPENSE\") continue;",
-    "to": ""
-  },
-  {
     "bug": "an approved timesheet counts as missing",
     "file": "src/lib/due.ts",
     "from": "[...pending, ...approved]",

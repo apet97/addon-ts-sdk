@@ -117,7 +117,10 @@ export interface Timesheet {
   readonly projectIds: readonly string[];
 }
 
-/** The timesheets with this status whose week ends after `since`, or all of them. */
+/**
+ * The timesheets with this status whose week ends after `since`, or all of them. A request for expenses alone is none:
+ * without `types`, Clockify leaves it out, open or approved (the SDK's live-approval-types.json, rows 19 to 34).
+ */
 export async function readTimesheets(
   { list }: Approvals,
   status: "PENDING" | "APPROVED",
@@ -140,12 +143,10 @@ export async function readTimesheets(
     },
   )) {
     for (const { approvalRequest, entries = [] } of items) {
-      const { owner, dateRange, type } = known(
+      const { owner, dateRange } = known(
         approvalRequest,
         "an approval request",
       );
-      // A request for expenses alone is no timesheet.
-      if (type === "EXPENSE") continue;
       const { start, end } = known(dateRange, "an approval request");
       found.push({
         ownerId: known(owner?.userId, "an approval request"),
