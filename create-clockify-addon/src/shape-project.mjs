@@ -55,6 +55,8 @@ export async function createFromShape({
     recursive: true,
     filter: (source) => relative(folder, source) !== workflowFiles.spec,
   });
+  // The project has its invariants now, so its lint and its type check read them.
+  await generateFromSpec({ ...dependencies, directory: target });
   await writeFile(
     join(target, invariantsTest),
     await formatted(invariantsTest, invariantsTestSource(spec.store)),

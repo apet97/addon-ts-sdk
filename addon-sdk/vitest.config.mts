@@ -7,11 +7,23 @@ const built = "tests/**/*.built.test.ts";
 const tests = new URL("tests/", import.meta.url);
 
 // A test that runs the creator type-checks whole projects. These tests take most of the suite's time, so CI runs
-// them in jobs of their own. The content of a test file decides, so a new file needs no entry here.
+// them in jobs of their own. The content of a test file and of the helpers beside it that it imports decides, so a new
+// file needs no entry here.
 const usesCreator = /["'`/]create-clockify-addon(?:["'`]|\/(?:src|bin)\b)/;
-const creator = readdirSync(tests)
-  .filter((name) => /^[^.]+\.test\.ts$/.test(name))
-  .filter((name) => usesCreator.test(readFileSync(new URL(name, tests), "utf8")))
+const sources = new Map(
+  readdirSync(tests)
+    .filter((name) => /^[^.]+(?:\.test)?\.ts$/.test(name))
+    .map((name) => [name, readFileSync(new URL(name, tests), "utf8")]),
+);
+const runsCreator = new Set(
+  [...sources].filter(([, source]) => usesCreator.test(source)).map(([name]) => name),
+);
+// The loop also visits what it adds: a helper can import another one.
+for (const helper of runsCreator)
+  for (const [name, source] of sources)
+    if (source.includes(`from "./${helper.slice(0, -".ts".length)}"`)) runsCreator.add(name);
+const creator = [...runsCreator]
+  .filter((name) => name.endsWith(".test.ts"))
   .map((name) => `tests/${name}`);
 
 export default defineConfig({

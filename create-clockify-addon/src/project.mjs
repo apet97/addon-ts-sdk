@@ -1,4 +1,5 @@
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import pkg from "../package.json" with { type: "json" };
 import { cronLine } from "./cron.mjs";
 import { e2e, projectionTest, routeTests, twinHelper } from "./e2e.mjs";
@@ -84,17 +85,22 @@ export function tokenCodec(secret:unknown): ClockifyTokenCodec {
   };
 }`;
 
-// It leaves out no-unnecessary-condition, which rejects a guard on a field that the types call never null: they were
-// wrong about some fields, in which Clockify sends null.
-const lint = `import tseslint from "typescript-eslint";
+/**
+ * The rule that needs the types, beside the recommended ones of typescript-eslint. `propose` lints the invariants with
+ * the same. no-unnecessary-condition is left out: it rejects a guard on a field that the types call never null, and
+ * they were wrong about some fields, in which Clockify sends null.
+ */
+export const lintRules = {
+  "@typescript-eslint/switch-exhaustiveness-check": "error",
+};
+
+export const eslintConfig = `import tseslint from "typescript-eslint";
 export default [
   ...tseslint.configs.recommended,
   {
     files:["**/*.ts"],
     languageOptions:{parserOptions:{projectService:true,tsconfigRootDir:import.meta.dirname}},
-    rules:{
-      "@typescript-eslint/switch-exhaustiveness-check":"error"
-    }
+    rules:${JSON.stringify(lintRules)}
   }
 ];`;
 
@@ -114,7 +120,10 @@ export const tsconfig = {
   include: ["src/**/*.ts", "tests/**/*.ts"],
 };
 
-function packageJson({ name, worker, postgres, once, store }, options) {
+function packageJson(
+  { name, worker, postgres, once, store, invariants },
+  options,
+) {
   const fields = {
     engines: { node: ">=" + projectNode },
     scripts: {
@@ -128,7 +137,7 @@ function packageJson({ name, worker, postgres, once, store }, options) {
       ready: "create-clockify-addon --ready",
       studio: "create-clockify-addon --studio",
       regenerate: "create-clockify-addon --regenerate",
-      lint: "eslint src tests --max-warnings=0",
+      lint: `eslint src tests${invariants ? " workflow" : ""} --max-warnings=0`,
       format: "prettier --write .",
       // The hint has no quotes, so that sh and cmd.exe print the same line.
       "format:check":
@@ -237,6 +246,8 @@ export function project(plan, options) {
       .replace(/[^a-z0-9]+/g, "-")
       .replace(/^-|-$/g, "") || "clockify-addon";
   const variables = operatorVariables(spec, plan.directory);
+  // A project of the request workflow: its lint and its type check read the invariants too.
+  const invariants = existsSync(join(plan.directory, "workflow/invariants.ts"));
   const start = worker ? "worker" : "serve";
   const routeTested = routeSamples(slots).length > 0;
   // A webhook test needs the same harness as a route test: tests/twin.ts starts the add-on and acts as a user.
@@ -262,20 +273,23 @@ export function project(plan, options) {
     }),
     "manifest.json": JSON.stringify(manifest),
     "package.json": JSON.stringify(
-      packageJson({ name, worker, postgres, once, store: spec.store }, options),
+      packageJson(
+        { name, worker, postgres, once, store: spec.store, invariants },
+        options,
+      ),
     ),
-    "tsconfig.json": JSON.stringify(
-      worker
-        ? {
-            ...tsconfig,
-            compilerOptions: {
-              ...tsconfig.compilerOptions,
-              types: ["node", "@cloudflare/workers-types"],
-            },
-          }
-        : tsconfig,
-    ),
-    "eslint.config.mjs": lint,
+    "tsconfig.json": JSON.stringify({
+      ...tsconfig,
+      compilerOptions: {
+        ...tsconfig.compilerOptions,
+        ...(worker && { types: ["node", "@cloudflare/workers-types"] }),
+      },
+      include: [
+        ...tsconfig.include,
+        ...(invariants ? ["workflow/**/*.ts"] : []),
+      ],
+    }),
+    "eslint.config.mjs": eslintConfig,
     ".gitignore": `node_modules/\n.env*\n.dev.vars*\n.wrangler*/\n*.sqlite*\ncoverage/\ndist/\nworkflow/verified.json\n${temporaryFolders}${variables.length ? `!${envExample}\n` : ""}`,
     ...(variables.length && {
       [envExample]: envExampleText(variables, worker),

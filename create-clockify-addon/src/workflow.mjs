@@ -14,6 +14,13 @@ import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join, relative, resolve } from "node:path";
 import { createInterface } from "node:readline/promises";
+import {
+  canonical,
+  read,
+  sha256,
+  specContent,
+  workflowFiles,
+} from "./approval.mjs";
 import { compileSpec, locate, peer, sdk } from "./compile.mjs";
 import {
   decisionRisks,
@@ -74,16 +81,7 @@ import { recordRisks } from "./webhook-records.mjs";
 
 const client = "@apet97/clockify115-sdk";
 
-/** The workflow's own files. The generator leaves the `workflow/` folder alone. */
-export const workflowFiles = Object.freeze({
-  request: "workflow/request.md",
-  spec: "addon.spec.json",
-  invariants: "workflow/invariants.ts",
-  proposal: "workflow/PROPOSAL.md",
-  approval: "workflow/approval.json",
-  /** Written by a passing verify, and given an `audit` entry by a passing audit after it. */
-  verified: "workflow/verified.json",
-});
+export { workflowFiles };
 
 /** The steps in order. `run` stops at the first one that is not done. */
 export const workflowSteps = Object.freeze([
@@ -104,27 +102,7 @@ const workflowRunsInvariants = "CLOCKIFY_WORKFLOW_RUNS_INVARIANTS";
 const previewFolder = "dist/preview";
 const outputTail = 40;
 
-/** JSON with sorted keys, so two spellings of the same spec hash alike. */
-function canonical(value) {
-  if (Array.isArray(value)) return `[${value.map(canonical).join(",")}]`;
-  if (value === null || typeof value !== "object") return JSON.stringify(value);
-  return `{${Object.keys(value)
-    .sort()
-    .map((key) => `${JSON.stringify(key)}:${canonical(value[key])}`)
-    .join(",")}}`;
-}
-
-const sha256 = (text) => createHash("sha256").update(text).digest("hex");
 const code = (value) => "`" + value + "`";
-
-async function read(directory, name) {
-  try {
-    return await readFile(join(directory, name), "utf8");
-  } catch (error) {
-    if (error.code === "ENOENT") return undefined;
-    throw error;
-  }
-}
 
 async function put(directory, name, text) {
   await mkdir(join(directory, name, ".."), { recursive: true });
@@ -679,8 +657,7 @@ async function draft(directory) {
   );
   const asked = request.replace(/^# Request\s*/, "").trim();
   const decisions = decisionsOf(spec, plan, asked);
-  // The generator rewrites addon.spec.json in its own key order and adds $schema, so the spec is hashed by content.
-  const { $schema: _schema, ...content } = spec;
+  const content = specContent(spec);
   /** The proposal with this list of changes, and the digest that covers both. */
   const propose = async (changes) => {
     const proposal = await formatted(

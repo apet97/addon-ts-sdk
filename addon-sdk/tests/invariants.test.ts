@@ -58,6 +58,32 @@ async function seen(world: InvariantWorld): Promise<string[]> {
 }
 
 describe("checkInvariants", { timeout: 60_000 }, () => {
+  it("checks the rules after the job that the installation starts", async () => {
+    const setup = defineAddon({
+      ...base,
+      store: "sqlite",
+      onInstalled: { start: "setup" },
+      jobs: {
+        setup: job({
+          async run(ctx) {
+            await ctx.sleep(300);
+            await ctx.storage.put("people", "seen", ["setup"]);
+          },
+        }),
+      },
+    });
+    const report = await checkInvariants({
+      addon: setup,
+      runs: 1,
+      length: 0,
+      steps: [{ name: "nothing", run: () => undefined }],
+      invariants: [
+        { name: "the set-up is done", check: async (world) => (await seen(world)).length === 1 },
+      ],
+    });
+    expect(report.failures).toEqual([]);
+  });
+
   it("acts as roster members, restarts on the same database, lets time pass and stands between the add-on and Clockify", async () => {
     const calls: string[] = [];
     const setups: number[] = [];
@@ -172,6 +198,42 @@ describe("checkInvariants", { timeout: 60_000 }, () => {
       length: 1,
     });
     expect(report.ok, formatInvariantReport(report)).toBe(true);
+  });
+
+  it("names the place of an error that no rule reports", async () => {
+    const broken = () => {
+      throw new Error("It broke.");
+    };
+    const stored = defineAddon({
+      ...base,
+      migrations: [1, 2].map((version) => ({
+        version,
+        statements: [`CREATE TABLE kept_${version} (workspace_id TEXT NOT NULL)`],
+      })),
+    });
+    for (const [phase, options] of [
+      ["setup", { setup: broken }],
+      ["step", { steps: [{ name: "breaks", run: broken }] }],
+      ["settle", { settle: broken }],
+      ["upgrade", { upgrade: { from: 1, before: broken } }],
+    ] as const) {
+      const report = await checkInvariants({
+        addon: stored,
+        invariants: [],
+        steps: [{ name: "nothing", run: () => undefined }],
+        runs: 1,
+        length: 1,
+        ...options,
+      });
+      expect(report.failures).toMatchObject([
+        {
+          invariant: "the run completes",
+          phase,
+          message: expect.stringMatching(/^It broke\. \(during /),
+        },
+      ]);
+      expect(formatInvariantReport(report)).toContain(`failed in ${phase}`);
+    }
   });
 
   it("reports a rule checked after removal by name", async () => {
@@ -487,6 +549,35 @@ describe("checkInvariants and the Clockify twin", { timeout: 60_000 }, () => {
     expect(trace.find((line) => line.startsWith("reported: job:"))).toMatch(
       /HTTP 501\)\. The emulator cannot answer timeEntries\.create/,
     );
+  });
+
+  it("says why a handler failed, with a text that a log would hide", async () => {
+    const broken = defineAddon({
+      ...base,
+      actions: (action) => ({
+        show: action({
+          handler() {
+            throw new Error("Give each row a unique key.");
+          },
+        }),
+      }),
+    });
+    const report = await checkInvariants({
+      addon: broken,
+      steps: [
+        {
+          name: "the owner opens the table",
+          async run(world) {
+            const { status } = await world.action("/actions/show");
+            if (status !== 200) throw new Error(`The action answered ${status}.`);
+          },
+        },
+      ],
+      invariants: [],
+      runs: 1,
+      length: 1,
+    });
+    expect(report.failures[0]!.trace).toContain("reported: router: Give each row a unique key.");
   });
 
   it("lists each operation the twin refused, although every rule holds, and warns once for each", async () => {

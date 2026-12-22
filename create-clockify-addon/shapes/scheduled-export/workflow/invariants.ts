@@ -22,12 +22,12 @@ interface TwinEntry {
   };
 }
 
-/** What a run did: the current address, the old ones, and whether the admin still is one. */
+/** What a run did: the current address, the old ones, and what the admin who made the export is now. */
 interface Done {
   feed: string | undefined;
   url: string;
   readonly old: string[];
-  admin: boolean;
+  maker: "an admin" | "a member" | "gone";
 }
 const runs = new WeakMap<object, Done>();
 const done = (world: InvariantWorld) => runs.get(world.clock)!;
@@ -131,16 +131,24 @@ export const invariants = defineInvariants({
   async transport(request, next, world) {
     const answer = await next(request);
     const { pathname } = new URL(request.url);
-    if (!pathname.endsWith("/users") || runs.get(world.clock)?.admin !== false)
-      return answer;
+    const maker = runs.get(world.clock)?.maker ?? "an admin";
+    if (!pathname.endsWith("/users") || maker === "an admin") return answer;
     const users = (await answer.json()) as { id: string }[];
     return Response.json(
-      users.map((user) => (user.id === MEMBER ? user : { ...user, roles: [] })),
+      maker === "gone"
+        ? users.filter(({ id }) => id !== world.clock.userId)
+        : users.map((user) =>
+            user.id === world.clock.userId ? { ...user, roles: [] } : user,
+          ),
       { headers: { "last-page": answer.headers.get("last-page") ?? "true" } },
     );
   },
   async setup(world) {
-    runs.set(world.clock, { ...(await create(world)), old: [], admin: true });
+    runs.set(world.clock, {
+      ...(await create(world)),
+      old: [],
+      maker: "an admin",
+    });
   },
   invariants: [
     {
@@ -148,8 +156,8 @@ export const invariants = defineInvariants({
       description:
         "Each fetch gives one line for each finished working entry of the last full days in the zone of the export. A text that a spreadsheet would run has an apostrophe.",
       async check(world) {
-        const { feed, url, admin } = done(world);
-        if (!feed || !admin) return;
+        const { feed, url, maker } = done(world);
+        if (!feed || maker !== "an admin") return;
         const response = await fetchFile(world, url);
         if (response.status !== 200)
           return `The address answered ${response.status}.`;
@@ -164,10 +172,11 @@ export const invariants = defineInvariants({
     {
       name: "only the current address of an admin's export gives data",
       description:
-        "A replaced or a removed address gives nothing, and no address does while the admin who made the export has lost the role.",
+        "A replaced or a removed address gives nothing, and no address does while the admin who made the export has lost the role or has left the workspace.",
       async check(world) {
-        const { feed, url, admin, old } = done(world);
-        const closed = [...old, ...(feed && admin ? [] : [url])];
+        const { feed, url, maker, old } = done(world);
+        const open = feed && maker === "an admin";
+        const closed = [...old, ...(open ? [] : [url])];
         for (const address of closed) {
           const response = await fetchFile(world, address);
           if (
@@ -176,6 +185,27 @@ export const invariants = defineInvariants({
           )
             return `A closed address answered ${response.status}.`;
         }
+      },
+    },
+    {
+      name: "the page says who made an export",
+      description:
+        "The page shows the name of the admin, or that this person has left the workspace. Nobody can ask an ID why an address gives nothing.",
+      async check(world) {
+        const { feed, maker } = done(world);
+        if (!feed) return;
+        const response = await world.clock.sendComponent("/components/exports");
+        const page = await response.text();
+        const { users } = world.clock.state as unknown as {
+          users: { id: string; name: string }[];
+        };
+        const name =
+          maker === "gone"
+            ? "Someone who left the workspace"
+            : users.find(({ id }) => id === world.clock.userId)!.name;
+        const cells = [...page.matchAll(/<td[^>]*>(.*?)<\/td>/gs)];
+        if (!cells.some(([, cell]) => cell === name))
+          return `No cell of the page says "${name}": ${cells.map(([, cell]) => cell).join(" | ")}`;
       },
     },
   ],
@@ -206,9 +236,14 @@ export const invariants = defineInvariants({
       },
     },
     {
-      name: "the admin loses the role or gets it back",
+      name: "the admin loses the role, leaves or is an admin again",
       run(world) {
-        done(world).admin = !done(world).admin;
+        const state = done(world);
+        const others = (["an admin", "a member", "gone"] as const).filter(
+          (maker) => maker !== state.maker,
+        );
+        state.maker = world.random.pick(others)!;
+        world.note(`now ${state.maker}`);
       },
     },
     { name: "a day passes", run: (world) => world.advance(DAY) },

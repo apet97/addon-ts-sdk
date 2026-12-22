@@ -42,6 +42,15 @@ describe("the parts of the creator tests", () => {
     }
   });
 
+  it("hold a test that runs the creator only through a helper of the tests", () => {
+    const parts = config.test?.projects as { test: { name: string; include: string[] } }[];
+    const include = (name: string) => parts.find(({ test }) => test.name === name)!.test.include;
+    // It imports checked-jobs.ts, and only that file names the creator.
+    expect(include("creator")).toContain("tests/timer-checks.test.ts");
+    // A helper is no test.
+    expect(include("creator")).not.toContain("tests/checked-jobs.ts");
+  });
+
   it("follow the times of files that exist, in the test configuration", () => {
     expect(config.test?.sequence?.sequencer).toBe(ByTime);
     expect(readdirSync(import.meta.dirname)).toEqual(

@@ -1,6 +1,7 @@
 export * from "./requests";
 export {
   INVARIANT_JOB_PROGRESS,
+  INVARIANT_REFUSED_MESSAGE,
   INVARIANT_UNINSTALL_DATA,
   INVARIANT_UNINSTALL_INSTALLATION,
   INVARIANT_UPGRADE_INSTALLATION,
@@ -25,6 +26,14 @@ export {
   type InvariantWorld,
 } from "./invariants";
 export { INVARIANT_PROJECTION } from "./projections";
+export {
+  watchMessages,
+  type FirstMessage,
+  type JobMessage,
+  type MessageAnswer,
+  type MessageSender,
+  type WatchedMessages,
+} from "./messages";
 export {
   outsideReceiver,
   type OutsideAnswer,

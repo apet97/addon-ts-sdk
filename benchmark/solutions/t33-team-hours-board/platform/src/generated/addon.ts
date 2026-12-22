@@ -5,14 +5,13 @@ import { handlers } from "./handlers.js";
 
 import { assets } from "./pages.js";
 import { projections } from "./projections.js";
-import lifecycle$installed from "../handlers/lifecycle.installed.js";
 import components$board$views$teamHours from "../handlers/components.board.views.teamHours.js";
 import components$board from "../handlers/components.board.js";
 export const addon = defineAddon({
   ...metadata,
   assets,
   projections: [projections.entries],
-  onInstalled: { handler: lifecycle$installed },
+  onInstalled: { start: "projection.entries" },
   components: {
     board: handlers.component.sidebar({
       label: "Team hours",

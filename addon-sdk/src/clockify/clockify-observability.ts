@@ -4,6 +4,7 @@ import type { AddonMiddleware } from "../shared/handler";
 import { requestId } from "../shared/request-id";
 import { hasAsciiControl } from "../shared/path";
 import type { AddonRequest } from "../shared/request";
+import { ClockifyScope } from "./generated/v1_6";
 
 const REQUEST_ID = "request-id";
 const VALID_ID = /^[A-Za-z0-9._-]{1,128}$/;
@@ -56,6 +57,14 @@ const MAX_TEXT = 256;
 const REDACTED = "[redacted]";
 const SENSITIVE =
   /token|signature|auth|bearer|basic\s|password|cookie|secret|api[-_ ]?key|private[-_ ]?key|claim|rawResponse|\b(?:key|jwt|sig)\b|[?#@]|eyJ[\w-]+\.[\w-]+\.|[\w-]{40,}/i;
+/**
+ * What a service names in its answer, such as `token_revoked`, at the end of a text. The operator needs it, and it is no
+ * secret. Before the end it can be the name of a field, with a secret after it.
+ */
+const ERROR_CODE =
+  /(?<![\w-])(?![\w-]{40})(?:[a-z]+(?:_[a-z]+)+|[A-Z]+(?:_[A-Z]+)+)(?=[.!"')\]}]*$)/;
+/** The errors that this module made. A second look would hide a route with the names of its query. */
+const copies = new WeakSet<object>();
 
 function data(value: object, key: PropertyKey): unknown {
   return Object.getOwnPropertyDescriptor(value, key)?.value;
@@ -65,7 +74,7 @@ function safeText(value: unknown): string {
   return typeof value === "string" &&
     value.length <= MAX_TEXT &&
     !hasAsciiControl(value) &&
-    !SENSITIVE.test(value)
+    !SENSITIVE.test(value.replace(ERROR_CODE, ""))
     ? value
     : REDACTED;
 }
@@ -116,6 +125,15 @@ function clockifyRoute(response: unknown): string {
   return ": " + path + (names.length ? "?" + names.join("&") : "") + "." + unknown;
 }
 
+/** The scope that Clockify's answer says the add-on lacks. Nothing but the name of a known scope leaves that text. */
+function missingScope(body: unknown): string {
+  const text = body && typeof body === "object" ? data(body, "message") : body;
+  const [, scope] = (typeof text === "string" && /does not have permission (\w+)/.exec(text)) || [];
+  return scope && Object.hasOwn(ClockifyScope, scope)
+    ? ` The add-on lacks the scope ${scope}.`
+    : "";
+}
+
 export interface RedactedClockifyError extends Error {
   readonly cause?: RedactedClockifyError;
   readonly errors?: readonly RedactedClockifyError[];
@@ -131,6 +149,7 @@ function logError(
 ): RedactedClockifyError {
   const result = errors ? new AggregateError(errors, message) : new type(message);
   delete result.stack;
+  copies.add(result);
   return Object.assign(result, { cause, request });
 }
 
@@ -139,6 +158,7 @@ export function redactClockifyError(error: unknown): RedactedClockifyError {
   const seen = new WeakSet<object>();
   let remaining = MAX_ERRORS;
   function copy(value: unknown, depth: number, belowProvider: boolean): RedactedClockifyError {
+    if (copies.has(value as object)) return value as RedactedClockifyError;
     remaining--;
     if (!value || typeof value !== "object" || seen.has(value) || depth >= MAX_DEPTH) {
       return logError(REDACTED);
@@ -157,7 +177,9 @@ export function redactClockifyError(error: unknown): RedactedClockifyError {
     const message = provider
       ? (typeof status === "number" && Number.isInteger(status) && status >= 100 && status < 600
           ? "Clockify request failed (HTTP " + status + ")"
-          : "Clockify request failed") + (clockifyRoute(data(value, "rawResponse")) || ".")
+          : "Clockify request failed") +
+        (clockifyRoute(data(value, "rawResponse")) || ".") +
+        missingScope(data(value, "body"))
       : described
         ? value.message
         : safeText(data(value, "message"));

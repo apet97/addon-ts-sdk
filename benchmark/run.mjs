@@ -33,8 +33,10 @@ import {
   agentReport,
   allPassed,
   declaredTestCount,
+  failsOnBehaviour,
   gradingProblems,
   outcome,
+  unjudged,
   verdict,
   verifyCheck,
   withoutSandbox,
@@ -585,9 +587,7 @@ async function dryRunOne(task, ctx) {
   const stub = runPaths(ctx, `${task.id}__stub`, "raw");
   cpSync(join(here, "grader", "stub-addon"), stub.scratch, { recursive: true });
   const stubGraded = await grade(task, stub, ctx, { sandboxed: false });
-  const harness = stubGraded.tests.filter((test) =>
-    ["harness", "setup"].includes(test.category),
-  );
+  const harness = unjudged(stubGraded);
   record(
     "hidden tests run against the twin",
     stubGraded.tests.length === stubGraded.declared &&
@@ -603,11 +603,12 @@ async function dryRunOne(task, ctx) {
     "",
   );
   const results = { task: task.id, checks, stub: stubGraded.tests };
-  // platform and wrong solutions are generated projects that go in ./addon; raw ones replace the raw template.
+  // platform and wrong solutions are generated projects that go in ./addon; raw and wrong-raw ones replace the raw template.
   for (const [kind, expectPass, condition] of [
     ["platform", true, "platform"],
     ["raw", true, "raw"],
     ["wrong", false, "platform"],
+    ["wrong-raw", false, "raw"],
   ]) {
     const solution = join(here, "solutions", task.id, kind);
     if (!existsSync(solution)) continue;
@@ -637,13 +638,10 @@ async function dryRunOne(task, ctx) {
     }
     const graded = await grade(task, paths, ctx);
     record(
-      kind === "wrong"
+      !expectPass
         ? "the deliberately wrong solution fails"
         : `the ${kind} reference solution passes`,
-      expectPass
-        ? allPassed(graded)
-        : !allPassed(graded) &&
-            !graded.tests.some((test) => test.category === "harness"),
+      expectPass ? allPassed(graded) : failsOnBehaviour(graded),
       [
         ...gradingProblems(graded),
         ...graded.tests

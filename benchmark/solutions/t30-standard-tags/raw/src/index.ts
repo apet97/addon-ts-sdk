@@ -88,6 +88,21 @@ async function ensureTags(install: Install, names: string[]) {
   if (left.length) throw new Error(`${left.length} tags are still missing.`);
 }
 
+/** Wait until Clockify accepts the token of a new installation, for at most a minute. */
+async function activated(install: Install) {
+  const deadline = Date.now() + 60_000;
+  for (;;) {
+    try {
+      await api(install, "GET", "{ws}/tags?page=1&page-size=1");
+      return;
+    } catch (error) {
+      if (!String(error).includes("answered 401") || Date.now() > deadline)
+        throw error;
+      await new Promise((done) => setTimeout(done, 500));
+    }
+  }
+}
+
 /** One run at a time per workspace, so repeated events cannot create the same tag twice. */
 function queue(workspaceId: string, job: () => Promise<void>) {
   const next = (running.get(workspaceId) ?? Promise.resolve()).then(job, job);
@@ -127,7 +142,13 @@ serve(async (req, res, url) => {
       };
       store.installs[workspaceId] = install;
       save(store);
-      await queue(workspaceId, () => ensureTags(install, STANDARD));
+      // Clockify refuses the token until this request is answered, so answer first.
+      send(res, 200, {});
+      queue(workspaceId, async () => {
+        await activated(install);
+        await ensureTags(install, STANDARD);
+      }).catch(console.error);
+      return;
     } else if (url.pathname === "/lifecycle/settings") {
       const install = store.installs[workspaceId];
       if (install)
