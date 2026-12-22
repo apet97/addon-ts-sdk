@@ -2,62 +2,91 @@ import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { expect, it, onTestFinished } from "vitest";
+import { describe, expect, it, onTestFinished } from "vitest";
 
-const file = resolve(import.meta.dirname, "../../scripts/verify-examples.mjs");
+const script = resolve(import.meta.dirname, "../../scripts/verify-examples.mjs");
 
-/** Run the script in a workspace with one package for each command, which is that part of its scripts. */
-function run(part: "verify" | "planted", commands: Record<string, string>) {
+/** Run the script in a repository with one example for each entry, whose package.json has these scripts. */
+function run(examples: Record<string, Record<string, string>>, ...args: string[]) {
   const root = mkdtempSync(join(tmpdir(), "verify-examples-"));
   onTestFinished(() => rmSync(root, { recursive: true, force: true }));
-  const names = Object.keys(commands);
-  writeFileSync(join(root, "package.json"), JSON.stringify({ private: true, workspaces: names }));
-  for (const name of names) {
-    mkdirSync(join(root, name));
+  for (const [name, scripts] of Object.entries(examples)) {
+    mkdirSync(join(root, "examples", name), { recursive: true });
     writeFileSync(
-      join(root, name, "package.json"),
-      JSON.stringify({ name, version: "1.0.0", scripts: { [part]: commands[name] } }),
+      join(root, "examples", name, "package.json"),
+      JSON.stringify({ name, version: "1.0.0", scripts }),
     );
   }
-  const args = names.flatMap((name) => ["-w", name]);
-  if (part === "planted") args.unshift("--planted");
-  return spawnSync(process.execPath, [file, ...args], { cwd: root, encoding: "utf8" });
+  mkdirSync(join(root, "examples", "a-folder-of-pictures"));
+  const { status, stdout, stderr } = spawnSync(process.execPath, [script, ...args], {
+    cwd: root,
+    encoding: "utf8",
+  });
+  return { status, stdout, stderr };
 }
 
-it("runs each part of verify but the planted bugs", () => {
-  const { status, stdout } = run("verify", {
-    a: "echo types && echo tests && npm run planted -- --within 60",
-    b: "echo no bugs here",
+/** `npm run` adds the arguments of a step to its script, so the output shows them. */
+const planted = 'node -p "JSON.stringify(process.argv.slice(1))" all-bugs';
+const projects = {
+  plain: { verify: "echo plain is checked" },
+  strong: { verify: "echo strong is checked && npm run planted -- limit-60", planted },
+  weak: {
+    verify: "npm run planted && echo weak is checked",
+    planted: "echo warning E_PLANTED_BUG src/a.ts:3 No test notices it.",
+  },
+};
+
+describe("the jobs of the examples", { timeout: 60_000 }, () => {
+  it("verify each project without its planted bugs", () => {
+    const { status, stdout } = run(projects, "verify", "1/1");
+    expect(status, stdout).toBe(0);
+    for (const name of Object.keys(projects)) expect(stdout).toContain(`\n${name} is checked`);
+    expect(stdout).not.toMatch(/all-bugs|E_PLANTED/);
   });
-  expect(stdout).toMatch(/^types$/m);
-  expect(stdout).toMatch(/^tests$/m);
-  expect(stdout).toMatch(/^no bugs here$/m);
-  expect(stdout).not.toContain("npm run planted");
-  expect(status).toBe(0);
-});
 
-it("fails when an example fails, and still runs the next one", () => {
-  const { status, stdout } = run("verify", { a: "echo broken && exit 3", b: "echo next" });
-  expect(stdout).toMatch(/^next$/m);
-  expect(status).toBe(1);
-});
-
-it("passes when no example has a warning about a planted bug", () => {
-  const { status, stdout } = run("planted", {
-    a: "echo Planted bugs: 3 tried",
-    b: "echo note src/a.ts:1",
+  it("try all planted bugs of each project that has the step, and fail on one that no test notices", () => {
+    const { status, stdout, stderr } = run(projects, "planted", "1/1");
+    expect(status).toBe(1);
+    // The limit of the step in verify is not for this job.
+    expect(stdout).toContain('["all-bugs"]');
+    expect(stderr).toContain(
+      "weak: Its tests miss planted bugs:\nwarning E_PLANTED_BUG src/a.ts:3 No test notices it.",
+    );
+    expect(stdout + stderr).not.toMatch(/checked|plain/);
+    expect(run({ strong: projects.strong }, "planted", "1/1").status).toBe(0);
   });
-  expect(stdout).toContain("Planted bugs: 3 tried");
-  expect(stdout).toContain("note src/a.ts:1");
-  expect(status).toBe(0);
-});
 
-it.each([
-  "warning E_PLANTED_BUG src/a.ts:1: no test notices this",
-  "warning E_PLANTED_TEST tests/a.test.ts fails in a copy",
-  "warning E_PLANTED_UNSTABLE src/a.ts:1: two runs differ",
-])("fails on %s, although npm run planted passes", (warning) => {
-  const { status, stderr } = run("planted", { a: `echo '${warning}'`, b: "echo fine" });
-  expect(stderr).toContain(warning);
-  expect(status).toBe(1);
+  it("go on after a project that fails, and name it", () => {
+    const { status, stdout, stderr } = run(
+      { first: { verify: "exit 3" }, second: { verify: "echo second is checked" } },
+      "verify",
+      "1/1",
+    );
+    expect(status).toBe(1);
+    expect(stdout).toContain("\nsecond is checked");
+    expect(stderr).toContain("first: exit 3 ended with 3.");
+  });
+
+  it("have each project once, also when there are more jobs than projects", () => {
+    const listed = (mode: string, parts: number) =>
+      Array.from({ length: parts }, (_, index) => {
+        const { status, stdout } = run(projects, mode, `${index + 1}/${parts}`, "--list");
+        expect(status).toBe(0);
+        return stdout.split("\n").filter(Boolean);
+      });
+    expect(listed("verify", 2).map((names) => names.length)).toEqual([2, 1]);
+    expect(listed("verify", 4).flat().toSorted()).toEqual(["plain", "strong", "weak"]);
+    expect(listed("planted", 3).flat().toSorted()).toEqual(["strong", "weak"]);
+  });
+
+  it.each([[], ["verify"], ["verify", "3/2"], ["all", "1/1"], ["verify", "1/1", "--lits"]])(
+    "refuse a command that names no part: %j",
+    (...args) => {
+      const { status, stderr } = run(projects, ...args);
+      expect({ status, stderr }).toEqual({
+        status: 2,
+        stderr: "Usage: node scripts/verify-examples.mjs verify|planted <part>/<parts> [--list]\n",
+      });
+    },
+  );
 });
