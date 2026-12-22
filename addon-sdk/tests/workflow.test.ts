@@ -389,6 +389,10 @@ describe("request-to-add-on workflow", { timeout: 120_000 }, () => {
       expect(result.steps.find(({ step }) => step === "verify")?.message).toContain(
         "The approved invariants in workflow/invariants.ts",
       );
+      // The generated tests/invariants.test.ts is unchanged, so its run in npm run verify is the only one.
+      expect(result.steps.find(({ step }) => step === "verify")?.message).toContain(
+        "npm run verify ran them from the unchanged generated tests/invariants.test.ts",
+      );
 
       // A preview needs a passing audit after the last verify.
       const record = JSON.parse(await readFile(join(directory, "workflow/verified.json"), "utf8"));
@@ -430,6 +434,43 @@ describe("request-to-add-on workflow", { timeout: 120_000 }, () => {
   );
 
   it(
+    "runs the generated invariants test once in a passing verify, and again itself when the project changed it",
+    { timeout: 300_000 },
+    async () => {
+      const directory = await mkdtemp(join(tmpdir(), "workflow-once-"));
+      onTestFinished(() => rm(directory, { recursive: true, force: true }));
+      await cp(join(repository, "examples/short-entries"), directory, {
+        recursive: true,
+        filter: (path) => !/\/(node_modules|dist)(\/|$)/.test(path),
+      });
+      await symlink(modules, join(directory, "node_modules"), "dir");
+      // The other tests of the example import the suite too.
+      await rm(join(directory, "tests/reverted.test.ts"));
+      const file = join(directory, "workflow/invariants.ts");
+      const runs = directory + "-runs.log";
+      onTestFinished(() => rm(runs, { force: true }));
+      await writeFile(
+        file,
+        `import { appendFileSync } from "node:fs";\nappendFileSync(${JSON.stringify(runs)}, "run\\n");\n` +
+          (await readFile(file, "utf8")),
+      );
+      await proposeAddon({ directory });
+      await approveAddon({ directory, by: "A test", unattended: true });
+      const verified = async () => {
+        await rm(runs, { force: true });
+        const { checks } = await verifyAddon({ directory, offline: false });
+        expect(checks.filter(({ ok }) => !ok)).toEqual([]);
+        return (await readFile(runs, "utf8")).trim().split("\n").length;
+      };
+      expect(await verified()).toBe(1);
+
+      const own = join(directory, "tests/invariants.test.ts");
+      await writeFile(own, (await readFile(own, "utf8")) + "// Changed by the project.\n");
+      expect(await verified()).toBe(2);
+    },
+  );
+
+  it(
     "removes the folder of its invariants run when a signal ends the verification",
     { timeout: 300_000 },
     async () => {
@@ -440,6 +481,9 @@ describe("request-to-add-on workflow", { timeout: 120_000 }, () => {
         filter: (path) => !/\/(node_modules|dist)(\/|$)/.test(path),
       });
       await symlink(modules, join(directory, "node_modules"), "dir");
+      // The workflow runs the invariants itself when the project changed the generated test.
+      const own = join(directory, "tests/invariants.test.ts");
+      await writeFile(own, (await readFile(own, "utf8")) + "// Changed by the project.\n");
       const left = async () =>
         (await readdir(directory)).filter((name) => name.startsWith(".workflow-invariants-"));
 

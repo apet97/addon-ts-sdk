@@ -545,8 +545,8 @@ test("the doctor changes nothing in Clockify, looks at no more than 31 days, and
     workspaceId: twin.clock.workspaceId,
     addonId: twin.clock.addonId,
   };
-  const kept = await twin.server.addon.residualData(installation);
+  const kept = await twin.app.residualData(installation);
   assert.notDeepEqual(kept, {});
   assert.ok((await twin.clock.sendLifecycle("DELETED")).ok);
-  assert.deepEqual(await twin.server.addon.residualData(installation), {});
+  assert.deepEqual(await twin.app.residualData(installation), {});
 });

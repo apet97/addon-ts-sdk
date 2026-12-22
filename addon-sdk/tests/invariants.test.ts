@@ -448,8 +448,13 @@ describe("checkInvariants and the Clockify twin", { timeout: 60_000 }, () => {
       length: 1,
     });
     expect(report.ok).toBe(false);
-    expect(report.failures[0]?.trace).toContain(
-      `twin has no recording for timeEntries.update (PUT /workspaces/000000000000000000000001/time-entries/${ENTRY})`,
+    const { trace } = report.failures[0]!;
+    const operation = `twin has no recording for timeEntries.update (PUT /workspaces/000000000000000000000001/time-entries/${ENTRY}): `;
+    // The operation, and the emulator's own reason.
+    expect(trace.find((line) => line.startsWith(operation))).toMatch(/: \S.*\.$/);
+    // The error that the add-on reports says it too, because the kit's client drops the body of an answer.
+    expect(trace.find((line) => line.startsWith("reported: job:"))).toMatch(
+      /HTTP 501\)\. The emulator cannot answer timeEntries\.update/,
     );
   });
 

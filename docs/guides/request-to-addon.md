@@ -89,11 +89,12 @@ signed commit by the reviewer.
 
 `verify` first checks that `package.json` still holds the generated scripts that `npm run verify`
 reaches, then runs `npm run verify`: type checks, the spec and scope declarations, lint, format and
-the project's tests. It then runs the approved invariants itself: it writes a runner from the
-generator's template into a temporary folder, checks that `workflow/invariants.ts` still has the
-hash the approval recorded, and checks the invariants with seeded random steps against the
-Clockify twin, with faults and removal. An edited `tests/invariants.test.ts` or verify script
-therefore cannot hide a broken invariant. Last, it runs the [local host](local-host.md) with
+the project's tests. These include the approved invariants, which the generated
+`tests/invariants.test.ts` checks with seeded random steps against the Clockify twin, with faults
+and removal. `verify` checks that `workflow/invariants.ts` still has the hash the approval
+recorded. When `tests/invariants.test.ts` or a verify script is not the generated one, it also runs
+the invariants itself, with a runner that it writes from the generator's template into a temporary
+folder. An edited test or script therefore cannot hide a broken invariant. Last, it runs the [local host](local-host.md) with
 `--offline`: install, open and screenshot every page, uninstall, and check that no data remains.
 Inside an outer sandbox where `sandbox-exec` cannot nest, pass `--no-offline` (`offline: false`
 from code); the host still refuses non-loopback fetches. A passing verify records

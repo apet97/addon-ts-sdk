@@ -8363,6 +8363,8 @@ export declare function formatClockifyDate(value: Date | number, locale: string,
 export * from "./requests.js";
 export { INVARIANT_UNINSTALL_DATA, INVARIANT_UNINSTALL_INSTALLATION, INVARIANT_UPGRADE_INSTALLATION, assertInvariants, checkInvariants, defineInvariants, formatInvariantReport, migrationTables, seededRandom, type AddonInvariant, type InvariantActor, type CheckInvariantsOptions, type InvariantEmulator, type InvariantFailure, type InvariantFault, type InvariantPhase, type InvariantRandom, type InvariantReport, type InvariantSetting, type InvariantStep, type InvariantUpgrade, type InvariantWorld, } from "./invariants.js";
 export { INVARIANT_PROJECTION } from "./projections.js";
+export { openTwin, type OpenTwinOptions, type Twin, type TwinReply, type TwinRun } from "./twin.js";
+export type { TwinEmulator } from "./emulator.js";
 ```
 
 ### testing/requests.d.ts
@@ -8443,6 +8445,10 @@ export interface InvariantEmulator {
         readonly path: string;
         readonly action: string;
         readonly kind: string;
+        /** Why the twin had no answer, on a request of the kind `unknown`. */
+        readonly refusal?: {
+            readonly reason: string;
+        };
     }[];
     asUser(userId: string, options: {
         readonly settings: unknown;
@@ -8503,8 +8509,8 @@ export interface InvariantWorld {
     readonly timeZone: string;
     /**
      * The add-on's clock: what a handler reads from `ctx.now()` at this instant. It is the twin's clock (`clock.now()`)
-     * plus the real time the run has taken, since the add-on's clock also ticks, plus each `laterMs` of a restart. A
-     * rule about "today" or "this week" takes the day from here.
+     * plus each `laterMs` of a restart. It moves when something waits, not while code runs. Each
+     * request adds one millisecond, so that no two come at the same time. A rule about "today" or "this week" takes the day from here.
      */
     now(): number;
     /** Errors the add-on reported through onError, as text without tokens. */
@@ -8717,6 +8723,129 @@ export declare function reconcileProjections(world: InvariantWorld, projections:
  * undefined when the two are equal. An entry of a user who left the workspace is not compared: no list names it.
  */
 export declare function projectionDifference(world: InvariantWorld, projection: DeclaredProjection): Promise<string | undefined>;
+```
+
+### testing/twin.d.ts
+
+```ts
+import type { CompiledAddon, RuntimeEnv } from "../define/index.js";
+import type { AddonInstance } from "../define/instance.js";
+import type { SqlDatabase } from "../stores/sql.js";
+import { type TwinEmulator } from "./emulator.js";
+export interface TwinReply {
+    readonly status: number;
+    readonly body: any;
+}
+export interface OpenTwinOptions<E extends TwinEmulator> {
+    readonly addon: CompiledAddon;
+    /** `emulateAddon` from `@apet97/clockify115-testkit/addon`. */
+    readonly emulate: (options: never) => E;
+    /**
+     * Options for `emulateAddon`, such as `role`, `now`, `timeZone` or `seed`. As in `checkInvariants`, `decisions`
+     * defaults to `"model"`: a request that no recording covers is answered from the behaviour model.
+     */
+    readonly emulator?: Readonly<Record<string, unknown>>;
+    /** Runtime options for the add-on, such as `codec`. */
+    readonly env?: Omit<RuntimeEnv, "publicKey" | "fetch" | "db" | "parentOrigin">;
+    /** Open a fresh, empty database. Leave it out for an add-on that stores nothing. */
+    readonly database?: () => Promise<{
+        readonly db: SqlDatabase;
+        close?(): unknown;
+    }>;
+    /**
+     * Stand between the add-on and Clockify, as in `checkInvariants`. Call `next` to reach the emulator; change or count
+     * the request, change the answer, or never settle.
+     */
+    readonly transport?: (request: Request, next: (request: Request) => Promise<Response>) => Promise<Response>;
+}
+/** What a scheduled job did in `runSchedules`. */
+export interface TwinRun {
+    readonly job: string;
+    /** How the run ended: `succeeded`, `failed` or `interrupted`. `skipped` and `refused` did not start. */
+    readonly status: string;
+    /** Why it did not start, such as `not-due`. */
+    readonly reason?: string;
+    readonly result?: unknown;
+    readonly error?: string;
+}
+export interface Twin<E extends TwinEmulator> {
+    /** The emulator, with its records in `clock.state`. */
+    readonly clock: E;
+    /** The running add-on, for `app.jobs`, `app.residualData` and the like. */
+    readonly app: AddonInstance;
+    /** The add-on's database, when it has one. */
+    readonly db: SqlDatabase | undefined;
+    /** Errors that the add-on reported, as text without tokens. */
+    readonly errors: readonly string[];
+    /**
+     * The time that a handler reads from `ctx.now()`: the emulator's clock. It moves when something waits, not while
+     * code runs. Each request adds one millisecond, so that no two come at the same time.
+     */
+    now(): number;
+    /** Call a view (GET) or an action (POST) as the add-on's page does. `role` and `user` sign it for another member. */
+    call(path: string, options?: Parameters<E["sendFromComponent"]>[1]): Promise<TwinReply>;
+    /** Call the add-on with no token and no page headers, as a stranger does. */
+    anonymous(path: string, init?: RequestInit): Promise<TwinReply>;
+    /**
+     * Act as the workspace owner on the emulated Clockify REST API, under `/workspaces/{id}`. The emulator sends the
+     * webhooks of a change to the add-on before it answers.
+     */
+    user(method: string, path: string, body?: unknown): Promise<TwinReply>;
+    /** Let time pass for Clockify and the add-on. Deliveries that are due by then are made on the way. */
+    advance(ms: number): Promise<void>;
+    /**
+     * Start the scheduled jobs that are due at a time, and wait for each to end. `at` is an ISO instant or epoch
+     * milliseconds, not before `now()`. Without it, one hour passes first.
+     */
+    runSchedules(options?: {
+        readonly at?: string | number;
+    }): Promise<TwinRun[]>;
+    /** Wait for a job subject to end and return its final state. */
+    finished(subjectId: string): Promise<string | undefined>;
+    close(): Promise<void>;
+}
+/**
+ * Start the add-on in this process against the Clockify emulator and install it. The add-on and the emulator share one
+ * clock, which starts at the emulator's `now`: a pause of the add-on ends at once in real time and moves that clock.
+ * The generated `tests/twin.ts` calls this with the project's add-on and store.
+ */
+export declare function openTwin<E extends TwinEmulator>(options: OpenTwinOptions<E>): Promise<Twin<E>>;
+```
+
+### testing/emulator.d.ts
+
+```ts
+/** What `checkInvariants` and `openTwin` share about the Clockify emulator: starting it, and saying why it refused. */
+import type { InvariantEmulator } from "./invariants.js";
+import type { VirtualTime } from "./virtual-time.js";
+interface RateLimit {
+    readonly limit: number;
+    readonly windowMs: number;
+}
+/** The emulator as the harness uses it. The testkit gives `state` a type of its own. */
+export type TwinEmulator = Omit<InvariantEmulator, "state"> & {
+    readonly state: object;
+};
+type Emulator = TwinEmulator & {
+    readonly rateLimit?: RateLimit | false;
+};
+type Send = (request: Request) => Promise<Response>;
+/** Why requests to the emulator got no usable answer, for the lines a test prints. */
+export declare function emulatorRefusals(clock: Emulator): {
+    /** Remember the reason of a refusal. Returns it once, for the trace. */
+    read(response: Response): Promise<string | undefined>;
+    /** The text of an error, with the emulator's reason when the error is about one of these refusals. */
+    explain(text: string): string;
+};
+/**
+ * Send a person's request. The emulator refuses more than 50 requests in one second of its clock. A person who prepares
+ * data in a test is not that fast, so the request waits on the test's clock and goes out again. The emulator checks
+ * its limit before it changes a record.
+ */
+export declare function sendAsPerson(clock: Emulator, time: VirtualTime, send: Send, request: Request): Promise<Response>;
+/** A fault hits the add-on's own requests unless it names a caller, so a person of a test never gets one. */
+export declare function aimFaults(clock: Pick<InvariantEmulator, "inject">): void;
+export {};
 ```
 
 ## clockify115

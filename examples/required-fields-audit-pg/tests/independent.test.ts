@@ -62,7 +62,7 @@ async function open(
     seed: { entries },
     ...options,
   });
-  const { clock, user, call, server } = twin;
+  const { clock, user, call, app } = twin;
   // The emulator seeds one entry for each user; these tests count only their own.
   for (const { id } of Object.values(clock.fixtures.entries)) {
     const found = clock.state.entries.findIndex((entry) => entry.id === id);
@@ -105,7 +105,7 @@ async function open(
       });
       assert.equal(status, 200, JSON.stringify(body));
       assert.equal(body.status, "started");
-      const jobs = server.addon.jobs.forInstallation(
+      const jobs = app.jobs.forInstallation(
         { workspaceId: clock.workspaceId, addonId: clock.addonId },
         () => Promise.reject(new Error("A status read calls no Clockify.")),
       );
@@ -289,8 +289,7 @@ test("After the workspace changes its required fields, a backfill checks every e
   assert.deepEqual(await twin.listed(), []);
   twin.require({ forceProjects: true });
   // A webhook outranks a backfill for one minute (see the README), so the admin presses the button after that.
-  const real = Date.now.bind(Date);
-  t.mock.method(Date, "now", () => real() + 61_000);
+  await twin.advance(61_000);
   await twin.backfill();
   assert.deepEqual(await twin.listed(), ["Call: project"]);
   twin.require({ forceProjects: false });

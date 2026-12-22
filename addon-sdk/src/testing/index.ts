@@ -24,3 +24,5 @@ export {
   type InvariantWorld,
 } from "./invariants";
 export { INVARIANT_PROJECTION } from "./projections";
+export { openTwin, type OpenTwinOptions, type Twin, type TwinReply, type TwinRun } from "./twin";
+export type { TwinEmulator } from "./emulator";

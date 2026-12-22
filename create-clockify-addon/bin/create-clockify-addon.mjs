@@ -75,8 +75,8 @@ Options:
                                          the proposal digest and asks for a one-time code at an interactive terminal.
                                          It refuses while a question has no answer in decisions in addon.spec.json
                                generate  generate the approved project and its invariants test
-                               verify    npm run verify, the approved invariants run by the workflow itself, then
-                                         the offline local host
+                               verify    npm run verify with the approved invariants (the workflow runs them itself when
+                                         the project changed their test), then the offline local host
                                audit     the readiness audit, including the static scope check, and the approval mode
                                preview   build the deployable bundle in dist/preview and print the deploy command;
                                          --dry-run also starts it offline. It fails until verify and audit have passed

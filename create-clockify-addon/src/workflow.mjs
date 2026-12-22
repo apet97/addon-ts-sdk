@@ -953,12 +953,18 @@ async function pinnedScripts(directory, spec) {
   };
 }
 
+/** Whether tests/invariants.test.ts is still the generated runner, which runs the approved file as it is. */
+const generatedInvariantsTest = async (directory, spec) =>
+  (await read(directory, invariantsTest)) ===
+  (await formatted(invariantsTest, invariantsTestSource(spec.store)));
+
 /**
  * Run the approved invariants from the workflow, not from the project's tests: the runner is
  * written fresh from the generator's template and imports the approved workflow/invariants.ts,
- * whose hash must still match the approval.
+ * whose hash must still match the approval. With `tested`, a passing `npm run verify` just ran
+ * that same runner as tests/invariants.test.ts, and a second run would repeat its seeds.
  */
-async function approvedInvariants(directory, state) {
+async function approvedInvariants(directory, state, tested) {
   const name = workflowFiles.invariants;
   const text = await read(directory, name);
   if (text === undefined || sha256(text) !== state.approval.files?.[name])
@@ -966,6 +972,12 @@ async function approvedInvariants(directory, state) {
       id: "invariants",
       ok: false,
       message: `${name} changed since the approval. Restore the approved file, or propose again and get a new approval.`,
+    };
+  if (tested)
+    return {
+      id: "invariants",
+      ok: true,
+      message: `The approved invariants in ${name} (sha256 ${state.approval.files[name].slice(0, 12)}) hold: npm run verify ran them from the unchanged generated ${invariantsTest}, across seeded runs with faults and removal.`,
     };
   // One level below the project, like tests/, so the template's ../src and ../workflow imports resolve.
   const folder = await mkdtemp(join(directory, ".workflow-invariants-"));
@@ -1001,13 +1013,16 @@ async function approvedInvariants(directory, state) {
 /**
  * Run the project's checks and tests, the approved invariants and the offline local host.
  * The invariants run from the approved file, so an edited tests/invariants.test.ts or verify
- * script cannot hide a broken rule.
+ * script cannot hide a broken rule. While both are as generated, the tests' run is that run.
  */
 export async function verifyAddon({ directory = ".", offline } = {}) {
   const target = resolve(directory);
   const state = await requireApproval(target);
   const code = await codeDigest(target);
-  const checks = [await pinnedScripts(target, state.current.spec)];
+  const scripts = await pinnedScripts(target, state.current.spec);
+  const checks = [scripts];
+  const generated =
+    scripts.ok && (await generatedInvariantsTest(target, state.current.spec));
   const verify = await run("npm", ["run", "--silent", "verify"], target);
   checks.push({
     id: "verify",
@@ -1029,7 +1044,7 @@ export async function verifyAddon({ directory = ".", offline } = {}) {
   const after = await approvalState(target);
   checks.push(
     after.approved && after.current.digest === state.current.digest
-      ? await approvedInvariants(target, after)
+      ? await approvedInvariants(target, after, generated && verify.code === 0)
       : {
           id: "invariants",
           ok: false,

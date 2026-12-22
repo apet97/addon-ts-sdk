@@ -413,13 +413,24 @@ export async function startRunners(
                   if (!Number.isFinite(ms) || ms < 0)
                     throw new RangeError("Sleep a finite, non-negative number of milliseconds.");
                   const until = now() + ms;
+                  let seen: number | undefined;
+                  let still = 0;
                   for (;;) {
                     await context.fence();
-                    const left = until - now();
+                    const time = now();
+                    const left = until - time;
                     if (left <= 0) return;
-                    await new Promise((done) =>
-                      setTimeout(done, Math.min(left, JOB_SLEEP_TICK_MS)),
-                    );
+                    if (time !== seen) still = 0;
+                    if (still >= JOB_SLEEP_TICK_MS)
+                      throw new AddonDefinitionError(
+                        `ctx.sleep(${ms}) cannot end: the add-on's clock stands still at ${new Date(time).toISOString()}. ` +
+                          "In a test, use a clock that a wait moves: startTwin and checkInvariants have one. " +
+                          "Else give the add-on a `now` that moves.",
+                      );
+                    seen = time;
+                    const tick = Math.min(left, JOB_SLEEP_TICK_MS);
+                    await new Promise((done) => setTimeout(done, tick));
+                    still += tick;
                   }
                 },
                 async progress({ done, total, message }) {
