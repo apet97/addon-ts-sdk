@@ -198,7 +198,7 @@ export async function reportCount(
       ids(installation),
     ),
   );
-  return sqlInt(row.n, "n");
+  return sqlInt(row?.n, "n");
 }
 
 /** The newest stored weeks, newest first. */

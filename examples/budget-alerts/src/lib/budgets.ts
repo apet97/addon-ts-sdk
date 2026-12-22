@@ -632,7 +632,7 @@ export async function alertCount(
       workspaceId,
     ]),
   );
-  return sqlInt(row.n, "n");
+  return sqlInt(row?.n, "n");
 }
 
 /** The most recent alerts of a workspace, newest first, or the oldest of those that wait for their delivery. */

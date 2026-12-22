@@ -123,7 +123,7 @@ export async function importCount(
       [installation.workspaceId, installation.addonId],
     ),
   );
-  return sqlInt(row.n, "n");
+  return sqlInt(row?.n, "n");
 }
 
 /** The newest imports of an installation, or only those with these statuses. */

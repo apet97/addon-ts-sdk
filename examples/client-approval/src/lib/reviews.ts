@@ -254,7 +254,7 @@ export async function trailLength(db: SqlDatabase, workspaceId: string) {
       workspaceId,
     ]),
   );
-  return sqlInt(row.n, "n");
+  return sqlInt(row?.n, "n");
 }
 
 /** One part of the audit events, newest first. */
