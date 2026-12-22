@@ -653,7 +653,7 @@ for (const store of postgresUrl ? (["sqlite", "postgres"] as const) : (["sqlite"
             "its body is too large",
           ],
           // The function cannot read this one, so it throws.
-          [Response.json(null), "readAnswer could not tell what its body means"],
+          [Response.json(null), "its answer does not tell whether it has the message"],
         ];
         const unknown = (why: string, status = 200) => ({
           status: "unknown",
@@ -722,6 +722,28 @@ for (const store of postgresUrl ? (["sqlite", "postgres"] as const) : (["sqlite"
       it.later(FIRST_RETRY_MS);
       expect(await it.deliver(fields)).toEqual({ status: "delivered", sends: 2 });
       expect(posts()).toHaveLength(2);
+    });
+
+    it("lets a person send an unread message to another address, for which the first receiver cannot speak", async () => {
+      const it = await bench("send-again", store);
+      const at = (path: string) => ({
+        readAnswer,
+        to: hook + path,
+        readBack: `${hook}${path}/report-1`,
+      });
+      it.receiver.answerNext("broken-body", 500);
+      expect(await it.deliver(at("/old"))).toMatchObject({ status: "unknown" });
+      // The new address alone is no decision to risk a second copy.
+      expect(await it.deliver(at("/new"))).toMatchObject({ status: "unknown" });
+      expect(await it.deliver({ ...at("/new"), attempt: 2, body: { hours: 8 } })).toEqual({
+        status: "delivered",
+        sends: 1,
+      });
+      expect(it.receiver.calls.map(({ method, path, body }) => [method, path, body])).toEqual([
+        ["POST", "/hook/old", '{"hours":7.5}'],
+        ["GET", "/hook/old/report-1", ""],
+        ["POST", "/hook/new", '{"hours":7.5}'],
+      ]);
     });
 
     it("counts the answer of the last send only when a person repeats an unread message", async () => {

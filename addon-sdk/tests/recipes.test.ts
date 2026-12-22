@@ -431,7 +431,7 @@ test("a 200 of Slack counts as its body says", async (t) => {
   assert.deepEqual(await nextRun(24), [{ status: "refused", reason: "Slack answered msg_too_long.", sends: 1 }]);
   outside.answerNext(Response.json({ ok: false, error: "internal_error" }));
   const unknown = [
-    { status: "unknown", reason: "The receiver answered HTTP 200, but readAnswer could not tell what its body means.", sends: 1 },
+    { status: "unknown", reason: "The receiver answered HTTP 200, but its answer does not tell whether it has the message.", sends: 1 },
   ];
   assert.deepEqual(await nextRun(24), unknown);
   assert.deepEqual(await nextRun(), unknown);

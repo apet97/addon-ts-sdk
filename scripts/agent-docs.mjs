@@ -1127,7 +1127,7 @@ function references(types, scripts, projects) {
         "| `refused` | The receiver refused this message, for example with 422, or `readAnswer` said so. It does not have it. | Final. Show `reason`. A higher `attempt` starts over with a new body. |",
         "| `waiting`, `until` is a time | A 429, or nobody listens at the address. With `send-again` also after a lost answer. | Keep the message. A later run calls `ctx.deliver` for it again. |",
         "| `waiting`, `until` is `null` | The address or its credentials are wrong, for example 401, 404, a redirect or a `blocked` from `readAnswer`, or the limit of sends is reached. With `send-again` also a repeat that the receiver refused. | Keep the message and show `reason`. It goes out when its address changes, or when a person asks for it and you raise `attempt`. |",
-        "| `unknown` | The answer was lost: a 5xx, a broken connection, no answer in 10 seconds, or the process stopped. Or `readAnswer` could not read a 2xx answer. The receiver may have the message. | Show it. Without `readBack` it is final. With `readBack`, a later call asks the service again. |",
+        "| `unknown` | The answer was lost: a 5xx, a broken connection, no answer in 10 seconds, or the process stopped. Or `readAnswer` could not read a 2xx answer. The receiver may have the message. | Show it. With `readBack`, a later call asks the service again. When the service cannot be asked, it is final with `leave`, and with `send-again` a higher `attempt` sends it again. |",
       ].join("\n"),
       `The fields of a message:\n\n${members(types.members(deliver, "DeliveryMessage"))}`,
       "## A service that answers 200 for a failure",
