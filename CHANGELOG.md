@@ -428,6 +428,8 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 - `long-entry-flag` shows the name of the person who logged an entry, not the user ID.
 - `long-entry-flag` flags nothing while its threshold is 0, and the page says so. Clockify sends 0 when an admin empties the
   field, and the add-on tagged every finished entry then.
+- `required-fields-audit` and `required-fields-audit-pg` show the name of each person on the settings page, not the user
+  ID.
 - The pages of `short-entries` and `long-entry-flag` list at most 1000 entries and say when there
   are more. Before, the 1001st entry made the page answer 500.
 - An entry of exactly a fractional limit, such as 8.3 minutes or 8.7 hours, is on the right side of

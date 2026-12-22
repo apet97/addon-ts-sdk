@@ -22,7 +22,7 @@
   "settings": {
     "kind": "hosted",
     "actions": { "backfill": { "start": "backfill" } },
-    "uses": ["workspaces.get"]
+    "uses": ["workspaces.get", "users.list"]
   },
   "jobs": {
     "backfill": {
