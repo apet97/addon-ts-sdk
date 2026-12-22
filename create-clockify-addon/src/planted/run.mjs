@@ -15,6 +15,7 @@ import { availableParallelism, tmpdir } from "node:os";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import { workflowRunsInvariants } from "../approval.mjs";
 import { compilerHost } from "../compiler-host.mjs";
+import { signalGroup } from "../process-group.mjs";
 import { refuse } from "../schema.mjs";
 import { nothingNoticed } from "./report.mjs";
 import { helperBugs, helperBugTexts, zoneArgument } from "./helpers.mjs";
@@ -455,12 +456,8 @@ function helperModule(module, right) {
 /** Kill a test process with the processes that it started. */
 function stop(child) {
   if (child.exitCode !== null || child.signalCode !== null) return;
-  try {
-    if (process.platform === "win32") child.kill("SIGKILL");
-    else process.kill(-child.pid, "SIGKILL");
-  } catch (error) {
-    if (error.code !== "ESRCH") throw error;
-  }
+  if (process.platform === "win32") child.kill("SIGKILL");
+  else signalGroup(child, "SIGKILL");
 }
 
 class Trials {

@@ -805,6 +805,24 @@ test("the limit itself is not long", () => assert.ok(true));`),
     });
   });
 
+  it.skipIf(process.platform === "win32")(
+    "goes on when a test process has ended just before it is killed",
+    async () => {
+      const directory = await project({
+        "src/a.ts": "export const long = (seconds: number) => seconds > 28_800;\n",
+        "tests/a.test.ts": testFile(`import { long } from "../src/a.js";
+test("the limit itself is not long", () => assert.equal(long(28_800), false));`),
+      });
+      // What macOS answers then.
+      const kill = vi.spyOn(process, "kill").mockImplementation(() => {
+        throw Object.assign(new Error("kill EPERM"), { code: "EPERM" });
+      });
+      onTestFinished(() => kill.mockRestore());
+      expect(await checkPlantedBugs({ directory })).toMatchObject({ tried: 1, noticed: 1 });
+      expect(kill).toHaveBeenCalled();
+    },
+  );
+
   it("names the places after the first 20, where it tries no bug", async () => {
     const directory = await project({
       "src/a.ts": Array.from(
