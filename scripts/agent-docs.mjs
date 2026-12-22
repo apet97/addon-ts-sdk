@@ -195,12 +195,7 @@ const specs = {
         changed: { uses: ["projects.get"] },
       },
     },
-    components: {
-      board: {
-        type: "sidebar",
-        views: { hours: { path: "/api/hours" } },
-      },
-    },
+    views: { hours: { path: "/api/hours" } },
     migrations: [
       {
         version: 1,
@@ -216,20 +211,15 @@ const specs = {
     jobs: { digest: { every: "day" } },
   },
   local: {
-    components: {
-      week: {
-        type: "sidebar",
-        views: {
-          total: {
-            path: "/api/week",
-            uses: ["users.getCurrentUser", "timeEntries.listForUser"],
-          },
-          rest: {
-            path: "/api/rest",
-            query: { from: "date", to: "date" },
-            uses: ["users.getCurrentUser", "timeEntries.listForUser"],
-          },
-        },
+    views: {
+      total: {
+        path: "/api/week",
+        uses: ["users.getCurrentUser", "timeEntries.listForUser"],
+      },
+      rest: {
+        path: "/api/rest",
+        query: { from: "date", to: "date" },
+        uses: ["users.getCurrentUser", "timeEntries.listForUser"],
       },
     },
   },
@@ -499,7 +489,7 @@ export default handler;
 `,
   },
   local: {
-    "src/handlers/components.week.views.total.ts": `import {
+    "src/handlers/views.total.ts": `import {
   entryMilliseconds,
   json,
   timeEntriesIn,
@@ -508,7 +498,7 @@ export default handler;
 import { dayIn, localPeriod } from "@apet97/clockify115-sdk/dates";
 import type { ViewHandler } from "../generated/handlers.js";
 
-const handler: ViewHandler<"components.week.views.total"> = async (ctx) => {
+const handler: ViewHandler<"views.total"> = async (ctx) => {
   // The viewer's own time zone and week start, as Clockify shows them their days.
   const { timeZone, weekStart } = await viewerCalendar(
     ctx.clockify,
@@ -538,7 +528,7 @@ const handler: ViewHandler<"components.week.views.total"> = async (ctx) => {
 };
 export default handler;
 `,
-    "src/handlers/components.week.views.rest.ts": `import {
+    "src/handlers/views.rest.ts": `import {
   dayWindow,
   hoursToMilliseconds,
   json,
@@ -556,7 +546,7 @@ const REST = hoursToMilliseconds(11);
 /** Entries from this many days before the range, for a shift over midnight and the rest before the first shift. */
 const DAYS_BEFORE = 2;
 
-const handler: ViewHandler<"components.week.views.rest"> = async (ctx) => {
+const handler: ViewHandler<"views.rest"> = async (ctx) => {
   const { from, to } = ctx.query;
   const { timeZone } = await viewerCalendar(ctx.clockify, ctx.claims);
   const first = new Date(Date.parse(from) - DAYS_BEFORE * 86_400_000)
@@ -646,13 +636,13 @@ const handler: ProjectionChangedHandler<"projections.entries.changed"> = async (
 };
 export default handler;
 `,
-    "src/handlers/components.board.views.hours.ts": `import { json } from "@apet97/clockify-addon-sdk/define";
+    "src/handlers/views.hours.ts": `import { json } from "@apet97/clockify-addon-sdk/define";
 import type { ViewHandler } from "../generated/handlers.js";
 import { projections } from "../generated/projections.js";
 
 const WEEK_MS = 7 * 86_400_000;
 
-const handler: ViewHandler<"components.board.views.hours"> = async (ctx) => {
+const handler: ViewHandler<"views.hours"> = async (ctx) => {
   const hours: Record<string, number> = {};
   const rows = await projections.entries.rows(ctx, {
     startedFrom: ctx.now() - WEEK_MS,
@@ -1353,7 +1343,7 @@ assert.equal((await twin.open(link, { decision: "yes" })).status, 200);`,
     "local-time.md": recipe("Read time in the user's day, week or month", [
       "Use this for a total or a list of a day, a week or a month. Clockify shows each user their days in their own time zone and starts their week on the day in their profile. Use the same days. Other days count the evening before or miss the last hours.",
       json("local"),
-      stub("local", "components.week.views.total"),
+      stub("local", "views.total"),
       "## Rules",
       [
         "- Read entries with `timeEntriesIn`. Do not send the `start` and `end` of a period to `timeEntries.listForUser`: Clockify reads them as wall-clock time, and the rows shift. `npm run verify` rejects the call.",
@@ -1407,7 +1397,7 @@ assert.equal((await twin.open(link, { decision: "yes" })).status, 200);`,
       ].join("\n"),
       "Both count overlapping entries once and join entries that touch. Both count the hours that passed, so a night shift has 9 hours when the clocks go back and 7 when they go forward.",
       "`restBefore` is the rest between the end of one shift and the start of the next. `longestPause` tells a pause from a rest. Set it well below the rest that the rule asks for, so that a short rest does not pass as a long pause. Read the entries of one person from some days before the first day that you show: the read finds an entry by its start.",
-      stub("local", "components.week.views.rest"),
+      stub("local", "views.rest"),
     ]),
     "time-checks.md": recipe(
       "What the check of times rejects, and how to read a report",
@@ -1737,7 +1727,7 @@ return {
       json("projection"),
       `The SDK adds the table, one webhook for each of ${list(copy.deliveries.map(({ event }) => event))}, and the hourly job \`projection.<name>\`, which reads every user's entries and corrects the table. It also adds the scopes of its own calls, ${list(copy.kept[0].uses)}. Do not list them in \`uses\` unless your handler calls them too. A projection needs a SQL store: \`sqlite\` or \`postgres\` on Node, \`d1\` on Workers. It takes these events for itself, so a webhook of the add-on cannot subscribe to them: react in \`changed\`.`,
       "Read the copy in any handler with `projections.<name>.rows(ctx, { startedFrom, startedBefore, where })` from `../generated/projections.js`. It returns the workspace's rows by start, typed by `fields`, with `startedAt` and `endedAt` in epoch milliseconds, and never a deleted entry. It has the entries of deactivated people too. SQL of your own on the table must say `gone = 0`, because the SDK keeps a deleted entry as a marked row. Do not write to the table.",
-      stub("projection", "components.board.views.hours"),
+      stub("projection", "views.hours"),
       "`changed` runs after each delivery, when the table is already right. `before` and `after` are the entry's rows, `undefined` when the table has none. It also runs for a repeated delivery, so make it safe to run twice. Do not skip the work because `before` equals `after`: when your code fails, Clockify sends the delivery again, and then the two are equal. A lost webhook has no `changed`: the hourly job corrects the table, then `reconciled` runs with the number of corrected rows. So a value that must be right in the end needs `reconciled` too, or is computed from the rows when it is read.",
       stub("projection", "projections.entries.changed"),
       'The copy is empty until the first run of the hourly job, which starts at the first check for due jobs after the installation. To fill it at once, start that job at the installation with `"installed": { "start": "projection.<name>" }`, or from an action with `start: "projection.<name>"`. When you change `fields` after release, change the projection\'s name too: the table is made once, and the job fills the new one. Drop the old table in a migration with `DROP TABLE IF EXISTS`.',
