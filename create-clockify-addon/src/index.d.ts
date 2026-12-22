@@ -33,6 +33,7 @@ export type AddonSpecErrorCode =
   | "E_WEBHOOK_EVENTS"
   | "E_WEBHOOK_MODE"
   | "E_JOB_STATES"
+  | "E_DECISION_CONTRADICTED"
   | "E_HANDLER_DELETE_CLOCKIFY"
   | "E_MISSING_HANDLER"
   | "E_UNUSED_HANDLER"
@@ -626,6 +627,8 @@ export interface ScopeFinding {
   readonly at?: string;
   /** The handlers involved are still the generated stubs. `--check` reports these without failing; readiness fails. */
   readonly stub?: true;
+  /** The spec has the decision with `by: "open"`. `--check` only counts it, also with `--strict`; readiness fails. */
+  readonly open?: true;
   readonly message: string;
 }
 
@@ -861,7 +864,10 @@ export interface ReadinessReport {
   readonly checks: readonly ReadinessCheck[];
 }
 
-/** Check the spec, source, plan, deployment files, runtime behavior in the emulator and dependencies. */
+/**
+ * Check the spec, source, plan, deployment files, runtime behavior in the emulator and dependencies. The check
+ * `decisions` fails while a decision or a question of the spec is open, and lists the values of each one.
+ */
 export function checkAddonReadiness(
   options?: ReadinessOptions,
 ): Promise<ReadinessReport>;
@@ -1154,9 +1160,9 @@ export interface DeployResult {
 
 /**
  * Deploy a Workers spec project with wrangler to the Worker named in wrangler.toml, then check that its
- * /manifest answers 200 and validates. It runs npm run verify first and refuses (E_DEPLOY) when it
- * fails, unless `force`. It creates the D1 database on the first deploy, sets ADDON_KEY as a Worker
- * secret when the Worker has none, and never prints a secret.
+ * /manifest answers 200 and validates. It refuses (E_DEPLOY) while a decision or a question of the spec is
+ * open. Without `force` it runs npm run verify first and refuses when that fails. It creates the D1 database on
+ * the first deploy, sets ADDON_KEY as a Worker secret when the Worker has none, and never prints a secret.
  */
 export function deployAddon(options?: {
   readonly directory?: string;

@@ -2,7 +2,8 @@ import { describe, expect, it } from "vitest";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { ciSteps } from "./ci-steps.js";
-import { packageNode, projectNode } from "../../create-clockify-addon/src/node-version.mjs";
+import { older, packageNode, projectNode } from "../../create-clockify-addon/src/node-version.mjs";
+import { workerNode } from "./node-needs";
 
 describe("tooling configuration", () => {
   const packageRoot = process.cwd();
@@ -94,6 +95,16 @@ describe("tooling configuration", () => {
         /24\.15|Node 22\.\d+(?:\.\d+)?\+? or (?:newer|later)|Node 22\.13\.0\+/,
       );
     }
+  });
+
+  it("names the Node version that the tests of a Worker project need", () => {
+    // miniflare names it. Tests that need it skip on an older Node, so the jobs on Node 24 must be new enough.
+    expect(workerNode).toMatch(/^\d+\.\d+\.\d+$/);
+    expect(older(projectNode, workerNode)).toBe(false);
+    const version = workerNode.replace(/\.\d+$/, "");
+    const text = (file: string) => readFileSync(resolve(repoRoot, file), "utf8");
+    expect(text("DECISIONS.md")).toContain(`need Node ${version} or later`);
+    expect(text("AGENTS.md")).toContain(`a Node older than ${version}`);
   });
 
   it("checks indexed access in every generated project, example and platform solution", () => {

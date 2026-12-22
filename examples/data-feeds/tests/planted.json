@@ -2,8 +2,8 @@
   {
     "bug": "a feed that skips the owner's access check",
     "file": "src/handlers/links.feed.ts",
-    "from": "    !(await ownerHasAccess(",
-    "to": "    false &&\n    !(await ownerHasAccess("
+    "from": "!(await ownerHasAccess(",
+    "to": "false && !(await ownerHasAccess("
   },
   {
     "bug": "hidden amounts served as zero",

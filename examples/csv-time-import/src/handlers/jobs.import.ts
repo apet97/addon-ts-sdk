@@ -65,7 +65,6 @@ function owned(ctx: Ctx): SqlDatabase {
  */
 async function create(ctx: Ctx, { entry }: WriteRow) {
   const { tagIds, ...body } = entry;
-  // AM-4: only Clockify's own rate-limit refusal is resent. Another 429 leaves it possibly committed: read back, never resent.
   const outcome = await runWrite(() =>
     ctx.clockify.timeEntries.createForUser({
       ...body,

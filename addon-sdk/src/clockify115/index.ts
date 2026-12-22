@@ -6,6 +6,7 @@ import type { ClockifyInstallationContext } from "../clockify/clockify-installat
 import { verifyClockifyToken } from "../clockify/clockify-request-verifiers";
 import { addon } from "../generated/behavior-policy";
 import { ClockifySignatureParser } from "../clockify/clockify-signature-parser";
+import { once } from "../shared/once";
 import { classifyClockifyFailure, type ClockifyFailure } from "./failures";
 import {
   BridgeGuardError,
@@ -34,6 +35,8 @@ export {
   type ServiceOriginOptions,
   type ServiceOrigins,
 } from "./origins";
+
+const loadClient = /* @__PURE__ */ once(() => import("@apet97/clockify115-sdk/create-client"));
 
 export type TokenSource =
   | { readonly kind: "installation"; readonly record: ClockifyInstallationContext }
@@ -266,7 +269,7 @@ export async function createClockifyBridgeClient<Name extends AddonScopeOperatio
     writes,
     ...latchFences({ fetch, writeFence, repeatFence }),
   });
-  const { createClockifyClient } = await import("@apet97/clockify115-sdk/create-client");
+  const { createClockifyClient } = await loadClient();
   const client = createClockifyClient({
     addonToken: () => token,
     maxRetries: addon.peerRetries,
