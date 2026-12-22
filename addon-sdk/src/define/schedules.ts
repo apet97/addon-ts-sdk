@@ -1,9 +1,11 @@
 import type { JobCompletion, JobRefusal } from "../jobs/runner";
-import { lastStart } from "../jobs/receipts";
-import { sql, sqlText, type SqlDatabase } from "../stores/sql";
+import { lastRuns } from "../jobs/receipts";
+import { reportAddonError, type AddonErrorReporter } from "../shared/addon";
+import { sql, sqlInt, sqlOptionalText, sqlText, type SqlDatabase } from "../stores/sql";
 import { AddonDefinitionError } from "./common";
 import type { Machine } from "./job-machines";
 import { scopedSubjectId, type ScheduledJobs, type StartedJob } from "./jobs";
+import { SETUP_COLLECTION, type UnfinishedSetup } from "./setup";
 
 /**
  * How often a scheduled job starts for each active installation, counted from the check that started its last run. A
@@ -40,6 +42,7 @@ export const SCHEDULE_CLOCK_STEP_MS = 1_000;
  */
 export const SCHEDULE_MARGIN_MS = 60_000;
 
+/** The installations that one query reads. D1 takes 100 values in a query. */
 const INSTALLATION_PAGE_SIZE = 100;
 
 type Identity = { readonly workspaceId: string; readonly addonId: string };
@@ -78,85 +81,206 @@ export function checkSchedule(machine: Omit<Machine, "table">) {
   checkRestart(machine, "run on a schedule");
 }
 
-async function* activeInstallations(db: SqlDatabase): AsyncGenerator<Identity> {
+interface Installation extends Identity {
+  readonly installedAt: number;
+  readonly setup?: UnfinishedSetup;
+}
+
+/** The active installations, a page at a time, each with its set-up when that has not finished. */
+async function* activeInstallations(
+  db: SqlDatabase,
+  setup: string | undefined,
+): AsyncGenerator<readonly Installation[]> {
   let last: Identity | undefined;
   for (;;) {
-    const after = last ? " AND (workspace_id > ? OR (workspace_id = ? AND addon_id > ?))" : "";
     const rows = await db.run(
       sql(
-        `SELECT workspace_id, addon_id FROM clockify_installations
-         WHERE status = 'ACTIVE'${after} ORDER BY workspace_id, addon_id LIMIT ?`,
-        last
-          ? [last.workspaceId, last.workspaceId, last.addonId, INSTALLATION_PAGE_SIZE]
-          : [INSTALLATION_PAGE_SIZE],
+        `SELECT i.workspace_id, i.addon_id, i.installed_at, d.value_json AS setup FROM clockify_installations i
+         LEFT JOIN clockify_addon_data d ON d.workspace_id = i.workspace_id AND d.addon_id = i.addon_id
+           AND d.collection = ? AND d.item_key = ?
+         WHERE i.status = 'ACTIVE'${last ? " AND (i.workspace_id > ? OR (i.workspace_id = ? AND i.addon_id > ?))" : ""}
+         ORDER BY i.workspace_id, i.addon_id LIMIT ?`,
+        [
+          SETUP_COLLECTION,
+          setup ?? "",
+          ...(last ? [last.workspaceId, last.workspaceId, last.addonId] : []),
+          INSTALLATION_PAGE_SIZE,
+        ],
       ),
     );
-    for (const row of rows) {
-      last = {
+    const page = rows.map((row): Installation => {
+      const mark = sqlOptionalText(row.setup, "setup");
+      return {
         workspaceId: sqlText(row.workspace_id, "workspace_id"),
         addonId: sqlText(row.addon_id, "addon_id"),
+        installedAt: sqlInt(row.installed_at, "installed_at"),
+        ...(mark && { setup: JSON.parse(mark) as UnfinishedSetup }),
       };
-      yield last;
-    }
-    if (rows.length < INSTALLATION_PAGE_SIZE) return;
+    });
+    last = page.at(-1);
+    if (last) yield page;
+    if (page.length < INSTALLATION_PAGE_SIZE) return;
   }
 }
 
+/** A job that may start now. */
+interface Due {
+  readonly identity: Identity;
+  readonly job: string;
+  /** Since when it may start. */
+  readonly since: number;
+  /** `shared`: this check has started another job before. */
+  start(shared: boolean): Promise<StartedJob | undefined>;
+}
+
+export interface ScheduleCheck {
+  /** The time of this check. */
+  readonly at: number;
+  /** How long before the end of its period a job may start. */
+  readonly marginMs: number;
+  readonly jobsFor: (identity: Identity) => ScheduledJobs;
+  /** The job that sets up an installation, and how to start it again when it did not finish. */
+  readonly setup?: {
+    readonly job: string;
+    readonly resume: (identity: Identity, shared: boolean) => Promise<StartedJob | undefined>;
+  };
+  readonly onError?: AddonErrorReporter;
+}
+
 /**
- * Start each due scheduled job once. A job is due when its period has passed between the check that started its last run
- * and this check, however long that run took, and when no run is open. The receipt keeps the time of the check, so each
- * process on a store counts from the same moment and not from its own timer. A scheduled run uses the job name as its
- * subject ID and expects the revision it judged due, so the processes start it once per period. `resume` first starts a
- * set-up that did not finish. That run is an outcome too, so a caller that waits for all of them does not cut it off.
+ * Start each due scheduled job once, and each set-up that did not finish. A job is due when its period has passed between
+ * the check that started its last run and this check, however long that run took, and when no run is open. The receipt
+ * keeps the time of the check, so each process on a store counts from the same moment and not from its own timer. A
+ * scheduled run uses the job name as its subject ID and expects the revision it judged due, so the processes start it
+ * once per period.
+ *
+ * The job that has been due the longest starts first, so that every installation gets its turn, however many there are.
+ * When all places are taken, the next job starts as soon as a run of this check has ended. A database that limits the
+ * queries of an invocation, as D1 does in a Worker, gets one run after the other: then the first one can use them all.
+ * What is left when they are used up waits for the next check, and `onError` learns how many jobs that are.
  */
 export async function runSchedules(
-  db: SqlDatabase | undefined,
+  db: SqlDatabase,
   machines: readonly Machine[],
-  jobsFor: (identity: Identity) => ScheduledJobs,
-  /** The time of this check, and how long before the end of its period a job may start. */
-  { at: checkedAt, marginMs }: { readonly at: number; readonly marginMs: number },
-  resume?: (identity: Identity) => Promise<StartedJob | undefined>,
+  { at: checkedAt, marginMs, jobsFor, setup, onError }: ScheduleCheck,
 ): Promise<ScheduleOutcome[]> {
   const scheduled = machines.flatMap(({ name, spec }) =>
     spec.every ? [{ name, period: JOB_PERIOD_MS[spec.every] }] : [],
   );
-  const outcomes: ScheduleOutcome[] = [];
-  if (!db || !(scheduled.length || resume)) return outcomes;
-  for await (const identity of activeInstallations(db)) {
-    const setup = await resume?.(identity);
-    if (setup?.status === "started")
-      outcomes.push({
-        ...identity,
-        job: setup.subjectId,
-        status: "started",
-        completion: setup.completion,
-      });
-    const jobs = jobsFor(identity);
-    for (const { name, period } of scheduled) {
-      const at = { ...identity, job: name };
-      const subject = await jobs.status(name);
-      if (subject?.status === "running") {
-        outcomes.push({ ...at, status: "skipped", reason: "running" });
-        continue;
+  if (!scheduled.length && !setup) return [];
+  const outcomes: (ScheduleOutcome | Due)[] = [];
+  for await (const page of activeInstallations(db, setup?.job)) {
+    const runs = await Promise.all(
+      scheduled.map(({ name }) =>
+        lastRuns(
+          db,
+          page.map(({ workspaceId, addonId }) => scopedSubjectId(workspaceId, addonId, name)),
+        ),
+      ),
+    );
+    for (const { setup: mark, installedAt, ...identity } of page) {
+      if (setup && mark && mark.nextAt <= checkedAt)
+        outcomes.push({
+          identity,
+          job: setup.job,
+          since: mark.nextAt,
+          async start(shared) {
+            const started = await setup.resume(identity, shared);
+            // After another refusal it runs already, or it waits in this process for a place.
+            return started?.status === "started" || started?.reason === "query-limit"
+              ? started
+              : undefined;
+          },
+        });
+      for (const [index, { name, period }] of scheduled.entries()) {
+        const at = { ...identity, job: name };
+        const id = scopedSubjectId(identity.workspaceId, identity.addonId, name);
+        const last = runs[index]!.get(id);
+        let revision = last?.revision ?? 0;
+        if (last?.open) {
+          // It ends a run whose process is gone.
+          const subject = await jobsFor(identity).status(name);
+          if (subject?.status === "running") {
+            outcomes.push({ ...at, status: "skipped", reason: "running" });
+            continue;
+          }
+          revision = subject?.revision ?? 0;
+        }
+        const countedFrom = last?.countedFrom ?? installedAt - period;
+        if (last?.countedFrom !== undefined && checkedAt - countedFrom < period - marginMs) {
+          outcomes.push({ ...at, status: "skipped", reason: "not-due" });
+          continue;
+        }
+        outcomes.push({
+          identity,
+          job: name,
+          since: countedFrom + period,
+          start: (shared) =>
+            jobsFor(identity).start(name, {
+              subjectId: name,
+              expectedRevision: revision,
+              scheduledAt: checkedAt,
+              shared,
+              countFrom: (advanced) => {
+                // It has not had a whole invocation for itself: it keeps its place in the line.
+                if (shared) return countedFrom;
+                // It goes on at the next check, behind the jobs that have waited since this one. A job that starts over
+                // each time waits for its period.
+                return advanced ? checkedAt - period + 1 : checkedAt;
+              },
+            }),
+        });
       }
-      const last =
-        subject &&
-        (await lastStart(db, scopedSubjectId(identity.workspaceId, identity.addonId, name)));
-      if (last !== undefined && checkedAt - last < period - marginMs) {
-        outcomes.push({ ...at, status: "skipped", reason: "not-due" });
-        continue;
-      }
-      const started = await jobs.start(name, {
-        subjectId: name,
-        expectedRevision: subject?.revision ?? 0,
-        scheduledAt: checkedAt,
-      });
-      if (started.status === "started")
-        outcomes.push({ ...at, status: "started", completion: started.completion });
-      else if (started.reason === "conflict" || started.reason === "already-running")
-        outcomes.push({ ...at, status: "skipped", reason: "started-elsewhere" });
-      else outcomes.push({ ...at, status: "refused", reason: started.reason });
     }
   }
-  return outcomes;
+  return startDue(outcomes, db.queries ? 1 : Infinity, onError);
+}
+
+/** Start the due jobs, at most `together` at the same time, and put the outcome of each in its place. */
+async function startDue(
+  found: readonly (ScheduleOutcome | Due)[],
+  together: number,
+  onError: AddonErrorReporter | undefined,
+): Promise<ScheduleOutcome[]> {
+  const outcomes = new Map<ScheduleOutcome | Due, ScheduleOutcome>();
+  const due = found.filter((item) => "start" in item).sort((one, other) => one.since - other.since);
+  const open = new Set<Promise<void>>();
+  let shared = false;
+  let waiting = 0;
+  for (const item of due) {
+    const at = { ...item.identity, job: item.job };
+    for (;;) {
+      while (open.size >= together) await Promise.race(open);
+      const started = await item.start(shared);
+      if (!started) break;
+      if (started.status === "started") {
+        shared = true;
+        const { completion } = started;
+        const ended: Promise<void> = completion.then(
+          () => void open.delete(ended),
+          () => void open.delete(ended),
+        );
+        open.add(ended);
+        outcomes.set(item, { ...at, status: "started", completion });
+      } else if (started.reason === "too-many-jobs" && open.size) {
+        await Promise.race(open);
+        continue;
+      } else if (started.reason === "conflict" || started.reason === "already-running")
+        outcomes.set(item, { ...at, status: "skipped", reason: "started-elsewhere" });
+      else {
+        if (started.reason === "query-limit") waiting++;
+        outcomes.set(item, { ...at, status: "refused", reason: started.reason });
+      }
+      break;
+    }
+  }
+  if (waiting)
+    reportAddonError(
+      onError,
+      new Error(
+        `${waiting} due ${waiting === 1 ? "job waits" : "jobs wait"} for the next check of the schedules: this run of the Worker has used the D1 queries that it may send.`,
+      ),
+      { source: "job" },
+    );
+  return found.flatMap((item) => ("start" in item ? (outcomes.get(item) ?? []) : item));
 }

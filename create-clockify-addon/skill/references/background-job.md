@@ -44,7 +44,7 @@ Make each run safe to repeat. Call `ctx.fence()` before each write outside the d
 
 The handler type is `JobHandler<"jobs.<id>">`.
 
-- `fence`: Check ownership at this instant. The check and a later write cannot be atomic; use `fencedAtomic` for database writes. Throws `JobFenceError` with the reason `lost-lease`, `installation-removed` or `shutting-down`.
+- `fence`: Check ownership at this instant. The check and a later write cannot be atomic; use `fencedAtomic` for database writes. Throws `JobFenceError` with the reason `lost-lease`, `installation-removed`, `shutting-down` or `query-limit`.
 - `writeFence`: Pass this hook to the Clockify bridge to check each transport write. It throws as `fence` does.
 - `fencedAtomic`: Apply these statements to `db` in one transaction that also checks ownership. While this run owns the job, all commit and the rows of each statement return. Otherwise none commits and it throws `JobFenceError`.
 - `processRow`: Send at most once for each row key. Use the stored marker for read-back. Rows past `maxConcurrentRows` wait in a queue of `maxQueuedRows`; a full queue rejects with `RangeError`.

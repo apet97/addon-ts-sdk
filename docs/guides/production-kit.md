@@ -290,8 +290,25 @@ What the kit's work costs in a workspace of 300 people, when Clockify answers af
 | The first copy of a projection, 100 entries for each person | 8.5 s | 302                  | 468        |
 | The hourly correction of a projection, when nothing changed | 8.5 s | 302                  | 436        |
 
-A first copy that is too large for one run goes on in the next one: see
-[the reconcile job](../maintainers/projections.md#the-reconcile-job).
+One run of the cron trigger serves all installations of the add-on, one job after the other. After 850 queries the kit
+stops the open job and starts no more, so that 150 remain to store how far the job came. The jobs that waited longest
+are the first ones at the next check, so every installation gets its turn, and the log says how many wait. A job goes on
+at that check when `ctx.deliver`, `ctx.processRow` or a projection moved it forward. Any other job starts over after its
+period, and the log names it. So one run of the trigger serves about this many installations with a due job:
+
+| The job in one installation                  | D1 queries | Installations in one run | In an hour |
+| -------------------------------------------- | ---------- | ------------------------ | ---------- |
+| No request to Clockify                       | 8          | 105                      | 1,260      |
+| 10 requests to Clockify                      | 19         | 44                       | 530        |
+| 50 requests to Clockify                      | 59         | 14                       | 170        |
+| Everybody's entries and managers, 300 people | 315        | 2                        | 24         |
+
+The queries are measured in the emulator, and so is the first line of the installations, with 400 of them
+(`addon-sdk/tests/many-installations.test.ts`). The other lines are 850 divided by the queries. The check itself costs
+one query for each 100 installations, and one more for each scheduled job. When jobs wait at every check, let the trigger
+run each minute, `crons = ["* * * * *"]`, for five times as many runs, or give the job a longer period.
+
+A job that a Worker's page, action or webhook starts has the queries of that request, and stops in the same way.
 
 ## Webhooks: verification, deduplication and replay
 

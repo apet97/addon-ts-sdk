@@ -1,5 +1,5 @@
 import type { WebhookEventName } from "@apet97/clockify115-sdk/webhook-events";
-import { jobFenceErrorOf, type FencedAtomic } from "../jobs/fence";
+import { jobFenceErrorOf, markAdvanced, type FencedAtomic } from "../jobs/fence";
 import { installationSource } from "../stores/schema";
 import {
   firstRow,
@@ -560,9 +560,11 @@ export async function reconcileProjection(
         ),
       );
     }
-    for (let next = 0; next < statements.length; next += WRITES)
-      for (const written of await ctx.fencedAtomic(statements.slice(next, next + WRITES)))
-        corrected += written.length;
+    for (let next = 0; next < statements.length; next += WRITES) {
+      const written = (await ctx.fencedAtomic(statements.slice(next, next + WRITES))).flat().length;
+      corrected += written;
+      if (written || (moved && after)) markAdvanced(ctx.fencedAtomic);
+    }
   }
 
   /** Read each stored row that no list has by its ID: a row is removed only when Clockify does not find the entry. */

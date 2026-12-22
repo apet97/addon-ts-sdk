@@ -9,6 +9,7 @@ import {
   teamManagers,
   timeEntriesIn,
 } from "../src/define";
+import { SCHEDULE_TICK_MS } from "../src/define/schedules";
 import { sql, type SqlDatabase } from "../src/stores/sql";
 import { openTwin } from "../src/testing";
 import { localD1 } from "./local-d1";
@@ -86,8 +87,8 @@ const copied = defineAddon({
   projections: [worked],
 });
 
-/** The add-on in a workspace where ten people manage thirty others each, and everybody has `each` entries in the week. */
-async function crowd(compiled = addon, each = 1) {
+/** The add-on in a workspace where ten people manage 29 others each, and everybody has `each` entries in the week. */
+async function crowd(compiled = addon, each = 1, people = PEOPLE) {
   const database = localD1();
   const requests: string[] = [];
   const twin = await openTwin({
@@ -114,7 +115,7 @@ async function crowd(compiled = addon, each = 1) {
   const id = (kind: string, index: number) => kind + String(index).padStart(23, "0");
   const known = state.users.map((user) => user.id);
   const other = state.users.at(-1)!;
-  for (let index = known.length; index < PEOPLE; index++) {
+  for (let index = known.length; index < people; index++) {
     const userId = id("a", index);
     known.push(userId);
     state.users.push({
@@ -248,5 +249,25 @@ describe("a copy of the time entries of 300 people", { timeout: 300_000 }, () =>
     const all = lists();
     await run();
     expect(lists() - all).toBe(PEOPLE);
+  });
+
+  it("of 1,200 people goes on at the next cron run, and none of them reaches the limit of D1", async () => {
+    const people = 1_200;
+    const { twin, database, requests, run } = await crowd(copied, 1, people);
+    const entries = twin.clock.state.entries.length;
+    const ends: string[] = [];
+    while (ends.at(-1) !== "succeeded" && ends.length < 5) {
+      database.invocation(1_000);
+      const { result } = await run();
+      ends.push(...result.map(({ status }) => status));
+      await twin.advance(SCHEDULE_TICK_MS);
+    }
+    expect(ends).toEqual(["interrupted", "succeeded"]);
+    expect(await rows(twin)).toHaveLength(entries);
+    const lists = requests.filter((request) => request.endsWith("/time-entries")).length;
+    expect(lists).toBeLessThan(people + 24 + 1);
+    // It is complete, so it is due again after its hour and not at the next check.
+    database.invocation(1_000);
+    expect((await run()).result).toMatchObject([{ reason: "not-due" }]);
   });
 });

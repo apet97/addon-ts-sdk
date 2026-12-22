@@ -1,0 +1,271 @@
+import { emulateAddon } from "@apet97/clockify115-testkit/addon";
+import { describe, expect, it, onTestFinished } from "vitest";
+import { defineAddon, job, type AddonJobContext } from "../src/define";
+import { SCHEDULE_TICK_MS } from "../src/define/schedules";
+import type { SqlDatabase } from "../src/stores/sql";
+import { createSqliteDatabase } from "../src/stores/sqlite";
+import { openTwin } from "../src/testing";
+import { localD1 } from "./local-d1";
+
+/*
+ * What the schedule costs an add-on that many workspaces installed, and whether each of them gets its jobs. One cron run
+ * of a Worker serves all of them, and Cloudflare ends it after 1,000 D1 queries, on a paid plan.
+ */
+const HOUR = 3_600_000;
+const D1_QUERIES = 1_000;
+
+/** Time passes on the emulator's clock. */
+const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/**
+ * An add-on in `count` workspaces, whose hourly job does `work`. The emulator knows the first one only, so a job that
+ * `uses` Clockify needs `count` 1.
+ */
+async function fleet(
+  count: number,
+  work: (ctx: AddonJobContext<"workspaces.get">) => unknown,
+  database: { readonly db: SqlDatabase; readonly store: "d1" | "sqlite" },
+  uses: readonly "workspaces.get"[] = [],
+) {
+  const runs: { readonly workspaceId: string; readonly at: number }[] = [];
+  const ended: string[] = [];
+  const logged: string[] = [];
+  const addon = defineAddon({
+    key: "fleet",
+    name: "Fleet",
+    baseUrl: "https://fleet.example",
+    store: database.store,
+    jobs: {
+      sync: job({
+        every: "hour",
+        concurrency: "one-per-job",
+        uses,
+        async run(ctx) {
+          runs.push({ workspaceId: ctx.workspaceId, at: ctx.now() });
+          await work(ctx);
+          ended.push(ctx.workspaceId);
+        },
+      }),
+    },
+  });
+  const twin = await openTwin({
+    addon,
+    emulate: emulateAddon,
+    emulator: { now: "2026-11-09T08:00:00.000Z", timeZone: "UTC" },
+    database: async () => ({ db: database.db }),
+    env: { onError: (error) => logged.push((error as Error).message) },
+  });
+  onTestFinished(() => twin.close());
+  const { installations } = twin.app.stores;
+  const first = (await installations.load(twin.clock.workspaceId, twin.clock.addonId))!;
+  const workspaces = [twin.clock.workspaceId];
+  for (let index = 1; index < count; index++) {
+    const workspaceId = "f" + String(index).padStart(23, "0");
+    workspaces.push(workspaceId);
+    await installations.save({ ...first, workspaceId });
+  }
+  let planned = twin.now();
+  return {
+    runs,
+    /** The workspaces whose job did all its work, in the order of its end. */
+    ended,
+    /** What the add-on's log says. */
+    logged,
+    workspaces,
+    /** How often each workspace got its job, in the order of their IDs. */
+    times: () => workspaces.map((id) => ended.filter((other) => other === id).length),
+    /** The next check of the schedule, as the cron trigger makes it every five minutes. */
+    check() {
+      planned += SCHEDULE_TICK_MS;
+      return twin.runSchedules({ at: Math.max(planned, twin.now()) });
+    },
+  };
+}
+
+function sqlite() {
+  const db = createSqliteDatabase(":memory:");
+  onTestFinished(() => db.close());
+  return { db, store: "sqlite" as const };
+}
+
+describe("an add-on in many workspaces", { timeout: 120_000 }, () => {
+  it("gives each of 60 workspaces its hourly job, when the job takes a minute", async () => {
+    const { check, times, workspaces } = await fleet(60, () => wait(60_000), sqlite());
+    for (let count = 0; count < (6 * HOUR) / SCHEDULE_TICK_MS; count++) await check();
+    expect(times()).toEqual(workspaces.map(() => 6));
+  });
+
+  it("serves 400 workspaces from cron runs that each stay below the limit of D1", async () => {
+    const d1 = localD1();
+    const { check, times, logged, workspaces } = await fleet(400, () => "done", {
+      db: d1.db,
+      store: "d1",
+    });
+    const queries: number[] = [];
+    for (let run = 0; run < 5; run++) {
+      const before = d1.queries();
+      d1.invocation(D1_QUERIES);
+      await check();
+      queries.push(d1.queries() - before);
+    }
+    // Each workspace got its job once, whatever its ID is, and the last check found nothing due.
+    expect(times()).toEqual(workspaces.map(() => 1));
+    expect(queries.at(-1)).toBeLessThan(12);
+    expect(logged).toEqual([
+      expect.stringMatching(
+        /^29\d due jobs wait for the next check of the schedules: .+ D1 queries/,
+      ),
+      expect.stringMatching(/^1[89]\d due jobs wait /),
+      expect.stringMatching(/^8\d due jobs wait /),
+    ]);
+  });
+
+  // docs/guides/production-kit.md calculates from these numbers how many workspaces one cron run serves.
+  it.each([
+    [0, 8],
+    [10, 19],
+    [50, 59],
+  ])("spends on a job with %i requests to Clockify %i queries", async (requests, queries) => {
+    const d1 = localD1();
+    const { check, times } = await fleet(
+      1,
+      async (ctx) => {
+        for (let sent = 0; sent < requests; sent++) await ctx.clockify.workspaces.get();
+      },
+      { db: d1.db, store: "d1" },
+      requests ? ["workspaces.get"] : [],
+    );
+    const cost = async () => {
+      const before = d1.queries();
+      await check();
+      return d1.queries() - before;
+    };
+    const due = await cost();
+    expect(times()).toEqual([1]);
+    expect(due - (await cost())).toBe(queries);
+  });
+
+  it("puts a job that needs more queries than a run of the Worker has behind the others", async () => {
+    const d1 = localD1();
+    const { check, times, logged, workspaces } = await fleet(
+      4,
+      async (ctx) => {
+        for (let count = 0; ctx.workspaceId === workspaces[0] && count < D1_QUERIES; count++)
+          await ctx.fence();
+      },
+      { db: d1.db, store: "d1" },
+    );
+    for (let count = 0; count < (3 * HOUR) / SCHEDULE_TICK_MS; count++) {
+      d1.invocation(D1_QUERIES);
+      await check();
+    }
+    expect(times()).toEqual([0, 3, 3, 3]);
+    // Once in each period, and it names the job.
+    expect(logged.filter((message) => message.startsWith("Job sync stopped"))).toEqual(
+      Array.from({ length: 3 }, () =>
+        expect.stringMatching(/^Job sync stopped before the limit of D1, 1000 queries in one /),
+      ),
+    );
+  });
+
+  it("lets a job that the queries of other jobs stopped go first at the next check", async () => {
+    const d1 = localD1();
+    const { check, ended, runs, logged, workspaces } = await fleet(
+      3,
+      async (ctx) => {
+        for (let count = 0; count < 500; count++) await ctx.fence();
+      },
+      { db: d1.db, store: "d1" },
+    );
+    for (const done of [1, 2, 3]) {
+      d1.invocation(D1_QUERIES);
+      await check();
+      expect(ended).toEqual(workspaces.slice(0, done));
+    }
+    // The second and the third one began twice. That was not their fault, so the log blames no job.
+    expect(runs.map(({ workspaceId }) => workspaces.indexOf(workspaceId))).toEqual([0, 1, 1, 2, 2]);
+    expect(logged.filter((message) => !message.includes("for the next check"))).toEqual([]);
+  });
+});
+
+describe(
+  "a set-up that needs more queries than a run of the Worker has",
+  { timeout: 120_000 },
+  () => {
+    /** A workspace that has just installed an add-on whose set-up does `work`. */
+    async function installed(work: (ctx: AddonJobContext) => unknown) {
+      const d1 = localD1();
+      const logged: string[] = [];
+      const starts: number[] = [];
+      const addon = defineAddon({
+        key: "set-up",
+        name: "Set-up",
+        baseUrl: "https://set-up.example",
+        store: "d1",
+        onInstalled: { start: "setup" },
+        jobs: {
+          setup: job({
+            run(ctx) {
+              starts.push(ctx.now());
+              return work(ctx);
+            },
+          }),
+        },
+      });
+      const twin = await openTwin({
+        addon,
+        emulate: emulateAddon,
+        emulator: { now: "2026-11-09T08:00:00.000Z", timeZone: "UTC" },
+        database: async () => ({ db: d1.db }),
+        env: { onError: (error) => logged.push((error as Error).message) },
+      });
+      onTestFinished(() => twin.close());
+      /** One cron run. */
+      async function check() {
+        d1.invocation(D1_QUERIES);
+        const runs = await twin.runSchedules({ at: twin.now() });
+        await twin.advance(SCHEDULE_TICK_MS);
+        return runs.map(({ status }) => status);
+      }
+      return { twin, check, logged, starts };
+    }
+
+    it("goes on at the next checks of the schedules until it is complete", async () => {
+      const sent: string[] = [];
+      const { twin, check, logged } = await installed(async (ctx) => {
+        for (let row = 0; row < 200; row++)
+          await ctx.processRow({
+            rowKey: `row-${row}`,
+            marker: `row-${row}`,
+            send(marker) {
+              sent.push(marker);
+              return { status: "created", value: { id: marker } };
+            },
+          });
+        return "complete";
+      });
+      expect(await twin.finished("setup")).toBe("interrupted");
+      expect(sent.length).toBeGreaterThan(100);
+      expect(await check()).toEqual(["succeeded"]);
+      // Each row once.
+      expect(new Set(sent).size).toBe(200);
+      expect(sent).toHaveLength(200);
+      expect(await check()).toEqual([]);
+      expect(logged).toEqual([]);
+    });
+
+    it("tells the log when it stores nothing, and waits longer before each start", async () => {
+      const { twin, check, logged, starts } = await installed(async (ctx) => {
+        for (let count = 0; count < D1_QUERIES; count++) await ctx.fence();
+      });
+      expect(await twin.finished("setup")).toBe("interrupted");
+      for (let count = 0; count < 8; count++) await check();
+      const minutes = starts.map((at) => Math.round((at - starts[0]!) / 60_000));
+      expect(minutes).toEqual([0, 5, 15, 35]);
+      expect(logged).toHaveLength(starts.length);
+      expect(new Set(logged)).toEqual(
+        new Set([expect.stringMatching(/^Job setup stopped before the limit of D1/)]),
+      );
+    });
+  },
+);

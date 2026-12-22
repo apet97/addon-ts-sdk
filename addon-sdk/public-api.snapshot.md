@@ -9397,6 +9397,11 @@ export interface SqlDatabase {
     readonly dialect: SqlDialect;
     run(statement: SqlStatement): Promise<readonly SqlRow[]>;
     atomic(statements: readonly SqlStatement[]): Promise<readonly (readonly SqlRow[])[]>;
+    /**
+     * How many queries this object has sent; a transaction is one. A database whose host limits the queries of one
+     * invocation has it, as D1 does in a Worker. The kit's jobs then stop before the limit and go on in a later run.
+     */
+    readonly queries?: () => number;
     withMigrationLock?(namespace: string, fn: (lockedDb: SqlDatabase) => Promise<void>): Promise<void>;
     close?(): Promise<void> | void;
 }
@@ -9555,6 +9560,11 @@ export interface SqlDatabase {
     readonly dialect: SqlDialect;
     run(statement: SqlStatement): Promise<readonly SqlRow[]>;
     atomic(statements: readonly SqlStatement[]): Promise<readonly (readonly SqlRow[])[]>;
+    /**
+     * How many queries this object has sent; a transaction is one. A database whose host limits the queries of one
+     * invocation has it, as D1 does in a Worker. The kit's jobs then stop before the limit and go on in a later run.
+     */
+    readonly queries?: () => number;
     withMigrationLock?(namespace: string, fn: (lockedDb: SqlDatabase) => Promise<void>): Promise<void>;
     close?(): Promise<void> | void;
 }
@@ -9718,6 +9728,11 @@ export interface SqlDatabase {
     readonly dialect: SqlDialect;
     run(statement: SqlStatement): Promise<readonly SqlRow[]>;
     atomic(statements: readonly SqlStatement[]): Promise<readonly (readonly SqlRow[])[]>;
+    /**
+     * How many queries this object has sent; a transaction is one. A database whose host limits the queries of one
+     * invocation has it, as D1 does in a Worker. The kit's jobs then stop before the limit and go on in a later run.
+     */
+    readonly queries?: () => number;
     withMigrationLock?(namespace: string, fn: (lockedDb: SqlDatabase) => Promise<void>): Promise<void>;
     close?(): Promise<void> | void;
 }
@@ -9884,6 +9899,11 @@ export interface SqlDatabase {
     readonly dialect: SqlDialect;
     run(statement: SqlStatement): Promise<readonly SqlRow[]>;
     atomic(statements: readonly SqlStatement[]): Promise<readonly (readonly SqlRow[])[]>;
+    /**
+     * How many queries this object has sent; a transaction is one. A database whose host limits the queries of one
+     * invocation has it, as D1 does in a Worker. The kit's jobs then stop before the limit and go on in a later run.
+     */
+    readonly queries?: () => number;
     withMigrationLock?(namespace: string, fn: (lockedDb: SqlDatabase) => Promise<void>): Promise<void>;
     close?(): Promise<void> | void;
 }
@@ -10015,6 +10035,11 @@ export interface SqlDatabase {
     readonly dialect: SqlDialect;
     run(statement: SqlStatement): Promise<readonly SqlRow[]>;
     atomic(statements: readonly SqlStatement[]): Promise<readonly (readonly SqlRow[])[]>;
+    /**
+     * How many queries this object has sent; a transaction is one. A database whose host limits the queries of one
+     * invocation has it, as D1 does in a Worker. The kit's jobs then stop before the limit and go on in a later run.
+     */
+    readonly queries?: () => number;
     withMigrationLock?(namespace: string, fn: (lockedDb: SqlDatabase) => Promise<void>): Promise<void>;
     close?(): Promise<void> | void;
 }
@@ -10192,6 +10217,9 @@ export declare const DEFAULT_MAX_CONCURRENT_ROWS: 24;
 export declare const MAX_CONCURRENT_ROWS: 32;
 export declare const DEFAULT_MAX_QUEUED_ROWS: 1024;
 export declare const INTERRUPTED_JOB_MESSAGE = "The process running this job stopped.";
+/** Cloudflare ends an invocation of a Worker after so many D1 queries, on a paid plan. */
+export declare const D1_QUERY_LIMIT = 1000;
+export declare const QUERY_LIMIT_MESSAGE: string;
 export declare const MAX_TIMER_MS: 2147483647;
 export declare function bounded(value: number, name: string, min?: number, max?: number): number;
 ```
@@ -10257,12 +10285,19 @@ export type JobReceipt = {
     readonly finishedAt: number;
 } & Outcome<unknown>));
 export declare function readReceipt(db: SqlDatabase, id: string): Promise<JobReceipt | undefined>;
-/**
- * From when the next period of a scheduled job counts, or `undefined` when it never ran: the time of the check that
- * started its last run, or the start of a run that something else than the schedule started. A run starts some time after
- * its check, and not always the same time.
- */
-export declare function lastStart(db: SqlDatabase, subjectId: string): Promise<number | undefined>;
+/** What the schedule knows of a job that has run. */
+export interface LastRun {
+    readonly revision: number;
+    /** A process runs the job, or it ended in the middle of the run. */
+    readonly open: boolean;
+    /**
+     * From when the next period counts: the time of the check that started the last run, or the start of a run that
+     * something else than the schedule started. A run starts some time after its check, and not always the same time.
+     */
+    readonly countedFrom: number | undefined;
+}
+/** The last run of each of these subjects that has one, up to 100 subjects in one query. */
+export declare function lastRuns(db: SqlDatabase, subjectIds: readonly string[]): Promise<ReadonlyMap<string, LastRun>>;
 export interface JobRun<T extends JobStateTableSpec> {
     readonly subject: JobSubject<T>;
     readonly kind: Kind<T>;
@@ -10283,7 +10318,11 @@ export declare function finishRun<T extends JobStateTableSpec>(store: Storage<T>
 }> | {
     status: "succeeded";
     resultJson: string;
-}, holder?: string): Promise<boolean>;
+}, { holder, countedFrom, }?: {
+    readonly holder?: string;
+    /** From when the next period of a scheduled job counts, when it is not the check that started this run. */
+    readonly countedFrom?: number;
+}): Promise<boolean>;
 ```
 
 ### jobs/runner.d.ts
@@ -10314,7 +10353,7 @@ interface Identity {
     readonly receiptId: string;
 }
 export interface JobContext<T extends JobStateTableSpec = typeof STANDARD_JOB_STATES> extends Identity {
-    /** Check ownership at this instant. The check and a later write cannot be atomic; use `fencedAtomic` for database writes. Throws `JobFenceError` with the reason `lost-lease`, `installation-removed` or `shutting-down`. */
+    /** Check ownership at this instant. The check and a later write cannot be atomic; use `fencedAtomic` for database writes. Throws `JobFenceError` with the reason `lost-lease`, `installation-removed`, `shutting-down` or `query-limit`. */
     readonly fence: JobFence;
     /** Pass this hook to the Clockify bridge to check each transport write. It throws as `fence` does. */
     readonly writeFence: () => Promise<void>;
@@ -10351,7 +10390,9 @@ export interface StartJob<T extends JobStateTableSpec, R> {
 }
 export type JobRefusal = {
     readonly status: "refused";
-    readonly reason: "shutting-down" | "already-running" | "too-many-jobs" | "invalid-kind" | "invalid-state" | "conflict" | "open-subject-exists" | "installation-removed" | "lost-lease";
+    readonly reason: "shutting-down" | "already-running" | "too-many-jobs" | "invalid-kind" | "invalid-state" | "conflict" | "open-subject-exists" | "installation-removed" | "lost-lease"
+    /** The invocation of the Worker has almost no D1 queries left. */
+     | "query-limit";
 };
 type LiveOutcome<R> = Outcome<R, {
     readonly reason: JobFenceReason;
@@ -10371,9 +10412,17 @@ export interface JobRunner<T extends JobStateTableSpec = typeof STANDARD_JOB_STA
     repairInterrupted(): Promise<number>;
     shutdown(): Promise<void>;
 }
-/** What the schedule adds to a start: the time of the check that found the job due. The next period counts from it. */
+/** What the kit adds to a start of its own. */
 export interface Scheduled {
+    /** The time of the check that found the job due. The next period counts from it. */
     readonly scheduledAt?: number;
+    /** False when the invocation has sent almost all the queries that the host allows. */
+    readonly room?: () => boolean;
+    /**
+     * From when the next period counts after a run that stopped for want of room. `advanced`: it finished a part that the
+     * next run does not do again.
+     */
+    readonly countFrom?: (advanced: boolean) => number;
 }
 /** A runner for the kit's own schedule. */
 export interface ScheduledRunner<T extends JobStateTableSpec> extends JobRunner<T> {
@@ -10412,7 +10461,11 @@ import { type SqlRow, type SqlStatement } from "../stores/sql.js";
 import type { JobRun } from "./receipts.js";
 import type { JobStateTableSpec } from "./states.js";
 import { type Storage } from "./subjects.js";
-export type JobFenceReason = "shutting-down" | "lost-lease" | "installation-removed";
+/**
+ * Why a run may not go on. `query-limit`: its Worker has sent almost all the D1 queries that Cloudflare allows in one
+ * invocation. The jobs of that invocation stop while they can still store how far they came.
+ */
+export type JobFenceReason = "shutting-down" | "lost-lease" | "installation-removed" | "query-limit";
 export declare class JobFenceError extends Error {
     readonly reason: JobFenceReason;
     /** The job's fence stopped a write before the request left, so Clockify got nothing of it. */
@@ -10427,11 +10480,15 @@ export type JobFence = () => Promise<{
 }>;
 /** Apply statements in one transaction only while the run owns the job. */
 export type FencedAtomic = (statements: readonly SqlStatement[]) => Promise<readonly (readonly SqlRow[])[]>;
+/** The run with this transaction finished a part of its work that its next run does not do again. */
+export declare const markAdvanced: (atomic: FencedAtomic) => undefined;
+export declare const hasAdvanced: (atomic: FencedAtomic) => boolean;
 /** The `JobFenceError` in the cause chain of `error`, or `undefined`. A client can wrap the error of a fence that its transport calls. */
 export declare function jobFenceErrorOf(error: unknown): JobFenceError | undefined;
 /**
  * What a job's fence asks, as a query that gives a row while the run owns its job. In `WHERE EXISTS (…)` it lets one
- * statement ask and act: D1 counts the queries of a run. When it gives no row, the fence throws the reason.
+ * statement ask and act: D1 counts the queries of a run. When it gives no row, the fence throws the reason. It throws at
+ * once when this process stops the run.
  */
 export declare const fenceQuery: (fence: JobFence) => SqlStatement;
 /**
@@ -10439,8 +10496,9 @@ export declare const fenceQuery: (fence: JobFence) => SqlStatement;
  * missing required values, which fails the transaction in every dialect, so no later statement commits. PostgreSQL
  * locks the rows it checked until commit.
  */
-export declare function fencedAtomic<T extends JobStateTableSpec>({ db, now }: Storage<T>, run: JobRun<T>, fence: JobFence, accepting: () => boolean): FencedAtomic;
-export declare function jobFence<T extends JobStateTableSpec>({ db, now }: Storage<T>, run: JobRun<T>, accepting: () => boolean): JobFence;
+export declare function fencedAtomic<T extends JobStateTableSpec>({ db, now }: Storage<T>, run: JobRun<T>, fence: JobFence, proceed: () => void): FencedAtomic;
+/** `proceed` throws when this process stops the run, whoever owns the job. */
+export declare function jobFence<T extends JobStateTableSpec>({ db, now }: Storage<T>, run: JobRun<T>, proceed: () => void): JobFence;
 ```
 
 ### jobs/ledger.d.ts
@@ -10466,7 +10524,9 @@ export type JobRow = RowIdentity & (RowResult | {
 });
 export type ProcessedRow = RowIdentity & RowResult;
 export declare function readRow(db: SqlDatabase, subjectId: string, rowKey: string, generation?: string): Promise<JobRow | undefined>;
-export declare function rowProcessor<T extends JobStateTableSpec>({ db, now }: Storage<T>, { subject, owner }: JobRun<T>, fence: JobFence, limit: number, maxQueued: number): {
+export declare function rowProcessor<T extends JobStateTableSpec>({ db, now }: Storage<T>, { subject, owner }: JobRun<T>, fence: JobFence, limit: number, maxQueued: number, 
+/** Learns that a row was sent or ended, so that the next run does not send it again. */
+advanced: () => void): {
     processRow: <V>(input: ProcessRow<V>) => Promise<ProcessedRow>;
     releaseRow: (rowKey: string) => Promise<boolean>;
 };
@@ -10979,6 +11039,8 @@ type NamedUsers = EntryOptions & ({
  */
 export declare function timeEntriesIn<E extends Entry>(clockify: EntryReader<E>, window: TimeWindow, options: NamedUsers): AsyncGenerator<E, void, void>;
 export declare function timeEntriesIn<E extends Entry>(clockify: EntryReader<E> & UserReader, window: TimeWindow, options: EntryOptions): AsyncGenerator<E, void, void>;
+/** What `read` gives for each item, in the order of the items. */
+export declare function inOrder<T, R>(items: Iterable<T>, read: (item: T) => Promise<R>): AsyncGenerator<R, void, void>;
 /** The milliseconds a finished entry lasted, or 0 for a running or malformed one. */
 export declare function entryMilliseconds(entry: Entry): number;
 /**
@@ -11919,7 +11981,7 @@ export declare function services(definition: Definition, plan: AddonPlan, stores
     resumeSetup: (identity: {
         readonly workspaceId: string;
         readonly addonId: string;
-    }, waitUntil?: WaitUntil) => Promise<(import("../jobs/index.js").JobStart<unknown> & {
+    }, waitUntil?: WaitUntil, shared?: boolean) => Promise<(import("../jobs/index.js").JobStart<unknown> & {
         readonly subjectId: string;
     }) | undefined>;
     links: (workspaceId: string, addonId: string, bound?: string) => AddonLinks;
@@ -12527,7 +12589,7 @@ export {};
 
 ```ts
 import type { WebhookEventName } from "@apet97/clockify115-sdk/webhook-events";
-import type { FencedAtomic } from "../jobs/fence.js";
+import { type FencedAtomic } from "../jobs/fence.js";
 import { type SqlDatabase } from "../stores/sql.js";
 import { type Collection } from "./common.js";
 import { type EntryDelivery } from "./deliveries.js";
@@ -12683,10 +12745,13 @@ export declare const scopeNow: (projection: DeclaredProjection, now: number) => 
  */
 export declare function applyDelivery(projection: DeclaredProjection, ctx: DeliveryContext): Promise<ProjectionChange<ProjectionField>>;
 /**
- * Make the table equal to Clockify's entries, one user at a time. A user's rows change only after that user's whole
- * list arrived: a failed or partial page throws first. A list alone removes no row: an entry can move to an earlier
- * page while the list is read, so each row that a list lacks is read by its ID first. Every write commits only while
- * the run owns its job.
+ * Make the table equal to Clockify's entries, eight people at a time in the order of their IDs. Their rows change only
+ * after their whole lists arrived: a failed or partial page throws first. A list alone removes no row: an entry can move
+ * to an earlier page while the list is read, so each row that a list lacks is read by its ID first. Every write commits
+ * only while the run owns its job. Each step stores how far the run came, together with its rows, so the next run goes on
+ * there when this one ends early: a restart, a Clockify that does not answer, or a Worker that used up its queries or its
+ * time. A read that Clockify refuses leaves the rows that it was about, the others get their turn, and the run ends as
+ * failed.
  */
 export declare function reconcileProjection(projection: DeclaredProjection, ctx: ReconcileContext): Promise<ProjectionReconciled>;
 /**
@@ -12943,6 +13008,7 @@ export {};
 
 ```ts
 import type { JobCompletion, JobRefusal } from "../jobs/runner.js";
+import { type AddonErrorReporter } from "../shared/addon.js";
 import { type SqlDatabase } from "../stores/sql.js";
 import type { Machine } from "./job-machines.js";
 import { type ScheduledJobs, type StartedJob } from "./jobs.js";
@@ -12987,19 +13053,32 @@ export type ScheduleOutcome = Identity & {
 /** A job that the SDK starts again under the same subject ID, so its start kind must leave each final state. */
 export declare function checkRestart({ name, source, kind }: Pick<Machine, "name" | "source" | "kind">, purpose: string): void;
 export declare function checkSchedule(machine: Omit<Machine, "table">): void;
-/**
- * Start each due scheduled job once. A job is due when its period has passed between the check that started its last run
- * and this check, however long that run took, and when no run is open. The receipt keeps the time of the check, so each
- * process on a store counts from the same moment and not from its own timer. A scheduled run uses the job name as its
- * subject ID and expects the revision it judged due, so the processes start it once per period. `resume` first starts a
- * set-up that did not finish. That run is an outcome too, so a caller that waits for all of them does not cut it off.
- */
-export declare function runSchedules(db: SqlDatabase | undefined, machines: readonly Machine[], jobsFor: (identity: Identity) => ScheduledJobs, 
-/** The time of this check, and how long before the end of its period a job may start. */
-{ at: checkedAt, marginMs }: {
+export interface ScheduleCheck {
+    /** The time of this check. */
     readonly at: number;
+    /** How long before the end of its period a job may start. */
     readonly marginMs: number;
-}, resume?: (identity: Identity) => Promise<StartedJob | undefined>): Promise<ScheduleOutcome[]>;
+    readonly jobsFor: (identity: Identity) => ScheduledJobs;
+    /** The job that sets up an installation, and how to start it again when it did not finish. */
+    readonly setup?: {
+        readonly job: string;
+        readonly resume: (identity: Identity, shared: boolean) => Promise<StartedJob | undefined>;
+    };
+    readonly onError?: AddonErrorReporter;
+}
+/**
+ * Start each due scheduled job once, and each set-up that did not finish. A job is due when its period has passed between
+ * the check that started its last run and this check, however long that run took, and when no run is open. The receipt
+ * keeps the time of the check, so each process on a store counts from the same moment and not from its own timer. A
+ * scheduled run uses the job name as its subject ID and expects the revision it judged due, so the processes start it
+ * once per period.
+ *
+ * The job that has been due the longest starts first, so that every installation gets its turn, however many there are.
+ * When all places are taken, the next job starts as soon as a run of this check has ended. A database that limits the
+ * queries of an invocation, as D1 does in a Worker, gets one run after the other: then the first one can use them all.
+ * What is left when they are used up waits for the next check, and `onError` learns how many jobs that are.
+ */
+export declare function runSchedules(db: SqlDatabase, machines: readonly Machine[], { at: checkedAt, marginMs, jobsFor, setup, onError }: ScheduleCheck): Promise<ScheduleOutcome[]>;
 export {};
 ```
 
@@ -13110,6 +13189,11 @@ export type StartedJob = Awaited<ReturnType<AddonJobs["start"]>>;
 interface KitStart extends StartOptions, Scheduled {
     /** Try once more after the lease of another process, also with `expectedRevision`. */
     readonly afterLease?: boolean;
+    /**
+     * The invocation has started other jobs before this one, and they used some of its queries. So when the limit of
+     * queries stops this run, that says nothing about the job itself.
+     */
+    readonly shared?: boolean;
 }
 /** The jobs of one installation for the kit's own starts. */
 export interface ScheduledJobs extends AddonJobs {
@@ -13132,9 +13216,10 @@ export declare function startRunners(db: SqlDatabase | undefined, machines: read
 /** The job that each installation starts. */
 setup?: string): Promise<{
     setup: string | undefined;
+    roomOf: (waitUntil: WaitUntil) => (() => boolean) | undefined;
     forInstallation: ({ workspaceId, addonId }: Identity, bind: Bind, waitUntil?: WaitUntil, owner?: string, writes?: SentWrites) => ScheduledJobs;
     startSetup: (identity: Identity, bind: Bind, waitUntil?: WaitUntil) => Promise<void>;
-    resumeSetup: (identity: Identity, bind: Bind, waitUntil?: WaitUntil) => Promise<(JobStart<unknown> & {
+    resumeSetup: (identity: Identity, bind: Bind, waitUntil?: WaitUntil, shared?: boolean) => Promise<(JobStart<unknown> & {
         readonly subjectId: string;
     }) | undefined>;
     repairInterrupted: () => Promise<void>;
@@ -13808,8 +13893,8 @@ export interface ComponentDocument extends Pick<ClockifySecurityHeaderOptions, "
     readonly parentOrigin: string;
     readonly title: string;
     readonly heading?: string;
-    /** Text becomes escaped paragraphs. Html from the UI blocks is used as it is. */
-    readonly body?: string | Html | readonly (string | Html)[];
+    /** Text becomes escaped paragraphs. Html from the UI blocks is used as it is. False, null and undefined show nothing. */
+    readonly body?: string | Html | false | null | readonly (string | Html | false | null | undefined)[];
     readonly theme?: string;
     readonly language?: string;
     /** Same-origin ES module which calls mountClockifyComponent. */

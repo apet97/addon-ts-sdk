@@ -32,6 +32,11 @@ export interface SqlDatabase {
   readonly dialect: SqlDialect;
   run(statement: SqlStatement): Promise<readonly SqlRow[]>;
   atomic(statements: readonly SqlStatement[]): Promise<readonly (readonly SqlRow[])[]>;
+  /**
+   * How many queries this object has sent; a transaction is one. A database whose host limits the queries of one
+   * invocation has it, as D1 does in a Worker. The kit's jobs then stop before the limit and go on in a later run.
+   */
+  readonly queries?: () => number;
   withMigrationLock?(
     namespace: string,
     fn: (lockedDb: SqlDatabase) => Promise<void>,

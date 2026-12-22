@@ -601,6 +601,18 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   read. The run then ends as failed, as before, also when it went on after a run that ended early. After eight reads in
   a row without an answer of Clockify, the run ends at once.
   [Cloudflare limits](docs/guides/production-kit.md#cloudflare-limits) has the numbers.
+- Every installation gets its turn in the schedules, however many there are. The job that is due longest starts first,
+  and the next one starts as soon as a place is free. The order comes from the database, so it survives a restart.
+  Before, each check began with the lowest workspace ID and skipped the jobs that found no place: of 60 installations
+  with an hourly job of a minute, 12 never got it in six hours. One check of 400 installations with nothing due costs 9
+  queries, not 1,205. On Node, a check that the timer asks for during a long check comes right after that one.
+- A job on D1 stops before Cloudflare ends the Worker. After 850 of the 1,000 queries of an invocation, the kit stops the
+  open job as `interrupted` with the reason `query-limit` and starts no more. At the next check the first copy of a
+  projection, a job with `ctx.processRow` or `ctx.deliver` and a set-up go on, and the jobs that did not start go first.
+  The log says how many jobs wait, and names a job that starts over each time. Before, D1 refused the next query in the
+  middle of the work, the run stayed open until its lease ended, and the installations behind it got nothing.
+  `JobFenceReason` and `JobRefusal` have the new reason.
+  [Cloudflare limits](docs/guides/production-kit.md#cloudflare-limits) says how many installations one run serves.
 - A stopped job leaves no row unknown that it never sent. `processRow` marks a row sent before the write, and the write
   can still wait in line when the process stops or the run loses its job. Now that mark is taken back, and the next run
   sends the row. Before, an import showed such rows as unknown for ever. `JobFenceError.notSent` says that the write did

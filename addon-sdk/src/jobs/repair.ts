@@ -80,7 +80,7 @@ async function repair<T extends JobStateTableSpec>(
       owner: subject.runningOwner,
       receiptId,
     };
-    return await finishRun(store, run, interruption(store), owner);
+    return await finishRun(store, run, interruption(store), { holder: owner });
   } finally {
     await store.leaseRelease(subject, owner);
   }

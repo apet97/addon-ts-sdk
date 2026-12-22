@@ -8,6 +8,9 @@ export const DEFAULT_MAX_CONCURRENT_ROWS = addon.rows;
 export const MAX_CONCURRENT_ROWS = addon.maxRows;
 export const DEFAULT_MAX_QUEUED_ROWS = addon.queue;
 export const INTERRUPTED_JOB_MESSAGE = "The process running this job stopped.";
+/** Cloudflare ends an invocation of a Worker after so many D1 queries, on a paid plan. */
+export const D1_QUERY_LIMIT = 1_000;
+export const QUERY_LIMIT_MESSAGE = `The run stopped before the limit of D1: Cloudflare allows ${D1_QUERY_LIMIT.toLocaleString("en")} queries in one invocation of a Worker.`;
 
 export const MAX_TIMER_MS = addon.deadlineCap;
 
