@@ -151,10 +151,7 @@ back to an earlier length, because the payload equalled an earlier one; the spec
 
 [`examples/long-entry-flag`](../../examples/long-entry-flag/workflow/PROPOSAL.md) took the request
 "flag a time entry longer than 10 hours with the tag long-entry and list this week's flagged entries
-for admins" through every step. Its webhook adds the tag with `timeEntries.update`, a write no
-recording covers; the invariants pass because `checkInvariants` answers it from the behaviour model
-(`decisions: "model"`, the default). Its first proposal's steps saved entries without a description,
-which the twin cannot answer, so the steps changed and the proposal was approved again.
+for admins" through every step. Its webhook adds the tag with `timeEntries.update`.
 
 Until version 1.4 is on npm, work from source. Set up a checkout as the
 [README](../../README.md#build-your-first-add-on) shows: `npm run local:setup` fetches, builds and

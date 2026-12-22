@@ -384,6 +384,13 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 
 ### Fixed
 
+- `--host` exits 1 when the handler of a declared event did not run, and `failures` in its report names each problem in
+  a sentence. One delivered event used to be enough. Each time-off event asks for a day of its own, so all of them
+  arrive in one run.
+- The generated end-to-end test and `--ready` send an example of `TIME_ENTRY_SPLIT` with `taskId` and `tagIds`, as
+  Clockify does. The paired SDK refuses the event without them, so an add-on that follows splits answered 400.
+- The local host sends its time-off request as Clockify accepts it, with plain dates and the number of days. Before,
+  `--trigger` with a time-off event or `BALANCE_UPDATED` failed with "Value for number of days is not allowed".
 - `--ready`, `--workflow verify` and `--deploy` run the project's tests also when a `node --test` process calls
   them. Before, the tests inherited `NODE_TEST_CONTEXT`, skipped every file and passed.
 - Two processes that open the same new SQLite file at the same moment no longer fail with "database is locked". Both
@@ -559,6 +566,7 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   that failed.
 - `BILLABLE_RATE_UPDATED` and `COST_RATE_UPDATED` take their record from the person and the project.
   Before, overlapping rate changes of two members of one project counted as one change, and one was lost.
+  The change of a project's own rate, which names no person, takes its record from the project.
 - `ctx.now()` says how old a reading of Clockify is: as old as its request, so take the time before the
   read. The `required-fields-audit` examples took it after the read of a new or changed entry, so an
   answer that arrived late counted as newer than a change that came in between.

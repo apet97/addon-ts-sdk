@@ -46,15 +46,14 @@ The harness injects faults between steps: `clockify-429`, `proxy-429`, `repeat-p
 
 The twin starts with a small seeded workspace. To add the records that a rule needs, such as projects with budgets or entries with rates, add `emulator: { seed: { projects, entries, clients }, now }` to `defineInvariants`. Seeded IDs must not repeat the default IDs.
 
-`checkInvariants` runs the twin with `decisions: "model"` by default. A request that no recording covers, such as adding a tag to an untagged entry, gets a "synthetic" reply from the observed outcomes in the behaviour model for the role and plan, not a local 501. To allow only recorded answers, set `emulator: { decisions: "recorded" }`.
+`checkInvariants` runs the twin with `decisions: "model"` by default. A request that no recording covers gets a "synthetic" reply from the observed outcomes in the behaviour model for the role and plan, not a local 501. To allow only recorded answers, set `emulator: { decisions: "recorded" }`.
 
-Reports come from recordings. Seed them as they were recorded:
+The twin answers a report only when each entry of its period has:
 
-- one default USD currency
-- entries with a `userId`
-- whole-second starts that differ
-- integer USD `hourlyRate` and `costRate`, 0 when not billable
-- no entry that crosses the report range
+- a start and an end in whole seconds
+- when the report shows amounts, a whole number as `hourlyRate` and as `costRate`, in the currency of the workspace
+
+The two entries of the default workspace, on the day before the start of the clock, have no rates. Seed your entries on other days, or let the report hide its amounts.
 
 One virtual second passes before each step, so the per-second rate limit of the twin applies to each step. A page, view or action sends a read answered 429 again at most twice. Its transport never sends a write again; `writeOnce` sends a write again only after Clockify's own refusal (`clockify-429`), never after a `proxy-429`. So a page under repeated `clockify-429` faults, or a page whose write gets a `proxy-429`, answers an error unless it handles it.
 

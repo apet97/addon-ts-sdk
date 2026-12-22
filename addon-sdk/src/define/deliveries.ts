@@ -46,10 +46,7 @@ export async function currentRecord<T>(
   const created = reportsNewRecord(event);
   const settled = event.endsWith("_DELETED") || delivery.now() - receivedAt >= SHOWN_WITHIN_MS;
   // The optional peer loads here, not at import, so `/define` starts without it.
-  const [{ createClockifyLag }, { classifyClockifyError }] = await Promise.all([
-    import("@apet97/clockify115-sdk/lag"),
-    import("@apet97/clockify115-sdk/errors"),
-  ]);
+  const { createClockifyLag } = await import("@apet97/clockify115-sdk/lag");
   const lag = createClockifyLag({ scale: LAG_SCALE });
   try {
     if (settled) return await read();
@@ -58,9 +55,6 @@ export async function currentRecord<T>(
       : lag.retryNotFound(async () => read()));
   } catch (error) {
     if ((settled || !created) && (await isClockifyNotFound(error))) return undefined;
-    // The emulator refuses the read of a deleted entry with its own 501, where Clockify answers "not found".
-    if (settled && classifyClockifyError(error)?.serverCode === "emulator_unknown")
-      return undefined;
     throw error;
   }
 }

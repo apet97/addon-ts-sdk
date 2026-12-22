@@ -41,16 +41,16 @@ export const sendAgain: Handled = {
 
 /**
  * The record that a delivery names. Every event of an entry carries the entry's ID, and so do those of an approval, an
- * expense, an assignment or a time-off request. A rate belongs to a person and to what it is set on, such as a project.
- * An invitation names no record, so it shares its turn with none.
+ * expense, an assignment or a time-off request. A member's rate belongs to the member and to the project that it is set
+ * on. A project's own rate belongs to the project. An invitation names no record, so it shares its turn with none.
  */
 export function recordOf(payload: ClockifyWebhookEvent): string {
   // Recorded expense and assignment deliveries name the record by id; older shapes used these fields.
   if ("expenseId" in payload && payload.expenseId) return payload.expenseId;
   if ("assignmentId" in payload && payload.assignmentId) return payload.assignmentId;
   if ("modifiedEntity" in payload) {
-    const { userId, targetId } = payload.modifiedEntity;
-    return JSON.stringify([userId, targetId]);
+    const rated = payload.modifiedEntity;
+    return "userId" in rated ? JSON.stringify([rated.userId, rated.targetId]) : rated.id;
   }
   if ("id" in payload && payload.id) return payload.id;
   return "userId" in payload && payload.userId ? payload.userId : crypto.randomUUID();

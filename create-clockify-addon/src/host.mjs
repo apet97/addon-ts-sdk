@@ -549,15 +549,13 @@ function timeOff() {
         if (error instanceof TriggerRefused && shared) return shared;
         throw error;
       });
-    // A request for today, so that an approved one starts without moving the clock.
-    const day = new Date(api.now()).toISOString().slice(0, 10);
+    const day = api.freeDay();
     const created = await api.call(
       "POST",
       `/time-off/policies/${policy.id}/requests`,
       {
-        timeOffPeriod: {
-          period: { start: `${day}T00:00:00Z`, end: `${day}T00:00:00Z` },
-        },
+        note: "Requested by the local host",
+        timeOffPeriod: { period: { start: day, end: day, days: 1 } },
       },
     );
     return { policy, request: created };
@@ -680,6 +678,27 @@ function twinUser(emulator, currency) {
       emulator.state.policies.find(
         (row) => row.everyoneIncludingNew && !row.archived,
       ),
+    /**
+     * The last day, today included, that is no weekend and for which the user has no time-off request. Clockify
+     * refuses a weekend, and no recording shows a second request for the same day. An approved request for a day
+     * ahead would move the clock when it starts.
+     */
+    freeDay() {
+      const taken = emulator.state.timeOffRequests
+        .filter(({ userId }) => userId === emulator.userId)
+        .map(({ timeOffPeriod: { period } }) => period);
+      for (let at = emulator.now(); ; at -= 86_400_000) {
+        const day = new Date(at).toISOString().slice(0, 10);
+        if (
+          ![0, 6].includes(new Date(at).getUTCDay()) &&
+          !taken.some(
+            ({ start, end }) =>
+              start.slice(0, 10) <= day && day <= end.slice(0, 10),
+          )
+        )
+          return day;
+      }
+    },
     // Assignments are planned ahead of the twin's clock.
     future: { start: "2099-06-15T00:00:00Z", end: "2099-06-17T00:00:00Z" },
     /** Make a change as the user does in Clockify's app, which the REST API does not offer. */
@@ -992,7 +1011,8 @@ export async function startLocalHost(options) {
      * Make the twin send a webhook event as Clockify would: change its state as the workspace user,
      * then report each signed delivery to the add-on that the change caused. `status` is
      * `delivered` when every delivery answered 2xx and the add-on reported no error, `failed`
-     * otherwise, and `not-triggered` when the twin cannot produce the event for this role and plan.
+     * otherwise, `not-triggered` when the change is not possible for this role and plan, and
+     * `not-covered` when the host has no change that sends the event.
      */
     async trigger(event) {
       const declared = (manifest.webhooks ?? []).filter(
@@ -1006,7 +1026,7 @@ export async function startLocalHost(options) {
         return {
           event,
           paths,
-          status: "not-triggered",
+          status: "not-covered",
           reason: `The local host cannot produce ${event} from twin state. Send a payload with webhook().`,
           deliveries: [],
         };

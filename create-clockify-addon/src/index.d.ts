@@ -989,9 +989,10 @@ export interface HostWebhookRun {
   /**
    * `delivered`: the twin sent the event and every delivery the change caused answered 2xx with no
    * add-on error. `failed`: a delivery answered otherwise or the add-on reported an error.
-   * `not-triggered`: the twin cannot produce the event for this role and plan (see `reason`).
+   * `not-triggered`: the change is not possible for this role and plan (see `reason`), so the handler did not run.
+   * `not-covered`: the host has no change that sends the event. Test its handler with `webhook()`.
    */
-  readonly status: "delivered" | "failed" | "not-triggered";
+  readonly status: "delivered" | "failed" | "not-triggered" | "not-covered";
   readonly reason?: string;
   /** Every signed delivery the change caused, with the add-on's HTTP status. */
   readonly deliveries: readonly {
@@ -1002,8 +1003,14 @@ export interface HostWebhookRun {
 }
 
 export interface LocalHostReport {
-  /** True when install and uninstall succeeded, every page answered its expected status and stayed local, no triggered webhook failed, at least one declared webhook was delivered, no data remained and nothing reached the network. */
+  /** True when `failures` is empty. */
   readonly ok: boolean;
+  /**
+   * One sentence for each thing that is wrong: an install, page or uninstall with another status than expected, a
+   * page or handler that reached outside the host, a webhook event that failed or whose handler did not run
+   * (`not-triggered`), an error that the add-on reported, and data left after the uninstall.
+   */
+  readonly failures: readonly string[];
   readonly switches: HostSwitches;
   readonly install: { readonly status: number };
   readonly pages: readonly {

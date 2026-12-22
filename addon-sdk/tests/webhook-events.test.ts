@@ -3,10 +3,12 @@ import { mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { emulateAddon } from "@apet97/clockify115-testkit/addon";
+import { decodeWebhookPayload } from "@apet97/clockify115-sdk/webhook-codecs";
 import { CLOCKIFY_WEBHOOK_EVENT_NAMES } from "@apet97/clockify115-sdk/webhook-events";
 import { generateFromSpec, proposeAddon, startAddonRequest } from "create-clockify-addon";
 import { describe, expect, it, onTestFinished } from "vitest";
 import { compileSpec } from "../../create-clockify-addon/src/compile.mjs";
+import { webhookExample } from "../../create-clockify-addon/src/webhook-example.mjs";
 
 const repository = resolve(import.meta.dirname, "../..");
 const bin = join(repository, "create-clockify-addon/bin/create-clockify-addon.mjs");
@@ -350,15 +352,28 @@ it("follows what the emulator sends: which event reports a change, and that a re
 
   const removed = await change("DELETE", `/time-entries/${timer.id}`);
   expect(removed.events).toEqual(["TIME_ENTRY_DELETED"]);
-  await clock.act("timeEntries.restore", { timeEntryId: timer.id! });
-  expect(sent.at(-1)!.event).toBe("TIME_ENTRY_RESTORED");
+  /** The events of what a person does on Clockify's page. */
+  const onPage = async (action: "timeEntries.restore" | "timeEntries.split", more = {}) => {
+    const from = sent.length;
+    await clock.act(action, { timeEntryId: timer.id!, ...more });
+    return sent.slice(from).map(({ event }) => event);
+  };
+  const restored = ["TIME_ENTRY_RESTORED", "NEW_TIME_ENTRY"];
+  expect(await onPage("timeEntries.restore")).toEqual(restored);
   expect((await change("DELETE", `/time-entries/${timer.id}`)).sent).toEqual(removed.sent);
+  expect(await onPage("timeEntries.restore")).toEqual(restored);
+  expect(await onPage("timeEntries.split", { at: "2026-11-02T09:30:00Z" })).toEqual([
+    "TIME_ENTRY_UPDATED",
+    "TIME_ENTRY_SPLIT",
+    "NEW_TIME_ENTRY",
+  ]);
+});
 
-  await clock.act("timeEntries.restore", { timeEntryId: timer.id! });
-  const from = sent.length;
-  await clock.act("timeEntries.split", { timeEntryId: timer.id!, at: "2026-11-02T09:30:00Z" });
-  // Clockify's page also sent TIME_ENTRY_UPDATED for the first part and NEW_TIME_ENTRY for the second.
-  expect(sent.slice(from).map(({ event }) => event)).toEqual(["TIME_ENTRY_SPLIT"]);
+it("gives each event an example payload that the kit accepts, for the generated tests and the audit", () => {
+  const refused = CLOCKIFY_WEBHOOK_EVENT_NAMES.filter(
+    (event) => !decodeWebhookPayload(event, webhookExample(event, "workspace")).ok,
+  );
+  expect(refused).toEqual([]);
 });
 
 describe("the events that an add-on with tables needs are those that the emulator sends for one record", () => {

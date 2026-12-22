@@ -91,8 +91,9 @@ For a view or an action, call it as the page's script does: `clock.sendFromCompo
 
 It has `publicKeyPem`, `authToken`, `url`, `backendUrl`, `reportsUrl`, `ptoUrl`, `sendLifecycle`, `sendComponent`, `sendWebhook`, `settings`, `workspaceId`, `close`, `fetch`, `state`, `scope`, `workspace`, `userId`, `events`, `role`, `server`, `requests`, `fixtures`, `rateLimit`.
 
+- `unrecorded`: What this twin could not base on a recording, each thing once: the requests that it refused, the deliveries that it sent although no recording holds a body of their event, and what a task rate changes. A test that reads such a delivery proves nothing about Clockify.
 - `addonId`: Changes when INSTALLED follows DELETED, as a reinstall does on Clockify; the add-on user stays.
-- `addonUserId`: The add-on's own user: the installation token's `user` claim and the INSTALLED payload's `addonUserId`.
+- `addonUserId`: The add-on's own user: the installation token's `user` claim and the INSTALLED payload's `addonUserId`. A request with that token still acts as the workspace owner, as Clockify does.
 - `jwksUrl`: Use with the emulator fetch, or with HTTP after listen().
 - `listen`: Bind 127.0.0.1 and issue credentials with local service URLs.
 - `sendFromComponent`: Send a view GET or action POST as the component's script does: same-origin metadata, a fresh x-addon-token, and Origin on POST only.

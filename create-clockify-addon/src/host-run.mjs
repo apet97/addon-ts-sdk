@@ -15,6 +15,32 @@ function slug(path) {
   );
 }
 
+/** What the run shows to be wrong, one sentence each. */
+function* failures({ install, pages, webhooks, uninstall, blocked, errors }) {
+  if (install.status >= 300)
+    yield `The installation answered ${install.status}.`;
+  for (const { path, status, expected, outside = [] } of pages) {
+    if (status !== expected)
+      yield `${path} answered ${status} instead of ${expected}.`;
+    if (outside.length)
+      yield `${path} asked for something outside the host: ${outside.join(", ")}.`;
+  }
+  for (const { event, paths, status, reason, deliveries } of webhooks) {
+    if (status === "failed")
+      yield `${event} for ${paths.join(" and ")} failed: ${deliveries.map((row) => `${row.event} ${row.status}`).join(", ")}.`;
+    // The report proves nothing about a handler that did not run.
+    if (status === "not-triggered")
+      yield `The handler of ${event} at ${paths.join(" and ")} did not run: ${reason}`;
+  }
+  for (const { source, message } of errors)
+    yield `The add-on reported an error (${source}): ${message}`;
+  if (uninstall.status >= 300)
+    yield `The uninstall answered ${uninstall.status}.`;
+  for (const [table, rows] of Object.entries(uninstall.residual))
+    yield `The uninstall left ${rows} rows of the workspace in ${table}.`;
+  for (const origin of blocked) yield `The add-on tried to reach ${origin}.`;
+}
+
 /**
  * Child process entry: run the project's add-on in the local host, install it, open and
  * screenshot each page, trigger each declared webhook event, uninstall it and send a JSON report
@@ -95,19 +121,7 @@ export async function main(load, input) {
     await host.close();
     await storage.close?.();
   }
-  report.ok =
-    report.install.status < 300 &&
-    report.pages.every(
-      ({ status, expected, outside = [] }) =>
-        status === expected && !outside.length,
-    ) &&
-    report.webhooks.every(({ status }) => status !== "failed") &&
-    // A declared webhook must really be exercised: at least one delivery that the add-on accepted.
-    (!report.webhooks.length ||
-      report.webhooks.some(({ status }) => status === "delivered")) &&
-    report.uninstall.status < 300 &&
-    !Object.keys(report.uninstall.residual).length &&
-    !report.blocked.length &&
-    !report.errors.length;
+  report.failures = [...failures(report)];
+  report.ok = !report.failures.length;
   process.send?.({ type: "report", report });
 }
