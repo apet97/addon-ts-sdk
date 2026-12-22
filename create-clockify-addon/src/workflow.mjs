@@ -43,7 +43,7 @@ import {
 } from "./outside.mjs";
 import { project, reachedScripts } from "./project.mjs";
 import { installAdvice } from "./install-advice.mjs";
-import { loadInvariants } from "./invariants-check.mjs";
+import { invariantFindings, loadInvariants } from "./invariants-check.mjs";
 import {
   addonLines,
   overwriteRisks,
@@ -607,11 +607,13 @@ async function draft(directory) {
     );
   const asked = request.replace(/^# Request\s*/, "").trim();
   const decisions = decisionsOf(spec, plan, asked);
-  const ts = typescriptFor(directory);
-  const { suite, findings: found } = await loadInvariants(ts, directory, plan);
-  const findings = [...ruleFindings(directory, { spec, plan }), ...found];
-  // Without the loaded suite there is nothing to propose or to compare.
-  if (!suite) requireNoFindings({ findings, decisions });
+  const { suite, findings } = await loadInvariants(directory, plan);
+  if (!suite) {
+    const result = { spec, plan, decisions };
+    // The full list comes first: a type error often says why the file does not load.
+    await requireNoFindings(directory, result);
+    refuseFindings(findings, result);
+  }
   // The answers belong in the rules, so the questions come before the rules exist.
   const unwritten =
     !suite.invariants.length && !suite.settled.length
@@ -630,7 +632,7 @@ async function draft(directory) {
     peer(sdk + "/stores/sql", directory).CLOCKIFY_INSTALLATIONS_TABLE_SQL,
     plan.kept,
   );
-  const untested = untestedDecisions(ts, spec, [
+  const untested = untestedDecisions(typescriptFor(directory), spec, [
     invariantsText,
     // The generator writes this test for a projection, so the approval need not wait for one.
     ...(spec.projections ? [projectionTest(spec)] : []),
@@ -694,7 +696,7 @@ async function draft(directory) {
     effects,
     suite,
     spec,
-    findings,
+    plan,
     decisions,
     untested,
   };
@@ -757,33 +759,46 @@ function changesSince(approval, { reviewed, hashes, outline, directory }) {
   ];
 }
 
-/** What the readiness audit would refuse in the spec. */
-const ruleFindings = (directory, { spec, plan }) =>
-  [
+/**
+ * Everything that a later step would refuse and that shows without generated code, as one list. A change to the
+ * spec or the invariants after the approval costs the person a second one, so the proposal waits for these.
+ */
+async function findingsOf(directory, { spec, plan }) {
+  const rules = [
     planRule(directory, plan.manifest, spec),
     storageRule(spec.store),
     keyRule(plan.manifest.key),
-  ]
-    .filter(({ status }) => status === "fail")
-    .map(({ id, message }) => ({
-      code: "E_NOT_READY",
-      message: `${id}: ${message}`,
-    }));
+  ];
+  return [
+    ...rules
+      .filter(({ status }) => status === "fail")
+      .map(({ id, message }) => ({
+        code: "E_NOT_READY",
+        message: `${id}: ${message}`,
+      })),
+    ...(await invariantFindings(typescriptFor(directory), directory, plan)),
+  ];
+}
 
-/**
- * Refuse files with findings, before a person reads the proposal and again before the approval is recorded. The
- * findings are everything that a later step would refuse and that shows without generated code, as one list. A change
- * to the spec or the invariants after the approval costs the person a second one, so the proposal waits for these.
- */
-function requireNoFindings({ findings, decisions }) {
-  if (!findings.length) return;
+/** Refuse files with findings, before a person reads the proposal and again before the approval is recorded. */
+async function requireNoFindings(directory, result) {
+  const findings = await findingsOf(directory, result);
+  if (findings.length) refuseFindings(findings, result);
+}
+
+function refuseFindings(findings, { suite, decisions }) {
   const open = decisions
     .filter((state) => state.open)
-    .map(({ point }) => point.id);
+    .map(({ point }) => point.id)
+    .join(", ");
+  // The answers belong in the rules, so a file that does not load yet comes with the questions themselves.
+  const questions = suite
+    ? open && `The proposal will also ask: ${open}.`
+    : unanswered(decisions);
   refuse(
     "E_WORKFLOW_FINDINGS",
     `${findings.length} finding${findings.length === 1 ? "" : "s"}`,
-    `A later step refuses this, and each correction then needs a new approval. Correct it, then propose again. ${workflowFiles.proposal} was not updated.\n\n${findings.map(({ code, message }) => `- ${code} ${message}`).join("\n")}${open.length ? `\n\nThe proposal will also ask: ${open.join(", ")}.` : ""}`,
+    `A later step refuses this, and each correction then needs a new approval. Correct it, then propose again. ${workflowFiles.proposal} was not updated.\n\n${findings.map(({ code, message }) => `- ${code} ${message}`).join("\n")}${questions ? `\n\n${questions}` : ""}`,
   );
 }
 
@@ -825,7 +840,7 @@ export async function proposeAddon({ directory = "." } = {}) {
       result.missing.join(", "),
       "Write these files first. Start with --workflow start.",
     );
-  requireNoFindings(result);
+  await requireNoFindings(target, result);
   await writeFile(join(target, workflowFiles.proposal), result.proposal);
   return {
     directory: target,
@@ -966,7 +981,7 @@ export async function approveAddon({
       `The proposal is missing or out of date. Run ${command(target, "propose")} and review it again.`,
     );
   // The text of the proposal does not show every change to the invariants or to a migration.
-  requireNoFindings(state.current);
+  await requireNoFindings(target, state.current);
   if (unattended !== true)
     await confirmAtTerminal({
       by: by.trim(),
@@ -1646,7 +1661,8 @@ export async function runWorkflow({ directory = ".", offline } = {}) {
         command(target, "propose"),
       );
     requireDecisions(state.current.decisions);
-    if (!state.approved && !proposed) requireNoFindings(state.current);
+    if (!state.approved && !proposed)
+      await requireNoFindings(target, state.current);
     done("proposal", `${workflowFiles.proposal} is current.`, {
       digest: state.current.digest,
     });

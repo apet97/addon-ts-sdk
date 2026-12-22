@@ -470,8 +470,12 @@ function unknownCalls(ts, program, source, plan) {
   return found;
 }
 
-/** Load the invariants in a process of their own, build each run's emulator, inject each fault and run the migrations. */
-async function trial(directory, spec, known, generated) {
+/**
+ * Load the invariants in a process of their own: their rules, steps and faults (`suite`, absent when they do not load).
+ * With the `known` options of a suite, that process also builds each run's emulator, injects each fault and runs the
+ * migrations.
+ */
+async function trial(directory, spec, generated, known) {
   const loader = locate("tsx", directory);
   if (!loader) refuse("E_SPEC_PEER", "tsx", installAdvice("tsx", directory));
   if (!locate(`${testkit}/addon`, directory))
@@ -529,42 +533,33 @@ async function trial(directory, spec, known, generated) {
   }
 }
 
-/**
- * The rules, steps and faults of the loaded invariants (`suite`, absent when they do not load), and everything about them
- * and the migrations that a later step would refuse (`findings`), without generated code.
- */
-export async function loadInvariants(ts, directory, plan) {
+/** The rules, steps and faults of the loaded invariants (`suite`), or why they do not load (`findings`). */
+export const loadInvariants = (directory, plan) =>
+  trial(directory, plan.spec, generatedFiles(directory, plan));
+
+/** Everything about the invariants and the migrations that a later step would refuse, without generated code. */
+export async function invariantFindings(ts, directory, plan) {
   const generated = generatedFiles(directory, plan);
   const { program, source, names } = programOf(ts, directory, generated);
   const errors = typeErrors(ts, program, source);
   const known = knownOptions(ts, program, names);
-  // A type error makes the rules that read the types guess.
-  const lint = errors.length
-    ? []
-    : await lintErrors(directory, program, source);
-  const { suite, findings } = await trial(
-    directory,
-    plan.spec,
-    known,
-    generated,
-  );
-  return {
-    suite,
-    findings: [
-      ...errors.map((message) => ({
-        code: "E_INVARIANTS_TYPES",
-        message,
-      })),
-      ...lint.map((message) => ({ code: "E_INVARIANTS_LINT", message })),
-      ...uncoveredImports(ts, source).map((message) => ({
-        code: "E_INVARIANTS_IMPORT",
-        message,
-      })),
-      ...unknownCalls(ts, program, source, plan).map((message) => ({
-        code: "E_INVARIANTS_UNKNOWN_PART",
-        message: `${message} Correct the name, or add the part to addon.spec.json.`,
-      })),
-      ...findings,
-    ],
-  };
+  return [
+    ...errors.map((message) => ({
+      code: "E_INVARIANTS_TYPES",
+      message,
+    })),
+    // A type error makes the rules that read the types guess.
+    ...(errors.length ? [] : await lintErrors(directory, program, source)).map(
+      (message) => ({ code: "E_INVARIANTS_LINT", message }),
+    ),
+    ...uncoveredImports(ts, source).map((message) => ({
+      code: "E_INVARIANTS_IMPORT",
+      message,
+    })),
+    ...unknownCalls(ts, program, source, plan).map((message) => ({
+      code: "E_INVARIANTS_UNKNOWN_PART",
+      message: `${message} Correct the name, or add the part to addon.spec.json.`,
+    })),
+    ...(await trial(directory, plan.spec, generated, known)).findings,
+  ];
 }

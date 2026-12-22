@@ -39,13 +39,13 @@ it("prints the open questions before the invariants exist", async () => {
   const directory = await started();
   const questions = ["period.timeZone: ", "period.weekStart: ", "people.viewers: "];
   const file = join(directory, "workflow/invariants.ts");
-  for (const [text, missing] of [
-    [await readFile(file, "utf8"), "Declare at least one business invariant"],
-    [withoutSteps, "Declare at least one step"],
+  for (const [text, code, missing] of [
+    [await readFile(file, "utf8"), "E_WORKFLOW", "Declare at least one business invariant"],
+    [withoutSteps, "E_WORKFLOW_FINDINGS", "does not load: Declare at least one step."],
   ] as const) {
     await writeFile(file, text);
     const error = await refusal(directory);
-    expect(error).toMatchObject({ code: "E_WORKFLOW" });
+    expect(error).toMatchObject({ code });
     expect(error!.message).toContain(missing);
     for (const question of questions) expect(error!.message).toContain(question);
     // Each question comes with the edit of the spec that answers it.

@@ -6,9 +6,10 @@ import { database } from "./probe.mjs";
 import { ownMigrations } from "./stored-tables.mjs";
 
 /**
- * Run by `loadInvariants` in a process of its own, since it loads the author's file. It writes the findings and what
- * the proposal shows of the suite as JSON. No handler exists yet, so no step and no rule runs: the harness only builds
- * the emulator of each run and runs the setup up to the point where it needs the add-on.
+ * Run in a process of its own, since it loads the author's file. It writes what the proposal shows of the suite, and the
+ * findings, as JSON. With the `known` options it also checks the suite and the migrations. No handler exists yet, so no
+ * step and no rule runs: the harness only builds the emulator of each run and runs the setup up to the point where it
+ * needs the add-on.
  */
 
 const file = "workflow/invariants.ts";
@@ -112,7 +113,7 @@ const rulesOf = (list = []) =>
   list.map(({ name, description }) => ({ name, description }));
 
 /** What the proposal shows of the suite, whether its file holds a rule or a step as text or makes it with code. */
-const shownOf = ({ steps, faults = [], upgrade, ...suite }) => ({
+const shownOf = ({ steps = [], faults = [], upgrade, ...suite }) => ({
   invariants: rulesOf(suite.invariants),
   settled: rulesOf(suite.settled),
   upgrade: rulesOf(upgrade?.invariants),
@@ -281,8 +282,8 @@ async function checkMigrations({ store, migrations = [] }, kept) {
   }
 }
 
-const { manifest, kept } = compileSpec(spec, { directory, source: directory });
-await checkMigrations(spec, kept);
+const plan = known && compileSpec(spec, { directory, source: directory });
+if (plan) await checkMigrations(spec, plan.kept);
 // The invariants test runs in the project's folder.
 process.chdir(directory);
 let suite;
@@ -293,7 +294,7 @@ try {
     pathToFileURL(join(directory, file)).href
   );
   suite = shownOf(invariants);
-  await checkSuite(invariants, manifest, checkInvariants);
+  if (plan) await checkSuite(invariants, plan.manifest, checkInvariants);
 } catch (error) {
   report("E_INVARIANTS_LOAD", `${file} does not load: ${text(error)}`);
 }
