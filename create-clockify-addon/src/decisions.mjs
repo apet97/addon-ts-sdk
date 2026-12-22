@@ -187,7 +187,8 @@ export const decisionPoints = Object.freeze([
     group: "periods",
     question: "In which time zone does a day, a week or a month start?",
     raisedBy: [
-      { uses: periodReads },
+      { uses: periodReads, outsideStops: true },
+      { uses: periodReads, words: true },
       { dates: true },
       { uses: ["holidays.list"], words: true },
       { events: entryEvents, stores: true, words: true },
@@ -292,8 +293,6 @@ export const decisionPoints = Object.freeze([
       { uses: timeReads },
       { events: ["NEW_TIME_ENTRY", "TIME_ENTRY_UPDATED"] },
     ],
-    words:
-      /\b(?:running|timers?|in progress|live|right now|currently|finished|stopped)\b/gi,
     scene:
       "Ana started a timer at 09:00. It is still running at 11:00, when the add-on reads her time.",
     options: [
@@ -321,8 +320,6 @@ export const decisionPoints = Object.freeze([
     group: "periods",
     question: "Do breaks, holidays and time off count?",
     raisedBy: [{ uses: timeReads }, { events: entryEvents, stores: true }],
-    words:
-      /\b(?:breaks?|lunch|holidays?|vacations?|time off|leave|sick days?|working time|worked)\b/gi,
     scene:
       "On Monday 12 January 2026 Ana logs 7 hours of work and a break of 30 minutes. On Tuesday she is on leave, and Clockify holds a time-off entry of 8 hours for that day. Clockify gives each of the three as a time entry, with the type REGULAR, BREAK or TIME_OFF.",
     options: [
@@ -786,6 +783,17 @@ const calls = (slots, operations) =>
       : [];
   });
 
+/** A slot without the read that `stopTimer` makes before it stops the timer of a person. */
+const withoutStop = (slot) =>
+  slot.uses.includes("timeEntries.updateForUser")
+    ? {
+        ...slot,
+        uses: slot.uses.filter(
+          (operation) => operation !== "timeEntries.listForUser",
+        ),
+      }
+    : slot;
+
 /** The inputs of a view or an action that a test accepts, by slot. */
 const inputs = (slots, accepts) =>
   slots.flatMap((slot) => {
@@ -812,12 +820,15 @@ const conditions = {
         ]
       : [];
   },
-  // A projection lists people only to read the entries of each, as a webhook does to find the one of its event.
-  uses: (operations, { slots, kept }, { outsideWebhooks }) =>
+  // A projection lists people only to read the entries of each, as a webhook does to find the one of its event. A
+  // handler that stops a timer lists the entries of its person to find the timer again, not to read a period.
+  uses: (operations, { slots, kept }, { outsideWebhooks, outsideStops }) =>
     calls(
       outsideWebhooks
         ? slots.filter(({ type }) => type !== "Webhook")
-        : [...slots, ...kept],
+        : outsideStops
+          ? [...slots.map(withoutStop), ...kept]
+          : [...slots, ...kept],
       operations,
     ),
   events: (wanted, { spec, kept }) => [

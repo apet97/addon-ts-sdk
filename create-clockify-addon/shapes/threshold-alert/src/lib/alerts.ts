@@ -1,4 +1,7 @@
-import type { TypedOutsideService } from "@apet97/clockify-addon-sdk/define";
+import type {
+  DeliveryMessage,
+  DeliveryResult,
+} from "@apet97/clockify-addon-sdk/define";
 import {
   sql,
   sqlInt,
@@ -6,16 +9,9 @@ import {
   sqlText,
   type SqlDatabase,
 } from "@apet97/clockify-addon-sdk/stores/sql";
-import { postSigned } from "./signed-post.js";
 
-export const ID_HEADER = "x-alert-id";
-export const SIGNATURE_HEADER = "x-alert-signature";
-
-export type Delivery =
-  "pending" | "delivered" | "refused" | "uncertain" | "unsent";
-
-export interface Alert {
-  readonly id: string;
+/** A threshold that the hours of a project have reached in a month. */
+export interface Crossing {
   readonly projectId: string;
   readonly projectName: string;
   readonly percent: number;
@@ -24,7 +20,12 @@ export interface Alert {
   readonly usedMs: number;
   readonly limitMs: number;
   readonly raisedAt: number;
-  readonly delivery: Delivery;
+}
+
+export interface Alert extends Crossing {
+  readonly id: string;
+  /** Where its message stands. `unsent`: there was no address. */
+  readonly delivery: DeliveryResult["status"] | "unsent";
   readonly reason?: string;
 }
 
@@ -35,32 +36,31 @@ export function database(db: SqlDatabase | undefined): SqlDatabase {
 }
 
 /** Add an alert, unless this threshold already has one for the project and the month. */
-export const raise = (workspaceId: string, alert: Alert) =>
+export const raise = (workspaceId: string, crossing: Crossing) =>
   sql(
-    "INSERT INTO alerts (workspace_id, alert_id, project_id, project_name, percent, period, used_ms, limit_ms, raised_at, delivery) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (workspace_id, project_id, period, percent) DO NOTHING RETURNING alert_id",
+    "INSERT INTO alerts (workspace_id, alert_id, project_id, project_name, percent, period, used_ms, limit_ms, raised_at, delivery) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'waiting') ON CONFLICT (workspace_id, project_id, period, percent) DO NOTHING",
     [
       workspaceId,
-      alert.id,
-      alert.projectId,
-      alert.projectName,
-      alert.percent,
-      alert.period,
-      alert.usedMs,
-      alert.limitMs,
-      alert.raisedAt,
-      alert.delivery,
+      crypto.randomUUID(),
+      crossing.projectId,
+      crossing.projectName,
+      crossing.percent,
+      crossing.period,
+      crossing.usedMs,
+      crossing.limitMs,
+      crossing.raisedAt,
     ],
   );
 
+/** Note where the message of an alert stands. */
 export const settle = (
   workspaceId: string,
   id: string,
-  delivery: Delivery,
-  reason: string | null,
+  { status, reason }: { status: Alert["delivery"]; reason?: string },
 ) =>
   sql(
-    "UPDATE alerts SET delivery = ?, reason = ? WHERE workspace_id = ? AND alert_id = ? AND delivery = 'pending'",
-    [delivery, reason, workspaceId, id],
+    "UPDATE alerts SET delivery = ?, reason = ? WHERE workspace_id = ? AND alert_id = ?",
+    [status, reason ?? null, workspaceId, id],
   );
 
 /** How many alerts the workspace has. */
@@ -76,16 +76,16 @@ export async function alertCount(
   return sqlInt(row?.n, "n");
 }
 
-/** The newest alerts, or the oldest ones that wait to be sent. */
+/** The 100 newest alerts, or every alert whose message waits, oldest first. */
 export async function alerts(
   db: SqlDatabase,
   workspaceId: string,
-  { pending = false, limit = 100 } = {},
+  { waiting = false } = {},
 ): Promise<Alert[]> {
   const rows = await db.run(
     sql(
-      `SELECT * FROM alerts WHERE workspace_id = ? ${pending ? "AND delivery = 'pending' ORDER BY raised_at, alert_id" : "ORDER BY raised_at DESC, alert_id"} LIMIT ?`,
-      [workspaceId, limit],
+      `SELECT * FROM alerts WHERE workspace_id = ? ${waiting ? "AND delivery = 'waiting' ORDER BY raised_at, alert_id" : "ORDER BY raised_at DESC, alert_id LIMIT 100"}`,
+      [workspaceId],
     ),
   );
   return rows.map((row) => {
@@ -99,31 +99,27 @@ export async function alerts(
       usedMs: sqlInt(row.used_ms, "used_ms"),
       limitMs: sqlInt(row.limit_ms, "limit_ms"),
       raisedAt: sqlInt(row.raised_at, "raised_at"),
-      delivery: sqlText(row.delivery, "delivery") as Delivery,
+      delivery: sqlText(row.delivery, "delivery") as Alert["delivery"],
       ...(reason !== undefined && { reason }),
     };
   });
 }
 
-/** Send one alert. The receiver gets the hours as numbers. */
-export const send = (
-  service: TypedOutsideService,
-  url: string,
-  secret: string,
+/** The message of an alert. The receiver gets the hours as numbers. */
+export const alertMessage = (
   alert: Alert,
-) =>
-  postSigned(service, {
-    url,
-    secret,
+  destination: string,
+  secret: string,
+): DeliveryMessage => ({
+  id: alert.id,
+  to: destination,
+  sign: { header: "x-alert-signature", secret },
+  body: {
     id: alert.id,
-    idHeader: ID_HEADER,
-    signatureHeader: SIGNATURE_HEADER,
-    content: {
-      id: alert.id,
-      project: { id: alert.projectId, name: alert.projectName },
-      threshold: alert.percent,
-      month: alert.period,
-      hours: alert.usedMs / 3_600_000,
-      limitHours: alert.limitMs / 3_600_000,
-    },
-  });
+    project: { id: alert.projectId, name: alert.projectName },
+    threshold: alert.percent,
+    month: alert.period,
+    hours: alert.usedMs / 3_600_000,
+    limitHours: alert.limitMs / 3_600_000,
+  },
+});

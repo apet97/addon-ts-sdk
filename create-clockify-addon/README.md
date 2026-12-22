@@ -396,7 +396,8 @@ that a tool can read. The checks are:
   whichever timer runs (`E_RECORD_UNNAMED`) fail too, and have no such comment.
   A limit in hours with a fraction fails with `E_HOURS_FRACTION`, unless a
   `// hours-fraction: <reason>` comment above it says why the number is whole or
-  is no number of hours. A read of `amount` of a detailed report row fails with
+  is no number of hours. A value with the name of an `INTEGER` column is whole,
+  when no input for a fraction has that name. A read of `amount` of a detailed report row fails with
   `E_ROUNDED_AMOUNT` (`// rounded-amount: <reason>` accepts it), and time added
   to or taken off the start of a local day fails with `E_RAW_DAY_HOUR`
   (`// raw-day-hour: <reason>`). A send with `ctx.outside` where nobody waits for
@@ -636,7 +637,10 @@ that reads other entry types than `period.entryTypes` records. With the choice `
 time only from reports or from a projection without timers. `ctx.days` without a time zone and
 `ctx.timeZone` hold the zone of the viewer's token, which is UTC for a workspace owner, so they do not
 count as `viewer`: take the zone from `viewerCalendar`. That zone also counts for `user`, because on a
-page of the viewer's own entries both are one person. The proposal lists a risk when `people.viewers`
+page of the viewer's own entries both are one person. The plain dates `from` and `through` of
+`localPeriod` are the same in each zone, so they contradict nothing. One read for people in several
+zones needs a window that is a day longer on each side, and `dayIn` then gives each entry its day.
+Such a window can be in UTC: a `// wide-window: <reason>` comment above it accepts it. The proposal lists a risk when `people.viewers`
 and the access level of a page disagree. The kit cannot check the other answers in code; the reviewer
 and the invariants cover them.
 `decisionPoints` exports the questions, the rules that raise them and their options.

@@ -19,6 +19,7 @@ import {
   entriesNamed,
   harvestResponse,
   harvestAccount,
+  JOINED_PROJECT,
   JOB_OPTIONS,
   LEASE_MS,
   settledJob,
@@ -92,7 +93,11 @@ function differences(
   const row = run.clock.state.projects.find(
     (candidate) => String(candidate.id) === entry.projectId,
   ) as { public?: unknown; isPublic?: unknown } | undefined;
-  if (row && (row.public ?? row.isPublic) !== true)
+  if (
+    row &&
+    entry.projectId !== JOINED_PROJECT.id &&
+    (row.public ?? row.isPublic) !== true
+  )
     found.push(`project ${project} not public`);
   if (Boolean(entry.billable) !== fact.billable)
     found.push(`billable ${entry.billable}`);

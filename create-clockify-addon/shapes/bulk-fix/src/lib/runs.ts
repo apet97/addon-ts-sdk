@@ -4,7 +4,14 @@ export const RUNS = "runs";
 export const MAX_ENTRIES = 200;
 
 export type Outcome =
-  "waiting" | "fixed" | "already right" | "deleted" | "not sent" | "unknown";
+  | "waiting"
+  | "fixed"
+  | "already right"
+  | "deleted"
+  | "not sent"
+  | "unknown"
+  /** Clockify refuses the entry as it would be after the fix, for this reason. */
+  | `refused: ${string}`;
 
 /** One fix: the entries that an admin chose, the text and the outcome for each entry. */
 export interface Run {

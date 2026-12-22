@@ -24,7 +24,9 @@ const nudges =
 /** Whether the request raises the question where the add-on of this spec runs, and why. */
 function asked(request: string, spec: object) {
   const states = decisionsOf(spec, compileSpec(spec), request);
-  const found = summarizeDecisions(states).find(({ id }) => id === "hosting.platform");
+  const found = summarizeDecisions(states).find(
+    ({ id }: { id: string }) => id === "hosting.platform",
+  );
   return found && { open: found.open, triggers: found.triggers };
 }
 
