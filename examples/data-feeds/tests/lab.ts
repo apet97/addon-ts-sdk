@@ -89,6 +89,14 @@ function entry(
 
 export type Entry = ReturnType<typeof entry>;
 
+/** The same entries with their rates in another currency. */
+export const inCurrency = (made: readonly Entry[], currency: string): Entry[] =>
+  made.map((item) => ({
+    ...item,
+    hourlyRate: { ...item.hourlyRate, currency },
+    costRate: { ...item.costRate, currency },
+  }));
+
 /** The zones the scenarios read reports in. */
 export const ZONES = ["UTC", "Europe/Belgrade", "America/New_York"] as const;
 
@@ -340,17 +348,14 @@ export function feedTwin(
       const report = (asked: typeof measure) =>
         (asked === "EARNED" ? built : built.amounts(asked)).summary();
       // A plan without the measure's feature refuses the report (403). The feed must then serve the time and no
-      // money, which is what the report without amounts holds. Its billable time is no evidence either, as when
-      // the amounts are hidden from the caller.
+      // money, which is what the report without amounts holds.
       return report(measure).catch(async (error: unknown) => {
         if (
           measure === "HIDE_AMOUNT" ||
           (error as { statusCode?: unknown } | null)?.statusCode !== 403
         )
           throw error;
-        const run = await report("HIDE_AMOUNT");
-        const { billableSeconds: _hidden, ...totals } = run.totals;
-        return { ...run, totals };
+        return { ...(await report("HIDE_AMOUNT")), amountsHidden: true };
       });
     },
     rewrite(change) {
@@ -453,7 +458,12 @@ export async function expectedTotals(
     else if (metric === "duration")
       expectations.set(metric, run.totals.seconds ?? null);
     else if (metric === "billableDuration")
-      expectations.set(metric, run.totals.billableSeconds ?? null);
+      // Clockify reports 0 billable time in every report without amounts (its behaviour model, data.earned-time), so
+      // that 0 says nothing.
+      expectations.set(
+        metric,
+        run.amountsHidden ? null : (run.totals.billableSeconds ?? null),
+      );
     else {
       for (const { currency, amounts } of run.amounts.byCurrency) {
         const value = amounts[measure as "EARNED"];
