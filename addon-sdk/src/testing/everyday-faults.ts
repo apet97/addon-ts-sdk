@@ -2,6 +2,7 @@
 import { isPresent, type Declared, type People } from "./everyday";
 import type { DefaultName } from "./invariants";
 import type { VirtualTime } from "./virtual-time";
+import { cloneOf } from "../shared/clone";
 
 const MINUTE = 60_000;
 /** A client without a deadline of its own would wait forever, and so would the test. */
@@ -72,7 +73,7 @@ const accepted = () => new Response(null, { status: 200 });
 async function post(request: Request, next: Send, time: VirtualTime) {
   for (const pause of [0, ...REDELIVERY_MS]) {
     if (pause) await time.advance(pause);
-    const { status } = await next(request.clone());
+    const { status } = await next(cloneOf(request));
     if (status < 300) return;
   }
 }
@@ -124,7 +125,7 @@ const meanwhile =
     return {
       async deliver(request, next) {
         if (moment === "while its delivery was on the way" && !edited) {
-          const { id: entryId } = (await request.clone().json()) as { id: string };
+          const { id: entryId } = (await cloneOf(request).json()) as { id: string };
           if (people.entry(entryId) && people.mayChange(entryId)) await change(entryId);
         }
         return next(request);
@@ -188,7 +189,7 @@ export const EVERYDAY_FAULTS: readonly EverydayFault[] = [
     start: ({ hit }) => ({
       async deliver(request, next) {
         hit();
-        await next(request.clone());
+        await next(cloneOf(request));
         return next(request);
       },
     }),
@@ -443,7 +444,7 @@ export const EVERYDAY_FAULTS: readonly EverydayFault[] = [
             return next(request);
           }
           const response = await next(request);
-          const rows: unknown = response.ok ? await response.clone().json() : [];
+          const rows: unknown = response.ok ? await cloneOf(response).json() : [];
           if (Array.isArray(rows))
             firstPages.set(
               pathname,

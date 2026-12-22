@@ -292,7 +292,8 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 - `--ready` fails when the cron triggers in `wrangler.toml` do not keep the period of each scheduled
   job, and names the trigger that does. It judges the top level and each environment that has its
   own triggers alone, accepts more triggers than a job needs, and names a trigger that it cannot
-  read.
+  read. When the installation starts a job, it asks for a trigger on each day, which also tries a
+  failed set-up again.
 - `--check` follows a Clockify resource that the code passes to a function of the project, as in
   `budgetsOf(project, ctx.clockify.tasks)`. Before, it reported the operation as unused and advised
   to remove it. It follows both sides of a condition, a function typed by a type alias, an interface
@@ -579,6 +580,10 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   so the person who approves did not see one that code makes, such as `...kinds.map((kind) => ({ name: … }))`.
 - A request to the add-on that gets no answer in time names its path, the time and the Clockify request that it waited for.
   Before, a test with `sendComponent` and the other send functions of the emulator ended with `error: ''`.
+- On Node before 22.21, and on 24.0 to 24.4, a write to Clockify could fail before it was sent, with "Cannot construct a
+  Request with a Request object that has already been used", and `--ready` could end with "Body has already been
+  consumed". There, a request or an answer loses its body when a copy of it is freed from memory. The kit and the
+  creator now keep the copy as long as the original.
 - `--host` exits 1 when the handler of a declared event did not run, and `failures` in its report names each problem in
   a sentence. One delivered event used to be enough. Each time-off event asks for a day of its own, and each approval
   event submits a week of its own with an hour on a project, so all of them arrive in one run, in any order, and a

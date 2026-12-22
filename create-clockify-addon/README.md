@@ -409,7 +409,12 @@ expects one of them to fail. Three kinds of bugs are tried, in this order:
 
 A test notices a bug when it fails twice with the bug, and the unchanged copy passes the same test
 twice at the same time. A test that fails there needs a port, a file or much time for itself. It is not
-used, with `warning E_PLANTED_TEST`.
+used, with `warning E_PLANTED_TEST`, and a bug that only this test notices counts as missed. `npm run ready`
+names such a test when a bug was missed.
+
+In a project with `"runtime": "worker"`, a test can bundle `src` and run it in a Worker. The bundle has
+the bug too, so such a test counts when it fails. The check records only what runs in Node, so it says "No
+test in Node runs this code" also when a Worker runs it.
 
 A missed bug prints `warning E_PLANTED_BUG` with the place, what somebody would see, and what to
 check. `npm run verify` still passes. `npm run ready` and `--workflow verify` fail.
@@ -450,8 +455,9 @@ that a tool can read. The checks are:
   is a warning, because the spec does not say whose record it is.
 - `storage` and `deployment`: the store keeps installations, `.gitignore`
   excludes `.env` and `.dev.vars`, and a D1 project has a cron trigger that keeps the period of
-  each scheduled job and no `ADDON_KEY` in `wrangler.toml`. The placeholder of the D1 database ID
-  is a warning: the first `npm run deploy` creates the database and writes its ID.
+  each scheduled job and no `ADDON_KEY` in `wrangler.toml`. When the installation starts a job, a
+  trigger must fire on each day, because it also tries a failed set-up again. The placeholder of the
+  D1 database ID is a warning: the first `npm run deploy` creates the database and writes its ID.
   An environment with its own triggers must keep the periods too. Write triggers with numbers,
   because the check does not read names such as `MON`.
 - `scopes`: the static scope check of `--check` and `checkAddonScopes()`. Each

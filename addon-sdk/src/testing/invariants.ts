@@ -2,6 +2,7 @@ import { redefineAddon, type CompiledAddon, type RuntimeEnv } from "../define";
 import type { AddonInstance } from "../define/instance";
 import type { AddonEvent } from "../define/observe";
 import type { SqlDatabase, SqlMigration } from "../stores/sql";
+import { cloneOf } from "../shared/clone";
 import { withOwnErrors } from "../shared/own-errors";
 import {
   aimFaults,
@@ -947,7 +948,7 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
           inbound.repeat--;
           count(faultCounts, "webhook-repeat");
           trace.push(`repeated delivery of ${event}`);
-          await app.fetchHandler(request.clone());
+          await app.fetchHandler(cloneOf(request));
         }
         if (event && trouble?.deliver) return trouble.deliver(request, receive);
         return app.fetchHandler(request);

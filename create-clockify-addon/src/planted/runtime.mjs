@@ -1,13 +1,11 @@
 // Copied into a temporary copy of an add-on's src while its tests run with a planted bug. Never part of an add-on:
-// the project's own src does not import it, and no package exports it.
-import { appendFileSync, readFileSync } from "node:fs";
+// the project's own src does not import it, and no package exports it. A test can also bundle the copy for a Worker, so
+// this file imports nothing of Node. In a Worker the bug works, and nothing is recorded.
+import planted from "./bug.mjs";
+import { cloneOf } from "./clone.mjs";
 import { steady } from "./steady.mjs";
 
-/** The bug of this copy: `{ helper, bug }`, or `{}` for a copy without a bug in a helper. */
-const planted = JSON.parse(
-  readFileSync(new URL("./bug.json", import.meta.url), "utf8"),
-);
-const record = process.env.CLOCKIFY_PLANTED_RECORD;
+const record = globalThis.process?.env?.CLOCKIFY_PLANTED_RECORD;
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
 
@@ -20,11 +18,11 @@ const users = new Set();
 /** The add-on's ID in the emulator, which is a random one for each run. */
 const addons = new Set();
 
-process.on("exit", () => {
-  const known = (text) =>
-    [...addons].reduce((all, id) => all.replaceAll(id, "~addon"), text);
-  if (record)
-    appendFileSync(
+if (record)
+  process.on("exit", () => {
+    const known = (text) =>
+      [...addons].reduce((all, id) => all.replaceAll(id, "~addon"), text);
+    process.getBuiltinModule("node:fs").appendFileSync(
       record,
       JSON.stringify({
         sites,
@@ -36,7 +34,7 @@ process.on("exit", () => {
         ]),
       }) + "\n",
     );
-});
+  });
 
 // Probes of the code bugs.
 
@@ -90,8 +88,10 @@ function saw(what, body, now) {
 
 function remember(token) {
   try {
+    // A Worker has no Buffer. An ID is ASCII, so it does not matter how atob reads other text.
+    const claims = token.split(".")[1];
     const { user, addonId } = JSON.parse(
-      Buffer.from(token.split(".")[1], "base64url").toString(),
+      atob(claims.replaceAll("-", "+").replaceAll("_", "/")),
     );
     if (typeof user === "string") users.add(user);
     if (typeof addonId === "string") addons.add(addonId);
@@ -105,11 +105,14 @@ function watchedFetch(now, send = globalThis.fetch) {
     const request = new Request(input, init);
     const { pathname } = new URL(request.url);
     if (request.method !== "GET")
-      saw(`${request.method} ${pathname}`, await request.clone().text(), now());
+      saw(
+        `${request.method} ${pathname}`,
+        await cloneOf(request).text(),
+        now(),
+      );
     const response = await send(request);
     if (request.method === "GET" && pathname.endsWith("/users") && response.ok)
-      for (const { id } of await response
-        .clone()
+      for (const { id } of await cloneOf(response)
         .json()
         .catch(() => []))
         users.add(id);
