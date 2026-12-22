@@ -628,7 +628,7 @@ export default handler;
       await mkdir(join(directory, "src/lib"), { recursive: true });
       await writeFile(
         join(directory, "src/lib/stamp.ts"),
-        "const read = Date.now;\nexport const stamp = () => read();\n",
+        'const read = Date.now;\nexport const stamp = () => read() - Date["now"]();\n',
       );
       const report = await checkAddonScopes({ directory });
       expect(report.ok).toBe(false);
@@ -636,6 +636,7 @@ export default handler;
         ["E_RAW_CLOCK", view, at(source, "Date.now()")],
         ["E_RAW_CLOCK", view, at(source, "new Date()")],
         ["E_RAW_CLOCK", view, at(source, "performance.timeOrigin")],
+        ["E_RAW_CLOCK", view, "src/lib/stamp.ts:2"],
         ["E_RAW_CLOCK", view, "src/lib/stamp.ts:1"],
       ]);
       const { message } = report.findings[0]!;

@@ -304,20 +304,46 @@ function invariantOutline(text, directory) {
     /** Each named object with its code, for the comparison with the approved invariants. */
     items: [],
   };
-  const spans = [];
+  const named = new Set();
+  /**
+   * The code of a node as its tokens and comments, without the nodes in `left`. Prettier lays a list out again when an
+   * item comes or goes, so white space, a comma before a closing bracket and the comma of a left item are no code.
+   */
+  const codeOf = (root, left) => {
+    const found = [];
+    let end = root.getStart(source);
+    let afterLeft = false;
+    const add = (node) => {
+      // A comment is the text before the next token.
+      if (ts.isJSDoc(node)) return;
+      if (!left.has(node) && !ts.isToken(node))
+        return node.getChildren(source).forEach(add);
+      const comment = text.slice(end, node.getStart(source)).trim();
+      if (comment) found.push(comment.replace(/\s*\n\s*/g, "\n"));
+      end = node.getEnd();
+      if (left.has(node)) {
+        afterLeft = true;
+        return;
+      }
+      const word = node.getText(source);
+      if (word === "," && afterLeft) return;
+      afterLeft = false;
+      if (/^[)\]}]$/.test(word) && found.at(-1) === ",") found.pop();
+      found.push(word);
+    };
+    add(root);
+    return JSON.stringify(found);
+  };
   const keep = (list, name, node) => {
-    spans.push([node.getStart(source), node.getEnd()]);
-    const about = value(node, "description");
-    const description = string(about);
+    named.add(node);
+    const about = property(node, "description");
+    const description = string(value(node, "description"));
     outline.items.push({
       list,
       name,
       description,
       // The comparison reports a description by its text, so the code leaves it out.
-      code: description
-        ? text.slice(node.getStart(source), about.getStart(source)) +
-          text.slice(about.getEnd(), node.getEnd())
-        : node.getText(source),
+      code: codeOf(node, new Set(description ? [about] : [])),
     });
   };
   const string = (node) =>
@@ -382,15 +408,7 @@ function invariantOutline(text, directory) {
     }
     node.forEachChild(visit);
   });
-  let end = 0;
-  let rest = "";
-  for (const [from, to] of spans) {
-    if (from < end) continue;
-    rest += text.slice(end, from);
-    end = to;
-  }
-  // Without separators, so that a new item in a list is no change of the code around it.
-  outline.rest = (rest + text.slice(end)).replace(/[\s,]+/g, "");
+  outline.rest = codeOf(source, named);
   return outline;
 }
 
@@ -622,7 +640,7 @@ async function draft(directory) {
       proposal,
       hashes,
       changes,
-      digest: sha256(JSON.stringify(hashes)),
+      digest: digestOf(hashes),
     };
   };
   /** What an approval keeps of this proposal, so that the next proposal can say what changed. */
@@ -656,11 +674,34 @@ async function draft(directory) {
   };
 }
 
-/** The approval record, or undefined when there is none or the file does not hold one. */
+/** The digest that an approval binds: the hash of the hashes of the files that the reviewer saw. */
+const digestOf = (hashes) => sha256(JSON.stringify(hashes));
+
+/**
+ * The hash of what an approval record keeps, so that an edited or half-merged record never explains a change. It is
+ * no signature: a person who writes the whole record again can write this hash again too.
+ */
+export const sealOf = ({ digest, files, changes, approved }) =>
+  sha256(
+    canonical(JSON.parse(JSON.stringify({ digest, files, changes, approved }))),
+  );
+
+/**
+ * The approval record, or undefined when there is none or the file does not hold one. A record keeps its list of
+ * changes and its copy of the approved files only when both are as the approval wrote them.
+ */
 async function readApproval(directory) {
   try {
     const approval = JSON.parse(await read(directory, workflowFiles.approval));
-    return typeof approval?.digest === "string" ? approval : undefined;
+    if (typeof approval?.digest !== "string") return undefined;
+    const { changes, approved, ...record } = approval;
+    return approved &&
+      approval.seal === sealOf(approval) &&
+      approval.digest === digestOf(approval.files) &&
+      sha256(canonical(approved.spec)) === approval.files[workflowFiles.spec] &&
+      sha256(approved.invariants) === approval.files[workflowFiles.invariants]
+      ? { ...record, changes, approved }
+      : record;
   } catch (error) {
     if (error instanceof SyntaxError) return undefined;
     throw error;
@@ -671,14 +712,9 @@ async function readApproval(directory) {
 function changesSince(approval, { reviewed, hashes, outline, directory }) {
   const { approved, files } = approval;
   const by = `The approval by ${approval.approvedBy} on ${approval.approvedAt}`;
-  // A copy that does not match the approved hashes proves nothing about what the reviewer saw.
-  if (
-    !approved ||
-    sha256(canonical(approved.spec)) !== files?.[workflowFiles.spec] ||
-    sha256(approved.invariants) !== files[workflowFiles.invariants]
-  )
+  if (!approved)
     return [
-      `${by} keeps no copy of what it approved, so the changes are unknown. Review the whole proposal.`,
+      `${by} keeps no intact copy of what it approved, so the changes are unknown. Review the whole proposal.`,
     ];
   const changes = reviewChanges(
     {
@@ -903,14 +939,15 @@ export async function approveAddon({
     digest: state.current.digest,
     files: state.current.hashes,
   };
+  const record = {
+    ...approval,
+    changes: state.current.changes,
+    approved: state.current.reviewed,
+  };
   await put(
     target,
     workflowFiles.approval,
-    JSON.stringify({
-      ...approval,
-      changes: state.current.changes,
-      approved: state.current.reviewed,
-    }),
+    JSON.stringify({ ...record, seal: sealOf(record) }),
   );
   return { directory: target, ...approval };
 }

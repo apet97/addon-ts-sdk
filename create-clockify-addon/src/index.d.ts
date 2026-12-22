@@ -569,11 +569,12 @@ export interface AddonImpact {
   readonly directory: string;
   /** False when a project could not be checked. Its `error` says why. */
   readonly ok: boolean;
-  /** The drift report that named the operations. `unjudged` lists the operations with an inconclusive check. */
+  /** The drift report that named the operations. `unjudged` lists the operations with an inconclusive check, `unknown` the drifted ones that the installed client does not know. */
   readonly report?: {
     readonly file: string;
     readonly verdict: string;
     readonly unjudged: readonly string[];
+    readonly unknown: readonly string[];
   };
   readonly operations: readonly {
     readonly operation: string;
@@ -599,7 +600,7 @@ export interface AddonImpact {
           /** True when the helper calls the operation only for some inputs. */
           readonly may: boolean;
         })[];
-        /** Operations in a handler's `uses` that no code it reaches calls. */
+        /** Operations in a handler's `uses` of which the tool found no call. Read the handler: it can still call them. */
         readonly declared: readonly {
           readonly handler: string;
           readonly operation: string;

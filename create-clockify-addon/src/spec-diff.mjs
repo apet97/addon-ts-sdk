@@ -227,12 +227,38 @@ function invariantChanges(before, after) {
           .join("; "),
     });
   });
+  for (const [list, label] of Object.entries(listLabels)) {
+    const names = ({ items }, { items: others }) =>
+      items
+        .filter(
+          (item) =>
+            item.list === list &&
+            others.some(
+              (other) => other.list === list && other.name === item.name,
+            ),
+        )
+        .map(({ name }) => name);
+    const [old, now] = [names(before, after), names(after, before)];
+    if (
+      !isDeepStrictEqual(old, now) &&
+      isDeepStrictEqual(old.toSorted(), now.toSorted())
+    )
+      changes.push(
+        `Changed order of each ${label}: ${now.map((name) => `"${name}"`).join(", ")}`,
+      );
+  }
   if (before.rest !== after.rest)
     changes.push(
       "Changed code or comments in `workflow/invariants.ts` outside the named invariants, steps and faults. Read the file",
     );
   return changes;
 }
+
+/** The changes of a file, or one line when the file differs and the comparison does not see how. */
+const seen = (file, differs, changes) =>
+  changes.length || !differs
+    ? changes
+    : [`Changed only the order or the layout in ${code(file)}. Read the file`];
 
 function decisionChanges(before, after) {
   return compareMaps(before, after, {
@@ -249,7 +275,8 @@ const others = (spec) =>
 
 /**
  * What a reviewer must review again: one sentence for each difference between an approved add-on and the current one.
- * Each side has the hash of its request, the spec, the plan of API effects, the handler IDs and the invariants' outline.
+ * Each side has the hash of its request, the spec, the plan of API effects, the handler IDs, the text of the
+ * invariants and their outline.
  */
 export function reviewChanges(before, after) {
   const handlers = (ids) => Object.fromEntries(ids.map((id) => [id, id]));
@@ -257,27 +284,33 @@ export function reviewChanges(before, after) {
     ...(before.request === after.request
       ? []
       : ["Changed request. Read it below"]),
-    ...scopeChanges(before.effects, after.effects),
-    ...operationChanges(before.effects, after.effects),
-    ...webhookChanges(before.spec.webhooks, after.spec.webhooks),
-    ...compareMaps(handlers(before.handlers), handlers(after.handlers), {
-      label: "handler",
-      item: (id) => code(`src/handlers/${id}.ts`),
-      compare: () => "",
-    }),
-    ...jobChanges(before.spec.jobs, after.spec.jobs),
-    ...migrationChanges(before.spec, after.spec),
-    ...invariantChanges(before.outline, after.outline),
-    ...decisionChanges(before.spec.decisions, after.spec.decisions),
-    ...differences(others(before.spec), others(after.spec)).map(
-      ({ at, text }) => `Changed spec: ${code(at)} ${text}`,
+    ...seen("addon.spec.json", !isDeepStrictEqual(before.spec, after.spec), [
+      ...scopeChanges(before.effects, after.effects),
+      ...operationChanges(before.effects, after.effects),
+      ...webhookChanges(before.spec.webhooks, after.spec.webhooks),
+      ...compareMaps(handlers(before.handlers), handlers(after.handlers), {
+        label: "handler",
+        item: (id) => code(`src/handlers/${id}.ts`),
+        compare: () => "",
+      }),
+      ...jobChanges(before.spec.jobs, after.spec.jobs),
+      ...migrationChanges(before.spec, after.spec),
+      ...decisionChanges(before.spec.decisions, after.spec.decisions),
+      ...differences(others(before.spec), others(after.spec)).map(
+        ({ at, text }) => `Changed spec: ${code(at)} ${text}`,
+      ),
+    ]),
+    ...seen(
+      "workflow/invariants.ts",
+      before.invariants !== after.invariants,
+      invariantChanges(before.outline, after.outline),
     ),
   ];
   // The digests differ, so a reader must never see an empty list.
   return found.length
     ? found
     : [
-        "Changed only the order or the spelling of the same content, or what the tool says about it. Review the whole proposal",
+        "Changed only what the tool says about the same files. Review the whole proposal",
       ];
 }
 
