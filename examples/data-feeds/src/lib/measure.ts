@@ -93,7 +93,6 @@ type Group = {
   readonly id?: unknown;
   readonly name?: unknown;
   readonly duration?: unknown;
-  readonly entriesCount?: unknown;
   readonly amounts?: unknown;
   readonly children?: readonly Group[];
 };

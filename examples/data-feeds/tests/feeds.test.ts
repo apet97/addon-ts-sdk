@@ -207,6 +207,11 @@ async function checkPageAndActions(target: CompiledAddon) {
       "Europe/Belgrade",
       l.clock.userId,
     ]);
+    assert.match(
+      html,
+      /entries and billableDuration have a number only in the total lines/,
+      "the metrics without a number per group",
+    );
     // The create form suggests the viewer's own time zone.
     const tokyo = await (
       await l.clock.sendComponent("/components/feeds", {
@@ -286,6 +291,12 @@ for (const [why, file, original, replacement] of [
     "handlers/components.feeds.ts",
     'feed.by.join(", ")',
     'feed.by.slice(0, 1).join(", ")',
+  ],
+  [
+    "does not say which metrics have no number per group",
+    "lib/forms.ts",
+    '${totalOnly.join(" and ")} have',
+    "Some have",
   ],
   [
     "suggests UTC to every viewer",
