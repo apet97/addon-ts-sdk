@@ -29,7 +29,8 @@ const handler: ComponentHandler<"components.feeds"> = async (ctx) => {
           { label: "Time zone", value: (feed) => feed.timeZone },
           {
             label: "Defined by",
-            value: (feed) => names.get(feed.owner) ?? feed.owner,
+            value: ({ owner }) =>
+              names.get(owner) ?? "Someone who left the workspace",
           },
         ],
         rows: await feeds(ctx.storage),
