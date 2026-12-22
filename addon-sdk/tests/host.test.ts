@@ -338,8 +338,8 @@ describe("local Clockify host", { timeout: 60_000 }, () => {
   it.each([
     [["NEW_APPROVAL_REQUEST", "APPROVAL_REQUEST_STATUS_UPDATED"] as const],
     [["APPROVAL_REQUEST_STATUS_UPDATED", "NEW_APPROVAL_REQUEST"] as const],
-  ])("submits another week with an hour in it for each of %j", async (events) => {
-    const received: { id: string; dateRange: { start: string }; timeEntries: object[] }[] = [];
+  ])("submits a week of its own, which the add-on can read, for each of %j", async (events) => {
+    const requests = new Map<string, { week: string; entries: number }>();
     const host = await started({
       addon: defineAddon({
         key: "host-approvals",
@@ -348,8 +348,15 @@ describe("local Clockify host", { timeout: 60_000 }, () => {
         webhooks: {
           all: webhook({
             events: [...events],
-            handler(ctx) {
-              received.push(ctx.payload as never);
+            uses: ["approvals.list"],
+            async handler(ctx) {
+              const { id, status } = ctx.payload as { id: string; status: { state: "PENDING" } };
+              const listed = await ctx.clockify.approvals.list({ status: status.state });
+              const item = listed.find(({ approvalRequest }) => approvalRequest?.id === id);
+              requests.set(id, {
+                week: item?.approvalRequest?.dateRange?.start ?? "not listed",
+                entries: item?.entries?.length ?? 0,
+              });
               return "ok";
             },
           }),
@@ -357,13 +364,13 @@ describe("local Clockify host", { timeout: 60_000 }, () => {
       }),
     });
     await host.install();
+    // Clockify refuses a week without time, and nobody can say what it answers to a week that is approved.
     for (const event of events)
       expect(await host.trigger(event)).toMatchObject({ event, status: "delivered" });
-    // Clockify refuses a week without time, and a week that is approved takes no second request.
-    const weeks = new Map(received.map(({ id, dateRange }) => [id, dateRange.start]));
-    expect(weeks.size).toBe(2);
-    expect(new Set(weeks.values()).size).toBe(2);
-    for (const { timeEntries } of received) expect(timeEntries).toHaveLength(1);
+    expect((await host.state()).refusals).toEqual([]);
+    const found = [...requests.values()];
+    expect(found.map(({ entries }) => entries)).toEqual([1, 1]);
+    expect(new Set(found.map(({ week }) => week)).size).toBe(2);
   });
 
   it("has a trigger recipe for every webhook event Clockify sends", () => {

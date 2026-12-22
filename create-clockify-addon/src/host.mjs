@@ -515,10 +515,14 @@ function invoicesAndApprovals() {
     };
     return { body, invoice: await api.call("POST", "/invoices", body) };
   };
-  // Clockify refuses a week without time.
+  // Clockify refuses a week without time. The add-on can read the request, because its time is on a project as in each recorded one.
   const submit = async (api) => {
     const start = api.freeWeek();
-    await api.entry({ start, end: second(Date.parse(start) + 3_600_000) });
+    await api.entry({
+      start,
+      end: second(Date.parse(start) + 3_600_000),
+      projectId: api.ownProject()?.id,
+    });
     return api.act("approvals.submit", { start });
   };
   return {
@@ -784,9 +788,14 @@ function twinUser(emulator, currency) {
         );
       return result;
     },
-    entry: (interval = api.interval()) =>
+    /** A project that the user is a member of. */
+    ownProject: () =>
+      emulator.state.projects.find(({ memberships }) =>
+        memberships?.some(({ userId }) => userId === emulator.userId),
+      ),
+    entry: (fields = api.interval()) =>
       api.call("POST", "/time-entries", {
-        ...interval,
+        ...fields,
         description: "Created by the local host",
       }),
     stopTimer: () =>
