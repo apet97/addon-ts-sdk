@@ -604,6 +604,9 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   `expenses.update`: "amount: in major units, 12.5 is 12.50; in a category with a unit price, the number of units." The
   text of `workspaceCurrency` in a stub said that all amounts of Clockify are in minor units. An add-on that followed it
   booked an expense 100 times too high. Existing handlers do not change, so check each `amount` that you write.
+- The recipes for a webhook handler and for a view or an action name what an update can lose while Clockify answers 200:
+  `timeEntries.update` without `end` turns a finished entry into a running timer, and `tasks.update` without
+  `assigneeIds` and `userGroupIds` removes the assignees of the task.
   `llms.txt` said that the units are unknown; it names them now.
 
 ### Fixed
