@@ -27,23 +27,34 @@ for the time they have in the week, and people without a time entry in it have n
 
 ## Changes after approval
 
-Clockify sends the add-on a webhook when an entry is created, edited, stopped, split, deleted or restored. The add-on
-then reads that person's time in the week in which the entry starts from Clockify and compares it. A repeated or late
-webhook is harmless, because the add-on does not take the time from it. Every hour it compares all weeks of the last
-half year. Only that hourly check finds:
+Clockify sends the add-on a webhook when an entry is created, edited, stopped or deleted. The add-on then reads that
+person's time from Clockify, in the week that the webhook names and in the week in which the entry starts now, and
+compares it. A repeated or late webhook is harmless, because the add-on does not take the time from it. Every hour it
+compares all weeks of the last half year. Only that hourly check finds:
 
-- a change whose webhook was lost, or arrived while the week was being prepared or before Clockify's list showed it
-- the week that an entry was moved out of, and the second week when an entry is split at the end of a week
+- a change whose webhook was lost, or arrived while the week was being prepared or before Clockify showed the change
+- the week that an entry was moved out of
+- an entry that was deleted, restored in another week and deleted again, when the webhook of the second deletion
+  arrives while the add-on still works on the first
 - a timer that was started with a start in a week that ended. It counts 0 hours until it is stopped.
 
 Until then the page shows the old hours and the old approval. The export job compares the time again before it sends.
+
+The add-on asks Clockify for four events:
+
+- `NEW_TIME_ENTRY` and `TIME_ENTRY_UPDATED`. A split sends `TIME_ENTRY_UPDATED` for the first part and `NEW_TIME_ENTRY`
+  for the second, also when the entry is a running timer. An undo of a deletion sends `NEW_TIME_ENTRY` with the old ID.
+  So the add-on does not need `TIME_ENTRY_SPLIT` and `TIME_ENTRY_RESTORED`.
+- `TIMER_STOPPED`, because a timer that is stopped then has hours to pay.
+- `TIME_ENTRY_DELETED`.
 
 What a change does depends on the export:
 
 - Before any export was sent, a change reopens the week: its approvals no longer count, and a manager prepares it
   again.
 - Once an export may have been sent, the week is not reopened. It is flagged as changed after export, and the page
-  asks for a correction in the payroll system. The add-on does not send it again.
+  asks for a correction in the payroll system. The add-on does not send it again. Each further change that it finds is
+  one more step in the list of who did what, also a change back to the exported time.
 
 ## Export once per week
 
@@ -144,6 +155,7 @@ fail.
 | Action `digest`                        | the week's digest or a stale one                                       | approved-value invariant, `workflow.test.ts`, `page.ts`    | another digest on the confirm form     |
 | The person acting (`ctx.userId`)       | managers, officers, an outsider                                        | authorised-person invariant                                | approver confirms                      |
 | Webhook `userId`, `timeInterval.start` | delivered, repeated or lost changes in either week                     | approved-value invariant                                   | changed time ignored                   |
+| Webhook `id`                           | an entry moved again before the first webhook is done; an unknown ID   | `independent.test.ts`                                      | —                                      |
 | Payroll system answers                 | 201, 503 before or after keeping, dropped connection, 400, no answer   | once and exported invariants                               | 5xx as refusal                         |
 
 ## Checks

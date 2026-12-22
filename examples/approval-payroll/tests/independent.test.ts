@@ -19,6 +19,7 @@ import {
   WORKER as WES,
   WORKER2 as WREN,
   stored,
+  timeIn,
 } from "./lab.js";
 
 /*
@@ -70,6 +71,7 @@ function time(
   };
 }
 
+const MONDAY = "a2".padStart(24, "0");
 const WEDNESDAY = "a4".padStart(24, "0");
 const SUNDAY = "a5".padStart(24, "0");
 const TUESDAY = "b1".padStart(24, "0");
@@ -188,6 +190,8 @@ async function open(t: TestContext, entries: readonly Entry[] = TIME) {
   let deaf = false;
   /** The part of Clockify that refuses the add-on with HTTP 403, and how often it did. */
   const broken = { path: undefined as string | undefined, hits: 0 };
+  /** The next answer of Clockify that the add-on gets late: what it asked for, and what happens until it arrives. */
+  let slow: { path: string; wait: () => Promise<void> } | undefined;
   const clock = emulateAddon({
     manifest: manifest.value,
     role: "owner",
@@ -223,6 +227,13 @@ async function open(t: TestContext, entries: readonly Entry[] = TIME) {
     publicKey: clock.publicKeyPem,
     fetch: async (input, init) => {
       const url = input instanceof Request ? input.url : String(input);
+      if (slow && url.includes(slow.path)) {
+        const { wait } = slow;
+        slow = undefined;
+        const answer = await clock.fetch(input, init);
+        await wait();
+        return answer;
+      }
       if (!broken.path || !url.includes(broken.path))
         return clock.fetch(input, init);
       broken.hits++;
@@ -363,11 +374,53 @@ async function open(t: TestContext, entries: readonly Entry[] = TIME) {
         destination: payroll.address,
         ...body,
       }),
-    /** Lose every webhook of the changes that `work` makes. */
-    async lost(work: () => Promise<void>) {
+    /** Lose every webhook of the changes that `work` makes, and return them. */
+    async lost(work: () => Promise<unknown>): Promise<Delivery[]> {
+      const before = clock.events.length;
       deaf = true;
       await work();
       deaf = false;
+      return clock.events.slice(before).map(({ eventType, requestBody }) => ({
+        event: eventType,
+        payload: JSON.parse(requestBody) as Record<string, unknown>,
+      }));
+    },
+    /** Deliver a webhook. */
+    async deliver({ event, payload }: Delivery) {
+      const { status } = await clock.sendWebhook(event, payload);
+      assert.ok(status < 300, `${event}: ${status}`);
+      await idle();
+      return status;
+    },
+    /** Run `meanwhile` between Clockify's next answer to a request for `path` and the moment the add-on gets it. */
+    during(path: string, meanwhile: () => Promise<unknown>) {
+      slow = {
+        path,
+        wait: async () => {
+          await meanwhile();
+        },
+      };
+    },
+    /** Split an entry as the button on Clockify's page does. The caller delivers the events. */
+    split(entryId: string, at: string) {
+      const entries = timeIn(clock).entries() as unknown as Entry[];
+      const first = entries.find(({ id }) => id === entryId)!;
+      const { start, end } = first.timeInterval;
+      const second = time("99", first.userId, first.projectId, at, end);
+      entries.push(Object.assign(second, { billable: first.billable }));
+      first.timeInterval = time("0", "", null, start, at).timeInterval;
+      return [first, second].map((entry) => ({
+        ...structuredClone(entry),
+        workspaceId: WORKSPACE,
+        isLocked: false,
+        hourlyRate: null,
+        costRate: null,
+        customFieldValues: [],
+      }));
+    },
+    /** How often the page's history names this step for a week. */
+    async steps(event: string, start = WEEK) {
+      return (await page()).split(`: week ${start}, ${event} by `).length - 1;
     },
     async hours(count: number) {
       for (let hour = 0; hour < count; hour++) {
@@ -380,6 +433,26 @@ async function open(t: TestContext, entries: readonly Entry[] = TIME) {
   };
 }
 type Office = Awaited<ReturnType<typeof open>>;
+type Delivery = { event: string; payload: Record<string, unknown> };
+
+/** Every order of the items. */
+function orders<T>(items: readonly T[]): T[][] {
+  if (items.length < 2) return [[...items]];
+  return items.flatMap((item, index) =>
+    orders(items.filter((_, other) => other !== index)).map((rest) => [
+      item,
+      ...rest,
+    ]),
+  );
+}
+
+/** Prepare and approve weeks. */
+async function approved(office: Office, ...weeks: string[]) {
+  for (const start of weeks) {
+    await office.prepare(start);
+    await office.approve(start);
+  }
+}
 
 /** Wes's Wednesday entry with another end: 09:00 to `end`, 3.25 hours before. */
 const wednesday = (office: Office, end: string) =>
@@ -467,6 +540,44 @@ test("each person's hours add up to the hours of the week", async (t) => {
     office.payroll.posts[0]?.body.lines.map(({ seconds }) => seconds),
     [1200, 1200, 1200],
   );
+});
+
+test("hundredths that are left over go one each to the lines that lost most", async (t) => {
+  // 2 min is 3.33 hundredths of an hour and 1 min is 1.67. Rounded down that is 3 + 3 + 1 + 1 = 8, but the week has
+  // 6 min, which is 10. The two that are left go to Wes and Wren, who lost 0.67 each and not 0.33.
+  const office = await open(
+    t,
+    (
+      [
+        [MINA, 2],
+        [MILO, 2],
+        [WES, 1],
+        [WREN, 1],
+      ] as const
+    ).map(([user, minutes], index) =>
+      time(
+        "f" + index,
+        user,
+        SITE,
+        "2026-12-01T08:00:00Z",
+        `2026-12-01T08:0${minutes}:00Z`,
+      ),
+    ),
+  );
+  await office.settings();
+  await office.prepare();
+  assert.equal((await office.week())?.hours, "0.10");
+  const lines = [
+    ...(await office.page(MINA)).matchAll(
+      /<th scope="row">(\w+) (?:Manager|Worker)<\/th><td>([\d.]+)<\/td>/g,
+    ),
+  ].map(([, name, hours]) => [name, hours]);
+  assert.deepEqual(Object.fromEntries(lines), {
+    Mina: "0.03",
+    Milo: "0.03",
+    Wes: "0.02",
+    Wren: "0.02",
+  });
 });
 
 test("the page shows every person and every step of a week with more than a thousand of each", async (t) => {
@@ -560,24 +671,169 @@ test("an edited, a deleted and a stopped entry each reopen an approved week, and
   );
 });
 
-test("an entry that is split at the end of the week reopens that week at once, and the next week at the hourly check", async (t) => {
+/** The events of a change on Clockify's page that the manifest asks for, in every order in which they can arrive. */
+const arrivals = (...events: string[]) =>
+  orders(
+    events.filter((event) =>
+      expected.webhooks.some((hook) => hook.event === event),
+    ),
+  );
+const SPLIT = arrivals(
+  "TIME_ENTRY_UPDATED",
+  "TIME_ENTRY_SPLIT",
+  "NEW_TIME_ENTRY",
+);
+
+for (const [name, entries, entryId] of [
+  // Wes's three hours from Sunday 22:30: 1.5 h stay in WEEK, 1.5 h now start on Monday.
+  ["an entry", TIME, SUNDAY],
+  // Wren's timer from Sunday 22:30: 1.5 h stay in WEEK, and a timer that counts 0 h runs on from Monday.
+  [
+    "a running timer",
+    [
+      ...TIME.filter(({ id }) => id !== SUNDAY),
+      time("a5", WREN, OFFICE, "2026-12-06T22:30:00Z", null),
+    ],
+    SUNDAY,
+  ],
+] as const)
+  test(`${name} that is split at the end of the week reopens both weeks at once, one time each, in every order of the events`, async (t) => {
+    const running = name === "a running timer";
+    for (const events of SPLIT) {
+      const office = await open(t, entries);
+      await office.settings();
+      await approved(office, WEEK, NEXT);
+      const [first, second] = office.split(entryId, "2026-12-07T00:00:00Z");
+      const deliveries = events.map((event) => ({
+        event,
+        payload: event === "NEW_TIME_ENTRY" ? second! : first!,
+      }));
+      for (const delivery of deliveries)
+        assert.equal(await office.deliver(delivery), 204);
+      for (const start of [WEEK, NEXT]) {
+        assert.match((await office.week(start))!.status, /^The time changed/);
+        assert.equal(await office.steps("changed", start), 1);
+      }
+      await approved(office, WEEK, NEXT);
+      assert.equal((await office.week())?.hours, "17.25");
+      assert.equal((await office.week(NEXT))?.hours, running ? "2.00" : "3.50");
+      // The same events again describe time that is approved now.
+      for (const delivery of deliveries) await office.deliver(delivery);
+      if (events === SPLIT.at(-1)) await office.hours(1);
+      for (const start of [WEEK, NEXT])
+        assert.match((await office.week(start))!.status, /^Approved/);
+    }
+  });
+
+test("an entry that is back after an undo reopens the week that was approved without it, one time", async (t) => {
+  for (const events of arrivals("TIME_ENTRY_RESTORED", "NEW_TIME_ENTRY")) {
+    const office = await open(t);
+    await office.settings();
+    await office.prepare();
+    const [deleted] = await office.lost(() =>
+      office.change(WREN, "DELETE", TUESDAY),
+    );
+    await office.deliver(deleted!);
+    await approved(office, WEEK);
+    assert.equal((await office.week())?.hours, "11.25");
+    await office.lost(() =>
+      office.clock.act("timeEntries.restore", { timeEntryId: TUESDAY }),
+    );
+    // The events name the entry by its old ID.
+    const deliveries = events.map((event) => ({
+      event,
+      payload: deleted!.payload,
+    }));
+    for (const delivery of deliveries)
+      assert.equal(await office.deliver(delivery), 204);
+    assert.match((await office.week())!.status, /^The time changed/);
+    assert.equal(await office.steps("changed"), 2);
+    await approved(office, WEEK);
+    assert.equal((await office.week())?.hours, "18.75");
+    // The webhook of the deletion arrives once more, after the undo.
+    for (const delivery of [...deliveries, deleted!])
+      await office.deliver(delivery);
+    assert.match((await office.week())!.status, /^Approved/);
+  }
+});
+
+test("the add-on asks Clockify only for the events that it needs", () => {
+  assert.deepEqual(expected.webhooks.map(({ event }) => event).sort(), [
+    "NEW_TIME_ENTRY",
+    "TIMER_STOPPED",
+    "TIME_ENTRY_DELETED",
+    "TIME_ENTRY_UPDATED",
+  ]);
+});
+
+test("an entry that is edited and then moved reopens both weeks, also when the second webhook arrives during the first", async (t) => {
   const office = await open(t);
   await office.settings();
-  for (const start of [WEEK, NEXT]) {
-    await office.prepare(start);
-    await office.approve(start);
-  }
-  // Wes's three hours from Sunday 22:30: 1.5 h stay in WEEK, 1.5 h now start on Monday.
-  await office.clock.act("timeEntries.split", {
-    timeEntryId: SUNDAY,
-    at: "2026-12-07T00:00:00Z",
+  await approved(office, WEEK, NEXT);
+  const [edited, moved] = await office.lost(async () => {
+    await wednesday(office, "13:15");
+    await office.change(WES, "PUT", WEDNESDAY, {
+      start: "2026-12-09T09:00:00Z",
+      end: "2026-12-09T13:15:00Z",
+      projectId: OFFICE,
+      billable: true,
+    });
   });
-  assert.doesNotMatch((await office.week())!.status, /^Approved/);
-  await office.hours(1);
-  assert.doesNotMatch((await office.week(NEXT))!.status, /^Approved/);
-  for (const start of [WEEK, NEXT]) await office.prepare(start);
-  assert.equal((await office.week())?.hours, "17.25");
-  assert.equal((await office.week(NEXT))?.hours, "3.50");
+  let second: number | undefined;
+  office.during(`/user/${WES}/time-entries`, async () => {
+    second = await office.deliver(moved!);
+  });
+  assert.equal(await office.deliver(edited!), 204);
+  assert.equal(second, 202);
+  for (const start of [WEEK, NEXT])
+    assert.match((await office.week(start))!.status, /^The time changed/);
+  // 18.75 - 3.25 = 15.5 h and 2 + 4.25 = 6.25 h.
+  await approved(office, WEEK, NEXT);
+  assert.equal((await office.week())?.hours, "15.50");
+  assert.equal((await office.week(NEXT))?.hours, "6.25");
+});
+
+test("a late webhook of an entry that Clockify does not have is no failure", async (t) => {
+  const office = await open(t);
+  await office.settings();
+  const [edited] = await office.lost(() => wednesday(office, "13:15"));
+  const gone = { ...edited!.payload, id: "9".repeat(24) };
+  await approved(office, WEEK);
+  assert.equal(
+    await office.deliver({ event: "TIME_ENTRY_UPDATED", payload: gone }),
+    204,
+  );
+  assert.match((await office.week())!.status, /^Approved/);
+});
+
+test("a check that read the time before the week was prepared and approved again leaves the new approval alone", async (t) => {
+  // Wes works an hour more and Wren's Tuesday is deleted: 18.75 + 1 - 7.5 = 12.25 h.
+  const late = await open(t);
+  await late.settings();
+  await approved(late, WEEK);
+  const [longer, deleted] = await late.lost(async () => {
+    await wednesday(late, "13:15");
+    await late.change(WREN, "DELETE", TUESDAY);
+  });
+  late.during(`/user/${WREN}/time-entries`, async () => {
+    await late.deliver(longer!);
+    assert.match((await late.week())!.status, /^The time changed/);
+    await approved(late, WEEK);
+    assert.equal((await late.week())?.hours, "12.25");
+  });
+  assert.equal(await late.deliver(deleted!), 204);
+  assert.match((await late.week())!.status, /^Approved/);
+  // The hourly check has Wes's old time and waits for Wren's, while Wes's change is delivered and approved.
+  const hourly = await open(t);
+  await hourly.settings();
+  await approved(hourly, WEEK);
+  hourly.during(`/user/${WREN}/time-entries`, async () => {
+    await wednesday(hourly, "13:15");
+    await approved(hourly, WEEK);
+    assert.equal((await hourly.week())?.hours, "19.75");
+  });
+  await hourly.hours(1);
+  assert.match((await hourly.week())!.status, /^Approved/);
 });
 
 test("a change back to an earlier value reopens an approved week each time", async (t) => {
@@ -704,6 +960,42 @@ test("time changed after the export is flagged for a correction in payroll and i
       200,
       step,
     );
+  assert.equal(office.payroll.posts.length, 1);
+});
+
+test("after the export each change of time is one step, however often and late its webhook arrives", async (t) => {
+  const office = await open(t);
+  await office.settings();
+  await approved(office, WEEK);
+  await office.confirm();
+  const steps = () => office.steps("changed-after-export");
+  const [longer, deleted] = await office.lost(async () => {
+    await wednesday(office, "13:15");
+    await office.change(WREN, "DELETE", TUESDAY);
+  });
+  await office.deliver(longer!);
+  await office.deliver(deleted!);
+  assert.equal(await steps(), 2);
+  for (const again of [longer!, deleted!, longer!]) await office.deliver(again);
+  await office.hours(1);
+  assert.equal(await steps(), 2);
+  // Back to the time that was exported is a change too: payroll may have corrected the week already.
+  await wednesday(office, "12:15");
+  assert.equal(await steps(), 3);
+  // One webhook is still being answered with the time before the next change, whose own webhook is quicker.
+  const [shorter] = await office.lost(() => wednesday(office, "11:15"));
+  office.during(`/user/${WES}/time-entries`, () =>
+    office.change(WES, "PUT", MONDAY, {
+      start: "2026-11-30T00:00:00Z",
+      end: "2026-11-30T01:30:00Z",
+      projectId: SITE,
+      billable: true,
+    }),
+  );
+  assert.equal(await office.deliver(shorter!), 204);
+  await office.hours(1);
+  assert.equal(await steps(), 4);
+  assert.match((await office.week())!.status, /^Exported.*changed after/);
   assert.equal(office.payroll.posts.length, 1);
 });
 

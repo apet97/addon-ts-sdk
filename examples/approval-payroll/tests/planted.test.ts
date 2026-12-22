@@ -147,7 +147,7 @@ test("ignoring a change to approved time breaks the approved-value invariant", a
   broke(
     await planted(
       "lib/periods.ts",
-      '  if (digest === period.digest) return "unchanged";',
+      '  if (!changed.length) return "unchanged";',
       '  return "unchanged";',
     ),
     "an approved value never changes silently",

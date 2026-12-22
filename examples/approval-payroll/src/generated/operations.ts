@@ -18,7 +18,7 @@ export const operations = {
   "actions.confirm": [],
   "actions.retry": [],
   "components.payroll": [],
-  "webhooks.entries": ["timeEntries.listForUser"],
+  "webhooks.entries": ["timeEntries.get", "timeEntries.listForUser"],
   settings: ["users.list"],
   "jobs.prepare": ["users.list", "timeEntries.listForUser"],
   "jobs.export": ["users.list", "timeEntries.listForUser"],
