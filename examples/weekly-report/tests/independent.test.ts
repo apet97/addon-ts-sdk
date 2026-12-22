@@ -62,13 +62,10 @@ async function person(app: Lab, method: string, path: string, body?: object) {
   return response;
 }
 
-/**
- * Remove the two entries that the emulator has on the day before its clock, Sunday 2026-12-13. Their rate is unknown, so
- * the emulator refuses a report with amounts that covers them.
- */
+/** Remove the two entries that the emulator has on the day before its clock, Sunday 2026-12-13, so that only the test's count. */
 function removeOwnEntriesOfEmulator(app: Lab) {
   const { entries } = app.clock.state;
-  const kept = entries.filter(({ hourlyRate }) => hourlyRate);
+  const kept = entries.filter(({ id }) => !/^0+120[12]$/.test(String(id)));
   assert.equal(entries.length - kept.length, 2);
   entries.splice(0, entries.length, ...kept);
 }

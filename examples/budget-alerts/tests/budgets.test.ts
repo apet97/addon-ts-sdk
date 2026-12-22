@@ -126,6 +126,15 @@ test("a budget period runs from the last reset at or before now to the next one,
       end: null,
     },
   );
+  assert.equal(
+    periodOf(
+      { ...april, reset: "none" },
+      "America/New_York",
+      at("2026-03-15T00:00:00Z"),
+    ).start,
+    at(`${LIFETIME_FIRST_DAY}T05:00:00Z`),
+    "A budget without a reset starts at local midnight as well.",
+  );
   // Whatever the reset and the zone, each period begins where the one before it ends.
   for (const budget of [mondayAfternoon, thirtyFirst, april])
     for (const zone of ["America/New_York", "Europe/Berlin", "Asia/Tokyo"]) {

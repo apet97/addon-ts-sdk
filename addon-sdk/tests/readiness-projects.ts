@@ -93,7 +93,7 @@ export async function ready(
 ) {
   const { directory, at } = await generated(spec);
   await change?.(at);
-  const report = await checkAddonReadiness({ directory, audit: false });
+  const report = await checkAddonReadiness({ directory, audit: false, planted: false });
   return {
     report,
     found: (id: string) => report.checks.find((check) => check.id === id),

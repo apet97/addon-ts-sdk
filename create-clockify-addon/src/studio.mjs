@@ -66,6 +66,8 @@ export async function startAddonStudio(options = {}) {
         audit: false,
         // They take from seconds to a minute, too long after each saved file.
         invariants: false,
+        // The Studio checks after each save. The planted bugs take too long for that.
+        planted: false,
         signal: run.signal,
       }).catch((error) => ({
         ready: false,

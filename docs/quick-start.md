@@ -67,6 +67,7 @@ npm run verify
 
 `npm run format` formats the files you wrote. `npm run verify` type-checks, checks that the spec,
 handlers and generated files agree, and runs the signed offline test against the Clockify emulator.
+Then it plants bugs in copies of the project and warns for each one that no test notices.
 It fails while a handler that calls Clockify, or a webhook, job, action, view, link or projection, is
 still the generated stub.
 

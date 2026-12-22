@@ -124,6 +124,15 @@ test("harvest start times read in the chosen zone", () => {
   assert.equal(entry?.start, "2026-07-01T07:00:00Z");
 });
 
+test("harvest rows of today are skipped by the day in the chosen zone", () => {
+  // It is noon in UTC, and the next day has begun in Auckland.
+  const today = { ...base, id: 1, spent_date: "2026-12-01", hours: 1 };
+  const taken = (timeZone: string) =>
+    harvestEntries([today], timeZone, NOW).entries.length;
+  assert.equal(taken("UTC"), 0);
+  assert.equal(taken("Pacific/Auckland"), 1);
+});
+
 test("harvest refuses a token it does not accept, without calling anything else", async () => {
   const seen: string[] = [];
   const adapter = harvestAdapter({

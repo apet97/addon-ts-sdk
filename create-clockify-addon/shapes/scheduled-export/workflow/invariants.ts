@@ -69,6 +69,21 @@ function records(text: string) {
   );
 }
 
+/** The calendar day of an instant in the zone of the export, worked out here and not by the add-on. */
+const dayOf = (world: InvariantWorld, instant: number) =>
+  new Intl.DateTimeFormat("en-CA", {
+    timeZone: done(world).timeZone,
+  }).format(instant);
+
+/** The first instant of the day a number of days before today in that zone, searched in steps of 15 minutes. */
+function startOf(world: InvariantWorld, daysAgo: number) {
+  const noon = Date.parse(dayOf(world, world.now())) + DAY / 2 - daysAgo * DAY;
+  const day = new Date(noon).toISOString().slice(0, 10);
+  let at = noon - 26 * HOUR;
+  while (dayOf(world, at) < day) at += HOUR / 4;
+  return at;
+}
+
 /** The label of a person. Two people with one name have their email address beside it. */
 function personName(users: readonly Person[], id: string) {
   const user = users.find((item) => item.id === id);
@@ -84,17 +99,13 @@ function expected(world: InvariantWorld) {
     projects: { id: string; name: string }[];
     entries: TwinEntry[];
   };
-  const { timeZone } = done(world);
-  // The calendar day of an instant in the zone of the export, worked out here and not by the add-on.
-  const dayOf = (instant: number) =>
-    new Intl.DateTimeFormat("en-CA", { timeZone }).format(instant);
-  const today = dayOf(world.now());
+  const today = dayOf(world, world.now());
   const first = new Date(Date.parse(today) - DAYS * DAY)
     .toISOString()
     .slice(0, 10);
   return entries
     .filter(({ type, timeInterval: { start, end } }) => {
-      const day = dayOf(Date.parse(start));
+      const day = dayOf(world, Date.parse(start));
       return (
         end && (type ?? "REGULAR") === "REGULAR" && day >= first && day < today
       );
@@ -103,7 +114,7 @@ function expected(world: InvariantWorld) {
       const start = Date.parse(timeInterval.start);
       const text = description ?? "";
       return [
-        dayOf(start),
+        dayOf(world, start),
         personName(users, userId),
         projects.find(({ id }) => id === projectId)?.name ?? "",
         text.startsWith("=") ? `'${text}` : text,
@@ -139,7 +150,8 @@ export const invariants = defineInvariants({
           tagIds: [],
           timeInterval: {
             start: new Date(start).toISOString(),
-            end: new Date(start + HOUR / 2).toISOString(),
+            // One timer still runs.
+            end: index === 5 ? null : new Date(start + HOUR / 2).toISOString(),
           },
         };
       }),
@@ -167,12 +179,35 @@ export const invariants = defineInvariants({
       old: [],
       maker: "an admin",
     });
+    // One entry starts at the first instant of the days in the file, and one at the instant at which they are over.
+    for (const daysAgo of [DAYS, 0]) {
+      const start = startOf(world, daysAgo);
+      const saved = await world.userFetch()(
+        new Request(
+          `${world.clock.url}/workspaces/${world.workspaceId}/time-entries`,
+          {
+            method: "POST",
+            headers: {
+              "x-api-key": "local",
+              "content-type": "application/json",
+            },
+            body: JSON.stringify({
+              start: new Date(start).toISOString(),
+              end: new Date(start + HOUR).toISOString(),
+              description: "At midnight",
+            }),
+          },
+        ),
+      );
+      if (!saved.ok)
+        throw new Error(`Saving an entry returned ${saved.status}.`);
+    }
   },
   invariants: [
     {
       name: "the file has exactly the finished entries of its days",
       description:
-        "Each fetch gives one line for each finished working entry of the last full days in the zone of the export. A text that a spreadsheet would run has an apostrophe.",
+        "Each fetch gives one line for each finished working entry of the last full days in the zone of the export, oldest day first. A text that a spreadsheet would run has an apostrophe.",
       async check(world) {
         const { feed, url, maker } = done(world);
         if (!feed || maker !== "an admin") return;
@@ -186,6 +221,9 @@ export const invariants = defineInvariants({
         world.compared(wanted.length, "a finished entry of the last days");
         if (sorted(lines) !== sorted(wanted))
           return `The file has\n${sorted(lines)}\nClockify has\n${sorted(wanted)}`;
+        const days = lines.map(([day]) => day!).join(", ");
+        if (days !== days.split(", ").sort().join(", "))
+          return `The days of the file are not in their order: ${days}.`;
       },
     },
     {
@@ -205,6 +243,20 @@ export const invariants = defineInvariants({
           )
             return `A closed address answered ${response.status}.`;
         }
+      },
+    },
+    {
+      name: "the form offers the time zone of the admin",
+      description:
+        "An export has the days of one time zone. Without this, an admin who does not look at the field gets the days of another place.",
+      async check(world) {
+        const response = await world.clock.sendComponent("/components/exports");
+        const zone = / name="timeZone"[^>]* value="([^"]*)"/.exec(
+          await response.text(),
+        )?.[1];
+        world.compared(1, "a form with a time zone");
+        if (zone !== world.setting.timeZone)
+          return `The form offers the zone ${zone}. The admin has ${world.setting.timeZone}.`;
       },
     },
     {

@@ -473,12 +473,16 @@ const handler: ViewHandler<"components.team.views.people"> = async (ctx) => {
     status: "ACTIVE",
     "include-roles": true,
   });
-  if (isAdmin(ctx))
-    return json({ people: users.map(({ id, name }) => ({ id, name })) });
+  const people = users.map(({ id, name }) => ({ id, name }));
+  if (isAdmin(ctx)) return json({ people });
   const viewer = users.find(({ id }) => id === ctx.userId);
-  const team = viewer?.roles?.find(({ role }) => role === "TEAM_MANAGER");
-  if (!team) throw new HttpError(403, "This list is for team managers.");
-  return json({ people: team.entities });
+  const team = viewer?.roles?.find(
+    ({ role }) => role === "TEAM_MANAGER",
+  )?.entities;
+  if (!Array.isArray(team))
+    throw new HttpError(403, "This list is for team managers.");
+  const ids = new Set(team.map(({ id }) => id));
+  return json({ people: people.filter(({ id }) => ids.has(id)) });
 };
 export default handler;
 `,

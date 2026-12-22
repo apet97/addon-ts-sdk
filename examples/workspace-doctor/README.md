@@ -49,10 +49,10 @@ each admin is kept in `ctx.storage`, which uninstall deletes.
   429 or page faults. The invariants, declared in `tests/invariants.ts`,
   are: it never writes; every explanation cites records it read; it names each planted cause, or says
   what it could not read, and names nothing else; no token reaches a log or an answer; the answer and the page say
-  what the doctor read; uninstall leaves no rows. Three planted bugs in `tests/planted.ts` each break one invariant.
-- `tests/outputs.test.ts`: ten planted changes to the answer or the page, each breaking "the answer and the page
-  say what the doctor read", and eight that ignore an input, each breaking that rule or "it names each planted
-  cause".
+  what the doctor read; uninstall leaves no rows.
+- `tests/outputs.test.ts`: the same invariants with every cause at once, and in workspaces that differ in one input:
+  a member's own rate, reports that do not round, another rounding step, another period.
+- `tests/planted.json` lists bugs. `npm run planted` plants each in a copy of the app and warns when no test notices it.
 - `tests/independent.test.ts`: the promises of this README as an admin meets them, with expected figures worked out
   by hand.
 - `tests/host.test.ts`: `create-clockify-addon --host --offline` installs, screenshots and removes it.

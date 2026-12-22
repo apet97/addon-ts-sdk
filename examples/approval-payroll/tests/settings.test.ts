@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
+import type { TypedOutsideService } from "@apet97/clockify-addon-sdk/define";
+import { validateWebhookUrl } from "@apet97/clockify115-sdk/webhooks";
+import { fromForm } from "../src/lib/settings.js";
 import { startTwin } from "./twin.js";
 
 const id = (number: number) => number.toString(16).padStart(24, "0");
@@ -155,5 +158,38 @@ test("Two people with the same name can be told apart", async (t) => {
       "Ana Lee (person40961@example.com): manager",
       "Ana Lee (person40962@example.com): manager",
     ],
+  );
+});
+
+/** `ctx.outside.payroll` as the settings form uses it: the client's own rule for an address. */
+const payroll: TypedOutsideService<never> = {
+  variables: {},
+  problem(address) {
+    const checked = validateWebhookUrl(address);
+    return checked.ok ? undefined : checked.reason;
+  },
+  fetch: () => Promise.reject(new Error("The settings form sends nothing.")),
+};
+
+test("The settings form keeps the ticked people and refuses an export address that is not https on a public host", () => {
+  const read = (values: Readonly<Record<string, unknown>>) =>
+    fromForm(values, payroll);
+  for (const address of [
+    "http://payroll.example.com/batches",
+    "https://10.0.0.1/batches",
+  ])
+    assert.ok("error" in read({ destination: address }), address);
+  assert.deepEqual(
+    read({
+      destination: " https://payroll.example.com/batches ",
+      "manager-m": true,
+      "payroll-p": true,
+      "payroll-q": false,
+    }),
+    {
+      managers: ["m"],
+      payroll: ["p"],
+      destination: "https://payroll.example.com/batches",
+    },
   );
 });

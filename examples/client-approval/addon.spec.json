@@ -61,12 +61,12 @@
     "period.runningTimers": {
       "choice": "skipped",
       "by": "defaulted",
-      "reason": "A running entry is listed on the review page as Running and adds nothing to the total."
+      "reason": "Clockify leaves a running timer out of the approval request, also after it stops. It is in the request when the user submits the week again."
     },
     "period.entryTypes": {
       "choice": "all",
       "by": "defaulted",
-      "reason": "The review lists every entry of the approval request, whatever its type, and the total adds each finished one."
+      "reason": "The review lists every entry of the approval request, whatever its type, and the total adds them up."
     },
     "people.viewers": {
       "choice": "recipients",
