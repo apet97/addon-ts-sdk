@@ -22,6 +22,7 @@ What a period promises:
 - A run that is still open at the end of its period is not started a second time. The next run starts at the first check after it ends.
 - While no process runs, no job starts. After that the job runs once and not once for each missed period. So let a run find its work by reading what is due, and never count runs to measure time.
 - A period has no time of day. For a report at 08:00 in the user's time zone, run every hour or more often, and let the run decide with `ctx.now()` whether the report is due and not yet sent.
+- Clockify can refuse the requests of one record for good. Go over records with `forEachRecord(users, async (user) => { … })` from `@apet97/clockify-addon-sdk/define`: the others still get their turn, and the run then ends as failed.
 - To act on something that happens at any minute, such as a timer that has run for 12 hours, take a short period. It acts up to one period late. Each run costs its Clockify calls for each installation.
 
 The handler type is `JobHandler<"jobs.<id>">`. Return a JSON value; the SDK stores it as the result.

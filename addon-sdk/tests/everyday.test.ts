@@ -1,0 +1,405 @@
+import { describe, expect, it } from "vitest";
+import {
+  component,
+  defineAddon,
+  forEachRecord,
+  job,
+  listAll,
+  webhook,
+  writeOnce,
+  type CompiledAddon,
+} from "../src/define";
+import { JobFenceError } from "../src/jobs/fence";
+import { timeEntryUpdate } from "@apet97/clockify115-sdk/updates";
+import {
+  checkInvariants,
+  defineInvariants,
+  formatInvariantReport,
+  INVARIANT_PAGES,
+  INVARIANT_PERSON_EDIT,
+  INVARIANT_REST,
+  type CheckInvariantsOptions,
+  type InvariantWorld,
+} from "../src/testing";
+import { bareWorld } from "./bare-world";
+
+const base = { name: "Everyday", baseUrl: "https://everyday.example", store: "sqlite" } as const;
+const EVENTS = [
+  "NEW_TIME_ENTRY",
+  "TIMER_STOPPED",
+  "TIME_ENTRY_UPDATED",
+  "TIME_ENTRY_SPLIT",
+  "TIME_ENTRY_DELETED",
+  "TIME_ENTRY_RESTORED",
+] as const;
+
+type Entry = { id: string; userId: string; timeInterval: { start: string; end?: string | null } };
+const entriesOf = (world: InvariantWorld) => world.clock.state.entries as Entry[];
+const stored = async (world: InvariantWorld) =>
+  new Map(
+    (
+      await world.db.run({
+        sql: "SELECT item_key, value_json FROM clockify_addon_data WHERE workspace_id = ? AND collection = 'ends'",
+        params: [world.workspaceId],
+      } as never)
+    ).map((row) => [String(row.item_key), JSON.parse(String(row.value_json)) as string | null]),
+  );
+const nothing = { name: "nothing happens", run() {} };
+
+/** An add-on that keeps the end of each entry that Clockify reports. */
+const keeper = (bug?: "trusts the delivery" | "drops a new entry") =>
+  defineAddon({
+    ...base,
+    key: "keeper",
+    webhooks: {
+      entries: webhook({
+        events: EVENTS,
+        uses: ["timeEntries.get"],
+        async handler(ctx) {
+          const { id, timeInterval } = ctx.payload as unknown as Entry;
+          let end: string | null | undefined = timeInterval.end ?? null;
+          if (bug !== "trusts the delivery")
+            try {
+              const now = await ctx.clockify.timeEntries.get({ timeEntryId: id });
+              end = now.timeInterval.end ?? null;
+            } catch (error) {
+              if (bug !== "drops a new entry" && ctx.event !== "TIME_ENTRY_DELETED") throw error;
+              end = undefined;
+            }
+          else if (ctx.event === "TIME_ENTRY_DELETED") end = undefined;
+          if (end === undefined) await ctx.storage.delete("ends", id);
+          else await ctx.storage.put("ends", id, end);
+        },
+      }),
+    },
+  });
+const before = new WeakMap<object, Set<string>>();
+const kept = defineInvariants({
+  setup: (world) => void before.set(world.clock, new Set(entriesOf(world).map(({ id }) => id))),
+  invariants: [
+    {
+      name: "the add-on has each new entry as Clockify has it",
+      async check(world) {
+        const ends = await stored(world);
+        const made = entriesOf(world).filter(({ id }) => !before.get(world.clock)!.has(id));
+        world.compared(made.length, "an entry that a person saved after the installation");
+        const wrong = made.find(({ id, timeInterval }) => {
+          const end = ends.get(id);
+          return (
+            end === undefined ||
+            Date.parse(end ?? "1970") !== Date.parse(timeInterval.end ?? "1970")
+          );
+        });
+        return wrong && `${wrong.id} ends ${wrong.timeInterval.end}, not ${ends.get(wrong.id)}.`;
+      },
+    },
+  ],
+  steps: [nothing],
+  defaults: {
+    "a person splits an entry": {
+      leaveOut: "Clockify sends no delivery about the second half, and this add-on reads no list",
+    },
+  },
+});
+
+/** An add-on whose hourly job counts the entries of each person, and whose page shows the counts. */
+const counter = (bug?: "first page" | "stops" | "one name") =>
+  defineAddon({
+    ...base,
+    key: "counter",
+    jobs: {
+      count: job({
+        every: "hour",
+        concurrency: "one-per-workspace",
+        uses: ["users.list", "timeEntries.listForUser"],
+        async run(ctx) {
+          const users = await listAll(ctx.clockify.users.list, { status: "ALL" });
+          const count = async ({ id }: { id: string }) => {
+            const list = ctx.clockify.timeEntries.listForUser;
+            const entries =
+              bug === "first page"
+                ? await list({ userId: id, "page-size": 50 })
+                : await listAll(list, { userId: id });
+            await ctx.storage.put("ends", id, String(entries.length));
+          };
+          if (bug === "stops") for (const user of users) await count(user);
+          else await forEachRecord(users, count);
+        },
+      }),
+    },
+    components: {
+      people: component.sidebar({
+        label: "People",
+        uses: ["users.list"],
+        async handler(ctx) {
+          const names = (await listAll(ctx.clockify.users.list, { status: "ALL" })).map(
+            ({ name }) => name,
+          );
+          if (bug === "one name" && new Set(names).size < names.length)
+            throw new Error("Two people have one name.");
+          return new Response(`<p>${names.length}</p>`, {
+            headers: { "content-type": "text/html" },
+          });
+        },
+      }),
+    },
+  });
+const counted = defineInvariants({
+  invariants: [],
+  settled: [
+    {
+      name: "the add-on counts the entries that Clockify holds",
+      async check(world) {
+        const counts = await stored(world);
+        world.compared(counts.size, "a person whose entries the job counted");
+        for (const [userId, count] of counts) {
+          const held = entriesOf(world).filter((entry) => entry.userId === userId).length;
+          if (Number(count) !== held) return `${userId} has ${held} entries, not ${count}.`;
+        }
+        return undefined;
+      },
+    },
+  ],
+  steps: [nothing],
+  settle: async (world) => void (await world.runSchedules()),
+});
+
+/** An add-on that marks each entry as billable. */
+const marker = (bug?: "stale") =>
+  defineAddon({
+    ...base,
+    key: "marker",
+    webhooks: {
+      entries: webhook({
+        events: ["NEW_TIME_ENTRY"],
+        uses: ["timeEntries.get", "timeEntries.update"],
+        async handler(ctx) {
+          const timeEntryId = (ctx.payload as unknown as Entry).id;
+          const get = () => ctx.clockify.timeEntries.get({ timeEntryId });
+          const write = (entry: Awaited<ReturnType<typeof get>>) =>
+            ctx.clockify.timeEntries.update({
+              timeEntryId,
+              body: timeEntryUpdate.body(entry as never, { billable: true }),
+            } as never);
+          if (bug) {
+            const entry = await get();
+            await writeOnce(() => write(entry));
+          } else await writeOnce(write, { read: get });
+        },
+      }),
+    },
+  });
+const marked = defineInvariants({
+  setting: { plan: "PRO" },
+  invariants: [],
+  steps: [nothing],
+});
+
+const PLANTED: readonly {
+  readonly bug: string;
+  readonly wrong: CompiledAddon;
+  readonly right: CompiledAddon;
+  readonly suite: Omit<CheckInvariantsOptions, "addon">;
+  readonly breaks: string;
+}[] = [
+  {
+    bug: "stores what a delivery says, though a later one came first",
+    wrong: keeper("trusts the delivery"),
+    right: keeper(),
+    suite: kept,
+    breaks: "the add-on has each new entry as Clockify has it",
+  },
+  {
+    bug: "takes a new entry that Clockify does not show yet for a deleted one",
+    wrong: keeper("drops a new entry"),
+    right: keeper(),
+    suite: kept,
+    breaks: "the add-on has each new entry as Clockify has it",
+  },
+  {
+    bug: "reads one page of a person's entries",
+    wrong: counter("first page"),
+    right: counter(),
+    suite: counted,
+    breaks: "the add-on counts the entries that Clockify holds",
+  },
+  {
+    bug: "stops the job at the first person whose requests fail",
+    wrong: counter("stops"),
+    right: counter(),
+    suite: counted,
+    breaks: INVARIANT_REST,
+  },
+  {
+    bug: "breaks its page when two people have one name",
+    wrong: counter("one name"),
+    right: counter(),
+    suite: counted,
+    breaks: INVARIANT_PAGES,
+  },
+  {
+    bug: "sends an update again with what it read before the wait",
+    wrong: marker("stale"),
+    right: marker(),
+    suite: marked,
+    breaks: INVARIANT_PERSON_EDIT,
+  },
+];
+
+describe("the steps, records and faults of every suite", { timeout: 120_000 }, () => {
+  it.each(PLANTED)("finds an add-on that $bug", async ({ wrong, right, suite, breaks }) => {
+    const report = await checkInvariants({ addon: wrong, ...suite });
+    expect(report.failures[0]?.invariant, formatInvariantReport(report)).toBe(breaks);
+    // The seed alone replays it.
+    const { seed } = report.failures[0]!;
+    const replayed = await checkInvariants({ addon: wrong, ...suite, seed, runs: 1 });
+    expect(replayed.failures[0]?.invariant).toBe(breaks);
+    // The steps of the author do not reach the bug.
+    const alone = await checkInvariants({ addon: wrong, ...suite, ...bareWorld });
+    expect(alone.failures).toEqual([]);
+
+    const fixed = await checkInvariants({ addon: right, ...suite });
+    expect(fixed.ok, formatInvariantReport(fixed)).toBe(true);
+  });
+
+  it("reports what ran, what each fault met and what the author left out", async () => {
+    const report = await checkInvariants({
+      addon: counter(),
+      ...counted,
+      steps: [{ name: "a visitor waits", run() {} }],
+      faults: [{ kind: "clockify-429", operation: "users.list", retryAfter: 0 }],
+      defaults: {
+        "a year passes": { leaveOut: "The workspace is deleted after a month" },
+        "a week passes": { weight: 5 },
+      },
+      runs: 20,
+    });
+    expect(report.ok, formatInvariantReport(report)).toBe(true);
+    expect(report.steps["a visitor waits"]).toBe(240);
+    expect(report.steps["a week passes"]).toBeGreaterThan(report.steps["a month passes"]!);
+    expect(report.steps).not.toHaveProperty("a year passes");
+    expect(report.faults["clockify-429 users.list"]).toBeGreaterThan(0);
+    expect(report.faults["one operation fails while the others work"]).toBeGreaterThan(0);
+    // A fault that does not fit the add-on is not there: it gets no delivery and sends no write.
+    expect(report.faults).not.toHaveProperty("a delivery comes twice");
+    expect(report.faults).not.toHaveProperty("Clockify refuses a write");
+    expect(report.leftOut).toContainEqual({
+      name: "a year passes",
+      reason: "The workspace is deleted after a month",
+    });
+    const text = formatInvariantReport(report);
+    expect(text).toContain("240 × a visitor waits");
+    expect(text).toContain(
+      "Left out: a year passes, because The workspace is deleted after a month.",
+    );
+  });
+
+  it("names a default step that the emulator cannot answer, and does not blame the add-on", async () => {
+    const report = await checkInvariants({ addon: keeper(), ...kept });
+    expect(report.ok, formatInvariantReport(report)).toBe(true);
+    expect(report.refusals).toEqual([]);
+    expect(report.leftOut.map(({ name, reason }) => `${name}: ${reason}`).join("\n")).toMatch(
+      /a person deletes an entry and restores it.*: the emulator cannot answer timeEntries\.get/,
+    );
+  });
+
+  it("holds the time zone and the week start that the suite holds", async () => {
+    const seen = new Set<string>();
+    await checkInvariants({
+      addon: counter(),
+      ...counted,
+      setting: { timeZone: "Asia/Kolkata", weekStart: "SUNDAY" },
+      invariants: [
+        {
+          name: "the world stays",
+          check(world) {
+            world.compared(1, "a world");
+            seen.add(`${world.clock.environment().timeZone} ${world.setting.weekStart}`);
+          },
+        },
+      ],
+    });
+    expect([...seen]).toEqual(["Asia/Kolkata SUNDAY"]);
+  });
+
+  it("refuses a default that does not exist, and a choice without a reason or a weight", async () => {
+    const choose = (defaults: object) =>
+      checkInvariants({ addon: counter(), ...counted, defaults: defaults as never });
+    await expect(choose({ "a day passes": { weight: 2 } })).rejects.toThrow(
+      /defaults has no option "a day passes"/,
+    );
+    await expect(choose({ "a week passes": { leaveOut: " " } })).rejects.toThrow(/leaveOut reason/);
+    await expect(choose({ "a week passes": { weight: 0 } })).rejects.toThrow(/whole weight from 1/);
+    await expect(choose({ "a week passes": {} })).rejects.toThrow(/a weight or a leaveOut reason/);
+    await expect(choose({ "one big workspace": { weight: 2 } })).rejects.toThrow(/has no weight/);
+  });
+});
+
+describe("a rule that had nothing to compare", { timeout: 60_000 }, () => {
+  const rule = (check: (world: InvariantWorld) => unknown) =>
+    checkInvariants({
+      ...bareWorld,
+      addon: counter(),
+      invariants: [{ name: "a long entry is flagged", check }],
+      steps: [nothing],
+      runs: 2,
+      length: 2,
+    });
+
+  it("fails the run and names the record that was missing", async () => {
+    const report = await rule((world) => {
+      const long = entriesOf(world).filter(({ id }) => id === "none");
+      world.compared(long.length, "an entry longer than the threshold");
+    });
+    expect(report.failures).toEqual([]);
+    expect(report.ok).toBe(false);
+    expect(report.unproved).toEqual([
+      { invariant: "a long entry is flagged", missing: "an entry longer than the threshold" },
+    ]);
+    expect(formatInvariantReport(report)).toContain(
+      'Invariant "a long entry is flagged" proved nothing: in 2 runs it compared no record. Missing: an entry longer than the threshold.',
+    );
+  });
+
+  it("fails the run of a rule that says nothing, and tells what to call", async () => {
+    const report = await rule(() => undefined);
+    expect(report.ok).toBe(false);
+    expect(formatInvariantReport(report)).toContain("call world.compared(");
+  });
+
+  it("counts the records of a rule that had some", async () => {
+    const report = await rule((world) => world.compared(3, "an entry"));
+    expect(report.ok, formatInvariantReport(report)).toBe(true);
+    // Two runs with a check after the installation, after each of two steps and at the end.
+    expect(report.compared).toEqual({ "a long entry is flagged": 24 });
+  });
+});
+
+describe("forEachRecord", () => {
+  it("goes on after a record that fails, and then throws its error", async () => {
+    const done: number[] = [];
+    const work = forEachRecord([1, 2, 3], async (record) => {
+      if (record === 1) throw new Error("no tasks");
+      done.push(record);
+    });
+    await expect(work).rejects.toThrow("no tasks");
+    expect(done).toEqual([2, 3]);
+  });
+
+  it("stops when the first five records all fail, and at once when the run lost its job", async () => {
+    let tried = 0;
+    const down = forEachRecord(Array(20).keys(), async () => {
+      tried++;
+      throw new Error("Clockify is down");
+    });
+    await expect(down).rejects.toThrow("Clockify is down");
+    expect(tried).toBe(5);
+    tried = 0;
+    const lost = forEachRecord([1, 2], async () => {
+      tried++;
+      throw new JobFenceError("lost-lease");
+    });
+    await expect(lost).rejects.toThrow(JobFenceError);
+    expect(tried).toBe(1);
+  });
+});

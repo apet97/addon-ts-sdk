@@ -30,8 +30,12 @@ function twinEntries(world: InvariantWorld): TwinEntry[] {
   );
 }
 
+/** The entries that the steps may change: not those of the harness. */
+const own = (world: InvariantWorld) =>
+  twinEntries(world).filter(({ id }) => !world.everyday(id));
+
 function members(world: InvariantWorld): string[] {
-  return (world.clock.state.users as { id: string }[]).map(({ id }) => id);
+  return [...world.people()];
 }
 
 async function rows(world: InvariantWorld) {
@@ -113,7 +117,7 @@ async function createEntry(world: InvariantWorld, notify: boolean) {
 
 /** Delete a finished entry at random, with or without the webhook that reports it. */
 async function deleteEntry(world: InvariantWorld, notify: boolean) {
-  const entry = world.random.pick(twinEntries(world));
+  const entry = world.random.pick(own(world));
   if (!entry) return;
   if (!notify) world.loseWebhooks();
   await send(world, entry.userId, "DELETE", `/time-entries/${entry.id}`);
@@ -177,6 +181,7 @@ export const ledgerInvariants = defineInvariants({
         "The stored total moves with each change, so it must match the rows it summarises.",
       async check(world) {
         const ledger = await rows(world);
+        world.compared(ledger.length, "an entry in the ledger");
         const sum = ledger.reduce((total, row) => total + row.seconds, 0);
         const [seconds, entries] = [
           await stored(world, "seconds"),
@@ -190,6 +195,7 @@ export const ledgerInvariants = defineInvariants({
       name: "a source entry is counted once",
       async check(world) {
         const ledger = await rows(world);
+        world.compared(ledger.length, "an entry in the ledger");
         const ids = new Set(ledger.map(({ id }) => id));
         if (ids.size !== ledger.length)
           return "The ledger holds one source entry more than once.";
@@ -198,7 +204,9 @@ export const ledgerInvariants = defineInvariants({
     {
       name: "minutes round each entry up",
       async check(world) {
-        const wrong = (await rows(world)).find(
+        const ledger = await rows(world);
+        world.compared(ledger.length, "an entry in the ledger");
+        const wrong = ledger.find(
           (row) => row.minutes !== Math.ceil(row.seconds / 60),
         );
         if (wrong)
@@ -209,12 +217,17 @@ export const ledgerInvariants = defineInvariants({
   settled: [
     {
       name: "after a reconcile the ledger matches Clockify",
+      delivered: true,
       async check(world) {
         const minimum = await minimumSeconds(world);
         const expected = new Map(
           twinEntries(world)
             .filter((entry) => secondsOf(entry) >= minimum)
             .map((entry) => [entry.id, entry]),
+        );
+        world.compared(
+          expected.size,
+          "a finished entry at or above the minimum",
         );
         const ledger = await rows(world);
         const extra = ledger.filter(({ id }) => !expected.has(id));
@@ -233,12 +246,17 @@ export const ledgerInvariants = defineInvariants({
     },
     {
       name: "the page shows Clockify's finished entries and hours",
+      delivered: true,
       description:
         "The sidebar's count and hours equal the finished entries Clockify holds at or above the minimum.",
       async check(world) {
         const minimum = await minimumSeconds(world);
         const counted = twinEntries(world).filter(
           (entry) => secondsOf(entry) >= minimum,
+        );
+        world.compared(
+          counted.length,
+          "a finished entry at or above the minimum",
         );
         const seconds = counted.reduce(
           (sum, entry) => sum + secondsOf(entry),
@@ -271,7 +289,7 @@ export const ledgerInvariants = defineInvariants({
       name: "a user changes an entry",
       weight: 2,
       async run(world) {
-        const entry = world.random.pick(twinEntries(world));
+        const entry = world.random.pick(own(world));
         if (!entry) return;
         const start = Date.parse(entry.timeInterval.start);
         const seconds = 1 + world.random.int(240 * 60);
@@ -359,6 +377,7 @@ export const ledgerInvariants = defineInvariants({
           const ledger = new Map(
             (await rows(world)).map((row) => [row.id, row.seconds]),
           );
+          world.compared(ledger.size, "an entry of the earlier release");
           const lost = twinEntries(world).filter(
             (entry) => ledger.get(entry.id) !== secondsOf(entry),
           );

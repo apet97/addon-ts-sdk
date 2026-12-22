@@ -1,3 +1,4 @@
+import { forEachRecord } from "@apet97/clockify-addon-sdk/define";
 import { sql } from "@apet97/clockify-addon-sdk/stores/sql";
 import type { JobHandler } from "../generated/handlers.js";
 import { database } from "../lib/ledger.js";
@@ -17,8 +18,8 @@ const handler: JobHandler<"jobs.backfill"> = async (ctx) => {
     ]),
   );
   const done = new Set(rows.map((row) => String(row.user_id)));
-  for (const userId of users) {
-    if (done.has(userId)) continue;
+  await forEachRecord(users, async (userId) => {
+    if (done.has(userId)) return;
     await syncUser(db, ctx.clockify, ctx.workspaceId, userId, ctx.fence);
     // An uninstall can come after the fence, so write only while the workspace has its row.
     await db.run(
@@ -27,7 +28,7 @@ const handler: JobHandler<"jobs.backfill"> = async (ctx) => {
         [userId, ctx.workspaceId],
       ),
     );
-  }
+  });
   await db.run(
     sql("DELETE FROM ledger_backfilled WHERE workspace_id = ?", [
       ctx.workspaceId,

@@ -32,7 +32,13 @@ interface Saved {
 /** What the steps did in one run: the threshold the admin set, what users last saved and the day the run began. */
 const runs = new WeakMap<
   object,
-  { threshold: number; saved: Map<string, Saved>; slots: number; day: number }
+  {
+    threshold: number;
+    saved: Map<string, Saved>;
+    before: Set<string>;
+    slots: number;
+    day: number;
+  }
 >();
 function run(world: InvariantWorld) {
   let state = runs.get(world.clock);
@@ -42,6 +48,7 @@ function run(world: InvariantWorld) {
       (state = {
         threshold: DEFAULT_THRESHOLD,
         saved: new Map(),
+        before: new Set(),
         slots: 0,
         day: Math.floor(world.now() / DAY) * DAY,
       }),
@@ -162,19 +169,58 @@ function remember(
   });
 }
 
+/**
+ * Remember what people saved in the steps of the harness. The rules are checked after each step, and only a step of this
+ * file changes the threshold, so the threshold now is the one that was in force at the save.
+ */
+function rememberEveryday(world: InvariantWorld) {
+  const { saved, before } = run(world);
+  for (const [id, { description, timeInterval }] of twinEntries(world)) {
+    const { start, end } = timeInterval;
+    if (!end || before.has(id) || !world.everyday(id)) continue;
+    const known = saved.get(id);
+    if (
+      known?.description === (description ?? "") &&
+      same(known.start, start) &&
+      same(known.end, end)
+    )
+      continue;
+    const length = (Date.parse(end) - Date.parse(start)) / HOUR;
+    remember(world, id, Date.parse(start), length, description ?? "");
+  }
+}
+
 const same = (a: string, b: string) => Date.parse(a) === Date.parse(b);
 
+/** The entries that the steps of this file saved. */
+const ownSaved = (world: InvariantWorld) =>
+  [...run(world).saved.keys()].filter((id) => !world.everyday(id));
+
 export const invariants = defineInvariants({
+  setup(world) {
+    run(world).before = new Set(twinEntries(world).keys());
+  },
+  defaults: {
+    "a person splits an entry": {
+      leaveOut:
+        "The emulator sends no event for the second half, and this add-on knows an entry only by its events",
+    },
+  },
   invariants: [
     {
       name: "an entry carries the long-entry tag exactly when it was longer than the threshold",
       description:
         "Each entry a user saved carries the long-entry tag if and only if it was longer than the threshold in force when the user last saved it.",
       check(world) {
+        rememberEveryday(world);
         const entries = twinEntries(world);
         for (const [id, saved] of run(world).saved) {
           const entry = entries.get(id);
           if (!entry) continue;
+          world.compared(
+            Number(saved.long),
+            "an entry longer than the threshold",
+          );
           if (flagged(world, entry) !== saved.long)
             return `Entry ${id} (${secondsOf(entry) / 3600} h) ${saved.long ? "lacks" : "carries"} the ${TAG} tag.`;
         }
@@ -189,6 +235,10 @@ export const invariants = defineInvariants({
         for (const [id, saved] of run(world).saved) {
           const entry = entries.get(id);
           if (!entry) continue;
+          world.compared(
+            Number(flagged(world, entry)),
+            "an entry that the add-on flagged",
+          );
           if ((entry.description ?? "") !== saved.description)
             return `Entry ${id} has description ${JSON.stringify(entry.description)}, not ${JSON.stringify(saved.description)}.`;
           if (
@@ -205,6 +255,7 @@ export const invariants = defineInvariants({
         "Repeated or concurrent deliveries never create a second tag named long-entry.",
       check(world) {
         const count = flagTags(world).length;
+        world.compared(count, "a tag named long-entry");
         if (count > 1) return `${count} tags are named ${TAG}.`;
       },
     },
@@ -216,6 +267,7 @@ export const invariants = defineInvariants({
         const entries = twinEntries(world);
         const rows = await listed(world);
         const ids = new Set(rows.map((row) => row.id));
+        world.compared(rows.length, "a flagged entry");
         for (const row of rows) {
           const entry = entries.get(row.id);
           if (!entry) return `Entry ${row.id} is listed but was deleted.`;
@@ -268,6 +320,10 @@ export const invariants = defineInvariants({
             (entry) => `${entry.userId} at ${minute(entry.timeInterval.start)}`,
           )
           .sort();
+        world.compared(
+          expected.length,
+          "a flagged entry that starts in the current week",
+        );
         if (shown.join("; ") !== expected.join("; "))
           return `The page of the week of ${monday} shows [${shown.join("; ")}], but the flagged entries that start in it are [${expected.join("; ")}].`;
       },
@@ -278,9 +334,7 @@ export const invariants = defineInvariants({
       name: "a user saves a finished entry",
       weight: 4,
       async run(world) {
-        const userId = world.random.pick(
-          (world.clock.state.users as { id: string }[]).map(({ id }) => id),
-        )!;
+        const userId = world.random.pick(world.people())!;
         // Each new entry gets its own two-day slot, so no two entries overlap, whatever their lengths. The slots
         // lie around the day the run began (0, -2, +2, -4, +4 days and so on), so some entries start in the
         // current week and some in the weeks beside it.
@@ -308,7 +362,7 @@ export const invariants = defineInvariants({
       name: "a user changes the length of an entry",
       weight: 2,
       async run(world) {
-        const id = world.random.pick([...run(world).saved.keys()]);
+        const id = world.random.pick(ownSaved(world));
         const entry = id && twinEntries(world).get(id);
         if (!entry) return;
         const saved = run(world).saved.get(entry.id)!;
@@ -327,7 +381,7 @@ export const invariants = defineInvariants({
     {
       name: "a user deletes an entry",
       async run(world) {
-        const id = world.random.pick([...run(world).saved.keys()]);
+        const id = world.random.pick(ownSaved(world));
         const entry = id && twinEntries(world).get(id);
         if (!entry) return;
         await send(world, entry.userId, "DELETE", `/time-entries/${entry.id}`);

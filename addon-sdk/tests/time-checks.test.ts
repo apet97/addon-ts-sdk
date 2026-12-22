@@ -335,7 +335,7 @@ describe("an operation that names no record", () => {
       join(directory, "workflow/invariants.ts"),
       `import { defineInvariants } from "@apet97/clockify-addon-sdk/testing";
 export const invariants = defineInvariants({
-  invariants: [{ name: "no timer runs for a day", check: () => undefined }],
+  invariants: [{ name: "no timer runs for a day", check: (world) => world.compared(1, "a record") }],
   steps: [{ name: "the schedule runs", run: () => undefined }],
 });
 `,

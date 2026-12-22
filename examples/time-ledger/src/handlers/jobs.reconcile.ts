@@ -1,3 +1,4 @@
+import { forEachRecord } from "@apet97/clockify-addon-sdk/define";
 import type { JobHandler } from "../generated/handlers.js";
 import { database } from "../lib/ledger.js";
 import { syncUser, userIds } from "../lib/sync.js";
@@ -6,7 +7,7 @@ import { syncUser, userIds } from "../lib/sync.js";
 const handler: JobHandler<"jobs.reconcile"> = async (ctx) => {
   const db = database(ctx.db);
   let entries = 0;
-  for (const userId of await userIds(ctx.clockify))
+  await forEachRecord(await userIds(ctx.clockify), async (userId) => {
     entries += await syncUser(
       db,
       ctx.clockify,
@@ -14,6 +15,7 @@ const handler: JobHandler<"jobs.reconcile"> = async (ctx) => {
       userId,
       ctx.fence,
     );
+  });
   return { entries };
 };
 export default handler;

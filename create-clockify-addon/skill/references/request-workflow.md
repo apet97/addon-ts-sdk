@@ -30,19 +30,22 @@ In the `uses` list of each handler, put exactly the Clockify operations that it 
 
 ## 2. Write the invariants
 
-`workflow/invariants.ts` exports `invariants = defineInvariants({ invariants, steps, faults, settled, upgrade })` from `@apet97/clockify-addon-sdk/testing`. Write one invariant for each promise in the request. An invariant checks the twin records (`world.clock.state`, for example `entries` and `users`) and the add-on tables (`world.db`). It returns a message when the rule is broken. Do not read the add-on code or its stored settings to decide what is correct. Keep what the steps did in a `WeakMap` keyed by `world.clock`.
+`workflow/invariants.ts` exports `invariants = defineInvariants({ invariants, steps, faults, settled, upgrade })` from `@apet97/clockify-addon-sdk/testing`. Write one invariant for each promise in the request. An invariant checks the twin records (`world.clock.state`, for example `entries` and `users`) and the add-on tables (`world.db`). It returns a message when the rule is broken. It says how many records it looked at with `world.compared(count, "the record that the rule needs")`: a rule that never had one fails the run, and `propose` refuses a rule that never says it. Do not read the add-on code or its stored settings to decide what is correct. Keep what the steps did in a `WeakMap` keyed by `world.clock`.
 
 Steps act as users and Clockify do:
 
 | Call                                                          | Does                                                                                                    |
 | ------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
+| `world.people()`                                              | The IDs of the people who can log time now.                                                             |
 | `world.userFetch(userId)`                                     | Calls the twin as a person. The twin delivers the matching webhooks.                                    |
 | `world.clock.sendLifecycle("SETTINGS_UPDATED", { settings })` | Changes a setting.                                                                                      |
 | `world.runSchedules()`                                        | Moves the twin clock, which is also `ctx.now()`, an hour ahead and runs the jobs that are due.          |
 | `world.now()`                                                 | The time a handler reads from `ctx.now()`. Date the records of a step and a rule about "today" from it. |
 | `world.action(path)`                                          | Presses a page button.                                                                                  |
 
-The harness injects faults between steps: `clockify-429`, `proxy-429`, `repeat-page`, `skip-page`, `webhook-repeat` and the others in `offline-test.md`. A twin fault hits only the add-on's own requests, never the `world.userFetch` or `world.clock.fetch` calls of a step. So a step can treat any error as a broken test. To aim a fault at people too, set `caller: "user"` or `"any"` on it. The generated `tests/invariants.test.ts` passes the token codec, so the file needs no setup. `offline-test.md` describes the world.
+The harness adds the records of an ordinary workspace, and steps and faults that follow from the spec. `offline-test.md` lists them. Let your steps change only the records that they made. Leave a default out only with a reason in `defaults`, which the reviewer reads in the proposal.
+
+The harness also injects the faults that you list, between steps: `clockify-429`, `proxy-429`, `repeat-page`, `skip-page`, `webhook-repeat` and the others in `offline-test.md`. A twin fault hits only the add-on's own requests, never the `world.userFetch` or `world.clock.fetch` calls of a step. So a step can treat any error as a broken test. To aim a fault at people too, set `caller: "user"` or `"any"` on it. The generated `tests/invariants.test.ts` passes the token codec, so the file needs no setup. `offline-test.md` describes the world.
 
 The twin starts with a small seeded workspace. To add the records that a rule needs, such as projects with budgets or entries with rates, add `emulator: { seed: { projects, entries, clients }, now }` to `defineInvariants`. Seeded IDs must not repeat the default IDs.
 
@@ -80,14 +83,21 @@ interface TwinEntry {
   };
 }
 
-/** What the steps did in one run: the minimum the admin set and the entries users saved. */
-const runs = new WeakMap<object, { minimum: number; touched: Set<string> }>();
+/** What the steps did in one run: the minimum the admin set, the entries users saved, and those from before. */
+const runs = new WeakMap<
+  object,
+  { minimum: number; touched: Set<string>; before: Set<string> }
+>();
 function run(world: InvariantWorld) {
   let state = runs.get(world.clock);
   if (!state)
     runs.set(
       world.clock,
-      (state = { minimum: DEFAULT_MINIMUM, touched: new Set() }),
+      (state = {
+        minimum: DEFAULT_MINIMUM,
+        touched: new Set(),
+        before: new Set(),
+      }),
     );
   return state;
 }
@@ -160,7 +170,26 @@ function finishedTouched(world: InvariantWorld) {
     .filter((entry): entry is TwinEntry => Boolean(entry?.timeInterval.end));
 }
 
+/** The finished entries that somebody saved since the installation, in a step of this file or of the harness. */
+function finishedSaved(world: InvariantWorld) {
+  const { before, touched } = run(world);
+  return [...twin(world).values()].filter(
+    ({ id, timeInterval }) =>
+      timeInterval.end &&
+      (touched.has(id) || (world.everyday(id) && !before.has(id))),
+  );
+}
+
 export const invariants = defineInvariants({
+  setup(world) {
+    run(world).before = new Set(twin(world).keys());
+  },
+  defaults: {
+    "a person splits an entry": {
+      leaveOut:
+        "The emulator sends no event for the second half, and this add-on knows an entry only by its events",
+    },
+  },
   invariants: [
     {
       name: "only entries shorter than the minimum are listed",
@@ -169,7 +198,9 @@ export const invariants = defineInvariants({
       async check(world) {
         const entries = twin(world);
         const limit = run(world).minimum * 60;
-        for (const row of await listed(world)) {
+        const rows = await listed(world);
+        world.compared(rows.length, "an entry on the list");
+        for (const row of rows) {
           const entry = entries.get(row.id);
           if (!entry)
             return `Entry ${row.id} is listed but was deleted in Clockify.`;
@@ -189,9 +220,14 @@ export const invariants = defineInvariants({
       async check(world) {
         const limit = run(world).minimum * 60;
         const ids = new Set((await listed(world)).map(({ id }) => id));
-        const missing = finishedTouched(world).filter(
-          (entry) => secondsOf(entry) < limit && !ids.has(entry.id),
+        const short = finishedSaved(world).filter(
+          (entry) => secondsOf(entry) < limit,
         );
+        world.compared(
+          short.length,
+          "a saved entry that is shorter than the minimum",
+        );
+        const missing = short.filter((entry) => !ids.has(entry.id));
         if (missing.length)
           return `${missing.length} short entries are missing from the list, such as ${missing[0]!.id}.`;
       },
@@ -202,9 +238,7 @@ export const invariants = defineInvariants({
       name: "a user saves a finished entry",
       weight: 4,
       async run(world) {
-        const userId = world.random.pick(
-          (world.clock.state.users as { id: string }[]).map(({ id }) => id),
-        )!;
+        const userId = world.random.pick(world.people())!;
         const start = Date.UTC(
           2026,
           0,
@@ -251,9 +285,7 @@ export const invariants = defineInvariants({
     {
       name: "a user starts a timer and stops it",
       async run(world) {
-        const userId = world.random.pick(
-          (world.clock.state.users as { id: string }[]).map(({ id }) => id),
-        )!;
+        const userId = world.random.pick(world.people())!;
         const length = minutes(world);
         const end = Math.floor(world.now() / MINUTE) * MINUTE;
         const response = await send(world, userId, "POST", "/time-entries", {

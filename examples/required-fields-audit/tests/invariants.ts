@@ -73,11 +73,16 @@ const change = (world: InvariantWorld, entry: TwinEntry, body: object) =>
   });
 const finished = (world: InvariantWorld) =>
   entriesOf(world).filter((entry) => entry.timeInterval.end);
+/** The finished entries that the steps made. The harness has entries of other people beside them. */
+const own = (world: InvariantWorld) =>
+  finished(world).filter(({ id }) => !world.everyday(id));
 
-/** The audit's own definition: a finished entry of the last 30 days that lacks a field the workspace requires. */
-function missing(world: InvariantWorld) {
+/** The start of the days that the backfill reads. The add-on checks an older entry only when it changes. */
+const windowStart = (world: InvariantWorld) => world.now() - WINDOW_DAYS * DAY;
+
+/** The finished entries since an instant that lack a field the workspace requires. */
+function missing(world: InvariantWorld, since = windowStart(world)) {
   const { forceProjects, forceDescription } = settingsOf(world);
-  const since = world.now() - WINDOW_DAYS * DAY;
   return finished(world)
     .filter((entry) => Date.parse(entry.timeInterval.start) >= since)
     .map((entry) => ({
@@ -121,7 +126,14 @@ export const auditInvariants = defineInvariants({
     },
   },
   // The twin has entries of its own, without a rate or a source in this file.
-  setup: (world) => void (world.clock.state.entries as unknown[]).splice(0),
+  setup(world) {
+    const entries = world.clock.state.entries as { id: string }[];
+    entries.splice(
+      0,
+      Infinity,
+      ...entries.filter(({ id }) => world.everyday(id)),
+    );
+  },
   steps: [
     {
       name: "the owner saves an entry",
@@ -141,7 +153,7 @@ export const auditInvariants = defineInvariants({
       weight: 2,
       run(world) {
         const running = entriesOf(world).some(
-          (entry) => !entry.timeInterval.end,
+          (entry) => !entry.timeInterval.end && !world.everyday(entry.id),
         );
         const at = iso(world.clock.now());
         return running
@@ -159,7 +171,7 @@ export const auditInvariants = defineInvariants({
       name: "the owner changes an entry",
       weight: 2,
       run(world) {
-        const entry = world.random.pick(finished(world));
+        const entry = world.random.pick(own(world));
         const { description } = filled(world);
         return entry && change(world, entry, { description });
       },
@@ -168,7 +180,7 @@ export const auditInvariants = defineInvariants({
       name: "the owner clears a description and writes it back",
       async run(world) {
         const entry = world.random.pick(
-          finished(world).filter(({ description }) => description),
+          own(world).filter(({ description }) => description),
         );
         if (!entry) return;
         const { description } = entry;
@@ -179,7 +191,7 @@ export const auditInvariants = defineInvariants({
     {
       name: "the owner deletes an entry",
       async run(world) {
-        const entry = world.random.pick(finished(world));
+        const entry = world.random.pick(own(world));
         if (!entry) return;
         await send(world, "DELETE", `/time-entries/${entry.id}`);
         deleted.set(world.clock, [
@@ -246,32 +258,43 @@ export const auditInvariants = defineInvariants({
       async check(world) {
         await text(world, "/components/audit");
         await text(world, "/settings");
+        world.compared(2, "a page");
       },
     },
   ],
   settled: [
     {
       name: "the settings count the entries that Clockify holds without a required field",
+      delivered: true,
       async check(world) {
         const page = await text(world, "/settings");
         const count = missing(world).length;
-        if (!page.includes(`${count} entries miss a required field.`))
-          return `Clockify holds ${count} such entries, but the page is ${page}`;
+        world.compared(count, "an entry without a required field");
+        const shown = Number(
+          /(\d+) entries miss a required field\./.exec(page)?.[1],
+        );
+        const older = missing(world, 0).length - count;
+        if (!(shown >= count && shown <= count + older))
+          return `Clockify holds ${count} such entries of the last ${WINDOW_DAYS} days and ${older} older ones, but the page is ${page}`;
       },
     },
     {
       name: "the owner's page names each entry and what it lacks",
+      delivered: true,
       async check(world) {
         const page = await text(world, "/components/audit");
         const lines = [...page.matchAll(/([^\s>]+) · [^<]* · missing ([^<]+)/g)]
+          .filter(([, start]) => Date.parse(start!) >= windowStart(world))
           .map(([, start, lacks]) => `${Date.parse(start!)} ${lacks}`)
           .sort();
         const expected = missing(world)
+          .filter(({ entry }) => entry.userId === world.clock.userId)
           .map(
             ({ entry, lacks }) =>
               `${Date.parse(entry.timeInterval.start)} ${lacks.join(", ")}`,
           )
           .sort();
+        world.compared(expected.length, "an entry without a required field");
         if (lines.join("\n") !== expected.join("\n"))
           return `The page names\n${lines.join("\n")}\nbut Clockify holds\n${expected.join("\n")}`;
       },

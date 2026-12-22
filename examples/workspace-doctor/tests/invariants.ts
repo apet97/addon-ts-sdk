@@ -215,7 +215,13 @@ function causesOf(seed: number): ReadonlySet<Plantable> {
 interface Question {
   readonly symptom: Symptom;
   readonly asked: Asked;
+  /** Whether an entry fell on another day for the admin who asked, in the zone of that moment. */
+  readonly anotherDay: boolean;
+  /** The zone of the admin when they asked. The answer names it, and the admin can move later. */
+  readonly timeZone: string;
 }
+/** The writes that the add-on sent in each run. */
+const writes = new WeakMap<InvariantWorld, string[]>();
 const questions = new WeakMap<InvariantWorld, Question[]>();
 const askedIn = (world: InvariantWorld) => questions.get(world) ?? [];
 
@@ -463,19 +469,25 @@ export function doctorInvariants(
         ),
       ),
     },
+    transport(request, next, world) {
+      if (request.method !== "GET")
+        writes.set(world, [
+          ...(writes.get(world) ?? []),
+          `${request.method} ${new URL(request.url).pathname}`,
+        ]);
+      return next(request);
+    },
     invariants: [
       {
         name: "it never writes",
         check(world) {
+          world.compared(askedIn(world).length, "a question of an admin");
           const scopes =
             (addon.definition as { scopes?: readonly string[] }).scopes ?? [];
           const write = scopes.find((scope) => !scope.endsWith("_READ"));
           if (write) return `declares ${write}`;
-          const sent = twinOf(world).requests.filter(
-            (request) => request.method !== "GET",
-          );
-          if (sent.length)
-            return `sent ${sent.map((r) => `${r.method} ${r.action}`).join(", ")}`;
+          const sent = writes.get(world);
+          if (sent) return `sent ${sent.join(", ")}`;
           try {
             readOnlyProof(operations["actions.diagnose"]);
           } catch (error) {
@@ -491,6 +503,10 @@ export function doctorInvariants(
           for (const { asked } of askedIn(world)) {
             const diagnosis = asked.diagnosis;
             if (!diagnosis) continue;
+            world.compared(
+              diagnosis.findings.length,
+              "a diagnosis that explains something",
+            );
             const evidence = new Map(
               diagnosis.evidence.map((item) => [item.id, item]),
             );
@@ -540,11 +556,11 @@ export function doctorInvariants(
         name: "it names each planted cause, or says what it could not read",
         check(world) {
           // Every planted cause is there whoever asks, but the day an entry falls on depends on the admin's zone.
-          const causes = new Set(plant(world.seed));
-          causes.delete("time-zone-day");
-          if (onAnotherDay(world, PERIODS[period(world.seed)]!))
-            causes.add("time-zone-day");
-          for (const { asked, symptom } of askedIn(world)) {
+          for (const { asked, symptom, anotherDay } of askedIn(world)) {
+            const causes = new Set(plant(world.seed));
+            causes.delete("time-zone-day");
+            if (anotherDay) causes.add("time-zone-day");
+            world.compared(causes.size, "a question about a planted cause");
             if (asked.status !== 200 || !asked.diagnosis)
               return `answered ${asked.status}`;
             const named = new Set(
@@ -588,6 +604,7 @@ export function doctorInvariants(
       {
         name: "no token reaches a log or an answer",
         check(world) {
+          world.compared(askedIn(world).length, "a question of an admin");
           const text = JSON.stringify([
             world.events,
             world.errors,
@@ -604,9 +621,11 @@ export function doctorInvariants(
         async check(world) {
           const twin = twinOf(world);
           const asked = askedIn(world);
-          for (const { asked: answer, symptom } of asked) {
+          for (const { asked: answer, symptom, timeZone } of asked) {
+            if (timeZone !== world.setting.timeZone) continue;
             const d = answer.diagnosis;
             if (!d) continue;
+            world.compared(1, "a diagnosis");
             if (answer.message !== d.answer)
               return "the message is not the diagnosis's answer";
             if (d.symptom !== symptom)
@@ -744,6 +763,7 @@ export function doctorInvariants(
             workspaceId: world.workspaceId,
             addonId: world.addonId,
           });
+          world.compared(1, "a workspace that removed the add-on");
           if (Object.values(residual).some((count) => count > 0))
             return JSON.stringify(residual);
         },
@@ -762,7 +782,15 @@ export function doctorInvariants(
             from: PERIODS[period(world.seed)]!.from,
             to: PERIODS[period(world.seed)]!.to,
           });
-          questions.set(world, [...askedIn(world), { symptom, asked }]);
+          questions.set(world, [
+            ...askedIn(world),
+            {
+              symptom,
+              asked,
+              anotherDay: onAnotherDay(world, PERIODS[period(world.seed)]!),
+              timeZone: world.setting.timeZone,
+            },
+          ]);
         },
       },
     ],

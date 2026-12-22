@@ -664,6 +664,7 @@ const whenServing =
   (check: (run: FeedRun, world: InvariantWorld) => Promise<unknown>) =>
   (world: InvariantWorld) => {
     const run = feedRun(world);
+    world.compared(Number(serving(run)), "a feed that serves");
     return serving(run) ? check(run, world) : undefined;
   };
 
@@ -723,6 +724,10 @@ export const feedInvariants = defineInvariants({
         const run = feedRun(world);
         const response = await run.twin.pull(run.url, "json");
         const body = await response.text();
+        world.compared(
+          run.stale.length + Number(!serving(run)),
+          "a feed that must not serve",
+        );
         if ((response.status === 200) !== serving(run))
           return `The current URL answered ${response.status} with feed=${Boolean(run.feed)}, admin=${run.owner.admin}, active=${run.owner.active}.`;
         if (!serving(run)) {
@@ -748,6 +753,7 @@ export const feedInvariants = defineInvariants({
           workspaceId: world.workspaceId,
           addonId: world.addonId,
         });
+        world.compared(1, "a workspace that removed the add-on");
         if (Object.values(left).some((count) => count > 0))
           return `Rows remain: ${JSON.stringify(left)}.`;
         if ((await run.twin.pull(run.url)).status === 200)

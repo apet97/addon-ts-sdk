@@ -2,12 +2,29 @@ import { defineAddon, type CompiledAddon, type RuntimeEnv } from "../define";
 import type { AddonInstance } from "../define/instance";
 import type { AddonEvent } from "../define/observe";
 import type { SqlDatabase, SqlMigration } from "../stores/sql";
-import { aimFaults, emulatorRefusals, letPeopleWait } from "./emulator";
+import { aimFaults, emulatorRefusals, letPeopleWait, reasonOf } from "./emulator";
+import {
+  bigRecords,
+  declared,
+  EVERYDAY_STEPS,
+  type EVERYDAY_RECORDS,
+  isPresent,
+  joinSeeds,
+  joinWorkspace,
+  missingRecords,
+  NotPossible,
+  numbersOf,
+  ordinaryRecords,
+  People,
+  type Everyday,
+  type EverydayStep,
+} from "./everyday";
+import { EVERYDAY_FAULTS, type EverydayFault, type Trouble } from "./everyday-faults";
 import { finishedJob } from "./finished-job";
 import { checkSuite, EMULATOR_OPTIONS, knownOptions } from "./known-options";
 import { INVARIANT_PROJECTION, projectionDifference, reconcileProjections } from "./projections";
 import { outsideReceiver, type OutsideReceiver } from "./outside";
-import { formatRefusal, refusalLog, type TwinRefusal } from "./refusals";
+import { formatRefusal, isRefusal, refusalLog, type TwinRefusal } from "./refusals";
 import { databaseOn, virtualTime } from "./virtual-time";
 
 const PARENT_ORIGIN = "https://app.clockify.me";
@@ -15,6 +32,12 @@ const HOUR_MS = 3_600_000;
 const DEFAULT_RUNS = 20;
 const DEFAULT_LENGTH = 12;
 const DEFAULT_FAULT_RATE = 0.3;
+/** Default steps in a run, spread over its second half. In the first half the steps of the suite have the world alone. */
+const DEFAULT_STEPS = 3;
+/** How often the step beside a fault of deliveries or writes comes, each time with an entry of another length. */
+const ENTRIES_IN_FAULT = 3;
+/** Scheduled runs that the add-on gets to repair what a default fault broke. */
+const REPAIR_RUNS = 3;
 /**
  * One process serves a run's database, so the budget that processes share through it has nothing to share. Its slots
  * follow the real clock, which stands still while a run waits.
@@ -205,6 +228,16 @@ export interface InvariantWorld {
   note(text: string): void;
   /** Fetch as a person in the workspace, the owner by default, as the Clockify web app would. */
   userFetch(userId?: string): typeof globalThis.fetch;
+  /**
+   * The IDs of the people who can log time now: they are in the workspace and have no running timer. A step that lets
+   * somebody act chooses here, because `clock.state.users` also holds a person who left.
+   */
+  people(): readonly string[];
+  /**
+   * Whether the harness made the record, for its default steps or as an ordinary record of a workspace. A rule about
+   * the records that the add-on or the suite made leaves these out.
+   */
+  everyday(recordId: string): boolean;
   /** Let one virtual hour pass, as `advance` does, then start every scheduled job that is due and wait for each to end. */
   runSchedules(): Promise<readonly { readonly job: string; readonly status: string }[]>;
   /** Drop the next deliveries before they reach the add-on, as if Clockify gave up on them. */
@@ -224,7 +257,57 @@ export interface InvariantWorld {
   advance(ms: number): Promise<void>;
   /** Wait for a started job subject to end and return its final state. */
   finished(subjectId: string): Promise<string | undefined>;
+  /**
+   * Say how many records the rule that runs now compared, and what kind of record it needs: `world.compared(long.length,
+   * "an entry longer than the threshold")`. Every rule calls it. A rule that compared nothing in all runs proves
+   * nothing, so the report is not `ok` and names what was missing.
+   */
+  compared(count: number, what: string): void;
 }
+
+/** A step, a fault or a group of records that the harness adds to every suite. */
+export type DefaultName =
+  | "the ordinary records of a workspace"
+  | "one big workspace"
+  | "a person logs an entry"
+  | "a person starts a timer and stops it"
+  | "a person deletes an entry and restores it"
+  | "a person splits an entry"
+  | "a person edits an entry to nothing and back"
+  | "a person duplicates an entry"
+  | "a person moves an entry to another project and day"
+  | "a person logs an entry over midnight"
+  | "an admin sets a project's rate to 0 and back"
+  | "the installing user changes the time zone and the week start"
+  | "a week passes"
+  | "a month passes"
+  | "a year passes"
+  | "the add-on is down for three weeks"
+  | "one operation fails while the others work"
+  | "the requests of one record fail"
+  | "Clockify refuses a write"
+  | "Clockify hangs on a read"
+  | "a delivery comes late"
+  | "a delivery comes twice"
+  | "a delivery never comes"
+  | "two deliveries come in the wrong order"
+  | "two deliveries come at the same time"
+  | "a new entry is not found at first"
+  | "a person edits the entry before the add-on's write"
+  | "a person edits the entry while a 429 is waited out"
+  | "a record goes while a list is read"
+  | "the process stops in the middle of a job";
+
+/** What an author says about a default step or fault: how often it comes, or why it never does. */
+export type DefaultChoice =
+  | {
+      /** How often it comes for each time that another default comes: a whole number from 1. */
+      readonly weight: number;
+    }
+  | {
+      /** Why the add-on leaves it out. The report shows the reason. */
+      readonly leaveOut: string;
+    };
 
 /** A roster member who sends a page action. */
 export interface InvariantActor {
@@ -245,6 +328,11 @@ export interface AddonInvariant {
    * Only a rule that must hold at once, whatever Clockify retries later, sets it.
    */
   readonly immediate?: boolean;
+  /**
+   * For a rule in `settled`: Clockify's deliveries alone keep it, without a scheduled job. So it is also checked after a
+   * default step that changes an entry, before a job can repair what a late, repeated or reordered delivery broke.
+   */
+  readonly delivered?: boolean;
   check(world: InvariantWorld): unknown;
 }
 
@@ -280,6 +368,13 @@ export interface CheckInvariantsOptions {
   /** Rules checked after removal, besides the built-in removal rules. */
   readonly removed?: readonly AddonInvariant[];
   readonly steps: readonly InvariantStep[];
+  /**
+   * The harness adds steps, records and faults of its own, which follow from the add-on's operations, events and jobs.
+   * Each run has three default steps in its second half, every second one with a default fault. The rules are
+   * checked when the fault is over and the add-on has had its redeliveries, its scheduled jobs and `settle`. The
+   * default steps change only records that the harness made. Give a default a weight here, or leave it out with a reason.
+   */
+  readonly defaults?: { readonly [Name in DefaultName]?: DefaultChoice };
   /** Prepare each run after INSTALLED and before the first check, for example by saving settings. */
   setup?(world: InvariantWorld): unknown;
   /**
@@ -410,14 +505,29 @@ export interface InvariantReport {
    * refusals: the rules then held, but they prove nothing about these operations.
    */
   readonly refusals: readonly TwinRefusal[];
+  /** How often each step ran, the author's and the default ones, across all runs. */
+  readonly steps: Readonly<Record<string, number>>;
+  /** How often a request or a delivery met each fault, across all runs. A fault with 0 never happened. */
+  readonly faults: Readonly<Record<string, number>>;
+  /** Each default step or fault that did not run, with the reason. */
+  readonly leftOut: readonly { readonly name: string; readonly reason: string }[];
+  /** How many records each rule of the suite compared, across all runs. */
+  readonly compared: Readonly<Record<string, number>>;
+  /** The rules that compared nothing, with the record that was missing. With one, `ok` is false. */
+  readonly unproved: readonly { readonly invariant: string; readonly missing: string }[];
 }
 
 /** Built-in rules, also reported by name. */
 export const INVARIANT_UNINSTALL_INSTALLATION = "uninstall removes the installation";
 export const INVARIANT_UNINSTALL_DATA = "uninstall removes the add-on's rows";
 export const INVARIANT_UPGRADE_INSTALLATION = "upgrade keeps the installation";
+export const INVARIANT_PAGES = "every page answers";
+export { INVARIANT_PERSON_EDIT, INVARIANT_REST } from "./everyday-faults";
 /** The name a report gives to a run that ended with an error instead of a broken rule. */
 const RUN_COMPLETES = "the run completes";
+/** What a rule misses that never called `world.compared`. */
+const NOTHING_SAID =
+  'a word about it: call world.compared(records.length, "the record that the rule needs") in its check';
 /** Its message: the error, and what was going on. The same error at another step is the same failure. */
 const endedDuring = (error: string, what: string) => `${error} (during ${what})`;
 const endedWith = ({ message }: InvariantFailure) =>
@@ -475,6 +585,31 @@ function inTurn<T>(values: readonly T[], seed: number, part: number): T {
   return values[order[at % values.length]!]!;
 }
 
+/** The defaults of a suite: which ones apply to the add-on, as often as their weight says, and why others do not. */
+function chooseDefaults<T extends EverydayStep | EverydayFault>(
+  all: readonly T[],
+  facts: ReturnType<typeof declared>,
+  choices: CheckInvariantsOptions["defaults"] = {},
+  leaveOut: (name: string, reason: string) => void,
+): readonly T[] {
+  return all.flatMap((item) => {
+    const applies = item.applies(facts);
+    if (applies !== true) {
+      if (applies) leaveOut(item.name, applies);
+      return [];
+    }
+    const choice = choices[item.name];
+    if (choice && "leaveOut" in choice) {
+      leaveOut(item.name, choice.leaveOut);
+      return [];
+    }
+    return Array.from({ length: choice?.weight ?? 1 }, () => item);
+  });
+}
+
+const faultName = ({ kind, operation, resource }: InvariantFault) =>
+  [kind, operation ?? resource].filter(Boolean).join(" ");
+
 /**
  * The world a seed chooses. Consecutive seeds take the installing user's zones in turn. The clock starts near the
  * Monday 00:00 UTC of a plain week, near a change of the zone's clocks, or near the Monday 00:00 UTC that ends the
@@ -531,6 +666,9 @@ function enterZone(timeZone: string): { readonly timeZone: string; leave(): void
 }
 
 class Violation extends Error {}
+/** The twin refused a request of the add-on in a default step. The run starts again without that step. */
+class Refused extends Error {}
+const AGAIN = Symbol("again");
 
 function statementText(statement: SqlMigration["statements"][number]): string {
   if (typeof statement === "string") return statement;
@@ -630,15 +768,58 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
   if (!(totalWeight > 0)) throw new TypeError("Give at least one step a positive weight.");
   let checks = 0;
   const log = refusalLog();
+  const facts = declared(options.addon, manifest);
+  const leftOut = new Map<string, string>();
+  const leaveOut = (name: string, reason: string) => leftOut.set(name, reason);
+  /** A suite without steps only builds the emulator, as the check of a proposal does. */
+  const plays = length > 0;
+  /** Whether a group of records is there. The reason of an author who leaves it out is in the report. */
+  const has = (name: (typeof EVERYDAY_RECORDS)[number]) => {
+    const choice = options.defaults?.[name];
+    if (choice && "leaveOut" in choice) leaveOut(name, choice.leaveOut);
+    return plays && !choice;
+  };
+  const ordinary = has("the ordinary records of a workspace");
+  const bigToo = has("one big workspace");
+  for (const { name, reason } of ordinary ? missingRecords(facts) : []) leaveOut(name, reason);
+  const defaultSteps = chooseDefaults(EVERYDAY_STEPS, facts, options.defaults, leaveOut);
+  const defaultFaults = chooseDefaults(EVERYDAY_FAULTS, facts, options.defaults, leaveOut);
+  const names = (items: readonly { readonly name: string }[]) =>
+    Object.fromEntries(items.map(({ name }) => [name, 0]));
+  /** What ran, for the report. The search for the simplest world counts nothing. */
+  let counting = true;
+  const stepCounts: Record<string, number> = {
+    ...names(options.steps),
+    ...(plays && names(defaultSteps)),
+  };
+  const faultCounts: Record<string, number> = {
+    ...names((options.faults ?? []).map((fault) => ({ name: faultName(fault) }))),
+    ...(plays && names(defaultFaults)),
+  };
+  const count = (counts: Record<string, number>, name: string, by = 1) => {
+    if (counting) counts[name] = (counts[name] ?? 0) + by;
+  };
+  const rules = [
+    ...options.invariants,
+    ...(options.settled ?? []),
+    ...(options.removed ?? []),
+    ...(options.upgrade?.invariants ?? []),
+  ];
+  const compared = names(rules);
+  const missing = new Map<string, string>();
+  /** The default steps in which the twin refused the add-on. */
+  const excluded = new Set<string>();
 
   /** One run of a seed in one world. Returns the first violation. */
-  const attempt = async (
+  const once = async (
     seed: number,
     drawn: InvariantSetting,
     upgrade: InvariantUpgrade | undefined,
     watch: (fetch: typeof globalThis.fetch) => typeof globalThis.fetch,
-  ): Promise<InvariantFailure | undefined> => {
-    let failure: InvariantFailure | undefined;
+    /** The one run in a big workspace. It has a default step in place of the author's. */
+    big: boolean,
+  ): Promise<InvariantFailure | typeof AGAIN | undefined> => {
+    let failure: InvariantFailure | typeof AGAIN | undefined;
     const random = seededRandom(seed);
     const trace: string[] = [];
     const errors: string[] = [];
@@ -649,34 +830,77 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
     const chosen =
       typeof options.emulator === "function" ? options.emulator(seed, drawn) : options.emulator;
     knownOptions("emulator", chosen, EMULATOR_OPTIONS);
+    const began = Date.parse(String(chosen?.now ?? drawn.now));
+    const plan = String(chosen?.plan ?? drawn.plan);
+    const currency = String(chosen?.currency ?? drawn.currency);
+    const records = [
+      ...(ordinary ? [ordinaryRecords(began, { plan, currency }, facts)] : []),
+      ...(big ? [bigRecords(began, currency, facts)] : []),
+    ];
+    let trouble: Trouble | undefined;
+    /** A default step runs, and what the twin refused in it. The report names it instead of the refusal log. */
+    let inDefault = false;
+    let refused: string | undefined;
+    const refusal = () => refused;
+    /** Whether the scheduled jobs run, and who wants to see their requests. */
+    let onSchedule = false;
+    let ofSchedule: Trouble["scheduled"];
+    const receive = (request: Request) =>
+      app ? app.fetchHandler(request) : Promise.resolve(new Response(null, { status: 503 }));
     const clock = emulate({
       manifest,
       decisions: "model",
       ...twin,
       ...chosen,
+      ...(records.length && { seed: joinSeeds(chosen?.seed, ...records) }),
       handler: async (request: Request) => {
         if (!app) return new Response(null, { status: 503 });
         time.event();
         const event = request.headers.get("clockify-webhook-event-type");
         if (event && inbound.lose > 0) {
           inbound.lose--;
+          count(faultCounts, "webhook-lost");
           trace.push(`lost delivery of ${event}`);
           return new Response(null, { status: 200 });
         }
         if (event && inbound.repeat > 0) {
           inbound.repeat--;
+          count(faultCounts, "webhook-repeat");
           trace.push(`repeated delivery of ${event}`);
           await app.fetchHandler(request.clone());
         }
+        if (event && trouble?.deliver) return trouble.deliver(request, receive);
         return app.fetchHandler(request);
       },
     });
     aimFaults(clock);
+    /** The faults of the suite that were queued, less those that were dropped before a request met them. */
+    const injected: { readonly name: string; readonly remaining: number }[] = [];
+    const drop = clock.clearFaults?.bind(clock);
+    if (drop)
+      clock.clearFaults = (match = () => true) =>
+        drop((fault) => {
+          const dropped = match(fault);
+          if (dropped)
+            injected.push({ name: faultName(fault), remaining: -(fault.remaining ?? 0) });
+          return dropped;
+        });
+    const dropAll = clock.clearFaults;
     const reasons = emulatorRefusals(clock);
     // The add-on and the twin share one clock. A wait moves it at once, and a restart may shift the add-on's.
     const time = await virtualTime(clock);
     const reach = letPeopleWait(clock, time);
     // The twin has no option for a week start: the installing user's record and the workspace's settings take them.
+    // The latest numbers of the settings, whoever saves them.
+    const sendLifecycle = clock.sendLifecycle.bind(clock) as (
+      type: string,
+      data?: object,
+    ) => Promise<Response>;
+    clock.sendLifecycle = (type: string, data?: object) => {
+      numbersOf(data, people.numbers);
+      return sendLifecycle(type, data);
+    };
+    joinWorkspace(clock.state.users as Record<string, unknown>[], clock.workspaceId);
     const installer = (clock.state.users as { id: string; settings: { weekStart: string } }[]).find(
       (user) => user.id === clock.userId,
     )!;
@@ -685,7 +909,9 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
     // What the twin and the process hold, which is the world above unless the caller's emulator options replaced it.
     const environment = clock.environment();
     const zone = enterZone(processTimeZone);
-    const held: InvariantSetting = {
+    const heldBySuite = (part: "timeZone" | "weekStart") =>
+      options.setting?.[part] !== undefined || Object.hasOwn(chosen ?? {}, part);
+    const held: { -readonly [Part in keyof InvariantSetting]: InvariantSetting[Part] } = {
       timeZone: environment.timeZone ?? drawn.timeZone,
       now: new Date(clock.now()).toISOString(),
       role: environment.role as InvariantSetting["role"],
@@ -696,6 +922,8 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
       workspaceWeekStart,
       processTimeZone: zone.timeZone,
     };
+    // A default step can move the installing user, and a replay needs the world of the start.
+    const startSetting: InvariantSetting = { ...held };
     // What stays open is opened last, so that a wrong option above leaves nothing behind.
     const storage = await open();
     const outside = await outsideReceiver(
@@ -707,13 +935,23 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
     const now = options.env?.now ?? (() => time.addonNow() + later);
     const transport = options.transport;
     // The log sees what the add-on gets: a refusal that the suite answers in its transport is none.
-    const outbound = watch(async (input, init) => {
+    const answered = (request: Request) =>
+      transport ? transport(request, reach, world) : reach(request);
+    const send: typeof globalThis.fetch = async (input, init) => {
       const request = new Request(input, init);
-      const response = await (transport ? transport(request, reach, world) : reach(request));
+      const scheduled = onSchedule ? ofSchedule : undefined;
+      const response = await (trouble?.request
+        ? trouble.request(request, answered)
+        : answered(request));
+      scheduled?.(request);
       const reason = await reasons.read(response);
       if (reason) trace.push(reason);
+      if (inDefault && isRefusal(response)) refused ??= `the ${await reasonOf(response)}`;
       return response;
-    });
+    };
+    const watched = watch(send);
+    const outbound: typeof globalThis.fetch = (input, init) =>
+      (inDefault ? send : watched)(input, init);
     const observe = options.env?.observe;
     const start = (addon: CompiledAddon) =>
       addon.instantiate({
@@ -749,11 +987,31 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
       errors,
       events,
       note: (line) => trace.push(line),
-      userFetch: (userId = clock.userId) =>
-        clock.asUser(userId, { settings: clock.settings, scope: clock.scope }).fetch,
+      userFetch(userId = clock.userId) {
+        const user = (clock.state.users as Record<string, unknown>[]).find(
+          ({ id }) => id === userId,
+        );
+        if (user && !isPresent(user))
+          throw new TypeError(
+            `${String(user.name)} (${userId}) has left the workspace and sends no request. Choose from world.people().`,
+          );
+        return clock.asUser(userId, { settings: clock.settings, scope: clock.scope }).fetch;
+      },
+      people() {
+        const timers = new Set(
+          (clock.state.entries as { userId: string; timeInterval: { end?: string | null } }[])
+            .filter(({ timeInterval }) => !timeInterval.end)
+            .map(({ userId }) => userId),
+        );
+        return (clock.state.users as Record<string, unknown>[])
+          .filter((user) => isPresent(user) && !timers.has(String(user.id)))
+          .map(({ id }) => String(id));
+      },
+      everyday: (recordId) => people.owns(recordId),
       async runSchedules() {
         await clock.advance(HOUR_MS);
         time.event();
+        onSchedule = true;
         const outcomes = await world.app.runSchedules();
         const ended = [];
         for (const outcome of outcomes)
@@ -762,6 +1020,7 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
             status:
               outcome.status === "started" ? (await outcome.completion).status : outcome.status,
           });
+        onSchedule = false;
         return ended;
       },
       loseWebhooks(count = 1) {
@@ -794,8 +1053,39 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
         app = await start(options.addon);
       },
       finished: (subjectId) => finishedJob(world.app, time, identity, subjectId),
+      compared(records, what) {
+        if (!Number.isSafeInteger(records) || records < 0)
+          throw new TypeError("Give world.compared the number of records, a whole number from 0.");
+        if (!checking) throw new TypeError("Call world.compared in the check of a rule.");
+        count(compared, checking, records);
+        if (!missing.has(checking)) missing.set(checking, what);
+      },
     };
+    const people = new People(world, seededRandom(seed ^ 0x65766572), facts);
+    const everyday: Everyday = Object.assign(people, {
+      time,
+      async down(work: () => Promise<void>) {
+        const previous = world.app;
+        app = undefined;
+        await previous.shutdown();
+        await work();
+        app = await start(options.addon);
+      },
+      live(timeZone: string, first: InvariantSetting["weekStart"]) {
+        // What the suite holds stays as it is.
+        if (!heldBySuite("timeZone")) {
+          (clock as unknown as { configure(patch: object): void }).configure({ timeZone });
+          held.timeZone = timeZone;
+        }
+        if (!heldBySuite("weekStart")) {
+          installer.settings = { ...installer.settings, weekStart: first };
+          held.weekStart = first;
+        }
+      },
+    });
 
+    /** The rule that runs, for `world.compared`. */
+    let checking: string | undefined;
     let doing: Doing = { phase: "install", what: "the installation" };
     let step: number | undefined;
     const failureTrace = (...extra: string[]) => [
@@ -810,7 +1100,7 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
         invariant,
         phase,
         seed,
-        setting: held,
+        setting: startSetting,
         needs: [],
         step,
         message,
@@ -822,13 +1112,34 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
       for (const rule of rules) {
         checks++;
         let outcome: unknown;
+        checking = rule.name;
         try {
           outcome = await rule.check(world);
         } catch (error) {
           fail(rule.name, phase, text(error));
+        } finally {
+          checking = undefined;
         }
         if (outcome === false) fail(rule.name, phase, `${rule.name} does not hold.`);
         if (typeof outcome === "string" && outcome) fail(rule.name, phase, outcome);
+      }
+    };
+    /** Whether rules hold now, without a word in the report. */
+    const holds = async (rules: readonly AddonInvariant[]) => {
+      const before = counting;
+      counting = false;
+      try {
+        for (const rule of rules) {
+          checking = rule.name;
+          const outcome = await rule.check(world);
+          if (outcome === false || (typeof outcome === "string" && outcome)) return false;
+        }
+        return true;
+      } catch {
+        return false;
+      } finally {
+        checking = undefined;
+        counting = before;
       }
     };
     // Delivery attempts already named in the trace, so each redelivery and each abandoned delivery is listed once.
@@ -884,6 +1195,7 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
       );
     };
     const immediate = options.invariants.filter((rule) => rule.immediate);
+    const delivered = (options.settled ?? []).filter((rule) => rule.delivered);
     /** Check the rules that opted in now, then let Clockify redeliver and check every rule. */
     const settled = async (rules: readonly AddonInvariant[], phase: InvariantPhase) => {
       await verify(immediate, phase);
@@ -898,6 +1210,136 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
       checks++;
       const message = await check();
       if (message) fail(name, phase, message);
+    };
+    /** After a default step: the fault is over, and the add-on repairs what it can in its own ways. */
+    const repair = async () => {
+      // The suite says how its work ends, for example with the scheduled jobs.
+      if (options.settle) {
+        await options.settle(world);
+        return;
+      }
+      if (facts.scheduled)
+        for (let run = 0; run < REPAIR_RUNS; run++) {
+          const outcomes = await world.runSchedules();
+          if (outcomes.every(({ status }) => status === "succeeded")) break;
+        }
+    };
+    /** One default step, every second time with a default fault. */
+    const everydayStep = async (slot: number) => {
+      inDefault = true;
+      refused = undefined;
+      try {
+        await playEveryday(slot);
+      } catch (error) {
+        // The refusal is the cause of whatever the add-on did after it.
+        if (!refusal() || error instanceof Refused) throw error;
+        throw new Refused();
+      } finally {
+        inDefault = false;
+      }
+    };
+    const playEveryday = async (slot: number) => {
+      const fault =
+        big || slot % 2
+          ? inTurn(
+              big
+                ? defaultFaults.filter(({ name }) => name === "a record goes while a list is read")
+                : defaultFaults,
+              slot >> 1,
+              7,
+            )
+          : undefined;
+      const fitting = defaultSteps.filter((item) => {
+        if (big) return item.entry;
+        if (!fault) return true;
+        if (!fault.entry) return !item.time;
+        return item.entry && (fault.again === undefined || fault.again === Boolean(item.again));
+      });
+      const titleOf = (step?: EverydayStep) =>
+        `${step?.name ?? "the jobs run"}${fault ? `, while ${fault.name}` : ""}`;
+      // The next step takes the turn of one that the twin refused. A replay meets the refusal and comes here too.
+      const item = fitting
+        .map((_, later) => inTurn(fitting, (slot >> 1) + later, 8))
+        .find((step) => !excluded.has(titleOf(step)));
+      if (!item && !(fault && facts.scheduled)) return;
+      const title = titleOf(item);
+      if (excluded.has(title)) return;
+      doing = { phase: "step", what: `the default step: ${title}` };
+      trace.push(doing.what);
+      const untested = () => {
+        if (!refused) return;
+        excluded.add(title);
+        leaveOut(title, refused);
+        throw new Refused();
+      };
+      const byDeliveries = Boolean(
+        item?.entry && !item.jobRepairs && !fault?.jobRepairs && delivered.length,
+      );
+      // A delivery that got lost before is no fault of this step.
+      if (byDeliveries && !(await holds(delivered))) await repair();
+      let crashed: () => void;
+      const crash = new Promise<void>((resolve) => (crashed = resolve));
+      people.begin();
+      trouble = fault?.start({
+        people,
+        time,
+        hit: () => count(faultCounts, fault.name),
+        crash: () => crashed(),
+        onSchedule: () => onSchedule,
+      });
+      const work = (async () => {
+        try {
+          // Whether a fault matters can depend on the entry, so more than one meets it.
+          for (let times = fault?.entry ? ENTRIES_IN_FAULT : 1; item && times > 0; times--) {
+            await item.run(everyday);
+            count(stepCounts, item.name);
+          }
+        } catch (error) {
+          if (!(error instanceof NotPossible)) throw error;
+          trace.push(`left out: ${error.message}`);
+          if (counting) leftOut.set(item!.name, error.message);
+        }
+        if (fault && facts.scheduled && !byDeliveries) await world.runSchedules();
+      })();
+      work.catch(() => undefined);
+      const { verdict, scheduled } = trouble ?? {};
+      ofSchedule = scheduled;
+      if (trouble) {
+        const over = await Promise.race([work.then(() => "done"), crash.then(() => "crash")]);
+        const { end } = trouble;
+        trouble = undefined;
+        if (over === "crash") await world.restart({ crash: true });
+        await end?.();
+      } else await work;
+      untested();
+      await redeliver();
+      untested();
+      const repaired = item?.time || fault?.jobRepairs;
+      if (repaired) await repair();
+      ofSchedule = undefined;
+      untested();
+      checks += verdict ? 1 : 0;
+      const broken = verdict?.();
+      if (broken) fail(broken.rule, "step", broken.message);
+      await settled(
+        [
+          ...options.invariants,
+          ...(repaired ? (options.settled ?? []) : byDeliveries ? delivered : []),
+        ],
+        "step",
+      );
+    };
+    /** Open every page of the add-on as the person who installed it. Only an answer that the twin refused is no bug. */
+    const openPages = async () => {
+      for (const { path } of manifest.components ?? []) {
+        const refused = () =>
+          (clock.requests ?? []).filter(({ kind }) => kind === "unknown").length;
+        const before = refused();
+        const { status } = await clock.sendComponent(path);
+        if (status >= 500 && refused() === before)
+          return `The page ${path} answered ${status} to ${startSetting.role === "owner" ? "the owner" : "an admin"}.`;
+      }
+      return undefined;
     };
     const expect = async (response: Promise<Response>, what: string) => {
       const { status } = await response;
@@ -924,13 +1366,15 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
         await settled([...(upgrade.invariants ?? []), ...options.invariants], "upgrade");
       } else {
         app = await start(options.addon);
-        trace.push("install");
+        trace.push(big ? "install in a big workspace" : "install");
         await expect(clock.sendLifecycle("INSTALLED"), "INSTALLED");
         doing = { phase: "install", what: "setup" };
         if (options.setup) await options.setup(world);
         await settled(options.invariants, "install");
       }
-      for (let index = 0; index < length; index++) {
+      if (big) await everydayStep(seed);
+      const alone = Math.floor(length / 2);
+      for (let index = 0; index < (big ? 0 : length); index++) {
         step = undefined;
         doing = { phase: "step", what: `the wait before step ${index}` };
         await clock.advance(STEP_MS);
@@ -939,7 +1383,10 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
           const remaining = fault.remaining ?? 1;
           if (fault.kind === "webhook-lost") inbound.lose += remaining;
           else if (fault.kind === "webhook-repeat") inbound.repeat += remaining;
-          else clock.inject({ remaining, ...fault });
+          else {
+            clock.inject({ remaining, ...fault });
+            injected.push({ name: faultName(fault), remaining });
+          }
           trace.push(`fault ${JSON.stringify({ remaining, ...fault })}`);
         }
         let roll = random.next() * totalWeight;
@@ -949,17 +1396,27 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
         doing = { phase: "step", what: `step ${step}: ${chosen.name}` };
         trace.push(doing.what);
         await chosen.run(world);
+        count(stepCounts, chosen.name);
         await settled(options.invariants, "step");
+        step = undefined;
+        const until = (steps: number) =>
+          Math.floor((Math.max(0, steps - alone) * DEFAULT_STEPS) / (length - alone));
+        for (let turn = until(index); turn < until(index + 1); turn++)
+          await everydayStep((seed >>> 0) * DEFAULT_STEPS + turn);
       }
       step = undefined;
       doing = { phase: "settled", what: "the end of the steps" };
-      if (options.settle) {
-        await clock.advance(STEP_MS);
-        doing = { phase: "settled", what: "settle" };
-        trace.push("settle");
-        await options.settle(world);
+      // The default step of the big workspace has just done the same.
+      if (!big) {
+        if (options.settle) {
+          await clock.advance(STEP_MS);
+          doing = { phase: "settled", what: "settle" };
+          trace.push("settle");
+          await options.settle(world);
+        }
+        await settled([...options.invariants, ...(options.settled ?? [])], "settled");
       }
-      await settled([...options.invariants, ...(options.settled ?? [])], "settled");
+      if (plays) await builtIn(INVARIANT_PAGES, "settled", openPages);
       // Each projection the add-on declares gets its rule, with no rule or settle of the add-on's own.
       const projections = options.addon.definition.projections ?? [];
       if (projections.length) {
@@ -1000,13 +1457,14 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
     try {
       await time.run(play);
     } catch (error) {
-      if (!(error instanceof Violation)) {
+      if (error instanceof Refused) failure = AGAIN;
+      else if (!(error instanceof Violation)) {
         const message = reasons.explain(text(error));
         failure = {
           invariant: RUN_COMPLETES,
           phase: doing.phase,
           seed,
-          setting: held,
+          setting: startSetting,
           needs: [],
           step,
           message: endedDuring(message, doing.what),
@@ -1014,6 +1472,12 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
         };
       }
     } finally {
+      // The queue still holds what no request met.
+      dropAll?.(() => true);
+      const met = new Map<string, number>();
+      for (const { name, remaining } of injected) met.set(name, (met.get(name) ?? 0) + remaining);
+      for (const [name, times] of met)
+        if (Object.hasOwn(faultCounts, name)) count(faultCounts, name, Math.max(0, times));
       await time.run(async () => app?.shutdown());
       await clock.close();
       time.close();
@@ -1024,18 +1488,33 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
     return failure;
   };
 
+  /** A run, and again without each default step in which the twin refused the add-on. */
+  const attempt = async (...given: Parameters<typeof once>) => {
+    for (;;) {
+      const before = [checks, { ...stepCounts }, { ...faultCounts }, { ...compared }] as const;
+      const result = await once(...given);
+      if (result !== AGAIN) return result;
+      checks = before[0];
+      Object.assign(stepCounts, before[1]);
+      Object.assign(faultCounts, before[2]);
+      Object.assign(compared, before[3]);
+    }
+  };
+
   /** The same seed in simpler worlds: all parts plain at once, then each part by itself. */
   const simplest = async (
     found: InvariantFailure,
     drawn: InvariantSetting,
     upgrade: InvariantUpgrade | undefined,
+    big: boolean,
   ): Promise<InvariantFailure> => {
+    counting = false;
     const parts = (Object.keys(PLAINEST) as (keyof InvariantSetting)[]).filter(
       (part) => options.setting?.[part] === undefined && drawn[part] !== PLAINEST[part],
     );
     const passes = checks;
     const again = async (world: InvariantSetting) => {
-      const failure = await attempt(found.seed, world, upgrade, (fetch) => fetch);
+      const failure = await attempt(found.seed, world, upgrade, (fetch) => fetch, big);
       return failure?.invariant === found.invariant &&
         // Another error in a simpler world is another failure.
         (found.invariant !== RUN_COMPLETES || endedWith(failure) === endedWith(found))
@@ -1061,14 +1540,30 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
     return { ...failure, needs };
   };
 
-  const report = (failures: readonly InvariantFailure[]): InvariantReport => ({
-    ok: !failures.length,
-    seed: first,
-    runs,
-    checks,
-    failures,
-    refusals: log.refusals,
-  });
+  const report = (failures: readonly InvariantFailure[]): InvariantReport => {
+    for (const { name } of plays ? defaultSteps : [])
+      if (stepCounts[name]) leftOut.delete(name);
+      else if (!leftOut.has(name)) leaveOut(name, "the runs were too few to reach it");
+    // A run that failed ended early, so only a complete check says what no run had.
+    const unproved = failures.length
+      ? []
+      : rules
+          .filter(({ name }) => !compared[name])
+          .map(({ name }) => ({ invariant: name, missing: missing.get(name) ?? NOTHING_SAID }));
+    return {
+      ok: !failures.length && !unproved.length,
+      seed: first,
+      runs,
+      checks,
+      failures,
+      refusals: log.refusals,
+      steps: stepCounts,
+      faults: faultCounts,
+      leftOut: [...leftOut].map(([name, reason]) => ({ name, reason })),
+      compared,
+      unproved,
+    };
+  };
   for (let run = 0; run < runs; run++) {
     const seed = first + run;
     const drawn = { ...setting(seed, minimalPlan), ...options.setting };
@@ -1076,9 +1571,16 @@ export async function checkInvariants(options: CheckInvariantsOptions): Promise<
     for (const upgrade of run === 0 && options.upgrade
       ? [undefined, options.upgrade]
       : [undefined]) {
-      const found = await attempt(seed, drawn, upgrade, log.watch);
-      if (found) return report([await simplest(found, drawn, upgrade)]);
+      const found = await attempt(seed, drawn, upgrade, log.watch, false);
+      if (found) return report([await simplest(found, drawn, upgrade, false)]);
     }
+  }
+  if (bigToo) {
+    // The last seed again, so a replay of it with one run comes here too.
+    const seed = first + runs - 1;
+    const drawn = { ...setting(seed, minimalPlan), ...options.setting };
+    const found = await attempt(seed, drawn, undefined, log.watch, true);
+    if (found) return report([await simplest(found, drawn, undefined, true)]);
   }
   return report([]);
 }
@@ -1110,10 +1612,30 @@ function worldInWords(world: InvariantSetting): string {
  * and its trace. Then each operation that the twin refused.
  */
 export function formatInvariantReport(report: InvariantReport): string {
+  const times = (counts: Readonly<Record<string, number>>) =>
+    Object.entries(counts).map(([name, count]) => `  ${count} × ${name}`);
   return [
     report.ok
       ? `All invariants held: ${report.checks} checks in ${report.runs} runs.`
       : violations(report),
+    ...report.unproved.map(
+      ({ invariant, missing }) =>
+        `Invariant "${invariant}" proved nothing: in ${report.runs} runs it compared no record. Missing: ${missing}. ` +
+        "Add a step or a record that gives it one, or remove the rule.",
+    ),
+    ...(report.failures.length
+      ? []
+      : [
+          "Records that each rule compared:",
+          ...times(report.compared),
+          "Steps that ran:",
+          ...times(report.steps),
+          "Requests and deliveries that met a fault:",
+          ...times(report.faults),
+          ...report.leftOut.map(
+            ({ name, reason }) => `Left out: ${name}, because ${reason.replace(/\.$/, "")}.`,
+          ),
+        ]),
     ...report.refusals.map(formatRefusal),
   ].join("\n");
 }

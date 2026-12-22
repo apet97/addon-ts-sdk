@@ -18,7 +18,8 @@ const SITE = "00000000000000000000a001";
 const WEEKLY = "00000000000000000000a002";
 const APP = "00000000000000000000a003";
 const OTHER = "00000000000000000000a004";
-const HOURS = 10;
+/** Few enough that the steps of a run go over each threshold. */
+const HOURS = 4;
 const CENTS = 100_000;
 const ZONES = ["UTC", "Asia/Tokyo", "America/New_York"] as const;
 const THRESHOLDS = [50, 80, 100] as const;
@@ -69,6 +70,9 @@ const entriesOf = (world: InvariantWorld) =>
   world.clock.state.entries as readonly TwinEntry[];
 const finished = (world: InvariantWorld) =>
   entriesOf(world).filter((entry) => entry.timeInterval.end);
+/** The finished entries that the steps made. The harness has entries of other people beside them. */
+const own = (world: InvariantWorld) =>
+  finished(world).filter(({ id }) => !world.everyday(id));
 const iso = (at: number) => new Date(at).toISOString();
 
 async function send(
@@ -250,7 +254,12 @@ export const budgetInvariants = defineInvariants({
   },
   async setup(world) {
     // The twin has entries of its own, without rates.
-    (world.clock.state.entries as unknown[]).splice(0);
+    const entries = world.clock.state.entries as { id: string }[];
+    entries.splice(
+      0,
+      Infinity,
+      ...entries.filter(({ id }) => world.everyday(id)),
+    );
     await configure(world);
   },
   steps: [
@@ -292,7 +301,7 @@ export const budgetInvariants = defineInvariants({
       name: "the owner changes the length of an entry, and may change it back",
       weight: 2,
       async run(world) {
-        const entry = world.random.pick(finished(world));
+        const entry = world.random.pick(own(world));
         if (!entry) return;
         const { start, end } = entry.timeInterval;
         const change = (to: string) =>
@@ -312,7 +321,7 @@ export const budgetInvariants = defineInvariants({
       // The twin has no recording of an update that changes the project, so the event of this change is lost too.
       name: "the owner moves an entry to another project, and no event arrives",
       run(world) {
-        const entry = world.random.pick(finished(world));
+        const entry = world.random.pick(own(world));
         if (!entry) return;
         const projectId = pickProject(world);
         Object.assign(entry, { projectId });
@@ -322,7 +331,7 @@ export const budgetInvariants = defineInvariants({
     {
       name: "the owner deletes an entry",
       async run(world) {
-        const entry = world.random.pick(finished(world));
+        const entry = world.random.pick(own(world));
         if (!entry) return;
         await send(world, "DELETE", `/time-entries/${entry.id}`);
         runOf(world).deleted.push(entry.id);
@@ -373,18 +382,25 @@ export const budgetInvariants = defineInvariants({
   invariants: [
     {
       name: "the page answers in every world",
-      check: rows,
+      async check(world) {
+        world.compared((await rows(world)).length, "a budget on the page");
+      },
     },
   ],
   settled: [
     {
       name: "each time budget counts what Clockify holds in its period",
+      delivered: true,
       async check(world) {
         const page = await rows(world);
         for (const [name, seconds] of [
           ["Site", secondsIn(world, SITE)],
           ["Weekly", secondsIn(world, WEEKLY, weekStarted(world))],
         ] as const) {
+          world.compared(
+            Number(seconds > 0),
+            "a finished entry on a project with a time budget",
+          );
           const used = cell(page, name, "time");
           const expected = `${(seconds / 3600).toFixed(1)} h (${Math.floor(seconds / (HOURS * 36))} %)`;
           if (!used.startsWith(expected))
@@ -404,6 +420,10 @@ export const budgetInvariants = defineInvariants({
             used === "0.00 (0 %)" ||
             `Clockify refuses the amounts, but the page shows "${used}".`
           );
+        world.compared(
+          amounts.length,
+          "a billable entry on the project with the money budget",
+        );
         const { currency, minor } = amounts[0] ?? {
           currency: undefined,
           minor: 0,
@@ -422,15 +442,21 @@ export const budgetInvariants = defineInvariants({
     },
     {
       name: "each threshold that a time budget is over has an alert",
+      delivered: true,
       async check(world) {
         const page = await rows(world);
         for (const [name, seconds] of [
           ["Site", secondsIn(world, SITE)],
           ["Weekly", secondsIn(world, WEEKLY, weekStarted(world))],
         ] as const)
-          for (const percent of THRESHOLDS)
+          for (const percent of THRESHOLDS) {
+            const over = seconds * 100 >= HOURS * 3600 * percent;
+            world.compared(
+              Number(over),
+              "a project whose time is over a threshold of its budget",
+            );
             if (
-              seconds * 100 >= HOURS * 3600 * percent &&
+              over &&
               !cell(page, name, "time").includes("already over") &&
               !page.some(
                 ([, project, threshold]) =>
@@ -439,6 +465,7 @@ export const budgetInvariants = defineInvariants({
               )
             )
               return `${name} is over ${percent} % without an alert.`;
+          }
       },
     },
   ],

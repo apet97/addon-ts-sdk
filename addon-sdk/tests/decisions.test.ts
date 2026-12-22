@@ -26,7 +26,7 @@ const examples = join(repository, "examples");
 
 const invariants = `import { defineInvariants } from "@apet97/clockify-addon-sdk/testing";
 export const invariants = defineInvariants({
-  invariants: [{ name: "each manager is listed once", check: () => undefined }],
+  invariants: [{ name: "each manager is listed once", check: (world) => world.compared(1, "a record") }],
   steps: [{ name: "the schedule runs", run: () => undefined }],
 });
 `;
@@ -807,7 +807,7 @@ export default handler;
     expect((await findings(right, zone("user"))).filter(uses)).toEqual([]);
     const [notLogger, ...more] = await findings(named, zone("user"));
     expect(more).toEqual([]);
-    expect(notLogger?.message).toContain("viewerCalendar(ctx.clockify, ctx.claims)");
+    expect(notLogger!.message).toContain("viewerCalendar(ctx.clockify, ctx.claims)");
     const stored = handler("dayWindow(ctx.query.from, ctx.query.to, String(ctx.query.zone))");
     for (const choice of ["viewer", "user", "workspace", "fixed"])
       expect(await findings(stored, zone(choice)), choice).toEqual([]);

@@ -11,6 +11,7 @@ import {
   type SqlValue,
 } from "../stores/sql";
 import { AddonDefinitionError, entries, slug, type Collection } from "./common";
+import { forEachRecord } from "./each";
 import type { WebhookContext, Webhook } from "./handlers";
 import type { AddonJobContext, JobDefinition } from "./jobs";
 import type { Uses } from "./policy";
@@ -385,7 +386,8 @@ async function listEntries(
 
 /**
  * Make the table equal to Clockify's entries, one user at a time. A user's rows change only after that user's whole
- * list arrived: a failed or partial page throws first. Every write commits only while the run owns its job.
+ * list arrived: a failed or partial page throws first, and the other users still get their turn. Every write commits
+ * only while the run owns its job.
  */
 export async function reconcileProjection(
   projection: DeclaredProjection,
@@ -400,7 +402,8 @@ export async function reconcileProjection(
   );
   let listedEntries = 0;
   let corrected = 0;
-  for (const [index, { id: userId }] of users.entries()) {
+  // The tombstones below go only after every list arrived: an error of one user is thrown before that.
+  await forEachRecord(users, async ({ id: userId }, index) => {
     const at = ctx.now();
     const listed = await listEntries(projection, ctx, userId, scopeAt(projection, at));
     // A tombstone stored without a row has no user, so each user's pass also reads those: a listed entry replaces one.
@@ -423,7 +426,7 @@ export async function reconcileProjection(
       corrected += (await ctx.fencedAtomic(statements.slice(next, next + BATCH))).flat().length;
     listedEntries += listed.size;
     await ctx.progress({ done: index + 1, total: users.length });
-  }
+  });
   // Every list of this run started after `startedAt`, so no list of this run can bring an older tombstone's entry back.
   const { from } = scopeAt(projection, startedAt);
   await ctx.fencedAtomic([

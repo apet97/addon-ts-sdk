@@ -161,6 +161,7 @@ async function checkSuite(suite, manifest, checkInvariants) {
     cleanup: false,
     database: async () => ({ db: {} }),
     setting: suite.setting,
+    defaults: suite.defaults,
     emulator(seed, drawn) {
       last = seed;
       const options = each ? suite.emulator(seed, drawn) : suite.emulator;

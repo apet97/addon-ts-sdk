@@ -1,4 +1,7 @@
-import { timeEntriesIn } from "@apet97/clockify-addon-sdk/define";
+import {
+  forEachRecord,
+  timeEntriesIn,
+} from "@apet97/clockify-addon-sdk/define";
 import { iterPages, type PaginatedRequest } from "@apet97/clockify115-sdk/iter";
 import { sha256 } from "@noble/hashes/sha2.js";
 import { bytesToHex } from "@noble/hashes/utils.js";
@@ -89,16 +92,40 @@ export async function lineOf(
   };
 }
 
-/** Every person's line for a period. People without time are left out. */
+/** The lines that Clockify gave, the people whose time it did not give, and the first error. */
+export interface LinesRead {
+  readonly lines: readonly Line[];
+  readonly unread: ReadonlySet<string>;
+  readonly error?: unknown;
+}
+
+/** Each person's line for a period. People without time are left out. One person's error stops no other person. */
+export async function readLines(
+  clockify: Clockify,
+  start: string,
+): Promise<LinesRead> {
+  const lines: Line[] = [];
+  const users = await members(clockify);
+  const unread = new Set(users.map(({ id }) => id));
+  try {
+    await forEachRecord(users, async (user) => {
+      const line = await lineOf(clockify, start, user);
+      unread.delete(user.id);
+      if (line.seconds > 0 || line.digest !== EMPTY) lines.push(line);
+    });
+  } catch (error) {
+    return { lines, unread, error };
+  }
+  return { lines, unread };
+}
+
+/** Every person's line for a period, or the error of the first person whose time Clockify did not give. */
 export async function linesOf(
   clockify: Clockify,
   start: string,
-): Promise<Line[]> {
-  const lines: Line[] = [];
-  for (const user of await members(clockify)) {
-    const line = await lineOf(clockify, start, user);
-    if (line.seconds > 0 || line.digest !== EMPTY) lines.push(line);
-  }
+): Promise<readonly Line[]> {
+  const { lines, unread, error } = await readLines(clockify, start);
+  if (unread.size) throw error;
   return lines;
 }
 

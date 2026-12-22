@@ -63,6 +63,9 @@ const finished = (world: InvariantWorld) =>
   (world.clock.state.entries as readonly TwinEntry[]).filter(
     (entry) => entry.timeInterval.end,
   );
+/** The finished entries that the steps made. The harness has entries of other people beside them. */
+const own = (world: InvariantWorld) =>
+  finished(world).filter(({ id }) => !world.everyday(id));
 const iso = (at: number) => new Date(at).toISOString();
 
 async function send(
@@ -212,7 +215,12 @@ export const retainerInvariants = defineInvariants({
   },
   async setup(world) {
     // The twin has entries of its own, without rates.
-    (world.clock.state.entries as unknown[]).splice(0);
+    const entries = world.clock.state.entries as { id: string }[];
+    entries.splice(
+      0,
+      Infinity,
+      ...entries.filter(({ id }) => world.everyday(id)),
+    );
     await save(world);
   },
   steps: [
@@ -252,7 +260,7 @@ export const retainerInvariants = defineInvariants({
       name: "the owner changes the length of an entry, and may change it back",
       weight: 2,
       async run(world) {
-        const entry = world.random.pick(finished(world));
+        const entry = world.random.pick(own(world));
         if (!entry) return;
         const { start, end } = entry.timeInterval;
         const change = (to: string) =>
@@ -272,7 +280,7 @@ export const retainerInvariants = defineInvariants({
       // The twin has no recording of an update that changes the project, so the event of this change is lost too.
       name: "the owner moves an entry to another project, and no event arrives",
       run(world) {
-        const entry = world.random.pick(finished(world));
+        const entry = world.random.pick(own(world));
         if (!entry) return;
         const projectId = pickProject(world);
         Object.assign(entry, { projectId });
@@ -282,7 +290,7 @@ export const retainerInvariants = defineInvariants({
     {
       name: "the owner deletes an entry",
       async run(world) {
-        const entry = world.random.pick(finished(world));
+        const entry = world.random.pick(own(world));
         if (!entry) return;
         await send(world, "DELETE", `/time-entries/${entry.id}`);
         runOf(world).deleted.push(entry.id);
@@ -342,10 +350,18 @@ export const retainerInvariants = defineInvariants({
     for (let hour = 0; hour < 2; hour++)
       world.note(JSON.stringify(await world.runSchedules()));
   },
-  invariants: [{ name: "the page answers in every world", check: used }],
+  invariants: [
+    {
+      name: "the page answers in every world",
+      async check(world) {
+        world.compared((await used(world)).size, "a retainer on the page");
+      },
+    },
+  ],
   settled: [
     {
       name: "each retainer counts what Clockify holds in its period",
+      delivered: true,
       async check(world) {
         const shown = await used(world);
         const ofClient = (world.clock.state.projects as readonly TwinProject[])
@@ -371,9 +387,14 @@ export const retainerInvariants = defineInvariants({
               ),
             ),
           ],
-        ] as const)
+        ] as const) {
+          world.compared(
+            Number(!expected.startsWith("0.0 h")),
+            "a finished entry on a project of a retainer in its period",
+          );
           if (shown.get(name) !== expected)
             return `${name} shows "${shown.get(name)}", but Clockify holds ${expected}.`;
+        }
       },
     },
   ],

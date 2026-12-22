@@ -124,8 +124,14 @@ const WEEK = /^(\d{4}-\d\d-\d\d) to (\d{4}-\d\d-\d\d) \(([^)]+)\)$/;
 const dayIn = (at: number, timeZone: string) =>
   new Intl.DateTimeFormat("en-CA", { timeZone }).format(at);
 
-const hours = (entries: readonly TwinEntry[]) =>
-  `${(entries.length / 2).toFixed(2)} h`;
+const hours = (entries: readonly TwinEntry[]) => {
+  const ms = entries.reduce(
+    (sum, { timeInterval: { start, end } }) =>
+      sum + (end ? Date.parse(end) - Date.parse(start) : 0),
+    0,
+  );
+  return `${(ms / HOUR).toFixed(2)} h`;
+};
 const billable = (entries: readonly TwinEntry[]) =>
   entries.filter((entry) => entry.billable);
 function money(entries: readonly TwinEntry[], currency: string) {
@@ -143,11 +149,16 @@ export const reportInvariants = defineInvariants({
   }),
   async setup(world) {
     // The twin has entries of its own, without rates.
-    const entries = world.clock.state.entries as { description?: string }[];
+    const entries = world.clock.state.entries as {
+      id: string;
+      description?: string;
+    }[];
     entries.splice(
       0,
       Infinity,
-      ...entries.filter(({ description }) => description === "Work"),
+      ...entries.filter(
+        ({ id, description }) => description === "Work" || world.everyday(id),
+      ),
     );
     await save(world);
   },
@@ -218,6 +229,10 @@ export const reportInvariants = defineInvariants({
             const day = dayIn(Date.parse(timeInterval.start), zone);
             return day >= first && day <= last;
           });
+          world.compared(
+            held.length,
+            "an entry in a week whose report is ready",
+          );
           const { currency } = world.setting;
           const expected = [
             hours(held),
@@ -261,6 +276,7 @@ export const reportInvariants = defineInvariants({
         for (const [cell = ""] of await rows(world)) {
           const [, first, last] = WEEK.exec(cell) ?? [];
           if (!first || !last) continue;
+          world.compared(1, "a report on the page");
           const weekday = new Date(first)
             .toLocaleDateString("en-GB", { weekday: "long", timeZone: "UTC" })
             .toUpperCase();
@@ -281,6 +297,7 @@ export const reportInvariants = defineInvariants({
           WEEK.test(cell),
         );
         if (!newest) return "The page has no report.";
+        world.compared(1, "a report on the page");
         const [week = "", status = ""] = newest;
         const last = WEEK.exec(week)?.[2];
         if (!last || Date.parse(last) < world.now() - 15 * DAY)

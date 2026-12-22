@@ -1,3 +1,5 @@
+import { EVERYDAY_RECORDS, EVERYDAY_STEPS } from "./everyday";
+import { EVERYDAY_FAULTS } from "./everyday-faults";
 import type { CheckInvariantsOptions } from "./invariants";
 
 /** A misspelled option changes nothing and says nothing, so the harness refuses each name it does not know. */
@@ -85,6 +87,7 @@ export const SUITE_OPTIONS = [
   "settled",
   "removed",
   "steps",
+  "defaults",
   "setup",
   "transport",
   "settle",
@@ -128,8 +131,32 @@ export function checkSuite(options: CheckInvariantsOptions) {
       "name",
       "description",
       "immediate",
+      "delivered",
       "check",
     ]);
+  const records: readonly string[] = EVERYDAY_RECORDS;
+  const defaults = [
+    ...records,
+    ...[...EVERYDAY_STEPS, ...EVERYDAY_FAULTS].map(({ name }) => name as string),
+  ];
+  knownOptions("defaults", options.defaults, defaults);
+  for (const [name, choice] of Object.entries(options.defaults ?? {})) {
+    knownOptions(`The default ${JSON.stringify(name)}`, choice, ["weight", "leaveOut"]);
+    if (records.includes(name) && !("leaveOut" in choice))
+      throw new TypeError(`${name} has no weight: it can only be left out, with a reason.`);
+    if ("leaveOut" in choice === "weight" in choice)
+      throw new TypeError(
+        `Give the default ${JSON.stringify(name)} a weight or a leaveOut reason.`,
+      );
+    if (
+      "leaveOut" in choice
+        ? !choice.leaveOut.trim()
+        : !(Number.isSafeInteger(choice.weight) && choice.weight > 0)
+    )
+      throw new TypeError(
+        `The default ${JSON.stringify(name)} needs a whole weight from 1, or a leaveOut reason in words.`,
+      );
+  }
   for (const step of options.steps)
     knownOptions(`The step ${JSON.stringify(step.name)}`, step, ["name", "weight", "run"]);
 }

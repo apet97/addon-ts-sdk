@@ -44,7 +44,7 @@ const spec = {
 
 const invariants = `import { defineInvariants } from "@apet97/clockify-addon-sdk/testing";
 export const invariants = defineInvariants({
-  invariants: [{ name: "a short entry is tagged once", description: "No entry gets two tags.", check: () => undefined }],
+  invariants: [{ name: "a short entry is tagged once", description: "No entry gets two tags.", check: (world) => world.compared(1, "an entry") }],
   steps: [{ name: "a user saves an entry", run: () => undefined }],
   faults: [{ kind: "clockify-429", operation: "tags.create" }],
 });

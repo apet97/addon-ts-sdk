@@ -128,6 +128,7 @@ function planted(
   file: string,
   original: string,
   replacement: string,
+  { seed = 1, runs = 12 } = {},
 ): Promise<InvariantReport> {
   return plant(file, original, replacement, async (addon) => {
     const sink = await payrollSink();
@@ -135,7 +136,8 @@ function planted(
       return await checkInvariants({
         ...payrollInvariants(sink),
         addon,
-        runs: 12,
+        seed,
+        runs,
       });
     } finally {
       await sink.close();
@@ -176,6 +178,8 @@ test("treating a lost 5xx answer as a refusal sends a week twice", async () => {
       "lib/destination.ts",
       '? { status: "possibly-committed", cause: `HTTP ${answer.status}` }',
       '? { status: "refused", reason: `HTTP ${answer.status}` }',
+      // A lost answer, a second try and an unchanged week come together in few runs. These seeds have one.
+      { seed: 20, runs: 8 },
     ),
     "an export is sent once per period",
   );
@@ -273,7 +277,13 @@ test("a line that sends the week's two instants to the entry list as they are br
     "  for (const entry of (await clockify.timeEntries.listForUser({ userId: user.id, start: new Date(from).toISOString(), end: new Date(to).toISOString(), 'page-size': 200 })).filter((item) => Date.parse(item.timeInterval.start) >= from && Date.parse(item.timeInterval.start) < to)) {",
   );
   broke(report, "an approved value never changes silently");
-  assert.notEqual(report.failures[0]?.setting.timeZone, "UTC");
+  // The user lives in another zone from the start, or a default step moved them there.
+  const { setting, trace } = report.failures[0]!;
+  assert.ok(
+    setting.timeZone !== "UTC" ||
+      trace.some((line) => line.startsWith("the installing user lives in")),
+    trace.join("\n"),
+  );
 });
 
 const FIRST_APPROVER = [

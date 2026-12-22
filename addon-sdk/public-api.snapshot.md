@@ -8361,7 +8361,7 @@ export declare function formatClockifyDate(value: Date | number, locale: string,
 
 ```ts
 export * from "./requests.js";
-export { INVARIANT_UNINSTALL_DATA, INVARIANT_UNINSTALL_INSTALLATION, INVARIANT_UPGRADE_INSTALLATION, assertInvariants, checkInvariants, defineInvariants, formatInvariantReport, migrationTables, seededRandom, type AddonInvariant, type InvariantActor, type CheckInvariantsOptions, type InvariantEmulator, type InvariantFailure, type InvariantFault, type InvariantPhase, type InvariantRandom, type InvariantReport, type InvariantSetting, type InvariantStep, type InvariantUpgrade, type InvariantWorld, } from "./invariants.js";
+export { INVARIANT_PAGES, INVARIANT_PERSON_EDIT, INVARIANT_REST, INVARIANT_UNINSTALL_DATA, INVARIANT_UNINSTALL_INSTALLATION, INVARIANT_UPGRADE_INSTALLATION, assertInvariants, checkInvariants, defineInvariants, formatInvariantReport, migrationTables, seededRandom, type AddonInvariant, type InvariantActor, type CheckInvariantsOptions, type DefaultChoice, type DefaultName, type InvariantEmulator, type InvariantFailure, type InvariantFault, type InvariantPhase, type InvariantRandom, type InvariantReport, type InvariantSetting, type InvariantStep, type InvariantUpgrade, type InvariantWorld, } from "./invariants.js";
 export { INVARIANT_PROJECTION } from "./projections.js";
 export { outsideReceiver, type OutsideCall, type OutsideReceiver } from "./outside.js";
 export { formatRefusal, refusalLog, type RefusalLog, type TwinRefusal } from "./refusals.js";
@@ -8538,6 +8538,16 @@ export interface InvariantWorld {
     note(text: string): void;
     /** Fetch as a person in the workspace, the owner by default, as the Clockify web app would. */
     userFetch(userId?: string): typeof globalThis.fetch;
+    /**
+     * The IDs of the people who can log time now: they are in the workspace and have no running timer. A step that lets
+     * somebody act chooses here, because `clock.state.users` also holds a person who left.
+     */
+    people(): readonly string[];
+    /**
+     * Whether the harness made the record, for its default steps or as an ordinary record of a workspace. A rule about
+     * the records that the add-on or the suite made leaves these out.
+     */
+    everyday(recordId: string): boolean;
     /** Let one virtual hour pass, as `advance` does, then start every scheduled job that is due and wait for each to end. */
     runSchedules(): Promise<readonly {
         readonly job: string;
@@ -8563,7 +8573,23 @@ export interface InvariantWorld {
     advance(ms: number): Promise<void>;
     /** Wait for a started job subject to end and return its final state. */
     finished(subjectId: string): Promise<string | undefined>;
+    /**
+     * Say how many records the rule that runs now compared, and what kind of record it needs: `world.compared(long.length,
+     * "an entry longer than the threshold")`. Every rule calls it. A rule that compared nothing in all runs proves
+     * nothing, so the report is not `ok` and names what was missing.
+     */
+    compared(count: number, what: string): void;
 }
+/** A step, a fault or a group of records that the harness adds to every suite. */
+export type DefaultName = "the ordinary records of a workspace" | "one big workspace" | "a person logs an entry" | "a person starts a timer and stops it" | "a person deletes an entry and restores it" | "a person splits an entry" | "a person edits an entry to nothing and back" | "a person duplicates an entry" | "a person moves an entry to another project and day" | "a person logs an entry over midnight" | "an admin sets a project's rate to 0 and back" | "the installing user changes the time zone and the week start" | "a week passes" | "a month passes" | "a year passes" | "the add-on is down for three weeks" | "one operation fails while the others work" | "the requests of one record fail" | "Clockify refuses a write" | "Clockify hangs on a read" | "a delivery comes late" | "a delivery comes twice" | "a delivery never comes" | "two deliveries come in the wrong order" | "two deliveries come at the same time" | "a new entry is not found at first" | "a person edits the entry before the add-on's write" | "a person edits the entry while a 429 is waited out" | "a record goes while a list is read" | "the process stops in the middle of a job";
+/** What an author says about a default step or fault: how often it comes, or why it never does. */
+export type DefaultChoice = {
+    /** How often it comes for each time that another default comes: a whole number from 1. */
+    readonly weight: number;
+} | {
+    /** Why the add-on leaves it out. The report shows the reason. */
+    readonly leaveOut: string;
+};
 /** A roster member who sends a page action. */
 export interface InvariantActor {
     readonly user?: string;
@@ -8582,6 +8608,11 @@ export interface AddonInvariant {
      * Only a rule that must hold at once, whatever Clockify retries later, sets it.
      */
     readonly immediate?: boolean;
+    /**
+     * For a rule in `settled`: Clockify's deliveries alone keep it, without a scheduled job. So it is also checked after a
+     * default step that changes an entry, before a job can repair what a late, repeated or reordered delivery broke.
+     */
+    readonly delivered?: boolean;
     check(world: InvariantWorld): unknown;
 }
 /** Something that happens to the add-on: a user change, a delivery, a scheduled run. */
@@ -8614,6 +8645,15 @@ export interface CheckInvariantsOptions {
     /** Rules checked after removal, besides the built-in removal rules. */
     readonly removed?: readonly AddonInvariant[];
     readonly steps: readonly InvariantStep[];
+    /**
+     * The harness adds steps, records and faults of its own, which follow from the add-on's operations, events and jobs.
+     * Each run has three default steps in its second half, every second one with a default fault. The rules are
+     * checked when the fault is over and the add-on has had its redeliveries, its scheduled jobs and `settle`. The
+     * default steps change only records that the harness made. Give a default a weight here, or leave it out with a reason.
+     */
+    readonly defaults?: {
+        readonly [Name in DefaultName]?: DefaultChoice;
+    };
     /** Prepare each run after INSTALLED and before the first check, for example by saving settings. */
     setup?(world: InvariantWorld): unknown;
     /**
@@ -8737,11 +8777,29 @@ export interface InvariantReport {
      * refusals: the rules then held, but they prove nothing about these operations.
      */
     readonly refusals: readonly TwinRefusal[];
+    /** How often each step ran, the author's and the default ones, across all runs. */
+    readonly steps: Readonly<Record<string, number>>;
+    /** How often a request or a delivery met each fault, across all runs. A fault with 0 never happened. */
+    readonly faults: Readonly<Record<string, number>>;
+    /** Each default step or fault that did not run, with the reason. */
+    readonly leftOut: readonly {
+        readonly name: string;
+        readonly reason: string;
+    }[];
+    /** How many records each rule of the suite compared, across all runs. */
+    readonly compared: Readonly<Record<string, number>>;
+    /** The rules that compared nothing, with the record that was missing. With one, `ok` is false. */
+    readonly unproved: readonly {
+        readonly invariant: string;
+        readonly missing: string;
+    }[];
 }
 /** Built-in rules, also reported by name. */
 export declare const INVARIANT_UNINSTALL_INSTALLATION = "uninstall removes the installation";
 export declare const INVARIANT_UNINSTALL_DATA = "uninstall removes the add-on's rows";
 export declare const INVARIANT_UPGRADE_INSTALLATION = "upgrade keeps the installation";
+export declare const INVARIANT_PAGES = "every page answers";
+export { INVARIANT_PERSON_EDIT, INVARIANT_REST } from "./everyday-faults.js";
 /** Group rules and steps for reuse across tests. It only checks the names. */
 export declare function defineInvariants<const T extends Omit<CheckInvariantsOptions, "addon">>(suite: T): T;
 /** Mulberry32: small, fast and deterministic. */
@@ -8770,6 +8828,58 @@ export declare function checkInvariants(options: CheckInvariantsOptions): Promis
 export declare function formatInvariantReport(report: InvariantReport): string;
 /** Throw with the formatted report unless every invariant held. */
 export declare function assertInvariants(report: InvariantReport): void;
+```
+
+### testing/everyday-faults.d.ts
+
+```ts
+/** What goes wrong around a default step of `checkInvariants`: in Clockify's answers, its deliveries or the process. */
+import { type Declared, type People } from "./everyday.js";
+import type { DefaultName } from "./invariants.js";
+import type { VirtualTime } from "./virtual-time.js";
+export declare const INVARIANT_PERSON_EDIT = "the add-on keeps what a person changed meanwhile";
+export declare const INVARIANT_REST = "a record that fails stops no other record";
+type Send = (request: Request) => Promise<Response>;
+/** One fault while it lasts. */
+export interface Trouble {
+    /** Stand between the add-on and Clockify. */
+    request?(request: Request, next: Send): Promise<Response>;
+    /** Stand between Clockify's delivery and the add-on. */
+    deliver?(request: Request, next: Send): Promise<Response>;
+    /** The fault ends: deliver what was held back. */
+    end?(): Promise<void>;
+    /** A request of a scheduled job, while the fault lasts and in the runs after it. */
+    scheduled?(request: Request): void;
+    /** The built-in rule that the add-on broke, when it did what the fault does not excuse. */
+    verdict?(): {
+        readonly rule: string;
+        readonly message: string;
+    } | undefined;
+}
+export interface FaultContext {
+    readonly people: People;
+    readonly time: VirtualTime;
+    /** The fault happened: a request or a delivery met it. */
+    hit(): void;
+    /** Whether the scheduled jobs run now. */
+    onSchedule(): boolean;
+    /** End the process of the add-on. The harness starts a new one after the step. */
+    crash(): void;
+}
+export interface EverydayFault {
+    readonly name: DefaultName;
+    /** Whether it can happen to this add-on, or why it is left out. */
+    readonly applies: (facts: Declared) => boolean | string;
+    /** The step beside it: one that delivers events of an entry, or any. */
+    readonly entry?: boolean;
+    /** Whether the steps beside it change one entry more than once, or never: a later delivery repairs some mistakes. */
+    readonly again?: boolean;
+    /** Only a scheduled job can repair it. After every other fault the redeliveries are enough for the rules. */
+    readonly jobRepairs?: boolean;
+    start(context: FaultContext): Trouble;
+}
+export declare const EVERYDAY_FAULTS: readonly EverydayFault[];
+export {};
 ```
 
 ### testing/projections.d.ts
@@ -8972,6 +9082,8 @@ export type TwinEmulator = Omit<InvariantEmulator, "state"> & {
 type Emulator = TwinEmulator & {
     readonly rateLimit?: RateLimit | false;
 };
+/** What a refusal of the emulator says it cannot answer. */
+export declare function reasonOf(response: Response): Promise<string>;
 /** Why requests to the emulator got no usable answer, for the lines a test prints. */
 export declare function emulatorRefusals(clock: Emulator): {
     /**
@@ -10424,6 +10536,7 @@ export { AddonDefinitionError, type JsonValue } from "./common.js";
 export { json, httpResponse, HttpError, type JsonResult, type HttpResult } from "./responses.js";
 export { isDay, readBody, readQuery, type InputDeclaration, type InputType, type InputValues, type PathParams, type TimeWindow, } from "./inputs.js";
 export { COMPLETE_LIST, csv, dayWindow, entryHours, entryMilliseconds, hoursToMilliseconds, listAll, projectNames, round, timeEntriesIn, workspaceCurrency, type EntryOptions, type EntryType, } from "./reports.js";
+export { forEachRecord } from "./each.js";
 export { billableAmount, isAdmin, userNames, viewerCalendar, type ViewerCalendar } from "./helpers.js";
 export { projectManagers, teamManagers, type Managers, type Person } from "./people.js";
 export { currentRecord, deliveredEntry, type EntryDelivery } from "./deliveries.js";
@@ -10718,6 +10831,19 @@ export declare function csv(header: readonly string[], rows: Iterable<readonly C
     readonly filename?: string;
 }): HttpResult;
 export {};
+```
+
+### define/each.d.ts
+
+```ts
+/**
+ * Do the work of a job for each record, one after the other: `await forEachRecord(users, async (user) => { … })`.
+ * Clockify can refuse the requests of one record for good, for example one project's task list. An error in `work` ends
+ * the work of that record only. The others still get theirs, and then the first error is thrown, so that the run ends
+ * as failed and the next run tries again. A run that lost its job stops at once, and so does one whose first five
+ * records all failed.
+ */
+export declare function forEachRecord<T>(records: Iterable<T>, work: (record: T, index: number) => Promise<unknown>): Promise<void>;
 ```
 
 ### define/helpers.d.ts
@@ -12016,7 +12142,8 @@ export declare const scopeNow: (projection: DeclaredProjection, now: number) => 
 export declare function applyDelivery(projection: DeclaredProjection, ctx: DeliveryContext, event: string, id: string): Promise<ProjectionChange<ProjectionField>>;
 /**
  * Make the table equal to Clockify's entries, one user at a time. A user's rows change only after that user's whole
- * list arrived: a failed or partial page throws first. Every write commits only while the run owns its job.
+ * list arrived: a failed or partial page throws first, and the other users still get their turn. Every write commits
+ * only while the run owns its job.
  */
 export declare function reconcileProjection(projection: DeclaredProjection, ctx: ReconcileContext): Promise<ProjectionReconciled>;
 /**

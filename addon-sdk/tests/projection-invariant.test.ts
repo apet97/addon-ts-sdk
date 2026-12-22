@@ -7,6 +7,7 @@ import {
   type CheckInvariantsOptions,
   type InvariantWorld,
 } from "../src/testing";
+import { bareWorld } from "./bare-world";
 
 /** The bug that the rule of every write has in this test. The shipped rule has no such switch. */
 const planted = vi.hoisted(() => ({
@@ -54,9 +55,8 @@ const HOUR = 3_600_000;
 const seededStart = Date.UTC(2025, 10, 3, 9);
 
 /** The entries that the latest steps touched, so a later step changes an entry that the table can already hold. */
-const recent = (world: InvariantWorld) => (world.clock.state.entries as TwinEntry[]).slice(-8);
-const members = (world: InvariantWorld) =>
-  (world.clock.state.users as { id: string }[]).map(({ id }) => id);
+const recent = (world: InvariantWorld) =>
+  (world.clock.state.entries as TwinEntry[]).filter(({ id }) => !world.everyday(id)).slice(-8);
 /** Clockify refuses a billable entry on the plan FREE. */
 const canBill = (world: InvariantWorld) => world.setting.plan !== "FREE";
 const twinNow = (world: InvariantWorld) => new Date(world.clock.now!()).toISOString();
@@ -102,7 +102,7 @@ const options: CheckInvariantsOptions = {
       name: "a user logs an entry",
       weight: 3,
       async run(world) {
-        const userId = world.random.pick(members(world))!;
+        const userId = world.random.pick(world.people())!;
         const start = Date.UTC(2026, 0, 1 + world.random.int(28), world.random.int(20));
         const response = await send(world, userId, "POST", "/time-entries", {
           start: new Date(start).toISOString(),
@@ -116,7 +116,7 @@ const options: CheckInvariantsOptions = {
     {
       name: "a user starts a timer",
       async run(world) {
-        const userId = world.random.pick(members(world))!;
+        const userId = world.random.pick(world.people())!;
         const running = (world.clock.state.entries as TwinEntry[]).some(
           (entry) => entry.userId === userId && !entry.timeInterval.end,
         );
@@ -133,7 +133,7 @@ const options: CheckInvariantsOptions = {
       weight: 2,
       async run(world) {
         const timer = (world.clock.state.entries as TwinEntry[]).find(
-          (entry) => !entry.timeInterval.end,
+          (entry) => !entry.timeInterval.end && !world.everyday(entry.id),
         );
         if (!timer) return;
         await send(world, timer.userId, "PATCH", `/user/${timer.userId}/time-entries`, {
@@ -220,6 +220,7 @@ describe("the rule that every declared projection gets", { timeout: 240_000 }, (
 
   it("names the check of the projections when an error ends it", async () => {
     const report = await checkInvariants({
+      ...bareWorld,
       addon,
       invariants: [],
       steps: [

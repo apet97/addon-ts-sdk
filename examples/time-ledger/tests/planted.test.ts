@@ -147,6 +147,11 @@ test("the shipped ledger survives 429s that outlast the job's repeats", async ()
     ...ledgerInvariants,
     ...RATE_LIMITED,
     runs: 12,
+    defaults: {
+      "one big workspace": {
+        leaveOut: "The invariants test runs the shipped ledger in it",
+      },
+    },
   });
   assert.ok(report.ok, JSON.stringify(report.failures[0]));
 });

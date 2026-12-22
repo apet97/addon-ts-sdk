@@ -26,6 +26,15 @@ const overLimit = (response: Response) =>
 
 const limitOf = (clock: Emulator) => clock.rateLimit || DEFAULT_LIMIT;
 
+/** What a refusal of the emulator says it cannot answer. */
+export async function reasonOf(response: Response): Promise<string> {
+  const body = (await response
+    .clone()
+    .json()
+    .catch(() => undefined)) as { message?: unknown } | undefined;
+  return `emulator cannot answer ${String(body?.message ?? "this request")}`;
+}
+
 /** Why requests to the emulator got no usable answer, for the lines a test prints. */
 export function emulatorRefusals(clock: Emulator) {
   const said = new Map<number, string>();
@@ -37,11 +46,7 @@ export function emulatorRefusals(clock: Emulator) {
     async read(response: Response): Promise<string | undefined> {
       let reason: string | undefined;
       if (isRefusal(response)) {
-        const body = (await response
-          .clone()
-          .json()
-          .catch(() => undefined)) as { message?: unknown } | undefined;
-        reason = `The emulator cannot answer ${String(body?.message ?? "this request")}`;
+        reason = `The ${await reasonOf(response)}`;
       } else if (overLimit(response)) {
         const { limit, windowMs } = limitOf(clock);
         reason =
