@@ -92,6 +92,21 @@ export function workspace(
   };
 }
 
+type Rate = { readonly amount: number } | null;
+
+/** The body of an entry's webhook. It gives a rate as a number, where the API gives an object with a currency. */
+export function webhookBody(entry: unknown) {
+  const { hourlyRate, costRate, ...fields } = entry as {
+    hourlyRate?: Rate;
+    costRate?: Rate;
+  };
+  return {
+    ...fields,
+    hourlyRate: hourlyRate?.amount ?? null,
+    costRate: costRate?.amount ?? null,
+  };
+}
+
 function seededId(index: number): string {
   return (0x2000 + index).toString(16).padStart(24, "0");
 }
