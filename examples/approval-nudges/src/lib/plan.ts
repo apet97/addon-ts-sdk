@@ -13,6 +13,7 @@ import {
 } from "./clockify.js";
 import {
   addDays,
+  isOver,
   isTimeZone,
   lastWeek,
   morningOf,
@@ -128,7 +129,7 @@ export async function makePlan(ctx: Reader, profiles: number): Promise<Plan> {
     })),
   );
   const readAt = (id: string) => known.get(id)?.readAt ?? 0;
-  const toCome = turns.filter(({ end }) => now < end);
+  const toCome = turns.filter(({ end }) => !isOver(end, now));
   const oldest = [...new Set(toCome.map(({ userId }) => userId))]
     .sort((a, b) => readAt(a) - readAt(b))
     .slice(0, profiles);
@@ -147,7 +148,7 @@ export async function makePlan(ctx: Reader, profiles: number): Promise<Plan> {
     if (!isTimeZone(person.timeZone))
       return without(`Unknown time zone: ${person.timeZone}`);
     if (profile?.refused) return without("Clockify refused the profile");
-    if (!profile) return without(now < end ? UNREAD : undefined);
+    if (!profile) return without(isOver(end, now) ? undefined : UNREAD);
     const schedule = scheduleOf(person, profile, rules);
     const off = (on: string) => dayOff(on, schedule, absences);
     const today = off(day);

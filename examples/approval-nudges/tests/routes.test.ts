@@ -40,6 +40,9 @@ test("Slack checks a token before the add-on keeps it, and no page shows it", as
     (await tab()).text,
     /Slack answered invalid_auth to the saved token/,
   );
+  const cleared = await call("/actions/connect", post({ "token:clear": true }));
+  assert.equal(cleared.status, 200, JSON.stringify(cleared.body));
+  assert.match((await tab()).text, /Slack is not connected/);
 });
 
 test("an admin switches a person off and on again", async (t) => {

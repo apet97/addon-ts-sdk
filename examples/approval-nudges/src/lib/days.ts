@@ -51,10 +51,13 @@ export function morningOf(
   };
 }
 
+/** Whether a morning with this end is over. At 12:00 sharp it is. */
+export const isOver = (end: number, now: number): boolean => end <= now;
+
 /** Whether a day has begun somewhere and its last morning is not over. */
 export const isUnderWay = (day: string, now: number): boolean =>
   Date.parse(`${day}T00:00+14:00`) <= now &&
-  now < morningOf(day, LAST_ZONE).end;
+  !isOver(morningOf(day, LAST_ZONE).end, now);
 
 export function isTimeZone(name: string): boolean {
   try {

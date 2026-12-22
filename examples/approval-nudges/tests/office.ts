@@ -66,8 +66,8 @@ export const timesheet = (
 });
 
 /**
- * A Slack that has an account for the email address of each person of the emulated workspace. It keeps each message, and
- * takes only its own token.
+ * A Slack that has an account for the email address of each person of the emulated workspace, but for none at
+ * nowhere.example. It keeps each message, and takes only its own token.
  */
 export function openSlack({ state }: { readonly state: object }) {
   const { users, entries } = state as {
@@ -92,7 +92,9 @@ export function openSlack({ state }: { readonly state: object }) {
       if (pathname.endsWith("/auth.test")) return Response.json({ ok: true });
       if (pathname.endsWith("/users.lookupByEmail")) {
         const user = users.find(
-          ({ email }) => email === searchParams.get("email"),
+          ({ email }) =>
+            email === searchParams.get("email") &&
+            !email.endsWith("@nowhere.example"),
         );
         return Response.json(
           user

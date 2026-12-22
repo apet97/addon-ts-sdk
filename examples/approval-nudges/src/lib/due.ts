@@ -4,6 +4,7 @@ import {
 } from "@apet97/clockify-addon-sdk/define";
 import type { Context } from "../generated/context.js";
 import { readTimesheets, type Timesheet } from "./clockify.js";
+import { isOver } from "./days.js";
 import { UNREAD, type Morning, type Plan } from "./plan.js";
 
 type Clockify = Context["jobs.remind"]["clockify"];
@@ -60,7 +61,7 @@ export async function dueReminders(
   now: number,
 ): Promise<Due[]> {
   const open = plan.mornings.filter(
-    ({ start, end, reason }) => !reason && start <= now && now < end,
+    ({ start, end, reason }) => !reason && start <= now && !isOver(end, now),
   );
   if (!open.length) return [];
   // A timesheet that somebody approves between the two reads is in both lists. The other order would lose it.
