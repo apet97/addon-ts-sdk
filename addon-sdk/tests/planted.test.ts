@@ -15,7 +15,7 @@ import {
   probeSites,
 } from "../../create-clockify-addon/src/planted/sites.mjs";
 import { helperBugs, helpersWithoutBug } from "../../create-clockify-addon/src/planted/helpers.mjs";
-import { plantedVerdict } from "../../create-clockify-addon/src/planted/report.mjs";
+import { plantedCheck, plantedVerdict } from "../../create-clockify-addon/src/planted/report.mjs";
 import {
   commonIds,
   hiddenDifference,
@@ -784,6 +784,30 @@ test("each limit", () => {
         .at(-1);
     expect(summary()).toMatch(/^Planted bugs: 0 of 1 tried/);
     expect(summary("1")).toMatch(/^Planted bugs: 1 tried/);
+  });
+
+  it("names each test that took no part when a bug was missed, because that test may notice it", async () => {
+    const directory = await project({
+      "src/a.ts": "export const one = 1;\nexport const two = 2;\n",
+      "tests/one.test.ts": testFile(
+        'import { one } from "../src/a.js";\ntest("one", () => assert.equal(one, 1));',
+      ),
+      "tests/two.test.ts": testFile(`import { two } from "../src/a.js";
+test("two", () => {
+  assert.ok(process.env.A_DATABASE, "Set A_DATABASE");
+  assert.equal(two, 2);
+});`),
+      "tests/planted.json": declaredList(["one = 1", "one = 9"], ["two = 2", "two = 9"]),
+    });
+    const report = await checkPlantedBugs({ directory });
+    const named =
+      /^E_PLANTED_TEST tests\/two\.test\.ts fails in an unchanged copy .* a bug that only this test notices counts as missed\. .* It failed in "two": 'Set A_DATABASE'\nE_PLANTED_BUG src\/a\.ts:2: /;
+    expect(plantedCheck(report)).toEqual({ ok: false, message: expect.stringMatching(named) });
+    expect(plantedVerdict(plantedLines(report).join("\n"))).toEqual(plantedCheck(report));
+    // It is no failure of its own.
+    const noticed = { ...report, ok: true, missed: [] };
+    expect(plantedCheck(noticed).ok).toBe(true);
+    expect(plantedVerdict(plantedLines(noticed).join("\n"))?.ok).toBe(true);
   });
 
   it("says when changing test data hides the effect of a bug", () => {

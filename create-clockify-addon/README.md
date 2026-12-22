@@ -408,7 +408,8 @@ expects one of them to fail. Three kinds of bugs are tried, in this order:
 
 A test notices a bug when it fails twice with the bug, and the unchanged copy passes the same test
 twice at the same time. A test that fails there needs a port, a file or much time for itself. It is not
-used, with `warning E_PLANTED_TEST`.
+used, with `warning E_PLANTED_TEST`, and a bug that only this test notices counts as missed. `npm run ready`
+names such a test when a bug was missed.
 
 In a project with `"runtime": "worker"`, a test can bundle `src` and run it in a Worker. The bundle has
 the bug too, so such a test counts when it fails. The check records only what runs in Node, so it says "No
