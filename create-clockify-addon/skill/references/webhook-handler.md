@@ -40,22 +40,38 @@ From the required-fields-audit example, `src/handlers/webhooks.changes.ts`:
 ```ts
 import { requiredEntryFields } from "@apet97/clockify115-sdk/timer";
 import type { WebhookHandler } from "../generated/handlers.js";
-import { database, pruneReports, recordEntry } from "../lib/entries.js";
+import {
+  database,
+  pruneReports,
+  readEntry,
+  recordEntry,
+} from "../lib/entries.js";
 
+/** Record an entry as Clockify has it now, so that a repeated or late delivery changes nothing. */
 const handler: WebhookHandler<"webhooks.changes"> = async (ctx) => {
-  const now = ctx.now();
-  const deleted = ctx.event === "TIME_ENTRY_DELETED";
-  const required = deleted
-    ? []
-    : requiredEntryFields(
-        (await ctx.clockify.workspaces.get()).workspaceSettings,
-      );
-  await database(ctx.db).atomic([
-    recordEntry(ctx.workspaceId, required, ctx.payload, {
-      kind: deleted ? "deleted" : "reported",
-      at: now,
-    }),
-    pruneReports(ctx.workspaceId, now),
+  const { payload, workspaceId } = ctx;
+  const db = database(ctx.db);
+  const at = ctx.now();
+  if (ctx.event === "TIME_ENTRY_DELETED") {
+    await db.atomic([
+      recordEntry(workspaceId, [], payload, { kind: "deleted", at }),
+      pruneReports(workspaceId, at),
+    ]);
+    return;
+  }
+  const { workspaceSettings } = await ctx.clockify.workspaces.get();
+  const entry = await readEntry(
+    () => ctx.clockify.timeEntries.get({ timeEntryId: payload.id }),
+    payload,
+  );
+  await db.atomic([
+    recordEntry(
+      workspaceId,
+      requiredEntryFields(workspaceSettings),
+      entry ?? payload,
+      { kind: entry ? "reported" : "unread", at },
+    ),
+    pruneReports(workspaceId, at),
   ]);
 };
 export default handler;

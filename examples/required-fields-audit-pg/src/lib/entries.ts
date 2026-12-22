@@ -4,6 +4,7 @@ import {
   type SqlStatement,
 } from "@apet97/clockify-addon-sdk/stores/sql";
 import { policy } from "@apet97/clockify115-sdk/behavior";
+import { classifyClockifyError } from "@apet97/clockify115-sdk/errors";
 import {
   entryLacks,
   type RequiredEntryField,
@@ -11,6 +12,8 @@ import {
 
 /** A list read can trail a webhook. For this long after a webhook reports an entry, the report wins over a backfill read. */
 const WEBHOOK_PRECEDENCE_MS = policy.addon.auditPrecedence;
+/** Clockify sends a refused delivery again for up to 24 hours. A deletion is remembered for as long. */
+const REDELIVERY_MS = 86_400_000;
 
 export interface AuditedEntry {
   readonly id: string;
@@ -25,6 +28,8 @@ export interface AuditedEntry {
 /** How the add-on learned the state of an entry. */
 export type Observation =
   | { readonly kind: "reported"; readonly at: number }
+  /** Only the delivery describes the entry, because Clockify does not return it. What is already known wins. */
+  | { readonly kind: "unread"; readonly at: number }
   | { readonly kind: "deleted"; readonly at: number }
   | { readonly kind: "listed"; readonly startedAt: number };
 
@@ -34,8 +39,28 @@ export function database(db: SqlDatabase | undefined): SqlDatabase {
   return db;
 }
 
-const upsert =
-  "INSERT INTO audited_entries (workspace_id, entry_id, user_id, description, started, lacks, source, observed_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (workspace_id, entry_id) DO UPDATE SET user_id = excluded.user_id, description = excluded.description, started = excluded.started, lacks = excluded.lacks, source = excluded.source, observed_at = excluded.observed_at";
+/** The entry that `get` reads for a delivery, or undefined when Clockify does not have it or does not show it yet. */
+export async function readEntry(
+  get: () => Promise<Partial<AuditedEntry>>,
+  reported: AuditedEntry,
+): Promise<AuditedEntry | undefined> {
+  try {
+    const entry = await get();
+    return {
+      ...entry,
+      id: reported.id,
+      userId: entry.userId ?? reported.userId,
+      timeInterval: entry.timeInterval ?? reported.timeInterval,
+    };
+  } catch (error) {
+    if (classifyClockifyError(error)?.code === "not_found") return undefined;
+    throw error;
+  }
+}
+
+const insert =
+  "INSERT INTO audited_entries (workspace_id, entry_id, user_id, description, started, lacks, source, observed_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (workspace_id, entry_id)";
+const upsert = `${insert} DO UPDATE SET user_id = excluded.user_id, description = excluded.description, started = excluded.started, lacks = excluded.lacks, source = excluded.source, observed_at = excluded.observed_at`;
 
 /** Record the required fields an entry lacks. A deleted entry, a running timer and a complete entry lack none. */
 export function recordEntry(
@@ -58,6 +83,8 @@ export function recordEntry(
     source,
     at,
   ];
+  if (seen.kind === "unread")
+    return sql(`${insert} DO NOTHING`, row("webhook", seen.at));
   if (seen.kind !== "listed") return sql(upsert, row("webhook", seen.at));
   const reportedBefore = seen.startedAt - WEBHOOK_PRECEDENCE_MS;
   return lacks
@@ -71,10 +98,39 @@ export function recordEntry(
       );
 }
 
-/** Remove reports of entries that lack nothing once no backfill read can trail them. */
+/** Remove rows of entries that a complete list of a user's entries in the window no longer has. */
+export function forgetUnlisted(
+  workspaceId: string,
+  userId: string,
+  window: { readonly start: string; readonly end: string },
+  startedAt: number,
+): SqlStatement {
+  // Clockify's starts have whole seconds, so compare with whole seconds inside the window.
+  const second = (instant: string) => `${instant.slice(0, 19)}Z`;
+  return sql(
+    "DELETE FROM audited_entries WHERE workspace_id = ? AND user_id = ? AND lacks <> '' AND started > ? AND started < ? AND ((source = 'backfill' AND observed_at < ?) OR observed_at < ?)",
+    [
+      workspaceId,
+      userId,
+      second(window.start),
+      second(window.end),
+      startedAt,
+      startedAt - WEBHOOK_PRECEDENCE_MS,
+    ],
+  );
+}
+
+/** The rows that lack a field of `required`: a stored field that the workspace no longer requires does not count. */
+export function lacksAny(required: readonly RequiredEntryField[]): string {
+  return required.length
+    ? `(${required.map((field) => `lacks LIKE '%${field}%'`).join(" OR ")})`
+    : "1 = 0";
+}
+
+/** Remove reports of entries that lack nothing once no repeated delivery can follow them. */
 export function pruneReports(workspaceId: string, now: number): SqlStatement {
   return sql(
     "DELETE FROM audited_entries WHERE workspace_id = ? AND lacks = '' AND observed_at < ?",
-    [workspaceId, now - WEBHOOK_PRECEDENCE_MS],
+    [workspaceId, now - REDELIVERY_MS],
   );
 }

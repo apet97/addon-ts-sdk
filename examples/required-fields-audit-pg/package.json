@@ -5,7 +5,7 @@
   "clockifyAddon": {
     "runtime": "node",
     "store": "postgres",
-    "once": true,
+    "once": false,
     "name": "required-fields-audit",
     "generated": {
       "engines": [
@@ -30,8 +30,7 @@
       "dependencies": [
         "@apet97/clockify-addon-sdk",
         "@apet97/clockify115-sdk",
-        "pg",
-        "@noble/hashes"
+        "pg"
       ],
       "devDependencies": [
         "create-clockify-addon",
@@ -67,8 +66,7 @@
   },
   "dependencies": {
     "@apet97/clockify-addon-sdk": "^1.4.0",
-    "pg": "^8.23.1",
-    "@noble/hashes": "^2.0.1"
+    "pg": "^8.23.1"
   },
   "peerDependencies": {
     "@apet97/clockify115-sdk": ">=0.15.0 <2.0.0",

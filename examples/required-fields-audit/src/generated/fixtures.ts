@@ -8,7 +8,7 @@ export const webhookExamples: readonly {
   {
     event: "NEW_TIME_ENTRY",
     path: "/webhooks/new-time-entry",
-    once: true,
+    once: false,
     payload: {
       id: "00000000000000006974656d",
       userId: "000000000000000075736572",
@@ -31,7 +31,7 @@ export const webhookExamples: readonly {
   {
     event: "TIME_ENTRY_UPDATED",
     path: "/webhooks/time-entry-updated",
-    once: true,
+    once: false,
     payload: {
       id: "00000000000000006974656d",
       userId: "000000000000000075736572",
@@ -54,7 +54,7 @@ export const webhookExamples: readonly {
   {
     event: "TIME_ENTRY_DELETED",
     path: "/webhooks/time-entry-deleted",
-    once: true,
+    once: false,
     payload: {
       id: "00000000000000006974656d",
       userId: "000000000000000075736572",
@@ -77,7 +77,7 @@ export const webhookExamples: readonly {
   {
     event: "TIME_ENTRY_RESTORED",
     path: "/webhooks/time-entry-restored",
-    once: true,
+    once: false,
     payload: {
       id: "00000000000000006974656d",
       userId: "000000000000000075736572",
