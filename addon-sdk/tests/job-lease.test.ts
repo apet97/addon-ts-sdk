@@ -6,7 +6,7 @@ import { DEFAULT_JOB_LEASE_MS } from "../src/jobs";
 import { sql } from "../src/stores/sql";
 import { createSqliteDatabase } from "../src/stores/sqlite";
 import { openTwin } from "../src/testing";
-import { localD1 } from "./local-d1";
+import { countedD1 } from "./counted-d1";
 
 const NOW = "2026-11-02T08:00:00.000Z";
 const base = { key: "long-job", name: "Long job", baseUrl: "https://long.example" };
@@ -17,7 +17,7 @@ const databases = {
     onTestFinished(() => db.close());
     return { db, queries: () => 0 };
   },
-  d1: localD1,
+  d1: countedD1,
 };
 
 // A loaded machine needs seconds to load the Clockify SDK for the first test.

@@ -37,6 +37,93 @@ for (const store of stores) {
     }
   });
 
+  test(`${store}: an admin enters a name, and the ID only where two have the same name`, async (t) => {
+    const it = await lab(t, store);
+    const { projects } = it.clock.state as unknown as {
+      projects: { id: string; name: string; archived: boolean }[];
+    };
+    const [site] = projects;
+    const namesake = id(7);
+    projects.push(
+      { ...site!, id: id(6), archived: true },
+      { ...site!, id: namesake, name: "Acme app" },
+      { ...site!, id: id(8), name: "Old site", archived: true },
+    );
+    const refused = async (path: string, body: object) => {
+      const { status, body: answer } = await it.action(path, body);
+      return [status, (answer.errors as { id?: string } | undefined)?.id];
+    };
+    const text = async () =>
+      (await (await it.clock.sendComponent("/settings")).text()).replaceAll(
+        /<[^>]*>/g,
+        " ",
+      );
+    const two =
+      "2 have this name. Enter the ID at the end of its address in Clockify.";
+
+    await it.save({ target: "project", id: " acme SITE " });
+    await it.save({ target: "project", id: "Old site" });
+    await it.save({ target: "client", id: "Acme" });
+    await it.save({ target: "project", id: namesake });
+    assert.deepEqual(
+      (await it.totals()).map(({ retainer: { target } }) => target.id).sort(),
+      [SITE, CLIENT, id(8), namesake].sort(),
+      "The active project counts before the archived one with the same name.",
+    );
+    assert.doesNotMatch(await text(), /[0-9a-f]{24}/, "Each name is unique.");
+
+    const valid = {
+      hours: 1,
+      period: "month",
+      days: 30,
+      startDay: "2026-01-01",
+      timeZone: "UTC",
+      rollover: "none",
+    };
+    assert.deepEqual(
+      await refused("/actions/save", {
+        ...valid,
+        target: "project",
+        id: "Acme app",
+      }),
+      [400, two],
+    );
+    assert.deepEqual(
+      await refused("/actions/save", {
+        ...valid,
+        target: "client",
+        id: "Acme site",
+      }),
+      [400, "No client has this name or ID."],
+    );
+
+    await it.save({ target: "project", id: APP });
+    const page = await text();
+    for (const shown of [APP, namesake])
+      assert.ok(page.includes(`Acme app (project), ID ${shown}`), page);
+    assert.ok(!page.includes(SITE), page);
+    assert.deepEqual(
+      await refused("/actions/remove", { target: "project", id: "Acme app" }),
+      [400, two],
+    );
+    for (const removed of [namesake, "Acme app", "Acme site"])
+      assert.equal(
+        (await it.action("/actions/remove", { target: "project", id: removed }))
+          .body.removed,
+        1,
+        removed,
+      );
+    assert.equal(
+      (
+        await it.action("/actions/remove", {
+          target: "project",
+          id: "Acme site",
+        })
+      ).body.removed,
+      0,
+    );
+  });
+
   test(`${store}: webhooks count each entry once per version, in any order`, async (t) => {
     const it = await lab(t, store);
     await it.save({ target: "project", id: SITE });

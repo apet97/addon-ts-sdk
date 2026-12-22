@@ -234,6 +234,11 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   from `world.people()`, because the workspace also has a person who left, and an entry that
   `world.everyday(id)` does not claim.
 
+- `checkInvariants` fails when a page shows the ID of a person, a project, a client, a task, a tag or a group that has a
+  name. The ID may stand beside a name that two of them have. Migration: show the name. When the reader needs the ID,
+  give the reason: `showsIds: { "/settings": "The form asks for the ID of a project" }`. The report and
+  `workflow/PROPOSAL.md` show it.
+
 ### Changed
 
 - Each page of the `build-clockify-addon` skill fits into one answer of an agent's shell, which cuts a longer one to 2 KB.
@@ -652,7 +657,8 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
 - The hourly job of a projection goes on when Clockify refuses the entries of one person. Before, everybody
   after that person in the list kept old rows for as long as the refusal lasted.
 - `time-ledger` and `approval-payroll`: the hourly job compares everybody else when the requests of one person
-  fail. Before, it stopped at that person.
+  fail. Before, it stopped at that person. In `approval-payroll`, a week that was sent also gets the answer of the
+  payroll system then.
 - The type `AddonSpec` of the creator has the fields that its schema has: `links`, `icon`, and `query` and `body` of a
   view or an action. The `value` of a text or link setting is optional, as in the schema.
 - `client-approval` declared the plan FREE, but its approval operations need STANDARD. Its spec now says
@@ -812,6 +818,10 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   exists, and an older read or list does not replace a newer one. Overlapping or late deliveries no longer take
   hours out of a client's total or add them to a client that the project left. Migration 2 adds the time of the read to
   `project_clients`.
+- The form of the `data-feeds` example lists projects, clients and people by name. Before, an admin had to type their
+  IDs. The example needs the scopes `PROJECT_READ` and `CLIENT_READ` for these lists.
+- The forms of the `retainer-pace` example take the name of a project or client. Its pages show an ID only where two
+  retainers have the same name. The `workspace-doctor` example names an entry by its description and times, without its ID.
 - The CSV time import names a row whose duration is too long for a date, such as a time stamp in the duration column.
   Before, the preview failed with a server error.
 - The budget-alerts example counts an edit back to an earlier value and a second deletion of a restored entry. It reads

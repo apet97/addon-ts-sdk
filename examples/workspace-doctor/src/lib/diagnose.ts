@@ -101,7 +101,7 @@ function citer(snapshot: Snapshot, evidence: Map<string, Evidence>): Citer {
         kind: "entry",
         read: entry.source,
         text:
-          `Entry ${entry.id} "${entry.description || "No description"}": ${when(entry.start, zone)}` +
+          `Entry "${entry.description || "No description"}": ${when(entry.start, zone)}` +
           (entry.end
             ? ` to ${when(entry.end, zone)}, ${duration(elapsedSeconds(entry.start, entry.end))}`
             : ", still running") +

@@ -178,7 +178,7 @@ export async function entryChanged(ctx: Reader, start: string, userId: string) {
 /**
  * Every hour: compare each watched period with Clockify, which catches lost and out-of-order deliveries, and
  * start again any preparation or export whose run stopped. A person whose time Clockify does not give is not compared:
- * the others are, and the run ends as failed.
+ * the others are, an export that was not sent waits, and the run ends as failed.
  */
 export async function reconcileJob(ctx: Context["jobs.reconcile"]) {
   const periods = (await allPeriods(ctx.storage)).slice(0, WATCHED_PERIODS);
@@ -201,16 +201,15 @@ export async function reconcileJob(ctx: Context["jobs.reconcile"]) {
     await ctx.fence();
     const checked = await recheck(ctx.storage, period, digests, ctx.now());
     if (typeof checked !== "string") flagged++;
-    if (read.unread.size) {
-      errors.push(read.error);
-      continue;
-    }
+    if (read.unread.size) errors.push(read.error);
     const current: Period | undefined =
       typeof checked === "string" ? period : checked;
     if (
       current.stage === "confirmed" &&
       current.export &&
-      current.export.status !== "refused"
+      current.export.status !== "refused" &&
+      // Before it sends, an export compares everybody's time. After that it only asks for the answer.
+      !(current.export.status === "queued" && read.unread.size)
     )
       await startExport(ctx.jobs, current);
   }
