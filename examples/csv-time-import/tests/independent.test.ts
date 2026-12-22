@@ -22,8 +22,24 @@ const JOINED_TASK = "000000000000000000000b01";
 const PUBLIC = "000000000000000000000a03";
 const MOCK_TAG = "000000000000000000000c01";
 
-const start = (emulator: { timeZone?: string } = {}) =>
-  lab({ store: "sqlite", emulator });
+async function start(emulator: { timeZone?: string } = {}): Promise<Lab> {
+  const run = await lab({ store: "sqlite", emulator });
+  // The first page adds the admin who imports. No recording shows what Clockify answers when an admin asks for the
+  // tasks of a private project without being in it, so the owner lets them in first.
+  await run.page();
+  const { users, projects } = run.clock.state as unknown as {
+    users: { id: string; roles: { role: string }[] }[];
+    projects: { id: string; memberships: { userId: string }[] }[];
+  };
+  const admin = users.find(
+    ({ id, roles }) =>
+      id !== OWNER.id && roles.some(({ role }) => role === "WORKSPACE_ADMIN"),
+  );
+  const { memberships } = projects.find(({ id }) => id === JOINED) ?? {};
+  assert.ok(admin && memberships?.[0]);
+  memberships.push({ ...memberships[0], userId: admin.id });
+  return run;
+}
 
 const file = (...rows: string[]) => [HEADER, ...rows].join("\n") + "\n";
 
