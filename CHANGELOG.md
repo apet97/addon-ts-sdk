@@ -478,6 +478,9 @@ Next release: 2.0.0, because of the changes under Breaking. [`docs/migration-2.0
   refuses for another reason, such as a missing permission, fails the delivery and removes nothing.
 - `long-entry-flag` takes an entry off its page before it changes the tags. Before, an entry that
   became short stayed on the page with its old length when Clockify refused to save it.
+- `long-entry-flag` reads the entry again after it looked up or created its tag, directly before the save. The save sends
+  every field of the entry. Before, an edit that a person made during the tag calls was lost, and an entry that they
+  shortened became long again.
 - `time-ledger` counts a stopped timer, a restored entry and the first part of a split entry at
   once. Before, they waited for the hourly job. `short-entries` corrects a split entry.
 - `short-entries` shows the name of the person who logged an entry, not the user ID, and has a
