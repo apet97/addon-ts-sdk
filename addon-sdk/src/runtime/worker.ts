@@ -29,6 +29,8 @@ export interface WorkerContext {
   waitUntil(task: Promise<unknown>): void;
 }
 
+const MINUTE_MS = 60_000;
+
 function isD1(binding: unknown): binding is D1DatabaseLike {
   return (
     typeof binding === "object" &&
@@ -110,10 +112,19 @@ export function worker(compiled: CompiledAddon, options: WorkerOptions = {}) {
       }
     },
     /** Start due scheduled jobs from a cron trigger. The add-on origin comes from PUBLIC_BASE_URL. */
-    async scheduled(_event: unknown, env: object = {}, ctx?: WorkerContext): Promise<void> {
+    async scheduled(
+      event: { readonly scheduledTime?: number },
+      env: object = {},
+      ctx?: WorkerContext,
+    ): Promise<void> {
       try {
         const instance = await start(undefined, env as Bindings);
-        await instance.runSchedules({ waitUntil: ctx && ((task) => ctx.waitUntil(task)) });
+        const { scheduledTime: planned } = event;
+        await instance.runSchedules({
+          // A cron trigger is planned for a full minute, however late it runs.
+          now: planned && Math.floor(planned / MINUTE_MS) * MINUTE_MS,
+          waitUntil: ctx && ((task) => ctx.waitUntil(task)),
+        });
       } catch (error) {
         reportAddonError(onError, error, { source: "fetch-adapter" });
       }

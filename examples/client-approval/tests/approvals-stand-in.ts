@@ -31,6 +31,8 @@ export interface ApprovalsStandIn {
    * would, and it can return an HTTP status to answer instead.
    */
   interrupt?: (approval: StandInApproval) => number | undefined;
+  /** The end of the path of a list whose rows are missing from the answer, which says so in Content-Range. */
+  cut?: "/approval-requests" | "/clients";
 }
 
 function refuse(status: number, message: string) {
@@ -64,6 +66,12 @@ export function approvalsStandIn(
       const id = target.startsWith(route + "/")
         ? target.slice(route.length + 1)
         : undefined;
+      if (
+        standIn.cut &&
+        request.method === "GET" &&
+        target.endsWith(standIn.cut)
+      )
+        return Response.json([], { headers: { "Content-Range": "items */2" } });
       const listing = request.method === "GET" && target === route;
       const patching = request.method === "PATCH" && id !== undefined;
       if (!listing && !patching) return clock.fetch(request);

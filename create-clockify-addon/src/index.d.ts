@@ -187,7 +187,7 @@ type Table = {
 
 type SpecJob = Hook & {
   readonly concurrency?: "parallel" | "one-per-job" | "one-per-workspace";
-  /** Start the job once per period for each active installation, counted from the start of its last run. */
+  /** Start the job once per period for each active installation, counted from the check that started its last run. */
   readonly every?:
     | "5 minutes"
     | "10 minutes"
@@ -331,6 +331,8 @@ export interface DecisionRule {
   readonly pages?: true;
   /** The add-on has a job. */
   readonly jobs?: true;
+  /** The settings form in Clockify has a number field that a person can change. */
+  readonly numberFields?: true;
   /** The request has one of the point's words. */
   readonly words?: true;
 }
@@ -342,11 +344,11 @@ export interface DecisionRule {
  */
 export interface DecisionPoint {
   readonly id: string;
-  readonly group: "periods" | "people" | "money" | "records";
+  readonly group: "periods" | "people" | "money" | "settings" | "records";
   readonly question: string;
   readonly raisedBy: readonly DecisionRule[];
-  /** The English words of a request that touch the point. */
-  readonly words: RegExp;
+  /** The English words of a request that touch the point. Without them it depends on the spec alone. */
+  readonly words?: RegExp;
   /** Fixed example data that each option's `example` refers to. */
   readonly scene: string;
   readonly options: readonly {
@@ -390,16 +392,29 @@ type Migration = {
   >;
 };
 
-type Target<R, S, J = SpecJob, M = Migration> = {
+type SpecProjection = {
+  readonly source: "timeEntries";
+  readonly fields?: readonly (
+    "projectId" | "taskId" | "billable" | "description"
+  )[];
+  readonly running: boolean;
+  readonly since?: { readonly days: number };
+  readonly changed?: Hook;
+  readonly reconciled?: Hook;
+};
+
+type Target<R, S, J = SpecJob, M = Migration, P = SpecProjection> = {
   readonly runtime: R;
   readonly store: S;
   readonly jobs?: Named<J>;
   readonly migrations?: readonly M[];
+  /** One copy of the workspace's time entries, by its table name. */
+  readonly projections?: Named<P>;
 };
 
 export type AddonSpec = Spec &
   (
-    | Target<ClockifyAddonRuntime, "memory", never, never>
+    | Target<ClockifyAddonRuntime, "memory", never, never, never>
     | Target<"node", "sqlite" | "postgres">
     | Target<"worker", "d1">
   );
@@ -492,6 +507,7 @@ export interface ScopeFinding {
   readonly code:
     | "E_CALL_UNDECLARED"
     | "E_OPERATION_UNUSED"
+    | "E_HANDLER_STUB"
     | "E_CALL_DYNAMIC"
     | "E_CALL_UNFOLLOWED"
     | "E_RAW_TIME_WINDOW"
@@ -504,7 +520,11 @@ export interface ScopeFinding {
     | "E_OUTSIDE_ADDRESS"
     | "E_OUTSIDE_UNUSED"
     | "E_OUTSIDE_SENDS"
+    | "E_ANSWER_UNREAD"
     | "E_VARIABLE_UNDECLARED"
+    | "E_RAW_SEND"
+    | "E_DELIVERY_UNDECIDED"
+    | "E_DELIVERY_UNSCHEDULED"
     | "E_ACTION_UNREACHABLE"
     | "E_ROWS_CUT"
     | "E_WORKER_GLOBAL"
@@ -512,7 +532,10 @@ export interface ScopeFinding {
     | "E_RAW_DAY_HOUR"
     | "E_SCOPE_MISSING"
     | "E_SCOPE_UNUSED";
-  /** The handler slot, the scope for a scope finding, or the file for E_WORKER_GLOBAL. */
+  /**
+   * The handler slot, the scope for a scope finding, the file for E_WORKER_GLOBAL, or the part of the spec for a
+   * delivery finding.
+   */
   readonly item: string;
   readonly operation?: string;
   /** The decision ID, for E_DECISION_CONTRADICTED. */
@@ -547,10 +570,11 @@ export interface ScopeReport {
   /** The npm packages, other than the kit and the client, whose code a handler runs. The check does not look inside them. */
   readonly packages: readonly string[];
   /**
-   * Each direct time-window call that a `// raw-time-window: <reason>` comment above it accepts, and each read of the
+   * Each direct time-window call that a `// raw-time-window: <reason>` comment above it accepts, each read of the
    * process's clock that a `// raw-clock: <reason>` comment accepts, each product of hours under
-   * `// hours-fraction: <reason>`, each read of a rounded report amount under `// rounded-amount: <reason>`, and each
-   * sum or difference with the start of a day under `// raw-day-hour: <reason>`.
+   * `// hours-fraction: <reason>`, each read of a rounded report amount under `// rounded-amount: <reason>`, each sum
+   * or difference with the start of a day under `// raw-day-hour: <reason>`, and each send with `ctx.outside` under
+   * `// raw-send: <reason>`.
    */
   readonly escapes: readonly {
     readonly code:
@@ -558,7 +582,8 @@ export interface ScopeReport {
       | "E_RAW_CLOCK"
       | "E_HOURS_FRACTION"
       | "E_ROUNDED_AMOUNT"
-      | "E_RAW_DAY_HOUR";
+      | "E_RAW_DAY_HOUR"
+      | "E_RAW_SEND";
     readonly item: string;
     /** The operation of a time-window call. */
     readonly operation?: string;
@@ -582,9 +607,10 @@ export interface ScopeReport {
  * A call that shows another reading than `decisions` in the spec records is the finding E_DECISION_CONTRADICTED:
  * the time zone that `ctx.days`, `dayWindow`, `startOfDayIn` or `localPeriod` gets against `period.timeZone`,
  * and the entry types that `timeEntriesIn` reads against `period.entryTypes`.
- * A call to a host that does not go through `ctx.outside` is the finding E_OUTSIDE_UNDECLARED, an address in the code
- * E_OUTSIDE_ADDRESS, a body for a service without `sends` E_OUTSIDE_SENDS, a declared service without a use E_OUTSIDE_UNUSED, and a variable read from the environment
- * E_VARIABLE_UNDECLARED.
+ * A call to a host that does not go through `ctx.outside` or `ctx.deliver`, and a message to a service that the spec
+ * does not declare, is the finding E_OUTSIDE_UNDECLARED, an address in the code E_OUTSIDE_ADDRESS, a body or a message
+ * for a service without `sends` E_OUTSIDE_SENDS, a declared service without a use E_OUTSIDE_UNUSED, a message to the
+ * Slack Web API without `readAnswer` E_ANSWER_UNREAD, and a variable read from the environment E_VARIABLE_UNDECLARED.
  * An update that a resend helper sends again with an old body is the finding E_STALE_RESEND, a number of hours times the
  * length of an hour E_HOURS_FRACTION, and a direct call that changes whichever record is current E_RECORD_UNNAMED.
  * In a Worker project, a global that Node has and Workers do not, such as `Buffer`, is the finding E_WORKER_GLOBAL.
@@ -632,7 +658,10 @@ export interface AddonImpact {
         readonly name: string;
         readonly uses: readonly (ImpactHandler & {
           readonly operation: string;
-          /** The file and line of the call, relative to the project. */
+          /**
+           * The file and line of the call, relative to the project. The SDK itself makes the calls that keep a
+           * projection, so they have `addon.spec.json`, which declares it.
+           */
           readonly at: string;
           /** The helper of the SDK or the kit that makes the call. */
           readonly via?: string;
@@ -988,9 +1017,10 @@ export interface HostWebhookRun {
   /**
    * `delivered`: the twin sent the event and every delivery the change caused answered 2xx with no
    * add-on error. `failed`: a delivery answered otherwise or the add-on reported an error.
-   * `not-triggered`: the twin cannot produce the event for this role and plan (see `reason`).
+   * `not-triggered`: the change is not possible for this role and plan (see `reason`), so the handler did not run.
+   * `not-covered`: the host has no change that sends the event. Test its handler with `webhook()`.
    */
-  readonly status: "delivered" | "failed" | "not-triggered";
+  readonly status: "delivered" | "failed" | "not-triggered" | "not-covered";
   readonly reason?: string;
   /** Every signed delivery the change caused, with the add-on's HTTP status. */
   readonly deliveries: readonly {
@@ -1001,8 +1031,14 @@ export interface HostWebhookRun {
 }
 
 export interface LocalHostReport {
-  /** True when install and uninstall succeeded, every page answered its expected status and stayed local, no triggered webhook failed, at least one declared webhook was delivered, no data remained and nothing reached the network. */
+  /** True when `failures` is empty. */
   readonly ok: boolean;
+  /**
+   * One sentence for each thing that is wrong: an install, page or uninstall with another status than expected, a
+   * page or handler that reached outside the host, a webhook event that failed or whose handler did not run
+   * (`not-triggered`), an error that the add-on reported, and data left after the uninstall.
+   */
+  readonly failures: readonly string[];
   readonly switches: HostSwitches;
   readonly install: { readonly status: number };
   readonly pages: readonly {

@@ -3,21 +3,24 @@ import { cp, readFile, rm, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { expect, it, onTestFinished } from "vitest";
 import { checkAddonScopes, generateFromSpec } from "create-clockify-addon";
+import { handlerFile } from "./readiness-projects";
 
 const check = (directory: string) => checkAddonScopes({ directory });
 
-const ledger = resolve(import.meta.dirname, "../../examples/time-ledger");
+const examples = resolve(import.meta.dirname, "../../examples");
+const ledger = join(examples, "time-ledger");
+const importer = join(examples, "migration-kit");
 const creator = resolve(
   import.meta.dirname,
   "../../create-clockify-addon/bin/create-clockify-addon.mjs",
 );
 const timeoutMs = 60_000;
 
-/** A copy of the full-feature example in this repository, so its packages resolve, with one change applied. */
-async function variant(change: (at: (name: string) => string) => Promise<void>) {
+/** A copy of an example in this repository, so its packages resolve, with one change applied. */
+async function variant(example: string, change: (at: (name: string) => string) => Promise<void>) {
   const directory = resolve(import.meta.dirname, `../.scopes-${crypto.randomUUID()}`);
   onTestFinished(() => rm(directory, { recursive: true, force: true }));
-  await cp(ledger, directory, {
+  await cp(example, directory, {
     recursive: true,
     filter: (source) => !source.includes("node_modules"),
   });
@@ -33,7 +36,7 @@ async function edit(file: string, from: string, to: string) {
 }
 
 it(
-  "proves the full-feature example's scopes minimal and complete, through helpers and aliases",
+  "proves the scopes of the examples minimal and complete, through a projection, helpers and aliases",
   async () => {
     const report = await check(ledger);
     expect(report.findings).toEqual([]);
@@ -41,9 +44,16 @@ it(
       declared: ["TIME_ENTRY_READ", "USER_READ", "WORKSPACE_READ"],
       required: ["TIME_ENTRY_READ", "USER_READ", "WORKSPACE_READ"],
     });
-    // The jobs call the client only through src/lib/sync.ts.
-    expect(report.slots["jobs.reconcile"].calls).toEqual(["timeEntries.listForUser", "users.list"]);
-    const aliased = await variant((at) =>
+    // The SDK calls what the projection needs; only the installation handler of the add-on calls Clockify.
+    expect(report.slots["lifecycle.installed"].calls).toEqual(["workspaces.get"]);
+    const imported = await check(importer);
+    expect(imported.findings).toEqual([]);
+    // The page's start action calls the client only through src/lib/clockify.ts.
+    expect(imported.slots["components.migrate.actions.start"].calls).toEqual([
+      "projects.list",
+      "users.list",
+    ]);
+    const aliased = await variant(ledger, (at) =>
       edit(
         at("src/handlers/lifecycle.installed.ts"),
         "const workspace = await ctx.clockify.workspaces.get();",
@@ -58,26 +68,30 @@ it(
 it(
   "catches an undeclared call hidden behind a cast in a helper, and the scope it needs",
   async () => {
-    const directory = await variant((at) =>
+    const directory = await variant(importer, (at) =>
       edit(
-        at("src/lib/sync.ts"),
-        "  const ids: string[] = [];",
-        "  await (clockify as any).projects.list({});\n  const ids: string[] = [];",
+        at("src/lib/clockify.ts"),
+        "readUsers(clockify: UserClient): Promise<DestUser[]> {\n",
+        "readUsers(clockify: UserClient): Promise<DestUser[]> {\n  await (clockify as any).tags.list({});\n",
       ),
     );
     const report = await check(directory);
     expect(report.ok).toBe(false);
     expect(report.findings.map(({ code, item }) => [code, item])).toEqual([
-      ["E_CALL_UNDECLARED", "jobs.reconcile"],
-      ["E_CALL_UNDECLARED", "jobs.backfill"],
-      ["E_SCOPE_MISSING", "PROJECT_READ"],
+      ["E_CALL_UNDECLARED", "actions.read"],
+      ["E_CALL_UNDECLARED", "actions.preview"],
+      ["E_CALL_UNDECLARED", "components.migrate.actions.start"],
+      ["E_CALL_UNDECLARED", "jobs.import"],
+      ["E_SCOPE_MISSING", "TAG_READ"],
     ]);
+    const source = await readFile(join(directory, "src/lib/clockify.ts"), "utf8");
+    const line = source.split("\n").findIndex((text) => text.includes("tags.list")) + 1;
     expect(report.findings[0]?.message).toBe(
-      "jobs.reconcile calls projects.list at src/lib/sync.ts:24, but its uses in addon.spec.json do not list it.",
+      `actions.read calls tags.list at src/lib/clockify.ts:${line}, but its uses in addon.spec.json do not list it.`,
     );
     const cli = spawnSync(process.execPath, [creator, directory, "--check"], { encoding: "utf8" });
     expect(cli.status).toBe(1);
-    expect(cli.stderr).toContain("E_SCOPE_MISSING The manifest does not request PROJECT_READ");
+    expect(cli.stderr).toContain("E_SCOPE_MISSING The manifest does not request TAG_READ");
   },
   timeoutMs,
 );
@@ -85,7 +99,7 @@ it(
 it(
   "catches an unused scope, an unused operation and a call by computed name",
   async () => {
-    const directory = await variant(async (at) => {
+    const directory = await variant(ledger, async (at) => {
       const spec = JSON.parse(await readFile(at("addon.spec.json"), "utf8"));
       spec.lifecycle.installed.uses.push("projects.list");
       await writeFile(at("addon.spec.json"), JSON.stringify(spec));
@@ -177,10 +191,23 @@ const SPEC = {
   jobs: { sweep: {} },
 };
 
+/** The handlers of SPEC beside the page. One that nobody wrote is a finding of its own. */
+const written = [
+  ["Action", "actions.clear"],
+  ["Action", "components.panel.actions.refresh"],
+  ["Action", "components.panel.actions.rename"],
+  ["Job", "jobs.sweep"],
+] as const;
+
 async function paged(body: string, change: object = {}) {
   const directory = resolve(import.meta.dirname, `../.pages-${crypto.randomUUID()}`);
   onTestFinished(() => rm(directory, { recursive: true, force: true }));
   await generateFromSpec({ directory, spec: { ...SPEC, ...change } as never });
+  for (const [type, id] of written)
+    await writeFile(
+      join(directory, `src/handlers/${id}.ts`),
+      handlerFile(type, id, "return { ran: ctx.now() };"),
+    );
   const file = join(directory, "src/handlers/components.panel.ts");
   const stub = await readFile(file, "utf8");
   const source = PAGE.replace("BODY", () => body);

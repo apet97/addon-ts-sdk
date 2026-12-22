@@ -2,7 +2,7 @@
   "key": "long-entry-flag",
   "name": "Long entry flag",
   "schemaVersion": "1.6",
-  "minimalSubscriptionPlan": "FREE",
+  "minimalSubscriptionPlan": "BASIC",
   "baseUrl": "https://addon.invalid",
   "scopes": ["TAG_READ", "TAG_WRITE", "TIME_ENTRY_READ", "TIME_ENTRY_WRITE"],
   "lifecycle": [
@@ -37,6 +37,7 @@
             "accessLevel": "ADMINS",
             "id": "thresholdHours",
             "name": "Flag entries longer than this many hours",
+            "description": "An empty field counts as 0. With 0, nothing is flagged.",
             "type": "NUMBER",
             "value": 10
           }

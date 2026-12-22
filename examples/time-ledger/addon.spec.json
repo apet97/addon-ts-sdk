@@ -2,7 +2,7 @@
   "specVersion": 2,
   "key": "time-ledger",
   "name": "Time ledger",
-  "description": "Keeps a ledger of every finished time entry with workspace totals. Webhooks feed it, an hourly job reconciles it and an admin can start a resumable backfill.",
+  "description": "Keeps a ledger of every finished time entry with workspace totals. A projection keeps it, and an admin can start the reconcile now.",
   "icon": "icon.svg",
   "runtime": "node",
   "store": "sqlite",
@@ -12,7 +12,7 @@
       "label": "Time ledger",
       "accessLevel": "ADMINS",
       "actions": {
-        "backfill": { "accessLevel": "ADMINS", "start": "backfill" }
+        "backfill": { "accessLevel": "ADMINS", "start": "projection.entries" }
       }
     }
   },
@@ -34,31 +34,7 @@
       }
     ]
   },
-  "webhooks": {
-    "entries": {
-      "events": [
-        "NEW_TIME_ENTRY",
-        "TIMER_STOPPED",
-        "TIME_ENTRY_UPDATED",
-        "TIME_ENTRY_SPLIT",
-        "TIME_ENTRY_DELETED",
-        "TIME_ENTRY_RESTORED"
-      ],
-      "mode": "reconcile",
-      "uses": ["timeEntries.get"]
-    }
-  },
-  "jobs": {
-    "reconcile": {
-      "concurrency": "one-per-workspace",
-      "every": "hour",
-      "uses": ["users.list", "timeEntries.listForUser"]
-    },
-    "backfill": {
-      "concurrency": "one-per-workspace",
-      "uses": ["users.list", "timeEntries.listForUser"]
-    }
-  },
+  "projections": { "entries": { "source": "timeEntries", "running": false } },
   "lifecycle": {
     "installed": { "uses": ["workspaces.get"] },
     "statusChanged": {},
@@ -86,6 +62,15 @@
       "statements": [
         "CREATE TABLE ledger_backfilled (workspace_id TEXT NOT NULL, user_id TEXT NOT NULL, PRIMARY KEY (workspace_id, user_id))"
       ]
+    },
+    {
+      "version": 4,
+      "statements": [
+        "INSERT INTO entries (workspace_id, id, user_id, started_at, ended_at, observed_at, gone) SELECT workspace_id, entry_id, user_id, 0, seconds * 1000, 0, 0 FROM ledger_entries",
+        "DROP TABLE ledger_entries",
+        "DROP TABLE ledger_totals",
+        "DROP TABLE ledger_backfilled"
+      ]
     }
   ],
   "$schema": "./node_modules/create-clockify-addon/addon.spec.schema.json",
@@ -93,17 +78,17 @@
     "period.timeZone": {
       "choice": "instants",
       "by": "defaulted",
-      "reason": "The jobs list every entry of every user with no start or end bound, and the page shows one all-time total."
+      "reason": "The copy has every entry of every user with no start or end bound, and the page shows one all-time total."
     },
     "period.runningTimers": {
       "choice": "skipped",
       "by": "defaulted",
-      "reason": "A delivery removes an entry that is still running, and the jobs leave out an entry without an end, as the README states."
+      "reason": "The projection has running: false, so a timer joins the copy when it stops, as the README states."
     },
     "period.entryTypes": {
       "choice": "all",
       "by": "defaulted",
-      "reason": "The ledger holds every finished entry of Clockify, whatever its type."
+      "reason": "The copy holds every finished entry of Clockify, whatever its type."
     },
     "period.rounding": {
       "choice": "exact",
@@ -113,22 +98,27 @@
     "people.viewers": {
       "choice": "admins",
       "by": "defaulted",
-      "reason": "The ledger page and its backfill are for admins only."
+      "reason": "The ledger page and its action are for admins only."
     },
     "people.covered": {
       "choice": "everyone",
       "by": "defaulted",
-      "reason": "The jobs walk every user of the workspace with no role filter. Only admins see the page."
+      "reason": "The projection's job lists every user of the workspace with no role filter. Only admins see the page."
     },
     "people.inactiveUsers": {
       "choice": "included",
       "by": "defaulted",
-      "reason": "The jobs list users with status ALL, so a deactivated user's finished entries stay in the ledger and the total."
+      "reason": "The projection's job lists users with status ALL, so a deactivated user's finished entries stay in the copy and the total."
+    },
+    "settings.zero": {
+      "choice": "value",
+      "by": "defaulted",
+      "reason": "0 is the default. Every entry is at least 0 minutes long, so the ledger keeps them all."
     },
     "records.deletedEntries": {
       "choice": "follow",
       "by": "defaulted",
-      "reason": "A delete webhook removes the row at once. A restored entry comes back with its own event."
+      "reason": "The delivery of a deletion takes the entry out of the total at once. A restored entry comes back with its own delivery."
     }
   }
 }

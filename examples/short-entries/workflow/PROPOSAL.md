@@ -56,6 +56,18 @@ Example: The workspace has Olga (owner), Ana (admin), Mark (team manager of Ivan
 - `recipients`: The owner and the admins, for all records. Whoever holds a link or gets a message that an admin set up, for what it contains, also a person outside the workspace. Ana sends the link for "Website" to the client. The client sees the hours on "Website" and has no Clockify account. Mark has no link, so he is refused.
 - `everyone`: Every person, for all records. Ivan sees the hours of Olga and of everyone else.
 
+### `settings.zero`: Clockify stores an emptied number field as 0. What does 0 do?
+
+Asked because the setting `minimumMinutes` takes a number.
+
+**Answer: `value`, a default that the requester did not give.** Reason: No entry is shorter than 0 minutes, so with 0 the page lists none.
+
+Example: An admin sets from how many hours the add-on flags an entry. The admin empties the field, and Clockify stores 0. Then Ana logs 2 hours.
+
+- `off`: 0 switches the rule off, and the add-on says so. The add-on does not flag Ana's entry. Its page says that no limit is set.
+- `value` (chosen): 0 is a number like any other. Every entry has at least 0 hours, so the add-on flags Ana's entry and all others.
+- `custom`: Another rule, or one rule for each field. The reason states it. With the rule that 0 stands for the default of 8 hours, the add-on does not flag Ana's entry.
+
 ### `records.deletedEntries`: What happens to the add-on's own record of a time entry that is deleted or restored in Clockify?
 
 Asked because `webhooks.entries` receives NEW_TIME_ENTRY, TIME_ENTRY_UPDATED, TIME_ENTRY_DELETED and TIME_ENTRY_RESTORED; the add-on has tables of its own; the request says "deleted".
@@ -110,8 +122,9 @@ After every step:
 
 - only entries shorter than the minimum are listed: Every listed entry still exists in Clockify, is finished, has the listed duration and is shorter than the current minimum.
 - every short entry a user saved is listed: A finished entry saved during the run and shorter than the minimum appears on the page, once.
+- the admin page shows the short entries: The page names the minimum that the admin last set. It lists exactly the finished entries that users saved during the run and that are shorter, each with its person and its length, the shortest first.
 
-Steps: a user saves a finished entry; a user changes the length of an entry; a user deletes an entry; a user starts a timer and stops it; a user deletes an entry and restores it; a user splits an entry in half; a delivery arrives twice; an admin changes the minimum.
+Steps: a user saves a finished entry; a user changes the length of an entry; a user deletes an entry; a user starts a timer and stops it; a user deletes an entry and restores it; a user splits an entry in half and changes the new half; a delivery arrives twice; an admin changes the minimum.
 Faults: webhook-repeat.
 Built in: uninstall removes the installation and every row of the add-on's tables.
 

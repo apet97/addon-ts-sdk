@@ -46,8 +46,9 @@ The handler type is `WebhookHandler<"webhooks.<id>">`. Each operation in `uses` 
 - `links`: Signed links to this installation's public link pages.
 - `db`: The add-on's SQL database, or `undefined` with the memory store.
 - `storage`: JSON storage confined to this installation. Uninstall deletes it.
-- `outside`: The services in `outside` of the spec, by ID, such as `ctx.outside.mail.fetch("/send", init)`. It is the only way to call a host outside Clockify. The generated context types them with `WithOutside`; without a declaration there is nothing to call.
+- `outside`: The services in `outside` of the spec, by ID, such as `ctx.outside.mail.fetch("/search", init)`. A job sends them messages with `ctx.deliver`. There is no other way to call a host outside Clockify. The generated context types them with `WithOutside`; without a declaration there is nothing to call.
 - `variables`: The operator's values of `variables` in the spec, by name, checked at startup. Never log a secret one.
+- `secrets`: The secrets of this installation that a person types or the add-on makes, encrypted at rest. Keep a signing secret, a bot token or a private address here, not in a table or in `storage`. Uninstall deletes them. A value that the operator sets for every installation is a variable, not one of these.
 - `now`: The time in milliseconds since the epoch, on the add-on's clock (the `now` given to `instantiate`): the real time in production, Clockify's time under `checkInvariants` and the local host. Read the time here, not from `Date.now()` or `new Date()`, so that tests run the handler at the dates they choose. A reading of Clockify is as old as its request: to compare which state is newer, take the time before the read.
 - `payload`: The delivery body, decoded for this event. A body that does not decode gets HTTP 400 before the handler runs.
 - `event`: The event from the verified `clockify-webhook-event-type` header.
@@ -66,9 +67,9 @@ For time entries, read through `deliveredEntry(ctx.clockify, ctx)`. A handler fo
 | A person undoes a deletion                     | `TIME_ENTRY_RESTORED` and `NEW_TIME_ENTRY`, both with the old ID. The delivery of the deletion can arrive after them, so both helpers read the record for a deletion too.                                                                                                                                                                               | Store by ID. Do not count events, and do not remove a record because of the event name.                      |
 | A person edits or deletes many entries at once | One event for each entry, or none.                                                                                                                                                                                                                                                                                                                      | Add a job with `every` that reads the entries again. The proposal names an add-on without one.               |
 
-The rows about splits and undo are measured in a developer workspace. The row about bulk edits is not: check it there when the add-on depends on it. The emulator sends only `TIME_ENTRY_SPLIT` for a split and only `TIME_ENTRY_RESTORED` for an undo, so send the other events with `clock.sendWebhook` in a test.
+The rows about splits and undo are measured in a developer workspace. The row about bulk edits is not: check it there when the add-on depends on it.
 
-Take the tags and the task from the entry that you read. The payload of a time entry has `tags` and `task`. It has no `tagIds` and no `taskId`, although the types and the emulator show them; only `TIME_ENTRY_SPLIT` has both.
+Take the tags and the task from the entry that you read. The payload of a time entry has `tags` and `task`. It has no `tagIds` and no `taskId`; only `TIME_ENTRY_SPLIT` has both.
 
 ```ts
 import { deliveredEntry } from "@apet97/clockify-addon-sdk/define";

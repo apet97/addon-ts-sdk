@@ -42,7 +42,7 @@ test("POST /actions/mapping", async (t) => {
   //   const project = (await twin.user("POST", "/projects", {name:"Example"})).body;
   const { status, body } = await twin.call("/actions/mapping", {
     method: "POST",
-    body: {},
+    body: { migrationId: "example", mapping: "example" },
   });
   assert.ok(status < 500, "answered " + status + " " + JSON.stringify(body));
   // Then check the exact reply and the workspace, for example:
@@ -53,7 +53,7 @@ test("POST /actions/mapping", async (t) => {
     (
       await twin.call("/actions/mapping", {
         method: "POST",
-        body: {},
+        body: { migrationId: "example", mapping: "example" },
         role: "member",
       })
     ).status,
@@ -132,7 +132,7 @@ test("POST /actions/start", async (t) => {
   //   const project = (await twin.user("POST", "/projects", {name:"Example"})).body;
   const { status, body } = await twin.call("/actions/start", {
     method: "POST",
-    body: {},
+    body: { digest: "example" },
   });
   assert.ok(status < 500, "answered " + status + " " + JSON.stringify(body));
   // Then check the exact reply and the workspace, for example:
@@ -143,7 +143,7 @@ test("POST /actions/start", async (t) => {
     (
       await twin.call("/actions/start", {
         method: "POST",
-        body: {},
+        body: { digest: "example" },
         role: "member",
       })
     ).status,
@@ -162,7 +162,7 @@ test("POST /actions/close", async (t) => {
   //   const project = (await twin.user("POST", "/projects", {name:"Example"})).body;
   const { status, body } = await twin.call("/actions/close", {
     method: "POST",
-    body: {},
+    body: { migrationId: "example" },
   });
   assert.ok(status < 500, "answered " + status + " " + JSON.stringify(body));
   // Then check the exact reply and the workspace, for example:
@@ -173,7 +173,7 @@ test("POST /actions/close", async (t) => {
     (
       await twin.call("/actions/close", {
         method: "POST",
-        body: {},
+        body: { migrationId: "example" },
         role: "member",
       })
     ).status,

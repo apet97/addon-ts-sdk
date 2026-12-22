@@ -213,6 +213,9 @@ test("An edited entry is listed with its new length, and leaves the page when it
   assert.deepEqual(await listed(twin), ["2 min 45 s"]);
   await owner.edit(id, "2026-11-02T08:30:00Z", "2026-11-02T09:02:00Z");
   assert.deepEqual(await listed(twin), []);
+  // The webhook of this edit has the same payload as that of the first one, and it is no repeat.
+  await owner.edit(id, "2026-11-02T09:00:00Z", "2026-11-02T09:02:00Z");
+  assert.deepEqual(await listed(twin), ["2 min 0 s"]);
 });
 
 test("A deleted entry leaves the page, and comes back when a person restores it", async (t) => {

@@ -99,11 +99,19 @@ export const readinessGuidance = {
   "auth.foreign": checklist + "#token-verification",
   "lifecycle.installed": checklist + "#lifecycle",
   "tokens.stored": publishing + "#data-protection",
+  "secrets.stored": publishing + "#data-protection",
   "components.render": docs + "build/manifest/components.html",
   "components.headers": publishing + "#application-security",
   "components.access": checklist + "#testing-on-multiple-environments",
+  "tests.routes": "local check: a written test checks each view and action",
+  "routes.success": "local check: each view and action answers with success",
+  "pages.buttons": "local check: a button sends all that its action needs",
   webhooks: checklist + "#webhooks",
   "jobs.schedules": "local check: scheduled jobs start and succeed",
+  "jobs.work": "local check: each job runs and calls Clockify",
+  "lists.complete": "local check: lists are read to their last page",
+  "input.wrong": "local check: wrong input gets an answer below 500",
+  "pages.outage": "local check: pages answer while Clockify fails",
   "lifecycle.deleted": checklist + "#lifecycle",
   "lifecycle.cleanup": checklist + "#lifecycle",
   performance:
@@ -142,13 +150,13 @@ async function sources(directory, prefix = "src/") {
   return found;
 }
 
-function deployment(target, files, jobs) {
+function deployment(target, files, spec) {
   const { wrangler = "", ignore = "" } = files;
   const config = [];
   if (target.store === "d1") {
     if (wrangler.includes(placeholderDatabase))
       config.push("replace the D1 database ID in wrangler.toml");
-    const advice = cronAdvice(wrangler, jobs);
+    const advice = cronAdvice(wrangler, spec);
     if (advice) config.push(advice);
     if (/^ADDON_KEY\s*=/m.test(wrangler))
       config.push("store ADDON_KEY with wrangler secret put");
@@ -455,7 +463,7 @@ export async function checkAddonReadiness(options = {}) {
   const compiled = JSON.parse(manifest);
   checks.push(
     planRule(directory, compiled, parsed, options.plan),
-    ...deployment(target, { wrangler, ignore }, parsed.jobs),
+    ...deployment(target, { wrangler, ignore }, parsed),
     keyRule(compiled.key, ", then run npm run regenerate"),
     listingRule(compiled),
     ...outsideCheck(parsed, directory, wrangler),

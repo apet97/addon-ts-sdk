@@ -15,7 +15,9 @@ import {
   timeEntriesIn,
   writeOnce,
   type AddonDefinition,
+  type AddonJobContext,
   type ComponentContext,
+  type DeliveryMessage,
   type HandlerContext,
   type LifecycleContext,
   type WithOutside,
@@ -693,6 +695,20 @@ expectTypeOf(declared.outside.mail.variables.MAIL_KEY).toEqualTypeOf<string>();
 expectTypeOf(declared.variables.LICENSE_KEY).toEqualTypeOf<string>();
 // @ts-expect-error The spec does not declare this variable.
 void declared.variables.OTHER;
+// The same holds for a job, whose ctx.deliver takes only the declared services.
+declare const jobHelper: (ctx: AddonJobContext) => string;
+declare const message: DeliveryMessage;
+declare const declaredJob: WithOutside<
+  AddonJobContext,
+  { mail: { address: { url: string } }; chat: { address: { typedBy: "ADMINS" } } }
+>;
+jobHelper(declaredJob);
+void declaredJob.deliver("mail", message);
+// @ts-expect-error The spec does not declare this service.
+void declaredJob.deliver("fax", message);
+// @ts-expect-error Without a declaration there is nothing to send to.
+job({ run: (ctx) => ctx.deliver("mail", message) });
+job({ run: (ctx: typeof declaredJob) => jobHelper(ctx) });
 // The kit gives a handler that asks for its services and variables a fitting context.
 action({ handler: (ctx: typeof declared) => ({ ok: helper(ctx) !== "" }) });
 defineAddon({

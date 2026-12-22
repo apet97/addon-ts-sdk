@@ -1,7 +1,7 @@
 import { realpathSync } from "node:fs";
 import { readFile } from "node:fs/promises";
-import { createRequire } from "node:module";
 import { dirname, join, relative, resolve, sep } from "node:path";
+import { loadTypeScript } from "./code.mjs";
 import {
   client,
   compileSpec,
@@ -13,12 +13,13 @@ import {
 } from "./compile.mjs";
 import { compilerHost } from "./compiler-host.mjs";
 import { decisionPoints } from "./decisions.mjs";
+import { deliveryFindings } from "./delivery-check.mjs";
 import { outsideFinding, outsideReader } from "./outside-calls.mjs";
 import { pageFindings } from "./page-checks.mjs";
-import { project } from "./project.mjs";
 import { isChoice, resourceFlow } from "./resource-flow.mjs";
 import { givesReason, refuse } from "./schema.mjs";
-import { formatted, sameText } from "./text.mjs";
+import { handlerStubs } from "./stubs.mjs";
+import { bare, wraps } from "./syntax.mjs";
 import { timeChecks } from "./time-checks.mjs";
 import { decisionAdvice, zoneSources } from "./viewer-zone.mjs";
 import { workerGlobals } from "./worker-globals.mjs";
@@ -85,20 +86,6 @@ const readings = {
   },
 };
 
-/** Parentheses, a cast or a non-null assertion around an expression. */
-const wraps = (ts, node) =>
-  ts.isParenthesizedExpression(node) ||
-  ts.isAsExpression(node) ||
-  ts.isTypeAssertionExpression(node) ||
-  ts.isNonNullExpression(node) ||
-  (ts.isSatisfiesExpression && ts.isSatisfiesExpression(node));
-
-/** Strip parentheses, casts and non-null assertions, so `(ctx.clockify as any).x.y` still resolves. */
-function bare(ts, node) {
-  while (wraps(ts, node)) node = node.expression;
-  return node;
-}
-
 /** The text of a name that the source shows, or undefined for a computed one. */
 function nameText(ts, name) {
   const node = ts.isComputedPropertyName(name)
@@ -130,16 +117,6 @@ function once(answer) {
     if (!answers.has(item)) answers.set(item, answer(item));
     return answers.get(item);
   };
-}
-
-function loadTypeScript(directory) {
-  for (const base of [join(directory, "package.json"), import.meta.url]) {
-    try {
-      return createRequire(base)("typescript");
-    } catch (error) {
-      if (error.code !== "MODULE_NOT_FOUND") throw error;
-    }
-  }
 }
 
 /**
@@ -997,7 +974,12 @@ function analyse(ts, directory, catalog, library = false) {
     const visit = (node) => {
       unfollowed.delete(node);
       const seen = !library && readOutside(node);
-      if (seen) outside.push({ ...seen, at: where(seen.node ?? node) });
+      if (seen)
+        outside.push({
+          ...seen,
+          at: where(seen.node ?? node),
+          reason: seen.escape && escapeReason(node, seen.escape),
+        });
       // An import runs none of the functions that it names. The code that uses the name does.
       if (ts.isImportDeclaration(node)) return;
       if (time) note(time.hoursProduct(node), node);
@@ -1089,6 +1071,7 @@ function analyse(ts, directory, catalog, library = false) {
       shown,
       outside,
       timing,
+      nodes: [...visited.keys()],
       unfollowed: [...unfollowed].map(([node, what]) => ({
         what,
         at: where(node),
@@ -1162,8 +1145,10 @@ export async function analyseAddon(directory) {
  * (`Date.now()`, `new Date()` without an argument, `performance.timeOrigin`) in the code a handler reaches, unless a
  * `// raw-clock: <reason>` comment above it accepts it. The same holds for a number of hours times the length of an
  * hour (`// hours-fraction: <reason>`), a read of the rounded `amount` of a detailed report row
- * (`// rounded-amount: <reason>`), and a sum or difference with the start of a local day (`// raw-day-hour: <reason>`).
- * The result lists the accepted ones as escapes.
+ * (`// rounded-amount: <reason>`), a sum or difference with the start of a local day (`// raw-day-hour: <reason>`), and
+ * a send with `ctx.outside` where nobody waits for the answer (`// raw-send: <reason>`). The result lists the accepted
+ * ones as escapes.
+ * So is a handler that nobody wrote: it still has the code of the generated stub.
  * A call that shows another reading than the spec's `decisions` block records is a finding as well.
  */
 export async function checkAddonScopes(options = {}) {
@@ -1181,6 +1166,9 @@ export async function checkAddonScopes(options = {}) {
   const escapes = [];
   const slots = {};
   const used = new Map();
+  // The SDK makes these calls to keep a projection, so no handler of the project shows them.
+  for (const { id, uses } of plan.kept)
+    for (const operation of uses) used.set(operation, id);
   /** The places of the direct time-window calls and raw reads already reported, since handlers share code. */
   const reported = new Set();
   const groups = new Map();
@@ -1200,17 +1188,10 @@ export async function checkAddonScopes(options = {}) {
     for (const operation of slot.uses) group.declared.add(operation);
     groups.set(id, group);
   }
-  const stubs = project(plan, {});
-  const isStub = async (file) => {
-    const text = await readFile(join(directory, file), "utf8").catch(() => "");
-    return (
-      Object.hasOwn(stubs, file) &&
-      (await sameText(file, text, await formatted(file, stubs[file])))
-    );
-  };
+  const stubs = await handlerStubs(directory, plan);
   for (const [id, group] of groups) {
     const declared = [...group.declared].sort();
-    const stub = (await Promise.all(group.files.map(isStub))).every(Boolean);
+    const stub = group.files.every((file) => stubs.untouched.has(file));
     unwritten ||= stub;
     const called = new Map();
     /** Operations that a called helper uses only for some arguments. */
@@ -1248,15 +1229,14 @@ export async function checkAddonScopes(options = {}) {
         shown.push(call);
       }
       for (const seen of found?.outside ?? []) {
-        if (seen.kind === "use")
-          for (const service of seen.services) services.add(service);
+        for (const service of seen.services ?? []) services.add(service);
         if (seen.kind === "package") external.add(seen.name);
         const finding = outsideFinding(id, seen, spec.outside);
         const place =
           finding && `${finding.code} ${seen.at} ${seen.name ?? ""}`;
         if (!finding || reported.has(place)) continue;
         reported.add(place);
-        findings.push(finding);
+        (finding.reason ? escapes : findings).push(finding);
       }
       for (const item of found?.timing ?? []) {
         const place = `${item.code} ${item.at} ${item.what ?? ""}`;
@@ -1410,22 +1390,39 @@ export async function checkAddonScopes(options = {}) {
         code: "E_OUTSIDE_UNUSED",
         item: `outside.${service}`,
         ...(unwritten && { stub: true }),
-        message: `The spec declares the outside service ${service}, but no handler uses ctx.outside.${service}. Call it, or remove it from \`outside\`.`,
+        message: `The spec declares the outside service ${service}, but no handler uses it. Call it with ctx.outside.${service}.fetch(…), send to it with ctx.deliver("${service}", …), or remove it from \`outside\`.`,
       });
   const pages = plan.slots.filter(({ type }) => type === "Component");
-  const drafts = await Promise.all(
-    pages.map(({ id }) => isStub(handlers + id + ".ts")),
-  );
   findings.push(
+    ...deliveryFindings({
+      ...analysis,
+      ts,
+      spec,
+      slots: plan.slots.filter(({ start }) => !start),
+    }),
     ...pageFindings({
       ...analysis,
       ts,
       slots: plan.slots,
-      stubs: drafts.some(Boolean),
+      stubs: pages.some((page) => stubs.untouched.has(handlerFile(page))),
     }),
   );
   if (plan.spec.runtime === "worker")
     findings.push(...(await workerGlobals(ts, analysis, directory)));
+  for (const { id, type, file, uses } of stubs.hollow) {
+    // A stub that lists operations is reported above, once for each operation. The page of a link and its form share
+    // one list, so there only two stubs are.
+    const { files } = groups.get(handlerOf({ id, type }));
+    if (uses.length && files.every((name) => stubs.untouched.has(name)))
+      continue;
+    findings.push({
+      code: "E_HANDLER_STUB",
+      item: id,
+      at: file,
+      stub: true,
+      message: `${id} is still the generated stub in ${file}, so it does nothing. Implement it, or remove it from addon.spec.json.`,
+    });
+  }
   const scopeOf = (operation) => rows.get(operation)?.addonScope.scope;
   const required = new Map();
   for (const [operation, at] of used) {

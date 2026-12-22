@@ -141,16 +141,6 @@ export function wallClock(day: string, minutes: number, timeZone: string) {
   return parsed.time;
 }
 
-/** The day of an instant in a time zone, YYYY-MM-DD. */
-export function dayIn(instant: number, timeZone: string): string {
-  return new Intl.DateTimeFormat("en-CA", {
-    timeZone,
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-  }).format(instant);
-}
-
 export function validZone(timeZone: string): boolean {
   try {
     new Intl.DateTimeFormat("en-US", { timeZone });

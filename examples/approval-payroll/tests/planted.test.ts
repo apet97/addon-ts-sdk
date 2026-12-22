@@ -170,14 +170,15 @@ test("ignoring a change to approved time breaks the approved-value invariant", a
   );
 });
 
-test("treating a lost 5xx answer as a refusal sends a week twice", async () => {
+test("an export that takes a new ID in each run and never asks the payroll system sends a week twice", async () => {
   broke(
     await planted(
       "lib/destination.ts",
-      '? { status: "possibly-committed", cause: `HTTP ${answer.status}` }',
-      '? { status: "refused", reason: `HTTP ${answer.status}` }',
+      '    id: body.batchId,\n    to: destination,\n    body,\n    readBack: `${destination.replace(/\\/$/, "")}/${body.batchId}`,\n',
+      "    id: crypto.randomUUID(),\n    to: destination,\n    body,\n",
     ),
     "an export is sent once per period",
+    "an export carries exactly the lines a manager approved and payroll confirmed",
   );
 });
 

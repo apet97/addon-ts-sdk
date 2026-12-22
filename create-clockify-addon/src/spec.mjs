@@ -80,7 +80,7 @@ async function load({ spec, directory, operations }) {
     scopes: plan.metadata.scopes,
     // A project of the request workflow also has the words of its request, which raise questions too.
     decisions: summarizeDecisions(
-      decisionsOf(plan.spec, plan.slots, file && (await requestOf(target))),
+      decisionsOf(plan.spec, plan, file && (await requestOf(target))),
     ),
     handlers: plan.slots
       .filter((slot) => !slot.start)

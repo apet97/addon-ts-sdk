@@ -15,6 +15,8 @@ export const decisions = {
   "people.covered": "everyone",
   /** Do deactivated users count? Deactivated users count like everyone else. */
   "people.inactiveUsers": "included",
+  /** Clockify stores an emptied number field as 0. What does 0 do? 0 is a number like any other. */
+  "settings.zero": "value",
   /** What happens to the add-on's own record of a time entry that is deleted or restored in Clockify? The add-on follows Clockify: a deleted entry leaves its lists and totals, and a restored entry returns. */
   "records.deletedEntries": "follow",
 } as const;

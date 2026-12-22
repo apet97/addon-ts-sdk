@@ -20,6 +20,8 @@ export function webhookExample(event, workspaceId) {
       hourlyRate: null,
       costRate: null,
       customFieldValues: [],
+      // Only a split names its task and tags by ID too.
+      ...(event === "TIME_ENTRY_SPLIT" && { taskId: null, tagIds: null }),
     };
   if (event.includes("INVOICE"))
     return {
@@ -123,21 +125,4 @@ export function webhookExample(event, workspaceId) {
       },
     };
   return entity;
-}
-
-const tables = [
-  [/TIMER|TIME_ENTRY/, "entries"],
-  [/PROJECT/, "projects"],
-  [/CLIENT/, "clients"],
-  [/TAG/, "tags"],
-];
-
-/**
- * The payload fields that name a record which the emulator holds, as the generated end-to-end test sends them: a
- * handler that reads the record of a new one again must find it.
- */
-export function heldRecord(event, state) {
-  const table = tables.find(([pattern]) => pattern.test(event))?.[1];
-  const { id, userId } = state[table]?.[0] ?? {};
-  return { ...(id && { id }), ...(userId && { userId }) };
 }

@@ -384,7 +384,7 @@ export async function sync(
   found ??= await find(ctx.clockify, requestId, "PENDING");
   if (found.kind === "unknown")
     throw new Error(
-      `Clockify lists more than ${MAX_PAGES * PAGE_SIZE} pending approval requests.`,
+      `Clockify did not list every pending approval request. The add-on reads at most ${MAX_PAGES * PAGE_SIZE}.`,
     );
   if (found.kind === "unlisted") {
     await audited(db, workspaceId, now, "closed", ENDINGS[ended], (op) => [

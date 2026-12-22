@@ -127,10 +127,6 @@ So an add-on that follows `NEW_TIME_ENTRY`, `TIMER_STOPPED`, `TIME_ENTRY_UPDATED
 name an entry that the add-on already knows, or one that still runs: read the entry and do not count
 events. An expense that comes back sends only `EXPENSE_RESTORED`.
 
-The emulator of `clockify-ts-sdk` does not send all of these events yet: for a split it sends only
-`TIME_ENTRY_SPLIT`, and for an undone deletion only `TIME_ENTRY_RESTORED`. In a test, send the others with
-`clock.sendWebhook`.
-
 `create-clockify-addon` refuses a spec that receives one of these events and misses another that
 completes it (`E_WEBHOOK_EVENTS`). An add-on with tables of its own needs every event that changes,
 removes or restores a record that it follows. To leave an event out on purpose, write the reason in

@@ -21,12 +21,23 @@
     }
   ],
   "webhooks": [
-    { "event": "NEW_TIME_ENTRY", "path": "/webhooks/new-time-entry" },
-    { "event": "TIMER_STOPPED", "path": "/webhooks/timer-stopped" },
-    { "event": "TIME_ENTRY_UPDATED", "path": "/webhooks/time-entry-updated" },
-    { "event": "TIME_ENTRY_SPLIT", "path": "/webhooks/time-entry-split" },
-    { "event": "TIME_ENTRY_DELETED", "path": "/webhooks/time-entry-deleted" },
-    { "event": "TIME_ENTRY_RESTORED", "path": "/webhooks/time-entry-restored" }
+    {
+      "event": "NEW_TIME_ENTRY",
+      "path": "/projections/entries/new-time-entry"
+    },
+    {
+      "event": "NEW_TIMER_STARTED",
+      "path": "/projections/entries/new-timer-started"
+    },
+    { "event": "TIMER_STOPPED", "path": "/projections/entries/timer-stopped" },
+    {
+      "event": "TIME_ENTRY_UPDATED",
+      "path": "/projections/entries/time-entry-updated"
+    },
+    {
+      "event": "TIME_ENTRY_DELETED",
+      "path": "/projections/entries/time-entry-deleted"
+    }
   ],
   "settings": {
     "tabs": [
@@ -45,6 +56,6 @@
       }
     ]
   },
-  "description": "Keeps a ledger of every finished time entry with workspace totals. Webhooks feed it, an hourly job reconciles it and an admin can start a resumable backfill.",
+  "description": "Keeps a ledger of every finished time entry with workspace totals. A projection keeps it, and an admin can start the reconcile now.",
   "iconPath": "/icon.svg"
 }

@@ -1,5 +1,4 @@
-import { timeEntriesIn } from "@apet97/clockify-addon-sdk/define";
-import { iterPages, type PaginatedRequest } from "@apet97/clockify115-sdk/iter";
+import { listAll, timeEntriesIn } from "@apet97/clockify-addon-sdk/define";
 import { sha256 } from "@noble/hashes/sha2.js";
 import { bytesToHex } from "@noble/hashes/utils.js";
 import type { Context } from "../generated/context.js";
@@ -9,20 +8,6 @@ type Clockify = Pick<
   Context["jobs.prepare"]["clockify"],
   "users" | "timeEntries"
 >;
-
-const PAGE_SIZE = 50;
-const MAX_PAGES = 200;
-/** A walk that meets a repeated or skipped page throws, so a partial list never looks like changed time. */
-const complete = {
-  pageSize: PAGE_SIZE,
-  maxPages: MAX_PAGES,
-  onPartialPage: ({ page }: { readonly page: number }) => {
-    throw new Error(`Page ${page} of a list came back partial.`);
-  },
-  onTruncated: () => {
-    throw new Error(`A list has more than ${MAX_PAGES} pages.`);
-  },
-};
 
 const hex = (text: string) =>
   bytesToHex(sha256(new TextEncoder().encode(text)));
@@ -35,20 +20,6 @@ export function combine(lines: readonly Line[]): string {
       .map((line) => `${line.userId}:${line.digest}`)
       .join("\n"),
   );
-}
-
-export async function members(
-  clockify: Pick<Clockify, "users">,
-): Promise<{ id: string; name: string }[]> {
-  const people: { id: string; name: string }[] = [];
-  for await (const { items } of iterPages(
-    (page: PaginatedRequest) =>
-      clockify.users.list({ ...page, "include-roles": false, status: "ALL" }),
-    {},
-    complete,
-  ))
-    for (const user of items) people.push({ id: user.id, name: user.name });
-  return people;
 }
 
 /**
@@ -89,13 +60,17 @@ export async function lineOf(
   };
 }
 
-/** Every person's line for a period. People without time are left out. */
+/** Every person's line for a period, people who left included. People without time are left out. */
 export async function linesOf(
   clockify: Clockify,
   start: string,
 ): Promise<Line[]> {
   const lines: Line[] = [];
-  for (const user of await members(clockify)) {
+  // A partial list throws, so it never looks like changed time.
+  for (const user of await listAll(clockify.users.list, {
+    status: "ALL",
+    "include-roles": false,
+  })) {
     const line = await lineOf(clockify, start, user);
     if (line.seconds > 0 || line.digest !== EMPTY) lines.push(line);
   }

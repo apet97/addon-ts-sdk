@@ -197,6 +197,7 @@ const listLabels = {
   invariants: "invariant",
   settled: "invariant when no work is pending",
   upgrade: "invariant after an upgrade",
+  removed: "invariant after removal",
   steps: "step",
   faults: "fault",
 };

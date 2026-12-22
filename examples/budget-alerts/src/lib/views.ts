@@ -128,6 +128,7 @@ export const budgetColumns: readonly Column<Tracked>[] = [
 
 const deliveries = {
   pending: "Waiting to send",
+  blocked: "Not delivered",
   delivered: "Delivered",
   refused: "Not delivered",
   uncertain: "Sent, without a confirmation",
@@ -151,7 +152,11 @@ export const alertColumns: readonly Column<Alert>[] = [
   {
     label: "Delivery",
     value: ({ delivery, reason }) =>
-      deliveries[delivery] + (reason ? `: ${reason}` : ""),
+      deliveries[delivery] +
+      (reason ? `: ${reason}` : "") +
+      (delivery === "blocked"
+        ? " Correct the webhook URL or save the settings again to send it."
+        : ""),
   },
   {
     label: "Acknowledged",

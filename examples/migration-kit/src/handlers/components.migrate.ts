@@ -1,5 +1,10 @@
-import { secret } from "@apet97/clockify-addon-sdk/ui/blocks";
-import { form, html, table } from "@apet97/clockify-addon-sdk/ui/blocks";
+import {
+  form,
+  hidden,
+  html,
+  secret,
+  table,
+} from "@apet97/clockify-addon-sdk/ui/blocks";
 import { text } from "@apet97/clockify-addon-sdk/define";
 import { defineComponent } from "@apet97/clockify-addon-sdk/ui/component";
 import type { ComponentHandler } from "../generated/handlers.js";
@@ -95,6 +100,8 @@ const handler: ComponentHandler<"components.migrate"> = async (ctx) => {
     const job = started
       ? await ctx.jobs.progress(importSubject(migration))
       : undefined;
+    // Another admin can read or preview another source while this page is open, so a form names what the page shows.
+    const shown = hidden({ id: "migrationId", value: migration.id });
     body.push(
       html`<h2>Migration from ${migration.source}</h2>
         <p>${STATUSES[migration.status]}</p>
@@ -105,6 +112,7 @@ const handler: ComponentHandler<"components.migrate"> = async (ctx) => {
         id: "mapping",
         action: "/actions/mapping",
         fields: [
+          shown,
           {
             ...text({
               id: "mapping",
@@ -161,6 +169,15 @@ const handler: ComponentHandler<"components.migrate"> = async (ctx) => {
           ],
         }),
       );
+    if (migration.preview && migration.status === "previewed")
+      body.push(
+        form({
+          id: "start",
+          action: "/actions/start",
+          fields: [hidden({ id: "digest", value: migration.preview.digest })],
+          submit: "Start",
+        }),
+      );
     if (migration.status === "imported" || migration.status === "checked")
       body.push(
         form({
@@ -183,6 +200,14 @@ const handler: ComponentHandler<"components.migrate"> = async (ctx) => {
           ${migration.report.changedSinceImport ? `${migration.report.changedSinceImport} rows were not written, because an earlier import wrote another row under the same ID.` : ""}
         </p>`,
       );
+    body.push(
+      form({
+        id: "close",
+        action: "/actions/close",
+        fields: [shown],
+        submit: "Close",
+      }),
+    );
   }
   return defineComponent({ ...page("components.migrate"), body })(ctx);
 };

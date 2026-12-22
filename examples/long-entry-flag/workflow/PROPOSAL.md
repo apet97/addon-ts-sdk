@@ -84,6 +84,18 @@ Example: The workspace has Olga (owner), Ana (admin), Mark (team manager of Ivan
 - `recipients`: The owner and the admins, for all records. Whoever holds a link or gets a message that an admin set up, for what it contains, also a person outside the workspace. Ana sends the link for "Website" to the client. The client sees the hours on "Website" and has no Clockify account. Mark has no link, so he is refused.
 - `everyone`: Every person, for all records. Ivan sees the hours of Olga and of everyone else.
 
+### `settings.zero`: Clockify stores an emptied number field as 0. What does 0 do?
+
+Asked because the setting `thresholdHours` takes a number.
+
+**Answer: `off`, a default that the requester did not give.** Reason: An emptied field must not flag every entry. With 0, the page says that no threshold is set.
+
+Example: An admin sets from how many hours the add-on flags an entry. The admin empties the field, and Clockify stores 0. Then Ana logs 2 hours.
+
+- `off` (chosen): 0 switches the rule off, and the add-on says so. The add-on does not flag Ana's entry. Its page says that no limit is set.
+- `value`: 0 is a number like any other. Every entry has at least 0 hours, so the add-on flags Ana's entry and all others.
+- `custom`: Another rule, or one rule for each field. The reason states it. With the rule that 0 stands for the default of 8 hours, the add-on does not flag Ana's entry.
+
 ### `records.deletedEntries`: What happens to the add-on's own record of a time entry that is deleted or restored in Clockify?
 
 Asked because `webhooks.entries` receives NEW_TIME_ENTRY, TIME_ENTRY_UPDATED, TIME_ENTRY_DELETED and TIME_ENTRY_RESTORED; the add-on has tables of its own.
@@ -97,7 +109,7 @@ Example: The add-on has counted a 3-hour entry of Ana. Ana deletes the entry. Th
 
 ## Add-on
 
-- Runtime `node`, store `sqlite`, manifest schema 1.6, lowest plan FREE.
+- Runtime `node`, store `sqlite`, manifest schema 1.6, lowest plan BASIC.
 - Description: Flags each finished time entry longer than an admin-set threshold (default 10 hours) with the tag long-entry, and lists this week's flagged entries on an admin sidebar page.
 - Manifest scopes: `TAG_READ`, `TAG_WRITE`, `TIME_ENTRY_READ`, `TIME_ENTRY_WRITE`.
 - Page `components.flagged`: sidebar "Long entries", ADMINS.
@@ -106,7 +118,7 @@ Example: The add-on has counted a 3-hour entry of Ana. Ana deletes the entry. Th
 
 ## Settings
 
-- `thresholdHours` "Flag entries longer than this many hours" (NUMBER, fractions allowed, default 10, ADMINS can change it)
+- `thresholdHours` "Flag entries longer than this many hours" (NUMBER, fractions allowed, default 10, ADMINS can change it): An empty field counts as 0. With 0, nothing is flagged.
 
 ## Outside services
 
@@ -131,11 +143,11 @@ Checked by `tests/invariants.test.ts` against the Clockify twin with seeded rand
 
 After every step:
 
-- an entry carries the long-entry tag exactly when it was longer than the threshold: Each entry a user saved carries the long-entry tag if and only if it was longer than the threshold in force when the user last saved it.
+- an entry carries the long-entry tag exactly when it was longer than the threshold: Each entry a user saved carries the long-entry tag if and only if it was longer than the threshold in force when the user last saved it. With a threshold of 0, which Clockify sends for an empty field, no entry gets the tag.
 - flagging changes nothing else on the entry: The description, start and end of each entry are what the user last saved.
 - the workspace has at most one long-entry tag: Repeated or concurrent deliveries never create a second tag named long-entry.
 - the admin page lists exactly the flagged entries: The add-on's list holds every existing entry that carries the long-entry tag, with its user, start and length, and nothing else.
-- the admin page shows the flagged entries of the current week: The page names the week (Monday to Sunday, UTC) that holds the current time, and lists exactly the flagged entries that start in that week.
+- the admin page shows the flagged entries of the current week: The page names the week (Monday to Sunday, UTC) that holds the current time, and lists exactly the flagged entries that start in that week, each with the name of its person.
 
 Steps: a user saves a finished entry; a user changes the length of an entry; a user deletes an entry; a delivery arrives twice; an admin changes the threshold.
 Faults: webhook-repeat.
@@ -145,5 +157,5 @@ Built in: uninstall removes the installation and every row of the add-on's table
 
 - `webhooks.entries` follows time entries, and no scheduled job reads them again. A bulk edit in Clockify can send one event for each entry, or none, and Clockify stops sending a refused delivery again after 24 hours. What the add-on misses stays wrong until that entry changes again. Accept this, or add a job with `every` that uses `timeEntries.listForUser`.
 - `timeEntries.update` overwrites a record in Clockify, which can belong to another person. It runs in `webhooks.entries` (a Clockify event). Check that this is right for every record that the add-on can reach.
-- `timeEntries.update` works on FREE, the lowest plan, but not with every field. BASIC is needed for a change of `billable`, `type: "BREAK"` and the record of another user. PRO is needed for custom fields. If the add-on sends one of these, set `minimalSubscriptionPlan` to that plan.
+- `timeEntries.update` works on BASIC, the lowest plan, but not with every field. PRO is needed for custom fields. If the add-on sends one of these, set `minimalSubscriptionPlan` to that plan.
 - The audit will warn about the Marketplace listing. Add to addon.spec.json: iconPath.

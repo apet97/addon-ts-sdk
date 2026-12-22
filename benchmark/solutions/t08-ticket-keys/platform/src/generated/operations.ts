@@ -5,7 +5,7 @@ export const metadata = {
   description:
     "Writes the ticket keys in a new time entry's description in upper case.",
   schemaVersion: "1.3",
-  minimalSubscriptionPlan: "FREE",
+  minimalSubscriptionPlan: "BASIC",
   runtime: "node",
   store: "sqlite",
   scopes: ["TIME_ENTRY_READ", "TIME_ENTRY_WRITE"],

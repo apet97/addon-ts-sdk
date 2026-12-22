@@ -46,13 +46,44 @@ export default handler;
 `;
 }
 
+/** A handler file of a generated project, with `body` as the code of its function. */
+export function handlerFile(type: string, id: string, body: string, imports = "") {
+  return `${imports}import type { ${type}Handler } from "../generated/handlers.js";
+
+const handler: ${type}Handler<"${id}"> = async (ctx) => {
+  ${body}
+};
+export default handler;
+`;
+}
+
+/** The handlers of `project` that would otherwise still be the generated stubs. */
+const written = {
+  [auditPage]: auditHandler(),
+  "src/handlers/webhooks.count.ts": handlerFile(
+    "Webhook",
+    "webhooks.count",
+    'await ctx.storage.put("counted", ctx.payload.id, true);',
+  ),
+  "src/handlers/jobs.backfill.ts": handlerFile(
+    "Job",
+    "jobs.backfill",
+    "return { ran: ctx.now() };",
+  ),
+};
+
+/** Write the handlers of `project`, for a copy of its spec too. */
+export async function writeHandlers(at: (name: string) => string) {
+  for (const [name, text] of Object.entries(written)) await writeFile(at(name), text);
+}
+
 export async function generated(spec: object) {
   const directory = await mkdtemp(join(tmpdir(), "ready-built-"));
   onTestFinished(() => rm(directory, { recursive: true, force: true }));
   const at = (name: string) => join(directory, name);
   await generateFromSpec({ directory, spec });
   await symlink(modules, at("node_modules"), "dir");
-  if (spec === project) await writeFile(at(auditPage), auditHandler());
+  if (spec === project) await writeHandlers(at);
   return { directory, at };
 }
 

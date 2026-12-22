@@ -68,8 +68,9 @@ async function office(t: TestContext) {
           eventType,
           attempts.at(-1)?.statusCode,
         ]),
+    /** The entries that the copy holds. A deleted one stays for a while as a row with `gone = 1`. */
     rows: async () =>
-      (await twin.db!.run(sql("SELECT entry_id FROM ledger_entries", [])))
+      (await twin.db!.run(sql("SELECT id FROM entries WHERE gone = 0", [])))
         .length,
   });
 }
@@ -93,7 +94,7 @@ test("a deletion that overlaps the restoring of its entry does not take the entr
   assert.equal(await at.rows(), 1);
   assert.deepEqual(at.webhooks(), [
     ["TIME_ENTRY_DELETED", 204],
-    ["TIME_ENTRY_RESTORED", 202],
+    ["NEW_TIME_ENTRY", 202],
   ]);
 });
 

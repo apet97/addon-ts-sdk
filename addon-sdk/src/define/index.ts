@@ -49,6 +49,13 @@ export {
   type EntryDelivery,
   type RecordDelivery,
 } from "./deliveries";
+export type {
+  Deliver,
+  DeliveryAnswer,
+  DeliveryMessage,
+  DeliveryResult,
+  LostAnswer,
+} from "./deliver";
 export {
   planImport,
   type ImportPiece,
@@ -56,6 +63,7 @@ export {
   type ImportPlanInput,
   type ImportedPiece,
 } from "./import-plan";
+export type { AddonSecrets } from "./secrets";
 export { workedDays, workShifts, type WorkShift } from "./shifts";
 export { parseCsv, parseTime, type ParsedCsv, type ParsedTime } from "./parse";
 export { stopTimer, type StopTimerResult } from "./timers";
@@ -106,6 +114,7 @@ export {
   defineProjection,
   type Projection,
   type ProjectionChange,
+  type ProjectionEvent,
   type ProjectionFilter,
   type ProjectionReconciled,
   type ProjectionSpec,

@@ -369,11 +369,6 @@ export const budgetInvariants = defineInvariants({
     { kind: "server-error", operation: "reports.detailed" },
     { kind: "server-error", operation: "projects.list" },
   ],
-  async settle(world) {
-    // The first hour ends the 15 minutes for which a webhook wins over the report; the job after it is the last word.
-    for (let hour = 0; hour < 2; hour++)
-      world.note(JSON.stringify(await world.runSchedules()));
-  },
   invariants: [
     {
       name: "the page answers in every world",

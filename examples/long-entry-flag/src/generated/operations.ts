@@ -5,7 +5,7 @@ export const metadata = {
   description:
     "Flags each finished time entry longer than an admin-set threshold (default 10 hours) with the tag long-entry, and lists this week's flagged entries on an admin sidebar page.",
   schemaVersion: "1.6",
-  minimalSubscriptionPlan: "FREE",
+  minimalSubscriptionPlan: "BASIC",
   runtime: "node",
   store: "sqlite",
   scopes: ["TAG_READ", "TAG_WRITE", "TIME_ENTRY_READ", "TIME_ENTRY_WRITE"],

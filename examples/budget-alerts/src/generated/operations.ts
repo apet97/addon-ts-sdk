@@ -9,7 +9,13 @@ export const metadata = {
   minimalSubscriptionPlan: "FREE",
   runtime: "node",
   store: "sqlite",
-  scopes: ["PROJECT_READ", "REPORTS_READ", "TIME_ENTRY_READ", "WORKSPACE_READ"],
+  scopes: [
+    "PROJECT_READ",
+    "REPORTS_READ",
+    "TIME_ENTRY_READ",
+    "USER_READ",
+    "WORKSPACE_READ",
+  ],
   outside: {
     alerts: {
       address: { typedBy: "ADMINS" },
@@ -26,13 +32,12 @@ export const operations = {
   "actions.configure": [],
   "actions.acknowledge": [],
   "components.alerts": [],
-  "webhooks.entries": ["timeEntries.get"],
   settings: [],
-  "jobs.recompute": [
+  "jobs.deliver": [],
+  "projections.time_entries.changed": [],
+  "projections.time_entries.reconciled": [
     "workspaces.get",
     "projects.list",
     "reports.detailed",
-    "timeEntries.listInProgress",
   ],
-  "jobs.deliver": [],
 } as const;

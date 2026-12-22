@@ -5,7 +5,7 @@ export const metadata = {
   description:
     "Makes a period's time entries billable in one go, except internal work.",
   schemaVersion: "1.3",
-  minimalSubscriptionPlan: "FREE",
+  minimalSubscriptionPlan: "BASIC",
   runtime: "node",
   store: "sqlite",
   scopes: ["TIME_ENTRY_READ", "TIME_ENTRY_WRITE", "USER_READ"],

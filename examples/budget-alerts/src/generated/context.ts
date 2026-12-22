@@ -20,29 +20,31 @@ export interface Context {
     SDK.ComponentContext<Uses<"components.alerts">, Settings>,
     Outside
   >;
-  "webhooks.entries": SDK.WithOutside<
-    SDK.WebhookContext<
-      | "NEW_TIME_ENTRY"
-      | "NEW_TIMER_STARTED"
-      | "TIMER_STOPPED"
-      | "TIME_ENTRY_UPDATED"
-      | "TIME_ENTRY_DELETED"
-      | "TIME_ENTRY_RESTORED",
-      Uses<"webhooks.entries">,
-      Settings
-    >,
-    Outside
-  >;
   settings: SDK.WithOutside<
     SDK.ComponentContext<Uses<"settings">, Settings>,
-    Outside
-  >;
-  "jobs.recompute": SDK.WithOutside<
-    SDK.AddonJobContext<Uses<"jobs.recompute">, Settings>,
     Outside
   >;
   "jobs.deliver": SDK.WithOutside<
     SDK.AddonJobContext<Uses<"jobs.deliver">, Settings>,
     Outside
   >;
+  "projections.time_entries.changed": SDK.WithOutside<
+    SDK.WebhookContext<
+      SDK.ProjectionEvent,
+      Uses<"projections.time_entries.changed">,
+      Settings
+    >,
+    Outside
+  >;
+  "projections.time_entries.reconciled": SDK.WithOutside<
+    SDK.AddonJobContext<Uses<"projections.time_entries.reconciled">, Settings>,
+    Outside
+  >;
+}
+/** The second argument of each projection handler: what the delivery changed, or what the reconcile did. */
+export interface ProjectionInput {
+  "projections.time_entries.changed": SDK.ProjectionChange<
+    "projectId" | "billable"
+  >;
+  "projections.time_entries.reconciled": SDK.ProjectionReconciled;
 }

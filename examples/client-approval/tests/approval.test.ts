@@ -314,38 +314,41 @@ for (const store of stores) {
     }
   });
 
-  test(`${store}: a pending list longer than the search bound records and closes nothing`, async (t) => {
-    const it = await lab(t, store, { without: ["beta", "internal"] });
-    await it.deliver();
-    const link = await only(it.links());
-    assert.equal((await it.view(link)).status, 200);
-    it.state.approvals.unshift(
-      ...Array.from({ length: MAX_PAGES * PAGE_SIZE }, (_, index) => ({
-        ...it.request,
-        id: index.toString(16).padStart(24, "0"),
-        status: { ...it.request.status },
-      })),
-    );
-    const logged = t.mock.method(console, "error", () => {});
-    const decided = await it.decide(link, { decision: "Approve", note: "" });
-    assert.equal(decided.status, 500);
-    await assert.rejects(
-      it.deliver("APPROVAL_REQUEST_STATUS_UPDATED", undefined, {
-        state: "APPROVED",
-      }),
-      /returned 5\d\d/,
-    );
-    const unknown = `Clockify lists more than ${MAX_PAGES * PAGE_SIZE} pending approval requests.`;
-    assert.equal(
-      logged.mock.calls.filter(({ arguments: [line] }) =>
-        String(line).includes(unknown),
-      ).length,
-      2,
-    );
-    assert.deepEqual(await it.phases(), [`${ACME}:open`]);
-    assert.deepEqual(it.standIn.patches, []);
-    assert.deepEqual(await it.trail(), { prepared: 1, viewed: 1 });
-  });
+  for (const cause of ["is longer than the search bound", "comes in part"])
+    test(`${store}: a pending list that ${cause} records and closes nothing`, async (t) => {
+      const it = await lab(t, store, { without: ["beta", "internal"] });
+      await it.deliver();
+      const link = await only(it.links());
+      assert.equal((await it.view(link)).status, 200);
+      if (cause === "comes in part") it.standIn.cut = "/approval-requests";
+      else
+        it.state.approvals.unshift(
+          ...Array.from({ length: MAX_PAGES * PAGE_SIZE }, (_, index) => ({
+            ...it.request,
+            id: index.toString(16).padStart(24, "0"),
+            status: { ...it.request.status },
+          })),
+        );
+      const logged = t.mock.method(console, "error", () => {});
+      const decided = await it.decide(link, { decision: "Approve", note: "" });
+      assert.equal(decided.status, 500);
+      await assert.rejects(
+        it.deliver("APPROVAL_REQUEST_STATUS_UPDATED", undefined, {
+          state: "APPROVED",
+        }),
+        /returned 5\d\d/,
+      );
+      const unknown = `Clockify did not list every pending approval request. The add-on reads at most ${MAX_PAGES * PAGE_SIZE}.`;
+      assert.equal(
+        logged.mock.calls.filter(({ arguments: [line] }) =>
+          String(line).includes(unknown),
+        ).length,
+        2,
+      );
+      assert.deepEqual(await it.phases(), [`${ACME}:open`]);
+      assert.deepEqual(it.standIn.patches, []);
+      assert.deepEqual(await it.trail(), { prepared: 1, viewed: 1 });
+    });
 
   test(`${store}: a rejection needs a note, and a decision covers the entries that the approver saw`, async (t) => {
     const it = await lab(t, store, { without: ["beta", "internal"] });
@@ -681,5 +684,14 @@ for (const store of stores) {
     assert.deepEqual(cleared.body, { message: "Saved 1 approver." });
     await it.deliver();
     assert.deepEqual(await it.phases(), [`${BETA}:open`]);
+  });
+
+  test(`${store}: the settings page never shows a list of clients that comes in part as the whole list`, async (t) => {
+    const it = await lab(t, store);
+    t.mock.method(console, "error", () => {});
+    it.standIn.cut = "/clients";
+    assert.equal((await it.clock.sendComponent("/settings")).status, 500);
+    delete it.standIn.cut;
+    assert.match(await it.page("/settings"), /value="Jane Doe"/);
   });
 }

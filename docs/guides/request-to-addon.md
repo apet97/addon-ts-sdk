@@ -40,12 +40,15 @@ add-on that is built on the wrong one passes its own tests. So the proposal asks
 | `people.covered`       | Whose records does the result contain?                  |
 | `people.inactiveUsers` | Do deactivated users count?                             |
 
-Other requests raise `period.rounding`, `money.amount`, `money.currency`, `records.archivedProjects`
-or `records.deletedEntries`. Each question shows fixed example data and what each option does to it.
+Other requests raise `period.rounding`, `money.amount`, `money.currency`, `records.archivedProjects`,
+`records.deletedEntries` or `delivery.lostAnswer`. Each question shows fixed example data and what each option does to it.
 The spec raises most questions. Some need a word of the request too, so that a request about hours
 gets no question about money. No word answers or removes a question. The words are English: the
 proposal lists the questions that only lack the word under "Not asked", and `propose` and `approve`
 print them.
+
+A number field of the settings form raises `settings.zero`. Clockify stores a field that an admin
+empties as 0, so the proposal asks what 0 does.
 
 Each answer goes into `decisions` in `addon.spec.json`, with `by: "answered"` when the requester gave
 it. An answer that the author chose has `by: "defaulted"` and a `reason`, and the proposal says so.
@@ -151,10 +154,7 @@ back to an earlier length, because the payload equalled an earlier one; the spec
 
 [`examples/long-entry-flag`](../../examples/long-entry-flag/workflow/PROPOSAL.md) took the request
 "flag a time entry longer than 10 hours with the tag long-entry and list this week's flagged entries
-for admins" through every step. Its webhook adds the tag with `timeEntries.update`, a write no
-recording covers; the invariants pass because `checkInvariants` answers it from the behaviour model
-(`decisions: "model"`, the default). Its first proposal's steps saved entries without a description,
-which the twin cannot answer, so the steps changed and the proposal was approved again.
+for admins" through every step. Its webhook adds the tag with `timeEntries.update`.
 
 Until version 1.4 is on npm, work from source. Set up a checkout as the
 [README](../../README.md#build-your-first-add-on) shows: `npm run local:setup` fetches, builds and

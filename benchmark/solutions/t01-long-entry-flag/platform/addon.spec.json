@@ -4,6 +4,7 @@
   "name": "Long entry flag",
   "description": "Prefixes the description of long time entries with [LONG].",
   "schemaVersion": "1.3",
+  "minimalSubscriptionPlan": "BASIC",
   "runtime": "node",
   "store": "sqlite",
   "settings": {

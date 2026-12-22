@@ -13,11 +13,12 @@ npx create-clockify-addon . --host --screenshots shots --role admin --plan PRO -
 This installs the add-on, opens and screenshots every component and settings page in headless
 Chrome, delivers each declared webhook, uninstalls it and prints a JSON report. `ok` is true only
 when install and uninstall succeeded, every page answered as expected without reaching outside the
-host, no triggered webhook failed, at least one declared webhook was delivered, no row of any table
-still holds the workspace's ID and nothing tried to reach the network. A page answers 200,
-except that an admin-only component and the settings page must answer 403 when the role is neither
-owner nor admin, since Clockify shows them only to those two. On macOS, `--offline` also denies all
-outbound connections at the operating-system level, including raw sockets and `node:http(s)`.
+host, each declared webhook event that the host can make was delivered, no row of any table still
+holds the workspace's ID and nothing tried to reach the network. Otherwise `failures` names each
+problem in a sentence, and the command exits 1. A page answers 200, except that an admin-only
+component and the settings page must answer 403 when the role is neither owner nor admin, since
+Clockify shows them only to those two. On macOS, `--offline` also denies all outbound connections at
+the operating-system level, including raw sockets and `node:http(s)`.
 
 The host needs the testkit, `@apet97/clockify115-testkit`. Until version 1.4 is on npm, use a
 project that `npm run local:new` made from a source checkout: its `node_modules` links to the
@@ -50,11 +51,13 @@ accepts that for those events only, on the workspace of the signed token.
 ```
 
 `failed` means a delivery the change caused answered other than 2xx, or the add-on reported an
-error: `--host` then exits 1. `not-triggered` means the chosen plan or role cannot make the change
+error. `not-triggered` means the handler did not run: the chosen plan or role cannot make the change
 (for example `NEW_INVOICE` on `FREE` needs `STANDARD`, and only an owner or admin deactivates a
-user), or the twin refused it; its `reason` says which. Send a payload of your own with
-`host.webhook(event, payload)`. Pick events
-with `--trigger NEW_TIME_ENTRY --trigger TIME_ENTRY_DELETED`; by default every declared event runs.
+user), or the twin refused it. Its `reason` says which. `--host` exits 1 for both. Choose a role and
+a plan that make the change, or pick events: `--trigger NEW_TIME_ENTRY --trigger TIMER_STOPPED`. By
+default every declared event runs. `not-covered` means the host has no change that sends the event.
+That does not fail the run: test the handler with a payload of your own,
+`host.webhook(event, payload)`.
 
 ## Real webhooks through a Cloudflare Tunnel
 
@@ -122,9 +125,8 @@ request still reaches the network.
 Screenshots need Chrome or Chromium; set `CHROME_PATH` if it is not in a usual location.
 
 The emulator answers each call from recorded Clockify behaviour for the chosen role and plan. Like
-`checkInvariants`, the host runs it with `decisions: "model"`: a request no recording covers, such as
-adding a tag to an entry, is answered from the behaviour model's observed outcomes for that role and
-plan. A combination without any evidence answers 501, so pick a role and plan that the operations you
-use were recorded with, or treat the 501 as a gap to record. `state().refusals` and the report's
-`refusals` list each such request. `openHostSession({ decisions: "recorded" })`
-allows only recorded answers.
+`checkInvariants`, the host runs it with `decisions: "model"`: a request no recording covers is
+answered from the behaviour model's observed outcomes for that role and plan. A combination without
+any evidence answers 501, so pick a role and plan that the operations you use were recorded with, or
+treat the 501 as a gap to record. `state().refusals` and the report's `refusals` list each such
+request. `openHostSession({ decisions: "recorded" })` allows only recorded answers.

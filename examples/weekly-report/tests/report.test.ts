@@ -77,7 +77,7 @@ for (const store of stores) {
         },
       },
     ]);
-    const [received, ...more] = run.receiver.received;
+    const [received, ...more] = run.receiver.calls;
     assert.ok(received);
     assert.equal(more.length, 0);
     assertSigned(received, secret);
@@ -127,7 +127,7 @@ for (const store of stores) {
         },
       },
     ]);
-    assert.equal(run.receiver.received.length, 1);
+    assert.equal(run.receiver.calls.length, 1);
     assert.deepEqual(
       (await run.weeks()).map((row) => [
         row.first_day,
@@ -172,8 +172,8 @@ for (const store of stores) {
     assert.deepEqual(await deliveries(run), [
       ["2026-12-27", "ready", "delivered", 1, null],
     ]);
-    assert.equal(run.receiver.received.length, 1);
-    const report = JSON.parse(run.receiver.received.at(0)?.body ?? "") as Sent;
+    assert.equal(run.receiver.calls.length, 1);
+    const report = JSON.parse(run.receiver.calls.at(0)?.body ?? "") as Sent;
     assert.equal(report.week.firstDay, "2026-12-27");
     assert.equal(report.entries, 1);
   });
@@ -197,12 +197,12 @@ for (const store of stores) {
     assert.deepEqual(await deliveries(run), [
       ["2026-12-06", "ready", "delivered", 1, null],
     ]);
-    assert.equal(run.receiver.received.length, 1);
+    assert.equal(run.receiver.calls.length, 1);
   });
 
   test(`${store}: sends again in the next hour after a 5xx answer or a lost connection`, async () => {
     await using run = await lab({ store });
-    run.receiver.answer(503, "drop", 200);
+    run.receiver.answerNext(503, "drop", 200);
     assert.equal(
       (await run.save({ ...TOKYO, destination: run.receiver.url })).code,
       200,
@@ -224,52 +224,113 @@ for (const store of stores) {
     assert.deepEqual(await deliveries(run), [
       ["2026-12-06", "ready", "delivered", 3, null],
     ]);
-    const ids = run.receiver.received.map(
-      ({ headers }) => headers["x-weekly-report-id"],
+    const ids = run.receiver.calls.map(({ headers }) =>
+      headers.get("x-weekly-report-id"),
     );
     assert.equal(ids.length, 3);
     assert.equal(new Set(ids).size, 1);
     assert.match(await run.page(), /Delivered after 3 sends/);
   });
 
-  test(`${store}: stops after ${MAX_SENDS} sends`, async () => {
+  test(`${store}: stops after ${MAX_SENDS} sends, and sends again when an admin saves the settings`, async () => {
     await using run = await lab({ store });
-    run.receiver.answer(...Array<number>(MAX_SENDS).fill(500));
+    run.receiver.answerNext(...Array<number>(MAX_SENDS).fill(500));
     assert.equal(
       (await run.save({ ...TOKYO, destination: run.receiver.url })).code,
       200,
     );
     await run.run();
     for (let hour = 0; hour < MAX_SENDS + 1; hour++) await nextHour(run);
-    assert.equal(run.receiver.received.length, MAX_SENDS);
+    assert.equal(run.receiver.calls.length, MAX_SENDS);
     assert.deepEqual(await deliveries(run), [
       [
         "2026-12-06",
         "ready",
-        "failed",
+        "blocked",
         MAX_SENDS,
         `The receiver answered HTTP 500. The add-on stopped after ${MAX_SENDS} sends.`,
       ],
     ]);
+    assert.equal(
+      (await run.save({ ...TOKYO, destination: run.receiver.url })).code,
+      200,
+    );
+    await nextHour(run);
+    assert.deepEqual(await deliveries(run), [
+      ["2026-12-06", "ready", "delivered", 1, null],
+    ]);
+    assert.equal(run.receiver.calls.length, MAX_SENDS + 1);
+    assert.equal(new Set(run.receiver.calls.map(({ body }) => body)).size, 1);
   });
 
-  test(`${store}: a 4xx answer ends the delivery`, async () => {
+  test(`${store}: a URL that answers 4xx gets the report once, and the corrected URL gets the same text`, async () => {
     await using run = await lab({ store });
-    run.receiver.answer(410);
+    run.receiver.answerNext(410);
     assert.equal(
       (await run.save({ ...TOKYO, destination: run.receiver.url })).code,
       200,
     );
     await run.run();
     await nextHour(run);
-    assert.equal(run.receiver.received.length, 1);
+    assert.equal(run.receiver.calls.length, 1);
     assert.deepEqual(await deliveries(run), [
-      ["2026-12-06", "ready", "failed", 1, "The receiver answered HTTP 410."],
+      ["2026-12-06", "ready", "blocked", 1, "The receiver answered HTTP 410."],
     ]);
     assert.match(
       await run.page(),
-      /Not delivered\. The receiver answered HTTP 410\./,
+      /Not delivered\. The receiver answered HTTP 410\. Correct the webhook URL/,
     );
+    const destination = run.receiver.origin + "/moved";
+    assert.equal((await run.save({ ...TOKYO, destination })).code, 200);
+    await nextHour(run);
+    assert.deepEqual(await deliveries(run), [
+      ["2026-12-06", "ready", "delivered", 1, null],
+    ]);
+    const [first, second] = run.receiver.calls;
+    assert.ok(first && second);
+    assert.equal(second.path, "/moved");
+    assert.equal(second.body, first.body);
+  });
+
+  test(`${store}: saving the same settings again sends a report that the URL refused`, async () => {
+    await using run = await lab({ store });
+    run.receiver.answerNext(404);
+    const settings = { ...TOKYO, destination: run.receiver.url };
+    assert.equal((await run.save(settings)).code, 200);
+    await run.run();
+    await nextHour(run);
+    assert.equal(run.receiver.calls.length, 1);
+    assert.equal((await run.save(settings)).code, 200);
+    await nextHour(run);
+    await nextHour(run);
+    assert.equal(run.receiver.calls.length, 2);
+    assert.deepEqual(await deliveries(run), [
+      ["2026-12-06", "ready", "delivered", 1, null],
+    ]);
+  });
+
+  test(`${store}: waits as long as the receiver asks, also in a new process`, async () => {
+    await using run = await lab({ store });
+    run.receiver.answerNext({ status: 429, retryAfter: 7200 }, "broken-body");
+    assert.equal(
+      (await run.save({ ...TOKYO, destination: run.receiver.url })).code,
+      200,
+    );
+    await run.run();
+    assert.match(
+      await run.page(),
+      /HTTP 429\. The add-on sends again after 2026-12-14T03:00 UTC\./,
+    );
+    await run.boot();
+    await nextHour(run);
+    assert.equal(run.receiver.calls.length, 1);
+    await nextHour(run);
+    await nextHour(run);
+    // The receiver answered 200 before its body broke, so it has the report.
+    assert.deepEqual(await deliveries(run), [
+      ["2026-12-06", "ready", "delivered", 2, null],
+    ]);
+    assert.equal(run.receiver.calls.length, 2);
   });
 
   test(`${store}: keeps reports without a webhook URL on the page only`, async () => {
@@ -281,7 +342,7 @@ for (const store of stores) {
       200,
     );
     await nextHour(run);
-    assert.equal(run.receiver.received.length, 0);
+    assert.equal(run.receiver.calls.length, 0);
     assert.deepEqual(await deliveries(run), [
       ["2026-12-06", "ready", "none", 0, null],
     ]);
@@ -325,7 +386,7 @@ for (const store of stores) {
       assert.ok(week);
       assert.equal(week.status, "forbidden");
       assert.equal(week.refusal, refusal);
-      assert.equal(run.receiver.received.length, 0);
+      assert.equal(run.receiver.calls.length, 0);
       assert.match(await run.page(), page);
     });
 
@@ -338,7 +399,7 @@ for (const store of stores) {
     );
     await run.run();
     assert.equal(transport.refused(), 1);
-    const report = JSON.parse(run.receiver.received.at(0)?.body ?? "") as Sent;
+    const report = JSON.parse(run.receiver.calls.at(0)?.body ?? "") as Sent;
     assert.deepEqual(report.totals, {
       seconds: 25_200,
       billableSeconds: 19_800,
@@ -404,7 +465,7 @@ for (const store of stores) {
       await run.page(),
       /Clockify did not answer\. The add-on tries again in one hour\./,
     );
-    assert.equal(run.receiver.received.length, 0);
+    assert.equal(run.receiver.calls.length, 0);
     assert.equal(failing, 0);
     await nextHour(run);
     assert.deepEqual(await deliveries(run), [

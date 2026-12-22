@@ -16,9 +16,14 @@
       "actions": {
         "start": {
           "accessLevel": "ADMINS",
-          "uses": ["users.list", "projects.list"]
+          "uses": ["users.list", "projects.list"],
+          "body": { "digest": "string" }
         },
-        "close": { "accessLevel": "ADMINS", "uses": [] }
+        "close": {
+          "accessLevel": "ADMINS",
+          "uses": [],
+          "body": { "migrationId": "string" }
+        }
       }
     }
   },
@@ -27,7 +32,11 @@
       "accessLevel": "ADMINS",
       "uses": ["users.list", "projects.list"]
     },
-    "mapping": { "accessLevel": "ADMINS", "uses": [] },
+    "mapping": {
+      "accessLevel": "ADMINS",
+      "uses": [],
+      "body": { "migrationId": "string", "mapping": "string" }
+    },
     "preview": {
       "accessLevel": "ADMINS",
       "uses": ["users.list", "projects.list"]

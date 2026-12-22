@@ -245,14 +245,15 @@ function check(field: FormField, raw: unknown, clear: unknown): readonly [unknow
  * Check a form submission against its fields and return the typed values.
  * Each field accepts a value or a one-item array. Read-only fields keep their declared value.
  * A secret field reads its new secret from its ID and the clear box from `<ID>:clear`.
- * Throws FormError with one message for each invalid field.
+ * Throws FormError with one message for each invalid field, and for an input that is not an object, such as the
+ * body of a request that holds no JSON.
  */
 export function parseForm<const F extends FormField>(
   fields: readonly F[],
   input: unknown,
 ): FormValues<F> {
   if (typeof input !== "object" || input === null || Array.isArray(input))
-    throw new TypeError("Send the form fields as a JSON object.");
+    throw new FormError({ body: "Send the form fields as a JSON object." });
   const read = (key: string): unknown =>
     Object.hasOwn(input, key) ? (input as Readonly<Record<string, unknown>>)[key] : undefined;
   const values: [string, unknown][] = [];

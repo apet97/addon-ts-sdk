@@ -7,7 +7,6 @@ import type { CompiledAddon } from "@apet97/clockify-addon-sdk/define";
 import { addon } from "../src/generated/addon.js";
 import {
   FeedInputError,
-  localDay,
   parseDefinition,
   queryOf,
   type FeedDefinition,
@@ -59,7 +58,6 @@ test("a definition is checked field by field", () => {
 test("a rolling feed ends today in its own time zone", () => {
   const feed = { ...parseDefinition(input) } as FeedDefinition;
   const now = Date.parse("2026-12-19T20:00:00Z");
-  assert.equal(localDay(now, "Asia/Tokyo"), "2026-12-20");
   assert.deepEqual(queryOf(feed, now).period, {
     from: "2026-12-14",
     through: "2026-12-20",

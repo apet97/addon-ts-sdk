@@ -56,7 +56,7 @@ function status(period: Period): string {
         case "refused":
           return `Confirmed. The payroll system refused the export (${period.export.reason ?? ""}). Payroll can try again.${flag}`;
         case "uncertain":
-          return `Confirmed. The export's answer was lost; the add-on checks with the payroll system every hour.${flag}`;
+          return `Confirmed. The export's answer was lost. Every hour the add-on asks the payroll system, at the address that the week went to. If the export address changed, an admin saves that address again.${flag}`;
         case "queued":
         case "sending":
         case "sent":

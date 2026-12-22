@@ -2,13 +2,14 @@
 
 This add-on takes each weekly pay period through two approvals by people and then exports it once to a payroll
 system. `create-clockify-addon` generated it from [`addon.spec.json`](addon.spec.json). It uses the SDK's production
-kit for everything that is not payroll logic: installation storage, durable jobs and their row ledger, overlapping
-webhooks for one entry, the request budget and uninstall cleanup. It has no tables, queues or retry code of its own.
+kit for everything that is not payroll logic: installation storage, durable jobs, the delivery of an export,
+overlapping webhooks for one entry, the request budget and uninstall cleanup. It has no tables, queues or retry code of
+its own.
 
 ## Flow
 
 1. An admin opens the settings and ticks the managers and the payroll officers, and enters the payroll system's
-   address.
+   address. The page lists everyone who is active in the workspace, and everyone else who has a duty.
 2. A manager prepares a week (Monday to Sunday, UTC) after it ends. A job reads every person's time entries in
    that week and stores a line per person, with a digest of the entries behind it.
 3. A manager approves the lines they see on the **Payroll** sidebar page. The approval names the digest of those
@@ -74,12 +75,16 @@ Each week has one batch ID, the same for every attempt. The add-on posts the bat
 }
 ```
 
-A 2xx answer exports it. A 3xx or 4xx answer, or a refused connection, refuses it, and a payroll officer can try
-again. A 5xx answer, a lost connection or a process that stops during the send may have exported it: the job's
-row ledger records the attempt before sending, and the next run asks `GET <address>/<batch ID>` instead of
-sending again. The payroll system answers 200 when it has the batch and 404 only when it never accepted it and
+The kit's `ctx.deliver` sends the batch and records the attempt before it sends. A 2xx answer exports it. A 3xx or
+4xx answer refuses it, and a payroll officer can try again. After a 429 or a refused connection nobody has the batch:
+it waits, and the next hourly run after that checks the time and sends it. A 5xx answer, a lost connection or a
+process that stops during the send may have exported it: the add-on asks `GET <address>/<batch ID>` instead of sending
+again. The payroll system answers 200 when it has the batch and 404 only when it never accepted it and
 will not accept it later. After a 404 the export counts as refused, and a payroll officer can try again. Until the
-payroll system answers, the page says that the export's answer was lost, and the hourly check asks again.
+payroll system answers, the page says that the export's answer was lost, and the hourly check asks again. It asks only
+at the address that the batch went to, because another system cannot say what the first one has. When an admin changes
+the address before the answer is there, the week stays open and goes to no other system. Save the first address again to
+let the add-on ask.
 
 Only `https` addresses on public hosts receive exports. Tests set `OUTSIDE_LOCAL_ORIGIN` to a loopback
 origin, which gets every export; never set it in production.
@@ -120,7 +125,7 @@ proves the comparison catches a wrong value.
 | Output                    | Field                               | Compared with                                                                                                                                   | Where                                | Planted                                                                             |
 | ------------------------- | ----------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------ | ----------------------------------------------------------------------------------- |
 | Payroll batch (POST body) | field set                           | exactly `batchId, workspaceId, period, digest, approvedBy, confirmedBy, lines`                                                                  | export invariant                     | —                                                                                   |
-|                           | `batchId`                           | the `Idempotency-Key` header, and the per-week ID                                                                                               | export and once invariants           | 5xx as refusal                                                                      |
+|                           | `batchId`                           | the `Idempotency-Key` header, and the per-week ID                                                                                               | export and once invariants           | batch ID per run                                                                    |
 |                           | `workspaceId`                       | the installation's workspace                                                                                                                    | export invariant                     | —                                                                                   |
 |                           | `period.start`, `period.end`        | the stored week; `end` = start + 6 days, computed in the test                                                                                   | export invariant                     | Monday to Monday; week without Sunday                                               |
 |                           | `digest`                            | the digest both the approval and the confirmation name                                                                                          | export invariant                     | —                                                                                   |
@@ -141,23 +146,23 @@ proves the comparison catches a wrong value.
 Every input the app's `src` reads, the values the tests give it, and the planted change that ignores it and must
 fail.
 
-| Input                                  | Values varied                                                          | Where                                                      | Planted                                |
-| -------------------------------------- | ---------------------------------------------------------------------- | ---------------------------------------------------------- | -------------------------------------- |
-| Entry `timeInterval.start`             | Mon, Wed and Sun of two weeks; Mon 00:30, Sun 23:30 UTC; moved a week  | approved-value and export invariants                       | week without Sunday; Monday to Monday  |
-| The installing user's time zone        | six zones by seed; America/New_York in `workflow.test.ts`              | approved-value invariant, `workflow.test.ts`               | week sent as two UTC instants          |
-| Entry `timeInterval.end`               | 3 h and 8 h; changed by −1, +1.25 or +2 h                              | approved-value invariant (seconds from the twin's entries) | changed time ignored                   |
-| Running entry (`end` null)             | a timer running since Friday of the second week; it counts 0 s         | approved-value and export invariants                       | running timer counted up to now        |
-| Entry `billable`                       | Wednesday's entries non-billable; a 2 h change flips it                | approved-value and export invariants                       | only billable time paid                |
-| Entry `id`                             | one per entry, in the digest                                           | approved-value invariant                                   | changed time ignored                   |
-| Entry `userId`, user `id`, `name`      | three people with time, six named people                               | export invariant (each line, Clockify's name)              | first line dropped                     |
-| Setting: managers, payroll officers    | two managers, two officers (one also a manager), others without a duty | authorised-person invariant, `workflow.test.ts`            | approver confirms                      |
-| Setting: export address                | the test payroll system; `http://` and private addresses refused       | once invariant; settings check in `planted.test.ts`        | 5xx as refusal; any address accepted   |
-| Action `period`                        | both weeks; a running week and a non-Monday refused                    | invariants, `workflow.test.ts`                             | prepare form suggests the running week |
-| Action `digest`                        | the week's digest or a stale one                                       | approved-value invariant, `workflow.test.ts`, `page.ts`    | another digest on the confirm form     |
-| The person acting (`ctx.userId`)       | managers, officers, an outsider                                        | authorised-person invariant                                | approver confirms                      |
-| Webhook `userId`, `timeInterval.start` | delivered, repeated or lost changes in either week                     | approved-value invariant                                   | changed time ignored                   |
-| Webhook `id`                           | an entry moved again before the first webhook is done; an unknown ID   | `independent.test.ts`                                      | —                                      |
-| Payroll system answers                 | 201, 503 before or after keeping, dropped connection, 400, no answer   | once and exported invariants                               | 5xx as refusal                         |
+| Input                                  | Values varied                                                                                                              | Where                                                               | Planted                                |
+| -------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------- | -------------------------------------- |
+| Entry `timeInterval.start`             | Mon, Wed and Sun of two weeks; Mon 00:30, Sun 23:30 UTC; moved a week                                                      | approved-value and export invariants                                | week without Sunday; Monday to Monday  |
+| The installing user's time zone        | six zones by seed; America/New_York in `workflow.test.ts`                                                                  | approved-value invariant, `workflow.test.ts`                        | week sent as two UTC instants          |
+| Entry `timeInterval.end`               | 3 h and 8 h; changed by −1, +1.25 or +2 h                                                                                  | approved-value invariant (seconds from the twin's entries)          | changed time ignored                   |
+| Running entry (`end` null)             | a timer running since Friday of the second week; it counts 0 s                                                             | approved-value and export invariants                                | running timer counted up to now        |
+| Entry `billable`                       | Wednesday's entries non-billable; a 2 h change flips it                                                                    | approved-value and export invariants                                | only billable time paid                |
+| Entry `id`                             | one per entry, in the digest                                                                                               | approved-value invariant                                            | changed time ignored                   |
+| Entry `userId`, user `id`, `name`      | three people with time, six named people                                                                                   | export invariant (each line, Clockify's name)                       | first line dropped                     |
+| Setting: managers, payroll officers    | two managers, two officers (one also a manager), others without a duty; the last of 250 people; a person deactivated since | authorised-person invariant, `workflow.test.ts`, `settings.test.ts` | approver confirms                      |
+| Setting: export address                | the test payroll system; `http://` and private addresses refused                                                           | once invariant; settings check in `planted.test.ts`                 | batch ID per run; any address accepted |
+| Action `period`                        | both weeks; a running week and a non-Monday refused                                                                        | invariants, `workflow.test.ts`                                      | prepare form suggests the running week |
+| Action `digest`                        | the week's digest or a stale one                                                                                           | approved-value invariant, `workflow.test.ts`, `page.ts`             | another digest on the confirm form     |
+| The person acting (`ctx.userId`)       | managers, officers, an outsider                                                                                            | authorised-person invariant                                         | approver confirms                      |
+| Webhook `userId`, `timeInterval.start` | delivered, repeated or lost changes in either week                                                                         | approved-value invariant                                            | changed time ignored                   |
+| Webhook `id`                           | an entry moved again before the first webhook is done; an unknown ID                                                       | `independent.test.ts`                                               | —                                      |
+| Payroll system answers                 | 201, 503 before or after keeping, dropped connection, 400, 429, no answer                                                  | once and exported invariants                                        | batch ID per run                       |
 
 ## Checks
 

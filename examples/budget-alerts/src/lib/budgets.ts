@@ -103,8 +103,9 @@ export type Tracked = Budget & {
 export interface Config {
   readonly thresholds: readonly number[];
   readonly destination: string | null;
-  readonly secret: string | null;
   readonly timeZone: string;
+  /** How many times an admin saved the settings. */
+  readonly saves: number;
 }
 
 /** The start of the budget period that contains a moment: its local day and hour, and that instant. */
@@ -112,16 +113,6 @@ export interface Period {
   readonly firstDay: string;
   readonly hour: number;
   readonly start: number;
-}
-
-/** One observation of a time entry: what Clockify returned for it, or its deletion. */
-export interface Observed {
-  readonly id: string;
-  readonly state: "finished" | "running" | "deleted";
-  readonly projectId: string | null;
-  readonly billable: boolean;
-  readonly startedAt: number;
-  readonly seconds: number;
 }
 
 /** A raised alert and how it is delivered. */
@@ -139,7 +130,7 @@ export interface Alert {
   readonly currency: string | null;
   readonly raisedAt: number;
   readonly delivery:
-    "pending" | "delivered" | "refused" | "uncertain" | "unsent";
+    "pending" | "blocked" | "delivered" | "refused" | "uncertain" | "unsent";
   readonly reason: string | null;
   readonly acknowledgedAt: number | null;
 }
@@ -153,17 +144,6 @@ export function assertNever(value: never): never {
 export function database(db: SqlDatabase | undefined): SqlDatabase {
   if (!db) throw new Error("This add-on needs its SQL store.");
   return db;
-}
-
-/** The fields that change a total. Two observations with one version count the same. */
-export function version(entry: Observed): string {
-  return [
-    entry.state,
-    entry.projectId ?? "",
-    entry.billable ? 1 : 0,
-    entry.startedAt,
-    entry.seconds,
-  ].join("|");
 }
 
 /** Read "50, 80, 100" as whole percentages, or say why they are invalid. */
@@ -360,7 +340,7 @@ export async function configOf(
   const row = (
     await db.run(
       sql(
-        "SELECT thresholds, destination, secret, time_zone FROM config WHERE workspace_id = ?",
+        "SELECT thresholds, destination, time_zone, saves FROM config WHERE workspace_id = ?",
         [workspaceId],
       ),
     )
@@ -369,8 +349,8 @@ export async function configOf(
     return {
       thresholds: DEFAULT_THRESHOLDS,
       destination: null,
-      secret: null,
       timeZone: DEFAULT_TIME_ZONE,
+      saves: 0,
     };
   const thresholds = thresholdsOf(sqlText(row.thresholds, "thresholds"));
   if ("invalid" in thresholds)
@@ -378,8 +358,8 @@ export async function configOf(
   return {
     thresholds,
     destination: sqlOptionalText(row.destination, "destination") ?? null,
-    secret: sqlOptionalText(row.secret, "secret") ?? null,
     timeZone: sqlText(row.time_zone, "time_zone"),
+    saves: sqlInt(row.saves, "saves"),
   };
 }
 
@@ -485,8 +465,9 @@ export async function saveBudgets(
   ]);
 }
 
+/** The seconds of an entry that has started. A running timer counts until now. */
 const COUNTED_SECONDS =
-  "CASE WHEN e.state = 'running' THEN (CASE WHEN ? > e.started_at THEN CAST((? - e.started_at) / 1000 AS BIGINT) ELSE 0 END) ELSE e.seconds END";
+  "CAST((COALESCE(e.ended_at, ?) - e.started_at) / 1000 AS BIGINT)";
 
 /**
  * Update a budget's use and move each threshold through its phases. A new threshold is `unseen` until the use is
@@ -495,12 +476,12 @@ const COUNTED_SECONDS =
  * when use falls below it, and a new period arms every threshold.
  *
  * The budget row holds the estimate and the schedule of its last evaluation: the time zone and the reset. Only a caller
- * that just brought the ledger to the report (`reconciled`) can change them, because the ledger lacks the entries of an
- * earlier start. When that moves the start of the period, every threshold is `unseen` again. An evaluation under another
+ * that just reconciled the entries (`reconciled`) can change them, because an entry whose webhook was lost can be missing
+ * before that. When that moves the start of the period, every threshold is `unseen` again. An evaluation under another
  * schedule, or of an earlier period, changes nothing.
  *
  * The first statement locks the workspace's settings row, so evaluations of one workspace run one after another and
- * each sees the last committed entries. A time budget sums the entries in the ledger that have started; a money budget
+ * each sees the last committed entries. A time budget sums the entries in the projection that have started; a money budget
  * takes `spent` from the report. Returns the alerts this call added.
  */
 export async function evaluate(
@@ -554,8 +535,8 @@ export async function evaluate(
   statements.push(
     budget.unit === "time"
       ? sql(
-          `UPDATE budgets SET schedule = ?, period_start = ?, used = CAST((SELECT COALESCE(SUM(${COUNTED_SECONDS}), 0) FROM entries e WHERE e.workspace_id = budgets.workspace_id AND e.project_id = budgets.project_id AND e.state <> 'deleted' AND e.started_at >= ? AND e.started_at <= ? AND (budgets.billable_only = 0 OR e.billable = 1)) AS BIGINT) WHERE ${current}`,
-          [schedule, period.start, now, now, period.start, now, ...currentKey],
+          `UPDATE budgets SET schedule = ?, period_start = ?, used = CAST((SELECT COALESCE(SUM(${COUNTED_SECONDS}), 0) FROM time_entries e WHERE e.workspace_id = budgets.workspace_id AND e.project_id = budgets.project_id AND e.gone = 0 AND e.started_at >= ? AND e.started_at <= ? AND (budgets.billable_only = 0 OR e.billable = 1)) AS BIGINT) WHERE ${current}`,
+          [schedule, period.start, now, period.start, now, ...currentKey],
         )
       : sql(
           `UPDATE budgets SET schedule = ?, period_start = ?, amounts = ?, used = ?, currency = ? WHERE ${current}`,
@@ -606,7 +587,14 @@ export async function evaluate(
 
 function alertOf(row: SqlRow): Alert {
   const delivery = (
-    ["pending", "delivered", "refused", "uncertain", "unsent"] as const
+    [
+      "pending",
+      "blocked",
+      "delivered",
+      "refused",
+      "uncertain",
+      "unsent",
+    ] as const
   ).find((value) => value === row.delivery);
   if (!delivery)
     throw new TypeError(`Unknown delivery ${String(row.delivery)}.`);
@@ -645,16 +633,35 @@ export async function alertCount(
   return sqlInt(row?.n, "n");
 }
 
-/** The most recent alerts of a workspace, newest first, or the oldest of those that wait for their delivery. */
+/** The most recent alerts of a workspace, newest first. */
 export async function alerts(
   db: SqlDatabase,
   workspaceId: string,
-  { pending = false, limit = 100 } = {},
+  limit = 100,
 ): Promise<Alert[]> {
   const rows = await db.run(
     sql(
-      `SELECT * FROM alerts WHERE workspace_id = ? ${pending ? "AND delivery = 'pending' ORDER BY number" : "ORDER BY number DESC"} LIMIT ?`,
+      "SELECT * FROM alerts WHERE workspace_id = ? ORDER BY number DESC LIMIT ?",
       [workspaceId, limit],
+    ),
+  );
+  return rows.map(alertOf);
+}
+
+/**
+ * The oldest alerts after number `after` whose delivery is open: `pending` goes out when it is due, and `blocked`
+ * after an admin corrects the address or saves the settings again.
+ */
+export async function openAlerts(
+  db: SqlDatabase,
+  workspaceId: string,
+  after: number,
+  limit: number,
+): Promise<Alert[]> {
+  const rows = await db.run(
+    sql(
+      "SELECT * FROM alerts WHERE workspace_id = ? AND number > ? AND delivery IN ('pending', 'blocked') ORDER BY number LIMIT ?",
+      [workspaceId, after, limit],
     ),
   );
   return rows.map(alertOf);
