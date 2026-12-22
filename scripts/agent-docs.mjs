@@ -672,14 +672,13 @@ export default handler;
 const commands = {
   dev: "Rerun the signed offline test on each change.",
   start: "Start the add-on. It needs the variables in `deploy.md`.",
-  typecheck: "Type-check the project.",
+  typecheck: "Check the types.",
   "spec:check":
-    "Check that the spec, handlers and generated files agree. When an older generator wrote a file, run `npm run regenerate`.",
+    "Check that the spec, handlers and generated files agree. For a file of an older generator, run `npm run regenerate`.",
   doctor: "Check the spec and list missing or unused handler files.",
-  ready:
-    "Check Marketplace readiness, with the add-on running in the emulator.",
+  ready: "Check Marketplace readiness in the emulator.",
   studio:
-    "Serve the add-on, its pages and the emulator at a local URL, with state, logs and checks.",
+    "Serve the add-on and the emulator at a local URL, with state, logs and checks.",
   regenerate:
     "Rebuild the generated files and add missing handler files. A `kept` line names a file that you edited and that the generator now writes differently.",
   lint: "Run ESLint.",
@@ -691,7 +690,7 @@ const commands = {
   verify:
     "Run all checks and tests. Its last step is `planted`, for at most 60 s.",
   planted:
-    "Plant each bug in a copy of the project, run the tests on it, and warn when no test notices.",
+    "Plant each bug in a copy of the project, and warn when no test notices it.",
 };
 
 const variables = {
@@ -1965,7 +1964,7 @@ description: Build a Clockify Marketplace add-on with create-clockify-addon and 
 
 # Build a Clockify add-on
 
-\`addon.spec.json\` declares the add-on. \`create-clockify-addon\` compiles it into the manifest, the exact scopes, typed handler signatures and a signed offline test. Write the handlers in \`src/handlers/\` and shared code in \`src/lib/\`. The generator owns \`src/generated/\`, \`manifest.json\` and the copies of this skill, so do not edit them.
+\`create-clockify-addon\` compiles \`addon.spec.json\` into the manifest, the exact scopes, typed handler signatures and a signed offline test. Write the handlers in \`src/handlers/\` and shared code in \`src/lib/\`. The generator owns \`src/generated/\`, \`manifest.json\` and the copies of this skill, so do not edit them.
 
 ## Done means
 
@@ -2012,8 +2011,8 @@ Every command and refusal code is in \`node_modules/create-clockify-addon/README
 
 ## Limits
 
-- Offline checks run against the emulator. It answers from recordings of a trial workspace, and with HTTP 501 where it has none. It cannot prove a permission, a plan limit or a rate limit on a real account.
-- Only a live developer workspace shows the installation from the public manifest URL, the pages in the real Clockify frame, real webhook deliveries and retries, and the Developer Portal fields.
+- The emulator answers from recordings of a trial workspace, and with HTTP 501 where it has none. It cannot prove a permission, a plan limit or a rate limit.
+- Only a live developer workspace shows the installation, the pages in the real Clockify frame and real webhook deliveries.
 - A handler gets only the operations in its \`uses\` list. An operation without evidence of add-on token access needs \`acceptUnverifiedOperations\`.
 - \`lifecycle.installed\` and \`lifecycle.deleted\` cannot call Clockify. Set up the workspace in a job: \`installation-job.md\`.
 `;
