@@ -805,7 +805,7 @@ describe("add-on spec v2", () => {
   });
 });
 
-describe("spec project ownership", { timeout: childProcessTimeoutMs }, () => {
+describe("spec project ownership", () => {
   async function fixture() {
     const directory = await mkdtemp(join(tmpdir(), "spec-creator-"));
     onTestFinished(() => rm(directory, { recursive: true, force: true }));
