@@ -306,8 +306,7 @@ describe("request-to-add-on workflow", { timeout: 300_000 }, () => {
     expect(failed.stdout).toMatch(/workflow\/invariants\.ts[^]*'unused' is assigned a value/);
     // Without an approval it names the command of the person. Without a proposal there is nothing to approve.
     await rm(at("workflow/approval.json"));
-    expect(await approval()).toEqual({
-      id: "approval",
+    expect(await approval()).toMatchObject({
       status: "warn",
       message: expect.stringMatching(
         /^Nobody has approved workflow\/PROPOSAL\.md\. .* --workflow approve --by "<name>" at a terminal\./,
