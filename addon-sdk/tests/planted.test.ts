@@ -373,7 +373,9 @@ describe("the list of helpers that get a bug", () => {
     };
     const read = helper("timeEntriesIn", real) as typeof real;
     const window = { start: "2026-12-21T00:00:00.000Z", end: "2026-12-28T00:00:00.000Z" };
-    expect(await Array.fromAsync(read({}, window, { userIds: ["ana"] }))).toEqual([{ id: "bo" }]);
+    const found: unknown[] = [];
+    for await (const entry of read({}, window, { userIds: ["ana"] })) found.push(entry);
+    expect(found).toEqual([{ id: "bo" }]);
   });
 
   it("plants each bug that it lists for these helpers", () => {
